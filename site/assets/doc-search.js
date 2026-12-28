@@ -8,7 +8,9 @@
     fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
     <circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>`
   const mac = /Mac|iPhone|iPad/.test(navigator.platform)
-  trigger.innerHTML = icon + '<span>Search</span><kbd>' + (mac ? '⌘ K' : 'Ctrl K') + '</kbd>'
+  const shortcut = mac ? '⌘ K' : 'Ctrl K'
+  trigger.innerHTML = icon + '<span>Search</span><kbd>' + shortcut + '</kbd>'
+  trigger.setAttribute('aria-label', 'Search ' + shortcut + ' — Documentation')
   trigger.setAttribute('aria-haspopup', 'dialog')
   trigger.setAttribute('aria-keyshortcuts', 'Control+k Meta+k /')
   trigger.hidden = false

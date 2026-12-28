@@ -112,7 +112,7 @@
 </thead>
 <tbody><tr>
 <td><a href="development.html">Application lifecycle</a></td>
-<td>Scaffolds, live rebuild, generators, <a href="providers.html#typed-services">typed services</a> with three lifetimes, automatic injection of declared dependencies, scoped handler captures, <a href="registry.html">local and pinned HTTPS packages</a>, update plans and <a href="tooling.html">scaffold upgrades</a></td>
+<td>Scaffolds, live rebuild, generators, <a href="providers.html#typed-services">typed services</a> with three lifetimes, automatic injection of declared dependencies, scoped handler captures, <a href="registry.html">local and pinned HTTPS packages</a>, <a href="providers.html#private-catalogs-and-offline-installs">private catalogs and offline installs</a>, update plans and <a href="tooling.html">scaffold upgrades</a></td>
 <td>Factories and service types are declared by each package. The package catalog uses static HTTPS hosting and caller-approved digests. It has no central publishing account or automatic trust discovery. A captured callback cannot outlive its registration call.</td>
 </tr>
 <tr>
@@ -122,7 +122,7 @@
 </tr>
 <tr>
 <td><a href="frontend.html">Views</a></td>
-<td>Escaped templates, dotted fields, comparisons, alternative branches, loop metadata, partials, layouts, components, locale fallback, integer plurals, React, Vue and Svelte starters, server rendering, deferred props and partial reloads</td>
+<td>Escaped templates, dotted fields, comparisons, alternative branches, loop metadata, partials, layouts, components, regional fallback, exact counts, ranges and integer plurals, React, Vue and Svelte starters, server rendering, deferred props and partial reloads</td>
 <td>Limited expressions and locale rules. No long-running rendering service. Client-side behavior depends on the selected Inertia client.</td>
 </tr>
 <tr>
@@ -137,38 +137,38 @@
 </tr>
 <tr>
 <td><a href="auth.html">Accounts</a></td>
-<td>Local or PostgreSQL sessions, shared identity and throttles, resets, verification, API tokens, permissions, MFA, bulk authenticator key rotation, Google, GitHub, Microsoft, GitLab, Discord and LinkedIn sign-in and <a href="teams.html">team roles</a></td>
-<td>Other OAuth providers need explicit mapping. Some data must be re-encrypted by the app during rotation. The example invoice ledger is local and records no payments.</td>
+<td>Local or PostgreSQL sessions, shared identity and throttles, resets, verification, API tokens, permissions, MFA, bulk authenticator key rotation, Google, GitHub, Microsoft, GitLab, Discord, LinkedIn, Bitbucket, GitHub Enterprise and issuer-scoped OpenID Connect sign-in and <a href="teams.html">team roles</a></td>
+<td>OpenID Connect uses explicit endpoints and UserInfo. Other OAuth providers need explicit mapping. Some data must be re-encrypted by the app during rotation. The example invoice ledger is local and records no payments.</td>
 </tr>
 <tr>
 <td><a href="database.html">Database</a></td>
-<td>SQLite, PostgreSQL, MySQL and MariaDB, transaction callbacks, conditional queries, relationship filters, atomic upserts, keyset chunks, savepoints, schema plans, reversible migrations, seeds, typed records, cursors, bounded nested eager loading, relation projections, N+1 diagnostics, seeded data, linked factories, search and <a href="snapshots.html">SQLite recovery</a></td>
+<td>SQLite, PostgreSQL, MySQL and MariaDB, transaction callbacks, conditional queries, relationship filters, atomic upserts, keyset chunks, savepoints, schema plans, reversible migrations, seeds, typed records, cursors, bounded nested eager loading, relation projections, N+1 diagnostics, seeded data, relational factories, Meilisearch, <a href="database.html#algolia-and-typesense-indexes">Algolia and Typesense</a> and <a href="snapshots.html">SQLite recovery</a></td>
 <td>Explicit model hooks. Up to five relationship levels and bounded result sizes. Synthetic values cover a small set of fields. External search verified against local HTTPS fixtures.</td>
 </tr>
 <tr>
 <td><a href="development.html">Execution</a></td>
-<td>Checked closures, process batches, cancellation deadlines, <a href="development.html#asynchronous-http-handlers">cancellable HTTP handlers</a>, response deferral to isolated jobs, named jobs and console commands</td>
+<td>Checked closures, process batches, cancellation deadlines, <a href="development.html#asynchronous-http-handlers">cancellable HTTP handlers</a>, <a href="development.html#await-vela-providers">parallel providers and ordered batches</a>, named jobs and console commands</td>
 <td>Handlers run as bounded child processes. Cancellation cannot reverse committed writes. Ordinary blocking database calls occupy a worker. There is no general async/await handler syntax.</td>
 </tr>
 <tr>
 <td><a href="services.html">Services</a></td>
-<td>Local SQLite or Redis-backed jobs, concurrent workers, leases, cancellation, retries, unique jobs, schedules, event fanout, flags, locks, caches, durable workflows, signals and retry checkpoints</td>
-<td>At-least-once delivery. Redis requires a standalone primary with functions. No automatic cluster discovery or complete driver matrix. Local mail and notification state stays per host.</td>
+<td>SQLite, <a href="services.html#redis-cluster">Redis Cluster</a> and <a href="services.html#amazon-sqs">Amazon SQS</a> jobs, concurrent workers, leases, cancellation, retries, unique jobs, schedules, event fanout, flags, locks, caches, durable workflows, signals and retry checkpoints</td>
+<td>At-least-once delivery. Redis requires version 7 with functions and explicitly trusted nodes. SQS handles push, work and statistics. Workflow orchestration needs SQLite or Redis. Local mail and notification state stays per host.</td>
 </tr>
 <tr>
 <td><a href="http.html">Files and broadcasting</a></td>
-<td>Private multipart uploads, <a href="cloud.html">S3-compatible multipart writes</a>, WebSocket text channels, broker fanout, presence and Pusher protocol 7 subscriptions</td>
-<td>Bounded object reads. No universal cloud transfer manager. One Pusher application key, no encrypted channels, client events, polling fallback or REST publish API.</td>
+<td>Private multipart uploads, <a href="cloud.html">S3 multipart writes, streamed downloads and temporary URLs</a>, WebSocket text channels, broker fanout, presence and Pusher protocol 7, separate applications, client events, user termination and signed REST publishing</td>
+<td>In-memory object reads stop at 2 MiB. Streaming uses private storage. No encrypted channels or polling fallback.</td>
 </tr>
 <tr>
 <td><a href="services.html">Notifications and AI</a></td>
-<td>SMTP, Postmark, Resend, mail transport failover, Slack and SMS endpoints, recipient-scoped inbox controls, native HTTP, OpenAI, Anthropic, Gemini, Groq, DeepSeek and Mistral text streams, explicit failover for prompts, structured results, embeddings and bounded allowlisted tool calls</td>
-<td>No complete vendor catalog or multimedia SDK. Provider behavior and external delivery require separate verification.</td>
+<td>SMTP, Postmark, Resend, <a href="services.html#full-mail-messages">multipart mail and attachments</a>, mail transport failover, Slack and SMS endpoints, recipient-scoped inbox controls, native HTTP, OpenAI, Anthropic, Gemini, Groq, DeepSeek and Mistral text streams, explicit failover for prompts, <a href="services.html#classification-and-vector-search">classification and vector search</a>, <a href="services.html#images-speech-and-transcription">images, speech and transcription</a> and bounded allowlisted tool calls</td>
+<td>Media uses OpenAI. Vector ranking scans a bounded set. Provider behavior and external delivery require separate verification.</td>
 </tr>
 <tr>
 <td><a href="testing.html">Testing</a> and <a href="utilities.html">utilities</a></td>
 <td>Isolated parallel suites, browser tests, route, <a href="testing.html#source-coverage">line and branch coverage</a>, JSON and LCOV reports, named sessions, form submissions, cookie, HTML, JSON and database assertions, multipart fixtures, service fakes, clock control, deterministic lottery draws, dates and factories</td>
-<td>Source reports count Vela statement lines and the outcomes of if, else if and while. They omit the native runtime, short-circuit operands and error propagation edges. Clock fakes cover app helpers. External servers, OS clocks and independent processes keep real time.</td>
+<td>App source coverage uses the matching compiler sources. Add <code>--all-branches</code> to count for loops, short-circuit decisions and error propagation. Native runtime code is outside the report. Clock fakes cover app helpers. External servers, OS clocks and independent processes keep real time.</td>
 </tr>
 </tbody></table></div>
 <h2 id="find-a-working-example" tabindex="-1"><a href="#find-a-working-example">Find a working example</a></h2>
@@ -189,7 +189,7 @@
 <tr>
 <td>Install a package</td>
 <td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/registry/reading/reading.vel">Reading time</a></td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_provider_remote.py">HTTPS integrity, locking and restoration</a></td>
+<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_provider_remote.py">Private HTTPS, cache integrity, locking and offline restoration</a></td>
 </tr>
 <tr>
 <td>Count executed code</td>
@@ -199,7 +199,7 @@
 <tr>
 <td>Defer a response</td>
 <td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/handlers.vel">Registered handlers</a></td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_async_handlers.py">Cancellation, disconnection and timeouts</a></td>
+<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_async_handlers.py">Cancellation, disconnection and timeouts</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_futures.py">provider failures and deadlines</a></td>
 </tr>
 <tr>
 <td>Route an HTTP request</td>
@@ -234,12 +234,12 @@
 <tr>
 <td>Run a background task</td>
 <td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/jobs.vel">Jobs</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/workflow.vel">workflows</a> and <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/events.vel">events</a></td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_services_distributed.py">Distributed leases and scheduling</a></td>
+<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_services_distributed.py">Distributed leases and scheduling</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_redis_cluster.py">cluster routing</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_sqs.py">SQS</a></td>
 </tr>
 <tr>
 <td>Connect a service</td>
 <td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/cloud.vel">Cloud storage</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/httpClient.vel">HTTP</a> and <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/aiTools.vel">model tools</a></td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_cloud.py">Object transfers</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_services_http.py">provider requests</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_services_ai.py">model streams</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_mail_http.py">mail APIs</a></td>
+<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_cloud.py">Object transfers</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_cloud_stream.py">private downloads</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_cloud_urls.py">signed URLs</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_pusher.py">channel events</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_services_http.py">provider requests</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_services_ai.py">model streams</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_ai_data.py">model data</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_services_media.py">media</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_mail_http.py">mail APIs</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_mail_messages.py">multipart mail</a></td>
 </tr>
 <tr>
 <td>Inspect a release</td>
@@ -254,7 +254,7 @@
 <li>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_release.py">release tests</a> use a private socket, check duplicate supervisors and restarts, verify release selection and rollback, exercise standalone commands, check service plans for both platforms and verify production cookies. With <code>VELA_TEST_CADDY</code> set to the absolute path of a Caddy executable, a temporary loopback proxy uses a short-lived test certificate. No system trust changes are needed.</li>
 <li>Set <code>VELA_WEB_TEST_SERVERS=1</code>, <code>VELA_TEST_PGBIN</code> and <code>VELA_TEST_MYSQL_HOME</code> as described in the <a href="database.html">database guide</a> for private database processes. The <a href="services.html">services tests</a> and <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_broker.py">broker tests</a> use <code>VELA_TEST_REDIS_SERVER</code> for a TLS-enabled Redis executable.</li>
 <li><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_application.py">Typed application tests</a> use the workspace compiler by default. The <a href="frontend.html">frontend guide</a> describes the optional browser and client interoperability checks.</li>
-<li>OAuth, mail, S3, Meilisearch, OTLP, Slack, SMS and model providers use isolated local fixtures. Their real accounts, quotas, vendor changes, production DNS and remote TLS policies need verification in the deployment environment.</li>
+<li>OAuth, mail, S3, SQS, search services, OTLP, Slack, SMS and model providers use isolated local fixtures. Their real accounts, quotas, vendor changes, production DNS and remote TLS policies need verification in the deployment environment.</li>
 </ul>
 
 <nav class="turn" aria-label="Adjacent guides"><a href="snapshots.html">← SQLite recovery</a><a href="../../web/">Vela Web →</a></nav></main>

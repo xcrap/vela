@@ -158,6 +158,45 @@ payload = <span class="string">&quot;{\&quot;title\&quot;:&quot;</span> + json.<
     <span class="keyword">return</span> <span class="call">success</span>(web.<span class="call">html</span>(<span class="number">200</span>, <span class="string">&quot;&lt;h2&gt;&quot;</span> + <span class="call">escapeHtml</span>(title) + <span class="string">&quot;&lt;/h2&gt;&quot;</span>))
 }</code></pre></div>
 <p>The child inherits the application environment. It has no client socket, request headers, cookies, session or scoped services. Authenticate the caller and authorize each operation before dispatch. Include only the data the handler needs. Set response headers in the original worker. Middleware runs there before the child starts, so it cannot inspect the final body. Keep stdout free for the response. Return HTML, JSON, a local redirect or an empty response. Nested process batches, WebSockets and streaming are unavailable in the child.</p>
+<h3 id="await-vela-providers" tabindex="-1"><a href="#await-vela-providers">Await Vela providers</a></h3>
+<p>A report can run an independent query while the HTTP worker serves other requests. After checking access to the report, return <code>tasks.respond(&quot;report&quot;, &quot;{}&quot;, &quot;&quot;, 3000)</code> from the route. Add these imports and a top-level provider to <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/handlers.vel">handlers.vel</a>.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> futures
+<span class="keyword">import</span> sqlite
+
+<span class="keyword">fn</span> <span class="call">total</span>(db: string) -&gt; Result {
+    <span class="keyword">return</span> sqlite.<span class="call">query</span>(db, <span class="string">&quot;SELECT COUNT(*) AS n FROM notes&quot;</span>)
+}</code></pre></div>
+<p>Inside <code>run</code>, add this branch before the unknown-handler error.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">if</span> name == <span class="string">&quot;report&quot;</span> {
+    rows = futures.<span class="call">await</span>(total, database, <span class="number">1500</span>)?
+    <span class="keyword">return</span> <span class="call">success</span>(web.<span class="call">data</span>(<span class="number">200</span>, rows))
+}</code></pre></div>
+<p><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/futures.vel">The futures module</a> uses Vela&#39;s reactor. Pass a named function with signature <code>fn(string) -&gt; Result</code>. Open connections inside the provider. The input and result each have a 64 KiB limit. Keep the final HTTP response within the handler limit too.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Call</th>
+<th scope="col">Behavior</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>futures.await(total, database, 1500)?</code></td>
+<td>Wait for one result in the isolated handler.</td>
+</tr>
+<tr>
+<td><code>futures.both(a, x, b, y, 1500)?</code></td>
+<td>Start two providers. Read <code>.left</code> and <code>.right</code> in argument order. Either error stops the pair.</td>
+</tr>
+<tr>
+<td><code>futures.race(a, x, b, y, 1500)?</code></td>
+<td>Take the first success and stop remaining work. Two failures return the last error.</td>
+</tr>
+<tr>
+<td><code>futures.map(a, inputs, mut output, 4, 1500)?</code></td>
+<td>Pass up to 64 strings with 1–16 concurrent jobs. Append the results in order only when the entire batch succeeds.</td>
+</tr>
+</tbody></table></div>
+<p>The last argument gives the whole operation 1–30,000 milliseconds. The original handler deadline still applies. These calls require a <code>tasks.respond</code> handler. A provider cannot start another group. A timeout or a lost client can stop unfinished work, but any committed changes remain. See the <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_futures.py">provider and crash tests</a>.</p>
 <h3 id="cancel-an-active-handler" tabindex="-1"><a href="#cancel-an-active-handler">Cancel an active handler</a></h3>
 <p>For cancellable work, issue a ticket from a separate authenticated endpoint. Return the token over HTTPS to the authorized caller and send it back in a POST body when starting or cancelling the operation. Enforce the same authorization and browser CSRF checks on all three endpoints. A ticket is a bearer capability. Keep it out of URLs and logs.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>token = tasks.<span class="call">ticket</span>()

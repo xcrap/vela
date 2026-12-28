@@ -101,7 +101,7 @@
 </details>
 </nav>
 <main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.6.0-dev</p><h1>Private S3-compatible file storage</h1>
-<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/cloud.vel">cloud module</a> supports private objects and multipart uploads with a path-style S3 API. Configure a pre-existing bucket, keep it private and grant the app only the permissions it needs. Each request is synchronous and signed with AWS Signature Version 4 using CommonCrypto on macOS and OpenSSL on Linux. Single-request object reads and writes are limited to 2 MiB. Multipart writes accept up to 8 MiB per part.</p>
+<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/cloud.vel">cloud module</a> supports private objects and multipart uploads with a path-style S3 API. Configure a pre-existing bucket, keep it private and grant the app only the permissions it needs. Each request is synchronous and signed with AWS Signature Version 4 using CommonCrypto on macOS and OpenSSL on Linux. In-memory object reads and writes are limited to 2 MiB. A <a href="#download-large-objects-to-private-storage">streaming download</a> can exceed this limit. Multipart writes accept up to 8 MiB per part.</p>
 <p>Set these variables in the server process environment. The adapter does not search local credential files or contact a metadata service.</p>
 <div class="table" tabindex="0"><table>
 <thead>
@@ -130,8 +130,12 @@
 <td><code>VELA_S3_SESSION_TOKEN</code></td>
 <td>Security token when using temporary credentials</td>
 </tr>
+<tr>
+<td><code>VELA_S3_CA</code></td>
+<td>Optional absolute path to a PEM CA bundle for a private HTTPS endpoint</td>
+</tr>
 </tbody></table></div>
-<p>Use the correct regional endpoint. Redirects and HTTP proxies are disabled. The adapter verifies the HTTPS peer and hostname, permits 1.5 seconds to connect and allows 4 seconds for a single-object operation or 30 seconds for an individual multipart operation. Only <code>VELA_ENV=testing</code> permits plain HTTP, restricted to an explicit <code>http://127.0.0.1:PORT</code> endpoint.</p>
+<p>Use the correct regional endpoint. Redirects and HTTP proxies are disabled. The adapter verifies the HTTPS peer and hostname, permits 1.5 seconds to connect and allows 4 seconds for an in-memory operation or 30 seconds for a streaming download or individual multipart operation. Only <code>VELA_ENV=testing</code> permits plain HTTP, restricted to an explicit <code>http://127.0.0.1:PORT</code> endpoint.</p>
 <h2 id="application-code" tabindex="-1"><a href="#application-code">Application code</a></h2>
 <p>Choose the object key after checking authorization. A key may have up to 1,024 ASCII characters. Separate nonempty path segments with slashes. Use letters, digits, dot, underscore, hyphen or tilde. A segment cannot be <code>.</code> or <code>..</code>. Never use the original upload filename as the storage key. Saving to an existing key replaces its contents.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> cloud
@@ -181,6 +185,45 @@
 </tr>
 </tbody></table></div>
 <p>Except for <code>download</code>, these operations return a Vela <code>Result</code>. Propagate errors using <code>?</code> or inspect <code>.ok</code>. The module has no public URL, ACL, bucket management or credential refresh API.</p>
+<h2 id="metadata-and-temporary-urls" tabindex="-1"><a href="#metadata-and-temporary-urls">Metadata and temporary URLs</a></h2>
+<p><code>cloud.metadata(key)</code> makes one signed <a href="https://docs.aws.amazon.com/AmazonS3/latest/API/API_HeadObject.html">HEAD request</a>. The returned JSON contains the object <code>size</code> in bytes. When the provider includes them, it also contains <code>content_type</code> without parameters, <code>last_modified</code> as Unix seconds and the opaque <code>etag</code>. The convenience calls <code>cloud.size(key)</code>, <code>cloud.mimeType(key)</code> and <code>cloud.lastModified(key)</code> each make their own request and return the selected value as text. A missing attribute causes that call to fail.</p>
+<p>Use a <a href="https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sigv4-query-string-auth.html">presigned URL</a> to let a browser transfer bytes directly to or from the configured bucket. The signer runs locally, without checking whether the object exists. Choose the key and permission after authenticating the caller.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> cloud
+
+<span class="keyword">fn</span> <span class="call">invoice</span>(owner: string) -&gt; Result {
+    key = <span class="string">&quot;invoices/&quot;</span> + owner + <span class="string">&quot;/latest.pdf&quot;</span>
+    <span class="keyword">return</span> cloud.<span class="call">temporaryDownloadUrl</span>(key, <span class="string">&quot;Invoice.pdf&quot;</span>, <span class="string">&quot;application/pdf&quot;</span>, <span class="number">300</span>)
+}
+
+<span class="keyword">fn</span> <span class="call">uploadPhoto</span>(key: string) -&gt; Result {
+    <span class="keyword">return</span> cloud.<span class="call">temporaryUploadUrlWithType</span>(key, <span class="string">&quot;image/jpeg&quot;</span>, <span class="number">300</span>)
+}</code></pre></div>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Call</th>
+<th scope="col">Successful result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>temporaryUrl(key, seconds)</code></td>
+<td>Signed GET URL</td>
+</tr>
+<tr>
+<td><code>temporaryDownloadUrl(key, filename, media, seconds)</code></td>
+<td>Signed GET URL with an attachment name and response type</td>
+</tr>
+<tr>
+<td><code>temporaryUploadUrl(key, seconds)</code></td>
+<td>JSON containing a signed PUT <code>url</code> and an empty <code>headers</code> object</td>
+</tr>
+<tr>
+<td><code>temporaryUploadUrlWithType(key, media, seconds)</code></td>
+<td>JSON containing a signed PUT <code>url</code> and the required <code>Content-Type</code> in <code>headers</code></td>
+</tr>
+</tbody></table></div>
+<p>For uploads, send the file bytes as the PUT body with the returned headers. Configure bucket CORS for the browser origin. A media type constrains the signed header only. Validate the received object before trusting its contents. Use a fresh private key for each authorized upload to avoid overwriting an existing file.</p>
+<p>Lifetimes range from one second to seven days. Temporary credentials may expire sooner. Treat the URL as a bearer credential. Anyone who obtains it can repeat the operation until expiration, so avoid logging it. Choose simple ASCII attachment names up to 200 characters. Media types use <code>type/subtype</code> without parameters.</p>
 <h2 id="upload-a-large-object-in-parts" tabindex="-1"><a href="#upload-a-large-object-in-parts">Upload a large object in parts</a></h2>
 <p>Use the <a href="https://docs.aws.amazon.com/AmazonS3/latest/API/API_CreateMultipartUpload.html">multipart upload API</a> when a complete object would exceed the single-write limit. A job or command can produce one bounded buffer at a time. This API works with S3 object parts. Browser form uploads through <code>cloud.save</code> still have the incoming HTTP size limit.</p>
 <div class="table" tabindex="0"><table>
@@ -218,13 +261,31 @@
 <p>For longer transfers, persist each receipt after uploading the part. Keep the ID and receipts in trusted application storage. Authorize every retry, completion and cancellation against the stored owner. Resending a <a href="https://docs.aws.amazon.com/AmazonS3/latest/API/API_UploadPart.html">part number</a> replaces that part. Retain the latest receipt for each number. This adapter accepts consecutive numbers from 1 through 10,000, a manifest up to 4 MiB and <a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html">at least 5 MiB for each nonfinal part</a>. The adapter accepts quoted ASCII ETags from the S3 response. Treat them as opaque.</p>
 <p><a href="https://docs.aws.amazon.com/AmazonS3/latest/API/API_CompleteMultipartUpload.html">Completion</a> can return an error document even with HTTP 200. Vela checks the XML result type, bucket, key and ETag. Initiation and completion accept flat UTF-8 XML up to 128 KiB. DTDs, external entities, nested results and duplicate fields are rejected. The adapter verifies the response without following redirects.</p>
 <p>S3 may take longer than the adapter deadline to finalize an upload. A timeout can leave the outcome unknown. Check the provider before retrying or canceling. For abandoned uploads, stop sending parts and <a href="https://docs.aws.amazon.com/AmazonS3/latest/API/API_AbortMultipartUpload.html">abort the upload</a>. Configure a bucket lifecycle rule to clean up incomplete uploads if the job is interrupted. The module does not automatically retry transfers or list previously uploaded parts.</p>
-<p><code>cloud.exists</code> and <code>cloud.delete</code> work with completed large objects. <code>cloud.get</code>, <code>cloud.fetch</code> and <code>cloud.download</code> retain the 2 MiB read limit. Serve larger downloads through an authorized application with streaming or range support.</p>
+<p><code>cloud.exists</code> and <code>cloud.delete</code> work with completed large objects. <code>cloud.get</code>, <code>cloud.fetch</code> and <code>cloud.download</code> retain the 2 MiB read limit. For larger files, stage the object privately before serving it.</p>
+<h2 id="download-large-objects-to-private-storage" tabindex="-1"><a href="#download-large-objects-to-private-storage">Download large objects to private storage</a></h2>
+<p>Use <code>cloud.downloadTo(database, owner, key, maxBytes)</code> in a job to fetch a <a href="https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html">signed object</a> without buffering it in memory. Pass the database path provided to the job and a trusted owner ID. Choose a positive limit that fits the private disk quota. The transfer requires HTTP 200 and a matching Content-Length. A redirect, partial response, size violation or interrupted transfer does not publish an incomplete file.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> cloud
+<span class="keyword">import</span> web
+
+<span class="keyword">fn</span> <span class="call">fetchArchive</span>(database: string, owner: string) -&gt; Result {
+    <span class="keyword">return</span> cloud.<span class="call">downloadTo</span>(database, owner, <span class="string">&quot;archive/&quot;</span> + owner + <span class="string">&quot;/export.zip&quot;</span>, <span class="number">104857600</span>)
+}
+
+<span class="keyword">fn</span> <span class="call">downloadArchive</span>(owner: string, file: string) -&gt; web.Response {
+    <span class="keyword">return</span> cloud.<span class="call">streamFile</span>(owner, file)
+}</code></pre></div>
+<p>The first call returns a generated private file ID. Save that value with the owner&#39;s record. In a separate authenticated route, verify ownership before sending the attachment. The second call streams the file in chunks of at most 64 KiB with acknowledgement from the HTTP supervisor. It returns 404 for a missing file. The ordinary <a href="deployment.html#worker-lifecycle">worker deadline</a> still applies. Use <code>storage.storedFiles(owner)</code> to list imports and <code>storage.delete(owner, file)</code> after use.</p>
+<p>Files live under <code>uploads/{owner}</code> beside the application database. The adapter stages privately in <code>.incoming</code>, flushes completed bytes and creates the final name with an exclusive hard link. The local filesystem must support hard links and advisory locks. If a worker dies during transfer, the next import for that owner removes abandoned partials and leaves active downloads alone. A restart downloads the object from the beginning. A crash after publication can leave a complete file without an application record. Reconcile such files against your owner records.</p>
 <h2 id="tests" tabindex="-1"><a href="#tests">Tests</a></h2>
 <p>Run <code>python3 packages/vela-web/test_cloud.py -v</code> from the repository root. The test starts an isolated loopback endpoint with synthetic credentials and checks signed methods and query strings, part contents, completion XML, cancellation, provider failures, redirect refusal and size limits. It requires no cloud account.</p>
+<p>Run <code>python3 packages/vela-web/test_cloud_stream.py -v</code> for <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_cloud_stream.py">streaming storage tests</a>. The local TLS fixture exercises a binary transfer over 2 MiB, missing and truncated objects, certificate validation, concurrent imports, symlink rejection and recovery after killing a downloading process.</p>
+<p>Run <code>python3 packages/vela-web/test_cloud_urls.py -v</code> for <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_cloud_urls.py">metadata and temporary link tests</a>. The tests recalculate GET and PUT signatures from the emitted URLs, check optional session credentials and request metadata for an object larger than 4 GiB.</p>
 
 <nav class="turn" aria-label="Adjacent guides"><a href="services.html">← Jobs and workflows</a><a href="utilities.html">Dates and strings →</a></nav></main>
 <aside><p>On this page</p><a href="#application-code">Application code</a>
+<a href="#metadata-and-temporary-urls">Metadata and temporary URLs</a>
 <a href="#upload-a-large-object-in-parts">Upload a large object in parts</a>
+<a href="#download-large-objects-to-private-storage">Download large objects to private storage</a>
 <a href="#tests">Tests</a>
 <a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-web/docs/cloud.md">View on GitHub ↗</a></aside>
 </div>

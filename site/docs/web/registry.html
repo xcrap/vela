@@ -111,9 +111,9 @@ pin=a6e0e5e8cc0ac3db2e344df22e077aa0f3c818670771c1174b3273c3e8000637
 ./vela web package:search &quot;$index&quot; --sha256 &quot;$pin&quot;</code></pre></div>
 <p>Look for <code>reading 1.0.0</code>. The pin is a SHA-256 digest of the published index. For a real dependency, review the source and obtain this digest through a channel you trust. A digest identifies specific bytes. It cannot tell you whether code is safe to run.</p>
 <h2 id="install-and-verify" tabindex="-1"><a href="#install-and-verify">Install and verify</a></h2>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web package:add &quot;$app&quot; &quot;$index&quot; --sha256 &quot;$pin&quot; --provider reading --version 1.0.0
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web package:add &quot;$app&quot; &quot;$index&quot; --sha256 &quot;$pin&quot; --provider reading --version 1.0.0 --cache &quot;$app-packages&quot;
 ./vela web package:verify &quot;$app&quot;</code></pre></div>
-<p>Check the changes in <code>reading.vel</code>, <code>providers.vel</code>, <code>providers.json</code> and <code>providers.lock</code>. The verification step runs offline. Keep the files together in version control.</p>
+<p>Check the changes in <code>reading.vel</code>, <code>providers.vel</code>, <code>providers.json</code> and <code>providers.lock</code>. The installer creates a sibling cache for this app. The verification step runs offline. Keep the files together in version control.</p>
 <h2 id="use-the-module" tabindex="-1"><a href="#use-the-module">Use the module</a></h2>
 <p>In <code>main.vel</code>, add <code>import reading</code> alongside the imports. Inside <code>dispatch</code>, insert this route immediately after <code>r = router.start(request)</code>.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>r = router.<span class="call">get</span>(r, <span class="string">&quot;/reading/{title}&quot;</span>)
@@ -133,10 +133,10 @@ JSON
 ./vela web suite &quot;$app&quot; --jobs 2 --source-file reading.vel --source-coverage .build/reading.json</code></pre></div>
 <p>The <a href="testing.html#source-coverage">source report</a> shows which statements and conditions ran inside the package. Choose a fresh output path on each run.</p>
 <h2 id="restore-a-missing-file" tabindex="-1"><a href="#restore-a-missing-file">Restore a missing file</a></h2>
-<p>If the installed module goes missing, recover the original bundle from its locked digest. This command leaves modified files alone and refuses a different source URL.</p>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web package:restore &quot;$app&quot; &quot;$index&quot; --provider reading
+<p>If the installed module goes missing, recover the original bundle from the local cache using its locked digest. This command leaves modified files alone and refuses a different source URL.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web package:restore &quot;$app&quot; &quot;$index&quot; --provider reading --cache &quot;$app-packages&quot; --offline
 ./vela web package:verify &quot;$app&quot;</code></pre></div>
-<p>See <a href="providers.html#publish-an-https-catalog">publishing an HTTPS catalog</a> for the upload order, trusted origins, private certificate authorities and version updates.</p>
+<p>If the object is missing from the cache, remove <code>--offline</code> to fetch it again. See <a href="providers.html#private-catalogs-and-offline-installs">private catalogs and offline installs</a> for cache handling and <a href="providers.html#publish-an-https-catalog">publishing an HTTPS catalog</a> for the upload order, trusted origins, private certificate authorities and version updates.</p>
 
 <nav class="turn" aria-label="Adjacent guides"><a href="providers.html">← Providers and services</a><a href="http.html">HTTP and views →</a></nav></main>
 <aside><p>On this page</p><a href="#check-the-catalog">Check the catalog</a>

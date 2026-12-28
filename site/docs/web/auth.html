@@ -354,7 +354,7 @@ authCookies.<span class="call">forget</span>(<span class="string">&quot;theme&qu
 <p>Confirmation, regeneration and removal revoke all other sessions, personal tokens and pending challenges for the account. Each rotates the current session. Password rechecks and code checks have separate limits of five unsuccessful attempts per minute per account. A password reset alone cannot bypass an active second factor.</p>
 <p>The implementation follows <a href="https://www.rfc-editor.org/rfc/rfc6238.html">RFC 6238</a> and <a href="https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html">OWASP guidance on authenticator secrets</a>. CommonCrypto on macOS and OpenSSL on Linux compute six digits with HMAC-SHA1 at 30-second intervals and protect the random seed with RFC 3394 AES-256 key wrap. QR generation uses Core Image on macOS or libqrencode and libpng on Linux. No secret is sent to an image service. Each user has a separate wrapping key. The server accepts one adjacent time step on either side and rejects previously accepted steps. Keep the server clock synchronized. See also <a href="https://laravel.com/rust/docs/two-factor-authentication">Laravel Rust two-factor authentication</a>.</p>
 <h2 id="provider-sign-in" tabindex="-1"><a href="#provider-sign-in">Provider sign-in</a></h2>
-<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/authProviders.vel">provider routes</a> support <code>google</code>, <code>github</code>, <code>microsoft</code>, <code>gitlab</code>, <code>discord</code>, <code>linkedin</code> and <code>custom</code>. Register the exact callback URI at your provider. For example, use <code>https://notes.example.org/auth/oauth/github/callback</code> for a deployment with origin <code>https://notes.example.org</code>. Set <code>VELA_OAUTH_GITHUB_CLIENT_ID</code> and <code>VELA_OAUTH_GITHUB_CLIENT_SECRET</code> on the server. Substitute the uppercase provider name for other providers. A missing configuration disables that provider.</p>
+<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/authProviders.vel">provider routes</a> support <code>google</code>, <code>github</code>, <code>github_enterprise</code>, <code>microsoft</code>, <code>gitlab</code>, <code>bitbucket</code>, <code>discord</code>, <code>linkedin</code> and <code>custom</code>. Register the exact callback URI at your provider. For example, use <code>https://notes.example.org/auth/oauth/github/callback</code> for a deployment with origin <code>https://notes.example.org</code>. Set <code>VELA_OAUTH_GITHUB_CLIENT_ID</code> and <code>VELA_OAUTH_GITHUB_CLIENT_SECRET</code> on the server. Substitute the uppercase provider name for other providers, such as <code>VELA_OAUTH_GITHUB_ENTERPRISE_CLIENT_ID</code>. A missing configuration disables that provider.</p>
 <div class="table" tabindex="0"><table>
 <thead>
 <tr>
@@ -363,6 +363,7 @@ authCookies.<span class="call">forget</span>(<span class="string">&quot;theme&qu
 <th scope="col">Subject type</th>
 <th scope="col">Scope</th>
 <th scope="col">PKCE</th>
+<th scope="col"><a href="#map-identities-by-verified-email">Verified address</a></th>
 </tr>
 </thead>
 <tbody><tr>
@@ -371,6 +372,7 @@ authCookies.<span class="call">forget</span>(<span class="string">&quot;theme&qu
 <td>String</td>
 <td><code>openid profile</code></td>
 <td>S256</td>
+<td>UserInfo <code>email</code> with <code>email_verified</code></td>
 </tr>
 <tr>
 <td><a href="https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps">GitHub</a></td>
@@ -378,6 +380,15 @@ authCookies.<span class="call">forget</span>(<span class="string">&quot;theme&qu
 <td>Positive integer</td>
 <td><code>read:user</code></td>
 <td>S256</td>
+<td>Primary <a href="https://docs.github.com/en/rest/users/emails"><code>/user/emails</code></a> entry with <code>verified</code></td>
+</tr>
+<tr>
+<td><a href="#github-enterprise">GitHub Enterprise</a></td>
+<td>User <code>id</code> from the configured API</td>
+<td>Positive integer</td>
+<td><code>read:user</code></td>
+<td>S256</td>
+<td>Same as GitHub</td>
 </tr>
 <tr>
 <td><a href="https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow">Microsoft</a></td>
@@ -385,6 +396,7 @@ authCookies.<span class="call">forget</span>(<span class="string">&quot;theme&qu
 <td>String</td>
 <td><code>User.Read</code></td>
 <td>S256</td>
+<td>Unsupported</td>
 </tr>
 <tr>
 <td><a href="https://docs.gitlab.com/api/oauth2/">GitLab</a></td>
@@ -392,6 +404,15 @@ authCookies.<span class="call">forget</span>(<span class="string">&quot;theme&qu
 <td>Positive integer</td>
 <td><code>read_user</code></td>
 <td>S256</td>
+<td>Unsupported</td>
+</tr>
+<tr>
+<td><a href="https://developer.atlassian.com/cloud/bitbucket/oauth-2/">Bitbucket</a></td>
+<td><a href="https://developer.atlassian.com/cloud/bitbucket/rest/api-group-users/">Current user</a> <code>uuid</code></td>
+<td>Braced lowercase UUID string</td>
+<td><code>account</code></td>
+<td>S256</td>
+<td>Primary <code>/2.0/user/emails</code> entry with <code>is_confirmed</code></td>
 </tr>
 <tr>
 <td><a href="https://discord.com/developers/docs/topics/oauth2">Discord</a></td>
@@ -399,6 +420,7 @@ authCookies.<span class="call">forget</span>(<span class="string">&quot;theme&qu
 <td>Decimal snowflake string</td>
 <td><code>identify</code></td>
 <td>S256</td>
+<td><code>email</code> with <code>verified</code></td>
 </tr>
 <tr>
 <td><a href="https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2">LinkedIn</a></td>
@@ -406,18 +428,21 @@ authCookies.<span class="call">forget</span>(<span class="string">&quot;theme&qu
 <td>String</td>
 <td><code>openid profile</code></td>
 <td>None</td>
+<td>UserInfo <code>email</code> with <code>email_verified</code></td>
 </tr>
 <tr>
-<td>Custom</td>
-<td>UserInfo <code>sub</code></td>
+<td>Custom and named</td>
+<td>UserInfo <code>sub</code> or the configured field</td>
 <td>String</td>
 <td><code>openid profile</code></td>
 <td>S256</td>
+<td><code>email</code> with <code>email_verified</code></td>
 </tr>
 </tbody></table></div>
-<p>Each built-in provider accepts only the JSON type listed for its subject. A GitLab <code>&quot;42&quot;</code> or a Discord numeric <code>42</code> fails with 502 rather than matching a linked <code>42</code>. Integer IDs must be JSON integers from 1 to 2<sup>53</sup> − 1 and are stored as decimal text. Snowflakes are decimal strings without a leading zero. LinkedIn&#39;s web authorization code flow doesn&#39;t offer PKCE, so the one-time state and the client secret in the token request bind its callback. The built-in endpoints are fixed. Setting <code>VELA_OAUTH_GITLAB_URL</code> or another built-in provider&#39;s URL disables that provider. Only <code>VELA_ENV=testing</code> accepts a loopback HTTP origin, which keeps the vendor&#39;s paths, scope and subject type. For self-managed GitLab, use a named provider as described below.</p>
+<p>Each built-in provider accepts only the JSON type listed for its subject. A GitLab <code>&quot;42&quot;</code> or a Discord numeric <code>42</code> fails with 502 rather than matching a linked <code>42</code>. Integer IDs must be JSON integers from 1 to 2<sup>53</sup> − 1 and are stored as decimal text. Snowflakes are decimal strings without a leading zero. Bitbucket UUIDs keep their braces and lowercase hex digits. LinkedIn&#39;s web authorization code flow doesn&#39;t offer PKCE, so the one-time state and the client secret in the token request bind its callback. Bitbucket receives client credentials through HTTP Basic authentication. The other built-in providers receive them in the token request body. The built-in endpoints are fixed. Setting <code>VELA_OAUTH_GITLAB_URL</code> or another pinned provider&#39;s URL disables that provider. Only <code>VELA_ENV=testing</code> accepts a loopback origin, either <code>http://127.0.0.1:PORT</code> or <code>https://127.0.0.1:PORT</code>. The vendor&#39;s paths, scope and subject type still apply. For self-managed GitLab, use a named provider as described below.</p>
+<p>Each provider keeps its own subject namespace. The same ID from github.com, a GitHub Enterprise server, GitLab or another OpenID issuer never matches a link made through a different one.</p>
 <p>The browser shows only configured providers. Choose <strong>Connect</strong> on the security page, confirm the account password and continue to the provider. On the next visit, use the same provider from the sign-in page. HTML callbacks redirect to the account, second-factor challenge or registration form. JSON clients receive the callback status directly.</p>
-<p>For a custom provider, set <code>VELA_OAUTH_CUSTOM_URL</code> to a trusted HTTPS origin without a trailing slash. It must support <code>/authorize</code>, <code>/token</code> and <code>/userinfo</code>, PKCE S256, client credentials in the token request body and JSON bearer token responses. Only <code>VELA_ENV=testing</code> permits a loopback HTTP provider.</p>
+<p>For a custom provider, set <code>VELA_OAUTH_CUSTOM_URL</code> to a trusted HTTPS origin without a trailing slash. It must support <code>/authorize</code>, <code>/token</code> and <code>/userinfo</code>, PKCE S256 and JSON bearer token responses. Client credentials go in the token request body. Set <code>VELA_OAUTH_CUSTOM_TOKEN_AUTH=client_secret_basic</code> to send them with HTTP Basic authentication instead. Only <code>VELA_ENV=testing</code> permits a loopback HTTP provider. For endpoints on separate paths or hosts, use <a href="#openid-connect-with-explicit-endpoints">explicit OpenID endpoints</a>.</p>
 <p>To add named providers, list lowercase identifiers such as <code>campus,partner</code> in <code>VELA_OAUTH_PROVIDERS</code>. Each has a separate trusted origin, client credentials, callback and subject namespace. The following example changes the default endpoint paths and profile field. Supply <code>VELA_OAUTH_CAMPUS_CLIENT_ID</code> and <code>VELA_OAUTH_CAMPUS_CLIENT_SECRET</code> privately.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>export VELA_OAUTH_PROVIDERS=campus
 export VELA_OAUTH_CAMPUS_URL=https://identity.example.org
@@ -426,15 +451,42 @@ export VELA_OAUTH_CAMPUS_TOKEN_PATH=/v2/oauth/token
 export VELA_OAUTH_CAMPUS_PROFILE_PATH=/profile/me
 export VELA_OAUTH_CAMPUS_SUBJECT=uid
 export VELA_OAUTH_CAMPUS_SCOPE=profile:read</code></pre></div>
-<p>The profile field must hold a stable nonempty ASCII identifier. Never use an email or display name for this field. Paths stay on the configured origin. No client input chooses the host.</p>
-<p>Listing <code>gitlab</code>, <code>discord</code> or <code>linkedin</code> in <code>VELA_OAUTH_PROVIDERS</code> keeps the named configuration in place of the built-in provider. It reads that provider&#39;s URL, path, subject and scope settings, and existing links keep the <code>gitlab:https://gitlab.example.org</code> namespace. Remove the name from the list to use the built-in provider. Built-in identities use a separate namespace, so link the account again.</p>
+<p>The profile field must hold a stable nonempty ASCII identifier. Never use a display name for this field. An address claim would skip the provider&#39;s verification flag, so setting <code>_SUBJECT</code> to <code>email</code>, <code>mail</code>, <code>email_address</code>, <code>emailaddress</code>, <code>upn</code>, <code>preferred_username</code> or <code>unique_name</code> in any letter case disables the provider. To key links on an address, use <a href="#map-identities-by-verified-email">verified email mapping</a>. Paths stay on the configured origin. No client input chooses the host.</p>
+<p>Listing <code>gitlab</code>, <code>discord</code>, <code>linkedin</code>, <code>bitbucket</code> or <code>github_enterprise</code> in <code>VELA_OAUTH_PROVIDERS</code> keeps the named configuration in place of the built-in provider. It reads that provider&#39;s URL, path, subject and scope settings, and existing links keep the <code>gitlab:https://gitlab.example.org</code> namespace. Remove the name from the list to use the built-in provider. Built-in identities use a separate namespace, so link the account again.</p>
+<h3 id="github-enterprise" tabindex="-1"><a href="#github-enterprise">GitHub Enterprise</a></h3>
+<p>Set <code>VELA_OAUTH_GITHUB_ENTERPRISE_URL</code> to the HTTPS origin of a GitHub Enterprise Server, such as <code>https://github.example.org</code>. Browsers go to <code>/login/oauth/authorize</code> and codes are exchanged at <code>/login/oauth/access_token</code> on that origin. The server reads the account from <code>/api/v3/user</code>. For GitHub Enterprise Cloud with data residency, also set <code>VELA_OAUTH_GITHUB_ENTERPRISE_API_URL</code> to the API origin, such as <code>https://api.octocorp.ghe.com</code>. Register the callback <code>https://notes.example.org/auth/oauth/github_enterprise/callback</code>.</p>
+<p>Account IDs are scoped to the API that returned them. Links are stored as <code>github:https://github.example.org/api/v3</code>, separate from github.com&#39;s <code>github</code> and from other enterprises. Changing the effective API URL starts a new namespace and requires relinking. With a fixed API URL, changing only the web origin preserves links. A plain HTTP origin or an API URL with a query, fragment or dot segment disables the provider.</p>
+<h3 id="openid-connect-with-explicit-endpoints" tabindex="-1"><a href="#openid-connect-with-explicit-endpoints">OpenID Connect with explicit endpoints</a></h3>
+<p>Many OpenID providers split their endpoints across paths or hosts. Instead of <code>_URL</code>, name the issuer and each trusted endpoint. Copy the values from the issuer&#39;s <code>/.well-known/openid-configuration</code>. The server never fetches discovery documents and never follows redirects.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>export VELA_OAUTH_PROVIDERS=workforce
+export VELA_OAUTH_WORKFORCE_ISSUER=https://login.example.org/realms/staff
+export VELA_OAUTH_WORKFORCE_AUTHORIZE_URL=https://login.example.org/realms/staff/protocol/openid-connect/auth
+export VELA_OAUTH_WORKFORCE_TOKEN_URL=https://login.example.org/realms/staff/protocol/openid-connect/token
+export VELA_OAUTH_WORKFORCE_USERINFO_URL=https://login.example.org/realms/staff/protocol/openid-connect/userinfo
+export VELA_OAUTH_WORKFORCE_TOKEN_AUTH=client_secret_basic</code></pre></div>
+<p>The issuer is an HTTPS origin with an optional path. Keep a trailing slash if the issuer publishes one, because the namespace stores the issuer exactly as given. Each endpoint is an HTTPS URL with a path and no query, fragment, credentials, empty segments or dot segments. Setting both <code>_ISSUER</code> and <code>_URL</code>, or omitting an endpoint, disables the provider. <code>_TOKEN_AUTH</code> accepts <code>client_secret_post</code>, the default, or <code>client_secret_basic</code>. <code>_SUBJECT</code> defaults to <code>sub</code> and <code>_SCOPE</code> to <code>openid profile</code>. The <code>custom</code> provider accepts the same settings. PKCE S256 and one-time state protect every flow.</p>
+<p>OpenID subjects are unique only within an issuer. Links are stored as <code>workforce:https://login.example.org/realms/staff</code>. The custom provider uses the issuer alone. The same <code>sub</code> from another issuer or provider name never matches, and changing the issuer requires linking again. The server ignores any ID token and reads claims only from the UserInfo endpoint over a verified connection.</p>
+<h3 id="map-identities-by-verified-email" tabindex="-1"><a href="#map-identities-by-verified-email">Map identities by verified email</a></h3>
+<p>By default, each link is keyed on the provider&#39;s stable account ID. Set <code>VELA_OAUTH_&lt;NAME&gt;_IDENTITY=email</code> to key links on the provider&#39;s verified primary address instead. This helps when a directory manages addresses centrally but reissues internal IDs. The <a href="#provider-sign-in">table</a> lists each provider&#39;s address source. The scope gains <code>email</code>, or <code>user:email</code> for GitHub, unless a custom or named provider sets <code>_SCOPE</code>. Then that scope must request the address.</p>
+<ul>
+<li>The provider must mark the address verified with JSON <code>true</code>. A string, number, missing flag or <code>false</code> fails with 502.</li>
+<li>An address list must contain exactly one primary entry. Another address never substitutes for it, even if verified.</li>
+<li>The documented account ID must still be present and valid.</li>
+<li>Addresses are compared in lowercase and must use the registration address format.</li>
+<li>Mapped links live in a separate namespace with an <code>#email</code> suffix, such as <code>github#email</code>. An address never matches an ID link, so link again after changing modes.</li>
+<li>Microsoft and GitLab provide no verification flag in these responses, so <code>IDENTITY=email</code> disables them. Any value other than <code>email</code> or <code>subject</code> disables the provider.</li>
+</ul>
+<p>A mapped address is separate from the Vela account&#39;s email. Linking still requires the account password. Provider registration still mails a code to the address the visitor chooses. The mapping never marks an account verified and never merges accounts by email. Whoever controls the address at the provider controls the link. Use ID mapping for public providers, where an address can move to another account.</p>
+<h3 id="provider-connections" tabindex="-1"><a href="#provider-connections">Provider connections</a></h3>
+<p>Token, profile and address requests use TLS 1.2 or later. They verify the certificate chain and host name, bypass proxies, never follow redirects and accept only HTTP 200 JSON responses up to 64 KiB. Each request has a 2-second connection limit and a 4-second total limit, and one callback shares an 8-second budget. That keeps it under the default 10-second handler limit.</p>
+<p>To trust a private CA for GitHub Enterprise, custom or named providers, set <code>VELA_OAUTH_&lt;NAME&gt;_CA</code> to the absolute path of a PEM certificate bundle. The bundle replaces the system store for that provider. A relative path, unreadable file or file without a certificate disables the provider. Pinned public vendors always use the system store. Setting their CA disables them, except for a loopback fixture under <code>VELA_ENV=testing</code>. A failed handshake returns 502 before the server sends the code, verifier or client secret.</p>
 <h3 id="existing-accounts" tabindex="-1"><a href="#existing-accounts">Existing accounts</a></h3>
 <ol>
 <li>Sign in to an existing account. Send <code>POST /auth/oauth/{provider}/link</code> with the current password and CSRF token. Navigate the same browser to the returned <code>url</code>. The provider returns to <code>GET /auth/oauth/{provider}/callback</code>. A successful link rotates the cookie. Each account can link one identity per provider.</li>
 <li>To sign in later, obtain a guest cookie and CSRF token. Send <code>POST /auth/oauth/{provider}/start</code>, then navigate to the returned <code>url</code>. The JSON callback returns 200 with a signed-in cookie or 202 requiring the authenticator challenge. Unknown provider identities cannot create accounts or merge by email.</li>
 <li>To remove the link, send <code>POST /auth/oauth/{provider}/unlink</code> with the current browser session, password and CSRF token. This revokes other sessions, personal tokens and pending login challenges. Revoke provider-side consent separately.</li>
 </ol>
-<p>Only the latest authorization attempt in one browser is active. Its state is bound to the session and provider, expires after five minutes and is consumed before exchange. The server uses <a href="https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html">PKCE S256</a> wherever the table lists it, fetches the profile directly and discards access tokens. Exclude callback query strings from proxy logs. The automated tests exercise synthetic loopback providers, including fixtures that mirror the GitLab, Discord and LinkedIn paths and profile shapes. They do not certify live vendor configuration. See <a href="https://laravel.com/rust/docs/social-login">Laravel Rust social login</a>.</p>
+<p>Only the latest authorization attempt in one browser is active. Its state is bound to the session and provider, expires after five minutes and is consumed before exchange. The server uses <a href="https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html">PKCE S256</a> wherever the table lists it, fetches the profile directly and discards access tokens. Exclude callback query strings from proxy logs. The automated tests exercise synthetic loopback providers, including fixtures that mirror the GitHub, GitLab, Bitbucket, Discord and LinkedIn paths and profile shapes. GitHub Enterprise and OpenID fixtures serve HTTPS with a disposable private CA. Tests cover a foreign CA, the system store, a stalled token endpoint and unverified or ambiguous addresses. They do not certify live vendor configuration. See <a href="https://laravel.com/rust/docs/social-login">Laravel Rust social login</a>.</p>
 <h3 id="optional-provider-registration" tabindex="-1"><a href="#optional-provider-registration">Optional provider registration</a></h3>
 <p>Registration through a provider is off by default. Enable <code>VELA_OAUTH_REGISTRATION=1</code> alongside open account registration. Visitors choose <strong>Create a new account with…</strong> on <code>/account/register</code>. This is a separate action from signing in. The starter verifies the chosen address independently, even if the provider returns an email claim.</p>
 <ol>
@@ -452,7 +504,7 @@ export VELA_OAUTH_CAMPUS_SCOPE=profile:read</code></pre></div>
 contactAgain = crypto.<span class="call">decrypt</span>(sealed, <span class="string">&quot;profile.contact&quot;</span>)?</code></pre></div>
 <p>Encryption uses <a href="https://doc.libsodium.org/secret-key_cryptography/aead/chacha20-poly1305/xchacha20-poly1305_construction">libsodium XChaCha20-Poly1305</a> with a fresh 24-byte nonce and a separate application subkey. Linux links the system libsodium at build time. The macOS adapter loads <code>/opt/homebrew/opt/libsodium/lib/libsodium.dylib</code> on demand. Missing keys or unavailable encryption return failure. Use a trusted purpose string of 1–256 bytes to bind values to a context, such as a field and owner ID. Text can contain up to 1 MiB of UTF-8. Changing the ciphertext or purpose causes decryption to fail. Encrypted values have no automatic expiration.</p>
 <h2 id="tests" tabindex="-1"><a href="#tests">Tests</a></h2>
-<p>Run <code>python3 -m unittest discover -s packages/vela-web -p &#39;test_auth*.py&#39;</code> from the repository root. Tests use isolated databases, compiled Vela apps and loopback HTTP.</p>
+<p>Run <code>python3 -m unittest discover -s packages/vela-web -p &#39;test_auth*.py&#39;</code> from the repository root. Tests use isolated databases, compiled Vela apps and loopback HTTP. The vendor tests create a temporary CA and server certificate with <code>/usr/bin/openssl</code>. Nothing is added to the system trust store.</p>
 <p>For two independent native servers with separate local volumes, set <code>VELA_WEB_TEST_SERVERS=1</code> and <code>VELA_TEST_PGBIN</code> to a PostgreSQL 14+ bin directory containing <code>initdb</code>, <code>postgres</code>, <code>psql</code> and <code>pg_isready</code>. Then run <code>python3 packages/vela-web/test_auth_shared.py</code>. The test creates a disposable cluster without TCP listeners. It covers session rotation, permissions, revocation, MFA, outbox failures, concurrent code use, rate limits, a severed connection and denied database access.</p>
 <p>The implementation follows the <a href="https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html">OWASP password storage</a>, <a href="https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html">session management</a> and <a href="https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html">CSRF prevention</a> guidance for password derivation, session renewal and synchronizer tokens.</p>
 

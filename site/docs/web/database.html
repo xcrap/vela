@@ -350,7 +350,7 @@ export VELA_DATABASE_URL='postgresql://dev@127.0.0.1:5432/notebook'
 <h3 id="indexed-search" tabindex="-1"><a href="#indexed-search">Indexed search</a></h3>
 <p><code>orm.all(orm.fullText(orm.table(db, &quot;essays&quot;), &quot;title&quot;, &quot;islands&quot;))?</code> uses a trigger-maintained FTS5 index on SQLite, a GIN index with the simple dictionary on PostgreSQL, or a FULLTEXT index with natural language matching on MySQL and MariaDB. Index creation includes existing records. Treat the full-text column and table names as stable because the index name depends on both. Use a migration with explicit SQL to rebuild indexes if renaming an indexed table or column. SQLite requires an integer <code>id</code>. Terms, stop words, minimum token length and matching rules depend on the database. The result order follows <code>orderBy</code>. Use <code>search</code> for literal substrings.</p>
 <h3 id="meilisearch-compatible-indexes" tabindex="-1"><a href="#meilisearch-compatible-indexes">Meilisearch-compatible indexes</a></h3>
-<p><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/ormsearch.vel">ormsearch.vel</a> talks to an optional external search service. Configure the worker process with an existing index whose primary key is <code>id</code>. Supply <a href="https://www.meilisearch.com/docs/reference/api/authorization">scoped API keys</a> from the environment. Keep the master key out of the web process.</p>
+<p><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/ormsearch.vel">ormsearch.vel</a> talks to an optional external search service. Leave <code>VELA_SEARCH_PROVIDER</code> unset for Meilisearch or select <code>meilisearch</code>, <a href="#algolia-and-typesense-indexes"><code>algolia</code> or <code>typesense</code></a> explicitly. An empty or unknown value fails before a request. Configure the worker process with an existing index whose primary key is <code>id</code>. Supply <a href="https://www.meilisearch.com/docs/reference/api/authorization">scoped API keys</a> from the environment. Keep the master key out of the web process.</p>
 <div class="table" tabindex="0"><table>
 <thead>
 <tr>
@@ -429,6 +429,89 @@ export VELA_DATABASE_URL='postgresql://dev@127.0.0.1:5432/notebook'
 </tbody></table></div>
 <p>Write calls return an asynchronous receipt with <code>taskUid</code>, <code>indexUid</code> and <code>status</code>. A successful task lookup can report <code>failed</code> or <code>canceled</code>. Check for <code>succeeded</code> before assuming the change is searchable. The adapter omits upstream error messages and task details. Schedule index updates after database commit. Use a transactional outbox if changes must survive a process restart. SQL writes, rollbacks and model events do not automatically change the external index.</p>
 <p>Index names and document IDs accept 1–128 ASCII letters, digits, hyphens or underscores. Documents require distinct IDs within each request. Text queries accept up to 4,096 UTF-8 bytes. The client caps outgoing bodies at 512 KiB and replies at 1 MiB. It verifies HTTPS, disables redirects and proxies, and allows 1.5 seconds to connect and 4 seconds total. Only <code>VELA_ENV=testing</code> permits plain HTTP to <code>127.0.0.1</code> with an explicit port.</p>
+<h3 id="algolia-and-typesense-indexes" tabindex="-1"><a href="#algolia-and-typesense-indexes">Algolia and Typesense indexes</a></h3>
+<p>With <code>VELA_SEARCH_PROVIDER=algolia</code> or <code>VELA_SEARCH_PROVIDER=typesense</code>, the same <code>ormsearch</code> calls reach <a href="https://www.algolia.com/doc/rest-api/search/">Algolia</a> or <a href="https://typesense.org/docs/latest/api/">Typesense</a>. Each provider reads only its own variables, so Meilisearch credentials are never sent elsewhere. <code>&lt;P&gt;</code> stands for <code>ALGOLIA</code> or <code>TYPESENSE</code>.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Variable</th>
+<th scope="col">Purpose</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>VELA_ALGOLIA_APP_ID</code></td>
+<td>Application ID of 1–32 ASCII letters or digits. Required for Algolia.</td>
+</tr>
+<tr>
+<td><code>VELA_ALGOLIA_ENDPOINT</code></td>
+<td>Optional HTTPS origin for every Algolia request. By default, writes use <code>https://&lt;app&gt;.algolia.net</code> and searches use <code>https://&lt;app&gt;-dsn.algolia.net</code>.</td>
+</tr>
+<tr>
+<td><code>VELA_TYPESENSE_ENDPOINT</code></td>
+<td>HTTPS origin of the Typesense cluster with no path, for example <code>https://xyz.a1.typesense.net</code>. Required for Typesense.</td>
+</tr>
+<tr>
+<td><code>VELA_&lt;P&gt;_WRITE_KEY</code></td>
+<td>Key for document writes, deletion and Algolia task checks. Every write requires it.</td>
+</tr>
+<tr>
+<td><code>VELA_&lt;P&gt;_SEARCH_KEY</code></td>
+<td>Search-only key. Searches never fall back to the write key. When a process sets both keys, they must differ.</td>
+</tr>
+<tr>
+<td><code>VELA_&lt;P&gt;_INDEX_PREFIX</code></td>
+<td>Optional prefix of 1–64 ASCII letters, digits, hyphens or underscores. It is added to every index name, so <code>books</code> becomes <code>staging_books</code>. The prefix and name together accept up to 128 bytes.</td>
+</tr>
+<tr>
+<td><code>VELA_&lt;P&gt;_CA</code></td>
+<td>Optional absolute path to a PEM file of trusted CA certificates for a private HTTPS endpoint. Hostname checks stay enabled.</td>
+</tr>
+<tr>
+<td><code>VELA_TYPESENSE_QUERY_BY</code></td>
+<td>Comma-separated fields that Typesense searches, for example <code>title,summary</code>. Required for searches. Accepts 1–16 names of letters, digits, <code>_</code>, <code>.</code> or <code>-</code>. Every searched collection needs these fields.</td>
+</tr>
+</tbody></table></div>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>export VELA_SEARCH_PROVIDER=typesense VELA_TYPESENSE_INDEX_PREFIX=production_
+export VELA_TYPESENSE_ENDPOINT=https://search.example.com VELA_TYPESENSE_QUERY_BY=title
+# Inject VELA_TYPESENSE_WRITE_KEY into the worker and VELA_TYPESENSE_SEARCH_KEY into the web process.</code></pre></div>
+<p>These providers always require verified HTTPS, including under <code>VELA_ENV=testing</code>. A missing, malformed or shared key, an invalid prefix or a relative CA path fails before any connection. The error names the variable but never its value. At the provider, limit each key to the prefixed index names and the operations it needs, such as Algolia&#39;s <code>addObject</code>, <code>deleteObject</code> and <code>search</code> ACLs or Typesense&#39;s <code>documents:import</code>, <code>documents:delete</code> and <code>documents:search</code> actions.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Operation</th>
+<th scope="col">Algolia</th>
+<th scope="col">Typesense</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>update(index, docs)</code></td>
+<td>A <code>partialUpdateObject</code> batch that merges fields and creates missing records</td>
+<td>An <code>import</code> with <code>action=emplace</code></td>
+</tr>
+<tr>
+<td><code>replace(index, docs)</code>, <code>indexPage</code></td>
+<td>An <code>updateObject</code> batch that replaces whole records</td>
+<td>An <code>import</code> with <code>action=upsert</code></td>
+</tr>
+<tr>
+<td><code>delete(index, id)</code></td>
+<td>Deletes one record and returns a task receipt</td>
+<td>Deletes one document. A missing document fails with HTTP 404.</td>
+</tr>
+<tr>
+<td><code>task(index, uid)</code></td>
+<td>Reads the task. <code>published</code> becomes <code>succeeded</code> and <code>notPublished</code> becomes <code>processing</code>.</td>
+<td>Fails because imports finish before the reply</td>
+</tr>
+<tr>
+<td><code>search</code>, <code>page</code></td>
+<td>Queries with <code>offset</code> and <code>length</code> and no highlighting</td>
+<td>Sends one <code>multi_search</code> POST, which keeps query text out of URLs</td>
+</tr>
+</tbody></table></div>
+<p>Write documents as for Meilisearch. Integer IDs must be non-negative and have at most 16 digits. For Algolia, the adapter copies each ID into a text <code>objectID</code> beside the original <code>id</code>, and it rejects records that already contain <code>objectID</code>. Typesense requires text IDs, so an integer ID such as <code>7</code> is stored as <code>&quot;7&quot;</code>. The adapter sends no other action. Index clears, index deletion and batches for other indexes are refused before the key is attached.</p>
+<p>Algolia write receipts contain <code>taskUid</code>, <code>indexUid</code> and <code>status: &quot;enqueued&quot;</code>. Typesense receipts contain <code>indexUid</code> and <code>status: &quot;succeeded&quot;</code>, with no <code>taskUid</code>. In both cases, <code>indexUid</code> is the application&#39;s name without the prefix. A Typesense import can store some documents and reject others. The call then fails with the rejected count and omits the provider&#39;s messages. Fix the data and send the whole page again. Both import actions are idempotent.</p>
+<p>Searches return <code>{&quot;hits&quot;:[...],&quot;offset&quot;:n,&quot;limit&quot;:n,&quot;total&quot;:n}</code>. <code>total</code> comes from Algolia&#39;s <code>nbHits</code> or Typesense&#39;s <code>found</code>. Each hit is a stored record. Algolia records include <code>objectID</code>. Typesense hits are unwrapped from <code>document</code>, so highlights, scores and request parameters are dropped. Algolia stops at its <code>paginationLimitedTo</code> index setting, which defaults to 1,000 hits. The body, reply, timeout, redirect and proxy limits match the Meilisearch adapter.</p>
 <h3 id="numbered-pagination" tabindex="-1"><a href="#numbered-pagination">Numbered pagination</a></h3>
 <p><code>orm.paginate(query, number, size)</code> reads a page and counts all matches with a second query. The response includes <code>data</code>, <code>current_page</code>, <code>per_page</code>, <code>from</code>, <code>to</code>, <code>prev_page</code>, <code>next_page</code>, <code>has_more_pages</code>, <code>total</code> and <code>last_page</code>. Empty results have one page and null row positions. A missing neighbor has a null page number.</p>
 <p><code>orm.simplePaginate(query, number, size)</code> reads one extra record to decide whether another page exists. It uses one query and omits <code>total</code> and <code>last_page</code>. Both variants accept pages starting at 1 and sizes from 1 to 1,000. Concurrent changes may shift offset pages or affect the separate count. Use a cursor to traverse a changing feed.</p>
@@ -487,7 +570,7 @@ export VELA_DATABASE_URL='postgresql://dev@127.0.0.1:5432/notebook'
 <span class="keyword">fn</span> <span class="call">createPair</span>(db: string) -&gt; Result {
     <span class="keyword">return</span> orm.<span class="call">transaction</span>(db, writePair)
 }</code></pre></div>
-<p><code>orm.transaction(db, work)</code> begins a transaction, invokes the <a href="../callbacks.html#scoped-captures">checked callback</a> once with the database and returns the callback&#39;s result after commit. Returning failure or propagating an error with <code>?</code> rolls back that scope. A nested transaction uses a savepoint. Keep the transaction boundaries in the helper. External effects such as sending a message cannot be rolled back.</p>
+<p><code>orm.transaction(db, work)</code> begins a transaction, invokes the <a href="https://github.com/xcrap/vela/blob/main/docs/callbacks.md#scoped-captures">checked callback</a> once with the database and returns the callback&#39;s result after commit. Returning failure or propagating an error with <code>?</code> rolls back that scope. A nested transaction uses a savepoint. Keep the transaction boundaries in the helper. External effects such as sending a message cannot be rolled back.</p>
 <p>For manual control, call <code>orm.begin(db)?</code> and then <code>return orm.finish(db, writePair(db))</code>. Pass the entire result to <code>finish</code> so both paths reach it. Direct <code>commit(db)</code> and <code>rollback(db)</code> calls are also available. Nested calls to <code>begin</code> create savepoints, up to 32 levels including the outer transaction. A SQL failure blocks further statements at that level until rollback. The host discards connections with unfinished transactions after the handler returns. Keep schema operations outside data transactions on MySQL and MariaDB.</p>
 <h2 id="typed-records" tabindex="-1"><a href="#typed-records">Typed records</a></h2>
 <p><code>db:model APP tags</code> reads column metadata and writes <code>tags_record.vel</code> beside your controllers. Import the generated module to use typed filters and field access.</p>
@@ -698,7 +781,7 @@ export VELA_DATABASE_URL='postgresql://dev@127.0.0.1:5432/notebook'
 <p><code>createEach</code> inserts the batch, then calls the visitor for each generated row in order. It passes the database, the generated JSON object and its absolute index. The return value counts the parent rows. Visitors can call <code>createEach</code> again to add grandchildren. Propagate child errors with <code>?</code> so a failure rolls back the entire graph and its pending model events. Keep external effects outside the transaction.</p>
 <p><code>forParent</code> copies an explicit integer or nonempty text <code>id</code> to the child factory as a state override. It accepts a generated parent or an existing model row. Generated rows omit database defaults and automatically assigned IDs, so include the parent ID in the template. Text IDs containing the factory marker <code>{index}</code> are rejected. See the <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_orm_factory.py">three-level fixture test</a> for nested saves and rollback.</p>
 <h2 id="driver-checks" tabindex="-1"><a href="#driver-checks">Driver checks</a></h2>
-<p><code>python3 packages/vela-web/test_orm_blueprint.py -v</code> checks invalid schema definitions and a detached release with its own storage directory. <code>python3 packages/vela-web/test_orm_search.py -v</code> exercises the external search adapter against an isolated loopback fixture with synthetic keys and a temporary HTTPS certificate. It does not require a live search provider.</p>
+<p><code>python3 packages/vela-web/test_orm_blueprint.py -v</code> checks invalid schema definitions and a detached release with its own storage directory. <code>python3 packages/vela-web/test_orm_search.py -v</code> exercises the external search adapter against an isolated loopback fixture with synthetic keys and a temporary HTTPS certificate. <code>python3 packages/vela-web/test_orm_search_hosted.py -v</code> checks the Algolia and Typesense adapters against a local TLS fixture, including untrusted certificates, hostname mismatches and key separation. Neither requires a live search provider.</p>
 <p>Run <code>python3 packages/vela-web/test_orm.py</code> for SQLite, including <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_orm_query.py">query and relationship checks</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_orm_callbacks.py">transaction and batch callbacks</a>, and the checks for missing or local URLs during server setup. Set <code>VELA_WEB_TEST_SERVERS=1</code> to include disposable PostgreSQL and MariaDB clusters. Run as an unprivileged user. The tests use new private data directories under <code>.build</code> and Unix sockets with TCP disabled. They ignore your application database URL.</p>
 <p>On Debian ARM64, provide the server tools from <code>postgresql</code>, <code>mariadb-server</code> and <code>mariadb-client</code> in the test environment. The runner selects the highest installed PostgreSQL version under <code>/usr/lib/postgresql</code>. Set <code>VELA_TEST_PGBIN</code> to choose another directory containing <code>initdb</code>, <code>postgres</code> and <code>pg_isready</code>. The MariaDB fixture expects <code>/usr/bin/mariadb-install-db</code>, <code>/usr/bin/mariadb</code> and <code>/usr/sbin/mariadbd</code>.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>VELA_WEB_TEST_SERVERS=1 python3 packages/vela-web/test_orm.py -v</code></pre></div>

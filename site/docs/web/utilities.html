@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Dates, lotteries and strings — Vela Web documentation</title>
-<meta name="description" content="Work with dates, test clocks, lottery draws, Unicode text and identifiers."><meta name="theme-color" content="#ff581d">
+<title>Dates, lotteries, strings and fixtures — Vela Web documentation</title>
+<meta name="description" content="Work with dates, test clocks, lottery draws, Unicode text, identifiers and reproducible test fixtures."><meta name="theme-color" content="#ff581d">
 <link rel="canonical" href="https://xcrap.github.io/vela/docs/web/utilities.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/web/utilities.html">
-<meta property="og:title" content="Dates, lotteries and strings — Vela Web documentation"><meta property="og:description" content="Work with dates, test clocks, lottery draws, Unicode text and identifiers.">
+<meta property="og:title" content="Dates, lotteries, strings and fixtures — Vela Web documentation"><meta property="og:description" content="Work with dates, test clocks, lottery draws, Unicode text, identifiers and reproducible test fixtures.">
 <meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/web/card.png">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/web/card.png">
 <link rel="icon" href="../../assets/flame.svg">
@@ -100,8 +100,8 @@
 <a href="coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.6.0-dev</p><h1>Dates, lotteries and strings</h1>
-<p>The scaffold includes <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/dates.vel">dates.vel</a> and <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/strings.vel">strings.vel</a>. Import either module from a Vela Web handler, job or command. Operations that parse, allocate variable output or reject invalid arguments return a <code>Result</code>. Propagate failures with <code>?</code> or inspect <code>.ok</code> before using <code>.value</code>.</p>
+<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.6.0-dev</p><h1>Dates, lotteries, strings and fixtures</h1>
+<p>The scaffold includes <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/dates.vel">dates.vel</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/strings.vel">strings.vel</a> and the <a href="#synthetic-fixtures">synthetic fixture</a> modules. Import any of them from a Vela Web handler, job or command. Operations that parse, allocate variable output or reject invalid arguments return a <code>Result</code>. Propagate failures with <code>?</code> or inspect <code>.ok</code> before using <code>.value</code>.</p>
 <h2 id="dates" tabindex="-1"><a href="#dates">Dates</a></h2>
 <p>Use Unix seconds in UTC for stored instants. <code>dates.now()</code> returns seconds, <code>dates.nowMs()</code> returns milliseconds, and <code>dates.iso(timestamp)</code> produces UTC text. <code>dates.parse</code> returns the whole-second timestamp as decimal text. Apply <code>dates.seconds</code> to a successful result to get a <code>u64</code>. This conversion expects checked decimal text and stops execution on malformed input. Use <code>parse</code> to check external dates first.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> dates
@@ -190,14 +190,103 @@ dates.<span class="call">reset</span>()?</code></pre></div>
 </tr>
 </tbody></table></div>
 <p>For example, <code>strings.mask(&quot;A👨‍👩‍👧éB&quot;, &quot;*&quot;, 1, 2)?</code> returns <code>A**B</code>. Masking and padding require one composed character of up to 64 UTF-16 units. Transform inputs are limited to 65,536 UTF-8 bytes each. Padding widths are limited to 65,536. Expanding operations check output size before joining repeated values. This module uses the platform&#39;s Unicode segmentation and case mappings.</p>
+<h2 id="synthetic-fixtures" tabindex="-1"><a href="#synthetic-fixtures">Synthetic fixtures</a></h2>
+<p><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/faker.vel">faker.vel</a> and its companion modules derive test data from a <code>seed</code> and a row <code>index</code>. A pair always gives the same value, regardless of call order or process, so a split batch matches the whole. Each helper draws from its own part of the row, so fields in one row vary independently. The values are predictable. Use them only for fixtures, never for passwords, tokens or keys.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> json
+<span class="keyword">import</span> faker
+<span class="keyword">import</span> fakerFormats
+<span class="keyword">import</span> fakerPlaces
+<span class="keyword">import</span> fakerTime
+
+<span class="keyword">fn</span> <span class="call">customer</span>(seed: u64, index: u64) -&gt; Result {
+    <span class="keyword">return</span> <span class="call">success</span>(<span class="string">&quot;{\&quot;id\&quot;:&quot;</span> + json.<span class="call">quote</span>(fakerFormats.<span class="call">uuid</span>(seed, index)?) +
+        <span class="string">&quot;,\&quot;email\&quot;:&quot;</span> + json.<span class="call">quote</span>(faker.<span class="call">namedEmail</span>(seed, index)?) +
+        <span class="string">&quot;,\&quot;company\&quot;:&quot;</span> + json.<span class="call">quote</span>(fakerPlaces.<span class="call">company</span>(seed, index)?) +
+        <span class="string">&quot;,\&quot;plan\&quot;:&quot;</span> + json.<span class="call">quote</span>(faker.<span class="call">weighted</span>(seed, index, <span class="string">&quot;{\&quot;free\&quot;:7,\&quot;team\&quot;:2,\&quot;enterprise\&quot;:1}&quot;</span>)?) +
+        <span class="string">&quot;,\&quot;joined\&quot;:&quot;</span> + json.<span class="call">quote</span>(fakerTime.<span class="call">between</span>(seed, index, <span class="string">&quot;2024-01-01&quot;</span>, <span class="string">&quot;2024-12-31T23:59:59Z&quot;</span>)?) + <span class="string">&quot;}&quot;</span>)
+}</code></pre></div>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Module</th>
+<th scope="col">Helpers, each taking <code>seed</code> and <code>index</code> first unless shown</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>faker</code></td>
+<td><code>number</code>, <code>unique</code>, <code>pick</code>, <code>choose</code>, <code>weighted</code>, <code>chance</code>, <code>firstName</code>, <code>lastName</code>, <code>name</code>, <code>username</code>, <code>email</code>, <code>namedEmail</code>, <code>person</code>, <code>profile</code>, <code>sample</code>, <code>draw(seed, index, part)</code>, <code>padded(value, width)</code></td>
+</tr>
+<tr>
+<td><code>fakerText</code></td>
+<td><code>word</code>, <code>words(…, count)</code>, <code>sentence(…, words)</code>, <code>paragraph(…, sentences)</code>, <code>title(…, words)</code>, <code>slug</code></td>
+</tr>
+<tr>
+<td><code>fakerFormats</code></td>
+<td><code>uuid</code>, <code>hex(…, digits)</code>, <code>color</code>, <code>ipv4</code>, <code>ipv6</code>, <code>domain</code>, <code>url</code>, <code>phone</code>, <code>amount(…, low, high, places)</code>, <code>serial(prefix, index, width)</code>, <code>code(…, prefix, width)</code>, <code>pattern(…, template)</code></td>
+</tr>
+<tr>
+<td><code>fakerTime</code></td>
+<td><code>instant</code>, <code>dateTime</code>, <code>date</code>, <code>between</code>, <code>timeOfDay</code>, <code>after</code>, plus <code>utc(text)</code>, <code>iso(seconds)</code> and <code>day(seconds)</code></td>
+</tr>
+<tr>
+<td><code>fakerPlaces</code></td>
+<td><code>street</code>, <code>city</code>, <code>region</code>, <code>postcode</code>, <code>country</code>, <code>address</code>, <code>company</code>, <code>department</code>, <code>jobTitle</code></td>
+</tr>
+</tbody></table></div>
+<p>Each companion module imports <code>faker</code>, and <code>fakerFormats</code> also imports <code>fakerText</code>. Copy those files together if you assemble an application without the scaffold. Helpers that cannot fail return plain values: <code>sample</code>, <code>draw</code>, <code>email</code>, <code>padded</code>, <code>ipv4</code> and <code>postcode</code>. <code>chance</code> returns <code>Result&lt;bool&gt;</code>, while <code>number</code>, <code>unique</code>, <code>instant</code>, <code>after</code> and <code>utc</code> return <code>Result&lt;u64&gt;</code>. All other helpers return text or JSON in a <code>Result</code>.</p>
+<h3 id="choices-and-unique-values" tabindex="-1"><a href="#choices-and-unique-values">Choices and unique values</a></h3>
+<ul>
+<li><code>number(seed, index, low, high)</code> includes both bounds. <code>chance(seed, index, percent)</code> accepts 0 to 100.</li>
+<li><code>pick(seed, index, choices)</code> selects from a nonempty JSON array of strings up to 64 KiB. <code>choose(seed, index, choices, count)</code> selects <code>count</code> distinct array positions and returns a JSON array of their strings in drawn order. Repeated inputs can produce repeated strings.</li>
+<li><code>weighted(seed, index, weights)</code> takes an object such as <code>{&quot;active&quot;:8,&quot;suspended&quot;:1}</code>. It accepts up to 1,024 integer weights from 0 to 1,000,000 with a positive total. A zero weight is never chosen.</li>
+<li><code>unique(seed, index, low, high)</code> gives distinct values for indexes from 0 through <code>high - low</code>. A keyed permutation gives the order, so consecutive values look unrelated. A larger index fails instead of repeating a value. The full <code>u64</code> range returns <code>sample</code>.</li>
+<li><code>email</code> is unique for each seed and index. <code>username</code>, <code>namedEmail</code>, <code>slug</code>, <code>domain</code>, <code>url</code> and <code>serial</code> include the index, so they never repeat within one index range. <code>uuid</code> never repeats for one seed. <code>code(seed, index, &quot;ORD-&quot;, 5)</code> draws distinct codes from <code>unique</code> over 10<sup>5</sup> values. Names, words, places and other picks may repeat.</li>
+<li><code>draw(seed, index, part)</code> supplies an independent value for a custom field. Parts below 64 belong to the built-in helpers, so use 64 or higher.</li>
+</ul>
+<h3 id="formats-and-safety" tabindex="-1"><a href="#formats-and-safety">Formats and safety</a></h3>
+<p>Generated contact details use reserved or fictional ranges. Email addresses end in <code>@example.test</code>, domains end in <code>.example</code>, IPv4 addresses come from the RFC 5737 documentation networks, and IPv6 addresses come from <code>2001:db8::/32</code>. Phone numbers follow the form <code>+1-202-555-0142</code>, using the fictional 555-0100 to 555-0199 block. <code>uuid</code> uses the version 4 layout. Places and companies are invented combinations, although a real one may share the same name by chance. The pieces of <code>address</code> match <code>street</code>, <code>city</code>, <code>region</code>, <code>postcode</code> and <code>country</code> for the same seed and index.</p>
+<p><code>amount(seed, index, 199, 9999, 2)</code> returns a decimal between <code>1.99</code> and <code>99.99</code> from inclusive minor units. It supports up to nine places. <code>serial(&quot;INV-&quot;, 42, 6)</code> returns <code>INV-000042</code>. Digits widen past the width rather than wrapping. <code>pattern(seed, index, &quot;??-####&quot;)</code> replaces <code>#</code> with a digit, <code>?</code> with a lowercase letter and <code>*</code> with either one. It copies all other bytes from templates of up to 1 KiB. <code>words</code> and <code>title</code> accept 1 to 64 and 1 to 16 words. <code>paragraph</code> accepts 1 to 16 sentences of 6 to 12 words, and <code>hex</code> produces 1 to 4,096 digits.</p>
+<h3 id="dates-and-times" tabindex="-1"><a href="#dates-and-times">Dates and times</a></h3>
+<p>These helpers use UTC Unix seconds from 1970 through <code>9999-12-31T23:59:59Z</code>, the same range as <code>dates</code>. They never read the clock, so the <a href="#test-clocks-and-pauses">test clock</a> does not affect them.</p>
+<ul>
+<li><code>instant(seed, index, first, last)</code> returns seconds within the inclusive range. <code>dateTime</code> formats it as <code>2024-02-29T15:40:09Z</code>.</li>
+<li><code>date(seed, index, first, last)</code> returns <code>YYYY-MM-DD</code>. Every calendar day the range touches is equally likely.</li>
+<li><code>between(seed, index, first, last)</code> accepts <code>YYYY-MM-DD</code> or <code>YYYY-MM-DDTHH:MM:SSZ</code> bounds. A date alone means midnight.</li>
+<li><code>timeOfDay(seed, index, first, last)</code> takes seconds after midnight, from 0 to 86,399, and returns <code>HH:MM:SS</code>.</li>
+<li><code>after(seed, index, start, span)</code> returns an instant from <code>start</code> through <code>start + span</code>. For example, use it to make <code>updated_at</code> follow <code>created_at</code>.</li>
+<li><code>utc(text)</code> parses the same two formats strictly. <code>iso(seconds)</code> formats a UTC timestamp ending in <code>Z</code>. <code>day(seconds)</code> returns the UTC date.</li>
+</ul>
+<h3 id="foreign-keys-in-factories" tabindex="-1"><a href="#foreign-keys-in-factories">Foreign keys in factories</a></h3>
+<p><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/ormfactory.vel">ormfactory.vel</a> assigns related rows without implicit database IDs. <code>forParents(factory, key, parents, count)</code> gives the next <code>count</code> template positions the first parent, then the second, and so on. It starts again after the last parent. <code>forParentsWith(factory, key, parents, count, choose)</code> lets a checked callback choose a parent&#39;s zero-based position. The callback receives the absolute row index and the parent count.</p>
+<p>Parents can be model rows with an <code>id</code>, such as the result of <code>orm.all</code>. They can also be a plain array of integer or text keys, such as the result of <code>orm.pluck</code>. Each key follows the <a href="database.html#seeded-states-and-related-rows"><code>forParent</code></a> rules. The list can be up to 1 MiB. Each assignment is merged into the current sequence states, replacing an earlier value for that key, and the result holds exactly <code>count</code> states. Apply it after <code>startingAt</code>, <code>sequence</code> and <code>sequenceWith</code>. Later <code>state</code> overrides still take precedence. Order the parent query so assignments repeat.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> json
+<span class="keyword">import</span> faker
+<span class="keyword">import</span> fakerText
+<span class="keyword">import</span> orm
+<span class="keyword">import</span> ormfactory
+
+<span class="keyword">fn</span> <span class="call">comments</span>(db: string, seed: u64) -&gt; Result {
+    base = ormfactory.<span class="call">define</span>(<span class="string">&quot;comments&quot;</span>, <span class="string">&quot;{\&quot;id\&quot;:\&quot;{index}\&quot;}&quot;</span>)
+    texts = ormfactory.<span class="call">sequenceWith</span>(base, <span class="number">30</span>, <span class="keyword">fn</span>[seed](index) {
+        <span class="keyword">return</span> <span class="call">success</span>(<span class="string">&quot;{\&quot;body\&quot;:&quot;</span> + json.<span class="call">quote</span>(fakerText.<span class="call">sentence</span>(seed, index, <span class="number">8</span>)?) + <span class="string">&quot;}&quot;</span>)
+    })?
+    posts = orm.<span class="call">pluck</span>(orm.<span class="call">orderBy</span>(orm.<span class="call">table</span>(db, <span class="string">&quot;posts&quot;</span>), <span class="string">&quot;id&quot;</span>, <span class="keyword">false</span>), <span class="string">&quot;id&quot;</span>)?
+    linked = ormfactory.<span class="call">forParentsWith</span>(texts, <span class="string">&quot;post_id&quot;</span>, posts, <span class="number">30</span>, <span class="keyword">fn</span>[seed](index, total) {
+        <span class="keyword">return</span> faker.<span class="call">number</span>(seed, index, <span class="number">0</span>, total - <span class="number">1</span>)
+    })?
+    <span class="keyword">return</span> ormfactory.<span class="call">create</span>(db, linked, <span class="number">30</span>)
+}</code></pre></div>
+<p>The callback draws from the absolute index, so a batch that starts at row 16 assigns the same posts as rows 16 to 30 of the full batch. Apply <code>forParentsWith</code> again with another key and seed to add a second foreign key.</p>
 <h2 id="verification" tabindex="-1"><a href="#verification">Verification</a></h2>
 <p>Run <code>python3 -B packages/vela-web/test_utilities.py</code> from the repository root. Tests compile a temporary application, use an isolated loopback server and exercise calendar, clock, lottery, Unicode and bounds behavior.</p>
+<p><code>python3 -B packages/vela-web/test_faker.py</code> compiles a synthetic program and compares each generator with an independent Python reference. It also checks repeat runs, split batches, unique ranges and rejected inputs. It then writes a temporary SQLite graph and verifies its foreign keys with <code>PRAGMA foreign_key_check</code>.</p>
 
 <nav class="turn" aria-label="Adjacent guides"><a href="cloud.html">← Cloud storage</a><a href="testing.html">Testing and CI →</a></nav></main>
 <aside><p>On this page</p><a href="#dates">Dates</a>
 <a href="#test-clocks-and-pauses">Test clocks and pauses</a>
 <a href="#lottery-draws">Lottery draws</a>
 <a href="#unicode-text">Unicode text</a>
+<a href="#synthetic-fixtures">Synthetic fixtures</a>
 <a href="#verification">Verification</a>
 <a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-web/docs/utilities.md">View on GitHub ↗</a></aside>
 </div>
