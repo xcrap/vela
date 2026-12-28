@@ -101,6 +101,8 @@ static vx_count vx_add_task(vx_reactor *q, vx_socket *s, uint64_t key, uint64_t 
     if (s) {
         t->socket->fd = s->fd;
         t->socket->kind = s->kind;
+        t->socket->read_batch = s->read_batch;
+        s->read_batch = 0;
         t->socket->worker = s->worker;
         t->socket->peer = s->peer;
         s->fd = -1;

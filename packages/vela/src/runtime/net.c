@@ -2,6 +2,9 @@
 // closes it on every lexical exit and never exposes a descriptor to Vela.
 #include <arpa/inet.h>
 #include <poll.h>
+#ifdef __APPLE__
+#include <sys/event.h>
+#endif
 #include <stdbool.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
@@ -14,6 +17,7 @@ typedef struct vx_socket {
     int fd;
     enum vx_net_kind kind;
     bool cancelled;
+    uint32_t read_batch;
     pid_t worker;
     struct sockaddr_storage peer;
     struct vx_socket *prev, *next;
@@ -59,6 +63,7 @@ static void vx_net_stop(vx_socket *s) {
     s->fd = -1;
     s->kind = VX_UNUSED;
     s->peer.ss_family = 0;
+    s->read_batch = 0;
     if (s->worker > 0) {
         int status;
         pid_t rc;

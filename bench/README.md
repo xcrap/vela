@@ -1,6 +1,6 @@
 # Benchmarking Vela
 
-The [Vela 0.6 development results](results/v0.6-workers/README.md) compare optimized Vela, Blood and Rust. C and PHP provide additional context. All timed comparisons use Apple Silicon macOS. [Linux ARM64](../docs/linux.md) has separate execution tests.
+The [Vela 0.6 development results](results/v0.6-bulk/README.md) compare optimized Vela, Blood and Rust. C and PHP provide additional context. All timed comparisons use Apple Silicon macOS. [Linux ARM64](../docs/linux.md) has separate execution tests.
 
 ## Reproduce the comparisons
 
@@ -40,20 +40,22 @@ For a longer diagnostic on selected apps, add `--recheck manifest fanout` and ch
 
 The [paired notebook runner](web_versions.py) uses the same server and client counts, database fixture, warm-up, batch size and response checks as the [three-language comparison](../packages/vela-web/bench/README.md). Run `python3 bench/web_versions.py /path/to/previous-checkout --json .build/web-versions.json` on macOS with both checkouts available. It measures 40 pairs each with one and four workers. These diagnostics are separate from the strict three-language verdicts.
 
-The [paired results](results/v0.6-workers/README.md#paired-vela-builds) report CPU medians, faster pairs and whether the binaries were identical. To check for a change, use the same 3% margin and two-sided sign test with a threshold of 0.05 divided by ten apps. This comparison is separate from the repeated competition with Blood and Rust.
+The [paired results](results/v0.6-bulk/README.md#paired-vela-builds) report CPU medians, faster pairs and whether the binaries were identical. To check for a change, use the same 3% margin and two-sided sign test with a threshold of 0.05 divided by ten apps. This comparison is separate from the repeated competition with Blood and Rust.
+
+The [bulk import and TCP update](results/v0.6-bulk/README.md) adds 160 pairs for each of Expenses and single-stream TCP, plus a separate Manifest and fanout recheck, with the same executable hashes as the first 40 pairs. To reproduce it, pass `--recheck expenses tcp --json .build/snapshot/bulk-pairs.json` instead of `--expense-html` and its output path.
 
 ### Isolate elapsed-time changes in a Vela port
 
-The [port runner](port_versions.py) builds each checkout with its own compiler and adapters. Supply the two complete suite reports and the workload names in measurement order. It checks each build against its source and assembly hashes before timing. For example, the worker update reviewed the six previously unfinished workloads and the wire codec.
+The [port runner](port_versions.py) builds each checkout with its own compiler and adapters. Supply the two complete suite reports and the workload names in measurement order. It checks each build against its source and assembly hashes before timing. The bulk update checked the five previously unfinished workloads, arena allocation, byte equality and the wire codec.
 
 ```sh
 python3 bench/port_versions.py /path/to/previous-checkout \
-  bench/results/v0.6-performance/full.json .build/snapshot/full.json \
-  bytes_eq arena_alloc_20k service_dispatch nbody blake3_16mb zstd_decompress wire_varint_codec \
+  bench/results/v0.6-workers/full.json .build/snapshot/full.json \
+  utf8_validate_16mb service_dispatch nbody blake3_16mb zstd_decompress arena_alloc_20k bytes_eq wire_varint_codec \
   --json .build/snapshot/paired-ports.json
 ```
 
-For the separate UTF-8 follow-up run the same command with only `utf8_validate_16mb` as the workload and write `.build/snapshot/utf8-versions.json`.
+For the additional string join comparison, run the command again with only `str_join` and write `.build/snapshot/join-versions.json`.
 
 Each row uses 30 pairs with seed 606 and each build first 15 times. Each process checks the pinned checksum and reports the median of five calls. These diagnostics are separate from the complete three-language elapsed-time table and strict CPU tests.
 
@@ -69,6 +71,25 @@ python3 bench/audit.py .build/snapshot
 ```
 
 The two 30-round runs keep the six-app correction. The version runner uses seed 634 and 40 pairs with one warm-up per build.
+
+### Extra checks for Expenses and TCP
+
+[bulk.py](bulk.py) builds the same five clients and keeps the standard 30 balanced rounds. It makes two copies of the comparison using SQLite files initialized with 4 KiB or 16 KiB pages. Every timed call starts from the same empty database for that size. The input has 4,507 shuffled UTF-8 receipts and 100 updates. Python checks the resulting summary, the page size and every stored field. The other cases use seeded TCP streams of 131,089 and 12,582,985 bytes and verify both byte count and sum. The client implementations and receive queue settings still differ. The two suites below are separate from the ten-app scores and use a significance threshold of 0.05 divided by 16.
+
+```sh
+python3 bench/bulk.py --json .build/snapshot/bulk.json
+python3 bench/bulk.py --json .build/snapshot/bulk-repeat.json
+```
+
+## Compare one rival
+
+For a snapshot with four full runs and all the repeated CPU suites, [head_to_head.py](head_to_head.py) rechecks the raw timings and shows one rival at a time. Use the existing CPU verdicts for decisions. The extra 3% column for elapsed time shows how many leads survive a minimum gap in every run. It has no statistical test.
+
+```sh
+python3 bench/head_to_head.py bench/results/v0.6-bulk
+python3 bench/head_to_head.py bench/results/v0.6-bulk --rival rust
+python3 bench/test_head_to_head.py
+```
 
 ## What each suite measures
 
@@ -110,7 +131,7 @@ This command runs tests and applies the strict gate to the 26 kernel comparisons
 ## Replay a complete comparison
 
 ```sh
-python3 bench/audit.py bench/results/v0.6-workers
+python3 bench/audit.py bench/results/v0.6-bulk
 python3 bench/test_audit.py
 ```
 

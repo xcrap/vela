@@ -27,7 +27,7 @@ The [HTTP package](../packages/vela-http/README.md) supports HTTP/1, HTTP/2, HTT
 ## Changes under test
 
 - **Compiler.** Standalone programs keep only the functions reachable from their entry point, including callback targets. The ARM64 backend can extract packed fields directly, combine scaled address calculations and pair adjacent checked stores. The [first bootstrap stage](bootstrap.md) compiles the word and trivia scanner from Vela and verifies that rebuilding it produces identical assembly.
-- **I/O.** Pooled jobs keep worker processes available for later calls to the same provider. A failed or interrupted job is never automatically retried. The [worker comparison](../bench/jobs/README.md) measures the cost of both modes. The [four-stream client](../apps/vela-fanout/README.md) uses the new opt-in read batching API for bulk downloads.
+- **I/O.** Pooled jobs keep worker processes available for later calls to the same provider. A failed or interrupted job is never automatically retried. The [worker comparison](../bench/jobs/README.md) measures the cost of both modes. The [four-stream client](../apps/vela-fanout/README.md) uses the opt-in read batching API for bulk downloads. The [single-stream client](../apps/vela-netbench/README.md) requests larger readiness batches on macOS and keeps the same 64 KiB reads.
 - **Indexed loops and floating point.** Repeated fixed traversals can reuse floating-point fields in registers until the last iteration. The compiler retains a checked path for short inputs and division errors. Checked indexed loops can compute two affine state updates from one snapshot. The ARM64 backend can fuse an exact power-of-two scale with an addition when the exponent check passes. The [benchmark notes](../bench/README.md#work-the-compiler-can-remove) describe the fallbacks.
 - **HTTP clients.** Buffered text responses can transfer a validated allocation into an owned string. Body limits still apply to expanded data, including compressed responses.
 - **Web workers.** The [portable server](../packages/vela-web/native/README.md) provides 72 KiB per process for SQLite page allocation. Each request still opens a fresh database connection.
@@ -36,7 +36,15 @@ The [HTTP package](../packages/vela-http/README.md) supports HTTP/1, HTTP/2, HTT
 ## Remaining work
 
 1. **Compiler.** Extend the [bootstrap checks](bootstrap.md) to token boundaries for numbers, strings and operators. Match source positions and diagnostics on malformed input before replacing more of the Rust lexer.
-2. **Applications.** Use the [CPU results](../bench/results/v0.6-workers/README.md#which-cpu-comparisons-still-need-work) to distinguish startup, file I/O and network wakeups from actual processing. Keep a fresh connection per request for the [notebook comparison](../packages/vela-web/bench/README.md). Test connection reuse separately, with the same changes in all three languages.
+2. **Applications.** Use the [CPU results](../bench/results/v0.6-bulk/README.md#which-cpu-comparisons-still-need-work) to distinguish startup, file I/O and network wakeups from actual processing. Keep a fresh connection per request for the [notebook comparison](../packages/vela-web/bench/README.md). Test connection reuse separately, with the same changes in all three languages.
 3. **Linux.** Port the remaining account and deployment adapters. Recheck failure isolation and timeouts on Linux, then measure that host separately from macOS. ARM64 is the supported instruction set.
-4. **Numerical code.** To close the [n-body gap](../bench/results/v0.6-workers/README.md#largest-remaining-elapsed-time-gaps), measure whether scheduling independent square roots and divisions together can improve on the new register reuse across iterations. Preserve binary64 rounding, reduction order and all checks. Keep the ordinary loop when independence is uncertain.
+4. **Numerical code.** To close the [n-body gap](../bench/results/v0.6-bulk/README.md#largest-remaining-elapsed-time-gaps), measure the remaining time spent moving values between SIMD lanes and testing denominators. Eligible independent square roots and divisions already run in pairs. Preserve binary64 rounding, reduction order and all checks. Keep the ordinary loop when independence is uncertain.
 5. **Native dependencies.** Track library time separately from Vela buffer and checksum costs for compression and hashing. Keep the full end-to-end inputs and checksums for both measurements of all 41 workloads.
+
+
+## Language requests from HTTP and Web
+
+- Support a checked native result carrying an owned binary blob. The existing text result ABI and borrowed byte ranges cover only part of this use case.
+- Let a suspended connection own typed state and resume a cancellable controller. Current reactors use bounded buffers and worker processes. Integrate TLS and QUIC through trusted transport adapters.
+- Extend records with nested values and chained field access. Explore generic types and interfaces, checked binding metadata and stack traces with source locations.
+- Support native x86-64 Linux code generation, a portable adapter ABI and registry resolution with version locks. Framework adapters that use Apple APIs also need portable implementations.

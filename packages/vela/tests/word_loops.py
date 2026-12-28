@@ -359,6 +359,85 @@ class WordLoops(NativeCase):
         self.assertEqual(result.returncode, 70)
         self.assertIn("array index out of bounds", result.stderr)
 
+    def test_packed_checked_divisions(self):
+        fixed = """
+            fn fixed(mut a: u64[], rounds: u64) {
+                dt = 0.125
+                for step in 0..rounds {
+                    for i in 0..4 {
+                        j = i * 4
+                        x = fromBits(a[j])
+                        y = fromBits(a[j + 1])
+                        u = fromBits(a[j + 2])
+                        v = fromBits(a[j + 3])
+                        for k in i + 1..4 {
+                            p = k * 4
+                            dx = x - fromBits(a[p])
+                            dy = y - fromBits(a[p + 1])
+                            r = dx * dx + dy * dy
+                            gain = dt / (r * sqrt(r))
+                            u = u - dx * gain
+                            v = v - dy * gain
+                            a[p + 2] = floatBits(fromBits(a[p + 2]) + dx * gain)
+                            a[p + 3] = floatBits(fromBits(a[p + 3]) + dy * gain)
+                        }
+                        a[j + 2] = floatBits(u)
+                        a[j + 3] = floatBits(v)
+                        a[j] = floatBits(x + dt * u)
+                        a[j + 1] = floatBits(y + dt * v)
+                    }
+                }
+            }
+        """
+        scalar = fixed.replace("fixed(", "scalar(").replace("rounds: u64)", "rounds: u64, n: u64)")
+        scalar = scalar.replace("..4", "..n")
+        dependent = fixed.replace("fixed(", "dependent(").replace("sqrt(r)", "sqrt(r + u)")
+        self.source.write_text(fixed + scalar + dependent)
+        asm, path = self.base / "repeat.s", self.base / "repeat.dylib"
+        self.run_cmd(VELA, "asm", self.source, "-o", asm)
+        code = asm.read_text()
+        body = code.split("_fixed:")[1].split("    ret")[0]
+        self.assertEqual(body.count("fsqrt v"), 3)
+        self.assertEqual(body.count("fdiv v"), 3)
+        self.assertNotIn("fdiv v", code.split("_dependent:")[1].split("    ret")[0])
+        self.run_cmd("/usr/bin/clang", "-dynamiclib", asm, "-o", path)
+        lib = c.CDLL(str(path))
+        args = [c.c_void_p, c.c_uint64, c.c_uint64]
+        lib.fixed.argtypes = args
+        lib.scalar.argtypes = args + [c.c_uint64]
+        lib.fixed.restype = lib.scalar.restype = None
+        rng = random.Random(37)
+        special = [0, 1, 1 << 63, 0x7ff0000000000000, 0x7ff8000000000034, 0xfff0000000000012]
+        for trial in range(160):
+            words = [bits(rng.uniform(-1, 1)) for _ in range(16)]
+            words[trial % 16] = rng.choice(special)
+            offset = trial % 16
+            raw = b"x" * offset + struct.pack("16Q", *words) + b"suffix"
+            a, b = c.create_string_buffer(raw), c.create_string_buffer(raw)
+            lib.fixed(c.byref(a, offset), 16, trial % 9)
+            lib.scalar(c.byref(b, offset), 16, trial % 9, 4)
+            self.assertEqual(a.raw, b.raw)
+
+        # A zero divisor in the second lane must replay the earlier stores.
+        call = """
+import ctypes as c, mmap, sys
+with open("state", "r+b") as f:
+    shared = mmap.mmap(f.fileno(), 0)
+    words = (c.c_uint64 * 16).from_buffer(shared)
+    fn = getattr(c.CDLL("./repeat.dylib"), sys.argv[1])
+    fn(words, 16, 1, 4)
+"""
+        state = self.base / "state"
+        raw = struct.pack("16d", 0, 0, 0, 1, 2, 0, 1, 0, 0, 0, 1, 1, -1, 1, 1, 1)
+        outputs = []
+        for name in ("fixed", "scalar"):
+            state.write_bytes(raw)
+            result = self.run_cmd(sys.executable, "-c", call, name, status=70)
+            self.assertIn("division by zero", result.stderr)
+            outputs.append(state.read_bytes())
+        self.assertEqual(*outputs)
+        self.assertNotEqual(outputs[0], raw)
+
     def test_repeated_float_rows(self):
         fixed = """
             fn repeated(mut a: u64[], rounds: u64) {

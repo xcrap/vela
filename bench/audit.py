@@ -112,8 +112,7 @@ def replay_version_case(name, case, rng, pairs, alpha):
     return vs
 
 
-def replay_stability(report, versions):
-    names = ("manifest", "fanout")
+def replay_stability(report, versions, names=("manifest", "fanout")):
     check(set(report["cases"]) == set(names) and report["seed"] == 938 and report["pairs"] == 160,
           "stability plan")
     rng = random.Random(report["seed"])
@@ -160,6 +159,39 @@ def replay_large_tokens(first, repeat, versions):
     check(versions["seed"] == 634 and versions["pairs"] == 40 and
           set(versions["cases"]) == {name}, "large token version plan")
     replay_version_case(name, versions["cases"][name], random.Random(634), 40, 0.05 / 10)
+
+
+def replay_bulk(first, repeat):
+    names = ("expenses-4096", "expenses-16384", "tcp-131089", "tcp-12582985")
+    langs = (*LANGS, "c", "php")
+    for report in (first, repeat):
+        check(report["seed"] == 68531 and tuple(report["cases"]) == names, "bulk plan")
+        replay_cpu(report, 4, 30, 4)
+        for key in names:
+            case = report["cases"][key]
+            check(case["input_sha256"] == first["cases"][key]["input_sha256"] and
+                  case["output"] == first["cases"][key]["output"], f"{key} input or output")
+            is_db = key.startswith("expenses")
+            size = int(key.split("-")[1])
+            if is_db:
+                check(case["page_bytes"] == size and
+                      case["input_sha256"] == report["cases"][names[0]]["input_sha256"] and
+                      case["template_sha256"] == first["cases"][key]["template_sha256"],
+                      f"{key} layout")
+            else:
+                check(case["input_bytes"] == size, f"{key} length")
+            for i, sample in enumerate(case["samples"]):
+                order = [langs[(i + j) % 5] for j in (0, 1, 4, 2, 3)]
+                check(sample["order"] == (order if i % 10 < 5 else order[::-1]),
+                      f"{key} measurement order")
+                if is_db:
+                    for lang in langs:
+                        used = sample["results"][lang]["database_bytes"]
+                        check(used > 0 and used % size == 0, f"{key} database size")
+            for lang in langs:
+                wall = [s["results"][lang]["wall_ns"] for s in case["samples"]]
+                check(min(wall) > 0 and median(wall) == case["wall_ns"][lang]["median"],
+                      f"{key} elapsed median")
 
 
 def replay_web_versions(report, servers):
@@ -281,20 +313,27 @@ def audit(folder):
         ports = load("paired-ports")
         replay_ports(ports, first)
         print(f"Paired elapsed times · {len(ports['cases'])} Vela workloads checked")
-    if (folder / "utf8-versions.json").exists():
-        utf8 = load("utf8-versions")
-        check(set(utf8["cases"]) == {"utf8_validate_16mb"}, "UTF-8 follow-up workload")
-        replay_ports(utf8, first)
-        ports = load("paired-ports")
-        for label in ("earlier", "current"):
-            check(utf8["versions"][label]["assembly_sha256"] ==
-                  ports["versions"][label]["assembly_sha256"], "UTF-8 follow-up assembly")
-        print("UTF-8 follow-up · 30 additional pairs with matching assembly")
+    for name, row in [("utf8-versions", "utf8_validate_16mb"), ("join-versions", "str_join")]:
+        if (folder / f"{name}.json").exists():
+            extra = load(name)
+            check(set(extra["cases"]) == {row}, f"{row} follow-up workload")
+            replay_ports(extra, first)
+            ports = load("paired-ports")
+            for label in ("earlier", "current"):
+                check(extra["versions"][label]["assembly_sha256"] ==
+                      ports["versions"][label]["assembly_sha256"], f"{row} follow-up assembly")
+            print(f"{row} follow-up · 30 additional pairs with matching assembly")
     if (folder / "jobs.json").exists():
         print(f"Worker pool · faster in {replay_jobs(load('jobs'))} of 25 pairs")
     if (folder / "web-versions.json").exists():
         replay_web_versions(load("web-versions"), [load("web"), load("pool")])
         print("Paired notebook workers · 40 pairs each with 1 and 4 workers")
+    if any((folder / f"{n}.json").exists() for n in ("bulk", "bulk-repeat")):
+        replay_bulk(load("bulk"), load("bulk-repeat"))
+        print("Controlled inputs · two page sizes and two TCP sizes, repeated")
+    if (folder / "bulk-pairs.json").exists():
+        replay_stability(load("bulk-pairs"), load("versions"), ("expenses", "tcp"))
+        print("Expenses and TCP · 160 extra pairs each with identical binaries to the first run")
     if (folder / "stability.json").exists():
         replay_stability(load("stability"), load("versions"))
         print("Manifest and fanout · 160 extra pairs each with identical binaries to the first run")

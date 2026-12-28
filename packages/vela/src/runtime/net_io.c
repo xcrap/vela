@@ -8,6 +8,37 @@ static int vx_net_finish_connect(vx_socket *s) {
     return error;
 }
 
+// Keep the socket low-water mark small enough for a single ordinary
+// read. A large bulk wait on Darwin can request a higher threshold just
+// for this event. Closing the queue also removes the registration.
+static int vx_net_ready(vx_socket *s, struct pollfd *p, uint64_t deadline, int timeout) {
+#ifdef __APPLE__
+    if (s->read_batch > 65536 && p->events == POLLIN) {
+        int queue = kqueue();
+        if (queue >= 0) {
+            // The sender's window can be smaller than our preferred
+            // batch. Relax to the socket threshold after one millisecond.
+            struct timespec limit = {0, timeout ? 1000000L : 0};
+            struct kevent change, event;
+            EV_SET(&change, s->fd, EVFILT_READ, EV_ADD | EV_ONESHOT, NOTE_LOWAT,
+                   s->read_batch, NULL);
+            int n = kevent(queue, &change, 1, &event, 1, &limit);
+            int error = errno;
+            close(queue);
+            if (n > 0 && !(event.flags & EV_ERROR)) return 1;
+            if (n < 0 && error == EINTR) { errno = error; return -1; }
+        }
+        // Filter failure or insufficient data. Retain the original deadline.
+        uint64_t now = vx_net_now();
+        uint64_t left = deadline > now ? deadline - now : 0;
+        timeout = left > INT_MAX ? INT_MAX : (int)left;
+    }
+#else
+    (void)s; (void)deadline;
+#endif
+    return poll(p, 1, timeout);
+}
+
 // All native I/O methods are nonblocking. Only an explicit readiness wait
 // may sleep. Durations use one absolute deadline even after an interruption.
 vx_count vx_net_wait(vx_socket *s, uint64_t writing, uint64_t deadline) {
@@ -17,7 +48,7 @@ vx_count vx_net_wait(vx_socket *s, uint64_t writing, uint64_t deadline) {
     for (;;) {
         uint64_t now = vx_net_now();
         uint64_t ms = deadline > now ? deadline - now : 0;
-        int n = poll(&p, 1, ms > INT_MAX ? INT_MAX : (int)ms);
+        int n = vx_net_ready(s, &p, deadline, ms > INT_MAX ? INT_MAX : (int)ms);
         if (n < 0 && errno == EINTR) continue;
         if (n < 0) return vx_net_errno();
         if (!n && ms > INT_MAX) continue;
@@ -38,13 +69,23 @@ vx_count vx_net_read_batch(vx_socket *s, uint64_t bytes) {
     if ((s->kind != VX_CONNECTING && s->kind != VX_STREAM) ||
         (s->peer.ss_family != AF_INET && s->peer.ss_family != AF_INET6))
         return vx_net_state(s);
-    if (!bytes || bytes > 65536) return vx_net_error("expected 1..65536 bytes");
-    int low = (int)bytes;
+    if (!bytes || bytes > 524288) return vx_net_error("expected 1..524288 bytes");
+    int low = bytes > 65536 ? 65536 : (int)bytes;
     // Leave room for several batches so the sender can keep making progress.
-    int buffer = low < 16384 ? 65536 : 4 * low;
-    if (setsockopt(s->fd, SOL_SOCKET, SO_RCVBUF, &buffer, sizeof(buffer)) ||
-        setsockopt(s->fd, SOL_SOCKET, SO_RCVLOWAT, &low, sizeof(low)))
-        return vx_net_errno();
+    int buffer = bytes < 16384 ? 65536 : 4 * (int)bytes;
+    if (setsockopt(s->fd, SOL_SOCKET, SO_RCVBUF, &buffer, sizeof(buffer))) {
+        if (bytes <= 65536) return vx_net_errno();
+        buffer = 4 * low;
+        if (setsockopt(s->fd, SOL_SOCKET, SO_RCVBUF, &buffer, sizeof(buffer)))
+            return vx_net_errno();
+    }
+    if (setsockopt(s->fd, SOL_SOCKET, SO_RCVLOWAT, &low, sizeof(low))) return vx_net_errno();
+    s->read_batch = (uint32_t)low;
+#ifdef __APPLE__
+    socklen_t len = sizeof(buffer);
+    if (bytes > 65536 && !getsockopt(s->fd, SOL_SOCKET, SO_RCVBUF, &buffer, &len) &&
+        buffer >= 2 * (int)bytes) s->read_batch = (uint32_t)bytes;
+#endif
     return vx_count_ok(bytes);
 }
 

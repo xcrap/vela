@@ -3,6 +3,8 @@
 // same width. Register pressure or an incompatible back edge declines the
 // entire plan before emitting code. The normal checked loop follows.
 use super::*;
+#[path = "repeat_pack.rs"]
+mod packed;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -21,7 +23,11 @@ enum Action {
     Sum,
     Root,
     Check,
+    Zip,
+    ScaleHigh,
+    BroadcastDivide,
 }
+#[derive(Clone, Copy)]
 struct Step {
     action: Action,
     a: usize,
@@ -224,6 +230,17 @@ impl Plan {
                 if self.last[i] != i {
                     return None;
                 }
+                if s.wide {
+                    // Ignore only the sign bits. Zero lanes become all-ones
+                    // masks. The sum is nonzero for one or two failed checks.
+                    writeln!(
+                        body,
+                        "    shl v0.2d, v{a}.2d, #1\n    cmeq v0.2d, v0.2d, #0"
+                    )
+                    .ok()?;
+                    body.push_str("    addp d0, v0.2d\n    fmov x0, d0\n    cbnz x0, 4f\n");
+                    continue;
+                }
                 writeln!(
                     body,
                     "    fmov x0, d{a}\n    tst x0, #9223372036854775807\n    b.eq 4f"
@@ -240,6 +257,20 @@ impl Plan {
             ends[d] = self.last[i];
             match s.action {
                 Action::Read(slot) => body.push_str(&memory(true, s.wide, slot, d)),
+                Action::Sum if s.wide => {
+                    writeln!(body, "    faddp v{d}.2d, v{a}.2d, v{b}.2d").ok()?
+                }
+                Action::Root if s.wide => writeln!(body, "    fsqrt v{d}.2d, v{a}.2d").ok()?,
+                Action::Zip => writeln!(body, "    zip1 v{d}.2d, v{a}.2d, v{b}.2d").ok()?,
+                Action::ScaleHigh if s.wide => {
+                    writeln!(body, "    fmul v{d}.2d, v{a}.2d, v{b}.d[1]").ok()?
+                }
+                Action::ScaleHigh => writeln!(body, "    fmul d{d}, d{a}, v{b}.d[1]").ok()?,
+                Action::BroadcastDivide => writeln!(
+                    body,
+                    "    dup v0.2d, v{a}.d[0]\n    fdiv v{d}.2d, v0.2d, v{b}.2d"
+                )
+                .ok()?,
                 Action::Sum => writeln!(body, "    faddp d{d}, v{a}.2d").ok()?,
                 Action::Scale(true) => writeln!(
                     body,
@@ -298,7 +329,7 @@ impl Asm<'_> {
         if base >= local {
             return None;
         }
-        let (init, body, done) = p.emit()?;
+        let (init, body, done) = p.packed().and_then(|q| q.emit()).or_else(|| p.emit())?;
         self.mov(2, Reg(len));
         self.literal(0, words);
         line!(self, "    cmp x2, x0\n    b.lo 5f");

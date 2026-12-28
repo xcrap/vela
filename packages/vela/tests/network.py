@@ -18,6 +18,11 @@ class Network(NativeCase):
         self.assertIn("net.read", echo["builtins"])
 
     def test_batch_readiness_and_eof(self):
+        for size in (65536, 65537, 524288):
+            with self.subTest(size=size):
+                self.check_batch(size)
+
+    def check_batch(self, size):
         exe = self.build("""
 import net
 fn main() {
@@ -31,14 +36,16 @@ fn main() {
     net.listen(mut listener, "127.0.0.1", 0)?
     net.connect(mut reader, "127.0.0.1", net.port(listener)?)?
     zero = net.readBatch(mut reader, 0)
-    large = net.readBatch(mut reader, 65537)
+    large = net.readBatch(mut reader, 524289)
     if zero.ok || large.ok { fail("accepted invalid batch") }
-    print(net.readBatch(mut reader, 65536)?)
+    print(net.readBatch(mut reader, BATCH)?)
     end = net.now() + 3000
     net.wait(mut reader, true, end)?
     net.wait(mut listener, false, end)?
     net.accept(mut listener, mut sender)?
     buf = bytes(2)
+    idle = net.wait(mut reader, false, net.now())
+    print(idle.error)
     empty = net.read(mut reader, mut buf, 0, 2)
     print(empty.error)
     msg = [0, 255, 7]
@@ -54,8 +61,16 @@ fn main() {
     net.wait(mut reader, false, end)?
     print(net.read(mut reader, mut buf, 0, 2)?)
 }
-""")
-        self.assertEqual(self.run_cmd(exe).stdout, "65536\nwould block\n0\n255\n7\n0\n")
+""".replace("BATCH", str(size)))
+        expected = f"{size}\ntimeout\nwould block\n0\n255\n7\n0\n"
+        self.assertEqual(self.run_cmd(exe).stdout, expected)
+        if sys.platform == "darwin" and size == 524288:
+            # Standard streams plus UDP, listener, reader and sender leave
+            # no descriptor for kqueue. Ordinary polling must still work.
+            limit = ("import os, resource, sys; "
+                     "resource.setrlimit(resource.RLIMIT_NOFILE, (7, 7)); "
+                     "os.execv(sys.argv[1], sys.argv[1:])")
+            self.assertEqual(self.run_cmd(sys.executable, "-c", limit, exe).stdout, expected)
 
     def test_tcp_states_ranges_and_peer(self):
         exe = self.build("""
