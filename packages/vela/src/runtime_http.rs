@@ -46,7 +46,7 @@ pub fn retain_used(functions: &mut Vec<Function>, root: impl Fn(&str) -> bool) {
 pub fn needs_transport(functions: &[Function]) -> bool {
     functions.iter().flat_map(|f| &f.code).any(|i| {
         matches!(i, Inst::Invoke(_, name, _) if name == "vx_http_listen_tls"
-            || name == "vx_http_listen_concurrent" || name == "vx_http_run_policy")
+            || name == "vx_http_listen_concurrent" || name == "vx_http_run_policy_v2")
     })
 }
 

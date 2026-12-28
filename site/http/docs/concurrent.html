@@ -221,6 +221,12 @@ covers the entire body, including queueing and application processing
 between reads. Individual chunks do not reset it. A streaming request
 counts toward the <code>run</code> limit at dispatch, even if a later read fails.</li>
 </ul>
+<h3 id="waiting-for-an-upload"><a href="#waiting-for-an-upload">Waiting for an upload</a></h3>
+<p>With <code>Expect: 100-continue</code>, a client can wait for the server to check the headers, declared length and available capacity before sending the body. HTTP/1.1, HTTP/2 and HTTP/3 support this handshake. On HTTP/2 the interim response leaves the stream open for the upload and final reply. Other streams can proceed while the client waits. HTTP/1.0 ignores the expectation.</p>
+<p>Try the upload example with a curl build that supports HTTP/2. Look for <code>HTTP/2 100</code>, then <code>HTTP/2 200</code> and the byte count <code>4</code>.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">curl -i --http2-prior-knowledge -H 'Expect: 100-continue' \
+  --data-binary 'Pico' http://127.0.0.1:8080/</code></pre></div>
+<p>An oversized declared body receives 413, an unsupported or repeated expectation receives 417, and a request rejected for lack of capacity receives 503. These responses skip the interim 100. A 100 permits the transfer to start. Handlers should still check the body through EOF before committing an upload.</p>
 <h2 id="observe-a-running-server"><a href="#observe-a-running-server">Observe a running server</a></h2>
 <p><code>http.peer(req)?</code> returns the socket peer's numeric IP without a port. A
 reverse proxy is the peer when it terminates the client connection. Forwarded
@@ -382,11 +388,11 @@ cooperatively. A handler stuck in application code or blocking I/O can keep
 <h2 id="build-and-test"><a href="#build-and-test">Build and test</a></h2>
 <p><code>./vela build</code> and <code>./vela run</code> use Cargo for programs containing these
 concurrent server calls. Cargo builds the <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/transport/Cargo.toml">locked transport</a>
-with Rustls, AWS-LC, Tokio, Hyper, Quinn and h3. The first build needs the
+with Rustls, AWS-LC, Tokio, Hyper, h2, Quinn and h3. The first build needs the
 locked sources from the Cargo cache or registry. The transport is linked
 into the executable. Existing clients, direct HTTP/1 servers, <code>check</code>, <code>map</code>
 and <code>asm</code> do not invoke Cargo. Outgoing requests still use system libcurl.</p>
-<p>If you set <code>VELA_LINUX_HTTP_ARCHIVE</code> or link a prebuilt archive manually, rebuild it from the same checkout as the compiler. The native callback interface for HTTP and WebSockets has changed.</p>
+<p>If you set <code>VELA_LINUX_HTTP_ARCHIVE</code> or link a prebuilt archive manually, rebuild it from the same checkout as the compiler. Concurrent servers now link against the <code>vx_http_run_policy_v2</code> entry point.</p>
 <p>On <a href="../../docs/linux.html">GNU Linux ARM64</a>, install Cargo, libcurl and OpenSSL
 development packages. Linux uses system libcrypto for the WebSocket handshake.
 For cross-builds supply an ARM64 sysroot and the Linux Rust target. Test locally

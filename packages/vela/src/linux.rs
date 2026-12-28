@@ -67,7 +67,7 @@ fn packages(cmd: &mut Command, funcs: &[Function], sysroot: Option<&Path>) -> Re
         if let Inst::Call(_, name, _) | Inst::Invoke(_, name, _) = inst {
             match name.as_str() {
                 "vx_sql" => sql = true,
-                "vx_http_fetch_native" => curl = true,
+                "vx_http_fetch_native" | "vx_http_fetch_checked" => curl = true,
                 n if n.starts_with("vx_http_") => extended = true,
                 _ => {}
             }

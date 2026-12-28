@@ -201,6 +201,8 @@
 <p>For example, <code>http.options(2000, 10000, 2, 1, 150)</code> permits two redirects and one retry after 150 ms, all within ten seconds.</p>
 <p>When the redirect allowance runs out, the client returns the 3xx response. An attempted cross-origin redirect fails. A 303 switches to GET except for HEAD. A 301 or 302 also changes POST to GET. A 307 or 308 preserves the method and can resend the body.</p>
 <p>Only GET, HEAD, PUT, DELETE, and OPTIONS can retry automatically. Eligible failures include transient connection errors and HTTP 408, 429, 500, 502, 503, and 504. Enable retries only if the operation can safely run again.</p>
+<p>A single <code>Retry-After</code> value of 0–60 seconds sets a minimum delay. If the value is repeated, malformed, a date or over 60 seconds, the client returns the original response. It also keeps a completed response when the next retry would reach or exceed the request deadline.</p>
+<p>The client rejects unexpected 101 protocol switches, duplicate Content-Length and conflicting Content-Length and Transfer-Encoding before exposing the response or publishing a download. Use the <a href="websockets.html">WebSocket API</a> for upgrades.</p>
 <h2 id="run-requests-together"><a href="#run-requests-together">Run requests together</a></h2>
 <p>Save this program as <code>pair.vel</code> and pass two trusted URLs. Both requests enter the pool before either wait. If the second submission fails, the program cancels the first job. Once both are queued, it collects both results before reporting either failure.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http

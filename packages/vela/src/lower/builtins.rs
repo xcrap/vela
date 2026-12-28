@@ -221,10 +221,23 @@ impl Ctx<'_> {
                     continue;
                 }
                 if matches!(ty, Ty::Bytes | Ty::Words) {
-                    let write = (name == "copyBytes" && index == 0) || matches!(
-                        name, "net.read" | "http.fetchNative" | "http.readInto" | "http.waitInto" | "hex.decode" | "jsonEvents"
-                            | "jsonNumericRows" | "jsonRows" | "scan.putVarint"
-                    );
+                    let write = match name {
+                        "copyBytes" => index == 0,
+                        "http.compressNative" => index == 2,
+                        "net.read"
+                        | "http.assetInfo"
+                        | "http.readAssetInto"
+                        | "http.metricSnapshot"
+                        | "http.fetchNative"
+                        | "http.readInto"
+                        | "http.waitInto"
+                        | "hex.decode"
+                        | "jsonEvents"
+                        | "jsonNumericRows"
+                        | "jsonRows"
+                        | "scan.putVarint" => true,
+                        _ => false,
+                    };
                     if *marker != write {
                         return err(
                             e.0,
@@ -247,6 +260,13 @@ impl Ctx<'_> {
                     };
                     expect(e.0, ty.clone(), actual)?;
                     let (base, len) = self.buffer(e.0, id, write)?;
+                    if name == "http.compressNative" && index == 2 && words[1] == base {
+                        return err(
+                            e.0,
+                            "borrow_conflict",
+                            "compression needs two distinct buffers",
+                        );
+                    }
                     if name == "copyBytes" && index == 2 && words[0] == base {
                         return err(e.0, "borrow_conflict", "copyBytes needs two distinct buffers");
                     }

@@ -5,7 +5,7 @@ use super::*;
 pub(super) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)> {
     use Ty::*;
     let (symbol, args): (&str, &[Ty]) = match name {
-        "fetchNative" => ("vx_http_fetch_native", &[Str, Str, Str, U64, U64, Words]),
+        "fetchNative" => ("vx_http_fetch_checked", &[Str, Str, Str, U64, U64, Words]),
         "maxPathBytes" => return Some(("vx_http_max_path_bytes", &[], U64)),
         "queueNative" => (
             "vx_http_queue_native",
@@ -65,11 +65,18 @@ pub(super) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)>
         "respondBytes" => ("vx_http_respond_bytes", &[Str, U64, Str, Bytes]),
         "chunkBytes" => ("vx_http_chunk_bytes", &[Str, Bytes]),
         "peer" => ("vx_http_peer", &[Str]),
-        "metrics" => ("vx_http_metrics", &[Str]),
+        "metricSnapshot" => ("vx_http_metric_snapshot", &[Str, Words]),
         "headLength" => ("vx_http_head_length", &[Str, U64, Str, U64]),
         "openAsset" => ("vx_http_open_asset", &[Str]),
         "closeAsset" => ("vx_http_close_asset", &[Str]),
-        "assetInfo" => return Some(("vx_http_asset_info", &[Str, U64], Checked(Box::new(U64)))),
+        "assetInfo" => ("vx_http_asset_info", &[Str, Words]),
+        "readAssetInto" => {
+            return Some((
+                "vx_http_read_asset_into",
+                &[Str, U64, Bytes],
+                Checked(Box::new(U64)),
+            ))
+        }
         "readAsset" => {
             return Some((
                 "vx_http_read_asset",
@@ -78,11 +85,11 @@ pub(super) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)>
             ))
         }
         "hasCodec" => return Some(("vx_http_has_codec", &[Str], Bool)),
-        "compressBytes" => {
+        "compressNative" => {
             return Some((
-                "vx_http_compress_bytes",
-                &[Str, Bytes],
-                Checked(Box::new(Blob)),
+                "vx_http_compress_into",
+                &[Str, Bytes, Bytes, U64],
+                Checked(Box::new(U64)),
             ))
         }
         "textBytes" => return Some(("vx_blob_from_text", &[Str], Checked(Box::new(Blob)))),
@@ -95,17 +102,17 @@ pub(super) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)>
         }
         "bytesText" => ("vx_blob_to_text", &[Bytes]),
         "trace" => ("vx_http_trace", &[Str]),
-        "wsOpen" => ("vx_http_ws_open", &[Str, Str, U64, Str, Bool]),
-        "wsAccept" => ("vx_http_ws_accept", &[Str, U64, Str, Bool]),
+        "wsOpenNative" => ("vx_http_ws_open", &[Str, Str, U64, Str, Bool]),
+        "wsAcceptNative" => ("vx_http_ws_accept", &[Str, U64, Str, Bool]),
         "wsProtocol" => ("vx_http_ws_protocol", &[Str]),
         "wsCompressed" => ("vx_http_ws_compressed", &[Str]),
-        "wsPoll" => ("vx_http_ws_poll", &[Str, U64]),
-        "wsWaitAny" => ("vx_http_ws_wait_any", &[U64]),
+        "wsPollNative" => ("vx_http_ws_poll", &[Str, U64]),
+        "wsWaitAnyNative" => ("vx_http_ws_wait_any", &[U64]),
         "wsSendBytes" => ("vx_http_ws_send_bytes", &[Str, Bytes]),
         "wsReadBlob" => return Some(("vx_http_ws_read_blob", &[Str], Checked(Box::new(Blob)))),
         "wsQueue" => ("vx_http_ws_queue", &[Str, Str]),
         "wsQueueBytes" => ("vx_http_ws_queue_bytes", &[Str, Bytes]),
-        "wsFlush" => ("vx_http_ws_flush", &[Str, U64]),
+        "wsFlushNative" => ("vx_http_ws_flush", &[Str, U64]),
         "wsAbort" => ("vx_http_ws_abort", &[Str]),
         _ => return None,
     };
@@ -138,7 +145,33 @@ impl Ctx<'_> {
                     &[INPUT, (true, Bytes), (false, Words), WORD],
                 )?);
             }
-            "http.wsOpen" | "http.wsAccept" => {
+            "http.fetchNative"
+            | "http.metricSnapshot"
+            | "http.compressNative"
+            | "http.configureNative"
+            | "http.waitNative"
+            | "http.binaryJob"
+            | "http.assetInfo"
+            | "http.maxPathBytes"
+            | "http.queueNative"
+            | "http.queueBytesNative"
+            | "http.wsOpenNative"
+            | "http.wsAcceptNative"
+            | "http.wsWaitAnyNative"
+            | "http.wsPollNative"
+            | "http.wsFlushNative"
+                if self.prefix != "http." =>
+            {
+                return err(p, "unknown_function", "internal HTTP adapter");
+            }
+            "http.fetchNative" => {
+                words.push(self.function_ref(
+                    &Expr(p, E::Var("textResponseLine".into())),
+                    &[INPUT, (true, Words), WORD],
+                    &Checked(Box::new(U64)),
+                )?);
+            }
+            "http.wsOpenNative" | "http.wsAcceptNative" => {
                 words.push(self.http_policy(
                     p,
                     "wsWireHandshake",
@@ -155,18 +188,6 @@ impl Ctx<'_> {
                     &[(true, Bytes), WORD, WORD, WORD, WORD, WORD],
                 )?);
             }
-            "http.fetchNative"
-            | "http.configureNative"
-            | "http.waitNative"
-            | "http.binaryJob"
-            | "http.assetInfo"
-            | "http.maxPathBytes"
-            | "http.queueNative"
-            | "http.queueBytesNative"
-                if self.prefix != "http." =>
-            {
-                return err(p, "unknown_function", "internal HTTP adapter");
-            }
             "http.queueNative" | "http.queueBytesNative" => {
                 words.push(self.http_policy(
                     p,
@@ -176,6 +197,11 @@ impl Ctx<'_> {
                 words.push(self.function_ref(
                     &Expr(p, E::Var("resumeDecision".into())),
                     &[(false, Str), WORD, (false, Str), WORD],
+                    &Checked(Box::new(U64)),
+                )?);
+                words.push(self.function_ref(
+                    &Expr(p, E::Var("clientPolicy".into())),
+                    &[INPUT, (false, Words), WORD],
                     &Checked(Box::new(U64)),
                 )?);
             }
@@ -197,7 +223,7 @@ impl Ctx<'_> {
                 "http.run",
                 [(false, server), (false, workers), (false, limit), (false, callback)],
             ) => (
-                "vx_http_run_policy",
+                "vx_http_run_policy_v2",
                 callback,
                 vec![
                     self.value(server, Ty::Str)?,
