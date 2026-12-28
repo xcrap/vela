@@ -24,15 +24,17 @@
 <nav aria-label="Main"><a href="../">Vela Web</a><a href="../../docs/">Language docs</a><a href="https://github.com/xcrap/vela/tree/main/packages/vela-web">GitHub ↗</a></nav>
 <button type="button" class="find" aria-label="Search Web docs" aria-keyshortcuts="/" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><span>Search</span><kbd>/</kbd></button>
 </div></header>
-<nav class="mobile" aria-label="Guides"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="portable.html">Portable Web</option><option value="commands.html">Web CLI</option><option value="development.html">Application setup</option><option value="tooling.html" selected>Resources and clients</option><option value="providers.html">Provider updates</option><option value="http.html">HTTP and views</option><option value="database.html">Models and databases</option><option value="auth.html">Accounts and sessions</option><option value="teams.html">Teams starter</option><option value="frontend.html">Inertia and SSR</option><option value="services.html">Jobs and workflows</option><option value="cloud.html">Cloud storage</option><option value="utilities.html">Dates and strings</option><option value="testing.html">Testing and CI</option><option value="logging.html">Logging</option><option value="deployment.html">Deployment</option><option value="snapshots.html">SQLite recovery</option><option value="coverage.html">Platform support</option><option value="../">Vela Web homepage</option><option value="../../docs/">Language docs</option></select></nav>
+<nav class="mobile" aria-label="Guides"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="linux.html">Linux ARM64</option><option value="portable.html">Portable Web</option><option value="commands.html">Web CLI</option><option value="development.html">Application setup</option><option value="tooling.html" selected>Resources and clients</option><option value="providers.html">Providers and services</option><option value="http.html">HTTP and views</option><option value="cors.html">Cross-origin requests</option><option value="database.html">Models and databases</option><option value="auth.html">Accounts and sessions</option><option value="teams.html">Teams starter</option><option value="frontend.html">Inertia and SSR</option><option value="services.html">Jobs and workflows</option><option value="cloud.html">Cloud storage</option><option value="utilities.html">Dates and strings</option><option value="testing.html">Testing and CI</option><option value="logging.html">Logging</option><option value="deployment.html">Deployment</option><option value="snapshots.html">SQLite recovery</option><option value="coverage.html">Platform support</option><option value="../">Vela Web homepage</option><option value="../../docs/">Language docs</option></select></nav>
 <div class="wrap layout">
 <nav class="rail" aria-label="Documentation"><p>Essentials</p><a href="./">Get started</a>
+<a href="linux.html">Linux ARM64</a>
 <a href="portable.html">Portable Web</a>
 <a href="commands.html">Web CLI</a>
 <p>Application</p><a href="development.html">Application setup</a>
 <a href="tooling.html" aria-current="page">Resources and clients</a>
-<a href="providers.html">Provider updates</a>
+<a href="providers.html">Providers and services</a>
 <a href="http.html">HTTP and views</a>
+<a href="cors.html">Cross-origin requests</a>
 <a href="database.html">Models and databases</a>
 <a href="auth.html">Accounts and sessions</a>
 <a href="teams.html">Teams starter</a>
@@ -46,7 +48,7 @@
 <a href="snapshots.html">SQLite recovery</a>
 <a href="coverage.html">Platform support</a></nav>
 <main id="content"><p class="eyebrow"><a href="../">Vela Web</a> / 0.6.0-dev</p><h1>From a resource to a client</h1>
-<p>These commands start from the workspace root on Apple Silicon. The API generators also work with <a href="portable.html">portable applications</a>. The resource generator uses the full framework.</p>
+<p>These commands start from the workspace root on Apple Silicon or <a href="linux.html">Linux ARM64</a>. The API generators also work with <a href="portable.html">portable applications</a>. The resource generator uses the full framework.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>app=.build/catalog
 ./vela web new &quot;$app&quot; --typed
 ./vela web make:resource &quot;$app&quot; books
@@ -97,7 +99,7 @@ group = routes.<span class="call">get</span>(group, <span class="string">&quot;/
 <p>A fresh scaffold records the base file hashes and typed mode in <code>.vela-web.lock</code>. Keep it under version control. Teams, frontend files, generated modules and your local edits belong to the app. Preview a newer toolchain&#39;s base template with <code>./vela web upgrade &quot;$app&quot;</code>. Apply a reviewed change with <code>./vela web upgrade &quot;$app&quot; --apply</code>.</p>
 <p>The updater only changes files whose upstream version changed and whose local copy still matches its baseline. It can add new files and retains obsolete files for manual review. Concurrent application and upstream edits stop the plan. Review the clean scaffold against your own code, integrate changes explicitly and keep existing numbered migrations intact. A project predating the lock requires a manual comparison. Rerun tests and inspect migrations after an update. Local provider versions and file hashes have a <a href="providers.html">separate lock</a>.</p>
 
-<nav class="turn" aria-label="Adjacent guides"><a href="development.html">← Application setup</a><a href="providers.html">Provider updates →</a></nav></main>
+<nav class="turn" aria-label="Adjacent guides"><a href="development.html">← Application setup</a><a href="providers.html">Providers and services →</a></nav></main>
 <aside><p>On this page</p><a href="#inspect-a-request">Inspect a request</a>
 <a href="#edit-a-resource">Edit a resource</a>
 <a href="#generate-the-reference-and-clients">Generate the reference and clients</a>

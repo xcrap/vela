@@ -92,7 +92,7 @@
 ./vela web migrate .build/notes
 ./vela web build .build/notes -o .build/notes-server
 (cd .build/notes &amp;&amp; ../notes-server 0 &quot;$PWD/storage/app.sqlite3&quot; 4 5000)</code></pre></div>
-<p>The same <code>web build</code> command works for existing portable apps on a Linux host. Without the concurrent marker or flag, it builds the single-process llhttp worker. The full account, upload and deployment adapters in the macOS starter depend on Apple frameworks.</p>
+<p>The same <code>web build</code> command works for existing portable apps on a Linux host. Without the concurrent marker or flag, it builds the single-process llhttp worker. For accounts, uploads and supervised releases, install the <a href="../web/docs/linux.html">full framework runtime</a> and run <code>./vela web --framework new APP</code> on the ARM64 host.</p>
 <h2 id="from-macos"><a href="#from-macos">From macOS</a></h2>
 <p>Use Zig for cross-builds. The default Zig glibc target handles core programs, networking, callbacks and trusted adapters.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela build examples/islands/main.vel --target aarch64-linux-gnu -o .build/islands-linux

@@ -24,15 +24,17 @@
 <nav aria-label="Main"><a href="../">Vela Web</a><a href="../../docs/">Language docs</a><a href="https://github.com/xcrap/vela/tree/main/packages/vela-web">GitHub ↗</a></nav>
 <button type="button" class="find" aria-label="Search Web docs" aria-keyshortcuts="/" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><span>Search</span><kbd>/</kbd></button>
 </div></header>
-<nav class="mobile" aria-label="Guides"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="portable.html">Portable Web</option><option value="commands.html" selected>Web CLI</option><option value="development.html">Application setup</option><option value="tooling.html">Resources and clients</option><option value="providers.html">Provider updates</option><option value="http.html">HTTP and views</option><option value="database.html">Models and databases</option><option value="auth.html">Accounts and sessions</option><option value="teams.html">Teams starter</option><option value="frontend.html">Inertia and SSR</option><option value="services.html">Jobs and workflows</option><option value="cloud.html">Cloud storage</option><option value="utilities.html">Dates and strings</option><option value="testing.html">Testing and CI</option><option value="logging.html">Logging</option><option value="deployment.html">Deployment</option><option value="snapshots.html">SQLite recovery</option><option value="coverage.html">Platform support</option><option value="../">Vela Web homepage</option><option value="../../docs/">Language docs</option></select></nav>
+<nav class="mobile" aria-label="Guides"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="linux.html">Linux ARM64</option><option value="portable.html">Portable Web</option><option value="commands.html" selected>Web CLI</option><option value="development.html">Application setup</option><option value="tooling.html">Resources and clients</option><option value="providers.html">Providers and services</option><option value="http.html">HTTP and views</option><option value="cors.html">Cross-origin requests</option><option value="database.html">Models and databases</option><option value="auth.html">Accounts and sessions</option><option value="teams.html">Teams starter</option><option value="frontend.html">Inertia and SSR</option><option value="services.html">Jobs and workflows</option><option value="cloud.html">Cloud storage</option><option value="utilities.html">Dates and strings</option><option value="testing.html">Testing and CI</option><option value="logging.html">Logging</option><option value="deployment.html">Deployment</option><option value="snapshots.html">SQLite recovery</option><option value="coverage.html">Platform support</option><option value="../">Vela Web homepage</option><option value="../../docs/">Language docs</option></select></nav>
 <div class="wrap layout">
 <nav class="rail" aria-label="Documentation"><p>Essentials</p><a href="./">Get started</a>
+<a href="linux.html">Linux ARM64</a>
 <a href="portable.html">Portable Web</a>
 <a href="commands.html" aria-current="page">Web CLI</a>
 <p>Application</p><a href="development.html">Application setup</a>
 <a href="tooling.html">Resources and clients</a>
-<a href="providers.html">Provider updates</a>
+<a href="providers.html">Providers and services</a>
 <a href="http.html">HTTP and views</a>
+<a href="cors.html">Cross-origin requests</a>
 <a href="database.html">Models and databases</a>
 <a href="auth.html">Accounts and sessions</a>
 <a href="teams.html">Teams starter</a>
@@ -46,7 +48,7 @@
 <a href="snapshots.html">SQLite recovery</a>
 <a href="coverage.html">Platform support</a></nav>
 <main id="content"><p class="eyebrow"><a href="../">Vela Web</a> / 0.6.0-dev</p><h1>Web CLI</h1>
-<p>Run <code>./vela web --help</code> from the repository root. Add <code>--help</code> after a command to see its arguments. The full command set is available on Apple Silicon. See <a href="portable.html">Portable Web</a> for the Linux ARM64 commands.</p>
+<p>Run <code>./vela web --help</code> from the repository root. Add <code>--help</code> after a command to see its arguments. The full command set is available on Apple Silicon and <a href="linux.html">Linux ARM64</a>. Use <code>./vela web --framework new APP</code> to select it explicitly or <code>./vela web --portable --help</code> for the <a href="portable.html">portable commands</a>.</p>
 <h2 id="create-and-inspect" tabindex="-1"><a href="#create-and-inspect">Create and inspect</a></h2>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>app=.build/catalog
 ./vela web new &quot;$app&quot;
@@ -54,6 +56,12 @@
 ./vela web openapi &quot;$app&quot; -o .build/catalog-api.json
 ./vela web test &quot;$app&quot;</code></pre></div>
 <p><code>new</code> and <code>scaffold</code> are aliases. Choose a directory that does not exist. Add <code>--teams</code> for <a href="teams.html">team management and an invoice ledger</a>. Use <code>--typed</code> to include <a href="development.html#typed-providers-and-middleware">checked provider and middleware callbacks</a>. Use <code>--frontend vue</code>, <code>--frontend react</code> or <code>--frontend svelte</code> to include an <a href="frontend.html">Inertia board</a>. The API description includes all compiled routes. Review it before publishing.</p>
+<h2 id="list-routes" tabindex="-1"><a href="#list-routes">List routes</a></h2>
+<p>In the full framework, <code>route:list</code> and <code>routes</code> run the compiled application&#39;s route listing. Both print the HTTP method and declared path separated by a tab, in declaration order. No migration or running server is required.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web route:list &quot;$app&quot; --method get --path /api/notes
+./vela web routes &quot;$app&quot; --method POST --method PUT --json</code></pre></div>
+<p>Method names are case-insensitive. Repeat <code>--method</code> to select several methods. The <code>--path</code> filter matches a literal, case-sensitive substring, including placeholders such as <code>{id}</code>. Both filters must match when combined. The list includes declared routes only. Implicit HEAD handling and the host&#39;s health check are omitted.</p>
+<p><code>--json</code> returns an array of objects such as <code>[{&quot;method&quot;:&quot;POST&quot;,&quot;path&quot;:&quot;/api/notes&quot;}]</code>. A search with no matches succeeds with an empty array or empty text. After building a release, use its own launcher, for example <code>.build/catalog-release/web route:list --path /api --json</code>.</p>
 <h2 id="generate-an-api" tabindex="-1"><a href="#generate-an-api">Generate an API</a></h2>
 <p>The <a href="tooling.html">resource walkthrough</a> creates an editable Vela controller, a SQLite migration, six registered operations and an OpenAPI contract. The generator checks the current app for route conflicts. Review the migration and grant <code>books.manage</code> only to authorized users. Browser writes also require a CSRF token.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web make:resource &quot;$app&quot; books
@@ -61,6 +69,10 @@
 ./vela web api:client &quot;$app&quot; -o .build/client.vel
 ./vela web api:client &quot;$app&quot; -o .build/client.mjs</code></pre></div>
 <p>Open the HTML file locally to search operations and expand request and response schemas. Generated clients use caller-supplied credentials. Keep internal endpoint descriptions private.</p>
+<h2 id="generate-a-typed-service" tabindex="-1"><a href="#generate-a-typed-service">Generate a typed service</a></h2>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web package:new .build/catalog-providers/rates --service Rates --lifetime singleton
+./vela web package:discover &quot;$app&quot; .build/catalog-providers</code></pre></div>
+<p>Review the local package before discovery. The <a href="providers.html#typed-services">service container</a> generates Vela resolvers from declared dependencies. Choose <code>scoped</code> for one request (the default), <code>transient</code> for every resolution or <code>singleton</code> for one worker process.</p>
 <h2 id="generate-a-feature" tabindex="-1"><a href="#generate-a-feature">Generate a feature</a></h2>
 <p>These commands create new files in the catalog app. Names use lowercase snake case. A generator refuses to replace an existing file.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web make:migration &quot;$app&quot; articles
@@ -123,14 +135,20 @@
 <td><a href="portable.html#gnulinux-arm64-deployment-plan"><code>deploy:plan</code> for portable and concurrent apps</a></td>
 </tr>
 <tr>
+<td>Account keys</td>
+<td><a href="auth.html#rotate-the-application-key"><code>auth:rewrap</code> for confirmed and pending authenticator secrets</a></td>
+</tr>
+<tr>
 <td>Operations</td>
-<td><a href="deployment.html"><code>key:generate</code>, <code>service:plan</code> and <code>start</code></a></td>
+<td><a href="deployment.html"><code>key:generate</code>, <code>service:plan</code> for systemd or launchd, and <code>start</code></a></td>
 </tr>
 </tbody></table></div>
 
 <nav class="turn" aria-label="Adjacent guides"><a href="portable.html">← Portable Web</a><a href="development.html">Application setup →</a></nav></main>
 <aside><p>On this page</p><a href="#create-and-inspect">Create and inspect</a>
+<a href="#list-routes">List routes</a>
 <a href="#generate-an-api">Generate an API</a>
+<a href="#generate-a-typed-service">Generate a typed service</a>
 <a href="#generate-a-feature">Generate a feature</a>
 <a href="#run-locally">Run locally</a>
 <a href="#test-and-update">Test and update</a>

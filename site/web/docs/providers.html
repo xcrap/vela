@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Local provider updates — Vela Web documentation</title>
-<meta name="description" content="Verify local packages, inspect lockfiles, update versions and restore missing provider files."><meta name="theme-color" content="#ff581d">
+<title>Local providers and the service container — Vela Web documentation</title>
+<meta name="description" content="Inject typed services, choose worker or request lifetimes and update locked local packages."><meta name="theme-color" content="#ff581d">
 <link rel="canonical" href="https://xcrap.github.io/vela/web/docs/providers.html"><meta property="og:url" content="https://xcrap.github.io/vela/web/docs/providers.html">
-<meta property="og:title" content="Local provider updates — Vela Web documentation"><meta property="og:description" content="Verify local packages, inspect lockfiles, update versions and restore missing provider files.">
+<meta property="og:title" content="Local providers and the service container — Vela Web documentation"><meta property="og:description" content="Inject typed services, choose worker or request lifetimes and update locked local packages.">
 <meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/web/card.png">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/web/card.png">
 <link rel="icon" href="../../assets/flame.svg"><link rel="stylesheet" href="../../assets/docs.css">
@@ -24,15 +24,17 @@
 <nav aria-label="Main"><a href="../">Vela Web</a><a href="../../docs/">Language docs</a><a href="https://github.com/xcrap/vela/tree/main/packages/vela-web">GitHub ↗</a></nav>
 <button type="button" class="find" aria-label="Search Web docs" aria-keyshortcuts="/" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><span>Search</span><kbd>/</kbd></button>
 </div></header>
-<nav class="mobile" aria-label="Guides"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="portable.html">Portable Web</option><option value="commands.html">Web CLI</option><option value="development.html">Application setup</option><option value="tooling.html">Resources and clients</option><option value="providers.html" selected>Provider updates</option><option value="http.html">HTTP and views</option><option value="database.html">Models and databases</option><option value="auth.html">Accounts and sessions</option><option value="teams.html">Teams starter</option><option value="frontend.html">Inertia and SSR</option><option value="services.html">Jobs and workflows</option><option value="cloud.html">Cloud storage</option><option value="utilities.html">Dates and strings</option><option value="testing.html">Testing and CI</option><option value="logging.html">Logging</option><option value="deployment.html">Deployment</option><option value="snapshots.html">SQLite recovery</option><option value="coverage.html">Platform support</option><option value="../">Vela Web homepage</option><option value="../../docs/">Language docs</option></select></nav>
+<nav class="mobile" aria-label="Guides"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="linux.html">Linux ARM64</option><option value="portable.html">Portable Web</option><option value="commands.html">Web CLI</option><option value="development.html">Application setup</option><option value="tooling.html">Resources and clients</option><option value="providers.html" selected>Providers and services</option><option value="http.html">HTTP and views</option><option value="cors.html">Cross-origin requests</option><option value="database.html">Models and databases</option><option value="auth.html">Accounts and sessions</option><option value="teams.html">Teams starter</option><option value="frontend.html">Inertia and SSR</option><option value="services.html">Jobs and workflows</option><option value="cloud.html">Cloud storage</option><option value="utilities.html">Dates and strings</option><option value="testing.html">Testing and CI</option><option value="logging.html">Logging</option><option value="deployment.html">Deployment</option><option value="snapshots.html">SQLite recovery</option><option value="coverage.html">Platform support</option><option value="../">Vela Web homepage</option><option value="../../docs/">Language docs</option></select></nav>
 <div class="wrap layout">
 <nav class="rail" aria-label="Documentation"><p>Essentials</p><a href="./">Get started</a>
+<a href="linux.html">Linux ARM64</a>
 <a href="portable.html">Portable Web</a>
 <a href="commands.html">Web CLI</a>
 <p>Application</p><a href="development.html">Application setup</a>
 <a href="tooling.html">Resources and clients</a>
-<a href="providers.html" aria-current="page">Provider updates</a>
+<a href="providers.html" aria-current="page">Providers and services</a>
 <a href="http.html">HTTP and views</a>
+<a href="cors.html">Cross-origin requests</a>
 <a href="database.html">Models and databases</a>
 <a href="auth.html">Accounts and sessions</a>
 <a href="teams.html">Teams starter</a>
@@ -45,9 +47,62 @@
 <a href="deployment.html">Deployment</a>
 <a href="snapshots.html">SQLite recovery</a>
 <a href="coverage.html">Platform support</a></nav>
-<main id="content"><p class="eyebrow"><a href="../">Vela Web</a> / 0.6.0-dev</p><h1>Local provider updates</h1>
+<main id="content"><p class="eyebrow"><a href="../">Vela Web</a> / 0.6.0-dev</p><h1>Local providers and the service container</h1>
 <p>A provider can contain executable Vela code and SQL. Read the source and migration files in a local directory you trust. The commands below inspect local manifests and copy files. They never fetch packages or run installation scripts.</p>
 <p>For <a href="development.html#providers-and-configuration">provider registration and configuration</a>, start with <code>package:new</code>, <code>package:add</code> or <code>package:discover</code>. Keep the installed files, generated <code>providers.vel</code>, <code>providers.json</code> and <code>providers.lock</code> together in version control.</p>
+<h2 id="typed-services" tabindex="-1"><a href="#typed-services">Typed services</a></h2>
+<p>The <a href="https://laravel.com/rust/docs/container">Laravel Rust service container</a> and <a href="https://laravel.com/rust/docs/context">context</a> describe lazy services and request-local state. Vela generates ordinary, statically checked calls during local package installation. The compiler checks the factory arguments, results and handler types. Discovery reads manifests without loading provider code.</p>
+<p>Start with a worker-wide rate table and a request-specific price quote.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web package:new .build/catalog/rates --service Rates --lifetime singleton
+./vela web package:new .build/catalog/quote --service Quote</code></pre></div>
+<p>In <code>.build/catalog/quote/vela-web.json</code>, declare that the quote depends on rates.</p>
+<div class="snippet"><div class="caption"><span>JSON</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="JSON example"><code>{
+  &quot;provider&quot;: &quot;quote&quot;,
+  &quot;version&quot;: &quot;1.0.0&quot;,
+  &quot;requires&quot;: {&quot;rates&quot;: &quot;^1.0.0&quot;},
+  &quot;service&quot;: {&quot;type&quot;: &quot;Quote&quot;, &quot;lifetime&quot;: &quot;scoped&quot;}
+}</code></pre></div>
+<p>Add <code>import rates</code> at the top of <code>quote.vel</code> and replace its generated <code>resolve</code> function. Leave the other functions in place.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">fn</span> <span class="call">resolve</span>(request: web.Request, table: rates.Rates) -&gt; Result&lt;Quote&gt; {
+    <span class="keyword">return</span> <span class="call">success</span>(<span class="call">Quote</span>(table.label + <span class="string">&quot; &quot;</span> + request.path))
+}</code></pre></div>
+<p>Run <code>./vela web package:discover APP .build/catalog</code>. Add this route inside the app&#39;s <code>dispatch</code>, after <code>r = router.start(request)</code>.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>r = router.<span class="call">get</span>(r, <span class="string">&quot;/quote&quot;</span>)
+<span class="keyword">if</span> r.matched {
+    <span class="keyword">return</span> providers.<span class="call">inject_quote</span>(request, <span class="keyword">fn</span>[](price) {
+        <span class="keyword">return</span> web.<span class="call">html</span>(<span class="number">200</span>, <span class="call">escapeHtml</span>(price.label))
+    })
+}</code></pre></div>
+<p>Run <code>./vela web migrate APP</code>, then <code>VELA_CONFIG_RATES=EUR ./vela web serve APP</code>. Visiting <code>/quote</code> returns <code>EUR /quote</code>. To inspect errors in application code, call <code>providers.resolve_quote(request)</code> directly and handle its <code>Result&lt;quote.Quote&gt;</code>. The injection wrapper returns a generic 503 on failure and skips the handler.</p>
+<h3 id="factory-and-lifetime-rules" tabindex="-1"><a href="#factory-and-lifetime-rules">Factory and lifetime rules</a></h3>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Lifetime</th>
+<th scope="col">Factory parameters</th>
+<th scope="col">Reuse</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>scoped</code> (default)</td>
+<td>Request, then dependencies</td>
+<td>Until the active HTTP request ends</td>
+</tr>
+<tr>
+<td><code>singleton</code></td>
+<td>Singleton dependencies only</td>
+<td>Until this worker process exits</td>
+</tr>
+<tr>
+<td><code>transient</code></td>
+<td>Request, then dependencies</td>
+<td>A fresh result on every resolution</td>
+</tr>
+</tbody></table></div>
+<p>Each package exports one optional typed service. The generator injects all <code>requires</code> entries by provider name in alphabetical order. Set <code>&quot;inject&quot;: [&quot;rates&quot;, &quot;tax&quot;]</code> inside <code>service</code> to choose a subset and argument order. Use <code>&quot;inject&quot;: []</code> for dependencies needed only during registration. Injected providers must have a typed service. The resolver rejects cycles and incompatible lifetimes. To call a singleton directly, use <code>providers.resolve_rates()</code> or <code>providers.inject_rates(handler)</code>.</p>
+<p>The first successful resolution of a cached service stores up to 16 KiB of text. Later lookups reconstruct a Vela value. When changing a record, update its generated <code>encodeService</code> and <code>decodeService</code> functions to round-trip every field. Keep connection handles and mutable resources outside these immutable snapshots. A transient provider needs no codec. Singleton factories and codecs must use only application-wide data. Never read credentials, identity, headers or tenant state from the active request in these functions. Workers and hosts have independent caches.</p>
+<p>For tests, <code>providers.replace_rates(rates.Rates(&quot;fixture&quot;))?</code> overrides a cached service in the active request. Replacements invalidate local dependent snapshots and isolate all subsequent singleton resolutions from the worker cache until the request ends. A failed factory does not populate the cache.</p>
+<p>The starter calls every provider&#39;s <code>register() -&gt; Result</code> before request middleware, dependencies first. Set the top-level manifest property <code>&quot;boot&quot;: true</code> to call that provider&#39;s <code>boot() -&gt; Result</code> after <strong>all</strong> registrations succeed. Both phases run per HTTP request. Keep expensive work in lazy factories. Console commands, jobs and route inspection skip request registration. See <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_container.py">the compiled example tests</a> for the full lifecycle.</p>
 <h2 id="preview-and-apply" tabindex="-1"><a href="#preview-and-apply">Preview and apply</a></h2>
 <p>For an app with <code>billing</code> installed, point the updater at a directory containing the replacement&#39;s <code>vela-web.json</code> and <code>billing.vel</code>.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web package:verify APP
@@ -74,7 +129,8 @@ reviewed/billing-3/vela-web.json   {&quot;provider&quot;:&quot;billing&quot;,&qu
 <p>Run <code>python3 packages/vela-web/test_provider_update.py</code> for the integrated CLI, resolver, rollback, migration, ownership and integrity checks.</p>
 
 <nav class="turn" aria-label="Adjacent guides"><a href="tooling.html">← Resources and clients</a><a href="http.html">HTTP and views →</a></nav></main>
-<aside><p>On this page</p><a href="#preview-and-apply">Preview and apply</a>
+<aside><p>On this page</p><a href="#typed-services">Typed services</a>
+<a href="#preview-and-apply">Preview and apply</a>
 <a href="#update-related-providers-together">Update related providers together</a>
 <a href="#files-and-recovery">Files and recovery</a>
 <a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-web/docs/providers.md">View on GitHub ↗</a></aside>

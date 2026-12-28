@@ -43,7 +43,7 @@ Create a [portable notebook](../packages/vela-web/PORTABLE.md#concurrent-starter
 (cd .build/notes && ../notes-server 0 "$PWD/storage/app.sqlite3" 4 5000)
 ```
 
-The same `web build` command works for existing portable apps on a Linux host. Without the concurrent marker or flag, it builds the single-process llhttp worker. The full account, upload and deployment adapters in the macOS starter depend on Apple frameworks.
+The same `web build` command works for existing portable apps on a Linux host. Without the concurrent marker or flag, it builds the single-process llhttp worker. For accounts, uploads and supervised releases, install the [full framework runtime](../packages/vela-web/LINUX.md) and run `./vela web --framework new APP` on the ARM64 host.
 
 ## From macOS
 

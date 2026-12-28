@@ -45,7 +45,7 @@
 <div class="wrap opening">
 <div class="lead">
 <h1 id="headline">Web apps.<br>Native code.</h1>
-<p>Write routes, query databases and render HTML in Vela. Run your MVC app on Apple Silicon or Linux ARM64.</p>
+<p>Build an MVC app with typed services, relational queries and isolated workers. Run it on Linux ARM64 or Apple Silicon.</p>
 <div class="actions">
 <a href="#start" class="pill">Get started <svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
 <a href="docs/" class="inline"><svg class="" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg> Read the docs</a>
@@ -203,8 +203,55 @@
 <div><p>Remove a book by ID. A second request for the same record returns 404.</p><small>Client function</small> <code>call_books_delete</code></div>
 </details>
 </div></div></section>
+<section tabindex="-1" id="examples" class="section examples" aria-labelledby="examples-title"><div class="wrap split">
+<div class="intro">
+<p class="minor">04 <span>/</span> Vela examples</p>
+<h2 id="examples-title">Inside<br>the app.</h2>
+<p>See how a handler gets its dependencies, a query filters related records and a callback handles a stream.</p>
+</div>
+<div class="operations examples-list">
+<details name="vela-example" open>
+<summary><b>01</b>Inject a service</summary>
+<div>
+<p>Resolve the current price quote only when this route matches. Reuse it for the rest of the request.</p>
+<div class="terminal"><div><span>Vela</span><button type="button" class="copy">Copy</button></div><pre tabindex="0" role="group" aria-label="Inject a service"><code>r = router.<span class="call">get</span>(r, <span class="string">&quot;/quote&quot;</span>)
+<span class="keyword">if</span> r.matched {
+    <span class="keyword">return</span> providers.<span class="call">inject_quote</span>(request, <span class="keyword">fn</span>[](price) {
+        <span class="keyword">return</span> web.<span class="call">html</span>(<span class="number">200</span>, <span class="call">escapeHtml</span>(price.label))
+    })
+}</code></pre></div>
+<a href="docs/providers.html#typed-services">Define the quote provider</a>
+</div>
+</details>
+<details name="vela-example">
+<summary><b>02</b>Filter related rows</summary>
+<div>
+<p>List writers with at least two essays ready for publication. The database applies the filter before pagination.</p>
+<div class="terminal"><div><span>Vela</span><button type="button" class="copy">Copy</button></div><pre tabindex="0" role="group" aria-label="Filter related rows"><code><span class="keyword">import</span> orm
+
+<span class="keyword">fn</span> <span class="call">activeWriters</span>(db: string, page: u64) -&gt; Result {
+    essays = orm.<span class="call">children</span>(<span class="string">&quot;essays&quot;</span>, <span class="string">&quot;writer_id&quot;</span>)
+    ready = orm.<span class="call">matching</span>(essays, <span class="string">&quot;state&quot;</span>, <span class="string">&quot;ready&quot;</span>)
+    writers = orm.<span class="call">whereCount</span>(orm.<span class="call">table</span>(db, <span class="string">&quot;writers&quot;</span>), ready, <span class="string">&quot;&gt;=&quot;</span>, <span class="number">2</span>)
+    <span class="keyword">return</span> orm.<span class="call">simplePaginate</span>(writers, page, <span class="number">25</span>)
+}</code></pre></div>
+<a href="docs/database.html#filter-by-related-rows">Explore relationship queries</a>
+</div>
+</details>
+<details name="vela-example">
+<summary><b>03</b>Stream a response</summary>
+<div>
+<p>Print each piece of text as it arrives. The callback can stop the stream by returning a failure.</p>
+<div class="terminal"><div><span>Vela</span><button type="button" class="copy">Copy</button></div><pre tabindex="0" role="group" aria-label="Stream a response"><code>ai.<span class="call">streamTo</span>(<span class="string">&quot;gemini&quot;</span>, model, input, <span class="keyword">fn</span>[](piece) {
+    <span class="call">print</span>(piece)
+    <span class="keyword">return</span> <span class="call">success</span>(<span class="string">&quot;&quot;</span>)
+})?</code></pre></div>
+<a href="docs/services.html#text-providers-and-failover">Configure a model provider</a>
+</div>
+</details>
+</div></div></section>
 <section tabindex="-1" class="section start" id="start"><div class="wrap split">
-<div class="intro"><p class="minor">04 <span>/</span> Installation</p>
+<div class="intro"><p class="minor">05 <span>/</span> Installation</p>
 <h2>Run your first<br>web app.</h2>
 <p>Start with a working notebook. Add a note in your browser, open its permalink and fetch the same data as JSON.</p>
 <a class="pill" href="docs/">Get started <svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
@@ -213,10 +260,10 @@
 <div class="tabs" role="group" aria-label="Choose a starter"><button type="button">Framework</button>
 <button type="button">Portable</button>
 <button type="button">Concurrent</button></div>
-<div class="install" id="install-0"><h3>macOS on Apple Silicon</h3><p>The full starter includes accounts, private files and background jobs. Add <a href="docs/teams.html">Teams</a> for roles, invitations and invoices. Install Rust, Xcode Command Line Tools and Python 3.9 or later. <a href="docs/">Quickstart ↗</a></p>
+<div class="install" id="install-0"><h3>Linux ARM64 or Apple Silicon</h3><p>Start with accounts, private files and background jobs. Add <a href="docs/teams.html">Teams</a> for roles and invitations. Follow the <a href="docs/linux.html">Linux installation guide</a> or the <a href="docs/">macOS quickstart</a> before running the Web commands.</p>
 <div class="terminal"><div><span>Terminal</span><button type="button" class="copy">Copy</button></div><pre tabindex="0" role="region" aria-label="Install and run"><code>git clone https://github.com/xcrap/vela.git
 cd vela
-./vela web new notes
+./vela web --framework new notes
 ./vela web test notes
 ./vela web migrate notes
 ./vela web serve notes --port 8000</code></pre></div>
@@ -242,10 +289,10 @@ cd vela
 </div></div></section>
 
 <section id="guides" class="section guides"><div class="wrap split">
-<div class="intro"><p class="minor">05 <span>/</span> Documentation</p>
+<div class="intro"><p class="minor">06 <span>/</span> Documentation</p>
 <h2>Build on it.</h2>
 <p>Inspect a request, share sessions across servers or switch releases behind HTTPS. Start with the guide for the task at hand.</p>
-<a href="docs/" class="inline"><svg class="" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg> All 19 guides <svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div>
+<a href="docs/" class="inline"><svg class="" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg> All 21 guides <svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div>
 <div class="chapters"><a href="docs/tooling.html">Resources and clients<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="docs/database.html">Models and databases<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="docs/teams.html">Teams and permissions<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="docs/auth.html#shared-authentication">Shared sessions<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="docs/services.html">Jobs and workflows<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="docs/testing.html">Testing and CI<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="docs/deployment.html#switch-between-running-releases">Release switching<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="docs/snapshots.html">SQLite recovery<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div>
 </div></section>
 </main>

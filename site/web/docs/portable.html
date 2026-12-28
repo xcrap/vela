@@ -24,15 +24,17 @@
 <nav aria-label="Main"><a href="../">Vela Web</a><a href="../../docs/">Language docs</a><a href="https://github.com/xcrap/vela/tree/main/packages/vela-web">GitHub ↗</a></nav>
 <button type="button" class="find" aria-label="Search Web docs" aria-keyshortcuts="/" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><span>Search</span><kbd>/</kbd></button>
 </div></header>
-<nav class="mobile" aria-label="Guides"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="portable.html" selected>Portable Web</option><option value="commands.html">Web CLI</option><option value="development.html">Application setup</option><option value="tooling.html">Resources and clients</option><option value="providers.html">Provider updates</option><option value="http.html">HTTP and views</option><option value="database.html">Models and databases</option><option value="auth.html">Accounts and sessions</option><option value="teams.html">Teams starter</option><option value="frontend.html">Inertia and SSR</option><option value="services.html">Jobs and workflows</option><option value="cloud.html">Cloud storage</option><option value="utilities.html">Dates and strings</option><option value="testing.html">Testing and CI</option><option value="logging.html">Logging</option><option value="deployment.html">Deployment</option><option value="snapshots.html">SQLite recovery</option><option value="coverage.html">Platform support</option><option value="../">Vela Web homepage</option><option value="../../docs/">Language docs</option></select></nav>
+<nav class="mobile" aria-label="Guides"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="linux.html">Linux ARM64</option><option value="portable.html" selected>Portable Web</option><option value="commands.html">Web CLI</option><option value="development.html">Application setup</option><option value="tooling.html">Resources and clients</option><option value="providers.html">Providers and services</option><option value="http.html">HTTP and views</option><option value="cors.html">Cross-origin requests</option><option value="database.html">Models and databases</option><option value="auth.html">Accounts and sessions</option><option value="teams.html">Teams starter</option><option value="frontend.html">Inertia and SSR</option><option value="services.html">Jobs and workflows</option><option value="cloud.html">Cloud storage</option><option value="utilities.html">Dates and strings</option><option value="testing.html">Testing and CI</option><option value="logging.html">Logging</option><option value="deployment.html">Deployment</option><option value="snapshots.html">SQLite recovery</option><option value="coverage.html">Platform support</option><option value="../">Vela Web homepage</option><option value="../../docs/">Language docs</option></select></nav>
 <div class="wrap layout">
 <nav class="rail" aria-label="Documentation"><p>Essentials</p><a href="./">Get started</a>
+<a href="linux.html">Linux ARM64</a>
 <a href="portable.html" aria-current="page">Portable Web</a>
 <a href="commands.html">Web CLI</a>
 <p>Application</p><a href="development.html">Application setup</a>
 <a href="tooling.html">Resources and clients</a>
-<a href="providers.html">Provider updates</a>
+<a href="providers.html">Providers and services</a>
 <a href="http.html">HTTP and views</a>
+<a href="cors.html">Cross-origin requests</a>
 <a href="database.html">Models and databases</a>
 <a href="auth.html">Accounts and sessions</a>
 <a href="teams.html">Teams starter</a>
@@ -46,7 +48,7 @@
 <a href="snapshots.html">SQLite recovery</a>
 <a href="coverage.html">Platform support</a></nav>
 <main id="content"><p class="eyebrow"><a href="../">Vela Web</a> / 0.6.0-dev</p><h1>Portable Vela Web</h1>
-<p>Use this application on Linux ARM64 or Apple Silicon. See the <a href="./">framework guide</a> for the macOS starter with account management and release bundles.</p>
+<p>Use this application on Linux ARM64 or Apple Silicon. See the <a href="./">framework guide</a> for the starter with account management and release bundles on both platforms.</p>
 <p>Build a local MVC app with native Vela routes, controllers, views and SQLite queries. The <a href="https://github.com/xcrap/vela/tree/main/packages/vela-web/example">example</a> is a working notebook. Add notes in a browser, follow a note&#39;s permalink, or use the JSON API.</p>
 <h2 id="start-a-project" tabindex="-1"><a href="#start-a-project">Start a project</a></h2>
 <p>Use the <a href="../../docs/">Vela toolchain</a> and Python 3.9 or newer. From the repository root, run</p>
@@ -191,7 +193,7 @@ python3 packages/vela-web/concurrent/test_plan.py</code></pre></div>
 ./vela web serve .build/pool-notes --native --port 0 --workers 4</code></pre></div>
 <p>Native mode serves one request at a time by default. Pass <code>--workers 2</code> through <code>--workers 16</code> to <code>serve</code> or <code>test</code> for concurrent handling on one loopback address. Each worker has independent memory and shares the SQLite database. The development supervisor replaces failed workers even at a count of one. Repeated failures trigger a bounded delay. A crashed or timed-out native handler drops its connection. Configure the five-second default with <code>serve --native --handler-timeout-ms 5000</code>. Tests fail on any native worker exit. See <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/native/README.md">limits and shutdown</a> and <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/bench/README.md">matched comparison</a>.</p>
 
-<nav class="turn" aria-label="Adjacent guides"><a href="./">← Get started</a><a href="commands.html">Web CLI →</a></nav></main>
+<nav class="turn" aria-label="Adjacent guides"><a href="linux.html">← Linux ARM64</a><a href="commands.html">Web CLI →</a></nav></main>
 <aside><p>On this page</p><a href="#start-a-project">Start a project</a>
 <a href="#follow-a-request">Follow a request</a>
 <a href="#templates-and-languages">Templates and languages</a>

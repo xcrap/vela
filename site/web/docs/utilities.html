@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Dates, test clocks and strings — Vela Web documentation</title>
-<meta name="description" content="Work with dates, time zones, test clocks, Unicode text and identifiers."><meta name="theme-color" content="#ff581d">
+<title>Dates, lotteries and strings — Vela Web documentation</title>
+<meta name="description" content="Work with dates, test clocks, lottery draws, Unicode text and identifiers."><meta name="theme-color" content="#ff581d">
 <link rel="canonical" href="https://xcrap.github.io/vela/web/docs/utilities.html"><meta property="og:url" content="https://xcrap.github.io/vela/web/docs/utilities.html">
-<meta property="og:title" content="Dates, test clocks and strings — Vela Web documentation"><meta property="og:description" content="Work with dates, time zones, test clocks, Unicode text and identifiers.">
+<meta property="og:title" content="Dates, lotteries and strings — Vela Web documentation"><meta property="og:description" content="Work with dates, test clocks, lottery draws, Unicode text and identifiers.">
 <meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/web/card.png">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/web/card.png">
 <link rel="icon" href="../../assets/flame.svg"><link rel="stylesheet" href="../../assets/docs.css">
@@ -24,15 +24,17 @@
 <nav aria-label="Main"><a href="../">Vela Web</a><a href="../../docs/">Language docs</a><a href="https://github.com/xcrap/vela/tree/main/packages/vela-web">GitHub ↗</a></nav>
 <button type="button" class="find" aria-label="Search Web docs" aria-keyshortcuts="/" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><span>Search</span><kbd>/</kbd></button>
 </div></header>
-<nav class="mobile" aria-label="Guides"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="portable.html">Portable Web</option><option value="commands.html">Web CLI</option><option value="development.html">Application setup</option><option value="tooling.html">Resources and clients</option><option value="providers.html">Provider updates</option><option value="http.html">HTTP and views</option><option value="database.html">Models and databases</option><option value="auth.html">Accounts and sessions</option><option value="teams.html">Teams starter</option><option value="frontend.html">Inertia and SSR</option><option value="services.html">Jobs and workflows</option><option value="cloud.html">Cloud storage</option><option value="utilities.html" selected>Dates and strings</option><option value="testing.html">Testing and CI</option><option value="logging.html">Logging</option><option value="deployment.html">Deployment</option><option value="snapshots.html">SQLite recovery</option><option value="coverage.html">Platform support</option><option value="../">Vela Web homepage</option><option value="../../docs/">Language docs</option></select></nav>
+<nav class="mobile" aria-label="Guides"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="linux.html">Linux ARM64</option><option value="portable.html">Portable Web</option><option value="commands.html">Web CLI</option><option value="development.html">Application setup</option><option value="tooling.html">Resources and clients</option><option value="providers.html">Providers and services</option><option value="http.html">HTTP and views</option><option value="cors.html">Cross-origin requests</option><option value="database.html">Models and databases</option><option value="auth.html">Accounts and sessions</option><option value="teams.html">Teams starter</option><option value="frontend.html">Inertia and SSR</option><option value="services.html">Jobs and workflows</option><option value="cloud.html">Cloud storage</option><option value="utilities.html" selected>Dates and strings</option><option value="testing.html">Testing and CI</option><option value="logging.html">Logging</option><option value="deployment.html">Deployment</option><option value="snapshots.html">SQLite recovery</option><option value="coverage.html">Platform support</option><option value="../">Vela Web homepage</option><option value="../../docs/">Language docs</option></select></nav>
 <div class="wrap layout">
 <nav class="rail" aria-label="Documentation"><p>Essentials</p><a href="./">Get started</a>
+<a href="linux.html">Linux ARM64</a>
 <a href="portable.html">Portable Web</a>
 <a href="commands.html">Web CLI</a>
 <p>Application</p><a href="development.html">Application setup</a>
 <a href="tooling.html">Resources and clients</a>
-<a href="providers.html">Provider updates</a>
+<a href="providers.html">Providers and services</a>
 <a href="http.html">HTTP and views</a>
+<a href="cors.html">Cross-origin requests</a>
 <a href="database.html">Models and databases</a>
 <a href="auth.html">Accounts and sessions</a>
 <a href="teams.html">Teams starter</a>
@@ -45,7 +47,7 @@
 <a href="deployment.html">Deployment</a>
 <a href="snapshots.html">SQLite recovery</a>
 <a href="coverage.html">Platform support</a></nav>
-<main id="content"><p class="eyebrow"><a href="../">Vela Web</a> / 0.6.0-dev</p><h1>Dates, test clocks and strings</h1>
+<main id="content"><p class="eyebrow"><a href="../">Vela Web</a> / 0.6.0-dev</p><h1>Dates, lotteries and strings</h1>
 <p>The scaffold includes <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/dates.vel">dates.vel</a> and <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/strings.vel">strings.vel</a>. Import either module from a Vela Web handler, job or command. Operations that parse, allocate variable output or reject invalid arguments return a <code>Result</code>. Propagate failures with <code>?</code> or inspect <code>.ok</code> before using <code>.value</code>.</p>
 <h2 id="dates" tabindex="-1"><a href="#dates">Dates</a></h2>
 <p>Use Unix seconds in UTC for stored instants. <code>dates.now()</code> returns seconds, <code>dates.nowMs()</code> returns milliseconds, and <code>dates.iso(timestamp)</code> produces UTC text. <code>dates.parse</code> returns the whole-second timestamp as decimal text. Apply <code>dates.seconds</code> to a successful result to get a <code>u64</code>. This conversion expects checked decimal text and stops execution on malformed input. Use <code>parse</code> to check external dates first.</p>
@@ -71,6 +73,13 @@ dates.<span class="call">advance</span>(<span class="number">2</span>)?
 dates.<span class="call">rewind</span>(<span class="number">3</span>)?
 dates.<span class="call">reset</span>()?</code></pre></div>
 <p>The example prints <code>901250</code>. Freeze, advance and rewind use seconds. Reset restores real time. These four operations fail outside testing. <code>dates.pause(milliseconds)</code> accepts 0–5000 milliseconds. During tests it advances the virtual clock immediately. Elsewhere it blocks the calling worker. Prefer a workflow sleep for longer delays. The test clock leaves system time, authentication expiry, database clocks, scheduled jobs and worker deadlines unchanged.</p>
+<h2 id="lottery-draws" tabindex="-1"><a href="#lottery-draws">Lottery draws</a></h2>
+<p>Import <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/lottery.vel">lottery</a> to draw once for a visit. For example, <code>lottery.draw(1, 20)</code> returns true with a one-in-twenty probability. The total must be between 1 and 4,294,967,295. More wins than draws or an invalid total returns false. Use a <a href="services.html">feature flag</a> if the decision should stay the same for one person.</p>
+<p>To exercise both branches, set the outcomes inside a test handler or command. These controls require <code>VELA_ENV=testing</code>.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>lottery.<span class="call">fix</span>(<span class="string">&quot;[true, false]&quot;</span>)?
+<span class="keyword">if</span> !lottery.<span class="call">draw</span>(<span class="number">1</span>, <span class="number">20</span>) { <span class="call">fail</span>(<span class="string">&quot;Expected the first offer&quot;</span>) }
+<span class="keyword">if</span> lottery.<span class="call">draw</span>(<span class="number">1</span>, <span class="number">20</span>) { <span class="call">fail</span>(<span class="string">&quot;Expected no second offer&quot;</span>) }</code></pre></div>
+<p>As in <a href="https://laravel.com/rust/docs/lottery">Laravel Rust&#39;s lottery tests</a>, the next draws consume the sequence in order. Supply a JSON array with 1 to 256 booleans in at most 4 KiB. Normal draws resume when it runs out. Use <code>lottery.alwaysWin()?</code> or <code>lottery.alwaysLose()?</code> to pin all valid draws until <code>lottery.reset()?</code>. Overrides also affect <code>support.chance</code> in the same request or command. A new request starts with independent random draws.</p>
 <h2 id="unicode-text" tabindex="-1"><a href="#unicode-text">Unicode text</a></h2>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> strings
 
@@ -129,11 +138,12 @@ dates.<span class="call">reset</span>()?</code></pre></div>
 </tbody></table></div>
 <p>For example, <code>strings.mask(&quot;A👨‍👩‍👧éB&quot;, &quot;*&quot;, 1, 2)?</code> returns <code>A**B</code>. Masking and padding require one composed character of up to 64 UTF-16 units. Transform inputs are limited to 65,536 UTF-8 bytes each. Padding widths are limited to 65,536. Expanding operations check output size before joining repeated values. This module uses the platform&#39;s Unicode segmentation and case mappings.</p>
 <h2 id="verification" tabindex="-1"><a href="#verification">Verification</a></h2>
-<p>Run <code>python3 -B packages/vela-web/test_utilities.py</code> from the repository root. Tests compile a temporary application, use an isolated loopback server and exercise calendar, clock, Unicode and bounds behavior.</p>
+<p>Run <code>python3 -B packages/vela-web/test_utilities.py</code> from the repository root. Tests compile a temporary application, use an isolated loopback server and exercise calendar, clock, lottery, Unicode and bounds behavior.</p>
 
 <nav class="turn" aria-label="Adjacent guides"><a href="cloud.html">← Cloud storage</a><a href="testing.html">Testing and CI →</a></nav></main>
 <aside><p>On this page</p><a href="#dates">Dates</a>
 <a href="#test-clocks-and-pauses">Test clocks and pauses</a>
+<a href="#lottery-draws">Lottery draws</a>
 <a href="#unicode-text">Unicode text</a>
 <a href="#verification">Verification</a>
 <a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-web/docs/utilities.md">View on GitHub ↗</a></aside>
