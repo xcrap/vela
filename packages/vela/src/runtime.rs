@@ -2,22 +2,23 @@
 // Embed them so "vela asm" yields a directly linkable native translation unit.
 use crate::ir::{Function, Inst};
 
-const CORE: &str = include_str!(concat!(env!("VX_RUNTIME"), "/core.s"));
-const DB: &str = include_str!(concat!(env!("VX_RUNTIME"), "/db.s"));
-const SERVER: &str = include_str!(concat!(env!("VX_RUNTIME"), "/server.s"));
-const DB_SERVER: &str = include_str!(concat!(env!("VX_RUNTIME"), "/dbserver.s"));
-const WEB: &str = include_str!(concat!(env!("VX_RUNTIME"), "/web.s"));
-const FULL: &str = include_str!(concat!(env!("VX_RUNTIME"), "/full.s"));
-
-const SERVICE: &str = include_str!(concat!(env!("VX_RUNTIME"), "/service.s"));
-
-// Look at checked calls, never source text or identifiers in the user's files.
-pub fn needs_transport(functions: &[Function]) -> bool {
-    functions.iter().flat_map(|f| &f.code).any(|i| {
-        matches!(i, Inst::Invoke(_, name, _) if name == "vx_http_listen_tls"
-            || name == "vx_http_listen_concurrent" || name == "vx_http_run")
-    })
+// Keep the preassembled object separate from Vela's hand-written code.
+// Darwin can then strip C functions independently without a false promise
+// that the hand-written assembly never branches between local symbols.
+struct Package {
+    assembly: &'static str,
+    object: &'static [u8],
 }
+macro_rules! package {
+    ($name:literal) => {
+        Package {
+            assembly: include_str!(concat!(env!("VX_RUNTIME"), "/", $name, ".s")),
+            object: include_bytes!(concat!(env!("VX_RUNTIME"), "/", $name, ".o")),
+        }
+    };
+}
+
+pub use crate::runtime_http::needs_transport;
 
 // A user function called e.g. request or close must never shadow a C helper
 // or libc dependency. Keep other exported names stable for native callers.
@@ -30,7 +31,11 @@ pub fn symbol(name: &str) -> String {
     }
 }
 
-pub fn append(assembly: &mut String, functions: &[Function]) {
+pub fn append(
+    assembly: &mut String,
+    functions: &[Function],
+    separate: bool,
+) -> Option<&'static [u8]> {
     let (mut core, mut sql, mut server, mut client) = (false, false, false, false);
     for inst in functions.iter().flat_map(|f| &f.code) {
         if matches!(inst, Inst::Push(..)) {
@@ -56,57 +61,40 @@ pub fn append(assembly: &mut String, functions: &[Function]) {
         let package = match (sql, server, client) {
             _ if needs_transport(functions) => {
                 sql = true;
-                SERVICE
+                package!("service")
             }
-            (false, false, false) => CORE,
-            (true, false, false) => DB,
-            (false, true, false) => SERVER,
-            (true, true, false) => DB_SERVER,
-            (false, _, true) => WEB,
-            (true, _, true) => FULL,
+            (false, false, false) => package!("core"),
+            (true, false, false) => package!("db"),
+            (false, true, false) => package!("server"),
+            (true, true, false) => package!("dbserver"),
+            (false, _, true) => package!("web"),
+            (true, _, true) => package!("full"),
         };
-        // The hand-written assembly shares local labels across routines.
-        // Clang's promise that all symbols can be stripped independently
-        // would apply to the entire translation unit, including our labels.
-        assembly.push_str(
-            package
-                .trim_end_matches('\n')
-                .trim_end_matches(".subsections_via_symbols"),
-        );
-        assembly.push('\n');
         if sql {
             assembly.push_str("\n.linker_option \"-lsqlite3\"\n");
         }
         if client {
             assembly.push_str("\n.linker_option \"-lcurl\"\n");
         }
+        if separate {
+            return Some(package.object);
+        }
+        // Keep asm and native adapter builds self-contained.
+        assembly.push_str(
+            package
+                .assembly
+                .trim_end()
+                .trim_end_matches(".subsections_via_symbols"),
+        );
+        assembly.push('\n');
     }
+    None
 }
 
 // Build only the optional TLS/QUIC transport. Library inspection and plain
 // clients never invoke Cargo. Cargo's lock protects concurrent builds.
 pub fn link_transport(link: &mut std::process::Command) -> Result<(), String> {
-    let compiler = std::env::current_exe().map_err(|e| e.to_string())?;
-    let build = compiler
-        .parent()
-        .ok_or("cannot locate the Vela build folder")?;
-    let root = build.parent().ok_or("cannot locate the Vela workspace")?;
-    let package = root.join("packages/vela-http/transport");
-    let target = build.join("http-transport");
-    // Native dependency build scripts otherwise target the SDK, which may
-    // be newer than the host. Leave the final link to the host toolchain.
-    let macos = std::env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| "14.0".into());
-    let status = std::process::Command::new("cargo")
-        .env("MACOSX_DEPLOYMENT_TARGET", &macos)
-        .current_dir(&package)
-        .args(["build", "--release", "--locked", "--quiet", "--target-dir"])
-        .arg(&target)
-        .status()
-        .map_err(|e| format!("native HTTP servers require Cargo: {e}"))?;
-    if !status.success() {
-        return Err("could not build the native HTTP transport".into());
-    }
-    link.arg(target.join("release/libvela_http_transport.a"))
+    link.arg(crate::runtime_http::transport_archive(false)?)
         .args([
             "-framework",
             "Security",

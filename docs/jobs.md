@@ -1,9 +1,10 @@
 # Background jobs for Web and HTTP
 
-A [reactor](async.md) can run named CPU or blocking I/O jobs in short-lived worker processes. The parent stays available to process timers and socket events. The [provider example](../examples/async/providers.vel) parks a TCP stream, queries SQLite in a worker and checks the HTTP response on the original connection.
+A [reactor](async.md) can run named CPU or blocking I/O jobs in isolated worker processes. Each job gets a fresh process by default. A [reusable pool](#reuse-workers) can handle repeated requests for the same provider. The parent stays available to process timers and socket events. The [provider example](../examples/async/providers.vel) parks a TCP stream, queries SQLite in a worker and checks the HTTP response on the original connection.
 
 ```sh
 ./vela run examples/async/providers.vel
+./vela run examples/async/pool.vel
 python3 packages/vela/tests/jobs.py
 ```
 
@@ -37,6 +38,29 @@ fn main() {
 - `net.limit(mut q, count)?` sets the number of concurrent jobs for one reactor. The default is four. Values outside 1–16 and limits below the current number of running jobs are rejected. `net.running(q)` counts the reactor’s live job slots. `net.pending(q)` counts all registrations including queued jobs and the active callback. Up to 16 live or unjoined processes are shared across all reactors, `net.spawn` and `net.dispatch`.
 - `net.abort(mut q, key)?` removes a queued job or terminates and reaps a running worker. Explicit cancellation and scope cleanup skip completion callbacks. Cancelling a job cannot undo external effects already committed by the worker.
 
+## Reuse workers
+
+Call `net.pool(mut q, count)?` before stepping the reactor. Existing submissions and completion callbacks work unchanged. The [pool example](../examples/async/pool.vel) queues two calls to the same provider. Setting the limit to one makes them run in order.
+
+```vela
+q = net.reactor()
+net.pool(mut q, 1)?
+end = net.now() + 5000
+net.submit(mut q, 1, "Pico", end, render, finish)?
+net.submit(mut q, 2, "Faial", end, render, finish)?
+while net.pending(q) > 0 { net.step(mut q, end)? }
+```
+
+- A size of 1–16 sets the reactor's concurrency limit and enables reuse. Workers start on demand. A worker only accepts calls for its original reactor and provider. The parent chooses the completion callback for each call. Call `net.pool(mut q, 0)?` to release idle workers and restore fresh processes with the last concurrency limit. Changing pool mode or size this way requires no running jobs. Queued work uses the mode in effect when it starts.
+- `net.limit` still adjusts concurrency while jobs run. Lowering it releases excess idle workers. Idle workers count toward the shared 16-process limit, but other providers, reactors, `net.spawn` and `net.dispatch` can reclaim idle slots. `net.running` counts busy jobs only. Leaving reactor scope terminates and reaps busy and idle processes.
+- The first job receives its input at fork. Later calls send a length and UTF-8 bytes over a private socket. A partial write or reply resumes on readiness. Each child owns its input, runs one call at a time and releases the input and result before the next call. The existing per-job limits apply.
+- A provider returning `failure(...)` may serve the next request. Aborting a running job, reaching its deadline or losing the worker discards that process. The next job can start a replacement. A failed or interrupted job is never replayed automatically, because it may already have written to a database or file.
+- `net.workerId()` returns the process ID in a worker and zero in the parent. Use it for diagnostics only. The operating system can recycle IDs.
+
+Use fresh workers when calls need fresh native state. A pooled process can retain native globals, caches, descriptors or other side effects across requests. Keep request data local and clean up resources inside each provider call. An idle process does not see changes to the parent's environment after fork.
+
+See the [optional worker comparison](../bench/jobs/README.md) to measure both modes with the same executable.
+
 ## Deliver a provider reply
 
 A socket callback can register a job under a separate key and return `net.park()`. The reactor keeps that task’s buffer, state and original deadline while ignoring socket readiness. The provider completion callback calls `net.resume(mut q, socketKey, reply)?`. A successful resume copies UTF-8 bytes into the task buffer at offset zero, writes their length into `state[7]` and returns the socket key. The next event for that task is `net.resumed()` unless the deadline has expired. Use exactly the first `state[7]` bytes. The rest of the buffer still contains its previous data. A response exceeding the registered capacity is rejected without modifying the task.
@@ -45,4 +69,4 @@ Only parked sockets can be resumed. Distinguish each live client and provider wi
 
 ## Process boundary
 
-Each job starts a separate process. Use a single-threaded parent that owns child reaping. Open database connections and other native resources inside the worker. Native handles and process privileges can be inherited. A worker cannot spawn another worker. This API provides isolation from a provider’s process exit, with no sandbox. Completion and socket callbacks still run synchronously in the parent. Keep them short and handle their errors explicitly.
+Use a single-threaded parent that owns child reaping. Open database connections and other native resources inside the worker. Native handles and process privileges can be inherited. A worker cannot spawn another worker. This API provides isolation from a provider’s process exit, with no sandbox. Completion and socket callbacks still run synchronously in the parent. Keep them short and handle their errors explicitly.

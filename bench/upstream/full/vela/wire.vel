@@ -1,3 +1,4 @@
+import scan
 import common
 import timer
 
@@ -31,56 +32,22 @@ fn generate(mut records: u64[], mut payload: u8[]) {
     }
 }
 
-fn pack(mut bytes: u8[], start: u64, value: u64) -> u64 {
-    at = start
-    x = value
-    while x >= 128 {
-        bytes[at] = (x & 127) | 128
-        x = x >> 7
-        at = at + 1
-    }
-    bytes[at] = x
-    return at + 1
-}
-
-struct Field {
-    value: u64
-    next: u64
-}
-
-fn unpack(bytes: u8[], at: u64, stop: u64) -> Field {
-    if at >= stop { fail("truncated varint") }
-    first = bytes[at]
-    if first < 128 { return Field(first, at + 1) }
-    value = first & 127
-    i = at + 1
-    shift = 7
-    while i < stop {
-        byte = bytes[i]
-        if shift == 63 {
-            if byte > 1 { fail("varint overflow") }
-        }
-        value = value | ((byte & 127) << shift)
-        if byte < 128 { return Field(value, i + 1) }
-        i = i + 1
-        shift = shift + 7
-    }
-    fail("truncated varint")
-    return Field(0, 0)
-}
-
 fn decode(bytes: u8[], stop: u64, count: u64) -> u64 {
     h = common.fold(0xcbf29ce484222325, stop)
     at = 0
     for i in 0..count {
         if at >= stop { fail("missing record") }
         tag = bytes[at]
-        a = unpack(bytes, at + 1, stop)
-        b = unpack(bytes, a.next, stop)
-        c = unpack(bytes, b.next, stop)
-        size = unpack(bytes, c.next, stop)
+        a = scan.varint(bytes, at + 1, stop)
+        if a.end == 0 { fail("invalid varint") }
+        b = scan.varint(bytes, a.end, stop)
+        if b.end == 0 { fail("invalid varint") }
+        c = scan.varint(bytes, b.end, stop)
+        if c.end == 0 { fail("invalid varint") }
+        size = scan.varint(bytes, c.end, stop)
+        if size.end == 0 { fail("invalid varint") }
         n = size.value
-        at = size.next
+        at = size.end
         if n > stop - at { fail("truncated record") }
         signature = 0
         if n > 0 { signature = bytes[at] ^ (bytes[at + n - 1] << 8) }
@@ -90,23 +57,33 @@ fn decode(bytes: u8[], stop: u64, count: u64) -> u64 {
     return common.fold(h, at)
 }
 
-fn codec(records: u64[], payload: u8[]) -> u64 {
+fn encode(mut bytes: u8[], records: u64[], payload: u8[]) -> u64 {
     count = records.len / 6
-    // Same initial capacity as upstream. All writes are bounds checked.
-    bytes = heap(count * 20)
     at = 0
     for i in 0..count {
         r = i * 6
         bytes[at] = records[r]
-        at = pack(mut bytes, at + 1, records[r + 1])
-        at = pack(mut bytes, at, records[r + 2])
-        at = pack(mut bytes, at, records[r + 3])
+        at = scan.putVarint(mut bytes, at + 1, records[r + 1])
+        if at == 0 { fail("wire buffer full") }
+        at = scan.putVarint(mut bytes, at, records[r + 2])
+        if at == 0 { fail("wire buffer full") }
+        at = scan.putVarint(mut bytes, at, records[r + 3])
+        if at == 0 { fail("wire buffer full") }
         start = records[r + 4]
         n = records[r + 5]
-        at = pack(mut bytes, at, n)
-        for j in 0..n { bytes[at + j] = payload[start + j] }
+        at = scan.putVarint(mut bytes, at, n)
+        if at == 0 { fail("wire buffer full") }
+        if !copyBytes(mut bytes, at, payload, start, n) { fail("invalid copy") }
         at = at + n
     }
+    return at
+}
+
+fn codec(records: u64[], payload: u8[]) -> u64 {
+    count = records.len / 6
+    // Allocate and release inside the timed call, as in the other ports.
+    bytes = heap(count * 20)
+    at = encode(mut bytes, records, payload)
     return decode(bytes, at, count)
 }
 

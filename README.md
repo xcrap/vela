@@ -1,8 +1,8 @@
 # Vela
 
-**Vela 0.5.0-dev** is a systems programming language for ARM64. It infers local types and checks ownership, bounds and fallible calls. The compiler emits assembly for Apple Silicon and has an experimental [Linux ARM64 backend](docs/linux.md).
+**Vela 0.6.0-dev** is a systems programming language for ARM64. It infers local types and checks ownership, bounds and fallible calls. The compiler emits assembly for Apple Silicon and has an experimental [Linux ARM64 backend](docs/linux.md).
 
-[Language guide](#language-guide) · [Examples](examples/) · [Packages](packages/) · [Benchmarks](bench/results/v0.5/README.md) · [Roadmap](docs/roadmap.md)
+[Language guide](#language-guide) · [Examples](examples/) · [Packages](packages/) · [Benchmarks](bench/results/v0.6/README.md) · [Roadmap](docs/roadmap.md) · [Bootstrap](docs/bootstrap.md)
 
 ## Run a project
 
@@ -18,6 +18,8 @@ cd vela
 ./vela build examples/islands/main.vel -o .build/islands
 .build/islands
 ```
+
+Run `./vela bootstrap` to build a second compiler with its [scanner written in Vela](docs/bootstrap.md).
 
 [main.vel](examples/islands/main.vel) imports [places.vel](examples/islands/places.vel) from the same directory.
 
@@ -56,8 +58,10 @@ The executable runs independently of the compiler. Use `./vela --help` for the f
 ```sh
 ./vela run examples/results/main.vel
 ./vela run examples/buffers/main.vel
+./vela run examples/varint.vel
 ./vela run examples/async/main.vel
 ./vela run examples/async/providers.vel
+./vela run examples/async/pool.vel
 ./vela run examples/native/main.vel --native examples/native/vela.link
 ```
 
@@ -72,7 +76,7 @@ On Apple Silicon, scaffold a Web project with routes, templates, SQLite and a su
 ./vela web test .build/notes
 ```
 
-For the smaller notebook on either platform, use `./vela web --portable new .build/notebook`. The [server benchmark](packages/vela-web/bench/) compares its one- and four-worker configurations against Blood and Rust using the same HTTP transport.
+For the smaller notebook on either platform, use `./vela web --portable new .build/notebook`. For the concurrent notebook, use `./vela web new .build/concurrent --concurrent` and `./vela web test .build/concurrent --workers 4`. The full Web starter still depends on macOS adapters. The [server benchmark](packages/vela-web/bench/) compares its one- and four-worker configurations against Blood and Rust using the same HTTP transport.
 
 ## Language guide
 
@@ -122,6 +126,7 @@ fn main() {
 
 - `heap(n)` reserves a zero-filled byte buffer of runtime length. Vela frees it on scope exit or an early return. A zero-length buffer is valid. An invalid runtime size, allocation failure, invalid index or out-of-range byte write stops the program with status 70.
 - `bytes(256)` and `[5, 6, 7]` create stack-owned byte buffers. Stack buffer length must be known at compile time. The total limit is 16,384 bytes per function. Reads yield `u64` and writes must fit 0–255.
+- [Binary operations](docs/bytes.md#byte-operations) include checked copies between buffers, little-endian word loads and unsigned variable-length integers.
 - A buffer parameter borrows by default. Write `mut` in the signature and at the call site for exclusive mutation. A call cannot simultaneously borrow one buffer as both mutable and shared. `for mut pixel in pixels` grants exclusive access through the current byte.
 - `result = move buffer` transfers ownership without copying data. The old name becomes invalid. A move requires a fresh destination in the declaring block. Use `return move buffer` to return a heap allocation as `u8[]` or `u64[]`. Stack storage and borrowed parameters stay local. See [ownership.vel](examples/ownership.vel) for an intentional diagnostic.
 - String literals have static storage. Dynamic strings use automatic reference counting. The compiler can reuse stack storage when it proves a formatted string stays local. These checks cover the language features above. This prototype has no formal memory-safety proof or general lifetime system.
@@ -164,9 +169,9 @@ fn main() {
 - `readFile(path)?` and `writeFile(path, text)?` handle NUL-free UTF-8. Writing replaces existing contents. `slice(text, start, stop)?` checks byte offsets and UTF-8 boundaries and excludes `stop`.
 - `success(value)` and `failure(message)` construct a [typed result](docs/typed-results.md). Plain `Result` means `Result<string>`. Store it, then use `.ok`, `.value` and `.error`, or propagate with `?`. An error returns early from a `Result` function. In `main` it prints to standard error and exits with status 1. The checker rejects a standalone call that discards a result.
 - `import json` loads the [Vela parser](packages/vela-json/src/json.vel). `json.parse` validates a complete document. `get` reads a field, `getString` requires a string, `raw` preserves JSON encoding, `at` selects an array element and `quote` encodes a string. Single lookups validate the document on each call. Use `json.index(doc, mut fields)?` with a dictionary to validate once and store the byte offsets of its direct members. Use `json.stringAt(doc, fields["name"])?` on the same input. The nesting limit is 128. Unicode surrogate pairs work. Escaped NUL is unsupported.
-- `import sqlite` provides `sqlite.exec(path, sql, ...)` for a single statement without returned rows. `sqlite.query(path, sql, ...)` returns rows as a JSON array from a read-only connection. Use `sqlite.batch` to execute several statements on one connection. Each call accepts up to four bound text values. Batches follow normal SQLite autocommit rules unless you include an explicit transaction. Use unique column names and JSON-compatible values. See [the expense model](apps/vela-expenses/).
-- [`import net`](docs/network.md) provides scoped sockets, readiness waits and process workers. The [binary TCP app](apps/vela-netbench/README.md) reads through EOF and sums every byte.
-- [`import http`](packages/vela-http/README.md) provides GET, POST and a preview server on both targets. On macOS it also supports structured requests, streaming, WebSockets and an optional [concurrent transport](packages/vela-http/CONCURRENT.md) for TLS, HTTP/2 and HTTP/3. [`import ui`](apps/vela-dashboard/README.md) provides escaped text and HTML components. Built-in modules take precedence over sibling files. The index identifies their sources with `@std/`.
+- `import sqlite` provides `sqlite.exec(path, sql, ...)` for a single statement without returned rows. `sqlite.query(path, sql, ...)` returns rows as a JSON array from a read-only connection. Use [`sqlite.scan`](packages/vela-sqlite/README.md#one-pass-reads) for a one-pass aggregate with a small page cache. Use `sqlite.batch` to execute several statements on one connection. Each call accepts up to four bound text values. Batches follow normal SQLite autocommit rules unless you include an explicit transaction. Use unique column names and JSON-compatible values. See [the expense model](apps/vela-expenses/).
+- [`import net`](docs/network.md) provides scoped sockets, readiness waits and process workers. The [pool example](examples/async/pool.vel) opts into [worker reuse](docs/jobs.md). The [binary TCP app](apps/vela-netbench/README.md) reads through EOF and sums every byte.
+- [`import http`](packages/vela-http/README.md) provides GET, POST and a preview server on both targets. Both targets support structured requests, streaming, WebSockets and an optional [concurrent transport](packages/vela-http/CONCURRENT.md) for TLS, HTTP/2 and HTTP/3. [`import ui`](apps/vela-dashboard/README.md) provides escaped text and HTML components. Built-in modules take precedence over sibling files. The index identifies their sources with `@std/`.
 
 ### Modules, control flow and numbers
 
@@ -206,7 +211,7 @@ python3 packages/vela-web/framework_tests.py
 python3 bench/suite.py .build/snapshot --repeat-full --repeat-web --repeat-apps
 ```
 
-The [0.5 report](bench/results/v0.5/README.md) lists wins, losses and inconclusive comparisons. A strict win requires a statistically significant reduction of at least 3% in median CPU time. The [41 Blood workloads](bench/upstream/full/README.md) use a separate elapsed-time measurement and check the published answers.
+The [0.6 development results](bench/results/v0.6/README.md) list wins, losses and inconclusive comparisons against the [last 0.5 measurements](bench/results/v0.5-wire/README.md). A strict win requires a statistically significant reduction of at least 3% in median CPU time. The [41 Blood workloads](bench/upstream/full/README.md) use a separate elapsed-time measurement and check the published answers.
 
 ## Implementation and limits
 

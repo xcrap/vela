@@ -116,8 +116,51 @@ fn adjacent(i: u64, j: u64) -> bool {
     j == i + 1 && (i % 2 == 0 || i <= 31)
 }
 
+// The flattened block is straight-line, uses a single checked base and
+// constant word offsets, and names each intermediate exactly once. Reuse
+// the last value stored to a slot, retaining stores in case of later traps.
+fn forward(ops: &[Inst]) -> Option<Vec<Inst>> {
+    let mut words = BTreeMap::new();
+    let mut aliases = BTreeMap::new();
+    let mut out = Vec::new();
+    for op in ops {
+        let get = |v| match v {
+            Reg(r) => aliases.get(&r).copied().unwrap_or(v),
+            _ => v,
+        };
+        out.push(match *op {
+            LoadWord(r, _, Imm(k)) => {
+                if let Some(&v) = words.get(&k) {
+                    aliases.insert(r, v);
+                    continue;
+                }
+                op.clone()
+            }
+            StoreWord(p, Imm(k), v) => {
+                let value = get(v);
+                words.insert(k, value);
+                StoreWord(p, Imm(k), value)
+            }
+            FloatBin(d, c, x, y) => FloatBin(d, c, get(x), get(y)),
+            Bin(d, c, x, y) => Bin(d, c, get(x), get(y)),
+            Guard(c, x, y, e) => Guard(c, get(x), get(y), e),
+            Sqrt(d, x) => Sqrt(d, get(x)),
+            _ => return None,
+        });
+    }
+    (!aliases.is_empty()).then_some(out)
+}
+
 pub fn pack(body: &[Inst]) -> Option<Vec<Inst>> {
     let ops = flatten(body)?;
+    // A longer live range can exceed available vectors or mix scalar
+    // and packed uses. In that case retain the original checked plan.
+    forward(&ops)
+        .and_then(|v| plan_pairs(&v))
+        .or_else(|| plan_pairs(&ops))
+}
+
+fn plan_pairs(ops: &[Inst]) -> Option<Vec<Inst>> {
     let mut defs = BTreeMap::new();
     let mut plan = Plan::default();
     let mut prev = None;
@@ -129,7 +172,7 @@ pub fn pack(body: &[Inst]) -> Option<Vec<Inst>> {
             StoreWord(..) => {
                 if let Some(first) = prev {
                     let mut candidate = plan.clone();
-                    if pair(&ops, &defs, &mut candidate, first, pc).is_some() {
+                    if pair(ops, &defs, &mut candidate, first, pc).is_some() {
                         plan = candidate;
                         prev = None;
                         continue;
@@ -145,11 +188,11 @@ pub fn pack(body: &[Inst]) -> Option<Vec<Inst>> {
     }
     // A horizontal sum of two independent trees can consume a pair without
     // changing reduction order. Include their producers when possible.
-    for op in &ops {
+    for op in ops {
         if let FloatBin(_, Add, Reg(x), Reg(y)) = op {
             if let (Some(&a), Some(&b)) = (defs.get(x), defs.get(y)) {
                 let mut candidate = plan.clone();
-                if pair(&ops, &defs, &mut candidate, a, b).is_some() {
+                if pair(ops, &defs, &mut candidate, a, b).is_some() {
                     plan = candidate;
                 }
             }
@@ -167,11 +210,12 @@ pub fn pack(body: &[Inst]) -> Option<Vec<Inst>> {
             }
         }
     }
-    emit(&ops, &plan)
+    emit(ops, &plan)
 }
 
-// Six volatile vector slots are available beside the scalar emitter's two
-// scratch registers. A paired definition may reuse its last input's slot.
+// Prefer v2..v7. If a forwarded value remains live, reserve additional
+// volatile homes from the upper end of the scalar pool. A paired definition
+// can reuse its last input's slot.
 fn emit(ops: &[Inst], plan: &Plan) -> Option<Vec<Inst>> {
     let mut last = BTreeMap::new();
     let mut mates = BTreeMap::new();
@@ -191,7 +235,8 @@ fn emit(ops: &[Inst], plan: &Plan) -> Option<Vec<Inst>> {
         }
     }
     let mut slots = BTreeMap::new();
-    let mut ends = [0; 6];
+    const POOL: [u8; 12] = [2, 3, 4, 5, 6, 7, 31, 30, 29, 28, 27, 26];
+    let mut ends = [0; POOL.len()];
     let mut out = vec![];
     for (pc, op) in ops.iter().enumerate() {
         if plan.skip.contains(&pc) {
@@ -212,7 +257,7 @@ fn emit(ops: &[Inst], plan: &Plan) -> Option<Vec<Inst>> {
                 _ => return None,
             };
             let pos = ends.iter().position(|&end| end <= pc)?;
-            let q = 2 + pos as u8;
+            let q = POOL[pos];
             ends[pos] = last[&d];
             let inst = match (op, &ops[j]) {
                 (LoadWord(_, Reg(base), Imm(i)), _) => Pair::Load(q, *base, *i),
@@ -261,6 +306,44 @@ mod tests {
             FloatBin(5, Mul, Reg(4), Reg(1)),
             StoreWord(Reg(0), Imm(1), Reg(5)),
         ]
+    }
+
+    #[test]
+    fn forward_latest_store_without_dropping_guards() {
+        let ops = [
+            StoreWord(Reg(0), Imm(0), Reg(1)),
+            LoadWord(2, Reg(0), Imm(0)),
+            StoreWord(Reg(0), Imm(0), Imm(17)),
+            LoadWord(3, Reg(0), Imm(0)),
+            Guard(Eq, Reg(2), Reg(3), "fault"),
+            StoreWord(Reg(0), Imm(1), Reg(2)),
+            LoadWord(4, Reg(0), Imm(1)),
+            FloatBin(5, Add, Reg(3), Reg(4)),
+        ];
+        let reduced = forward(&flatten(&ops).unwrap()).unwrap();
+        assert!(matches!(
+            reduced[..],
+            [
+                StoreWord(_, _, Reg(1)),
+                StoreWord(_, _, Imm(17)),
+                Guard(Eq, Reg(1), Imm(17), "fault"),
+                StoreWord(_, _, Reg(1)),
+                FloatBin(5, Add, Imm(17), Reg(1))
+            ]
+        ));
+    }
+
+    #[test]
+    fn folded_reload_cannot_turn_a_vector_into_a_scalar() {
+        let mut ops = updates();
+        ops.push(LoadWord(6, Reg(0), Imm(0)));
+        ops.push(Sqrt(7, Reg(6)));
+        // A scalar use of just one lane forces the original reload.
+        let packed = pack(&ops).unwrap();
+        assert!(matches!(
+            packed[3..],
+            [LoadWord(6, Reg(0), Imm(0)), Sqrt(7, Reg(6))]
+        ));
     }
 
     #[test]

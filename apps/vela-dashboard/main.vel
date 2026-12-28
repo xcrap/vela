@@ -97,6 +97,10 @@ fn main() {
         if fullAgain.ok {
             body = ui.join(body, ui.Html(wall.section(fullAgain.value, "Blood BVR repeat")?))
         }
+        checks = json.get(report, "full_checks")
+        if checks.ok {
+            body = ui.join(body, ui.Html(wall.checks(checks.value)?))
+        }
     }
     body = ui.join(body, ui.Html(totals("Kernel wins", report)?))
 

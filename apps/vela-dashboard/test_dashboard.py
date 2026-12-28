@@ -10,8 +10,9 @@ import tempfile
 import unittest
 
 from dashboard_fixtures import APP_GROUPS, apps, kernel
+from gaps import explain
 from prepare import check_app_repeat, check_cpu_repeat, check_web_repeat, web_section, wins
-from full_bvr import GOLDEN, LANGS, REVISION, leaders, prepare_full
+from full_bvr import GOLDEN, LANGS, REVISION, leaders, prepare_checks, prepare_full
 
 APP = Path(__file__).resolve().parent
 ROOT = APP.parents[1]
@@ -40,6 +41,42 @@ class Dashboard(unittest.TestCase):
     def setUp(self):
         self.native = kernel()
         self.full = fixture(self.native["environment"])
+
+    def test_strict_gap_reasons(self):
+        data = {"paired_faster": 21, "paired_slower": 0, "sign_test_p": 0.001,
+                "verdict": "win", "vela_time_over_rival": 0.97}
+        report = {"cases": {"app": {"vs": {"rust": data}}},
+                  "minimum_fraction": 0.03, "per_comparison_alpha": 0.001}
+        def summary():
+            return explain(report, "app", "rust")
+        self.assertEqual(summary(), "-3.00% · 21/21 · win")
+        data["sign_test_p"] = 0.002
+        with self.assertRaises(ValueError):
+            summary()
+        data["verdict"] = "inconclusive"
+        self.assertTrue(summary().endswith(" · pairs"))
+        data["vela_time_over_rival"] = 0.971
+        self.assertTrue(summary().endswith("margin + pairs"))
+        data["sign_test_p"] = 0.0001
+        self.assertTrue(summary().endswith(" · margin"))
+        data.update(paired_faster=0, paired_slower=21, verdict="loss", vela_time_over_rival=1.1)
+        self.assertEqual(summary(), "+10.00% · 0/21 · margin + pairs")
+
+    def test_four_runs(self):
+        runs = [copy.deepcopy(self.full) for _ in range(4)]
+        for i, report in enumerate(runs):
+            report["time_utc"] = str(i)
+            row = list(report["cases"].values())[i]
+            row["median_ns"]["blood"] = 2300
+            for sample in row["samples"]:
+                sample["wall_ns"]["blood"] = 2300
+        data = prepare_checks(self.native, *runs)
+        self.assertEqual((data["led_checks"], data["led_all"]), ("39", "37"))
+        with self.assertRaisesRegex(ValueError, "distinct"):
+            prepare_checks(self.native, *runs[:3], runs[1])
+        runs[3]["environment"]["assembly_sha256"] = "other build"
+        with self.assertRaisesRegex(ValueError, "matching"):
+            prepare_checks(self.native, *runs)
 
     def test_bad_full_inputs(self):
         for key in ("vela", "blood", "rust", "clang", "hardware", "macos"):

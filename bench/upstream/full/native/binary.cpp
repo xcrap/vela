@@ -1,3 +1,4 @@
+#include "decimal.hpp"
 // External library bindings. No workload, size or checksum is built into a codec.
 #include <CommonCrypto/CommonDigest.h>
 #include <bit>
@@ -35,19 +36,13 @@ word vx_ext_decompress(const uint8_t *src, size_t cap, size_t n, uint8_t *dst, s
     if (ZSTD_isError(result)) abort();
     return result;
 }
-word vx_ext_littleWord(const uint8_t *src, size_t n, size_t i) {
-    if (i > n || n - i < 8) abort();
-    word result;
-    memcpy(&result, src + i, 8);
-    return result;
-}
 word vx_ext_shortest(word bits, char *out, size_t cap) {
-    auto formatted = std::to_chars(out, out + cap, std::bit_cast<double>(bits));
-    if (formatted.ec != std::errc{}) abort();
-    return formatted.ptr - out;
+    return decimal::shortest(std::bit_cast<double>(bits), out, cap);
 }
 word vx_ext_parseFloat(const char *src, size_t cap, size_t n) {
     if (n > cap) abort();
+    word bits;
+    if (decimal::parse(src, src + n, bits)) return bits;
     double d;
     auto parsed = std::from_chars(src, src + n, d);
     if (parsed.ec != std::errc{} || parsed.ptr != src + n) abort();

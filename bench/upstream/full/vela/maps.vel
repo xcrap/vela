@@ -17,6 +17,40 @@ fn intern(names: dict) -> u64 {
     return common.fold(total, ids.len)
 }
 
+// Preserve the ordered fold over every key byte, its length and its value.
+// Short keys avoid the inner loop. Longer and shorter keys use iteration.
+fn foldEntries(entries: dict, initial: u64) -> u64 {
+    h = initial
+    factorA = 0xbf58476d1ce4e5b9
+    factorB = 0x94d049bb133111eb
+    prime = 0x100000001b3
+    for i in 0..entries.len {
+        key = keyAt(entries, i)
+        if key.len >= 4 && key.len <= 8 {
+            h = (h ^ key[0]) * prime
+            h = (h ^ key[1]) * prime
+            h = (h ^ key[2]) * prime
+            h = (h ^ key[3]) * prime
+            if key.len >= 5 { h = (h ^ key[4]) * prime }
+            if key.len >= 6 { h = (h ^ key[5]) * prime }
+            if key.len >= 7 { h = (h ^ key[6]) * prime }
+            if key.len >= 8 { h = (h ^ key[7]) * prime }
+        } else {
+            for b in key { h = (h ^ b) * prime }
+        }
+        // Two common.absorb steps. The value can load during the last
+        // shift of the first mix because the following fold also uses XOR.
+        h = (h ^ key.len) * prime
+        h = (h ^ (h >> 30)) * factorA
+        h = (h ^ (h >> 27)) * factorB
+        h = ((h ^ valueAt(entries, i)) ^ (h >> 31)) * prime
+        h = (h ^ (h >> 30)) * factorA
+        h = (h ^ (h >> 27)) * factorB
+        h = h ^ (h >> 31)
+    }
+    return h
+}
+
 fn insertStrings(names: dict) -> u64 {
     entries = dict(names.len)
     for i in 0..names.len {
@@ -25,16 +59,15 @@ fn insertStrings(names: dict) -> u64 {
     }
     first = keyAt(names, 0)
     h = common.fold(entries.len, first.len)
-    for i in 0..entries.len {
-        key = keyAt(entries, i)
-        for b in key { h = common.fold(h, b) }
-        h = common.absorb(common.absorb(h, key.len), valueAt(entries, i))
-    }
+    h = foldEntries(entries, h)
     for j in 0..(names.len + 7) / 8 {
         i = j * 8
         name = keyAt(names, i)
-        value = 0xffff_ffff_ffff_ffff
-        if hasKey(entries, name) { value = entries[name] }
+        // A missing entry and a stored zero both read as zero.
+        value = entries[name]
+        if value == 0 {
+            if !hasKey(entries, name) { value = 0xffff_ffff_ffff_ffff }
+        }
         h = common.absorb(h, value ^ i)
     }
     return h

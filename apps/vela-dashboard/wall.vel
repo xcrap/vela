@@ -54,3 +54,16 @@ fn section(data: string, title: string) -> Result {
     block = ui.details(title + " · all " + count + " workloads · wall time", ui.join(lead, table))
     return success(block.markup)
 }
+
+// Retain the first pair and show the intersection across all four passes.
+fn checks(data: string) -> Result {
+    pair = json.get(data, "led_checks")?
+    both = json.get(data, "led_all")?
+    size = json.get(data, "size")?
+    lead = "Vela led on " + pair + " of " + size + " workloads in both additional runs and on " +
+        both + " of " + size + " across all four runs."
+    third = section(json.get(data, "third")?, "Blood BVR · run 3")?
+    fourth = section(json.get(data, "fourth")?, "Blood BVR · run 4")?
+    summary = ui.paragraph(lead)
+    return success(summary.markup + third + fourth)
+}

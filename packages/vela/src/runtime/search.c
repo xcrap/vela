@@ -4,6 +4,20 @@ static inline uint64_t vx_match_mask(uint8x16_t bytes) {
     return vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(bytes), 4)), 0);
 }
 
+// Short candidates can be checked with two bounded, overlapping loads.
+// memcpy also permits unaligned needles and source offsets.
+static inline int vx_match_at(const uint8_t *p, const char *needle, size_t k) {
+    if (k >= 4 && k <= 8) {
+        uint32_t a, b, x, y;
+        memcpy(&a, p, 4);
+        memcpy(&b, p + k - 4, 4);
+        memcpy(&x, needle, 4);
+        memcpy(&y, needle + k - 4, 4);
+        return (a == x) & (b == y);
+    }
+    return !memcmp(p, needle, k);
+}
+
 uint64_t vx_scan_find(const uint8_t *p, size_t n, size_t pos, const char *needle) {
     size_t k = vx_len(needle);
     if (pos > n || k > n - pos) return n;
@@ -17,16 +31,19 @@ uint64_t vx_scan_find(const uint8_t *p, size_t n, size_t pos, const char *needle
         const uint8_t *hit = memmem(p + pos, n - pos, needle, k);
         return hit ? (size_t)(hit - p) : n;
     }
-    uint8x16_t first = vdupq_n_u8(needle[0]), last = vdupq_n_u8(needle[k-1]);
+    // A word ending can be common across many unrelated tokens. Prefer
+    // the penultimate byte when it gives us two distinct filter bytes.
+    size_t probe = k > 3 && needle[0] != needle[k-2] ? k-2 : k-1;
+    uint8x16_t first = vdupq_n_u8(needle[0]), other = vdupq_n_u8(needle[probe]);
     size_t limit = n - k + 1;
     // Most groups contain no possible start. Reject four groups at once
     // before extracting a scalar mask. Visit candidates in original order.
     for (; limit - pos >= 64; pos += 64) {
-        const uint8_t *a = p + pos, *b = a + k - 1;
-        uint8x16_t m0 = vandq_u8(vceqq_u8(vld1q_u8(a), first), vceqq_u8(vld1q_u8(b), last));
-        uint8x16_t m1 = vandq_u8(vceqq_u8(vld1q_u8(a+16), first), vceqq_u8(vld1q_u8(b+16), last));
-        uint8x16_t m2 = vandq_u8(vceqq_u8(vld1q_u8(a+32), first), vceqq_u8(vld1q_u8(b+32), last));
-        uint8x16_t m3 = vandq_u8(vceqq_u8(vld1q_u8(a+48), first), vceqq_u8(vld1q_u8(b+48), last));
+        const uint8_t *a = p + pos, *b = a + probe;
+        uint8x16_t m0 = vandq_u8(vceqq_u8(vld1q_u8(a), first), vceqq_u8(vld1q_u8(b), other));
+        uint8x16_t m1 = vandq_u8(vceqq_u8(vld1q_u8(a+16), first), vceqq_u8(vld1q_u8(b+16), other));
+        uint8x16_t m2 = vandq_u8(vceqq_u8(vld1q_u8(a+32), first), vceqq_u8(vld1q_u8(b+32), other));
+        uint8x16_t m3 = vandq_u8(vceqq_u8(vld1q_u8(a+48), first), vceqq_u8(vld1q_u8(b+48), other));
         if (!vmaxvq_u8(vorrq_u8(vorrq_u8(m0, m1), vorrq_u8(m2, m3)))) continue;
         const uint8x16_t bits = {1,2,4,8,16,32,64,128,1,2,4,8,16,32,64,128};
         uint8x16_t lo = vpaddq_u8(vandq_u8(m0,bits), vandq_u8(m1,bits));
@@ -36,22 +53,22 @@ uint64_t vx_scan_find(const uint8_t *p, size_t n, size_t pos, const char *needle
             vget_low_u8(pairs), vget_high_u8(pairs))), 0);
         while (mask) {
             size_t start = pos + __builtin_ctzll(mask);
-            if (!memcmp(p + start, needle, k)) return start;
+            if (vx_match_at(p + start, needle, k)) return start;
             mask &= mask - 1;
         }
     }
     for (; limit - pos >= 16; pos += 16) {
         uint8x16_t a = vceqq_u8(vld1q_u8(p + pos), first);
-        uint8x16_t b = vceqq_u8(vld1q_u8(p + pos + k - 1), last);
+        uint8x16_t b = vceqq_u8(vld1q_u8(p + pos + probe), other);
         uint64_t mask = vx_match_mask(vandq_u8(a, b)) & UINT64_C(0x1111111111111111);
         while (mask) {
             size_t start = pos + __builtin_ctzll(mask) / 4;
-            if (!memcmp(p + start, needle, k)) return start;
+            if (vx_match_at(p + start, needle, k)) return start;
             mask &= mask - 1;
         }
     }
     for (; pos < limit; pos++) {
-        if (p[pos] == (uint8_t)needle[0] && !memcmp(p + pos, needle, k)) return pos;
+        if (p[pos] == (uint8_t)needle[0] && vx_match_at(p + pos, needle, k)) return pos;
     }
     return n;
 }

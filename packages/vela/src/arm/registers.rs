@@ -8,6 +8,7 @@ pub(super) fn allocate(f: &Function) -> Result<Frame, String> {
     let mut floating = vec![false; f.regs];
     let mut labels = HashMap::new();
     let mut calls = false;
+    let mut fp_limit = 32;
     // Keep outgoing arguments below spills and local storage. The existing
     // 16-byte minimum also holds the stack argument for variadic printf.
     let mut outgoing = 16;
@@ -17,6 +18,13 @@ pub(super) fn allocate(f: &Function) -> Result<Frame, String> {
             live[r].0 = live[r].0.min(i);
             live[r].1 = i;
         });
+        // The paired emitter usually uses only v2..v7. Additional paired
+        // values grow down from v31. Never overlap those with scalar homes.
+        if let FloatPair(Pair::Load(q, ..) | Pair::Scale(q, ..) | Pair::Arithmetic(q, ..)) = *inst {
+            if q >= 16 {
+                fp_limit = fp_limit.min(q as usize);
+            }
+        }
         match *inst {
             FloatPair(Pair::Sum(dst, _) | Pair::Scale(_, _, Reg(dst), _)) => {
                 floating[dst] = true;
@@ -88,7 +96,10 @@ pub(super) fn allocate(f: &Function) -> Result<Frame, String> {
         // Fall back to the normal word allocator when no volatile FP home
         // is available. The emitter preserves all bits on transfers.
         if floating[r] && !across_call {
-            if let Some(index) = fp_ends.iter().position(|v| v.is_none_or(|x| x < start)) {
+            if let Some(index) = fp_ends[..fp_limit - 16]
+                .iter()
+                .position(|v| v.is_none_or(|x| x < start))
+            {
                 fp_ends[index] = Some(end);
                 homes[r] = Home::Fpu(16 + index as u8);
                 continue;
@@ -130,4 +141,34 @@ pub(super) fn allocate(f: &Function) -> Result<Frame, String> {
         base,
         calls,
     })
+}
+
+#[test]
+fn scalar_homes_avoid_live_vector_pairs() {
+    // All sixteen scalar values stay live across a packed operation.
+    let mut code = vec![Arg(0, 0)];
+    for r in 1..=16 {
+        code.push(Sqrt(r, Imm(0)));
+    }
+    code.extend([
+        FloatPair(Pair::Load(31, 0, 0)),
+        FloatPair(Pair::Store(0, 2, 31)),
+        Yield((1..=16).map(Reg).collect()),
+    ]);
+    let frame = allocate(&Function {
+        name: "pressure".to_string(),
+        code,
+        regs: 17,
+        storage: 0,
+    })
+    .unwrap();
+    assert!(frame.homes.iter().all(|h| !matches!(h, Home::Fpu(31))));
+    assert_eq!(
+        frame
+            .homes
+            .iter()
+            .filter(|h| matches!(h, Home::Fpu(_)))
+            .count(),
+        15
+    );
 }

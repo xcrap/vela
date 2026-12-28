@@ -9,6 +9,33 @@ from native_case import NativeCase, VELA
 
 
 class Json(NativeCase):
+    def test_scalar_sibling_validation(self):
+        exe = self.build("""
+import json
+fn main() {
+    doc = arg(1)
+    fields = dict()
+    parsed = json.index(doc, mut fields)
+    print(parsed.ok)
+}
+""")
+        def valid(body, ok=True):
+            actual = self.run_cmd(exe, '{"items":' + body + '}').stdout.strip()
+            self.assertEqual(actual, str(ok).lower(), body)
+        for size in (0, 3, 5, 6, 9, 12, 14, 16, 25):
+            field = '"' + 'x'*size + '": '
+            start = '[{' + field + 'true},{' + field
+            for value in ('-0.1e+4', 'false', 'null', r'"\ud83c\udf0a"', '[{},1]'):
+                valid(start + value + '}]')
+            for tail in ('01}]', 'true,}]', '1e}]', 'nulX}]', r'"\ud800"}]', '1', ''):
+                valid(start + tail, False)
+            valid(start[:-2] + ' 1}]', False)
+        valid(r'[{"\u0061": 1},{"\u0061": 2},{"a" :false},{}]')
+        valid(r'[{"a": 1},{"\uD800": 1}]', False)
+        valid(json.dumps([dict.fromkeys(map(str, range(16)), True)] * 2))
+        for n in (126, 127):
+            valid('[' * n + '{"a":1}' + ']' * n, n == 126)
+
     def test_events(self):
         exe = self.build('''
 import json
@@ -57,6 +84,12 @@ fn main() {
         check(doc, [3, doc.index("true"), doc.index("2"), 0, doc.index("[]")])
         check('{"data":[{"b":2}],"data":[]}', [1, 0, 0, 0, 0])
         check('{"data":[]}', [1, 0, 0, 0, 0])
+        for space in (" ", "\t", "\r\n ", "  "):
+            with self.subTest(space=space):
+                doc = '{"data":[{"a":1,"b":2},{"a":' + space + '3,"b":' + space + '4}]}'
+                check(doc, [3, doc.index("2"), doc.index("1"), doc.index("4"), doc.index("3")])
+        for bad in (" ", " \t", "\f3", " 03", " \n,"):
+            check('{"data":[{"a":1},{"a":' + bad + '}]}', [0, 0, 0, 0, 0])
         for bad in ['{"data":[{"a":1},{},{}]}', '{"data":[{"a":1},true]}', '{"data":[{"b":1}],}',
                     '{"data":[{"a":1}],"x":[2,]}', '{"data":[{"b":"x"}]} false', '{"data":[{},]}',
                     '{"data":01,"data":[]}', '{"data":[{"x":' + '['*126 + ']'*126 + '}]}',
@@ -94,6 +127,49 @@ fn main() {
                     '{"a":1,"ign', '{"a":1,"ignored":false,}', '{"a":1,"ignored" 1}']:
             broken = '{"items":[{"a":0,"ignored":0},' + bad + ']}'
             self.assertEqual(self.run_cmd(exe, broken).stdout.split(), ['0'] * 33)
+
+    def test_changed_row_separators(self):
+        exe = self.build("""
+import json
+fn main() {
+    doc = arg(1)
+    columns = dict()
+    columns["b"] = 0
+    data = array(3)
+    print(json.rows(doc, "items", mut columns, mut data))
+    for offset in data { print(offset) }
+}
+""")
+        prefix = '{"items":[{"a":1, "b":2}, {"a":7'
+        for sep in (', ', ' ,', '\t,\r\n', ','):
+            doc = prefix + sep + '"b":9},{}]}'
+            self.assertEqual(self.run_cmd(exe, doc).stdout.split(),
+                             ["4", str(doc.index("2")), str(doc.index("9")), "0"])
+        for bad in (' ', ',, ', '; ', ', \x01'):
+            doc = prefix + bad + '"b":9}]}'
+            self.assertEqual(self.run_cmd(exe, doc).stdout.split(), ["0"] * 4)
+
+    def test_numeric_columns(self):
+        exe = self.build("""
+import json
+fn main() {
+    fields = dict()
+    fields["x"] = 0
+    data = array(2)
+    print(json.rows(arg(1), "data", mut fields, mut data))
+    print(data[0])
+    print(data[1])
+}
+""")
+        prefix = '{"data":[{"x":'
+        for value in ["7" * size for size in range(1, 22)] + ["0", "0.5", "-3E-2", "1e10"]:
+            doc = prefix + value + ',"z":0},{"x":' + value + '}]}'
+            got = self.run_cmd(exe, doc).stdout.split()
+            self.assertEqual(got, ["3", str(len(prefix)), str(doc.rfind(value))])
+        for bad in ["01", "00", "1x", "5.", "1234567e", "+2", "", "2x", "3 5", "3π"]:
+            with self.subTest(value=bad):
+                doc = prefix + bad + ',"z":1},{"x":3}]}'
+                self.assertEqual(self.run_cmd(exe, doc).stdout.split(), ["0"] * 3)
 
     def test_index_output_borrows(self):
         path = self.base / "borrow.vel"

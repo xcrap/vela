@@ -43,27 +43,32 @@ fn pipeline(xs: u64[], threshold: u64, factor: u64, salt: u64) -> u64 {
     return acc
 }
 
-struct Scorer {
-    bias: u64
-    mask: u64
+// Choose a concrete scoring policy outside the hot loop, just as
+// the generic scorer does. Both policies use the same mixing function.
+fn mixScore(h: u64, x: u64, bias: u64, salt: u64, factor: u64) -> u64 {
+    t = (h ^ (x * bias)) + salt
+    return (t ^ (t >> 27)) * factor
 }
 
-fn dispatch(n: u64, seed: u64, scorer: Scorer) -> u64 {
+fn score(n: u64, seed: u64, policy: u64) -> u64 {
     h = seed
-    for i in 0..n {
-        x = i + (h >> 33)
-        t = (h ^ (x * scorer.bias)) + 0x517cc1b727220a95
-        h = ((t ^ (t >> 27)) * 0x94d049bb133111eb) ^ scorer.mask
+    // Materialize the wide constants once. This keeps the ARM64
+    // loop body small even when the scoring helper is inlined.
+    salt = 0x517cc1b727220a95
+    factor = 0x94d049bb133111eb
+    if policy == 0 {
+        bias = 0x9e3779b97f4a7c15
+        for i in 0..n {
+            h = mixScore(h, i + (h >> 33), bias, salt, factor)
+        }
+    } else {
+        bias = 0xbf58476d1ce4e5b9
+        mask = 0x123456789abcdef0
+        for i in 0..n {
+            h = mixScore(h, i + (h >> 33), bias, salt, factor) ^ mask
+        }
     }
     return h
-}
-
-fn score(n: u64) -> u64 {
-    seed = timer.opaque(0xcbf29ce484222325)
-    if timer.opaque(0) == 0 {
-        return dispatch(n, seed, Scorer(0x9e3779b97f4a7c15, 0))
-    }
-    return dispatch(n, seed, Scorer(0xbf58476d1ce4e5b9, 0x123456789abcdef0))
 }
 
 fn run(row: string) -> bool {
@@ -83,7 +88,9 @@ fn run(row: string) -> bool {
     } else if row == "service_dispatch" {
         for r in 0..timer.rounds() {
             timer.begin()
-            timer.end(score(timer.opaque(2000000)))
+            n = timer.opaque(2000000)
+            seed = timer.opaque(0xcbf29ce484222325)
+            timer.end(score(n, seed, timer.opaque(0)))
         }
     } else { return false }
     return true

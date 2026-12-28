@@ -1,0 +1,120 @@
+// Vectorized UTF-8 validation using the lookup method of Keiser and
+// Lemire, "Validating UTF-8 In Less Than One Instruction Per Byte".
+#include <arm_neon.h>
+
+// Three four-bit table lookups classify every adjacent byte pair. A set
+// bit survives only if all three nibbles satisfy the corresponding rule.
+// Consecutive continuation bytes (PAIR) must be covered by an earlier lead.
+static inline uint8x16_t vx_utf8_rules(uint8x16_t first, uint8x16_t second,
+                                        uint8x16_t third, uint8x16_t c) {
+    enum { EXTRA=1, SHORT=2, C0_C1=4, E0=8, F0=16, ED=32, F4=64, PAIR=128 };
+    const uint8x16_t high = {
+        EXTRA, EXTRA, EXTRA, EXTRA, EXTRA, EXTRA, EXTRA, EXTRA,
+        PAIR, PAIR, PAIR, PAIR, SHORT|C0_C1, SHORT, SHORT|E0|ED, SHORT|F0|F4
+    };
+    // A lead F5..FF fails for *every* continuation: combine the F0
+    // restriction on 80..8F with the F4 restriction on 90..BF.
+    enum { ANY=EXTRA|SHORT|PAIR, BIG=ANY|F0|F4 };
+    const uint8x16_t low = {
+        ANY|C0_C1|E0|F0, ANY|C0_C1, ANY, ANY, ANY|F4, BIG, BIG, BIG,
+        BIG, BIG, BIG, BIG, BIG, BIG|ED, BIG, BIG
+    };
+    enum { CONT=EXTRA|PAIR|C0_C1 };
+    const uint8x16_t next = {
+        SHORT, SHORT, SHORT, SHORT, SHORT, SHORT, SHORT, SHORT,
+        CONT|E0|F0, CONT|E0|F4, CONT|ED|F4, CONT|ED|F4, SHORT, SHORT, SHORT, SHORT
+    };
+    uint8x16_t lead = vandq_u8(vqtbl1q_u8(high, vshrq_n_u8(first, 4)),
+                               vqtbl1q_u8(low, vandq_u8(first, vdupq_n_u8(15))));
+    uint8x16_t flags = vandq_u8(lead, vqtbl1q_u8(next, vshrq_n_u8(c, 4)));
+    // Saturation keeps bit 7 set exactly for prior bytes >= E0 and F0.
+    uint8x16_t covered = vorrq_u8(vqsubq_u8(second, vdupq_n_u8(0x60)),
+                                   vqsubq_u8(third, vdupq_n_u8(0x70)));
+#if defined(__ARM_FEATURE_SHA3)
+    return vbcaxq_u8(flags, covered, vdupq_n_u8(127));
+#else
+    return veorq_u8(flags, vandq_u8(covered, vdupq_n_u8(PAIR)));
+#endif
+}
+
+static inline uint8x16_t vx_utf8_chunk(uint8x16_t prev, uint8x16_t c) {
+    return vx_utf8_rules(vextq_u8(prev, c, 15), vextq_u8(prev, c, 14),
+                         vextq_u8(prev, c, 13), c);
+}
+
+// Only used in the interior, at least 16 bytes from the start. Loading
+// overlapping windows frees vector shuffle capacity on dense UTF-8.
+static inline uint8x16_t vx_utf8_interior(const uint8_t *p) {
+    return vx_utf8_rules(vld1q_u8(p - 1), vld1q_u8(p - 2), vld1q_u8(p - 3), vld1q_u8(p));
+}
+
+static inline uint8x16_t vx_utf8_any(const uint8_t *p) {
+    return vorrq_u8(vorrq_u8(vld1q_u8(p), vld1q_u8(p + 16)),
+                    vorrq_u8(vld1q_u8(p + 32), vld1q_u8(p + 48)));
+}
+
+static inline __attribute__((always_inline))
+int vx_validate_utf8(const uint8_t *p, size_t length, int reject_nul) {
+    if (!length) return 1;
+    const uint8x16_t space = vdupq_n_u8(' ');
+    uint8x16_t prev = space;
+    if (length >= 16) {
+        prev = vld1q_u8(p);
+        if (vmaxvq_u8(vx_utf8_chunk(space, prev)) || (reject_nul && !vminvq_u8(prev))) return 0;
+        p += 16;
+        length -= 16;
+    }
+    // A skip to ASCII is unsafe if the preceding vector ends with an
+    // incomplete sequence. Only its last three lanes can require more bytes.
+    const uint8x16_t end_limit = {
+        255,255,255,255,255,255,255,255,255,255,255,255,255,0xef,0xdf,0xbf
+    };
+    uint8x16_t bad = vdupq_n_u8(0);
+    uint8x16_t pending = vcgtq_u8(prev, end_limit);
+    while (length >= 64) {
+        uint8x16_t a = vld1q_u8(p), b = vld1q_u8(p + 16);
+        uint8x16_t c = vld1q_u8(p + 32), d = vld1q_u8(p + 48);
+        if (reject_nul && !vminvq_u8(vminq_u8(vminq_u8(a, b), vminq_u8(c, d)))) return 0;
+        if (vmaxvq_u8(vx_utf8_any(p)) < 128) {
+            // pending can stay set across an ASCII run. Once observed,
+            // a missing continuation is an error for the whole input.
+            bad = vorrq_u8(bad, pending);
+        } else {
+            uint8x16_t err = vorrq_u8(vx_utf8_chunk(prev, a), vx_utf8_chunk(a, b));
+            err = vorrq_u8(err, vorrq_u8(vx_utf8_chunk(b, c), vx_utf8_chunk(c, d)));
+            // Repeated non-ASCII blocks justify amortizing the classification
+            // and horizontal reduction. Return to the ordinary path within 4 KiB.
+            enum { BATCH = 4096 };
+            if (!reject_nul && length >= BATCH && vmaxvq_u8(vx_utf8_any(p + 64)) >= 128) {
+                for (size_t j = 64; j < BATCH; j += 64) {
+                    const uint8_t *q = p + j;
+                    uint8x16_t lo = vorrq_u8(vx_utf8_interior(q), vx_utf8_interior(q + 16));
+                    uint8x16_t hi = vorrq_u8(vx_utf8_interior(q + 32), vx_utf8_interior(q + 48));
+                    err = vorrq_u8(err, vorrq_u8(lo, hi));
+                }
+                p += BATCH - 64;
+                length -= BATCH - 64;
+                d = vld1q_u8(p + 48);
+            }
+            if (vmaxvq_u8(err)) return 0;
+            pending = vcgtq_u8(d, end_limit);
+        }
+        prev = d;
+        p += 64;
+        length -= 64;
+    }
+    if (vmaxvq_u8(bad)) return 0;
+    while (length >= 16) {
+        uint8x16_t c = vld1q_u8(p);
+        if (vmaxvq_u8(vx_utf8_chunk(prev, c)) || (reject_nul && !vminvq_u8(c))) return 0;
+        prev = c;
+        p += 16;
+        length -= 16;
+    }
+    // Padding with ASCII exposes truncated sequences even at a block boundary.
+    uint8_t tail[16];
+    memset(tail, ' ', sizeof tail);
+    memcpy(tail, p, length);
+    uint8x16_t last = vld1q_u8(tail);
+    return !vmaxvq_u8(vx_utf8_chunk(prev, last)) && (!reject_nul || vminvq_u8(last));
+}

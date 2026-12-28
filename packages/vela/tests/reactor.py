@@ -79,6 +79,47 @@ class Reactor(NativeCase):
         """)
         self.assertEqual(out, "1\n2\n3\n4\n1\n2\n3\n")
 
+    def test_ready_stream_rotation_and_key_reuse(self):
+        # All three streams are already readable. Cancel the second and
+        # reuse its key for a timer while the remaining read hints are live.
+        out = self.program("""
+            if event == net.timer() {
+                print(99)
+                return net.done()
+            }
+            if event != net.readable() { fail("unexpected event") }
+            received = net.read(mut s, mut data, 0, 1)
+            if !received.ok || received.value != 1 { fail("missing payload") }
+            print(key * 10 + data[0])
+            if key == 1 && data[0] == 1 {
+                removed = net.abort(mut q, 2)
+                if !removed.ok { fail(removed.error) }
+                timer = net.at(mut q, 2, net.now(), handle)
+                if !timer.ok { fail(timer.error) }
+            }
+            if data[0] == 1 { return net.readable() }
+            return net.done()
+        """, """
+            q = net.reactor()
+            listen = net.socket()
+            net.listen(mut listen, "127.0.0.1", 0)?
+            end = net.now() + 5000
+            payload = [1, 2]
+            for i in 1..4 {
+                sender = net.socket()
+                peer = net.socket()
+                net.connect(mut sender, "127.0.0.1", net.port(listen)?)?
+                net.wait(mut sender, true, end)?
+                net.wait(mut listen, false, end)?
+                net.accept(mut listen, mut peer)?
+                net.write(mut sender, payload, 0, 2)?
+                net.wait(mut peer, false, end)?
+                net.schedule(mut q, mut peer, i, false, end, 1, handle)?
+            }
+            while net.pending(q) > 0 { net.step(mut q, end)? }
+        """)
+        self.assertEqual(out, "11\n31\n99\n12\n32\n")
+
     def test_registration_is_transactional(self):
         out = self.program("""
             print(event == net.expired())

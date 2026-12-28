@@ -11,7 +11,8 @@ import subprocess
 import sys
 import time
 
-COMPILER = Path(__file__).resolve().parents[1] / ".build" / "vela"
+DRIVER = "vela-linux" if sys.platform == "linux" else "vela"
+COMPILER = Path(__file__).resolve().parents[1] / ".build" / DRIVER
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26")
 MAX_LINE = 64 * 1024
 MAX_BYTES = 1024 * 1024
@@ -178,7 +179,7 @@ class Session:
                 raise ProtocolError(-32602, "Expected protocolVersion.")
             self.version = version if version in PROTOCOLS else PROTOCOLS[0]
             return {"protocolVersion": self.version, "capabilities": {"tools": {"listChanged": False}},
-                    "serverInfo": {"name": "vela", "version": "0.5.0-dev"},
+                    "serverInfo": {"name": "vela", "version": "0.6.0-dev"},
                     "instructions": "Use relative .vel paths. Check the entry, map it, then inspect qualified symbols."}
         if not self.ready:
             raise ProtocolError(-32002, "Initialize this session before using tools.")

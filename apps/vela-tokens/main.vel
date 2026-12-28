@@ -23,6 +23,27 @@ fn counter(doc: string, start: u64) -> u64 {
     return u64(hit.value)
 }
 
+// Parse ordinary decimal costs directly from a validated JSON number.
+// Longer fractions and exponents keep the general exact conversion.
+fn entryCost(doc: string, start: u64) -> u64 {
+    if doc[start] - '0' <= 9 {
+        dollars = scan.integer(doc, start)
+        if dollars.end > start && dollars.value < 1000000 &&
+            dollars.end < doc.len && doc[dollars.end] == '.' {
+            part = scan.integer(doc, dollars.end + 1)
+            digits = part.end - dollars.end - 1
+            if digits > 0 && digits <= 7 && part.end < doc.len &&
+                doc[part.end] != 'e' && doc[part.end] != 'E' {
+                // Keep one extra digit for exact half-up rounding.
+                amount = u64(part.value)
+                for i in digits..7 { amount = amount * 10 }
+                return u64(dollars.value) * 1000000 + (amount + 5) / 10
+            }
+        }
+    }
+    return decimal.scaledRange(doc, start, json.next(doc, start), 1000000000000)
+}
+
 fn main() {
     path = arg(1)
     if path == "" || arg(2) != "" { fail("usage: tokens PATH") }
@@ -53,7 +74,7 @@ fn main() {
         messageCount = counter(doc, offsets[at + 4])
         start = offsets[at + 5]
         if start == 0 { fail("missing entry cost") }
-        price = decimal.scaledRange(doc, start, json.next(doc, start), 1000000000000)
+        price = entryCost(doc, start)
         messages = add(messages, messageCount)
         tokens = add(tokens, add(add(input, output), add(cacheRead, cacheWrite)))
         cost = add(cost, price)

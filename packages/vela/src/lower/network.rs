@@ -10,6 +10,8 @@ pub(super) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)>
         "net.reactor" => ("vx_net_reactor", &[], Reactor),
         "net.pending" => ("vx_net_pending", &[Reactor], U64),
         "net.running" => ("vx_net_running", &[Reactor], U64),
+        "net.workerId" => ("vx_net_worker_id", &[], U64),
+        "net.pool" => ("vx_net_pool", &[Reactor, U64], checked()),
         "net.limit" => ("vx_net_limit", &[Reactor, U64], checked()),
         "net.resume" => ("vx_net_resume", &[Reactor, U64, Str], checked()),
         "net.submit" => (
@@ -31,6 +33,7 @@ pub(super) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)>
         "net.bind" => ("vx_net_bind", &[Socket, Str, U64], checked()),
         "net.accept" => ("vx_net_accept", &[Socket, Socket], checked()),
         "net.wait" => ("vx_net_wait", &[Socket, Bool, U64], checked()),
+        "net.readBatch" => ("vx_net_read_batch", &[Socket, U64], checked()),
         "net.read" => ("vx_net_read", &[Socket, Bytes, U64, U64], checked()),
         "net.write" => ("vx_net_write", &[Socket, Bytes, U64, U64], checked()),
         "net.sendTo" => (

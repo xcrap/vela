@@ -1,4 +1,4 @@
-"""Small independent differential cases for the signed heap and Myers edits."""
+"""Small independent differential cases for the Vela benchmark ports."""
 import ctypes as c
 from pathlib import Path
 import random
@@ -65,6 +65,47 @@ class Ports(unittest.TestCase):
         subprocess.run([ROOT / "vela", "asm", HERE / "vela" / (name + ".vel"), "-o", asm], check=True)
         subprocess.run(["clang", "-dynamiclib", asm, HERE / "native/timer.c", "-o", path], check=True)
         return c.CDLL(str(path))
+
+    def test_tree_tags(self):
+        lib = self.library("trees")
+        lib.evaluate.argtypes = [PTR, WORD, WORD, WORD]
+        lib.evaluate.restype = WORD
+        lib.constants.argtypes = [PTR, WORD]
+        lib.constants.restype = WORD
+        # Both child positions can contain a literal, a variable or a subtree.
+        # Keep original node indices for the conditional folding contribution.
+        nodes = []
+
+        def put(tag, a, b=0, c=0):
+            nodes.extend([tag | (b << 8) | (c << 36), a])
+            return len(nodes) // 2 - 1
+
+        x, y = MASK - 2, 6
+        left, right = put(0, x), put(0, y)
+        yes, no, byte, var = put(1, 1), put(1, 0), put(2, 201), put(3, 5)
+        checks = {left: x, right: y, yes: 1, no: 0, byte: 201}
+        checks.update({put(4, left): 3, put(5, no): 1, put(5, yes): 0,
+                       put(6, left): 2, put(7, left): 3,
+                       put(8, right, 2): y << 2, put(9, left, 3): x >> 3})
+        values = [x + y, x - y, x * (y | 1), x ^ y, x & y, x | y, 0, 1]
+        for tag, value in enumerate(values, 10):
+            checks[put(tag, left, right)] = value
+        checks[put(18, yes, left, right)] = x
+        checks[put(18, no, left, right)] = y
+        binding = put(19, byte, var, 64 + 9)
+        mixed = put(10, var, put(13, right, var))
+        block = (WORD * len(nodes))(*nodes)
+        for env in [0, 987654321, MASK]:
+            value = (env ^ (5 * 0x9e3779b97f4a7c15)) & 0xffffffff
+            checks[var] = value
+            checks[binding] = value ^ (201 + 9 + 17)
+            checks[mixed] = value + (y ^ value)
+            for root, expected in checks.items():
+                self.assertEqual(lib.evaluate(block, len(block), root, env),
+                                 expected & MASK, (root, env))
+        expected = ((3 ^ 4) + 8 + 7 + ((x + y) ^ 1) + ((x - y) ^ 2)
+                    + ((x * y) ^ 3) + left + 5 + right + 6)
+        self.assertEqual(lib.constants(block, len(block)), expected & MASK)
 
     def test_diff(self):
         lib = self.library("diff")

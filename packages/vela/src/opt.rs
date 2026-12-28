@@ -4,10 +4,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod bytes;
 mod small_calls;
+mod shallow;
 pub use small_calls::small_calls;
 mod pairs;
 mod fixed;
 pub use fixed::fixed_rows;
+mod bitsets;
+pub use bitsets::fuse as fuse_bitsets;
 mod word_loops;
 pub use bytes::{byte_span, progression};
 pub use word_loops::{rows, sweep, word_zip};
@@ -24,6 +27,35 @@ fn fresh(next: &mut usize) -> usize {
     let x = *next;
     *next += 1;
     x
+}
+
+// For a masked arithmetic reduction, feed the two identity values to
+// the accumulator on skipped iterations. Both selections can be made
+// independently of the previous result. Keep effectful or trapping arms.
+pub fn masked_fold(code: &mut Vec<Inst>, branch: usize, limit: R, regs: &mut usize) {
+    let [Branch(op, x, y, skip), prefix @ .., Bin(tmp, reduce, Reg(acc), data), Bin(dest, Mul, Reg(input), factor), Mark(end)] =
+        &code[branch..]
+    else {
+        return;
+    };
+    if skip != end || acc != dest || input != tmp || *tmp < limit || *acc >= limit
+        || !matches!(reduce, Add | Xor | Or | Sub) || *factor == Reg(*tmp)
+        || prefix.len() > 3 || !prefix.iter().all(|i| {
+            matches!(i, Bin(r, op, _, _) if *r >= limit && !matches!(op, Div | Rem | SDiv | SRem))
+        }) {
+        return;
+    }
+    let left = fresh(regs);
+    let right = fresh(regs);
+    let tail = [
+        Select(left, *op, *x, *y, Imm(0), *data),
+        Select(right, *op, *x, *y, Imm(1), *factor),
+        Bin(*tmp, *reduce, Reg(*acc), Reg(left)),
+        Bin(*dest, Mul, Reg(*tmp), Reg(right)),
+    ];
+    code.remove(branch);
+    code.truncate(code.len() - 3);
+    code.extend(tail);
 }
 
 // Small, side-effect-free diamonds can use conditional selects. Never speculate a
@@ -163,6 +195,10 @@ pub fn combine(code: &mut Vec<Inst>, regs: usize) {
     *code = out;
 }
 
+// A small joined string may also use a temporary slot. Its runtime
+// size is unknown, so retain every release for the owned fallback.
+const JOIN_LIMIT: usize = 128 - 16 - 1; // Header and trailing NUL share the slot.
+
 // An immutable local initialized with a literal prefix plus an unsigned
 // integer needs at most prefix.len + 20 payload bytes. Allocate a private
 // scratch slot only when *every* use is a non-escaping read or a release.
@@ -186,15 +222,16 @@ pub fn local_text(code: &mut Vec<Inst>, regs: &mut usize, storage: &mut usize) {
             continue;
         }
         let size = match (name.as_str(), args.as_slice()) {
-            ("vx_text", [_]) => 0,
+            ("vx_text", [_]) => 20,
+            ("vx_strings_join", [_, _]) => JOIN_LIMIT,
             ("vx_append_num", [Reg(prefix), _]) => match literals.get(prefix) {
-                Some(&n) => n,
+                Some(&n) => n + 20,
                 None => continue,
             },
             _ => continue,
         };
         let offset = storage.next_multiple_of(8);
-        let required = offset + 16 + size + 20 + 1;
+        let required = offset + 16 + size + 1;
         if required > 16384
             || !uses[*local].iter().all(|&user| {
                 if user == i + 1 {
@@ -225,6 +262,9 @@ pub fn local_text(code: &mut Vec<Inst>, regs: &mut usize, storage: &mut usize) {
         }
         edits.insert(i, Some((offset, fresh(regs))));
         *storage = required;
+        if name == "vx_strings_join" {
+            continue;
+        }
         for &idx in &uses[*local] {
             if matches!(&code[idx],Call(_,name,_) if name=="vx_release") {
                 edits.insert(idx, None);
@@ -244,8 +284,13 @@ pub fn local_text(code: &mut Vec<Inst>, regs: &mut usize, storage: &mut usize) {
                     if name == "vx_text" {
                         args.insert(0, Imm(0))
                     }
-                    *name = "vx_format_into".into();
                     args.push(Reg(r));
+                    if name == "vx_strings_join" {
+                        *name = "vx_strings_join_into".into();
+                        args.push(Imm(JOIN_LIMIT as u64));
+                    } else {
+                        *name = "vx_format_into".into();
+                    }
                 }
             }
             None => {}

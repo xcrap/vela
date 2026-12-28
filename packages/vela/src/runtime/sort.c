@@ -87,6 +87,63 @@ static void vx_partition_words(uint64_t *items, size_t n) {
     memcpy(items, scratch, n * sizeof(*items));
 }
 
+// Most-significant digit partition for medium arrays. Use roughly one
+// bucket per element, then repair only inversions within each bucket.
+// The 16-bit offsets are sufficient for the entire input (n <= 8192).
+static void vx_sort_medium(uint64_t *items, size_t n) {
+    unsigned bits = 64 - __builtin_clzll(n - 1);
+    size_t buckets = (size_t)1 << bits;
+    unsigned shift = 64 - bits;
+    uint16_t at[8192];
+    memset(at, 0, buckets * sizeof(*at));
+    for (size_t i = 0; i < n; ++i) ++at[items[i] >> shift];
+
+    // Prefix sum eight counters at a time. If a digit is too common,
+    // the ordinary radix passes bound the work on clustered input.
+    uint16x8_t zero = vdupq_n_u16(0), previous = zero, largest = zero;
+    for (size_t j = 0; j < buckets; j += 8) {
+        uint16x8_t x = vld1q_u16(at + j);
+        largest = vmaxq_u16(largest, x);
+        x = vaddq_u16(x, vextq_u16(zero, x, 7));
+        x = vaddq_u16(x, vextq_u16(zero, x, 6));
+        x = vaddq_u16(x, vextq_u16(zero, x, 4));
+        x = vaddq_u16(x, vdupq_laneq_u16(previous, 7));
+        vst1q_u16(at + j, vextq_u16(previous, x, 7));
+        previous = x;
+    }
+    if (vmaxvq_u16(largest) > 24) {
+        vx_sort_radix(items, n);
+        return;
+    }
+    uint64_t *scratch = malloc(n * sizeof(*items));
+    if (!scratch) vx_oom();
+    for (size_t i = 0; i < n; ++i) {
+        uint64_t x = items[i];
+        scratch[at[x >> shift]++] = x;
+    }
+
+    // Carry the largest seen word. Buckets of size one or two need
+    // just a compare/exchange. Otherwise insert into the sorted prefix.
+    uint64_t high = scratch[0], last = 0;
+    for (size_t i = 1; i < n; ++i) {
+        uint64_t x = scratch[i];
+        uint64_t value = high < x ? high : x;
+        high = high < x ? x : high;
+        size_t j = i - 1;
+        if (value < last) {
+            do {
+                items[j] = items[j - 1];
+                --j;
+            } while (j && items[j - 1] > value);
+        } else {
+            last = value;
+        }
+        items[j] = value;
+    }
+    items[n - 1] = high;
+    free(scratch);
+}
+
 void vx_sort_words(uint64_t *items, size_t n) {
     if (n < 2) return;
     size_t i = 1;
@@ -94,6 +151,7 @@ void vx_sort_words(uint64_t *items, size_t n) {
     if (i == n) return;
     if (n <= 64) vx_insert_words(items, i, n);
     else if (n <= 512) vx_partition_words(items, n);
+    else if (n <= 8192) vx_sort_medium(items, n);
     else vx_sort_radix(items, n);
 }
 

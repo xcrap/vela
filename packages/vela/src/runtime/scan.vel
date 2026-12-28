@@ -10,3 +10,9 @@ struct Unsigned {
     value: u64
     ok: bool
 }
+
+// Zero end means the range was invalid, truncated or too wide.
+struct Varint {
+    value: u64
+    end: u64
+}

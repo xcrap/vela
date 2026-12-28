@@ -127,6 +127,42 @@ fn main() {
         src = "import scan\nfn main() {\n    data = bytes(128)\n" + "\n".join(commands) + "\n}"
         self.assertEqual(self.run_cmd(self.build(src)).stdout.splitlines(), expected)
 
+    def test_utf8_dense_and_ascii_transitions(self):
+        # Unaligned raw slice, two dense 4 KiB batches, and a final ASCII run.
+        # Each damaged byte must be observed even if later blocks are valid.
+        code = """
+import scan
+fn main() {
+    data = heap(9001)
+    for i in 0..4104 {
+        data[1 + 2 * i] = 0xc3
+        data[2 + 2 * i] = 0xa9
+    }
+    print(scan.utf8(data, 1, data.len))
+    print(scan.utf8(data, 1, 8208))
+    positions = array(8)
+    positions[0] = 17
+    positions[1] = 81
+    positions[2] = 127
+    positions[3] = 4111
+    positions[4] = 4113
+    positions[5] = 4177
+    positions[6] = 8101
+    positions[7] = 8207
+    for pos in positions {
+        data[pos] = 0xf6
+        print(scan.utf8(data, 1, data.len))
+        data[pos] = 0xc3
+    }
+    data[8207] = 0xe2
+    print(scan.utf8(data, 1, data.len))
+    data[8207] = 0xc3
+    print(scan.utf8(data, 1, data.len))
+}
+"""
+        self.assertEqual(self.run_cmd(self.build(code)).stdout.splitlines(),
+                         ["true"] + ["false"] * 10 + ["true"])
+
     def test_raw_utf8_borrows(self):
         src = self.base / "invalid.vel"
         for body, code in [

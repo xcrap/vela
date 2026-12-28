@@ -12,7 +12,11 @@ the same input so completion order may vary. Each timed client processes
 16 MiB plus 76 bytes in total. The recorded input digest describes one copy.
 
 Vela uses a single [reactor](../../docs/async.md) and reads up to four
-64 KiB chunks per callback. Rust uses three scoped threads and the caller.
+64 KiB chunks per callback. It requests a 64 KiB TCP read readiness threshold
+and a 256 KiB kernel receive queue with [`net.readBatch`](../../docs/network.md).
+This can reduce wakeups and CPU time at the cost of higher elapsed time.
+All four Vela buffers remain 64 KiB, and every stream reads and checksums
+the final partial chunk before EOF. Rust uses three scoped threads and the caller.
 Blood uses three pool tasks and the caller. C uses poll and PHP uses
 stream_select. Each program includes startup, connection setup, reading,
 checksum, reporting and shutdown. Process CPU counts work across all threads.

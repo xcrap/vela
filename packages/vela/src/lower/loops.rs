@@ -17,6 +17,7 @@ impl Ctx<'_> {
                 format!("loop variable '{name}' already exists"),
             );
         }
+        let is_range = element.is_none();
         let index = self.reg();
         let word_iter = match &element {
             Some((Ty::Words, base, false)) => Some(*base),
@@ -89,6 +90,18 @@ impl Ctx<'_> {
         let top = self.label();
         let end = self.label();
         self.code.push(Branch(Ge, start, stop, end));
+        if is_range && !exits {
+            if let Some((repeat, bound, skip)) = self.repeat_push(body, &ops, index, stop) {
+                self.code.push(Copy(index, start));
+                self.code.push(Mark(top));
+                self.code.push(repeat);
+                self.code.extend(ops.into_iter().skip(skip));
+                self.code.push(Bin(index, Add, Reg(index), Imm(1)));
+                self.code.push(Branch(Lt, Reg(index), bound, top));
+                self.code.push(Mark(end));
+                return Ok(());
+            }
+        }
         if start == Imm(0) && !exits {
             if let Some(path) = crate::opt::word_zip(&ops, index, stop, self.labels, end) {
                 self.labels += 1;

@@ -12,9 +12,27 @@ python3 packages/vela/tests/containers.py
 
 The loader embeds the JSON, UI and scan modules. [The runtime build](src/core.c) includes HTTP and SQLite helpers in the relevant variants. Changes in those packages rebuild the compiler. See [the workspace map](../README.md) for their entry points. The compiler does not import applications.
 
+For macOS, the launcher embeds each runtime variant as both assembly and an assembled object. Ordinary `build` and `run` link the object separately, allowing the linker to discard unreachable C helpers. This costs an extra assembly step for each variant when rebuilding the compiler. The `asm` command and explicit `--native` builds keep the runtime in the same assembly unit so adapter authors can still link that output directly. Linux uses its existing target-specific runtime.
+
+## Scanner bootstrap
+
+Use `./vela bootstrap` to build a second compiler with the [word and comment scanner](bootstrap/scanner.vel) compiled from Vela. The [bootstrap checks](../../docs/bootstrap.md) compare both scanners on bounded byte slices and compare the emitted assembly across two stages. The launcher retains the original seed compiler for ordinary builds.
+
 ## Async handlers
 
 The [reactor](../../docs/async.md) drives named callbacks for sockets, worker channels, process exits and timers. [Network lowering](src/lower/network.rs) checks signatures and [the poll loop](src/runtime/net_reactor.c) owns each task’s descriptor and state. Use [background jobs](../../docs/jobs.md) for blocking providers. Run `python3 packages/vela/tests/reactor.py` and `python3 packages/vela/tests/jobs.py` for ownership, cancellation and loopback integration tests.
+
+## Validating UTF-8
+
+The [validator](src/runtime/utf8.c) uses NEON lookup tables. It checks pending continuations when switching to ASCII and uses a separate 4 KiB loop for dense raw data. Text strings also reject NUL. The [independent scalar decoder](tests/utf8_reference.c) checks both modes on all strings through three bytes, four-byte lead and continuation combinations, protected page boundaries, and mutations of mixed text up to 16 KiB.
+
+Run this additional check from the workspace root on ARM64. Repeat with `-march=armv8-a` in place of `-mcpu=native` to exercise the baseline instructions.
+
+```sh
+mkdir -p .build
+clang -std=c11 -O3 -mcpu=native packages/vela/tests/utf8_reference.c -o .build/utf8-reference
+.build/utf8-reference
+```
 
 ## Scanning text and bytes
 
@@ -49,3 +67,13 @@ When the entire body of an outer loop repeatedly updates independent integer row
 Within unrolled numeric loops, the [floating-point pass](src/opt/pairs.rs) pairs adjacent stores and their independent binary64 expression trees. It preserves operand order, rounding and the order of reads and writes to each address. The scalar path remains when a guard intervenes, addresses may alias or the vector register budget is exceeded.
 
 Run `python3 packages/vela/tests/word_loops.py` for unaligned and overlapping buffers, overflow, tails, floating-point results and fallback behavior.
+
+## Binary data checks
+
+The [varint and byte copy tests](tests/wire.py) exercise the public API through the compiler. To compare the [runtime](src/runtime/varint.c) with an independent scalar implementation, run these commands from the repository root on Apple Silicon.
+
+```sh
+mkdir -p .build
+clang -std=c11 -O2 -Wall -Wextra -Werror -mcpu=native -fsanitize=address,undefined -fno-sanitize-recover=all packages/vela/tests/varint_reference.c -o .build/varint-reference
+.build/varint-reference
+```

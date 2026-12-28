@@ -8,7 +8,7 @@ import json
 import math
 from pathlib import Path
 
-from full_bvr import leaders, prepare_full
+from full_bvr import leaders, prepare_checks, prepare_full
 
 TITLES = {
     "fib": "Fibonacci", "lcg": "Linear recurrence", "remainder": "Changing divisor",
@@ -188,6 +188,8 @@ if __name__ == "__main__":
     parser.add_argument("--upstream-repeat", type=Path, help="second run of the same BVR build")
     parser.add_argument("--full", type=Path, help="all 41 descriptive Blood BVR wall-time rows")
     parser.add_argument("--full-repeat", type=Path, help="second run of all 41 Blood rows")
+    parser.add_argument("--full-checks", type=Path, nargs=2, metavar=("THIRD", "FOURTH"),
+                        help="additional pair of complete 41-workload runs")
     parser.add_argument("--apps", nargs="+", type=Path, metavar="REPORT", help="CLI, HTTP GET and optional TCP, fanout and HTTP PATCH comparisons")
     parser.add_argument("--apps-repeat", nargs="+", type=Path, metavar="REPORT",
                         help="second run of the same CLI, HTTP GET and optional TCP, fanout and HTTP PATCH comparisons")
@@ -196,6 +198,8 @@ if __name__ == "__main__":
         parser.error("--web-repeat needs the first --web reports")
     if args.full_repeat and not args.full:
         parser.error("--full-repeat needs the first --full report")
+    if args.full_checks and not args.full_repeat:
+        parser.error("--full-checks needs --full and --full-repeat")
     if args.apps_repeat and not args.apps:
         parser.error("--apps-repeat needs the first --apps reports")
     if args.apps and len(args.apps) not in (2, 3, 4, 5):
@@ -246,6 +250,9 @@ if __name__ == "__main__":
                     raise ValueError("Expected distinct full BVR runs with matching builds and orders")
                 data["full_repeat"] = prepare_full(report, second)
                 data["full"]["led_twice"] = str(len(leaders(full) & leaders(second)))
+                if args.full_checks:
+                    checks = [json.loads(p.read_bytes()) for p in args.full_checks]
+                    data["full_checks"] = prepare_checks(report, full, second, *checks)
         if args.apps:
             apps = [json.loads(p.read_bytes()) for p in args.apps]
             data["apps"] = comparison(report, apps)

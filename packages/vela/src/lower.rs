@@ -14,6 +14,7 @@ mod inline;
 mod loops;
 mod numbers;
 mod ownership;
+mod repeat;
 mod results;
 mod statements;
 mod vectors;
@@ -441,6 +442,7 @@ impl<'a> Ctx<'a> {
             self.code.push(Return(None));
         }
         crate::opt::local_text(&mut self.code, &mut self.regs, &mut self.storage);
+        crate::opt::fuse_bitsets(&mut self.code, &mut self.labels);
         crate::opt::combine(&mut self.code, self.regs);
         Ok(Function {
             name: crate::runtime::symbol(name),

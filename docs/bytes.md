@@ -62,5 +62,28 @@ fn decode(data: u8[], count: u64) -> Result<Packet> {
 | `scan.find(data, start, needle)` | Returns the first matching byte offset at or after start. The needle is text. An empty needle matches a valid start. A miss or invalid start returns `data.len`. |
 | `scan.lineLengths(data)` | Returns an owned word array of lengths in bytes. LF separates lines. A trailing LF ends the last line. CR counts as data. Empty input produces zero lines. |
 | `scan.unsigned(data, start, stop)` | Returns a `scan.Unsigned` with `.ok` and `.value`. Every byte in the half-open range must be a decimal digit. An empty or invalid range, a nondigit or overflow produces false and zero. |
+| `scan.little64(data, at)` | Reads eight bytes as a little-endian `u64`. The start can be unaligned. An invalid range stops execution with a bounds error. |
+| `copyBytes(mut dst, to, src, from, count)` | Copies between distinct buffers. A `Blob` is also valid as the source. Checks both ranges before writing and returns false on failure. A zero-byte copy is valid at either end. |
 
-Use `python3 packages/vela/tests/owned_buffers.py` and `python3 packages/vela/tests/byte_ops.py` for transfer, allocation, bounds, overflow and SIMD boundary tests.
+## Unsigned variable-length integers
+
+The [varint example](../examples/varint.vel) writes 300 as two bytes, `ac 02`, then reads it back. Each byte carries seven bits, least significant group first. The high bit announces another byte.
+
+```vela
+import scan
+
+fn main() {
+    buffer = bytes(16)
+    end = scan.putVarint(mut buffer, 1, 300)
+    if end == 0 { fail("buffer full") }
+
+    field = scan.varint(buffer, 1, end)
+    if field.end == 0 { fail("invalid varint") }
+    print(field.value)
+}
+```
+
+- `scan.putVarint(mut buffer, at, value)` writes the shortest encoding and returns the offset just past it. It returns zero without modifying the buffer if the value cannot fit at that offset.
+- `scan.varint(data, at, stop)` reads up to the exclusive limit `stop` and returns a `scan.Varint`. Use `.end` as the next offset and `.value` as the decoded `u64`. An invalid range, missing terminator or overflow returns zero for both fields. A valid zero has a nonzero end. Longer encodings are accepted if the value fits and the tenth byte is at most one.
+
+Run `python3 packages/vela/tests/wire.py` for malformed inputs, aliases and unaligned reads. Use `python3 packages/vela/tests/owned_buffers.py` and `python3 packages/vela/tests/byte_ops.py` for transfer, allocation, bounds, overflow and SIMD boundary tests.

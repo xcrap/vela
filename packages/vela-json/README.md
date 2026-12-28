@@ -2,6 +2,8 @@
 
 Use `import json` for the [Vela API](src/json.vel). The [native scanner](src/scan.c) accepts NUL-free UTF-8, validates escapes and surrogate pairs and limits nesting to 128 containers. It checks up to 16 ordinary string bytes at a time on Apple Silicon. Repeated keys keep their first position and final value. Use `?` to propagate failures.
 
+When validating objects with scalar values, the [scanner](src/prefix.h) remembers the first eight quoted keys and their separators within the current parent. It compares exact bytes in the original document before reusing a checked spelling. It still parses every value. More fields, nested values, unusual spacing and other unsupported layouts use the ordinary parser. Row projections can also reuse checked key separators. The event API always walks each key and value.
+
 ## Look up multiple fields
 
 ```vela
@@ -49,6 +51,8 @@ fn main() {
 ```
 
 `rows` validates the complete top-level object. The last matching key must hold an array of objects. Select at least one field. The output contains one source byte offset per field in dictionary insertion order, row by row. A missing field has offset zero. The dictionary retains its keys and resets values to zero. A successful call returns the number of rows **plus one**, including one for an empty array. A malformed document, wrong shape or insufficient output space returns zero. This API lets [Tokens](../../apps/vela-tokens/main.vel) avoid reparsing the whole entries array.
+
+The [row scanner](src/layout.h) compares the opening brace or preceding separator, whitespace, key and colon together against a previously checked spelling at the same column. A different layout goes through ordinary syntax checks. The scanner can find the end of one to seven decimal digits in a single bounded eight-byte read. It uses this path only for a nonzero first digit followed by digits and a comma or closing brace. Leading zeroes, fractions, exponents, short tails and other spellings go through the ordinary JSON validator.
 
 ## Traverse a source-backed document
 

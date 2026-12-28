@@ -62,19 +62,22 @@ pub fn assembly(darwin: &str, funcs: &[Function]) -> Result<String, String> {
 // Keep Zig's target libc and compiler headers. Add only explicitly supplied
 // target dependencies, never the build host's package directories.
 fn packages(cmd: &mut Command, funcs: &[Function], sysroot: Option<&Path>) -> Result<(), String> {
-    let (mut sql, mut curl) = (false, false);
+    let (mut sql, mut curl, mut extended) = (false, false, false);
     for inst in funcs.iter().flat_map(|f| &f.code) {
         if let Inst::Call(_, name, _) | Inst::Invoke(_, name, _) = inst {
             match name.as_str() {
                 "vx_sql" => sql = true,
                 "vx_http_get" | "vx_http_post" => curl = true,
-                "vx_http_serve" => {},
-                n if n.starts_with("vx_http_") => return Err(format!("{n} requires the macOS HTTP runtime. On Linux use http.get, http.post, http.serve or net.")),
+                "vx_http_serve" => {}
+                n if n.starts_with("vx_http_") => extended = true,
                 _ => {}
             }
         }
     }
-    cmd.arg(match (sql, curl) {
+    if curl && !extended {
+        cmd.arg("-DVX_SIMPLE_CLIENT");
+    }
+    cmd.arg(match (sql, curl || extended) {
         (true, true) => "-DVX_full",
         (false, true) => "-DVX_web",
         (true, false) => "-DVX_dbserver",
@@ -82,7 +85,18 @@ fn packages(cmd: &mut Command, funcs: &[Function], sysroot: Option<&Path>) -> Re
     });
     let deps = [
         (sql, "SQLite", "sqlite3.h", "sqlite3"),
-        (curl, "the libcurl HTTP client", "curl/curl.h", "curl"),
+        (
+            curl || extended,
+            "the libcurl HTTP client",
+            "curl/curl.h",
+            "curl",
+        ),
+        (
+            extended,
+            "the HTTP WebSocket handshake",
+            "openssl/sha.h",
+            "crypto",
+        ),
     ];
     let Some(path) = sysroot else {
         for (used, package, _, lib) in deps {
@@ -181,5 +195,15 @@ pub fn compiler(
     .arg(source)
     .arg(runtime);
     packages(&mut cmd, funcs, sysroot)?;
+    if crate::runtime_http::needs_transport(funcs) {
+        cmd.arg("-DVX_service")
+            .arg(crate::runtime_http::transport_archive(true)?)
+            .args(["-pthread", "-ldl", "-lm", "-lrt", "-lutil"]);
+        if sysroot.is_some() {
+            // Zig does not implicitly link the Rust standard library's
+            // unwinder. Use the runtime SONAME from the GNU target only.
+            cmd.arg("-l:libgcc_s.so.1");
+        }
+    }
     Ok(cmd)
 }

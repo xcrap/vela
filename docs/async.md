@@ -32,7 +32,7 @@ Create a local `Reactor` with `net.reactor()`. Pass a shared or exclusive loan, 
 | `net.step(mut q, until)?` | Wait until one callback can run and return its key. Ready registrations rotate in round-robin order. The step reports `"empty reactor"` with no work or `"timeout"` if no task is ready by `until`. A step timeout preserves registrations. |
 | `net.abort(mut q, key)?` | Synchronously remove a pending registration, close its socket and terminate and reap any live worker. Cancellation skips its callback. An unknown key reports `"unknown task"`. |
 
-The four checked calls return `Result<u64>` with the task key on success. Use absolute deadlines such as `net.now() + 5000` in monotonic milliseconds. `net.step(mut q, net.now())` polls without waiting. An expired task receives a final callback even if its descriptor is also ready. A step does not extend any task deadline. Process exit checks use `waitid` without consuming the status, with a maximum requested sleep of one millisecond between checks while awaiting an exit.
+The four checked calls return `Result<u64>` with the task key on success. Use absolute deadlines such as `net.now() + 5000` in monotonic milliseconds. `net.step(mut q, net.now())` polls without waiting. An expired task receives a final callback even if its descriptor is also ready. A step does not extend any task deadline. When consecutive TCP readers are ready together, each can use its own readiness hint once on its turn. The reactor checks the task deadline again before dispatch and discards the hint on cancellation. Process exit checks use `waitid` without consuming the status, with a maximum requested sleep of one millisecond between checks while awaiting an exit.
 
 ## Handler contract
 

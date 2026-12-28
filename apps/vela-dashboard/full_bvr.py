@@ -55,3 +55,17 @@ def prepare_full(native, report):
                                             for k, v in values.items()}}
     section["lowest"] = str(len(leaders(report)))
     return section
+
+
+def prepare_checks(native, first, second, third, fourth):
+    """Keep the original comparison intact and show an independent second pair."""
+    rounds = [first, second, third, fourth]
+    if len({r["time_utc"] for r in rounds}) != 4:
+        raise ValueError("Expected four distinct BVR runs")
+    if any(r["environment"] != first["environment"] or r["orders_per_row"] != 6 for r in rounds):
+        raise ValueError("Expected matching BVR builds with all six measurement orders")
+    sections = [prepare_full(native, r) for r in (third, fourth)]
+    both = leaders(third) & leaders(fourth)
+    all_four = leaders(first) & leaders(second) & both
+    return {"third": sections[0], "fourth": sections[1], "size": sections[0]["size"],
+            "led_checks": str(len(both)), "led_all": str(len(all_four))}

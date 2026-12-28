@@ -115,3 +115,47 @@ void *vx_vector_extend(vx_vector *v, size_t stride, size_t count) {
 }
 
 #include "vector_fill.c"
+
+// Fill only within existing capacity. At a growth boundary, request exactly
+// one additional literal as a scalar push would, preserving allocation limits.
+// The source is nonempty static text. The caller guarantees first < stop.
+uint64_t vx_vector_repeat(vx_vector *v, const char *s, uint64_t first,
+                          uint64_t stop, size_t limit) {
+    size_t width = vx_len(s), count = stop - first;
+    if (limit > v->length) {
+        size_t delta = limit - v->length;
+        if (delta % width == 0 && delta / width < count) count = delta / width;
+    }
+    uint64_t last = first + count - 1;
+    while (count) {
+        vx_vector_reserve(v, 1, width);
+        size_t batch = (v->capacity - v->length) / width;
+        if (batch > count) batch = count;
+        size_t bytes = batch * width;
+        char *dst = (char *)v->data + v->length;
+        if (width == 1) {
+            memset(dst, *s, bytes);
+        } else if (width == 8) {
+            uint64_t word;
+            memcpy(&word, s, sizeof word);
+            uint64x2_t pair = vdupq_n_u64(word);
+            size_t i = 0;
+            for (; i + 8 <= batch; i += 8) {
+                for (size_t j = 0; j < 8; j += 2)
+                    memcpy(dst + 8*(i + j), &pair, sizeof pair);
+            }
+            for (; i < batch; ++i)
+                memcpy(dst + 8*i, &word, sizeof word);
+        } else {
+            memcpy(dst, s, width);
+            for (size_t done = width; done < bytes; ) {
+                size_t size = bytes - done < done ? bytes - done : done;
+                memcpy(dst + done, dst, size);
+                done += size;
+            }
+        }
+        v->length += bytes;
+        count -= batch;
+    }
+    return last;
+}

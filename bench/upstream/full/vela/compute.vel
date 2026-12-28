@@ -111,39 +111,51 @@ fn hashmap(n: u64) -> u64 {
         rng = common.lcg(rng)
         item = rng | 1
     }
-    // Keep a key and its value together while retaining the same open
-    // addressing, capacity and hash. One probe only reads the key once.
-    entries = array(2 * 1048576)
-    mask = entries.len / 2 - 1
-    for i in 0..n {
-        k = inputs[i]
+    // Each slot stores the one-based index of its latest key. The
+    // immutable input supplies the full key on collisions, so the hash
+    // and probing order stay unchanged without duplicating the keys.
+    entries = array(1048576)
+    mask = entries.len - 1
+    i = 0
+    for k in inputs {
         j = ((k * 11400714819323198485) >> 44) & mask
-        candidate = entries[2 * j]
-        while candidate != 0 && candidate != k {
+        candidate = entries[j]
+        while candidate != 0 && inputs[candidate - 1] != k {
             j = (j + 1) & mask
-            candidate = entries[2 * j]
+            candidate = entries[j]
         }
-        entries[2 * j] = k
-        entries[2 * j + 1] = i
+        entries[j] = i + 1
+        i = i + 1
     }
     h = 14695981039346656037
     // Increment the probe index modulo n without dividing on each iteration.
     pos = 0
     stride = 0
     if n > 0 { stride = 7 % n }
-    for i in 0..2 * n {
-        k = inputs[pos] ^ ((i & 1) << 1)
+    // The first and second probes alternate masks 0 and 2. Keep the
+    // collision loops separate and fold every result in source order.
+    for probe in 0..n {
+        k = inputs[pos]
         pos = pos + stride
         if pos >= n { pos = pos - n }
         j = ((k * 11400714819323198485) >> 44) & mask
-        candidate = entries[2 * j]
-        while candidate != 0 && candidate != k {
+        candidate = entries[j]
+        while candidate != 0 && inputs[candidate - 1] != k {
             j = (j + 1) & mask
-            candidate = entries[2 * j]
+            candidate = entries[j]
         }
-        v = 0
-        if candidate == k { v = entries[2 * j + 1] + 1 }
-        h = common.fold(h, v)
+        h = common.fold(h, candidate)
+
+        k = inputs[pos] ^ 2
+        pos = pos + stride
+        if pos >= n { pos = pos - n }
+        j = ((k * 11400714819323198485) >> 44) & mask
+        candidate = entries[j]
+        while candidate != 0 && inputs[candidate - 1] != k {
+            j = (j + 1) & mask
+            candidate = entries[j]
+        }
+        h = common.fold(h, candidate)
     }
     return h
 }

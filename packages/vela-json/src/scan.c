@@ -1,5 +1,6 @@
 // Included by core.c after the text, dictionary and escaping helpers.
 #include "tokens.h"
+#include "prefix.h"
 #include "index.h"
 #include "events.h"
 
@@ -11,6 +12,7 @@ size_t json_value(const char *s, size_t i, size_t n, unsigned depth, json_events
 static size_t json_collection(const char *s, size_t i, size_t n, unsigned depth,
                               vx_map *fields, int projected, json_events *events) {
     if (depth >= 128) return 0;
+    json_prefix prefixes[JSON_CACHED_KEYS] = {0};
     size_t header = events ? events->used : 0, count = 0;
     if (events && !json_emit(events, s[i], i, 0)) return 0;
     int object = s[i] == '{';
@@ -32,7 +34,12 @@ static size_t json_collection(const char *s, size_t i, size_t n, unsigned depth,
             if (fields && !json_field(fields, s, start, end, i, projected, escaped)) return 0;
         }
         ++count;
-        size_t end = json_value(s, i, n, depth + 1, events);
+        size_t end = 0;
+        // Events need every key and value. The fast path can only consume
+        // scalar children, and the child object counts toward nesting.
+        if (!events && i < n && s[i] == '{' && depth < 127)
+            end = json_flat(s, i, n, prefixes);
+        if (!end) end = json_value(s, i, n, depth + 1, events);
         if (!end) return 0;
         i = end;
         if (i < n && (unsigned char)s[i] <= ' ') i = json_space(s, i, n);

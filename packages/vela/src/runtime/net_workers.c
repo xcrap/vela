@@ -4,6 +4,9 @@ typedef void (*vx_net_handler)(vx_socket *);
 enum { VX_WORKER_LIMIT = 16 };
 typedef struct vx_job vx_job;
 static void vx_job_child(vx_socket *s, vx_job *job);
+static bool vx_worker_room(void);
+
+uint64_t vx_net_worker_id(void) { return vx_in_worker ? (uint64_t)getpid() : 0; }
 
 static void vx_net_reap_remaining(void) {
     for (vx_socket *s = vx_open_sockets; s; s = s->next)
@@ -15,7 +18,7 @@ static vx_count vx_net_start(vx_socket *s, vx_net_handler handler, bool transfer
     if (s->worker || s->cancelled || (transfer ? s->kind != VX_STREAM : s->fd >= 0))
         return vx_net_state(s);
     if (vx_in_worker) return vx_net_error("nested worker");
-    if (vx_workers >= VX_WORKER_LIMIT) return vx_net_error("worker limit");
+    if (!vx_worker_room()) return vx_net_error("worker limit");
     if (!registered) {
         if (atexit(vx_net_reap_remaining)) return vx_net_error("worker cleanup unavailable");
         registered = true;

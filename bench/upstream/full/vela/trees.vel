@@ -65,7 +65,14 @@ fn evaluate(nodes: u64[], id: u64, env: u64) -> u64 {
     a = nodes[2 * id + 1]
     if tag < 3 { return a }
     if tag == 3 { return (env ^ (a * 0x9e3779b97f4a7c15)) & 0xffffffff }
-    x = evaluate(nodes, a, env)
+    // Literal children need no recursive frame. Variables still read the
+    // current environment, and lazy branches only visit the chosen child.
+    x = 0
+    if (nodes[2 * a] & 255) < 3 {
+        x = nodes[2 * a + 1]
+    } else {
+        x = evaluate(nodes, a, env)
+    }
     b = (meta >> 8) & 0xfffffff
     if tag < 10 {
         if tag == 4 { return 0 - x }
@@ -91,7 +98,12 @@ fn evaluate(nodes: u64[], id: u64, env: u64) -> u64 {
         if (c & 64) != 0 { salt = 17 }
         return evaluate(nodes, b, env ^ (x + (c & 63) + salt))
     }
-    y = evaluate(nodes, b, env)
+    y = 0
+    if (nodes[2 * b] & 255) < 3 {
+        y = nodes[2 * b + 1]
+    } else {
+        y = evaluate(nodes, b, env)
+    }
     if tag == 10 { return x + y }
     if tag == 11 { return x - y }
     if tag == 12 { return x * (y | 1) }
@@ -107,11 +119,13 @@ fn evaluate(nodes: u64[], id: u64, env: u64) -> u64 {
 }
 
 fn constants(nodes: u64[]) -> u64 {
+    // Tags 0..19 fit one word. Only Neg, Not, Add/Sub/Mul and If can fold.
+    eligible = (1 << 4) | (1 << 5) | (7 << 10) | (1 << 18)
     sum = 0
     for i in 0..nodes.len / 2 {
         meta = nodes[2 * i]
         tag = meta & 255
-        if (tag >= 10 && tag <= 12) || tag == 4 || tag == 18 || tag == 5 {
+        if ((eligible >> tag) & 1) != 0 {
             a = nodes[2 * i + 1]
             kind = nodes[2 * a] & 255
             x = nodes[2 * a + 1]

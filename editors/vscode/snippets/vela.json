@@ -3,6 +3,19 @@
     "prefix": "main",
     "body": ["fn main() {", "\t${1:print(\"Hello, Vela!\")}", "}$0"]
   },
+  "Read a varint": {
+    "prefix": "varint",
+    "body": [
+      "${1:field} = scan.varint(${2:data}, ${3:0}, ${4:${2:data}.len})",
+      "if ${1:field}.end == 0 { fail(\"invalid varint\") }$0"
+    ],
+    "description": "Read an unsigned base-128 integer. Requires import scan."
+  },
+  "SQLite scan": {
+    "prefix": "sqlscan",
+    "body": ["${1:rows} = sqlite.scan(${2:database}, \"SELECT count(*) AS entries FROM ${3:ledger}\")?$0"],
+    "description": "Read a one-pass aggregate with a small private SQLite page cache. Requires import sqlite."
+  },
   "Concurrent HTTP server": {
     "prefix": "httpserver",
     "body": [

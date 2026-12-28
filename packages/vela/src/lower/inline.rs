@@ -22,7 +22,22 @@ impl Ctx<'_> {
         {
             return Ok(None);
         }
-        let (yes, branch) = match f.body.as_slice() {
+        // Pure local bindings can stay in virtual registers. Require fresh
+        // names so mutating a parameter never writes through a caller alias.
+        let mut body = f.body.as_slice();
+        let mut locals = Vec::new();
+        while let [Stmt(_, S::Assign(name, expr)), rest @ ..] = body {
+            if locals.len() >= 3
+                || !plain(expr)
+                || f.params.iter().any(|p| p.name == *name)
+                || locals.iter().any(|(local, _)| local == &name)
+            {
+                return Ok(None);
+            }
+            locals.push((name, expr));
+            body = rest;
+        }
+        let (yes, branch) = match body {
             [Stmt(_, S::Return(Some(a)))] if plain(a) => (a, None),
             [Stmt(_, S::If(test, yes, no)), Stmt(_, S::Return(Some(b)))]
                 if no.is_empty() && plain(test) && plain(b) =>
@@ -49,6 +64,19 @@ impl Ctx<'_> {
             };
             self.vars
                 .insert(p.name.clone(), Binding::Scalar(p.ty.clone(), r, false));
+        }
+        for (name, expr) in locals {
+            let (ty, value) = self.expr(expr)?;
+            let r = match value {
+                Reg(r) => r,
+                Imm(_) => {
+                    let r = self.reg();
+                    self.code.push(Copy(r, value));
+                    r
+                }
+            };
+            self.vars
+                .insert(name.clone(), Binding::Scalar(ty, r, false));
         }
         let v = if let Some((test, no)) = branch {
             let c = self.value(test, Ty::Bool)?;

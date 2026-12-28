@@ -32,6 +32,7 @@ Network calls below return `Result<u64>` except where noted. Use `?` to propagat
 | `net.peerHost(s)` | Return the peer address as a text `Result`. UDP uses the most recently received datagram. |
 | `net.now()` | Obtain monotonic milliseconds as a plain `u64`. |
 | `net.wait(mut s, writing, deadline)` | Wait for read readiness when false, write readiness when true. Pass an absolute monotonic deadline. A ready descriptor can still return an error or EOF. |
+| `net.readBatch(mut s, bytes)` | Request a TCP read readiness threshold of 1–65,536 bytes on a connected or connecting socket. Returns the requested size on success. |
 | `net.read(mut s, mut buf, start, count)` | Receive up to `count` bytes. A stream requires positive capacity. Zero bytes from a stream means EOF. An empty UDP datagram is valid. |
 | `net.write(mut s, buf, start, count)` | Write part or all of a byte range to a stream. Advance by the returned count. |
 | `net.sendTo(mut s, buf, start, count, host, port)` | Send a single UDP datagram. |
@@ -39,6 +40,8 @@ Network calls below return `Result<u64>` except where noted. Use `?` to propagat
 | `net.cancel(mut s)` | Close the socket and terminate a live associated worker. Further I/O reports cancellation until close resets the handle. This returns nothing. |
 
 Byte ranges use an offset and a length. The runtime verifies both against the borrowed `u8[]` before making a system call. A truncated datagram is consumed and reports `"datagram truncated"`. Discard partial data on error. Retry `"would block"` after waiting for readiness. A wait with no event by its deadline reports `"timeout"`. Keep a single deadline for the whole operation. Socket cancellation is synchronous and cooperative between calls. Use a worker to isolate an operation that needs external cancellation.
+
+For a bulk download ending at EOF, `net.readBatch(mut peer, 65536)?` requests a 64 KiB receive low-water mark and a kernel receive queue of four batches (at least 64 KiB). The OS may adjust these hints. Fewer wakeups can reduce CPU time while increasing latency. A peer closing the stream makes a short final batch readable. Reads remain nonblocking and can still be partial. Keep reading until EOF. For request/response protocols, leave the default unchanged unless you know when the sender will flush enough data or close. A sender waiting for a response after a short message could otherwise wait until the deadline.
 
 ## Asynchronous handlers
 

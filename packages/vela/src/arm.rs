@@ -228,6 +228,24 @@ impl Asm<'_> {
                 self.count_bytes(r, base, len, mask, target, equal)
             }
             Convert(r, op, a) => self.convert(r, op, a),
+            // An index scaled by 2^k needs no multiply or materialized scale.
+            Madd(r, a @ Reg(_), Imm(scale), c) | Madd(r, Imm(scale), a @ Reg(_), c)
+                if scale.is_power_of_two() =>
+            {
+                let d = self.dst(r);
+                let x = self.read(a, 0);
+                let shift = scale.trailing_zeros();
+                if let Imm(offset @ 0..=4095) = c {
+                    line!(self, "    lsl x{d}, x{x}, #{shift}");
+                    if offset != 0 {
+                        line!(self, "    add x{d}, x{d}, #{offset}");
+                    }
+                } else {
+                    let z = self.read(c, 2);
+                    line!(self, "    add x{d}, x{z}, x{x}, lsl #{shift}");
+                }
+                self.write(r, d)
+            }
             Madd(r, a, b, c) => {
                 let d = self.dst(r);
                 let x = self.read(a, 0);
@@ -405,8 +423,16 @@ impl Asm<'_> {
         if size != 0 {
             line!(self, "    sub sp, sp, #{size}")
         }
+        let mut refs = vec![0; f.regs];
+        for op in &f.code {
+            op.visit(|r| refs[r] += 1);
+        }
         let mut i = 0;
         while i < f.code.len() {
+            if self.shifted_alu(&f.code[i..], &refs) {
+                i += 2;
+                continue;
+            }
             // The first select leaves flags untouched. When its destination
             // cannot change the comparison, both can consume the same flags.
             if let [SelectInc(r, _, Reg(x), Reg(y), ..), Select(dst, op, Reg(a), Reg(b), t, fallback), ..] = &f.code[i..] {

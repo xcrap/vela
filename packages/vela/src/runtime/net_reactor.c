@@ -2,7 +2,7 @@
 // Only the descriptor and worker are transferred. Buffers belong to the task.
 enum {
     VX_DONE, VX_READABLE, VX_WRITABLE, VX_EXPIRED, VX_FAILED, VX_EXITED, VX_TIMER,
-    VX_PARKED, VX_RESUMED, VX_QUEUED,
+    VX_PARKED, VX_RESUMED, VX_QUEUED, VX_REPLIED,
     VX_TASK_LIMIT = 256,
     VX_TASK_BYTES = 1 << 20,
     VX_REACTOR_BYTES = 16 << 20,
@@ -17,6 +17,7 @@ typedef struct vx_task {
     vx_event_fn handler;
     vx_job *job;
     uint64_t key, interest, deadline, capacity;
+    bool readable;
     uint64_t state[8];
     uint8_t data[];
 } vx_task;
@@ -25,9 +26,11 @@ struct vx_reactor {
     vx_task *head, *active;
     size_t count, bytes;
     unsigned limit, running, queued;
+    bool pooled;
 };
 
 static void vx_job_free(vx_reactor *q, vx_task *t);
+static void vx_pool_trim(vx_reactor *q, unsigned keep);
 
 vx_reactor *vx_net_reactor(void) {
     vx_reactor *q = calloc(1, sizeof(*q));
@@ -52,12 +55,13 @@ static void vx_drop_task(vx_reactor *q, vx_task *t) {
     --q->count;
     q->bytes -= t->capacity;
     if (t->job) vx_job_free(q, t);
-    vx_net_free(t->socket);
+    if (t->socket) vx_net_free(t->socket);
     free(t);
 }
 
 void vx_net_reactor_free(vx_reactor *q) {
     while (q->head) vx_drop_task(q, q->head);
+    if (q->pooled) vx_pool_trim(q, 0);
     free(q);
 }
 
@@ -131,8 +135,10 @@ vx_count vx_net_at(vx_reactor *q, uint64_t key, uint64_t deadline, vx_event_fn h
 #include "net_jobs.c"
 
 // Each step runs at most one callback. A callback may cancel any other task
-// or append new ones. Never reuse the old poll results after the callback.
+// or append new ones. Remember only one read hint per owned stream, never
+// a descriptor, list index or task pointer beyond the callback.
 static vx_count vx_run_task(vx_reactor *q, vx_task *t, uint64_t event) {
+    t->readable = false;
     uint64_t key = t->key;
     q->active = t;
     uint64_t next = VX_DONE;
@@ -168,6 +174,11 @@ vx_count vx_net_step(vx_reactor *q, uint64_t deadline) {
         if (q->queued) vx_start_jobs(q);
         uint64_t now = vx_net_now(), wake = deadline;
         vx_task *t = q->head;
+        if (t->readable && t->interest == VX_READABLE) {
+            // The head owns this stream exclusively. Recheck deadlines and
+            // consume its readiness once, even if the callback reads nothing.
+            return vx_run_task(q, t, now >= t->deadline ? VX_EXPIRED : VX_READABLE);
+        }
         for (size_t i = 0; i < q->count; ++i, t = t->next) {
             if (t->deadline < wake) wake = t->deadline;
             if (t->interest == VX_FAILED || t->interest == VX_RESUMED) wake = now;
@@ -206,13 +217,28 @@ vx_count vx_net_step(vx_reactor *q, uint64_t deadline) {
             // Fragmented job replies are internal progress, never a partial
             // callback. Other ready tasks remain eligible during this step.
             if (t->job) {
+                if (t->interest == VX_WRITABLE) {
+                    vx_pool_write(t);
+                    if (t->interest == VX_FAILED) return vx_run_task(q, t, VX_FAILED);
+                    continue;
+                }
                 if (!vx_job_ready(t)) continue;
+                if (q->pooled) return vx_run_task(q, t, VX_REPLIED);
                 // Let a successful provider finish and reap normally, even
                 // when the response arrives just before the process exits.
                 uint64_t event = vx_worker_event(t->socket);
                 if (event) return vx_run_task(q, t, event);
                 t->interest = VX_EXITED;
                 continue;
+            }
+            // Cache only the immediately following run of ready streams.
+            // Every task owns its hint, so aborting a task discards its hint.
+            vx_task *next = t->next;
+            for (size_t j = i + 1; j < q->count; ++j, next = next->next) {
+                if (!(fds[j].revents & POLLIN) || (fds[j].revents & POLLNVAL)
+                    || next->interest != VX_READABLE || next->job
+                    || next->socket->kind != VX_STREAM) break;
+                next->readable = true;
             }
             // HUP and ERR can still leave bytes to drain.
             return vx_run_task(q, t, t->interest);

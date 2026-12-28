@@ -8,8 +8,10 @@ fn consume(mut q: Reactor, mut peer: Socket, mut data: u8[], mut state: u64[], k
     // Drain a bounded batch before giving other ready streams their turn.
     for batch in 0..4 {
         part = net.read(mut peer, mut data, 0, data.len)
-        if part.error == "would block" { return net.readable() }
-        if !part.ok { fail(part.error) }
+        if !part.ok {
+            if part.error == "would block" { return net.readable() }
+            fail(part.error)
+        }
         if part.value == 0 {
             print("bytes " + text(state[0]))
             print("sum " + text(state[1]))
@@ -34,6 +36,7 @@ fn main() {
     for key in 0..4 {
         peer = net.socket()
         net.connect(mut peer, "127.0.0.1", u64(port.value))?
+        net.readBatch(mut peer, 65536)?
         net.schedule(mut q, mut peer, key, true, deadline, 65536, consume)?
     }
     while net.pending(q) > 0 { net.step(mut q, deadline)? }

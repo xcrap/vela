@@ -52,6 +52,16 @@ fn main() {
             result = self.run_cmd(VELA, 'check', src, '--json', status=1)
             self.assertEqual(json.loads(result.stdout)['code'], code)
 
+    @unittest.skipUnless(sys.platform == "darwin", "Mach-O runtime layout")
+    def test_runtime_stripping(self):
+        exe = self.build('fn main() { print(arg(1)) }')
+        self.assertEqual(self.run_cmd(exe, "Pico").stdout, "Pico\n")
+        symbols = self.run_cmd("/usr/bin/nm", exe).stdout
+        self.assertNotIn("_vx_sort_words", symbols)
+        asm = self.run_cmd(VELA, "asm", self.base / "example.vel").stdout
+        self.assertIn("_vx_sort_words:", asm)
+        self.assertNotIn(".subsections_via_symbols", asm)
+
     def test_native_symbol_collisions(self):
         exe = self.build('''
 import http

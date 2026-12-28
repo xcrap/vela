@@ -28,7 +28,10 @@ static vx_count vx_net_error(const char *msg) {
     return (vx_count){0, vx_copy(msg, strlen(msg))};
 }
 static vx_count vx_net_errno(void) {
-    if (errno == EWOULDBLOCK || errno == EAGAIN) return vx_net_error("would block");
+    // A nonblocking miss is normal flow. Like a string literal, zero
+    // references make this immutable status safe to retain and release.
+    static const struct { uint64_t refs, len; char text[12]; } blocked = {0, 11, "would block"};
+    if (errno == EWOULDBLOCK || errno == EAGAIN) return (vx_count){0, blocked.text};
     return vx_net_error(strerror(errno));
 }
 static vx_count vx_net_state(vx_socket *s) {

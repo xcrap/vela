@@ -4,11 +4,13 @@ from pathlib import Path
 import sys
 import unittest
 
+from job_pool import PoolCases
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
 from native_case import NativeCase, VELA
 
 
-class Jobs(NativeCase):
+class Jobs(PoolCases, NativeCase):
     def program(self, job, complete, main, extra=""):
         src = f"""import net
 {extra}
@@ -25,6 +27,10 @@ fn main() {{
 }}
 """
         return self.run_cmd(self.build(src))
+
+    def test_pool_example(self):
+        src = VELA.parent / "examples/async/pool.vel"
+        self.assertEqual(self.run_cmd(VELA, "run", src).stdout, "Hello, Pico\nHello, Faial\n")
 
     def test_sqlite_to_http(self):
         src = VELA.parent / "examples/async/providers.vel"

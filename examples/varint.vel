@@ -1,0 +1,11 @@
+import scan
+
+fn main() {
+    buffer = bytes(16)
+    end = scan.putVarint(mut buffer, 1, 300)
+    if end == 0 { fail("buffer full") }
+
+    field = scan.varint(buffer, 1, end)
+    if field.end == 0 { fail("invalid varint") }
+    print(field.value)
+}

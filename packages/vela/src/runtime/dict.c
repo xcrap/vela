@@ -166,8 +166,14 @@ uint64_t vx_dict_value(const vx_map *m, uint64_t i) {
 
 // Forward an immutable indexed key directly, checking the index before
 // touching the target dictionary. Never hold an entry pointer across growth.
-static inline vx_entry *vx_forward_key(vx_map *m, const vx_map *source, size_t i) {
+static inline __attribute__((always_inline)) vx_entry *vx_forward_key(vx_map *m, const vx_map *source, size_t i) {
     const vx_entry *e = vx_dict_at(source, i);
+    // Indexed transfers usually stream through the source table. Prefetch
+    // the future sparse slot without assuming subsequent access or locality.
+    if (source->count - i > 12) {
+        size_t slot = source->entries[i + 12].hash & (m->capacity - 1);
+        __builtin_prefetch(m->slots + slot, 1, 1);
+    }
     return vx_ensure(m, e->key, vx_len(e->key), e->hash, 1);
 }
 

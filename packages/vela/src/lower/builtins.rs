@@ -30,6 +30,12 @@ pub(super) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)>
             &[Bytes, U64, U64],
             Struct("scan.Unsigned".into()),
         ),
+        "scan.varint" => (
+            "vx_varint_read", &[Bytes, U64, U64], Struct("scan.Varint".into()),
+        ),
+        "scan.putVarint" => ("vx_varint_write", &[Bytes, U64, U64], U64),
+        "copyBytes" => ("vx_byte_copy", &[Bytes, U64, Bytes, U64, U64], Bool),
+        "scan.little64" => ("", &[Bytes, U64], U64),
         "scan.utf8" => ("vx_scan_utf8", &[Bytes, U64, U64], Bool),
         "scan.integer" => (
             "vx_scan_integer",
@@ -131,7 +137,7 @@ impl Ctx<'_> {
             signature(name)
         };
         let mut words = vec![];
-        let (symbol, out) = if matches!(name, "sqlite.exec" | "sqlite.query" | "sqlite.batch") {
+        let (symbol, out) = if matches!(name, "sqlite.exec" | "sqlite.query" | "sqlite.batch" | "sqlite.scan") {
             if !(2..=6).contains(&args.len()) {
                 return err(
                     p,
@@ -149,6 +155,7 @@ impl Ctx<'_> {
             words.push(Imm(match name {
                 "sqlite.query" => 1,
                 "sqlite.batch" => 2,
+                "sqlite.scan" => 3,
                 _ => 0,
             }));
             ("vx_sql", Ty::Result)
@@ -194,8 +201,7 @@ impl Ctx<'_> {
                     words.push(ptr);
                     continue;
                 }
-                // Exclusive outputs follow scalar inputs. Each builtin has at
-                // most one loan of each collection type, so outputs cannot alias.
+                // Dictionary outputs always require exclusive access.
                 if *ty == Ty::Dict {
                     if !*marker {
                         return err(e.0, "borrow_mode", "use mut for the dictionary");
@@ -213,7 +219,10 @@ impl Ctx<'_> {
                     continue;
                 }
                 if matches!(ty, Ty::Bytes | Ty::Words) {
-                    let write = matches!(name, "net.read" | "http.decodeInto" | "hex.decode" | "jsonEvents" | "jsonRows");
+                    let write = (name == "copyBytes" && index == 0) || matches!(
+                        name, "net.read" | "http.decodeInto" | "hex.decode" | "jsonEvents"
+                            | "jsonRows" | "scan.putVarint"
+                    );
                     if *marker != write {
                         return err(
                             e.0,
@@ -236,6 +245,9 @@ impl Ctx<'_> {
                     };
                     expect(e.0, ty.clone(), actual)?;
                     let (base, len) = self.buffer(e.0, id, write)?;
+                    if name == "copyBytes" && index == 2 && words[0] == base {
+                        return err(e.0, "borrow_conflict", "copyBytes needs two distinct buffers");
+                    }
                     words.extend([base, len]);
                     continue;
                 }
@@ -243,6 +255,21 @@ impl Ctx<'_> {
                     return err(e.0, "borrow_mode", "pass this argument by value");
                 }
                 words.push(self.value(e, ty.clone())?);
+            }
+            if name == "scan.little64" {
+                // Both targets support unaligned little-endian word loads.
+                // Check length before subtracting and avoid offset + 8 overflow.
+                let (base, len, at) = (words[0], words[1], words[2]);
+                let why = "64-bit read out of bounds";
+                self.guard(p, Lt, len, Imm(8), why)?;
+                let limit = self.reg();
+                self.code.push(Bin(limit, Sub, len, Imm(8)));
+                self.guard(p, Gt, at, Reg(limit), why)?;
+                let address = self.reg();
+                self.code.push(Bin(address, Add, base, at));
+                let word = self.reg();
+                self.code.push(LoadWord(word, Reg(address), Imm(0)));
+                return Ok(Some(Some((out, Reg(word)))));
             }
             (symbol, out)
         } else {

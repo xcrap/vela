@@ -311,8 +311,9 @@ impl Ctx<'_> {
                 let split = self.code.len();
                 self.code.push(Mark(alt));
                 let b = self.block(no)?;
-                if !a
-                    && !no.is_empty()
+                if !a && no.is_empty() {
+                    crate::opt::masked_fold(&mut self.code, branch, limit, &mut self.regs);
+                } else if !a
                     && (b
                         || !crate::opt::select_diamond(
                             &mut self.code,

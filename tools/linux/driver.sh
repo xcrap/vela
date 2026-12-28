@@ -22,12 +22,24 @@ for source in "$src"/*.rs "$src"/*/*.rs "$src"/*.s "$src"/vela.h "$src"/runtime/
     fi
 done
 case "${1-}" in
+    bootstrap)
+        [ "$#" -eq 1 ] || { echo "usage: ./vela bootstrap" >&2; exit 1; }
+        exec sh "$root/packages/vela/bootstrap/linux.sh" "$root"
+        ;;
     test)
         echo "Linux ARM64 integration tests"
-        for test in network workers reactor; do
+        for test in network workers reactor jobs; do
             path=$root/packages/vela/tests/$test.py
             if [ -f "$path" ]; then python3 "$path"; fi
         done
+        for suite in http client transfer server websocket modern; do
+            python3 "$root/packages/vela-http/tests/$suite.py"
+        done
+        if command -v cargo >/dev/null || [ -n "${VELA_LINUX_HTTP_ARCHIVE:-}" ]; then
+            python3 "$root/packages/vela-web/concurrent/test_cli.py"
+        else
+            echo "Concurrent Web tests skipped. Install Cargo or supply VELA_LINUX_HTTP_ARCHIVE." >&2
+        fi
         python3 "$root/packages/vela-web/native/test_http.py"
         "$root/vela" web test "$root/packages/vela-web/example" --native
         exec "$root/vela" web test "$root/packages/vela-web/example" --native --workers 4

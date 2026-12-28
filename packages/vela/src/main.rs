@@ -27,11 +27,12 @@ use std::{
     process::{Command, ExitCode},
 };
 
-const HELP: &str = "vela 0.5.0-dev · native compiler for ARM64
+const HELP: &str = "vela 0.6.0-dev · native compiler for ARM64
 
   vela run   FILE [--native FILE.link] [-- ARGS...]  Compile, link and run in a temporary directory
   vela build FILE [--native FILE.link] [-o EXE]     Build a standalone executable (default FILE without .vel)
   vela build FILE --target aarch64-linux-gnu [--sysroot DIR] [--native FILE.link] -o EXE   Cross-build for Linux ARM64 with Zig (experimental)
+  vela bootstrap             Rebuild the compiler with a Vela scanner and compare assembly
   vela asm   FILE [-o FILE.s]  Write assembly (stdout by default)
   vela check FILE [--json]     Validate a program or library
   vela map FILE [--json]       Inspect signatures, modules and caller relationships
@@ -121,7 +122,7 @@ fn driver() -> Result<u8, String> {
         }
         "--version" | "-V" => {
             let os = if cfg!(target_os = "linux") { "Linux" } else { "macOS" };
-            println!("vela 0.5.0-dev (arm64 {os})");
+            println!("vela 0.6.0-dev (arm64 {os})");
             return Ok(0);
         }
         "run" | "check" | "build" | "asm" | "map" => {}
@@ -212,10 +213,13 @@ fn driver() -> Result<u8, String> {
     let mut assembly = arm::generate(&funcs, linux)?;
     if linux {
         assembly = linux::assembly(&assembly, &funcs)?;
-    } else {
-        #[cfg(not(target_os = "linux"))]
-        runtime::append(&mut assembly, &funcs);
     }
+    #[cfg(not(target_os = "linux"))]
+    let runtime_object = if linux {
+        None
+    } else {
+        runtime::append(&mut assembly, &funcs, cmd != "asm" && native.is_none())
+    };
     if cmd == "build" && output.is_none() {
         let path = Path::new(file);
         output = Some(if path.extension().is_some() {
@@ -286,6 +290,12 @@ fn driver() -> Result<u8, String> {
     } else {
         let mut cmd = Command::new("/usr/bin/clang");
         cmd.arg("-arch").arg("arm64").arg(&source);
+        #[cfg(not(target_os = "linux"))]
+        if let Some(bytes) = runtime_object {
+            let path = dir.0.join("runtime.o");
+            fs::write(&path, bytes).map_err(|e| e.to_string())?;
+            cmd.arg(path).arg("-Wl,-dead_strip");
+        }
         #[cfg(not(target_os = "linux"))]
         if runtime::needs_transport(&funcs) { runtime::link_transport(&mut cmd)?; }
         cmd

@@ -31,6 +31,23 @@ vx_count vx_net_wait(vx_socket *s, uint64_t writing, uint64_t deadline) {
     }
 }
 
+// A bulk receiver can trade readiness latency for fewer wakeups. A small
+// final frame still becomes readable on EOF. This never changes the range
+// passed to read or the nonblocking state of the descriptor.
+vx_count vx_net_read_batch(vx_socket *s, uint64_t bytes) {
+    if ((s->kind != VX_CONNECTING && s->kind != VX_STREAM) ||
+        (s->peer.ss_family != AF_INET && s->peer.ss_family != AF_INET6))
+        return vx_net_state(s);
+    if (!bytes || bytes > 65536) return vx_net_error("expected 1..65536 bytes");
+    int low = (int)bytes;
+    // Leave room for several batches so the sender can keep making progress.
+    int buffer = low < 16384 ? 65536 : 4 * low;
+    if (setsockopt(s->fd, SOL_SOCKET, SO_RCVBUF, &buffer, sizeof(buffer)) ||
+        setsockopt(s->fd, SOL_SOCKET, SO_RCVLOWAT, &low, sizeof(low)))
+        return vx_net_errno();
+    return vx_count_ok(bytes);
+}
+
 static bool vx_net_range(size_t n, uint64_t start, uint64_t count) {
     return start <= n && count <= n - start && count <= SSIZE_MAX;
 }
@@ -52,7 +69,7 @@ vx_count vx_net_read(vx_socket *s, uint8_t *dst, size_t n, uint64_t start, uint6
         if (msg.msg_flags & MSG_TRUNC) return vx_net_error("datagram truncated");
     } else {
         if (s->kind != VX_STREAM) return vx_net_state(s);
-        got = recv(s->fd, dst + start, count, 0);
+        got = read(s->fd, dst + start, count);
         if (got < 0) return vx_net_errno();
     }
     return vx_count_ok(got);

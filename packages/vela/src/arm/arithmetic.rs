@@ -216,8 +216,8 @@ impl Asm<'_> {
     }
 }
 
-// Vector pairs live only in v2..v7. Scalar FP instructions in the same
-// straight-line region use d0..d1 for scratch and d16..d31 for homes.
+// Vector pairs prefer v2..v7 and may borrow additional volatile registers
+// from the top of the scalar pool. The scratch registers d0..d1 stay free.
 impl Asm<'_> {
     pub(super) fn float_pair(&mut self, op: Pair) {
         match op {
@@ -307,5 +307,57 @@ impl Asm<'_> {
             "    cmp x{j}, x{len}\n    b.hs Ltrap{trap}\n    ldp x{x}, x{y}, [x0]"
         );
         Some(())
+    }
+}
+
+// Fold an adjacent, single-use shift into the second input of an ARM ALU
+// operation. A reversed subtraction must still execute in its source order.
+impl Asm<'_> {
+    pub(super) fn shifted_alu(&mut self, ops: &[Inst], refs: &[usize]) -> bool {
+        let [Bin(t, shift, src, Imm(k)), Bin(r, op, x, y), ..] = ops else {
+            return false;
+        };
+        if refs[*t] != 2 {
+            return false;
+        }
+        let mode = match shift {
+            Shl => "lsl",
+            Shr => "lsr",
+            AShr => "asr",
+            _ => return false,
+        };
+        let mnemonic = match op {
+            Add => "add",
+            Sub => "sub",
+            And => "and",
+            Or => "orr",
+            Xor => "eor",
+            _ => return false,
+        };
+        let lhs = if *y == Reg(*t) {
+            *x
+        } else if *x == Reg(*t) && *op != Sub {
+            *y
+        } else {
+            return false;
+        };
+        let d = self.dst(*r);
+        // Keep the low bits of a logical right shift as one extract. Bits
+        // above the end of the word would have been zero after the shift.
+        if let (Shr, And, Imm(mask)) = (shift, op, lhs) {
+            if mask != 0 && mask & mask.wrapping_add(1) == 0 {
+                let start = k & 63;
+                let width = u64::from(mask.trailing_ones()).min(64 - start);
+                let b = self.read(*src, 1);
+                line!(self, "    ubfx x{d}, x{b}, #{start}, #{width}");
+                self.write(*r, d);
+                return true;
+            }
+        }
+        let a = self.read(lhs, 0);
+        let b = self.read(*src, 1);
+        line!(self, "    {mnemonic} x{d}, x{a}, x{b}, {mode} #{}", k & 63);
+        self.write(*r, d);
+        true
     }
 }

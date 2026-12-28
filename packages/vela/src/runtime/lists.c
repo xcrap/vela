@@ -47,7 +47,10 @@ static inline char *vx_copy_part(char *dst, const char *s, size_t n) {
     return dst + n;
 }
 
-const char *vx_strings_join(const vx_vector *v, const char *sep) {
+// Short, nonescaping joins may use a compiler-owned scratch slot. Every
+// path returns an ordinary string: the caller still releases a long join
+// or a retained singleton, while a zero-count stack value needs no cleanup.
+const char *vx_strings_join_into(const vx_vector *v, const char *sep, uint64_t *slot, size_t limit) {
     const char **items = v->data;
     if (!v->length) return VX_EMPTY;
     if (v->length == 1) {
@@ -58,13 +61,23 @@ const char *vx_strings_join(const vx_vector *v, const char *sep) {
     if (__builtin_mul_overflow(v->length - 1, sep_len, &n)) vx_oom();
     for (size_t i = 0; i < v->length; ++i)
         if (__builtin_add_overflow(n, vx_len(items[i]), &n)) vx_oom();
-    char *result = vx_alloc(n);
+    char *result;
+    if (slot && n <= limit) {
+        slot[0] = 0;
+        slot[1] = n;
+        result = (char *)(slot + 2);
+        result[n] = 0;
+    } else result = vx_alloc(n);
     char *next = vx_copy_part(result, items[0], vx_len(items[0]));
     for (size_t i = 1; i < v->length; ++i) {
         next = vx_copy_part(next, sep, sep_len);
         next = vx_copy_part(next, items[i], vx_len(items[i]));
     }
     return result;
+}
+
+const char *vx_strings_join(const vx_vector *v, const char *sep) {
+    return vx_strings_join_into(v, sep, NULL, 0);
 }
 
 // Each operand is an immutable, live string. Nulls only pad unused argument

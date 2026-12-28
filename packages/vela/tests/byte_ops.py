@@ -135,6 +135,29 @@ fn main() {
                 expected = list(map(len,data)) + [n if n >= 0 else length for n in found] + [length]
                 self.assertEqual(list(map(int,self.run_cmd(exe,s,needle).stdout.split())), expected)
 
+    def test_search_candidates(self):
+        # Multiple candidates share the filter bytes. Only one matches in
+        # full. Check every possible unaligned start across both SIMD widths.
+        exe = self.build("""
+import scan
+fn main() {
+    src = arg(1)
+    data = heap(src.len)
+    for i in 0..src.len { data[i] = src[i] }
+    for i in 0..src.len + 2 { print(scan.find(data, i, arg(2))) }
+}
+""")
+        for needle in ["ab", "abc", "abac", "abcd", "abcde", "abcdef",
+                       "abcdefg", "abcdefgh", "abcdefghi", "öxê", "a" * 31 + "b"]:
+            prefix = needle[:-1] + "~"
+            s = (prefix * 20 + needle + prefix * 3 + needle).encode()
+            expected = []
+            for start in range(len(s) + 2):
+                at = s.find(needle.encode(), start)
+                expected.append(len(s) if at < 0 else at)
+            got = self.run_cmd(exe, s.decode(), needle).stdout.splitlines()
+            self.assertEqual(list(map(int, got)), expected, needle)
+
     def test_unsigned(self):
         exe = self.build("""
 import scan

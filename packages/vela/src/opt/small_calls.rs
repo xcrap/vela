@@ -54,6 +54,11 @@ pub fn small_calls(functions: &mut [Function]) {
     }
     for f in functions {
         let mut label = next_label(&f.code);
+        if templates.get(&f.name).is_some_and(|t| t.recursive)
+            && super::shallow::peel(f, label).is_some()
+        {
+            continue;
+        }
         let mut budget = 256;
         let mut out = Vec::with_capacity(f.code.len());
         for op in f.code.drain(..) {

@@ -1,4 +1,4 @@
-# Vela 0.5 roadmap
+# Vela 0.6 roadmap
 
 Vela targets Apple Silicon and, experimentally, GNU/Linux ARM64. Start with the [language guide](../README.md) and [Linux setup](linux.md). The following examples exercise the compiler and runtime directly.
 
@@ -6,6 +6,7 @@ Vela targets Apple Silicon and, experimentally, GNU/Linux ARM64. Start with the 
 ./vela run examples/blobs.vel
 ./vela run examples/closures.vel
 ./vela run examples/async/main.vel
+./vela run examples/async/pool.vel
 ./vela run examples/async/providers.vel
 ```
 
@@ -18,14 +19,21 @@ The last example needs SQLite. It runs a query in a child process, resumes a wai
 | Binary data | [Immutable blobs](bytes.md#owned-binary-fields) in records and `Result<Blob>`, owned buffer returns and checked byte ranges | A mutable `u8[]` can be borrowed or transferred. Only immutable binary values can be stored in fields or results. |
 | Handlers | [Named callbacks and scoped closures](callbacks.md), typed results and stack arguments beyond eight words | Closures can capture text, numbers and booleans during a synchronous call. Deferred callbacks require static function references. |
 | Async I/O | [Nonblocking TCP and UDP](network.md), a [reactor](async.md) for sockets and timers, deadlines and cancellation | A reactor handles up to 256 registrations. A blocking callback stalls the event loop. |
-| Blocking work | [Background jobs](jobs.md) with completion callbacks and parked connections | Each job starts a process. A single-threaded parent can manage up to 16 live or unjoined workers. |
+| Blocking work | [Background jobs](jobs.md) with completion callbacks and parked connections | A job gets its own process by default. Opt into up to 16 reusable workers with `net.pool`. Native state may persist across jobs for one provider. |
 | Native adapters | [Explicit link manifests](native.md) for C sources, objects and libraries | The adapter must implement the declared ABI and honor buffer lifetimes. |
 
-The [HTTP package](../packages/vela-http/README.md) supports HTTP/1, HTTP/2, HTTP/3, TLS and WebSockets on macOS. Its [concurrent server](../packages/vela-http/CONCURRENT.md) links a Rust transport. Linux supports `net`, `http.get`, `http.post` and `http.serve`. The [portable notebook](../packages/vela-web/PORTABLE.md) runs on both platforms. The [full Web starter](../packages/vela-web/README.md) targets macOS.
+The [HTTP package](../packages/vela-http/README.md) supports HTTP/1, HTTP/2, HTTP/3, TLS and WebSockets on Apple Silicon and Linux ARM64. Its [concurrent server](../packages/vela-http/CONCURRENT.md) links a Rust transport. The [portable notebook](../packages/vela-web/PORTABLE.md) can run with a supervised native listener or the concurrent transport. Account management and release bundles in the [full Web starter](../packages/vela-web/README.md) still need macOS.
 
-## Next priorities
+## Changes under test
 
-1. Measure the cost of starting a process for each job and evaluate reusable workers. Keep failure isolation, cancellation and ownership checks in the comparison.
-2. Extend Linux coverage to the full HTTP server and Web framework. Run matched application benchmarks on Linux before drawing performance conclusions there.
-3. Profile SQLite preparation, row encoding and transport separately. Keep the fresh connection per request in the [notebook comparison](../packages/vela-web/bench/README.md). Test connection reuse separately across all three languages.
-4. Use the [benchmark results](../bench/results/v0.5/README.md) to identify repeatable gaps. Check register spills, memory traffic and generated code against scalar implementations before enabling new optimizations.
+- **Compiler.** The ARM64 backend can extract packed fields directly and combine certain scaled address calculations. The [first bootstrap stage](bootstrap.md) compiles the word and trivia scanner from Vela and verifies that rebuilding it produces identical assembly.
+- **I/O.** Pooled jobs keep worker processes available for later calls to the same provider. A failed or interrupted job is never automatically retried. The [worker comparison](../bench/jobs/README.md) measures the cost of both modes. The [four-stream client](../apps/vela-fanout/README.md) uses the new opt-in read batching API for bulk downloads.
+- **Data processing.** The JSON reader matches separators and keys together across rows. The SQLite encoder checks short fields in overlapping eight-byte groups before escaping. The [Blood ports](../bench/upstream/full/README.md) include a more compact hash table and direct evaluation of literal children in expression trees.
+
+## Remaining work
+
+1. **Compiler.** Extend the [bootstrap checks](bootstrap.md) to token boundaries for numbers, strings and operators. Match source positions and diagnostics on malformed input before replacing more of the Rust lexer.
+2. **Applications.** Use the [CPU results](../bench/results/v0.6/README.md#which-cpu-comparisons-still-need-work) to distinguish startup, file I/O and network wakeups from actual processing. Keep a fresh connection per request for the [notebook comparison](../packages/vela-web/bench/README.md). Test connection reuse separately, with the same changes in all three languages.
+3. **Linux.** Port the remaining account and deployment adapters. Recheck failure isolation and timeouts on Linux, then measure that host separately from macOS. ARM64 is the supported instruction set.
+4. **Numerical code.** To close the [n-body gap](../bench/results/v0.6/README.md#largest-remaining-elapsed-time-gaps), retain floating-point positions in registers across loop iterations. The compiler must prove all address relationships, preserve reduction order and honor checks on every exit. Keep the existing fallback where those conditions fail.
+5. **Native dependencies.** Track library time separately from Vela buffer and checksum costs for compression and hashing. Keep the full end-to-end inputs and checksums for both measurements of all 41 workloads.

@@ -48,6 +48,17 @@ def setup():
     return dict(rows)
 
 
+def decimal_backend():
+    # fmt 12 supplies the header-only Dragonbox conversion. Older installations
+    # retain the standard C++20 formatter and are identified in the snapshot.
+    fmt = Path("/opt/homebrew/opt/fmt")
+    header = fmt / "include/fmt/base.h"
+    if header.is_file() and any(line.startswith("#define FMT_VERSION 12")
+                                for line in header.read_text().splitlines()):
+        return ["-DVELA_USE_FMT", "-I", fmt / "include"], "fmt " + fmt.resolve().name
+    return [], "std::to_chars"
+
+
 def build_vela(folder):
     # Reuse the official BLAKE3 C library from the same locked dependency as Rust.
     metadata = json.loads(read("cargo", "metadata", "--locked", "--offline", "--format-version", "1",
@@ -65,15 +76,16 @@ def build_vela(folder):
         obj = folder / (path.stem + ".o")
         subprocess.run(["clang", *CPU, *includes, "-c", path, "-o", obj], check=True)
         objects.append(obj)
-    subprocess.run(["clang++", *CPU, "-std=c++20", *includes, *sorted(native.glob("*.cpp")),
+    decimal_flags, formatter = decimal_backend()
+    subprocess.run(["clang++", *CPU, "-std=c++20", *decimal_flags, *includes, *sorted(native.glob("*.cpp")),
                     assembly, *objects, "-L", zstd / "lib", "-lzstd", "-o", folder / "vx"], check=True)
-    return {"assembly_sha256": sha(assembly), "blake3_c": crate["version"],
+    return {"assembly_sha256": sha(assembly), "formatter": formatter, "blake3_c": crate["version"],
             "zstd": str(zstd.resolve().name), "clang_flags": CPU}
 
 
 def build(folder):
     sources = {str(f.relative_to(HERE)): sha(f) for f in sorted(HERE.rglob("*"))
-               if f.is_file() and f.suffix in (".rs", ".toml", ".lock", ".vel", ".cpp",
+               if f.is_file() and f.suffix in (".rs", ".toml", ".lock", ".vel", ".cpp", ".hpp",
                                                ".c", ".blood", ".py", ".tsv", ".bin")}
     env = build_vela(folder)
     shutil.copytree(HERE / "blood", folder / "blood")

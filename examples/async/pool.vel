@@ -1,0 +1,19 @@
+import net
+
+fn render(name: string) -> Result {
+    return success("Hello, " + name)
+}
+
+fn finish(mut q: Reactor, key: u64, reply: Result) {
+    if !reply.ok { fail(reply.error) }
+    print(reply.value)
+}
+
+fn main() {
+    q = net.reactor()
+    net.pool(mut q, 1)?
+    end = net.now() + 5000
+    net.submit(mut q, 1, "Pico", end, render, finish)?
+    net.submit(mut q, 2, "Faial", end, render, finish)?
+    while net.pending(q) > 0 { net.step(mut q, end)? }
+}

@@ -1,6 +1,6 @@
 # Benchmarking Vela
 
-The [Vela 0.5 results](results/v0.5/README.md) compare optimized Vela, Blood and Rust. C and PHP provide additional context. All timed comparisons use Apple Silicon macOS. [Linux ARM64](../docs/linux.md) has separate execution tests.
+The [Vela 0.6 development results](results/v0.6/README.md) compare optimized Vela, Blood and Rust. C and PHP provide additional context. All timed comparisons use Apple Silicon macOS. [Linux ARM64](../docs/linux.md) has separate execution tests.
 
 ## Reproduce the comparisons
 
@@ -15,6 +15,26 @@ python3 bench/suite.py .build/snapshot --repeat-apps --repeat-web --repeat-full
 The first two commands check answers without timing. The [suite runner](suite.py) runs the tests, measures the native kernels and three Blood workloads twice, and replays all 24 kernel rounds in C and PHP. The flags above repeat the applications, run the notebook twice each with one and four workers, and run all 41 Blood workloads twice. Every run writes its own JSON report.
 
 Install Python 3.9 or later, Xcode Command Line Tools, Rust with Cargo, Blood with its linker and 64-bit PHP CLI with GMP and OPcache tracing JIT. For the complete run, see the dependency lists for [CLI apps](../apps/README.md), [HTTP](../apps/vela-httpbench/README.md), the [notebook server](../packages/vela-web/native/README.md) and [full Blood suite](upstream/full/README.md). Populate the locked Cargo caches before running offline.
+
+For two more complete passes, run the following commands in order. The auditor and [dashboard](../apps/vela-dashboard/README.md) keep the original pair and report the intersection across all four. Extra passes must use the same source, assembly and toolchains.
+
+```sh
+python3 bench/upstream/full/run.py --json .build/snapshot/full-3.json
+python3 bench/upstream/full/run.py --json .build/snapshot/full-4.json
+python3 bench/audit.py .build/snapshot
+```
+
+The optional [worker comparison](jobs/README.md) measures 128 tasks using a fresh process for each job or a pool of four reusable processes. It runs separately and reports Vela elapsed time only.
+
+## Compare two Vela builds
+
+```sh
+python3 bench/versions.py /path/to/previous-checkout --json .build/versions.json
+```
+
+The [version runner](versions.py) builds each checkout’s own ten programs and uses the current fixtures and answer checks for both builds. To use a matching prebuilt compiler for the previous checkout, add `--previous-driver /path/to/compiler`. For each app it runs one warm-up per version and 40 measured pairs. The order is shuffled with seed 106, with each version first an equal number of times. Each process starts fresh. Every expense import uses a new database and the runner checks its contents.
+
+The [paired results](results/v0.6/README.md#paired-vela-builds) report CPU medians, faster pairs and whether the binaries were identical. To check for a change, use the same 3% margin and two-sided sign test with a threshold of 0.05 divided by ten apps. This comparison is separate from the repeated competition with Blood and Rust.
 
 ## What each suite measures
 
@@ -49,3 +69,12 @@ This command runs tests and applies the strict gate to the 26 kernel comparisons
 - The module workload repeats every 32,768 amounts. Vela can evaluate a complete period once, multiply its sum by the number of periods and handle the tail. This workload measures a periodic sum.
 - The indexed-write workload overwrites every earlier slot. Vela can execute only the last 4,096 of four million writes. This measures dead store elimination. A benchmark with four million individually observable writes would perform different work.
 - The [C and PHP replay](extra.py) uses the recorded inputs and reference answers. C measures thread CPU and PHP measures process CPU. Compare their values within the replay, separately from the native gate.
+
+## Replay a complete comparison
+
+```sh
+python3 bench/audit.py bench/results/v0.6
+python3 bench/test_audit.py
+```
+
+The [auditor](audit.py) recalculates strict CPU verdicts from the paired samples, including the margin and corrected sign test. It checks the full workload list against the pinned checksum file and recomputes each elapsed-time median from the six language orders. If present, it checks the worker pool and paired Vela reports against their randomized orders and raw times. A changed verdict means the two CPU runs disagreed. An audit can pass when Vela loses. Success means these recorded calculations agree with the samples. The audit does not authenticate the machine or independently execute the workloads.

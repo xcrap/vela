@@ -21,6 +21,113 @@ class WordLoops(NativeCase):
         super().setUp()
         self.source = self.base / "test.vel"
 
+    def test_ephemeral_bitset_reductions(self):
+        # Both inputs may be unaligned, overlap one another or have
+        # different lengths. Seed the reduction close to unsigned wrap.
+        program = ""
+        for name, op in (("both", "&"), ("either", "|"), ("different", "^")):
+            program += f"""
+                fn {name}(a: u64[], b: u64[], n: u64) -> u64 {{
+                    tmp = array(n)
+                    for i in 0..n {{ tmp[i] = a[i] {op} b[i] }}
+                    bits = 0xffffffffffffffff
+                    for x in tmp {{ bits = bits + popcount(x) }}
+                    return bits
+                }}
+            """
+        program += """
+            fn observable(a: u64[], b: u64[], n: u64) -> u64 {
+                tmp = array(n)
+                for i in 0..n { tmp[i] = a[i] & b[i] }
+                bits = 0
+                for x in tmp { bits = bits + popcount(x) }
+                return bits + tmp[0]
+            }
+        """
+        self.source.write_text(program)
+        asm, libpath = self.base / "sets.s", self.base / "sets.dylib"
+        self.run_cmd(VELA, "asm", self.source, "-o", asm)
+        code = asm.read_text()
+        for op in ("and", "or", "xor"):
+            self.assertEqual(code.count("bl _vx_bits_" + op), 1)
+        self.run_cmd("/usr/bin/clang", "-dynamiclib", asm, "-o", libpath)
+        lib = c.CDLL(str(libpath))
+        rng = random.Random(773)
+        word = c.c_uint64
+        mask = (1 << 64) - 1
+        for n in (0, 1, 7, 8, 9, 32759, 32760, 32761, 65536):
+            raw = b"\xff" * (8*n+6) if n==65536 else rng.randbytes(8*n+6)
+            block = c.create_string_buffer(raw)
+            a, b = c.addressof(block) + 1, c.addressof(block) + 5
+            left = int.from_bytes(raw[1:1+8*n], "little")
+            right = int.from_bytes(raw[5:5+8*n], "little")
+            for name, val in (("both", left & right), ("either", left | right),
+                              ("different", left ^ right), ("observable", left & right)):
+                if not n and name == "observable":
+                    continue
+                count = getattr(lib, name)
+                count.argtypes = [c.c_void_p, word, c.c_void_p, word, word]
+                count.restype = word
+                seed = val & mask if name == "observable" else mask
+                self.assertEqual(count(a, n, b, n, n), (seed + bin(val).count("1")) & mask)
+        # A short source must follow the checked path and report its trap.
+        exe = self.build(program + """
+            fn main() {
+                a = array(5)
+                b = array(4)
+                print(both(a, b, a.len))
+            }
+        """)
+        self.assertIn("out of bounds", self.run_cmd(exe, status=70).stderr)
+
+    def test_shifted_alu(self):
+        exe = self.build("""
+            fn combine(a: u64, b: u64) {
+                print(a ^ (a >> 27))
+                print((b << 7) + a)
+                print(a - (b >> 3))
+                print((a >> 3) - b)
+                print(a | (b << 64))
+                print(i64(b) & (i64(a) >> 3))
+                shifted = a >> 11
+                print(shifted + b)
+                print(shifted)
+            }
+            fn main() { combine(0xf23456789abcdef0, 12345) }
+        """)
+        a, b = 0xf23456789abcdef0, 12345
+        expected = [a ^ (a >> 27), (b << 7) + a, a - (b >> 3), (a >> 3) - b,
+                    a | b, b & ((a - 2**64) >> 3), (a >> 11) + b, a >> 11]
+        self.assertEqual(list(map(int, self.run_cmd(exe).stdout.split())), expected)
+        asm = self.run_cmd(VELA, "asm", self.base / "example.vel").stdout
+        self.assertRegex(asm, r"eor x\d+, x\d+, x\d+, lsr #27")
+
+    def test_packed_fields_and_scaled_offsets(self):
+        exe = self.build("""
+            fn fields(a: u64, b: u64) {
+                print((a >> 8) & 0xfffffff)
+                print(0xff & (a >> 124))
+                print((a >> 64) & 0x7ff)
+                print((a >> 8) & 0x505)
+                print((i64(a) >> 60) & 255)
+                print(2 * a + 1)
+                print(a * 8 + b)
+                print(b + a * 16)
+                print(a * 0x8000000000000000 + 4095)
+                print(a * 4 + 0x10000000001)
+            }
+            fn main() { fields(0xf23456789abcdef1, 12345) }
+        """)
+        a, b = 0xf23456789abcdef1, 12345
+        expected = [(a >> 8) & 0xfffffff, a >> 60, a & 0x7ff, (a >> 8) & 0x505,
+                    ((a - 2**64) >> 60) & 255, 2*a + 1, a*8 + b, b + a*16,
+                    a * 2**63 + 4095, a * 4 + 0x10000000001]
+        self.assertEqual(list(map(int, self.run_cmd(exe).stdout.split())),
+                         [x % 2**64 for x in expected])
+        asm = self.run_cmd(VELA, "asm", self.base / "example.vel").stdout
+        self.assertRegex(asm, r"ubfx x\d+, x\d+, #8, #28")
+        self.assertRegex(asm, r"add x\d+, x\d+, x\d+, lsl #3")
+
     def test_small_loops_in_large_module(self):
         # The whole module has over 4096 IR operations, yet its conditional
         # branches fit comfortably within the ARM64 signed displacement.
@@ -287,7 +394,14 @@ class WordLoops(NativeCase):
         asm, path = self.base / "pairs.s", self.base / "pairs.dylib"
         self.run_cmd(VELA, "asm", self.source, "-o", asm)
         code = asm.read_text()
-        self.assertIn("faddp d", code.split("_fixed:")[1].split("    ret")[0])
+        fixed = code.split("_fixed:")[1].split("    ret")[0]
+        self.assertIn("faddp d", fixed)
+        # Each pair of updated velocity words is loaded once. Subsequent
+        # operations use the current packed value, even across a row boundary.
+        for slot in (16, 48, 80, 112, 144):
+            reads = [line for line in fixed.splitlines()
+                     if "ldr q" in line and f", #{slot}]" in line]
+            self.assertEqual(len(reads), 1, (slot, reads))
         self.assertNotIn("faddp d", code.split("_scalar:")[1].split("    ret")[0])
         self.run_cmd("/usr/bin/clang", "-dynamiclib", asm, "-o", path)
         lib = c.CDLL(str(path))

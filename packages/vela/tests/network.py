@@ -17,6 +17,46 @@ class Network(NativeCase):
         self.assertIn("mut peer: Socket", echo["signature"])
         self.assertIn("net.read", echo["builtins"])
 
+    def test_batch_readiness_and_eof(self):
+        exe = self.build("""
+import net
+fn main() {
+    listener = net.socket()
+    sender = net.socket()
+    reader = net.socket()
+    udp = net.socket()
+    net.bind(mut udp, "127.0.0.1", 0)?
+    wrong = net.readBatch(mut udp, 1)
+    if wrong.ok { fail("accepted a datagram socket") }
+    net.listen(mut listener, "127.0.0.1", 0)?
+    net.connect(mut reader, "127.0.0.1", net.port(listener)?)?
+    zero = net.readBatch(mut reader, 0)
+    large = net.readBatch(mut reader, 65537)
+    if zero.ok || large.ok { fail("accepted invalid batch") }
+    print(net.readBatch(mut reader, 65536)?)
+    end = net.now() + 3000
+    net.wait(mut reader, true, end)?
+    net.wait(mut listener, false, end)?
+    net.accept(mut listener, mut sender)?
+    buf = bytes(2)
+    empty = net.read(mut reader, mut buf, 0, 2)
+    print(empty.error)
+    msg = [0, 255, 7]
+    for i in 0..3 {
+        if net.write(mut sender, msg, i, 1)? != 1 { fail("short send") }
+    }
+    net.close(mut sender)
+    for i in 0..3 {
+        net.wait(mut reader, false, end)?
+        if net.read(mut reader, mut buf, 1, 1)? != 1 { fail("short final batch") }
+        print(buf[1])
+    }
+    net.wait(mut reader, false, end)?
+    print(net.read(mut reader, mut buf, 0, 2)?)
+}
+""")
+        self.assertEqual(self.run_cmd(exe).stdout, "65536\nwould block\n0\n255\n7\n0\n")
+
     def test_tcp_states_ranges_and_peer(self):
         exe = self.build("""
 import net

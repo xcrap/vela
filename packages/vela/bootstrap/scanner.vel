@@ -1,0 +1,40 @@
+// The compiler borrows a slice of the source. It may be empty and has
+// no sentinel. The lexer validates numeric words after scanning them.
+struct Trivia {
+    length: u64
+    lineBreak: u64
+}
+
+fn vela_scan_word(source: u8[]) -> u64 {
+    i = 0
+    for ch in source {
+        if (ch | 32) - 'a' > 25 && ch - '0' > 9 && ch != '_' { return i }
+        i = i + 1
+    }
+    return i
+}
+
+fn vela_scan_trivia(source: u8[]) -> Trivia {
+    i = 0
+    line = 0
+    while i < source.len {
+        ch = source[i]
+        if ch == '/' {
+            if i + 1 >= source.len || source[i + 1] != '/' {
+                return Trivia(i, line)
+            }
+            i = i + 2
+            while i < source.len && source[i] != '\n' && source[i] != '\r' {
+                i = i + 1
+            }
+        } else {
+            if ch == '\r' || ch == '\n' {
+                line = 1
+            } else if ch != ' ' && ch != '\t' {
+                return Trivia(i, line)
+            }
+            i = i + 1
+        }
+    }
+    return Trivia(i, line)
+}

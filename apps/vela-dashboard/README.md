@@ -8,7 +8,7 @@ Run from the repository root with a matching set of reports. The preparation ste
 
 ```sh
 mkdir -p .build
-results=bench/results/v0.5
+results=bench/results/v0.6
 python3 apps/vela-dashboard/prepare.py "$results/kernels.json" \
   --kernel-repeat "$results/repeat.json" --web "$results/web.json" "$results/pool.json" \
   --web-repeat "$results/web-repeat.json" "$results/pool-repeat.json" \
@@ -17,6 +17,7 @@ python3 apps/vela-dashboard/prepare.py "$results/kernels.json" \
   --apps-repeat "$results/apps-repeat.json" "$results/http-repeat.json" "$results/tcp-repeat.json" \
     "$results/fanout-repeat.json" "$results/structured-repeat.json" \
   --full "$results/full.json" --full-repeat "$results/full-repeat.json" \
+  --full-checks "$results/full-3.json" "$results/full-4.json" \
   --upstream "$results/upstream.json" --upstream-repeat "$results/upstream-repeat.json" \
   --replay "$results/extra.json" > .build/report.json
 ./vela build apps/vela-dashboard/main.vel -o .build/dashboard
@@ -25,7 +26,7 @@ python3 apps/vela-dashboard/prepare.py "$results/kernels.json" \
 
 Open `.build/report.html` directly. To serve the same page at [localhost on port 8080](http://127.0.0.1:8080/), run `.build/dashboard .build/report.json` without an output path. Stop with Ctrl-C and rerun after changing the report.
 
-All supplements are optional. If a network workload is absent, omit its paths from both application runs. For a kernel-only report, run
+All supplements are optional. Omit `--full-checks` for two runs. With a third and fourth run, the dashboard also counts the workloads on which Vela led in all four. This requires four distinct collection times, identical builds and six measurement orders each. If a network workload is absent, omit its paths from both application runs. For a kernel-only report, run
 
 ```sh
 python3 apps/vela-dashboard/prepare.py .build/candidate.json > .build/report.json
@@ -40,3 +41,13 @@ python3 apps/vela-dashboard/prepare.py .build/candidate.json > .build/report.jso
 - **Vela kernels** use thread CPU time. Expand **Kernel repeat** to see a second run with the same compiler, assembly, workload sources and thresholds. The separate three-workload Blood BVR comparison and its repeat retain their own verdicts. The C and PHP replay uses the kernel inputs. Expand **Method and toolchains** for version details.
 
 [prepare.py](prepare.py) checks matching hardware and compiler versions for the CPU suites and verifies the native report fingerprint for the replay. [full_bvr.py](full_bvr.py) checks all 41 workload names and checksums, the Blood revision, machine and toolchain versions, run orders and wall-time medians. Run `python3 apps/vela-dashboard/test_dashboard.py` and `python3 packages/vela-ui/tests/ui.py` to validate the preparation step and native HTML renderer. Both test suites generate synthetic reports in temporary directories, so they also work before the first measurement.
+
+## Explain the remaining CPU gaps
+
+Run `python3 apps/vela-dashboard/gaps.py bench/results/v0.6` to print the comparisons without two strict wins. Each cell shows the change in median Vela CPU time relative to its rival, followed by the number of faster pairs over all non-tied pairs. A negative percentage favors Vela.
+
+- **margin** means the median missed the required reduction (3% in this suite).
+- **pairs** means Vela failed to establish a consistent lead with the corrected paired sign test.
+- **win** marks the successful run when only one run passed.
+
+This reads a complete snapshot made with `--repeat-apps --repeat-web`. It keeps each suite's own threshold and excludes the separate 41-workload wall-time table.

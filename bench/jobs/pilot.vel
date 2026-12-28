@@ -1,0 +1,24 @@
+import net
+
+fn work(s: string) -> Result {
+    return success("Hello, " + s)
+}
+
+fn check(mut q: Reactor, key: u64, reply: Result) {
+    if !reply.ok || reply.value != "Hello, job " + text(key) {
+        fail("unexpected response")
+    }
+    print(key)
+}
+
+fn main() {
+    q = net.reactor()
+    if arg(1) == "pool" { net.pool(mut q, 4)? }
+    else if arg(1) == "once" { net.limit(mut q, 4)? }
+    else { fail("expected once or pool") }
+    end = net.now() + 5000
+    for i in 0..128 {
+        net.submit(mut q, i, "job " + text(i), end, work, check)?
+    }
+    while net.pending(q) > 0 { net.step(mut q, end)? }
+}

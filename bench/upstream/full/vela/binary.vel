@@ -1,3 +1,4 @@
+import scan
 import timer
 import common
 
@@ -5,7 +6,6 @@ import common
 extern fn digest256(input: u8[], mut output: u8[], mode: u64)
 extern fn loadFrame(mut dst: u8[]) -> u64
 extern fn decompress(src: u8[], size: u64, mut dst: u8[]) -> u64
-extern fn littleWord(src: u8[], at: u64) -> u64
 extern fn shortest(bits: u64, mut scratch: u8[]) -> u64
 extern fn parseFloat(scratch: u8[], count: u64) -> u64
 
@@ -14,7 +14,7 @@ fn digest(src: u8[], sha: bool) -> u64 {
     if sha {
         digest256(src, mut out, 1)
         acc = 0xcbf29ce484222325
-        for i in 0..4 { acc = common.fold(acc, littleWord(out, i * 8)) }
+        for i in 0..4 { acc = common.fold(acc, scan.little64(out, i * 8)) }
         return acc
     }
     digest256(src, mut out, 0)
@@ -30,7 +30,7 @@ fn unpack(src: u8[], size: u64, limit: u64) -> u64 {
     h = common.fold(0xcbf29ce484222325, n)
     i = 0
     while i + 8 <= n {
-        h = common.fold(h, littleWord(decoded, i))
+        h = common.fold(h, scan.little64(decoded, i))
         i = i + 8
     }
     while i < n {

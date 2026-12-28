@@ -86,6 +86,23 @@ fn main() {
         self.assertIn("libsqlite3.so", result.stderr)
         self.assertEqual(out.read_bytes(), b"keep")
 
+    def test_concurrent_server_dependencies_before_cargo(self):
+        src = ROOT / "packages/vela-http/examples/secure.vel"
+        output = self.base / "old"
+        output.write_bytes(b"keep")
+        headers = self.base / "usr/include"
+        libs = self.base / "usr/lib"
+        (headers / "curl").mkdir(parents=True)
+        (headers / "openssl").mkdir()
+        libs.mkdir()
+        for missing in [headers / "curl/curl.h", libs / "libcurl.so",
+                        headers / "openssl/sha.h", libs / "libcrypto.so"]:
+            result = self.run_cmd(VELA, "build", src, "--target", TARGET, "--sysroot",
+                                  self.base, "-o", output, status=1)
+            self.assertIn(missing.name, result.stderr)
+            self.assertEqual(output.read_bytes(), b"keep")
+            missing.touch()
+
     def test_unsupported_target_and_missing_sysroot(self):
         out = self.base / "previous"
         out.write_bytes(b"keep")

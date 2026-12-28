@@ -4,6 +4,7 @@ The five command-line programs in this directory summarize one local Tokscale mo
 
 ```sh
 ./vela run apps/vela-tokens/main.vel -- path/to/models.json
+python3 apps/vela-tokens/test_export.py
 python3 apps/bench.py --check
 python3 apps/bench.py --json .build/apps.json
 ```
@@ -26,6 +27,8 @@ cost_usd 0.001235
 The model count is the number of entries. Usage is `input + output + cacheRead + cacheWrite`. The programs ignore optional metadata, top-level totals and the separate reasoning field. They accept nonnegative integer counts and costs from zero through one million USD per entry. Each entry's cost rounds to the nearest microdollar before summation. The Vela parser supports decimal exponents and rounds exact halfway cases up. The other implementations use binary64 for prices, so the common benchmark avoids ambiguous halfway inputs. The compared range also fits PHP's signed integers.
 
 [Vela](main.vel) uses `json.rows` to validate the entire document and collect six source offsets per record in one pass. It reads counters directly from the source bytes. [Decimal helpers](decimal.vel) check overflow while accumulating digits and handle prices without converting to floating point. [Rust](main.rs) uses serde_json, [Blood](blood/main.blood) uses its standard JSON decoder, [C](main.c) uses json-c and [PHP](main.php) uses json_decode. The [runner](../bench.py) checks their output against Python Decimal calculations, including a 1,009-entry export. Timed runs include startup, file reads, decoding, aggregation and printing. They exclude generating the export or scanning local session directories.
+
+The Vela exporter uses checked integer scans for simple decimal prices with up to seven fractional digits. Longer fractions, exponent notation, and the upper price boundary use the exact decimal conversion. The export tests check both paths with synthetic values and an independent Python decimal oracle.
 
 ## Standalone reporter comparison
 

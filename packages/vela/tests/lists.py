@@ -12,6 +12,33 @@ from lifetimes import HARNESS
 
 
 class Lists(NativeCase):
+    def test_medium_sort_skew_and_full_width(self):
+        # Exercise all partition boundaries plus a highly skewed high digit.
+        program = """
+            fn check(n: u64, shift: u64) {
+                state = 17
+                data = array(n)
+                for i in 0..n {
+                    state = state * 6364136223846793005 + 1442695040888963407
+                    data[i] = state >> shift
+                }
+                sort(mut data)
+                for x in data { print(x) }
+            }
+            fn main() {
+        """
+        expected = []
+        for n in (513, 1024, 1025, 2048, 2049, 4096, 4097, 8192, 8193):
+            for shift in (0, 56):
+                state, values = 17, []
+                program += f"check({n}, {shift})\n"
+                for _ in range(n):
+                    state = (state * 6364136223846793005 + 1442695040888963407) % (1 << 64)
+                    values.append(state >> shift)
+                expected.extend(sorted(values))
+        exe = self.build(program + "}")
+        self.assertEqual(list(map(int, self.run_cmd(exe).stdout.split())), expected)
+
     def test_numeric_order(self):
         src = """
 fn check(n: u64, seed: u64, mask: u64) {
@@ -188,6 +215,108 @@ fn main() {
         lines = self.run_cmd(exe, "São").stdout.splitlines()
         self.assertEqual(lines[:2], ["early", "abcdefghi"])
         self.assertEqual(bytes(map(int, lines[2:])), ("x" + "abcdefgh"*257 + "São").encode() + b"\0")
+
+    def test_literal_runs_observe_checked_boundaries(self):
+        # Exercise the bulk stores, the exact threshold and remainder, an
+        # unaligned initial byte and a bound changed inside the observer.
+        programs, expected = [], []
+        for width in (1, 2, 3, 5, 8, 9, 15, 16, 17, 47):
+            token = ("é" + "k"*(width-2)) if width > 1 else "k"
+            for steps in (0, 3, 23):
+                limit = width * 5 + 1
+                suffix = len(programs)
+                programs.append(f"""
+fn sample{suffix}(mut v: byteVector, start: u64, stop: u64) {{
+    bound = stop
+    push(mut v, "!")
+    for i in start..bound {{
+        push(mut v, "{token}")
+        if v.len == {limit} {{
+            print(i)
+            bound = 0
+            clear(mut v)
+            push(mut v, "!")
+        }}
+    }}
+    for b in v {{ print(b) }}
+    clear(mut v)
+}}
+""")
+                expected.extend(range(11, 7+steps, 5))
+                expected.extend(("!" + token*(steps % 5)).encode())
+        calls = "\n".join(f"sample{i}(mut v, 7, {7 + (0, 3, 23)[i%3]})"
+                            for i in range(len(programs)))
+        exe = self.build("\n".join(programs) + f"""
+fn main() {{
+    v = byteVector(11)
+    {calls}
+    for i in 0..15 {{
+        push(mut v, "xyz")
+        if v.len == 11 {{ fail("unaligned threshold") }}
+    }}
+    for b in v {{ print(b) }}
+}}
+""")
+        expected.extend(b"xyz"*15)
+        asm = self.run_cmd(VELA, "asm", "example.vel").stdout
+        self.assertIn("bl _vx_vector_repeat", asm)
+        self.assertEqual(list(map(int, self.run_cmd(exe).stdout.splitlines())), expected)
+
+    def test_literal_fallback(self):
+        exe = self.build("""
+fn main() {
+    v = byteVector()
+    for i in 0..8 {
+        push(mut v, "abcdefgh")
+        if v.len == 24 { clear(mut v) } else { print(i) }
+    }
+    for i in 0..3 {
+        push(mut v, "a")
+        print(v.len)
+    }
+}
+""")
+        asm = self.run_cmd(VELA, "asm", "example.vel").stdout
+        self.assertNotIn("bl _vx_vector_repeat", asm)
+        self.assertEqual(self.run_cmd(exe).stdout.splitlines(), list("013467") + ["17", "18", "19"])
+
+    def test_scoped_join_and_owned_fallback(self):
+        src = """
+fn escape(parts: stringVector) -> string {
+    value = joinText(parts, "|")
+    return value
+}
+fn show(mut parts: stringVector) {
+    value = joinText(parts, "|")
+    clear(mut parts)
+    print(value)
+    print(value.len)
+}
+fn main() {
+    parts = stringVector()
+    show(mut parts)
+    push(mut parts, "one" + arg(1))
+    show(mut parts)
+    for i in 1..13 {
+        for j in 0..i { push(mut parts, "1234567890") }
+        show(mut parts)
+    }
+    push(mut parts, "é")
+    push(mut parts, "🌊")
+    result = escape(parts)
+    clear(mut parts)
+    print(result)
+}
+"""
+        exe = self.build(src)
+        asm = self.run_cmd(VELA, "asm", "example.vel").stdout
+        self.assertIn("bl _vx_strings_join_into", asm.split("_show:", 1)[1].split("    ret", 1)[0])
+        self.assertNotIn("bl _vx_strings_join_into", asm.split("_escape:", 1)[1].split("    ret", 1)[0])
+        expected = ["", "0", "one!", "4"]
+        for n in range(1, 13):
+            data = "|".join(["1234567890"] * n)
+            expected.extend([data, str(len(data))])
+        self.assertEqual(self.run_cmd(exe, "!").stdout.splitlines(), expected + ["é|🌊"])
 
     def test_rejected_mutations(self):
         for body, code in [
