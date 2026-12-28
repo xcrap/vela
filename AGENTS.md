@@ -25,6 +25,16 @@ Compiler paths starting with `src/` are relative to [packages/vela](packages/vel
 
 - [Socket and worker ownership](docs/network.md) spans `src/lower/network.rs` and `src/runtime/net*.c`. Keep worker data process-local. [Reusable jobs](docs/jobs.md) use `src/runtime/net_pool.c` and the cancellation and cleanup cases in `packages/vela/tests/job_pool.py`. [Checked callbacks](docs/callbacks.md) use the ordinary ABI, including stack words. Preserve the explicit opt-in for [native links](docs/native.md) and test [Linux](docs/linux.md) separately from the macOS measurements.
 
+## Website and package sites
+
+Edit the public website in [site/](site/) on `main`. Its contents are served at [xcrap.github.io/vela/](https://xcrap.github.io/vela/). The language guide lives in `site/docs/` and the changelog in `site/changelog/`.
+
+- Keep package landing pages and their published guides together under `site/<slug>/` and `site/<slug>/docs/`. Follow [HTTP](site/http/) and [Web](site/web/) for future packages. Use relative links that work under the `/vela/` base path.
+- When a package changes its public API or instructions, update its published pages in the same change. Source guides outside `site/` are separate from the published HTML. Keep private files and build tools outside the public directory.
+- Run `python3 tools/preview_site.py` from the repository root and check the affected routes at [localhost](http://127.0.0.1:4173/).
+- Pushing changes under `site/` to `main` triggers [Publish Vela website](.github/workflows/pages.yml). It deploys the entire directory, including new package sites, through GitHub Pages. Do not push to `gh-pages` or create a separate deployment per package.
+- After publishing, check the [workflow run](https://github.com/xcrap/vela/actions/workflows/pages.yml) and the affected live URLs. To republish without editing files, run the workflow manually on `main`.
+
 ## How to verify a change
 
 Run `./vela test` while iterating. Before reporting a compiler change, run `./vela verify --json .build/candidate.json` from this checkout. This runs the full test suite followed by the strict comparison against both languages. Avoid simultaneous timing runs.
