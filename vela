@@ -104,7 +104,7 @@ case "${1-}" in
         python3 "$compiler/tests/linked.py"
         python3 "$packages/vela-json/tests/json_api.py"
         python3 "$packages/vela-sqlite/tests/sqlite_api.py"
-        for suite in http client transfer server websocket modern; do
+        for suite in http client client_ops transfer server direct_ops content websocket ws_ops modern concurrent_ops interop; do
             python3 "$packages/vela-http/tests/$suite.py"
         done
         python3 "$packages/vela-ui/tests/ui.py"

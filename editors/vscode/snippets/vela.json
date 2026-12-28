@@ -32,6 +32,23 @@
     ],
     "description": "Serve HTTP over TLS and QUIC with a checked Vela handler."
   },
+  "Hand off a WebSocket": {
+    "prefix": "httpwshandoff",
+    "body": [
+      "fn ${1:message}(socket: string) -> Result {",
+      "\tdata = http.wsReadBlob(socket)?",
+      "\treturn http.wsQueueBytes(socket, data)",
+      "}",
+      "",
+      "// Call after checking the route, origin and credentials in an http.run handler.",
+      "fn ${2:upgrade}(request: string) -> Result {",
+      "\topened = http.wsUpgrade(request, 5000)",
+      "\tif !opened.ok { return http.respond(request, 400, \"\", \"\") }",
+      "\treturn http.wsHandoff(opened.value, $1)",
+      "}$0"
+    ],
+    "description": "Handle messages as binary data after the HTTP worker returns. Requires import http."
+  },
   "Function with a result": {
     "prefix": "fn",
     "body": ["fn ${1:identity}(${2:value}: ${3:u64}) -> ${4:$3} {", "\treturn ${5:$2}", "}$0"]

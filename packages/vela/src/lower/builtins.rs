@@ -64,8 +64,8 @@ impl Ctx<'_> {
         name: &str,
         args: &[(bool, Expr)],
     ) -> Res<Option<Option<(Ty, Val)>>> {
-        if name == "http.run" {
-            return Ok(Some(Some(self.http_run(p, args)?)));
+        if matches!(name, "http.run" | "http.wsHandoff") {
+            return Ok(Some(Some(self.http_handler(p, name, args)?)));
         }
         if name == "net.reactor" {
             return err(p, "reactor_owner", "assign net.reactor() to a fresh local");
@@ -222,7 +222,7 @@ impl Ctx<'_> {
                 }
                 if matches!(ty, Ty::Bytes | Ty::Words) {
                     let write = (name == "copyBytes" && index == 0) || matches!(
-                        name, "net.read" | "http.decodeInto" | "hex.decode" | "jsonEvents"
+                        name, "net.read" | "http.decodeInto" | "http.readInto" | "http.waitInto" | "hex.decode" | "jsonEvents"
                             | "jsonNumericRows" | "jsonRows" | "scan.putVarint"
                     );
                     if *marker != write {

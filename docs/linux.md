@@ -13,6 +13,7 @@ For Debian 13 install the dependencies for the features you use.
 | [Portable Web](../packages/vela-web/PORTABLE.md) with a native listener | `libsqlite3-dev` and `libllhttp-dev` |
 | `http.get` and `http.post` | `libcurl4-openssl-dev` and a configured HTTPS trust store |
 | Extended HTTP client, direct servers and WebSockets | `libcurl4-openssl-dev` and `libssl-dev` |
+| [HTTP compression](../packages/vela-http/CONTENT.md#choose-a-content-encoding) and WebSocket deflate | Optional `zlib1g-dev` at build time and `zlib1g` at run time for gzip and deflate. Optional `libbrotli1` and `libzstd1` at run time for Brotli and Zstandard. |
 | Concurrent HTTP servers and the concurrent Web starter | Extended HTTP dependencies, Cargo and its locked sources, plus the Web dependencies for a Web app |
 | TLS integration tests | A configured CA bundle such as `ca-certificates`, `openssl` and a `curl` CLI with HTTP/2 support, plus HTTP/3 support to exercise QUIC |
 

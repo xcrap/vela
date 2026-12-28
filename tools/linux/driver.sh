@@ -32,7 +32,7 @@ case "${1-}" in
             path=$root/packages/vela/tests/$test.py
             if [ -f "$path" ]; then python3 "$path"; fi
         done
-        for suite in http client transfer server websocket modern; do
+        for suite in http client client_ops transfer server direct_ops content websocket ws_ops modern concurrent_ops interop; do
             python3 "$root/packages/vela-http/tests/$suite.py"
         done
         if command -v cargo >/dev/null || [ -n "${VELA_LINUX_HTTP_ARCHIVE:-}" ]; then

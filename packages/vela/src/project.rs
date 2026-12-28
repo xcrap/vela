@@ -146,7 +146,16 @@ impl Loader {
             Some("@std/scan.vel") => Some(include_str!("runtime/scan.vel")),
             Some("@std/ui.vel") => Some(include_str!("../../vela-ui/src/ui.vel")),
             Some("@std/net.vel") => Some(include_str!("runtime/net.vel")),
-            Some("@std/http.vel") => Some(include_str!("../../vela-http/src/http.vel")),
+            Some("@std/http.vel") => Some(concat!(
+                include_str!("../../vela-http/src/http.vel"), "\n",
+                include_str!("../../vela-http/src/client.vel"), "\n",
+                include_str!("../../vela-http/src/server.vel"), "\n",
+                include_str!("../../vela-http/src/concurrent.vel"), "\n",
+                include_str!("../../vela-http/src/content.vel"), "\n",
+                include_str!("../../vela-http/src/encoding.vel"), "\n",
+                include_str!("../../vela-http/src/fields.vel"), "\n",
+                include_str!("../../vela-http/src/websocket.vel"),
+            )),
             Some("@std/sqlite.vel" | "@std/hex.vel") => Some(""),
             _ => None,
         };
