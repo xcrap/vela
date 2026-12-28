@@ -1,0 +1,11 @@
+fn main() {
+    labels = dict(2)
+    counts = wordMap()
+    for i in 0..6 {
+        id = internKey(mut labels, "group-" + text(i % 2))
+        counts[id] = counts[id] + 1
+    }
+    for id in 0..labels.len {
+        print(keyAt(labels, id) + " " + text(counts[id]))
+    }
+}

@@ -1,0 +1,36 @@
+import net
+
+fn provider(mut channel: Socket) {
+    reply = [0, 42]
+    result = net.write(mut channel, reply, 0, reply.len)
+    if !result.ok || result.value != reply.len { fail("provider write failed") }
+}
+
+fn receive(mut q: Reactor, mut channel: Socket, mut data: u8[], mut state: u64[], key: u64, event: u64) -> u64 {
+    if event == net.readable() {
+        offset = state[0]
+        part = net.read(mut channel, mut data, offset, data.len - offset)
+        if part.error == "would block" { return net.readable() }
+        if !part.ok || part.value == 0 { fail("provider closed early") }
+        state[0] = offset + part.value
+        if state[0] < data.len { return net.readable() }
+        return net.exited()
+    }
+    if event != net.exited() { fail("provider unavailable") }
+    status = net.join(mut channel, net.now())
+    if !status.ok || status.value != 0 { fail("provider failed") }
+    if data[0] != 0 || data[1] != 42 { fail("invalid result") }
+    print(data[1])
+    return net.done()
+}
+
+fn main() {
+    q = net.reactor()
+    end = net.now() + 5000
+    for i in 0..2 {
+        task = net.socket()
+        net.spawn(mut task, provider)?
+        net.schedule(mut q, mut task, i, false, end, 2, receive)?
+    }
+    while net.pending(q) > 0 { net.step(mut q, end)? }
+}

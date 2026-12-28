@@ -1,0 +1,107 @@
+import common
+import timer
+
+// The fixtures for the string rows store their source strings in insertion
+// order. keyAt borrows that order, independently of the measured dictionary.
+fn keys(mut names: dict, n: u64) {
+    for i in 0..n { names["k" + text(i)] = i }
+}
+
+fn intern(names: dict) -> u64 {
+    ids = dict(names.len)
+    total = 0
+    for i in 0..names.len {
+        name = keyAt(names, i)
+        total = total + internKey(mut ids, name)
+    }
+    return common.fold(total, ids.len)
+}
+
+fn insertStrings(names: dict) -> u64 {
+    entries = dict(names.len)
+    for i in 0..names.len {
+        key = keyAt(names, i)
+        entries[key] = i
+    }
+    first = keyAt(names, 0)
+    h = common.fold(entries.len, first.len)
+    for i in 0..entries.len {
+        key = keyAt(entries, i)
+        for b in key { h = common.fold(h, b) }
+        h = common.absorb(common.absorb(h, key.len), valueAt(entries, i))
+    }
+    for j in 0..(names.len + 7) / 8 {
+        i = j * 8
+        name = keyAt(names, i)
+        value = 0xffff_ffff_ffff_ffff
+        if hasKey(entries, name) { value = entries[name] }
+        h = common.absorb(h, value ^ i)
+    }
+    return h
+}
+
+fn countWords(n: u64) -> u64 {
+    words = dict()
+    for i in 0..256 { words["word" + text(i + 100)] = i }
+    counts = dict()
+    for i in 0..n {
+        word = keyAt(words, (i * 7) & 255)
+        counts[word] = counts[word] + 1
+    }
+    return counts.len ^ counts[keyAt(words, 3)]
+}
+
+fn lookup(table: wordMap, n: u64) -> u64 {
+    sum = 0
+    for i in 0..n { sum = sum + table[i] }
+    return sum
+}
+
+fn insertNumbers(n: u64) -> u64 {
+    total = 0
+    for p in 0..n / 4096 {
+        table = wordMap(4096)
+        for i in 0..4096 { table[(i + p) * 2654435761] = i }
+        hit = table[(p + 5) * 2654435761]
+        total = total + table.len + hit
+    }
+    return total
+}
+
+fn run(row: string) -> bool {
+    if row == "interner_100k" || row == "map_str_insert" {
+        names = dict(100000)
+        keys(mut names, 100000)
+        if row == "interner_100k" {
+            for r in 0..timer.rounds() {
+                timer.begin()
+                timer.end(intern(names))
+            }
+        } else {
+            for r in 0..timer.rounds() {
+                timer.begin()
+                timer.end(insertStrings(names))
+            }
+        }
+    } else if row == "map_count_words" {
+        for r in 0..timer.rounds() {
+            timer.begin()
+            timer.end(countWords(2000000))
+        }
+    } else if row == "map_insert_u64" {
+        for r in 0..timer.rounds() {
+            timer.begin()
+            timer.end(insertNumbers(4194304))
+        }
+    } else if row == "map_u64_lookup" {
+        n = 200000
+        table = wordMap(n)
+        for i in 0..n { table[i] = common.mix(i) }
+        if table.len != n { fail("unexpected duplicate") }
+        for r in 0..timer.rounds() {
+            timer.begin()
+            timer.end(lookup(table, n))
+        }
+    } else { return false }
+    return true
+}

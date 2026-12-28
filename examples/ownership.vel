@@ -1,0 +1,16 @@
+fn brighten(mut data: u8[]) {
+    for mut value in data {
+        if value < 255 {
+            value = value + 1
+        }
+    }
+}
+
+fn main() {
+    original = [9, 127, 255]
+    brighten(mut original)
+    finished = move original
+    // Uncomment the next line to see a use_after_move diagnostic.
+    // print(original[0])
+    print(finished[0])
+}

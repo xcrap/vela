@@ -1,0 +1,94 @@
+import common
+import timer
+import words
+
+fn arena(n: u64) -> u64 {
+    storage = array(n * 4)
+    last = 0
+    used = 0
+    for i in 0..n {
+        at = used * 4
+        storage[at] = i
+        storage[at + 1] = common.mix(i)
+        storage[at + 2] = i + 1
+        storage[at + 3] = common.mix(i + 1)
+        last = used
+        used = used + 1
+    }
+    h = common.fold(last, used)
+    for x in storage { h = common.absorb(h, x) }
+    return h
+}
+
+fn sortWords(n: u64) -> u64 {
+    sum = 0
+    for p in 0..n / 4096 {
+        items = vector(4096)
+        for i in 0..4096 { push(mut items, common.mix((p << 12) | i)) }
+        sort(mut items)
+        word = 0
+        value = items[0]
+        for i in 0..4095 {
+            word = word * 31 + value
+            next = items[i + 1]
+            if value > next { word = word + i + 1 }
+            value = next
+        }
+        sum = sum + word * 31 + value
+    }
+    return sum
+}
+
+fn grow(n: u64, drain: bool) -> u64 {
+    values = vector()
+    for i in 0..n { push(mut values, i) }
+    sum = 0
+    if drain {
+        for j in 0..n { sum = sum + pop(mut values) }
+    } else {
+        size = values.len
+        sum = size ^ 7
+        if size > 0 { sum = size ^ values[size - 1] }
+    }
+    return sum
+}
+
+fn run(row: string) -> bool {
+    if row == "vec_sum_i64" || row == "u64_to_str" {
+        data = array(4000000)
+        for i in 0..data.len { data[i] = common.mix(i) }
+        if row == "vec_sum_i64" {
+            for r in 0..timer.rounds() {
+                timer.begin()
+                timer.end(words.vela_vec_sum_i64(data))
+            }
+        } else {
+            for r in 0..timer.rounds() {
+                timer.begin()
+                timer.end(words.vela_u64_to_str(data))
+            }
+        }
+    } else if row == "vec_index_write" {
+        for r in 0..timer.rounds() {
+            timer.begin()
+            timer.end(words.vela_vec_index_write(4000000))
+        }
+    } else if row == "arena_alloc_20k" {
+        for r in 0..timer.rounds() {
+            timer.begin()
+            timer.end(arena(20000))
+        }
+    } else if row == "vec_sort_u64" {
+        for r in 0..timer.rounds() {
+            timer.begin()
+            timer.end(sortWords(262144))
+        }
+    } else if row == "vec_push_pop" || row == "vec_push" {
+        drain = row == "vec_push_pop"
+        for r in 0..timer.rounds() {
+            timer.begin()
+            timer.end(grow(4000000, drain))
+        }
+    } else { return false }
+    return true
+}

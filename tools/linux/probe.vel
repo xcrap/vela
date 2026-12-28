@@ -1,0 +1,16 @@
+import http
+import sqlite
+
+fn lookup(query: string, a: string, b: string, c: string, d: string, e: string, f: string, g: string, h: string) -> Result {
+    return sqlite.query(":memory:", query, a + b + c + d, e + f + g + h)
+}
+
+fn main() {
+    print(1.75)
+    print(text(-1.25))
+    print(lookup("SELECT ? AS a, ? AS b", "1", "2", "3", "4", "5", "6", "7", "8")?)
+    print(http.get(arg(1) + "api/notes")?)
+    missing = http.get(arg(1) + "notes/999")
+    if missing.ok { fail("missing note unexpectedly succeeded") }
+    print(missing.error)
+}

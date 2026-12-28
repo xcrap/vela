@@ -1,0 +1,65 @@
+// Summarize the entries in one Tokscale models JSON export.
+import decimal
+import json
+import scan
+
+fn add(total: u64, amount: u64) -> u64 {
+    sum = total + amount
+    if sum < total { fail("report total overflow") }
+    return sum
+}
+
+fn counter(doc: string, start: u64) -> u64 {
+    if start == 0 { fail("missing token counter") }
+    // json.rows already checked the complete number grammar. Use the signed
+    // scanner for common counts, falling back for the top half of u64.
+    if doc[start] - '0' > 9 { fail("expected an unsigned integer") }
+    hit = scan.integer(doc, start)
+    if hit.end == start { return decimal.wholeRange(doc, start, json.next(doc, start)) }
+    if hit.end < doc.len {
+        tail = doc[hit.end]
+        if tail == '.' || tail == 'e' || tail == 'E' { fail("expected an unsigned integer") }
+    }
+    return u64(hit.value)
+}
+
+fn main() {
+    path = arg(1)
+    if path == "" || arg(2) != "" { fail("usage: tokens PATH") }
+    doc = readFile(path)?
+    // Every valid row needs all six field names (46 bytes), a number per
+    // field and at least 31 punctuation bytes. Six offsets per 72 bytes
+    // suffice even without whitespace or optional metadata.
+    offsets = array(doc.len / 12 + 6)
+    row = dict()
+    row["input"] = 0
+    row["output"] = 0
+    row["cacheRead"] = 0
+    row["cacheWrite"] = 0
+    row["messageCount"] = 0
+    row["cost"] = 0
+    result = json.rows(doc, "entries", mut row, mut offsets)
+    if result == 0 { fail("expected an entries array of objects") }
+    models = result - 1
+    messages = 0
+    tokens = 0
+    cost = 0
+    for i in 0..models {
+        at = i * 6
+        input = counter(doc, offsets[at])
+        output = counter(doc, offsets[at + 1])
+        cacheRead = counter(doc, offsets[at + 2])
+        cacheWrite = counter(doc, offsets[at + 3])
+        messageCount = counter(doc, offsets[at + 4])
+        start = offsets[at + 5]
+        if start == 0 { fail("missing entry cost") }
+        price = decimal.scaledRange(doc, start, json.next(doc, start), 1000000000000)
+        messages = add(messages, messageCount)
+        tokens = add(tokens, add(add(input, output), add(cacheRead, cacheWrite)))
+        cost = add(cost, price)
+    }
+    print("models " + text(models))
+    print("messages " + text(messages))
+    print("tokens " + text(tokens))
+    print("cost_usd " + decimal.usd(cost))
+}

@@ -1,0 +1,91 @@
+"""Reproducible, offline builds of all three native BVR workers."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+MANIFEST = HERE / "rust/Cargo.toml"
+CPU = ["-O3", "-mcpu=native"]
+BLOOD = ["--release", "--opt", "3"]
+CARGO = ["--release", "--locked", "--offline"]
+REV = "41b020de0f8213cccfbd1d538d937ca0eb4b9c1a"
+PINS = {
+    "sums.tsv": "01e4ce8f38fb925f04dcae5d20b6a2db786863f494bd5fff31e99e80f84a18af",
+    "blood/suite.blood": "2bfc7f956efd2b6505a6baeec70058ad131bd41e2318a3d6cd2f5a1533ac96fa",
+    "blood/suite_ext.blood": "7c00246d54de77853e30f1a5feebf1058a9e485449aa2e2e30dd274795cfbca7",
+    "fixtures/zstd_frame.bin": "77e73cfeb68a293e758cea4513758abefb665d9aae6dbfbed77bbd8f51ea04e0",
+}
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def read(*cmd):
+    return subprocess.check_output(cmd, cwd=ROOT, text=True).strip()
+
+
+def setup():
+    os.environ["PATH"] += os.pathsep + os.pathsep.join([
+        str(Path.home() / ".cargo/bin"), str(Path.home() / "Library/Developer/Blood/bin"),
+        "/opt/homebrew/opt/lld@22/bin",
+    ])
+    os.environ.update(BVR_ZSTD_FRAME=str(HERE / "fixtures/zstd_frame.bin"),
+                      BVR_SUMS=str(HERE / "sums.tsv"), BLOOD_CPU="native",
+                      RUSTFLAGS="-C target-cpu=native")
+    os.environ.pop("BVR_CHECK", None)
+    for name, digest in PINS.items():
+        if sha(HERE / name) != digest:
+            raise ValueError(f"modified upstream file {name}")
+    lines = (HERE / "sums.tsv").read_text().splitlines()
+    rows = [line.split("\t") for line in lines if not line.startswith("#")]
+    if len(rows) != 41 or len(dict(rows)) != 41:
+        raise ValueError("expected exactly 41 distinct workloads")
+    return dict(rows)
+
+
+def build_vela(folder):
+    # Reuse the official BLAKE3 C library from the same locked dependency as Rust.
+    metadata = json.loads(read("cargo", "metadata", "--locked", "--offline", "--format-version", "1",
+                               "--manifest-path", MANIFEST))
+    crate = next(p for p in metadata["packages"] if p["name"] == "blake3")
+    b3 = Path(crate["manifest_path"]).parent / "c"
+    zstd = Path("/opt/homebrew/opt/zstd")
+    includes = ["-I", ROOT / "packages/vela/src", "-I", b3, "-I", zstd / "include"]
+    assembly = folder / "program.s"
+    subprocess.run([ROOT / "vela", "asm", HERE / "vela/main.vel", "-o", assembly], check=True)
+    lib = [b3 / f"blake3{suffix}.c" for suffix in ("", "_dispatch", "_portable", "_neon")]
+    native = HERE / "native"
+    objects = []
+    for path in [*sorted(native.glob("*.c")), *lib]:
+        obj = folder / (path.stem + ".o")
+        subprocess.run(["clang", *CPU, *includes, "-c", path, "-o", obj], check=True)
+        objects.append(obj)
+    subprocess.run(["clang++", *CPU, "-std=c++20", *includes, *sorted(native.glob("*.cpp")),
+                    assembly, *objects, "-L", zstd / "lib", "-lzstd", "-o", folder / "vx"], check=True)
+    return {"assembly_sha256": sha(assembly), "blake3_c": crate["version"],
+            "zstd": str(zstd.resolve().name), "clang_flags": CPU}
+
+
+def build(folder):
+    sources = {str(f.relative_to(HERE)): sha(f) for f in sorted(HERE.rglob("*"))
+               if f.is_file() and f.suffix in (".rs", ".toml", ".lock", ".vel", ".cpp",
+                                               ".c", ".blood", ".py", ".tsv", ".bin")}
+    env = build_vela(folder)
+    shutil.copytree(HERE / "blood", folder / "blood")
+    subprocess.run(["blood", "build", "bench.bvr.suite.main", *BLOOD, "-o", folder / "bvr"],
+                   cwd=folder / "blood", check=True)
+    target = ROOT / ".build/bvr-rust"
+    subprocess.run(["cargo", "build", *CARGO, "--manifest-path", MANIFEST, "--target-dir", target],
+                   check=True)
+    shutil.copy2(target / "release/bvr-rust", folder / "rs")
+    env.update(source_sha256=sources, vela=read(ROOT / "vela", "--version"),
+               rust=read("rustc", "--version"), rustflags=os.environ["RUSTFLAGS"], cargo_flags=CARGO,
+               blood=read("blood", "--version"), blood_flags=BLOOD, blood_cpu=os.environ["BLOOD_CPU"],
+               clang=read("clang", "--version").splitlines()[0], macos=read("sw_vers", "-productVersion"),
+               hardware=read("sysctl", "-n", "machdep.cpu.brand_string"))
+    return env

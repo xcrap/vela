@@ -1,0 +1,124 @@
+import common
+import timer
+
+// Six words per input record: tag, three unsigned fields, offset and size.
+fn skew(h: u64) -> u64 {
+    p = h % 100
+    if p < 50 { return h & 127 }
+    if p < 75 { return 128 + ((h >> 8) & 0x3f7f) }
+    if p < 90 { return 16384 + ((h >> 8) & 0x0fff_ffff) }
+    return h & 0x00ff_ffff_ffff_ffff
+}
+
+fn generate(mut records: u64[], mut payload: u8[]) {
+    pos = 0
+    for i in 0..records.len / 6 {
+        h0 = common.mix(i * 3)
+        h1 = common.mix(i * 3 + 1)
+        h2 = common.mix(i * 3 + 2)
+        n = (h0 >> 56) & 15
+        r = 6 * i
+        records[r] = h0 & 31
+        records[r + 1] = skew(h0)
+        records[r + 2] = skew(h1)
+        records[r + 3] = skew(h2)
+        records[r + 4] = pos
+        records[r + 5] = n
+        for k in 0..n {
+            payload[pos + k] = ((h2 >> ((k & 7) * 8)) ^ k) & 255
+        }
+        pos = pos + n
+    }
+}
+
+fn pack(mut bytes: u8[], start: u64, value: u64) -> u64 {
+    at = start
+    x = value
+    while x >= 128 {
+        bytes[at] = (x & 127) | 128
+        x = x >> 7
+        at = at + 1
+    }
+    bytes[at] = x
+    return at + 1
+}
+
+struct Field {
+    value: u64
+    next: u64
+}
+
+fn unpack(bytes: u8[], at: u64, stop: u64) -> Field {
+    if at >= stop { fail("truncated varint") }
+    first = bytes[at]
+    if first < 128 { return Field(first, at + 1) }
+    value = first & 127
+    i = at + 1
+    shift = 7
+    while i < stop {
+        byte = bytes[i]
+        if shift == 63 {
+            if byte > 1 { fail("varint overflow") }
+        }
+        value = value | ((byte & 127) << shift)
+        if byte < 128 { return Field(value, i + 1) }
+        i = i + 1
+        shift = shift + 7
+    }
+    fail("truncated varint")
+    return Field(0, 0)
+}
+
+fn decode(bytes: u8[], stop: u64, count: u64) -> u64 {
+    h = common.fold(0xcbf29ce484222325, stop)
+    at = 0
+    for i in 0..count {
+        if at >= stop { fail("missing record") }
+        tag = bytes[at]
+        a = unpack(bytes, at + 1, stop)
+        b = unpack(bytes, a.next, stop)
+        c = unpack(bytes, b.next, stop)
+        size = unpack(bytes, c.next, stop)
+        n = size.value
+        at = size.next
+        if n > stop - at { fail("truncated record") }
+        signature = 0
+        if n > 0 { signature = bytes[at] ^ (bytes[at + n - 1] << 8) }
+        at = at + n
+        h = common.fold(h, tag ^ a.value ^ b.value ^ c.value ^ (n << 16) ^ signature)
+    }
+    return common.fold(h, at)
+}
+
+fn codec(records: u64[], payload: u8[]) -> u64 {
+    count = records.len / 6
+    // Same initial capacity as upstream. All writes are bounds checked.
+    bytes = heap(count * 20)
+    at = 0
+    for i in 0..count {
+        r = i * 6
+        bytes[at] = records[r]
+        at = pack(mut bytes, at + 1, records[r + 1])
+        at = pack(mut bytes, at, records[r + 2])
+        at = pack(mut bytes, at, records[r + 3])
+        start = records[r + 4]
+        n = records[r + 5]
+        at = pack(mut bytes, at, n)
+        for j in 0..n { bytes[at + j] = payload[start + j] }
+        at = at + n
+    }
+    return decode(bytes, at, count)
+}
+
+fn run(row: string) -> bool {
+    if row != "wire_varint_codec" { return false }
+    n = 250000
+    records = array(6 * n)
+    payload = heap(8 * n)
+    generate(mut records, mut payload)
+    for r in 0..timer.rounds() {
+        timer.begin()
+        timer.end(codec(records, payload))
+    }
+    return true
+}

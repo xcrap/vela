@@ -1,0 +1,21 @@
+fn mix(word: u64) -> u64 {
+    x = (word ^ (word >> 30)) * 0xbf58476d1ce4e5b9
+    y = (x ^ (x >> 27)) * 0x94d049bb133111eb
+    return y ^ (y >> 31)
+}
+
+fn fold(h: u64, x: u64) -> u64 {
+    return (h ^ x) * 0x100000001b3
+}
+
+fn absorb(h: u64, x: u64) -> u64 {
+    return mix(fold(h, x))
+}
+
+fn lcg(x: u64) -> u64 {
+    return x * 6364136223846793005 + 1442695040888963407
+}
+
+fn fill(mut data: u8[]) {
+    for i in 0..data.len { data[i] = mix(i) & 255 }
+}

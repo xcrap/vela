@@ -1,0 +1,32 @@
+/// EARLY PRE-ALPHA and UNAUDITED. Do not use in production.
+/// APIs will change.
+///
+/// TLS 1.3 (RFC 8446) and X.509 path validation (RFC 5280) for Blood, sans-I/O. This file is the
+/// vocabulary the package's other files share: code points, failures, configuration and the
+/// shells a caller holds. Nothing here hashes, encrypts or touches a socket, and a code point is
+/// written once, in the one `match` that owns it.
+namespace tls
+
+/// The SHA-2 a suite runs its transcript and key schedule on (RFC 8446 §B.4), and a signature
+/// its digest.
+@derive(Eq, Show, Copy)
+pub enum HashAlg { Sha256, Sha384, Sha512 }
+
+/// Digest bytes (FIPS 180-4 §1).
+pub fn HashAlg.len(h: HashAlg) -> u64 {
+    match h {
+        HashAlg.Sha256 => 32
+        HashAlg.Sha384 => 48
+        HashAlg.Sha512 => 64
+    }
+}
+
+/// The digest of `data` under `alg`, in one call, padded in place before wiping stack state.
+@inline
+pub fn hash_into(alg: HashAlg, data: [u8], mut out: [u8]) requires out.len == alg.len() {
+    match alg {
+        HashAlg.Sha256 => std.crypto.sha256_into(data, mut out)
+        HashAlg.Sha384 => std.crypto.sha384_into(data, mut out)
+        HashAlg.Sha512 => std.crypto.sha512_into(data, mut out)
+    }
+}

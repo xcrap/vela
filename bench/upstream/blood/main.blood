@@ -1,0 +1,45 @@
+namespace bvr
+
+// From anomalyco/blood v0.0.24, bench/bvr/suite.blood (see LICENSE and README.md).
+/// FNV-1a prime fold combiner.
+@overflow(wrap)
+pub fn fold(acc: u64, x: u64) -> u64 {
+    (acc ^ x) * 0x100000001b3
+}
+
+@export("blood_vec_sum_i64")
+@overflow(wrap)
+pub fn row_vec_sum(data: [u64], n: u64) -> u64 {
+    let s: u64 = 0;
+    for i: u64 in 0..n {
+        s = s + data[i]
+    }
+    s
+}
+
+@export("blood_u64_to_str")
+@overflow(wrap)
+pub fn row_u64_to_str(vals: [u64]) -> u64 {
+    let acc: u64 = 0;
+    for i: u64 in 0..vals.len {
+        let s: str = "";
+        s.push_u64(vals[i]);
+        acc = fold(acc, s.len);
+        let n: u64 = s.len;
+        if n > 0 {
+            let first: u8 = s.byte(0);
+            let last: u8 = s.byte(n - 1);
+            acc = fold(acc, first.to_u64() + last.to_u64())
+        }
+    }
+    acc
+}
+
+@export("blood_vec_index_write")
+pub fn row_std_vec_index_write(n: u64) -> u64 {
+    let v: std.Vec<u64> = std.Vec.filled<u64>(4096, 0);
+    for i: u64 in 0..n {
+        v[(i * 7) & 4095] = i
+    };
+    v[0] ^ v[4095]
+}

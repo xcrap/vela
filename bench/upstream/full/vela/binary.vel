@@ -1,0 +1,93 @@
+import timer
+import common
+
+// External codecs use the same validated inputs as the other two programs.
+extern fn digest256(input: u8[], mut output: u8[], mode: u64)
+extern fn loadFrame(mut dst: u8[]) -> u64
+extern fn decompress(src: u8[], size: u64, mut dst: u8[]) -> u64
+extern fn littleWord(src: u8[], at: u64) -> u64
+extern fn shortest(bits: u64, mut scratch: u8[]) -> u64
+extern fn parseFloat(scratch: u8[], count: u64) -> u64
+
+fn digest(src: u8[], sha: bool) -> u64 {
+    out = bytes(32)
+    if sha {
+        digest256(src, mut out, 1)
+        acc = 0xcbf29ce484222325
+        for i in 0..4 { acc = common.fold(acc, littleWord(out, i * 8)) }
+        return acc
+    }
+    digest256(src, mut out, 0)
+    acc = 0
+    for b in out { acc = acc * 257 + b }
+    return acc
+}
+
+fn unpack(src: u8[], size: u64, limit: u64) -> u64 {
+    decoded = heap(limit)
+    n = decompress(src, size, mut decoded)
+    if n == 0 { return 0 }
+    h = common.fold(0xcbf29ce484222325, n)
+    i = 0
+    while i + 8 <= n {
+        h = common.fold(h, littleWord(decoded, i))
+        i = i + 8
+    }
+    while i < n {
+        h = common.fold(h, decoded[i])
+        i = i + 1
+    }
+    return h
+}
+
+fn floating(i: u64) -> u64 {
+    h = common.mix(i + 0x9e3779b97f4a7c15)
+    kind = i & 3
+    sign = h & 0x8000000000000000
+    if kind == 0 { return sign | floatBits(f64(h % 1000001)) }
+    if kind == 1 {
+        scale = 10.0
+        for j in 0..((h >> 28) & 3) { scale = scale * 10.0 }
+        return sign | floatBits(f64(h % 100000000) / scale)
+    }
+    exp = 980 + (h >> 52) % 41
+    if kind == 3 { exp = 1040 + (h >> 52) % 51 }
+    return sign | (exp << 52) | (h & 0x000fffffffffffff)
+}
+
+fn roundtrip(values: u64[]) -> u64 {
+    scratch = bytes(64)
+    acc = 0xcbf29ce484222325
+    for bits in values {
+        n = shortest(bits, mut scratch)
+        acc = common.fold(acc, parseFloat(scratch, n))
+    }
+    return acc
+}
+
+fn run(row: string) -> bool {
+    if row == "blake3_16mb" || row == "sha256_16mb" {
+        src = heap(16777216)
+        common.fill(mut src)
+        sha = row == "sha256_16mb"
+        for r in 0..timer.rounds() {
+            timer.begin()
+            timer.end(digest(src, sha))
+        }
+    } else if row == "zstd_decompress" {
+        frame = heap(4194304)
+        size = loadFrame(mut frame)
+        for r in 0..timer.rounds() {
+            timer.begin()
+            timer.end(unpack(frame, size, 4194304 + 1024))
+        }
+    } else if row == "f64_parse_and_fmt" {
+        numbers = array(100000)
+        for i in 0..numbers.len { numbers[i] = floating(i) }
+        for r in 0..timer.rounds() {
+            timer.begin()
+            timer.end(roundtrip(numbers))
+        }
+    } else { return false }
+    return true
+}

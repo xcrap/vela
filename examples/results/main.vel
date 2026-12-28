@@ -1,0 +1,12 @@
+import catalog
+
+fn height(name: string) -> Result<u64> {
+    island = catalog.find(name)?
+    return success(island.height)
+}
+
+fn main() {
+    print(height("Pico")?)
+    missing = height("Atlantis")
+    if !missing.ok { print(missing.error) }
+}

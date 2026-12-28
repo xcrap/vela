@@ -1,0 +1,11 @@
+fn main() {
+    names = stringVector()
+    push(mut names, "Pico")
+    push(mut names, "Faial")
+    push(mut names, "São Jorge")
+
+    ordered = stringVector(names)
+    sort(mut ordered)
+    print(joinText(ordered, " · "))
+    print(pop(mut names))
+}

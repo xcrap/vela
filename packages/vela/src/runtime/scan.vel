@@ -1,0 +1,12 @@
+// A successful match ends just past its last digit.
+// Failure leaves the caller's byte offset unchanged.
+struct Integer {
+    value: i64
+    end: u64
+}
+
+// An entire decimal span must be valid and fit u64.
+struct Unsigned {
+    value: u64
+    ok: bool
+}

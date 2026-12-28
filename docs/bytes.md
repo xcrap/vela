@@ -1,0 +1,66 @@
+# Owned buffers and binary data
+
+A byte buffer can contain zeroes and arbitrary bytes. A string holds UTF-8 text without embedded NUL. Keep binary data in a buffer until you need a text representation.
+
+```vela
+import hex
+import scan
+
+fn packet() -> u8[] {
+    data = heap(4)
+    if !hex.decode("34320a00", mut data) { fail("bad packet") }
+    return move data
+}
+
+fn main() {
+    data = packet()
+    stop = scan.find(data, 0, "\n")
+    field = scan.unsigned(data, 0, stop)
+    if field.ok { print(field.value) }
+    print(hex.encode(data))
+}
+```
+
+This prints `42` and `34320a00`. Try the [buffer example](../examples/buffers/main.vel) for an allocation that depends on a parameter.
+
+## Transfer ownership
+
+- Declare `-> u8[]` for `heap(n)` and `-> u64[]` for `array(n)`. Return a fresh allocation directly, forward another function's owned return or write `return move data` for an owned local. The caller takes the allocation and length without copying.
+- Bind the result to a fresh name. The owner releases the allocation when leaving the scope, including on early return. A move invalidates the previous name.
+- Parameters are borrowed. A callee cannot return a borrowed parameter, a stack array or a buffer under iteration. A trusted [native adapter](native.md) can return owned bytes using the documented allocator contract.
+- Store binary data in records and typed results as an immutable `Blob`. Mutable buffer loans and [growable vectors](vectors.md) cannot escape into a field.
+
+## Owned binary fields
+
+```vela
+struct Packet {
+    status: u64
+    body: Blob
+}
+
+fn decode(data: u8[], count: u64) -> Result<Packet> {
+    body = snapshot(data, 0, count)?
+    return success(Packet(200, body))
+}
+```
+
+[Run the example](../examples/blobs.vel) with `./vela run examples/blobs.vel`. The output is `00ff41` then `2aff41`. Bytes need no UTF-8 conversion.
+
+- `freeze(data)` copies a whole byte buffer into an owned, immutable value. The original owner may refill its storage immediately.
+- `snapshot(data, start, count)` returns `Result<Blob>`. It copies only the requested bytes. An empty range at the end is valid. An invalid range returns an error before copying any bytes.
+- Assigning, passing or returning a Blob shares its storage by reference count. It can be a field or the payload of a checked result. A failed result carries an empty Blob and an error string.
+- Read a local with `.len`, indexing or iteration. Equality compares every byte, including embedded zeroes. A named Blob or a field can be passed directly as a shared `u8[]` argument, including to `net.write` and `hex.encode`.
+- `copy = thaw(packet.body)` allocates an independent mutable heap buffer. Vela rejects attempts to write through an immutable Blob. Mutable `u8[]` still uses the two-word buffer ABI. It cannot itself be a field or result payload.
+
+
+## Byte operations
+
+| Operation | Contract |
+| --- | --- |
+| `hex.encode(data)` | Returns two lowercase ASCII hex digits per byte. |
+| `hex.decode(text, mut out)` | Accepts either case. An odd length or wrong output size returns false and leaves the destination unchanged. With the correct length, an invalid digit clears the whole destination and returns false. |
+| `scan.find(data, start, needle)` | Returns the first matching byte offset at or after start. The needle is text. An empty needle matches a valid start. A miss or invalid start returns `data.len`. |
+| `scan.lineLengths(data)` | Returns an owned word array of lengths in bytes. LF separates lines. A trailing LF ends the last line. CR counts as data. Empty input produces zero lines. |
+| `scan.unsigned(data, start, stop)` | Returns a `scan.Unsigned` with `.ok` and `.value`. Every byte in the half-open range must be a decimal digit. An empty or invalid range, a nondigit or overflow produces false and zero. |
+
+Use `python3 packages/vela/tests/owned_buffers.py` and `python3 packages/vela/tests/byte_ops.py` for transfer, allocation, bounds, overflow and SIMD boundary tests.

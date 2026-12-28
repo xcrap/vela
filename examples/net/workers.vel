@@ -1,0 +1,24 @@
+import net
+
+fn handle(mut channel: Socket) {
+    buf = bytes(1)
+    ready = net.wait(mut channel, false, net.now() + 2000)
+    if !ready.ok { fail(ready.error) }
+    request = net.read(mut channel, mut buf, 0, 1)
+    if !request.ok || request.value != 1 { fail("missing request") }
+    buf[0] = buf[0] + 1
+    sent = net.write(mut channel, buf, 0, 1)
+    if !sent.ok || sent.value != 1 { fail("missing reply") }
+}
+
+fn main() {
+    task = net.socket()
+    net.spawn(mut task, handle)?
+    message = [41]
+    net.write(mut task, message, 0, 1)?
+    deadline = net.now() + 2000
+    net.wait(mut task, false, deadline)?
+    if net.read(mut task, mut message, 0, 1)? != 1 { fail("worker closed") }
+    print(message[0])
+    print(net.join(mut task, deadline)?)
+}

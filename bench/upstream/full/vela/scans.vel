@@ -1,0 +1,136 @@
+import common
+import codecs
+import keywords
+import timer
+import scan
+
+extern fn bytesEqual(a: u8[], b: u8[]) -> u64
+
+fn equal(a: u8[], b: u8[]) -> u64 {
+    if bytesEqual(a, b) == 1 { return common.fold(1, a.len) }
+    return 0
+}
+
+fn genText(mut data: u8[]) {
+    state = 12345
+    left = 0
+    for mut b in data {
+        state = common.lcg(state)
+        if left == 0 {
+            b = '\n'
+            left = 20 + (state >> 58)
+        } else {
+            b = 'a' + (state >> 60)
+            left = left - 1
+        }
+    }
+}
+
+fn lines(data: u8[]) -> u64 {
+    lengths = scan.lineLengths(data)
+    hash = lengths.len
+    for length in lengths { hash = common.fold(hash, length) }
+    return hash
+}
+
+fn genUtf8(mut data: u8[]) {
+    state = 0x3141592653589793
+    i = 0
+    while i + 16 <= data.len {
+        state = common.lcg(state)
+        r = state >> 32
+        for k in 0..12 { data[i + k] = 'a' + (r + 5 * k) % 26 }
+        if r % 3 == 0 {
+            data[i + 12] = 0xc3
+            data[i + 13] = 0xa0 + (r & 31)
+            data[i + 14] = 0xc3
+            data[i + 15] = 0xa0 + ((r >> 5) & 31)
+        } else if r % 3 == 1 {
+            data[i + 12] = 0xe4
+            data[i + 13] = 0xb8
+            data[i + 14] = 0x80 + (r & 31)
+            data[i + 15] = ' '
+        } else {
+            data[i + 12] = 0xf0
+            data[i + 13] = 0x9f
+            data[i + 14] = 0x98
+            data[i + 15] = 0x80 + (r & 31)
+        }
+        i = i + 16
+    }
+    while i < data.len {
+        data[i] = ' '
+        i = i + 1
+    }
+}
+
+fn genProbes(mut data: u8[], mut offsets: u64[]) {
+    prefix = "ok_prefix_"
+    tails = [0x80, 0xc0, 0xaf, 0xe0, 0x80, 0xaf, 0xed, 0xa0, 0x80,
+             0xf4, 0x90, 0x80, 0x80, 0xc3, 0xf0, 0x9f, 0x98, 0xff]
+    sizes = [1, 2, 3, 3, 4, 1, 3, 1]
+    i = 0
+    j = 0
+    for probe in 0..sizes.len {
+        for b in prefix {
+            data[i] = b
+            i = i + 1
+        }
+        for k in 0..sizes[probe] {
+            data[i] = tails[j]
+            i = i + 1
+            j = j + 1
+        }
+        offsets[probe + 1] = i
+    }
+}
+
+fn validate(data: u8[], probes: u8[], offsets: u64[]) -> u64 {
+    valid = 0
+    if scan.utf8(data, 0, data.len) { valid = data.len }
+    mask = 0
+    for i in 0..offsets.len - 1 {
+        if !scan.utf8(probes, offsets[i], offsets[i + 1]) {
+            mask = mask | (1 << i)
+        }
+    }
+    return common.fold(common.fold(0xcbf29ce484222325, valid), mask)
+}
+
+fn run(row: string) -> bool {
+    if row == "bytes_eq" {
+        a = heap(8388608)
+        b = heap(8388608)
+        common.fill(mut a)
+        common.fill(mut b)
+        for r in 0..timer.rounds() {
+            timer.begin()
+            timer.end(equal(a, b))
+        }
+    } else if row == "str_split_lines" {
+        data = heap(4194304)
+        genText(mut data)
+        for r in 0..timer.rounds() {
+            timer.begin()
+            timer.end(lines(data))
+        }
+    } else if row == "utf8_validate_16mb" {
+        data = heap(16777216)
+        genUtf8(mut data)
+        probes = bytes(98)
+        offsets = array(9)
+        genProbes(mut probes, mut offsets)
+        for r in 0..timer.rounds() {
+            timer.begin()
+            timer.end(validate(data, probes, offsets))
+        }
+    } else if row == "bytes_find_any" {
+        data = heap(8388608)
+        keywords.generate(mut data)
+        for r in 0..timer.rounds() {
+            timer.begin()
+            timer.end(keywords.findAny(data))
+        }
+    } else { return codecs.run(row) }
+    return true
+}

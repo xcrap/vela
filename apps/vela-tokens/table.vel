@@ -1,0 +1,171 @@
+import controls
+import paint
+import rollup
+import usage
+import report
+import json
+
+fn sortTitle(ui: dict) -> string {
+    mode = controls.sortMode(ui)
+    s = "tokens"
+    if mode == 2 { s = "cost" }
+    if mode == 3 { s = "date" }
+    if mode == 4 { s = "messages" }
+    if ui["reverse"] == 1 { return s + " ↑" }
+    return s + " ↓"
+}
+
+fn columns(width: u64, label: string, key: string, stats: dict, tokens: string, price: string) -> string {
+    reserved = 25
+    if width >= 62 { reserved = reserved + 9 }
+    if width >= 80 { reserved = reserved + 18 }
+    if width >= 104 { reserved = reserved + 20 }
+    head = key == ""
+    cells = paint.fit(label, width - reserved, false)
+    if width >= 62 {
+        value = "Msgs"
+        if !head { value = paint.number(stats["#" + key]) }
+        cells = cells + paint.fit(value, 9, true)
+    }
+    if width >= 80 {
+        a = "Input"
+        b = "Output"
+        if !head {
+            a = paint.number(stats[key + " input"])
+            b = paint.number(stats[key + " output"])
+        }
+        cells = cells + paint.fit(a, 9, true) + paint.fit(b, 9, true)
+    }
+    if width >= 104 {
+        a = "Cache R"
+        b = "Cache W"
+        if !head {
+            a = paint.number(stats[key + " read"])
+            b = paint.number(stats[key + " write"] + stats[key + " hour"])
+        }
+        cells = cells + paint.fit(a, 10, true) + paint.fit(b, 10, true)
+    }
+    return cells + paint.fit(tokens, 10, true) + paint.fit(price, 12, true)
+}
+
+fn detail(key: string, stats: dict, amount: u64, ui: dict) -> string {
+    n = usage.counts(stats, key)
+    money = report.money(stats["$" + key], false)
+    extra = ""
+    if stats["?" + key] > 0 {
+        if stats["+" + key] > 0 { money = money + "*" }
+        else { money = "unpriced" }
+        prefix = "!" + key + "|"
+        line = 16
+        for i in 0..stats.len {
+            entry = keyAt(stats, i)
+            if line < ui["height"] - 1 && json.wordEnd(entry, 0, prefix) > 0 {
+                name = usage.part(entry, prefix.len, entry.len)
+                extra = extra + paint.line(line) + paint.amber() + "   Missing rate    " +
+                    paint.fit(name, ui["width"] - 20, false) + paint.reset()
+                line = line + 1
+            }
+        }
+    }
+    return paint.line(7) + paint.ink(ui) + "   " + paint.fit(key, ui["width"] - 4, false) + paint.reset() +
+        paint.line(9) + "   Messages        " + report.grouped(stats["#" + key]) +
+        paint.line(10) + "   Input           " + report.grouped(n.input) +
+        paint.line(11) + "   Output          " + report.grouped(n.output) +
+        paint.line(12) + "   Cache reads     " + report.grouped(n.read) +
+        paint.line(13) + "   Cache writes    " + report.grouped(n.write + n.hour) +
+        paint.line(14) + "   Total tokens    " + report.grouped(amount) +
+        paint.line(15) + "   Estimated cost  " + money + extra
+}
+
+fn leaders(ui: dict, stats: dict, rows: dict, ids: u64[], start: u64) -> string {
+    cursor = ui["cursor"]
+    page = ui["page"]
+    first = cursor / page * page
+    width = ui["width"]
+    result = ""
+    for i in first..paint.min(first + page, rows.len) {
+        key = keyAt(rows, ids[i])
+        value = rows[key]
+        total = stats["tokens"]
+        if controls.sortMode(ui) == 2 && stats["?"] == 0 && stats["$"] > 0 {
+            value = stats["$" + key]
+            total = stats["$"]
+        }
+        percent = (paint.share(value, total, 10000) + 5) / 10
+        label = text(percent / 10) + "." + text(percent % 10) + "%"
+        money = paint.cost(stats, key)
+        bar = paint.min(32, width / 4)
+        filled = paint.share(value, total, bar)
+        focus = paint.ink(ui) + "  ● "
+        if i == cursor { focus = paint.selected(ui) + "  › " }
+        row = start + 1 + (i - first) * 2
+        result = result + paint.line(row) + focus + paint.fit(key, width - bar - 26, false) + paint.reset() +
+            " " + paint.ink(ui) + paint.repeat("█", filled) + paint.dim() + paint.repeat("░", bar - filled) +
+            paint.reset() + paint.fit(label, 7, true) + paint.green() + paint.fit(money, 12, true)
+        n = usage.counts(stats, key)
+        counts = "Total " + paint.number(rows[key]) + "   In " + paint.number(n.input) + "   Out " + paint.number(n.output)
+        if width >= 70 {
+            counts = counts + "   Cache R " + paint.number(n.read) + "   W " + paint.number(n.write + n.hour)
+        }
+        result = result + paint.line(row + 1) + paint.dim() + "    " + counts + paint.reset()
+    }
+    return result
+}
+
+fn draw(mut ui: dict, rows: dict, stats: dict, start: u64) -> string {
+    ids = array(rows.len)
+    mode = controls.sortMode(ui)
+    if mode == 2 && stats["?"] != 0 && ui["sort"] == 0 { mode = 1 }
+    rollup.order(rows, stats, mode, ui["reverse"] != 0, mut ids)
+    w = ui["width"]
+    title = controls.tab(ui["tab"])
+    if ui["tab"] == 0 || ui["tab"] == 2 {
+        title = "Client / Model"
+        if ui["merge"] == 1 { title = "Model" }
+    }
+    if ui["tab"] == 1 { title = "Usage by client" }
+    if ui["tab"] == 3 { title = "Daily" }
+    if ui["tab"] == 4 { title = "Hour (local)" }
+    if ui["tab"] == 5 { title = "Month" }
+    overview = ui["tab"] == 0 && ui["height"] >= 21
+    page = ui["height"] - start - 3
+    if overview {
+        page = (ui["height"] - start - 2) / 2
+        title = "Models by"
+    }
+    ui["page"] = page
+    ui["count"] = rows.len
+    if rows.len == 0 {
+        ui["cursor"] = 0
+        message = "No matching usage. Press s to check sources."
+        if ui["loading"] != 0 { message = "Reading local usage..." }
+        return paint.line(start + 1) + paint.dim() + "  " + message + paint.reset()
+    }
+    if ui["cursor"] >= rows.len { ui["cursor"] = rows.len - 1 }
+    cursor = ui["cursor"]
+    current = keyAt(rows, ids[cursor])
+    if ui["popup"] == 3 { return detail(current, stats, rows[current], ui) }
+    direction = sortTitle(ui)
+    if mode == 1 && controls.sortMode(ui) == 2 { direction = "tokens ↓" }
+    heading = paint.line(start) + "  " + paint.ink(ui) + title + paint.reset() + paint.dim() +
+         " " + direction + "   " + text(cursor + 1) + "/" + text(rows.len)
+    if ui["editing"] == 1 || ui["typed"] > 0 {
+        heading = heading + paint.amber() + "    /" + controls.query(ui)
+        if ui["editing"] == 1 { heading = heading + "_" }
+    }
+    if overview {
+        return heading + leaders(ui, stats, rows, ids, start)
+    }
+    body = heading + paint.line(start + 1) + paint.dim() + "  " +
+        columns(w, "Name", "", stats, "Tokens", "Est. USD") + paint.reset()
+    first = cursor / page * page
+    for i in first..paint.min(first + page, rows.len) {
+        key = keyAt(rows, ids[i])
+        money = paint.cost(stats, key)
+        cells = columns(w, key, key, stats, paint.number(rows[key]), money)
+        body = body + paint.line(start + 2 + i - first)
+        if cursor == i { body = body + paint.selected(ui) + "› " + cells + " " + paint.reset() }
+        else { body = body + "  " + cells }
+    }
+    return body
+}

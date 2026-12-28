@@ -1,0 +1,44 @@
+#!/bin/sh
+# Native AArch64 GNU/Linux driver. The C runtime is linked into each executable.
+set -eu
+root=$1
+shift
+build=$root/.build
+src=$root/packages/vela/src
+driver=$build/vela-linux
+mkdir -p "$build"
+for source in "$src"/*.rs "$src"/*/*.rs "$src"/*.s "$src"/vela.h "$src"/runtime/*.vel "$root"/packages/vela-*/src/*.vel "$0"; do
+    if [ ! -x "$driver" ] || [ "$source" -nt "$driver" ]; then
+        stage=$(mktemp -d "$build/linux.XXXXXXXX")
+        trap 'rm -rf "$stage"' EXIT
+        cc -x assembler-with-cpp -D_vela_scan_word=vela_scan_word -D_vela_scan_trivia=vela_scan_trivia \
+            -c "$src/scan.s" -o "$stage/scan.o"
+        rustc --edition 2021 -O -C "link-arg=$stage/scan.o" -C link-arg=-Wl,-z,noexecstack \
+            "$src/main.rs" -o "$stage/driver"
+        mv "$stage/driver" "$driver"
+        rm -rf "$stage"
+        trap - EXIT
+        break
+    fi
+done
+case "${1-}" in
+    test)
+        echo "Linux ARM64 integration tests"
+        for test in network workers reactor; do
+            path=$root/packages/vela/tests/$test.py
+            if [ -f "$path" ]; then python3 "$path"; fi
+        done
+        python3 "$root/packages/vela-web/native/test_http.py"
+        "$root/vela" web test "$root/packages/vela-web/example" --native
+        exec "$root/vela" web test "$root/packages/vela-web/example" --native --workers 4
+        ;;
+    verify|bench)
+        echo "The comparative benchmark harness currently requires Apple Silicon macOS." >&2
+        exit 1 ;;
+    tokens)
+        shift
+        exec "$driver" run "$root/apps/vela-tokens/report.vel" -- "$@" ;;
+    web) shift; exec python3 "$root/packages/vela-web/cli.py" "$@" ;;
+    agent) shift; exec python3 "$root/tools/agent.py" "$@" ;;
+    *) exec "$driver" "$@" ;;
+esac

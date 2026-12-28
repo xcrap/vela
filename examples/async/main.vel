@@ -1,0 +1,57 @@
+import net
+import routes
+
+fn sendPart(mut peer: Socket, start: u64, stop: u64, deadline: u64) -> Result<u64> {
+    message = routes.request()
+    data = bytes(256)
+    for i in start..stop { data[i] = message[i] }
+    offset = start
+    while offset < stop {
+        net.wait(mut peer, true, deadline)?
+        offset = offset + net.write(mut peer, data, offset, stop - offset)?
+    }
+    return success(offset)
+}
+
+fn checkReply(mut peer: Socket, deadline: u64) -> Result<u64> {
+    reply = routes.response()
+    data = bytes(256)
+    offset = 0
+    while offset < reply.len {
+        net.wait(mut peer, false, deadline)?
+        n = net.read(mut peer, mut data, offset, reply.len - offset)?
+        if n == 0 { return failure("truncated HTTP response") }
+        for i in offset..offset + n {
+            if data[i] != reply[i] { return failure("incorrect HTTP response") }
+        }
+        offset = offset + n
+    }
+    return success(offset)
+}
+
+fn main() {
+    q = net.reactor()
+    listener = net.socket()
+    net.listen(mut listener, "127.0.0.1", 0)?
+    port = net.port(listener)?
+    deadline = net.now() + 5000
+    net.schedule(mut q, mut listener, 0, false, deadline, 0, routes.incoming)?
+
+    request = routes.request()
+    slow = net.socket()
+    net.connect(mut slow, "127.0.0.1", port)?
+    sendPart(mut slow, 0, 8, deadline)?
+    net.step(mut q, deadline)?
+    net.step(mut q, deadline)?
+
+    // The second client receives its reply while the first is still sending.
+    fast = net.socket()
+    net.connect(mut fast, "127.0.0.1", port)?
+    sendPart(mut fast, 0, request.len, deadline)?
+    while net.pending(q) > 1 { net.step(mut q, deadline)? }
+    checkReply(mut fast, deadline)?
+
+    sendPart(mut slow, 8, request.len, deadline)?
+    while net.pending(q) > 0 { net.step(mut q, deadline)? }
+    checkReply(mut slow, deadline)?
+}

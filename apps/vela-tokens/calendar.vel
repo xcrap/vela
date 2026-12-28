@@ -1,0 +1,40 @@
+// Dates are local calendar days. A month beginning in March puts leap day
+// at the end of the year, so day differences also work across DST changes.
+fn serial(date: u64) -> u64 {
+    year = date / 10000
+    month = date / 100 % 100
+    day = date % 100
+    if year < 1 || month == 0 || month > 12 || day == 0 || day > 31 { return 0 }
+    if month < 3 {
+        year = year - 1
+        month = month + 12
+    }
+    return year * 365 + year / 4 - year / 100 + year / 400 + (153 * (month - 3) + 2) / 5 + day
+}
+
+fn weekday(number: u64) -> string {
+    if number == 0 { return "Mon" }
+    if number == 2 { return "Wed" }
+    if number == 4 { return "Fri" }
+    if number == 6 { return "Sun" }
+    return "   "
+}
+
+fn rangeName(ui: dict) -> string {
+    if ui["range"] == 1 { return "Today" }
+    if ui["range"] == 2 { return "7 days" }
+    if ui["range"] == 3 { return "30 days" }
+    if ui["range"] == 4 { return "365 days" }
+    return "All time"
+}
+
+fn within(hour: u64, ui: dict) -> bool {
+    if ui["range"] == 0 { return true }
+    date = serial(hour / 10000)
+    if date == 0 || date > ui["today"] { return false }
+    ago = ui["today"] - date
+    if ui["range"] == 1 { return ago == 0 }
+    if ui["range"] == 2 { return ago < 7 }
+    if ui["range"] == 3 { return ago < 30 }
+    return ago < 365
+}

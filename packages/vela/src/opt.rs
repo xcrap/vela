@@ -1,0 +1,256 @@
+// Optimizations work on typed instructions and have no knowledge of source names.
+use crate::ir::{Inst::*, Op::*, Val::*, *};
+use std::collections::{BTreeMap, BTreeSet};
+
+mod bytes;
+mod small_calls;
+pub use small_calls::small_calls;
+mod pairs;
+mod fixed;
+pub use fixed::fixed_rows;
+mod word_loops;
+pub use bytes::{byte_span, progression};
+pub use word_loops::{rows, sweep, word_zip};
+mod collections;
+mod dictionaries;
+pub use dictionaries::word_sum;
+mod vectors;
+pub use collections::{buffer_sum, overwrite_period};
+pub use vectors::{cache_append, reserve_append, vector_range};
+mod loops;
+pub use loops::{batch_affine, byte_count, sum_cycles, unroll_induction};
+
+fn fresh(next: &mut usize) -> usize {
+    let x = *next;
+    *next += 1;
+    x
+}
+
+// Small, side-effect-free diamonds can use conditional selects. Never speculate a
+// call, memory access, division guard, or anything else that might trap.
+pub fn select_diamond(
+    code: &mut Vec<Inst>,
+    branch: usize,
+    split: usize,
+    limit: R,
+    regs: &mut usize,
+) -> bool {
+    let Some(&Branch(op, x, y, _)) = code.get(branch) else {
+        return false;
+    };
+    if code.len() - branch > 18 || split < branch + 2 {
+        return false;
+    }
+    let mut arms = [BTreeMap::new(), BTreeMap::new()];
+    let mut output = Vec::new();
+    let mut next = *regs;
+    for (arm, ins) in arms
+        .iter_mut()
+        .zip([&code[branch + 1..split - 1], &code[split + 1..]])
+    {
+        for inst in ins {
+            let resolve = |v: Val| match v {
+                Reg(r) => *arm.get(&r).unwrap_or(&v),
+                _ => v,
+            };
+            let (r, value) = match *inst {
+                Copy(r, a) => (r, resolve(a)),
+                Bin(r, o, a, b) => {
+                    let t = fresh(&mut next);
+                    output.push(Bin(t, o, resolve(a), resolve(b)));
+                    (r, Reg(t))
+                }
+                _ => return false,
+            };
+            arm.insert(r, value);
+        }
+    }
+    let written: BTreeSet<_> = arms
+        .iter()
+        .flat_map(|m| m.keys().copied())
+        .filter(|&r| r < limit)
+        .collect();
+    let mut copies = vec![];
+    for r in written {
+        let v = Reg(r);
+        let a = *arms[0].get(&r).unwrap_or(&v);
+        let b = *arms[1].get(&r).unwrap_or(&v);
+        let dst = fresh(&mut next);
+        output.push(Select(dst, op.invert(), x, y, a, b));
+        copies.push(Copy(r, Reg(dst)));
+    }
+    *regs = next;
+    code.truncate(branch);
+    code.extend(output);
+    code.extend(copies);
+    true
+}
+
+// A register seen exactly twice at a definition/use pair cannot have other
+// readers or writers. Only combine adjacent operations, preserving order.
+pub fn combine(code: &mut Vec<Inst>, regs: usize) {
+    collections::increments(code, regs);
+    let mut count = vec![0usize; regs];
+    for ins in code.iter() {
+        ins.visit(|r| count[r] += 1)
+    }
+    dictionaries::forward_keys(code, &count);
+    let mut out = Vec::with_capacity(code.len());
+    for inst in code.drain(..) {
+        // A conditional replacement and independent increment can both
+        // select on the original comparison. Increment first only if it
+        // cannot change the comparison or the copied value.
+        if let ([.., Branch(c, x, y, skip), Copy(d, v), Bin(n, Add, Reg(old), Imm(1))], Mark(end)) =
+            (out.as_slice(), &inst)
+        {
+            if skip == end && n == old && n != d && ![*x, *y, *v].contains(&Reg(*n)) {
+                let inc = SelectInc(*n, *c, *x, *y, Reg(*n), Reg(*n));
+                let choose = Select(*d, *c, *x, *y, Reg(*d), *v);
+                out.truncate(out.len() - 3);
+                out.extend([inc, choose]);
+            }
+        }
+        // A branch over one wrapping counter increment has no observable
+        // effects besides the updated counter. Keep the label intact for
+        // other predecessors. Checked loads or extra updates never match.
+        if let ([.., Branch(op, x, y, skip), Bin(r, Add, Reg(old), Imm(1))], Mark(end)) =
+            (out.as_slice(), &inst)
+        {
+            if skip == end && r == old {
+                let update = SelectInc(*r, *op, *x, *y, Reg(*r), Reg(*r));
+                out.truncate(out.len() - 2);
+                out.push(update);
+            }
+        }
+        let merged = match (out.last(), &inst) {
+            (Some(Bin(r, Add, a, Imm(1))), Select(d, op, x, y, t, f))
+                if count[*r] == 2 && *f == Reg(*r) =>
+            {
+                Some(SelectInc(*d, *op, *x, *y, *t, *a))
+            }
+            (Some(Bin(r, Add, a, Imm(1))), Select(d, op, x, y, t, f))
+                if count[*r] == 2 && *t == Reg(*r) =>
+            {
+                Some(SelectInc(*d, op.invert(), *x, *y, *f, *a))
+            }
+            // Preserve a shifted add for a following conditional increment.
+            (Some(Bin(_, Mul, _, Imm(k))), Bin(_, Add, _, Imm(1)))
+                if *k >= 3 && (k - 1).is_power_of_two() =>
+            {
+                None
+            }
+            (Some(Bin(r, Mul, a, b)), Bin(d, Add, c, e)) if count[*r] == 2 && *c == Reg(*r) => {
+                Some(Madd(*d, *a, *b, *e))
+            }
+            (Some(Bin(r, Mul, a, b)), Bin(d, Add, c, e)) if count[*r] == 2 && *e == Reg(*r) => {
+                Some(Madd(*d, *a, *b, *c))
+            }
+            (Some(SelectInc(r, o, x, y, t, f)), Copy(d, Reg(s))) if r == s && count[*r] == 2 => {
+                Some(SelectInc(*d, *o, *x, *y, *t, *f))
+            }
+            (Some(Select(r, o, x, y, t, f)), Copy(d, Reg(s))) if r == s && count[*r] == 2 => {
+                Some(Select(*d, *o, *x, *y, *t, *f))
+            }
+            _ => None,
+        };
+        if let Some(new) = merged {
+            out.pop();
+            out.push(new)
+        } else {
+            out.push(inst)
+        }
+    }
+    *code = out;
+}
+
+// An immutable local initialized with a literal prefix plus an unsigned
+// integer needs at most prefix.len + 20 payload bytes. Allocate a private
+// scratch slot only when *every* use is a non-escaping read or a release.
+// References passed to ordinary functions, reassigned, copied, packaged
+// into a return value, or captured by a record keep the heap representation.
+pub fn local_text(code: &mut Vec<Inst>, regs: &mut usize, storage: &mut usize) {
+    let mut uses = vec![Vec::<usize>::new(); *regs];
+    let mut literals = BTreeMap::new();
+    for (i, op) in code.iter().enumerate() {
+        op.visit(|r| uses[r].push(i));
+        if let Literal(r, text) = op {
+            literals.insert(*r, text.len());
+        }
+    }
+    let mut edits = BTreeMap::new();
+    for (i, pair) in code.windows(2).enumerate() {
+        let [Call(Some(result), name, args), Copy(local, Reg(src))] = pair else {
+            continue;
+        };
+        if result != src || uses[*result].len() != 2 {
+            continue;
+        }
+        let size = match (name.as_str(), args.as_slice()) {
+            ("vx_text", [_]) => 0,
+            ("vx_append_num", [Reg(prefix), _]) => match literals.get(prefix) {
+                Some(&n) => n,
+                None => continue,
+            },
+            _ => continue,
+        };
+        let offset = storage.next_multiple_of(8);
+        let required = offset + 16 + size + 20 + 1;
+        if required > 16384
+            || !uses[*local].iter().all(|&user| {
+                if user == i + 1 {
+                    return true;
+                }
+                match &code[user] {
+                    Length(d, Reg(s)) | Load(d, Reg(s), _) => d != local && s == local,
+                    Call(d, name, _) => {
+                        *d != Some(*local)
+                            && matches!(
+                                name.as_str(),
+                                "puts"
+                                    | "vx_contains"
+                                    | "vx_equal"
+                                    | "vx_dict_get"
+                                    | "vx_dict_has"
+                                    | "vx_dict_set"
+                                    | "vx_release"
+                                    | "vx_concat"
+                                    | "vx_append_num"
+                            )
+                    }
+                    _ => false,
+                }
+            })
+        {
+            continue;
+        }
+        edits.insert(i, Some((offset, fresh(regs))));
+        *storage = required;
+        for &idx in &uses[*local] {
+            if matches!(&code[idx],Call(_,name,_) if name=="vx_release") {
+                edits.insert(idx, None);
+            }
+        }
+    }
+    if edits.is_empty() {
+        return;
+    }
+    let mut out = Vec::new();
+    for (i, mut op) in code.drain(..).enumerate() {
+        match edits.get(&i).copied() {
+            Some(None) => continue,
+            Some(Some((offset, r))) => {
+                out.push(Address(r, offset));
+                if let Call(_, name, args) = &mut op {
+                    if name == "vx_text" {
+                        args.insert(0, Imm(0))
+                    }
+                    *name = "vx_format_into".into();
+                    args.push(Reg(r));
+                }
+            }
+            None => {}
+        }
+        out.push(op)
+    }
+    *code = out;
+}

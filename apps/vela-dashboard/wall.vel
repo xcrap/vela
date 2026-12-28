@@ -1,0 +1,56 @@
+import json
+import ui
+
+// Elapsed times have their own units and sample design. Keep them separate
+// from the CPU comparisons and their statistical verdicts.
+fn columns() -> ui.Html {
+    head = ui.column(ui.label("Workload"))
+    head = ui.join(head, ui.column(ui.label("Relative wall time")))
+    head = ui.join(head, ui.column(ui.key("Vela", "green")))
+    head = ui.join(head, ui.column(ui.key("Blood", "red")))
+    return ui.join(head, ui.column(ui.key("Rust", "blue")))
+}
+
+fn reading(name: string, vela: string, blood: string, rust: string, maximum: string) -> ui.Html {
+    bars = ui.bar("Vela", vela, maximum, "green")
+    bars = ui.join(bars, ui.bar("Blood", blood, maximum, "red"))
+    bars = ui.join(bars, ui.bar("Rust", rust, maximum, "blue"))
+    cells = ui.cell("Relative wall time", bars)
+    cells = ui.join(cells, ui.measure("Vela", vela, "green"))
+    cells = ui.join(cells, ui.measure("Blood", blood, "red"))
+    cells = ui.join(cells, ui.measure("Rust", rust, "blue"))
+    return ui.row(name, cells, false)
+}
+
+fn section(data: string, title: string) -> Result {
+    count = json.get(data, "size")?
+    rounds = json.get(data, "rounds")?
+    samples = json.get(data, "samples")?
+    revision = json.get(data, "revision")?
+    rows = ui.empty()
+    i = 0
+    while text(i) != count {
+        entry = json.get(data, text(i))?
+        name = json.get(entry, "name")?
+        vela = json.get(entry, "vela")?
+        blood = json.get(entry, "blood")?
+        rust = json.get(entry, "rust")?
+        maximum = json.get(entry, "maximum")?
+        rows = ui.join(rows, reading(name, vela, blood, rust, maximum))
+        i = i + 1
+    }
+    caption = "Descriptive timings only. These rows do not count toward CPU verdicts. " +
+        "Each process measured " + samples + " calls after setup. We show the median of those process medians. " +
+        "Shorter bars are faster within a row."
+    orders = rounds + " measurement orders per workload."
+    if rounds == "1" { orders = "One measurement order per workload." }
+    lowest = json.get(data, "lowest")
+    if lowest.ok {
+        orders = orders + " Vela had the lowest median on " + lowest.value + " of " + count + " workloads."
+    }
+    lead = ui.paragraph("Blood revision " + revision + " · " + count + " matching checksums · " +
+        orders + " Vela uses native C and C++ helpers for some operations.")
+    table = ui.table("Median wall time in milliseconds", caption, columns(), rows, "")
+    block = ui.details(title + " · all " + count + " workloads · wall time", ui.join(lead, table))
+    return success(block.markup)
+}

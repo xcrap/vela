@@ -1,0 +1,29 @@
+namespace textstat
+
+@overflow(wrap)
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 1 {
+            std.sys.Stdio.eprintln("usage: textstat PATH")
+            return 1
+        }
+        let data = std.sys.Fs.read_text(args[0])?
+        if data.contains("\x00") {
+            std.sys.Stdio.eprintln("expected text without NUL bytes")
+            return 1
+        }
+        let lines: u64 = 0
+        let words: u64 = 0
+        let inside = false
+        for i in 0..data.len() {
+            let b = data.byte(i)
+            if b == 10 { lines = lines + 1 }
+            let word = !(b == 32 || (b >= 9 && b <= 13))
+            if word && !inside { words = words + 1 }
+            inside = word
+        }
+        std.sys.Stdio.write_out("lines ${lines}\nwords ${words}\nbytes ${data.len()}\n")?
+        0
+    }
+}

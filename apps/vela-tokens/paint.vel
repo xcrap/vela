@@ -1,0 +1,122 @@
+import terminal
+import usage
+import decimal
+import report
+import controls
+
+fn min(a: u64, b: u64) -> u64 {
+    if a < b { return a }
+    return b
+}
+
+fn repeat(s: string, count: u64) -> string {
+    chunk = s
+    n = count
+    result = ""
+    while n > 0 {
+        if n % 2 == 1 { result = result + chunk }
+        n = n / 2
+        if n != 0 { chunk = chunk + chunk }
+    }
+    return result
+}
+
+fn code(s: string) -> string { return terminal.escape() + "[" + s }
+fn reset() -> string { return code("0m") }
+fn dim() -> string { return code("38;5;245m") }
+fn bold() -> string { return code("1m") }
+fn amber() -> string { return code("38;5;221m") }
+fn green() -> string { return code("38;5;114m") }
+fn accent(ui: dict) -> string {
+    if ui["palette"] == 1 { return "141" }
+    if ui["palette"] == 2 { return "114" }
+    if ui["palette"] == 3 { return "215" }
+    return "81"
+}
+fn ink(ui: dict) -> string { return code("1;38;5;" + accent(ui) + "m") }
+fn selected(ui: dict) -> string { return code("1;38;5;16;48;5;" + accent(ui) + "m") }
+fn line(n: u64) -> string { return code(text(n) + ";1H") + reset() + code("2K") }
+fn rule(w: u64) -> string { return dim() + repeat("─", w) + reset() }
+
+fn fit(s: string, width: u64, right: bool) -> string {
+    if s.len > width {
+        if width < 2 { return "" }
+        return usage.part(s, 0, width - 1) + "~"
+    }
+    return report.pad(s, width, right)
+}
+
+fn scaled(n: u64, scale: u64, unit: string) -> string {
+    whole = text(n / scale)
+    digit = n % scale / (scale / 10)
+    if digit == 0 || n / scale >= 100 { return whole + unit }
+    return whole + "." + text(digit) + unit
+}
+
+fn number(n: u64) -> string {
+    if n >= 1000000000000 { return scaled(n, 1000000000000, "T") }
+    if n >= 1000000000 { return scaled(n, 1000000000, "B") }
+    if n >= 1000000 { return scaled(n, 1000000, "M") }
+    if n >= 1000 { return scaled(n, 1000, "K") }
+    return text(n)
+}
+
+fn dollars(micros: u64) -> string {
+    if micros == 0 { return "$0.00" }
+    if micros < 10000 { return "$" + decimal.usd(micros) }
+    if micros >= 1000000000000 { return "$" + number(micros / 1000000) }
+    cents = micros / 10000
+    if micros % 10000 >= 5000 { cents = cents + 1 }
+    digits = text(100 + cents % 100)
+    return "$" + report.grouped(cents / 100) + "." + usage.part(digits, 1, 3)
+}
+
+fn cost(stats: dict, key: string) -> string {
+    if stats["?" + key] != 0 {
+        if stats["+" + key] > 0 { return dollars(stats["$" + key]) + "*" }
+        return "unpriced"
+    }
+    return dollars(stats["$" + key])
+}
+
+fn share(value: u64, total: u64, width: u64) -> u64 {
+    if total == 0 || value == 0 { return 0 }
+    if value >= total { return width }
+    return u64(f64(value) / f64(total) * f64(width))
+}
+
+fn tabs(ui: dict) -> string {
+    w = ui["width"]
+    labels = " "
+    span = min(10, (w - 6) / 10)
+    if w >= 85 { span = 10 }
+    first = 0
+    if ui["tab"] >= span { first = ui["tab"] - span + 1 }
+    if first > 0 { labels = labels + dim() + "‹ " + reset() }
+    for i in first..first + span {
+        title = controls.tab(i)
+        if ui["tab"] == i {
+            labels = labels + selected(ui) + " " + title + " " + reset()
+        } else { labels = labels + " " + title + " " }
+    }
+    if first + span < 10 { labels = labels + dim() + " ›" + reset() }
+    return labels
+}
+
+fn header(ui: dict, stats: dict) -> string {
+    w = ui["width"]
+    right = "OFFLINE"
+    if ui["loading"] != 0 { right = "SCANNING" }
+    if ui["auto"] == 1 { right = right + "  /  AUTO" }
+    head = line(1) + ink(ui) + "  VELA " + reset() + bold() + "TOKENS  " +
+        dim() + repeat("─", w - right.len - 19) + " " + right + reset()
+    money = cost(stats, "")
+    summary = ink(ui) + number(stats["tokens"]) + reset() + " tokens"
+    if w >= 70 {
+        summary = ink(ui) + report.grouped(stats["tokens"]) + reset() + " tokens" +
+            dim() + "   /   " + reset() + report.grouped(stats["messages"]) + " messages"
+    }
+    if w >= 92 { summary = summary + dim() + "   /   " + reset() + text(stats["models"]) + " models" }
+    return head + line(2) + tabs(ui) + line(3) + rule(w) + line(4) + "  " +
+        bold() + green() + money + reset() + dim() + "   /   " + reset() + summary
+}

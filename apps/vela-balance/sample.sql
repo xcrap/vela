@@ -1,0 +1,2 @@
+CREATE TABLE ledger(cents INTEGER NOT NULL);
+INSERT INTO ledger VALUES (2000), (-1350), (-799), (99);

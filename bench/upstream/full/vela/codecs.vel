@@ -1,0 +1,79 @@
+import common
+import timer
+import scan
+import hex
+
+// Store each decimal as a separate span in a contiguous byte arena. The
+// generator and offsets are outside the measured unsigned parsing loop.
+fn decimals(mut data: u8[], mut offsets: u64[]) {
+    powers = array(20)
+    powers[0] = 1
+    for d in 1..powers.len { powers[d] = powers[d - 1] * 10 }
+    pos = 0
+    for i in 0..offsets.len - 1 {
+        digits = 1 + common.mix(i ^ 0x9e3779b97f4a7c15) % 19
+        low = powers[digits - 1]
+        number = text(low + common.mix(i) % (powers[digits] - low))
+        for b in number {
+            data[pos] = b
+            pos = pos + 1
+        }
+        offsets[i + 1] = pos
+    }
+}
+
+fn parse(data: u8[], offsets: u64[]) -> u64 {
+    sum = 0
+    for i in 1..offsets.len {
+        number = scan.unsigned(data, offsets[i - 1], offsets[i])
+        if number.ok { sum = sum + number.value }
+    }
+    return sum
+}
+
+fn hexEncode(raw: u8[]) -> u64 {
+    encoded = hex.encode(raw)
+    acc = encoded.len
+    i = 0
+    while i < encoded.len {
+        acc = common.fold(acc, encoded[i])
+        i = i + 97
+    }
+    return acc
+}
+
+fn hexDecode(encoded: string) -> u64 {
+    out = heap(encoded.len / 2)
+    if !hex.decode(encoded, mut out) { return 0 }
+    sum = out.len
+    for b in out { sum = sum + b }
+    return sum
+}
+
+fn run(row: string) -> bool {
+    if row == "str_to_u64" {
+        data = heap(19 * 200000)
+        offsets = array(200001)
+        decimals(mut data, mut offsets)
+        for r in 0..timer.rounds() {
+            timer.begin()
+            timer.end(parse(data, offsets))
+        }
+    } else if row == "hex_encode" || row == "hex_decode" {
+        raw = heap(2097152)
+        common.fill(mut raw)
+        if row == "hex_encode" {
+            for r in 0..timer.rounds() {
+                timer.begin()
+                timer.end(hexEncode(raw))
+            }
+        } else {
+            encoded = hex.encode(raw)
+            for r in 0..timer.rounds() {
+                timer.begin()
+                timer.end(hexDecode(encoded))
+            }
+        }
+    } else { return false }
+    return true
+}

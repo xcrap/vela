@@ -1,0 +1,53 @@
+// Gemini CLI writes complete message snapshots to JSONL. Earlier versions
+// kept the same messages together in a JSON array under "messages".
+import usage
+import json
+
+fn message(doc: string, mut seen: dict, mut groups: dict, mut totals: dict) {
+    if usage.label(doc, "type") != "gemini" { return }
+    tokens = usage.field(doc, "tokens")
+    if tokens == "" || tokens == "null" { return }
+    input = usage.count(tokens, "input")
+    output = usage.count(tokens, "output")
+    cached = usage.count(tokens, "cached")
+    thoughts = usage.count(tokens, "thoughts")
+    tool = usage.count(tokens, "tool")
+    if cached > input || input == usage.invalid() || output == usage.invalid() ||
+        tool == usage.invalid() || thoughts == usage.invalid() { return }
+    n = usage.Counts(input - cached + tool, output + thoughts, cached, 0, 0)
+    if usage.size(n) == 0 { return }
+    group = "gemini " + usage.model(usage.label(doc, "model"))
+    id = usage.label(doc, "id")
+    if id != "" {
+        n = usage.observe(mut seen, id, n)
+        if usage.size(n) == 0 { return }
+        if !hasKey(seen, id) {
+            totals[group] = totals[group] + 1
+            seen[id] = 1
+        }
+    } else {
+        totals[group] = totals[group] + 1
+    }
+    usage.record(mut groups, mut totals, group, n)
+}
+
+fn scan(data: string, lines: bool, mut seen: dict, mut groups: dict, mut totals: dict) {
+    doc = data
+    i = 0
+    if !lines {
+        doc = usage.field(data, "messages")
+        if doc.len < 2 || doc[0] != 91 { return }
+        i = 1
+    }
+    i = json.skip(doc, i)
+    while i < doc.len && doc[i] != 93 {
+        end = json.next(doc, i)
+        if end == 0 { return }
+        if doc[i] == 123 {
+            item = usage.part(doc, i, end)
+            if contains(item, "\"tokens\"") { message(item, mut seen, mut groups, mut totals) }
+        }
+        i = json.skip(doc, end)
+        if i < doc.len && doc[i] == 44 { i = json.skip(doc, i + 1) }
+    }
+}

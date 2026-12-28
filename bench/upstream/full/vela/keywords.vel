@@ -1,0 +1,88 @@
+import common
+import scan
+
+fn keyword(index: u64) -> string {
+    if index == 0 { return "struct" }
+    if index == 1 { return "enum" }
+    if index == 2 { return "trait" }
+    if index == 3 { return "service" }
+    if index == 4 { return "layer" }
+    if index == 5 { return "impl" }
+    if index == 6 { return "const" }
+    if index == 7 { return "namespace" }
+    if index == 8 { return "match" }
+    if index == 9 { return "while" }
+    if index == 10 { return "return" }
+    if index == 11 { return "break" }
+    if index == 12 { return "continue" }
+    if index == 13 { return "fails" }
+    if index == 14 { return "needs" }
+    return "provide"
+}
+
+fn token(index: u64) -> string {
+    if index < 16 { return keyword(index) }
+    if index < 40 { return "alpha_" }
+    if index < 64 { return "value_x" }
+    if index < 88 { return "node_id" }
+    if index < 104 { return "compute_hash" }
+    if index < 116 { return "u64" }
+    return "0x1a2b"
+}
+
+// As in gen_blood_source, separate every tenth token with a newline,
+// truncating the final token or separator to the requested byte count.
+fn generate(mut data: u8[]) {
+    seed = 0xfeedfacecafebeef
+    i = 0
+    column = 0
+    while i < data.len {
+        seed = common.lcg(seed)
+        r = seed >> 32
+        index = r % 128
+        part = token(index)
+        for b in part {
+            if i == data.len { return }
+            data[i] = b
+            i = i + 1
+        }
+        if i == data.len { return }
+        if index >= 16 && index < 64 {
+            if index < 40 {
+                data[i] = '0' + (r & 7)
+            } else {
+                data[i] = 'a' + ((r >> 3) & 7)
+            }
+            i = i + 1
+        }
+        if i == data.len { return }
+        column = column + 1
+        if column == 10 {
+            data[i] = '\n'
+            column = 0
+        } else {
+            data[i] = ' '
+        }
+        i = i + 1
+    }
+}
+
+// One full search per needle. The 16-needle pass repeats the first eight.
+fn search(src: u8[], n: u64, hash: u64) -> u64 {
+    count = 0
+    sum = 0
+    for id in 0..n {
+        needle = keyword(id)
+        pos = scan.find(src, 0, needle)
+        while pos < src.len {
+            count = count + 1
+            sum = sum + common.mix((pos << 8) | id)
+            pos = scan.find(src, pos + needle.len, needle)
+        }
+    }
+    return common.fold(common.fold(hash, count), sum)
+}
+
+fn findAny(src: u8[]) -> u64 {
+    return search(src, 16, search(src, 8, 0xcbf29ce484222325))
+}

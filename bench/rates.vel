@@ -1,0 +1,5 @@
+// Service fee in cents with a minimum and a rounded-up percentage.
+fn fee(amount: u64) -> u64 {
+    if amount < 4000 { return 100 }
+    return (amount * 3 + 99) / 100
+}

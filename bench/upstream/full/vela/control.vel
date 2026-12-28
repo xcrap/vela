@@ -1,0 +1,90 @@
+import common
+import timer
+
+// Explicit tagged values carry three distinct failures through eight frames.
+struct Outcome {
+    error: u64
+    value: u64
+}
+
+fn step(depth: u64, x: u64, trigger: bool, tag: u64) -> Outcome {
+    if depth == 0 {
+        if trigger {
+            if tag % 3 == 0 { return Outcome(1, tag) }
+            if tag % 3 == 1 { return Outcome(2, tag + 1) }
+            return Outcome(3, x)
+        }
+        return Outcome(0, (x ^ 0x9e3779b97f4a7c15) * 0xbf58476d1ce4e5b9)
+    }
+    pre = (x + depth * 0x517cc1b7) ^ (x >> 13)
+    inner = step(depth - 1, pre, trigger, tag)
+    if inner.error != 0 { return inner }
+    return Outcome(0, (inner.value ^ pre) + depth * 0x100000001b3)
+}
+
+fn propagate(n: u64) -> u64 {
+    depth = timer.opaque(8)
+    acc = 0xcbf29ce484222325
+    for i in 0..n {
+        result = step(depth, i * 0x9e3779b97f4a7c15 + 17, i % 50 == 0, i)
+        acc = common.fold(acc, result.value ^ (result.error * 0x1111))
+    }
+    return acc
+}
+
+// Captured parameters become ordinary arguments in the fused filter/map/fold.
+fn pipeline(xs: u64[], threshold: u64, factor: u64, salt: u64) -> u64 {
+    acc = 0xcbf29ce484222325
+    for x in xs {
+        if (x & 65535) >= threshold {
+            acc = common.fold(acc, (x * factor) ^ salt)
+        }
+    }
+    return acc
+}
+
+struct Scorer {
+    bias: u64
+    mask: u64
+}
+
+fn dispatch(n: u64, seed: u64, scorer: Scorer) -> u64 {
+    h = seed
+    for i in 0..n {
+        x = i + (h >> 33)
+        t = (h ^ (x * scorer.bias)) + 0x517cc1b727220a95
+        h = ((t ^ (t >> 27)) * 0x94d049bb133111eb) ^ scorer.mask
+    }
+    return h
+}
+
+fn score(n: u64) -> u64 {
+    seed = timer.opaque(0xcbf29ce484222325)
+    if timer.opaque(0) == 0 {
+        return dispatch(n, seed, Scorer(0x9e3779b97f4a7c15, 0))
+    }
+    return dispatch(n, seed, Scorer(0xbf58476d1ce4e5b9, 0x123456789abcdef0))
+}
+
+fn run(row: string) -> bool {
+    if row == "closure_hof_chain" {
+        xs = array(500000)
+        for i in 0..xs.len { xs[i] = common.mix(i + 0x517cc1b7) }
+        for r in 0..timer.rounds() {
+            timer.begin()
+            timer.end(pipeline(xs, timer.opaque(16384), timer.opaque(0x9e3779b97f4a7c15),
+                timer.opaque(0xbf58476d1ce4e5b9)))
+        }
+    } else if row == "fails_propagate" {
+        for r in 0..timer.rounds() {
+            timer.begin()
+            timer.end(propagate(200000))
+        }
+    } else if row == "service_dispatch" {
+        for r in 0..timer.rounds() {
+            timer.begin()
+            timer.end(score(timer.opaque(2000000)))
+        }
+    } else { return false }
+    return true
+}

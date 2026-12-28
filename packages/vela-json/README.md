@@ -1,0 +1,59 @@
+# JSON
+
+Use `import json` for the [Vela API](src/json.vel). The [native scanner](src/scan.c) accepts NUL-free UTF-8, validates escapes and surrogate pairs and limits nesting to 128 containers. It checks up to 16 ordinary string bytes at a time on Apple Silicon. Repeated keys keep their first position and final value. Use `?` to propagate failures.
+
+## Look up multiple fields
+
+```vela
+import json
+
+fn main() {
+    doc = readFile(arg(1))?
+    fields = dict()
+    json.index(doc, mut fields)?
+    name = json.stringAt(doc, fields["name"])?
+    version = json.stringAt(doc, fields["version"])?
+    print(name + "@" + version)
+}
+```
+
+`index` validates an entire object once, replaces the dictionary with the byte offsets of its direct members and returns the input on success. A failure empties the dictionary. Nested values are validated without building a tree. Keep the same immutable document when using its offsets. A missing key reads as zero, which `stringAt` rejects. A positive offset must point to a quoted string for `stringAt` to decode it. Use `slice(doc, start, json.next(doc, start))?` for a raw value after checking that `start` is nonzero.
+
+## Walk an array of objects
+
+`object(doc, start, mut fields)` reads a single object after optional whitespace. It replaces the dictionary with offsets of all direct members. `project(doc, start, mut fields)` reuses the existing keys and sets absent offsets to zero. Both return the byte after the closing brace, or zero on failure. A failed projection resets every offset. Neither operation checks bytes following the object. Validate the entire input once with `parse` or `index` before iterating. See the [token export reader](../../apps/vela-tokens/main.vel) for an example.
+
+## Single lookups
+
+`parse` validates the entire input. `get` reads a field as text, `getString` requires a string, `raw` preserves a field’s JSON encoding, `at` selects an array element and `quote` encodes a string. Each single lookup validates its entire document. See the [usage app](../../examples/usage/main.vel).
+
+Run `python3 packages/vela-json/tests/json_api.py` from the workspace root.
+
+## Project rows in one pass
+
+```vela
+import json
+
+fn main() {
+    doc = readFile(arg(1))?
+    fields = dict()
+    fields["name"] = 0
+    fields["city"] = 0
+    offsets = array(200)
+    result = json.rows(doc, "people", mut fields, mut offsets)
+    if result == 0 { fail("expected up to 100 people") }
+    for i in 0..result - 1 {
+        print(json.stringAt(doc, offsets[2 * i])?)
+    }
+}
+```
+
+`rows` validates the complete top-level object. The last matching key must hold an array of objects. Select at least one field. The output contains one source byte offset per field in dictionary insertion order, row by row. A missing field has offset zero. The dictionary retains its keys and resets values to zero. A successful call returns the number of rows **plus one**, including one for an empty array. A malformed document, wrong shape or insufficient output space returns zero. This API lets [Tokens](../../apps/vela-tokens/main.vel) avoid reparsing the whole entries array.
+
+## Traverse a source-backed document
+
+`count = json.events(doc, mut tape)` validates one complete document and emits events in preorder. Allocate `tape = array(doc.len + 1)` for the worst case or use a smaller caller-defined bound. Invalid input or insufficient space returns zero. The first `2 * count` words are meaningful after success. Each pair is a descriptor and the original source byte offset. Keep the document available for any subsequent reads.
+
+- `descriptor & 255` gives the tag. A container uses `'['` or `'{'`, a key uses `'k'`, a string uses `'"'`, a number uses `'0'` and literals use `'n'`, `'t'` or `'f'`.
+- `descriptor >> 8` gives the number of direct elements or members for a container, decoded UTF-8 byte length for a string or key, original token length for a number, and zero for a literal.
+- A container precedes its children. Each object key immediately precedes its value. This traversal emits every key occurrence in source order, including duplicates. The dictionary APIs above retain the final value instead.

@@ -1,0 +1,31 @@
+// Sieve of Eratosthenes. A byte is 1 when the number is composite.
+fn mark(mut composite: u8[]) {
+    p = 2
+    while p * p < composite.len {
+        if composite[p] == 0 {
+            multiple = p * p
+            while multiple < composite.len {
+                composite[multiple] = 1
+                multiple = multiple + p
+            }
+        }
+        p = p + 1
+    }
+}
+
+fn countPrimes(composite: u8[]) -> u64 {
+    count = 0
+    for n in 2..composite.len {
+        if composite[n] == 0 {
+            count = count + 1
+        }
+    }
+    return count
+}
+
+fn main() {
+    table = bytes(10_000)
+    mark(mut table)
+    print("Primes below 10,000")
+    print(countPrimes(table))
+}

@@ -1,0 +1,161 @@
+import common
+import timer
+
+fn bitset(a: u64[], b: u64[]) -> u64 {
+    n = a.len
+    if b.len < n { n = b.len }
+    c = array(n)
+    for i in 0..n { c[i] = a[i] & b[i] }
+    total = 0
+    for word in c { total = total + popcount(word) }
+    return total
+}
+
+fn prepare(mut a: u64[], mut b: u64[], bits: u64) {
+    for i in 0..bits {
+        mask = 1 << (i & 63)
+        j = i >> 6
+        if (common.mix(i) & 1) == 0 { a[j] = a[j] | mask }
+        if (common.mix(i + 999) & 1) == 0 { b[j] = b[j] | mask }
+    }
+}
+
+// Seven consecutive IEEE 754 words per body: position, velocity, mass.
+// Preserve the exact operation order in the original five-body simulation.
+fn init(mut bodies: u64[]) {
+    pi = 3.141592653589793
+    solar = 4.0 * pi * pi
+    days = 365.24
+    bodies[6] = floatBits(solar)
+
+    bodies[7] = floatBits(4.841431442464721)
+    bodies[8] = floatBits(-1.1603200440274284)
+    bodies[9] = floatBits(-0.10362204447112311)
+    bodies[10] = floatBits(0.001660076642744037 * days)
+    bodies[11] = floatBits(0.007699011184197404 * days)
+    bodies[12] = floatBits(-6.90460016972063e-5 * days)
+    bodies[13] = floatBits(0.0009547919384243266 * solar)
+
+    bodies[14] = floatBits(8.34336671824458)
+    bodies[15] = floatBits(4.124798564124305)
+    bodies[16] = floatBits(-0.4035234171143214)
+    bodies[17] = floatBits(-0.002767425107268624 * days)
+    bodies[18] = floatBits(0.004998528012349172 * days)
+    bodies[19] = floatBits(2.3041729757376393e-5 * days)
+    bodies[20] = floatBits(0.0002858859806661308 * solar)
+
+    bodies[21] = floatBits(12.894369562139131)
+    bodies[22] = floatBits(-15.111151401698631)
+    bodies[23] = floatBits(-0.22330757889265573)
+    bodies[24] = floatBits(0.002964601375647616 * days)
+    bodies[25] = floatBits(0.0023784717395948095 * days)
+    bodies[26] = floatBits(-2.9658956854023756e-5 * days)
+    bodies[27] = floatBits(4.366244043351563e-5 * solar)
+
+    bodies[28] = floatBits(15.379697114850917)
+    bodies[29] = floatBits(-25.919314609987964)
+    bodies[30] = floatBits(0.17925877295037118)
+    bodies[31] = floatBits(0.0026806777249038932 * days)
+    bodies[32] = floatBits(0.001628241700382423 * days)
+    bodies[33] = floatBits(-9.515922545197159e-5 * days)
+    bodies[34] = floatBits(5.1513890204661145e-5 * solar)
+
+    px = 0.0
+    py = 0.0
+    pz = 0.0
+    for i in 0..5 {
+        a = i * 7
+        mass = fromBits(bodies[a + 6])
+        px = px + fromBits(bodies[a + 3]) * mass
+        py = py + fromBits(bodies[a + 4]) * mass
+        pz = pz + fromBits(bodies[a + 5]) * mass
+    }
+    bodies[3] = floatBits(-px / solar)
+    bodies[4] = floatBits(-py / solar)
+    bodies[5] = floatBits(-pz / solar)
+}
+
+fn energy(bodies: u64[]) -> f64 {
+    e = 0.0
+    for i in 0..5 {
+        a = i * 7
+        vx = fromBits(bodies[a + 3])
+        vy = fromBits(bodies[a + 4])
+        vz = fromBits(bodies[a + 5])
+        mass = fromBits(bodies[a + 6])
+        e = e + 0.5 * mass * (vx * vx + vy * vy + vz * vz)
+        for j in i + 1..5 {
+            b = j * 7
+            dx = fromBits(bodies[a]) - fromBits(bodies[b])
+            dy = fromBits(bodies[a + 1]) - fromBits(bodies[b + 1])
+            dz = fromBits(bodies[a + 2]) - fromBits(bodies[b + 2])
+            dist = sqrt(dx * dx + dy * dy + dz * dz)
+            e = e - mass * fromBits(bodies[b + 6]) / dist
+        }
+    }
+    return e
+}
+
+fn advance(mut bodies: u64[]) {
+    dt = 0.01
+    for i in 0..5 {
+        a = i * 7
+        x = fromBits(bodies[a])
+        y = fromBits(bodies[a + 1])
+        z = fromBits(bodies[a + 2])
+        vx = fromBits(bodies[a + 3])
+        vy = fromBits(bodies[a + 4])
+        vz = fromBits(bodies[a + 5])
+        mi = fromBits(bodies[a + 6])
+        for j in i + 1..5 {
+            b = j * 7
+            dx = x - fromBits(bodies[b])
+            dy = y - fromBits(bodies[b + 1])
+            dz = z - fromBits(bodies[b + 2])
+            d2 = dx * dx + dy * dy + dz * dz
+            mag = dt / (d2 * sqrt(d2))
+            mj = fromBits(bodies[b + 6])
+            vx = vx - dx * mj * mag
+            vy = vy - dy * mj * mag
+            vz = vz - dz * mj * mag
+            bodies[b + 3] = floatBits(fromBits(bodies[b + 3]) + dx * mi * mag)
+            bodies[b + 4] = floatBits(fromBits(bodies[b + 4]) + dy * mi * mag)
+            bodies[b + 5] = floatBits(fromBits(bodies[b + 5]) + dz * mi * mag)
+        }
+        bodies[a + 3] = floatBits(vx)
+        bodies[a + 4] = floatBits(vy)
+        bodies[a + 5] = floatBits(vz)
+        // No subsequent pair in this step can reference body i.
+        bodies[a] = floatBits(x + dt * vx)
+        bodies[a + 1] = floatBits(y + dt * vy)
+        bodies[a + 2] = floatBits(z + dt * vz)
+    }
+}
+
+fn nbody(steps: u64) -> u64 {
+    bodies = array(35)
+    init(mut bodies)
+    start = energy(bodies)
+    for i in 0..steps { advance(mut bodies) }
+    return common.fold(floatBits(start), floatBits(energy(bodies)))
+}
+
+fn run(row: string) -> bool {
+    if row == "nbody" {
+        for r in 0..timer.rounds() {
+            timer.begin()
+            timer.end(nbody(timer.opaque(2000000)))
+        }
+    } else if row == "bitset_and" {
+        bits = 10000000
+        n = (bits + 63) / 64
+        a = array(n)
+        b = array(n)
+        prepare(mut a, mut b, bits)
+        for r in 0..timer.rounds() {
+            timer.begin()
+            timer.end(bitset(a, b))
+        }
+    } else { return false }
+    return true
+}

@@ -1,0 +1,209 @@
+"""Loopback HTTP, process channels and cooperative cancellation."""
+from pathlib import Path
+import json
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from native_case import NativeCase, VELA
+
+
+HANDLER = """fn handle(mut q: Reactor, mut s: Socket, mut data: u8[], mut state: u64[],
+                    key: u64, event: u64) -> u64"""
+ARGS = "fn(mut Reactor, mut Socket, mut u8[], mut u64[], u64, u64) -> u64"
+
+
+class Reactor(NativeCase):
+    def program(self, body, main, extra=""):
+        src = f"import net\n{extra}\n{HANDLER} {{\n{body}\n}}\nfn main() {{\n{main}\n}}\n"
+        return self.run_cmd(self.build(src)).stdout
+
+    def test_fragmented_http(self):
+        src = VELA.parent / "examples/async/main.vel"
+        self.assertEqual(self.run_cmd(VELA, "run", src).stdout, "served 2\nserved 1\n")
+        index = json.loads(self.run_cmd(VELA, "map", src, "--json").stdout)
+        symbols = {s["name"]: s for s in index["symbols"]}
+        self.assertEqual(symbols["routes.incoming"]["callers"], ["main"])
+        self.assertEqual(symbols["routes.health"]["callers"], ["routes.incoming"])
+        self.assertIn("mut q: Reactor", symbols["routes.health"]["signature"])
+        self.assertIn("net.schedule", symbols["routes.incoming"]["builtins"])
+
+    def test_worker_results(self):
+        src = VELA.parent / "examples/async/jobs.vel"
+        self.assertEqual(self.run_cmd(VELA, "run", src).stdout, "42\n42\n")
+
+    def test_deadlines_move_and_forwarding(self):
+        out = self.program("""
+            print(event == net.timer())
+            print(data.len)
+            print(state.len)
+            return net.done()
+        """, """
+            a = net.reactor()
+            deadline = net.now() + 10
+            arm(mut a, handle, deadline)?
+            q = move a
+            print(net.step(mut q, deadline)?)
+            print(net.pending(q))
+            empty = net.step(mut q, deadline)
+            print(empty.error)
+        """, f"""
+            fn arm(mut q: Reactor, handler: {ARGS}, end: u64) -> Result<u64> {{
+                return net.at(mut q, 0xffffffffffffffff, end, handler)
+            }}
+        """)
+        self.assertEqual(out, "true\n0\n8\n18446744073709551615\n0\nempty reactor\n")
+
+    def test_task_fairness_and_persistent_storage(self):
+        out = self.program("""
+            if event == net.timer() { return net.done() }
+            if event != net.writable() { fail("unexpected event") }
+            if state[7] == 0 {
+                if data[7] != 0 { fail("dirty task buffer") }
+                state[7] = key
+                data[7] = key
+                return net.writable()
+            }
+            if state[7] != key || data[7] != key { fail("lost task state") }
+            return net.done()
+        """, """
+            q = net.reactor()
+            end = net.now() + 5000
+            s = net.socket()
+            for i in 1..4 {
+                net.bind(mut s, "127.0.0.1", 0)?
+                net.schedule(mut q, mut s, i, true, end, 8, handle)?
+            }
+            net.at(mut q, 4, net.now(), handle)?
+            while net.pending(q) > 0 { print(net.step(mut q, end)?) }
+        """)
+        self.assertEqual(out, "1\n2\n3\n4\n1\n2\n3\n")
+
+    def test_registration_is_transactional(self):
+        out = self.program("""
+            print(event == net.expired())
+            return net.readable()
+        """, """
+            q = net.reactor()
+            s = net.socket()
+            bad = net.schedule(mut q, mut s, 0, false, 0, 0, handle)
+            print(bad.error)
+            net.bind(mut s, "127.0.0.1", 0)?
+            port = net.port(s)?
+            net.at(mut q, 0, 0, handle)?
+            duplicate = net.schedule(mut q, mut s, 0, false, 0, 0, handle)
+            print(duplicate.error)
+            large = net.schedule(mut q, mut s, 1, false, 0, 0xffffffffffffffff, handle)
+            print(large.error)
+            print(net.port(s)? == port)
+            net.schedule(mut q, mut s, 1, false, 0, 0, handle)?
+            reset = net.port(s)
+            print(reset.error)
+            net.abort(mut q, 0)?
+            print(net.step(mut q, 0)?)
+            print(net.pending(q))
+            net.bind(mut s, "127.0.0.1", port)?
+        """)
+        self.assertEqual(out, "invalid socket state\nduplicate task\ntask buffer limit\n"
+                              "true\ninvalid socket state\ntrue\n1\n0\n")
+
+    def test_cancel_during_step_and_reentrant_calls(self):
+        out = self.program("""
+            again = net.step(mut q, 0)
+            print(again.error)
+            bad = net.abort(mut q, key)
+            print(bad.error)
+            cancelled = net.abort(mut q, 2)
+            print(cancelled.value)
+            return net.done()
+        """, """
+            q = net.reactor()
+            net.at(mut q, 1, 0, handle)?
+            net.at(mut q, 2, 0, handle)?
+            net.step(mut q, 0)?
+            missing = net.abort(mut q, 2)
+            print(missing.error)
+            print(net.pending(q))
+        """)
+        self.assertEqual(out, "reactor already running\nreturn net.done() to stop this task\n"
+                              "2\nunknown task\n0\n")
+
+    def test_limit_timeout_and_invalid_action(self):
+        out = self.program("""
+            return 888
+        """, """
+            q = net.reactor()
+            end = 0xffffffffffffffff
+            for i in 0..256 { net.at(mut q, i, end, handle)? }
+            full = net.at(mut q, 256, end, handle)
+            print(full.error)
+            expired = net.step(mut q, net.now())
+            print(expired.error)
+            print(net.pending(q))
+            for i in 0..256 { net.abort(mut q, i)? }
+            s = net.socket()
+            net.bind(mut s, "127.0.0.1", 0)?
+            net.schedule(mut q, mut s, 0, true, end, 0, handle)?
+            bad = net.step(mut q, net.now() + 5000)
+            print(bad.error)
+            print(net.pending(q))
+        """)
+        self.assertEqual(out, "task limit\ntimeout\n256\ninvalid task action\n0\n")
+
+    def test_error_path_releases_descriptors(self):
+        out = self.program("return net.done()", """
+            for i in 0..1024 {
+                result = attempt()
+                if result.error != "timeout" { fail(result.error) }
+            }
+        """, """
+            fn attempt() -> Result<u64> {
+                q = net.reactor()
+                s = net.socket()
+                net.bind(mut s, "127.0.0.1", 0)?
+                net.schedule(mut q, mut s, 1, false, 0xffffffffffffffff, 1024, handle)?
+                return net.step(mut q, net.now())
+            }
+        """)
+        self.assertEqual(out, "")
+
+    def test_worker_cancel_reclaims_slots(self):
+        out = self.program("""
+            fail("cancelled callback ran")
+            return net.done()
+        """, """
+            q = net.reactor()
+            s = net.socket()
+            for i in 0..18 {
+                net.spawn(mut s, child)?
+                net.schedule(mut q, mut s, i, false, net.now() + 5000, 0, handle)?
+                net.abort(mut q, i)?
+            }
+            print(net.pending(q))
+        """, """
+            fn child(mut s: Socket) { r = net.wait(mut s, false, net.now() + 5000) }
+        """)
+        self.assertEqual(out, "0\n")
+
+    def test_checked_loans_and_callbacks(self):
+        for body, code in [
+            ("fn f() -> Reactor { return net.reactor() }", "reactor_escape"),
+            ("fn f() { net.reactor() }", "reactor_owner"),
+            ("fn f(q: Reactor) { r = net.step(mut q, 0) }", "read_only"),
+            ("fn f(q: Reactor) { other = q }", "buffer_copy"),
+            ("fn f(q: Reactor) { other = move q }", "move_scope"),
+            ("fn f(mut q: Reactor) { r = net.step(q, 0) }", "borrow_mode"),
+            ("fn f(mut q: Reactor) { r = net.pending(mut q) }", "borrow_mode"),
+            ("fn f(q: Socket) { r = net.pending(q) }", "type_mismatch"),
+            ("fn f(q: Reactor) { r = net.port(q) }", "type_mismatch"),
+            ("fn f(mut q: Reactor) { r = net.at(mut q, 1, 0, f) }", "type_mismatch"),
+            ("fn f(mut q: Reactor, other: Reactor) { f(mut q, q) }", "borrow_conflict"),
+        ]:
+            with self.subTest(body=body):
+                (self.base / "x.vel").write_text(f"import net\n{body}\n")
+                result = self.run_cmd(VELA, "check", "x.vel", "--json", status=1)
+                self.assertEqual(json.loads(result.stdout)["code"], code)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

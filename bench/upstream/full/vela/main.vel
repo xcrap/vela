@@ -1,0 +1,28 @@
+import timer
+import compute
+import control
+import vectors
+import strings
+import binary
+import maps
+import numerics
+import churn
+import documents
+import scans
+
+fn main() {
+    row = arg(1)
+    if !compute.run(row) &&
+       !control.run(row) &&
+       !vectors.run(row) &&
+       !strings.run(row) &&
+       !binary.run(row) &&
+       !maps.run(row) &&
+       !numerics.run(row) &&
+       !churn.run(row) &&
+       !documents.run(row) &&
+       !scans.run(row) {
+        fail("unknown BVR workload")
+    }
+    timer.finish(row)
+}

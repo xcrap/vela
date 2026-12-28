@@ -1,0 +1,112 @@
+import paint
+import calendar
+import table
+import charts
+import controls
+import rollup
+import terminal
+import prices
+
+fn sources(ui: dict) -> string {
+    body = paint.line(6) + paint.ink(ui) + "   Sources" + paint.reset()
+    for i in 0..4 {
+        name = controls.client(i)
+        mark = "[ ] "
+        if ui[name] == 1 { mark = "[x] " }
+        if ui[name] == 0 { mark = " -  " }
+        body = body + paint.line(8 + i) + "   "
+        if ui["focus"] == i { body = body + paint.selected(ui) }
+        body = body + " " + text(i + 1) + "   " + mark + paint.fit(name, 14, false)
+        if ui[name] == 0 { body = body + " excluded by -c " }
+        body = body + paint.reset()
+    }
+    return body + paint.line(13) + "   ↑↓ select   Enter toggle   Esc close"
+}
+
+fn help(ui: dict) -> string {
+    return paint.line(6) + paint.ink(ui) + "   Keyboard shortcuts" + paint.reset() +
+        paint.line(7) + "   Tab / ← →     Change view     1–9, 0 jump" +
+        paint.line(8) + "   ↑ ↓ / j k     Select row      Enter inspect" +
+        paint.line(9) + "   t c d m       Tokens, cost, date, messages" +
+        paint.line(10) + "   s / g         Sources / combine models" +
+        paint.line(11) + "   /             Search          Esc clear" +
+        paint.line(12) + "   r / R         Refresh / auto every 60s" +
+        paint.line(13) + "   p / w         Palette / date range" +
+        paint.line(14) + "   ? / q         Close help / quit"
+}
+
+fn footer(ui: dict, data: dict, stats: dict, source: string) -> string {
+    h = ui["height"]
+    w = ui["width"]
+    keys = "  Tab views   s sources   ? help   q quit"
+    if w >= 80 { keys = "  ←→ views   ↑↓ select   Enter details   s sources   r refresh   ? help   q quit" }
+    if w >= 111 { keys = "  ←→/Tab views   ↑↓ select   Enter details   d/t/c sort   s sources   / find   r refresh   ? help   q quit" }
+    status = "Ready  /  " + calendar.rangeName(ui) + "  /  " + text(ui["files"]) + " files  /  " + source
+    if ui["cached"] != 0 { status = status + "   /   " + text(ui["cached"]) + " cached" }
+    if ui["loading"] != 0 {
+        status = "Finding sessions..."
+        if ui["stage"] <= 3 {
+            status = "Scanning " + controls.client(ui["stage"]) + "  " + text(ui["done"]) + "/" +
+                text(ui["total"]) + " files  " + paint.number(ui["bytes"] + terminal.fileBytes()) + "B"
+        }
+        status = status + "  " + text((terminal.millis() - ui["began"]) / 1000) + "s"
+    }
+    if data["unreadable"] > 0 { status = text(data["unreadable"]) + " unreadable  /  " + status }
+    if stats["?"] == 1 { status = "* subtotal, 1 missing rate   /   " + status }
+    if stats["?"] > 1 { status = "* subtotal, " + text(stats["?"]) + " missing rates   /   " + status }
+    if ui["editing"] == 1 || ui["typed"] > 0 { status = "Filter /" + controls.query(ui) + "   Esc clear" }
+    return paint.line(h - 1) + paint.ink(ui) + "  " + paint.fit(status, w - 3, false) +
+        paint.line(h) + paint.dim() + keys + paint.reset()
+}
+
+fn draw(mut ui: dict, facts: dict, data: dict, book: string, mut rates: dict) {
+    w = paint.min(terminal.width(), 240)
+    h = paint.min(terminal.height(), 90)
+    ui["today"] = calendar.serial(terminal.today())
+    ui["displayed"] = facts.len
+    ui["width"] = w
+    ui["height"] = h
+    frame = paint.code("H") + paint.code("2J")
+    if w < 46 || h < 17 {
+        terminal.draw(frame + "Vela Tokens\r\nResize to 46 x 17 or larger.\r\nq quit")
+        return
+    }
+    rows = dict()
+    stats = dict()
+    days = dict()
+    rollup.collect(ui, facts, data, book, mut rates, mut rows, mut stats, mut days)
+    frame = frame + paint.header(ui, stats)
+    if ui["popup"] == 1 { frame = frame + sources(ui) }
+    else if ui["popup"] == 2 { frame = frame + help(ui) }
+    else if ui["tab"] == 8 {
+        frame = frame + charts.statistics(ui, stats, days)
+        ui["count"] = 0
+    } else {
+        start = 6
+        if ui["tab"] == 0 && h >= 19 && ui["popup"] != 3 {
+            height = paint.min(9, (h - 12) / 2)
+            frame = frame + charts.daily(ui, days, stats, height)
+            start = height + 9
+        }
+        frame = frame + table.draw(mut ui, rows, stats, start)
+    }
+    terminal.draw(frame + footer(ui, data, stats, prices.source(rates)))
+    ui["painted"] = terminal.millis()
+}
+
+// During scans poll without blocking. Idle dashboards wait on terminal input.
+fn tick(mut ui: dict, facts: dict, data: dict, book: string, mut rates: dict, wait: u64) -> bool {
+    now = terminal.millis()
+    if wait == 0 && now - ui["polled"] < 20 { return true }
+    key = terminal.key(wait)
+    ui["polled"] = now
+    if key != "" { controls.handle(mut ui, key) }
+    if ui["auto"] == 1 && ui["loading"] == 0 && now - ui["loaded"] >= 60000 {
+        ui["refresh"] = 1
+    }
+    if ui["quit"] == 1 || ui["refresh"] == 1 { return false }
+    if key != "" || (wait == 0 && (now - ui["painted"] >= 350 || (ui["displayed"] == 0 && facts.len > 0))) {
+        draw(mut ui, facts, data, book, mut rates)
+    }
+    return true
+}

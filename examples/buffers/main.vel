@@ -1,0 +1,11 @@
+fn packet(size: u64) -> u8[] {
+    data = heap(size)
+    if size > 0 { data[0] = 255 }
+    return move data
+}
+
+fn main() {
+    bytesIn = packet(4)
+    bytesIn[1] = 42
+    print(bytesIn[0] + bytesIn[1])
+}

@@ -1,0 +1,15 @@
+// The caller owns the bytes. Only this call can modify them.
+fn invert(mut pixels: u8[]) {
+    for mut pixel in pixels {
+        pixel = 255 - pixel
+    }
+}
+
+fn main() {
+    pixels = [0, 64, 128, 255]
+    invert(mut pixels)
+
+    for pixel in pixels {
+        print(pixel)
+    }
+}

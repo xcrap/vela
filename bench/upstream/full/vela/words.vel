@@ -1,0 +1,27 @@
+fn vela_vec_sum_i64(data: u64[]) -> u64 {
+    sum = 0
+    for i in 0..data.len {
+        sum = sum + data[i]
+    }
+    return sum
+}
+
+fn vela_u64_to_str(data: u64[]) -> u64 {
+    acc = 0
+    for i in 0..data.len {
+        s = text(data[i])
+        acc = (acc ^ s.len) * 0x100000001b3
+        if s.len > 0 {
+            acc = (acc ^ (s[0] + s[s.len - 1])) * 0x100000001b3
+        }
+    }
+    return acc
+}
+
+fn vela_vec_index_write(n: u64) -> u64 {
+    v = array(4096)
+    for i in 0..n {
+        v[(i * 7) & 4095] = i
+    }
+    return v[0] ^ v[4095]
+}

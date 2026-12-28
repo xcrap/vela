@@ -1,0 +1,71 @@
+import net
+import sqlite
+
+// A blocking Web provider. Open its connection inside the child.
+fn lookup(name: string) -> Result {
+    return sqlite.batch(":memory:", "select ? as name", name)
+}
+
+fn finish(mut q: Reactor, key: u64, result: Result) {
+    status = "200 OK"
+    body = result.value
+    if !result.ok {
+        status = "503 Service Unavailable"
+        body = "[]"
+    }
+    reply = "HTTP/1.1 " + status + "\r\nContent-Length: " + text(body.len) + "\r\nConnection: close\r\n\r\n" + body
+    ready = net.resume(mut q, key - 1, reply)
+    if !ready.ok { print(ready.error) }
+}
+
+// The socket represents a request already parsed by the Web host.
+// Submit the provider on the first write event and park until completion.
+fn render(mut q: Reactor, mut peer: Socket, mut data: u8[], mut state: u64[], key: u64, event: u64) -> u64 {
+    if event == net.expired() {
+        cancelled = net.abort(mut q, key + 1)
+        return net.done()
+    }
+    if event == net.resumed() { return net.writable() }
+    if event != net.writable() { return net.done() }
+    if state[7] == 0 {
+        task = net.submit(mut q, key + 1, "Pico", net.now() + 3000, lookup, finish)
+        if !task.ok { fail(task.error) }
+        return net.park()
+    }
+    sent = net.write(mut peer, data, state[0], state[7] - state[0])
+    if sent.error == "would block" { return net.writable() }
+    if !sent.ok || sent.value == 0 { return net.done() }
+    state[0] = state[0] + sent.value
+    if state[0] < state[7] { return net.writable() }
+    return net.done()
+}
+
+fn main() {
+    q = net.reactor()
+    net.limit(mut q, 2)?
+    listener = net.socket()
+    client = net.socket()
+    peer = net.socket()
+    end = net.now() + 5000
+    net.listen(mut listener, "127.0.0.1", 0)?
+    net.connect(mut client, "127.0.0.1", net.port(listener)?)?
+    net.wait(mut client, true, end)?
+    net.wait(mut listener, false, end)?
+    net.accept(mut listener, mut peer)?
+    net.schedule(mut q, mut peer, 0, true, end, 512, render)?
+    while net.pending(q) > 0 { net.step(mut q, end)? }
+
+    expected = "HTTP/1.1 200 OK\r\nContent-Length: 17\r\nConnection: close\r\n\r\n[{\"name\":\"Pico\"}]"
+    reply = bytes(512)
+    offset = 0
+    while offset < expected.len {
+        net.wait(mut client, false, end)?
+        n = net.read(mut client, mut reply, offset, expected.len - offset)?
+        if n == 0 { fail("unexpected EOF") }
+        for i in offset..offset + n {
+            if reply[i] != expected[i] { fail("incorrect provider reply") }
+        }
+        offset = offset + n
+    }
+    print("Pico")
+}

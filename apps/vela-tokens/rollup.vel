@@ -1,0 +1,185 @@
+import controls
+import calendar
+import prices
+import usage
+import history
+
+struct Bucket {
+    group: string
+    client: string
+    hour: string
+    project: string
+    session: string
+    agent: string
+}
+
+fn decode(key: string) -> Bucket {
+    a = history.split(key, 0)
+    b = history.split(key, a + 1)
+    c = history.split(key, b + 1)
+    d = history.split(key, c + 1)
+    group = usage.part(key, 0, a)
+    model = prices.name(group)
+    return Bucket(group, usage.part(group, 0, group.len - model.len - 1),
+        usage.part(key, a + 1, b), usage.part(key, b + 1, c),
+        usage.part(key, c + 1, d), usage.part(key, d + 1, key.len))
+}
+
+fn day(hour: string) -> string {
+    if hour.len < 10 { return "Unknown" }
+    return usage.part(hour, 0, 10)
+}
+
+fn stamp(hour: string) -> u64 {
+    value = 0
+    for ch in hour {
+        if ch >= '0' && ch <= '9' { value = value * 10 + ch - '0' }
+    }
+    return value
+}
+
+fn label(row: Bucket, ui: dict) -> string {
+    tab = ui["tab"]
+    if tab == 1 { return row.client }
+    if tab == 3 { return day(row.hour) }
+    if tab == 4 { return row.hour }
+    if tab == 5 { return usage.part(row.hour, 0, 7) }
+    if tab == 6 { return row.client + "  " + row.session }
+    if tab == 7 { return row.project }
+    if tab == 9 { return row.agent }
+    if ui["merge"] == 1 { return prices.name(row.group) }
+    return row.group
+}
+
+fn addCost(mut stats: dict, key: string, value: u64) {
+    if value == usage.invalid() { stats["?" + key] = stats["?" + key] + 1 }
+    else {
+        stats["$" + key] = usage.add(stats["$" + key], value)
+        stats["+" + key] = 1
+    }
+}
+
+fn recorded(data: dict, key: string, mut totals: dict, group: string) {
+    totals[group + " usd"] = usage.add(totals[group + " usd"], data[key + " usd"])
+    if data[key + " missing"] != 0 { totals[group + " missing"] = 1 }
+}
+
+fn collect(ui: dict, facts: dict, data: dict, book: string, mut rates: dict, mut rows: dict, mut stats: dict, mut days: dict) {
+    filter = controls.query(ui)
+    models = dict()
+    sums = dict()
+    parts = dict()
+    amounts = dict()
+    sessions = dict()
+    for i in 0..facts.len {
+        key = keyAt(facts, i)
+        b = decode(key)
+        name = label(b, ui)
+        date = stamp(b.hour)
+        if ui[b.client] == 1 && calendar.within(date, ui) && (filter == "" || contains(name, filter) || contains(b.group, filter)) {
+            n = usage.counts(data, key)
+            usage.record(mut rows, mut stats, name, n)
+            usage.record(mut models, mut sums, b.group, n)
+            if b.client == "opencode" { recorded(data, key, mut sums, b.group) }
+            stats["#" + name] = usage.add(stats["#" + name], data[key])
+            stats["messages"] = usage.add(stats["messages"], data[key])
+            stats["tokens"] = usage.add(stats["tokens"], facts[key])
+            stats["input"] = usage.add(stats["input"], n.input)
+            stats["output"] = usage.add(stats["output"], n.output)
+            stats["read"] = usage.add(stats["read"], n.read)
+            stats["write"] = usage.add(stats["write"], n.write + n.hour)
+            sessions[b.client + b.session] = 1
+            if date > stats["@" + name] { stats["@" + name] = date }
+            if date != 0 {
+                dateKey = day(b.hour)
+                days[dateKey] = usage.add(days[dateKey], facts[key])
+                stats["date" + dateKey] = date / 10000
+                if ui["tab"] == 8 {
+                    stats["day" + text(calendar.serial(date / 10000))] = days[dateKey]
+                }
+                if days[dateKey] > stats["peak"] { stats["peak"] = days[dateKey] }
+                hour = b.hour
+                hourKey = usage.part(hour, 11, 13)
+                stats["hour" + hourKey] = stats["hour" + hourKey] + facts[key]
+                if date > stats["last"] { stats["last"] = date }
+            }
+            if ui["tab"] != 0 && ui["tab"] != 2 && ui["tab"] != 8 {
+                part = name + "|" + b.group
+                usage.record(mut parts, mut amounts, part, n)
+                if b.client == "opencode" { recorded(data, key, mut amounts, part) }
+            }
+        }
+    }
+    stats["sessions"] = sessions.len
+    stats["models"] = models.len
+    // Round the headline estimate once per client and model, just like --json.
+    for i in 0..models.len {
+        group = keyAt(models, i)
+        prices.resolve(book, group, mut rates)
+        value = prices.cost(mut rates, prices.name(group), sums, group)
+        addCost(mut stats, "", value)
+        if ui["tab"] == 0 || ui["tab"] == 2 || ui["tab"] == 8 {
+            name = group
+            if ui["merge"] == 1 { name = prices.name(group) }
+            addCost(mut stats, name, value)
+            if value == usage.invalid() { stats["!" + name + "|" + group] = 1 }
+        }
+    }
+    // Each date or project can contain several models. Keep known dollars
+    // even when one model has no rate, and round once per model per row.
+    for i in 0..parts.len {
+        key = keyAt(parts, i)
+        pos = history.split(key, 0)
+        name = usage.part(key, 0, pos)
+        group = usage.part(key, pos + 1, key.len)
+        value = prices.cost(mut rates, prices.name(group), amounts, key)
+        addCost(mut stats, name, value)
+        if value == usage.invalid() { stats["!" + key] = 1 }
+    }
+}
+
+// Stable bottom-up merge sort also handles thousands of sessions.
+fn order(rows: dict, stats: dict, mode: u64, ascending: bool, mut ids: u64[]) {
+    values = array(rows.len)
+    tmp = array(rows.len)
+    for i in 0..rows.len {
+        key = keyAt(rows, i)
+        ids[i] = i
+        values[i] = rows[key]
+        if mode == 2 {
+            if stats["+" + key] != 0 { values[i] = stats["$" + key] + 1 }
+            else { values[i] = 0 }
+        } else if mode == 3 { values[i] = stats["@" + key] }
+        else if mode == 4 { values[i] = stats["#" + key] }
+        else if mode == 5 { values[i] = stats["date" + key] }
+    }
+    stride = 1
+    while stride < rows.len {
+        start = 0
+        while start < rows.len {
+            left = start
+            mid = start + stride
+            right = mid
+            end = mid + stride
+            if end > rows.len { end = rows.len }
+            for k in start..end {
+                useLeft = right >= end
+                if left < mid && right < end {
+                    a = values[ids[left]]
+                    b = values[ids[right]]
+                    useLeft = (ascending && a <= b) || (!ascending && a >= b)
+                }
+                if useLeft {
+                    tmp[k] = ids[left]
+                    left = left + 1
+                } else {
+                    tmp[k] = ids[right]
+                    right = right + 1
+                }
+            }
+            start = end
+        }
+        for i in 0..rows.len { ids[i] = tmp[i] }
+        stride = stride * 2
+    }
+}

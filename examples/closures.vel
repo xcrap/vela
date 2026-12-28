@@ -1,0 +1,24 @@
+struct Feed {
+    title: string
+    count: u64
+}
+
+fn dispatch(path: string, handler: scoped fn(string) -> Result<Feed>) -> Result<Feed> {
+    return handler(path)
+}
+
+fn feed(path: string, tenant: string, count: u64) -> Result<Feed> {
+    label = tenant + " updates"
+    return dispatch(path, fn[label, count](request) {
+        if request != "/feed" { return failure("missing route") }
+        return success(Feed(label, count))
+    })
+}
+
+fn main() {
+    page = feed("/feed", "Pico", 42)?
+    print(page.title)
+    print(page.count)
+    missing = feed("/other", "Pico", 42)
+    print(missing.error)
+}

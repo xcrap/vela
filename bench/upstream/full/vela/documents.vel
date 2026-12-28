@@ -1,0 +1,57 @@
+import common
+import json
+import diff
+import trees
+import timer
+
+// Join the fixture in balanced pieces outside the timer.
+fn fixture(lo: u64, hi: u64) -> string {
+    if hi - lo == 1 {
+        ok = "false"
+        if (common.mix(lo + 2) & 1) == 0 { ok = "true" }
+        return "{\"id\":" + text(common.mix(lo) % 1000000) +
+            ",\"name\":\"user" + text(common.mix(lo + 1) % 10000) +
+            "\",\"ok\":" + ok + ",\"v\":" + text(common.mix(lo + 3) % 100000000) + "}"
+    }
+    middle = lo + (hi - lo) / 2
+    return fixture(lo, middle) + "," + fixture(middle, hi)
+}
+
+// Source-backed preorder traversal. Object keys and all values are
+// independent events, including empty containers and escaped strings.
+fn parse(doc: string) -> u64 {
+    // At most one event per two input bytes, rounded up.
+    tape = array(doc.len + 1)
+    count = json.events(doc, mut tape)
+    if count == 0 { return common.fold(0, 0x11) }
+    weights = bytes(256)
+    weights['n'] = 0x11
+    weights['t'] = 0x22
+    weights['f'] = 0x33
+    weights['0'] = 0x44
+    weights['"'] = 0x55
+    weights['['] = 0x66
+    weights['{'] = 0x77
+    weights['k'] = 0x88
+    sum = 0
+    for i in 0..count {
+        event = tape[i * 2]
+        sum = common.fold(sum, weights[event & 255] + (event >> 8))
+    }
+    return sum
+}
+
+fn run(row: string) -> bool {
+    if row == "json_parse" {
+        doc = "[" + fixture(0, 20000) + "]"
+        for r in 0..timer.rounds() {
+            timer.begin()
+            timer.end(parse(doc))
+        }
+    } else if row == "diff_10k" {
+        diff.run()
+    } else if row == "ast_enum_fold" {
+        trees.run()
+    } else { return false }
+    return true
+}

@@ -1,0 +1,17 @@
+// Return the nth Fibonacci number, wrapping to 64 bits.
+fn fibonacci(n: u64) -> u64 {
+    a = 0
+    b = 1
+
+    for step in 0..n {
+        next = a + b
+        a = b
+        b = next
+    }
+
+    return a
+}
+
+fn main() {
+    print(fibonacci(90))
+}

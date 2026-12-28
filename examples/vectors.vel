@@ -1,0 +1,18 @@
+fn digits(mut result: byteVector, n: u64) {
+    value = n
+    while value >= 10 {
+        push(mut result, value % 10)
+        value = value / 10
+    }
+    push(mut result, value)
+}
+
+fn main() {
+    reversed = byteVector()
+    digits(mut reversed, 2351)
+    ordered = vector(reversed.len)
+    while reversed.len > 0 {
+        push(mut ordered, pop(mut reversed))
+    }
+    for digit in ordered { print(digit) }
+}

@@ -1,0 +1,18 @@
+// Native POSIX services linked into the same executable as the Vela UI.
+extern fn attached() -> u64
+extern fn enter() -> u64
+extern fn leave()
+extern fn width() -> u64
+extern fn height() -> u64
+extern fn key(wait: u64) -> string
+extern fn draw(frame: string)
+extern fn millis() -> u64
+extern fn escape() -> string
+extern fn dateHour(stamp: string) -> string
+extern fn shortId(value: string) -> string
+extern fn startFile(path: string) -> u64
+extern fn nextLine(a: string, b: string, c: string) -> string
+extern fn fileState() -> u64
+extern fn fileBytes() -> u64
+extern fn endFile()
+extern fn today() -> u64

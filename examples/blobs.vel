@@ -1,0 +1,21 @@
+import hex
+
+struct Packet {
+    status: u64
+    body: Blob
+}
+
+fn decode(data: u8[], count: u64) -> Result<Packet> {
+    body = snapshot(data, 0, count)?
+    return success(Packet(200, body))
+}
+
+fn main() {
+    input = [0, 255, 65, 66]
+    packet = decode(input, 3)?
+    input[1] = 0
+    print(hex.encode(packet.body))
+    copy = thaw(packet.body)
+    copy[0] = 42
+    print(hex.encode(copy))
+}

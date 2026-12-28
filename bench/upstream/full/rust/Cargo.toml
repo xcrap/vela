@@ -1,0 +1,24 @@
+[package]
+name = "bvr-rust"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "thin"
+panic = "abort"
+
+[dependencies]
+blake3 = "1"
+faster-hex = { version = "0.10", default-features = false, features = ["std"] }
+foldhash = "0.2"
+indexmap = "2"
+itoa = "1"
+memchr = "2"
+ryu = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.11"
+simdutf8 = "0.1"
+zstd = { version = "0.13", default-features = false }

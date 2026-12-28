@@ -1,0 +1,134 @@
+{
+  "name": "Vela",
+  "scopeName": "source.vela",
+  "patterns": [
+    { "include": "#comment" },
+    {
+      "name": "constant.character.byte.vela",
+      "match": "'(?:[\\x20-\\x26\\x28-\\x5B\\x5D-\\x7E]|\\\\(?:[ntr0'\"\\\\]|x[0-9a-fA-F]{2}))'"
+    },
+    {
+      "name": "invalid.illegal.byte.vela",
+      "match": "'(?:[^'\\\\\\r\\n]|\\\\.)*(?:'|$)"
+    },
+    {
+      "name": "string.quoted.double.vela",
+      "begin": "\"",
+      "end": "\"|$",
+      "patterns": [
+        { "name": "constant.character.escape.vela", "match": "\\\\[ntr\"\\\\]" },
+        { "name": "invalid.illegal.escape.vela", "match": "\\\\." }
+      ]
+    },
+    {
+      "match": "\\b(import)\\s+([A-Za-z_][A-Za-z_0-9]*)\\b",
+      "captures": {
+        "1": { "name": "keyword.control.import.vela" },
+        "2": { "name": "entity.name.namespace.vela" }
+      }
+    },
+    {
+      "name": "meta.struct.vela",
+      "begin": "\\b(struct)\\s+([A-Za-z_][A-Za-z_0-9]*)\\b",
+      "beginCaptures": {
+        "1": { "name": "storage.type.struct.vela" },
+        "2": { "name": "entity.name.type.struct.vela" }
+      },
+      "end": "\\}",
+      "patterns": [
+        { "include": "#comment" },
+        { "include": "#annotation" },
+        { "name": "variable.other.property.vela", "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=\\s*:)" },
+        { "name": "punctuation.separator.vela", "match": "," }
+      ]
+    },
+    {
+      "match": "\\b(fn)\\s+([A-Za-z_][A-Za-z_0-9]*)\\b",
+      "captures": {
+        "1": { "name": "storage.type.function.vela" },
+        "2": { "name": "entity.name.function.vela" }
+      }
+    },
+    { "include": "#annotation" },
+    {
+      "name": "keyword.control.vela",
+      "match": "\\b(?:return|if|else|for|in|while|import)\\b"
+    },
+    {
+      "name": "storage.modifier.vela",
+      "match": "\\b(?:mut|move|extern|scoped)\\b"
+    },
+    { "include": "#primitive" },
+    {
+      "name": "constant.language.boolean.vela",
+      "match": "\\b(?:true|false)\\b"
+    },
+    {
+      "name": "constant.numeric.vela",
+      "match": "\\b(?:0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*|[0-9](?:_?[0-9])*(?:\\.[0-9](?:_?[0-9])*)?(?:[eE][+-]?[0-9](?:_?[0-9])*)?)\\b"
+    },
+    {
+      "name": "variable.parameter.vela",
+      "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=\\s*:)"
+    },
+    {
+      "name": "support.function.vela",
+      "match": "\\b(?:print|bytes|heap|freeze|thaw|snapshot|vector|byteVector|stringVector|vectors|byteVectors|swapRow|push|pop|clear|sort|joinText|sqrt|popcount|floatBits|fromBits|text|contains|array|dict|wordMap|keyAt|valueAt|internKey|hasKey|slice|arg|home|files|readFile|writeFile|success|failure|fail|escapeHtml|jsonQuote|jsonUnquote|jsonScan|jsonFields|jsonRows|jsonEvents)(?=\\s*\\()"
+    },
+    {
+      "match": "\\b([A-Za-z_][A-Za-z_0-9]*)\\s*(\\.)\\s*([A-Za-z_][A-Za-z_0-9]*)(?=\\s*\\()",
+      "captures": {
+        "1": { "name": "entity.name.namespace.vela" },
+        "2": { "name": "punctuation.accessor.vela" },
+        "3": { "name": "variable.function.vela" }
+      }
+    },
+    {
+      "match": "(\\.)\\s*([A-Za-z_][A-Za-z_0-9]*)",
+      "captures": {
+        "1": { "name": "punctuation.accessor.vela" },
+        "2": { "name": "variable.other.property.vela" }
+      }
+    },
+    {
+      "name": "variable.function.vela",
+      "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=\\s*\\()"
+    },
+    {
+      "name": "keyword.operator.vela",
+      "match": "\\.\\.|<<|>>|==|!=|>=|<=|&&|\\|\\||[-+*/%&|^~!<>=?]"
+    },
+    {
+      "name": "punctuation.separator.vela",
+      "match": "[,.]"
+    },
+    {
+      "name": "variable.other.vela",
+      "match": "\\b[A-Za-z_][A-Za-z_0-9]*\\b"
+    }
+  ],
+  "repository": {
+    "comment": { "name": "comment.line.double-slash.vela", "match": "//.*$" },
+    "primitive": { "name": "storage.type.vela", "match": "\\b(?:u64|i64|f64|u8|bool|void|string|Blob|dict|wordMap|vector|byteVector|stringVector|vectors|byteVectors|Socket|Reactor|Result|fn)\\b" },
+    "annotation": {
+      "name": "meta.type.annotation.vela",
+      "begin": "(:)|(->)",
+      "beginCaptures": {
+        "1": { "name": "punctuation.separator.vela" },
+        "2": { "name": "keyword.operator.vela" }
+      },
+      "end": "(?=[,(){}]|//|$)",
+      "patterns": [
+        { "include": "#primitive" },
+        {
+          "match": "\\b([A-Za-z_][A-Za-z_0-9]*)\\s*(\\.)",
+          "captures": {
+            "1": { "name": "entity.name.namespace.vela" },
+            "2": { "name": "punctuation.accessor.vela" }
+          }
+        },
+        { "name": "entity.name.type.struct.vela", "match": "\\b[A-Za-z_][A-Za-z_0-9]*\\b" }
+      ]
+    }
+  }
+}

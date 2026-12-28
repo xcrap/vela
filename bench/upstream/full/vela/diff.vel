@@ -1,0 +1,196 @@
+import common
+import timer
+
+fn lines(lo: u64, hi: u64, changed: bool) -> string {
+    if hi - lo == 1 {
+        value = "line " + text(lo)
+        if changed && lo % 20 == 0 { return value + " changed\n" }
+        return value + "\n"
+    }
+    middle = lo + (hi - lo) / 2
+    return lines(lo, middle, changed) + lines(middle, hi, changed)
+}
+
+fn equal(a: string, b: string, left: u64, right: u64) -> bool {
+    size = left & 0xffffffff
+    if size != (right & 0xffffffff) { return false }
+    x = left >> 32
+    y = right >> 32
+    for i in 0..size {
+        if a[x + i] != b[y + i] { return false }
+    }
+    return true
+}
+
+// Intern the left document by content. Only exact byte matches share
+// a line ID. Reserve zero for right-only lines and put the original
+// length in the low word for counting inserted and deleted bytes.
+fn split(doc: string, original: string, mut spans: u64[], base: u64, mut table: u64[]) {
+    i = 0
+    count = 0
+    mask = table.len - 1
+    while i < doc.len {
+        start = i
+        hash = 0
+        while i < doc.len && doc[i] != '\n' {
+            hash = hash * 31 + doc[i]
+            i = i + 1
+        }
+        line = (start << 32) | (i - start)
+        index = (hash * 11400714819323198485 >> 32) & mask
+        id = table[index]
+        while id != 0 && !equal(doc, original, line, id - 1) {
+            index = (index + 1) & mask
+            id = table[index]
+        }
+        if id == 0 && base == 2 {
+            id = line + 1
+            table[index] = id
+        }
+        token = 0
+        if id != 0 { token = ((id - 1) >> 32) + 1 }
+        spans[base + count] = (token << 32) | (i - start)
+        count = count + 1
+        if i < doc.len { i = i + 1 }
+    }
+}
+
+fn larger(x: u64, y: u64) -> u64 {
+    if x > y { return x }
+    return y
+}
+
+struct Point {
+    x: u64
+    y: u64
+}
+
+// Myers visits only diagonals with the parity of d. For j = (k + d)/2,
+// the two predecessors are the previous row's j-1 and j. Save exactly
+// those entries once and reuse the frontier for the next row.
+fn advance(spans: u64[], mut v: u64[], mut trace: u64[], d: u64, start: u64) -> bool {
+    n = spans[0]
+    m = spans[1]
+    stride = 2 * n + m + 1
+    x = 0
+    for j in 0..d + 1 {
+        down = v[j + 1]
+        trace[start + j] = down
+        x = larger(x, down)
+        y = x + d - j * 2
+        while spans[stride + 2 + y] == spans[x + 2] {
+            x = x + 1
+            y = y + 1
+        }
+        v[j + 1] = x
+        if x >= n { if y >= m { return true } }
+        x = down + 1
+    }
+    return false
+}
+
+// A block holds 32 rows of the trace. v[0] holds the starting distance.
+fn myers(spans: u64[], mut v: u64[], mut marks: u8[]) -> Point {
+    n = spans[0]
+    first = v[0]
+    limit = first + 32
+    trace = array(16 * (limit + first + 1))
+    next = 0
+    found = false
+    d = first
+    while d < limit && !found {
+        found = advance(spans, mut v, mut trace, d, next)
+        next = next + d + 1
+        d = d + 1
+    }
+    x = n
+    y = spans[1]
+    if !found {
+        v[0] = d
+        tail = myers(spans, mut v, mut marks)
+        x = tail.x
+        y = tail.y
+    }
+    while d > first {
+        d = d - 1
+        if d == 0 {
+            if x != y { fail("invalid initial diagonal") }
+            return Point(0, 0)
+        }
+        next = next - (d + 1)
+        k = x - y
+        j = (d + k) / 2
+        at = next + j
+        if j == 0 || trace[at - 1] < trace[at] {
+            x = trace[at]
+            y = x - k - 1
+            marks[n + y] = 1
+        } else {
+            x = trace[at - 1]
+            y = x - k + 1
+            marks[x] = 1
+        }
+    }
+    return Point(x, y)
+}
+
+fn lineCount(doc: string) -> u64 {
+    if doc.len > 0xffffffff { fail("document exceeds 32-bit offsets") }
+    total = 0
+    for ch in doc { if ch == '\n' { total = total + 1 } }
+    if doc.len > 0 && doc[doc.len - 1] != '\n' { total = total + 1 }
+    return total
+}
+
+fn edits(a: string, b: string, n: u64, m: u64, mut spans: u64[], mut marks: u8[]) {
+    capacity = 4
+    while capacity < 2 * n { capacity = capacity * 2 }
+    table = array(capacity)
+    stride = 2 * n + m + 1
+    split(a, a, mut spans, 2, mut table)
+    split(b, a, mut spans, 2 + stride, mut table)
+    for i in n..stride { spans[i + 2] = 0xffffffffffffffff }
+    spans[0] = n
+    spans[1] = m
+    v = array(n + m + 2)
+    head = myers(spans, mut v, mut marks)
+    if head.x != 0 || head.y != 0 { fail("invalid edit path") }
+}
+
+fn compare(a: string, b: string) -> u64 {
+    n = lineCount(a)
+    m = lineCount(b)
+    // At distance d each coordinate is at most its line count + d.
+    // Pad both sides by n + m + 1 distinct end markers (all ones on
+    // the left and zero on the right) so extension stops at either end.
+    stride = 2 * n + m + 1
+    spans = array(3 * (n + m) + 4)
+    marks = heap(n + m)
+    edits(a, b, n, m, mut spans, mut marks)
+    dels = 0
+    adds = 0
+    dlen = 0
+    alen = 0
+    for i in 0..n {
+        if marks[i] != 0 {
+            dels = dels + 1
+            dlen = dlen + (spans[2 + i] & 0xffffffff) + 1
+        }
+    }
+    for i in n..n + m {
+        if marks[i] != 0 {
+            adds = adds + 1
+            alen = alen + (spans[2 + stride + i - n] & 0xffffffff) + 1
+        }
+    }
+    return common.fold(common.fold(common.fold(adds, dels), alen), dlen)
+}
+
+fn run() {
+    a = lines(0, 10000, false)
+    b = lines(0, 10000, true) + "extra tail\n"
+    for r in 0..timer.rounds() {
+        timer.begin()
+        timer.end(compare(a, b))
+    }
+}

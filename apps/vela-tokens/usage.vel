@@ -1,0 +1,105 @@
+// Client adapters convert each usage record into disjoint token categories.
+// Hourly writes are a subset of cache creation in Claude's logs.
+import json
+import decimal
+
+struct Counts {
+    input: u64
+    output: u64
+    read: u64
+    write: u64
+    hour: u64
+}
+
+fn part(data: string, start: u64, end: u64) -> string {
+    value = slice(data, start, end)
+    if !value.ok { fail("invalid session text boundary") }
+    return value.value
+}
+
+// Match the path returned by files(root, relative), even with a trailing slash.
+fn under(root: string, relative: string) -> string {
+    if root.len != 0 && root[root.len - 1] == 47 { return root + relative }
+    return root + "/" + relative
+}
+
+fn field(doc: string, key: string) -> string {
+    item = json.raw(doc, key)
+    return item.value
+}
+
+fn label(doc: string, key: string) -> string {
+    item = json.getString(doc, key)
+    return item.value
+}
+
+// Never echo an arbitrary piece of a transcript or terminal control sequence.
+fn model(name: string) -> string {
+    if name.len == 0 || name.len > 128 { return "unknown" }
+    for c in name {
+        if !((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) ||
+            c == 45 || c == 46 || c == 47 || c == 58 || c == 95 || c == 64 || c == 43) {
+            return "unknown"
+        }
+    }
+    return name
+}
+
+// Missing cache fields are common. Reject a corrupt counter as a unit with
+// its event instead of publishing a plausible partial answer.
+fn invalid() -> u64 { return 0xffffffffffffffff }
+
+fn count(doc: string, key: string) -> u64 {
+    item = json.raw(doc, key)
+    if !item.ok || item.value == "null" { return 0 }
+    s = item.value
+    if s.len == 0 || s.len > 18 { return invalid() }
+    for b in s {
+        if b < 48 || b > 57 { return invalid() }
+    }
+    return decimal.whole(s)
+}
+
+fn valid(n: Counts) -> bool {
+    return n.input != invalid() && n.output != invalid() && n.read != invalid() &&
+        n.write != invalid() && n.hour != invalid()
+}
+
+fn add(a: u64, b: u64) -> u64 {
+    sum = a + b
+    if sum < a { fail("usage total exceeds u64") }
+    return sum
+}
+
+fn size(n: Counts) -> u64 {
+    return add(add(n.input, n.output), add(n.read, add(n.write, n.hour)))
+}
+
+fn record(mut groups: dict, mut totals: dict, key: string, n: Counts) {
+    groups[key] = add(groups[key], size(n))
+    totals[key + " input"] = add(totals[key + " input"], n.input)
+    totals[key + " output"] = add(totals[key + " output"], n.output)
+    totals[key + " read"] = add(totals[key + " read"], n.read)
+    totals[key + " write"] = add(totals[key + " write"], n.write)
+    totals[key + " hour"] = add(totals[key + " hour"], n.hour)
+}
+
+fn counts(totals: dict, key: string) -> Counts {
+    return Counts(totals[key + " input"], totals[key + " output"], totals[key + " read"],
+        totals[key + " write"], totals[key + " hour"])
+}
+
+// Newer snapshots of a streamed response can contain more output tokens.
+// Keep the highest count per component even if an older copy is read last.
+fn increase(mut seen: dict, key: string, current: u64) -> u64 {
+    previous = seen[key]
+    if current <= previous { return 0 }
+    seen[key] = current
+    return current - previous
+}
+
+fn observe(mut seen: dict, key: string, n: Counts) -> Counts {
+    return Counts(increase(mut seen, key + " i", n.input), increase(mut seen, key + " o", n.output),
+        increase(mut seen, key + " r", n.read), increase(mut seen, key + " w", n.write),
+        increase(mut seen, key + " h", n.hour))
+}

@@ -1,0 +1,11 @@
+import hex
+
+extern fn fetch(url: string, version: string, ca: string, mut out: u8[]) -> Result<u64>
+
+fn main() {
+    if arg(2) == "" { fail("usage: transport HTTPS_URL 1.1|2|3 [CA_PEM]") }
+    data = heap(65536)
+    n = fetch(arg(1), arg(2), arg(3), mut data)?
+    print("HTTP/" + arg(2) + " · " + text(n) + " bytes")
+    print(slice(hex.encode(data), 0, 2 * n)?)
+}

@@ -1,0 +1,131 @@
+import common
+import timer
+import wire
+
+// Each slot owns three word vectors and a byte vector of ASCII text.
+// Build all four replacements before exchanging any of the live rows.
+fn make(mut words: vectors, mut labels: byteVectors, slot: u64, step: u64) {
+    h = common.mix(step + 0x243f6a8885a308d3)
+    bucket = h & 3
+    n = 4 + ((h >> 2) % 29)
+    if bucket == 2 { n = 33 + ((h >> 2) % 96) }
+    if bucket == 3 { n = 129 + ((h >> 2) % 128) }
+    nums = vector(n)
+    for k in 0..n { push(mut nums, h ^ (k * 0x9e3779b9)) }
+    size = 8 + ((h >> 12) % 57)
+    label = byteVector(size)
+    for i in 0..size { push(mut label, 97 + ((h + i) & 15)) }
+    left = vector(2)
+    push(mut left, h)
+    push(mut left, h ^ step)
+    right = vector(2)
+    push(mut right, h + 1)
+    push(mut right, step)
+    swapRow(mut words[slot * 3], mut nums)
+    swapRow(mut labels[slot], mut label)
+    swapRow(mut words[slot * 3 + 1], mut left)
+    swapRow(mut words[slot * 3 + 2], mut right)
+}
+
+fn digest(nums: vector, label: byteVector, left: vector, right: vector) -> u64 {
+    n = nums.len
+    size = label.len
+    nv = nums[0] ^ nums[n / 2] ^ nums[n - 1] ^ n
+    sv = size ^ (label[0] << 8) ^ (label[size - 1] << 16)
+    pv = left[0] ^ left[1] ^ right[0] ^ right[1]
+    return nv + sv + pv
+}
+
+fn churn(steps: u64) -> u64 {
+    ring = 256
+    words = vectors(3 * ring)
+    labels = byteVectors(ring)
+    for i in 0..ring { make(mut words, mut labels, i, i) }
+    h = 0xcbf29ce484222325
+    for i in ring..steps + ring {
+        slot = i & (ring - 1)
+        j = slot * 3
+        h = common.fold(h, digest(words[j], labels[slot], words[j + 1], words[j + 2]))
+        make(mut words, mut labels, slot, i)
+    }
+    for i in 0..ring {
+        j = i * 3
+        h = common.fold(h, digest(words[j], labels[i], words[j + 1], words[j + 2]))
+    }
+    return h
+}
+
+fn symbols(mut keys: dict, n: u64) {
+    for i in 0..n {
+        h = common.mix(i + 777)
+        extra = h % 8
+        name = "sym_" + text(i)
+        if extra != 0 {
+            name = name + "_"
+            for k in 0..extra {
+                at = (h >> (k * 4)) & 15
+                ch = slice("abcdefghijklmnop", at, at + 1)
+                if !ch.ok { fail(ch.error) }
+                name = name + ch.value
+            }
+        }
+        keys[name] = i
+    }
+}
+
+fn groupIndex(mut groups: dict, keys: dict, i: u64) -> u64 {
+    key = keyAt(keys, i)
+    return internKey(mut groups, key)
+}
+
+fn add(mut row: vector, value: u64, update: bool) {
+    push(mut row, value)
+    if update { row[0] = row[0] + value }
+}
+
+fn signature(mut row: vector) -> u64 {
+    sort(mut row)
+    n = row.len
+    sum = 0
+    for value in row { sum = sum + value }
+    a = common.fold(n, row[0])
+    b = common.fold(a, row[n / 2])
+    return common.fold(b, row[n - 1] ^ sum)
+}
+
+fn nested(keys: dict, ops: u64) -> u64 {
+    nkeys = keys.len
+    rows = vectors(nkeys)
+    groups = dict(nkeys)
+    for i in 0..ops {
+        slot = groupIndex(mut groups, keys, common.mix(i) % nkeys)
+        value = common.mix(i + 0x9e3779b9)
+        add(mut rows[slot], value, (i & 7) == 0)
+    }
+    h = 0xcbf29ce484222325
+    for i in 0..nkeys {
+        key = keyAt(keys, i)
+        if hasKey(groups, key) {
+            slot = internKey(mut groups, key)
+            h = common.fold(h, i ^ signature(mut rows[slot]))
+        }
+    }
+    return h
+}
+
+fn run(row: string) -> bool {
+    if row == "alloc_churn_mixed" {
+        for r in 0..timer.rounds() {
+            timer.begin()
+            timer.end(churn(200000))
+        }
+    } else if row == "nested_map_vec_mut" {
+        keys = dict()
+        symbols(mut keys, 2000)
+        for r in 0..timer.rounds() {
+            timer.begin()
+            timer.end(nested(keys, 200000))
+        }
+    } else { return wire.run(row) }
+    return true
+}

@@ -1,0 +1,48 @@
+import net
+
+fn request() -> string { return "GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n" }
+fn response() -> string { return "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok" }
+
+// One route with a fixed request shape. Never wait for the rest of a
+// request inside a callback. Another connection might already be ready.
+fn health(mut q: Reactor, mut peer: Socket, mut data: u8[], mut state: u64[], key: u64, event: u64) -> u64 {
+    if event == net.readable() {
+        expected = request()
+        offset = state[0]
+        part = net.read(mut peer, mut data, offset, expected.len - offset)
+        if part.error == "would block" { return net.readable() }
+        if !part.ok || part.value == 0 { return net.done() }
+        state[0] = offset + part.value
+        for i in offset..state[0] {
+            if data[i] != expected[i] { return net.done() }
+        }
+        if state[0] < expected.len { return net.readable() }
+        reply = response()
+        for i in 0..reply.len { data[i] = reply[i] }
+        state[1] = reply.len
+        return net.writable()
+    }
+    if event == net.writable() {
+        offset = state[2]
+        sent = net.write(mut peer, data, offset, state[1] - offset)
+        if sent.error == "would block" { return net.writable() }
+        if !sent.ok || sent.value == 0 { return net.done() }
+        state[2] = offset + sent.value
+        if state[2] < state[1] { return net.writable() }
+        print("served " + text(key))
+    }
+    return net.done()
+}
+
+fn incoming(mut q: Reactor, mut listener: Socket, mut data: u8[], mut state: u64[], key: u64, event: u64) -> u64 {
+    if event != net.readable() { return net.done() }
+    peer = net.socket()
+    accepted = net.accept(mut listener, mut peer)
+    if accepted.error == "would block" { return net.readable() }
+    if !accepted.ok { fail(accepted.error) }
+    state[0] = state[0] + 1
+    task = net.schedule(mut q, mut peer, state[0], false, net.now() + 5000, 256, health)
+    if !task.ok { fail(task.error) }
+    if state[0] == 2 { return net.done() }
+    return net.readable()
+}

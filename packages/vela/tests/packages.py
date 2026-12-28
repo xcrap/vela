@@ -1,0 +1,117 @@
+"""Native integration tests for Packages."""
+import json
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from native_case import NativeCase, VELA
+
+
+class Packages(NativeCase):
+    def test_results(self):
+        program = self.build('''
+fn load(path: string) -> Result {
+    names = dict()
+    names["copied"] = 7
+    bytesFound = array(50)
+    return success("prefix " + text(names["copied"]) + readFile(path)?)
+}
+fn main() {
+    path = arg(1)
+    item = load(path)
+    print(item.ok)
+    alias = item
+    item = failure("new error")
+    print(item.error)
+    if !alias.ok {
+        print(contains(alias.error, path))
+        return
+    }
+    print(alias.value)
+    writeFile(arg(2), alias.value)?
+}
+''')
+        self.assertEqual(self.run_cmd(program, 'absent').stdout, "false\nnew error\ntrue\n")
+        (self.base / "á").write_text(" 🌊")
+        self.assertEqual(self.run_cmd(program, 'á', 'out').stdout, "true\nnew error\nprefix 7 🌊\n")
+        self.assertEqual((self.base / 'out').read_text(), 'prefix 7 🌊')
+        for bad in [b"\x00", b"\xc0\xbf", b"\xed\xa0\x80", b"\xf4\x90\x80\x80", b"abc\xf0"]:
+            (self.base / 'bad').write_bytes(bad)
+            self.assertTrue(self.run_cmd(program, 'bad').stdout.startswith("false\n"))
+
+    def test_invalid_propagation(self):
+        for program, code in [
+            ('fn f() { readFile("x")? }', 'propagation'),
+            ('fn main() { readFile("x") }','unused_result'),
+            ('fn main() { x = 1? }', 'type_mismatch'),
+            ('fn main() { print(http.get("")) }','unknown_module'),
+        ]:
+            src = self.base / "invalid.vel"
+            src.write_text(program)
+            result = self.run_cmd(VELA, 'check', src, '--json', status=1)
+            self.assertEqual(json.loads(result.stdout)['code'], code)
+
+    def test_native_symbol_collisions(self):
+        exe = self.build('''
+import http
+fn request() -> u64 { return 7 }
+fn close() -> u64 { return 1 }
+fn main() {
+    r = http.get("invalid")
+    print(r.ok)
+    print(request() + close())
+    print("ok" + text(7))
+}
+''')
+        expected = "false\n8\nok7\n"
+        self.assertEqual(self.run_cmd(exe).stdout, expected)
+        self.run_cmd(VELA, "asm", "example.vel", "-o", "example.s")
+        self.run_cmd("/usr/bin/clang", "example.s", "-Wl,-dead_strip", "-o", exe)
+        self.assertEqual(self.run_cmd(exe).stdout, expected)
+
+    def test_native_http_dependencies(self):
+        for db in (False, True):
+            for client in (False, True):
+                with self.subTest(db=db, client=client):
+                    source = 'import http\nimport sqlite\nfn main() {\n'
+                    if db:
+                        source += '    print(sqlite.query(":memory:", "select 1")?)\n'
+                    if client:
+                        source += '    item = http.get("invalid")\n    print(item.ok)\n'
+                    source += '    if arg(1) == "serve" { http.serve(8080, "test", 1)? }\n}'
+                    app = self.build(source)
+                    linked = self.run_cmd("otool", "-L", app).stdout
+                    self.assertEqual("libcurl." in linked, client)
+                    self.assertEqual("libsqlite3." in linked, db)
+                    self.run_cmd(app)
+
+    def test_discovery(self):
+        exe = self.build('''
+fn main() {
+    print(files(arg(1), arg(2))?)
+}
+''')
+        tree = self.base / "logs"
+        tree.mkdir()
+        (tree / "b").touch()
+        (tree / "a").touch()
+        (tree / "child").symlink_to(self.base)
+        self.assertEqual(self.run_cmd(exe, ".", "logs").stdout, "./logs/a\n./logs/b\n")
+        for path in ["", "logs/.", "logs/..", "/logs", "logs/child", "logs//a", "missing"]:
+            self.run_cmd(exe, ".", path, status=1)
+
+    def test_utf8_block_boundaries(self):
+        exe = self.build('fn main() { print(readFile(arg(1))?) }')
+        for i in [0, 1, 7, 14, 15, 16, 17, 31, 32]:
+            path = self.base / "text"
+            sample = "a" * i + "🌊" + "B" * 24
+            path.write_text(sample)
+            self.assertEqual(self.run_cmd(exe, path).stdout, sample + "\n")
+            for bad in [b'\0', b'\xed\xa0\x80']:
+                path.write_bytes(b"a" * i + bad + b"b" * 24)
+                self.run_cmd(exe, path, status=1)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

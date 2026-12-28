@@ -1,0 +1,169 @@
+import timer
+import common
+
+// Number nodes from one so the two children are aligned. Correct
+// full pairs first, then handle the single remaining child if present.
+fn sift(mut a: u64[], root: u64, stop: u64, value: u64) {
+    hole = root
+    limit = (stop - 1) / 2
+    while hole <= limit {
+        child = hole * 2
+        best = a[child]
+        other = a[child + 1]
+        if i64(best) < i64(other) {
+            best = other
+            child = child + 1
+        }
+        if i64(value) >= i64(best) {
+            a[hole] = value
+            return
+        }
+        a[hole] = best
+        hole = child
+    }
+    if hole * 2 == stop {
+        last = a[stop]
+        if i64(value) < i64(last) {
+            a[hole] = last
+            hole = stop
+        }
+    }
+    a[hole] = value
+}
+
+fn heapsort(n: u64) -> u64 {
+    a = array(n + 1)
+    rng = 2
+    for i in 1..n + 1 {
+        rng = common.lcg(rng)
+        a[i] = (rng >> 33) - 1073741824
+    }
+    root = n / 2
+    while root > 0 {
+        displaced = a[root]
+        sift(mut a, root, n, displaced)
+        root = root - 1
+    }
+    stop = n
+    while stop > 1 {
+        displaced = a[stop]
+        a[stop] = a[1]
+        stop = stop - 1
+        sift(mut a, 1, stop, displaced)
+    }
+    h = 0
+    for i in 1..n + 1 { h = h + a[i] * i }
+    return h
+}
+
+fn particles(n: u64, steps: u64) -> u64 {
+    ps = array(n * 4)
+    state = 1
+    for i in 0..n {
+        j = i * 4
+        state = common.lcg(state)
+        ps[j] = (state >> 33) % 1048576
+        state = common.lcg(state)
+        ps[j + 1] = (state >> 33) % 1048576
+        state = common.lcg(state)
+        ps[j + 2] = (state >> 33) % 2001 - 1000
+        state = common.lcg(state)
+        ps[j + 3] = (state >> 33) % 2001 - 1000
+    }
+    for step in 0..steps {
+        for i in 0..n {
+            j = i * 4
+            vx = ps[j + 2]
+            vy = ps[j + 3] + 1
+            x = ps[j] + vx
+            y = ps[j + 1] + vy
+            if i64(x) < 0 {
+                x = 0 - x
+                vx = 0 - vx
+            }
+            if x >= 1048576 {
+                x = 2097150 - x
+                vx = 0 - vx
+            }
+            if i64(y) < 0 {
+                y = 0 - y
+                vy = 0 - vy
+            }
+            if y >= 1048576 {
+                y = 2097150 - y
+                vy = 0 - vy
+            }
+            ps[j] = x
+            ps[j + 1] = y
+            ps[j + 2] = vx
+            ps[j + 3] = vy
+        }
+    }
+    h = 0
+    for word in ps { h = h * 1000003 + word }
+    return h
+}
+
+fn hashmap(n: u64) -> u64 {
+    inputs = array(n)
+    rng = 3
+    for mut item in inputs {
+        rng = common.lcg(rng)
+        item = rng | 1
+    }
+    // Keep a key and its value together while retaining the same open
+    // addressing, capacity and hash. One probe only reads the key once.
+    entries = array(2 * 1048576)
+    mask = entries.len / 2 - 1
+    for i in 0..n {
+        k = inputs[i]
+        j = ((k * 11400714819323198485) >> 44) & mask
+        candidate = entries[2 * j]
+        while candidate != 0 && candidate != k {
+            j = (j + 1) & mask
+            candidate = entries[2 * j]
+        }
+        entries[2 * j] = k
+        entries[2 * j + 1] = i
+    }
+    h = 14695981039346656037
+    // Increment the probe index modulo n without dividing on each iteration.
+    pos = 0
+    stride = 0
+    if n > 0 { stride = 7 % n }
+    for i in 0..2 * n {
+        k = inputs[pos] ^ ((i & 1) << 1)
+        pos = pos + stride
+        if pos >= n { pos = pos - n }
+        j = ((k * 11400714819323198485) >> 44) & mask
+        candidate = entries[2 * j]
+        while candidate != 0 && candidate != k {
+            j = (j + 1) & mask
+            candidate = entries[2 * j]
+        }
+        v = 0
+        if candidate == k { v = entries[2 * j + 1] + 1 }
+        h = common.fold(h, v)
+    }
+    return h
+}
+
+fn run(row: string) -> bool {
+    if row == "heapsort" {
+        for r in 0..timer.rounds() {
+            timer.begin()
+            timer.end(heapsort(timer.opaque(1048576)))
+        }
+    } else if row == "particles" {
+        for r in 0..timer.rounds() {
+            timer.begin()
+            timer.end(particles(timer.opaque(4096), timer.opaque(20000)))
+        }
+    } else if row == "hashmap" {
+        for r in 0..timer.rounds() {
+            timer.begin()
+            timer.end(hashmap(timer.opaque(262144)))
+        }
+    } else { return false }
+    return true
+}

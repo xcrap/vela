@@ -1,0 +1,139 @@
+import paint
+import calendar
+import rollup
+import usage
+import report
+
+fn block(level: u64) -> string {
+    if level >= 8 { return "█" }
+    if level == 7 { return "▇" }
+    if level == 6 { return "▆" }
+    if level == 5 { return "▅" }
+    if level == 4 { return "▄" }
+    if level == 3 { return "▃" }
+    if level == 2 { return "▂" }
+    if level == 1 { return "▁" }
+    return " "
+}
+
+// Only active dates are plotted. Keep the newest days on the right.
+fn daily(ui: dict, days: dict, stats: dict, height: u64) -> string {
+    w = ui["width"]
+    order = array(days.len)
+    rollup.order(days, stats, 5, true, mut order)
+    body = paint.line(6) + paint.bold() + "  Tokens per day" + paint.reset()
+    if days.len == 0 {
+        return body + paint.line(8) + paint.dim() + "  Waiting for dated usage" + paint.reset()
+    }
+    count = paint.min(days.len, (w - 12) / 2)
+    start = days.len - count
+    step = paint.min(8, (w - 12) / count)
+    top = 0
+    for i in start..days.len {
+        n = days[keyAt(days, order[i])]
+        if n > top { top = n }
+    }
+    body = body + paint.dim() + "    " + text(count) + "/" + text(days.len) + " active days"
+    for row in 0..height {
+        label = ""
+        if row == 0 { label = paint.number(top) }
+        if row + 1 == height { label = "0" }
+        bars = paint.line(7 + row) + paint.dim() + paint.fit(label, 8, true) + " │"
+        for i in start..days.len {
+            amount = days[keyAt(days, order[i])]
+            units = paint.share(amount, top, height * 8)
+            if units == 0 { units = 1 }
+            base = (height - row - 1) * 8
+            mark = " "
+            if units > base { mark = block(units - base) }
+            if amount == top { bars = bars + paint.green() }
+            else { bars = bars + paint.ink(ui) }
+            bars = bars + paint.repeat(mark, step - 1) + " "
+        }
+        body = body + bars
+    }
+    first = keyAt(days, order[start])
+    last = keyAt(days, order[days.len - 1])
+    dates = first
+    if count > 1 { dates = dates + "  →  " + last }
+    return body + paint.line(height + 7) + paint.dim() + "          " + dates + paint.reset()
+}
+
+fn hour(i: u64) -> string {
+    if i < 10 { return "0" + text(i) }
+    return text(i)
+}
+
+fn heatmap(ui: dict, stats: dict, start: u64) -> string {
+    last = calendar.serial(stats["last"] / 10000)
+    if last < 365 { return "" }
+    weeks = paint.min(52, (ui["width"] - 8) / 2)
+    monday = last - (last + 1) % 7 - (weeks - 1) * 7
+    map = paint.line(start) + paint.bold() + "  Daily tokens" + paint.reset() + paint.dim() +
+        "   Last " + text(weeks) + " weeks of activity"
+    for r in 0..7 {
+        row = paint.line(start + 1 + r) + paint.dim() + "  " + calendar.weekday(r) + "  "
+        for col in 0..weeks {
+            day = monday + col * 7 + r
+            n = stats["day" + text(day)]
+            if day > last { row = row + "  " }
+            else if n == 0 { row = row + paint.dim() + "· " }
+            else {
+                level = paint.share(n, stats["peak"], 100)
+                shade = "23"
+                if level > 3 { shade = "30" }
+                if level > 15 { shade = "37" }
+                if level > 40 { shade = "44" }
+                if level > 70 { shade = paint.accent(ui) }
+                row = row + paint.code("38;5;" + shade + "m") + "██"
+            }
+        }
+        map = map + row
+    }
+    return map + paint.reset()
+}
+
+fn statistics(ui: dict, stats: dict, days: dict) -> string {
+    peak = 0
+    best = ""
+    for i in 0..24 {
+        n = stats["hour" + hour(i)]
+        if n > peak {
+            peak = n
+            best = hour(i) + ":00"
+        }
+    }
+    if best == "" { best = "Unknown" }
+    w = ui["width"]
+    size = paint.min(5, (w - 4) / 24)
+    s = paint.line(6) + paint.bold() + "  Activity by local hour" + paint.reset()
+    for r in 0..4 {
+        bars = paint.line(7 + r) + "  "
+        for i in 0..24 {
+            val = stats["hour" + hour(i)]
+            scale = paint.share(val, peak, 32)
+            if val > 0 && scale == 0 { scale = 1 }
+            baseline = (3 - r) * 8
+            if val == peak { bars = bars + paint.green() }
+            else { bars = bars + paint.ink(ui) }
+            if scale > baseline { bars = bars + block(scale - baseline) }
+            else { bars = bars + " " }
+            bars = bars + paint.repeat(" ", size - 1)
+        }
+        s = s + bars
+    }
+    s = s + paint.line(11) + paint.dim() + "  "
+    for i in 0..6 { s = s + paint.fit(hour(i * 4), size * 4, false) }
+    hit = paint.share(stats["read"], stats["input"] + stats["read"], 1000)
+    s = s + paint.line(13) + "  Active days   " + text(days.len) + "     Peak hour   " + best
+    s = s + paint.line(14) + "  Sessions      " + text(stats["sessions"]) + "     Cache hits  " +
+        text(hit / 10) + "." + text(hit % 10) + "%"
+    if ui["height"] >= 25 { s = s + heatmap(ui, stats, 16) }
+    if ui["height"] >= 22 && ui["height"] < 25 {
+        s = s + paint.line(16) + "  Input         " + report.grouped(stats["input"]) +
+            paint.line(17) + "  Output        " + report.grouped(stats["output"]) +
+            paint.line(18) + "  Cache reads   " + report.grouped(stats["read"]) +
+            paint.line(19) + "  Cache writes  " + report.grouped(stats["write"])
+    }
+    return s
+}

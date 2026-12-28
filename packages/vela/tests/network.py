@@ -1,0 +1,132 @@
+"""Loopback only. No fixed ports, DNS, external traffic or timing assumptions."""
+import json
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from native_case import NativeCase, VELA
+
+
+class Network(NativeCase):
+    def test_fragmented_echo(self):
+        src = VELA.parent / "examples/net/main.vel"
+        self.assertEqual(self.run_cmd(VELA, "run", src).stdout, "0\n255\n65\n66\n")
+        graph = json.loads(self.run_cmd(VELA, "map", src, "--json").stdout)
+        echo = next(f for f in graph["symbols"] if f["name"] == "echo")
+        self.assertIn("mut peer: Socket", echo["signature"])
+        self.assertIn("net.read", echo["builtins"])
+
+    def test_tcp_states_ranges_and_peer(self):
+        exe = self.build("""
+import net
+fn main() {
+    a = net.socket()
+    b = net.socket()
+    c = net.socket()
+    invalid = net.listen(mut a, "127.0.0.1", 65536)
+    print(invalid.ok)
+    net.listen(mut a, "127.0.0.1", 0)?
+    pending = net.accept(mut a, mut c)
+    print(pending.error)
+    idle = net.wait(mut a, false, net.now())
+    print(idle.error)
+    net.connect(mut b, "127.0.0.1", net.port(a)?)?
+    end = net.now() + 2000
+    net.wait(mut b, true, end)?
+    net.wait(mut a, false, end)?
+    net.accept(mut a, mut c)?
+    print(net.peerHost(c)?)
+    print(net.peerPort(c)? == net.port(b)?)
+    x = [11, 0, 255, 33]
+    bad = net.write(mut b, x, 2, 0xffffffffffffffff)
+    print(bad.error)
+    bad = net.read(mut c, mut x, 0xffffffffffffffff, 1)
+    print(bad.error)
+    net.write(mut b, x, 1, 2)?
+    net.close(mut b)
+    for i in 0..2 {
+        net.wait(mut c, false, end)?
+        print(net.read(mut c, mut x, 1 + i, 1)?)
+        print(x[1 + i])
+    }
+    net.wait(mut c, false, end)?
+    print(net.read(mut c, mut x, 0, 4)?)
+    print(x[0] + x[3])
+    net.cancel(mut a)
+    cancelled = net.wait(mut a, false, end)
+    print(cancelled.error)
+    net.close(mut a)
+    net.close(mut a)
+    net.listen(mut a, "::1", 0)?
+}
+""")
+        expected = ("false\nwould block\ntimeout\n127.0.0.1\ntrue\ninvalid byte range\n"
+                    "invalid byte range\n1\n0\n1\n255\n0\n44\ncancelled\n")
+        self.assertEqual(self.run_cmd(exe).stdout, expected)
+        inspect = ("readelf", "-d") if sys.platform == "linux" else ("otool", "-L")
+        self.assertNotIn("libcurl", self.run_cmd(*inspect, exe).stdout)
+
+    def test_datagrams(self):
+        exe = self.build("""
+import net
+fn main() {
+    a = net.socket()
+    b = net.socket()
+    h = "::1"
+    net.bind(mut a, h, 0)?
+    net.bind(mut b, h, 0)?
+    src = [0, 255, 42]
+    dst = [99, 99, 99]
+    for i in 0..4 {
+        print(net.sendTo(mut a, src, 0, i, h, net.port(b)?)?)
+        net.wait(mut b, false, net.now() + 2000)?
+        part = net.read(mut b, mut dst, 1, 2)
+        if part.ok { print(part.value) } else { print(part.error) }
+        if net.peerPort(b)? != net.port(a)? { fail("bad port") }
+        if net.peerHost(b)? != h { fail("bad host") }
+    }
+    print(dst[0])
+    print(dst[2])
+}
+""")
+        self.assertEqual(self.run_cmd(exe).stdout, "0\n0\n1\n1\n2\n2\n3\ndatagram truncated\n99\n255\n")
+
+    def test_no_leak_after_propagation(self):
+        exe = self.build("""
+import net
+fn attempt() -> Result {
+    a = net.socket()
+    net.listen(mut a, "127.0.0.1", 0)?
+    b = move a
+    net.wait(mut b, false, net.now())?
+    return success("unexpected")
+}
+fn main() {
+    for i in 0..1024 {
+        r = attempt()
+        if r.error != "timeout" { fail(r.error) }
+    }
+}
+""")
+        self.run_cmd(exe)
+
+    def test_ownership_errors(self):
+        for body, code in [
+            ("b = a", "buffer_copy"),
+            ("b = move a\nnet.close(mut a)", "use_after_move"),
+            ("net.close(a)", "borrow_mode"),
+            ("net.accept(mut a, mut a)?", "borrow_conflict"),
+            ("net.listen(mut a, \"::1\", 0)", "unused_result"),
+            ("a = net.socket()", "buffer_rebind"),
+            ("net.socket()", "socket_owner"),
+            ("buf = bytes(4)\nnet.read(mut a, buf, 0, 1)?", "borrow_mode"),
+        ]:
+            with self.subTest(body=body):
+                (self.base / "x.vel").write_text("import net\nfn main() { a = net.socket()\n" + body + "\n}")
+                report = self.run_cmd(VELA, "check", "x.vel", "--json", status=1)
+                self.assertEqual(json.loads(report.stdout)["code"], code)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

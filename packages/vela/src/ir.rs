@@ -1,0 +1,271 @@
+// A register holds one machine word. Buffers lower to two words, a base and length.
+pub type R = usize;
+pub type Label = usize;
+// x0..x7, then eight-byte slots at the caller's SP. Each stacked
+// argument may also need a spill slot in that frame. Keep the two
+// areas together within the scaled 12-bit load/store addressing range.
+pub const ARG_REGS: usize = 8;
+pub const MAX_ARG_WORDS: usize = (1 << 12) / 2;
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Val {
+    Reg(R),
+    Imm(u64),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Op {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    SDiv,
+    SRem,
+    Shl,
+    Shr,
+    AShr,
+    And,
+    Or,
+    Xor,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    SLt,
+    SLe,
+    SGt,
+    SGe,
+}
+use Op::*;
+impl Op {
+    pub fn comparison(self) -> bool {
+        matches!(self, Eq | Ne | Lt | Le | Gt | Ge | SLt | SLe | SGt | SGe)
+    }
+    pub fn invert(self) -> Self {
+        match self {
+            Eq => Ne,
+            Ne => Eq,
+            Lt => Ge,
+            Le => Gt,
+            Gt => Le,
+            Ge => Lt,
+            SLt => SGe,
+            SLe => SGt,
+            SGt => SLe,
+            SGe => SLt,
+            _ => unreachable!(),
+        }
+    }
+    pub fn reverse(self) -> Self {
+        match self {
+            Lt => Gt,
+            Le => Ge,
+            Gt => Lt,
+            Ge => Le,
+            SLt => SGt,
+            SLe => SGe,
+            SGt => SLt,
+            SGe => SLe,
+            _ => self,
+        }
+    }
+    pub fn fold(self, a: u64, b: u64) -> u64 {
+        match self {
+            Add => a.wrapping_add(b),
+            Sub => a.wrapping_sub(b),
+            Mul => a.wrapping_mul(b),
+            Div => a / b,
+            Rem => a % b,
+            SDiv => (a as i64).wrapping_div(b as i64) as u64,
+            SRem => (a as i64).wrapping_rem(b as i64) as u64,
+            Shl => a.wrapping_shl(b as u32),
+            Shr => a.wrapping_shr(b as u32),
+            AShr => (a as i64).wrapping_shr(b as u32) as u64,
+            And => a & b,
+            Or => a | b,
+            Xor => a ^ b,
+            Eq => (a == b) as u64,
+            Ne => (a != b) as u64,
+            Lt => (a < b) as u64,
+            Le => (a <= b) as u64,
+            Gt => (a > b) as u64,
+            Ge => (a >= b) as u64,
+            SLt => ((a as i64) < b as i64) as u64,
+            SLe => ((a as i64) <= b as i64) as u64,
+            SGt => ((a as i64) > b as i64) as u64,
+            SGe => ((a as i64) >= b as i64) as u64,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Conversion {
+    SignedToFloat,
+    UnsignedToFloat,
+    FloatToSigned,
+    FloatToUnsigned,
+}
+
+// Temporary vector slots are private to a straight-line arithmetic block.
+// Only the scalar base, multiplier and sum enter ordinary register allocation.
+#[derive(Clone, Copy, Debug)]
+pub enum Pair {
+    Load(u8, R, u64),
+    Store(R, u64, u8),
+    Arithmetic(u8, Op, u8, u8),
+    Scale(u8, u8, Val, bool),
+    Sum(R, u8),
+}
+
+#[derive(Clone, Debug)]
+pub enum Inst {
+    Arg(R, usize),
+    Literal(R, String),
+    Length(R, Val),
+    // A record takes up to eight words. Internal Result<Record> returns
+    // append an error string in a ninth word. This is independent of stack arguments.
+    FunctionAddress(R, String),
+    Indirect(Vec<R>, Val, Vec<Val>),
+    Invoke(Vec<R>, String, Vec<Val>),
+    Yield(Vec<Val>),
+    Copy(R, Val),
+    Bin(R, Op, Val, Val),
+    // Keep IEEE operations distinct from wrapping integer arithmetic. In
+    // particular, !(x < y) cannot be replaced with x >= y for a NaN.
+    FloatBin(R, Op, Val, Val),
+    FloatPair(Pair),
+    Sqrt(R, Val),
+    Popcount(R, Val),
+    Convert(R, Conversion, Val),
+    Madd(R, Val, Val, Val),
+    Select(R, Op, Val, Val, Val, Val),
+    SelectInc(R, Op, Val, Val, Val, Val),
+    Mark(Label),
+    Jump(Label),
+    Branch(Op, Val, Val, Label),
+    Address(R, usize),
+    // Stable stack header, element and width in bytes. Push can grow storage.
+    Push(Val, Val, u64),
+    Pop(R, Val, u64),
+    Load(R, Val, Val),
+    LoadWord(R, Val, Val),
+    // A private row body with no loop-carried values except cursor and count.
+    // The target may consume an even prefix before the ordinary scalar path.
+    PackedRows(R, R, u64, Vec<Inst>, Label),
+    // Optional tiled traversal of independent, repeated row updates.
+    // The ordinary nested loop immediately follows as a checked fallback.
+    SweepRows { base: Val, len: Val, rows: Val, steps: Val, fields: u64,
+                cursor: R, body: Vec<Inst>, end: Label },
+    // Accumulate bytes matching (byte & mask) == target or its complement.
+    CountBytes(R, Val, Val, u8, u8, bool),
+    Store(Val, Val, Val),
+    StoreWord(Val, Val, Val),
+    Guard(Op, Val, Val, &'static str),
+    Call(Option<R>, String, Vec<Val>),
+    Return(Option<Val>),
+    Print(Val, bool),
+    PrintNumber(Val, &'static str),
+    Text(String),
+    Zero(Val, usize),
+}
+use Inst::*;
+impl Inst {
+    pub fn visit(&self, mut f: impl FnMut(R)) {
+        let v = |a: &Val, f: &mut dyn FnMut(R)| {
+            if let Val::Reg(r) = a {
+                f(*r)
+            }
+        };
+        match self {
+            Arg(r, _) | Address(r, _) | Literal(r, _) => f(*r),
+            FunctionAddress(r, _) => f(*r),
+            Invoke(dest, _, args) | Indirect(dest, _, args) => {
+                if let Indirect(_, target, _) = self {
+                    v(target, &mut f);
+                }
+                for &r in dest {
+                    f(r)
+                }
+                for a in args {
+                    v(a, &mut f)
+                }
+            }
+            Yield(values) => {
+                for a in values {
+                    v(a, &mut f)
+                }
+            }
+            FloatPair(op) => match op {
+                Pair::Load(_, r, _) | Pair::Store(r, _, _) | Pair::Sum(r, _) => f(*r),
+                Pair::Scale(_, _, val, _) => v(val, &mut f),
+                Pair::Arithmetic(..) => {}
+            },
+            SweepRows { base, len, rows, steps, .. } => {
+                for val in [base, len, rows, steps] {
+                    v(val, &mut f);
+                }
+            }
+            PackedRows(cursor, count, ..) => {
+                f(*cursor);
+                f(*count)
+            }
+            Push(ptr, x, _) => {
+                v(ptr, &mut f);
+                v(x, &mut f)
+            }
+            Sqrt(r, a) | Popcount(r, a) | Pop(r, a, _) | Copy(r, a)
+            | Length(r, a) | Convert(r, _, a) => {
+                f(*r);
+                v(a, &mut f)
+            }
+            Bin(r, _, a, b)
+            | FloatBin(r, _, a, b)
+            | Load(r, a, b)
+            | LoadWord(r, a, b)
+            | CountBytes(r, a, b, ..) => {
+                f(*r);
+                v(a, &mut f);
+                v(b, &mut f)
+            }
+            Madd(r, a, b, c) => {
+                f(*r);
+                for x in [a, b, c] {
+                    v(x, &mut f)
+                }
+            }
+            Select(r, _, a, b, c, d) | SelectInc(r, _, a, b, c, d) => {
+                f(*r);
+                for x in [a, b, c, d] {
+                    v(x, &mut f)
+                }
+            }
+            Store(a, b, c) | StoreWord(a, b, c) => {
+                for x in [a, b, c] {
+                    v(x, &mut f)
+                }
+            }
+            Branch(_, a, b, _) | Guard(_, a, b, _) => {
+                v(a, &mut f);
+                v(b, &mut f)
+            }
+            Print(a, _) | PrintNumber(a, _) | Zero(a, _) | Return(Some(a)) => v(a, &mut f),
+            Call(r, _, args) => {
+                if let Some(r) = r {
+                    f(*r)
+                }
+                for a in args {
+                    v(a, &mut f)
+                }
+            }
+            Mark(_) | Jump(_) | Text(_) | Return(None) => {}
+        }
+    }
+}
+pub struct Function {
+    pub name: String,
+    pub code: Vec<Inst>,
+    pub regs: usize,
+    pub storage: usize,
+}

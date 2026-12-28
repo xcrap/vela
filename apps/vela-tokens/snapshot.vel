@@ -1,0 +1,77 @@
+// Store only completed hourly rollups. A refresh always resolves prices anew.
+import sessions
+import usage
+import json
+import rollup
+
+extern fn cacheOpen(root: string, client: string) -> u64
+extern fn cacheInclude(path: string) -> u64
+extern fn cacheFetch() -> string
+extern fn cacheCreate()
+extern fn cacheAppend(row: string)
+extern fn cacheClose()
+
+fn prepare(root: string, client: string, filesByName: dict) -> bool {
+    if filesByName.len == 0 || cacheOpen(root, client) == 0 { return false }
+    for i in 0..filesByName.len {
+        if cacheInclude(keyAt(filesByName, i)) == 0 {
+            cacheClose()
+            return false
+        }
+    }
+    return true
+}
+
+fn save(first: u64, facts: dict, data: dict) {
+    cacheCreate()
+    for i in first..facts.len {
+        key = keyAt(facts, i)
+        n = usage.counts(data, key)
+        cacheAppend("{\"key\":" + json.quote(key) + ",\"n\":" + text(data[key]) +
+            ",\"i\":" + text(n.input) + ",\"o\":" + text(n.output) + ",\"r\":" + text(n.read) +
+            ",\"w\":" + text(n.write) + ",\"h\":" + text(n.hour) + "}\n")
+    }
+    cacheClose()
+}
+
+fn safe(key: string, client: string) -> bool {
+    if key.len > 640 || json.wordEnd(key, 0, client + " ") == 0 { return false }
+    separators = 0
+    for ch in key {
+        if ch < 32 || ch >= 127 { return false }
+        if ch == '|' { separators = separators + 1 }
+    }
+    if separators != 4 { return false }
+    b = rollup.decode(key)
+    hour = b.hour
+    return hour == "Unknown" || hour.len == 16
+}
+
+fn restore(client: string, mut facts: dict, mut data: dict) -> bool {
+    doc = cacheFetch()
+    if doc == "" { return false }
+    // Stage records first, so an invalid snapshot cannot leak partial totals.
+    rows = dict()
+    sums = dict()
+    i = 0
+    while i < doc.len {
+        end = sessions.endLine(doc, i)
+        line = usage.part(doc, i, end)
+        key = usage.label(line, "key")
+        if !safe(key, client) || hasKey(rows, key) { return false }
+        n = usage.Counts(usage.count(line, "i"), usage.count(line, "o"), usage.count(line, "r"),
+            usage.count(line, "w"), usage.count(line, "h"))
+        messages = usage.count(line, "n")
+        if !usage.valid(n) || messages == usage.invalid() { return false }
+        usage.record(mut rows, mut sums, key, n)
+        sums[key] = messages
+        i = end + 1
+    }
+    for j in 0..rows.len {
+        key = keyAt(rows, j)
+        usage.record(mut facts, mut data, key, usage.counts(sums, key))
+        data[key] = sums[key]
+    }
+    cacheClose()
+    return true
+}

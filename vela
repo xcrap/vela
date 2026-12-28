@@ -1,0 +1,138 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+build="$root/.build"
+packages="$root/packages"
+compiler="$packages/vela"
+source_dir="$compiler/src"
+tokens="$root/apps/vela-tokens"
+web="$packages/vela-web"
+export PATH="$PATH:$HOME/.cargo/bin:$HOME/Library/Developer/Blood/bin:/opt/homebrew/opt/lld@22/bin"
+if [ "$(uname -sm)" = "Linux aarch64" ]; then
+    exec sh "$root/tools/linux/driver.sh" "$root" "$@"
+fi
+if [ "$(uname -sm)" != "Darwin arm64" ]; then
+    echo "This prototype requires Apple Silicon or Linux ARM64." >&2
+    exit 1
+fi
+
+compile_driver() {
+    mkdir -p "$build"
+    staging=$(mktemp -d "$build/stage.XXXXXXXX")
+    trap 'rm -rf "$staging"; if [ -n "${lock:-}" ]; then rm -f "$lock"; fi' EXIT
+    /usr/bin/clang -arch arm64 -c "$source_dir/scan.s" -o "$staging/scan.o"
+    export VX_RUNTIME="$staging"
+    for package in core db web full server dbserver service; do
+        /usr/bin/clang -arch arm64 -O3 -mcpu=native -S -D"VX_${package}" "$source_dir/core.c" -o "$staging/$package.s"
+    done
+    # Collect C helper and library symbols once, outside the compiler hot path.
+    LC_ALL=C awk -F '[^a-zA-Z0-9_]+' '{for (i=1;i<=NF;i++) if ($i ~ /^_./) print substr($i,2)}' \
+        "$staging"/*.s | LC_ALL=C sort -u > "$staging/symbols"
+    rustc --edition 2021 -O -C "link-arg=$staging/scan.o" "$source_dir/main.rs" "$@" -o "$staging/driver"
+}
+for source in "$source_dir"/*.rs "$source_dir"/*/*.rs "$source_dir"/*.s "$source_dir"/*.c "$source_dir"/*.h "$source_dir"/runtime/*.c "$source_dir"/runtime/*.vel "$packages"/vela-*/src/*.vel "$packages"/vela-*/src/*.c "$packages"/vela-*/src/*.h "$root/vela"; do
+    if [ ! -x "$build/vela" ] || [ "$source" -nt "$build/vela" ]; then
+        mkdir -p "$build"
+        if [ "${1-}" = tokens ] && [ -t 0 ] && [ -t 1 ]; then
+            printf 'Preparing the Vela compiler…\n' >&2
+        fi
+        # Parallel editor, MCP and test clients share one compiler rebuild.
+        lock="$build/compiler.lock"
+        until /usr/bin/shlock -f "$lock" -p "$$"; do sleep 0.1; done
+        trap 'rm -f "$lock"' EXIT
+        if [ ! -x "$build/vela" ] || [ "$source" -nt "$build/vela" ]; then
+            compile_driver
+            mv -f "$staging/driver" "$build/vela"
+            rm -rf "$staging"
+        fi
+        rm -f "$lock"
+        unset lock
+        trap - EXIT
+        break
+    fi
+done
+case "${1-}" in
+    test|verify)
+        mode=$1
+        shift
+        compile_driver --test
+        "$staging/driver"
+        python3 "$compiler/tests/language.py"
+        python3 "$compiler/tests/optimizer.py"
+        python3 "$compiler/tests/features.py"
+        python3 "$compiler/tests/lifetimes.py"
+        python3 "$compiler/tests/owned_buffers.py"
+        python3 "$compiler/tests/blobs.py"
+        python3 "$compiler/tests/typed_results.py"
+        python3 "$compiler/tests/callbacks.py"
+        python3 "$compiler/tests/closures.py"
+        python3 "$compiler/tests/vectors.py"
+        python3 "$compiler/tests/rows.py"
+        python3 "$compiler/tests/lists.py"
+        python3 "$compiler/tests/byte_ops.py"
+        python3 "$compiler/tests/formatting.py"
+        python3 "$compiler/tests/loop_transforms.py"
+        python3 "$compiler/tests/modules.py"
+        python3 "$compiler/tests/agents.py"
+        python3 "$compiler/tests/numbers.py"
+        python3 "$compiler/tests/word_loops.py"
+        python3 "$compiler/tests/small_calls.py"
+        python3 "$compiler/tests/containers.py"
+        python3 "$compiler/tests/extern.py"
+        python3 "$compiler/tests/scanning.py"
+        python3 "$compiler/tests/packages.py"
+        python3 "$compiler/tests/network.py"
+        python3 "$compiler/tests/workers.py"
+        python3 "$compiler/tests/reactor.py"
+        python3 "$compiler/tests/jobs.py"
+        python3 "$compiler/tests/linked.py"
+        python3 "$packages/vela-json/tests/json_api.py"
+        python3 "$packages/vela-sqlite/tests/sqlite_api.py"
+        for suite in http client transfer server websocket modern; do
+            python3 "$packages/vela-http/tests/$suite.py"
+        done
+        python3 "$packages/vela-ui/tests/ui.py"
+        python3 "$root/apps/vela-expenses/test.py"
+        python3 "$tokens/local/test.py"
+        python3 -B "$tokens/local/tui_test.py"
+        python3 "$root/apps/bench.py" --check --vela-only
+        python3 "$root/apps/vela-httpbench/bench.py" --check --vela-only
+        python3 "$root/apps/vela-httpbench/bench.py" --check --vela-only --structured
+        python3 "$web/test.py"
+        if [ -f /opt/homebrew/opt/llhttp/include/llhttp.h ]; then
+            python3 "$web/native/test_http.py"
+            python3 "$web/native/test_cli.py"
+            python3 "$web/native/test_pool.py"
+            "$build/vela" check "$web/example/main.vel" --json
+            "$root/vela" web test "$web/example" --native
+        else
+            echo "Native Web preview tests skipped. Install llhttp to run them." >&2
+        fi
+        if [ "$mode" = verify ]; then python3 "$root/bench/run.py" --strict "$@"; fi
+        ;;
+    web)
+        shift
+        exec python3 "$web/cli.py" "$@"
+        ;;
+    tokens)
+        shift
+        exe="$build/vela-tokens"
+        for source in "$build/vela" "$tokens"/*.vel "$tokens"/local/*.c "$tokens/local/build.sh"; do
+            if [ ! -x "$exe" ] || [ "$source" -nt "$exe" ]; then
+                if [ -t 1 ] && [ -t 0 ]; then printf 'Building Vela Tokens…\n' >&2; fi
+                sh "$tokens/local/build.sh" "$build/vela" "$exe"
+                break
+            fi
+        done
+        exec "$exe" "$@"
+        ;;
+    agent)
+        shift
+        exec python3 "$root/tools/agent.py" "$@"
+        ;;
+    bench)
+        shift
+        exec python3 "$root/bench/run.py" "$@"
+        ;;
+    *) exec "$build/vela" "$@" ;;
+esac

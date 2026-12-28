@@ -1,0 +1,9 @@
+struct Island {
+    name: string
+    height: u64
+}
+
+fn find(name: string) -> Result<Island> {
+    if name == "Pico" { return success(Island(name, 2351)) }
+    return failure("Unknown island " + name)
+}

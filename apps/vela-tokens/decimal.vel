@@ -1,0 +1,106 @@
+// Fixed-point helpers for unsigned token counts and USD estimates.
+fn digit(byte: u64) -> bool {
+    return byte >= 48 && byte <= 57
+}
+
+fn appendDigit(value: u64, next: u64) -> u64 {
+    if value > 1844674407370955161 || (value == 1844674407370955161 && next > 5) {
+        fail("decimal number is too large")
+    }
+    return value * 10 + next
+}
+
+fn wholeRange(s: string, start: u64, end: u64) -> u64 {
+    if start >= end || end > s.len { fail("expected an unsigned integer") }
+    value = 0
+    for i in start..end {
+        byte = s[i]
+        if !digit(byte) { fail("expected an unsigned integer") }
+        value = appendDigit(value, byte - 48)
+    }
+    return value
+}
+
+fn whole(s: string) -> u64 {
+    return wholeRange(s, 0, s.len)
+}
+
+// Find the decimal point in the unscaled digit stream. The seventh decimal
+// digit decides rounding. No floating-point intermediate can distort a tie.
+fn scaledRange(s: string, offset: u64, stop: u64, limit: u64) -> u64 {
+    if offset >= stop || stop > s.len { fail("expected a nonnegative decimal cost") }
+    i = offset
+    while i < stop && digit(s[i]) { i = i + 1 }
+    if i == offset { fail("expected a nonnegative decimal cost") }
+    places = i - offset + 6
+    if i < stop && s[i] == 46 {
+        i = i + 1
+        start = i
+        while i < stop && digit(s[i]) { i = i + 1 }
+        if i == start { fail("missing fractional digits") }
+    }
+    end = i
+    if i < stop {
+        if s[i] != 69 && s[i] != 101 { fail("invalid decimal cost") }
+        i = i + 1
+        negative = i < stop && s[i] == 45
+        if negative || (i < stop && s[i] == 43) { i = i + 1 }
+        if i == stop { fail("missing decimal exponent") }
+        exponent = 0
+        while i < stop {
+            if !digit(s[i]) { fail("invalid decimal exponent") }
+            // Larger exponents unconditionally underflow or overflow unless
+            // the entire mantissa is zero. Keep scanning to check the syntax.
+            if exponent < stop - offset + 20 {
+                exponent = exponent * 10 + s[i] - 48
+            }
+            i = i + 1
+        }
+        if negative {
+            if exponent > places { return 0 }
+            places = places - exponent
+        } else {
+            places = places + exponent
+        }
+    }
+
+    value = 0
+    digits = 0
+    roundUp = false
+    remainder = false
+    for j in offset..end {
+        if s[j] != 46 {
+            d = s[j] - 48
+            if digits < places {
+                value = appendDigit(value, d)
+            } else {
+                if digits == places { roundUp = d >= 5 }
+                if d != 0 { remainder = true }
+            }
+            digits = digits + 1
+        }
+    }
+    if value != 0 {
+        while digits < places {
+            value = appendDigit(value, 0)
+            digits = digits + 1
+        }
+    }
+    if value > limit || (value == limit && remainder) { fail("cost outside supported range") }
+    if roundUp { value = value + 1 }
+    return value
+}
+
+fn scaled(s: string, limit: u64) -> u64 {
+    return scaledRange(s, 0, s.len, limit)
+}
+
+fn micros(s: string) -> u64 {
+    return scaled(s, 18446744073709551615)
+}
+
+fn usd(amount: u64) -> string {
+    fraction = text(amount % 1000000)
+    while fraction.len < 6 { fraction = "0" + fraction }
+    return text(amount / 1000000) + "." + fraction
+}

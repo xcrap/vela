@@ -1,0 +1,198 @@
+import rates
+
+// Inputs are supplied by the common driver. Unsigned arithmetic wraps at 64 bits.
+fn vela_fib(n: u64, seed: u64) -> u64 {
+    a = seed
+    b = 1
+    for i in 0..n {
+        next = a + b
+        a = b
+        b = next
+    }
+    return a
+}
+
+fn vela_lcg(n: u64, seed: u64) -> u64 {
+    state = seed
+    for i in 0..n {
+        state = state * 1664525 + 1013904223
+    }
+    return state
+}
+
+fn vela_remainder(n: u64, seed: u64) -> u64 {
+    state = seed
+    for i in 0..n {
+        state = (state * 1009 + i) % ((i & 4095) + 257)
+    }
+    return state
+}
+
+fn vela_hailstone(n: u64, seed: u64) -> u64 {
+    x = (seed & 65535) + 1
+    hits = 0
+    for i in 0..n {
+        if x == 1 {
+            x = (i & 65535) + 2
+            hits = hits + 1
+        } else {
+            if (x & 1) == 0 {
+                x = x >> 1
+            } else {
+                x = x * 3 + 1
+            }
+        }
+    }
+    return x + hits
+}
+
+fn vela_strings(n: u64, seed: u64) -> u64 {
+    score = 0
+    for i in 0..n {
+        label = "Açores / " + text(seed + i)
+        score = score + label.len
+        if contains(label, "17") { score = score + 1 }
+    }
+    return score
+}
+
+struct Motion {
+    position: u64
+    velocity: u64
+}
+
+fn vela_structs(n: u64, seed: u64) -> u64 {
+    state = Motion(seed, seed & 65535)
+    for i in 0..n {
+        state.velocity = (state.velocity + 17 + (state.position >> 9)) & 65535
+        state.position = state.position + state.velocity
+    }
+    return state.position ^ state.velocity
+}
+
+fn vela_heap(n: u64, seed: u64) -> u64 {
+    size = 256 << (seed & 7)
+    bins = heap(size)
+    state = seed
+    for i in 0..n {
+        state = state * 1103515245 + 12345
+        index = (state >> 16) & (size - 1)
+        bins[index] = (bins[index] + 1) & 255
+    }
+    score = 0
+    for value in bins {
+        score = score * 257 + value
+    }
+    return score
+}
+
+fn vela_modules(n: u64, seed: u64) -> u64 {
+    total = 0
+    for i in 0..n {
+        amount = (seed + i * 7919) & 32767
+        total = total + rates.fee(amount)
+    }
+    return total
+}
+
+// Signed motion toward a moving target, with truncation toward zero.
+fn vela_signed(n: u64, seed: u64) -> u64 {
+    state = seed
+    position = i64(0)
+    travel = 0
+    for i in 0..n {
+        state = state * 1664525 + 1013904223
+        target = i64((state >> 16) & 65535) - i64(32768)
+        delta = (target - position) / i64(8)
+        position = position + delta
+        if delta < i64(0) {
+            travel = travel + u64(-delta)
+        } else {
+            travel = travel + u64(delta)
+        }
+    }
+    return travel
+}
+
+fn vela_smooth(n: u64, seed: u64) -> u64 {
+    state = seed
+    level = 0.0
+    score = 0
+    for i in 0..n {
+        state = state * 1664525 + 1013904223
+        sample = f64((state >> 16) & 65535)
+        level = level + (sample - level) * 0.125
+        score = score + u64(level * 65536.0)
+    }
+    return score
+}
+
+fn vela_window(n: u64, seed: u64) -> u64 {
+    size = 16 << (seed & 7)
+    ring = array(size)
+    state = seed
+    total = 0
+    score = 0
+    for i in 0..n {
+        state = state * 1664525 + 1013904223
+        slot = i & (size - 1)
+        total = total - ring[slot] + state
+        ring[slot] = state
+        score = score + total
+    }
+    return score
+}
+
+fn vela_counts(n: u64, seed: u64) -> u64 {
+    counts = dict()
+    state = seed
+    score = 0
+    for i in 0..n {
+        state = state * 1664525 + 1013904223
+        id = (state >> 16) & 511
+        key = "Açores / " + text(id)
+        next = counts[key] + 1
+        counts[key] = next
+        score = score * 31 + next
+    }
+    return score + counts.len
+}
+
+// A telemetry packet has a sensor ID and 31 unsigned readings.
+struct Packet { sensor: u64, total: u64 }
+
+fn packetBytes(n: u64, seed: u64) -> u8[] {
+    data = heap(n)
+    state = seed
+    for mut item in data {
+        state = state * 1664525 + 1013904223
+        item = (state >> 16) & 255
+    }
+    return move data
+}
+
+fn decodePacket(data: u8[], start: u64) -> Result<Packet> {
+    if start > data.len || data.len - start < 32 { return failure("short packet") }
+    sensor = data[start]
+    if sensor == 255 { return failure("reserved sensor") }
+    total = 0
+    for i in start + 1..start + 32 { total = total + data[i] }
+    return success(Packet(sensor, total))
+}
+
+fn vela_packets(n: u64, seed: u64) -> u64 {
+    data = packetBytes(n, seed)
+    score = 0
+    start = 0
+    while start < data.len {
+        result = decodePacket(data, start)
+        if result.ok {
+            packet = result.value
+            score = score * 31 + 2 + (packet.sensor << 13) + packet.total
+        } else {
+            score = score * 31 + 1
+        }
+        start = start + 32
+    }
+    return score
+}

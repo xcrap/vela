@@ -1,0 +1,51 @@
+# Compiler and runtime
+
+Run all commands from the workspace root. The [launcher](../../vela) compiles [the Rust driver](src/main.rs), the ARM64 scanner and runtime assembly, then assembles and links the generated program using Apple Clang.
+
+```sh
+./vela check examples/islands/main.vel --json
+./vela run examples/islands/main.vel
+python3 packages/vela/tests/containers.py
+```
+
+[Parsing](src/parse/) and [module resolution](src/project.rs) produce the checked [representation](src/ir.rs) through [type and ownership checking](src/lower/). The [optimizer](src/opt/) and [code generator](src/arm/) emit assembly. [Native helpers](src/runtime/) share a private [string and result layout](src/vela.h).
+
+The loader embeds the JSON, UI and scan modules. [The runtime build](src/core.c) includes HTTP and SQLite helpers in the relevant variants. Changes in those packages rebuild the compiler. See [the workspace map](../README.md) for their entry points. The compiler does not import applications.
+
+## Async handlers
+
+The [reactor](../../docs/async.md) drives named callbacks for sockets, worker channels, process exits and timers. [Network lowering](src/lower/network.rs) checks signatures and [the poll loop](src/runtime/net_reactor.c) owns each task’s descriptor and state. Use [background jobs](../../docs/jobs.md) for blocking providers. Run `python3 packages/vela/tests/reactor.py` and `python3 packages/vela/tests/jobs.py` for ownership, cancellation and loopback integration tests.
+
+## Scanning text and bytes
+
+See [binary data](../../docs/bytes.md) for owned byte returns, hex, unsigned decimal spans, byte search and line lengths.
+
+```vela
+import scan
+
+fn main() {
+    line = "Pico -24 m"
+    amount = scan.integer(line, 5)
+    if amount.end == 5 { fail("expected a signed integer") }
+    print(amount.value)
+    print(scan.words(line))
+}
+```
+
+- `scan.integer(text, offset)` reads an optional sign followed by one or more ASCII decimal digits. The returned `scan.Integer` has an `i64` value and the byte offset `end` just after the digits. Check that `end` advanced before using the value. No digits, an invalid offset or overflow returns zero with `end` unchanged. The function consumes no whitespace. Check `end == text.len` as well when the number must fill the remaining text.
+- `scan.words(text)` counts runs separated by ASCII space or bytes 9–13. Non-ASCII whitespace stays inside a word. See [textstat](../../apps/vela-textstat/main.vel) and [ledger](../../apps/vela-ledger/main.vel).
+- `scan.utf8(buffer, start, stop)` checks a borrowed `u8[]` range, excluding `stop`. It returns false for invalid UTF-8, reversed ranges and out-of-bounds endpoints. The empty range is valid. Raw UTF-8 allows U+0000. Vela strings still reject embedded NUL.
+
+[Native scans](src/runtime/scan.c) avoid allocating substrings. The [ARM64 emitter](src/arm/bytes.rs) counts matching bytes in eligible read-only loops using four 16-byte vectors at a time. Remaining vectors and individual bytes use shorter loops. Run `python3 packages/vela/tests/scanning.py` for overflow, UTF-8, borrow and vector boundary tests.
+
+## Numeric loops
+
+For a simple `out[i] = a[i] & b[i]` loop from zero, the compiler checks all three lengths before using [SIMD operations](src/runtime/word_ops.c) on eight words at a time. This also covers OR, XOR, wrapping addition and subtraction. A partial block or a write that can affect later reads uses forward scalar operations. The output is fully materialized.
+
+For fixed-width rows such as `j = i * 4`, the [loop optimizer](src/opt/word_loops.rs) requires every field offset to be smaller than the stride. It checks `stop <= words.len / stride` before using a moving pointer and fixed offsets. Within a row, operations retain their original data dependencies. Empty ranges do no work. Short buffers or unsupported expressions keep the normal per-access guards and original trap order.
+
+When the entire body of an outer loop repeatedly updates independent integer rows, the [packed emitter](src/arm/packed_rows.rs) can keep two records in registers through all repetitions. It requires a complete even range, no scalar state crossing rows, and a private, nontrapping body that writes back each field. A combined test can bypass a suffix of conditional updates when every lane already satisfies every skip condition. The ordinary checked traversal handles odd counts, short buffers and unsupported operations.
+
+Within unrolled numeric loops, the [floating-point pass](src/opt/pairs.rs) pairs adjacent stores and their independent binary64 expression trees. It preserves operand order, rounding and the order of reads and writes to each address. The scalar path remains when a guard intervenes, addresses may alias or the vector register budget is exceeded.
+
+Run `python3 packages/vela/tests/word_loops.py` for unaligned and overlapping buffers, overflow, tails, floating-point results and fallback behavior.

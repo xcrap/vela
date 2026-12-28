@@ -1,0 +1,30 @@
+{
+  "name": "vela-language",
+  "displayName": "Vela Language",
+  "description": "Syntax highlighting, editing rules and snippets for Vela source files.",
+  "publisher": "vela-local",
+  "version": "0.5.0",
+  "private": true,
+  "engines": { "vscode": "^1.80.0" },
+  "categories": ["Programming Languages", "Snippets"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "vela",
+        "aliases": ["Vela", "vela"],
+        "extensions": [".vel"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "vela",
+        "scopeName": "source.vela",
+        "path": "./syntaxes/vela.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      { "language": "vela", "path": "./snippets/vela.json" }
+    ]
+  }
+}

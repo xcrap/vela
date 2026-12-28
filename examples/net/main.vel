@@ -1,0 +1,37 @@
+import net
+
+fn echo(mut peer: Socket) -> Result<u64> {
+    buf = bytes(256)
+    deadline = net.now() + 2000
+    net.wait(mut peer, false, deadline)?
+    n = net.read(mut peer, mut buf, 0, buf.len)?
+    sent = 0
+    while sent < n {
+        net.wait(mut peer, true, deadline)?
+        sent = sent + net.write(mut peer, buf, sent, n - sent)?
+    }
+    return success(sent)
+}
+
+fn main() {
+    server = net.socket()
+    client = net.socket()
+    peer = net.socket()
+    net.listen(mut server, "127.0.0.1", 0)?
+    port = net.port(server)?
+    end = net.now() + 2000
+    net.connect(mut client, "127.0.0.1", port)?
+    net.wait(mut client, true, end)?
+    net.wait(mut server, false, end)?
+    net.accept(mut server, mut peer)?
+    message = [0, 255, 65, 66]
+    for i in 0..message.len {
+        net.wait(mut client, true, end)?
+        net.write(mut client, message, i, 1)?
+        echo(mut peer)?
+        net.wait(mut client, false, end)?
+        reply = bytes(1)
+        if net.read(mut client, mut reply, 0, 1)? != 1 { fail("unexpected EOF") }
+        print(reply[0])
+    }
+}

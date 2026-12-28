@@ -1,0 +1,40 @@
+import net
+import scan
+
+// Each stream owns its buffer, byte count and running sum until EOF.
+fn consume(mut q: Reactor, mut peer: Socket, mut data: u8[], mut state: u64[], key: u64, event: u64) -> u64 {
+    if event == net.writable() { return net.readable() }
+    if event != net.readable() { fail("stream interrupted") }
+    // Drain a bounded batch before giving other ready streams their turn.
+    for batch in 0..4 {
+        part = net.read(mut peer, mut data, 0, data.len)
+        if part.error == "would block" { return net.readable() }
+        if !part.ok { fail(part.error) }
+        if part.value == 0 {
+            print("bytes " + text(state[0]))
+            print("sum " + text(state[1]))
+            return net.done()
+        }
+        total = state[1]
+        for i in 0..part.value { total = total + data[i] }
+        state[0] = state[0] + part.value
+        state[1] = total
+    }
+    return net.readable()
+}
+
+fn main() {
+    input = arg(1)
+    port = scan.integer(input, 0)
+    if port.end != input.len || port.value < 1 || port.value > 65535 || arg(2) != "" {
+        fail("usage: fanout PORT")
+    }
+    q = net.reactor()
+    deadline = net.now() + 5000
+    for key in 0..4 {
+        peer = net.socket()
+        net.connect(mut peer, "127.0.0.1", u64(port.value))?
+        net.schedule(mut q, mut peer, key, true, deadline, 65536, consume)?
+    }
+    while net.pending(q) > 0 { net.step(mut q, deadline)? }
+}

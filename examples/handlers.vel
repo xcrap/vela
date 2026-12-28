@@ -1,0 +1,14 @@
+fn greet(name: string) -> Result {
+    if name == "" { return failure("missing name") }
+    return success("Hello, " + name)
+}
+
+fn dispatch(handler: fn(string) -> Result, request: string) -> Result {
+    return handler(request)
+}
+
+fn main() {
+    print(dispatch(greet, "Pico")?)
+    missing = dispatch(greet, "")
+    print(missing.error)
+}

@@ -1,0 +1,52 @@
+import scan
+
+// One signed amount in cents per line, with LF or CRLF line endings.
+fn main() {
+    path = arg(1)
+    if path == "" || arg(2) != "" {
+        fail("usage: ledger PATH")
+    }
+    data = readFile(path)?
+    entry = 0
+    balance = i64(0)
+    debits = 0
+    credits = 0
+    i = 0
+    while i < data.len {
+        entry = entry + 1
+        amount = scan.integer(data, i)
+        width = amount.end - i
+        // At most 18 digits plus an optional sign.
+        if width == 0 { fail("invalid amount on line " + text(entry)) }
+        if width > 18 {
+            sign = data[i]
+            if width > 19 || (sign != '+' && sign != '-') {
+                fail("invalid amount on line " + text(entry))
+            }
+        }
+        i = amount.end
+        if i < data.len {
+            separator = data[i]
+            i = i + 1
+            if separator != '\n' {
+                if separator != '\r' || i == data.len || data[i] != '\n' {
+                    fail("invalid amount on line " + text(entry))
+                }
+                i = i + 1
+            }
+        }
+        cents = amount.value
+        next = balance + cents
+        if cents > 0 { credits = credits + 1 }
+        if cents < 0 { debits = debits + 1 }
+        // Overflow means both addends have a different sign from the sum.
+        if ((balance ^ next) & (cents ^ next)) < 0 {
+            fail("balance overflow on line " + text(entry))
+        }
+        balance = next
+    }
+    print("entries " + text(entry))
+    print("credits " + text(credits))
+    print("debits " + text(debits))
+    print("net_cents " + text(balance))
+}

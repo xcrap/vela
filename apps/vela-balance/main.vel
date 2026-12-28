@@ -1,0 +1,11 @@
+import sqlite
+
+fn main() {
+    path = arg(1)
+    if path == "" || arg(2) != "" {
+        fail("usage: balance PATH")
+    }
+    query = "SELECT count(*) AS entries, coalesce(sum(cents), 0) AS net_cents FROM ledger"
+    rows = sqlite.query(path, query)?
+    print(rows)
+}

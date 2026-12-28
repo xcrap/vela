@@ -1,0 +1,274 @@
+"""Native integration tests for Json."""
+import json
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from native_case import NativeCase, VELA
+
+
+class Json(NativeCase):
+    def test_events(self):
+        exe = self.build('''
+import json
+fn main() {
+    doc = arg(1)
+    n = 20
+    if arg(2) == "short" { n = 19 }
+    if arg(2) == "empty" { n = 0 }
+    tape = array(n)
+    count = json.events(doc, mut tape)
+    print(count)
+    for i in 0..tape.len { print(tape[i]) }
+}
+''')
+        doc = r' [{"\u0061":"🌊\n","a":-1.0e+4},true,false,null,[]] '
+        data = [('[', 5), ('{', 2), ('k', 1), ('"', 5), ('k', 1), ('0', 7),
+                ('t', 0), ('f', 0), ('n', 0), ('[', 0)]
+        result = list(map(int, self.run_cmd(exe, doc).stdout.splitlines()))
+        self.assertEqual(result[0], len(data))
+        self.assertEqual(result[1::2], [ord(tag) + (size << 8) for tag, size in data])
+        self.assertEqual([doc.encode()[i:i+1] for i in result[2::2]],
+                         [b'[', b'{', b'"', b'"', b'"', b'-', b't', b'f', b'n', b'['])
+        for bad, mode in [(doc, 'short'), (doc, 'empty'), (doc + '0', ''), ('[true,]', ''),
+                          (r'{"b":"\uDDFF"}', ''), ('["x",01]', ''), ('[', '')]:
+            with self.subTest(bad=bad, mode=mode):
+                self.assertEqual(set(self.run_cmd(exe, bad, mode).stdout.splitlines()), {'0'})
+
+    def test_rows(self):
+        exe = self.build('''
+import json
+fn main() {
+    columns = dict()
+    columns["b"] = 4
+    columns["a"] = 5
+    offsets = array(4)
+    print(json.rows(arg(1), "data", mut columns, mut offsets))
+    for value in offsets { print(value) }
+    print(columns["b"])
+    print(columns["a"])
+}
+''')
+        def check(doc, expected):
+            self.assertEqual(list(map(int, self.run_cmd(exe, doc).stdout.splitlines())),
+                             [*expected, 0, 0])
+        doc = r'{"data":[false],"d\u0061ta":[{"a":1,"\u0061":2,"b":true},{"a":[] }],"ok":{}}'
+        check(doc, [3, doc.index("true"), doc.index("2"), 0, doc.index("[]")])
+        check('{"data":[{"b":2}],"data":[]}', [1, 0, 0, 0, 0])
+        check('{"data":[]}', [1, 0, 0, 0, 0])
+        for bad in ['{"data":[{"a":1},{},{}]}', '{"data":[{"a":1},true]}', '{"data":[{"b":1}],}',
+                    '{"data":[{"a":1}],"x":[2,]}', '{"data":[{"b":"x"}]} false', '{"data":[{},]}',
+                    '{"data":01,"data":[]}', '{"data":[{"x":' + '['*126 + ']'*126 + '}]}',
+                    '{}', '{"data":[{"a":1}],"data":2}']:
+            with self.subTest(bad=bad):
+                check(bad, [0, 0, 0, 0, 0])
+
+    def test_repeated_layout(self):
+        exe = self.build("""
+import json
+fn main() {
+    doc = arg(1)
+    columns = dict()
+    columns["a"] = 0
+    columns["abcdefgh123456"] = 0
+    offsets = array(32)
+    count = json.rows(doc, "items", mut columns, mut offsets)
+    print(count)
+    for i in offsets { print(i) }
+}
+""")
+        keys = [f"field{k}" for k in range(34)]
+        rows = [dict.fromkeys(keys, [1, {}]) | {"a": 11, "abcdefgh123456": 12},
+                {"a": 13, "abcdefgh123456": 14}, {"a": 15, "abcdefgh123456": 16},
+                {"a": 17, "abcdefgh023456": 18}, {"abcdefgh123456": 19}, {}]
+        doc = json.dumps({"items": rows}, separators=(",", ":"))
+        extra = r',{"a":20,"\u0061":21},{"a":22,"abcdefgh123456":23}]}'
+        doc = doc[:-2] + extra
+        result = list(map(int, self.run_cmd(exe, doc).stdout.split()))
+        # Match the complete value token, not a number inside a field name.
+        values = [11, 12, 13, 14, 15, 16, 17, None, None, 19, None, None, 21, None, 22, 23]
+        expected = [0 if n is None else doc.index(':' + str(n)) + 1 for n in values]
+        self.assertEqual(result, [9] + expected + [0] * 16)
+        for bad in ['{"a":1,"ignored":[true,]}', '{"a":1,"ignored":01}',
+                    '{"a":1,"ign', '{"a":1,"ignored":false,}', '{"a":1,"ignored" 1}']:
+            broken = '{"items":[{"a":0,"ignored":0},' + bad + ']}'
+            self.assertEqual(self.run_cmd(exe, broken).stdout.split(), ['0'] * 33)
+
+    def test_index_output_borrows(self):
+        path = self.base / "borrow.vel"
+        for code, error in [
+            ('fn f(a: u64[]) { print(jsonEvents("{}", mut a)) }', 'read_only'),
+            ('fn f(mut a: u64[]) { print(jsonEvents("{}", a)) }', 'borrow_mode'),
+            ('fn f(mut a: u8[]) { print(jsonEvents("{}", mut a)) }', 'type_mismatch'),
+            ('fn f() { a = array(2)\n b = move a\n print(jsonEvents("{}", mut a)) }', 'use_after_move'),
+            ('fn f(a: dict, mut b: u64[]) { print(jsonRows("{}", "", mut a, mut b)) }', 'read_only'),
+            ('fn f(mut a: dict, b: u64[]) { print(jsonRows("{}", "", mut a, mut b)) }', 'read_only'),
+        ]:
+            with self.subTest(code=code):
+                path.write_text(code)
+                result = self.run_cmd(VELA, "check", path, "--json", status=1)
+                self.assertEqual(error, json.loads(result.stdout)["code"])
+
+    def test_project_escaped_keys_and_separators(self):
+        exe = self.build('''
+import json
+fn main() {
+    doc = arg(1)
+    key = arg(2)
+    fields = dict()
+    fields[key] = 0
+    end = json.project(doc, 0, mut fields)
+    if end == 0 { fail("invalid object") }
+    print(json.stringAt(doc, fields[key])?)
+}
+''')
+        for n in (0, 7, 14, 15, 16, 17, 31, 32, 63):
+            prefix = "A" * n
+            for gap in ("", " ", "  ", "\n\r\t "):
+                doc = gap + '{"' + prefix + 'b":"old",' + gap + '"' + prefix + r'\u0062"'
+                doc += gap + ':' + gap + '"new"' + gap + '}'
+                self.assertEqual(self.run_cmd(exe, doc, prefix + "b").stdout, "new\n")
+        for gap in ("\v", "\f", "\u00a0"):
+            self.run_cmd(exe, '{"b" ' + gap + ':"value"}', "b", status=1)
+
+    def test_json_escaped_keys(self):
+        exe = self.build('''
+import json
+fn main() { print(json.getString(arg(1), arg(2))?) }
+''')
+        doc = r'{"a":"first","\\u0061":"literal","\u0061":"last","\/":"slash","":"empty"}'
+        for key, value in json.loads(doc).items():
+            self.assertEqual(self.run_cmd(exe, doc, key).stdout, value + "\n")
+        self.run_cmd(exe, r'{"\u0061":"a"}', r'\u0061', status=1)
+
+    def test_json(self):
+        exe = self.build('''
+import json
+fn main() {
+    doc = json.parse(arg(1))?
+    if arg(2) == "" { return }
+    raw = json.raw(doc, "items")?
+    value = json.at(raw, 0)?
+    print(json.quote(json.getString(value, "name")?))
+    print(json.get(value, "n")?)
+}
+''')
+        doc = r'{"items":[{"name":"old","na\u006de":"a\b\n\uD83C\uDF0A","n":-12.0e+4}],"x":[true,null,false]}'
+        out = self.run_cmd(exe, doc, "read").stdout.splitlines()
+        self.assertEqual(json.loads(out[0]), "a\b\n🌊")
+        self.assertEqual(out[1], "-12.0e+4")
+        for value in [False, {}, [], None, "", "line\n\t\r🌊", 0.000123, 123, {"a": [1, 2, ["a"]]}]:
+            self.run_cmd(exe, json.dumps(value))
+        for bad in ["", " ", "01", "-", "1.", "1e", "1e+", "[1,]", "false 1", "{\"x\":}",
+                    "[truefalse]", r'"\uDFFF"', r'"\u0000"', r'"\x00"', "["*135 + "]"*135]:
+            self.run_cmd(exe, bad, status=1)
+
+
+    def test_index_order_ownership_and_failed_reload(self):
+        exe = self.build('''
+import json
+fn main() {
+    doc = arg(1)
+    fields = dict()
+    json.index(doc, mut fields)?
+    for i in 0..fields.len {
+        key = keyAt(fields, i)
+        print(json.quote(key))
+        print(json.quote(json.stringAt(doc, fields[key])?))
+    }
+    held = keyAt(fields, 0)
+    bad = json.index(arg(2), mut fields)
+    print(bad.ok)
+    print(fields.len)
+    print(json.quote(held))
+    json.index(doc, mut fields)?
+    print(fields.len)
+}
+''')
+        doc = {"🌊": "first", "": "empty", "a\tb": "tab", **{f"key-{i}": str(i) for i in range(80)}}
+        source = json.dumps(doc, ensure_ascii=False)[:-1] + r', "\uD83C\uDF0A":"last"}'
+        expected = json.loads(source)
+        result = self.run_cmd(exe, source, '{"old":"stale"} tru').stdout.splitlines()
+        self.assertEqual(list(map(json.loads, result[:-4])), [v for pair in expected.items() for v in pair])
+        self.assertEqual(result[-4:], ["false", "0", '"🌊"', str(len(doc))])
+
+    def test_project_reuses_selected_names_only(self):
+        exe = self.build('''
+import json
+fn main() {
+    doc = arg(1)
+    fields = dict()
+    fields["name"] = 7
+    fields["id"] = 7
+    next = json.project(doc, 0, mut fields)
+    print(json.stringAt(doc, fields["name"])?)
+    print(fields.len)
+    print(hasKey(fields, "ignored"))
+    end = json.project(doc, next, mut fields)
+    print(end == doc.len)
+    print(fields["name"])
+    print(json.stringAt(doc, fields["id"])?)
+    print(json.project(arg(2), 0, mut fields))
+    print(fields["id"])
+    print(fields.len)
+    print(json.object(doc, 0, mut fields) == next)
+    print(hasKey(fields, "ignored"))
+    print(json.object(doc, 0xffffffffffffffff, mut fields))
+    print(fields.len)
+}
+''')
+        doc = r' {"name":"old","na\u006de":"último","ignored":{"name":1}} {"id":"two"}'
+        bad = '{"id":"partial", "ignored": [{"n": 4.}]}'
+        self.assertEqual(self.run_cmd(exe, doc, bad).stdout.splitlines(),
+                         ["último", "2", "false", "true", "0", "two", "0", "0", "2",
+                          "true", "true", "0", "0"])
+
+    def test_scan_boundaries(self):
+        exe = self.build('''
+import json
+fn main() {
+    doc = arg(1)
+    result = json.parse(doc)
+    print(result.ok)
+    print(json.scan(doc, 0xffffffffffffffff, 0))
+    print(json.scan(doc, 0, 0xffffffffffffffff))
+    missing = json.stringAt(doc, 0)
+    invalid = json.stringAt(doc, 0xffffffffffffffff)
+    print(missing.ok || invalid.ok)
+}
+''')
+        valid = ['[' * 128 + '0' + ']' * 128, '[]', '{}', 'true', 'false', 'null', '0e+4']
+        invalid = ['[' * 129 + ']' * 129, '{"a": 1,}', '{"a":01}', 'trueX', '[-.4]', '{"x"]']
+        for size in (0, 1, 7, 14, 15, 16, 17, 30, 31, 32, 33, 63, 64):
+            prefix = '"' + 'x' * size
+            valid.extend([prefix + '"', prefix + r'\"ok\uD83C\uDF0A"' + ' ' * 32])
+            invalid.extend([prefix, prefix + '\x01' + 'x' * 40 + '"', prefix + r'\uD800\u0001"'])
+        for cases, answer in ((valid, 'true'), (invalid, 'false')):
+            for doc in cases:
+                with self.subTest(doc=doc):
+                    self.assertEqual(self.run_cmd(exe, doc).stdout.splitlines(), [answer, '0', '0', 'false'])
+
+    def test_index_module_and_borrows(self):
+        src = self.base / "fields.vel"
+        src.write_text('import json\nfn main() { fields = dict()\n json.index("{}", mut fields)? }')
+        result = self.run_cmd(VELA, "map", src, "--json")
+        symbols = {item["name"]: item for item in json.loads(result.stdout)["symbols"]}
+        index = symbols["json.index"]
+        self.assertEqual(index["callers"], ["main"])
+        self.assertEqual(index["file"], "@std/json.vel")
+        self.assertTrue(index["parameters"][1]["mutable"])
+        self.assertIn("jsonFields", index["builtins"])
+        for code, error in [
+            ('fn f(a: dict) { print(jsonFields("{}", 0, true, true, mut a)) }', "read_only"),
+            ('fn f(mut a: dict) { print(jsonFields("{}", 0, true, true, a)) }', "borrow_mode"),
+            ('fn f(a: u64) { print(jsonFields("{}", 0, true, true, mut a)) }', "type_mismatch"),
+            ('fn f() { a = dict()\n b = move a\n print(jsonFields("{}", 0, true, true, mut a)) }', "use_after_move"),
+        ]:
+            src.write_text(code)
+            result = self.run_cmd(VELA, "check", src, "--json", status=1)
+            self.assertEqual(error, json.loads(result.stdout)["code"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

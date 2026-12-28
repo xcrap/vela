@@ -1,0 +1,9 @@
+import json
+
+fn main() {
+    doc = readFile(arg(1))?
+    name = json.getString(doc, "name")?
+    counts = dict()
+    counts[name] = counts[name] + 1
+    print(name + " · " + text(counts[name]))
+}

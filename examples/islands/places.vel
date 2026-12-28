@@ -1,0 +1,21 @@
+struct Island {
+    name: string
+    height: u64
+}
+
+fn describe(island: Island) -> string {
+    return island.name + " rises to " + text(island.height) + " m"
+}
+
+// Count distinct UTF-8 bytes in a label. Each byte value has one slot.
+fn distinctBytes(label: string) -> u64 {
+    seen = heap(256)
+    total = 0
+    for byte in label {
+        if seen[byte] == 0 {
+            seen[byte] = 1
+            total = total + 1
+        }
+    }
+    return total
+}

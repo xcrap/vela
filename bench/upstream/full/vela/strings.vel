@@ -1,0 +1,85 @@
+import timer
+import common
+
+fn bytePush(n: u64) -> u64 {
+    values = byteVector()
+    for i in 0..n { push(mut values, i & 255) }
+    sum = values.len
+    if n > 0 { sum = sum ^ values[n / 2] }
+    return sum
+}
+
+fn append(n: u64) -> u64 {
+    out = byteVector()
+    sum = 0
+    for i in 0..n {
+        push(mut out, "abcdefgh")
+        if out.len == 4096 {
+            sum = sum + out[i & 4095]
+            clear(mut out)
+        }
+    }
+    return sum ^ out.len
+}
+
+fn sortStrings(n: u64) -> u64 {
+    base = stringVector()
+    for i in 0..256 {
+        push(mut base, "key_" + text((i * 2654435761) % 1000003 + 1000000))
+    }
+    sum = 0
+    for p in 0..n / 256 {
+        items = stringVector(base)
+        sort(mut items)
+        word = 0
+        last = ""
+        i = 0
+        for value in items {
+            if i > 0 && last > value { word = word + i }
+            for b in value { word = word * 31 + b }
+            last = value
+            i = i + 1
+        }
+        sum = sum + word
+    }
+    return sum
+}
+
+fn join(n: u64) -> u64 {
+    parts = stringVector()
+    seps = stringVector()
+    for i in 0..8 { push(mut parts, "part" + text(i)) }
+    for i in 0..64 { push(mut seps, "," + text(i)) }
+    h = 0xcbf29ce484222325
+    for i in 0..n {
+        joined = joinText(parts, seps[i & 63])
+        h = common.fold(h, joined.len ^ i)
+        for b in joined { h = common.fold(h, b) }
+    }
+    return h
+}
+
+fn run(row: string) -> bool {
+    if row == "bytes_push" {
+        for r in 0..timer.rounds() {
+            timer.begin()
+            timer.end(bytePush(4000000))
+        }
+    } else if row == "str_push" {
+        for r in 0..timer.rounds() {
+            timer.begin()
+            timer.end(append(1000000))
+        }
+    } else if row == "vec_sort_str" {
+        for r in 0..timer.rounds() {
+            timer.begin()
+            timer.end(sortStrings(51200))
+        }
+    } else if row == "str_join" {
+        for r in 0..timer.rounds() {
+            timer.begin()
+            timer.end(join(200000))
+        }
+    } else { return false }
+    return true
+}

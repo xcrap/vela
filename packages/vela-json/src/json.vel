@@ -1,0 +1,246 @@
+// Recursive descent on UTF-8 bytes. A scan returns the first byte after
+// the token. Zero always means failure. Never examine a byte past the end.
+fn skip(s: string, start: u64) -> u64 {
+    i = start
+    while i < s.len {
+        c = s[i]
+        if c != ' ' && c != '\t' && c != '\n' && c != '\r' { return i }
+        i = i + 1
+    }
+    return i
+}
+
+fn digit(c: u64) -> bool {
+    return c >= '0' && c <= '9'
+}
+
+fn digits(s: string, start: u64) -> u64 {
+    i = start
+    while i < s.len && digit(s[i]) { i = i + 1 }
+    if i == start { return 0 }
+    return i
+}
+
+fn numberEnd(s: string, start: u64) -> u64 {
+    i = start
+    if i < s.len && s[i] == '-' { i = i + 1 }
+    if i >= s.len { return 0 }
+    if s[i] == '0' {
+        i = i + 1
+    } else {
+        i = digits(s, i)
+        if i == 0 { return 0 }
+    }
+    if i < s.len && s[i] == '.' {
+        i = digits(s, i + 1)
+        if i == 0 { return 0 }
+    }
+    if i < s.len && (s[i] == 'e' || s[i] == 'E') {
+        i = i + 1
+        if i < s.len && (s[i] == '-' || s[i] == '+') { i = i + 1 }
+        return digits(s, i)
+    }
+    return i
+}
+
+fn wordEnd(s: string, start: u64, word: string) -> u64 {
+    if start > s.len || word.len > s.len - start { return 0 }
+    for i in 0..word.len {
+        if s[start + i] != word[i] { return 0 }
+    }
+    return start + word.len
+}
+
+// Values above the UTF-16 code unit range signal a malformed hex escape.
+fn unit(s: string, start: u64) -> u64 {
+    if start > s.len || s.len - start < 4 { return 65536 }
+    value = 0
+    for i in start..start + 4 {
+        c = s[i]
+        value = value * 16
+        if digit(c) {
+            value = value + c - '0'
+        } else if c >= 'A' && c <= 'F' {
+            value = value + c - 'A' + 10
+        } else if c >= 'a' && c <= 'f' {
+            value = value + c - 'a' + 10
+        } else {
+            return 65536
+        }
+    }
+    return value
+}
+
+fn escapedEnd(s: string, pos: u64) -> u64 {
+    if pos >= s.len { return 0 }
+    c = s[pos]
+    if c == '"' || c == '\\' || c == '/' || c == 'n' || c == 't' ||
+        c == 'r' || c == 'b' || c == 'f' { return pos + 1 }
+    if c != 'u' { return 0 }
+    code = unit(s, pos + 1)
+    if code == 0 || code > 0xffff { return 0 }
+    if code < 0xd800 || code > 0xdfff { return pos + 5 }
+    if code >= 0xdc00 || s.len - pos < 11 { return 0 }
+    if s[pos + 5] != '\\' || s[pos + 6] != 'u' { return 0 }
+    low = unit(s, pos + 7)
+    if low < 0xdc00 || low > 0xdfff { return 0 }
+    return pos + 11
+}
+
+fn stringEnd(s: string, start: u64) -> u64 {
+    if start >= s.len || s[start] != '"' { return 0 }
+    i = start + 1
+    while i < s.len {
+        byte = s[i]
+        if byte == '"' { return i + 1 }
+        if byte < 32 { return 0 }
+        if byte == '\\' {
+            i = escapedEnd(s, i + 1)
+            if i == 0 { return 0 }
+        } else {
+            i = i + 1
+        }
+    }
+    return 0
+}
+
+// Every escape shortens the raw token. Common keys compare without copies.
+fn keyMatches(s: string, start: u64, end: u64, key: string) -> bool {
+    if end <= start || end > s.len || end - start < 2 { return false }
+    n = end - start - 2
+    if n < key.len { return false }
+    if n == key.len {
+        for j in 0..n {
+            b = s[start + 1 + j]
+            if b == '\\' || b != key[j] { return false }
+        }
+        return true
+    }
+    for i in start + 1..end - 1 {
+        if s[i] == '\\' {
+            token = slice(s, start, end)
+            decoded = jsonUnquote(token.value)
+            return decoded.ok && decoded.value == key
+        }
+    }
+    return false
+}
+
+// Native validation visits every value and skips runs of ordinary UTF-8 bytes.
+fn scan(s: string, start: u64, depth: u64) -> u64 {
+    return jsonScan(s, start, depth)
+}
+
+// Offsets into the original immutable document. Zero is reserved for absent
+// keys because object fields always begin after the opening brace.
+fn index(doc: string, mut fields: dict) -> Result {
+    end = jsonFields(doc, 0, true, false, mut fields)
+    if end == 0 { return failure("expected a complete JSON object") }
+    return success(doc)
+}
+
+fn object(doc: string, start: u64, mut fields: dict) -> u64 {
+    return jsonFields(doc, start, false, false, mut fields)
+}
+
+fn project(doc: string, start: u64, mut fields: dict) -> u64 {
+    return jsonFields(doc, start, false, true, mut fields)
+}
+
+fn stringAt(doc: string, start: u64) -> Result {
+    if start == 0 { return failure("missing JSON field") }
+    if start >= doc.len || doc[start] != '"' { return failure("expected a JSON string") }
+    end = scan(doc, start, 0)
+    if end == 0 { return failure("invalid JSON string") }
+    return jsonUnquote(slice(doc, start, end)?)
+}
+
+fn next(doc: string, start: u64) -> u64 {
+    return scan(doc, skip(doc, start), 0)
+}
+
+fn parse(doc: string) -> Result {
+    end = next(doc, 0)
+    if end == 0 || skip(doc, end) != doc.len { return failure("invalid JSON document") }
+    return success(doc)
+}
+
+fn quote(value: string) -> string {
+    return jsonQuote(value)
+}
+
+// Validate the whole input, including fields after the selected one.
+// Repeated object keys take the last value.
+fn select(doc: string, key: string, index: u64, object: bool, stringsOnly: bool, rawValue: bool) -> Result {
+    i = skip(doc, 0)
+    if i >= doc.len { return failure("empty JSON document") }
+    if object && doc[i] != '{' { return failure("expected a JSON object") }
+    if !object && doc[i] != '[' { return failure("expected a JSON array") }
+    close = ']'
+    if object { close = '}' }
+    i = skip(doc, i + 1)
+    found = 0
+    limit = 0
+    n = 0
+    while i < doc.len && doc[i] != close {
+        matchKey = n == index
+        if object {
+            end = stringEnd(doc, i)
+            if end == 0 { return failure("invalid JSON key at byte " + text(i)) }
+            matchKey = keyMatches(doc, i, end, key)
+            i = skip(doc, end)
+            if i >= doc.len || doc[i] != ':' { return failure("expected a colon after JSON key") }
+            i = skip(doc, i + 1)
+        }
+        stop = scan(doc, i, 1)
+        if stop == 0 { return failure("invalid JSON value at byte " + text(i)) }
+        if matchKey {
+            found = i
+            limit = stop
+        }
+        n = n + 1
+        i = skip(doc, stop)
+        if i < doc.len && doc[i] != close {
+            if doc[i] != ',' { return failure("expected a JSON separator") }
+            i = skip(doc, i + 1)
+            if i < doc.len && doc[i] == close { return failure("trailing JSON comma") }
+        }
+    }
+    if i >= doc.len || skip(doc, i + 1) != doc.len { return failure("invalid end of JSON document") }
+    if limit == 0 {
+        if object { return failure("missing JSON field " + key) }
+        return failure("JSON index out of bounds")
+    }
+    if rawValue { return slice(doc, found, limit) }
+    if doc[found] == '"' { return jsonUnquote(slice(doc, found, limit)?) }
+    if stringsOnly { return failure("expected a JSON string for " + key) }
+    return slice(doc, found, limit)
+}
+
+fn get(doc: string, key: string) -> Result {
+    return select(doc, key, 0, true, false, false)
+}
+
+fn getString(doc: string, key: string) -> Result {
+    return select(doc, key, 0, true, true, false)
+}
+
+fn at(doc: string, index: u64) -> Result {
+    return select(doc, "", index, false, false, false)
+}
+
+fn raw(doc: string, key: string) -> Result {
+    return select(doc, key, 0, true, false, true)
+}
+
+// Two words per event in source order. The first is (size << 8) | tag.
+// The second is the source byte offset. Zero events indicates failure.
+fn events(doc: string, mut tape: u64[]) -> u64 {
+    return jsonEvents(doc, mut tape)
+}
+
+// One offset per selected column in dictionary insertion order, zero if
+// absent. Return the number of rows plus one, or zero on failure.
+fn rows(doc: string, key: string, mut fields: dict, mut offsets: u64[]) -> u64 {
+    return jsonRows(doc, key, mut fields, mut offsets)
+}

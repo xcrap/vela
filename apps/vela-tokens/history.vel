@@ -1,0 +1,152 @@
+// A dashboard row is an hourly rollup by client/model, project, session and
+// agent. Only this compact set of facts is needed when changing tabs.
+import json
+import usage
+import sessions
+import gemini
+import opencode
+import terminal
+
+struct Context {
+    id: string
+    model: string
+    project: string
+}
+
+fn name(path: string) -> string {
+    end = path.len
+    while end > 0 && path[end - 1] == '/' { end = end - 1 }
+    i = end
+    while i > 0 && path[i - 1] != '/' { i = i - 1 }
+    return usage.model(usage.part(path, i, end))
+}
+
+fn project(path: string, marker: string) -> string {
+    for i in 0..path.len {
+        if path[i] == '/' && json.wordEnd(path, i, marker) != 0 {
+            start = i + marker.len
+            end = start
+            while end < path.len && path[end] != '/' { end = end + 1 }
+            return usage.model(usage.part(path, start, end))
+        }
+    }
+    return "unknown"
+}
+
+fn context(path: string, client: string) -> Context {
+    label = "unknown"
+    if client == "claude" { label = project(path, "/.claude/projects/") }
+    if client == "gemini" { label = project(path, "/.gemini/tmp/") }
+    return Context("file " + path, "", label)
+}
+
+fn record(key: string, groups: dict, totals: dict, mut facts: dict, mut data: dict) {
+    for i in 0..groups.len {
+        group = keyAt(groups, i)
+        bucket = group + "|" + key
+        usage.record(mut facts, mut data, bucket, usage.counts(totals, group))
+        data[bucket] = usage.add(data[bucket], totals[group])
+    }
+}
+
+fn accept(line: string, client: string, context: Context, mut seen: dict,
+        mut facts: dict, mut data: dict) -> Context {
+    ctx = context
+    groups = dict()
+    totals = dict()
+    agent = client
+    if client == "codex" {
+        kind = usage.label(line, "type")
+        payload = usage.field(line, "payload")
+        if kind == "session_meta" {
+            id = usage.label(payload, "id")
+            if id != "" { ctx.id = "codex " + json.quote(id) }
+            ctx.model = usage.label(payload, "model")
+            ctx.project = name(usage.label(payload, "cwd"))
+        } else if kind == "turn_context" {
+            ctx.model = usage.label(payload, "model")
+            dir = usage.label(payload, "cwd")
+            if dir != "" { ctx.project = name(dir) }
+        } else if kind == "event_msg" {
+            sessions.codex(line, ctx.id, ctx.model, payload, mut seen, mut groups, mut totals)
+        }
+    } else if client == "claude" {
+        sessions.claude(line, mut seen, mut groups, mut totals)
+        if groups.len > 0 {
+            id = usage.label(line, "sessionId")
+            if id != "" { ctx.id = id }
+            dir = usage.label(line, "cwd")
+            if dir != "" { ctx.project = name(dir) }
+            kind = usage.label(line, "agentType")
+            if kind != "" { agent = usage.model(kind) }
+            else if usage.label(line, "agentId") != "" { agent = "subagent" }
+        }
+    } else {
+        gemini.message(line, mut seen, mut groups, mut totals)
+    }
+    if groups.len > 0 {
+        hour = terminal.dateHour(usage.label(line, "timestamp"))
+        record(hour + "|" + ctx.project + "|" + terminal.shortId(ctx.id) + "|" + agent,
+            groups, totals, mut facts, mut data)
+    }
+    return ctx
+}
+
+fn legacy(path: string, mut seen: dict, mut facts: dict, mut data: dict) {
+    file = readFile(path)
+    if !file.ok {
+        data["unreadable"] = data["unreadable"] + 1
+        return
+    }
+    ctx = context(path, "gemini")
+    doc = usage.field(file.value, "messages")
+    if doc.len < 2 || doc[0] != '[' { return }
+    i = json.skip(doc, 1)
+    while i < doc.len && doc[i] != ']' {
+        end = json.next(doc, i)
+        if end == 0 { return }
+        ctx = accept(usage.part(doc, i, end), "gemini", ctx, mut seen, mut facts, mut data)
+        i = json.skip(doc, end)
+        if i < doc.len && doc[i] == ',' { i = json.skip(doc, i + 1) }
+    }
+}
+
+fn database(root: string, mut facts: dict, mut data: dict) {
+    opencode.read(root, true, mut facts, mut data)
+}
+
+fn paths(root: string, relative: string, client: string, mut pending: dict) {
+    result = files(root, relative)
+    if !result.ok { return }
+    base = usage.under(root, relative)
+    list = result.value
+    i = 0
+    while i < list.len {
+        end = sessions.endLine(list, i)
+        path = usage.part(list, i, end)
+        i = end + 1
+        lines = path.len > 6 && usage.part(path, path.len - 6, path.len) == ".jsonl"
+        if client == "gemini" {
+            entry = usage.part(path, base.len, path.len)
+            if contains(entry, "/chats/") && (lines || (contains(entry, "/chats/session-") &&
+                usage.part(path, path.len - 5, path.len) == ".json")) {
+                if lines { pending[path] = 1 }
+                else { pending[path] = 2 }
+            }
+        } else if lines {
+            pending[path] = 1
+        }
+    }
+}
+
+fn next(client: string) -> string {
+    if client == "claude" { return terminal.nextLine("\"usage\"", "", "") }
+    if client == "gemini" { return terminal.nextLine("\"tokens\"", "", "") }
+    return terminal.nextLine("\"token_count\"", "\"turn_context\"", "\"session_meta\"")
+}
+
+fn split(s: string, offset: u64) -> u64 {
+    i = offset
+    while i < s.len && s[i] != '|' { i = i + 1 }
+    return i
+}

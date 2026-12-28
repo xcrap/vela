@@ -1,0 +1,150 @@
+import usage
+import json
+import gemini
+
+fn claude(line: string, mut seen: dict, mut groups: dict, mut totals: dict) {
+    if usage.label(line, "type") != "assistant" { return }
+    message = usage.field(line, "message")
+    doc = usage.field(message, "usage")
+    if doc == "" || doc == "null" { return }
+    creation = usage.field(doc, "cache_creation")
+    hour = usage.count(creation, "ephemeral_1h_input_tokens")
+    write = usage.count(doc, "cache_creation_input_tokens")
+    if write == usage.invalid() || hour == usage.invalid() { return }
+    if write == 0 {
+        short = usage.count(creation, "ephemeral_5m_input_tokens")
+        if short == usage.invalid() { return }
+        write = short + hour
+    }
+    if hour > write { return }
+    n = usage.Counts(usage.count(doc, "input_tokens"), usage.count(doc, "output_tokens"),
+        usage.count(doc, "cache_read_input_tokens"), write - hour, hour)
+    if !usage.valid(n) || usage.size(n) == 0 { return }
+    group = "claude " + usage.model(usage.label(message, "model"))
+    id = usage.label(message, "id")
+    request = usage.label(line, "requestId")
+    if id != "" || request != "" {
+        key = "claude " + json.quote(id) + json.quote(request)
+        n = usage.observe(mut seen, key, n)
+        if usage.size(n) == 0 { return }
+        if !hasKey(seen, key) {
+            totals[group] = totals[group] + 1
+            seen[key] = 1
+        }
+    } else {
+        totals[group] = totals[group] + 1
+    }
+    usage.record(mut groups, mut totals, group, n)
+}
+
+// Codex includes cached input in input_tokens and reasoning in output_tokens.
+fn codexCounts(doc: string) -> usage.Counts {
+    input = usage.count(doc, "input_tokens")
+    cached = usage.count(doc, "cached_input_tokens")
+    if cached > input || input == usage.invalid() { input = usage.invalid() }
+    else { input = input - cached }
+    return usage.Counts(input, usage.count(doc, "output_tokens"), cached, 0, 0)
+}
+
+fn codex(line: string, session: string, model: string, payload: string,
+        mut seen: dict, mut groups: dict, mut totals: dict) {
+    if usage.label(payload, "type") != "token_count" { return }
+    info = usage.field(payload, "info")
+    if info == "" || info == "null" { return }
+    name = usage.label(info, "model")
+    if name == "" { name = usage.label(payload, "model") }
+    if name == "" { name = model }
+    group = "codex " + usage.model(name)
+    cumulative = usage.field(info, "total_token_usage")
+    n = codexCounts(cumulative)
+    if !usage.valid(n) { return }
+    if usage.size(n) > 0 {
+        // Repeated snapshots and copies in archived_sessions share this id.
+        n = usage.observe(mut seen, session, n)
+    } else {
+        n = codexCounts(usage.field(info, "last_token_usage"))
+        if !usage.valid(n) { return }
+        stamp = usage.label(line, "timestamp")
+        if stamp != "" {
+            key = session + " last " + stamp + " " + text(n.input) + " " + text(n.output) + " " + text(n.read)
+            if hasKey(seen, key) { return }
+            seen[key] = 1
+        }
+    }
+    if usage.size(n) == 0 { return }
+    totals[group] = totals[group] + 1
+    usage.record(mut groups, mut totals, group, n)
+}
+
+fn endLine(data: string, start: u64) -> u64 {
+    end = start
+    while end < data.len && data[end] != 10 { end = end + 1 }
+    return end
+}
+
+fn scan(data: string, path: string, client: string, mut seen: dict, mut groups: dict, mut totals: dict) {
+    session = "file " + path
+    model = ""
+    pos = 0
+    while pos < data.len {
+        end = endLine(data, pos)
+        line = usage.part(data, pos, end)
+        pos = end + 1
+        if client == "claude" {
+            if contains(line, "\"usage\"") { claude(line, mut seen, mut groups, mut totals) }
+        } else if contains(line, "\"token_count\"") || contains(line, "\"turn_context\"") ||
+                contains(line, "\"session_meta\"") {
+            kind = usage.label(line, "type")
+            payload = usage.field(line, "payload")
+            if kind == "session_meta" {
+                id = usage.label(payload, "id")
+                if id != "" { session = "codex " + json.quote(id) }
+                model = usage.label(payload, "model")
+            } else if kind == "turn_context" {
+                model = usage.label(payload, "model")
+            } else if kind == "event_msg" {
+                codex(line, session, model, payload, mut seen, mut groups, mut totals)
+            }
+        }
+    }
+}
+
+fn directory(root: string, relative: string, client: string, mut seen: dict,
+        mut groups: dict, mut totals: dict) {
+    paths = files(root, relative)
+    if !paths.ok { return }
+    base = usage.under(root, relative)
+    list = paths.value
+    start = 0
+    while start < list.len {
+        stop = endLine(list, start)
+        path = usage.part(list, start, stop)
+        start = stop + 1
+        lines = path.len > 6 && usage.part(path, path.len - 6, path.len) == ".jsonl"
+        accepted = lines
+        if client == "gemini" {
+            entry = usage.part(path, base.len, path.len)
+            accepted = (lines && contains(entry, "/chats/")) ||
+                (contains(entry, "/chats/session-") && usage.part(path, path.len - 5, path.len) == ".json")
+        }
+        if accepted {
+            data = readFile(path)
+            if !data.ok { totals["unreadable"] = totals["unreadable"] + 1 }
+            else if client == "gemini" { gemini.scan(data.value, lines, mut seen, mut groups, mut totals) }
+            else { scan(data.value, path, client, mut seen, mut groups, mut totals) }
+        }
+    }
+}
+
+fn discover(root: string, client: string, mut groups: dict, mut totals: dict) {
+    seen = dict()
+    if client == "codex" {
+        // A session can have snapshots in both trees. Share the cumulative counters.
+        directory(root, ".codex/archived_sessions", client, mut seen, mut groups, mut totals)
+        directory(root, ".codex/sessions", client, mut seen, mut groups, mut totals)
+    } else if client == "claude" {
+        directory(root, ".claude/projects", client, mut seen, mut groups, mut totals)
+    } else if client == "gemini" {
+        directory(root, ".gemini/tmp", client, mut seen, mut groups, mut totals)
+    }
+}

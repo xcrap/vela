@@ -1,0 +1,7 @@
+namespace rates
+
+@overflow(wrap)
+pub fn fee(amount: u64) -> u64 {
+    if amount < 4000 { return 100 }
+    (amount * 3 + 99) / 100
+}
