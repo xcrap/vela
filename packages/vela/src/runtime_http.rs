@@ -1,14 +1,14 @@
 use crate::ir::{Function, Inst};
 use std::collections::{HashMap, HashSet};
 
-pub fn retain_used(functions: &mut Vec<Function>) {
+pub fn retain_used(functions: &mut Vec<Function>, root: impl Fn(&str) -> bool) {
     let ids: HashMap<_, _> = functions
         .iter()
         .enumerate()
         .map(|(i, f)| (f.name.as_str(), i))
         .collect();
     let mut pending: Vec<_> = (0..functions.len())
-        .filter(|&i| !functions[i].name.starts_with("http."))
+        .filter(|&i| root(&functions[i].name))
         .collect();
     let mut keep = HashSet::new();
     while let Some(i) = pending.pop() {
@@ -16,13 +16,15 @@ pub fn retain_used(functions: &mut Vec<Function>) {
             continue;
         }
         for inst in &functions[i].code {
-            if let Inst::Call(_, name, _)
-            | Inst::Invoke(_, name, _)
-            | Inst::FunctionAddress(_, name) = inst
-            {
-                if let Some(&j) = ids.get(name.as_str()) {
-                    pending.push(j);
-                }
+            // Direct calls already carry their emitted symbol. A callback
+            // keeps its source name for inspection until assembly emission.
+            let callee = match inst {
+                Inst::Call(_, name, _) | Inst::Invoke(_, name, _) => ids.get(name.as_str()),
+                Inst::FunctionAddress(_, name) => ids.get(crate::runtime::symbol(name).as_str()),
+                _ => None,
+            };
+            if let Some(&j) = callee {
+                pending.push(j);
             }
         }
     }

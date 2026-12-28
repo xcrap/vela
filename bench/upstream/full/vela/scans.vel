@@ -4,10 +4,8 @@ import keywords
 import timer
 import scan
 
-extern fn bytesEqual(a: u8[], b: u8[]) -> u64
-
 fn equal(a: u8[], b: u8[]) -> u64 {
-    if bytesEqual(a, b) == 1 { return common.fold(1, a.len) }
+    if scan.equal(a, b) { return common.fold(1, a.len) }
     return 0
 }
 

@@ -85,3 +85,37 @@ uint64_t vx_json_rows(const char *s, const char *key, vx_map *fields, uint64_t *
     if (!count && rows.used) memset(out, 0, rows.used * sizeof(*out));
     return count;
 }
+
+// Convert only the final projection, after validating every value and
+// resolving duplicate keys. Non-counter columns keep source byte offsets.
+uint64_t vx_json_numeric_rows(const char *s, const char *key, uint64_t counters,
+                              vx_map *fields, uint64_t *out, uint64_t capacity) {
+    size_t width = fields->count;
+    if (counters > width) { json_reset(fields, 1); return 0; }
+    uint64_t count = vx_json_rows(s, key, fields, out, capacity);
+    if (!count || !counters) return count;
+    size_t n = vx_len(s), used = (count - 1) * width;
+    for (size_t row = 0; row < used; row += width) {
+        for (size_t j = row; j < row + counters; ++j) {
+            size_t i = out[j];
+            if (!i || !json_digit(s[i])) goto invalid;
+            vx_integer hit = vx_scan_integer(s, i);
+            if (hit.end != i) {
+                // A validated object always has a delimiter after its value.
+                char c = s[hit.end];
+                if (c == '.' || c == 'e' || c == 'E') goto invalid;
+                out[j] = (uint64_t)hit.value;
+            } else {
+                // Integers above INT64_MAX need the checked unsigned conversion.
+                size_t end = json_number(s, i, n);
+                vx_unsigned wide = vx_scan_unsigned((const uint8_t *)s, n, i, end);
+                if (!wide.ok) goto invalid;
+                out[j] = wide.value;
+            }
+        }
+    }
+    return count;
+invalid:
+    memset(out, 0, used * sizeof(*out));
+    return 0;
+}

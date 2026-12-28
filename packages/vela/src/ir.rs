@@ -154,6 +154,10 @@ pub enum Inst {
     // A private row body with no loop-carried values except cursor and count.
     // The target may consume an even prefix before the ordinary scalar path.
     PackedRows(R, R, u64, Vec<Inst>, Label),
+    // Optional register-resident traversal of one fixed, checked buffer.
+    // Only the external values need homes in the enclosing frame.
+    FloatRepeat { inputs: Vec<R>, local: R, steps: Val, len: R, words: u64,
+                  body: Vec<Inst>, end: Label },
     // Optional tiled traversal of independent, repeated row updates.
     // The ordinary nested loop immediately follows as a checked fallback.
     SweepRows { base: Val, len: Val, rows: Val, steps: Val, fields: u64,
@@ -202,6 +206,13 @@ impl Inst {
                 Pair::Scale(_, _, val, _) => v(val, &mut f),
                 Pair::Arithmetic(..) => {}
             },
+            FloatRepeat { inputs, steps, len, .. } => {
+                f(*len);
+                v(steps, &mut f);
+                for r in inputs {
+                    f(*r);
+                }
+            }
             SweepRows { base, len, rows, steps, .. } => {
                 for val in [base, len, rows, steps] {
                     v(val, &mut f);

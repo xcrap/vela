@@ -163,9 +163,49 @@ fn main() {
         self.assertEqual(self.run_cmd(self.build(code)).stdout.splitlines(),
                          ["true"] + ["false"] * 10 + ["true"])
 
-    def test_raw_utf8_borrows(self):
+    def test_equal_borrows_and_compares_complete_buffers(self):
+        src = """
+import scan
+fn check(n: u64) {
+    a = heap(n)
+    b = heap(n)
+    for i in 0..n {
+        a[i] = i & 255
+        b[i] = i & 255
+    }
+    if !scan.equal(a, a) || !scan.equal(a, b) { fail("equal data") }
+    longer = heap(n + 1)
+    if scan.equal(a, longer) { fail("different lengths") }
+    if n > 0 {
+        differ(a, mut b, 0)
+        differ(a, mut b, n / 3)
+        differ(a, mut b, n / 2)
+        differ(a, mut b, n - 1)
+    }
+}
+fn differ(a: u8[], mut b: u8[], offset: u64) {
+    b[offset] = a[offset] ^ 128
+    if scan.equal(a, b) { fail("missed difference") }
+    b[offset] = a[offset]
+}
+fn main() {
+    check(0)
+    check(1)
+    for n in 63..66 { check(n) }
+    for n in 255..258 { check(n) }
+    for n in 65535..65538 { check(n) }
+    check(196609)
+    print("ok")
+}
+"""
+        self.assertEqual(self.run_cmd(self.build(src)).stdout, "ok\n")
+
+    def test_raw_byte_borrows(self):
         src = self.base / "invalid.vel"
         for body, code in [
+            ("a = heap(7)\nb = array(7)\nprint(scan.equal(a, b))", "type_mismatch"),
+            ("a = heap(7)\nprint(scan.equal(a, mut a))", "borrow_mode"),
+            ("a = heap(7)\nb = move a\nprint(scan.equal(b, a))", "use_after_move"),
             ("a = array(7)\nprint(scan.utf8(a, 0, 1))", "type_mismatch"),
             ("a = heap(7)\nprint(scan.utf8(mut a, 0, 1))", "borrow_mode"),
             ("a = heap(7)\nb = move a\nprint(scan.utf8(a, 0, 1))", "use_after_move"),

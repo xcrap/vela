@@ -8,7 +8,7 @@ mod shallow;
 pub use small_calls::small_calls;
 mod pairs;
 mod fixed;
-pub use fixed::fixed_rows;
+pub use fixed::{fixed_rows, repeat_fixed};
 mod bitsets;
 pub use bitsets::fuse as fuse_bitsets;
 mod word_loops;

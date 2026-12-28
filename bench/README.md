@@ -1,6 +1,6 @@
 # Benchmarking Vela
 
-The [Vela 0.6 development results](results/v0.6/README.md) compare optimized Vela, Blood and Rust. C and PHP provide additional context. All timed comparisons use Apple Silicon macOS. [Linux ARM64](../docs/linux.md) has separate execution tests.
+The [Vela 0.6 development results](results/v0.6-workers/README.md) compare optimized Vela, Blood and Rust. C and PHP provide additional context. All timed comparisons use Apple Silicon macOS. [Linux ARM64](../docs/linux.md) has separate execution tests.
 
 ## Reproduce the comparisons
 
@@ -34,7 +34,41 @@ python3 bench/versions.py /path/to/previous-checkout --json .build/versions.json
 
 The [version runner](versions.py) builds each checkout’s own ten programs and uses the current fixtures and answer checks for both builds. To use a matching prebuilt compiler for the previous checkout, add `--previous-driver /path/to/compiler`. For each app it runs one warm-up per version and 40 measured pairs. The order is shuffled with seed 106, with each version first an equal number of times. Each process starts fresh. Every expense import uses a new database and the runner checks its contents.
 
-The [paired results](results/v0.6/README.md#paired-vela-builds) report CPU medians, faster pairs and whether the binaries were identical. To check for a change, use the same 3% margin and two-sided sign test with a threshold of 0.05 divided by ten apps. This comparison is separate from the repeated competition with Blood and Rust.
+If both checkouts support HTML expense reports, add `--expense-html` for 40 additional pairs. The runner imports 2,503 receipts once and checks the database before and after the measurements. Every invocation must produce the same bytes as the previous build. This measures rendering separately from importing. It leaves the original ten workloads and their order unchanged.
+
+For a longer diagnostic on selected apps, add `--recheck manifest fanout` and choose a separate file such as `.build/stability.json`. This runs 160 new pairs per named app, using seed 938. The [stability check](results/v0.6-performance/README.md#rechecking-apparent-slowdowns) verifies that these two apps used the same binaries as the 40-pair comparison. Always keep the ten-app results alongside the diagnostic.
+
+The [paired notebook runner](web_versions.py) uses the same server and client counts, database fixture, warm-up, batch size and response checks as the [three-language comparison](../packages/vela-web/bench/README.md). Run `python3 bench/web_versions.py /path/to/previous-checkout --json .build/web-versions.json` on macOS with both checkouts available. It measures 40 pairs each with one and four workers. These diagnostics are separate from the strict three-language verdicts.
+
+The [paired results](results/v0.6-workers/README.md#paired-vela-builds) report CPU medians, faster pairs and whether the binaries were identical. To check for a change, use the same 3% margin and two-sided sign test with a threshold of 0.05 divided by ten apps. This comparison is separate from the repeated competition with Blood and Rust.
+
+### Isolate elapsed-time changes in a Vela port
+
+The [port runner](port_versions.py) builds each checkout with its own compiler and adapters. Supply the two complete suite reports and the workload names in measurement order. It checks each build against its source and assembly hashes before timing. For example, the worker update reviewed the six previously unfinished workloads and the wire codec.
+
+```sh
+python3 bench/port_versions.py /path/to/previous-checkout \
+  bench/results/v0.6-performance/full.json .build/snapshot/full.json \
+  bytes_eq arena_alloc_20k service_dispatch nbody blake3_16mb zstd_decompress wire_varint_codec \
+  --json .build/snapshot/paired-ports.json
+```
+
+For the separate UTF-8 follow-up run the same command with only `utf8_validate_16mb` as the workload and write `.build/snapshot/utf8-versions.json`.
+
+Each row uses 30 pairs with seed 606 and each build first 15 times. Each process checks the pinned checksum and reports the median of five calls. These diagnostics are separate from the complete three-language elapsed-time table and strict CPU tests.
+
+### Larger token exports
+
+The optional [30,000-row export](../apps/vela-tokens/BENCH.md) uses the same five programs, synthetic fields and pricing checks as the standard 1,009-row case. Run these commands separately from the other comparisons. Keep all three files together for replay. The standard ten-app score stays unchanged.
+
+```sh
+python3 apps/bench.py --large-tokens --strict --json .build/snapshot/large-tokens.json
+python3 apps/bench.py --large-tokens --strict --json .build/snapshot/large-tokens-repeat.json
+python3 bench/versions.py /path/to/previous-checkout --large-tokens --json .build/snapshot/large-versions.json
+python3 bench/audit.py .build/snapshot
+```
+
+The two 30-round runs keep the six-app correction. The version runner uses seed 634 and 40 pairs with one warm-up per build.
 
 ## What each suite measures
 
@@ -66,6 +100,9 @@ This command runs tests and applies the strict gate to the 26 kernel comparisons
 [Vela](kernels.vel), [Blood](blood/main.blood) and [Rust](kernels.rs) receive identical inputs through one native driver. The compiler can reduce the work while preserving observable output. Inspect Vela’s [optimizer](../packages/vela/src/opt.rs) and generated code with `./vela asm bench/kernels.vel`.
 
 - The Fibonacci and linear recurrences can combine 64 wrapping updates into a block. Remaining steps run individually.
+- For a signed division by a positive power of two followed by addition, the ARM64 backend tests the sign and the discarded bits. It uses the carry flag to correct the shifted quotient and the sum toward the required result. Other divisors and unsuitable register allocations use the original operations.
+- For an affine state update followed by checked memory operations, the compiler can calculate two consecutive indexed values from one starting state. Both lanes still perform every load, store and check in order. Other changes to the state disable this transformation. The scalar loop handles a remaining iteration.
+- Scaling a normal floating-point value by a positive power of two is exact when the product stays normal. The ARM64 backend checks the exponent before fusing that multiply with a single consuming addition. Inputs outside the proven range retain both original operations and their rounding.
 - The module workload repeats every 32,768 amounts. Vela can evaluate a complete period once, multiply its sum by the number of periods and handle the tail. This workload measures a periodic sum.
 - The indexed-write workload overwrites every earlier slot. Vela can execute only the last 4,096 of four million writes. This measures dead store elimination. A benchmark with four million individually observable writes would perform different work.
 - The [C and PHP replay](extra.py) uses the recorded inputs and reference answers. C measures thread CPU and PHP measures process CPU. Compare their values within the replay, separately from the native gate.
@@ -73,7 +110,7 @@ This command runs tests and applies the strict gate to the 26 kernel comparisons
 ## Replay a complete comparison
 
 ```sh
-python3 bench/audit.py bench/results/v0.6
+python3 bench/audit.py bench/results/v0.6-workers
 python3 bench/test_audit.py
 ```
 

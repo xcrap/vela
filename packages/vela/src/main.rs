@@ -203,11 +203,13 @@ fn driver() -> Result<u8, String> {
         }
         return Ok(0);
     }
-    // A listener which only uses http.serve should not pull in the client
-    // and its optional dependencies. Preserve all user exports and follow
-    // transitive references, including checked callbacks, into the library.
-    if project.modules.iter().any(|m| m.path == "@std/http.vel") {
-        runtime_http::retain_used(&mut funcs);
+    // A standalone program has only one entry point. Keep any transitive
+    // calls and function addresses as well, including checked callbacks.
+    // Assembly and native adapters can have external callers.
+    if cmd != "asm" && native.is_none() {
+        runtime_http::retain_used(&mut funcs, |name| name == "main");
+    } else if project.modules.iter().any(|m| m.path == "@std/http.vel") {
+        runtime_http::retain_used(&mut funcs, |name| !name.starts_with("http."));
     }
     let linux = explicit_target || cfg!(target_os = "linux");
     let mut assembly = arm::generate(&funcs, linux)?;

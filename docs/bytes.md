@@ -59,6 +59,7 @@ fn decode(data: u8[], count: u64) -> Result<Packet> {
 | --- | --- |
 | `hex.encode(data)` | Returns two lowercase ASCII hex digits per byte. |
 | `hex.decode(text, mut out)` | Accepts either case. An odd length or wrong output size returns false and leaves the destination unchanged. With the correct length, an invalid digit clears the whole destination and returns false. |
+| `scan.equal(a, b)` | Borrows two byte buffers and returns true for identical lengths and contents. Empty buffers compare equal. The comparison can stop at a mismatch. |
 | `scan.find(data, start, needle)` | Returns the first matching byte offset at or after start. The needle is text. An empty needle matches a valid start. A miss or invalid start returns `data.len`. |
 | `scan.lineLengths(data)` | Returns an owned word array of lengths in bytes. LF separates lines. A trailing LF ends the last line. CR counts as data. Empty input produces zero lines. |
 | `scan.unsigned(data, start, stop)` | Returns a `scan.Unsigned` with `.ok` and `.value`. Every byte in the half-open range must be a decimal digit. An empty or invalid range, a nondigit or overflow produces false and zero. |

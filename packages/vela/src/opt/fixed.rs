@@ -136,3 +136,42 @@ fn require(lengths: &mut BTreeMap<R, u64>, r: R, n: u64) {
     let cap = lengths.entry(r).or_default();
     *cap = (*cap).max(n);
 }
+
+// A repeated fixed-range traversal consists of the checked length prelude,
+// the private versioned fast body, and its original scalar fallback. The
+// caller has ruled out exits and uses of the outer index. Only bypass the
+// slow loop when success jumps directly to the end of the outer body.
+pub fn repeat_fixed(ops: &[Inst], local: R, steps: Val, end: Label) -> Option<Inst> {
+    let [Branch(Ge, Imm(a), Imm(b), inner), Branch(Lt, Reg(len), Imm(words), slow), rest @ .., Mark(last)] =
+        ops
+    else {
+        return None;
+    };
+    if a >= b || inner != last || *len >= local || *words > 4096 {
+        return None;
+    }
+    let split = rest.windows(2).position(
+        |pair| matches!(pair, [Jump(to), Mark(fallback)] if to == inner && fallback == slow),
+    )?;
+    let body = &rest[..split];
+    if !body.iter().any(|op| matches!(op, FloatPair(..))) {
+        return None;
+    }
+    let mut inputs = BTreeSet::new();
+    for op in body {
+        op.visit(|r| {
+            if r < local {
+                inputs.insert(r);
+            }
+        });
+    }
+    Some(FloatRepeat {
+        inputs: inputs.into_iter().collect(),
+        local,
+        steps,
+        len: *len,
+        words: *words,
+        body: body.to_vec(),
+        end,
+    })
+}

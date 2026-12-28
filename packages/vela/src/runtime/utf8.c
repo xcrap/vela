@@ -48,6 +48,12 @@ static inline uint8x16_t vx_utf8_interior(const uint8_t *p) {
     return vx_utf8_rules(vld1q_u8(p - 1), vld1q_u8(p - 2), vld1q_u8(p - 3), vld1q_u8(p));
 }
 
+static inline uint8x16_t vx_utf8_block(const uint8_t *p) {
+    uint8x16_t lo = vorrq_u8(vx_utf8_interior(p), vx_utf8_interior(p + 16));
+    uint8x16_t hi = vorrq_u8(vx_utf8_interior(p + 32), vx_utf8_interior(p + 48));
+    return vorrq_u8(lo, hi);
+}
+
 static inline uint8x16_t vx_utf8_any(const uint8_t *p) {
     return vorrq_u8(vorrq_u8(vld1q_u8(p), vld1q_u8(p + 16)),
                     vorrq_u8(vld1q_u8(p + 32), vld1q_u8(p + 48)));
@@ -80,18 +86,24 @@ int vx_validate_utf8(const uint8_t *p, size_t length, int reject_nul) {
             // a missing continuation is an error for the whole input.
             bad = vorrq_u8(bad, pending);
         } else {
-            uint8x16_t err = vorrq_u8(vx_utf8_chunk(prev, a), vx_utf8_chunk(a, b));
-            err = vorrq_u8(err, vorrq_u8(vx_utf8_chunk(b, c), vx_utf8_chunk(c, d)));
+            uint8x16_t err = vx_utf8_block(p);
             // Repeated non-ASCII blocks justify amortizing the classification
             // and horizontal reduction. Return to the ordinary path within 4 KiB.
             enum { BATCH = 4096 };
-            if (!reject_nul && length >= BATCH && vmaxvq_u8(vx_utf8_any(p + 64)) >= 128) {
+            if (length >= BATCH && vmaxvq_u8(vx_utf8_any(p + 64)) >= 128) {
+                // The first 64 bytes were checked above. A single reduction
+                // detects any NUL in the rest of the batch.
+                uint8x16_t minimum = vdupq_n_u8(255);
                 for (size_t j = 64; j < BATCH; j += 64) {
                     const uint8_t *q = p + j;
-                    uint8x16_t lo = vorrq_u8(vx_utf8_interior(q), vx_utf8_interior(q + 16));
-                    uint8x16_t hi = vorrq_u8(vx_utf8_interior(q + 32), vx_utf8_interior(q + 48));
-                    err = vorrq_u8(err, vorrq_u8(lo, hi));
+                    if (reject_nul) {
+                        uint8x16_t x = vminq_u8(vld1q_u8(q), vld1q_u8(q + 16));
+                        uint8x16_t y = vminq_u8(vld1q_u8(q + 32), vld1q_u8(q + 48));
+                        minimum = vminq_u8(minimum, vminq_u8(x, y));
+                    }
+                    err = vorrq_u8(err, vx_utf8_block(q));
                 }
+                if (reject_nul && !vminvq_u8(minimum)) return 0;
                 p += BATCH - 64;
                 length -= BATCH - 64;
                 d = vld1q_u8(p + 48);

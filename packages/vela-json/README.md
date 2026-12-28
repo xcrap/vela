@@ -54,6 +54,12 @@ fn main() {
 
 The [row scanner](src/layout.h) compares the opening brace or preceding separator, whitespace, key and colon together against a previously checked spelling at the same column. A different layout goes through ordinary syntax checks. The scanner can find the end of one to seven decimal digits in a single bounded eight-byte read. It uses this path only for a nonzero first digit followed by digits and a comma or closing brace. Leading zeroes, fractions, exponents, short tails and other spellings go through the ordinary JSON validator.
 
+## Read unsigned counters
+
+`json.numericRows(doc, key, count, mut fields, mut values)` uses the same row layout and return convention as `json.rows`. Put counters first in dictionary insertion order. Each of the first `count` fields must be present in every row and contain an unsigned integer from 0 through 18446744073709551615. A sign, fraction, exponent, nonnumeric value or overflow fails the projection. The remaining fields keep their original byte offsets so callers can handle decimals without rounding. A count of zero behaves like `json.rows`. A count greater than the number of selected fields fails.
+
+The scanner validates the entire document before decoding the counters, including ignored fields. If a key repeats, the last value wins. Failed counter conversion clears the projected output and returns zero. See the [token export reader](../../apps/vela-tokens/main.vel) for an example.
+
 ## Traverse a source-backed document
 
 `count = json.events(doc, mut tape)` validates one complete document and emits events in preorder. Allocate `tape = array(doc.len + 1)` for the worst case or use a smaller caller-defined bound. Invalid input or insufficient space returns zero. The first `2 * count` words are meaningful after success. Each pair is a descriptor and the original source byte offset. Keep the document available for any subsequent reads.

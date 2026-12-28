@@ -19,6 +19,7 @@
 #include "runtime/sort.c"
 #include "runtime/encoding.c"
 #include "runtime/scan.c"
+#include "runtime/equality.c"
 #include "runtime/varint.c"
 #include "runtime/hex.c"
 #include "runtime/search.c"

@@ -20,6 +20,7 @@ pub(super) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)>
         "failure" => ("vx_failure_result", &[Str], Result),
         "fail" => ("vx_fail", &[Str], Void),
         "slice" => ("vx_slice", &[Str, U64, U64], Result),
+        "scan.equal" => ("vx_scan_equal", &[Bytes, Bytes], Bool),
         "scan.find" => ("vx_scan_find", &[Bytes, U64, Str], U64),
         "scan.lineLengths" => ("vx_line_lengths", &[Bytes], Words),
         "hex.encode" => ("vx_hex_encode", &[Bytes], Str),
@@ -47,6 +48,7 @@ pub(super) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)>
         "jsonUnquote" => ("vx_unquote", &[Str], Result),
         "jsonScan" => ("vx_json_scan", &[Str, U64, U64], U64),
         "jsonEvents" => ("vx_json_events", &[Str, Words], U64),
+        "jsonNumericRows" => ("vx_json_numeric_rows", &[Str, Str, U64, Dict, Words], U64),
         "jsonRows" => ("vx_json_rows", &[Str, Str, Dict, Words], U64),
         "jsonFields" => ("vx_json_fields", &[Str, U64, Bool, Bool, Dict], U64),
         _ if name.starts_with("http.") => return super::http::signature(&name[5..]),
@@ -221,7 +223,7 @@ impl Ctx<'_> {
                 if matches!(ty, Ty::Bytes | Ty::Words) {
                     let write = (name == "copyBytes" && index == 0) || matches!(
                         name, "net.read" | "http.decodeInto" | "hex.decode" | "jsonEvents"
-                            | "jsonRows" | "scan.putVarint"
+                            | "jsonNumericRows" | "jsonRows" | "scan.putVarint"
                     );
                     if *marker != write {
                         return err(

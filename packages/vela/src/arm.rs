@@ -33,8 +33,13 @@ struct Asm<'a> {
 }
 macro_rules! line { ($self:expr,$($arg:tt)*) => {writeln!($self.out,$($arg)*).unwrap()}; }
 mod arguments;
+mod guards;
 mod arithmetic;
+mod scaled_add;
+mod rounded;
+mod store_pair;
 mod packed_rows;
+mod repeat;
 mod bytes;
 mod vectors;
 
@@ -218,6 +223,9 @@ impl Asm<'_> {
             FloatBin(r, op, a, b) => self.float_alu(r, op, a, b),
             Sqrt(r, value) => self.sqrt(r, value),
             Popcount(r, value) => self.popcount(r, value),
+            FloatRepeat { local, steps, len, words, ref body, end, .. } => {
+                self.float_repeat(local, steps, len, words, body, end);
+            }
             SweepRows { base, len, rows, steps, fields, cursor, ref body, end } => {
                 self.sweep_rows(base, len, rows, steps, fields, cursor, body, end)
             }
@@ -429,7 +437,14 @@ impl Asm<'_> {
         }
         let mut i = 0;
         while i < f.code.len() {
-            if self.shifted_alu(&f.code[i..], &refs) {
+            if self.masked_guard(&f.code[i..], &refs) || self.shifted_alu(&f.code[i..], &refs) {
+                i += 2;
+                continue;
+            }
+            if self.store_pair(&f.code[i..])
+                || self.add_quotient(&f.code[i..])
+                || self.scaled_add(&f.code[i..], &refs)
+            {
                 i += 2;
                 continue;
             }

@@ -13,6 +13,7 @@ MASKS = [0, 1, 7, 10, 0x55, 255, 0x7fff, 0x100000]
 STEPS = [(0, 0), (1, 1), (65, 17), (MAX, MAX), (0x8abc_def0_1234_5679, 0x9876_5432_1122_3344)]
 U = c.c_uint64
 BYTES = c.POINTER(c.c_uint8)
+WORDS = c.POINTER(U)
 
 MATH = """
 fn fee(x: u64) -> u64 {
@@ -111,6 +112,39 @@ fn checkGuard(n: u64, size: u64) -> u64 {
     for i in 0..n {
         state = state * 1 + 1
         data[state - 1] = state
+    }
+    return state
+}
+
+fn indexed(mut data: u64[], lo: u64, hi: u64, seed: u64) -> u64 {
+    state = seed
+    stop = hi
+    for i in lo..stop {
+        state = state * 65 + 17
+        j = (state >> 15) & (data.len - 1)
+        data[j] = (data[j] ^ i) + state
+        stop = stop - 1
+    }
+    return state ^ stop
+}
+
+fn indexedFeedback(mut data: u64[], lo: u64, hi: u64, seed: u64) -> u64 {
+    state = seed
+    for i in lo..hi {
+        state = state * 65 + 17
+        j = (state >> 15) & (data.len - 1)
+        data[j] = (data[j] ^ i) + state
+        state = state + data[j]
+    }
+    return state
+}
+
+fn indexedGuard(mut words: u64[], mut bytes: u8[], n: u64) -> u64 {
+    state = 0
+    for i in 0..n {
+        state = state * 65 + 17
+        words[i] = state
+        bytes[i] = state & 255
     }
     return state
 }
@@ -261,6 +295,47 @@ class LoopTransforms(unittest.TestCase):
             self.assertEqual(run(data, 4, n, MAX), x)
             self.assertEqual(bytes(data), expected)
 
+    def test_indexed_word_collisions(self):
+        # stop is captured once. The second version feeds a loaded word back
+        # into the recurrence and must retain the ordinary scalar loop.
+        for name in ("indexed", "indexedFeedback"):
+            run = self.function(name, WORDS, U, U, U, U)
+            for size in (1, 2, 16):
+                for lo, hi in [(9, 3), (0, 257), *((MAX-n, MAX) for n in range(10))]:
+                    expected = [MAX - j for j in range(size)]
+                    data = (U * size)(*expected)
+                    state = MAX
+                    stop = hi
+                    for i in range(lo, hi):
+                        state = (state * 65 + 17) & MAX
+                        j = (state >> 15) & (size - 1)
+                        expected[j] = ((expected[j] ^ i) + state) & MAX
+                        if name == "indexed":
+                            stop -= 1
+                        else:
+                            state = (state + expected[j]) & MAX
+                    actual = run(data, size, lo, hi, MAX)
+                    self.assertEqual(actual, state ^ stop if name == "indexed" else state,
+                                     (name, size, lo, hi))
+                    self.assertEqual(list(data), expected, (name, size, lo, hi))
+
+    def test_indexed_guard_order(self):
+        # A byte trap in lane one must precede a word trap in lane two.
+        # Within a lane the word store always comes first, including the tail.
+        for words, size, n, first in [(1, 0, 2, "byte"), (1, 1, 2, "array"),
+                                      (2, 2, 3, "array"), (3, 2, 3, "byte")]:
+            (self.work / "probe.vel").write_text(self.program + f"""
+fn main() {{
+    words = array({words})
+    bytes = heap({size})
+    print(indexedGuard(mut words, mut bytes, {n}))
+}}
+""")
+            result = subprocess.run([VELA, "run", "probe.vel"], cwd=self.work,
+                                    capture_output=True, timeout=30, text=True)
+            self.assertEqual(result.returncode, 70, result.stderr)
+            self.assertIn(first + " index out of bounds", result.stderr)
+
     def test_conditional_and_memory_guards(self):
         # Invoke potential traps outside the Python process.
         for n in [3, 4, 5, 8]:
@@ -288,6 +363,9 @@ fn main() {{
         self.assertNotIn("bl _math.fee", body("masked255"))
         self.assertIn("madd ", body("period"))
         self.assertGreaterEqual(body("update2").count("strb "), 4)
+        self.assertGreaterEqual(body("indexed").count("madd "), 2)
+        self.assertGreaterEqual(body("indexedGuard").count("strb "), 3)
+        self.assertLessEqual(body("indexedFeedback").count("madd "), 1)
 
 
 if __name__ == "__main__":

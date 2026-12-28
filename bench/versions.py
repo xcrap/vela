@@ -38,7 +38,26 @@ SEED = 106
 
 
 @contextmanager
-def fixture(name, work):
+def fixture(name, work, previous):
+    if name == "expense-html":
+        # Import outside the timer. Verify the input once, require the same
+        # report bytes on every launch and check the database again on exit.
+        path = work / "receipts.json"
+        db = work / "report.sqlite"
+        summary = apps.fixture("expenses", path)
+        records = apps.expenses.rows(path.read_bytes())
+        apps.validate(previous[0], ["import", db, path], summary, "report fixture")
+        apps.expenses.verify(db, records)
+        expected = subprocess.check_output([*previous, db])
+        if not expected.strip():
+            raise ValueError("empty expense report")
+        yield db, expected
+        apps.expenses.verify(db, records)
+        return
+    if name == "tokens-large":
+        path = work / "fixture"
+        yield path, apps.fixture("tokens", path, token_rows=30000)
+        return
     if name in apps.NAMES:
         path = work / "fixture"
         yield path, apps.fixture(name, path)
@@ -67,24 +86,30 @@ def fixture(name, work):
             thread.join(5)
 
 
-def paired(name, versions, rng):
+def paired(name, versions, rng, pairs=PAIRS):
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         binaries, digests = {}, {}
         db = work / "fresh.sqlite"
         for label, (root, compiler) in versions.items():
-            src = root / "apps" / PROGRAMS[name] / "main.vel"
+            app = {"expense-html": "expenses", "tokens-large": "tokens"}.get(name, name)
+            src = root / "apps" / PROGRAMS[app] / "main.vel"
             exe = work / label / "program"
             exe.parent.mkdir()
             subprocess.run([compiler, "build", src, "-o", exe], cwd=root, check=True,
                            stdout=subprocess.DEVNULL)
             digests[label] = hashlib.sha256(exe.read_bytes()).hexdigest()
-            binaries[label] = (exe, "import", db) if name == "expenses" else exe
+            if name == "expenses":
+                binaries[label] = (exe, "import", db)
+            elif name == "expense-html":
+                binaries[label] = (exe, "html")
+            else:
+                binaries[label] = exe
         samples = []
         order = ["previous", "current"]
-        orders = [order, order[::-1]] * (PAIRS // 2)
+        orders = [order, order[::-1]] * (pairs // 2)
         rng.shuffle(orders)
-        with fixture(name, work) as (arg, expected):
+        with fixture(name, work, binaries["previous"]) as (arg, expected):
             records = apps.expenses.rows(arg.read_bytes()) if name == "expenses" else None
             for sequence in [order, *orders]:
                 results = {}
@@ -99,7 +124,7 @@ def paired(name, versions, rng):
     medians = {k: median(v) for k, v in values.items()}
     faster = sum(new < old for new, old in zip(values["current"], values["previous"]))
     print(f"{name} · {medians['previous']/1e6:.3f} to {medians['current']/1e6:.3f} ms CPU · "
-          f"{faster}/{PAIRS} faster", flush=True)
+          f"{faster}/{pairs} faster", flush=True)
     return {"binary_sha256": digests, "median_cpu_ns": medians, "current_faster": faster,
             "samples": samples}
 
@@ -108,6 +133,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("previous", type=Path, help="previous Vela checkout with matching apps")
     parser.add_argument("--previous-driver", type=Path, help="prebuilt driver for that checkout")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--expense-html", action="store_true",
+                      help="also measure rendering an existing receipt database separately")
+    mode.add_argument("--large-tokens", action="store_true",
+                      help="separate diagnostic on the 30,000-entry models export")
+    mode.add_argument("--recheck", nargs="+", choices=PROGRAMS,
+                      help="separate diagnostic with 160 extra pairs per named app")
     parser.add_argument("--json", type=Path, required=True)
     args = parser.parse_args()
     if args.json.exists() or not args.json.parent.is_dir():
@@ -115,12 +147,22 @@ def main():
     old = args.previous.resolve()
     versions = {"previous": (old, (args.previous_driver or old / "vela").resolve()),
                 "current": (ROOT, ROOT / "vela")}
-    rng = random.Random(SEED)
+    names, seed, pairs = PROGRAMS, SEED, PAIRS
+    if args.large_tokens:
+        names, seed = ("tokens-large",), 634
+    if args.recheck:
+        if len(set(args.recheck)) != len(args.recheck):
+            parser.error("list each application once")
+        names, seed, pairs = args.recheck, 938, 160
+    rng = random.Random(seed)
     report = {"time_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-              "platform": platform.platform(), "pairs": PAIRS, "seed": SEED,
+              "platform": platform.platform(), "pairs": pairs, "seed": seed,
               "versions": {key: subprocess.check_output([exe, "--version"], cwd=repo,
                            text=True).strip() for key, (repo, exe) in versions.items()},
-              "cases": {name: paired(name, versions, rng) for name in PROGRAMS}}
+              "cases": {name: paired(name, versions, rng, pairs) for name in names}}
+    if args.expense_html:
+        # Keep the original ten workloads and their shuffle sequence intact.
+        report["expense_html"] = paired("expense-html", versions, rng)
     with args.json.open("x") as out:
         json.dump(report, out, indent=2)
         out.write("\n")

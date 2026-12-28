@@ -1,9 +1,12 @@
 """Negative replay tests against an immutable historical run."""
+import copy
 import json
+import random
 from pathlib import Path
 import unittest
 
-from audit import replay_cpu, replay_full, replay_jobs, replay_versions
+from audit import (replay_cpu, replay_full, replay_identity, replay_jobs, replay_large_tokens, replay_ports,
+                   replay_stability, replay_versions, replay_web_versions)
 
 BASE = Path(__file__).parent / "results/v0.5-wire"
 
@@ -13,6 +16,46 @@ def fixture(name):
 
 
 class Audit(unittest.TestCase):
+    def test_port_samples(self):
+        folder = BASE.parent / "v0.6-workers"
+        ports = json.loads((folder / "paired-ports.json").read_bytes())
+        full = json.loads((folder / "full.json").read_bytes())
+        earlier = json.loads((BASE.parent / "v0.6-performance/full.json").read_bytes())
+        self.assertEqual(ports["versions"]["earlier"]["assembly_sha256"],
+                         earlier["environment"]["assembly_sha256"])
+        replay_ports(ports, full)
+        for error in ("port plan", "port workloads", "port order", "current assembly"):
+            with self.subTest(error=error):
+                changed = copy.deepcopy(ports)
+                if error == "port plan":
+                    changed["seed"] += 1
+                elif error == "port workloads":
+                    changed["cases"] = {}
+                elif error == "port order":
+                    next(iter(changed["cases"].values()))["samples"][0]["order"].reverse()
+                else:
+                    changed["versions"]["current"]["assembly_sha256"] = "0" * 64
+                with self.assertRaisesRegex(ValueError, error):
+                    replay_ports(changed, full)
+
+    def test_large_token_samples(self):
+        folder = BASE.parent / "v0.6-workers"
+        reports = [json.loads((folder / f"{name}.json").read_bytes())
+                   for name in ("large-tokens", "large-tokens-repeat", "large-versions")]
+        replay_large_tokens(*reports)
+        for error in ("threshold", "input_sha256", "order", "version order"):
+            with self.subTest(error=error):
+                first, repeat, versions = copy.deepcopy(reports)
+                if error == "threshold":
+                    first["per_comparison_alpha"] = 0.05 / 4
+                elif error == "input_sha256":
+                    repeat["cases"]["tokens-large"]["input_sha256"] = "0" * 64
+                else:
+                    report = first if error == "order" else versions
+                    report["cases"]["tokens-large"]["samples"][0]["order"].reverse()
+                with self.assertRaisesRegex(ValueError, error):
+                    replay_large_tokens(first, repeat, versions)
+
     def test_worker_and_version_samples(self):
         folder = BASE.parent / "v0.6-preview"
         jobs = json.loads((folder / "jobs.json").read_bytes())
@@ -25,6 +68,50 @@ class Audit(unittest.TestCase):
         versions["cases"]["tcp"]["samples"][0]["order"].reverse()
         with self.assertRaisesRegex(ValueError, "tcp version order"):
             replay_versions(versions)
+
+    def test_optional_expense_html(self):
+        path = BASE.parent / "v0.6/versions.json"
+        report = json.loads(path.read_bytes())
+        original = replay_versions(report)
+        extra = copy.deepcopy(report["cases"]["expenses"])
+        # The supplemental pairs follow the ten existing shuffles.
+        rng = random.Random(report["seed"])
+        for _ in range(11):
+            orders = [["previous", "current"], ["current", "previous"]] * 20
+            rng.shuffle(orders)
+        for sample, order in zip(extra["samples"], orders):
+            sample["order"] = order
+        report["expense_html"] = extra
+        self.assertEqual(replay_versions(report), original)
+        extra["current_faster"] += 1
+        with self.assertRaisesRegex(ValueError, "expense-html version pairs"):
+            replay_versions(report)
+
+    def test_stability_uses_original_binaries(self):
+        folder = BASE.parent / "v0.6-performance"
+        original = json.loads((folder / "versions.json").read_bytes())
+        extra = json.loads((folder / "stability.json").read_bytes())
+        replay_stability(extra, original)
+        extra["cases"]["fanout"]["binary_sha256"]["current"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "fanout stability binaries"):
+            replay_stability(extra, original)
+
+    def test_web_versions(self):
+        folder = BASE.parent / "v0.6-performance"
+        servers = [json.loads((folder / f"{name}.json").read_bytes()) for name in ("web", "pool")]
+        report = json.loads((folder / "web-versions.json").read_bytes())
+        replay_web_versions(report, servers)
+        report["cases"]["4"]["samples"][0]["results"]["current"]["worker_cpu_ns"][1] += 1
+        with self.assertRaisesRegex(ValueError, "web version CPU"):
+            replay_web_versions(report, servers)
+
+    def test_kernel_builds(self):
+        folder = BASE.parent / "v0.6-performance"
+        report = json.loads((folder / "identity.json").read_bytes())
+        replay_identity(report, folder)
+        report["cases"]["bench/kernels.vel"]["before_sha256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "before kernel assembly"):
+            replay_identity(report, folder)
 
     def test_strict_verdicts(self):
         for name, count, rounds, targets in (("kernels", 13, 24, 2), ("web", 1, 24, 2),

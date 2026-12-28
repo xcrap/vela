@@ -1,0 +1,168 @@
+{
+  "time_utc": "2026-12-28T03:51:28.224774+00:00",
+  "scope": "Direct comparison of ARM64 assembly emitted by both drivers from identical checkout sources. No timing or linking performed.",
+  "before": {
+    "driver": ".build/r9/initial",
+    "sha256": "e3f12a6d8b56cbf932819af5975fae5cb4128c53379fe21365d7a4c3b0def684"
+  },
+  "after": {
+    "driver": ".build/vela",
+    "sha256": "93cf034a84283ddc0ff703a50802060455da0011b5ab2d6f835a1bf1af2d58cb"
+  },
+  "byte_identical": 22,
+  "compared": 23,
+  "changed": [
+    "bench/kernels.vel"
+  ],
+  "archived_reference_matches": true,
+  "cases": {
+    "apps/vela-balance/main.vel": {
+      "before_sha256": "300e61ea6eaa8673ddf47e33ecd4858a65a34bf2c570526d7f451134a6c21446",
+      "after_sha256": "300e61ea6eaa8673ddf47e33ecd4858a65a34bf2c570526d7f451134a6c21446",
+      "byte_identical": true
+    },
+    "apps/vela-dashboard/main.vel": {
+      "before_sha256": "3fc7d4c8e6a889419c6377b11e9b2b0ced3a0c02003830d8cc7af546444b955f",
+      "after_sha256": "3fc7d4c8e6a889419c6377b11e9b2b0ced3a0c02003830d8cc7af546444b955f",
+      "byte_identical": true
+    },
+    "apps/vela-expenses/main.vel": {
+      "before_sha256": "c73fbf79d0a05f20ffbb1e81a2c272719bcb078de3c11661ed4ccf0a1f9c0df3",
+      "after_sha256": "c73fbf79d0a05f20ffbb1e81a2c272719bcb078de3c11661ed4ccf0a1f9c0df3",
+      "byte_identical": true
+    },
+    "apps/vela-fanout/main.vel": {
+      "before_sha256": "d09529ec01b527d70ce313fb9abf4cc03e387f7cdb4ed71cb26e402bbfef7dd8",
+      "after_sha256": "d09529ec01b527d70ce313fb9abf4cc03e387f7cdb4ed71cb26e402bbfef7dd8",
+      "byte_identical": true
+    },
+    "apps/vela-httpbench/handlers/main.vel": {
+      "before_sha256": "596366dcf5a5244d6a2fa9856d0600d174c9f670dfb2f2c4847dd38910d45490",
+      "after_sha256": "596366dcf5a5244d6a2fa9856d0600d174c9f670dfb2f2c4847dd38910d45490",
+      "byte_identical": true
+    },
+    "apps/vela-httpbench/main.vel": {
+      "before_sha256": "264c9e93dac866f86eb799da99e845131cf60808a716f032b81bbedfbffb0e2a",
+      "after_sha256": "264c9e93dac866f86eb799da99e845131cf60808a716f032b81bbedfbffb0e2a",
+      "byte_identical": true
+    },
+    "apps/vela-httpbench/structured/main.vel": {
+      "before_sha256": "3e3187f8628c901f73bf72925983c63edc9d2ae8b2f1fb3ed70fd72637afa0cb",
+      "after_sha256": "3e3187f8628c901f73bf72925983c63edc9d2ae8b2f1fb3ed70fd72637afa0cb",
+      "byte_identical": true
+    },
+    "apps/vela-ledger/main.vel": {
+      "before_sha256": "050013d6c9a2ad2913c83892f773629858f6cb0045f270d1db86aa5f6619e42d",
+      "after_sha256": "050013d6c9a2ad2913c83892f773629858f6cb0045f270d1db86aa5f6619e42d",
+      "byte_identical": true
+    },
+    "apps/vela-manifest/main.vel": {
+      "before_sha256": "f3559764e705500ed51fff17629ad420a6ca76419c48f1388ddc40920e16ce7a",
+      "after_sha256": "f3559764e705500ed51fff17629ad420a6ca76419c48f1388ddc40920e16ce7a",
+      "byte_identical": true
+    },
+    "apps/vela-netbench/main.vel": {
+      "before_sha256": "a584e78d8a5ac8d5b6b78ccfd9a14397a33f9a94543ca9315bad66a5587b72e2",
+      "after_sha256": "a584e78d8a5ac8d5b6b78ccfd9a14397a33f9a94543ca9315bad66a5587b72e2",
+      "byte_identical": true
+    },
+    "apps/vela-textstat/main.vel": {
+      "before_sha256": "f575e26cefe8939c56eff95e3dcfe1c5a8f2220ad6128e179f69fae4354e2a0f",
+      "after_sha256": "f575e26cefe8939c56eff95e3dcfe1c5a8f2220ad6128e179f69fae4354e2a0f",
+      "byte_identical": true
+    },
+    "apps/vela-tokens/main.vel": {
+      "before_sha256": "86be797a9e52602d5b34e7aa252a3e7b7914913f7cda81e4f3ca7e8d444b5836",
+      "after_sha256": "86be797a9e52602d5b34e7aa252a3e7b7914913f7cda81e4f3ca7e8d444b5836",
+      "byte_identical": true
+    },
+    "bench/kernels.vel": {
+      "before_sha256": "34acb21849139dad1366eb1754922e7b23399f0c7c194a5f752b992a3c5f182e",
+      "after_sha256": "c8b0cac423960cc75f455e4688cae633b23bbb94f9fe67e39e061ba8009d07e3",
+      "byte_identical": false,
+      "changed_symbols": [
+        "_vela_signed"
+      ],
+      "matches_archived_assembly": {
+        "kernels": true,
+        "repeat": true
+      }
+    },
+    "bench/upstream/kernels.vel": {
+      "before_sha256": "0b0c5dd53998f61886fbf398035fdda802d0ebaf8ec4daa6d99654f348b82cba",
+      "after_sha256": "0b0c5dd53998f61886fbf398035fdda802d0ebaf8ec4daa6d99654f348b82cba",
+      "byte_identical": true,
+      "matches_archived_assembly": {
+        "upstream": true,
+        "upstream-repeat": true
+      }
+    },
+    "bench/upstream/full/vela/main.vel": {
+      "before_sha256": "078bf67269417bd4eb8d8febc05fe015dc80e99d073cb60e7d2986e6e7592387",
+      "after_sha256": "078bf67269417bd4eb8d8febc05fe015dc80e99d073cb60e7d2986e6e7592387",
+      "byte_identical": true,
+      "matches_archived_assembly": {
+        "full": true,
+        "full-repeat": true,
+        "full-3": true,
+        "full-4": true
+      }
+    },
+    "bench/jobs/pilot.vel": {
+      "before_sha256": "868b89ab03c1f963a91b444f495c61de11f90fcceb3876a5107820c8b6366791",
+      "after_sha256": "868b89ab03c1f963a91b444f495c61de11f90fcceb3876a5107820c8b6366791",
+      "byte_identical": true
+    },
+    "apps/vela-tokens/interactive.vel": {
+      "before_sha256": "222dd1b9a5b43ed516a0a1a7fc3edafcc89061d59ebb19c51513cc4c04b03f87",
+      "after_sha256": "222dd1b9a5b43ed516a0a1a7fc3edafcc89061d59ebb19c51513cc4c04b03f87",
+      "byte_identical": true
+    },
+    "apps/vela-tokens/report.vel": {
+      "before_sha256": "6c4d5339afe49496dbec8e0573301f1979cf67f63626b1c1a7532fbc9bce54b1",
+      "after_sha256": "6c4d5339afe49496dbec8e0573301f1979cf67f63626b1c1a7532fbc9bce54b1",
+      "byte_identical": true
+    },
+    "packages/vela-web/bench/runtime.vel": {
+      "before_sha256": "abdc09707df5cc89a1b38552aa9e16e6fba3ebdc061d2f450f2f110f06d87333",
+      "after_sha256": "abdc09707df5cc89a1b38552aa9e16e6fba3ebdc061d2f450f2f110f06d87333",
+      "byte_identical": true,
+      "matches_archived_assembly": {
+        "web/blood": true,
+        "web/rust": true,
+        "web-repeat/blood": true,
+        "web-repeat/rust": true,
+        "pool/blood": true,
+        "pool/rust": true,
+        "pool-repeat/blood": true,
+        "pool-repeat/rust": true
+      }
+    },
+    "packages/vela-web/example/main.vel": {
+      "before_sha256": "999743c94a058284d5ddb85a2df639381a1fc0c500cbaa16f8b2ccf90df5e07f",
+      "after_sha256": "999743c94a058284d5ddb85a2df639381a1fc0c500cbaa16f8b2ccf90df5e07f",
+      "byte_identical": true
+    },
+    "packages/vela-web/starter/main.vel": {
+      "before_sha256": "4da895e9241ff543091fe5b7cf3829cabf72e8cc03ce32fd871d45daffaf65b0",
+      "after_sha256": "4da895e9241ff543091fe5b7cf3829cabf72e8cc03ce32fd871d45daffaf65b0",
+      "byte_identical": true
+    },
+    "packages/vela-web/example + native/server.vel": {
+      "before_sha256": "2865c9b5ed25b000a60dea541b8b2493888a0c1e6541ccb4a044b82f030a1faa",
+      "after_sha256": "2865c9b5ed25b000a60dea541b8b2493888a0c1e6541ccb4a044b82f030a1faa",
+      "byte_identical": true,
+      "matches_archived_assembly": {
+        "web": true,
+        "web-repeat": true,
+        "pool": true,
+        "pool-repeat": true
+      }
+    },
+    "packages/vela-web/example + concurrent/server.vel": {
+      "before_sha256": "bef68e33b4176e4bd83e6d8e14944b998e7503aa4ad639dfed527e06d61ad7db",
+      "after_sha256": "bef68e33b4176e4bd83e6d8e14944b998e7503aa4ad639dfed527e06d61ad7db",
+      "byte_identical": true
+    }
+  }
+}

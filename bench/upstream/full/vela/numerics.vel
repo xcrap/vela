@@ -96,39 +96,41 @@ fn energy(bodies: u64[]) -> f64 {
     return e
 }
 
-fn advance(mut bodies: u64[]) {
+fn advance(mut bodies: u64[], steps: u64) {
     dt = 0.01
-    for i in 0..5 {
-        a = i * 7
-        x = fromBits(bodies[a])
-        y = fromBits(bodies[a + 1])
-        z = fromBits(bodies[a + 2])
-        vx = fromBits(bodies[a + 3])
-        vy = fromBits(bodies[a + 4])
-        vz = fromBits(bodies[a + 5])
-        mi = fromBits(bodies[a + 6])
-        for j in i + 1..5 {
-            b = j * 7
-            dx = x - fromBits(bodies[b])
-            dy = y - fromBits(bodies[b + 1])
-            dz = z - fromBits(bodies[b + 2])
-            d2 = dx * dx + dy * dy + dz * dz
-            mag = dt / (d2 * sqrt(d2))
-            mj = fromBits(bodies[b + 6])
-            vx = vx - dx * mj * mag
-            vy = vy - dy * mj * mag
-            vz = vz - dz * mj * mag
-            bodies[b + 3] = floatBits(fromBits(bodies[b + 3]) + dx * mi * mag)
-            bodies[b + 4] = floatBits(fromBits(bodies[b + 4]) + dy * mi * mag)
-            bodies[b + 5] = floatBits(fromBits(bodies[b + 5]) + dz * mi * mag)
+    for step in 0..steps {
+        for i in 0..5 {
+            a = i * 7
+            x = fromBits(bodies[a])
+            y = fromBits(bodies[a + 1])
+            z = fromBits(bodies[a + 2])
+            vx = fromBits(bodies[a + 3])
+            vy = fromBits(bodies[a + 4])
+            vz = fromBits(bodies[a + 5])
+            mi = fromBits(bodies[a + 6])
+            for j in i + 1..5 {
+                b = j * 7
+                dx = x - fromBits(bodies[b])
+                dy = y - fromBits(bodies[b + 1])
+                dz = z - fromBits(bodies[b + 2])
+                d2 = dx * dx + dy * dy + dz * dz
+                mag = dt / (d2 * sqrt(d2))
+                mj = fromBits(bodies[b + 6])
+                vx = vx - dx * mj * mag
+                vy = vy - dy * mj * mag
+                vz = vz - dz * mj * mag
+                bodies[b + 3] = floatBits(fromBits(bodies[b + 3]) + dx * mi * mag)
+                bodies[b + 4] = floatBits(fromBits(bodies[b + 4]) + dy * mi * mag)
+                bodies[b + 5] = floatBits(fromBits(bodies[b + 5]) + dz * mi * mag)
+            }
+            bodies[a + 3] = floatBits(vx)
+            bodies[a + 4] = floatBits(vy)
+            bodies[a + 5] = floatBits(vz)
+            // No subsequent pair in this step can reference body i.
+            bodies[a] = floatBits(x + dt * vx)
+            bodies[a + 1] = floatBits(y + dt * vy)
+            bodies[a + 2] = floatBits(z + dt * vz)
         }
-        bodies[a + 3] = floatBits(vx)
-        bodies[a + 4] = floatBits(vy)
-        bodies[a + 5] = floatBits(vz)
-        // No subsequent pair in this step can reference body i.
-        bodies[a] = floatBits(x + dt * vx)
-        bodies[a + 1] = floatBits(y + dt * vy)
-        bodies[a + 2] = floatBits(z + dt * vz)
     }
 }
 
@@ -136,7 +138,7 @@ fn nbody(steps: u64) -> u64 {
     bodies = array(35)
     init(mut bodies)
     start = energy(bodies)
-    for i in 0..steps { advance(mut bodies) }
+    advance(mut bodies, steps)
     return common.fold(floatBits(start), floatBits(energy(bodies)))
 }
 

@@ -9,6 +9,19 @@ from native_case import NativeCase, VELA
 
 
 class Callbacks(NativeCase):
+    def test_standalone_preserves_indirect_calls(self):
+        exe = self.build("""
+fn detachedExport() { print("unused-export-sentinel") }
+// This callback needs a distinct linker symbol from the system read().
+fn read() -> string { return "present" }
+fn invoke(next: fn() -> string) -> string { return next() }
+fn main() { print(invoke(read)) }
+""")
+        self.assertEqual(self.run_cmd(exe).stdout, "present\n")
+        self.assertNotIn(b"unused-export-sentinel", exe.read_bytes())
+        # Native callers can reference an export that main never invokes.
+        self.assertIn("detachedExport:", self.run_cmd(VELA, "asm", "example.vel").stdout)
+
     def test_imports_forwarding_and_map(self):
         (self.base / "router.vel").write_text("""
 struct Response { body: string, status: u64 }

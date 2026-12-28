@@ -171,6 +171,34 @@ fn main() {
                 doc = prefix + bad + ',"z":1},{"x":3}]}'
                 self.assertEqual(self.run_cmd(exe, doc).stdout.split(), ["0"] * 3)
 
+    def test_numeric_rows(self):
+        exe = self.build("""
+import json
+fn main() {
+    fields = dict()
+    fields["n"] = 9
+    fields["price"] = 8
+    data = array(4)
+    print(json.numericRows(arg(1), "data", 1, mut fields, mut data))
+    for value in data { print(value) }
+    print(fields["n"])
+    print(fields["price"])
+    print(json.numericRows(arg(1), "data", 3, mut fields, mut data))
+}
+""")
+        def check(doc, result):
+            got = list(map(int, self.run_cmd(exe, doc).stdout.split()))
+            self.assertEqual(got, result + [0, 0, 0], doc)
+        check('{"data":[]}', [1, 0, 0, 0, 0])
+        for number in [0, 123, 2**63 - 1, 2**63, 2**64 - 1]:
+            doc = (r'{"data":[{"n":false}],"data":[{"n":"old","\u006e":' + str(number) +
+                   ',"price":0.1e-2,"unused":[1,2]}, {"n":7}]}')
+            check(doc, [3, number, doc.index("0.1"), 7, 0])
+        for bad in ['{}', '{"n":0,"unused":[1,]}', '{"n":1,"n":null}', '{"n":1},{"n":2}'] + [
+                '{"n":' + x + '}' for x in ('-0', '-1', '1e0', '1.0', 'true', '"7"', '01',
+                                           str(2**64), '9' * 50)]:
+            check('{"data":[{"n":42,"price":1.5},' + bad + ']}', [0] * 5)
+
     def test_index_output_borrows(self):
         path = self.base / "borrow.vel"
         for code, error in [
@@ -178,6 +206,8 @@ fn main() {
             ('fn f(mut a: u64[]) { print(jsonEvents("{}", a)) }', 'borrow_mode'),
             ('fn f(mut a: u8[]) { print(jsonEvents("{}", mut a)) }', 'type_mismatch'),
             ('fn f() { a = array(2)\n b = move a\n print(jsonEvents("{}", mut a)) }', 'use_after_move'),
+            ('fn f(a: dict, mut b: u64[]) { print(jsonNumericRows("{}", "", 1, mut a, mut b)) }', 'read_only'),
+            ('fn f(mut a: dict, b: u64[]) { print(jsonNumericRows("{}", "", 1, mut a, mut b)) }', 'read_only'),
             ('fn f(a: dict, mut b: u64[]) { print(jsonRows("{}", "", mut a, mut b)) }', 'read_only'),
             ('fn f(mut a: dict, b: u64[]) { print(jsonRows("{}", "", mut a, mut b)) }', 'read_only'),
         ]:

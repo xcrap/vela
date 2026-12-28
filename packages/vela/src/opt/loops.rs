@@ -267,14 +267,15 @@ pub fn sum_cycles(
 }
 
 // Shorten the dependency chain of a multiply-add induction variable followed
-// by ordered reads and writes. Derive four state transitions from one snapshot.
+// by ordered reads and writes. Derive multiple transitions from one snapshot.
 // Keep every access, guard, and store in source order. The scalar tail handles
-// counts below four and non-multiples. Other loop-carried scalar writes are OK
+// short counts and non-multiples. Other loop-carried scalar writes are OK
 // only when they leave the induction variable and its temporary untouched.
 pub fn unroll_induction(
     code: &mut Vec<Inst>,
     body: &[Inst],
-    count: R,
+    index: R,
+    bound: Option<Val>,
     limit: R,
     regs: &mut usize,
     labels: &mut usize,
@@ -287,6 +288,9 @@ pub fn unroll_induction(
     {
         return;
     }
+    if *state == index {
+        return;
+    }
     let mut memory = false;
     for inst in rest {
         let mut used = false;
@@ -295,9 +299,9 @@ pub fn unroll_induction(
             return;
         }
         match inst {
-            Load(r, ..) if r != state => memory = true,
-            Store(..) => memory = true,
-            Bin(r, ..) | Copy(r, ..) if r != state => {}
+            Load(r, ..) | LoadWord(r, ..) if r != state && *r != index => memory = true,
+            Store(..) | StoreWord(..) => memory = true,
+            Bin(r, ..) | Copy(r, ..) if r != state && *r != index => {}
             Guard(..) => {}
             _ => return,
         }
@@ -305,14 +309,27 @@ pub fn unroll_induction(
     if !memory {
         return;
     }
+    // When the source reads its index, preserve that register and advance
+    // it after every lane. The captured upper bound cannot change in the
+    // body. The caller has already checked that the range is nonempty.
+    // Two lanes leave room for a live index and its bound without
+    // spilling the memory operands and the affine coefficients.
+    let lanes = if bound.is_some() { 2 } else { 4 };
+    let count = if let Some(stop) = bound {
+        let remaining = fresh(regs);
+        code.push(Bin(remaining, Sub, stop, Reg(index)));
+        remaining
+    } else {
+        index
+    };
     let head = fresh(labels);
     let tail = fresh(labels);
     let original = fresh(regs);
-    code.push(Branch(Lt, Reg(count), Imm(4), tail));
+    code.push(Branch(Lt, Reg(count), Imm(lanes), tail));
     let mut a = 1u64;
     let mut c = 0u64;
     let mut out = vec![];
-    for _ in 0..4 {
+    for _ in 0..lanes {
         a = a.wrapping_mul(*k);
         c = c.wrapping_mul(*k).wrapping_add(*b);
         let mul = fresh(regs);
@@ -336,16 +353,21 @@ pub fn unroll_induction(
             Bin(r, o, a, b) => Bin(reg(r), o, val(a), val(b)),
             Copy(r, a) => Copy(reg(r), val(a)),
             Load(r, a, b) => Load(reg(r), val(a), val(b)),
+            LoadWord(r, a, b) => LoadWord(reg(r), val(a), val(b)),
+            StoreWord(a, b, c) => StoreWord(val(a), val(b), val(c)),
             Store(a, b, c) => Store(val(a), val(b), val(c)),
             Guard(o, a, b, msg) => Guard(o, val(a), val(b), msg),
             _ => unreachable!(),
         }));
+        if bound.is_some() {
+            out.push(Bin(index, Add, Reg(index), Imm(1)));
+        }
     }
     code.push(Mark(head));
     code.push(Copy(original, Reg(*state)));
     code.extend(out);
-    code.push(Bin(count, Sub, Reg(count), Imm(4)));
-    code.push(Branch(Ge, Reg(count), Imm(4), head));
+    code.push(Bin(count, Sub, Reg(count), Imm(lanes)));
+    code.push(Branch(Ge, Reg(count), Imm(lanes), head));
     code.push(Branch(Eq, Reg(count), Imm(0), end));
     code.push(Mark(tail));
 }

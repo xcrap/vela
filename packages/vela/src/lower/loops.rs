@@ -154,6 +154,11 @@ impl Ctx<'_> {
         }
         if !uses_index && !exits {
             if start == Imm(0) {
+                if flush.is_none() {
+                    if let Some(path) = crate::opt::repeat_fixed(&ops, first_local, stop, end) {
+                        self.code.push(path);
+                    }
+                }
                 if let Some(sweep) = crate::opt::sweep(&ops, index, stop, end) {
                     self.code.push(sweep);
                 }
@@ -177,6 +182,7 @@ impl Ctx<'_> {
                 &mut self.code,
                 &ops,
                 count,
+                None,
                 first_local,
                 &mut self.regs,
                 &mut self.labels,
@@ -217,6 +223,18 @@ impl Ctx<'_> {
                     .push(Select(index, Gt, count, Imm(period), last, start));
             } else {
                 self.code.push(Copy(index, start));
+                if !exits && flush.is_none() {
+                    crate::opt::unroll_induction(
+                        &mut self.code,
+                        &ops,
+                        index,
+                        Some(bound),
+                        first_local,
+                        &mut self.regs,
+                        &mut self.labels,
+                        end,
+                    );
+                }
             }
             self.code.push(Mark(top));
             self.code.extend(ops);

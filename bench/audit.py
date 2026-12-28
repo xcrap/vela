@@ -33,8 +33,9 @@ def cpu_time(case, sample, lang):
     return sample["cpu_ns"][lang] / calls[lang]
 
 
-def replay_cpu(report, count, rounds, targets):
-    alpha = 0.05 / (count * targets)
+def replay_cpu(report, count, rounds, targets, *, family=None):
+    check(family is None or family >= count, "CPU comparison family")
+    alpha = 0.05 / ((count if family is None else family) * targets)
     check(report["minimum_fraction"] == MARGIN == 0.03, "CPU margin")
     check(report["per_comparison_alpha"] == alpha, "sign test threshold")
     check(report["rounds"] == rounds and len(report["cases"]) == count, "suite size")
@@ -96,34 +97,109 @@ def replay_jobs(report):
     return faster
 
 
+def replay_version_case(name, case, rng, pairs, alpha):
+    keys = ["previous", "current"]
+    samples = case["samples"]
+    orders = [keys, keys[::-1]] * (pairs // 2)
+    rng.shuffle(orders)
+    check([s["order"] for s in samples] == orders, f"{name} version order")
+    times = {k: [s["results"][k]["cpu_ns"] for s in samples] for k in keys}
+    for key, values in times.items():
+        check(min(values) > 0 and median(values) == case["median_cpu_ns"][key],
+              f"{name} {key} median")
+    vs = compare(times["current"], times["previous"], alpha)
+    check(vs["paired_faster"] == case["current_faster"], f"{name} version pairs")
+    return vs
+
+
+def replay_stability(report, versions):
+    names = ("manifest", "fanout")
+    check(set(report["cases"]) == set(names) and report["seed"] == 938 and report["pairs"] == 160,
+          "stability plan")
+    rng = random.Random(report["seed"])
+    for name in names:
+        case = report["cases"][name]
+        check(case["binary_sha256"] == versions["cases"][name]["binary_sha256"],
+              f"{name} stability binaries")
+        replay_version_case(name, case, rng, 160, 0.05 / len(names))
+
+
 def replay_versions(report):
     names = ("textstat", "ledger", "manifest", "balance", "tokens", "expenses",
              "http", "http-patch", "tcp", "fanout")
     check(set(report["cases"]) == set(names), "application set")
     check(report["pairs"] == 40 and report["seed"] == 106, "version plan")
     rng = random.Random(report["seed"])
-    keys = ["previous", "current"]
     verdicts = {}
-    for name in names:
+    cases = [(name, report["cases"][name]) for name in names]
+    if "expense_html" in report:
+        cases.append(("expense-html", report["expense_html"]))
+    for name, case in cases:
+        vs = replay_version_case(name, case, rng, 40, 0.05 / len(names))
+        # Supplemental HTML rendering has no Blood or Rust counterpart.
+        # Audit its samples separately from the ten fixed app comparisons.
+        if name in names:
+            verdicts[name] = vs["verdict"]
+    return verdicts
+
+
+def replay_large_tokens(first, repeat, versions):
+    """The extra fixture uses the same correction as all six CLI apps."""
+    name = "tokens-large"
+    langs = (*LANGS, "c", "php")
+    forward = [[langs[(i + j) % 5] for j in (0, 1, 4, 2, 3)] for i in range(5)]
+    orders = (forward + [row[::-1] for row in forward]) * 3
+    for report in (first, repeat):
+        check(set(report["cases"]) == {name}, "large token workload")
+        replay_cpu(report, 1, 30, 4, family=6)
         case = report["cases"][name]
-        samples = case["samples"]
+        check([s["order"] for s in case["samples"]] == orders, "large token order")
+        check(case["output"].startswith("models 30000\n"), "large token count")
+        for field in ("input_bytes", "input_sha256", "output"):
+            check(case[field] == first["cases"][name][field], f"large token {field}")
+    check(versions["seed"] == 634 and versions["pairs"] == 40 and
+          set(versions["cases"]) == {name}, "large token version plan")
+    replay_version_case(name, versions["cases"][name], random.Random(634), 40, 0.05 / 10)
+
+
+def replay_web_versions(report, servers):
+    check(report["seed"] == 607 and report["pairs"] == 40, "web version plan")
+    check(set(report["cases"]) == {"1", "4"}, "web version workers")
+    rng = random.Random(report["seed"])
+    keys = ["previous", "current"]
+    for workers, server in zip((1, 4), servers):
+        case = report["cases"][str(workers)]
+        reference = next(iter(server["cases"].values()))
+        check(report["assembly_sha256"]["current"] ==
+              reference["builds"]["vela"]["vela_assembly_sha256"], "web version assembly")
+        for field in ("output_sha256", "fixture_rows", "workers", "requests_per_batch",
+                      "warmup_per_client", "preflight_cases"):
+            check(case[field] == reference[field], f"web version {field}")
         orders = [keys, keys[::-1]] * 20
         rng.shuffle(orders)
-        check([s["order"] for s in samples] == orders, f"{name} version order")
-        times = {k: [s["results"][k]["cpu_ns"] for s in samples] for k in keys}
-        for key, values in times.items():
-            check(min(values) > 0 and median(values) == case["median_cpu_ns"][key],
-                  f"{name} {key} median")
-        vs = compare(times["current"], times["previous"], 0.05 / len(names))
-        check(vs["paired_faster"] == case["current_faster"], f"{name} version pairs")
-        verdicts[name] = vs["verdict"]
-    return verdicts
+        samples = case["samples"]
+        check([s["order"] for s in samples] == orders, "web version order")
+        values = {k: [] for k in keys}
+        for sample in samples:
+            for k in keys:
+                result = sample["results"][k]
+                times = result["worker_cpu_ns"]
+                check(len(times) == workers and min(times) >= 0 and
+                      sum(times) == result["cpu_ns"] > 0, "web version CPU")
+                values[k].append(result["cpu_ns"] / case["requests_per_batch"])
+        for key in keys:
+            check(median(values[key]) == case["median_cpu_ns"][key], "web version median")
+        wins = sum(b < a for a, b in zip(values["previous"], values["current"]))
+        check(wins == case["current_faster"], "web version faster pairs")
 
 
 def replay_ports(report, full):
     check(report["versions"]["current"]["assembly_sha256"] ==
           full["environment"]["assembly_sha256"], "current assembly")
-    check(report["pairs"] == 30 and report["samples_per_process"] == 5, "port plan")
+    check(report["pairs"] == 30 and report["samples_per_process"] == 5 and
+          report["seed"] == 606, "port plan")
+    check(bool(report["cases"]) and report["cases"].keys() <= full["cases"].keys(),
+          "port workloads")
     keys = ["earlier", "current"]
     rng = random.Random(report["seed"])
     for name, case in report["cases"].items():
@@ -140,10 +216,42 @@ def replay_ports(report, full):
         check(faster == case["current_faster"], f"{name} faster pairs")
 
 
+def replay_identity(report, folder):
+    """Check that the two kernel builds line up with the archived timings."""
+    cases = report["cases"]
+    changed = []
+    for name, case in cases.items():
+        same = case["before_sha256"] == case["after_sha256"]
+        check(same == case["byte_identical"], f"{name} assembly equality")
+        if not same:
+            changed.append(name)
+        check(all(case.get("matches_archived_assembly", {}).values()), f"{name} assembly")
+    check(report["archived_reference_matches"] and report["changed"] == changed and
+          report["compared"] == len(cases) and report["byte_identical"] == len(cases) - len(changed),
+          "assembly counts")
+    check(changed == ["bench/kernels.vel"], "unchanged non-kernel programs")
+    kernel = cases["bench/kernels.vel"]
+    for phase, base in (("before", folder / "before-signed"), ("after", folder)):
+        for name in ("kernels", "repeat"):
+            data = (base / f"{name}.json").read_bytes()
+            measurements = json.loads(data)
+            check(measurements["environment"]["vela_assembly_sha256"] == kernel[phase + "_sha256"],
+                  f"{phase} kernel assembly")
+            if phase == "before":
+                replay_cpu(measurements, 13, 24, 2)
+            if name == "kernels":
+                extra = json.loads((base / "extra.json").read_bytes())
+                check(extra["environment"]["input_sha256"] == hashlib.sha256(data).hexdigest(),
+                      f"{phase} replay inputs")
+
+
 def audit(folder):
     def load(name):
         return json.loads((folder / f"{name}.json").read_bytes())
 
+    if (folder / "identity.json").exists():
+        replay_identity(load("identity"), folder)
+        print("Kernel revision · both sets of timings and assembly hashes matched")
     for name, *plan in SUITES:
         repeat = "repeat" if name == "kernels" else name + "-repeat"
         first, second = [replay_cpu(load(file), *plan) for file in (name, repeat)]
@@ -162,12 +270,34 @@ def audit(folder):
         check(all(r["environment"] == first["environment"] for r in group), "matching builds")
         extra = replay_full(third) & replay_full(fourth)
         print(f"Additional pair · {len(extra)} repeated leads · {len(leads & extra)} across all four")
+    large = ("large-tokens", "large-tokens-repeat", "large-versions")
+    if any((folder / f"{name}.json").exists() for name in large):
+        a, b, versions = (load(name) for name in large)
+        replay_large_tokens(a, b, versions)
+        check(versions["cases"]["tokens-large"]["binary_sha256"] ==
+              load("versions")["cases"]["tokens"]["binary_sha256"], "large token binaries")
+        print("30,000-row token export · two five-language runs and 40 Vela pairs")
     if (folder / "paired-ports.json").exists():
         ports = load("paired-ports")
         replay_ports(ports, first)
         print(f"Paired elapsed times · {len(ports['cases'])} Vela workloads checked")
+    if (folder / "utf8-versions.json").exists():
+        utf8 = load("utf8-versions")
+        check(set(utf8["cases"]) == {"utf8_validate_16mb"}, "UTF-8 follow-up workload")
+        replay_ports(utf8, first)
+        ports = load("paired-ports")
+        for label in ("earlier", "current"):
+            check(utf8["versions"][label]["assembly_sha256"] ==
+                  ports["versions"][label]["assembly_sha256"], "UTF-8 follow-up assembly")
+        print("UTF-8 follow-up · 30 additional pairs with matching assembly")
     if (folder / "jobs.json").exists():
         print(f"Worker pool · faster in {replay_jobs(load('jobs'))} of 25 pairs")
+    if (folder / "web-versions.json").exists():
+        replay_web_versions(load("web-versions"), [load("web"), load("pool")])
+        print("Paired notebook workers · 40 pairs each with 1 and 4 workers")
+    if (folder / "stability.json").exists():
+        replay_stability(load("stability"), load("versions"))
+        print("Manifest and fanout · 160 extra pairs each with identical binaries to the first run")
     if (folder / "versions.json").exists():
         counts = Counter(replay_versions(load("versions")).values())
         print("Current vs previous Vela ·", " · ".join(f"{n} {k}" for k, n in sorted(counts.items())))

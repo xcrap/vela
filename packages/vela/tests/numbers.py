@@ -237,6 +237,90 @@ class Numbers(unittest.TestCase):
             for y in values:
                 self.assertEqual([f(bits(x), bits(y)) for f in floating], relations(x, y))
 
+    def test_signed_quotient_add(self):
+        divisors = [2, 4, 8, 128, 4096, 1 << 19, 1 << 62, 1, 3, 5, -4]
+        functions = []
+        for i, k in enumerate(divisors):
+            add = "step + y" if i % 2 else "y + step"
+            functions.append(f"""
+                fn delta{i}(x: i64, y: i64) -> i64 {{
+                    step = x / i64({k})
+                    sum = {add}
+                    return (sum * i64(37)) ^ step
+                }}
+            """)
+        self.source.write_text("".join(functions))
+        asm, path = self.work / "quotient.s", self.work / "quotient.dylib"
+        subprocess.run([VELA, "asm", self.source, "-o", asm], check=True)
+        self.assertIn("adc x", asm.read_text())
+        subprocess.run(["/usr/bin/clang", "-dynamiclib", asm, "-o", path], check=True)
+        lib = c.CDLL(str(path))
+        rng = random.Random(273)
+        for i, k in enumerate(divisors):
+            fn = getattr(lib, f"delta{i}")
+            fn.argtypes = [c.c_int64, c.c_int64]
+            fn.restype = c.c_int64
+            nums = [-LIMIT, -LIMIT + 1, -1, 0, 1, LIMIT - 1]
+            nums += [c.c_int64(m * k + d).value for m in (-2, -1, 1, 2) for d in (-1, 0, 1)]
+            nums += [rng.randrange(-LIMIT, LIMIT) for _ in range(512)]
+            for x in nums:
+                q = abs(x) // abs(k)
+                if (x < 0) != (k < 0):
+                    q = -q
+                for y in [-LIMIT, LIMIT - 1, 0, x, rng.randrange(-LIMIT, LIMIT)]:
+                    result = c.c_int64(((q + y) * 37) ^ q).value
+                    self.assertEqual(fn(x, y), result, (x, y, k))
+
+    def test_exact_power_of_two_add(self):
+        # A normal times a power of two can overflow or lose bits in the
+        # subnormal range. Even the sign of a zero result is observable.
+        self.source.write_text("""
+            fn small(x: f64, y: f64) -> f64 { return y + x * 0.125 }
+            fn left(x: f64, y: f64, k: f64) -> f64 { return y + x * k }
+            fn right(x: f64, y: f64, k: f64) -> f64 { return k * x + y }
+            fn large(x: f64, y: f64) -> f64 { return 16.0 * x + y }
+            fn other(x: f64, y: f64) -> f64 { return x * 0.1 + y }
+            fn shared(x: f64, y: f64) -> f64 {
+                p = x * 0.5
+                q = p + y
+                return q - p
+            }
+        """)
+        asm, path = self.work / "scale.s", self.work / "scale.dylib"
+        subprocess.run([VELA, "asm", self.source, "-o", asm], check=True)
+        self.assertEqual(asm.read_text().count("fmadd d"), 2)
+        subprocess.run(["/usr/bin/clang", "-dynamiclib", asm, "-o", path], check=True)
+        lib = c.CDLL(str(path))
+        rng = random.Random(7822)
+        values = [0, 1, 4, 5, 12, 0x7ff0000000000000, 0x7ff8000012345678]
+        for exponent in [1, 3, 4, 5, 1023, 2042, 2043, 2046]:
+            values.extend((exponent << 52) + i for i in [-1, 0, 1, (1 << 52) - 1])
+        values += [v | LIMIT for v in values]
+        pairs = [(x, y) for x in values for y in values]
+        pairs.extend((rng.getrandbits(64), rng.getrandbits(64)) for _ in range(4096))
+        for name, scale in (("small", 0.125), ("large", 16.0), ("other", 0.1), ("shared", 0.5)):
+            fn = getattr(lib, name)
+            fn.argtypes = [c.c_uint64, c.c_uint64]
+            fn.restype = c.c_uint64
+            # Compare NaN payloads with the same operand order and a
+            # runtime scale that cannot be fused by the emitter.
+            unfused = lib.left if name == "small" else lib.right
+            unfused.argtypes = [c.c_uint64] * 3
+            unfused.restype = c.c_uint64
+            for x, y in pairs:
+                a, b = struct.unpack("dd", struct.pack("QQ", x, y))
+                product = a * scale
+                expected = b + product if name == "small" else product + b
+                if name == "shared":
+                    expected -= product
+                result = fn(x, y)
+                if math.isnan(expected):
+                    self.assertTrue(math.isnan(struct.unpack("d", struct.pack("Q", result))[0]))
+                    if name in ("small", "large"):
+                        self.assertEqual(result, unfused(x, y, bits(scale)))
+                else:
+                    self.assertEqual(result, bits(expected), (name, hex(x), hex(y)))
+
     def test_float_registers_and_spills(self):
         # More simultaneous f64 values than the available volatile d-registers.
         # Repeat across a call so the register allocator also exercises spills.
@@ -325,6 +409,30 @@ class Numbers(unittest.TestCase):
                                         capture_output=True, text=True)
                 self.assertEqual(result.returncode, 1, result)
                 self.assertEqual(json.loads(result.stdout)["code"], code, result)
+
+    def test_masked_divisor_guard(self):
+        self.source.write_text("""
+            fn ratio(x: f64) -> u64 { return floatBits(x / x) }
+            fn masked(x: u64) -> u64 { return 36 / (x & 7) }
+        """)
+        asm, path = self.work / "guard.s", self.work / "guard.dylib"
+        subprocess.run([VELA, "asm", self.source, "-o", asm], check=True)
+        ratio = asm.read_text().split("_ratio:", 1)[1].split("    ret", 1)[0]
+        self.assertRegex(ratio, r"tst x\d+, #9223372036854775807\s+b\.eq Ltrap")
+        subprocess.run(["/usr/bin/clang", "-dynamiclib", asm, "-o", path], check=True)
+        lib = c.CDLL(str(path))
+        for fn in (lib.ratio, lib.masked):
+            fn.argtypes = [c.c_uint64]
+            fn.restype = c.c_uint64
+        # The internal ABI carries binary64 in a word. Subnormals are
+        # nonzero and NaNs must reach FDIV with their payload intact.
+        for sign in (0, LIMIT):
+            self.assertEqual(lib.ratio(sign | 1), bits(1.0))
+            nan = sign | 0x7ff8000000000034
+            self.assertEqual(lib.ratio(nan), nan)
+        # A guard on an integer divisor still needs the masked value
+        # for the division, even when the mask fits a TST immediate.
+        self.assertEqual(lib.masked(0xf4), 9)
 
     def test_zero_guards(self):
         for expr, zero in [("-2 / n", "i64(0)"), ("-2 % n", "i64(0)"),

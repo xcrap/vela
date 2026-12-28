@@ -94,25 +94,27 @@ class DataPorts(unittest.TestCase):
                     self.assertEqual(score(n, seed, policy), h, (n, seed, policy))
 
     def test_byte_equality(self):
-        with tempfile.TemporaryDirectory() as temp:
-            path = Path(temp) / "scan.dylib"
-            subprocess.run(["clang", "-O3", "-mcpu=native", "-dynamiclib",
-                            HERE / "native/scans.c", "-o", path], check=True)
-            equal = c.CDLL(str(path)).vx_ext_bytesEqual
-            equal.argtypes = [c.c_void_p, WORD, c.c_void_p, WORD]
-            equal.restype = WORD
-            self.assertEqual(equal(None, 0, None, 0), 1)
-            for n in (1, 15, 16, 63, 64, 255, 256, 257, 511, 512, 513, 4099):
-                data = bytes(i & 255 for i in range(n))
-                a = c.create_string_buffer(b"!" + data)
-                b = c.create_string_buffer(b"abc" + data)
-                left, right = c.byref(a, 1), c.byref(b, 3)
-                self.assertEqual(equal(left, n, right, n), 1)
-                self.assertEqual(equal(left, n, right, n - 1), 0)
-                for i in range(n):
-                    b[i + 3] = data[i] ^ 128
-                    self.assertEqual(equal(left, n, right, n), 0, (n, i))
-                    b[i + 3] = data[i]
+        equal = self.maps.vx_scan_equal
+        equal.argtypes = [c.c_void_p, WORD, c.c_void_p, WORD]
+        equal.restype = WORD
+        self.assertEqual(equal(None, 0, None, 0), 1)
+        for n in (1, 15, 16, 63, 64, 255, 256, 257, 511, 512, 513, 4099,
+                  65535, 65536, 65537, 196608, 196800, 1048581):
+            data = bytes(i & 255 for i in range(n))
+            a = c.create_string_buffer(b"!" + data)
+            b = c.create_string_buffer(b"abc" + data)
+            left, right = c.byref(a, 1), c.byref(b, 3)
+            self.assertEqual(equal(left, n, right, n), 1)
+            self.assertEqual(equal(left, n, right, n - 1), 0)
+            span = max(0, (n - 64) // 3) & ~63
+            boundaries = [64 + j * span for j in range(4)]
+            indices = (range(n) if n < 65536 else
+                       {0, n - 1, *(pos + delta for pos in boundaries for delta in range(-65, 66)
+                                   if 0 <= pos + delta < n)})
+            for i in indices:
+                b[i + 3] = data[i] ^ 128
+                self.assertEqual(equal(left, n, right, n), 0, (n, i))
+                b[i + 3] = data[i]
 
     def test_digest(self):
         rng = random.Random(159)

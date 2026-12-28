@@ -174,14 +174,14 @@ def token_entry(index):
             "cost": [0.00512, 0.5078419, 0.0012932, 0.00001, 1.2345674][index % 5]}
 
 
-def fixture(name, path):
+def fixture(name, path, *, token_rows=1009):
     if name == "expenses":
         data = expenses.fixture()
     elif name == "textstat":
         data = ("Faial\tSão Jorge  🌊\r\nPico\vTerceira\fFlores\n".encode() * 100_003
                 + b"Corvo")
     elif name == "tokens":
-        data = json.dumps({"entries": [token_entry(i) for i in range(1009)],
+        data = json.dumps({"entries": [token_entry(i) for i in range(token_rows)],
                            "totalCost": 42, "totalTokens": 999}).encode()
     elif name == "manifest":
         packages = {f"node_modules/pkg-{i}": {"version": f"1.{i % 40}.0",
@@ -280,7 +280,7 @@ def measure(exe, path, expected):
     return {"cpu_ns": cpu_ns, "wall_ns": wall_ns, "peak_rss_bytes": usage.ru_maxrss}
 
 
-def benchmark(name, work, langs, check):
+def benchmark(name, work, langs, check, *, token_rows=1009):
     work.mkdir()
     binaries, builds = {}, {}
     db = work / "fresh.sqlite"
@@ -303,7 +303,7 @@ def benchmark(name, work, langs, check):
             validate(exe, args, answer, f"{name}/{language} input {count}")
             check_database(rows)
     path = work / "fixture"
-    answer = fixture(name, path)
+    answer = fixture(name, path, token_rows=token_rows)
     rows = expenses.rows(path.read_bytes()) if name == "expenses" else None
     for language, exe in binaries.items():
         validate(exe, [path], answer, f"{name}/{language} full fixture")
@@ -352,6 +352,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="check outputs without benchmarking")
     parser.add_argument("--vela-only", action="store_true", help="only with --check")
+    parser.add_argument("--large-tokens", action="store_true",
+                        help="separate 30,000-entry Tokens export comparison, at the same thresholds")
     parser.add_argument("--strict", action="store_true", help="exit 2 unless all Rust and Blood comparisons win")
     parser.add_argument("--json", type=Path, help="write the full report including raw samples")
     args = parser.parse_args()
@@ -366,7 +368,11 @@ def main():
     langs = ("vela",) if args.vela_only else LANGS
     env = None if args.check else environment()
     with tempfile.TemporaryDirectory(prefix="vela-apps-") as directory:
-        cases = {name: benchmark(name, Path(directory) / name, langs, args.check) for name in NAMES}
+        if args.large_tokens:
+            cases = {"tokens-large": benchmark("tokens", Path(directory) / "tokens", langs,
+                                               args.check, token_rows=30000)}
+        else:
+            cases = {name: benchmark(name, Path(directory) / name, langs, args.check) for name in NAMES}
     if args.check:
         return 0
     passed = all(case["vs"][lang]["verdict"] == "win" for case in cases.values() for lang in STRICT)

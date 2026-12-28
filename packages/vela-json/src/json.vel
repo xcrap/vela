@@ -244,3 +244,9 @@ fn events(doc: string, mut tape: u64[]) -> u64 {
 fn rows(doc: string, key: string, mut fields: dict, mut offsets: u64[]) -> u64 {
     return jsonRows(doc, key, mut fields, mut offsets)
 }
+
+// Decode the first count columns as required unsigned integers. The
+// remaining columns keep their ordinary source offsets, including zero.
+fn numericRows(doc: string, key: string, count: u64, mut fields: dict, mut out: u64[]) -> u64 {
+    return jsonNumericRows(doc, key, count, mut fields, mut out)
+}

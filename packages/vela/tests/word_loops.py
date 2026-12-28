@@ -359,6 +359,95 @@ class WordLoops(NativeCase):
         self.assertEqual(result.returncode, 70)
         self.assertIn("array index out of bounds", result.stderr)
 
+    def test_repeated_float_rows(self):
+        fixed = """
+            fn repeated(mut a: u64[], rounds: u64) {
+                dt = 0.125
+                for step in 0..rounds {
+                    for i in 0..3 {
+                        j = i * 5
+                        x = fromBits(a[j])
+                        y = fromBits(a[j + 1])
+                        u = fromBits(a[j + 2])
+                        v = fromBits(a[j + 3])
+                        scale = fromBits(a[j + 4])
+                        for k in i + 1..3 {
+                            p = k * 5
+                            dx = x - fromBits(a[p])
+                            dy = y - fromBits(a[p + 1])
+                            gain = sqrt(dx * dx + dy * dy) / scale
+                            u = u - dx * gain
+                            v = v - dy * gain
+                            a[p + 2] = floatBits(fromBits(a[p + 2]) + dx * gain)
+                            a[p + 3] = floatBits(fromBits(a[p + 3]) + dy * gain)
+                        }
+                        a[j + 2] = floatBits(u)
+                        a[j + 3] = floatBits(v)
+                        a[j] = floatBits(x + dt * u)
+                        a[j + 1] = floatBits(y + dt * v)
+                        a[j + 4] = floatBits(scale - dt)
+                    }
+                }
+            }
+        """
+        scalar = fixed.replace("repeated(", "scalar(").replace("rounds: u64)", "rounds: u64, n: u64)")
+        scalar = scalar.replace("..3", "..n")
+        # A scalar read of one lane of a packed store is not a disjoint field.
+        mixed = fixed.replace("repeated(", "mixed(").replace("scale - dt", "scale - fromBits(a[j])")
+        self.source.write_text(fixed + scalar + mixed)
+        asm, path = self.base / "repeat.s", self.base / "repeat.dylib"
+        self.run_cmd(VELA, "asm", self.source, "-o", asm)
+        code = asm.read_text()
+        self.assertIn("b.ne 3b", code.split("_repeated:")[1].split("    ret")[0])
+        self.assertNotIn("b.ne 3b", code.split("_mixed:")[1].split("    ret")[0])
+        self.run_cmd("/usr/bin/clang", "-dynamiclib", asm, "-o", path)
+        lib = c.CDLL(str(path))
+        args = [c.c_void_p, c.c_uint64, c.c_uint64]
+        lib.repeated.argtypes = args
+        lib.scalar.argtypes = args + [c.c_uint64]
+        lib.repeated.restype = lib.scalar.restype = None
+        rng = random.Random(316)
+        special = [0, 1, 1 << 63, 0x7ff0000000000000, 0x7ff8000000000034, 0xfff0000000000012]
+        for trial in range(160):
+            words = [bits(rng.uniform(-1, 1)) for _ in range(15)]
+            for j in (4, 9, 14):
+                words[j] = bits(3.0)
+            if trial % 2:
+                for _ in range(4):
+                    words[5 * rng.randrange(3) + rng.randrange(4)] = rng.choice(special)
+            offset = trial % 16
+            raw = b"x" * offset + struct.pack("15Q", *words) + b"suffix"
+            a, b = c.create_string_buffer(raw), c.create_string_buffer(raw)
+            lib.repeated(c.byref(a, offset), 15, trial % 9)
+            lib.scalar(c.byref(b, offset), 15, trial % 9, 3)
+            self.assertEqual(a.raw, b.raw)
+
+        # The second row reaches a zero divisor in the second iteration.
+        # Compare all writes visible after process exit, including those
+        # from the successful iteration and the failing prefix.
+        call = """
+import ctypes as c, mmap, sys
+with open("state", "r+b") as f:
+    shared = mmap.mmap(f.fileno(), 0)
+    words = (c.c_uint64 * 15).from_buffer(shared)
+    fn = getattr(c.CDLL("./repeat.dylib"), sys.argv[1])
+    args = [words, int(sys.argv[2]), 3]
+    if sys.argv[1] == "scalar":
+        args.append(3)
+    fn(*args)
+"""
+        state = self.base / "state"
+        raw = struct.pack("15d", 1, 0, 0, 1, 2, 0, 1, 0, 1, 0.125, -1, 1, 1, 1, 2)
+        for size, message in [(15, "division by zero"), (14, "array index out of bounds")]:
+            outputs = []
+            for name in ("repeated", "scalar"):
+                state.write_bytes(raw)
+                result = self.run_cmd(sys.executable, "-c", call, name, str(size), status=70)
+                self.assertIn(message, result.stderr)
+                outputs.append(state.read_bytes())
+            self.assertEqual(*outputs)
+            self.assertNotEqual(outputs[0], raw)
+
     def test_float_pairs(self):
         # The dynamic count forces an ordinary traversal of the same operations.
         # Compare *every* bit, including both signed zeroes and NaN payloads.

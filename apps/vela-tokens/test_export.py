@@ -43,6 +43,24 @@ class Export(unittest.TestCase):
         self.assertEqual(result.stdout, f"models {n}\nmessages {n}\ntokens {n * 12345696}\n"
                          f"cost_usd {total // 1000000}.{total % 1000000:06d}\n")
 
+    def test_checked_counters_and_totals(self):
+        def run(*rows):
+            self.path.write_text(json.dumps({"entries": rows}))
+            return subprocess.run([self.exe, self.path], capture_output=True, text=True)
+        row = dict(input=0, output=0, cacheRead=0, cacheWrite=0, messageCount=0, cost=0)
+        high = 2**64 - 1
+        result = run(dict(row, messageCount=high, input=high))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"messages {high}\ntokens {high}\n", result.stdout)
+        for changes in [dict(input=high, output=1), dict(cacheRead=high, cacheWrite=1),
+                        dict(output=high, cacheRead=1), dict(messageCount=high + 1),
+                        dict(input=0.1), dict(output="1"), dict(cacheWrite=False)]:
+            self.assertEqual(run(dict(row, **changes)).returncode, 1)
+        for key in ["input", "messageCount"]:
+            self.assertEqual(run(dict(row, **{key: high}), dict(row, **{key: 1})).returncode, 1)
+        del row["input"]
+        self.assertEqual(run(row).returncode, 1)
+
     def test_invalid_price(self):
         for price in ["1.", "1.2e", "-0.1", "1000000.0000001", "1.0e7", '"0.4"', "null"]:
             with self.subTest(price=price):
