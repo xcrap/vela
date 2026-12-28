@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Get started — Vela HTTP documentation</title>
+<meta name="description" content="Run a Vela HTTP client and server on loopback. Send a JSON request and inspect the response when a field is missing."><meta name="theme-color" content="#ff581d">
+<link rel="canonical" href="https://xcrap.github.io/vela/docs/http/"><meta property="og:url" content="https://xcrap.github.io/vela/docs/http/">
+<meta property="og:title" content="Get started — Vela HTTP documentation"><meta property="og:description" content="Run a Vela HTTP client and server on loopback. Send a JSON request and inspect the response when a field is missing.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/http/card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/http/card.png">
+<link rel="icon" href="../../assets/flame.svg">
+<link rel="stylesheet" href="../../assets/docs.css">
+<link rel="stylesheet" href="../../assets/docs-nav.css">
+<link rel="stylesheet" href="../../assets/doc-search.css">
+<script defer src="../../assets/docs.js"></script>
+<script defer src="../../assets/docs-nav.js"></script>
+<script defer src="../../assets/doc-search.js"></script>
+</head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header class="docs-header"><div class="wrap">
+<a class="logo" href="../../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a>
+<a class="docs" href="../">Docs</a>
+<nav class="docs-sections" aria-label="Documentation sections"><a href="../">Language</a><a href="./" aria-current="location">HTTP</a><a href="../web/">Web</a></nav>
+<button type="button" class="docs-search" hidden aria-label="Search docs"></button>
+<a class="docs-repo" href="https://github.com/xcrap/vela">GitHub <span aria-hidden="true">↗</span></a>
+<button class="docs-menu" type="button" aria-expanded="false" aria-controls="docs-guides" hidden>
+<svg aria-hidden="true" viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 4h14M2 9h14M2 14h14"/></svg>Guides</button>
+</div></header>
+<div class="wrap layout">
+<nav class="rail" id="docs-guides" aria-label="Documentation">
+<details><summary>Language</summary>
+<p>Essentials</p>
+<a href="../">Get started</a>
+<a href="../language.html">Language guide</a>
+<a href="../projects.html">Projects and packages</a>
+<p>Language</p>
+<a href="../bytes.html">Owned buffers</a>
+<a href="../vectors.html">Vectors</a>
+<a href="../typed-results.html">Typed results</a>
+<a href="../callbacks.html">Callbacks</a>
+<p>Runtime</p>
+<a href="../network.html">Networking</a>
+<a href="../async.html">Async I/O</a>
+<a href="../jobs.html">Background jobs</a>
+<a href="../native.html">Native adapters</a>
+<a href="../linux.html">Linux ARM64</a>
+<p>Project</p>
+<a href="../tooling.html">Compiler tools</a>
+<a href="../bootstrap.html">Bootstrap</a>
+<a href="../roadmap.html">Roadmap</a>
+<a href="../measurements.html">Benchmark data</a>
+</details>
+<details open><summary>HTTP</summary>
+<p>Essentials</p>
+<a href="./" aria-current="page">Get started</a>
+<p>Client</p>
+<a href="client.html">HTTP client</a>
+<a href="transfers.html">Forms and files</a>
+<p>Server</p>
+<a href="server.html">Direct HTTP/1 server</a>
+<a href="concurrent.html">Concurrent servers</a>
+<a href="content.html">Content and logs</a>
+<p>Connections</p>
+<a href="websockets.html">WebSockets</a>
+</details>
+<details><summary>Web</summary>
+<p>Essentials</p>
+<a href="../web/">Get started</a>
+<a href="../web/linux.html">Linux ARM64</a>
+<a href="../web/portable.html">Portable Web</a>
+<a href="../web/commands.html">Web CLI</a>
+<p>Application</p>
+<a href="../web/development.html">Application setup</a>
+<a href="../web/tooling.html">Resources and clients</a>
+<a href="../web/providers.html">Providers and services</a>
+<a href="../web/registry.html">Install a package</a>
+<a href="../web/http.html">HTTP and views</a>
+<a href="../web/cors.html">Cross-origin requests</a>
+<a href="../web/database.html">Models and databases</a>
+<a href="../web/auth.html">Accounts and sessions</a>
+<a href="../web/teams.html">Teams starter</a>
+<a href="../web/frontend.html">Inertia and SSR</a>
+<p>Services</p>
+<a href="../web/services.html">Jobs and workflows</a>
+<a href="../web/cloud.html">Cloud storage</a>
+<a href="../web/utilities.html">Dates and strings</a>
+<p>Operations</p>
+<a href="../web/testing.html">Testing and CI</a>
+<a href="../web/logging.html">Logging</a>
+<a href="../web/deployment.html">Deployment</a>
+<a href="../web/snapshots.html">SQLite recovery</a>
+<a href="../web/coverage.html">Platform support</a>
+</details>
+</nav>
+<main id="content"><p class="eyebrow"><a href="../../http/">Vela HTTP</a> / 0.6.0-dev</p><h1>Get started</h1>
+<p>Send a JSON request to a server on your own machine. Both programs use <code>import http</code> and come with the Vela checkout.</p>
+<h2 id="set-up-vela"><a href="#set-up-vela">Set up Vela</a></h2>
+<p>On Apple Silicon, install Rust and the Xcode Command Line Tools. On GNU Linux ARM64, follow the <a href="../linux.html">Linux setup</a> and install the development packages for libcurl and OpenSSL. Run the commands below from the same checkout.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">git clone https://github.com/xcrap/vela.git
+cd vela
+./vela --version</code></pre></div>
+<p>The launcher builds the compiler on first use. Vela includes HTTP in its standard library. Vela reads fragmented HTTP/1 requests, checks concurrent uploads and controls WebSocket framing and send queues. The client checks response headers and decides when to retry, redirect, resume or publish a download.</p>
+<p>Outgoing requests use system libcurl. The <a href="./concurrent.html">concurrent server</a> uses Cargo to build a Rust transport for dispatch, TLS, HTTP/2 and HTTP/3. Direct HTTP/1 and preview servers run without that transport.</p>
+<p>All 12 HTTP test suites passed on Debian 13 ARM64. The tests used a Vela compiler built on Linux and a matching cross-built transport archive. The <a href="./concurrent.html#build-and-test">transport guide</a> explains how to run the TLS, HTTP/2 and HTTP/3 checks on loopback.</p>
+<h2 id="run-the-server"><a href="#run-the-server">Run the server</a></h2>
+<p>In the first terminal, start <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/examples/server.vel">server.vel</a>. It listens on IPv4 loopback, prints its address and waits up to 30 seconds for a single request.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run packages/vela-http/examples/server.vel</code></pre></div>
+<div class="snippet"><div class="caption"><span>Output</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="text">http://127.0.0.1:8080/island</code></pre></div>
+<p>If port <code>8080</code> is in use, let the operating system choose a free port. Pass the server a file to write the URL to, then use that URL in both clients below. Each restart can select a new port.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run packages/vela-http/examples/server.vel -- .build/http-example.url</code></pre></div>
+<h2 id="send-the-request"><a href="#send-the-request">Send the request</a></h2>
+<p>In a second terminal at the repository root, run <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/examples/client.vel">client.vel</a> while the server is listening.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run packages/vela-http/examples/client.vel</code></pre></div>
+<div class="snippet"><div class="caption"><span>Output</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="text">Hello, São Miguel</code></pre></div>
+<p>For a system-assigned port, use <code>./vela run packages/vela-http/examples/client.vel -- &quot;$(cat .build/http-example.url)&quot;</code> instead.</p>
+<p>The client sends a PATCH request containing <code>{&quot;name&quot;:&quot;São Miguel&quot;}</code>. The server validates the name, replies with a JSON message and exits. Restart it before sending another request.</p>
+<h2 id="inspect-an-error"><a href="#inspect-an-error">Inspect an error</a></h2>
+<p>Start the same server again. If it selected a new port, update the URL in the code below. Save this smaller client as <code>check.vel</code> in the repository root and run it in the second terminal.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
+
+<span class="keyword">fn</span> main() {
+    q = http.request(<span class="string">&quot;PATCH&quot;</span>, <span class="string">&quot;http://127.0.0.1:8080/island&quot;</span>)
+    q.kind = <span class="string">&quot;json&quot;</span>
+    q.body = <span class="string">&quot;{}&quot;</span>
+    reply = http.response(http.send(q)?)
+    <span class="call">print</span>(reply.status)
+    <span class="call">print</span>(reply.body)
+}</code></pre></div>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run check.vel</code></pre></div>
+<div class="snippet"><div class="caption"><span>Output</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="text">422
+{&quot;error&quot;:&quot;Expected a name&quot;}</code></pre></div>
+<p>The server received valid JSON, but the object had no <code>name</code>. The response is still available to the client. If the server is offline, <code>http.send</code> returns a failed <code>Result</code> and <code>?</code> propagates the connection error.</p>
+<h2 id="choose-a-guide"><a href="#choose-a-guide">Choose a guide</a></h2>
+<ul>
+<li><a href="./client.html">HTTP client</a> explains how to set headers, check responses and run several requests at once.</li>
+<li><a href="./transfers.html">Forms and files</a> shows how to send raw bytes, resume a download and choose the client protocol.</li>
+<li><a href="./server.html">Direct HTTP/1 server</a> walks through a local echo server and an incremental upload.</li>
+<li><a href="./concurrent.html">Concurrent servers</a> covers HTTP/2, HTTP/3, mutual TLS, credential reload and graceful shutdown.</li>
+<li><a href="./content.html">Content and logs</a> serves a file by byte range, compresses a reply and sends a browser event.</li>
+<li><a href="./websockets.html">WebSockets</a> negotiates a subprotocol and hands long-lived connections to a separate callback.</li>
+</ul>
+<p>See the <a href="https://github.com/xcrap/vela/tree/main/packages/vela-http">library source</a> for the examples, implementation and loopback tests.</p>
+
+<nav class="turn" aria-label="Adjacent guides"><a href="../../http/">← HTTP home</a><a href="client.html">HTTP client →</a></nav></main>
+<aside><p>On this page</p><a href="#set-up-vela">Set up Vela</a>
+<a href="#run-the-server">Run the server</a>
+<a href="#send-the-request">Send the request</a>
+<a href="#inspect-an-error">Inspect an error</a>
+<a href="#choose-a-guide">Choose a guide</a>
+<a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-http/README.md">View on GitHub ↗</a></aside>
+</div></body></html>

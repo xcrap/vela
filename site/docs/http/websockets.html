@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WebSockets — Vela HTTP documentation</title>
+<meta name="description" content="Build an echo server, negotiate WebSocket compression and subprotocols, poll sockets and hand off WSS sessions in Vela."><meta name="theme-color" content="#ff581d">
+<link rel="canonical" href="https://xcrap.github.io/vela/docs/http/websockets.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/http/websockets.html">
+<meta property="og:title" content="WebSockets — Vela HTTP documentation"><meta property="og:description" content="Build an echo server, negotiate WebSocket compression and subprotocols, poll sockets and hand off WSS sessions in Vela.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/http/card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/http/card.png">
+<link rel="icon" href="../../assets/flame.svg">
+<link rel="stylesheet" href="../../assets/docs.css">
+<link rel="stylesheet" href="../../assets/docs-nav.css">
+<link rel="stylesheet" href="../../assets/doc-search.css">
+<script defer src="../../assets/docs.js"></script>
+<script defer src="../../assets/docs-nav.js"></script>
+<script defer src="../../assets/doc-search.js"></script>
+</head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header class="docs-header"><div class="wrap">
+<a class="logo" href="../../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a>
+<a class="docs" href="../">Docs</a>
+<nav class="docs-sections" aria-label="Documentation sections"><a href="../">Language</a><a href="./" aria-current="location">HTTP</a><a href="../web/">Web</a></nav>
+<button type="button" class="docs-search" hidden aria-label="Search docs"></button>
+<a class="docs-repo" href="https://github.com/xcrap/vela">GitHub <span aria-hidden="true">↗</span></a>
+<button class="docs-menu" type="button" aria-expanded="false" aria-controls="docs-guides" hidden>
+<svg aria-hidden="true" viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 4h14M2 9h14M2 14h14"/></svg>Guides</button>
+</div></header>
+<div class="wrap layout">
+<nav class="rail" id="docs-guides" aria-label="Documentation">
+<details><summary>Language</summary>
+<p>Essentials</p>
+<a href="../">Get started</a>
+<a href="../language.html">Language guide</a>
+<a href="../projects.html">Projects and packages</a>
+<p>Language</p>
+<a href="../bytes.html">Owned buffers</a>
+<a href="../vectors.html">Vectors</a>
+<a href="../typed-results.html">Typed results</a>
+<a href="../callbacks.html">Callbacks</a>
+<p>Runtime</p>
+<a href="../network.html">Networking</a>
+<a href="../async.html">Async I/O</a>
+<a href="../jobs.html">Background jobs</a>
+<a href="../native.html">Native adapters</a>
+<a href="../linux.html">Linux ARM64</a>
+<p>Project</p>
+<a href="../tooling.html">Compiler tools</a>
+<a href="../bootstrap.html">Bootstrap</a>
+<a href="../roadmap.html">Roadmap</a>
+<a href="../measurements.html">Benchmark data</a>
+</details>
+<details open><summary>HTTP</summary>
+<p>Essentials</p>
+<a href="./">Get started</a>
+<p>Client</p>
+<a href="client.html">HTTP client</a>
+<a href="transfers.html">Forms and files</a>
+<p>Server</p>
+<a href="server.html">Direct HTTP/1 server</a>
+<a href="concurrent.html">Concurrent servers</a>
+<a href="content.html">Content and logs</a>
+<p>Connections</p>
+<a href="websockets.html" aria-current="page">WebSockets</a>
+</details>
+<details><summary>Web</summary>
+<p>Essentials</p>
+<a href="../web/">Get started</a>
+<a href="../web/linux.html">Linux ARM64</a>
+<a href="../web/portable.html">Portable Web</a>
+<a href="../web/commands.html">Web CLI</a>
+<p>Application</p>
+<a href="../web/development.html">Application setup</a>
+<a href="../web/tooling.html">Resources and clients</a>
+<a href="../web/providers.html">Providers and services</a>
+<a href="../web/registry.html">Install a package</a>
+<a href="../web/http.html">HTTP and views</a>
+<a href="../web/cors.html">Cross-origin requests</a>
+<a href="../web/database.html">Models and databases</a>
+<a href="../web/auth.html">Accounts and sessions</a>
+<a href="../web/teams.html">Teams starter</a>
+<a href="../web/frontend.html">Inertia and SSR</a>
+<p>Services</p>
+<a href="../web/services.html">Jobs and workflows</a>
+<a href="../web/cloud.html">Cloud storage</a>
+<a href="../web/utilities.html">Dates and strings</a>
+<p>Operations</p>
+<a href="../web/testing.html">Testing and CI</a>
+<a href="../web/logging.html">Logging</a>
+<a href="../web/deployment.html">Deployment</a>
+<a href="../web/snapshots.html">SQLite recovery</a>
+<a href="../web/coverage.html">Platform support</a>
+</details>
+</nav>
+<main id="content"><p class="eyebrow"><a href="../../http/">Vela HTTP</a> / 0.6.0-dev</p><h1>WebSockets</h1>
+<p>Vela 0.6.0-dev can send text and binary messages over the same WebSocket. Build a local echo server and client with <code>import http</code>, then reuse the handler for secure WebSockets. Both sides use the <a href="https://www.rfc-editor.org/rfc/rfc6455.html">RFC 6455</a> version 13 handshake over HTTP/1.1.</p>
+<h2 id="start-a-local-echo-server"><a href="#start-a-local-echo-server">Start a local echo server</a></h2>
+<p>Save this program as <code>echo.vel</code> in the repository root. It accepts one connection on IPv4 loopback, echoes two messages and closes. This local example rejects requests with an Origin header and provides no authentication.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
+
+<span class="keyword">fn</span> handle(req: <span class="call">string</span>) -&gt; <span class="call">Result</span> {
+    <span class="keyword">if</span> http.target(req)? != <span class="string">&quot;/echo&quot;</span> {
+        <span class="keyword">return</span> http.respond(req, <span class="number">404</span>, <span class="string">&quot;&quot;</span>, <span class="string">&quot;Unknown path&quot;</span>)
+    }
+    origin = http.findHeader(http.headers(req)?, <span class="string">&quot;Origin&quot;</span>)
+    <span class="keyword">if</span> origin.ok {
+        <span class="keyword">return</span> http.respond(req, <span class="number">403</span>, <span class="string">&quot;&quot;</span>, <span class="string">&quot;Unexpected origin&quot;</span>)
+    }
+    upgrade = http.wsUpgrade(req, <span class="number">5000</span>)
+    <span class="keyword">if</span> !upgrade.ok {
+        <span class="keyword">return</span> http.respond(req, <span class="number">400</span>, <span class="string">&quot;&quot;</span>, <span class="string">&quot;Expected a WebSocket handshake&quot;</span>)
+    }
+
+    socket = upgrade.value
+    <span class="keyword">for</span> i <span class="keyword">in</span> <span class="number">0</span>..<span class="number">2</span> {
+        message = http.wsReadBlob(socket)?
+        <span class="keyword">if</span> http.wsBinary(socket)? == <span class="string">&quot;1&quot;</span> {
+            http.wsSendBytes(socket, message)?
+        } <span class="keyword">else</span> {
+            http.wsSend(socket, http.bytesText(message)?)?
+        }
+    }
+    <span class="keyword">return</span> http.wsClose(socket, <span class="number">1000</span>, <span class="string">&quot;done&quot;</span>)
+}
+
+<span class="keyword">fn</span> serve() -&gt; <span class="call">Result</span> {
+    server = http.listen(<span class="string">&quot;&quot;</span>, <span class="number">8080</span>)?
+    handle(http.accept(server)?)?
+    <span class="keyword">return</span> http.shutdown(server)
+}
+
+<span class="keyword">fn</span> main() {
+    result = serve()
+    <span class="keyword">if</span> !result.ok { fail(result.error) }
+}</code></pre></div>
+<p>Start the server in the first terminal.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run echo.vel</code></pre></div>
+<p><code>http.wsUpgrade(req, timeoutMs)</code> requires an HTTP/1.1 GET with valid handshake fields and no body. The <a href="./server.html">direct listener</a> also rejects buffered follow-up data. If handshake validation fails, you can still send an HTTP error. On success the socket ID replaces the request ID. Closing the direct listener leaves upgraded sockets open.</p>
+<h2 id="send-text-and-bytes"><a href="#send-text-and-bytes">Send text and bytes</a></h2>
+<p>Save this client as <code>client.vel</code>. It sends a ping, a text message and three bytes, including a zero byte that a Vela string cannot contain.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
+
+<span class="keyword">fn</span> main() {
+    socket = http.wsConnect(arg(<span class="number">1</span>), <span class="string">&quot;&quot;</span>, <span class="number">5000</span>)?
+    http.wsPing(socket, <span class="string">&quot;hello&quot;</span>)?
+    http.wsSend(socket, <span class="string">&quot;São Miguel 🌊&quot;</span>)?
+    <span class="call">print</span>(http.wsRead(socket)?)
+
+    payload = [<span class="number">0</span>, <span class="number">127</span>, <span class="number">255</span>]
+    http.wsSendBytes(socket, payload)?
+    data = http.wsReadBlob(socket)?
+    <span class="keyword">if</span> http.wsBinary(socket)? == <span class="string">&quot;1&quot;</span> &amp;&amp; data.len == <span class="number">3</span> {
+        <span class="call">print</span>(<span class="call">text</span>(data.len) + <span class="string">&quot; bytes&quot;</span>)
+        <span class="call">print</span>(data[<span class="number">2</span>])
+    }
+    http.wsClose(socket, <span class="number">1000</span>, <span class="string">&quot;done&quot;</span>)?
+}</code></pre></div>
+<p>Run it in a second terminal. The client prints <code>São Miguel 🌊</code>, <code>3 bytes</code> and <code>255</code> on separate lines.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run client.vel -- ws://127.0.0.1:8080/echo</code></pre></div>
+<p><code>http.wsConnect(url, headers, timeoutMs)</code> accepts <code>ws://</code> and <code>wss://</code> URLs. Percent-encode the path and query. URL credentials and fragments are rejected. The client connects directly without proxy discovery or redirects. For WSS, system libcurl verifies the certificate and hostname.</p>
+<p>Use <code>&quot;&quot;</code> for no extra headers. The <a href="./client.html">HTTP client helpers</a> <code>http.addHeader</code>, <code>http.basic</code> and <code>http.bearer</code> build a header list. Send credentials only to a trusted WSS endpoint. Vela manages Host, connection, framing and handshake fields.</p>
+<h2 id="serve-over-tls"><a href="#serve-over-tls">Serve over TLS</a></h2>
+<p>Save <code>secure.vel</code> beside <code>echo.vel</code>. The <a href="./concurrent.html">concurrent server</a> calls the same handler for each request. This example keeps one worker occupied until the exchange ends. For longer sessions, <a href="#hand-off-a-long-lived-connection">hand off the socket</a> before the HTTP handler returns.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
+<span class="keyword">import</span> echo
+
+<span class="keyword">fn</span> main() {
+    server = http.listenTls(<span class="string">&quot;&quot;</span>, <span class="number">18443</span>, arg(<span class="number">1</span>), arg(<span class="number">2</span>))?
+    http.run(server, <span class="number">4</span>, <span class="number">0</span>, echo.handle)?
+}</code></pre></div>
+<p>The first build uses Cargo for the native transport. Supply a PEM certificate chain for localhost and its matching unencrypted PEM key. Keep the key outside the repository. The client must trust the issuing CA. Run the server and client in separate terminals.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run secure.vel -- /path/to/chain.pem /path/to/key.pem
+./vela run client.vel -- wss://localhost:18443/echo</code></pre></div>
+<p>For browser clients, replace the example's Origin check with an exact allowlist. Check the requested host, route and credentials before upgrading. Other local processes can reach a loopback listener. WebSocket upgrades use HTTP/1.1. Extended CONNECT over HTTP/2 or HTTP/3 is unavailable.</p>
+<h2 id="negotiate-a-protocol-and-compression"><a href="#negotiate-a-protocol-and-compression">Negotiate a protocol and compression</a></h2>
+<p><code>http.wsOptions()</code> returns <code>http.WsOptions</code> with empty headers and protocols,
+a 5000 ms timeout and compression disabled. Use <code>wsDial</code> with an endpoint
+that supports at least one of the requested subprotocols.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
+
+<span class="keyword">fn</span> main() {
+    options = http.wsOptions()
+    options.timeoutMs = <span class="number">10000</span>
+    options.protocols = <span class="string">&quot;chat.v2, chat.v1&quot;</span>
+    options.deflate = http.hasCodec(<span class="string">&quot;gzip&quot;</span>)
+    socket = http.wsDial(arg(<span class="number">1</span>), options)?
+    <span class="call">print</span>(http.wsProtocol(socket)?)
+    <span class="call">print</span>(http.wsCompressed(socket)?)
+    http.wsClose(socket, <span class="number">1000</span>, <span class="string">&quot;done&quot;</span>)?
+}</code></pre></div>
+<p>On the server call <code>http.wsHandshake(request, options)</code> with empty
+<code>options.headers</code>. The client accepts extra headers through this field.
+The equivalent positional calls are
+<code>http.wsOpen(url, headers, timeoutMs, protocols, deflate)</code> and
+<code>http.wsAccept(request, timeoutMs, protocols, deflate)</code>.</p>
+<ul>
+<li>A nonempty protocol list requires a match. Supply up to 16 distinct
+case-sensitive HTTP tokens of at most 127 bytes each, separated by commas.
+The server chooses its first supported entry. <code>wsProtocol</code> returns the
+selected token or an empty string when no protocol was negotiated.</li>
+<li>Set <code>deflate</code> to offer or accept <a href="https://www.rfc-editor.org/rfc/rfc7692.html">permessage-deflate</a>.
+Both ends can fall back to uncompressed messages. <code>wsCompressed</code> returns
+<code>&quot;1&quot;</code> when negotiated and <code>&quot;0&quot;</code> otherwise. The client requires the server
+to reset compression history between messages. The server requests the
+same of its clients. Only the full-window, stateless profile is supported.</li>
+<li>Compression needs zlib headers at build time and the system zlib library
+at runtime. Enabling it when unavailable returns an error. Leave it off
+for messages combining secrets with untrusted input.</li>
+</ul>
+<h2 id="read-and-close"><a href="#read-and-close">Read and close</a></h2>
+<ul>
+<li><code>http.wsSend(socket, text)</code> sends one NUL-free UTF-8 message.</li>
+<li><code>http.wsSendBytes(socket, data)</code> sends a byte buffer or a <code>Blob</code> as one
+binary message. <code>http.wsReadBlob(socket)?</code> returns the original bytes of
+a complete text or binary message. Neither call uses base64.</li>
+<li><code>http.wsSendBinary(socket, base64)</code> sends binary bytes from padded standard
+base64. Use <code>http.encodeBytes(buffer)?</code> with a Vela byte buffer.</li>
+<li><code>http.wsRead(socket)</code> waits for one complete message. Read
+<code>http.wsBinary(socket)?</code> after either read call. It returns <code>&quot;1&quot;</code> for binary
+or <code>&quot;0&quot;</code> for text. <code>wsRead</code> represents binary as padded base64 and text as
+a plain string. An empty message is valid.</li>
+<li><code>http.wsPing(socket, text)</code> sends up to 125 bytes. Reads handle incoming
+ping and pong frames automatically, including between message fragments.</li>
+<li><code>http.wsClose(socket, 1000, reason)</code> starts an orderly close. A valid close
+code and a reason of at most 123 UTF-8 bytes are required. The call waits
+for a peer close until the deadline and releases the socket even on timeout.
+If the peer closes first, <code>wsRead</code> acknowledges it, releases the socket and
+returns an error containing the close code when present.</li>
+<li><code>http.wsAbort(socket)</code> immediately releases the socket, discarding pending
+data and skipping the close handshake.</li>
+</ul>
+<h2 id="poll-several-sockets"><a href="#poll-several-sockets">Poll several sockets</a></h2>
+<p>Use these operations to share a thread across established sockets. A waiting
+period of zero makes one bounded pass through immediately available I/O.
+Positive waits allow up to 300000 ms. Partial frames survive between calls.</p>
+<ul>
+<li><code>http.wsPoll(socket, ms)?</code> returns <code>&quot;1&quot;</code> when a complete message can be
+read and <code>&quot;0&quot;</code> while pending. A terminal error releases the socket.</li>
+<li><code>http.wsWaitAny(ms)?</code> polls all the caller's sockets in round-robin order.
+It returns an ID with a complete message or a terminal error, or <code>&quot;&quot;</code>
+when none is ready. Read that ID to consume the message or error.</li>
+<li><code>http.wsQueue(socket, text)</code> and <code>http.wsQueueBytes(socket, data)</code> copy
+one outgoing message. Mutating a borrowed buffer afterward is safe.
+A second enqueue fails while the first is pending.</li>
+<li><code>http.wsFlush(socket, ms)?</code> returns <code>&quot;1&quot;</code> once drained or <code>&quot;0&quot;</code> if more
+work remains. Polls and waits also advance queued writes and handle
+control frames. Blocking sends and close flush pending output first.</li>
+</ul>
+<p>For example, this function handles at most one ready message per call.
+It drops a slow peer if the previous reply still occupies its send queue.
+Pair it with <code>http.acceptFor(server, 0)</code> to check a direct listener for
+incoming upgrade requests between calls.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
+
+<span class="keyword">fn</span> echoOne() -&gt; <span class="call">Result</span> {
+    id = http.wsWaitAny(<span class="number">10</span>)?
+    <span class="keyword">if</span> id == <span class="string">&quot;&quot;</span> { <span class="keyword">return</span> success(<span class="string">&quot;&quot;</span>) }
+    data = http.wsReadBlob(id)
+    <span class="keyword">if</span> !data.ok { <span class="keyword">return</span> success(<span class="string">&quot;&quot;</span>) }
+    sent = http.wsQueueBytes(id, data.value)
+    <span class="keyword">if</span> !sent.ok { <span class="keyword">return</span> http.wsAbort(id) }
+    <span class="keyword">return</span> success(<span class="string">&quot;&quot;</span>)
+}</code></pre></div>
+<h2 id="hand-off-a-long-lived-connection"><a href="#hand-off-a-long-lived-connection">Hand off a long-lived connection</a></h2>
+<p>After an upgrade inside <a href="concurrent.html"><code>http.run</code></a>, <code>http.wsHandoff(id, message)</code>
+transfers the socket to the listener's shared WebSocket thread. The HTTP
+worker can then handle another request. A successful handoff invalidates
+the original ID. A failed handoff leaves the socket with the worker.
+Hand off before reading and with no pending writes. Direct listeners and
+outgoing clients use the polling API above.</p>
+<p>This loopback example accepts non-browser binary messages and echoes them
+with a single HTTP worker. Supply the certificate and key paths as arguments.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
+
+<span class="keyword">fn</span> message(socket: <span class="call">string</span>) -&gt; <span class="call">Result</span> {
+    data = http.wsReadBlob(socket)?
+    <span class="keyword">if</span> http.wsBinary(socket)? != <span class="string">&quot;1&quot;</span> {
+        <span class="keyword">return</span> http.wsClose(socket, <span class="number">1003</span>, <span class="string">&quot;binary messages only&quot;</span>)
+    }
+    <span class="keyword">return</span> http.wsQueueBytes(socket, data)
+}
+
+<span class="keyword">fn</span> handle(request: <span class="call">string</span>) -&gt; <span class="call">Result</span> {
+    <span class="keyword">if</span> http.target(request)? != <span class="string">&quot;/echo&quot;</span> || http.header(request, <span class="string">&quot;Origin&quot;</span>)? != <span class="string">&quot;&quot;</span> {
+        <span class="keyword">return</span> http.respond(request, <span class="number">403</span>, <span class="string">&quot;&quot;</span>, <span class="string">&quot;&quot;</span>)
+    }
+    upgrade = http.wsUpgrade(request, <span class="number">5000</span>)
+    <span class="keyword">if</span> !upgrade.ok { <span class="keyword">return</span> http.respond(request, <span class="number">400</span>, <span class="string">&quot;&quot;</span>, <span class="string">&quot;&quot;</span>) }
+    <span class="keyword">return</span> http.wsHandoff(upgrade.value, message)
+}
+
+<span class="keyword">fn</span> main() {
+    listener = http.listenTls(<span class="string">&quot;&quot;</span>, <span class="number">8443</span>, arg(<span class="number">1</span>), arg(<span class="number">2</span>))?
+    http.run(listener, <span class="number">1</span>, <span class="number">0</span>, handle)?
+}</code></pre></div>
+<ul>
+<li>The callback must be a named <code>fn message(socket: string) -&gt; Result</code>.
+It receives the new ID for one complete message. Read once with
+<code>wsRead</code> or <code>wsReadBlob</code>. Returning an error or leaving the message
+unread drops that socket. Peer disconnects require no callback.</li>
+<li>Send a reply with <code>wsQueue</code> or <code>wsQueueBytes</code>. The next callback for that
+socket waits for its output to drain. <code>wsClose</code> schedules an orderly
+close after any queued reply, bounded by the socket's timeout.
+<code>wsAbort</code> closes immediately.</li>
+<li>Callbacks run serially. Avoid blocking work. Blocking WebSocket sends,
+pings, waits and connections are rejected. <code>wsPoll(id, 0)</code> checks the
+current message and <code>wsFlush(id, 0)</code> can advance a pending write.
+Other sockets' IDs are inaccessible.</li>
+<li>Up to 1024 handed-off sockets, including pending transfers, share one
+thread per running listener. The listener's connection limit still applies.
+Shutting down the listener releases these sockets.</li>
+</ul>
+<h2 id="limits-and-recovery"><a href="#limits-and-recovery">Limits and recovery</a></h2>
+<p>Opening a connection, upgrading and using the synchronous operations can
+block for up to the configured timeout of 1–300000 ms.
+Partial reads, fragments and control frames share that deadline. Transport
+errors, blocking timeouts and malformed frames invalidate the ID. A poll
+or flush returning <code>&quot;0&quot;</code> leaves it open. An invalid local send argument
+leaves a live socket available to retry.</p>
+<p><code>http.wsPoll</code>, <code>http.wsFlush</code> and <code>http.wsWaitAny</code> accept waits of 0–300000 ms. Vela checks this range before looking up a socket ID, so an invalid wait takes precedence over a stale ID.</p>
+<p>Each caller has up to 1024 WebSockets and 64 MiB of shared payload buffer
+capacity, subject to OS limits. Messages may use up to 4096 fragments
+and 16 MiB of payload, enforced on both wire and decompressed data before
+base64 encoding. Compression runs synchronously. Inbound text containing NUL
+is unsupported. Send arbitrary bytes as binary. There is no automatic
+reconnect. Outside handoff, the caller drives all socket progress.</p>
+<p>Run both loopback suites from the repository root. TLS checks generate
+temporary certificates with OpenSSL. The handoff test needs the optional
+native transport.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">python3 packages/vela-http/tests/websocket.py
+python3 packages/vela-http/tests/ws_ops.py</code></pre></div>
+
+<nav class="turn" aria-label="Adjacent guides"><a href="content.html">← Content and logs</a><a href="../../http/">HTTP home →</a></nav></main>
+<aside><p>On this page</p><a href="#start-a-local-echo-server">Start a local echo server</a>
+<a href="#send-text-and-bytes">Send text and bytes</a>
+<a href="#serve-over-tls">Serve over TLS</a>
+<a href="#negotiate-a-protocol-and-compression">Negotiate a protocol and compression</a>
+<a href="#read-and-close">Read and close</a>
+<a href="#poll-several-sockets">Poll several sockets</a>
+<a href="#hand-off-a-long-lived-connection">Hand off a long-lived connection</a>
+<a href="#limits-and-recovery">Limits and recovery</a>
+<a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-http/WEBSOCKET.md">View on GitHub ↗</a></aside>
+</div></body></html>

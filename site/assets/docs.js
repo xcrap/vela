@@ -1,11 +1,8 @@
-const menu=document.querySelector('.mobile select');
-menu.addEventListener('change',()=>location.assign(menu.value));
-window.addEventListener('pageshow',()=>{menu.selectedIndex=[...menu.options].findIndex(o=>o.defaultSelected)});
 const links=[...document.querySelectorAll('aside a[href^="#"]')];
-const headings=links.map(link=>document.querySelector(link.hash));
+const headings=links.map(link=>document.getElementById(decodeURIComponent(link.hash.slice(1))));
 let current;
 function markSection(){
- const index=headings.findLastIndex(h=>h.getBoundingClientRect().top<=150);
+ const index=headings.findLastIndex(h=>h && h.getBoundingClientRect().top<=150);
  if(index===current)return;
  links[current]?.removeAttribute('aria-current');
  links[index]?.setAttribute('aria-current','location');

@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Linux ARM64 — Vela Web documentation</title>
+<meta name="description" content="Install the native Debian ARM64 runtime, build the full framework and check a systemd release."><meta name="theme-color" content="#ff581d">
+<link rel="canonical" href="https://xcrap.github.io/vela/docs/web/linux.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/web/linux.html">
+<meta property="og:title" content="Linux ARM64 — Vela Web documentation"><meta property="og:description" content="Install the native Debian ARM64 runtime, build the full framework and check a systemd release.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/web/card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/web/card.png">
+<link rel="icon" href="../../assets/flame.svg">
+<link rel="stylesheet" href="../../assets/docs.css">
+<link rel="stylesheet" href="../../assets/docs-nav.css">
+<link rel="stylesheet" href="../../assets/doc-search.css">
+<script defer src="../../assets/docs.js"></script>
+<script defer src="../../assets/docs-nav.js"></script>
+<script defer src="../../assets/doc-search.js"></script>
+</head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header class="docs-header"><div class="wrap">
+<a class="logo" href="../../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a>
+<a class="docs" href="../">Docs</a>
+<nav class="docs-sections" aria-label="Documentation sections"><a href="../">Language</a><a href="../http/">HTTP</a><a href="./" aria-current="location">Web</a></nav>
+<button type="button" class="docs-search" hidden aria-label="Search docs"></button>
+<a class="docs-repo" href="https://github.com/xcrap/vela">GitHub <span aria-hidden="true">↗</span></a>
+<button class="docs-menu" type="button" aria-expanded="false" aria-controls="docs-guides" hidden>
+<svg aria-hidden="true" viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 4h14M2 9h14M2 14h14"/></svg>Guides</button>
+</div></header>
+<div class="wrap layout">
+<nav class="rail" id="docs-guides" aria-label="Documentation">
+<details><summary>Language</summary>
+<p>Essentials</p>
+<a href="../">Get started</a>
+<a href="../language.html">Language guide</a>
+<a href="../projects.html">Projects and packages</a>
+<p>Language</p>
+<a href="../bytes.html">Owned buffers</a>
+<a href="../vectors.html">Vectors</a>
+<a href="../typed-results.html">Typed results</a>
+<a href="../callbacks.html">Callbacks</a>
+<p>Runtime</p>
+<a href="../network.html">Networking</a>
+<a href="../async.html">Async I/O</a>
+<a href="../jobs.html">Background jobs</a>
+<a href="../native.html">Native adapters</a>
+<a href="../linux.html">Linux ARM64</a>
+<p>Project</p>
+<a href="../tooling.html">Compiler tools</a>
+<a href="../bootstrap.html">Bootstrap</a>
+<a href="../roadmap.html">Roadmap</a>
+<a href="../measurements.html">Benchmark data</a>
+</details>
+<details><summary>HTTP</summary>
+<p>Essentials</p>
+<a href="../http/">Get started</a>
+<p>Client</p>
+<a href="../http/client.html">HTTP client</a>
+<a href="../http/transfers.html">Forms and files</a>
+<p>Server</p>
+<a href="../http/server.html">Direct HTTP/1 server</a>
+<a href="../http/concurrent.html">Concurrent servers</a>
+<a href="../http/content.html">Content and logs</a>
+<p>Connections</p>
+<a href="../http/websockets.html">WebSockets</a>
+</details>
+<details open><summary>Web</summary>
+<p>Essentials</p>
+<a href="./">Get started</a>
+<a href="linux.html" aria-current="page">Linux ARM64</a>
+<a href="portable.html">Portable Web</a>
+<a href="commands.html">Web CLI</a>
+<p>Application</p>
+<a href="development.html">Application setup</a>
+<a href="tooling.html">Resources and clients</a>
+<a href="providers.html">Providers and services</a>
+<a href="registry.html">Install a package</a>
+<a href="http.html">HTTP and views</a>
+<a href="cors.html">Cross-origin requests</a>
+<a href="database.html">Models and databases</a>
+<a href="auth.html">Accounts and sessions</a>
+<a href="teams.html">Teams starter</a>
+<a href="frontend.html">Inertia and SSR</a>
+<p>Services</p>
+<a href="services.html">Jobs and workflows</a>
+<a href="cloud.html">Cloud storage</a>
+<a href="utilities.html">Dates and strings</a>
+<p>Operations</p>
+<a href="testing.html">Testing and CI</a>
+<a href="logging.html">Logging</a>
+<a href="deployment.html">Deployment</a>
+<a href="snapshots.html">SQLite recovery</a>
+<a href="coverage.html">Platform support</a>
+</details>
+</nav>
+<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.6.0-dev</p><h1>Linux ARM64</h1>
+<p>Run the full framework on native GNU/Linux ARM64. The reference host is <strong>Debian 13 on AArch64</strong> with glibc 2.38 or newer and a mounted <code>/proc</code> filesystem. The supervisor uses <code>/proc/self/exe</code> to replace workers. Applications use the same Vela controllers, models, templates and jobs on Linux and Apple Silicon. Each process runs a native executable. Python handles the management commands.</p>
+<p>For a smaller notebook without the GNUstep dependencies, see <a href="portable.html">Portable Web</a>. The <a href="../linux.html">compiler guide</a> explains the separate Linux cross-build workflow. Build full framework releases on the target operating system. Linux x86-64 and musl are unsupported.</p>
+<h2 id="prepare-debian" tabindex="-1"><a href="#prepare-debian">Prepare Debian</a></h2>
+<p>Install a current Rust compiler as described in the <a href="../linux.html">Vela toolchain guide</a>. From a Vela checkout, check the machine type and install the native build dependencies.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>uname -sm
+sudo apt-get update
+sudo apt-get install build-essential clang cmake ninja-build make pkg-config \
+  libffi-dev robin-map-dev libicu-dev libxml2-dev libxslt1-dev \
+  libcurl4-openssl-dev libssl-dev libsqlite3-dev libsodium-dev \
+  libqrencode-dev libpng-dev zlib1g-dev ca-certificates curl python3 perl
+./vela run examples/islands/main.vel</code></pre></div>
+<p>Expect <code>Linux aarch64</code>. Install <code>libpq-dev</code> and <code>libmariadb-dev</code> before the first application build for <a href="database.html">PostgreSQL, MariaDB and MySQL</a>. SQLite is sufficient for the starter.</p>
+<h2 id="install-the-native-libraries" tabindex="-1"><a href="#install-the-native-libraries">Install the native libraries</a></h2>
+<p>Run the <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/linux/runtime.sh">installer</a> as your build user. It needs a new, absolute prefix with no spaces. The default is <code>$HOME/.local/vela-web</code>.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>sh packages/vela-web/linux/runtime.sh
+export PATH=&quot;$HOME/.local/vela-web/bin:$PATH&quot;
+gnustep-config --objc-flags</code></pre></div>
+<p>Look for <code>-fobjc-runtime=gnustep-2.0</code>. The host needs Clang, Objective-C ARC, blocks and the modern GNUstep ABI. The legacy GNU Objective-C runtime cannot link this host. Keep the export in each shell used for building. No system profiles or system library paths are changed.</p>
+<p>The installer verifies SHA-256 digests before unpacking each source archive. It builds libdispatch from Swift 6.1.2, libobjc2 2.3, GNUstep Make 2.9.4 and GNUstep Base 1.32.0. HTTP uses libcurl with the system trust store. The build uses four jobs by default. For an offline runtime build, put the four pinned GitHub tag archives in one directory and run the following command <strong>instead of</strong> the default install.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>JOBS=2 VELA_WEB_ARCHIVES=&quot;$HOME/archives&quot; \
+  sh packages/vela-web/linux/runtime.sh &quot;$HOME/.local/vela-web-v1&quot;
+export PATH=&quot;$HOME/.local/vela-web-v1/bin:$PATH&quot;</code></pre></div>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Filename</th>
+<th scope="col">Source tag</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>swift-corelibs-libdispatch.tar.gz</code></td>
+<td><code>swift-6.1.2-RELEASE</code></td>
+</tr>
+<tr>
+<td><code>libobjc2.tar.gz</code></td>
+<td><code>v2.3</code></td>
+</tr>
+<tr>
+<td><code>tools-make.tar.gz</code></td>
+<td><code>make-2_9_4</code></td>
+</tr>
+<tr>
+<td><code>libs-base.tar.gz</code></td>
+<td><code>base-1_32_0</code></td>
+</tr>
+</tbody></table></div>
+<p>If a build stops part way through installation, examine the log and retry in a fresh prefix. Upgrades can use a separate prefix while a running release retains its previous libraries.</p>
+<h2 id="run-a-full-application" tabindex="-1"><a href="#run-a-full-application">Run a full application</a></h2>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>app=.build/team-notes
+./vela web --framework new &quot;$app&quot; --typed --teams
+./vela web routes &quot;$app&quot;
+./vela web test &quot;$app&quot;
+./vela web migrate &quot;$app&quot;
+./vela web serve &quot;$app&quot; --port 8000</code></pre></div>
+<p>Open <code>http://127.0.0.1:8000/</code> and try the <a href="teams.html">team workflow</a> with synthetic accounts. Stop with Ctrl-C. The first build compiles the native adapters. Later builds reuse object files in <code>.build/web-objects</code>.</p>
+<p>Use <code>--framework</code> before <code>new</code> to select this starter explicitly. Without a compatible <code>gnustep-config</code> and Clang on PATH a plain <code>web new</code> on Linux creates the portable notebook. Existing portable projects keep their <code>.vela-portable</code> marker.</p>
+<h2 id="check-a-release" tabindex="-1"><a href="#check-a-release">Check a release</a></h2>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web release &quot;$app&quot; -o .build/team-release
+ldd .build/team-release/server
+.build/team-release/web routes</code></pre></div>
+<p>Check that all shared libraries resolve on the deployment host. Keep the same runtime prefix, including its library paths, accessible to the application account. For production choose a dedicated prefix that the service cannot modify. Install matching client libraries for the databases you use. Bundles also need <code>/usr/bin/python3</code> version 3.9 or later.</p>
+<p>Follow <a href="deployment.html">Running a release</a> to create the key, migrate persistent data and serve behind a trusted HTTPS proxy. On Linux, <code>web service:plan</code> generates a Caddyfile and three systemd user services. Review the files as the intended application account. The command leaves installation and activation to the operator.</p>
+<h2 id="check-the-framework" tabindex="-1"><a href="#check-the-framework">Check the framework</a></h2>
+<p>Run as an ordinary user. The complete package suite includes the smaller notebooks and needs <code>libllhttp-dev</code>, Cargo and the <a href="../http/concurrent.html#build-and-test">concurrent transport</a>. Configure the <a href="testing.html#framework-ci">integration fixtures</a> for strict runs.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>python3 -B -W error packages/vela-web/ci.py --framework -v
+python3 -B -W error packages/vela-web/ci.py --framework --require-integrations -v</code></pre></div>
+<p>The strict run fails on skipped checks. It exercises worker failure and replacement, TLS proxies, private database processes, Redis, browser clients and local provider fixtures. Check the <a href="coverage.html">coverage table</a> for what still needs verification in a deployment.</p>
+
+<nav class="turn" aria-label="Adjacent guides"><a href="./">← Get started</a><a href="portable.html">Portable Web →</a></nav></main>
+<aside><p>On this page</p><a href="#prepare-debian">Prepare Debian</a>
+<a href="#install-the-native-libraries">Install the native libraries</a>
+<a href="#run-a-full-application">Run a full application</a>
+<a href="#check-a-release">Check a release</a>
+<a href="#check-the-framework">Check the framework</a>
+<a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-web/LINUX.md">View on GitHub ↗</a></aside>
+</div>
+</body></html>

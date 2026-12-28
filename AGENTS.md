@@ -29,7 +29,8 @@ Compiler paths starting with `src/` are relative to [packages/vela](packages/vel
 
 Edit the public website in [site/](site/) on `main`. Its contents are served at [xcrap.github.io/vela/](https://xcrap.github.io/vela/). The language guide lives in `site/docs/` and the changelog in `site/changelog/`.
 
-- Keep package landing pages and their published guides together under `site/<slug>/` and `site/<slug>/docs/`. Follow [HTTP](site/http/) and [Web](site/web/) for future packages. Use relative links that work under the `/vela/` base path.
+- Keep package landing pages under `site/<slug>/`. Edit the published [HTTP](site/docs/http/) and [Web](site/docs/web/) guides under `site/docs/<slug>/`. The old `site/<slug>/docs/` HTML files forward existing bookmarks. Use relative links that work under the `/vela/` base path.
+- Edit guide content in the canonical HTML. For a new guide, add its sidebar entry in `tools/docs_nav.py`. Run `python3 -B tools/build_docs.py` to refresh navigation, redirects and search, then `python3 -B tools/check_docs.py` to verify the result.
 - When a package changes its public API or instructions, update its published pages in the same change. Source guides outside `site/` are separate from the published HTML. Keep private files and build tools outside the public directory.
 - Run `python3 tools/preview_site.py` from the repository root and check the affected routes at [localhost](http://127.0.0.1:4173/).
 - Pushing changes under `site/` to `main` triggers [Publish Vela website](.github/workflows/pages.yml). It deploys the entire directory, including new package sites, through GitHub Pages. Do not push to `gh-pages` or create a separate deployment per package.

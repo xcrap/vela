@@ -1,0 +1,474 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Accounts and sessions — Vela Web documentation</title>
+<meta name="description" content="Manage accounts, use shared PostgreSQL sessions and protect routes with permissions and two-factor sign-in."><meta name="theme-color" content="#ff581d">
+<link rel="canonical" href="https://xcrap.github.io/vela/docs/web/auth.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/web/auth.html">
+<meta property="og:title" content="Accounts and sessions — Vela Web documentation"><meta property="og:description" content="Manage accounts, use shared PostgreSQL sessions and protect routes with permissions and two-factor sign-in.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/web/card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/web/card.png">
+<link rel="icon" href="../../assets/flame.svg">
+<link rel="stylesheet" href="../../assets/docs.css">
+<link rel="stylesheet" href="../../assets/docs-nav.css">
+<link rel="stylesheet" href="../../assets/doc-search.css">
+<script defer src="../../assets/docs.js"></script>
+<script defer src="../../assets/docs-nav.js"></script>
+<script defer src="../../assets/doc-search.js"></script>
+</head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header class="docs-header"><div class="wrap">
+<a class="logo" href="../../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a>
+<a class="docs" href="../">Docs</a>
+<nav class="docs-sections" aria-label="Documentation sections"><a href="../">Language</a><a href="../http/">HTTP</a><a href="./" aria-current="location">Web</a></nav>
+<button type="button" class="docs-search" hidden aria-label="Search docs"></button>
+<a class="docs-repo" href="https://github.com/xcrap/vela">GitHub <span aria-hidden="true">↗</span></a>
+<button class="docs-menu" type="button" aria-expanded="false" aria-controls="docs-guides" hidden>
+<svg aria-hidden="true" viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 4h14M2 9h14M2 14h14"/></svg>Guides</button>
+</div></header>
+<div class="wrap layout">
+<nav class="rail" id="docs-guides" aria-label="Documentation">
+<details><summary>Language</summary>
+<p>Essentials</p>
+<a href="../">Get started</a>
+<a href="../language.html">Language guide</a>
+<a href="../projects.html">Projects and packages</a>
+<p>Language</p>
+<a href="../bytes.html">Owned buffers</a>
+<a href="../vectors.html">Vectors</a>
+<a href="../typed-results.html">Typed results</a>
+<a href="../callbacks.html">Callbacks</a>
+<p>Runtime</p>
+<a href="../network.html">Networking</a>
+<a href="../async.html">Async I/O</a>
+<a href="../jobs.html">Background jobs</a>
+<a href="../native.html">Native adapters</a>
+<a href="../linux.html">Linux ARM64</a>
+<p>Project</p>
+<a href="../tooling.html">Compiler tools</a>
+<a href="../bootstrap.html">Bootstrap</a>
+<a href="../roadmap.html">Roadmap</a>
+<a href="../measurements.html">Benchmark data</a>
+</details>
+<details><summary>HTTP</summary>
+<p>Essentials</p>
+<a href="../http/">Get started</a>
+<p>Client</p>
+<a href="../http/client.html">HTTP client</a>
+<a href="../http/transfers.html">Forms and files</a>
+<p>Server</p>
+<a href="../http/server.html">Direct HTTP/1 server</a>
+<a href="../http/concurrent.html">Concurrent servers</a>
+<a href="../http/content.html">Content and logs</a>
+<p>Connections</p>
+<a href="../http/websockets.html">WebSockets</a>
+</details>
+<details open><summary>Web</summary>
+<p>Essentials</p>
+<a href="./">Get started</a>
+<a href="linux.html">Linux ARM64</a>
+<a href="portable.html">Portable Web</a>
+<a href="commands.html">Web CLI</a>
+<p>Application</p>
+<a href="development.html">Application setup</a>
+<a href="tooling.html">Resources and clients</a>
+<a href="providers.html">Providers and services</a>
+<a href="registry.html">Install a package</a>
+<a href="http.html">HTTP and views</a>
+<a href="cors.html">Cross-origin requests</a>
+<a href="database.html">Models and databases</a>
+<a href="auth.html" aria-current="page">Accounts and sessions</a>
+<a href="teams.html">Teams starter</a>
+<a href="frontend.html">Inertia and SSR</a>
+<p>Services</p>
+<a href="services.html">Jobs and workflows</a>
+<a href="cloud.html">Cloud storage</a>
+<a href="utilities.html">Dates and strings</a>
+<p>Operations</p>
+<a href="testing.html">Testing and CI</a>
+<a href="logging.html">Logging</a>
+<a href="deployment.html">Deployment</a>
+<a href="snapshots.html">SQLite recovery</a>
+<a href="coverage.html">Platform support</a>
+</details>
+</nav>
+<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.6.0-dev</p><h1>Accounts and sessions</h1>
+<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/auth.vel">starter</a> supports password and linked-provider sign-in, authenticator apps, server-side sessions, named permissions and personal API tokens. Use synthetic credentials on loopback. The notebook is shared. Signing in does not make public notes private.</p>
+<p>Run <code>./vela web migrate APP</code> before serving. <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/migrations/003_auth.sql">003_auth.sql</a> creates the account tables. <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/migrations/004_auth_security.sql">004_auth_security.sql</a> adds authenticator credentials, one-time challenges and linked provider identities. <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/migrations/006_auth_accounts.sql">006_auth_accounts.sql</a> adds flash data, token abilities and provider registration. It preserves current session values and migrates existing single-permission tokens. SQLite is the default even when application models use a different database. Use <a href="#shared-authentication">shared authentication</a> to put account state on PostgreSQL.</p>
+<p>Production closes public registration by default. Set <code>VELA_REGISTRATION=1</code> to allow it. Set <code>VELA_REGISTRATION=0</code> to close registration during development. The browser sign-in page is <code>/account</code>.</p>
+<h2 id="shared-authentication" tabindex="-1"><a href="#shared-authentication">Shared authentication</a></h2>
+<p>Build the full starter with PostgreSQL client headers and keep the client library available at runtime. Use Homebrew <code>libpq</code> on macOS or <code>libpq-dev</code> and <code>libpq5</code> on Debian. Set <strong><code>VELA_AUTH_DATABASE_URL</code></strong> on every host to point to one PostgreSQL database for this app and environment. The ORM&#39;s <code>VELA_DATABASE_URL</code> setting is independent. A load balancer can route each request to any host.</p>
+<ol>
+<li>Provision a private PostgreSQL database and a dedicated runtime role such as <code>vela_accounts</code>. As the schema owner, run <code>psql -X -v ON_ERROR_STOP=1 -f APP/database/auth_postgres.sql</code> once against the chosen database. The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/database/auth_postgres.sql">schema</a> creates the <code>vela_auth</code> namespace. The runtime doesn&#39;t create tables or require owner rights.</li>
+<li>As the owner, grant the runtime role access. Keep administrative permission changes separate from the server role.</li>
+</ol>
+<div class="snippet"><div class="caption"><span>SQL</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="SQL example"><code>GRANT USAGE ON SCHEMA vela_auth TO vela_accounts;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA vela_auth TO vela_accounts;
+REVOKE INSERT, UPDATE, DELETE ON vela_auth.auth_schema, vela_auth.auth_permissions FROM vela_accounts;
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA vela_auth TO vela_accounts;</code></pre></div>
+<ol start="3">
+<li>Configure the same HTTPS origin, application key, previous keys, registration policy and provider settings on each host. Synchronize clocks for authenticator codes. Pass a private database URL through the service environment. A sample with credentials supplied by libpq&#39;s password file is <code>postgresql://vela_accounts@db.example.org/fieldbook?sslrootcert=/etc/vela/db-ca.pem</code>. Keep credentials out of source control and process arguments. TCP uses <a href="https://www.postgresql.org/docs/current/libpq-ssl.html">certificate and hostname verification</a>. For local tests use a private <a href="https://www.postgresql.org/docs/current/libpq-connect.html">Unix socket</a>.</li>
+<li>Continue running normal app migrations on each local volume. Use new volumes for a new account store. No automatic import moves SQLite accounts, password hashes, permissions or uploads. Reusing an old upload directory with unrelated numeric user IDs can give access to someone else&#39;s files.</li>
+</ol>
+<p>Shared state includes credentials, CSRF, session values and flash messages, permissions, personal tokens, MFA and recovery, provider identities and handshakes, verification and reset codes, login limits and <code>context.throttle</code> buckets. The database supplies session expiry time and a stable cookie namespace. Rows are locked during credential changes and one-time proof consumption. Each worker uses a dedicated connection, separate from model transactions. Omit the variable entirely to use local authentication. Empty, invalid or unavailable shared stores deny access and return 503 from the JSON auth routes. A failed operation is never replayed.</p>
+<p>Application data, upload directories and mail outboxes remain local unless configured separately. Run the mail worker on every host that queues recovery mail. A failed outbox insert aborts the account change. PostgreSQL commits before the local outbox becomes visible. A crash or disk failure between those commits may leave a changed password without a confirmation message, or require requesting a fresh code. These are separate databases with no distributed commit.</p>
+<h2 id="browser-walkthrough" tabindex="-1"><a href="#browser-walkthrough">Browser walkthrough</a></h2>
+<p>Use the <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/authPages.vel">account pages</a> with the starter app. To exercise every local flow, first generate an <a href="#rotate-the-application-key">application key</a> and configure any desired providers.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Page</th>
+<th scope="col">Action</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>/account</code></td>
+<td>Sign in with a password or connected provider. Sign out from the private-files page.</td>
+</tr>
+<tr>
+<td><code>/account/register</code></td>
+<td>Create an account if registration is open. Provider registration has a separate opt-in.</td>
+</tr>
+<tr>
+<td><code>/account/security</code></td>
+<td>Send a verification code, manage the authenticator, connect or disconnect a provider, and open the token manager.</td>
+</tr>
+<tr>
+<td><code>/account/verify</code></td>
+<td>Paste the verification code from your latest message.</td>
+</tr>
+<tr>
+<td><code>/account/forgot</code> and <code>/account/reset</code></td>
+<td>Request a reset code, then enter it with a new password and confirmation.</td>
+</tr>
+<tr>
+<td><code>/account/tokens</code></td>
+<td>Create named API tokens, choose permissions, inspect expiration dates or revoke a token.</td>
+</tr>
+</tbody></table></div>
+<p>The browser sends codes in POST bodies. Verification and recovery email messages contain a page address and a separate code, keeping secrets out of the URL. The starter uses the same account operations for these pages and the JSON endpoints below.</p>
+<h2 id="sign-in" tabindex="-1"><a href="#sign-in">Sign in</a></h2>
+<ol>
+<li>Request <code>GET /auth/csrf</code>. Keep the session cookie and read the <code>csrf</code> string from the JSON response.</li>
+<li>Send <code>POST /auth/register</code> or <code>POST /auth/login</code> with <code>email</code> and <code>password</code>. Include the cookie and send the token as <code>X-CSRF-Token</code> or a body field named <code>_token</code>. A nonempty header takes precedence. The starter accepts JSON objects and URL-encoded forms.</li>
+<li>Registration returns 201. Completed password login returns 200. Both return the user ID and normalized email. A 202 with <code>{&quot;two_factor&quot;:true}</code> requires the <a href="#authenticator-apps">second step</a> below. Save the replacement cookie and request <code>GET /auth/csrf</code> again. The old session, values and token have been invalidated.</li>
+<li>Request <code>GET /auth/me</code> for the current identity. Use <code>POST /auth/logout</code> with the cookie and current CSRF token to end this browser session.</li>
+</ol>
+<p>Registration accepts common ASCII mailbox addresses. The account name is case-insensitive. Passwords require at least 15 Unicode code points and fit in 1,024 UTF-8 bytes. The server uses PBKDF2-HMAC-SHA256 with a fresh 16-byte salt and 600,000 iterations. CommonCrypto on macOS and OpenSSL on Linux read and write the same hashes. Each email has five registration or login attempts per 60-second window. Success clears the counter. Further attempts return 429.</p>
+<h2 id="verify-an-email-or-reset-a-password" tabindex="-1"><a href="#verify-an-email-or-reset-a-password">Verify an email or reset a password</a></h2>
+<p>Each POST below requires a browser session and its CSRF token. A guest session works for recovery. Use the same cookie jar across requests. Keep the one-time token in the request body, separate from the CSRF header.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Request</th>
+<th scope="col">Action</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>POST /auth/email/send</code> with <code>{&quot;email&quot;:&quot;demo@example.org&quot;}</code></td>
+<td>Queue a verification code for an unverified account.</td>
+</tr>
+<tr>
+<td><code>POST /auth/email/verify</code> with <code>{&quot;token&quot;:&quot;…&quot;}</code></td>
+<td>Mark the account associated with that code as verified.</td>
+</tr>
+<tr>
+<td><code>GET /auth/email/status</code></td>
+<td>Read <code>{&quot;verified&quot;:true}</code> or <code>{&quot;verified&quot;:false}</code> for the current identity.</td>
+</tr>
+<tr>
+<td><code>POST /auth/password/forgot</code> with <code>{&quot;email&quot;:&quot;demo@example.org&quot;}</code></td>
+<td>Queue a reset code for a registered account.</td>
+</tr>
+<tr>
+<td><code>POST /auth/password/reset</code> with <code>{&quot;token&quot;:&quot;…&quot;,&quot;password&quot;:&quot;…&quot;}</code></td>
+<td>Replace the password using the registration policy. Revoke sessions, API tokens, provider links, pending login challenges and outstanding email codes. Keep the authenticator and its recovery codes. Sign in again after reset.</td>
+</tr>
+</tbody></table></div>
+<p>Both request endpoints return the same 202 response for eligible and unknown addresses. A new code replaces the previous one for the same purpose. Codes expire in 15 minutes and can be consumed once. Each address has five send attempts per purpose per minute. Confirmation attempts are limited per browser session.</p>
+<p>In production, verification, reset and password-change messages enter the private outbox. Configure the <a href="services.html">TLS SMTP worker</a> and run <code>./vela web mail:work APP</code> with the production storage settings. The worker clears the message body on successful delivery. Restrict database and backup access because pending messages contain secrets. The CLI hides private mail contents.</p>
+<p>The local outbox simulates a mailbox. Recovery messages use the <code>local</code> state, which excludes them from <code>mail:send</code>. The authentication table stores a digest. The message body contains the actual code, so keep this development database private. To test a flow with a disposable account, read that account&#39;s latest message locally and copy the final line into the <code>token</code> field.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>sqlite3 APP/storage/app.sqlite3 &quot;SELECT body FROM _vx_mail WHERE state='local' AND recipient='demo@example.org' ORDER BY id DESC LIMIT 1&quot;</code></pre></div>
+<p>These flows use <a href="https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html">OWASP&#39;s password recovery guidance</a> for generic replies, single-use codes and session revocation. Verification is optional for the starter routes.</p>
+<h2 id="protect-routes" tabindex="-1"><a href="#protect-routes">Protect routes</a></h2>
+<p>Add <code>auth.field()</code> inside a form to emit a hidden CSRF input. In the controller or <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/middleware.vel">middleware</a>, choose the checks the action needs.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Check</th>
+<th scope="col">Behavior</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>auth.verify(request)</code></td>
+<td>Checks the CSRF token and the current browser session. Guest sessions also qualify.</td>
+</tr>
+<tr>
+<td><code>auth.user()</code></td>
+<td>Returns a <code>Result</code> containing the signed-in user&#39;s JSON object. Use <code>.ok</code> before reading <code>.value</code>.</td>
+</tr>
+<tr>
+<td><code>auth.authenticated(request)</code></td>
+<td>For writes, requires a signed-in browser with CSRF or a valid personal token.</td>
+</tr>
+<tr>
+<td><code>auth.verified()</code></td>
+<td>Requires an authenticated identity with a confirmed email.</td>
+</tr>
+<tr>
+<td><code>auth.allows(&quot;admin&quot;)</code></td>
+<td>Checks the current user&#39;s permission and, for bearer credentials, the token&#39;s scope.</td>
+</tr>
+</tbody></table></div>
+<p>For a private write requiring a permission, use both checks.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">if</span> !auth.<span class="call">authenticated</span>(request) { <span class="keyword">return</span> web.<span class="call">error</span>(<span class="number">403</span>, <span class="string">&quot;Sign in and verify the request&quot;</span>) }
+<span class="keyword">if</span> !auth.<span class="call">allows</span>(<span class="string">&quot;edit&quot;</span>) { <span class="keyword">return</span> web.<span class="call">error</span>(<span class="number">403</span>, <span class="string">&quot;Forbidden&quot;</span>) }</code></pre></div>
+<p>Registration grants no permissions. The example <code>GET /auth/admin</code> requires <code>admin</code>. To test it, grant the permission to a previously registered synthetic account in the app&#39;s SQLite database. With shared auth use <code>vela_auth.auth_permissions</code> and <code>vela_auth.auth_users</code> as the owner.</p>
+<div class="snippet"><div class="caption"><span>SQL</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="SQL example"><code>INSERT INTO auth_permissions(user_id, permission)
+SELECT id, 'admin' FROM auth_users WHERE email = 'demo@example.org';</code></pre></div>
+<p>Sign in again after changing a permission. Grants, revocations and password-hash updates invalidate that user&#39;s sessions and personal tokens.</p>
+<h3 id="resource-policies" tabindex="-1"><a href="#resource-policies">Resource policies</a></h3>
+<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/authPolicy.vel">policy helpers</a> return a response compatible with <code>middleware.before</code>. A status of zero lets the handler continue. Use <code>authPolicy.require(&quot;edit&quot;)</code> for one ability, or load a resource&#39;s owner from a trusted record and apply an ownership policy.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">if</span> !auth.<span class="call">authenticated</span>(request) { <span class="keyword">return</span> web.<span class="call">error</span>(<span class="number">403</span>, <span class="string">&quot;Sign in and verify the request&quot;</span>) }
+decision = authPolicy.<span class="call">resource</span>(ownerId, <span class="string">&quot;edit&quot;</span>, <span class="string">&quot;manage-all&quot;</span>)
+<span class="keyword">if</span> decision.status != <span class="number">0</span> { <span class="keyword">return</span> decision }</code></pre></div>
+<p>This example permits owners who hold <code>edit</code> and users who hold <code>manage-all</code>. An empty override string disables the exception. Other users receive 404 to avoid confirming a record exists. Build custom policy functions with <code>authPolicy.allow()</code>, <code>authPolicy.deny(message)</code> and <code>authPolicy.hidden()</code>. Bearer requests must also carry the corresponding token ability. See <a href="https://laravel.com/rust/docs/authorization">Laravel Rust authorization</a>.</p>
+<h2 id="store-browser-session-values" tabindex="-1"><a href="#store-browser-session-values">Store browser session values</a></h2>
+<p><code>auth.put(&quot;locale&quot;, &quot;pt&quot;)</code> and <code>auth.forget(&quot;locale&quot;)</code> return a boolean. <code>auth.get(&quot;locale&quot;)</code> returns a <code>Result</code>. An empty stored string is valid. Keys are limited to 128 bytes and each JSON-encoded string to 4,096 bytes. Session values stay in SQLite and are never permissions.</p>
+<p>Sessions use random 32-byte IDs and separate CSRF tokens. The browser cookie has <code>HttpOnly</code>, <code>SameSite=Lax</code> and <code>Path=/</code>. The server stores only the session ID digest and expires sessions after 30 minutes idle or eight hours total. The cookie name includes a database-specific suffix to reduce clashes between local apps. Browser cookies are shared across ports on the same host. Production uses the <code>__Host-</code> prefix and sets <code>Secure</code> on issue and deletion. It requires the private socket behind a TLS reverse proxy. The development HTTP server omits <code>Secure</code>. Keep real credentials and tokens off that server.</p>
+<h3 id="flash-data" tabindex="-1"><a href="#flash-data">Flash data</a></h3>
+<p>Use <code>auth.flash(&quot;status&quot;, &quot;Saved&quot;)</code> before a redirect, then read <code>auth.get(&quot;status&quot;)</code> on the next request. The value survives the current and next browser request, even if the next handler never reads it. Flash data shares the session key space. Writing the same key with <code>auth.put</code> makes it persistent again.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Operation</th>
+<th scope="col">Lifetime</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>auth.now(key, value)</code></td>
+<td>Available during this request only.</td>
+</tr>
+<tr>
+<td><code>auth.keep(key)</code></td>
+<td>Extend a flashed key through the next request.</td>
+</tr>
+<tr>
+<td><code>auth.reflash()</code></td>
+<td>Extend every flashed value through the next request.</td>
+</tr>
+<tr>
+<td><code>auth.pull(key)</code></td>
+<td>Read and remove a session value in one transaction. Returns a <code>Result</code>.</td>
+</tr>
+</tbody></table></div>
+<p>A request carrying an Authorization header leaves browser flash values untouched. Concurrent requests sharing one cookie can consume the next-request window. Use durable storage for critical business events. See <a href="https://laravel.com/rust/docs/session">Laravel Rust session flash data</a>.</p>
+<h3 id="preference-cookies" tabindex="-1"><a href="#preference-cookies">Preference cookies</a></h3>
+<p>Production <code>web.setCookie</code> and <code>web.cookie</code> automatically encrypt and authenticate preferences. A missing key or <a href="#signed-links-and-encrypted-values">libsodium</a> returns a failure. The default development helpers use plain values. To use the same protection in both environments, import <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/authCookies.vel"><code>authCookies</code></a>.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>authCookies.<span class="call">setEncrypted</span>(<span class="string">&quot;locale&quot;</span>, <span class="string">&quot;pt&quot;</span>, <span class="number">3600</span>)?
+locale = authCookies.<span class="call">encrypted</span>(<span class="string">&quot;locale&quot;</span>)
+authCookies.<span class="call">setSigned</span>(<span class="string">&quot;theme&quot;</span>, <span class="string">&quot;dark&quot;</span>, <span class="number">3600</span>)?
+theme = authCookies.<span class="call">signed</span>(<span class="string">&quot;theme&quot;</span>)
+authCookies.<span class="call">forget</span>(<span class="string">&quot;theme&quot;</span>)?</code></pre></div>
+<p>Signed values are readable. Use encrypted cookies for private data. Both modes bind the name and expiry to the value, reject duplicates and enforce a 3,800-byte encoded value limit. Reads return a <code>Result</code>. The browser receives host-only, HttpOnly cookies with SameSite=Lax and a root path. Production also sets Secure when clearing a cookie. Server-side session IDs are separate random credentials. See <a href="https://laravel.com/rust/docs/cookies">Laravel Rust cookies</a>.</p>
+<h2 id="personal-tokens" tabindex="-1"><a href="#personal-tokens">Personal tokens</a></h2>
+<p>Manage tokens with a signed-in browser session and a CSRF token on <strong>every</strong> management request, including the list. Omit the Authorization header for management. Create tokens within 15 minutes of signing in or renewing the session through an account security change. After that window, sign in again.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Request</th>
+<th scope="col">Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>POST /auth/tokens</code> with <code>{&quot;name&quot;:&quot;Notebook reader&quot;}</code></td>
+<td>Returns 201 and a secret in <code>token</code> exactly once. Supply an optional <code>permission</code> or an <code>abilities</code> array of up to 16 distinct permissions already held by the account.</td>
+</tr>
+<tr>
+<td><code>GET /auth/tokens</code> with <code>X-CSRF-Token</code></td>
+<td>Returns the account&#39;s active token IDs, names, scopes and expiration times in Unix seconds.</td>
+</tr>
+<tr>
+<td><code>DELETE /auth/tokens/{id}</code></td>
+<td>Revokes the named token immediately. Other users&#39; IDs return 404.</td>
+</tr>
+</tbody></table></div>
+<p>For example, send <code>{&quot;name&quot;:&quot;Notebook editor&quot;,&quot;abilities&quot;:[&quot;read&quot;,&quot;edit&quot;]}</code> to limit the token to those grants. An empty set grants authenticated access only. Routes that require a specific ability must call <code>auth.allows</code> or a policy. The browser form offers the first 100 eligible permissions in alphabetical order. See <a href="https://laravel.com/rust/docs/api-authentication">Laravel Rust token scopes</a>.</p>
+<p>Send the secret as <code>Authorization: Bearer &lt;secret&gt;</code> on a protected route. Any Authorization header disables browser session fallback. A malformed, expired or revoked token cannot inherit a signed-in cookie. A token can identify its owner on routes using <code>auth.user()</code> or <code>auth.authenticated(request)</code>. Only explicitly scoped tokens can pass a named permission check. Tokens last 30 days and each user may have 32 active tokens. Browser logout leaves personal tokens active until revoked or expired.</p>
+<h2 id="rotate-the-application-key" tabindex="-1"><a href="#rotate-the-application-key">Rotate the application key</a></h2>
+<p>Authenticator enrollment, protected cookies, signed links and encrypted values require <code>VELA_APP_KEY</code> containing 32 random bytes encoded in standard base64. Generate a private key file with <code>./vela web key:generate PATH</code> and supply it to the <a href="deployment.html">production launcher</a> with <code>--key-file PATH</code>. For local development, export the contents as <code>VELA_APP_KEY</code> before starting the server. Keep one stable key per application and environment outside source control. Back it up separately.</p>
+<ol>
+<li>Generate a new key at a different private path. Keep the existing key available.</li>
+<li>Restart with <code>--key-file NEW --previous-key-file OLD</code>. Repeat <code>--previous-key-file</code> for additional prior keys. Both <code>start</code> and <code>service:plan</code> accept these flags. Local processes can set <code>VELA_APP_PREVIOUS_KEYS</code> to a comma-separated list of the earlier base64 keys.</li>
+<li>New writes always use the current key. Readers try the primary key first, then each previous key. A valid authenticator code automatically rewraps that user&#39;s seed with the current key. A recovery code cannot migrate the seed.</li>
+<li>Migrate dormant and pending authenticator setups with <code>auth:rewrap</code>. Back up the account store first. Use a maintenance window and ensure every server writes with the new primary key. The command takes a SQLite writer lock or PostgreSQL table locks. Set the same <code>VELA_AUTH_DATABASE_URL</code> as the servers for shared authentication and run the command once per account store.</li>
+</ol>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web auth:rewrap APP --storage DATA --key-file NEW --previous-key-file OLD
+./vela web auth:rewrap APP --storage DATA --key-file NEW --previous-key-file OLD --apply
+./vela web auth:rewrap APP --storage DATA --key-file NEW</code></pre></div>
+<p>The first command verifies every stored seed and reports <code>store</code>, <code>confirmed</code>, <code>pending</code>, <code>needs_rewrap</code> and <code>updated</code> without changing the records. Check the store and counts before applying. The second runs the same check and commits the necessary updates together. A missing key, invalid seed or failed update rolls back the transaction. Rerunning the command skips seeds already protected by the primary key. In a release directory, use <code>./web auth:rewrap</code> with the same options and omit <code>APP</code>.</p>
+<p>For the last check, unset <code>VELA_APP_PREVIOUS_KEYS</code> in the maintenance shell. Expect <code>needs_rewrap</code> to be zero. To reverse a planned rotation while both keys are available, pause writes and repeat the preview and apply steps with the old and new key files exchanged.</p>
+<p>The command covers the framework&#39;s stored authenticator seeds only. Before retiring a prior key, migrate application ciphertext by decrypting and encrypting it again, and allow old signed links and cookies to expire. Database-backed session IDs and password hashes are independent of this key.</p>
+<p>Retaining a compromised key would keep its signatures valid. Treat a compromise as an incident requiring revocation and credential replacement. See <a href="https://laravel.com/rust/docs/encryption">Laravel Rust key rotation</a>.</p>
+<h2 id="authenticator-apps" tabindex="-1"><a href="#authenticator-apps">Authenticator apps</a></h2>
+<p>Open <strong>Account security</strong> from <strong>Private files</strong>. Enter your password under <strong>Two-factor authentication</strong> and select <strong>Set up authenticator</strong>. Scan the QR code or expand the manual setup key. Enter the current six digits, then save the eight recovery codes immediately. Revisit this page to replace the codes or switch off the factor. The browser prompts for a second factor after password or provider sign-in.</p>
+<p>For the JSON API, use a signed-in browser cookie and the current CSRF token for each management POST. Bearer credentials cannot manage factors.</p>
+<ol>
+<li>Send <code>POST /auth/two-factor/enroll</code> with the current <code>password</code>. Use the base64 PNG in <code>qr_png</code>, the <code>otpauth://</code> URI in <code>uri</code>, or the manual base32 <code>secret</code> to configure the authenticator. Display this response privately. The server generates the QR locally.</li>
+<li>Within ten minutes, send <code>POST /auth/two-factor/confirm</code> from the same browser with <code>{&quot;code&quot;:&quot;012345&quot;}</code>. Keep leading zeroes. A valid code activates the factor and returns eight <code>recovery_codes</code>. Store them offline now. The database holds only their SHA-256 digests.</li>
+<li>On the next password or provider login, a 202 response gives you a new guest cookie. Refresh the CSRF token using that cookie and <code>GET /auth/csrf</code>. Within five minutes, send <code>POST /auth/two-factor/challenge</code> with the six-digit <code>code</code> or one unused recovery code in the same field. Wait for a new code if the last one was already accepted. A successful challenge sets a new signed-in cookie.</li>
+<li>Save the new cookie and refresh the CSRF token after every rotation. A challenge grants no access to the user&#39;s data until it succeeds.</li>
+</ol>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Browser request</th>
+<th scope="col">Behavior</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>GET /auth/two-factor</code></td>
+<td>Read <code>enabled</code> and the number of <code>remaining</code> recovery codes.</td>
+</tr>
+<tr>
+<td><code>POST /auth/two-factor/cancel</code></td>
+<td>Discard incomplete setup in this browser.</td>
+</tr>
+<tr>
+<td><code>POST /auth/two-factor/recoveries</code></td>
+<td>Supply <code>password</code> and <code>code</code> to replace all recovery codes. Save the returned list immediately.</td>
+</tr>
+<tr>
+<td><code>POST /auth/two-factor/disable</code></td>
+<td>Supply <code>password</code> and <code>code</code> to remove both the authenticator and the recovery codes.</td>
+</tr>
+</tbody></table></div>
+<p>Confirmation, regeneration and removal revoke all other sessions, personal tokens and pending challenges for the account. Each rotates the current session. Password rechecks and code checks have separate limits of five unsuccessful attempts per minute per account. A password reset alone cannot bypass an active second factor.</p>
+<p>The implementation follows <a href="https://www.rfc-editor.org/rfc/rfc6238.html">RFC 6238</a> and <a href="https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html">OWASP guidance on authenticator secrets</a>. CommonCrypto on macOS and OpenSSL on Linux compute six digits with HMAC-SHA1 at 30-second intervals and protect the random seed with RFC 3394 AES-256 key wrap. QR generation uses Core Image on macOS or libqrencode and libpng on Linux. No secret is sent to an image service. Each user has a separate wrapping key. The server accepts one adjacent time step on either side and rejects previously accepted steps. Keep the server clock synchronized. See also <a href="https://laravel.com/rust/docs/two-factor-authentication">Laravel Rust two-factor authentication</a>.</p>
+<h2 id="provider-sign-in" tabindex="-1"><a href="#provider-sign-in">Provider sign-in</a></h2>
+<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/authProviders.vel">provider routes</a> support <code>google</code>, <code>github</code>, <code>microsoft</code>, <code>gitlab</code>, <code>discord</code>, <code>linkedin</code> and <code>custom</code>. Register the exact callback URI at your provider. For example, use <code>https://notes.example.org/auth/oauth/github/callback</code> for a deployment with origin <code>https://notes.example.org</code>. Set <code>VELA_OAUTH_GITHUB_CLIENT_ID</code> and <code>VELA_OAUTH_GITHUB_CLIENT_SECRET</code> on the server. Substitute the uppercase provider name for other providers. A missing configuration disables that provider.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Provider</th>
+<th scope="col">Identity source</th>
+<th scope="col">Subject type</th>
+<th scope="col">Scope</th>
+<th scope="col">PKCE</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><a href="https://developers.google.com/identity/openid-connect/openid-connect">Google</a></td>
+<td>UserInfo <code>sub</code></td>
+<td>String</td>
+<td><code>openid profile</code></td>
+<td>S256</td>
+</tr>
+<tr>
+<td><a href="https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps">GitHub</a></td>
+<td>Authenticated user <code>id</code></td>
+<td>Positive integer</td>
+<td><code>read:user</code></td>
+<td>S256</td>
+</tr>
+<tr>
+<td><a href="https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow">Microsoft</a></td>
+<td><a href="https://learn.microsoft.com/en-us/graph/api/user-get">Graph user</a> <code>id</code></td>
+<td>String</td>
+<td><code>User.Read</code></td>
+<td>S256</td>
+</tr>
+<tr>
+<td><a href="https://docs.gitlab.com/api/oauth2/">GitLab</a></td>
+<td><a href="https://docs.gitlab.com/api/users/">Current user</a> <code>id</code> on gitlab.com</td>
+<td>Positive integer</td>
+<td><code>read_user</code></td>
+<td>S256</td>
+</tr>
+<tr>
+<td><a href="https://discord.com/developers/docs/topics/oauth2">Discord</a></td>
+<td><a href="https://discord.com/developers/docs/resources/user">Current user</a> <code>id</code></td>
+<td>Decimal snowflake string</td>
+<td><code>identify</code></td>
+<td>S256</td>
+</tr>
+<tr>
+<td><a href="https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2">LinkedIn</a></td>
+<td>OpenID UserInfo <code>sub</code></td>
+<td>String</td>
+<td><code>openid profile</code></td>
+<td>None</td>
+</tr>
+<tr>
+<td>Custom</td>
+<td>UserInfo <code>sub</code></td>
+<td>String</td>
+<td><code>openid profile</code></td>
+<td>S256</td>
+</tr>
+</tbody></table></div>
+<p>Each built-in provider accepts only the JSON type listed for its subject. A GitLab <code>&quot;42&quot;</code> or a Discord numeric <code>42</code> fails with 502 rather than matching a linked <code>42</code>. Integer IDs must be JSON integers from 1 to 2<sup>53</sup> − 1 and are stored as decimal text. Snowflakes are decimal strings without a leading zero. LinkedIn&#39;s web authorization code flow doesn&#39;t offer PKCE, so the one-time state and the client secret in the token request bind its callback. The built-in endpoints are fixed. Setting <code>VELA_OAUTH_GITLAB_URL</code> or another built-in provider&#39;s URL disables that provider. Only <code>VELA_ENV=testing</code> accepts a loopback HTTP origin, which keeps the vendor&#39;s paths, scope and subject type. For self-managed GitLab, use a named provider as described below.</p>
+<p>The browser shows only configured providers. Choose <strong>Connect</strong> on the security page, confirm the account password and continue to the provider. On the next visit, use the same provider from the sign-in page. HTML callbacks redirect to the account, second-factor challenge or registration form. JSON clients receive the callback status directly.</p>
+<p>For a custom provider, set <code>VELA_OAUTH_CUSTOM_URL</code> to a trusted HTTPS origin without a trailing slash. It must support <code>/authorize</code>, <code>/token</code> and <code>/userinfo</code>, PKCE S256, client credentials in the token request body and JSON bearer token responses. Only <code>VELA_ENV=testing</code> permits a loopback HTTP provider.</p>
+<p>To add named providers, list lowercase identifiers such as <code>campus,partner</code> in <code>VELA_OAUTH_PROVIDERS</code>. Each has a separate trusted origin, client credentials, callback and subject namespace. The following example changes the default endpoint paths and profile field. Supply <code>VELA_OAUTH_CAMPUS_CLIENT_ID</code> and <code>VELA_OAUTH_CAMPUS_CLIENT_SECRET</code> privately.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>export VELA_OAUTH_PROVIDERS=campus
+export VELA_OAUTH_CAMPUS_URL=https://identity.example.org
+export VELA_OAUTH_CAMPUS_AUTHORIZE_PATH=/v2/authorize
+export VELA_OAUTH_CAMPUS_TOKEN_PATH=/v2/oauth/token
+export VELA_OAUTH_CAMPUS_PROFILE_PATH=/profile/me
+export VELA_OAUTH_CAMPUS_SUBJECT=uid
+export VELA_OAUTH_CAMPUS_SCOPE=profile:read</code></pre></div>
+<p>The profile field must hold a stable nonempty ASCII identifier. Never use an email or display name for this field. Paths stay on the configured origin. No client input chooses the host.</p>
+<p>Listing <code>gitlab</code>, <code>discord</code> or <code>linkedin</code> in <code>VELA_OAUTH_PROVIDERS</code> keeps the named configuration in place of the built-in provider. It reads that provider&#39;s URL, path, subject and scope settings, and existing links keep the <code>gitlab:https://gitlab.example.org</code> namespace. Remove the name from the list to use the built-in provider. Built-in identities use a separate namespace, so link the account again.</p>
+<h3 id="existing-accounts" tabindex="-1"><a href="#existing-accounts">Existing accounts</a></h3>
+<ol>
+<li>Sign in to an existing account. Send <code>POST /auth/oauth/{provider}/link</code> with the current password and CSRF token. Navigate the same browser to the returned <code>url</code>. The provider returns to <code>GET /auth/oauth/{provider}/callback</code>. A successful link rotates the cookie. Each account can link one identity per provider.</li>
+<li>To sign in later, obtain a guest cookie and CSRF token. Send <code>POST /auth/oauth/{provider}/start</code>, then navigate to the returned <code>url</code>. The JSON callback returns 200 with a signed-in cookie or 202 requiring the authenticator challenge. Unknown provider identities cannot create accounts or merge by email.</li>
+<li>To remove the link, send <code>POST /auth/oauth/{provider}/unlink</code> with the current browser session, password and CSRF token. This revokes other sessions, personal tokens and pending login challenges. Revoke provider-side consent separately.</li>
+</ol>
+<p>Only the latest authorization attempt in one browser is active. Its state is bound to the session and provider, expires after five minutes and is consumed before exchange. The server uses <a href="https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html">PKCE S256</a> wherever the table lists it, fetches the profile directly and discards access tokens. Exclude callback query strings from proxy logs. The automated tests exercise synthetic loopback providers, including fixtures that mirror the GitLab, Discord and LinkedIn paths and profile shapes. They do not certify live vendor configuration. See <a href="https://laravel.com/rust/docs/social-login">Laravel Rust social login</a>.</p>
+<h3 id="optional-provider-registration" tabindex="-1"><a href="#optional-provider-registration">Optional provider registration</a></h3>
+<p>Registration through a provider is off by default. Enable <code>VELA_OAUTH_REGISTRATION=1</code> alongside open account registration. Visitors choose <strong>Create a new account with…</strong> on <code>/account/register</code>. This is a separate action from signing in. The starter verifies the chosen address independently, even if the provider returns an email claim.</p>
+<ol>
+<li>Send <code>POST /auth/oauth/{provider}/enroll</code> with <code>email</code>, a guest cookie and CSRF proof. Complete the provider flow in that browser.</li>
+<li>A successful callback returns 202 with <code>{&quot;enrollment&quot;:true}</code> and a new guest cookie. Refresh the CSRF token. If both the address and provider identity are unused, a single-use code is queued for the chosen mailbox.</li>
+<li>Within 15 minutes, send <code>POST /auth/oauth/confirm</code> from the same browser with <code>token</code>, a new <code>password</code> and the current CSRF token. Success returns 201, creates the verified account, links the provider and rotates to a signed-in cookie.</li>
+</ol>
+<p>A provider login never merges existing accounts by email. A duplicate registration or a competing signup cannot take over a provider link. Existing users should sign in and link the provider from <strong>Account security</strong>.</p>
+<h2 id="signed-links-and-encrypted-values" tabindex="-1"><a href="#signed-links-and-encrypted-values">Signed links and encrypted values</a></h2>
+<p>Import <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/crypto.vel"><code>crypto</code></a> from a web app. Generate links only after authorizing the requested resource. Validate each incoming link in its handler before serving that resource.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>link = crypto.<span class="call">signedUrl</span>(<span class="string">&quot;/reports/42?format=csv&quot;</span>, <span class="number">300</span>)?</code></pre></div>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">if</span> !crypto.<span class="call">validSignature</span>() { <span class="keyword">return</span> web.<span class="call">error</span>(<span class="number">403</span>, <span class="string">&quot;Invalid or expired link&quot;</span>) }</code></pre></div>
+<p>The absolute URL uses the configured production origin or the validated loopback host. HMAC-SHA256 covers the origin, GET method, exact path, ordered query and expiration. HEAD follows GET. Use a lifetime of one second to 365 days. The complete request target including expiration and signature must fit in 2,048 bytes. Pass an origin-relative path with canonical percent-encoding, unique ASCII query names and no fragments, empty segments, dot segments, <code>expires</code> or <code>signature</code>. Preserve the exact request target through the proxy. Anyone with the link can reuse it until expiration.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>sealed = crypto.<span class="call">encrypt</span>(contact, <span class="string">&quot;profile.contact&quot;</span>)?
+contactAgain = crypto.<span class="call">decrypt</span>(sealed, <span class="string">&quot;profile.contact&quot;</span>)?</code></pre></div>
+<p>Encryption uses <a href="https://doc.libsodium.org/secret-key_cryptography/aead/chacha20-poly1305/xchacha20-poly1305_construction">libsodium XChaCha20-Poly1305</a> with a fresh 24-byte nonce and a separate application subkey. Linux links the system libsodium at build time. The macOS adapter loads <code>/opt/homebrew/opt/libsodium/lib/libsodium.dylib</code> on demand. Missing keys or unavailable encryption return failure. Use a trusted purpose string of 1–256 bytes to bind values to a context, such as a field and owner ID. Text can contain up to 1 MiB of UTF-8. Changing the ciphertext or purpose causes decryption to fail. Encrypted values have no automatic expiration.</p>
+<h2 id="tests" tabindex="-1"><a href="#tests">Tests</a></h2>
+<p>Run <code>python3 -m unittest discover -s packages/vela-web -p &#39;test_auth*.py&#39;</code> from the repository root. Tests use isolated databases, compiled Vela apps and loopback HTTP.</p>
+<p>For two independent native servers with separate local volumes, set <code>VELA_WEB_TEST_SERVERS=1</code> and <code>VELA_TEST_PGBIN</code> to a PostgreSQL 14+ bin directory containing <code>initdb</code>, <code>postgres</code>, <code>psql</code> and <code>pg_isready</code>. Then run <code>python3 packages/vela-web/test_auth_shared.py</code>. The test creates a disposable cluster without TCP listeners. It covers session rotation, permissions, revocation, MFA, outbox failures, concurrent code use, rate limits, a severed connection and denied database access.</p>
+<p>The implementation follows the <a href="https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html">OWASP password storage</a>, <a href="https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html">session management</a> and <a href="https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html">CSRF prevention</a> guidance for password derivation, session renewal and synchronizer tokens.</p>
+
+<nav class="turn" aria-label="Adjacent guides"><a href="database.html">← Models and databases</a><a href="teams.html">Teams starter →</a></nav></main>
+<aside><p>On this page</p><a href="#shared-authentication">Shared authentication</a>
+<a href="#browser-walkthrough">Browser walkthrough</a>
+<a href="#sign-in">Sign in</a>
+<a href="#verify-an-email-or-reset-a-password">Verify an email or reset a password</a>
+<a href="#protect-routes">Protect routes</a>
+<a href="#store-browser-session-values">Store browser session values</a>
+<a href="#personal-tokens">Personal tokens</a>
+<a href="#rotate-the-application-key">Rotate the application key</a>
+<a href="#authenticator-apps">Authenticator apps</a>
+<a href="#provider-sign-in">Provider sign-in</a>
+<a href="#signed-links-and-encrypted-values">Signed links and encrypted values</a>
+<a href="#tests">Tests</a>
+<a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-web/docs/auth.md">View on GitHub ↗</a></aside>
+</div>
+</body></html>

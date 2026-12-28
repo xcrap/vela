@@ -7,10 +7,17 @@
 <meta property="og:title" content="Returning checked values — Vela documentation"><meta property="og:description" content="Learn Vela with examples from the ARM64 compiler and standard library.">
 <meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/vela-card.png">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/vela-card.png">
-<link rel="icon" href="../assets/flame.svg"><link rel="stylesheet" href="../assets/docs.css">
-<script defer src="../assets/docs.js"></script></head>
+<link rel="icon" href="../assets/flame.svg">
+<link rel="stylesheet" href="../assets/docs.css">
+<link rel="stylesheet" href="../assets/docs-nav.css">
+<link rel="stylesheet" href="../assets/doc-search.css">
+<script defer src="../assets/docs.js"></script>
+<script defer src="../assets/docs-nav.js"></script>
+<script defer src="../assets/doc-search.js"></script>
+</head>
 <body><a class="skip" href="#content">Skip to content</a>
-<header><div class="wrap"><a class="logo" href="../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+<header class="docs-header"><div class="wrap">
+<a class="logo" href="../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
 
   <g fill="currentColor" fill-rule="evenodd">
     <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
@@ -19,26 +26,80 @@
     <path  d="M1300.5 256H1378V593H1300.5Z"/>
     <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
   </g>
-</svg></a><a href="./" class="docs">Docs</a>
-<nav aria-label="Main"><a href="../#examples">Examples</a><a href="../#benchmarks">Benchmarks</a><a href="https://github.com/xcrap/vela">GitHub ↗</a></nav></div></header>
-<div class="mobile"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="language.html">Language guide</option><option value="projects.html">Projects and packages</option><option value="bytes.html">Owned buffers</option><option value="vectors.html">Vectors</option><option value="typed-results.html" selected>Typed results</option><option value="callbacks.html">Callbacks</option><option value="network.html">Networking</option><option value="async.html">Async I/O</option><option value="jobs.html">Background jobs</option><option value="native.html">Native adapters</option><option value="linux.html">Linux ARM64</option><option value="tooling.html">Compiler tools</option><option value="bootstrap.html">Bootstrap</option><option value="roadmap.html">Roadmap</option><option value="measurements.html">Benchmark data</option></select></div>
+</svg></a>
+<a class="docs" href="./">Docs</a>
+<nav class="docs-sections" aria-label="Documentation sections"><a href="./" aria-current="location">Language</a><a href="http/">HTTP</a><a href="web/">Web</a></nav>
+<button type="button" class="docs-search" hidden aria-label="Search docs"></button>
+<a class="docs-repo" href="https://github.com/xcrap/vela">GitHub <span aria-hidden="true">↗</span></a>
+<button class="docs-menu" type="button" aria-expanded="false" aria-controls="docs-guides" hidden>
+<svg aria-hidden="true" viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 4h14M2 9h14M2 14h14"/></svg>Guides</button>
+</div></header>
 <div class="wrap layout">
-<nav class="rail" aria-label="Documentation"><p>Essentials</p><a href="./">Get started</a>
+<nav class="rail" id="docs-guides" aria-label="Documentation">
+<details open><summary>Language</summary>
+<p>Essentials</p>
+<a href="./">Get started</a>
 <a href="language.html">Language guide</a>
 <a href="projects.html">Projects and packages</a>
-<p>Language</p><a href="bytes.html">Owned buffers</a>
+<p>Language</p>
+<a href="bytes.html">Owned buffers</a>
 <a href="vectors.html">Vectors</a>
 <a href="typed-results.html" aria-current="page">Typed results</a>
 <a href="callbacks.html">Callbacks</a>
-<p>Runtime</p><a href="network.html">Networking</a>
+<p>Runtime</p>
+<a href="network.html">Networking</a>
 <a href="async.html">Async I/O</a>
 <a href="jobs.html">Background jobs</a>
 <a href="native.html">Native adapters</a>
 <a href="linux.html">Linux ARM64</a>
-<p>Project</p><a href="tooling.html">Compiler tools</a>
+<p>Project</p>
+<a href="tooling.html">Compiler tools</a>
 <a href="bootstrap.html">Bootstrap</a>
 <a href="roadmap.html">Roadmap</a>
-<a href="measurements.html">Benchmark data</a></nav>
+<a href="measurements.html">Benchmark data</a>
+</details>
+<details><summary>HTTP</summary>
+<p>Essentials</p>
+<a href="http/">Get started</a>
+<p>Client</p>
+<a href="http/client.html">HTTP client</a>
+<a href="http/transfers.html">Forms and files</a>
+<p>Server</p>
+<a href="http/server.html">Direct HTTP/1 server</a>
+<a href="http/concurrent.html">Concurrent servers</a>
+<a href="http/content.html">Content and logs</a>
+<p>Connections</p>
+<a href="http/websockets.html">WebSockets</a>
+</details>
+<details><summary>Web</summary>
+<p>Essentials</p>
+<a href="web/">Get started</a>
+<a href="web/linux.html">Linux ARM64</a>
+<a href="web/portable.html">Portable Web</a>
+<a href="web/commands.html">Web CLI</a>
+<p>Application</p>
+<a href="web/development.html">Application setup</a>
+<a href="web/tooling.html">Resources and clients</a>
+<a href="web/providers.html">Providers and services</a>
+<a href="web/registry.html">Install a package</a>
+<a href="web/http.html">HTTP and views</a>
+<a href="web/cors.html">Cross-origin requests</a>
+<a href="web/database.html">Models and databases</a>
+<a href="web/auth.html">Accounts and sessions</a>
+<a href="web/teams.html">Teams starter</a>
+<a href="web/frontend.html">Inertia and SSR</a>
+<p>Services</p>
+<a href="web/services.html">Jobs and workflows</a>
+<a href="web/cloud.html">Cloud storage</a>
+<a href="web/utilities.html">Dates and strings</a>
+<p>Operations</p>
+<a href="web/testing.html">Testing and CI</a>
+<a href="web/logging.html">Logging</a>
+<a href="web/deployment.html">Deployment</a>
+<a href="web/snapshots.html">SQLite recovery</a>
+<a href="web/coverage.html">Platform support</a>
+</details>
+</nav>
 <main id="content"><p class="eyebrow">Vela / 0.6.0-dev</p><h1>Returning checked values</h1>
 <p>A function that can fail declares the type of its successful value with <code>Result&lt;T&gt;</code>. The payload can be a struct, <code>u64</code>, <code>i64</code>, <code>f64</code>, <code>bool</code>, <code>string</code> or an immutable <a href="bytes.html"><code>Blob</code></a>. The existing <code>Result</code> spelling means <code>Result&lt;string&gt;</code>. Errors carry nonempty text.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">import</span> catalog

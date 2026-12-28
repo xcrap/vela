@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Concurrent HTTP servers — Vela HTTP documentation</title>
+<meta name="description" content="Serve HTTPS, HTTP/2 and HTTP/3 with one Vela handler. Configure mutual TLS, reload credentials, track requests and drain connections."><meta name="theme-color" content="#ff581d">
+<link rel="canonical" href="https://xcrap.github.io/vela/docs/http/concurrent.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/http/concurrent.html">
+<meta property="og:title" content="Concurrent HTTP servers — Vela HTTP documentation"><meta property="og:description" content="Serve HTTPS, HTTP/2 and HTTP/3 with one Vela handler. Configure mutual TLS, reload credentials, track requests and drain connections.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/http/card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/http/card.png">
+<link rel="icon" href="../../assets/flame.svg">
+<link rel="stylesheet" href="../../assets/docs.css">
+<link rel="stylesheet" href="../../assets/docs-nav.css">
+<link rel="stylesheet" href="../../assets/doc-search.css">
+<script defer src="../../assets/docs.js"></script>
+<script defer src="../../assets/docs-nav.js"></script>
+<script defer src="../../assets/doc-search.js"></script>
+</head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header class="docs-header"><div class="wrap">
+<a class="logo" href="../../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a>
+<a class="docs" href="../">Docs</a>
+<nav class="docs-sections" aria-label="Documentation sections"><a href="../">Language</a><a href="./" aria-current="location">HTTP</a><a href="../web/">Web</a></nav>
+<button type="button" class="docs-search" hidden aria-label="Search docs"></button>
+<a class="docs-repo" href="https://github.com/xcrap/vela">GitHub <span aria-hidden="true">↗</span></a>
+<button class="docs-menu" type="button" aria-expanded="false" aria-controls="docs-guides" hidden>
+<svg aria-hidden="true" viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 4h14M2 9h14M2 14h14"/></svg>Guides</button>
+</div></header>
+<div class="wrap layout">
+<nav class="rail" id="docs-guides" aria-label="Documentation">
+<details><summary>Language</summary>
+<p>Essentials</p>
+<a href="../">Get started</a>
+<a href="../language.html">Language guide</a>
+<a href="../projects.html">Projects and packages</a>
+<p>Language</p>
+<a href="../bytes.html">Owned buffers</a>
+<a href="../vectors.html">Vectors</a>
+<a href="../typed-results.html">Typed results</a>
+<a href="../callbacks.html">Callbacks</a>
+<p>Runtime</p>
+<a href="../network.html">Networking</a>
+<a href="../async.html">Async I/O</a>
+<a href="../jobs.html">Background jobs</a>
+<a href="../native.html">Native adapters</a>
+<a href="../linux.html">Linux ARM64</a>
+<p>Project</p>
+<a href="../tooling.html">Compiler tools</a>
+<a href="../bootstrap.html">Bootstrap</a>
+<a href="../roadmap.html">Roadmap</a>
+<a href="../measurements.html">Benchmark data</a>
+</details>
+<details open><summary>HTTP</summary>
+<p>Essentials</p>
+<a href="./">Get started</a>
+<p>Client</p>
+<a href="client.html">HTTP client</a>
+<a href="transfers.html">Forms and files</a>
+<p>Server</p>
+<a href="server.html">Direct HTTP/1 server</a>
+<a href="concurrent.html" aria-current="page">Concurrent servers</a>
+<a href="content.html">Content and logs</a>
+<p>Connections</p>
+<a href="websockets.html">WebSockets</a>
+</details>
+<details><summary>Web</summary>
+<p>Essentials</p>
+<a href="../web/">Get started</a>
+<a href="../web/linux.html">Linux ARM64</a>
+<a href="../web/portable.html">Portable Web</a>
+<a href="../web/commands.html">Web CLI</a>
+<p>Application</p>
+<a href="../web/development.html">Application setup</a>
+<a href="../web/tooling.html">Resources and clients</a>
+<a href="../web/providers.html">Providers and services</a>
+<a href="../web/registry.html">Install a package</a>
+<a href="../web/http.html">HTTP and views</a>
+<a href="../web/cors.html">Cross-origin requests</a>
+<a href="../web/database.html">Models and databases</a>
+<a href="../web/auth.html">Accounts and sessions</a>
+<a href="../web/teams.html">Teams starter</a>
+<a href="../web/frontend.html">Inertia and SSR</a>
+<p>Services</p>
+<a href="../web/services.html">Jobs and workflows</a>
+<a href="../web/cloud.html">Cloud storage</a>
+<a href="../web/utilities.html">Dates and strings</a>
+<p>Operations</p>
+<a href="../web/testing.html">Testing and CI</a>
+<a href="../web/logging.html">Logging</a>
+<a href="../web/deployment.html">Deployment</a>
+<a href="../web/snapshots.html">SQLite recovery</a>
+<a href="../web/coverage.html">Platform support</a>
+</details>
+</nav>
+<main id="content"><p class="eyebrow"><a href="../../http/">Vela HTTP</a> / 0.6.0-dev</p><h1>Concurrent HTTP servers</h1>
+<p>Use <code>http.run</code> to dispatch requests to a pool of Vela workers. One handler can serve HTTP/1.1, HTTP/2 and HTTP/3. Start on loopback with plain TCP, then add TLS by changing the listener.</p>
+<h2 id="run-four-handlers"><a href="#run-four-handlers">Run four handlers</a></h2>
+<p>Save this program as <code>parallel.vel</code> in the Vela checkout. It answers <code>GET /</code> and <code>HEAD /</code>. The response body tells you which protocol reached the handler.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
+
+<span class="keyword">fn</span> handle(req: <span class="call">string</span>) -&gt; <span class="call">Result</span> {
+    protocol = http.protocol(req)?
+    <span class="keyword">if</span> http.target(req)? != <span class="string">&quot;/&quot;</span> {
+        <span class="keyword">return</span> http.respond(req, <span class="number">404</span>, <span class="string">&quot;&quot;</span>, <span class="string">&quot;Unknown path\n&quot;</span>)
+    }
+    <span class="keyword">if</span> http.method(req)? != <span class="string">&quot;GET&quot;</span> &amp;&amp; http.method(req)? != <span class="string">&quot;HEAD&quot;</span> {
+        <span class="keyword">return</span> http.respond(req, <span class="number">405</span>, <span class="string">&quot;Allow: GET, HEAD&quot;</span>, <span class="string">&quot;&quot;</span>)
+    }
+    <span class="keyword">return</span> http.respond(req, <span class="number">200</span>, <span class="string">&quot;Content-Type: text/plain&quot;</span>, <span class="string">&quot;Hello over &quot;</span> + protocol + <span class="string">&quot;\n&quot;</span>)
+}
+
+<span class="keyword">fn</span> main() {
+    server = http.listenConcurrent(<span class="string">&quot;&quot;</span>, <span class="number">8080</span>)?
+    http.run(server, <span class="number">4</span>, <span class="number">0</span>, handle)?
+}</code></pre></div>
+<p>Run <code>./vela run parallel.vel</code> from the repository root. The first build needs Cargo and the locked dependencies from the local cache or registry. In a second terminal, try both protocols.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">curl -i --http1.1 http://127.0.0.1:8080/
+curl -i --http2-prior-knowledge http://127.0.0.1:8080/</code></pre></div>
+<p>Expect <code>Hello over HTTP/1.1</code> and <code>Hello over HTTP/2</code>. The second command needs curl with HTTP/2 support. Plain HTTP/2 clients must send the HTTP/2 preface directly. The server does not support switching from HTTP/1.1 via <code>Upgrade: h2c</code>.</p>
+<h2 id="choose-a-listener"><a href="#choose-a-listener">Choose a listener</a></h2>
+<div class="table" tabindex="0"><table><thead>
+<tr>
+<th>Constructor</th>
+<th>Protocols</th>
+<th>How to receive requests</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>http.listenConcurrent(address, port)?</code></td>
+<td>Plain HTTP/1 and HTTP/2 with prior knowledge over TCP</td>
+<td><code>http.run</code></td>
+</tr>
+<tr>
+<td><code>http.listenTls(address, port, chain, key)?</code></td>
+<td>HTTP/1.1 and HTTP/2 over TLS on TCP, HTTP/3 over QUIC on UDP</td>
+<td><code>http.run</code></td>
+</tr>
+<tr>
+<td><a href="./server.html"><code>http.listen(address, port)?</code></a></td>
+<td>Plain HTTP/1 over TCP</td>
+<td><code>http.accept</code> or <code>http.acceptFor</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>An empty address or <code>&quot;localhost&quot;</code> selects <code>127.0.0.1</code>. Use a numeric IPv4 or IPv6 address to choose an interface. Port <code>0</code> selects an available port. Read its decimal text with <code>http.port(server)?</code> before starting the workers. Close an unused listener with <code>http.shutdown(server)?</code>.</p>
+<h2 id="serve-https-and-http3"><a href="#serve-https-and-http3">Serve HTTPS and HTTP/3</a></h2>
+<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/examples/secure.vel">secure example</a> uses the same handler. Its <code>main</code> opens <code>http.listenTls(&quot;&quot;, 18443, arg(1), arg(2))?</code>. Supply a PEM certificate chain valid for <code>localhost</code>, leaf first, and a matching unencrypted PEM private key. Keep the key outside the repository and restrict read access to the service account.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela build packages/vela-http/examples/secure.vel -o .build/secure
+.build/secure /path/to/chain.pem /path/to/key.pem</code></pre></div>
+<p>Use the CA that issued the certificate. Check <code>curl --version</code> for HTTP/2 and HTTP/3 support. The printed greeting lets you verify the negotiated protocol even when curl permits fallback.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">curl --cacert /path/to/ca.pem --http1.1 https://localhost:18443/
+curl --cacert /path/to/ca.pem --http2 https://localhost:18443/
+curl --cacert /path/to/ca.pem --http3-only https://localhost:18443/</code></pre></div>
+<p>The listener checks the credentials and binds <strong>both TCP and UDP on the same port</strong> before returning. If either bind fails, it releases both sockets. Allow UDP on the chosen port for HTTP/3 clients.</p>
+<ul>
+<li>TCP negotiates HTTP/1.1 or HTTP/2 via ALPN with TLS 1.2 or 1.3. QUIC uses TLS 1.3 with <code>h3</code>. Early data is disabled.</li>
+<li>TLS responses over TCP advertise HTTP/3 through <code>Alt-Svc</code> unless your handler sets this field. If a proxy changes the public port, supply the public endpoint or send <code>Alt-Svc: clear</code>.</li>
+</ul>
+<h2 id="client-certificates-and-renewal"><a href="#client-certificates-and-renewal">Client certificates and renewal</a></h2>
+<p>To require mutual TLS, call <code>http.clientCA(server, path)?</code> <strong>before</strong> <code>run</code>.
+Supply a PEM file containing the CA certificates trusted for client
+authentication. The server requires a valid client certificate on both TCP
+and QUIC. The default listener accepts clients without a certificate.</p>
+<p><code>http.clientCertificate(req)?</code> returns the verified leaf certificate as a DER
+<code>Blob</code>, or an empty Blob if there is no client certificate. Use the verified
+certificate for application identity checks. A trusted chain alone does
+not grant access to specific application resources.</p>
+<p>The TLS listener reads credentials at startup. To rotate credentials without
+rebinding, replace the files at the original paths and call
+<code>http.reloadTLS(req)?</code> inside an authorized handler. It rereads the chain,
+key and configured client CA bundle. Both configurations are built before
+publication. A failed reload keeps the last working pair. Existing connections
+and handshakes keep their credentials. Use absolute paths and coordinate file
+replacement with reloads. No automatic file watcher runs.</p>
+<h2 id="write-a-handler"><a href="#write-a-handler">Write a handler</a></h2>
+<p><code>http.run(server, workers, limit, handle)?</code> consumes the listener and blocks
+until shutdown. Use 1 through 32 workers. A nonzero limit counts requests
+admitted to handlers across all connections and protocols. Invalid requests
+rejected before dispatch do not count. Use 0 for an unlimited run. Calling
+<code>http.shutdown(req)?</code> from a handler starts draining the server. Finish the
+current response and return. Protect any endpoint that initiates shutdown.</p>
+<ul>
+<li>Pass a named Vela function of type <code>fn handle(req: string) -&gt; Result</code>.
+A sibling function such as <code>routes.handle</code> also works. The compiler checks
+the signature and shows the callback in <code>vela map</code>. There is no captured
+state. Independent requests, including streams on a single HTTP/2 or HTTP/3
+connection, can run at the same time.</li>
+<li>Use the <a href="server.html#read-a-request">request and response API</a>. Read
+<code>http.protocol(req)?</code> before answering to get <code>HTTP/1.0</code>, <code>HTTP/1.1</code>,
+<code>HTTP/2</code> or <code>HTTP/3</code>. Header names are normalized. The authority is
+available as <code>Host</code>. Keep application checks for permitted hosts, browser
+origins and authorization. By default, Vela buffers the entire body.
+Use <code>http.body(req)?</code> for text and <code>http.bodyBytes(req)?</code> for arbitrary
+bytes. Return a Blob with <code>http.respondBytes(req, 200, &quot;&quot;, data)</code>.
+<code>http.body64</code> and <code>http.respond64</code> also support base64.
+For HEAD, <code>http.headLength(req, status, headers, size)</code> supplies the
+representation length without constructing the body.</li>
+<li>For incremental responses call <code>http.start</code>, then <code>http.chunk</code>,
+<code>http.chunkBytes</code> or <code>http.chunk64</code>, then <code>http.finish</code>. The driver chooses HTTP/1.1 chunk
+framing or HTTP/2 or HTTP/3 data frames. A successful write queues bytes
+for delivery. It cannot confirm receipt by the peer.</li>
+</ul>
+<h2 id="handle-failures-and-cleanup"><a href="#handle-failures-and-cleanup">Handle failures and cleanup</a></h2>
+<ul>
+<li>A handler returning without a response normally produces an empty 500.
+A failed input stream can instead produce a client error. Returning
+<code>failure(...)</code> or propagating an error with <code>?</code> keeps error details private.
+Once a stream starts, returning without <code>finish</code> aborts the transfer.
+A completed reply stands. Use a returned error for request failures.
+<code>fail()</code>, out-of-bounds traps and allocation failures terminate the process.</li>
+<li>Request IDs, cookie sessions, client transfers, direct listeners and
+WebSockets created by a handler belong to that invocation. Complete work
+before returning. The worker releases leftover handles on exit. Files
+and databases remain shared and need application-level coordination.</li>
+<li><a href="websockets.html#hand-off-a-long-lived-connection">WebSocket upgrades</a> work on HTTP/1.1 including WSS.
+A session occupies an HTTP worker unless you transfer it with
+<code>http.wsHandoff(socket, onMessage)?</code> and return. The first handoff starts
+a dedicated callback thread for this server run. It handles up to 1024
+queued and active sockets combined. Each socket still occupies one
+connection slot. A failed transfer leaves the socket with the caller.
+Callbacks share one thread, so keep them brief. Shutdown closes handed-off
+sockets and joins the callback thread. CONNECT tunnels, extended CONNECT
+and HTTP/1.1 Upgrade to cleartext HTTP/2 are unsupported.</li>
+</ul>
+<h2 id="stream-uploads"><a href="#stream-uploads">Stream uploads</a></h2>
+<p>Enable <code>http.streaming(server, true)?</code> before <code>run</code> to receive a request
+after its headers pass validation. This works over HTTP/1, HTTP/2 and
+HTTP/3. A worker can check credentials, reject an upload or process bytes
+before the client finishes sending them. This example counts bytes without
+holding the whole upload in memory.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
+
+<span class="keyword">fn</span> upload(req: <span class="call">string</span>) -&gt; <span class="call">Result</span> {
+    <span class="keyword">if</span> http.method(req)? != <span class="string">&quot;POST&quot;</span> {
+        <span class="keyword">return</span> http.respond(req, <span class="number">405</span>, <span class="string">&quot;Allow: POST&quot;</span>, <span class="string">&quot;&quot;</span>)
+    }
+    count = <span class="number">0</span>
+    reading = <span class="keyword">true</span>
+    <span class="keyword">while</span> reading {
+        piece = http.bodyChunk(req)?
+        <span class="keyword">if</span> piece.len == <span class="number">0</span> {
+            reading = <span class="keyword">false</span>
+        } <span class="keyword">else</span> {
+            count = count + piece.len
+        }
+    }
+    <span class="keyword">return</span> http.respond(req, <span class="number">200</span>, <span class="string">&quot;Content-Type: text/plain&quot;</span>, <span class="call">text</span>(count))
+}
+
+<span class="keyword">fn</span> main() {
+    server = http.listenConcurrent(<span class="string">&quot;&quot;</span>, <span class="number">8080</span>)?
+    http.streaming(server, <span class="keyword">true</span>)?
+    http.maxBody(server, <span class="number">67108864</span>)?
+    http.maxConnections(server, <span class="number">128</span>)?
+    http.readTimeout(server, <span class="number">30000</span>)?
+    http.drainOnSignal(server, <span class="keyword">true</span>)?
+    http.run(server, <span class="number">4</span>, <span class="number">0</span>, upload)?
+}</code></pre></div>
+<p>Save the example as <code>upload.vel</code> and run <code>./vela run upload.vel</code>. In a
+second terminal, <code>curl --data-binary 'Pico' http://127.0.0.1:8080/</code> prints
+<code>4</code>. Press Ctrl-C in the server terminal to start draining.</p>
+<ul>
+<li><code>http.bodyChunk(req)?</code> returns a Blob of at most 64 KiB. An empty Blob
+marks a clean end. Chunk boundaries may split UTF-8 characters and differ
+from the client's writes. Read <code>http.trailers(req)?</code> after EOF.</li>
+<li>Streaming replaces <code>body</code>, <code>bodyBytes</code> and <code>body64</code> for the entire listener.
+Buffered listeners reject <code>bodyChunk</code>. Read each piece before retaining more
+data to let protocol flow control slow the sender.</li>
+<li>A declared length over budget is rejected before dispatch. The reader
+checks actual bytes, final length and trailers as they arrive. A read
+failure is terminal. Propagate it with <code>?</code> for an empty 400, 408, 413 or
+431 as appropriate. Delay committing uploads until clean EOF.</li>
+<li>You can alternate <code>http.bodyChunk</code> reads with <code>http.chunkBytes</code> writes
+after <code>http.start</code>. If a body read fails after the response starts,
+Vela aborts the response. A reply started before the input ends closes
+the HTTP/1 connection after that reply. HTTP/2 and HTTP/3 isolate streams.</li>
+<li>Streaming reserves a worker while the upload is active. Set explicit
+deadlines and byte limits for your expected traffic. The read deadline
+covers the entire body, including queueing and application processing
+between reads. Individual chunks do not reset it. A streaming request
+counts toward the <code>run</code> limit at dispatch, even if a later read fails.</li>
+</ul>
+<h3 id="waiting-for-an-upload"><a href="#waiting-for-an-upload">Waiting for an upload</a></h3>
+<p>With <code>Expect: 100-continue</code>, a client can wait for the server to check the headers, declared length and available capacity before sending the body. HTTP/1.1, HTTP/2 and HTTP/3 support this handshake. On HTTP/2 the interim response leaves the stream open for the upload and final reply. Other streams can proceed while the client waits. HTTP/1.0 ignores the expectation.</p>
+<p>Try the upload example with a curl build that supports HTTP/2. Look for <code>HTTP/2 100</code>, then <code>HTTP/2 200</code> and the byte count <code>4</code>.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">curl -i --http2-prior-knowledge -H 'Expect: 100-continue' \
+  --data-binary 'Pico' http://127.0.0.1:8080/</code></pre></div>
+<p>An oversized declared body receives 413, an unsupported or repeated expectation receives 417, and a request rejected for lack of capacity receives 503. These responses skip the interim 100. A 100 permits the transfer to start. Handlers should still check the body through EOF before committing an upload.</p>
+<h2 id="observe-a-running-server"><a href="#observe-a-running-server">Observe a running server</a></h2>
+<p><code>http.peer(req)?</code> returns the socket peer's numeric IP without a port. A
+reverse proxy is the peer when it terminates the client connection. Forwarded
+headers never replace the socket address. <code>http.trace(req)?</code> returns an
+opaque process-local identifier for correlating log entries. Both calls and
+<code>http.metrics(req)?</code> remain available until the handler returns, including
+after sending a response. Capture <code>http.access(req)?</code> before responding if
+you also need the method, path and protocol for <code>http.logAccess</code>.</p>
+<p><code>http.metrics(req)?</code> returns a JSON snapshot for this server run. Protect
+metrics routes with your usual administrative access checks.</p>
+<div class="table" tabindex="0"><table><thead>
+<tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>connections</code></td>
+<td>TCP and QUIC connections currently holding a slot</td>
+</tr>
+<tr>
+<td><code>active</code></td>
+<td>Workers currently assigned to handlers</td>
+</tr>
+<tr>
+<td><code>accepted</code></td>
+<td>Connections admitted, including handshakes</td>
+</tr>
+<tr>
+<td><code>requests</code></td>
+<td>Handler invocations, including the current request</td>
+</tr>
+<tr>
+<td><code>rejected</code></td>
+<td>Observed admission, parsing, handshake and input failures</td>
+</tr>
+<tr>
+<td><code>timeouts</code></td>
+<td>Observed handshake, input and response timeouts</td>
+</tr>
+<tr>
+<td><code>errors</code></td>
+<td>Handler 5xx replies and observed response write failures</td>
+</tr>
+</tbody>
+</table></div>
+<p>The first two fields are gauges. The remaining fields accumulate until
+<code>run</code> exits. Failure categories can overlap. A protocol library can close
+a malformed connection before reporting a request to the server.</p>
+<h2 id="stop-accepting-requests"><a href="#stop-accepting-requests">Stop accepting requests</a></h2>
+<p>Inside an authorized handler, use <code>http.shutdown(req)?</code>, send the reply and return. To drain on SIGINT or SIGTERM instead, set <code>http.drainOnSignal(server, true)?</code> before starting the listener. <code>http.drainTimeout(server, ms)?</code> limits how long network operations may continue. A running Vela handler must still return.</p>
+<h2 id="capacity-and-deadlines"><a href="#capacity-and-deadlines">Capacity and deadlines</a></h2>
+<p>Apply listener settings before <code>http.run</code>. Each returns a <code>Result</code>. Invalid
+values leave the previous setting in place. All timeouts use milliseconds
+from 1 through 2,147,483,647.</p>
+<div class="table" tabindex="0"><table><thead>
+<tr>
+<th>Setting</th>
+<th>Default</th>
+<th>Scope</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>http.maxConnections(server, n)</code></td>
+<td>64</td>
+<td>1–4096 combined TCP and QUIC connections</td>
+</tr>
+<tr>
+<td><code>http.maxStreams(server, n)</code></td>
+<td>32 for HTTP/2, 16 for HTTP/3</td>
+<td>1–16 concurrent request streams per connection, for both protocols</td>
+</tr>
+<tr>
+<td><code>http.maxHeaders(server, bytes)</code></td>
+<td>8192</td>
+<td>512–65536 bytes per incoming header or trailer section, with protocol-specific accounting</td>
+</tr>
+<tr>
+<td><code>http.maxBody(server, bytes)</code></td>
+<td>16 MiB</td>
+<td>1 byte to 16 MiB buffered or 1 TiB streamed</td>
+</tr>
+<tr>
+<td><code>http.readTimeout(server, ms)</code></td>
+<td>5000</td>
+<td>Handshake, initial protocol reads and whole body, per phase</td>
+</tr>
+<tr>
+<td><code>http.writeTimeout(server, ms)</code></td>
+<td>10000</td>
+<td>Stalled network write or enqueue</td>
+</tr>
+<tr>
+<td><code>http.idleTimeout(server, ms)</code></td>
+<td>30000</td>
+<td>TCP inactivity and advertised QUIC idle timeout</td>
+</tr>
+<tr>
+<td><code>http.drainTimeout(server, ms)</code></td>
+<td>10000</td>
+<td>Network shutdown deadline</td>
+</tr>
+<tr>
+<td><code>http.drainOnSignal(server, enabled)</code></td>
+<td>false</td>
+<td>Drain on SIGTERM and SIGINT</td>
+</tr>
+</tbody>
+</table></div>
+<p>Enable streaming before raising the body limit above 16 MiB. Lower it again
+before returning to buffered reads.</p>
+<p><code>http.maxStreams(server, 8)?</code> advertises eight concurrent streams to HTTP/2 clients and allows eight bidirectional request streams per QUIC connection. It leaves HTTP/1 connections and the shared worker queue unchanged. The direct HTTP/1 listener rejects this setting. Omit it to keep the separate protocol defaults.</p>
+<p>For settings read from a configuration file, use <code>http.configure(server, "maxStreams", "8")?</code>. Numeric values use decimal digits and boolean switches use <code>0</code> or <code>1</code>.</p>
+<p>The following bounds apply independently of listener settings.</p>
+<div class="table" tabindex="0"><table><thead>
+<tr>
+<th>Resource</th>
+<th>Bound</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Concurrent listeners waiting for <code>run</code></td>
+<td>8</td>
+</tr>
+<tr>
+<td>Requests reading bodies, waiting for a worker or in a handler</td>
+<td>Twice the worker count, minimum 4 and maximum 32</td>
+</tr>
+<tr>
+<td>Request fields including trailers, custom response fields</td>
+<td>100 each</td>
+</tr>
+<tr>
+<td>Custom response headers</td>
+<td>8192 bytes</td>
+</tr>
+<tr>
+<td>Fixed reply or individual response chunk</td>
+<td>16 MiB each</td>
+</tr>
+<tr>
+<td>Response queue per stream</td>
+<td>Two 64 KiB pieces</td>
+</tr>
+</tbody>
+</table></div>
+<p>When request slots fill, the server can reply 503 before invoking the handler.
+HTTP/2 and QUIC also enforce their own flow control. With signal handling
+enabled, <code>run</code> temporarily installs process-wide handlers for SIGINT and
+SIGTERM and restores the previous dispositions on exit. Only one server can
+own them at a time.</p>
+<p>Shutdown stops new work and allows protocol drivers to drain. A drain
+timeout returns an error. Vela code runs on native threads and must return
+cooperatively. A handler stuck in application code or blocking I/O can keep
+<code>run</code> waiting past the network deadline. Apply timeouts to external calls.</p>
+<h2 id="build-and-test"><a href="#build-and-test">Build and test</a></h2>
+<p><code>./vela build</code> and <code>./vela run</code> use Cargo for programs containing these
+concurrent server calls. Cargo builds the <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/transport/Cargo.toml">locked transport</a>
+with Rustls, AWS-LC, Tokio, Hyper, h2, Quinn and h3. The first build needs the
+locked sources from the Cargo cache or registry. The transport is linked
+into the executable. Existing clients, direct HTTP/1 servers, <code>check</code>, <code>map</code>
+and <code>asm</code> do not invoke Cargo. Outgoing requests still use system libcurl.</p>
+<p>If you set <code>VELA_LINUX_HTTP_ARCHIVE</code> or link a prebuilt archive manually, rebuild it from the same checkout as the compiler. Concurrent servers now link against the <code>vx_http_run_policy_v2</code> entry point.</p>
+<p>On <a href="../linux.html">GNU Linux ARM64</a>, install Cargo, libcurl and OpenSSL
+development packages. Linux uses system libcrypto for the WebSocket handshake.
+For cross-builds supply an ARM64 sysroot and the Linux Rust target. Test locally
+with <code>python3 packages/vela-http/tests/modern.py</code> and
+<code>python3 packages/vela-http/tests/concurrent_ops.py</code>. The tests use loopback,
+temporary credentials and a curl CLI with HTTP/2 and optionally HTTP/3.
+With curl versions lacking <code>--parallel-max-host</code>, the test compiles a
+<a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/tests/multiplex.c">small client</a> against libcurl 8.2 or newer. Both paths
+cap each host at one connection, compare the two connection IDs and check
+the negotiated protocol, response status and bodies. Two handlers signal each
+other through a FIFO so they must overlap.</p>
+<p>For manual assembly linking on Apple Silicon, use the same archive and
+frameworks as the compiler. Transport programs keep Vela functions other
+than <code>main</code> local to the assembly unit to avoid overriding native imports.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela asm packages/vela-http/examples/secure.vel -o .build/secure.s
+MACOSX_DEPLOYMENT_TARGET=&quot;${MACOSX_DEPLOYMENT_TARGET:-14.0}&quot; cargo build \
+  --locked --release --manifest-path packages/vela-http/transport/Cargo.toml \
+  --target-dir .build/http-transport
+clang -arch arm64 .build/secure.s .build/http-transport/release/libvela_http_transport.a \
+  -framework Security -framework CoreFoundation -Wl,-dead_strip -o .build/secure</code></pre></div>
+
+<nav class="turn" aria-label="Adjacent guides"><a href="server.html">← Direct HTTP/1 server</a><a href="content.html">Content and logs →</a></nav></main>
+<aside><p>On this page</p><a href="#run-four-handlers">Run four handlers</a>
+<a href="#choose-a-listener">Choose a listener</a>
+<a href="#serve-https-and-http3">Serve HTTPS and HTTP/3</a>
+<a href="#client-certificates-and-renewal">Client certificates and renewal</a>
+<a href="#write-a-handler">Write a handler</a>
+<a href="#handle-failures-and-cleanup">Handle failures and cleanup</a>
+<a href="#stream-uploads">Stream uploads</a>
+<a href="#observe-a-running-server">Observe a running server</a>
+<a href="#stop-accepting-requests">Stop accepting requests</a>
+<a href="#capacity-and-deadlines">Capacity and deadlines</a>
+<a href="#build-and-test">Build and test</a>
+<a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-http/CONCURRENT.md">View on GitHub ↗</a></aside>
+</div></body></html>

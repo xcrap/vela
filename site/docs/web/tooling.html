@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>From a resource to a client — Vela Web documentation</title>
+<meta name="description" content="Generate a resource, inspect requests, build searchable API docs and use Vela and JavaScript clients."><meta name="theme-color" content="#ff581d">
+<link rel="canonical" href="https://xcrap.github.io/vela/docs/web/tooling.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/web/tooling.html">
+<meta property="og:title" content="From a resource to a client — Vela Web documentation"><meta property="og:description" content="Generate a resource, inspect requests, build searchable API docs and use Vela and JavaScript clients.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/web/card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/web/card.png">
+<link rel="icon" href="../../assets/flame.svg">
+<link rel="stylesheet" href="../../assets/docs.css">
+<link rel="stylesheet" href="../../assets/docs-nav.css">
+<link rel="stylesheet" href="../../assets/doc-search.css">
+<script defer src="../../assets/docs.js"></script>
+<script defer src="../../assets/docs-nav.js"></script>
+<script defer src="../../assets/doc-search.js"></script>
+</head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header class="docs-header"><div class="wrap">
+<a class="logo" href="../../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a>
+<a class="docs" href="../">Docs</a>
+<nav class="docs-sections" aria-label="Documentation sections"><a href="../">Language</a><a href="../http/">HTTP</a><a href="./" aria-current="location">Web</a></nav>
+<button type="button" class="docs-search" hidden aria-label="Search docs"></button>
+<a class="docs-repo" href="https://github.com/xcrap/vela">GitHub <span aria-hidden="true">↗</span></a>
+<button class="docs-menu" type="button" aria-expanded="false" aria-controls="docs-guides" hidden>
+<svg aria-hidden="true" viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 4h14M2 9h14M2 14h14"/></svg>Guides</button>
+</div></header>
+<div class="wrap layout">
+<nav class="rail" id="docs-guides" aria-label="Documentation">
+<details><summary>Language</summary>
+<p>Essentials</p>
+<a href="../">Get started</a>
+<a href="../language.html">Language guide</a>
+<a href="../projects.html">Projects and packages</a>
+<p>Language</p>
+<a href="../bytes.html">Owned buffers</a>
+<a href="../vectors.html">Vectors</a>
+<a href="../typed-results.html">Typed results</a>
+<a href="../callbacks.html">Callbacks</a>
+<p>Runtime</p>
+<a href="../network.html">Networking</a>
+<a href="../async.html">Async I/O</a>
+<a href="../jobs.html">Background jobs</a>
+<a href="../native.html">Native adapters</a>
+<a href="../linux.html">Linux ARM64</a>
+<p>Project</p>
+<a href="../tooling.html">Compiler tools</a>
+<a href="../bootstrap.html">Bootstrap</a>
+<a href="../roadmap.html">Roadmap</a>
+<a href="../measurements.html">Benchmark data</a>
+</details>
+<details><summary>HTTP</summary>
+<p>Essentials</p>
+<a href="../http/">Get started</a>
+<p>Client</p>
+<a href="../http/client.html">HTTP client</a>
+<a href="../http/transfers.html">Forms and files</a>
+<p>Server</p>
+<a href="../http/server.html">Direct HTTP/1 server</a>
+<a href="../http/concurrent.html">Concurrent servers</a>
+<a href="../http/content.html">Content and logs</a>
+<p>Connections</p>
+<a href="../http/websockets.html">WebSockets</a>
+</details>
+<details open><summary>Web</summary>
+<p>Essentials</p>
+<a href="./">Get started</a>
+<a href="linux.html">Linux ARM64</a>
+<a href="portable.html">Portable Web</a>
+<a href="commands.html">Web CLI</a>
+<p>Application</p>
+<a href="development.html">Application setup</a>
+<a href="tooling.html" aria-current="page">Resources and clients</a>
+<a href="providers.html">Providers and services</a>
+<a href="registry.html">Install a package</a>
+<a href="http.html">HTTP and views</a>
+<a href="cors.html">Cross-origin requests</a>
+<a href="database.html">Models and databases</a>
+<a href="auth.html">Accounts and sessions</a>
+<a href="teams.html">Teams starter</a>
+<a href="frontend.html">Inertia and SSR</a>
+<p>Services</p>
+<a href="services.html">Jobs and workflows</a>
+<a href="cloud.html">Cloud storage</a>
+<a href="utilities.html">Dates and strings</a>
+<p>Operations</p>
+<a href="testing.html">Testing and CI</a>
+<a href="logging.html">Logging</a>
+<a href="deployment.html">Deployment</a>
+<a href="snapshots.html">SQLite recovery</a>
+<a href="coverage.html">Platform support</a>
+</details>
+</nav>
+<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.6.0-dev</p><h1>From a resource to a client</h1>
+<p>These commands start from the workspace root on Apple Silicon or <a href="linux.html">Linux ARM64</a>. The API generators also work with <a href="portable.html">portable applications</a>. The resource generator uses the full framework.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>app=.build/catalog
+./vela web new &quot;$app&quot; --typed
+./vela web make:resource &quot;$app&quot; books
+./vela web routes &quot;$app&quot;
+./vela web migrate &quot;$app&quot;
+./vela web test &quot;$app&quot;
+./vela web dev &quot;$app&quot; --inspect</code></pre></div>
+<h2 id="inspect-a-request" tabindex="-1"><a href="#inspect-a-request">Inspect a request</a></h2>
+<p>Open the notebook, visit <code>/api/notes</code> and open the inspector at <code>http://127.0.0.1:8000/__vela</code>. Refresh to inspect the latest 50 completed requests. The page shows the registered route pattern, status, elapsed time, ORM query counts, possible repeated queries, last log label, worker failure status and local job counts. The JSON view at <code>http://127.0.0.1:8000/__vela?format=json</code> reads the same snapshot. A restart clears the in-memory history. Query counters measure ORM operations. Direct SQLite statements and native adapter internals are excluded. A killed worker can lose its final counters.</p>
+<p><code>serve --inspect</code> and <code>dev --inspect</code> set the log level to <code>info</code> unless configured. Use synthetic data and trusted local clients. Request bodies, query values, SQL bindings and account identifiers are omitted. Use static pattern names and log labels. Schema names and failure labels can reveal application internals. Production disables this route. For automated checks use <a href="testing.html">route coverage</a>.</p>
+<figure class="example"><a href="../../web/docs/inspector.png"><img width="1080" height="800" loading="lazy" src="../../web/docs/inspector.png" alt="The request inspector shows matched routes, status codes and ORM query counts."></a><figcaption>The request inspector shows matched routes, status codes and ORM query counts.</figcaption></figure><h2 id="edit-a-resource" tabindex="-1"><a href="#edit-a-resource">Edit a resource</a></h2>
+<p><code>make:resource</code> adds a SQLite migration, <code>books_resource.vel</code>, a registration in <code>resources.vel</code> and operation descriptions in <code>config/openapi.json</code>. Keep <code>config/resources.json</code> and the registry together. Put controller changes in the resource module. The generator compiles the current app and checks the registered routes for conflicts before publishing new files. It also refuses a customized registry. Review the SQL before migrating. For external model storage create an equivalent table on that server too.</p>
+<ul>
+<li><code>GET /api/books</code> lists up to 50 records. <code>POST /api/books</code> accepts a JSON string field named <code>title</code>. A valid title contains one nonempty line of up to 120 UTF-8 bytes.</li>
+<li><code>GET /api/books/{id}</code> returns one record. <code>PUT</code> and <code>PATCH</code> accept a new title. <code>DELETE</code> removes that record. Successful changes to an existing item return 204.</li>
+<li>Every endpoint requires <code>books.manage</code>. Grant the permission to a synthetic user as described in <a href="auth.html#protect-routes">Protect routes</a>, then sign in again. Include a CSRF token for session writes. A bearer token also needs the permission in its scope. Add record ownership constraints to <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/records.vel">the generated behavior</a> before storing private data.</li>
+</ul>
+<h3 id="checked-route-handlers" tabindex="-1"><a href="#checked-route-handlers">Checked route handlers</a></h3>
+<p>For an extra route, replace the last return in <code>dispatch</code> in <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/main.vel">main.vel</a> with this block. It uses a <a href="../callbacks.html#scoped-captures">scoped callback</a>.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>group = routes.<span class="call">start</span>(request, r)
+prefix = <span class="string">&quot;Welcome, &quot;</span>
+group = routes.<span class="call">get</span>(group, <span class="string">&quot;/welcome/{name}&quot;</span>, <span class="keyword">fn</span>[prefix](action) {
+    name = routes.<span class="call">param</span>(action, <span class="string">&quot;name&quot;</span>)
+    <span class="keyword">return</span> web.<span class="call">html</span>(<span class="number">200</span>, <span class="string">&quot;&lt;h1&gt;&quot;</span> + <span class="call">escapeHtml</span>(prefix + name) + <span class="string">&quot;&lt;/h1&gt;&quot;</span>)
+})
+<span class="keyword">return</span> routes.<span class="call">finish</span>(resources.<span class="call">register</span>(group))</code></pre></div>
+<p>Use <code>routes.get</code>, <code>post</code>, <code>put</code>, <code>patch</code>, <code>delete</code> or <code>options</code>. For an explicit method use <code>routes.bind(group, &quot;PATCH&quot;, path, handler)</code>. A named handler takes a <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/routes.vel">routes.Action</a> and returns <code>web.Response</code>. The action contains the method, decoded path, body, parameter object and configured ORM connection. It is constructed on a match. Inspection lists routes without running handlers. Explicit captures last through the synchronous call only.</p>
+<p>Use <code>routes.group(group, &quot;/teams/{team}&quot;, visitors)</code> to add a common prefix. Define <code>visitors</code> as a named function taking and returning <code>routes.Group</code>. It can register <code>routes.get(group, &quot;/visitors/{id}&quot;, show)</code> or more groups. The final path is <code>/teams/{team}/visitors/{id}</code> and the handler receives both parameters. The parent prefix is restored after the registration call. Keep GET and DELETE authorization checks in separate handlers when permissions differ.</p>
+<h2 id="generate-the-reference-and-clients" tabindex="-1"><a href="#generate-the-reference-and-clients">Generate the reference and clients</a></h2>
+<p>In a second terminal, set <code>app=.build/catalog</code>. Choose fresh output filenames.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web openapi &quot;$app&quot; -o .build/contract.json
+./vela web api:docs &quot;$app&quot; -o .build/reference.html
+./vela web api:client &quot;$app&quot; -o .build/api.vel
+./vela web api:client &quot;$app&quot; -o .build/api.mjs</code></pre></div>
+<p>Open the HTML file locally, select a method or search by name, and expand a row to inspect the operation. The page is self-contained and sends no application requests. The exported inventory includes private endpoints. Review it before sharing.</p>
+<p>Both generated modules use <code>call_</code> followed by the operation ID. Use identifier-like names. Vela functions return <code>Result&lt;http.Request&gt;</code> so callers can add headers before sending. Path parameters are a JSON object of strings. Write operations accept a JSON document. A client of the public notebook can put this in <code>.build/reader.vel</code> next to <code>api.vel</code> and run <code>./vela run .build/reader.vel</code>.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> api
+<span class="keyword">import</span> http
+
+<span class="keyword">fn</span> <span class="call">main</span>() {
+    request = api.<span class="call">call_notesIndex</span>(<span class="string">&quot;http://127.0.0.1:8000&quot;</span>, <span class="string">&quot;{}&quot;</span>)?
+    response = http.<span class="call">response</span>(http.<span class="call">send</span>(request)?)
+    <span class="call">print</span>(response.status)
+    <span class="call">print</span>(response.body)
+}</code></pre></div>
+<p>The browser module returns the same-origin Fetch response. For example, <code>await api.call_books_show({params: {id: 7}})</code> requests a record. Supply <code>headers</code>, <code>query</code>, <code>body</code> and an abort <code>signal</code> as needed. Clients check path segments. The caller still handles credentials, CSRF, HTTP errors and decoding. Generated functions do not infer domain record types from unannotated handlers.</p>
+<h2 id="refresh-an-existing-application" tabindex="-1"><a href="#refresh-an-existing-application">Refresh an existing application</a></h2>
+<p>A fresh scaffold records the base file hashes and typed mode in <code>.vela-web.lock</code>. Keep it under version control. Teams, frontend files, generated modules and your local edits belong to the app. Preview a newer toolchain&#39;s base template with <code>./vela web upgrade &quot;$app&quot;</code>. Apply a reviewed change with <code>./vela web upgrade &quot;$app&quot; --apply</code>.</p>
+<p>The updater only changes files whose upstream version changed and whose local copy still matches its baseline. It can add new files and retains obsolete files for manual review. Concurrent application and upstream edits stop the plan. Review the clean scaffold against your own code, integrate changes explicitly and keep existing numbered migrations intact. A project predating the lock requires a manual comparison. Rerun tests and inspect migrations after an update. Local provider versions and file hashes have a <a href="providers.html">separate lock</a>.</p>
+
+<nav class="turn" aria-label="Adjacent guides"><a href="development.html">← Application setup</a><a href="providers.html">Providers and services →</a></nav></main>
+<aside><p>On this page</p><a href="#inspect-a-request">Inspect a request</a>
+<a href="#edit-a-resource">Edit a resource</a>
+<a href="#generate-the-reference-and-clients">Generate the reference and clients</a>
+<a href="#refresh-an-existing-application">Refresh an existing application</a>
+<a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-web/docs/tooling.md">View on GitHub ↗</a></aside>
+</div>
+</body></html>

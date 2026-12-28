@@ -15,7 +15,6 @@ header .wrap{height:80px;font-size:16px;font-weight:530;letter-spacing:-.025em}
 .logo svg{display:block;width:101px;height:auto}
 .docs{line-height:1.55;border-left:1px solid #13121070;padding-left:19px;margin-left:19px}
 header nav{margin-left:auto;gap:clamp(16px,2.4vw,48px)}
-.mobile{display:none}
 .layout{display:grid;grid-template-columns:16% minmax(0,1fr) 16%;column-gap:5.7%;align-items:start}
 .rail,aside{position:sticky;top:80px;max-height:calc(100svh - 80px);overflow:auto;scrollbar-width:thin;padding:50px 5px 48px;margin-left:-5px}
 .rail p,aside p,.eyebrow,.caption{font:400 12px/1.5 var(--mono);letter-spacing:.065em;text-transform:uppercase;margin:0 0 11px;color:#68635e}
@@ -68,8 +67,6 @@ th{font-weight:570;border-color:var(--ink);white-space:nowrap}
  .docs{margin-left:12px;padding-left:12px}
  header nav a:not(:last-child),.rail{display:none}
  .layout{display:block}
- .mobile{display:block;background:#fffcf8;border-bottom:1px solid var(--line);position:sticky;top:65px;z-index:1}
- select{display:block;border:0;border-radius:0;margin-inline:auto;width:90%;height:48px;background:transparent;font-size:16px;letter-spacing:-.023em;font-weight:540}
  main{padding-block:36px 62px;font-size:16px}
  .eyebrow{margin-bottom:15px;font-size:11px}
  h1{font-size:clamp(38px,11vw,65px);margin-bottom:20px}
@@ -80,3 +77,20 @@ th{font-weight:570;border-color:var(--ink);white-space:nowrap}
 }
 
 @media (prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
+
+/* Shared article styles for package guides. */
+[hidden]{display:none!important}
+main .eyebrow a{color:inherit!important;text-decoration:none!important}
+main .eyebrow a:hover{text-decoration:underline!important}
+main h3 a{color:inherit!important;text-decoration:none!important}
+main h3 a:hover{color:var(--link)!important}
+main ol{padding-left:1.35em}
+main td code{overflow-wrap:anywhere}
+main .table{overscroll-behavior-x:contain}
+main pre{overscroll-behavior-x:contain}
+.rail,aside{overscroll-behavior:contain}
+.example{margin:28px 0}
+.example img{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:8px}
+.example figcaption{font-size:.875em;margin-top:8px;color:#625b53}
+.example a{display:block}
+main h2[tabindex="-1"]:focus,main h3[tabindex="-1"]:focus{outline-offset:4px}

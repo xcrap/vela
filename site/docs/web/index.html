@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Get started — Vela Web documentation</title>
+<meta name="description" content="Install Vela Web, run the SQLite notebook and test your first route."><meta name="theme-color" content="#ff581d">
+<link rel="canonical" href="https://xcrap.github.io/vela/docs/web/"><meta property="og:url" content="https://xcrap.github.io/vela/docs/web/">
+<meta property="og:title" content="Get started — Vela Web documentation"><meta property="og:description" content="Install Vela Web, run the SQLite notebook and test your first route.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/web/card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/web/card.png">
+<link rel="icon" href="../../assets/flame.svg">
+<link rel="stylesheet" href="../../assets/docs.css">
+<link rel="stylesheet" href="../../assets/docs-nav.css">
+<link rel="stylesheet" href="../../assets/doc-search.css">
+<script defer src="../../assets/docs.js"></script>
+<script defer src="../../assets/docs-nav.js"></script>
+<script defer src="../../assets/doc-search.js"></script>
+</head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header class="docs-header"><div class="wrap">
+<a class="logo" href="../../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a>
+<a class="docs" href="../">Docs</a>
+<nav class="docs-sections" aria-label="Documentation sections"><a href="../">Language</a><a href="../http/">HTTP</a><a href="./" aria-current="location">Web</a></nav>
+<button type="button" class="docs-search" hidden aria-label="Search docs"></button>
+<a class="docs-repo" href="https://github.com/xcrap/vela">GitHub <span aria-hidden="true">↗</span></a>
+<button class="docs-menu" type="button" aria-expanded="false" aria-controls="docs-guides" hidden>
+<svg aria-hidden="true" viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 4h14M2 9h14M2 14h14"/></svg>Guides</button>
+</div></header>
+<div class="wrap layout">
+<nav class="rail" id="docs-guides" aria-label="Documentation">
+<details><summary>Language</summary>
+<p>Essentials</p>
+<a href="../">Get started</a>
+<a href="../language.html">Language guide</a>
+<a href="../projects.html">Projects and packages</a>
+<p>Language</p>
+<a href="../bytes.html">Owned buffers</a>
+<a href="../vectors.html">Vectors</a>
+<a href="../typed-results.html">Typed results</a>
+<a href="../callbacks.html">Callbacks</a>
+<p>Runtime</p>
+<a href="../network.html">Networking</a>
+<a href="../async.html">Async I/O</a>
+<a href="../jobs.html">Background jobs</a>
+<a href="../native.html">Native adapters</a>
+<a href="../linux.html">Linux ARM64</a>
+<p>Project</p>
+<a href="../tooling.html">Compiler tools</a>
+<a href="../bootstrap.html">Bootstrap</a>
+<a href="../roadmap.html">Roadmap</a>
+<a href="../measurements.html">Benchmark data</a>
+</details>
+<details><summary>HTTP</summary>
+<p>Essentials</p>
+<a href="../http/">Get started</a>
+<p>Client</p>
+<a href="../http/client.html">HTTP client</a>
+<a href="../http/transfers.html">Forms and files</a>
+<p>Server</p>
+<a href="../http/server.html">Direct HTTP/1 server</a>
+<a href="../http/concurrent.html">Concurrent servers</a>
+<a href="../http/content.html">Content and logs</a>
+<p>Connections</p>
+<a href="../http/websockets.html">WebSockets</a>
+</details>
+<details open><summary>Web</summary>
+<p>Essentials</p>
+<a href="./" aria-current="page">Get started</a>
+<a href="linux.html">Linux ARM64</a>
+<a href="portable.html">Portable Web</a>
+<a href="commands.html">Web CLI</a>
+<p>Application</p>
+<a href="development.html">Application setup</a>
+<a href="tooling.html">Resources and clients</a>
+<a href="providers.html">Providers and services</a>
+<a href="registry.html">Install a package</a>
+<a href="http.html">HTTP and views</a>
+<a href="cors.html">Cross-origin requests</a>
+<a href="database.html">Models and databases</a>
+<a href="auth.html">Accounts and sessions</a>
+<a href="teams.html">Teams starter</a>
+<a href="frontend.html">Inertia and SSR</a>
+<p>Services</p>
+<a href="services.html">Jobs and workflows</a>
+<a href="cloud.html">Cloud storage</a>
+<a href="utilities.html">Dates and strings</a>
+<p>Operations</p>
+<a href="testing.html">Testing and CI</a>
+<a href="logging.html">Logging</a>
+<a href="deployment.html">Deployment</a>
+<a href="snapshots.html">SQLite recovery</a>
+<a href="coverage.html">Platform support</a>
+</details>
+</nav>
+<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.6.0-dev</p><h1>Get started</h1>
+<p>Run a notebook, add your own route and test it over HTTP. Vela Web keeps the router, controllers, models and views in editable <code>.vel</code> files.</p>
+<h2 id="choose-a-starter" tabindex="-1"><a href="#choose-a-starter">Choose a starter</a></h2>
+<p>All three starters run on <strong>macOS on Apple Silicon</strong> and <strong><a href="linux.html">GNU/Linux ARM64</a></strong>. The <a href="portable.html">portable notebook</a> and <a href="portable.html#concurrent-starter">concurrent starter</a> use fewer native libraries.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Starter</th>
+<th scope="col">Use it for</th>
+<th scope="col">Server</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Framework</td>
+<td>Accounts, files, views, jobs and releases</td>
+<td>Native supervisor and isolated workers</td>
+</tr>
+<tr>
+<td>Portable</td>
+<td>Learning MVC with SQLite</td>
+<td>Loopback Python server and compiled handlers, with an optional <a href="portable.html#native-process-pool">native pool</a></td>
+</tr>
+<tr>
+<td>Concurrent</td>
+<td>Handling simultaneous requests</td>
+<td>Vela <code>http.run</code> dispatches to isolated application processes</td>
+</tr>
+</tbody></table></div>
+<h2 id="install-and-run" tabindex="-1"><a href="#install-and-run">Install and run</a></h2>
+<p>On Apple Silicon, install Rust, the Xcode Command Line Tools and Python 3.9 or later. On Linux, clone the repository first and follow the <a href="linux.html">native installation guide</a> before running the Web commands. The first run builds the compiler. This walkthrough uses the full framework and the system SQLite library.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>git clone https://github.com/xcrap/vela.git
+cd vela
+./vela web --framework new notes
+./vela web test notes
+./vela web migrate notes
+./vela web serve notes --port 8000</code></pre></div>
+<p>Already working in a Vela checkout? Start at <code>./vela web --framework new notes</code> with a fresh directory name. Run the remaining commands from the repository root.</p>
+<p>Open <code>http://127.0.0.1:8000/</code> in your browser. Add a note and open its title to see the permalink. Return to <strong>All notes</strong> and choose <strong>View JSON</strong>. On loopback, use synthetic accounts and files. Anyone with local access can read and add notes.</p>
+<h2 id="try-the-api" tabindex="-1"><a href="#try-the-api">Try the API</a></h2>
+<p>Keep the server running and open another terminal. Save a note and then search for its title.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>curl -i http://127.0.0.1:8000/api/notes \
+  -H 'Content-Type: application/json' \
+  -d '{&quot;title&quot;:&quot;Sunset at Capelinhos&quot;}'
+curl 'http://127.0.0.1:8000/api/notes?q=Capelinhos'</code></pre></div>
+<p>A successful write returns <code>201</code>. An empty title returns <code>422</code>. The search returns a JSON array with the matching IDs and titles. The notebook keeps its SQLite data in <code>notes/storage/app.sqlite3</code>.</p>
+<h2 id="add-a-route" tabindex="-1"><a href="#add-a-route">Add a route</a></h2>
+<p>In <code>notes/main.vel</code>, find <code>dispatch</code>. Insert this route just before the final <code>return routes.finish(...)</code>.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>r = router.<span class="call">get</span>(r, <span class="string">&quot;/hello/{name}&quot;</span>)
+<span class="keyword">if</span> r.matched {
+    name = router.<span class="call">param</span>(r, <span class="string">&quot;name&quot;</span>)
+    <span class="keyword">return</span> web.<span class="call">html</span>(<span class="number">200</span>, <span class="string">&quot;&lt;h1&gt;Hello &quot;</span> + <span class="call">escapeHtml</span>(name) + <span class="string">&quot;&lt;/h1&gt;&quot;</span>)
+}</code></pre></div>
+<p>The router captures one path segment. <code>escapeHtml</code> keeps the supplied name as text. Stop the server with Ctrl-C and use development mode to rebuild on later Vela edits.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web routes notes
+./vela web dev notes --port 8000</code></pre></div>
+<p>Visit <code>http://127.0.0.1:8000/hello/Pico</code>. The heading reads <strong>Hello Pico</strong>. Open the <a href="http.html">routing guide</a> for method handling, validation and response types.</p>
+<h2 id="test-your-change" tabindex="-1"><a href="#test-your-change">Test your change</a></h2>
+<p>Append this case to the array in <code>notes/tests.json</code>, separating it from the previous case with a comma.</p>
+<div class="snippet"><div class="caption"><span>JSON</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="JSON example"><code>{
+  &quot;method&quot;: &quot;GET&quot;,
+  &quot;path&quot;: &quot;/hello/Pico%20%26%20Faial&quot;,
+  &quot;status&quot;: 200,
+  &quot;contains&quot;: &quot;Hello Pico &amp;amp; Faial&quot;
+}</code></pre></div>
+<p>Run <code>./vela web test notes</code> in a second terminal. The test runner uses its own temporary database and never adds records to your notebook. Learn about <a href="testing.html">JSON assertions, file uploads, browser tests and route coverage</a>.</p>
+<h2 id="where-to-go-next" tabindex="-1"><a href="#where-to-go-next">Where to go next</a></h2>
+<ul>
+<li>Add <a href="tooling.html">a resource and a client</a> to create a database table, six API routes and an offline reference for your app. Run <code>./vela web dev notes --inspect</code> and visit <code>/__vela</code> to see recent requests and ORM query counts.</li>
+<li>Start a separate project with <code>./vela web new field-team --teams --typed</code> for <a href="teams.html">invitations, team roles and invoices</a>. Its browser test creates a team and records a payment in a local ledger. It moves no money.</li>
+<li>Use <a href="snapshots.html">SQLite snapshots</a> to rehearse recovery, then read the <a href="deployment.html#switch-between-running-releases">guide to switching releases</a> before deploying behind HTTPS.</li>
+</ul>
+<h2 id="find-the-code" tabindex="-1"><a href="#find-the-code">Find the code</a></h2>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">File</th>
+<th scope="col">Responsibility</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/main.vel">main.vel</a></td>
+<td>Enter the application and dispatch a request</td>
+</tr>
+<tr>
+<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/middleware.vel">middleware.vel</a></td>
+<td>Check access before dispatch and add response headers</td>
+</tr>
+<tr>
+<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/controller.vel">controller.vel</a></td>
+<td>Validate input and choose a response</td>
+</tr>
+<tr>
+<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/model.vel">model.vel</a></td>
+<td>Read and write notes</td>
+</tr>
+<tr>
+<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/view.vel">view.vel</a></td>
+<td>Prepare data for <a href="https://github.com/xcrap/vela/tree/main/packages/vela-web/starter/views">HTML templates</a></td>
+</tr>
+<tr>
+<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/tests.json">tests.json</a></td>
+<td>Exercise the app through its HTTP interface</td>
+</tr>
+</tbody></table></div>
+<p>Try the <a href="registry.html">reading time package</a> from the public catalog or use <a href="commands.html">the CLI reference</a> to generate another resource. When you need a release, review the <a href="deployment.html">deployment guide</a> and its worker limits first.</p>
+
+<nav class="turn" aria-label="Adjacent guides"><a href="linux.html">Linux ARM64 →</a></nav></main>
+<aside><p>On this page</p><a href="#choose-a-starter">Choose a starter</a>
+<a href="#install-and-run">Install and run</a>
+<a href="#try-the-api">Try the API</a>
+<a href="#add-a-route">Add a route</a>
+<a href="#test-your-change">Test your change</a>
+<a href="#where-to-go-next">Where to go next</a>
+<a href="#find-the-code">Find the code</a>
+<a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-web/docs/start.md">View on GitHub ↗</a></aside>
+</div>
+</body></html>
