@@ -62,6 +62,59 @@
           <output aria-live="polite"></output>
         </div>
       </div>
+      <section class="wrap build" id="v0.7.0-dev" aria-labelledby="heading-v0.7.0-dev">
+        <div class="version">
+          <h2 id="heading-v0.7.0-dev"><a href="#v0.7.0-dev">0.7.0-dev</a></h2>
+          <time datetime="2026-12-28">28 December 2026</time>
+        </div>
+        <div class="changes">
+          <article data-area="language" id="change-150d2ec">
+            <div class="meta">
+              <span>Language</span>
+              <a class="hash" href="https://github.com/xcrap/vela/commit/150d2ec033f8837e2e2c0d5bc1b03f773e50fe2c" aria-label="View commit 150d2ec on GitHub">150d2ec <span aria-hidden="true">↗</span></a>
+            </div>
+            <h3><a href="#change-150d2ec">Constants, enums and match</a></h3>
+            <p>Name fixed values with <code>const</code>, list the cases of a type with <code>enum</code> and handle them with <code>match</code>. The compiler reports a case you forgot. A failed runtime check now prints its file, line and column.</p>
+            <a class="detail" href="../docs/language.html#constants-enums-and-match">Read the language guide <span aria-hidden="true">→</span></a>
+          </article>
+          <article data-area="language" id="change-150d2ec-tools">
+            <div class="meta">
+              <span>Compiler tools</span>
+              <a class="hash" href="https://github.com/xcrap/vela/commit/150d2ec033f8837e2e2c0d5bc1b03f773e50fe2c" aria-label="View commit 150d2ec on GitHub">150d2ec <span aria-hidden="true">↗</span></a>
+            </div>
+            <h3><a href="#change-150d2ec-tools">Every error at once</a></h3>
+            <p><code>vela check</code> lists up to 20 independent errors. <code>vela fix</code> applies the edits that have only one clear meaning. <code>vela brief</code> gives a coding agent what it needs to edit a file, and <code>vela explain</code> shows why a loop stays slow.</p>
+            <a class="detail" href="../docs/tooling.html">See the compiler tools <span aria-hidden="true">→</span></a>
+          </article>
+          <article data-area="language" id="change-2ba25ce">
+            <div class="meta">
+              <span>Benchmarks</span>
+              <a class="hash" href="https://github.com/xcrap/vela/commit/2ba25ce2af2712c9aa70408cdf96eee3f64c3986" aria-label="View commit 2ba25ce on GitHub">2ba25ce <span aria-hidden="true">↗</span></a>
+            </div>
+            <h3><a href="#change-2ba25ce">A benchmark for coding agents</a></h3>
+            <p>Give an agent the same 12 tasks in Vela, Rust and Blood, then compare turns, tokens and first tries. Hidden tests score each program. There are no published results yet.</p>
+            <a class="detail" href="https://github.com/xcrap/vela/tree/main/bench/agents">Read how it works <span aria-hidden="true">↗</span></a>
+          </article>
+          <article data-area="http" id="change-cec47fb">
+            <div class="meta">
+              <span>Vela HTTP</span>
+              <a class="hash" href="https://github.com/xcrap/vela/commit/cec47fbb404dcdd038fd8ffe60df0977671fb87a" aria-label="View commit cec47fb on GitHub">cec47fb <span aria-hidden="true">↗</span></a>
+            </div>
+            <h3><a href="#change-cec47fb">TLS and QUIC written in Vela</a></h3>
+            <p>The client and the concurrent server now run HTTP/2, HTTP/3, TLS and QUIC in Vela, without the earlier C and Rust transport. TLS and QUIC are experimental and have no independent security audit. Use them on trusted networks only.</p>
+            <a class="detail" href="../docs/http/concurrent.html">Read the server guide <span aria-hidden="true">→</span></a>
+          </article>
+          <article data-area="language" id="change-821fd98">
+            <div class="meta">
+              <span>Compiler</span>
+              <a class="hash" href="https://github.com/xcrap/vela/commit/821fd980cfbbf164d044f0ce8276f68f7492d71f" aria-label="View commit 821fd98 on GitHub">821fd98 <span aria-hidden="true">↗</span></a>
+            </div>
+            <h3><a href="#change-821fd98">More of the compiler in Vela</a></h3>
+            <p>The second compiler stage now runs 27 modules written in Vela, up from 21. It checks results, callbacks and buffer transfers, and selects ARM64 arithmetic. Its output matches the first stage byte for byte.</p>
+            <a class="detail" href="../docs/bootstrap.html">See what runs in Vela <span aria-hidden="true">→</span></a>
+          </article>
+        </div>
+      </section>
       <section class="wrap build" id="v0.6.0-dev" aria-labelledby="heading-v0.6.0-dev">
         <div class="version">
           <h2 id="heading-v0.6.0-dev"><a href="#v0.6.0-dev">0.6.0-dev</a></h2>
