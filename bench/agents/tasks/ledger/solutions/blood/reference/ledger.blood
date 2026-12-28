@@ -1,0 +1,14 @@
+namespace app.ledger
+
+/// Makes the transfers of a batch from left to right. Returns false if the
+/// batch is rejected, and then leaves the balances as they were.
+pub fn apply(mut balances: Vec<u64>, transfers: Vec<app.parse.Transfer>) -> bool {
+    let next = balances.clone()
+    for transfer in transfers {
+        if next[transfer.source] < transfer.amount { return false }
+        next[transfer.source] = next[transfer.source] - transfer.amount
+        next[transfer.target] = next[transfer.target] + transfer.amount
+    }
+    balances = move next
+    true
+}

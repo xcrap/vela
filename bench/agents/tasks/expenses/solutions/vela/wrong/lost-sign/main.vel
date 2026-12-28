@@ -1,0 +1,93 @@
+struct Expense {
+    category: string
+    cents: i64
+}
+
+// The value of a run of decimal digits.
+fn digits(value: string, start: u64, stop: u64) -> Result<u64> {
+    if start >= stop || stop > value.len { return failure("expected digits") }
+    number = 0
+    for i in start..stop {
+        if value[i] < '0' || value[i] > '9' { return failure("expected digits") }
+        number = number * 10 + value[i] - '0'
+    }
+    return success(number)
+}
+
+fn validDate(date: string) -> Result<bool> {
+    if date.len != 10 || date[4] != '-' || date[7] != '-' { return success(false) }
+    year = digits(date, 0, 4)?
+    month = digits(date, 5, 7)?
+    day = digits(date, 8, 10)?
+    return success(month >= 1 && month <= 12 && day >= 1 && day <= 31)
+}
+
+fn validCategory(name: string) -> bool {
+    for byte in name {
+        if byte < 'a' || byte > 'z' { return false }
+    }
+    return name.len >= 1 && name.len <= 20
+}
+
+fn amount(value: string) -> Result<i64> {
+    start = 0
+    if value.len > 0 && value[0] == '-' { start = 1 }
+    if value.len < start + 4 || value.len > start + 12 { return failure("bad amount") }
+    point = value.len - 3
+    if value[point] != '.' { return failure("an amount needs two decimals") }
+    whole = digits(value, start, point)?
+    cents = i64(whole * 100 + digits(value, point + 1, value.len)?)
+    if start == 1 { cents = -cents }
+    return success(cents)
+}
+
+fn fieldEnd(line: string, start: u64) -> u64 {
+    i = start
+    while i < line.len && line[i] != ';' { i = i + 1 }
+    return i
+}
+
+fn parse(line: string) -> Result<Expense> {
+    first = fieldEnd(line, 0)
+    second = fieldEnd(line, first + 1)
+    if second >= line.len { return failure("expected three fields") }
+    if !validDate(slice(line, 0, first)?)? { return failure("bad date") }
+    category = slice(line, first + 1, second)?
+    if !validCategory(category) { return failure("bad category") }
+    cents = amount(slice(line, second + 1, line.len)?)?
+    return success(Expense(category, cents))
+}
+
+fn money(cents: i64) -> string {
+    part = cents % 100
+    if part < 0 { part = -part }
+    return text(cents / 100) + "." + text(part / 10) + text(part % 10)
+}
+
+fn main() {
+    if arg(1) == "" || arg(2) != "" { fail("usage: app FILE") }
+    data = readFile(arg(1))?
+    // Sums are signed. The dictionary holds their bits.
+    sums = dict()
+    total = i64(0)
+    start = 0
+    number = 1
+    for i in 0..data.len + 1 {
+        if i == data.len || data[i] == '\n' {
+            if i > start {
+                expense = parse(slice(data, start, i)?)
+                if !expense.ok { fail("line " + text(number) + ": " + expense.error) }
+                item = expense.value
+                category = item.category
+                sums[category] = sums[category] + u64(item.cents)
+                total = total + item.cents
+            }
+            start = i + 1
+            number = number + 1
+        }
+    }
+    for id in 0..sums.len {
+        print(keyAt(sums, id) + " " + money(i64(valueAt(sums, id))))
+    }
+    print("total " + money(total))
+}

@@ -1,0 +1,58 @@
+struct Item {
+    sku: string
+    name: string
+    quantity: u64
+    reserved: u64
+}
+
+fn available(item: Item) -> u64 {
+    return item.quantity - item.reserved
+}
+
+// Fills parts with the text between the separators.
+fn split(line: string, separator: u64, mut parts: stringVector) {
+    clear(mut parts)
+    start = 0
+    for i in 0..line.len {
+        if line[i] == separator {
+            part = slice(line, start, i)
+            push(mut parts, part.value)
+            start = i + 1
+        }
+    }
+    last = slice(line, start, line.len)
+    push(mut parts, last.value)
+}
+
+fn number(digits: string) -> Result<u64> {
+    if digits.len == 0 || digits.len > 6 { return failure("expected 1 to 6 digits") }
+    value = 0
+    for byte in digits {
+        if byte < '0' || byte > '9' { return failure("expected 1 to 6 digits") }
+        value = value * 10 + byte - '0'
+    }
+    return success(value)
+}
+
+fn validSku(sku: string) -> bool {
+    if sku.len == 0 || sku.len > 8 { return false }
+    for byte in sku {
+        letter = byte >= 'A' && byte <= 'Z'
+        digit = byte >= '0' && byte <= '9'
+        if !letter && !digit { return false }
+    }
+    return true
+}
+
+fn parse(line: string) -> Result<Item> {
+    fields = stringVector()
+    split(line, ';', mut fields)
+    if fields.len != 3 && fields.len != 4 { return failure("expected SKU;name;quantity or SKU;name;quantity;reserved") }
+    if !validSku(fields[0]) { return failure("a SKU needs 1 to 8 uppercase letters or digits") }
+    if fields[1] == "" { return failure("the name is empty") }
+    quantity = number(fields[2])?
+    reserved = 0
+    if fields.len == 4 { reserved = number(fields[3])? }
+    if reserved > quantity { return failure("more units reserved than in stock") }
+    return success(Item(fields[0], fields[1], quantity, reserved))
+}

@@ -1,0 +1,17 @@
+// Makes the transfers of a batch from left to right. Returns false if the
+// batch is rejected.
+fn apply(mut balances: vector, transfers: vector) -> bool {
+    i = 0
+    while i < transfers.len {
+        source = transfers[i]
+        target = transfers[i + 1]
+        amount = transfers[i + 2]
+        available = balances[source]
+        received = balances[target]
+        if available < amount { return false }
+        balances[source] = available - amount
+        balances[target] = received + amount
+        i = i + 3
+    }
+    return true
+}

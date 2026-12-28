@@ -1,0 +1,74 @@
+namespace app
+
+@derive(Show) pub struct Invalid { message: str }
+pub struct Request { path: str, status: u64, duration: u64 }
+pub struct Summary { path: str, hits: u64, errors: u64, duration: u64 }
+
+fn number(digits: str) -> u64 fails { Invalid } {
+    if digits.is_empty() || digits.len() > 7 { fail Invalid { message: "expected 1 to 7 digits" } }
+    let value: u64 = 0
+    for i in 0..digits.len() {
+        let b = digits.byte(i)
+        if b < 48 || b > 57 { fail Invalid { message: "expected 1 to 7 digits" } }
+        value = value * 10 + (b - 48).to_u64()
+    }
+    value
+}
+
+fn parse(line: str) -> Request fails { Invalid } {
+    let parts = line.split(" ")
+    if parts.len() != 3 || parts[0].is_empty() {
+        fail Invalid { message: "expected PATH STATUS DURATION" }
+    }
+    let status = number(parts[1])?
+    if parts[1].len() != 3 || status < 100 || status > 599 {
+        fail Invalid { message: "the status is not from 100 to 599" }
+    }
+    let duration = number(parts[2])?
+    Request { path: parts[0].clone(), status, duration }
+}
+
+fn text_line(summary: Summary) -> str {
+    let average = summary.duration / summary.hits
+    "${summary.path} hits=${summary.hits} errors=${summary.errors} avg=$average"
+}
+
+fn run() -> str needs { std.sys.Env, std.sys.Fs } fails { Invalid, std.sys.IoError, std.Malformed } {
+    let args = std.os.args()
+    if args.len() != 1 { fail Invalid { message: "usage: app FILE" } }
+    let lines = std.sys.Fs.read_text(args[0])?.split("\n")
+
+    let ids = Map.new<str, u64>()
+    let summaries: Vec<Summary> = []
+    for i in 0..lines.len() {
+        if lines[i].is_empty() { continue }
+        let request = try { parse(lines[i])? } catch {
+            Invalid { message } => fail Invalid { message: "line ${i + 1}: $message" }
+        }
+        let id = ids.lookup(request.path) ?? summaries.len()
+        if id == summaries.len() {
+            ids.insert(request.path.clone(), id)
+            summaries.push(Summary { path: request.path.clone(), hits: 0, errors: 0, duration: 0 })
+        }
+        summaries[id].hits = summaries[id].hits + 1
+        if request.status >= 500 { summaries[id].errors = summaries[id].errors + 1 }
+        summaries[id].duration = summaries[id].duration + request.duration
+    }
+
+    let out = ""
+    for summary in summaries { out.push("${text_line(summary)}\n") }
+    out
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            std.sys.Stdio.write_out(run()?)?
+            0
+        } catch {
+            Invalid { message } => { std.sys.Stdio.eprintln(message); 1 }
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("cannot read $path"); 1 }
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("not UTF-8 text"); 1 }
+        }
+    }
+}

@@ -1,0 +1,77 @@
+import scan
+
+struct Account {
+    name: string
+    balance: u64
+}
+
+struct Transfer {
+    source: u64
+    target: u64
+    amount: u64
+}
+
+fn isName(part: string) -> bool {
+    if part.len < 1 || part.len > 20 { return false }
+    for byte in part {
+        if byte < 'a' || byte > 'z' { return false }
+    }
+    return true
+}
+
+fn number(part: string) -> Result<u64> {
+    if part.len < 1 || part.len > 12 { return failure("expected 1 to 12 digits") }
+    value = 0
+    for byte in part {
+        if byte < '0' || byte > '9' { return failure("expected 1 to 12 digits") }
+        value = value * 10 + byte - '0'
+    }
+    return success(value)
+}
+
+// The offset of the first matching byte, or the length of the text.
+fn find(part: string, wanted: u64) -> u64 {
+    for i in 0..part.len {
+        if part[i] == wanted { return i }
+    }
+    return part.len
+}
+
+fn account(line: string) -> Result<Account> {
+    space = find(line, ' ')
+    if space == line.len { return failure("expected NAME BALANCE") }
+    name = slice(line, 0, space)?
+    if !isName(name) { return failure("bad account name") }
+    balance = number(slice(line, space + 1, line.len)?)?
+    return success(Account(name, balance))
+}
+
+fn known(name: string, ids: dict) -> Result<u64> {
+    if !hasKey(ids, name) { return failure("unknown account " + name) }
+    return success(ids[name])
+}
+
+fn transfer(part: string, ids: dict) -> Result<Transfer> {
+    arrow = find(part, '>')
+    colon = find(part, ':')
+    if arrow > colon || colon == part.len { return failure("expected FROM>TO:AMOUNT") }
+    source = known(slice(part, 0, arrow)?, ids)?
+    target = known(slice(part, arrow + 1, colon)?, ids)?
+    amount = number(slice(part, colon + 1, part.len)?)?
+    return success(Transfer(source, target, amount))
+}
+
+// Appends three words for each transfer: source, target and amount.
+fn batch(line: string, ids: dict, mut transfers: vector) -> Result<bool> {
+    start = 0
+    for i in 0..line.len + 1 {
+        if i == line.len || line[i] == ',' {
+            next = transfer(slice(line, start, i)?, ids)?
+            push(mut transfers, next.source)
+            push(mut transfers, next.target)
+            push(mut transfers, next.amount)
+            start = i + 1
+        }
+    }
+    return success(true)
+}

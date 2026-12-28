@@ -1,0 +1,93 @@
+namespace app.operations
+
+/// The most bytes that the file or a result may have.
+pub const LIMIT: u64 = 65536
+
+/// Apply one operation to the bytes and hand them back.
+pub fn apply(move data: Vec<u8>, operation: str) -> Vec<u8> fails { app.Invalid } {
+    let (name, argument) = split(operation)
+    let result = match name {
+        "reverse" => reverse(move data),
+        "xor:" => xor(move data, number(argument, 0, 255)?.to_u8()),
+        "drop:" => drop(move data, number(argument, 0, LIMIT)?)?,
+        "repeat:" => repeat(data, number(argument, 1, 100)?),
+        "pack" => pack(data),
+        "unpack" => unpack(data)?,
+        _ => fail app.Invalid { message: "unknown operation $operation" },
+    }
+    if result.len() >= LIMIT {
+        fail app.Invalid { message: "the result is longer than $LIMIT bytes" }
+    }
+    result
+}
+
+/// Split `xor:5` into `xor:` and `5`. The name keeps its colon.
+fn split(operation: str) -> (str, str) {
+    let end = try { operation.find(":")? + 1 } catch { std.NotFound { .. } => operation.len() }
+    (operation[..end].clone(), operation[end..].clone())
+}
+
+/// A decimal number from `least` to `most`, written with digits only.
+fn number(argument: str, least: u64, most: u64) -> u64 fails { app.Invalid } {
+    let value: u64 = 0
+    let valid = !argument.is_empty()
+    for i in 0..argument.len() {
+        let b = argument.byte(i)
+        if valid && b >= '0' && b <= '9' {
+            value = value * 10 + (b - '0').to_u64()
+            valid = value <= most
+        } else {
+            valid = false
+        }
+    }
+    if !valid || value < least {
+        fail app.Invalid { message: "expected a number from $least to $most" }
+    }
+    value
+}
+
+fn reverse(move data: Vec<u8>) -> Vec<u8> {
+    data.reverse()
+    data
+}
+
+fn xor(move data: Vec<u8>, mask: u8) -> Vec<u8> {
+    for b in mut data { b = b ^ mask }
+    data
+}
+
+fn drop(move data: Vec<u8>, count: u64) -> Vec<u8> fails { app.Invalid } {
+    if count > data.len() { fail app.Invalid { message: "there are only ${data.len()} bytes" } }
+    data.consume(count)
+    data
+}
+
+fn repeat(data: [u8], count: u64) -> Vec<u8> {
+    let result = Vec.with_capacity<u8>(data.len() * count)
+    for _ in 0..count { result.push_bytes(data) }
+    result
+}
+
+fn pack(data: [u8]) -> Vec<u8> {
+    let result: Vec<u8> = []
+    let start: u64 = 0
+    while start < data.len() {
+        let end = start + 1
+        while end < data.len() && end - start < 255 && data[end] == data[start] { end = end + 1 }
+        result.push((end - start).to_u8())
+        result.push(data[start])
+        start = end
+    }
+    result
+}
+
+fn unpack(data: [u8]) -> Vec<u8> fails { app.Invalid } {
+    if data.len() % 2 == 1 { fail app.Invalid { message: "a length without a byte" } }
+    let result: Vec<u8> = []
+    for i in 0..data.len() / 2 {
+        let count = data[i * 2].to_u64()
+        if count == 0 { fail app.Invalid { message: "a run of length 0" } }
+        result.resize_u8(result.len() + count, data[i * 2 + 1])
+    }
+    result
+}

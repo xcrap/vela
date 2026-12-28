@@ -1,0 +1,37 @@
+namespace app.stock
+
+@derive(Show) pub struct Invalid { message: str }
+pub struct Item { sku: str, name: str, quantity: u64 }
+
+pub fn number(digits: str) -> u64 fails { Invalid } {
+    if digits.is_empty() || digits.len() > 6 { fail Invalid { message: "expected 1 to 6 digits" } }
+    let value: u64 = 0
+    for i in 0..digits.len() {
+        let b = digits.byte(i)
+        if b < 48 || b > 57 { fail Invalid { message: "expected 1 to 6 digits" } }
+        value = value * 10 + (b - 48).to_u64()
+    }
+    value
+}
+
+fn valid_sku(sku: str) -> bool {
+    if sku.is_empty() || sku.len() > 8 { return false }
+    for i in 0..sku.len() {
+        let b = sku.byte(i)
+        let letter = b >= 65 && b <= 90
+        let digit = b >= 48 && b <= 57
+        if !letter && !digit { return false }
+    }
+    true
+}
+
+pub fn parse(line: str) -> Item fails { Invalid } {
+    let fields = line.split(";")
+    if fields.len() != 3 { fail Invalid { message: "expected SKU;name;quantity" } }
+    if !valid_sku(fields[0]) {
+        fail Invalid { message: "a SKU needs 1 to 8 uppercase letters or digits" }
+    }
+    if fields[1].is_empty() { fail Invalid { message: "the name is empty" } }
+    let quantity = number(fields[2])?
+    Item { sku: fields[0].clone(), name: fields[1].clone(), quantity }
+}

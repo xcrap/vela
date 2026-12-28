@@ -1,0 +1,17 @@
+import hex
+
+// The bytes that `source` spells out. It may end in a line break.
+fn decode(source: string) -> u8[] {
+    count = source.len
+    if count > 0 && source[count - 1] == '\n' { count = count - 1 }
+    digits = slice(source, 0, count)
+    data = heap(count / 2)
+    if !digits.ok || !hex.decode(digits.value, mut data) {
+        fail("FILE must hold pairs of hexadecimal digits")
+    }
+    return move data
+}
+
+fn encode(data: u8[]) -> string {
+    return hex.encode(data)
+}

@@ -1,0 +1,104 @@
+namespace app
+
+@derive(Show) pub struct Bad { message: str }
+pub struct Expense { category: str, cents: i64 }
+
+// The value of a text that consists of decimal digits only.
+fn digits(text: str) -> Option<i64> {
+    if text.is_empty() { return .None }
+    let n: i64 = 0
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b < '0' || b > '9' { return .None }
+        n = n * 10 + (b - '0').to_i64()
+    }
+    .Some(n)
+}
+
+fn is_between(n: Option<i64>, low: i64, high: i64) -> bool {
+    match n {
+        .Some(v) => v >= low && v <= high,
+        .None => false,
+    }
+}
+
+fn is_date(text: str) -> bool {
+    let parts = text.split("-")
+    parts.len() == 3
+        && parts[0].len() == 4 && parts[1].len() == 2 && parts[2].len() == 2
+        && digits(parts[0]).is_some()
+        && is_between(digits(parts[1]), 1, 12)
+        && is_between(digits(parts[2]), 1, 31)
+}
+
+fn is_category(text: str) -> bool {
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b < 'a' || b > 'z' { return false }
+    }
+    text.len() >= 1 && text.len() <= 20
+}
+
+fn amount(text: str) -> Option<i64> {
+    let negative = text.starts_with("-")
+    let start: u64 = if negative { 1 } else { 0 }
+    let size = text[start..text.len()].clone()
+    let parts = size.split(".")
+    if parts.len() != 2 || parts[0].len() > 9 || parts[1].len() != 2 { return .None }
+    let cents = digits(parts[0])? * 100 + digits(parts[1])?
+    .Some(if negative { -cents } else { cents })
+}
+
+fn parse(line: str) -> Expense fails { Bad } {
+    let fields = line.split(";")
+    if fields.len() != 3 { fail Bad { message: "expected three fields" } }
+    if !is_date(fields[0]) { fail Bad { message: "bad date" } }
+    if !is_category(fields[1]) { fail Bad { message: "bad category" } }
+    let .Some(cents) = amount(fields[2]) else { fail Bad { message: "bad amount" } }
+    Expense { category: fields[1].clone(), cents }
+}
+
+fn money(cents: i64) -> str {
+    let sign = if cents < 0 { "-" } else { "" }
+    let size = if cents < 0 { -cents } else { cents }
+    "$sign${size / 100}.${size / 10 % 10}${size % 10}"
+}
+
+fn report(text: str) -> str fails { Bad } {
+    let sums = Map.new<str, i64>()
+    let total: i64 = 0
+    let number: u64 = 0
+    for line in text.split("\n") {
+        number = number + 1
+        if line.is_empty() { continue }
+        let expense = try { parse(line)? } catch {
+            Bad { message } => fail Bad { message: "line $number: $message" }
+        }
+        let sum = sums.lookup(expense.category) ?? 0
+        total = total + expense.cents
+        sums.insert(expense.category.clone(), sum + expense.cents)
+    }
+    let out = ""
+    sums.for_each { (category: str, cents: i64) -> () => out.push("$category ${money(cents)}\n") }
+    out.push("total ${money(total)}\n")
+    out
+}
+
+fn run() -> str needs { std.sys.Env, std.sys.Fs } fails { Bad, std.sys.IoError, std.Malformed } {
+    let args = std.os.args()
+    if args.len() != 1 { fail Bad { message: "usage: app FILE" } }
+    report(std.sys.Fs.read_text(args[0])?)?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            std.sys.Stdio.write_out(run()?)?
+            0
+        } catch {
+            Bad { message } => { std.sys.Stdio.eprintln(message); 1 }
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("cannot read $path"); 1 }
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("not UTF-8 text"); 1 }
+        }
+    }
+}

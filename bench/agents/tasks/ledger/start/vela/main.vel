@@ -1,0 +1,43 @@
+import ledger
+import parse
+
+fn main() {
+    path = arg(1)
+    if path == "" || arg(2) != "" { fail("usage: app FILE") }
+    data = readFile(path)?
+
+    ids = dict()
+    balances = vector()
+    transfers = vector()
+    rejected = vector()
+    batches = 0
+    listing = true
+    number = 0
+    start = 0
+    while start < data.len {
+        stop = start
+        while stop < data.len && data[stop] != '\n' { stop = stop + 1 }
+        line = slice(data, start, stop)?
+        start = stop + 1
+        number = number + 1
+        if listing && line == "" {
+            listing = false
+        } else if listing {
+            account = parse.account(line)
+            if !account.ok { fail("line " + text(number) + ": " + account.error) }
+            opened = account.value
+            if hasKey(ids, opened.name) { fail("line " + text(number) + ": duplicate account") }
+            ids[opened.name] = balances.len
+            push(mut balances, opened.balance)
+        } else {
+            clear(mut transfers)
+            parsed = parse.batch(line, ids, mut transfers)
+            if !parsed.ok { fail("line " + text(number) + ": " + parsed.error) }
+            batches = batches + 1
+            if !ledger.apply(mut balances, transfers) { push(mut rejected, batches) }
+        }
+    }
+
+    for batch in rejected { print("rejected " + text(batch)) }
+    for id in 0..balances.len { print(keyAt(ids, id) + " " + text(balances[id])) }
+}

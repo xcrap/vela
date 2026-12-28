@@ -1,0 +1,84 @@
+struct Request {
+    path: string
+    status: u64
+    duration: u64
+}
+
+struct Summary {
+    path: string
+    hits: u64
+    errors: u64
+    duration: u64
+}
+
+// Fills parts with the text between the separators.
+fn split(line: string, separator: u64, mut parts: stringVector) {
+    clear(mut parts)
+    start = 0
+    for i in 0..line.len {
+        if line[i] == separator {
+            part = slice(line, start, i)
+            push(mut parts, part.value)
+            start = i + 1
+        }
+    }
+    last = slice(line, start, line.len)
+    push(mut parts, last.value)
+}
+
+fn number(digits: string) -> Result<u64> {
+    if digits.len == 0 || digits.len > 7 { return failure("expected 1 to 7 digits") }
+    value = 0
+    for byte in digits {
+        if byte < '0' || byte > '9' { return failure("expected 1 to 7 digits") }
+        value = value * 10 + byte - '0'
+    }
+    return success(value)
+}
+
+fn parse(line: string) -> Result<Request> {
+    parts = stringVector()
+    split(line, ' ', mut parts)
+    if parts.len != 3 || parts[0] == "" { return failure("expected PATH STATUS DURATION") }
+    code = parts[1]
+    status = number(code)?
+    if code.len != 3 || status < 100 || status > 599 { return failure("the status is not from 100 to 599") }
+    duration = number(parts[2])?
+    return success(Request(parts[0], status, duration))
+}
+
+fn textLine(summary: Summary) -> string {
+    average = summary.duration / summary.hits
+    return summary.path + " hits=" + text(summary.hits) + " errors=" + text(summary.errors) + " avg=" + text(average)
+}
+
+fn main() {
+    if arg(1) == "" || arg(2) != "" { fail("usage: app FILE") }
+    lines = stringVector()
+    split(readFile(arg(1))?, '\n', mut lines)
+
+    paths = dict()
+    hits = vector()
+    errors = vector()
+    durations = vector()
+    for i in 0..lines.len {
+        if lines[i] != "" {
+            parsed = parse(lines[i])
+            if !parsed.ok { fail("line " + text(i + 1) + ": " + parsed.error) }
+            request = parsed.value
+            id = internKey(mut paths, request.path)
+            if id == hits.len {
+                push(mut hits, 0)
+                push(mut errors, 0)
+                push(mut durations, 0)
+            }
+            hits[id] = hits[id] + 1
+            if request.status >= 500 { errors[id] = errors[id] + 1 }
+            durations[id] = durations[id] + request.duration
+        }
+    }
+
+    for id in 0..paths.len {
+        print(textLine(Summary(keyAt(paths, id), hits[id], errors[id], durations[id])))
+    }
+}

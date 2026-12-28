@@ -1,0 +1,49 @@
+fn main() {
+    root = arg(1)
+    out = arg(2)
+    if root == "" || out == "" || arg(3) != "" { fail("usage: app DIR OUT") }
+    if root[root.len - 1] != '/' { root = root + "/" }
+
+    names = stringVector()
+    listing = files(root)?
+    start = 0
+    while start < listing.len {
+        end = lineEnd(listing, start)
+        if isText(listing, start, end) { push(mut names, slice(listing, start + root.len, end)?) }
+        start = end + 1
+    }
+
+    rows = stringVector()
+    total = 0
+    for name in names {
+        data = readFile(root + name)
+        if !data.ok { fail(root + name + ": " + data.error) }
+        body = data.value
+        push(mut rows, name + " " + text(body.len) + " " + text(lines(body)) + "\n")
+        total = total + body.len
+    }
+    writeFile(out, joinText(rows, ""))?
+    print(text(names.len) + " files, " + text(total) + " bytes")
+}
+
+fn lineEnd(source: string, start: u64) -> u64 {
+    at = start
+    while at < source.len && source[at] != '\n' { at = at + 1 }
+    return at
+}
+
+fn isText(listing: string, start: u64, end: u64) -> bool {
+    if end - start < 4 { return false }
+    // The last four bytes of another name can begin inside a character.
+    ending = slice(listing, end - 4, end)
+    return ending.ok && ending.value == ".txt"
+}
+
+fn lines(data: string) -> u64 {
+    count = 0
+    for byte in data {
+        if byte == '\n' { count = count + 1 }
+    }
+    if data.len > 0 && data[data.len - 1] != '\n' { count = count + 1 }
+    return count
+}

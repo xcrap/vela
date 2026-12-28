@@ -1,0 +1,46 @@
+namespace app
+
+@derive(Show) pub struct Usage { message: str }
+
+fn run() -> str needs { std.sys.Env, std.sys.Fs } fails { Usage, std.sys.IoError, std.Malformed } {
+    let args = std.os.args()
+    if args.len() != 2 { fail Usage { message: "usage: app FILE MIN" } }
+    let minimum = try { app.stock.number(args[1])? } catch {
+        app.stock.Invalid { message } => fail Usage { message: "MIN: $message" }
+    }
+    let lines = std.sys.Fs.read_text(args[0])?.split("\n")
+
+    let seen = Set.new<str>()
+    let low: Vec<str> = []
+    let output: Vec<str> = []
+    let quantity: u64 = 0
+    for i in 0..lines.len() {
+        if lines[i].is_empty() { continue }
+        let item = try { app.stock.parse(lines[i])? } catch {
+            app.stock.Invalid { message } => fail Usage { message: "line ${i + 1}: $message" }
+        }
+        if !seen.insert(item.sku.clone()) {
+            fail Usage { message: "line ${i + 1}: duplicate SKU ${item.sku}" }
+        }
+        quantity = quantity + item.quantity
+        if item.quantity < minimum { low.push(item.sku.clone()) }
+        output.push(app.report.item_line(item))
+    }
+    output.push(app.report.total_line(quantity))
+    output.push(app.report.low_line(low))
+    std.text.join(output, "\n")
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            let output = run()?
+            std.sys.Stdio.write_out("$output\n")?
+            0
+        } catch {
+            Usage { message } => { std.sys.Stdio.eprintln(message); 1 }
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("cannot read $path"); 1 }
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("not UTF-8 text"); 1 }
+        }
+    }
+}

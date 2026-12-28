@@ -1,0 +1,111 @@
+struct Booking {
+    room: string
+    start: u64
+    end: u64
+}
+
+fn digitPair(value: string, at: u64) -> Result<u64> {
+    for i in at..at + 2 {
+        if value[i] < '0' || value[i] > '9' { return failure("a time needs the form HH:MM") }
+    }
+    return success((value[at] - '0') * 10 + value[at + 1] - '0')
+}
+
+// Minutes since midnight, up to 24:00.
+fn minutes(value: string) -> Result<u64> {
+    if value.len != 5 || value[2] != ':' { return failure("a time needs the form HH:MM") }
+    hour = digitPair(value, 0)?
+    minute = digitPair(value, 3)?
+    if minute > 59 || hour * 60 + minute > 1440 { return failure("no such time") }
+    return success(hour * 60 + minute)
+}
+
+fn validRoom(name: string) -> bool {
+    for byte in name {
+        letter = byte >= 'a' && byte <= 'z'
+        digit = byte >= '0' && byte <= '9'
+        if !letter && !digit { return false }
+    }
+    return name.len >= 1 && name.len <= 16
+}
+
+fn fieldEnd(line: string, start: u64) -> u64 {
+    i = start
+    while i < line.len && line[i] != ' ' { i = i + 1 }
+    return i
+}
+
+fn parse(line: string) -> Result<Booking> {
+    first = fieldEnd(line, 0)
+    second = fieldEnd(line, first + 1)
+    if second >= line.len { return failure("expected a room, a start and an end") }
+    room = slice(line, 0, first)?
+    if !validRoom(room) { return failure("bad room name") }
+    // With end after start, only an end can be 24:00.
+    start = minutes(slice(line, first + 1, second)?)?
+    end = minutes(slice(line, second + 1, line.len)?)?
+    if end <= start { return failure("the end must be later than the start") }
+    return success(Booking(room, start, end))
+}
+
+fn clock(time: u64) -> string {
+    hour = time / 60
+    minute = time % 60
+    return text(hour / 10) + text(hour % 10) + ":" + text(minute / 10) + text(minute % 10)
+}
+
+fn period(booking: Booking) -> string {
+    return " " + clock(booking.start) + "-" + clock(booking.end)
+}
+
+fn sameRoom(a: string, b: string) -> Result<bool> {
+    return success(slice(a, 0, fieldEnd(a, 0))? == slice(b, 0, fieldEnd(b, 0))?)
+}
+
+// The output for one room, whose bookings are lines[from..stop] ordered by start.
+fn summary(lines: stringVector, from: u64, stop: u64) -> Result {
+    open = parse(lines[from])?
+    busy = 0
+    periods = ""
+    for i in from..stop {
+        next = parse(lines[i])?
+        if next.start > open.end {
+            busy = busy + open.end - open.start
+            periods = periods + period(open)
+            open = next
+        } else if next.end > open.end {
+            open.end = next.end
+        }
+    }
+    busy = busy + open.end - open.start
+    return success(open.room + " " + text(busy) + periods + period(open))
+}
+
+fn main() {
+    if arg(1) == "" || arg(2) != "" { fail("usage: app FILE") }
+    data = readFile(arg(1))?
+    lines = stringVector()
+    start = 0
+    number = 1
+    for i in 0..data.len + 1 {
+        if i == data.len || data[i] == '\n' {
+            if i > start {
+                line = slice(data, start, i)?
+                booking = parse(line)
+                if !booking.ok { fail("line " + text(number) + ": " + booking.error) }
+                push(mut lines, line)
+            }
+            start = i + 1
+            number = number + 1
+        }
+    }
+    // Valid lines in byte order are ordered by room and then by start.
+    sort(mut lines)
+    from = 0
+    while from < lines.len {
+        stop = from + 1
+        while stop < lines.len && sameRoom(lines[from], lines[stop])? { stop = stop + 1 }
+        print(summary(lines, from, stop)?)
+        from = stop
+    }
+}

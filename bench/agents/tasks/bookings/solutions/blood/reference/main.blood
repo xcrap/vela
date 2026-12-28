@@ -1,0 +1,120 @@
+namespace app
+
+@derive(Show) pub struct Bad { message: str }
+@derive(Copy) pub struct Period { start: u64, end: u64 }
+pub struct Room { name: str, periods: Vec<Period> }
+
+fn two_digits(text: str) -> Option<u64> {
+    if text.len() != 2 { return .None }
+    let n: u64 = 0
+    for i in 0..2 {
+        let b = text.byte(i)
+        if b < '0' || b > '9' { return .None }
+        n = n * 10 + (b - '0').to_u64()
+    }
+    .Some(n)
+}
+
+// Minutes since midnight, up to 24:00.
+fn minutes(text: str) -> Option<u64> {
+    let parts = text.split(":")
+    if parts.len() != 2 { return .None }
+    let minute = two_digits(parts[1])?
+    let time = two_digits(parts[0])? * 60 + minute
+    if minute > 59 || time > 24 * 60 { return .None }
+    .Some(time)
+}
+
+fn is_room(text: str) -> bool {
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9')) { return false }
+    }
+    text.len() >= 1 && text.len() <= 16
+}
+
+// With end after start, only an end can be 24:00.
+fn period(from: str, to: str) -> Period fails { Bad } {
+    let .Some(start) = minutes(from) else { fail Bad { message: "bad start time" } }
+    let .Some(end) = minutes(to) else { fail Bad { message: "bad end time" } }
+    if end <= start { fail Bad { message: "the end must be later than the start" } }
+    Period { start, end }
+}
+
+fn add_line(mut rooms: Map<str, Vec<Period>>, line: str) fails { Bad } {
+    let fields = line.split(" ")
+    if fields.len() != 3 { fail Bad { message: "expected a room, a start and an end" } }
+    if !is_room(fields[0]) { fail Bad { message: "bad room name" } }
+    let booked = period(fields[1], fields[2])?
+    let periods = rooms.remove(fields[0]) ?? []
+    periods.push(booked)
+    rooms.insert(fields[0].clone(), move periods)
+}
+
+// Joins periods that overlap or touch.
+fn merge(mut periods: Vec<Period>) -> Vec<Period> {
+    periods.sort_by { (a: Period, b: Period) -> std.Ordering => a.start.cmp(b.start) }
+    let merged: Vec<Period> = []
+    for next in periods {
+        let count = merged.len()
+        if count > 0 && next.start <= merged[count - 1].end {
+            merged[count - 1].end = std.num.max(merged[count - 1].end, next.end)
+        } else {
+            merged.push(next)
+        }
+    }
+    merged
+}
+
+fn clock(time: u64) -> str {
+    let hour = time / 60
+    let minute = time % 60
+    "${hour / 10}${hour % 10}:${minute / 10}${minute % 10}"
+}
+
+fn report(text: str) -> str fails { Bad } {
+    let booked = Map.new<str, Vec<Period>>()
+    let number: u64 = 0
+    for line in text.split("\n") {
+        number = number + 1
+        if line.is_empty() { continue }
+        try { add_line(mut booked, line)? } catch {
+            Bad { message } => fail Bad { message: "line $number: $message" }
+        }
+    }
+    let rooms: Vec<Room> = []
+    booked.for_each { (name: str, periods: Vec<Period>) -> () =>
+        rooms.push(Room { name: name.clone(), periods: periods.clone() })
+    }
+    rooms.sort_by { (a: Room, b: Room) -> std.Ordering => a.name.cmp(b.name) }
+    let out = ""
+    for room in mut rooms {
+        let busy: u64 = 0
+        let shown = ""
+        for p in merge(mut room.periods) {
+            busy = busy + p.end - p.start
+            shown.push(" ${clock(p.start)}-${clock(p.end)}")
+        }
+        out.push("${room.name} $busy$shown\n")
+    }
+    out
+}
+
+fn run() -> str needs { std.sys.Env, std.sys.Fs } fails { Bad, std.sys.IoError, std.Malformed } {
+    let args = std.os.args()
+    if args.len() != 1 { fail Bad { message: "usage: app FILE" } }
+    report(std.sys.Fs.read_text(args[0])?)?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            std.sys.Stdio.write_out(run()?)?
+            0
+        } catch {
+            Bad { message } => { std.sys.Stdio.eprintln(message); 1 }
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("cannot read $path"); 1 }
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("not UTF-8 text"); 1 }
+        }
+    }
+}

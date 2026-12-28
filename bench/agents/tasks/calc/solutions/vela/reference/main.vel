@@ -1,0 +1,112 @@
+import scan
+
+// A value and the offset of the next character that is not a space.
+struct Step {
+    value: i64
+    end: u64
+}
+
+fn main() {
+    source = arg(1)
+    if source == "" || arg(2) != "" { fail("usage: app EXPRESSION") }
+    total = sum(source, skip(source, 0))?
+    if total.end < source.len { fail("unexpected character at offset " + text(total.end)) }
+    print(total.value)
+}
+
+fn sum(source: string, start: u64) -> Result<Step> {
+    left = product(source, start)?
+    while left.end < source.len && (source[left.end] == '+' || source[left.end] == '-') {
+        operator = source[left.end]
+        right = product(source, skip(source, left.end + 1))?
+        if operator == '+' {
+            left.value = add(left.value, right.value)?
+        } else {
+            left.value = subtract(left.value, right.value)?
+        }
+        left.end = right.end
+    }
+    return success(left)
+}
+
+fn product(source: string, start: u64) -> Result<Step> {
+    left = operand(source, start)?
+    while left.end < source.len && isProduct(source[left.end]) {
+        operator = source[left.end]
+        right = operand(source, skip(source, left.end + 1))?
+        if operator == '*' {
+            left.value = multiply(left.value, right.value)?
+        } else if operator == '/' {
+            left.value = divide(left.value, right.value)?
+        } else {
+            left.value = remainder(left.value, right.value)?
+        }
+        left.end = right.end
+    }
+    return success(left)
+}
+
+fn isProduct(byte: u64) -> bool {
+    return byte == '*' || byte == '/' || byte == '%'
+}
+
+fn operand(source: string, start: u64) -> Result<Step> {
+    if start == source.len { return failure("the expression ends too early") }
+    first = source[start]
+    if first == '-' {
+        inner = operand(source, skip(source, start + 1))?
+        inner.value = subtract(0, inner.value)?
+        return success(inner)
+    }
+    if first == '(' {
+        inner = sum(source, skip(source, start + 1))?
+        if inner.end == source.len || source[inner.end] != ')' { return failure("expected )") }
+        inner.end = skip(source, inner.end + 1)
+        return success(inner)
+    }
+    if first < '0' || first > '9' {
+        return failure("expected a number at offset " + text(start))
+    }
+    number = scan.integer(source, start)
+    if number.end == start { return failure("number too large") }
+    return success(Step(number.value, skip(source, number.end)))
+}
+
+fn skip(source: string, start: u64) -> u64 {
+    at = start
+    while at < source.len && source[at] == ' ' { at = at + 1 }
+    return at
+}
+
+fn add(a: i64, b: i64) -> Result<i64> {
+    total = a + b
+    // The sum wrapped if both operands have the other sign.
+    if (a < 0) == (b < 0) && (total < 0) != (a < 0) { return failure("overflow") }
+    return success(total)
+}
+
+fn subtract(a: i64, b: i64) -> Result<i64> {
+    difference = a - b
+    if (a < 0) != (b < 0) && (difference < 0) != (a < 0) { return failure("overflow") }
+    return success(difference)
+}
+
+fn multiply(a: i64, b: i64) -> Result<i64> {
+    if b == 0 { return success(b) }
+    if b == -1 { return subtract(0, a) }
+    result = a * b
+    if result / b != a { return failure("overflow") }
+    return success(result)
+}
+
+fn divide(a: i64, b: i64) -> Result<i64> {
+    if b == 0 { return failure("division by zero") }
+    // The smallest value has no positive counterpart.
+    if b == -1 { return subtract(0, a) }
+    return success(a / b)
+}
+
+fn remainder(a: i64, b: i64) -> Result<i64> {
+    if b == 0 { return failure("division by zero") }
+    return success(a % b)
+}

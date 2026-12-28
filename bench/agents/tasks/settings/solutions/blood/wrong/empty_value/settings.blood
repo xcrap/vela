@@ -1,0 +1,54 @@
+// Reads settings of the form `key = value`, grouped in sections.
+namespace app.settings
+
+@derive(Show) pub struct Invalid { message: str }
+
+// A setting with its full name.
+pub struct Setting { name: str, value: str }
+
+// Removes the spaces and tabs at both ends.
+fn trim(value: str) -> str {
+    let start: u64 = 0
+    let stop = value.len()
+    while start < stop && (value.byte(start) == ' ' || value.byte(start) == '\t') { start = start + 1 }
+    while stop > start && (value.byte(stop - 1) == ' ' || value.byte(stop - 1) == '\t') { stop = stop - 1 }
+    value[start..stop].clone()
+}
+
+// The full name of a key, such as `server.port`.
+fn qualify(section: str, key: str) -> str {
+    if section.is_empty() { key.clone() } else { "$section.$key" }
+}
+
+// Returns every setting in the order of the file.
+pub fn parse(data: str) -> Vec<Setting> fails { Invalid } {
+    let settings: Vec<Setting> = []
+    let section = ""
+    let lines = data.split("\n")
+    for i in 0..lines.len() {
+        let number = i + 1
+        let line = trim(lines[i])
+        if line.is_empty() || line.starts_with("#") { continue }
+        if line.starts_with("[") {
+            if !line.ends_with("]") { fail Invalid { message: "line $number: missing ]" } }
+            section = trim(line[1..line.len() - 1])
+        } else {
+            let parts = line.split("=")
+            if parts.len() < 2 { fail Invalid { message: "line $number: missing =" } }
+            let key = trim(parts[0])
+            if key.is_empty() { fail Invalid { message: "line $number: empty key" } }
+            settings.push(Setting { name: qualify(section, key), value: trim(line[parts[0].len() + 1..]) })
+        }
+    }
+    settings
+}
+
+// Finds the value of a setting by its full name. The last one applies.
+pub fn lookup(settings: [Setting], name: str) -> str fails { Invalid } {
+    let found = ""
+    for setting in settings {
+        if setting.name == name { found = setting.value.clone() }
+    }
+    if found.is_empty() { fail Invalid { message: "key is not set: $name" } }
+    found
+}

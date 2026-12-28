@@ -1,0 +1,13 @@
+namespace app.codec
+
+/// The bytes that `source` spells out. It may end in a line break.
+pub fn decode(source: str) -> Vec<u8> fails { app.Invalid } {
+    let count = if source.ends_with("\n") { source.len() - 1 } else { source.len() }
+    try { std.enc.hex_decode_vec(source[..count])? } catch {
+        std.Malformed { .. } => fail app.Invalid { message: "FILE must hold pairs of hexadecimal digits" }
+    }
+}
+
+pub fn encode(move data: Vec<u8>) -> str {
+    std.enc.hex_str(data)
+}

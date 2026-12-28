@@ -1,0 +1,27 @@
+import codec
+import operations
+
+fn main() {
+    count = 0
+    for i in 1..17 {
+        if arg(i + 1) != "" { count = i }
+    }
+    if arg(1) == "" || count == 0 || arg(18) != "" {
+        fail("usage: app FILE OPERATION..., with 1 to 16 operations")
+    }
+    source = readFile(arg(1))?
+    data = codec.decode(source)
+    if data.len > operations.limit() { fail("FILE holds more than 65536 bytes") }
+    print(run(data, 1, count))
+}
+
+// Apply the operations from `position` to `count` and encode the last result.
+// Each call owns the buffer it hands to the next one.
+fn run(data: u8[], position: u64, count: u64) -> string {
+    if position > count { return codec.encode(data) }
+    result = operations.apply(data, arg(position + 1), position)
+    if result.len >= operations.limit() {
+        operations.reject(position, "the result is longer than 65536 bytes")
+    }
+    return run(result, position + 1, count)
+}

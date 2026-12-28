@@ -2,6 +2,8 @@
 
 The [Vela 0.6 development results](results/v0.6-parser/README.md) compare optimized Vela, Blood and Rust. C and PHP provide additional context. All timed comparisons use Apple Silicon macOS. [Linux ARM64](../docs/linux.md) has separate execution tests.
 
+The [agent benchmark](agents/README.md) measures something else: how many model turns and tokens a coding agent needs in each language until a program is correct.
+
 ## Current compiler measurements
 
 The [performance dashboard](../site/benchmarks/) presents the [20-module snapshot](results/v0.6-bootstrap/README.md) and a separate [21-module follow-up](results/v0.6-trees/README.md). The follow-up covers the compiler, the strict CPU kernels and two runs of all 41 Blood workloads. Application and Web comparisons come from the earlier snapshot.

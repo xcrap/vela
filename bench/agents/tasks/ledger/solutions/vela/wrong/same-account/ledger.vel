@@ -1,0 +1,31 @@
+// Makes the transfers of a batch from left to right. Returns false if the
+// batch is rejected, and then leaves the balances as they were.
+fn apply(mut balances: vector, transfers: vector) -> bool {
+    i = 0
+    while i < transfers.len {
+        source = transfers[i]
+        target = transfers[i + 1]
+        amount = transfers[i + 2]
+        if source != target && balances[source] < amount {
+            undo(mut balances, transfers, i)
+            return false
+        }
+        balances[source] = balances[source] - amount
+        balances[target] = balances[target] + amount
+        i = i + 3
+    }
+    return true
+}
+
+// Takes back the transfers before offset `end`, last one first.
+fn undo(mut balances: vector, transfers: vector, end: u64) {
+    i = end
+    while i > 0 {
+        i = i - 3
+        source = transfers[i]
+        target = transfers[i + 1]
+        amount = transfers[i + 2]
+        balances[target] = balances[target] - amount
+        balances[source] = balances[source] + amount
+    }
+}

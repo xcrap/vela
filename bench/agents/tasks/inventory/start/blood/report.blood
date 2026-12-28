@@ -1,0 +1,14 @@
+namespace app.report
+
+pub fn item_line(item: app.stock.Item) -> str {
+    "${item.sku} ${item.name} ${item.quantity}"
+}
+
+pub fn total_line(quantity: u64) -> str {
+    "total $quantity"
+}
+
+pub fn low_line(skus: Vec<str>) -> str {
+    if skus.is_empty() { return "low: none" }
+    "low: ${std.text.join(skus, ", ")}"
+}

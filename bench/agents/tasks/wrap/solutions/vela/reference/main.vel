@@ -1,0 +1,89 @@
+// Wraps the text of a file to a given width.
+
+struct Options {
+    path: string
+    width: u64
+}
+
+// A width from 1 to 200, digits only. Anything else is zero.
+fn limit(value: string) -> u64 {
+    width = 0
+    for byte in value {
+        if byte < '0' || byte > '9' { return 0 }
+        width = width * 10 + byte - '0'
+        if width > 200 { return 0 }
+    }
+    return width
+}
+
+fn options() -> Result<Options> {
+    if arg(1) == "" || arg(2) == "" || arg(3) != "" {
+        return failure("usage: app FILE WIDTH")
+    }
+    width = limit(arg(2))
+    if width == 0 { return failure("WIDTH must be from 1 to 200") }
+    return success(Options(arg(1), width))
+}
+
+// Counts code points. Every byte except 10xxxxxx starts one.
+fn characters(value: string) -> u64 {
+    count = 0
+    for byte in value {
+        if (byte & 0xC0) != 0x80 { count = count + 1 }
+    }
+    return count
+}
+
+// Reports whether a word can follow the text of a line.
+fn fits(line: string, word: string, width: u64) -> bool {
+    return characters(line) + 1 + characters(word) <= width
+}
+
+// Adds a word to the open line and returns the line that is open afterwards.
+// A line that has no room for the word is moved to the finished lines.
+// Without an open line, the word starts a paragraph.
+fn place(mut lines: stringVector, line: string, word: string, width: u64) -> string {
+    if line == "" {
+        if lines.len > 0 { push(mut lines, "") }
+        return word
+    }
+    if fits(line, word, width) { return line + " " + word }
+    push(mut lines, line)
+    return word
+}
+
+// Joins the lines of each paragraph and breaks them again at the width.
+fn wrap(data: string, width: u64) -> Result {
+    lines = stringVector()
+    line = ""
+    start = 0
+    blank = true
+    for i in 0..data.len {
+        byte = data[i]
+        if byte == ' ' || byte == '\n' {
+            if i > start {
+                line = place(mut lines, line, slice(data, start, i)?, width)
+                blank = false
+            }
+            start = i + 1
+        }
+        if byte == '\n' {
+            // A blank line closes the paragraph.
+            if blank && line != "" {
+                push(mut lines, line)
+                line = ""
+            }
+            blank = true
+        }
+    }
+    if start < data.len { line = place(mut lines, line, slice(data, start, data.len)?, width) }
+    if line != "" { push(mut lines, line) }
+    return success(joinText(lines, "\n"))
+}
+
+fn main() {
+    chosen = options()?
+    data = readFile(chosen.path)?
+    wrapped = wrap(data, chosen.width)?
+    if wrapped != "" { print(wrapped) }
+}

@@ -1,0 +1,18 @@
+namespace app.report
+
+fn counts(quantity: u64, reserved: u64) -> str {
+    "$quantity $reserved ${quantity - reserved}"
+}
+
+pub fn item_line(item: app.stock.Item) -> str {
+    "${item.sku} ${item.name} ${counts(item.quantity, item.reserved)}"
+}
+
+pub fn total_line(quantity: u64, reserved: u64) -> str {
+    "total ${counts(quantity, reserved)}"
+}
+
+pub fn low_line(skus: Vec<str>) -> str {
+    if skus.is_empty() { return "low: none" }
+    "low: ${std.text.join(skus, ", ")}"
+}

@@ -1,0 +1,22 @@
+[
+ {"name": "nested folders", "args": ["docs", "out.txt"], "files": {"docs/b.txt": "one\ntwo\n", "docs/a/z.txt": "x", "docs/a/deep/er/n.txt": "\n\n", "docs/skip.md": "no\n"}, "exit": 0, "stdout": "3 files, 11 bytes\n", "after": {"out.txt": "a/deep/er/n.txt 2 2\na/z.txt 1 1\nb.txt 8 2\n"}},
+ {"name": "order of the complete path", "args": ["docs", "out.txt"], "files": {"docs/a.txt": "1", "docs/a/b.txt": "22", "docs/a-b.txt": "333", "docs/B.txt": "", "docs/a0.txt": "4\n4"}, "exit": 0, "stdout": "5 files, 9 bytes\n", "after": {"out.txt": "B.txt 0 0\na-b.txt 3 1\na.txt 1 1\na/b.txt 2 1\na0.txt 3 2\n"}},
+ {"name": "replaces the old file", "args": ["docs", "out.txt"], "files": {"docs/a.txt": "hi\n", "out.txt": "a much longer text than the new manifest\n"}, "exit": 0, "stdout": "1 files, 3 bytes\n", "after": {"out.txt": "a.txt 3 1\n"}},
+ {"name": "no text files", "args": ["docs", "out.txt"], "files": {"docs/a.md": "hi\n", "docs/txt": "hi\n", "docs/b.txt.bak": "hi", "docs/c.TXT": "hi"}, "exit": 0, "stdout": "0 files, 0 bytes\n", "after": {"out.txt": ""}},
+ {"name": "empty folder", "args": ["docs", "out.txt"], "exit": 0, "stdout": "0 files, 0 bytes\n", "dirs": ["docs"], "after": {"out.txt": ""}},
+ {"name": "sizes in bytes", "args": ["docs", "out.txt"], "files": {"docs/é.txt": "café\nçã", "docs/z.txt": "東京\n"}, "exit": 0, "stdout": "2 files, 17 bytes\n", "after": {"out.txt": "z.txt 7 1\né.txt 10 2\n"}},
+ {"name": "folder named like a file", "args": ["docs", "out.txt"], "files": {"docs/x.txt/y.txt": "1\n2\n3"}, "exit": 0, "stdout": "1 files, 5 bytes\n", "after": {"out.txt": "x.txt/y.txt 5 3\n"}},
+ {"name": "names starting with a dot", "args": ["docs", "out.txt"], "files": {"docs/.txt": "a\n", "docs/.h/b.txt": "b"}, "exit": 0, "stdout": "2 files, 3 bytes\n", "after": {"out.txt": ".h/b.txt 1 1\n.txt 2 1\n"}},
+ {"name": "trailing slash", "args": ["docs/", "out.txt"], "files": {"docs/s/a.txt": "1\n"}, "exit": 0, "stdout": "1 files, 2 bytes\n", "after": {"out.txt": "s/a.txt 2 1\n"}},
+ {"name": "nested DIR and OUT", "args": ["data/docs", "data/list"], "files": {"data/docs/a.txt": "1\n", "data/b.txt": "no"}, "exit": 0, "stdout": "1 files, 2 bytes\n", "after": {"data/list": "a.txt 2 1\n"}},
+ {"name": "larger file", "args": ["docs", "out.txt"], "files": {"docs/big.txt": {"text": "0123456789abcde\n", "times": 5000}}, "exit": 0, "stdout": "1 files, 80000 bytes\n", "after": {"out.txt": "big.txt 80000 5000\n"}},
+ {"name": "invalid UTF-8", "args": ["docs", "out.txt"], "files": {"docs/a.txt": "fine\n", "docs/b.txt": {"hex": "61ff62"}}, "exit": 1, "stdout": "", "absent": ["out.txt"]},
+ {"name": "invalid UTF-8 keeps the old file", "args": ["docs", "out.txt"], "files": {"docs/s/b.txt": {"hex": "c3"}, "out.txt": "old\n"}, "exit": 1, "stdout": "", "after": {"out.txt": "old\n"}},
+ {"name": "encoded surrogate", "args": ["docs", "out.txt"], "files": {"docs/a.txt": {"hex": "eda080"}}, "exit": 1, "stdout": "", "absent": ["out.txt"]},
+ {"name": "invalid UTF-8 in another file", "args": ["docs", "out.txt"], "files": {"docs/a.txt": "fine\n", "docs/b.bin": {"hex": "61ff62"}}, "exit": 0, "stdout": "1 files, 5 bytes\n", "after": {"out.txt": "a.txt 5 1\n"}},
+ {"name": "missing folder", "args": ["none", "out.txt"], "exit": 1, "stdout": "", "absent": ["out.txt"]},
+ {"name": "missing folder keeps the old file", "args": ["none", "out.txt"], "files": {"out.txt": "old\n"}, "exit": 1, "stdout": "", "after": {"out.txt": "old\n"}},
+ {"name": "OUT in a missing folder", "args": ["docs", "none/out.txt"], "files": {"docs/a.txt": "1"}, "exit": 1, "stdout": ""},
+ {"name": "one argument", "args": ["docs"], "files": {"docs/a.txt": "1"}, "exit": 1, "stdout": ""},
+ {"name": "three arguments", "args": ["docs", "out.txt", "x"], "files": {"docs/a.txt": "1"}, "exit": 1, "stdout": "", "absent": ["out.txt"]}
+]

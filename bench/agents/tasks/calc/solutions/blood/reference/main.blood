@@ -1,0 +1,98 @@
+namespace app
+
+pub struct Syntax { expected: str, at: u64 }
+pub struct Usage { message: str }
+
+pub struct Parser { source: str, at: u64 }
+
+// The next byte that is not a space, without consuming it. Zero at the end.
+fn peek(mut p: Parser) -> u8 {
+    while p.at < p.source.len() && p.source.byte(p.at) == ' ' { p.at = p.at + 1 }
+    if p.at < p.source.len() { p.source.byte(p.at) } else { 0 }
+}
+
+fn sum(mut p: Parser) -> i64 fails { Syntax, std.Overflow, std.DivByZero } {
+    let left = product(mut p)?
+    let operator = peek(mut p)
+    while operator == '+' || operator == '-' {
+        p.at = p.at + 1
+        let right = product(mut p)?
+        left = if operator == '+' { std.i64.checked_add(left, right)? }
+            else { std.i64.checked_sub(left, right)? }
+        operator = peek(mut p)
+    }
+    left
+}
+
+fn product(mut p: Parser) -> i64 fails { Syntax, std.Overflow, std.DivByZero } {
+    let left = operand(mut p)?
+    let operator = peek(mut p)
+    while operator == '*' || operator == '/' || operator == '%' {
+        p.at = p.at + 1
+        let right = operand(mut p)?
+        left = if operator == '*' { std.i64.checked_mul(left, right)? }
+            else if operator == '/' { std.i64.checked_div(left, right)? }
+            else { remainder(left, right)? }
+        operator = peek(mut p)
+    }
+    left
+}
+
+fn remainder(a: i64, b: i64) -> i64 fails { std.Overflow, std.DivByZero } {
+    // The smallest value % -1 is 0, which checked_rem refuses.
+    if b == -1 { 0 } else { std.i64.checked_rem(a, b)? }
+}
+
+fn operand(mut p: Parser) -> i64 fails { Syntax, std.Overflow, std.DivByZero } {
+    let first = peek(mut p)
+    if first == '-' {
+        p.at = p.at + 1
+        return std.i64.checked_neg(operand(mut p)?)?
+    }
+    if first == '(' {
+        p.at = p.at + 1
+        let value = sum(mut p)?
+        if peek(mut p) != ')' { fail Syntax { expected: ")", at: p.at } }
+        p.at = p.at + 1
+        return value
+    }
+    if !is_digit(first) { fail Syntax { expected: "a number", at: p.at } }
+    number(mut p)?
+}
+
+fn number(mut p: Parser) -> i64 fails { std.Overflow } {
+    let value: i64 = 0
+    while p.at < p.source.len() && is_digit(p.source.byte(p.at)) {
+        let digit = (p.source.byte(p.at) - '0').to_i64()
+        value = std.i64.checked_add(std.i64.checked_mul(value, 10)?, digit)?
+        p.at = p.at + 1
+    }
+    value
+}
+
+fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+fn run() -> i64 needs { std.sys.Env } fails { Usage, Syntax, std.Overflow, std.DivByZero } {
+    let args = std.os.args()
+    if args.len() != 1 { fail Usage { message: "usage: app EXPRESSION" } }
+    let p = Parser { source: args[0].clone(), at: 0 }
+    let value = sum(mut p)?
+    if p.at < p.source.len() { fail Syntax { expected: "an operator", at: p.at } }
+    value
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            let value = run()?
+            std.sys.Stdio.write_out("$value\n")?
+            0
+        } catch {
+            Usage { message } => { std.sys.Stdio.eprintln(message); 1 }
+            Syntax { expected, at } => { std.sys.Stdio.eprintln("expected $expected at offset $at"); 1 }
+            std.Overflow { .. } => { std.sys.Stdio.eprintln("a value leaves the 64-bit range"); 1 }
+            std.DivByZero { .. } => { std.sys.Stdio.eprintln("division by zero"); 1 }
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("cannot write the result"); 1 }
+        }
+    }
+}

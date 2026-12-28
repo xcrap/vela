@@ -1,0 +1,10 @@
+import codec
+import operations
+
+fn main() {
+    if arg(1) == "" || arg(2) == "" || arg(3) != "" { fail("usage: app FILE OPERATION") }
+    source = readFile(arg(1))?
+    data = codec.decode(source)
+    result = operations.apply(data, arg(2))
+    print(codec.encode(result))
+}

@@ -1,0 +1,32 @@
+import report
+import stock
+
+fn main() {
+    if arg(1) == "" || arg(2) == "" || arg(3) != "" { fail("usage: app FILE MIN") }
+    minimum = stock.number(arg(2))
+    if !minimum.ok { fail("MIN: " + minimum.error) }
+
+    lines = stringVector()
+    stock.split(readFile(arg(1))?, '\n', mut lines)
+    seen = dict()
+    low = stringVector()
+    output = stringVector()
+    quantity = 0
+    reserved = 0
+    for i in 0..lines.len {
+        if lines[i] != "" {
+            parsed = stock.parse(lines[i])
+            if !parsed.ok { fail("line " + text(i + 1) + ": " + parsed.error) }
+            item = parsed.value
+            if hasKey(seen, item.sku) { fail("line " + text(i + 1) + ": duplicate SKU " + item.sku) }
+            seen[item.sku] = 1
+            quantity = quantity + item.quantity
+            reserved = reserved + item.reserved
+            if stock.available(item) < minimum.value { push(mut low, item.sku) }
+            push(mut output, report.itemLine(item))
+        }
+    }
+    push(mut output, report.totalLine(quantity, reserved))
+    push(mut output, report.lowLine(low))
+    print(joinText(output, "\n"))
+}

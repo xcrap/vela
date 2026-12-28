@@ -1,0 +1,54 @@
+namespace app.parse
+
+@derive(Show) pub struct BadLine { message: str }
+pub struct Account { name: str, balance: u64 }
+@derive(Copy) pub struct Transfer { source: u64, target: u64, amount: u64 }
+
+fn is_name(part: str) -> bool {
+    if part.is_empty() || part.len() > 20 { return false }
+    for i in 0..part.len() {
+        let b = part.byte(i)
+        if b < 97 || b > 122 { return false }
+    }
+    true
+}
+
+fn number(part: str) -> u64 fails { BadLine } {
+    if part.is_empty() || part.len() > 12 { fail BadLine { message: "expected 1 to 12 digits" } }
+    let value: u64 = 0
+    for i in 0..part.len() {
+        let b = part.byte(i)
+        if b < 48 || b > 57 { fail BadLine { message: "expected 1 to 12 digits" } }
+        value = value * 10 + (b - 48).to_u64()
+    }
+    value
+}
+
+pub fn account(line: str) -> Account fails { BadLine } {
+    let space = line.find(" ") ?? line.len()
+    if space == line.len() { fail BadLine { message: "expected NAME BALANCE" } }
+    if !is_name(line[..space]) { fail BadLine { message: "bad account name" } }
+    Account { name: line[..space].clone(), balance: number(line[space + 1..])? }
+}
+
+fn known(name: str, ids: Map<str, u64>) -> u64 fails { BadLine } {
+    let .Some(id) = ids.lookup(name) else { fail BadLine { message: "unknown account $name" } }
+    id
+}
+
+fn transfer(part: str, ids: Map<str, u64>) -> Transfer fails { BadLine } {
+    let arrow = part.find(">") ?? part.len()
+    let colon = part.find(":") ?? part.len()
+    if arrow > colon || colon == part.len() { fail BadLine { message: "expected FROM>TO:AMOUNT" } }
+    Transfer {
+        source: known(part[..arrow], ids)?
+        target: known(part[arrow + 1..colon], ids)?
+        amount: number(part[colon + 1..])?
+    }
+}
+
+pub fn batch(line: str, ids: Map<str, u64>) -> Vec<Transfer> fails { BadLine } {
+    let transfers: Vec<Transfer> = []
+    for part in line.split(",") { transfers.push(transfer(part, ids)?) }
+    transfers
+}

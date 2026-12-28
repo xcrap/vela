@@ -1,0 +1,44 @@
+namespace app.operations
+
+/// Apply one operation to the bytes and hand them back.
+pub fn apply(move data: Vec<u8>, operation: str) -> Vec<u8> fails { app.Invalid } {
+    let (name, argument) = split(operation)
+    match name {
+        "reverse" => reverse(move data),
+        "xor:" => xor(move data, number(argument, 255)?.to_u8()),
+        _ => fail app.Invalid { message: "operation 1: unknown operation $operation" },
+    }
+}
+
+/// Split `xor:5` into `xor:` and `5`. The name keeps its colon.
+fn split(operation: str) -> (str, str) {
+    let end = try { operation.find(":")? + 1 } catch { std.NotFound { .. } => operation.len() }
+    (operation[..end].clone(), operation[end..].clone())
+}
+
+/// A decimal number up to `limit`, written with digits only.
+fn number(argument: str, limit: u64) -> u64 fails { app.Invalid } {
+    let value: u64 = 0
+    let valid = !argument.is_empty()
+    for i in 0..argument.len() {
+        let b = argument.byte(i)
+        if valid && b >= '0' && b <= '9' {
+            value = value * 10 + (b - '0').to_u64()
+            valid = value <= limit
+        } else {
+            valid = false
+        }
+    }
+    if !valid { fail app.Invalid { message: "operation 1: expected a number up to $limit" } }
+    value
+}
+
+fn reverse(move data: Vec<u8>) -> Vec<u8> {
+    data.reverse()
+    data
+}
+
+fn xor(move data: Vec<u8>, mask: u8) -> Vec<u8> {
+    for b in mut data { b = b ^ mask }
+    data
+}

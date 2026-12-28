@@ -1,0 +1,50 @@
+struct Call {
+    name: string
+    argument: string
+}
+
+// Apply one operation and return the result in a new buffer.
+fn apply(data: u8[], operation: string) -> u8[] {
+    call = split(operation)
+    if call.name == "reverse" { return reverse(data) }
+    if call.name == "xor:" { return xor(data, number(call.argument, 255)) }
+    fail("operation 1: unknown operation " + operation)
+    return heap(0)
+}
+
+// Split `xor:5` into `xor:` and `5`. The name keeps its colon.
+fn split(operation: string) -> Call {
+    end = 0
+    while end < operation.len && operation[end] != ':' { end = end + 1 }
+    if end < operation.len { end = end + 1 }
+    name = slice(operation, 0, end)
+    argument = slice(operation, end, operation.len)
+    return Call(name.value, argument.value)
+}
+
+// A decimal number up to `limit`, written with digits only.
+fn number(argument: string, limit: u64) -> u64 {
+    value = 0
+    valid = argument != ""
+    for byte in argument {
+        if valid {
+            valid = byte >= '0' && byte <= '9'
+            value = value * 10 + byte - '0'
+            if value > limit { valid = false }
+        }
+    }
+    if !valid { fail("operation 1: expected a number up to " + text(limit)) }
+    return value
+}
+
+fn reverse(data: u8[]) -> u8[] {
+    result = heap(data.len)
+    for i in 0..data.len { result[i] = data[data.len - 1 - i] }
+    return move result
+}
+
+fn xor(data: u8[], mask: u64) -> u8[] {
+    result = heap(data.len)
+    for i in 0..data.len { result[i] = data[i] ^ mask }
+    return move result
+}

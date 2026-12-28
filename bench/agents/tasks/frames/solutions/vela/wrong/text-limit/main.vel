@@ -1,0 +1,85 @@
+import hex
+import scan
+
+struct Frame {
+    line: string
+    end: u64
+}
+
+fn main() {
+    if arg(1) == "" || arg(2) != "" { fail("usage: app FILE") }
+    message = decode(readFile(arg(1))?)?
+    lines = stringVector()
+    start = 0
+    while start < message.len {
+        checked = frame(message, start)
+        if !checked.ok { fail("frame at offset " + text(start) + ": " + checked.error) }
+        next = checked.value
+        push(mut lines, next.line)
+        start = next.end
+    }
+    for line in lines { print(line) }
+}
+
+// The value of a hexadecimal digit, or 16 for any other character.
+fn digit(byte: u64) -> u64 {
+    if byte >= '0' && byte <= '9' { return byte - '0' }
+    if byte >= 'a' && byte <= 'f' { return byte - 'a' + 10 }
+    if byte >= 'A' && byte <= 'F' { return byte - 'A' + 10 }
+    return 16
+}
+
+fn decode(source: string) -> Result<Blob> {
+    message = heap(source.len / 2 + 1)
+    digits = 0
+    for byte in source {
+        if byte != ' ' && byte != '\n' {
+            value = digit(byte)
+            if value == 16 { return failure("FILE may only hold hexadecimal digits") }
+            at = digits / 2
+            message[at] = message[at] * 16 + value
+            digits = digits + 1
+        }
+    }
+    if digits % 2 == 1 { return failure("FILE holds an odd number of digits") }
+    return snapshot(message, 0, digits / 2)
+}
+
+// Check the frame at `start` and describe it. `end` is the start of the next one.
+fn frame(message: Blob, start: u64) -> Result<Frame> {
+    if start + 3 > message.len { return failure("cut short") }
+    kind = message[start]
+    size = message[start + 1]
+    end = start + size + 3
+    if end > message.len { return failure("cut short") }
+    payload = snapshot(message, start + 2, size)?
+    sum = kind + size
+    for byte in payload { sum = sum + byte }
+    if sum % 256 != message[end - 1] { return failure("wrong checksum") }
+
+    if kind == 1 { return success(Frame(labelled("text", plain(payload)?), end)) }
+    if kind == 2 { return success(Frame(labelled("number", number(payload)?), end)) }
+    if kind == 3 {
+        return success(Frame(labelled("raw " + text(size), hex.encode(payload)), end))
+    }
+    return failure("unknown type")
+}
+
+fn labelled(label: string, value: string) -> string {
+    if value == "" { return label }
+    return label + " " + value
+}
+
+fn plain(payload: Blob) -> Result {
+    for byte in payload {
+        if byte < 0x20 || byte > 0x7f { return failure("text holds a control or non-ASCII byte") }
+    }
+    return scan.asText(payload)
+}
+
+fn number(payload: Blob) -> Result {
+    if payload.len == 0 || payload.len > 8 { return failure("a number needs 1 to 8 bytes") }
+    value = 0
+    for byte in payload { value = value * 256 + byte }
+    return success(text(value))
+}

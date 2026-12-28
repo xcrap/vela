@@ -1,0 +1,18 @@
+import stock
+
+fn counts(quantity: u64, reserved: u64) -> string {
+    return text(quantity) + " " + text(reserved) + " " + text(quantity - reserved)
+}
+
+fn itemLine(item: stock.Item) -> string {
+    return item.sku + " " + item.name + " " + counts(item.quantity, item.reserved)
+}
+
+fn totalLine(quantity: u64, reserved: u64) -> string {
+    return "total " + counts(quantity, reserved)
+}
+
+fn lowLine(skus: stringVector) -> string {
+    if skus.len == 0 { return "low: none" }
+    return "low: " + joinText(skus, ", ")
+}

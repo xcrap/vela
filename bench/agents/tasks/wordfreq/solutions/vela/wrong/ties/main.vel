@@ -1,0 +1,69 @@
+import scan
+
+// Between 1 and 1000, digits only. Anything else is zero.
+fn limit(value: string) -> u64 {
+    count = 0
+    for byte in value {
+        if byte < '0' || byte > '9' { return 0 }
+        count = count * 10 + byte - '0'
+        if count > 1000 { return 0 }
+    }
+    return count
+}
+
+fn folded(byte: u64) -> u64 {
+    if byte >= 'A' && byte <= 'Z' { return byte + 32 }
+    if (byte >= 'a' && byte <= 'z') || (byte >= '0' && byte <= '9') { return byte }
+    return 0
+}
+
+fn main() {
+    path = arg(1)
+    count = limit(arg(2))
+    if count == 0 || arg(3) != "" { fail("usage: app FILE COUNT, with COUNT from 1 to 1000") }
+    data = readFile(path)?
+
+    lower = byteVector(data.len)
+    for byte in data {
+        kept = folded(byte)
+        if kept == 0 { kept = ' ' }
+        push(mut lower, kept)
+    }
+    folding = bufferText(lower)?
+
+    counts = dict()
+    start = 0
+    i = 0
+    while i <= folding.len {
+        if i == folding.len || folding[i] == ' ' {
+            if i > start {
+                word = slice(folding, start, i)?
+                counts[word] = counts[word] + 1
+            }
+            start = i + 1
+        }
+        i = i + 1
+    }
+
+    words = stringVector()
+    for id in 0..counts.len { push(mut words, keyAt(counts, id)) }
+    sort(mut words)
+    // The high half orders by descending count, the low half by word.
+    order = vector()
+    for id in 0..words.len {
+        push(mut order, ((0xffffffff - counts[words[id]]) << 32) | (0xffffffff - id))
+    }
+    sort(mut order)
+    for rank in 0..order.len {
+        if rank < count {
+            word = words[0xffffffff - (order[rank] & 0xffffffff)]
+            print(word + " " + text(counts[word]))
+        }
+    }
+}
+
+fn bufferText(data: byteVector) -> Result {
+    copy = heap(data.len)
+    for i in 0..data.len { copy[i] = data[i] }
+    return scan.asText(copy)
+}

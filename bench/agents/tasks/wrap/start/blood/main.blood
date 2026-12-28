@@ -1,0 +1,89 @@
+// Wraps the text of a file to a given width.
+namespace app
+
+@derive(Show) pub struct Usage { message: str }
+pub struct Options { path: str, width: u64 }
+
+// A width from 1 to 200, digits only.
+fn limit(value: str) -> Option<u64> {
+    let width: u64 = 0
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if b < '0' || b > '9' { return .None }
+        width = width * 10 + (b - '0').to_u64()
+        if width > 200 { return .None }
+    }
+    if width == 0 { .None } else { .Some(width) }
+}
+
+fn options() -> Options needs { std.sys.Env } fails { Usage } {
+    let args = std.os.args()
+    if args.len() != 2 { fail Usage { message: "usage: app FILE WIDTH" } }
+    let .Some(width) = limit(args[1]) else { fail Usage { message: "WIDTH must be from 1 to 200" } }
+    Options { path: args[0].clone(), width }
+}
+
+// Reports whether a word can follow the text of a line.
+fn fits(line: str, word: str, width: u64) -> bool {
+    line.len() + 1 + word.len() <= width
+}
+
+// Adds a word to the open line. A line that has no room for the word is
+// moved to the finished lines and the word opens the next one.
+fn place(mut lines: Vec<str>, mut line: str, word: str, width: u64) {
+    if line.is_empty() {
+        line.push(word)
+    } else if fits(line, word, width) {
+        line.push(" ")
+        line.push(word)
+    } else {
+        lines.push(std.mem.replace(mut line, word.clone()))
+    }
+}
+
+// Joins the lines of each paragraph and breaks them again at the width.
+fn wrap(data: str, width: u64) -> str {
+    let lines: Vec<str> = []
+    let line = ""
+    let start: u64 = 0
+    let blank = true
+    for i in 0..data.len() {
+        let b = data.byte(i)
+        if b == ' ' || b == '\n' {
+            if i > start {
+                place(mut lines, mut line, data[start..i].clone(), width)
+                blank = false
+            }
+            start = i + 1
+        }
+        if b == '\n' {
+            // A blank line closes the paragraph.
+            if blank && !line.is_empty() {
+                lines.push(std.mem.take(mut line))
+            }
+            blank = true
+        }
+    }
+    if !line.is_empty() { lines.push(line) }
+    std.text.join(lines, "\n")
+}
+
+fn run() -> str needs { std.sys.Env, std.sys.Fs } fails { Usage, std.sys.IoError, std.Malformed } {
+    let chosen = options()?
+    let data = std.sys.Fs.read_text(chosen.path)?
+    wrap(data, chosen.width)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            let wrapped = run()?
+            if !wrapped.is_empty() { std.sys.Stdio.write_out("$wrapped\n")? }
+            0
+        } catch {
+            Usage { message } => { std.sys.Stdio.eprintln(message); 1 }
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("cannot read $path"); 1 }
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("not UTF-8 text"); 1 }
+        }
+    }
+}

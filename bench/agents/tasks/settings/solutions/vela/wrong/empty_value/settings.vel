@@ -1,0 +1,66 @@
+// Reads settings of the form `key = value`, grouped in sections.
+
+// Removes the spaces and tabs at both ends.
+fn trim(value: string) -> Result {
+    start = 0
+    stop = value.len
+    while start < stop && (value[start] == ' ' || value[start] == '\t') { start = start + 1 }
+    while stop > start && (value[stop - 1] == ' ' || value[stop - 1] == '\t') { stop = stop - 1 }
+    return slice(value, start, stop)
+}
+
+// Appends the parts between the separators and returns how many there are.
+fn split(value: string, separator: u64, mut parts: stringVector) -> Result<u64> {
+    start = 0
+    for i in 0..value.len {
+        if value[i] == separator {
+            push(mut parts, slice(value, start, i)?)
+            start = i + 1
+        }
+    }
+    push(mut parts, slice(value, start, value.len)?)
+    return success(parts.len)
+}
+
+// The full name of a key, such as `server.port`.
+fn qualify(section: string, key: string) -> string {
+    if section == "" { return key }
+    return section + "." + key
+}
+
+// Appends the full name and the value of every setting in the order of the
+// file. Returns the number of settings.
+fn parse(data: string, mut names: stringVector, mut values: stringVector) -> Result<u64> {
+    lines = stringVector()
+    count = split(data, '\n', mut lines)?
+    section = ""
+    for i in 0..count {
+        number = text(i + 1)
+        line = trim(lines[i])?
+        if line != "" && line[0] != '#' {
+            if line[0] == '[' {
+                if line[line.len - 1] != ']' { return failure("line " + number + ": missing ]") }
+                section = trim(slice(line, 1, line.len - 1)?)?
+            } else {
+                parts = stringVector()
+                if split(line, '=', mut parts)? < 2 { return failure("line " + number + ": missing =") }
+                name = parts[0]
+                key = trim(name)?
+                if key == "" { return failure("line " + number + ": empty key") }
+                push(mut names, qualify(section, key))
+                push(mut values, trim(slice(line, name.len + 1, line.len)?)?)
+            }
+        }
+    }
+    return success(names.len)
+}
+
+// Finds the value of a setting by its full name. The last one applies.
+fn lookup(names: stringVector, values: stringVector, name: string) -> Result {
+    found = ""
+    for i in 0..names.len {
+        if names[i] == name { found = values[i] }
+    }
+    if found == "" { return failure("key is not set: " + name) }
+    return success(found)
+}
