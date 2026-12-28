@@ -376,6 +376,7 @@ impl Inst {
         }
     }
 }
+#[derive(Clone)]
 pub struct Function {
     pub name: String,
     pub code: Vec<Inst>,

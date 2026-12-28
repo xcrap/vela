@@ -258,7 +258,19 @@ fn driver() -> Result<u8, String> {
     }
     let executable = cmd != "asm" && native.is_none();
     let bundled_http = project.modules.iter().any(|m| m.path == "@std/http.vel");
-    if executable && (bare || bundled_http) && project.modules.iter().any(|m| m.path == "@std/json.vel") {
+    let bundled_json = project.modules.iter().any(|m| m.path == "@std/json.vel");
+    // A hosted HTTP program can do without the C runtime if JSON also stays in
+    // Vela. When another service links that runtime anyway, its scanner is faster.
+    if executable && !bare && bundled_http && bundled_json {
+        // Copy only what either version can reach, not every bundled function.
+        reachability::retain_used(&mut funcs, |name| name == "main" || name.starts_with("json.portable"));
+        let mut portable = funcs.clone();
+        freestanding::portable_json(&mut portable);
+        reachability::retain_used(&mut portable, |name| name == "main");
+        if managed::supported(&portable) {
+            funcs = portable;
+        }
+    } else if executable && bare && bundled_json {
         freestanding::portable_json(&mut funcs);
     }
     // A standalone program has only one entry point. Keep any transitive

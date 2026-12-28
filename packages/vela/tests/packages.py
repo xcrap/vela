@@ -103,6 +103,31 @@ fn main() {
                     self.assertEqual("libsqlite3." in linked, db)
                     self.run_cmd(app)
 
+    @unittest.skipUnless(sys.platform == "darwin", "Mach-O symbol names")
+    def test_json_follows_runtime(self):
+        # HTTP and JSON alone need no C runtime. Beside SQLite, which links it,
+        # JSON must use its native scanner. Both must accept the same input.
+        for db in (False, True):
+            with self.subTest(db=db):
+                source = 'import http\nimport json\nimport sqlite\nfn main() {\n'
+                if db:
+                    source += '    print(sqlite.query(":memory:", "select 1")?)\n'
+                source += '''    doc = json.parse(readFile(arg(1))?)
+    print(doc.ok)
+    print(json.quote("a\\tb"))
+    if arg(2) == "serve" { http.serve(8080, "test", 1)? }
+}'''
+                app = self.build(source)
+                symbols = self.run_cmd("/usr/bin/nm", app).stdout
+                self.assertEqual("_json.portableScan" in symbols, not db)
+                self.assertEqual("_vx_json_scan" in symbols, db)
+                first = '[{"1":1}]\n' if db else ""
+                for text, valid in [('[{"a":"\\u00e9","b":-1.5e3},null]', "true"), ("[1,]", "false"),
+                                    ("[" * 128 + "]" * 128, "true"), ("[" * 129 + "]" * 129, "false")]:
+                    (self.base / "in.json").write_text(text)
+                    self.assertEqual(self.run_cmd(app, "in.json").stdout,
+                                     first + valid + '\n"a\\u0009b"\n')
+
     def test_discovery(self):
         exe = self.build('''
 fn main() {

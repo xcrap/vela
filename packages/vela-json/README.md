@@ -1,6 +1,6 @@
 # JSON
 
-Use `import json` for the [Vela API](src/json.vel). The [native scanner](src/scan.c) accepts NUL-free UTF-8, validates escapes and surrogate pairs and limits nesting to 128 containers. It checks up to 16 ordinary string bytes at a time on Apple Silicon. Repeated keys keep their first position and final value. Use `?` to propagate failures.
+Use `import json` for the [Vela API](src/json.vel). The [native scanner](src/scan.c) accepts NUL-free UTF-8, validates escapes and surrogate pairs and limits nesting to 128 containers. It checks up to 16 ordinary string bytes at a time on Apple Silicon. Repeated keys keep their first position and final value. Use `?` to propagate failures. A program that also imports `http` uses equivalent [Vela code](src/portable.vel) when that lets it run without the C runtime.
 
 When validating objects with scalar values, the [scanner](src/prefix.h) remembers the first eight quoted keys and their separators within the current parent. It compares exact bytes in the original document before reusing a checked spelling. It still parses every value. More fields, nested values, unusual spacing and other unsupported layouts use the ordinary parser. Row projections can also reuse checked key separators. The event API always walks each key and value.
 
