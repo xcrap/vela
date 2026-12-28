@@ -1,0 +1,70 @@
+// Choose the ARM64 instruction form for an integer operation with an
+// immediate right operand. Operation codes: 1 add, 2 sub, 3 mul, 4 udiv,
+// 5 sdiv, 6 urem, 7 srem, 8 shl, 9 lshr, 10 ashr, 11 and, 12 or, 13 xor.
+// Forms: 1 op #k, 2 op #k, lsl #12, 3 shift #k, 4 mov #0, 5 and #k,
+// 6 lsr #k, 7 lsl #k, 8 add x, x, lsl #k, 9 mvn, 10 logical #k,
+// 11 signed power-of-two division or remainder. 0 means use the register form.
+// out[0] is the form operand, and out[1] is the small bias for form 11
+// or zero when the bias must be built from the sign mask.
+fn vela_arm_alu(op: u64, k: u64, mut out: u64[]) -> u64 {
+    if out.len < 2 { return 0 }
+    out[0] = 0
+    out[1] = 0
+    isAddSub = op == 1 || op == 2
+    isLogic = op == 11 || op == 12 || op == 13
+    if isAddSub && k <= 4095 {
+        out[0] = k
+        return 1
+    }
+    if op >= 8 && op <= 10 {
+        out[0] = k & 63
+        return 3
+    }
+    if isAddSub && k < 16777216 && (k & 4095) == 0 {
+        out[0] = k >> 12
+        return 2
+    }
+    pow2 = k != 0 && (k & (k - 1)) == 0
+    if op == 6 && k == 1 { return 4 }
+    if op == 6 && pow2 {
+        out[0] = k - 1
+        return 5
+    }
+    if op == 4 && pow2 {
+        out[0] = trailingZeros(k)
+        return 6
+    }
+    if op == 3 && pow2 {
+        out[0] = trailingZeros(k)
+        return 7
+    }
+    if op == 3 && k >= 3 && ((k - 1) & (k - 2)) == 0 {
+        out[0] = trailingZeros(k - 1)
+        return 8
+    }
+    if op == 13 && ~k == 0 { return 9 }
+    if isLogic && k != 0 && ~k != 0 && ((k + 1) & k) == 0 {
+        out[0] = k
+        return 10
+    }
+    if isLogic && pow2 {
+        out[0] = k
+        return 10
+    }
+    if (op == 5 || op == 7) && pow2 && k > 1 && k <= 9223372036854775807 {
+        out[0] = trailingZeros(k)
+        if k <= 4096 { out[1] = k - 1 }
+        return 11
+    }
+    return 0
+}
+
+fn trailingZeros(value: u64) -> u64 {
+    n = 0
+    v = value
+    while (v & 1) == 0 && n < 64 {
+        v = v >> 1
+        n = n + 1
+    }
+    return n
+}

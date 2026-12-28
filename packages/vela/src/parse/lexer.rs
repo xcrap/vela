@@ -38,7 +38,7 @@ pub(super) fn lex(source: &str) -> Res<Vec<Token<'_>>> {
 
 #[cfg(not(vela_bootstrap))]
 pub(super) fn lex(source: &str) -> Res<Vec<Token<'_>>> {
-    let mut tokens = Vec::new();
+    let mut tokens = Vec::with_capacity((source.len() / 4).min(16384));
     let mut end = 0;
     loop {
         let bytes = &source.as_bytes()[end..];
@@ -173,8 +173,12 @@ pub(super) fn byte(token: Token<'_>) -> Res<u8> {
 
 #[cfg(not(vela_bootstrap))]
 pub(super) fn string(token: Token<'_>) -> Res<String> {
-    let mut chars = token.text[1..token.text.len() - 1].char_indices();
-    let mut text = String::new();
+    let payload = &token.text[1..token.text.len() - 1];
+    if !payload.contains('\\') {
+        return Ok(payload.to_owned());
+    }
+    let mut chars = payload.char_indices();
+    let mut text = String::with_capacity(payload.len());
     while let Some((i, c)) = chars.next() {
         let c = if c != '\\' {
             c
@@ -279,7 +283,14 @@ pub(super) fn number(t: Token<'_>) -> Res<E> {
 }
 
 fn float(t: Token<'_>) -> Res<E> {
-    let Ok(value) = t.text.replace('_', "").parse::<f64>() else {
+    let cleaned;
+    let raw = if t.text.contains('_') {
+        cleaned = t.text.replace('_', "");
+        &cleaned
+    } else {
+        t.text
+    };
+    let Ok(value) = raw.parse::<f64>() else {
         return err(
             t.pos,
             "invalid_float",

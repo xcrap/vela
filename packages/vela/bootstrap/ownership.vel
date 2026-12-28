@@ -1,0 +1,48 @@
+// Plan a reference transfer without touching the host's IR or cleanup lists.
+// Each field describes a word: bit 0 is managed, bit 1 names a temporary,
+// bit 2 means the source and destination are the same virtual register.
+// Modes are N (bind a new local), R (replace a local) and K (keep a value
+// for a return or collection). Each action is a pair of bytes: op, field.
+fn vela_ownership(fields: u8[], mode: u64, mut plan: u8[]) -> u64 {
+    // At most eight fields and the error word of a checked result.
+    if fields.len == 0 || fields.len > 9 || plan.len < fields.len * 6 { return ~0 }
+    if mode != 'N' && mode != 'R' && mode != 'K' { return ~0 }
+
+    // Acquire every reference before releasing even one old destination.
+    // Two fields may reference the same allocation, even in a permutation
+    // of the record being replaced. A temporary already owns one reference.
+    at = 0
+    for i in 0..fields.len {
+        if (fields[i] & 1) != 0 {
+            if (fields[i] & 2) != 0 {
+                plan[at] = 'T'
+            } else {
+                plan[at] = '+'
+            }
+            plan[at + 1] = i
+            at = at + 2
+        }
+    }
+    if mode == 'K' { return at }
+
+    for i in 0..fields.len {
+        if (fields[i] & 1) != 0 {
+            if mode == 'N' {
+                // Register one release at scope exit, even for a temporary.
+                plan[at] = 'D'
+            } else {
+                // The old binding already has a scope-exit release.
+                plan[at] = '-'
+            }
+            plan[at + 1] = i
+            at = at + 2
+        }
+        // A self-assignment balances its retains and releases as usual.
+        if (fields[i] & 4) == 0 {
+            plan[at] = '='
+            plan[at + 1] = i
+            at = at + 2
+        }
+    }
+    return at
+}

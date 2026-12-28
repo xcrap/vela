@@ -1,0 +1,17 @@
+// The same decision serves parsed Result<T> and inferred success(value).
+// T names a string, R a record, B a Blob, U/I/F numbers and L a boolean.
+// Text has its own two-string ABI, the other legal payloads carry a tag.
+fn vela_result_kind(kind: u64) -> u64 {
+    if kind == 'T' { return 1 }
+    if kind == 'R' || kind == 'B' || kind == 'U' || kind == 'I' ||
+        kind == 'F' || kind == 'L' { return 2 }
+    return 0
+}
+
+// Validate a type appearing in a signature, including the payload of Result.
+// A regular parameter may also use collections, resources or callbacks.
+fn vela_valid_type(kind: u64, checked: bool, declared: bool) -> u64 {
+    if kind == 'R' && !declared { return 1 }
+    if checked && vela_result_kind(kind) != 2 { return 2 }
+    return 0
+}

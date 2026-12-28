@@ -2,6 +2,28 @@
 // Only a heap owner may give up its cleanup on a particular return edge.
 use super::*;
 
+#[cfg(vela_bootstrap)]
+#[path = "buffer_stage.rs"]
+mod stage;
+
+// Verdicts: 0 accept, 1 rebind, 2 not an unborrowed owner, 3 no heap cleanup,
+// 4 not a fresh allocation. The Rust seed and the Vela rule must agree.
+#[cfg(vela_bootstrap)]
+fn verdict(facts: &[u8]) -> usize {
+    stage::verdict(facts)
+}
+
+#[cfg(not(vela_bootstrap))]
+fn verdict(facts: &[u8]) -> usize {
+    match facts {
+        [b'B', n] => usize::from(*n),
+        [b'F', p] => if *p == 1 { 0 } else { 4 },
+        [b'M', s, _] if *s != 2 => 2,
+        [b'M', _, d] => if *d == 0 { 3 } else { 0 },
+        _ => unreachable!("invalid buffer request"),
+    }
+}
+
 impl Ctx<'_> {
     // An immutable binary snapshot can lend its bytes throughout a call.
     // The local or field owns the reference. No mutation can invalidate it.
@@ -94,7 +116,7 @@ impl Ctx<'_> {
         name: &str,
         args: &[(bool, Expr)],
     ) -> Res<()> {
-        if self.vars.contains_key(dst) {
+        if verdict(&[b'B', u8::from(self.vars.contains_key(dst))]) == 1 {
             return err(p, "buffer_rebind", "use a fresh name for a new buffer");
         }
         let (ty, base, len) = self.new_buffer(e.0, name, args)?;
@@ -112,38 +134,48 @@ impl Ctx<'_> {
         moved: Option<&str>,
     ) -> Res<()> {
         let (ty, base, len) = if let Some(name) = moved {
-            let Binding::Buffer(ty, base, len, true) = self.lookup(p, name)? else {
-                return err(
-                    p,
-                    "buffer_escape",
-                    "return move requires an unborrowed heap buffer",
-                );
+            let (ty, base, len, state) = match self.lookup(p, name)? {
+                Binding::Buffer(ty, base, len, owned) => (ty, base, len, 1 + u8::from(owned)),
+                _ => (Ty::Bytes, Imm(0), Imm(0), 0),
             };
-            if !self
+            let freed = self
                 .drops
                 .iter()
-                .any(|d| matches!(d, DropAction::Free(ptr) if *ptr == base))
-            {
-                return err(
-                    p,
-                    "buffer_escape",
-                    "only owned heap storage can leave a function",
-                );
-            }
-            (ty, base, len)
-        } else {
-            match e {
-                Some(Expr(pos, E::Call(name, args))) if self.produces_buffer(name) => {
-                    self.new_buffer(*pos, name, args)?
+                .any(|d| matches!(d, DropAction::Free(ptr) if *ptr == base));
+            match verdict(&[b'M', state, u8::from(freed)]) {
+                0 => {}
+                2 => {
+                    return err(
+                        p,
+                        "buffer_escape",
+                        "return move requires an unborrowed heap buffer",
+                    )
                 }
                 _ => {
                     return err(
                         p,
                         "buffer_escape",
-                        "return a fresh allocation or use 'return move name' on a heap owner",
+                        "only owned heap storage can leave a function",
                     )
                 }
             }
+            (ty, base, len)
+        } else {
+            let fresh = match e {
+                Some(Expr(pos, E::Call(name, args))) if self.produces_buffer(name) => {
+                    Some((*pos, name, args))
+                }
+                _ => None,
+            };
+            if verdict(&[b'F', u8::from(fresh.is_some())]) != 0 {
+                return err(
+                    p,
+                    "buffer_escape",
+                    "return a fresh allocation or use 'return move name' on a heap owner",
+                );
+            }
+            let (pos, name, args) = fresh.unwrap();
+            self.new_buffer(pos, name, args)?
         };
         expect(p, self.ret.clone(), ty)?;
         self.finish(0);

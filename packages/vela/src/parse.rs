@@ -43,7 +43,7 @@ pub fn unit(source: &str, base: Pos) -> Res<Unit> {
         index: 0,
         in_closure: false,
         #[cfg(vela_bootstrap)]
-        operands: Vec::new(),
+        nodes: Vec::new(),
     };
     #[cfg(vela_bootstrap)]
     return declarations::parse(parser);
@@ -92,7 +92,7 @@ struct Parser<'a> {
     index: usize,
     in_closure: bool,
     #[cfg(vela_bootstrap)]
-    operands: Vec<Expr>,
+    nodes: Vec<(usize, Expr)>,
 }
 
 impl<'a> Parser<'a> {

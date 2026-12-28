@@ -65,6 +65,8 @@ struct Asm<'a> {
 }
 macro_rules! line { ($self:expr,$($arg:tt)*) => {writeln!($self.out,$($arg)*).unwrap()}; }
 mod arguments;
+mod data;
+mod frames;
 mod guards;
 mod arithmetic;
 mod scaled_add;
@@ -425,6 +427,10 @@ impl Asm<'_> {
                 line!(self, "    csel x0, x0, x1, ne");
                 line!(self, "    bl _puts")
             }
+            Print(v, false) | PrintNumber(v, "%llu\n") if self.target == Target::Freestanding => {
+                self.mov(0, v);
+                line!(self, "    bl _vx_print_u64")
+            }
             Print(v, false) | PrintNumber(v, _) => {
                 let x = self.read(v, 0);
                 if self.target != Target::Darwin {
@@ -463,22 +469,7 @@ impl Asm<'_> {
         }
         if export { line!(self, "\n.globl _{name}"); }
         line!(self, "\n.p2align 4\n_{name}:");
-        if self.frame.calls {
-            line!(self, "    stp x29, x30, [sp, #-16]!\n    mov x29, sp")
-        }
-        for pair in self.frame.saved.chunks(2) {
-            let x = pair[0];
-            let y = pair.get(1).map(|r| format!("x{r}")).unwrap_or("xzr".into());
-            line!(self, "    stp x{x}, {y}, [sp, #-16]!");
-        }
-        let mut size = self.frame.bytes;
-        while size >= 4096 {
-            line!(self, "    sub sp, sp, #1, lsl #12\n    str xzr, [sp]");
-            size -= 4096;
-        }
-        if size != 0 {
-            line!(self, "    sub sp, sp, #{size}")
-        }
+        self.frame.prologue(self.out);
         let mut refs = vec![0; f.regs];
         for op in &f.code {
             op.visit(|r| refs[r] += 1);
@@ -531,25 +522,7 @@ impl Asm<'_> {
             i += 1;
         }
         line!(self, "Lret{id}:");
-        if size != 0 {
-            line!(self, "    add sp, sp, #{size}")
-        }
-        if self.frame.bytes >= 4096 {
-            line!(
-                self,
-                "    add sp, sp, #{}, lsl #12",
-                self.frame.bytes / 4096
-            )
-        }
-        for pair in self.frame.saved.chunks(2).rev() {
-            let x = pair[0];
-            let y = pair.get(1).map(|r| format!("x{r}")).unwrap_or("xzr".into());
-            line!(self, "    ldp x{x}, {y}, [sp], #16")
-        }
-        if self.frame.calls {
-            line!(self, "    ldp x29, x30, [sp], #16")
-        }
-        line!(self, "    ret")
+        self.frame.epilogue(self.out);
     }
 }
 
@@ -575,10 +548,6 @@ fn generate_with_branches(functions: &[Function], target: Target, long_branches:
     out.push_str(".text\n");
     let mut data = Vec::new();
     let mut traps = BTreeMap::new();
-    #[cfg(not(target_os = "linux"))]
-    let transport = target == Target::Darwin && crate::runtime::needs_transport(functions);
-    #[cfg(target_os = "linux")]
-    let transport = false;
     for (id, f) in functions.iter().enumerate() {
         Asm {
             out: &mut out,
@@ -589,7 +558,7 @@ fn generate_with_branches(functions: &[Function], target: Target, long_branches:
             data: &mut data,
             traps: &mut traps,
         }
-        .function(f, !transport || f.name == "main");
+        .function(f, true);
     }
     for (message, id) in traps {
         let s = data.len();
@@ -606,7 +575,7 @@ fn generate_with_branches(functions: &[Function], target: Target, long_branches:
     // function, which pads by up to three words. Signed imm19 spans ±1 MiB.
     // Byte length is a cheap upper bound on lines for small programs.
     if !long_branches && out.len() + 2 * functions.len() >= (1 << 18)
-        && out.lines().count() + 2 * functions.len() >= (1 << 18) {
+        && out.as_bytes().iter().filter(|&&b| b == b'\n').count() + 2 * functions.len() >= (1 << 18) {
         return generate_with_branches(functions, target, true);
     }
     if !bare && (target == Target::Linux || functions.iter().any(|f| {
@@ -632,14 +601,7 @@ fn generate_with_branches(functions: &[Function], target: Target, long_branches:
                 writeln!(out, ".section .rodata.Lstr{i},\"a\",@progbits").unwrap();
             }
             writeln!(out, ".p2align 3\n    .quad 0, {}\nLstr{i}:", s.len()).unwrap();
-            for chunk in s.as_bytes().chunks(24) {
-                out.push_str("    .byte ");
-                for b in chunk {
-                    write!(out, "{b},").unwrap()
-                }
-                out.pop();
-                out.push('\n');
-            }
+            data::emit(&mut out, s.as_bytes());
             out.push_str("    .byte 0\n");
         }
     }

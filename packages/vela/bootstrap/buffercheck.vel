@@ -1,0 +1,26 @@
+// Decide whether a buffer may be bound, or may leave a function by return.
+// Facts are bytes: the request kind, then up to two observations.
+//   B n     bind a fresh name, n is 1 when the name is already a local
+//   M s d   return move, s is 0 for a non-buffer, 1 for a borrowed buffer
+//           and 2 for an owner, d is 1 when a scope-exit free is registered
+//   F p     return a fresh call, p is 1 when the callee produces a buffer
+// The verdict is 0 to accept, 1 rebind, 2 not an unborrowed owner,
+// 3 no heap cleanup to hand over, 4 not a fresh allocation. ~0 is invalid.
+fn vela_buffer(facts: u8[]) -> u64 {
+    if facts.len < 2 || facts.len > 3 { return ~0 }
+    kind = facts[0]
+    if kind == 'B' {
+        if facts.len != 2 || facts[1] > 1 { return ~0 }
+        return facts[1]
+    }
+    if kind == 'F' {
+        if facts.len != 2 || facts[1] > 1 { return ~0 }
+        if facts[1] == 1 { return 0 }
+        return 4
+    }
+    if kind != 'M' || facts.len != 3 || facts[1] > 2 || facts[2] > 1 { return ~0 }
+    // A borrowed or non-buffer name can never give up its cleanup.
+    if facts[1] != 2 { return 2 }
+    if facts[2] == 0 { return 3 }
+    return 0
+}

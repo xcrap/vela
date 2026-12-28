@@ -20,7 +20,7 @@ extern "C" {
 
 pub(in super::super) fn lex_unit(source: &str, base: Pos) -> Res<Vec<Token<'_>>> {
     let mut spans = [0usize; 512];
-    let mut tokens = Vec::new();
+    let mut tokens = Vec::with_capacity((source.len() / 4).min(16384));
     let mut end = 0;
     loop {
         let start = end;

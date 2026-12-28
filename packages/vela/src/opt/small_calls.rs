@@ -72,12 +72,20 @@ fn eligible(f: &Function) -> Option<Template> {
 pub fn small_calls(functions: &mut [Function]) {
     let templates: BTreeMap<_, _> = functions
         .iter()
-        .filter_map(|f| Some((f.name.clone(), eligible(f)?)))
+        .filter_map(|f| eligible(f).map(|t| (f.name.clone(), t)))
         .collect();
     if templates.is_empty() {
         return;
     }
     for f in functions {
+        // Preserve the original code allocation for the common case of
+        // functions with no candidate callees (including external calls).
+        if !f.code.iter().any(|op| match op {
+            Call(Some(_), n, _) | Invoke(_, n, _) => templates.contains_key(n),
+            _ => false,
+        }) {
+            continue;
+        }
         let mut label = next_label(&f.code);
         if templates.get(&f.name).is_some_and(|t| t.recursive)
             && super::shallow::peel(f, label).is_some()

@@ -14,6 +14,7 @@ def check(folder, obj):
     expected = evaluate("seed-registers")
     actual = evaluate("stage-registers", "--cfg", "vela_bootstrap", "-C", f"link-arg={obj}",
                       "-C", f"link-arg={obj.with_name('integers.o')}",
+                      "-C", f"link-arg={obj.with_name('frames.o')}",
                       "-C", f"link-arg={obj.with_name('liveness.o')}")
     if len(actual) != len(expected) or not actual:
         raise ValueError("incomplete register comparison")

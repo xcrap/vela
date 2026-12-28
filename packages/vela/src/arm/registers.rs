@@ -95,6 +95,7 @@ pub(super) fn allocate(f: &Function) -> Result<Frame, String> {
     frame(f, homes, saved, spills, outgoing, calls)
 }
 
+#[cfg(not(vela_bootstrap))]
 fn frame(
     f: &Function,
     homes: Vec<Home>,

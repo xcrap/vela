@@ -1,5 +1,9 @@
 use super::*;
 
+#[path = "alu_stage.rs"]
+mod alu_stage;
+use alu_stage::Form;
+
 impl Asm<'_> {
     pub(super) fn alu(&mut self, r: R, op: Op, mut a: Val, mut b: Val) {
         let dst = self.dst(r);
@@ -34,52 +38,41 @@ impl Asm<'_> {
             Rem | SRem => "msub",
             _ => unreachable!(),
         };
+        // The immediate form comes from the checked policy in alu_stage.
+        let form = if let Imm(k) = b { alu_stage::form(op, k) } else { None };
         match (op, b) {
-            (Add | Sub, Imm(k @ 0..=4095)) => line!(self, "    {mnemonic} x{dst}, x{x}, #{k}"),
-            (Shl | Shr | AShr, Imm(k)) => line!(self, "    {mnemonic} x{dst}, x{x}, #{}", k & 63),
-            (Add | Sub, Imm(k)) if k < (1 << 24) && k & 4095 == 0 => {
-                line!(self, "    {mnemonic} x{dst}, x{x}, #{}, lsl #12", k >> 12)
-            }
-            (Rem, Imm(1)) => line!(self, "    mov x{dst}, #0"),
-            (Rem, Imm(k)) if k.is_power_of_two() => line!(self, "    and x{dst}, x{x}, #{}", k - 1),
-            (Div, Imm(k)) if k.is_power_of_two() => {
-                line!(self, "    lsr x{dst}, x{x}, #{}", k.trailing_zeros())
-            }
-            (Mul, Imm(k)) if k.is_power_of_two() => {
-                line!(self, "    lsl x{dst}, x{x}, #{}", k.trailing_zeros())
-            }
-            (Mul, Imm(k)) if k >= 3 && (k - 1).is_power_of_two() => line!(
-                self,
-                "    add x{dst}, x{x}, x{x}, lsl #{}",
-                (k - 1).trailing_zeros()
-            ),
-            (Xor, Imm(u64::MAX)) => line!(self, "    mvn x{dst}, x{x}"),
-            (And | Or | Xor, Imm(k))
-                if k != 0 && (k.wrapping_add(1).is_power_of_two() || k.is_power_of_two()) =>
-            {
-                line!(self, "    {mnemonic} x{dst}, x{x}, #{k}")
-            }
-            (SDiv | SRem, Imm(k)) if k.is_power_of_two() && k > 1 && k <= i64::MAX as u64 => {
-                // Bias negative dividends by k-1 before the arithmetic
-                // shift. This rounds toward zero, even for i64::MIN.
-                let shift = k.trailing_zeros();
-                if k <= 4096 {
-                    // Independent compare and addition shorten the dependency
-                    // chain when the bias fits an immediate.
-                    line!(self, "    cmp x{x}, #0");
-                    line!(self, "    add x2, x{x}, #{}", k - 1);
-                    line!(self, "    csel x2, x{x}, x2, ge");
-                } else {
-                    line!(self, "    asr x2, x{x}, #63");
-                    line!(self, "    add x2, x{x}, x2, lsr #{}", 64 - shift);
+            _ if form.is_some() => match form.unwrap() {
+                Form::AddSub(k) => line!(self, "    {mnemonic} x{dst}, x{x}, #{k}"),
+                Form::AddSubHigh(k) => line!(self, "    {mnemonic} x{dst}, x{x}, #{k}, lsl #12"),
+                Form::Shift(k) => line!(self, "    {mnemonic} x{dst}, x{x}, #{k}"),
+                Form::Zero => line!(self, "    mov x{dst}, #0"),
+                Form::Mask(k) => line!(self, "    and x{dst}, x{x}, #{k}"),
+                Form::Lsr(k) => line!(self, "    lsr x{dst}, x{x}, #{k}"),
+                Form::Lsl(k) => line!(self, "    lsl x{dst}, x{x}, #{k}"),
+                Form::AddShift(k) => line!(self, "    add x{dst}, x{x}, x{x}, lsl #{k}"),
+                Form::Not => line!(self, "    mvn x{dst}, x{x}"),
+                Form::Logic(k) => line!(self, "    {mnemonic} x{dst}, x{x}, #{k}"),
+                Form::Signed(shift, bias) => {
+                    // Bias negative dividends by k-1 before the arithmetic
+                    // shift. This rounds toward zero, even for i64::MIN.
+                    if let Some(bias) = bias {
+                        // Independent compare and addition shorten the dependency
+                        // chain when the bias fits an immediate.
+                        line!(self, "    cmp x{x}, #0");
+                        line!(self, "    add x2, x{x}, #{bias}");
+                        line!(self, "    csel x2, x{x}, x2, ge");
+                    } else {
+                        line!(self, "    asr x2, x{x}, #63");
+                        line!(self, "    add x2, x{x}, x2, lsr #{}", 64 - shift);
+                    }
+                    if op == SDiv {
+                        line!(self, "    asr x{dst}, x2, #{shift}");
+                    } else {
+                        line!(self, "    asr x2, x2, #{shift}");
+                        line!(self, "    sub x{dst}, x{x}, x2, lsl #{shift}");
+                    }
                 }
-                if op == SDiv {
-                    line!(self, "    asr x{dst}, x2, #{shift}");
-                } else {
-                    line!(self, "    asr x2, x2, #{shift}");
-                    line!(self, "    sub x{dst}, x{x}, x2, lsl #{shift}");
-                }
-            }
+            },
             (SRem, _) => {
                 let y = self.read(b, 1);
                 line!(self, "    sdiv x2, x{x}, x{y}");

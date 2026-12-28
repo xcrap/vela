@@ -22,16 +22,23 @@ fn vela_live_intervals(events: u64[], mut live: u64[], mut timeline: u64[], argR
             live[i + 1] = position
             if tag == 1 { live[i + 2] = 1 }
         } else {
-            // 2 is an ordinary instruction. 3 carries the loop header.
-            if tag == 3 {
-                // Keep incoming values used inside the loop live until the
-                // branch. An earlier extension can cross another header.
-                r = 0
-                while r < live.len {
-                    if live[r] < value && live[r + 1] >= value {
-                        live[r + 1] = position
+            if tag == 2 {
+                // Ordinary instructions carry zero. Marks overwrite the
+                // most recent position in the label table after the buckets.
+                if value != 0 { timeline[value] = position }
+            } else if tag == 3 {
+                header = timeline[value]
+                // Forward targets have no position yet. For a back edge,
+                // extend incoming values, including earlier loop extensions.
+                if header != 0 {
+                    // Skip unused registers and values dead before the loop.
+                    last = 1
+                    while last < live.len {
+                        if live[last] >= header {
+                            if live[last - 1] < header { live[last] = position }
+                        }
+                        last = last + 4
                     }
-                    r = r + 4
                 }
             } else if tag == 7 {
                 // Vector pairs can reserve the top scalar FP registers.

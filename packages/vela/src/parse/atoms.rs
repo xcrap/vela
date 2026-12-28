@@ -69,18 +69,6 @@ impl Atom<'_, '_> {
         let depth = self.depth;
         let height = &mut *self.height;
         Ok(match form {
-            b"string" => {
-                p.index += 1;
-                E::Str(string(self.token)?)
-            }
-            b"byte" => {
-                p.index += 1;
-                E::Num(byte(self.token)?.into())
-            }
-            b"number" => {
-                p.index += 1;
-                number(self.token)?
-            }
             b"true" => E::Bool(true),
             b"false" => E::Bool(false),
             b"closure" => p.closure(self.token.pos)?,
@@ -114,6 +102,22 @@ impl Atom<'_, '_> {
 }
 
 impl Parser<'_> {
+    // A leaf has no child cursor or suffix. Vela assigns each tag.
+    pub(in crate::parse) fn leaf(&mut self, kind: usize) -> Res<Expr> {
+        let token = self.peek();
+        if kind == 4 {
+            return Ok(Expr(token.pos, E::Var(self.name()?)));
+        }
+        self.index += 1;
+        let value = match kind {
+            1 => E::Str(string(token)?),
+            2 => E::Num(byte(token)?.into()),
+            3 => number(token)?,
+            _ => unreachable!("invalid leaf kind"),
+        };
+        Ok(Expr(token.pos, value))
+    }
+
     pub(in crate::parse) fn atom(
         &mut self,
         depth: usize,

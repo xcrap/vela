@@ -1,5 +1,9 @@
 use super::*;
 
+#[cfg(vela_bootstrap)]
+#[path = "ownership_stage.rs"]
+mod stage;
+
 // Structs are consecutive virtual registers. Passing a value copies its
 // fields, so no reference into the callee's stack can escape on return.
 impl Ctx<'_> {
@@ -43,6 +47,7 @@ impl Ctx<'_> {
     pub(super) fn release(&mut self, v: Val) {
         self.code.push(Call(None, "vx_release".into(), vec![v]))
     }
+    #[cfg(not(vela_bootstrap))]
     pub(super) fn keep(&mut self, v: Val) {
         // Consume an existing temporary reference whenever possible.
         if let Some(i) = self.temps.iter().position(|&x| x == v) {
@@ -96,23 +101,32 @@ impl Ctx<'_> {
             return;
         }
         let shape = layout::of(ty, self.records);
-        // Retain every source field before releasing any destination field.
-        for (i, word) in shape.parts(v).enumerate() {
-            if shape.tracked(i) {
-                self.keep(word)
-            }
-        }
-        for (i, word) in shape.parts(v).enumerate() {
-            let slot = dst + i;
-            if shape.tracked(i) {
-                if new {
-                    self.drops.push(DropAction::Release(Reg(slot)))
-                } else {
-                    self.release(Reg(slot))
+        #[cfg(vela_bootstrap)]
+        self.plan_ownership(
+            shape.parts(v).enumerate().map(|(i, word)| (word, shape.tracked(i))),
+            dst,
+            if new { b'N' } else { b'R' },
+        );
+        #[cfg(not(vela_bootstrap))]
+        {
+            // Retain every source field before releasing any destination field.
+            for (i, word) in shape.parts(v).enumerate() {
+                if shape.tracked(i) {
+                    self.keep(word)
                 }
             }
-            if word != Reg(slot) {
-                self.code.push(Copy(slot, word))
+            for (i, word) in shape.parts(v).enumerate() {
+                let slot = dst + i;
+                if shape.tracked(i) {
+                    if new {
+                        self.drops.push(DropAction::Release(Reg(slot)))
+                    } else {
+                        self.release(Reg(slot))
+                    }
+                }
+                if word != Reg(slot) {
+                    self.code.push(Copy(slot, word))
+                }
             }
         }
     }

@@ -9,6 +9,7 @@ import call_cases
 import declaration_cases
 import statement_cases
 import type_cases
+import tree_cases
 import lex_cases
 import literal_cases
 import modules
@@ -43,7 +44,8 @@ def sources():
     for _ in range(1200):
         s = " ".join(rng.choices(parts, k=rng.randrange(1, 35)))
         yield "fn f() { return " + s + " }"
-    for cases in (call_cases, lex_cases, literal_cases, declaration_cases, statement_cases, type_cases):
+    for cases in (call_cases, lex_cases, literal_cases, declaration_cases, statement_cases,
+                  tree_cases, type_cases):
         yield from cases.sources()
     for module in modules.SOURCES:
         yield module.read_text()

@@ -8,7 +8,17 @@ import subprocess
 import sys
 import tempfile
 
+import affine_cases
+import alu_cases
+import atom_cases
+import buffercheck_cases
+import callbackcheck_cases
+import callcheck_cases
+import flow_cases
+import typecheck_cases
+import data_cases
 import expressions
+import frame_cases
 import inline_cases
 import integer_cases
 import modules
@@ -16,6 +26,7 @@ import position_cases
 import layout_cases
 import immediate_cases
 import number_cases
+import ownership_cases
 import text_cases
 import register_cases
 import schedule_cases
@@ -95,6 +106,10 @@ def verify(seed, rebuilt=None, linked=None):
         print(f"Scanner passed {count:,} comparisons")
         span_cases.check(folder / "generated.dylib")
         expressions.check(folder, objects)
+        affine_cases.check(folder, objects)
+        data_cases.check(folder, front / "data.s")
+        frame_cases.check(folder, front / "frames.o", seed, rebuilt)
+        alu_cases.check(folder, front / "alu.s")
         immediate_cases.check(folder, folder / "front/immediates.s")
         position_cases.check(folder, folder / "front/position.o", seed, rebuilt)
         inline_cases.check(folder, objects)
@@ -103,9 +118,18 @@ def verify(seed, rebuilt=None, linked=None):
         register_cases.check(folder, folder / "front/registers.o")
         schedule_cases.check(folder, folder / "front/schedule.o")
         if not rebuilt:
+            count = ownership_cases.plans(folder)
+            print(f"Ownership matched {count:,} plans and four rejected inputs")
             return
         layout_cases.check(folder, seed, rebuilt)
+        ownership_cases.check(folder, seed, rebuilt)
         number_cases.check(folder, seed, rebuilt)
+        atom_cases.check(folder, seed, rebuilt)
+        buffercheck_cases.check(folder, seed, rebuilt)
+        callbackcheck_cases.check(folder, seed, rebuilt)
+        callcheck_cases.check(folder, seed, rebuilt)
+        flow_cases.check(folder, seed, rebuilt)
+        typecheck_cases.check(folder, seed, rebuilt)
         text_cases.check(folder, seed, rebuilt)
         for source in modules.SOURCES:
             expected = (folder / "front" / (source.stem + ".s")).read_bytes()

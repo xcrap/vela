@@ -1,5 +1,23 @@
 use super::*;
 
+#[cfg(vela_bootstrap)]
+#[path = "call_stage.rs"]
+mod stage;
+#[cfg(vela_bootstrap)]
+use stage::verdict;
+
+// Ordinary mirror of bootstrap/callcheck.vel for the seed compiler.
+#[cfg(not(vela_bootstrap))]
+fn verdict(stage: u64, a: u64, b: u64) -> u64 {
+    match stage {
+        1 => u64::from(a != b),
+        2 if a == b => 0,
+        2 => 2 + u64::from(a != 1),
+        3 => 4 * u64::from(a > 1),
+        _ => 5 * u64::from(a == 2 || (a == 1 && b == 1)),
+    }
+}
+
 impl Ctx<'_> {
     pub(super) fn call(
         &mut self,
@@ -118,7 +136,7 @@ impl Ctx<'_> {
                 format!("undefined function '{name}'"),
             );
         };
-        if args.len() != f.params.len() {
+        if verdict(1, f.params.len() as u64, args.len() as u64) == 1 {
             return err(
                 p,
                 "arity",
@@ -129,16 +147,17 @@ impl Ctx<'_> {
                 ),
             );
         }
-        let mut words = Vec::new();
+        let mut words = Vec::with_capacity(args.len());
         let mut loans = HashMap::new();
         for (param, (mutable, e)) in f.params.iter().zip(args) {
-            if param.mutable != *mutable {
+            let mode = verdict(2, param.mutable.into(), (*mutable).into());
+            if mode != 0 {
                 return err(
                     e.0,
                     "borrow_mode",
                     format!(
                         "{} mut for parameter '{}'",
-                        if param.mutable { "add" } else { "remove" },
+                        if mode == 2 { "add" } else { "remove" },
                         param.name
                     ),
                 );
@@ -151,24 +170,35 @@ impl Ctx<'_> {
                 if param.ty == Ty::Bytes && self.blob_loan(e, *mutable, &mut words)? {
                     continue;
                 }
-                let var = match &e.1 {
-                    E::Var(var) => var,
-                    E::Index(var, _) if matches!(param.ty, Ty::Vector | Ty::ByteVector) => var,
-                    _ => return err(
+                let rows = matches!(param.ty, Ty::Vector | Ty::ByteVector);
+                let shape = match &e.1 {
+                    E::Var(_) => 0,
+                    E::Index(..) if rows => 1,
+                    E::Index(..) => 2,
+                    _ => 3,
+                };
+                let (E::Var(var) | E::Index(var, _)) = &e.1 else {
+                    return err(
                         e.0,
                         "buffer_argument",
                         format!("expected a named {} argument", param.ty),
-                    ),
+                    );
                 };
+                if verdict(3, shape, 0) == 4 {
+                    return err(
+                        e.0,
+                        "buffer_argument",
+                        format!("expected a named {} argument", param.ty),
+                    );
+                }
                 // A mutable row loan reserves its entire table for this call.
-                if let Some(prior) = loans.insert(var, *mutable) {
-                    if prior || *mutable {
-                        return err(
-                            e.0,
-                            "borrow_conflict",
-                            format!("'{var}' needs exclusive access for this call"),
-                        );
-                    }
+                let prior = loans.insert(var, *mutable).map_or(0, |m| 1 + u64::from(m));
+                if verdict(4, prior, (*mutable).into()) == 5 {
+                    return err(
+                        e.0,
+                        "borrow_conflict",
+                        format!("'{var}' needs exclusive access for this call"),
+                    );
                 }
                 if let E::Index(_, index) = &e.1 {
                     let (ty, row) = self.row(e.0, var, index, *mutable)?;

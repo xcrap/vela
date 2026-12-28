@@ -56,6 +56,36 @@ fn trial(n: u64) {
         symbols = json.loads(self.run_cmd(VELA, "map", "trial.vel", "--json").stdout)["symbols"]
         self.assertIn("fn wrap(n: u64) -> u8[]", [s["signature"] for s in symbols])
 
+    def test_nested_scope_restores_loan_and_discards_locals(self):
+        app = self.build("""
+fn main() {
+    a = heap(2)
+    a[0] = 7
+    total = 0
+    if a.len == 2 {
+        scratch = heap(1)
+        local = move scratch
+        for x in a {
+            if x != 0 {
+                local[0] = x + 1
+                total = total + local[0]
+            }
+        }
+    }
+    a[1] = total
+    local = move a
+    print(local[0] + local[1])
+}
+""")
+        self.assertEqual(self.run_cmd(app).stdout, "15\n")
+        for source, code in [
+            ("if true { only = 1 }\nprint(only)", "unknown_name"),
+            ("data = heap(1)\nif true { taken = move data }", "move_scope"),
+        ]:
+            (self.base / "scope.vel").write_text("fn main() {\n" + source + "\n}")
+            error = self.run_cmd(VELA, "check", "scope.vel", "--json", status=1)
+            self.assertEqual(json.loads(error.stdout)["code"], code)
+
     def test_invalid_transfers(self):
         header = "fn get() -> u8[] { return heap(1) }\n"
         for code, error in [

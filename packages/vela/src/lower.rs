@@ -89,7 +89,8 @@ enum Binding {
     Loaned,
     Moved,
 }
-type Scope = HashMap<String, Binding>;
+mod scope;
+use scope::Scope;
 
 fn expect(p: Pos, want: Ty, got: Ty) -> Res<()> {
     if want == got {
@@ -102,6 +103,12 @@ fn expect(p: Pos, want: Ty, got: Ty) -> Res<()> {
 fn width(ty: &Ty, records: &Records) -> usize {
     layout::of(ty, records).words
 }
+#[cfg(vela_bootstrap)]
+#[path = "lower/type_stage.rs"]
+mod type_stage;
+#[cfg(vela_bootstrap)]
+use type_stage::valid_type;
+#[cfg(not(vela_bootstrap))]
 fn valid_type(p: Pos, t: &Ty, records: &Records) -> Res<()> {
     if let Ty::Checked(value) = t {
         return valid_type(p, value, records);
@@ -114,8 +121,8 @@ fn valid_type(p: Pos, t: &Ty, records: &Records) -> Res<()> {
     Ok(())
 }
 pub fn lower(program: &[Func], declarations: &[Record], executable: bool, trusted: bool, optimize: bool) -> Res<Vec<Function>> {
-    let mut sigs = Sigs::new();
-    let mut records = Records::new();
+    let mut sigs = Sigs::with_capacity(program.len());
+    let mut records = Records::with_capacity(declarations.len());
     for record in declarations {
         let std::collections::hash_map::Entry::Vacant(slot) = records.entry(record.name.as_str()) else {
             return err(
@@ -132,9 +139,8 @@ pub fn lower(program: &[Func], declarations: &[Record], executable: bool, truste
             );
         }
         let shape = layout::record(&record.fields);
-        let mut fields = HashSet::new();
         for (i, field) in record.fields.iter().enumerate() {
-            if field.name == "len" || !fields.insert(&field.name) {
+            if field.name == "len" || record.fields[..i].iter().any(|other| other.name == field.name) {
                 return err(
                     field.pos,
                     "duplicate_field",
@@ -364,7 +370,7 @@ impl<'a> Ctx<'a> {
             optimize,
             prefix: String::new(),
             imports: Default::default(),
-            vars: Scope::new(),
+            vars: Scope::default(),
             owners: HashSet::new(),
             static_lengths: HashMap::new(),
             regs: 0,
@@ -386,7 +392,7 @@ impl<'a> Ctx<'a> {
     }
     fn function(mut self, f: &Func, generated: &mut Vec<Function>) -> Res<Function> {
         self.imports = f.imports.clone();
-        if let Some((module, _)) = f.name.split_once('.') {
+        if let Some((module, _)) = f.name.rsplit_once('.') {
             self.prefix = format!("{module}.");
         }
         self.parameters(&f.params);
@@ -488,7 +494,10 @@ impl<'a> Ctx<'a> {
         }
     }
     fn block(&mut self, stmts: &[Stmt]) -> Res<bool> {
-        let outer = self.vars.clone();
+        if stmts.is_empty() {
+            return Ok(false);
+        }
+        let outer = self.vars.enter();
         // Keep ownership transfers local to the declaring block. This lets
         // nested control flow borrow an outer buffer without consuming it.
         let owners = std::mem::take(&mut self.owners);
@@ -505,7 +514,7 @@ impl<'a> Ctx<'a> {
             self.cleanup(mark)
         }
         self.drops.truncate(mark);
-        self.vars = outer;
+        self.vars.leave(outer);
         self.owners = owners;
         Ok(done)
     }

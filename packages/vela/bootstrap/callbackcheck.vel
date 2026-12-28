@@ -1,0 +1,22 @@
+// Validate a callback signature from precomputed facts, in diagnostic order.
+// words: reserved, scoped, limit, output invalid, output collection,
+// output is Bytes or Words, then one (flags, width) pair per input.
+// Input flags: bit 0 invalid type, bit 1 mut, bit 2 collection.
+// Result: 0 accepted, ~0 malformed, otherwise code | input index << 8:
+// 1 reserved, 2 invalid input, 3 mut misuse, 4 word limit,
+// 5 invalid output, 6 borrowed collection return.
+fn vela_callback_signature(words: u64[]) -> u64 {
+    if words.len < 6 || (words.len - 6) % 2 != 0 { return ~0 }
+    if words[0] != 0 { return 1 }
+    used = words[1]
+    for i in 0..(words.len - 6) / 2 {
+        flags = words[6 + i * 2]
+        if (flags & 1) != 0 { return 2 | i << 8 }
+        if (flags & 2) != 0 && (flags & 4) == 0 { return 3 | i << 8 }
+        used = used + words[7 + i * 2]
+        if used > words[2] { return 4 | i << 8 }
+    }
+    if words[3] != 0 { return 5 }
+    if words[4] != 0 && words[5] == 0 { return 6 }
+    return 0
+}

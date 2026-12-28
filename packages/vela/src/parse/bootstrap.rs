@@ -1,10 +1,17 @@
-// Stage 1. Vela drives precedence, grouping and item lists. Rust owns
-// source lifetimes, diagnostics and the syntax tree.
+// Stage 1. Vela constructs operator trees with stable child IDs and source
+// positions. This bridge converts the pages to the shared lowering AST.
 use super::*;
 
 struct Cursor<'p, 's> {
     parser: &'p mut Parser<'s>,
+    base: usize,
     error: Option<Error>,
+}
+
+#[repr(C)]
+struct Tree {
+    root: usize,
+    height: usize,
 }
 
 // Vela receives one opaque machine word. Only these synchronous callbacks
@@ -17,12 +24,14 @@ extern "C" {
         minimum: usize,
         depth: usize,
         multiline: usize,
+        page: *mut usize,
+        capacity: usize,
         peek: extern "C" fn(&mut Cursor, usize) -> usize,
         take: extern "C" fn(&mut Cursor) -> usize,
-        reduce: extern "C" fn(&mut Cursor, usize, usize),
-        atom: extern "C" fn(&mut Cursor, usize, usize) -> usize,
+        store: extern "C" fn(&mut Cursor, *const usize, usize),
+        atom: extern "C" fn(&mut Cursor, usize, usize, usize) -> usize,
         close: extern "C" fn(&mut Cursor) -> usize,
-    ) -> usize;
+    ) -> Tree;
     #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_parse_items")]
     fn vela_parse_items(
         cursor: &mut Items,
@@ -36,6 +45,18 @@ extern "C" {
 
 extern "C" fn peek(cursor: &mut Cursor, multiline: usize) -> usize {
     let token = cursor.parser.peek();
+    if multiline == 2 {
+        // Low byte identifies the token. The next byte is the following
+        // token's lead, bit 16 marks a newline and bit 17 a multi-byte current token.
+        let first = token.text.as_bytes().first().copied().unwrap_or(0);
+        let mut word = first as usize | (usize::from(token.text.len() > 1) << 17);
+        if first.is_ascii_alphabetic() || first == b'_' {
+            let next = cursor.parser.tokens[cursor.parser.index + 1];
+            word |= (next.text.as_bytes().first().copied().unwrap_or(0) as usize) << 8;
+            word |= (next.new_line as usize) << 16;
+        }
+        return word;
+    }
     if multiline == 0 && token.new_line {
         return 0;
     }
@@ -47,40 +68,62 @@ extern "C" fn peek(cursor: &mut Cursor, multiline: usize) -> usize {
 }
 
 extern "C" fn take(cursor: &mut Cursor) -> usize {
-    let index = cursor.parser.index;
+    let pos = cursor.parser.peek().pos;
     cursor.parser.index += 1;
-    index
+    pos
 }
 
-extern "C" fn reduce(cursor: &mut Cursor, index: usize, inputs: usize) {
-    let token = cursor.parser.tokens[index];
-    let right = Box::new(
-        cursor
-            .parser
-            .operands
-            .pop()
-            .expect("operator needs an operand"),
-    );
-    let node = if inputs == 1 {
-        E::Unary(token.text.into(), right)
-    } else {
-        let left = Box::new(
-            cursor
-                .parser
-                .operands
-                .pop()
-                .expect("binary operator needs a left operand"),
-        );
-        E::Binary(token.text.into(), left, right)
-    };
-    cursor.parser.operands.push(Expr(token.pos, node));
+impl Cursor<'_, '_> {
+    // Keep only live children. At most one page of atoms can precede
+    // the operators that consume them, plus the pending left operands
+    // on the depth-limited parse path. A wide tree needs no sparse table.
+    fn insert(&mut self, id: usize, value: Expr) {
+        debug_assert!((1..=self.parser.tokens.len()).contains(&id));
+        self.parser.nodes.push((id, value));
+    }
+
+    fn remove(&mut self, id: usize) -> Expr {
+        let nodes = &mut self.parser.nodes;
+        let slot = nodes[self.base..]
+            .iter()
+            .rposition(|(key, _)| *key == id)
+            .expect("missing tree node");
+        nodes.swap_remove(self.base + slot).1
+    }
 }
 
-extern "C" fn atom(cursor: &mut Cursor, depth: usize, multiline: usize) -> usize {
+extern "C" fn store(cursor: &mut Cursor, page: *const usize, capacity: usize) {
+    // SAFETY: Vela lends the caller's page with its original word count,
+    // synchronously and without writing during this callback.
+    let page = unsafe { std::slice::from_raw_parts(page, capacity) };
+    let used = page[0];
+    assert_eq!(used % 5, 0);
+    for node in page[1..=used].chunks_exact(5) {
+        let [id, pos, packed, left, right] = node else {
+            unreachable!()
+        };
+        let op = Operator((*packed as u16).to_le_bytes());
+        let rhs = Box::new(cursor.remove(*right));
+        let value = if *left == 0 {
+            E::Unary(op, rhs)
+        } else {
+            E::Binary(op, Box::new(cursor.remove(*left)), rhs)
+        };
+        cursor.insert(*id, Expr(*pos, value));
+    }
+}
+
+extern "C" fn atom(cursor: &mut Cursor, depth: usize, multiline: usize, id: usize) -> usize {
     let mut height = depth;
-    match cursor.parser.atom(depth, multiline != 0, &mut height) {
+    let (kind, multiline) = (multiline >> 1, multiline & 1);
+    let found = if kind != 0 {
+        cursor.parser.leaf(kind)
+    } else {
+        cursor.parser.atom(depth, multiline != 0, &mut height)
+    };
+    match found {
         Ok(expr) => {
-            cursor.parser.operands.push(expr);
+            cursor.insert(id, expr);
             height
         }
         Err(error) => {
@@ -108,44 +151,48 @@ impl Parser<'_> {
         multiline: bool,
         height: &mut usize,
     ) -> Res<Expr> {
-        // Reuse storage across expressions. Arguments, indices and closures
-        // can re-enter binary while the caller still has pending operands.
-        let base = self.operands.len();
+        // Reentrant calls for arguments, indices and closures get their
+        // own page. Only the Vela parser recurses through the operators.
+        let mut page = [0usize; 1 + 16 * 5];
+        let base = self.nodes.len();
         let mut cursor = Cursor {
             parser: self,
+            base,
             error: None,
         };
         // SAFETY: the linked Vela function forwards the opaque cursor only
         // to the callbacks above. Calls are sequential and nothing escapes.
-        // ARM64 uses one word for each argument, including function pointers.
-        let deepest = unsafe {
+        // ARM64 returns the two-word Tree in x0 and x1.
+        let tree = unsafe {
             vela_parse_expression(
                 &mut cursor,
                 min,
                 depth,
                 multiline as usize,
+                page.as_mut_ptr(),
+                page.len(),
                 peek,
                 take,
-                reduce,
+                store,
                 atom,
                 close,
             )
         };
-        if let Some(error) = cursor.error {
-            cursor.parser.operands.truncate(base);
-            return Err(error);
-        }
-        if deepest == 0 {
-            cursor.parser.operands.truncate(base);
-            return err(
+        let result = if let Some(error) = cursor.error {
+            Err(error)
+        } else if tree.height == 0 {
+            err(
                 cursor.parser.peek().pos,
                 "nesting_limit",
                 "Split this expression into smaller steps",
-            );
-        }
-        *height = (*height).max(deepest);
-        assert_eq!(cursor.parser.operands.len(), base + 1);
-        Ok(cursor.parser.operands.pop().unwrap())
+            )
+        } else {
+            *height = (*height).max(tree.height);
+            assert_eq!(cursor.parser.nodes.len(), base + 1);
+            Ok(cursor.remove(tree.root))
+        };
+        self.nodes.truncate(base);
+        result
     }
 }
 

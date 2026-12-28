@@ -18,14 +18,7 @@ impl Asm<'_> {
             self.write(r, i as u8);
             return;
         }
-        // A non-leaf sets x29 before saving registers. A leaf has no
-        // frame record, so walk back over spills, locals and saved pairs.
-        let (base, saved) = if self.frame.calls {
-            ("x29", 16)
-        } else {
-            ("sp", self.frame.bytes + self.frame.saved.len().div_ceil(2) * 16)
-        };
-        let offset = saved + (i - ARG_REGS) * 8;
+        let (base, offset) = self.frame.stack_word(i - ARG_REGS);
         let dst = self.dst(r);
         if offset <= 32760 {
             line!(self, "    ldr x{dst}, [{base}, #{offset}]");

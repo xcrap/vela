@@ -1,0 +1,131 @@
+// The spill area follows the caller's outgoing arguments. Even a leaf
+// leaves 16 bytes below its first spill, but an unspilled leaf needs no
+// outgoing area. Storage for local buffers follows the last spill.
+struct FrameSize {
+    base: u64
+    size: u64
+}
+
+fn vela_arm_frame(outgoing: u64, spills: u64, storage: u64) -> FrameSize {
+    start = outgoing
+    if spills != 0 && start == 0 { start = 16 }
+    // A scaled 12-bit offset reaches at most 4095 eight-byte words.
+    // Test the available space before multiplying an untrusted count.
+    if storage > 16384 || start > 32760 || (start & 7) != 0 || spills > (32760 - start) / 8 {
+        return FrameSize(~0, 0)
+    }
+    base = start + spills * 8
+    return FrameSize(base, (base + storage + 15) & ~15)
+}
+
+// x29 points at the non-leaf frame record. A leaf reaches the caller's
+// arguments from sp by skipping its locals, spills and saved pairs.
+struct StackWord {
+    base: u64
+    offset: u64
+}
+
+fn vela_arm_stack_word(slot: u64, calls: u64, size: u64, saved: u64) -> StackWord {
+    if calls != 0 { return StackWord(29, 16 + slot * 8) }
+    pairs = (saved + 1) / 2
+    return StackWord(31, size + pairs * 16 + slot * 8)
+}
+
+// The longest prologue has a frame record, five pairs, twelve probes
+// and at most one final subtraction. Reserve 800 bytes before writing.
+// The matching epilogue is shorter because it releases all pages at once.
+fn vela_arm_frame_code(size: u64, calls: u64, restore: u64, saved: u8[], mut out: u8[]) -> u64 {
+    if out.len < 800 || size > 49152 || (size & 15) != 0 || saved.len > 10 { return ~0 }
+    previous = 18
+    for reg in saved {
+        if reg <= previous || reg > 28 { return ~0 }
+        previous = reg
+    }
+
+    at = 0
+    pairs = (saved.len + 1) / 2
+    pages = size / 4096
+    tail = size & 4095
+    if restore == 0 {
+        if calls != 0 {
+            at = frameText(mut out, at, "    stp x29, x30, [sp, #-16]!\n    mov x29, sp\n")
+        }
+        for i in 0..pairs {
+            at = framePair(mut out, at, saved, 2 * i, false)
+        }
+        // Touch every newly allocated page to avoid skipping a guard.
+        for i in 0..pages {
+            at = frameText(mut out, at, "    sub sp, sp, #1, lsl #12\n    str xzr, [sp]\n")
+        }
+        if tail != 0 {
+            at = frameText(mut out, at, "    sub sp, sp, #")
+            at = frameNumber(mut out, at, tail)
+            out[at] = '\n'
+            at = at + 1
+        }
+        return at
+    }
+
+    if tail != 0 {
+        at = frameText(mut out, at, "    add sp, sp, #")
+        at = frameNumber(mut out, at, tail)
+        out[at] = '\n'
+        at = at + 1
+    }
+    if pages != 0 {
+        at = frameText(mut out, at, "    add sp, sp, #")
+        at = frameNumber(mut out, at, pages)
+        at = frameText(mut out, at, ", lsl #12\n")
+    }
+    for i in 0..pairs {
+        at = framePair(mut out, at, saved, 2 * (pairs - i - 1), true)
+    }
+    if calls != 0 {
+        at = frameText(mut out, at, "    ldp x29, x30, [sp], #16\n")
+    }
+    return frameText(mut out, at, "    ret\n")
+}
+
+fn framePair(mut out: u8[], start: u64, saved: u8[], i: u64, restore: bool) -> u64 {
+    at = start
+    if restore {
+        at = frameText(mut out, at, "    ldp x")
+    } else {
+        at = frameText(mut out, at, "    stp x")
+    }
+    at = frameNumber(mut out, at, saved[i])
+    at = frameText(mut out, at, ", x")
+    if i + 1 < saved.len {
+        at = frameNumber(mut out, at, saved[i + 1])
+    } else {
+        at = frameText(mut out, at, "zr")
+    }
+    if restore { return frameText(mut out, at, ", [sp], #16\n") }
+    return frameText(mut out, at, ", [sp, #-16]!\n")
+}
+
+fn frameText(mut out: u8[], start: u64, value: string) -> u64 {
+    at = start
+    for ch in value {
+        out[at] = ch
+        at = at + 1
+    }
+    return at
+}
+
+// Operands are register numbers, page counts or a 12-bit immediate.
+fn frameNumber(mut out: u8[], start: u64, value: u64) -> u64 {
+    end = start + 1
+    if value >= 10 { end = end + 1 }
+    if value >= 100 { end = end + 1 }
+    if value >= 1000 { end = end + 1 }
+    i = end
+    n = value
+    while i > start {
+        i = i - 1
+        q = n / 10
+        out[i] = '0' + n - q * 10
+        n = q
+    }
+    return end
+}

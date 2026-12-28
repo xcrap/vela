@@ -1,5 +1,34 @@
 use super::*;
 
+#[cfg(vela_bootstrap)]
+#[path = "flow_stage.rs"]
+mod flow_stage;
+
+// Seed fallback with the same classification as bootstrap/flow.vel.
+#[cfg(not(vela_bootstrap))]
+mod flow_stage {
+    pub(super) fn flow(mode: u8, a: u64, b: u64) -> u8 {
+        match (mode, a, b) {
+            (b'A', 0, _) => b'N',
+            (b'A', 1, _) => b'S',
+            (b'A', 2, _) => b'W',
+            (b'A', 3, _) => b'B',
+            (b'A', 4, _) => b'M',
+            (b'A', 5, _) => b'L',
+            (b'A', _, _) => b'R',
+            (b'E', 0, _) => b'b',
+            (b'E', 1, 0) => b'c',
+            (b'E', 1, _) => b'r',
+            (b'E', 2, _) => b'q',
+            (b'E', _, _) => b'u',
+            (b'R', _, 1..) => b'M',
+            (b'R', 1.., _) => b'B',
+            _ => b'V',
+        }
+    }
+}
+use flow_stage as stage;
+
 impl Ctx<'_> {
     pub(super) fn array(
         &mut self,
@@ -158,37 +187,48 @@ impl Ctx<'_> {
                     }
                     _ => self.expr(e)?,
                 };
-                match self.vars.get(name).cloned() {
-                    Some(Scalar(t, r, true)) => {
+                let current = self.vars.get(name).cloned();
+                let kind = match &current {
+                    None => 0,
+                    Some(Scalar(_, _, true)) => 1,
+                    Some(Element(Ty::Words, _, _, true)) => 2,
+                    Some(Element(_, _, _, true)) => 3,
+                    Some(Moved) => 4,
+                    Some(Loaned) => 5,
+                    Some(_) => 6,
+                };
+                match (stage::flow(b'A', kind, 0), current) {
+                    (b'S', Some(Scalar(t, r, _))) => {
                         expect(p, t.clone(), ty)?;
                         self.bind_value(&t, r, v, false, fresh)
                     }
-                    Some(Element(Ty::Words, base, i, true)) => {
+                    (b'W', Some(Element(_, base, i, _))) => {
                         expect(p, Ty::U64, ty)?;
                         self.code.push(StoreWord(base, i, v));
                     }
-                    Some(Element(_, base, i, true)) => {
+                    (b'B', Some(Element(_, base, i, _))) => {
                         expect(p, Ty::U64, ty)?;
                         self.guard(p, Gt, v, Imm(255), "byte exceeds 255")?;
                         self.code.push(Store(base, i, v));
                     }
-                    Some(Moved) => {
+                    (b'M', _) => {
                         return err(
                             p,
                             "use_after_move",
                             format!("ownership of '{name}' was already transferred"),
                         )
                     }
-                    Some(Loaned) => {
+                    (b'L', _) => {
                         return err(p, "borrow_conflict", format!("'{name}' is borrowed"))
                     }
-                    Some(_) => return err(p, "read_only", format!("cannot reassign '{name}'")),
-                    None => {
+                    (b'R', _) => return err(p, "read_only", format!("cannot reassign '{name}'")),
+                    (b'N', None) => {
                         let r = self.regs;
                         self.regs += width(&ty, self.records);
                         self.bind_value(&ty, r, v, true, fresh);
                         self.vars.insert(name.clone(), Scalar(ty, r, true));
                     }
+                    _ => unreachable!("invalid Vela flow code"),
                 }
             }
             S::SetIndex(name, index, e) => {
@@ -252,11 +292,12 @@ impl Ctx<'_> {
                 self.guard(e.0, Gt, v, Imm(255), "byte exceeds 255")?;
                 self.code.push(Store(base, i, v));
             }
-            S::Eval(Expr(_, E::Call(name, _))) if self.produces_buffer(name) => {
+            S::Eval(Expr(_, E::Call(name, _))) if stage::flow(b'E', !self.produces_buffer(name) as u64, 0) == b'b' => {
                 return err(p, "buffer_context", "assign the returned buffer to a fresh local name")
             }
             S::Eval(Expr(_, E::Call(name, args))) => {
-                if matches!(self.call(p, name, args)?, Some((Ty::Result | Ty::Checked(_), _))) {
+                let result = matches!(self.call(p, name, args)?, Some((Ty::Result | Ty::Checked(_), _)));
+                if stage::flow(b'E', 1, result as u64) == b'r' {
                     return err(
                         p,
                         "unused_result",
@@ -264,7 +305,7 @@ impl Ctx<'_> {
                     );
                 }
             }
-            S::Eval(e @ Expr(_, E::Unary(op, _))) if op == "?" => {
+            S::Eval(e @ Expr(_, E::Unary(op, _))) if stage::flow(b'E', if op == "?" { 2 } else { 3 }, 0) == b'q' => {
                 self.expr(e)?;
             }
             S::Eval(_) => return err(p, "unused", "expected an assignment or function call"),
@@ -272,7 +313,7 @@ impl Ctx<'_> {
                 self.return_buffer(p, None, Some(name))?;
                 return Ok(true);
             }
-            S::Return(e) if matches!(self.ret, Ty::Bytes | Ty::Words) => {
+            S::Return(e) if stage::flow(b'R', matches!(self.ret, Ty::Bytes | Ty::Words) as u64, 0) == b'B' => {
                 self.return_buffer(p, e.as_ref(), None)?;
                 return Ok(true);
             }

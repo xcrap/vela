@@ -127,7 +127,7 @@ fn arithmetic_shift_mask_compare_in_order() {
     let E::Binary(times, _, _) = mul.1 else {
         panic!()
     };
-    assert_eq!([eq, and, shr, plus, times], ["==", "&", ">>", "+", "*"]);
+    assert_eq!([eq, and, shr, plus, times].each_ref().map(|op| op.as_str()), ["==", "&", ">>", "+", "*"]);
     let Expr(_, E::Binary(_, left, _)) = expression("3 - 2 - 1").unwrap() else {
         panic!()
     };

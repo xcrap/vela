@@ -121,12 +121,30 @@ pub fn select_diamond(
 // A register seen exactly twice at a definition/use pair cannot have other
 // readers or writers. Only combine adjacent operations, preserving order.
 pub fn combine(code: &mut Vec<Inst>, regs: usize) {
-    collections::increments(code, regs);
+    // Neither map pass can invent the other's input. Avoid rebuilding
+    // the whole instruction vector in functions without these operations.
+    let mut updates = false;
+    let mut keys = false;
     let mut count = vec![0usize; regs];
     for ins in code.iter() {
-        ins.visit(|r| count[r] += 1)
+        ins.visit(|r| count[r] += 1);
+        if let Call(Some(_), name, _) = ins {
+            match name.as_str() {
+                "vx_dict_get" | "vx_word_get" => updates = true,
+                "vx_dict_key" => keys = true,
+                _ => {}
+            }
+        }
     }
-    dictionaries::forward_keys(code, &count);
+    if updates && collections::increments(code, &count) {
+        count.fill(0);
+        for ins in code.iter() {
+            ins.visit(|r| count[r] += 1);
+        }
+    }
+    if keys {
+        dictionaries::forward_keys(code, &count);
+    }
     let mut out = Vec::with_capacity(code.len());
     for inst in code.drain(..) {
         // A conditional replacement and independent increment can both
@@ -213,6 +231,12 @@ fn text_plan(
     regs: &mut usize,
     storage: &mut usize,
 ) -> BTreeMap<usize, Option<(usize, R)>> {
+    // With no call-result copy, no scratch text can be introduced.
+    if !code.windows(2).any(|pair| matches!(pair,
+        [Call(Some(r), _, _), Copy(_, Reg(src))] if r == src
+    )) {
+        return BTreeMap::new();
+    }
     let mut uses = vec![Vec::<usize>::new(); *regs];
     let mut literals = BTreeMap::new();
     for (i, op) in code.iter().enumerate() {

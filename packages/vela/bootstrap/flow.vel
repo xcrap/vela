@@ -1,0 +1,36 @@
+// Classify typed control flow in statement lowering. The host extracts facts
+// from its bindings and expressions and acts on the returned code.
+// 'A': assign to a name. a is its binding: 0 none, 1 writable scalar,
+//      2 writable word element, 3 writable byte element, 4 moved,
+//      5 loaned, 6 anything else. Result: N S W B, or M L R for an error.
+// 'E': expression statement. a is 0 buffer call, 1 call, 2 unary ?,
+//      3 other; b is 1 when a call yields a Result. Result: b r c q u.
+// 'R': return. a is 1 for a buffer return type, b is 1 for a move.
+//      Result: M (move), B (buffer), V (value).
+fn vela_flow(mode: u64, a: u64, b: u64) -> u64 {
+    if mode == 'A' {
+        if a == 0 { return 'N' }
+        if a == 1 { return 'S' }
+        if a == 2 { return 'W' }
+        if a == 3 { return 'B' }
+        if a == 4 { return 'M' }
+        if a == 5 { return 'L' }
+        return 'R'
+    }
+    if mode == 'E' {
+        if a == 0 { return 'b' }
+        if a == 1 {
+            if b != 0 { return 'r' }
+            return 'c'
+        }
+        if a == 2 { return 'q' }
+        if a == 3 { return 'u' }
+        return ~0
+    }
+    if mode == 'R' {
+        if b != 0 { return 'M' }
+        if a != 0 { return 'B' }
+        return 'V'
+    }
+    return ~0
+}

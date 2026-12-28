@@ -1,5 +1,18 @@
 use super::*;
 
+#[cfg_attr(vela_bootstrap, path = "affine_stage.rs")]
+#[cfg_attr(not(vela_bootstrap), path = "affine_seed.rs")]
+mod affine;
+
+// Rows and columns follow sorted register order. The extra column is the
+// constant term. Keep read-only inputs as columns without emitting writes.
+struct Affine {
+    len: usize,
+    state: [R; 3],
+    written: usize,
+    rows: [[u64; 4]; 3],
+}
+
 // Combine blocks of 64 iterations for index-independent linear recurrences.
 // Each assignment is an affine form over the *original* state plus a constant.
 // Composition is matrix multiplication modulo 2^64. Only +, -, copying, and
@@ -13,88 +26,22 @@ pub fn batch_affine(
     labels: &mut usize,
     end: Label,
 ) {
-    if body.is_empty() || body.len() > 20 {
+    let Some(plan) = affine::plan(body, limit) else {
         return;
-    }
-    let mut state = BTreeSet::new();
-    for ins in body {
-        ins.visit(|r| {
-            if r < limit {
-                state.insert(r);
-            }
-        })
-    }
-    if state.is_empty() || state.len() > 3 {
-        return;
-    }
-    let dim = state.len() + 1;
-    let mut forms = BTreeMap::new();
-    for (i, &r) in state.iter().enumerate() {
-        let mut v = vec![0u64; dim];
-        v[i] = 1;
-        forms.insert(r, v);
-    }
-    let mut changed = BTreeSet::new();
-    for ins in body {
-        let form = |v| match v {
-            Reg(r) => forms.get(&r).cloned(),
-            Imm(n) => {
-                let mut f = vec![0; dim];
-                f[dim - 1] = n;
-                Some(f)
-            }
-        };
-        let (r, f) = match *ins {
-            Copy(d, a) => {
-                let Some(f) = form(a) else { return };
-                (d, f)
-            }
-            Bin(d, o @ (Add | Sub), a, b) => {
-                let (Some(a), Some(b)) = (form(a), form(b)) else {
-                    return;
-                };
-                (d, a.into_iter().zip(b).map(|(x, y)| o.fold(x, y)).collect())
-            }
-            Bin(d, Mul, a, Imm(k)) | Bin(d, Mul, Imm(k), a) => {
-                let Some(f) = form(a) else { return };
-                (d, f.into_iter().map(|x| x.wrapping_mul(k)).collect())
-            }
-            _ => return,
-        };
-        forms.insert(r, f);
-        if r < limit {
-            changed.insert(r);
-        }
-    }
-    if changed.is_empty() {
-        return;
-    }
-    let mut m: Vec<_> = state.iter().map(|r| forms[r].clone()).collect();
-    let mut one = vec![0; dim];
-    one[dim - 1] = 1;
-    m.push(one);
-    for _ in 0..6 {
-        let mut square = vec![vec![0u64; dim]; dim];
-        for i in 0..dim {
-            for j in 0..dim {
-                for k in 0..dim {
-                    square[i][j] = square[i][j].wrapping_add(m[i][k].wrapping_mul(m[k][j]));
-                }
-            }
-        }
-        m = square;
-    }
+    };
+    let state = &plan.state[..plan.len];
     let tail = fresh(labels);
     let top = fresh(labels);
     code.push(Branch(Lt, Reg(count), Imm(64), tail));
     let mut constants = BTreeMap::new();
     let mut product = Vec::new();
     let mut copies = Vec::new();
-    for (&dst, row) in state.iter().zip(&m) {
-        if !changed.contains(&dst) {
+    for (i, &dst) in state.iter().enumerate() {
+        if plan.written & (1 << i) == 0 {
             continue;
         }
-        let offset = row[dim - 1];
+        let row = &plan.rows[i];
+        let offset = row[plan.len];
         let mut acc = if offset == 0 {
             Imm(0)
         } else {

@@ -45,6 +45,36 @@ pub enum Ty {
 }
 
 impl Ty {
+    #[cfg(vela_bootstrap)]
+    pub(crate) fn payload_tag(&self) -> u64 {
+        u64::from(match self {
+            Self::Str => b'T',
+            Self::Struct(_) => b'R',
+            Self::Blob => b'B',
+            Self::U64 => b'U',
+            Self::I64 => b'I',
+            Self::F64 => b'F',
+            Self::Bool => b'L',
+            _ => b'-',
+        })
+    }
+
+    #[cfg(vela_bootstrap)]
+    pub fn result(pos: Pos, value: Ty) -> Res<Self> {
+        extern "C" {
+            #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_result_kind")]
+            fn vela_result_kind(kind: u64) -> u64;
+        }
+        // SAFETY: Vela receives only an integer type tag.
+        match unsafe { vela_result_kind(value.payload_tag()) } {
+            1 => Ok(Self::Result),
+            2 => Ok(Self::Checked(Box::new(value))),
+            0 => err(pos, "result_type", "a Result can carry text, a Blob, a number, a bool or a struct"),
+            _ => unreachable!("invalid result shape"),
+        }
+    }
+
+    #[cfg(not(vela_bootstrap))]
     pub fn result(pos: Pos, value: Ty) -> Res<Self> {
         match value {
             Self::Str => Ok(Self::Result),
@@ -114,6 +144,34 @@ pub struct Closure {
     pub body: Vec<Stmt>,
 }
 
+// Operator tokens are one or two ASCII bytes. Retain the same spelling
+// in both parsers without allocating a String for every AST node.
+#[derive(Clone, Copy, Debug)]
+pub struct Operator(pub [u8; 2]);
+
+impl Operator {
+    pub fn as_str(&self) -> &str {
+        let n = if self.0[1] == 0 { 1 } else { 2 };
+        std::str::from_utf8(&self.0[..n]).expect("ASCII operator")
+    }
+}
+
+impl From<&str> for Operator {
+    fn from(text: &str) -> Self {
+        match text.as_bytes() {
+            [a] => Self([*a, 0]),
+            [a, b] => Self([*a, *b]),
+            _ => unreachable!("invalid operator"),
+        }
+    }
+}
+
+impl PartialEq<str> for Operator {
+    fn eq(&self, rhs: &str) -> bool {
+        self.as_str() == rhs
+    }
+}
+
 #[derive(Debug)]
 pub struct Expr(pub Pos, pub E);
 #[derive(Debug)]
@@ -130,6 +188,6 @@ pub enum E {
     Field(String, String),
     // Arguments keep their explicit mut marker at the call site.
     Call(String, Vec<(bool, Expr)>),
-    Unary(String, Box<Expr>),
-    Binary(String, Box<Expr>, Box<Expr>),
+    Unary(Operator, Box<Expr>),
+    Binary(Operator, Box<Expr>, Box<Expr>),
 }

@@ -57,6 +57,24 @@ fn live_cases() {
         code.extend([Mark(target), Copy(3, Reg(1)), Jump(target)]);
         probe(4, code);
     }
+    // Exercise both sides of the dense limit with a live value that
+    // needs a saved register only if the branch reaches the first mark.
+    for label in [0, 6, 7, usize::MAX - 1, usize::MAX] {
+        for other in [label, label ^ usize::MAX] {
+            probe(
+                2,
+                vec![
+                    Arg(0, 0),
+                    Mark(label),
+                    Copy(1, Reg(0)),
+                    Mark(other),
+                    Text("call".into()),
+                    Branch(Op::Eq, Reg(1), Imm(0), label),
+                    Jump(other),
+                ],
+            );
+        }
+    }
     for n in [0, 1, 7, 8, 24, 56, 63, 64, 65, 72, usize::MAX] {
         probe(3, vec![Arg(1, 0), Zero(Reg(1), n), Copy(2, Reg(1))]);
     }

@@ -130,7 +130,7 @@ impl Ctx<'_> {
                 "assign the buffer to a local name first",
             ),
             E::Unary(op, e) if op == "?" => self.propagate(p, e),
-            E::Unary(op, e) => self.unary(p, op, e),
+            E::Unary(op, e) => self.unary(p, op.as_str(), e),
             E::Binary(op, a, b) if op == "&&" || op == "||" => {
                 let x = self.value(a, Ty::Bool)?;
                 let r = self.reg();
@@ -180,7 +180,7 @@ impl Ctx<'_> {
                     "<=" => Le,
                     ">" => Gt,
                     ">=" => Ge,
-                    _ => return err(p, "operator", format!("unknown operator '{op}'")),
+                    _ => return err(p, "operator", format!("unknown operator '{}'", op.as_str())),
                 };
                 let (ty, x) = self.expr(a)?;
                 if matches!(ty, Ty::I64 | Ty::F64) {

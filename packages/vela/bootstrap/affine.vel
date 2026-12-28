@@ -1,0 +1,122 @@
+// Operations use four words each: integer tag, destination, left, right.
+// Bits 8 and 9 mark immediate operands. A copy is addition of zero.
+// Keep the outer register names sorted so both compilers emit the same IR.
+fn affineState(ops: u64[], limit: u64, mut names: u64[]) -> u64 {
+    count = 0
+    at = 0
+    while at < ops.len {
+        tag = ops[at]
+        op = tag & 255
+        // Only addition, subtraction and multiplication by an immediate
+        // preserve linearity over the original state plus a constant.
+        if tag >= 1024 || op > 2 || (op == 2 && tag & 768 == 0) { return 0 }
+        for i in 1..4 {
+            r = ops[at + i]
+            immediate = (i == 2 && tag & 256 != 0) || (i == 3 && tag & 512 != 0)
+            if r < limit && !immediate {
+                j = 0
+                while j < count && names[j] < r { j = j + 1 }
+                if j == count || names[j] != r {
+                    if count == 3 { return 0 }
+                    k = count
+                    while k > j {
+                        names[k] = names[k - 1]
+                        k = k - 1
+                    }
+                    names[j] = r
+                    count = count + 1
+                }
+            }
+        }
+        at = at + 4
+    }
+    return count
+}
+
+// The first four rows hold the evolving state and its constant coordinate.
+// Two more rows are reserved for literal operands. Temporary results live
+// at their defining instruction, so spare register numbers cost no space.
+fn affineRow(ops: u64[], at: u64, r: u64, names: u64[], count: u64) -> u64 {
+    for i in 0..count {
+        if names[i] == r { return i * 4 }
+    }
+    before = at
+    while before != 0 {
+        before = before - 4
+        if ops[before + 1] == r { return 24 + before }
+    }
+    return ~0
+}
+
+// Squaring six times yields exactly 64 applications with wrapping u64
+// arithmetic. Temporary rows can now be reused for each complete square.
+fn affinePower(mut rows: u64[], dim: u64) {
+    for step in 0..6 {
+        for i in 0..dim {
+            for j in 0..dim {
+                total = 0
+                for k in 0..dim {
+                    total = total + rows[i * 4 + k] * rows[k * 4 + j]
+                }
+                rows[16 + i * 4 + j] = total
+            }
+        }
+        for i in 0..16 { rows[i] = rows[16 + i] }
+    }
+}
+
+// Both output slices start zeroed. On success names[3] marks the updated
+// coordinates. Zero means no plan, including any use before definition.
+fn vela_affine(ops: u64[], limit: u64, mut names: u64[], mut rows: u64[]) -> u64 {
+    if ops.len == 0 || ops.len > 80 || ops.len % 4 != 0 { return 0 }
+    if names.len < 4 || rows.len < 32 || rows.len < 24 + ops.len { return 0 }
+    count = affineState(ops, limit, mut names)
+    if count == 0 { return 0 }
+    dim = count + 1
+    for i in 0..dim { rows[i * 4 + i] = 1 }
+    at = 0
+    while at < ops.len {
+        tag = ops[at]
+        op = tag & 255
+        dst = ops[at + 1]
+        left = ops[at + 2]
+        right = ops[at + 3]
+        a = 16
+        b = 20
+        if tag & 256 == 0 {
+            a = affineRow(ops, at, left, names, count)
+        } else {
+            rows[a + count] = left
+        }
+        if tag & 512 == 0 {
+            b = affineRow(ops, at, right, names, count)
+        } else {
+            rows[b + count] = right
+        }
+        if a == ~0 || b == ~0 { return 0 }
+        out = 24 + at
+        if dst < limit {
+            out = affineRow(ops, at, dst, names, count)
+            names[3] = names[3] | (1 << (out / 4))
+        }
+        // Each column reads only that column of the input rows. In-place
+        // updates remain valid even if both operands name the destination.
+        for j in 0..dim {
+            x = rows[a + j]
+            y = rows[b + j]
+            if op == 0 {
+                rows[out + j] = x + y
+            } else if op == 1 {
+                rows[out + j] = x - y
+            } else if tag & 512 != 0 {
+                rows[out + j] = x * right
+            } else {
+                rows[out + j] = y * left
+            }
+        }
+        at = at + 4
+    }
+    if names[3] == 0 { return 0 }
+    affinePower(mut rows, dim)
+    return count
+}

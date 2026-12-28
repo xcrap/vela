@@ -3,11 +3,8 @@ use std::collections::HashMap;
 
 // An exact read-add-write triple can use a single probe. The addend is
 // already computed, and no intervening instruction can mutate the table.
-pub(super) fn increments(code: &mut Vec<Inst>, regs: usize) {
-    let mut uses = vec![0; regs];
-    for inst in code.iter() {
-        inst.visit(|r| uses[r] += 1);
-    }
+pub(super) fn increments(code: &mut Vec<Inst>, uses: &[usize]) -> bool {
+    let before = code.len();
     let mut out = Vec::with_capacity(code.len());
     for inst in code.drain(..) {
         if let ([.., Call(Some(old), get, a), Bin(dst, Add, Reg(src), delta)], Call(None, set, b)) =
@@ -37,6 +34,7 @@ pub(super) fn increments(code: &mut Vec<Inst>, regs: usize) {
         out.push(inst);
     }
     *code = out;
+    code.len() != before
 }
 
 // Only full, read-only reductions over a proven extent can replace their

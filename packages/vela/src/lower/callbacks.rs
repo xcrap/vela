@@ -1,5 +1,13 @@
 use super::*;
 
+#[cfg(vela_bootstrap)]
+#[path = "callback_stage.rs"]
+mod stage;
+
+#[cfg(vela_bootstrap)]
+pub(super) use stage::validate;
+
+#[cfg(not(vela_bootstrap))]
 pub(super) fn validate(
     function: &Func,
     p: &Param,
