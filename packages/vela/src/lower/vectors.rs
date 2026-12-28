@@ -81,6 +81,9 @@ impl Ctx<'_> {
         } else {
             DropAction::Vector(ptr, stride)
         };
+        if clone.is_none() {
+            self.note_allocation(p, name, "vector", ptr, Imm(0));
+        }
         self.vars
             .insert(name.to_owned(), Binding::Vector(ty, ptr, true));
         self.owners.insert(name.to_owned());
@@ -160,7 +163,7 @@ impl Ctx<'_> {
             }
             ("pop", [_]) => {
                 let r = self.reg();
-                self.code.push(Pop(r, ptr, stride));
+                self.code.push(Pop(r, ptr, stride, Fault::new("pop from empty vector", p)));
                 if ty == Ty::StringVector {
                     self.temps.push(Reg(r));
                     return Ok(Some((Ty::Str, Reg(r))));

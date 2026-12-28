@@ -46,6 +46,7 @@ The declaration `extern fn decode` requires the C symbol `vx_ext_decode`, includ
 - `u64` and `i64` use one word each. Use `floatBits` and `fromBits` to exchange the exact bits of a floating-point number as an unsigned word.
 - A `string` argument is a borrowed pointer to immutable NUL-terminated UTF-8. Read its byte length with `vx_len`.
 - A `u8[]` or `u64[]` argument supplies two C parameters, a pointer followed by the element count. A zero count permits no access. Only a `mut` loan permits writes. Never free or retain a borrowed pointer.
+- An enum cannot appear in an external declaration. Pass `u64(loan)` as a word. Compare a returned number with `Loan.len` before converting it with `Loan(n)`.
 
 ## Return values
 

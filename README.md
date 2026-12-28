@@ -2,7 +2,7 @@
 
 **Vela 0.7.0-dev** is a systems programming language for ARM64. It infers local types and checks ownership, bounds and fallible calls. The compiler emits assembly for Apple Silicon and has an experimental [Linux ARM64 backend](docs/linux.md).
 
-[Language guide](#language-guide) · [Examples](examples/) · [Demos](demos/) · [Packages](packages/) · [Benchmarks](bench/results/v0.7-frontend/README.md) · [Roadmap](docs/roadmap.md) · [Bootstrap](docs/bootstrap.md)
+[Language guide](#language-guide) · [Examples](examples/) · [Packages](packages/) · [Benchmarks](bench/results/v0.7-frontend/README.md) · [Roadmap](docs/roadmap.md) · [Bootstrap](docs/bootstrap.md)
 
 ## Run a project
 
@@ -19,7 +19,7 @@ cd vela
 .build/islands
 ```
 
-Vela generates ARM64 assembly directly. The seed compiler uses Rust and an assembly scanner. Run `VELA_STAGE=1 ./vela run examples/islands/main.vel` to build and use the [second compiler](docs/bootstrap.md). Twenty-seven Vela modules handle token batches, most of the grammar, operator trees and leaves, result and callback types, call-site borrowing, owned buffer returns, statement flow, reference transfers, source positions, numeric rules, type layout, integer folding, JSON quoting, inlining decisions, local text storage, live intervals, register allocation, loop scheduling, affine loop analysis, stack frames and ARM64 immediate selection and emission of constants and literal data. Both compilers must emit identical assembly for the bootstrap sources and reference programs.
+Vela generates ARM64 assembly directly. The seed compiler uses Rust and an assembly scanner. Run `VELA_STAGE=1 ./vela run examples/islands/main.vel` to build and use the [second compiler](docs/bootstrap.md). Twenty-eight Vela modules handle token batches, most of the grammar, operator trees and leaves, result and callback types, call-site borrowing, owned buffer returns, statement flow, reference transfers, source positions, numeric rules, type layout, integer folding, JSON quoting, inlining decisions, local text storage, live intervals, register allocation, loop scheduling, affine loop analysis, stack frames and ARM64 immediate selection and emission of constants and literal data. Both compilers must emit identical assembly for the bootstrap sources and reference programs.
 
 [main.vel](examples/islands/main.vel) imports [places.vel](examples/islands/places.vel) from the same directory.
 
@@ -48,12 +48,14 @@ The executable runs independently of the compiler. Use `./vela --help` for the f
 | Feature | Example |
 | --- | --- |
 | [Typed results](docs/typed-results.md) | Propagate a failed lookup with `?` and return a checked record from [a catalog](examples/results/main.vel). |
+| [Constants and enums](#constants-enums-and-match) | Decode a saved status code and handle every case with `match` in [a ferry timetable](examples/enums.vel). |
 | [Owned bytes](docs/bytes.md) | Move a mutable buffer with `return move data` or store immutable bytes in a record using `Blob`. |
 | [Collections](docs/vectors.md) | Grow [vectors](examples/vectors.vel), exchange [rows](examples/rows.vel) and intern [map keys](examples/maps.vel). |
 | [Callbacks](docs/callbacks.md) | Pass a checked [named handler](examples/handlers.vel) or a scoped closure that borrows local state. |
 | [Network I/O](docs/network.md) | Use nonblocking TCP and UDP sockets, partial reads, deadlines and [worker processes](examples/net/workers.vel). |
 | [Asynchronous work](docs/async.md) | Dispatch a SQLite query to a [cancellable job](docs/jobs.md) and [resume the HTTP response](examples/async/providers.vel). |
 | [Freestanding Linux](docs/freestanding.md) | Build a static ARM64 executable with [typed kernel calls](examples/freestanding/main.vel) and no libc dependency. |
+| [Missed optimizations](docs/explain.md) | Ask `vela explain` why a loop kept a check, a call or an allocation, and which source change removes it. |
 | [Native adapters](docs/native.md) | Link trusted C sources and system libraries using a local manifest. |
 
 ```sh
@@ -105,7 +107,36 @@ fn main() {
 
 A `string` can be a local, parameter, field or return value. Use `+` to concatenate, `text(n)` to format a `u64`, `==` and `!=` for content equality, and `contains(s, part)` for a substring test. Ordering operators compare UTF-8 bytes lexicographically. A string's `.len`, indexing and iteration operate on UTF-8 **bytes**. String literals support escaped quotes, backslashes, tabs, line feeds and carriage returns. Embedded NUL is unsupported.
 
-Construct a struct in field order. Assigning a struct copies its value, so changing a local field leaves the original intact. Parameters are read-only. Each struct can have one to eight `u64`, `bool` or `string` fields. The name `len` is reserved for lengths. Use named locals for field and index access. Struct nesting, methods and buffer fields are outside this version.
+Construct a struct in field order. Assigning a struct copies its value, so changing a local field leaves the original intact. Parameters are read-only. Each struct can have one to eight number, `bool`, `string`, `Blob` or enum fields. The name `len` is reserved for lengths. Use named locals for field and index access. Struct nesting, methods and buffer fields are outside this version.
+
+### Constants, enums and match
+
+```vela
+const pageBytes = 4 * 1024
+
+enum Loan { None, Shared, Mutable }
+
+fn conflicts(prior: Loan, wantsMut: bool) -> bool {
+    match prior {
+        None { return false }
+        Shared { return wantsMut }
+        Mutable { return true }
+    }
+}
+
+fn main() {
+    page = bytes(pageBytes)
+    print(page.len)
+    print(conflicts(Loan.Shared, true))
+}
+```
+
+- `const` names a number, boolean, string or enum case known at compile time. Its value can combine literals and earlier constants with numeric operators, comparisons and conversions such as `u64(x)`. It compiles to the same code as the literal. After `import limits`, use `limits.maxDepth`. Copy an imported string constant to a local before indexing or iterating over it.
+- An `enum` has 1 to 256 cases, numbered from zero in order. Cases carry no data. Write `Loan.Shared`, or `ownership.Loan.Shared` for an imported enum. Use `==` and `!=` to compare values of the same enum. `print` and `text` do not accept one. Use `u64(loan)` for its number.
+- `Loan(n)` converts a number to an enum. An unknown number stops the program with status 70, and an unknown literal is a compile error. Test `n < Loan.len` before converting outside input.
+- `match` is a statement that takes an enum and needs one arm for every case. Cases can share an arm, as in `Shared, Mutable { return true }`. A missing case is a compile error. A final `else` arm handles every remaining case. With it, a case added to the enum later is accepted without an error. Prefer listing the cases and use `else` only when any new case would belong there.
+
+Run [the ferry timetable](examples/enums.vel) with `./vela run examples/enums.vel`.
 
 ### Heap allocation and ownership
 
@@ -125,7 +156,7 @@ fn main() {
 }
 ```
 
-- `heap(n)` reserves a zero-filled byte buffer of runtime length. Vela frees it on scope exit or an early return. A zero-length buffer is valid. An invalid runtime size, allocation failure, invalid index or out-of-range byte write stops the program with status 70.
+- `heap(n)` reserves a zero-filled byte buffer of runtime length. Vela frees it on scope exit or an early return. A zero-length buffer is valid. An invalid runtime size, allocation failure, invalid index or out-of-range byte write stops the program with status 70. The message [names the source line](tools/README.md#failed-runtime-checks) of a failed index, byte, division or `pop`.
 - `bytes(256)` and `[5, 6, 7]` create stack-owned byte buffers. Stack buffer length must be known at compile time. The total limit is 16,384 bytes per function. Reads yield `u64` and writes must fit 0–255.
 - [Binary operations](docs/bytes.md#byte-operations) include checked copies between buffers, little-endian word loads and unsigned variable-length integers.
 - A buffer parameter borrows by default. Write `mut` in the signature and at the call site for exclusive mutation. A call cannot simultaneously borrow one buffer as both mutable and shared. `for mut pixel in pixels` grants exclusive access through the current byte.
@@ -177,7 +208,7 @@ fn main() {
 ### Modules, control flow and numbers
 
 - Put `import places` on its own line before declarations. Vela looks for `places.vel` beside the entry file, then `packages/places/places.vel` below the same directory. Use `places.Island` for a type or constructor and `places.describe(...)` for a function. Imported modules must explicitly import their own dependencies. Cycles, duplicate imports and paths outside these locations are rejected.
-- Use `fn main()` as the entry point. `check`, `map` and `asm` also accept libraries. The first eight argument words use registers and additional words use the stack. A signature can use up to 2,048 words subject to the frame spill limit. A buffer uses two words, a struct uses one per field, and a string uses one.
+- Use `fn main()` as the entry point. `check`, `map` and `asm` also accept libraries. The first eight argument words use registers and additional words use the stack. A signature can use up to 2,048 words subject to the frame spill limit. A buffer uses two words, a struct uses one per field, and a string or enum uses one.
 - Use braces, one statement per line and `//` comments. First assignment declares a local with an inferred, fixed type. Names are case-sensitive. `if`, `else if` and `while` require a boolean. `&&` and `||` short-circuit. `for i in start..stop` evaluates its bounds once and excludes the upper bound.
 - `u64` wraps modulo 2⁶⁴. Use decimal or hexadecimal literals with optional underscores. Shifts use the low six bits of the count. Division and remainder by zero are errors. See [Fibonacci](examples/fibonacci.vel), [pixel inversion](examples/pixels.vel) and the [prime sieve](examples/sieve.vel).
 - `i64` uses wrapping two’s-complement arithmetic. Signed division truncates toward zero. `i64` right shifts extend the sign. Decimal fractions and exponent literals use `f64`. Division by either sign of zero fails. Use `i64(x)`, `u64(x)` or `f64(x)` to convert explicitly. Use `floatBits(x)` and `fromBits(n)` to preserve IEEE-754 bits. Integer-to-integer conversions preserve bits. Float-to-integer conversion truncates and saturates, mapping NaN to zero.
@@ -186,18 +217,28 @@ fn main() {
 ## Coding agents
 
 ```sh
+./vela primer
+./vela brief examples/islands/places.vel
 ./vela check examples/islands/main.vel --json
 ./vela map examples/islands/main.vel --json
+./vela fix examples/islands/main.vel
 ./vela agent --root "$PWD"
 ```
+
+[The primer](docs/primer.md) is one page on writing Vela for a model that knows Rust, Go or Python. Add it to a project's instructions with `./vela primer >> AGENTS.md`. A brief is the smallest context for editing one file: its declarations, their callers and the signatures available from its imports.
+
+`check` lists every independent error in one run. Some include one exact edit, which `./vela fix FILE` prints as a diff and `./vela fix FILE --write` applies. See [errors and fixes](tools/README.md#errors-and-fixes).
 
 The last command starts a local Model Context Protocol server over standard input and output. It waits for a client. Tools are read-only and never execute a Vela program.
 
 | Tool | Purpose |
 | --- | --- |
-| `vela_check` | Get a diagnostic with a code, file, line, column and hints for common problems |
-| `vela_map` | Find signatures, imports, fields, calls and type dependencies |
-| `vela_symbol` | Inspect a declaration and determine which callers or type users could be affected by a change |
+| `vela_brief` | Start here before editing a file |
+| `vela_primer` | Read the language primer |
+| `vela_check` | Get every independent error with a code, file, line, column and an exact fix or a hint |
+| `vela_map` | Find signatures, imports, fields, enum cases, constants, calls and type dependencies |
+| `vela_symbol` | Inspect a declaration and determine which callers or users of a type or constant could be affected by a change |
+| `vela_explain` | See which optimizations a slow loop misses and the source change that allows each one |
 
 See the [client configuration and examples](tools/README.md) and [project intent for agents](AGENTS.md). Connecting a client is optional. No credentials or hosted service are required.
 

@@ -1,6 +1,6 @@
 # Returning checked values
 
-A function that can fail declares the type of its successful value with `Result<T>`. The payload can be a struct, `u64`, `i64`, `f64`, `bool`, `string` or an immutable [`Blob`](bytes.md). The existing `Result` spelling means `Result<string>`. Errors carry nonempty text.
+A function that can fail declares the type of its successful value with `Result<T>`. The payload can be a struct, `u64`, `i64`, `f64`, `bool`, `string`, an [enum](../README.md#constants-enums-and-match) or an immutable [`Blob`](bytes.md). The existing `Result` spelling means `Result<string>`. Errors carry nonempty text.
 
 ```vela
 import catalog
@@ -22,7 +22,7 @@ Run `./vela run examples/results/main.vel` to try the [example](../examples/resu
 ## Values and errors
 
 - `success(item)` infers the payload from the item. `failure(message)` takes its result type from a function return, argument or reassignment. Without that context, a new local initialized with `failure(message)` has the original text `Result` type. An empty error message becomes `"operation failed"`.
-- Use `.ok` to check a stored result before using `.value`. A successful result has an empty `.error`. On failure the inactive value contains zero numbers, false booleans and empty strings, including in struct fields. A call returning a result must be handled or explicitly propagated.
+- Use `.ok` to check a stored result before using `.value`. A successful result has an empty `.error`. On failure the inactive value contains zero numbers, false booleans, empty strings and the first case of an enum, including in struct fields. A call returning a result must be handled or explicitly propagated.
 - Result strings and struct fields follow ordinary Vela value semantics. Copying a result preserves its text even after reassigning the original. Propagation releases temporaries and locals before transferring the owned error. It never converts the success payload.
 - `./vela map examples/results/main.vel --json` shows imported record names in signatures and type dependencies. The index normalizes `Result<string>` to `Result`.
 - Nested results, mutable buffer and dictionary payloads, and result fields inside a struct are unsupported. Native adapters use the [two-string Result ABI or a checked word](native.md) for `Result` and `Result<u64>` respectively.

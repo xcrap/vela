@@ -21,9 +21,9 @@ pub(super) fn valid_type(p: Pos, t: &Ty, records: &Records) -> Res<()> {
         0 => Ok(()),
         1 => {
             let Ty::Struct(name) = value else { unreachable!() };
-            err(p, "unknown_type", format!("unknown struct '{name}'"))
+            err(p, "unknown_type", format!("unknown type '{name}'"))
         }
-        2 => err(p, "result_type", "a Result can carry text, a Blob, a number, a bool or a struct"),
+        2 => err(p, "result_type", "a Result can carry text, a Blob, a number, a bool, an enum or a struct"),
         _ => unreachable!("invalid Vela type verdict"),
     }
 }

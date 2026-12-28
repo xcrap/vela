@@ -181,9 +181,14 @@ fn vela_parse_atom(
         else if take(cursor, ".") {
             length = at(cursor, "len")
             if !name(cursor) { return }
-            if (multiline || !newline(cursor)) && take(cursor, "(") { emit(cursor, "method") }
+            inline = multiline || !newline(cursor)
+            if inline && take(cursor, "(") { emit(cursor, "method") }
             else if length { emit(cursor, "length") }
-            else { emit(cursor, "field") }
+            else {
+                // The case of an imported enum has three parts.
+                if inline && take(cursor, ".") && !name(cursor) { return }
+                emit(cursor, "field")
+            }
         } else {
             emit(cursor, "variable")
         }

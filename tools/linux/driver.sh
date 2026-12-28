@@ -7,7 +7,7 @@ build=$root/.build
 src=$root/packages/vela/src
 driver=$build/vela-linux
 mkdir -p "$build"
-for source in "$src"/*.rs "$src"/*/*.rs "$src"/*.s "$src"/freestanding/*.s "$src"/vela.h "$src"/runtime/*.vel "$root"/packages/vela-http/pure/*.vel "$root"/packages/vela-*/src/*.vel "$0"; do
+for source in "$src"/*.rs "$src"/*/*.rs "$src"/inspect/*.txt "$root"/docs/primer.md "$src"/*.s "$src"/freestanding/*.s "$src"/vela.h "$src"/runtime/*.vel "$root"/packages/vela-http/pure/*.vel "$root"/packages/vela-*/src/*.vel "$0"; do
     if [ ! -x "$driver" ] || [ "$source" -nt "$driver" ]; then
         stage=$(mktemp -d "$build/linux.XXXXXXXX")
         trap 'rm -rf "$stage"' EXIT
@@ -32,7 +32,7 @@ case "${1-}" in
         ;;
     test)
         echo "Linux ARM64 integration tests"
-        for test in freestanding network workers reactor jobs; do
+        for test in freestanding crashes network workers reactor jobs; do
             path=$root/packages/vela/tests/$test.py
             if [ -f "$path" ]; then python3 "$path"; fi
         done

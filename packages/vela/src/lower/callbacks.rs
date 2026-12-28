@@ -86,6 +86,10 @@ impl Ctx<'_> {
             E::Var(name) => format!("{}{name}", self.prefix),
             E::Field(module, name) if self.imports.contains(module) => format!("{module}.{name}"),
             E::Len(module) if self.imports.contains(module) => format!("{module}.len"),
+            E::Field(module, name) if module.contains('.') => {
+                self.base(e.0, module, name)?;
+                unreachable!("a nested name has no binding")
+            }
             E::Field(module, _) => {
                 return err(
                     e.0,

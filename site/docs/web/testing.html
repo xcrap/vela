@@ -100,7 +100,7 @@
 <a href="coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.6.0-dev</p><h1>Ordered HTTP tests</h1>
+<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.7.0-dev</p><h1>Ordered HTTP tests</h1>
 <p>On Apple Silicon macOS or <a href="linux.html">Linux ARM64</a>, use a fresh directory in the Vela checkout to create a framework app and run its <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/tests.json">starter cases</a>.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web new .build/check-book
 ./vela web test .build/check-book</code></pre></div>
@@ -265,6 +265,7 @@ JSON
 <li>A line counts when a statement starting on it executes. Blank lines, comments, declarations and continuation lines have no probes. If several statements share a line, the report gives the largest statement count on that line.</li>
 <li>Each <code>if</code>, <code>else if</code> and <code>while</code> condition has a true and a false outcome. The report includes the column so two decisions on the same line remain distinct. A failed <code>?</code> in a condition reaches its line without completing either outcome. Omit <code>--all-branches</code> for just these conditions.</li>
 <li>With <code>--all-branches</code>, <code>for</code> counts each iteration and each normal exit. For <code>&amp;&amp;</code> and <code>||</code> the runner counts the left operand’s true and false outcomes, preserving short-circuit evaluation. A <code>?</code> counts success and propagated failure separately. The JSON <code>kind</code> identifies each decision. Use the same mode for every run you compare because the branch denominator changes.</li>
+<li>A <code>match</code> adds no branches. Statements inside its arms count as lines, so an arm that never runs shows zero hits. An empty arm has nothing to count.</li>
 <li>The JSON report groups line counts and branch hits by filename. The LCOV report uses paths relative to the app directory. The inventory command never contributes hits.</li>
 </ul>
 <p>The suite reads the checked module graph, uses the matching Vela parser to locate statements and builds a temporary instrumented copy. Test processes update shared counters as they run. The counters include work completed before an unexpected exit. Source coverage requires Rust and the matching compiler sources in the checkout. The normal build and release commands leave probes out of the executable. See the <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_source_coverage.py">regression tests</a> and <a href="registry.html">package walkthrough</a>.</p>

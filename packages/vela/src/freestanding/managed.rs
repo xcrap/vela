@@ -61,7 +61,7 @@ pub(super) fn add_managed(functions: &mut Vec<Function>) -> Result<(), String> {
             return Err(format!("invalid ABI for scan helper {helper}"));
         }
         let mut lowered =
-            crate::lower::lower(std::slice::from_ref(f), &source.records, false, false, true)
+            crate::lower::lower(std::slice::from_ref(f), &source.records, &Default::default(), false, false, true)
                 .map_err(report)?;
         let [implementation] = &mut lowered[..] else {
             return Err(format!("expected a single function for {helper}"));
@@ -69,6 +69,7 @@ pub(super) fn add_managed(functions: &mut Vec<Function>) -> Result<(), String> {
         // Lowering may prepend vx_user. on Linux. Use the same private
         // symbol on every compiler host, as in the assembly runtime.
         implementation.name = symbol.to_owned();
+        implementation.forget_sources();
         helpers.append(&mut lowered);
     }
     functions.append(&mut helpers);

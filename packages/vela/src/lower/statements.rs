@@ -200,6 +200,7 @@ impl Ctx<'_> {
                 match (stage::flow(b'A', kind, 0), current) {
                     (b'S', Some(Scalar(t, r, _))) => {
                         expect(p, t.clone(), ty)?;
+                        self.note_text(p, name, r, v);
                         self.bind_value(&t, r, v, false, fresh)
                     }
                     (b'W', Some(Element(_, base, i, _))) => {
@@ -369,15 +370,25 @@ impl Ctx<'_> {
                 }
                 return Ok(a && b);
             }
+            S::Match(subject, arms, matched) => return self.match_enum(p, subject, arms, matched),
+            S::Constant(name, text) => {
+                let r = self.reg();
+                self.code.push(Literal(r, text.clone()));
+                self.vars.insert(name.clone(), Scalar(Ty::Str, r, false));
+            }
             S::While(e, body) => {
                 let top = self.label();
                 let end = self.label();
+                let from = self.code.len();
+                self.enter_loop(p, None);
                 self.code.push(Mark(top));
                 self.branch_false(e, end)?;
                 if !self.block(body)? {
                     self.code.push(Jump(top))
                 }
                 self.code.push(Mark(end));
+                self.explain_while(p, from);
+                self.leave_loop();
             }
             S::Range(name, from, to, body) => {
                 let start = self.value(from, Ty::U64)?;

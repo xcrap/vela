@@ -1,7 +1,7 @@
 use super::*;
 
 impl Ctx<'_> {
-    pub(super) fn loop_body(
+    pub(super) fn lower_loop(
         &mut self,
         p: Pos,
         name: &str,
@@ -57,6 +57,7 @@ impl Ctx<'_> {
         let exits = self.block(body)?;
         self.vars.remove(name);
         let mut ops = self.code.split_off(before);
+        let seen = self.notes.is_some().then(|| ops.clone());
         if !exits {
             if let Some(op) = crate::opt::index_range(&ops, index, start, stop) {
                 self.code.push(op);
@@ -251,6 +252,9 @@ impl Ctx<'_> {
             self.code.push(inst);
         }
         self.code.push(Mark(end));
+        if let Some(seen) = seen {
+            self.explain_loop(p, name, seen, before, index, start, stop, exits);
+        }
         Ok(())
     }
     pub(super) fn branch_false(&mut self, e: &Expr, target: Label) -> Res<()> {

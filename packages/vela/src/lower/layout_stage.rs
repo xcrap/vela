@@ -37,6 +37,7 @@ fn tag(ty: &Ty) -> u8 {
         Ty::Callback(..) => b'C',
         Ty::Scoped(..) => b'c',
         Ty::Struct(_) => b'#',
+        Ty::Enum(_) => b'e',
         Ty::Void => b'0',
     }
 }

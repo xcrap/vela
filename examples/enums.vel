@@ -1,0 +1,42 @@
+const seats = 120
+
+enum Status { Scheduled, Boarding, Departed, Cancelled }
+
+struct Sailing {
+    island: string
+    status: Status
+    booked: u64
+}
+
+// Saved codes can be wrong. Check the range before converting one.
+fn decode(code: u64) -> Result<Status> {
+    if code >= Status.len { return failure("unknown status " + text(code)) }
+    return success(Status(code))
+}
+
+fn label(status: Status) -> string {
+    match status {
+        Scheduled { return "scheduled" }
+        Boarding { return "boarding" }
+        Departed { return "departed" }
+        Cancelled { return "cancelled" }
+    }
+}
+
+fn remaining(sailing: Sailing) -> u64 {
+    match sailing.status {
+        Scheduled, Boarding { return seats - sailing.booked }
+        Departed, Cancelled { return 0 }
+    }
+}
+
+fn main() {
+    ferry = Sailing("Pico", decode(1)?, 96)
+    print(ferry.island + " ferry is " + label(ferry.status))
+    print(remaining(ferry))
+    ferry.status = Status.Departed
+    print(u64(ferry.status))
+    print(remaining(ferry))
+    unknown = decode(9)
+    print(unknown.error)
+}

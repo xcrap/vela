@@ -4,6 +4,7 @@ NR > 1 && !/^#/ && /:$/ {
     line = substr($0, 1, length($0) - 1)
     gsub(/\\ /, " ", line)
     # Generated objects and symbols in the temporary staging directory
-    # disappear after the build. Only embedded Vela inputs belong here.
-    if (line ~ /[.]vel$/) print line
+    # disappear after the build. Only embedded Vela inputs, the primer and
+    # the signature list belong here.
+    if (line ~ /[.](vel|md|txt)$/) print line
 }

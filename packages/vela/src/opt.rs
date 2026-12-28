@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod bytes;
 mod small_calls;
 mod shallow;
-pub use small_calls::small_calls;
+pub use small_calls::{refusal, small_calls, Refusal};
 mod pairs;
 mod fixed;
 pub use fixed::{fixed_rows, repeat_fixed};

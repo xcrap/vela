@@ -67,7 +67,7 @@ class Freestanding(NativeCase):
         self.assertEqual(self.out.read_text(), asm)
         for label in ["_main:", "_vx_user.start:", "_apply:", "_linuxsys.copy:",
                       "bl _vx_ext_osArg", "bl _bzero",
-                      ".section .text.Ltrap", ".section .rodata.Lstr", ":lo12:"]:
+                      ".section .text.Ltraps,", ".section .rodata.Lfaults,", ":lo12:"]:
             self.assertIn(label, asm)
         for hosted in ["_vx_retain:", "_vx_ext_osArg:", "_bzero:", "\n_start:", "svc #", "@PAGE", "__TEXT"]:
             self.assertNotIn(hosted, asm)

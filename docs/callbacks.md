@@ -16,7 +16,7 @@ fn main() {
 }
 ```
 
-A callback can take records, typed results and borrowed collections. The signature must match every parameter, every `mut` marker and the return type. Omit the arrow for a callback that returns nothing. For example, a parameter declared as `fill: fn(mut u8[])` can be called with `fill(mut data)`. The compiler applies the same exclusivity rules, stack argument layout, return ownership and error propagation as a direct call.
+A callback can take records, enums, typed results and borrowed collections. The signature must match every parameter, every `mut` marker and the return type. Omit the arrow for a callback that returns nothing. For example, a parameter declared as `fill: fn(mut u8[])` can be called with `fill(mut data)`. The compiler applies the same exclusivity rules, stack argument layout, return ownership and error propagation as a direct call.
 
 The plain `fn` callback occupies one machine word pointing to a named Vela function. This static reference may safely be used after the registering call returns, including by the [reactor](async.md). A callback parameter can be called or forwarded to another checked parameter. This version excludes callbacks in record fields, locals, nested callback signatures, return types and external declarations. An entry point or external symbol cannot serve as a handler.
 
@@ -38,7 +38,7 @@ fn main() {
 }
 ```
 
-The list in brackets names every captured variable. Use `fn[](name)` when the list is empty. The parameter names and `mut` markers belong inside the parentheses. Their types and the return type come from the expected signature. A captured string, integer, floating-point number or boolean is read-only. For mutable buffers and sockets, declare a callback parameter and supply an explicit `mut` loan when invoking it.
+The list in brackets names every captured variable. Use `fn[](name)` when the list is empty. The parameter names and `mut` markers belong inside the parentheses. Their types and the return type come from the expected signature. A captured string, integer, floating-point number, boolean or enum is read-only. Use a constant directly, without listing it as a capture. For mutable buffers and sockets, declare a callback parameter and supply an explicit `mut` loan when invoking it.
 
 Only a scoped parameter can receive a closure literal. A scoped callback can be invoked repeatedly or forwarded to another scoped parameter. Named functions and plain callback parameters also satisfy scoped signatures with matching types. Returning or storing a closure, nesting a second literal inside it, passing it to a plain `fn` parameter, or registering it with a worker, timer or socket task is rejected. Capture-free named functions remain available for those registrations.
 

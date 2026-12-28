@@ -2,7 +2,7 @@
 // as two owned strings in x0 and x1. Both can safely be retained independently.
 use super::*;
 
-pub(super) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)> {
+pub(crate) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)> {
     if name.starts_with("net.") {
         return network::signature(name);
     }
@@ -267,10 +267,11 @@ impl Ctx<'_> {
                 // Check length before subtracting and avoid offset + 8 overflow.
                 let (base, len, at) = (words[0], words[1], words[2]);
                 let why = "64-bit read out of bounds";
-                self.guard(p, Lt, len, Imm(8), why)?;
+                let offset = args[1].1.0;
+                self.guard(offset, Lt, len, Imm(8), why)?;
                 let limit = self.reg();
                 self.code.push(Bin(limit, Sub, len, Imm(8)));
-                self.guard(p, Gt, at, Reg(limit), why)?;
+                self.guard(offset, Gt, at, Reg(limit), why)?;
                 let address = self.reg();
                 self.code.push(Bin(address, Add, base, at));
                 let word = self.reg();

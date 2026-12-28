@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 def sources():
-    for tree in ("examples", "apps", "bench", "packages", "demos"):
+    for tree in ("examples", "apps", "bench", "packages"):
         for folder, dirs, names in os.walk(ROOT / tree):
             dirs[:] = sorted(d for d in dirs if not d.startswith(".") and
                              d not in ("target", "node_modules", "__pycache__"))

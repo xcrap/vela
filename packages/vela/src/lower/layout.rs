@@ -13,7 +13,7 @@ mod policy {
         for (i, field) in fields.iter().enumerate() {
             match field.ty {
                 Ty::Blob | Ty::Str => managed |= 1 << i,
-                Ty::U64 | Ty::Bool | Ty::I64 | Ty::F64 => {}
+                Ty::U64 | Ty::Bool | Ty::I64 | Ty::F64 | Ty::Enum(_) => {}
                 _ => return Err(i),
             }
         }

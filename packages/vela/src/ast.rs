@@ -41,6 +41,7 @@ pub enum Ty {
     Str,
     Blob,
     Struct(String),
+    Enum(String), // One word. Name resolution replaces Struct when an enum is declared.
     Void,
 }
 
@@ -50,6 +51,7 @@ impl Ty {
         u64::from(match self {
             Self::Str => b'T',
             Self::Struct(_) => b'R',
+            Self::Enum(_) => b'E',
             Self::Blob => b'B',
             Self::U64 => b'U',
             Self::I64 => b'I',
@@ -69,7 +71,7 @@ impl Ty {
         match unsafe { vela_result_kind(value.payload_tag()) } {
             1 => Ok(Self::Result),
             2 => Ok(Self::Checked(Box::new(value))),
-            0 => err(pos, "result_type", "a Result can carry text, a Blob, a number, a bool or a struct"),
+            0 => err(pos, "result_type", "a Result can carry text, a Blob, a number, a bool, an enum or a struct"),
             _ => unreachable!("invalid result shape"),
         }
     }
@@ -78,10 +80,10 @@ impl Ty {
     pub fn result(pos: Pos, value: Ty) -> Res<Self> {
         match value {
             Self::Str => Ok(Self::Result),
-            Self::U64 | Self::I64 | Self::F64 | Self::Bool | Self::Blob | Self::Struct(_) => {
+            Self::U64 | Self::I64 | Self::F64 | Self::Bool | Self::Blob | Self::Struct(_) | Self::Enum(_) => {
                 Ok(Self::Checked(Box::new(value)))
             }
-            _ => err(pos, "result_type", "a Result can carry text, a Blob, a number, a bool or a struct"),
+            _ => err(pos, "result_type", "a Result can carry text, a Blob, a number, a bool, an enum or a struct"),
         }
     }
 
@@ -110,6 +112,29 @@ pub struct Record {
 }
 
 #[derive(Debug)]
+pub struct Const {
+    pub pos: Pos,
+    pub name: String,
+    pub value: Expr,
+}
+
+// A case's number is its index.
+#[derive(Debug)]
+pub struct Enum {
+    pub pos: Pos,
+    pub name: String,
+    pub cases: Vec<(Pos, String)>,
+}
+
+// An empty case list is the else arm.
+#[derive(Debug)]
+pub struct Arm {
+    pub pos: Pos,
+    pub cases: Vec<(Pos, String)>,
+    pub body: Vec<Stmt>,
+}
+
+#[derive(Debug)]
 pub struct Func {
     pub external: bool,
     pub imports: std::rc::Rc<[String]>,
@@ -135,6 +160,10 @@ pub enum S {
     While(Expr, Vec<Stmt>),
     Range(String, Expr, Expr, Vec<Stmt>),
     Each(String, bool, String, Vec<Stmt>),
+    // The checker records the subject's enum for the project map.
+    Match(Expr, Vec<Arm>, std::cell::OnceCell<String>),
+    // Name resolution binds a string constant used by name, as in digits[i].
+    Constant(String, String),
 }
 
 #[derive(Debug)]
@@ -185,7 +214,10 @@ pub enum E {
     Closure(Box<Closure>),
     Index(String, Box<Expr>),
     Len(String),
+    // The base of module.Enum.Case keeps its period.
     Field(String, String),
+    // Name resolution replaces Enum.Case with its qualified enum and number.
+    Case(String, u64),
     // Arguments keep their explicit mut marker at the call site.
     Call(String, Vec<(bool, Expr)>),
     Unary(Operator, Box<Expr>),

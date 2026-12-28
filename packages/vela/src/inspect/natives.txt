@@ -1,0 +1,50 @@
+hex.decode(text: string, mut out: u8[]) -> bool  // False for a bad digit or an output of the wrong size.
+hex.encode(data: u8[]) -> string
+net.abort(mut q: Reactor, key: u64) -> Result<u64>  // Remove a registration or job without calling its callback.
+net.accept(mut listener: Socket, mut peer: Socket) -> Result<u64>  // The peer must be an empty socket.
+net.at(mut q: Reactor, key: u64, deadline: u64, handler: fn(mut Reactor, mut Socket, mut u8[], mut u64[], u64, u64) -> u64) -> Result<u64>
+net.bind(mut s: Socket, host: string, port: u64) -> Result<u64>  // UDP.
+net.cancel(mut s: Socket)
+net.close(mut s: Socket)
+net.connect(mut s: Socket, host: string, port: u64) -> Result<u64>  // Zero means pending, so wait for writing.
+net.dispatch(mut peer: Socket, handler: fn(mut Socket)) -> Result<u64>  // Move a connection into a worker process.
+net.join(mut task: Socket, deadline: u64) -> Result<u64>
+net.limit(mut q: Reactor, count: u64) -> Result<u64>
+net.listen(mut s: Socket, host: string, port: u64) -> Result<u64>
+net.listenReusable(mut s: Socket, host: string, port: u64) -> Result<u64>
+net.now() -> u64  // Monotonic milliseconds. Deadlines are absolute.
+net.peerHost(s: Socket) -> Result
+net.peerPort(s: Socket) -> Result<u64>
+net.pending(q: Reactor) -> u64
+net.pool(mut q: Reactor, count: u64) -> Result<u64>
+net.port(s: Socket) -> Result<u64>
+net.reactor() -> Reactor  // Assign to a fresh local.
+net.read(mut s: Socket, mut data: u8[], start: u64, count: u64) -> Result<u64>  // Zero bytes from a stream means the end.
+net.readBatch(mut s: Socket, bytes: u64) -> Result<u64>
+net.resume(mut q: Reactor, key: u64, reply: string) -> Result<u64>
+net.running(q: Reactor) -> u64
+net.schedule(mut q: Reactor, mut s: Socket, key: u64, writing: bool, deadline: u64, bytes: u64, handler: fn(mut Reactor, mut Socket, mut u8[], mut u64[], u64, u64) -> u64) -> Result<u64>
+net.sendTo(mut s: Socket, data: u8[], start: u64, count: u64, host: string, port: u64) -> Result<u64>
+net.socket() -> Socket  // Assign to a fresh local.
+net.spawn(mut task: Socket, handler: fn(mut Socket)) -> Result<u64>
+net.step(mut q: Reactor, until: u64) -> Result<u64>  // Run one ready callback and return its key.
+net.submit(mut q: Reactor, key: u64, payload: string, deadline: u64, run: fn(string) -> Result, complete: fn(mut Reactor, u64, Result)) -> Result<u64>
+net.wait(mut s: Socket, writing: bool, deadline: u64) -> Result<u64>
+net.workerId() -> u64
+net.write(mut s: Socket, data: u8[], start: u64, count: u64) -> Result<u64>  // Can write less than count.
+scan.asBytes(value: string) -> Result<Blob>
+scan.asText(data: u8[]) -> Result
+scan.equal(a: u8[], b: u8[]) -> bool
+scan.find(data: u8[], start: u64, needle: string) -> u64  // The length of data when missing.
+scan.integer(text: string, start: u64) -> scan.Integer
+scan.lineLengths(data: u8[]) -> u64[]
+scan.little64(data: u8[], at: u64) -> u64
+scan.putVarint(mut data: u8[], at: u64, value: u64) -> u64  // The next offset, or zero without room.
+scan.unsigned(data: u8[], start: u64, stop: u64) -> scan.Unsigned
+scan.utf8(data: u8[], start: u64, stop: u64) -> bool
+scan.varint(data: u8[], at: u64, stop: u64) -> scan.Varint
+scan.words(text: string) -> u64
+sqlite.batch(path: string, sql: string, values: string...) -> Result  // Zero to four values. Several statements on one connection.
+sqlite.exec(path: string, sql: string, values: string...) -> Result  // Zero to four values. One statement without rows.
+sqlite.query(path: string, sql: string, values: string...) -> Result  // Zero to four values. Rows as a JSON array.
+sqlite.scan(path: string, sql: string, values: string...) -> Result  // Like query, for one pass over many pages.

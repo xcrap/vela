@@ -1,30 +1,38 @@
 // Decide a call-site rule from scalar facts; the host formats the message.
-// Stage 1 arity (a params, b arguments) gives 1 on mismatch.
-// Stage 2 mut mode (a param mut, b argument mut) gives 2 to add, 3 to remove.
-// Stage 3 buffer shape (a: 0 name, 1 vector row, 2 other row, 3 other) gives 4.
-// Stage 4 loans (a prior: 0 none, 1 shared, 2 mutable; b mut) gives 5.
-// Zero means accepted; an unknown stage or fact is ~0 so the host fails closed.
-fn vela_callcheck(stage: u64, a: u64, b: u64) -> u64 {
-    if stage == 1 {
-        if a != b { return 1 }
-        return 0
+// lower/calls.rs passes the same numbers and reads the verdict's number.
+enum Rule { Unused, Arity, Mutation, Shape, Loans }
+enum Verdict { Accepted, WrongCount, AddMut, RemoveMut, NeedsName, Conflict }
+enum Form { Name, VectorRow, OtherRow, Other }
+enum Loan { None, Shared, Mutable }
+
+const accepted = u64(Verdict.Accepted)
+// An unknown rule or fact gets a number that the host rejects.
+const invalid = ~0
+
+// Arity compares a parameters with b arguments. Mutation compares the mut
+// markers of parameter a and argument b. Shape takes the argument's Form.
+// Loans takes the prior Loan of the same buffer and whether b wants mut.
+fn vela_callcheck(rule: u64, a: u64, b: u64) -> u64 {
+    if rule == u64(Rule.Arity) {
+        if a != b { return u64(Verdict.WrongCount) }
+        return accepted
     }
-    if stage == 2 {
-        if a > 1 || b > 1 { return ~0 }
-        if a == b { return 0 }
-        if a == 1 { return 2 }
-        return 3
+    if rule == u64(Rule.Mutation) {
+        if a > 1 || b > 1 { return invalid }
+        if a == b { return accepted }
+        if a == 1 { return u64(Verdict.AddMut) }
+        return u64(Verdict.RemoveMut)
     }
-    if stage == 3 {
-        if a > 3 { return ~0 }
-        if a > 1 { return 4 }
-        return 0
+    if rule == u64(Rule.Shape) {
+        if a > u64(Form.Other) { return invalid }
+        if a > u64(Form.VectorRow) { return u64(Verdict.NeedsName) }
+        return accepted
     }
-    if stage == 4 {
-        if a > 2 || b > 1 { return ~0 }
-        if a == 2 { return 5 }
-        if a == 1 && b == 1 { return 5 }
-        return 0
+    if rule == u64(Rule.Loans) {
+        if a > u64(Loan.Mutable) || b > 1 { return invalid }
+        if a == u64(Loan.Mutable) { return u64(Verdict.Conflict) }
+        if a == u64(Loan.Shared) && b == 1 { return u64(Verdict.Conflict) }
+        return accepted
     }
-    return ~0
+    return invalid
 }

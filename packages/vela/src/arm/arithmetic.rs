@@ -255,9 +255,10 @@ impl Asm<'_> {
 }
 
 // An even wrapping index i = n * 2^k cannot be u64::MAX. Therefore
-// i + 1 < len implies i < len, and either failed check has the same
-// diagnostic. Form the pair address directly from n with the same low
-// 64 bits as base + (i << 3). The load still follows the bounds check.
+// i + 1 < len implies i < len. One branch covers both checks, and the
+// report works out which of the two failed first. Form the pair address
+// directly from n with the same low 64 bits as base + (i << 3). The load
+// still follows the bounds check.
 impl Asm<'_> {
     pub(super) fn adjacent_words(&mut self, ops: &[Inst]) -> Option<()> {
         let [Bin(i, Mul, Reg(n), Imm(scale)), Guard(Ge, Reg(a), Reg(len), first), LoadWord(x, Reg(base), Reg(b)), Bin(j, Add, Reg(c), Imm(1)), Guard(Ge, Reg(d), Reg(size), second), LoadWord(y, Reg(ptr), Reg(e)), ..] =
@@ -274,7 +275,7 @@ impl Asm<'_> {
             || j != e
             || len != size
             || base != ptr
-            || first != second
+            || first.why != second.why
         {
             return None;
         }
@@ -290,8 +291,7 @@ impl Asm<'_> {
             }
             used |= 1 << r;
         }
-        let next = self.traps.len();
-        let trap = *self.traps.entry(first).or_insert(next);
+        let trap = self.pair_site([*first, *second], j, len);
         let shift = scale.trailing_zeros();
         line!(self, "    add x0, x{base}, x{n}, lsl #{}", shift + 3);
         line!(self, "    lsl x{i}, x{n}, #{shift}\n    add x{j}, x{i}, #1");

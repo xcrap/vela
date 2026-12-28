@@ -100,7 +100,7 @@
 <a href="web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow">Vela / 0.6.0-dev</p><h1>Language guide</h1>
+<main id="content"><p class="eyebrow">Vela / 0.7.0-dev</p><h1>Language guide</h1>
 <h2 id="strings-and-structs"><a href="#strings-and-structs">Strings and structs</a></h2>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">struct</span> User {
     name: <span class="call">string</span>
@@ -120,7 +120,49 @@
     <span class="call">print</span>(contains(message, <span class="string">&quot;10&quot;</span>))
 }</code></pre></div>
 <p>A <code>string</code> can be a local, parameter, field or return value. Use <code>+</code> to concatenate, <code>text(n)</code> to format a <code>u64</code>, <code>==</code> and <code>!=</code> for content equality, and <code>contains(s, part)</code> for a substring test. Ordering operators compare UTF-8 bytes lexicographically. A string's <code>.len</code>, indexing and iteration operate on UTF-8 <strong>bytes</strong>. String literals support escaped quotes, backslashes, tabs, line feeds and carriage returns. Embedded NUL is unsupported.</p>
-<p>Construct a struct in field order. Assigning a struct copies its value, so changing a local field leaves the original intact. Parameters are read-only. Each struct can have one to eight <code>u64</code>, <code>bool</code> or <code>string</code> fields. The name <code>len</code> is reserved for lengths. Use named locals for field and index access. Struct nesting, methods and buffer fields are outside this version.</p>
+<p>Construct a struct in field order. Assigning a struct copies its value, so changing a local field leaves the original intact. Parameters are read-only. Each struct can have one to eight number, <code>bool</code>, <code>string</code>, <code>Blob</code> or enum fields. The name <code>len</code> is reserved for lengths. Use named locals for field and index access. Struct nesting, methods and buffer fields are outside this version.</p>
+<h2 id="constants-enums-and-match"><a href="#constants-enums-and-match">Constants, enums and match</a></h2>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">const</span> pageBytes = <span class="number">4</span> * <span class="number">1024</span>
+
+<span class="keyword">enum</span> Loan { None, Shared, Mutable }
+
+<span class="keyword">fn</span> conflicts(prior: Loan, wantsMut: <span class="call">bool</span>) -&gt; <span class="call">bool</span> {
+    <span class="keyword">match</span> prior {
+        None { <span class="keyword">return</span> <span class="keyword">false</span> }
+        Shared { <span class="keyword">return</span> wantsMut }
+        Mutable { <span class="keyword">return</span> <span class="keyword">true</span> }
+    }
+}
+
+<span class="keyword">fn</span> main() {
+    page = <span class="call">bytes</span>(pageBytes)
+    <span class="call">print</span>(page.len)
+    <span class="call">print</span>(conflicts(Loan.Shared, <span class="keyword">true</span>))
+}</code></pre></div>
+<p>This prints <code>4096</code> and <code>true</code>.</p>
+<ul>
+<li><code>const</code> names a number, byte, boolean, string or enum case known at compile time. Declare it outside functions. Its value can combine literals and earlier constants with unary, arithmetic, bitwise, shift and comparison operators and the <code>u64(x)</code>, <code>i64(x)</code> and <code>f64(x)</code> conversions. <code>&amp;&amp;</code>, <code>||</code>, string <code>+</code> and other calls are unsupported. A constant compiles to the same code as its literal, so it can set the length of a stack buffer.</li>
+<li>After <code>import limits</code>, another module uses <code>limits.maxDepth</code>. Copy an imported string constant to a local, as in <code>digits = limits.hex</code>, before indexing or iterating over it. <code>limits.hex.len</code> works directly.</li>
+<li>An <code>enum</code> has 1 to 256 cases, numbered from zero in declaration order. Cases carry no data. Write <code>Loan.Shared</code>, or <code>ownership.Loan.Shared</code> for an imported enum. An enum takes one machine word. It can be a parameter, return value, local, struct field, <code>Result&lt;Loan&gt;</code> payload or closure capture.</li>
+<li>Use <code>==</code> and <code>!=</code> to compare values of the same enum. Ordering and arithmetic are rejected. <code>print</code> and <code>text</code> do not accept an enum. Use <code>u64(loan)</code> for its number or <code>match</code> to choose a string.</li>
+<li><code>match</code> is a statement that takes an enum. Arms use case names without the enum, and cases can share an arm, as in <code>Shared, Mutable { return true }</code>. Every case needs exactly one arm. A missing case is a compile error that names it. When every arm returns, the function needs no return after the match.</li>
+<li>The last arm can be <code>else</code>, which handles every remaining case. With it, a case added to the enum later is accepted without an error. Prefer listing the cases and use <code>else</code> only when any new case would belong there.</li>
+<li>A constant or enum name cannot be reused in its module by another declaration, parameter or local. <code>const</code>, <code>enum</code> and <code>match</code> are not reserved. A variable can still be called <code>match</code>.</li>
+</ul>
+<p><code>Loan(n)</code> converts a number to an enum and checks it like an array index. An unknown number stops the program with status 70. An unknown literal is a compile error. <code>Loan.len</code> is the number of cases. Test numbers from outside the program against it and return your own error.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">enum</span> Status { Scheduled, Boarding, Departed, Cancelled }
+
+<span class="keyword">fn</span> decode(code: <span class="call">u64</span>) -&gt; <span class="call">Result</span>&lt;Status&gt; {
+    <span class="keyword">if</span> code &gt;= Status.len { <span class="keyword">return</span> failure(<span class="string">&quot;unknown status &quot;</span> + <span class="call">text</span>(code)) }
+    <span class="keyword">return</span> success(Status(code))
+}
+
+<span class="keyword">fn</span> main() {
+    <span class="call">print</span>(decode(<span class="number">1</span>)? == Status.Boarding)
+    unknown = decode(<span class="number">9</span>)
+    <span class="call">print</span>(unknown.error)
+}</code></pre></div>
+<p>This prints <code>true</code> and <code>unknown status 9</code>. <a href="https://github.com/xcrap/vela/blob/main/examples/enums.vel">enums.vel</a> keeps a status in a struct and shares arms between cases. Run it with <code>./vela run examples/enums.vel</code>.</p>
 <h2 id="heap-allocation-and-ownership"><a href="#heap-allocation-and-ownership">Heap allocation and ownership</a></h2>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">fn</span> fill(<span class="keyword">mut</span> data: <span class="call">u8</span>[]) {
     <span class="keyword">for</span> <span class="keyword">mut</span> item <span class="keyword">in</span> data {
@@ -136,7 +178,7 @@
     <span class="call">print</span>(result[99_999])
 }</code></pre></div>
 <ul>
-<li><code>heap(n)</code> reserves a zero-filled byte buffer of runtime length. Vela frees it on scope exit or an early return. A zero-length buffer is valid. An invalid runtime size, allocation failure, invalid index or out-of-range byte write stops the program with status 70.</li>
+<li><code>heap(n)</code> reserves a zero-filled byte buffer of runtime length. Vela frees it on scope exit or an early return. A zero-length buffer is valid. An invalid runtime size, allocation failure, invalid index or out-of-range byte write stops the program with status 70. The message <a href="tooling.html#failed-runtime-checks">names the source line</a> of a failed index, byte, division or <code>pop</code>.</li>
 <li><code>bytes(256)</code> and <code>[5, 6, 7]</code> create stack-owned byte buffers. Stack buffer length must be known at compile time. The total limit is 16,384 bytes per function. Reads yield <code>u64</code> and writes must fit 0–255.</li>
 <li><a href="bytes.html#byte-operations">Binary operations</a> include checked copies between buffers, little-endian word loads and unsigned variable-length integers.</li>
 <li>A buffer parameter borrows by default. Write <code>mut</code> in the signature and at the call site for exclusive mutation. A call cannot simultaneously borrow one buffer as both mutable and shared. <code>for mut pixel in pixels</code> grants exclusive access through the current byte.</li>
@@ -179,7 +221,7 @@
 <h2 id="modules-control-flow-and-numbers"><a href="#modules-control-flow-and-numbers">Modules, control flow and numbers</a></h2>
 <ul>
 <li>Put <code>import places</code> on its own line before declarations. Vela looks for <code>places.vel</code> beside the entry file, then <code>packages/places/places.vel</code> below the same directory. Use <code>places.Island</code> for a type or constructor and <code>places.describe(...)</code> for a function. Imported modules must explicitly import their own dependencies. Cycles, duplicate imports and paths outside these locations are rejected.</li>
-<li>Use <code>fn main()</code> as the entry point. <code>check</code>, <code>map</code> and <code>asm</code> also accept libraries. The first eight argument words use registers and additional words use the stack. A signature can use up to 2,048 words subject to the frame spill limit. A buffer uses two words, a struct uses one per field, and a string uses one.</li>
+<li>Use <code>fn main()</code> as the entry point. <code>check</code>, <code>map</code> and <code>asm</code> also accept libraries. The first eight argument words use registers and additional words use the stack. A signature can use up to 2,048 words subject to the frame spill limit. A buffer uses two words, a struct uses one per field, and a string or enum uses one.</li>
 <li>Use braces, one statement per line and <code>//</code> comments. First assignment declares a local with an inferred, fixed type. Names are case-sensitive. <code>if</code>, <code>else if</code> and <code>while</code> require a boolean. <code>&amp;&amp;</code> and <code>||</code> short-circuit. <code>for i in start..stop</code> evaluates its bounds once and excludes the upper bound.</li>
 <li><code>u64</code> wraps modulo 2⁶⁴. Use decimal or hexadecimal literals with optional underscores. Shifts use the low six bits of the count. Division and remainder by zero are errors. See <a href="https://github.com/xcrap/vela/blob/main/examples/fibonacci.vel">Fibonacci</a>, <a href="https://github.com/xcrap/vela/blob/main/examples/pixels.vel">pixel inversion</a> and the <a href="https://github.com/xcrap/vela/blob/main/examples/sieve.vel">prime sieve</a>.</li>
 <li><code>i64</code> uses wrapping two’s-complement arithmetic. Signed division truncates toward zero. <code>i64</code> right shifts extend the sign. Decimal fractions and exponent literals use <code>f64</code>. Division by either sign of zero fails. Use <code>i64(x)</code>, <code>u64(x)</code> or <code>f64(x)</code> to convert explicitly. Use <code>floatBits(x)</code> and <code>fromBits(n)</code> to preserve IEEE-754 bits. Integer-to-integer conversions preserve bits. Float-to-integer conversion truncates and saturates, mapping NaN to zero.</li>
@@ -188,6 +230,7 @@
 
 <nav class="turn" aria-label="Adjacent guides"><a href="./">← Get started</a><a href="projects.html">Projects and packages →</a></nav></main>
 <aside><p>On this page</p><a href="#strings-and-structs">Strings and structs</a>
+<a href="#constants-enums-and-match">Constants, enums and match</a>
 <a href="#heap-allocation-and-ownership">Heap allocation and ownership</a>
 <a href="#arrays-and-dictionaries">Arrays and dictionaries</a>
 <a href="#files-errors-and-standard-modules">Files, errors and standard modules</a>

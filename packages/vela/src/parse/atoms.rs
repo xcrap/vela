@@ -46,6 +46,10 @@ extern "C" fn name(c: &mut Atom) -> usize {
             if c.name.is_empty() {
                 c.name = word;
             } else {
+                if !c.member.is_empty() {
+                    c.name.push('.');
+                    c.name.push_str(&c.member);
+                }
                 c.member = word;
             }
             1

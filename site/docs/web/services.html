@@ -100,7 +100,7 @@
 <a href="coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.6.0-dev</p><h1>Jobs, workflows, messages and clients</h1>
+<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.7.0-dev</p><h1>Jobs, workflows, messages and clients</h1>
 <p><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/services.vel">services.vel</a> exposes the application&#39;s queue, outbox, inbox and cache. Use <code>?</code> in a function returning <code>Result</code> or inspect <code>.ok</code> in a controller. The migration command also prepares the framework&#39;s <code>_vx_</code> tables. These live in <code>storage/app.sqlite3</code> even if an application model uses a different database. Use persistent local storage on each host. Multiple processes on that host may share it. The default worker uses SQLite. For workers on different hosts, configure <a href="#workers-on-different-hosts">Redis</a> or <a href="#amazon-sqs">Amazon SQS</a>.</p>
 <h2 id="start-a-worker" tabindex="-1"><a href="#start-a-worker">Start a worker</a></h2>
 <p>Run these commands from the repository root with a fresh directory.</p>

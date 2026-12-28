@@ -43,6 +43,38 @@
       ]
     },
     {
+      "match": "^\\s*(const)\\s+([A-Za-z_][A-Za-z_0-9]*)\\b",
+      "captures": {
+        "1": { "name": "storage.type.const.vela" },
+        "2": { "name": "variable.other.constant.vela" }
+      }
+    },
+    {
+      "name": "meta.enum.vela",
+      "begin": "^\\s*(enum)\\s+([A-Za-z_][A-Za-z_0-9]*)\\b",
+      "beginCaptures": {
+        "1": { "name": "storage.type.enum.vela" },
+        "2": { "name": "entity.name.type.enum.vela" }
+      },
+      "end": "\\}",
+      "patterns": [
+        { "include": "#comment" },
+        { "include": "#case" }
+      ]
+    },
+    {
+      "match": "(?:^|(?<=\\{))\\s*(match)\\b(?=\\s*(?:[A-Za-z_0-9\"']|(\\((?:[^()\"']|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|\\g<2>)*\\))\\s*\\{))",
+      "captures": {
+        "1": { "name": "keyword.control.match.vela" }
+      }
+    },
+    {
+      "match": "^\\s*(?!else\\b)([A-Za-z_][A-Za-z_0-9]*(?:\\s*,\\s*[A-Za-z_][A-Za-z_0-9]*)*)(?=\\s*\\{)",
+      "captures": {
+        "1": { "patterns": [{ "include": "#case" }] }
+      }
+    },
+    {
       "match": "\\b(fn)\\s+([A-Za-z_][A-Za-z_0-9]*)\\b",
       "captures": {
         "1": { "name": "storage.type.function.vela" },
@@ -109,6 +141,12 @@
   ],
   "repository": {
     "comment": { "name": "comment.line.double-slash.vela", "match": "//.*$" },
+    "case": {
+      "patterns": [
+        { "name": "variable.other.enummember.vela", "match": "\\b[A-Za-z_][A-Za-z_0-9]*\\b" },
+        { "name": "punctuation.separator.vela", "match": "," }
+      ]
+    },
     "primitive": { "name": "storage.type.vela", "match": "\\b(?:u64|i64|f64|u8|bool|void|string|Blob|dict|wordMap|vector|byteVector|stringVector|vectors|byteVectors|Socket|Reactor|Result|fn)\\b" },
     "annotation": {
       "name": "meta.type.annotation.vela",

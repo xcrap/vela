@@ -26,6 +26,9 @@ impl<'p, 's, T> Reader<'p, 's, T> {
     }
 }
 
+#[path = "names_stage.rs"]
+mod names_stage;
+
 type Test<T> = extern "C" fn(&mut Reader<T>, Spelling) -> usize;
 type Step<T> = extern "C" fn(&mut Reader<T>) -> usize;
 type Flag<T> = extern "C" fn(&mut Reader<T>, usize) -> usize;
@@ -44,6 +47,8 @@ extern "C" {
         module: Step<Unit>,
         procedure: Step<Unit>,
         record: Step<Unit>,
+        constant: Step<Unit>,
+        variants: Step<Unit>,
     ) -> usize;
     #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_parse_fields")]
     fn vela_parse_fields(
@@ -138,12 +143,13 @@ extern "C" fn record(r: &mut Reader<Unit>) -> usize {
 pub(super) fn parse(mut parser: Parser) -> Res<Unit> {
     let mut r = Reader::new(&mut parser, Unit::default());
     // SAFETY: sequential callbacks cannot escape the live reader.
-    match unsafe { vela_parse_unit(&mut r, at, take, newline, module, procedure, record) } {
+    match unsafe { vela_parse_unit(&mut r, at, take, newline, module, procedure, record,
+        names_stage::constant, names_stage::variants) } {
         0 => r.finish(),
         1 => parser.expected("a module name on the same line"),
         2 => parser.expected("a newline after the module name"),
         3 => err(parser.peek().pos, "import_order", "put imports before any declarations"),
-        _ => parser.expected("fn or struct"),
+        _ => parser.expected(names::DECLARATION),
     }
 }
 

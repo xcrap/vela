@@ -81,7 +81,7 @@ pub fn fixed_rows(
                 Guard(c, x, y, why) => {
                     match (c, get(x)?, get(y)?) {
                         (Ge, Imm(k), Reg(len))
-                            if len < index && why == "array index out of bounds" =>
+                            if len < index && why.why == "array index out of bounds" =>
                         {
                             require(&mut lengths, len, k.checked_add(1)?);
                         }

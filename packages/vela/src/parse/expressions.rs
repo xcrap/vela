@@ -215,6 +215,8 @@ impl Parser<'_> {
                         self.call(format!("{name}.{member}"), depth, height)?
                     } else if member == "len" {
                         E::Len(name)
+                    } else if (multiline || !self.peek().new_line) && self.take(".") {
+                        E::Field(format!("{name}.{member}"), self.name()?)
                     } else {
                         E::Field(name, member)
                     }

@@ -1,0 +1,52 @@
+// Constants, enums and match arms. The callbacks follow declarations.vel:
+// require and the readers record a diagnostic at the current token, and a
+// nonzero code names an error that the host reports there.
+fn vela_parse_constant(
+    cursor: u64, at: fn(u64, string) -> bool, require: fn(u64, string) -> bool,
+    newLine: fn(u64) -> bool, name: fn(u64) -> bool, value: fn(u64) -> bool
+) -> u64 {
+    if !require(cursor, "const") { return 0 }
+    if at(cursor, "len") { return 1 }
+    if !name(cursor) || !require(cursor, "=") || !value(cursor) { return 0 }
+    if !newLine(cursor) && !at(cursor, "") { return 2 }
+    return 0
+}
+
+fn vela_parse_enum(
+    cursor: u64, at: fn(u64, string) -> bool, take: fn(u64, string) -> bool,
+    require: fn(u64, string) -> bool, newLine: fn(u64) -> bool,
+    name: fn(u64) -> bool, case: fn(u64) -> bool
+) -> u64 {
+    if !require(cursor, "enum") || !name(cursor) || !require(cursor, "{") { return 0 }
+    while !take(cursor, "}") {
+        if at(cursor, "len") { return 1 }
+        if !case(cursor) { return 0 }
+        if !take(cursor, ",") && !newLine(cursor) && !at(cursor, "}") { return 2 }
+    }
+    return 0
+}
+
+// Several cases can share an arm. An arm that starts with else has none,
+// covers the remaining cases and must come last.
+fn vela_parse_arms(
+    cursor: u64, at: fn(u64, string) -> bool, take: fn(u64, string) -> bool,
+    require: fn(u64, string) -> bool, newLine: fn(u64) -> bool,
+    begin: fn(u64) -> bool, case: fn(u64) -> bool, body: fn(u64) -> bool
+) -> u64 {
+    if !require(cursor, "{") { return 0 }
+    while !take(cursor, "}") {
+        if at(cursor, "") { return 1 }
+        if !begin(cursor) { return 0 }
+        rest = take(cursor, "else")
+        more = !rest
+        while more {
+            if !case(cursor) { return 0 }
+            if at(cursor, ".") { return 2 }
+            more = take(cursor, ",")
+        }
+        if !body(cursor) { return 0 }
+        if !newLine(cursor) && !at(cursor, "}") && !at(cursor, "") { return 3 }
+        if rest && !at(cursor, "}") { return 4 }
+    }
+    return 0
+}

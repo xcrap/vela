@@ -25,8 +25,7 @@ impl Asm<'_> {
         {
             return false;
         }
-        let next = self.traps.len();
-        let trap = *self.traps.entry(why).or_insert(next);
+        let trap = self.plain_site(*why);
         let value = self.read(*source, 0);
         line!(self, "    tst x{value}, #{mask}");
         line!(self, "    b.{} Ltrap{trap}", cond(*op));
@@ -44,11 +43,11 @@ fn mask_and_branch_restrictions() {
             code: vec![
                 Arg(0, 0),
                 Bin(1, And, Reg(0), Imm(mask)),
-                Guard(Ne, Reg(1), Imm(0), "bad bits"),
+                Guard(Ne, Reg(1), Imm(0), "bad bits".into()),
                 Return(None),
             ],
         };
-        generate_with_branches(&[f], Target::Darwin, far).unwrap()
+        generate_with_branches(&[f], Target::Darwin, far, &mut |_| None).unwrap()
     };
     assert!(emit(7, false).contains("b.ne Ltrap"));
     for (mask, far) in [(0, false), (u64::MAX, false), (0x105, false), (7, true)] {
@@ -67,19 +66,19 @@ fn freestanding_traps_can_be_linked_far_from_their_callers() {
         code: vec![
             Arg(0, 0),
             Bin(1, And, Reg(0), Imm(7)),
-            Guard(Ne, Reg(1), Imm(0), "bad bits"),
+            Guard(Ne, Reg(1), Imm(0), "bad bits".into()),
             FunctionAddress(2, "start".into()),
             Call(None, "vx_ext_osExit".into(), vec![Imm(1)]),
             Return(Some(Reg(2))),
         ],
     };
-    let text = generate_freestanding(&[f]).unwrap();
+    let text = generate_freestanding(&[f], &mut |_| None).unwrap();
     assert!(text.contains(".section .text._vx_user.start,"));
     assert!(text.contains(":lo12:_vx_user.start"));
     assert!(text.contains("    bl _vx_ext_osExit"));
     assert!(text.contains("    b Ltrap0\n1:"));
-    assert!(text.contains(".section .text.Ltrap0,"));
-    assert!(text.contains(".section .rodata.Lstr0,"));
-    assert!(text.contains(":lo12:Lstr0"));
+    assert!(text.contains(".section .text.Ltraps,"));
+    assert!(text.contains(".section .rodata.Lfaults,"));
+    assert!(text.contains(":lo12:Lfaults"));
     assert!(!text.contains("@PAGE") && !text.contains("_vx_retain:"));
 }

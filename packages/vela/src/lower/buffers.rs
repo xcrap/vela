@@ -120,6 +120,9 @@ impl Ctx<'_> {
             return err(p, "buffer_rebind", "use a fresh name for a new buffer");
         }
         let (ty, base, len) = self.new_buffer(e.0, name, args)?;
+        if matches!(name, "heap" | "array") {
+            self.note_allocation(p, dst, "buffer", base, len);
+        }
         self.vars
             .insert(dst.into(), Binding::Buffer(ty, base, len, true));
         self.owners.insert(dst.into());

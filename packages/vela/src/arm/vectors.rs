@@ -24,9 +24,8 @@ impl Asm<'_> {
         line!(self, "    str x1, [x0, #8]");
     }
 
-    pub(super) fn vector_pop(&mut self, r: R, ptr: Val, stride: u64) {
-        let next = self.traps.len();
-        let trap = *self.traps.entry("pop from empty vector").or_insert(next);
+    pub(super) fn vector_pop(&mut self, r: R, ptr: Val, stride: u64, fault: Fault) {
+        let trap = self.plain_site(fault);
         let x = self.read(ptr, 0);
         let d = self.dst(r);
         line!(self, "    ldp x1, x2, [x{x}]");

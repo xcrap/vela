@@ -100,7 +100,7 @@
 <a href="web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow">Vela / 0.6.0-dev</p><h1>Calling native adapters</h1>
+<main id="content"><p class="eyebrow">Vela / 0.7.0-dev</p><h1>Calling native adapters</h1>
 <p>Use an external declaration when Vela needs a trusted C implementation. The <a href="https://github.com/xcrap/vela/blob/main/examples/native/main.vel">decoder</a> passes a byte buffer to a <a href="https://github.com/xcrap/vela/blob/main/examples/native/decode.c">C function</a> that validates UTF-8 and returns an owned string.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>extern <span class="keyword">fn</span> decode(data: <span class="call">u8</span>[]) -&gt; <span class="call">Result</span>
 
@@ -145,6 +145,7 @@ clang -Ipackages/vela/src .build/adapter.s examples/native/decode.c -o .build/ad
 <li><code>u64</code> and <code>i64</code> use one word each. Use <code>floatBits</code> and <code>fromBits</code> to exchange the exact bits of a floating-point number as an unsigned word.</li>
 <li>A <code>string</code> argument is a borrowed pointer to immutable NUL-terminated UTF-8. Read its byte length with <code>vx_len</code>.</li>
 <li>A <code>u8[]</code> or <code>u64[]</code> argument supplies two C parameters, a pointer followed by the element count. A zero count permits no access. Only a <code>mut</code> loan permits writes. Never free or retain a borrowed pointer.</li>
+<li>An enum cannot appear in an external declaration. Pass <code>u64(loan)</code> as a word. Compare a returned number with <code>Loan.len</code> before converting it with <code>Loan(n)</code>.</li>
 </ul>
 <h2 id="return-values"><a href="#return-values">Return values</a></h2>
 <div class="table" tabindex="0"><table><thead>

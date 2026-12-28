@@ -27,7 +27,7 @@ fn adjacent_stores_require_identical_base_and_encodable_start() {
         let mut code = vec![Arg(0, 0), Arg(1, 1), Arg(2, 2), Arg(3, 3)];
         code.push(StoreWord(Reg(0), Imm(first), Reg(2)));
         if gap {
-            code.push(Guard(Eq, Reg(1), Imm(0), "invalid index"));
+            code.push(Guard(Eq, Reg(1), Imm(0), "invalid index".into()));
         }
         code.push(StoreWord(Reg(base), Imm(next), Reg(3)));
         code.push(Return(None));
@@ -37,7 +37,7 @@ fn adjacent_stores_require_identical_base_and_encodable_start() {
             storage: 0,
             code,
         };
-        generate_with_branches(&[f], Target::Darwin, false).unwrap()
+        generate_with_branches(&[f], Target::Darwin, false, &mut |_| None).unwrap()
     }
     for start in [0, 1, 63] {
         assert!(emit(0, start, start + 1, false)

@@ -5,7 +5,15 @@ import subprocess
 import sys
 
 HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
 SOURCES = tuple(sorted(HERE.glob("*.vel")))
+
+
+def compile(driver, module, out):
+    # Checks in the output name their source as given. Use a path that does
+    # not depend on where the repository is.
+    subprocess.run([Path(driver).absolute(), "asm", module.relative_to(ROOT), "-o", out.absolute()],
+                   cwd=ROOT, check=True)
 
 
 def assemble(driver, folder):
@@ -13,7 +21,7 @@ def assemble(driver, folder):
     def build(module):
         source = folder / (module.stem + ".s")
         obj = source.with_suffix(".o")
-        subprocess.run([driver, "asm", module, "-o", source], check=True)
+        compile(driver, module, source)
         subprocess.run(["cc", "-c", source, "-o", obj], check=True)
         if sys.platform == "linux":
             # ELF units repeat runtime helpers. Keep those local and expose

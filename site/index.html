@@ -55,7 +55,7 @@
     <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
   </g>
 </svg></a>
-   <a href="changelog/" class="release" aria-label="Changelog for Vela 0.6.0-dev">0.6.0-dev</a>
+   <a href="changelog/" class="release" aria-label="Changelog for Vela 0.7.0-dev">0.7.0-dev</a>
    <a class="phoneDocs" href="docs/">Docs</a>
    <nav aria-label="Main" id="nav">
     <a href="#ownership">Language</a>
@@ -281,8 +281,12 @@
   <div class="agentCopy">
    <div class="minor">05 <span>/</span> Coding agents</div>
    <h2 id="agentsTitle">AI friendly.</h2>
-   <p>Vela’s local MCP server gives your coding assistant a read&#8209;only view of your project. It can check an edit and trace its impact without running your program.</p>
+   <p>Vela’s local MCP server gives your coding assistant a read&#8209;only view of your project. It can check an edit, trace its impact and explain a slow loop without running your program.</p>
    <div class="agentTools">
+    <details name="agentTool">
+     <summary>Brief the agent <code>vela_brief</code></summary>
+     <div><p>Get what an edit needs in a few lines. For <code>pixels.vel</code>, the brief lists two functions, the comment that explains <code>invert</code> and its caller, <code>main</code>.</p></div>
+    </details>
     <details name="agentTool">
      <summary>Map the project <code>vela_map</code></summary>
      <div><p>See imports, function signatures and calls across modules. In <code>pixels.vel</code>, the compiler finds two functions and one call from <code>main</code> to <code>invert</code>.</p></div>
@@ -293,7 +297,11 @@
     </details>
     <details name="agentTool">
      <summary>Check an edit <code>vela_check</code></summary>
-     <div><p>Remove <code>mut</code> from the call to <code>invert</code> and Vela pinpoints the edit. The compiler reports <code>borrow_mode</code> at line 10, column 12 of <code>pixels.vel</code>.</p></div>
+     <div><p>Remove <code>mut</code> from the call to <code>invert</code> and Vela pinpoints the edit. The compiler reports <code>borrow_mode</code> at line 10, column 12 of <code>pixels.vel</code> and supplies the exact fix.</p></div>
+    </details>
+    <details name="agentTool">
+     <summary>Speed up a loop <code>vela_explain</code></summary>
+     <div><p>See why the optimizer left a check, a call or an allocation in a loop, and which source change lets it continue.</p></div>
     </details>
    </div>
    <a class="agentLink" href="docs/tooling.html#coding-agents">Connect an agent <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
@@ -367,7 +375,7 @@
   <dl class="edSpec">
    <div><dt>Target</dt><dd>ARM64 · Apple Silicon</dd></div>
    <div><dt>Linux ARM64</dt><dd>Experimental · ELF</dd></div>
-   <div><dt>Public build</dt><dd>0.6.0-dev</dd></div>
+   <div><dt>Public build</dt><dd>0.7.0-dev</dd></div>
    <div><dt>Benchmarks · 0.6.0-dev</dt><dd><a href="benchmarks/">Performance dashboard →</a></dd></div>
   </dl>
   <div class="endline">
@@ -381,7 +389,7 @@
     <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
   </g>
 </svg></a>
-   <span>Vela 0.6.0-dev</span><a href="#agents">Agents</a><a href="changelog/">Changelog</a><a href="docs/">Docs</a><a href="https://github.com/xcrap/vela" target="_blank" rel="noopener noreferrer">GitHub <svg class="icon ne" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
+   <span>Vela 0.7.0-dev</span><a href="#agents">Agents</a><a href="changelog/">Changelog</a><a href="docs/">Docs</a><a href="https://github.com/xcrap/vela" target="_blank" rel="noopener noreferrer">GitHub <svg class="icon ne" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
  </div>
 </footer>
 <dialog aria-labelledby="modalHeading"><div class="installBox"><button class="close" aria-label="Close"><svg class="icon cross" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 5 14 14m0-14L5 19"/></svg></button><div class="eyebrow">Vela · 0.6.0-dev</div><h2 id="modalHeading">Get started</h2>

@@ -13,6 +13,7 @@ mod statements;
 mod types;
 mod expressions;
 mod lexer;
+mod names;
 #[cfg(any(not(vela_bootstrap), test))]
 use lexer::lex;
 use lexer::Token;
@@ -22,6 +23,8 @@ pub struct Unit {
     pub imports: Vec<(Pos, String)>,
     pub funcs: Vec<Func>,
     pub records: Vec<Record>,
+    pub consts: Vec<Const>,
+    pub enums: Vec<Enum>,
 }
 
 // Offsets are unique across the full import graph. Lexer errors precede
@@ -51,6 +54,16 @@ pub fn unit(source: &str, base: Pos) -> Res<Unit> {
     parse_unit(parser)
 }
 
+// Error recovery reads the same tokens as the parser: offset, spelling and
+// whether a line break precedes it. The last one is empty.
+pub fn tokens(source: &str) -> Res<Vec<(Pos, &str, bool)>> {
+    #[cfg(vela_bootstrap)]
+    let tokens = lexer::lex_unit(source, 0)?;
+    #[cfg(not(vela_bootstrap))]
+    let tokens = lex(source)?;
+    Ok(tokens.iter().map(|t| (t.pos, t.text, t.new_line)).collect())
+}
+
 #[cfg(not(vela_bootstrap))]
 fn parse_unit(mut parser: Parser<'_>) -> Res<Unit> {
     let mut unit = Unit::default();
@@ -69,6 +82,8 @@ fn parse_unit(mut parser: Parser<'_>) -> Res<Unit> {
         match parser.peek().text {
             "fn" | "extern" => unit.funcs.push(parser.function()?),
             "struct" => unit.records.push(parser.record()?),
+            "const" => unit.consts.push(parser.constant()?),
+            "enum" => unit.enums.push(parser.variants()?),
             "import" => {
                 return err(
                     parser.peek().pos,
@@ -76,7 +91,7 @@ fn parse_unit(mut parser: Parser<'_>) -> Res<Unit> {
                     "put imports before any declarations",
                 )
             }
-            _ => return parser.expected("fn or struct"),
+            _ => return parser.expected(names::DECLARATION),
         }
     }
     Ok(unit)
@@ -356,7 +371,7 @@ impl<'a> Parser<'a> {
             }
             stmts.push(self.statement(depth)?);
             if !self.at_end_of_stmt() {
-                return self.expected("a newline or '}' after the statement");
+                return self.trailing();
             }
         }
         Ok(stmts)
@@ -398,6 +413,9 @@ impl<'a> Parser<'a> {
         } else if self.take("for") {
             let mutable = self.take("mut");
             self.for_body(pos, depth, mutable)?
+        } else if self.starts_match() {
+            self.index += 1;
+            S::Match(self.expr()?, self.arms(depth + 1)?, Default::default())
         } else {
             self.expression_statement(pos)?
         };

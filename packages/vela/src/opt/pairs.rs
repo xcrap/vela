@@ -315,7 +315,7 @@ mod tests {
             LoadWord(2, Reg(0), Imm(0)),
             StoreWord(Reg(0), Imm(0), Imm(17)),
             LoadWord(3, Reg(0), Imm(0)),
-            Guard(Eq, Reg(2), Reg(3), "fault"),
+            Guard(Eq, Reg(2), Reg(3), "fault".into()),
             StoreWord(Reg(0), Imm(1), Reg(2)),
             LoadWord(4, Reg(0), Imm(1)),
             FloatBin(5, Add, Reg(3), Reg(4)),
@@ -326,7 +326,7 @@ mod tests {
             [
                 StoreWord(_, _, Reg(1)),
                 StoreWord(_, _, Imm(17)),
-                Guard(Eq, Reg(1), Imm(17), "fault"),
+                Guard(Eq, Reg(1), Imm(17), Fault { why: "fault", .. }),
                 StoreWord(_, _, Reg(1)),
                 FloatBin(5, Add, Imm(17), Reg(1))
             ]
@@ -351,7 +351,7 @@ mod tests {
         let ops = updates();
         assert_eq!(pack(&ops).unwrap().len(), 3);
         for extra in [
-            Guard(Eq, Reg(1), Imm(0), "fault"), // possible trap
+            Guard(Eq, Reg(1), Imm(0), "fault".into()), // possible trap
             StoreWord(Reg(0), Imm(1), Reg(1)),  // clobber of second input
             LoadWord(6, Reg(0), Imm(1)),        // observation of second input
             LoadWord(6, Reg(8), Imm(0)),        // unknown alias

@@ -74,6 +74,9 @@ impl Ctx<'_> {
                         Ty::Struct(_) => {
                             return err(p, "print_type", "print a field of the struct")
                         }
+                        Ty::Enum(_) => {
+                            return err(p, "print_type", "print u64(value) or a string chosen with match")
+                        }
                         _ => self.code.push(Print(v, t == Ty::Bool)),
                     }
                 }
@@ -96,6 +99,9 @@ impl Ctx<'_> {
                 Ty::Bool,
                 self.native("vx_contains", vec![haystack, needle]),
             )));
+        }
+        if self.names.enums.contains_key(name) {
+            return self.convert_enum(p, name, args).map(Some);
         }
         if let Some(&rec) = self.records.get(name) {
             if args.len() != rec.fields.len() {
@@ -259,7 +265,7 @@ impl Ctx<'_> {
         }
         // A trusted adapter follows the same word and ownership rules as
         // a Vela callee, including both independently owned Result strings.
-        if indirect.is_none() && !f.external {
+        if indirect.is_none() && !f.external && self.recovery.is_none() {
             if let Some(v) = self.inline_leaf(f, &words)? {
                 return Ok(Some((f.ret.clone(), v)));
             }
@@ -280,6 +286,9 @@ impl Ctx<'_> {
             } else {
                 crate::runtime::symbol(name)
             };
+            if let (Some(notes), false) = (&mut self.notes, f.external) {
+                notes.call(p, &symbol);
+            }
             if n > 1 {
                 self.code
                     .push(Invoke((start..start + n).collect(), symbol, words));

@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Vela 0.6.0-dev roadmap — Vela documentation</title>
+<title>Vela 0.7.0-dev roadmap — Vela documentation</title>
 <meta name="description" content="Learn Vela with examples from the ARM64 compiler and standard library."><meta name="theme-color" content="#ff581d">
 <link rel="canonical" href="https://xcrap.github.io/vela/docs/roadmap.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/roadmap.html">
-<meta property="og:title" content="Vela 0.6.0-dev roadmap — Vela documentation"><meta property="og:description" content="Learn Vela with examples from the ARM64 compiler and standard library.">
+<meta property="og:title" content="Vela 0.7.0-dev roadmap — Vela documentation"><meta property="og:description" content="Learn Vela with examples from the ARM64 compiler and standard library.">
 <meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/vela-card.png">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/vela-card.png">
 <link rel="icon" href="../assets/flame.svg">
@@ -100,7 +100,7 @@
 <a href="web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow">Vela / 0.6.0-dev</p><h1>Vela 0.6.0-dev roadmap</h1>
+<main id="content"><p class="eyebrow">Vela / 0.7.0-dev</p><h1>Vela 0.7.0-dev roadmap</h1>
 <p>Vela targets Apple Silicon and, experimentally, GNU/Linux ARM64. Start with the <a href="./">language guide</a> and <a href="linux.html">Linux setup</a>. The following examples exercise the compiler and runtime directly.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela run examples/blobs.vel
 ./vela run examples/closures.vel
@@ -125,7 +125,7 @@
 <tr>
 <td>Handlers</td>
 <td><a href="callbacks.html">Named callbacks and scoped closures</a>, typed results and stack arguments beyond eight words</td>
-<td>Closures can capture text, numbers and booleans during a synchronous call. Deferred callbacks require static function references.</td>
+<td>Closures can capture text, numbers, booleans and enums during a synchronous call. Deferred callbacks require static function references.</td>
 </tr>
 <tr>
 <td>Async I/O</td>
@@ -146,7 +146,7 @@
 </table></div><p>The <a href="http/">HTTP package</a> supports HTTP/1, HTTP/2, HTTP/3, TLS and WebSockets on Apple Silicon and Linux ARM64. Its client and <a href="http/concurrent.html">concurrent server</a> share Vela implementations of TLS and QUIC. The HTTP API also supports <a href="http/#freestanding">static Linux ARM64 builds</a>. The <a href="web/portable.html">portable notebook</a> can run with a supervised native listener or the concurrent transport. The <a href="web/">full Web framework</a> runs on Apple Silicon and <a href="web/linux.html">Linux ARM64 with GNUstep</a>.</p>
 <h2 id="changes-under-test"><a href="#changes-under-test">Changes under test</a></h2>
 <ul>
-<li><strong>Compiler.</strong> Standalone programs keep only the functions reachable from their entry point, including callback targets. The ARM64 backend can extract packed fields directly, combine scaled address calculations and pair adjacent checked stores. The <a href="bootstrap.html">first bootstrap stage</a> uses 21 Vela modules for parsing, operator trees, numeric checks, reference transfers, layouts, loop optimization, register allocation and ARM64 output. Both compilers must emit identical assembly.</li>
+<li><strong>Compiler.</strong> Standalone programs keep only the functions reachable from their entry point, including callback targets. The ARM64 backend can extract packed fields directly, combine scaled address calculations and pair adjacent checked stores. The <a href="bootstrap.html">first bootstrap stage</a> uses 28 Vela modules for parsing, operator trees, numeric checks, reference transfers, layouts, loop optimization, register allocation and ARM64 output. Both compilers must emit identical assembly.</li>
 <li><strong>I/O.</strong> Pooled jobs keep worker processes available for later calls to the same provider. A failed or interrupted job is never automatically retried. The <a href="https://github.com/xcrap/vela/blob/main/bench/jobs/README.md">worker comparison</a> measures the cost of both modes. The <a href="https://github.com/xcrap/vela/blob/main/apps/vela-fanout/README.md">four-stream client</a> uses batched TCP reads. On macOS, the reactor can wait for a batch on any active stream while periodically polling all readers for smaller chunks. The <a href="https://github.com/xcrap/vela/blob/main/apps/vela-netbench/README.md">single-stream client</a> requests larger readiness batches on macOS and keeps the same 64 KiB reads.</li>
 <li><strong>Indexed loops and floating point.</strong> Repeated fixed traversals can reuse floating-point fields in registers until the last iteration. The compiler retains a checked path for short inputs and division errors. Checked indexed loops can compute two affine state updates from one snapshot. The ARM64 backend can fuse an exact power-of-two scale with an addition when the exponent check passes. The <a href="https://github.com/xcrap/vela/blob/main/bench/README.md#work-the-compiler-can-remove">benchmark notes</a> describe the fallbacks.</li>
 <li><strong>HTTP clients.</strong> Buffered text responses can transfer a validated allocation into an owned string. Body limits still apply to expanded data, including compressed responses.</li>
@@ -161,11 +161,18 @@
 <li><strong>Numerical code.</strong> To close the <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.6-parallel/README.md#largest-remaining-elapsed-time-gaps">n-body gap</a>, measure the remaining time spent moving values between SIMD lanes and testing denominators. The compiler already groups independent square roots and divisions in pairs and schedules them ahead of their consumers. Preserve binary64 rounding, reduction order and all checks. Keep the ordinary loop when independence is uncertain.</li>
 <li><strong>Native dependencies.</strong> Track library time separately from Vela buffer and checksum costs for compression and hashing. Keep the full end-to-end inputs and checksums for both measurements of all 41 workloads.</li>
 </ol>
+<h2 id="next-language-work"><a href="#next-language-work">Next language work</a></h2>
+<p>Porting a larger program to Vela exposed these gaps. Work on them starts after the flat syntax tree is in place, in this order. Constants, enums, exhaustive <code>match</code> and source locations for runtime errors are already available.</p>
+<ol>
+<li><strong>Small additions.</strong> Read and write binary files as <code>Blob</code> values. Add <code>break</code> and <code>continue</code>, constant tables of <code>u64</code> and <code>f64</code> values, and the shortest decimal text that reads back as the same <code>f64</code>. Today <code>text(2.9)</code> prints <code>2.8999999999999999</code>. Inline small functions that take or return <code>f64</code>, as the compiler already does for <code>u64</code>.</li>
+<li><strong>Data types.</strong> Add <code>f64[]</code> buffers, records inside records and functions that can change a record passed with <code>mut</code>.</li>
+<li><strong>Later.</strong> Pass part of a buffer to a function, and run a parallel loop over a borrowed buffer. These wait until the first two groups are complete.</li>
+</ol>
 <h2 id="language-requests-from-http-and-web"><a href="#language-requests-from-http-and-web">Language requests from HTTP and Web</a></h2>
 <ul>
 <li>Support a checked native result carrying an owned binary blob. The existing text result ABI and borrowed byte ranges cover only part of this use case.</li>
-<li>Let a suspended connection own typed state and resume a cancellable controller. Current reactors use bounded buffers and worker processes. Integrate TLS and QUIC through trusted transport adapters.</li>
-<li>Extend records with nested values and chained field access. Explore generic types and interfaces, checked binding metadata and stack traces with source locations.</li>
+<li>Let a suspended connection own typed state and resume a cancellable controller. Current reactors use bounded buffers and worker processes.</li>
+<li>Explore generic types and interfaces, checked binding metadata and stack traces with source locations.</li>
 <li>Support native x86-64 Linux code generation, a portable adapter ABI and registry resolution with version locks. Framework adapters that use Apple APIs also need portable implementations.</li>
 </ul>
 
@@ -173,6 +180,7 @@
 <aside><p>On this page</p><a href="#http-and-web-support">HTTP and Web support</a>
 <a href="#changes-under-test">Changes under test</a>
 <a href="#remaining-work">Remaining work</a>
+<a href="#next-language-work">Next language work</a>
 <a href="#language-requests-from-http-and-web">Language requests from HTTP and Web</a>
 <a class="source" href="https://github.com/xcrap/vela/blob/main/docs/roadmap.md">View on GitHub ↗</a></aside>
 </div></body></html>

@@ -1,5 +1,7 @@
 mod arm;
 mod ast;
+mod explain;
+mod fix;
 mod freestanding;
 mod inspect;
 mod ir;
@@ -7,12 +9,16 @@ mod lower;
 mod link;
 mod linux;
 mod opt;
+mod origins;
 mod parse;
 mod position;
 mod project;
 mod reachability;
+mod recover;
+mod report;
 mod hostsys;
 mod managed;
+mod names;
 #[cfg(not(target_os = "linux"))]
 mod runtime;
 #[cfg(target_os = "linux")]
@@ -40,8 +46,14 @@ const HELP: &str = "vela 0.7.0-dev · native compiler for ARM64
   vela bootstrap             Build and verify Vela modules (use with VELA_STAGE=1)
   vela asm   FILE [-o FILE.s]  Write assembly (stdout by default)
   vela asm   FILE --no-runtime [-o FILE.s]  Emit Linux ARM64 functions, traps and literals only
-  vela check FILE [--json]     Validate a program or library
-  vela map FILE [--json]       Inspect signatures, modules and caller relationships
+  vela check FILE [--json]     Validate a program or library and list every independent error
+  vela fix   FILE [--write]    Show exact fixes as a diff, or apply them
+  vela brief FILE [--module NAME | --symbol NAME] [--entry FILE] [--json]
+                              Show what an edit to one file needs to know
+  vela map FILE [--module NAME [--offset N] | --symbol NAME] [--limit BYTES] [--json]
+                              Inspect signatures, modules and caller relationships
+  vela explain FILE [--json]   Show missed optimizations and the source changes that allow them
+  vela primer                  Print a one-page language guide for coding agents
   vela tokens [OPTIONS]       Show local AI usage and costs
   vela web COMMAND            Scaffold, migrate and serve web apps
   vela agent [--root DIR]      Serve read-only Vela tools over MCP stdio
@@ -80,18 +92,6 @@ fn quote(text: &str) -> String {
     s.push('"');
     s
 }
-fn diagnose(file: &str, src: &str, error: ast::Error, json: bool) {
-    let (line, col) = position::diagnostic(src, error.pos);
-    if json {
-        println!("{{\"ok\":false,\"file\":{},\"line\":{line},\"column\":{col},\"code\":{},\"message\":{}}}",quote(file),quote(error.code),quote(&error.message));
-    } else {
-        eprintln!("{file}:{line}:{col} [{}] {}", error.code, error.message);
-        if let Some(s) = src.lines().nth(line - 1) {
-            eprintln!("  {s}\n  {}^", " ".repeat(col - 1));
-        }
-    }
-}
-
 struct Temp(PathBuf);
 impl Temp {
     fn new() -> Result<Self, String> {
@@ -147,7 +147,14 @@ fn driver() -> Result<u8, String> {
             println!("vela 0.7.0-dev (arm64 {os})");
             return Ok(0);
         }
-        "run" | "check" | "build" | "asm" | "map" => {}
+        "fix" => return fix::run(&args[1..]),
+        "brief" => return inspect::brief::command(&args[1..]),
+        "primer" => {
+            print!("{}", include_str!("../../../docs/primer.md"));
+            return Ok(0);
+        }
+        "map" if inspect::select::selects(&args[1..]) => return inspect::select::command(&args[1..]),
+        "run" | "check" | "build" | "asm" | "map" | "explain" => {}
         _ => return Err(format!("unknown command '{cmd}'. See --help")),
     }
     let mut bare = cmd == "asm" && args.get(1).is_some_and(|s| s == "--no-runtime");
@@ -200,11 +207,14 @@ fn driver() -> Result<u8, String> {
     match options {
         [flag, rest @ ..] if cmd == "run" && flag == "--" => run_args = rest,
         [] => {}
-        [flag] if flag == "--json" && matches!(cmd, "check" | "map") => json = true,
+        [flag] if flag == "--json" && matches!(cmd, "check" | "map" | "explain") => json = true,
         [flag, path] if flag == "-o" && matches!(cmd, "asm" | "build") => {
             output = Some(PathBuf::from(path))
         }
         _ => return Err(format!("invalid options for '{cmd}'. See --help")),
+    }
+    if cmd == "explain" {
+        explain::start();
     }
     let mut project = project::Project::new();
     let mut funcs = match project.load(file).and_then(|_| {
@@ -214,16 +224,19 @@ fn driver() -> Result<u8, String> {
         lower::lower(
             &project.funcs,
             &project.records,
+            &project.names,
             matches!(cmd, "run" | "build"),
             native.is_some() || (bare && cmd == "build"),
             cmd != "check",
         )
     }) {
         Ok(x) => x,
-        Err(mut e) => {
-            let (path, source, pos) = project.location(e.pos);
-            e.pos = pos;
-            diagnose(path, source, e, json);
+        Err(e) => {
+            let options = recover::Options {
+                executable: matches!(cmd, "run" | "build"),
+                trusted: native.is_some() || (bare && cmd == "build"),
+            };
+            report::failure(&project, file, e, options, json);
             return Ok(1);
         }
     };
@@ -231,11 +244,15 @@ fn driver() -> Result<u8, String> {
         inspect::map(&project, &funcs, json);
         return Ok(0);
     }
+    if cmd == "explain" {
+        explain::report(&project, &funcs, file, json);
+        return Ok(0);
+    }
     if cmd == "check" {
         if json {
             println!("{{\"ok\":true,\"functions\":{}}}", project.funcs.len())
         } else {
-            println!("OK  {file}  ({} functions)", project.funcs.len())
+            println!("OK  {}  ({} functions)", inspect::text::clean(file, inspect::text::PATH), project.funcs.len())
         }
         return Ok(0);
     }
@@ -257,10 +274,11 @@ fn driver() -> Result<u8, String> {
     if managed || (bare && cmd == "build") {
         freestanding::add_memory(&mut funcs, bare)?;
     }
+    let mut origins = origins::Origins::new(&project);
     let mut assembly = if bare {
-        arm::generate_freestanding(&funcs)?
+        arm::generate_freestanding(&funcs, &mut origins.locate())?
     } else {
-        let text = arm::generate(&funcs, linux)?;
+        let text = arm::generate(&funcs, linux, &mut origins.locate())?;
         if linux { linux::assembly(&text, &funcs)? } else { text }
     };
     if managed || (!bare && funcs.iter().flat_map(|f| &f.code).any(|op| {
@@ -376,7 +394,7 @@ fn driver() -> Result<u8, String> {
     }
     if let Some(dest) = output {
         publish(&dest, &fs::read(&exe).map_err(|e| e.to_string())?, true)?;
-        println!("Built {}", dest.display());
+        println!("Built {}", inspect::text::clean(&dest.display().to_string(), usize::MAX));
         Ok(0)
     } else {
         let status = Command::new(&exe)
@@ -390,7 +408,11 @@ fn main() -> ExitCode {
     match driver() {
         Ok(n) => ExitCode::from(n),
         Err(e) => {
-            eprintln!("vela: {e}");
+            // A message can name a file or quote its text, and a file can be
+            // called anything. It must not control the terminal.
+            for (i, line) in e.split('\n').enumerate() {
+                eprintln!("{}{}", if i == 0 { "vela: " } else { "" }, inspect::text::clean(line, usize::MAX));
+            }
             ExitCode::FAILURE
         }
     }

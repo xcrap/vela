@@ -11,11 +11,13 @@ sample = (
     "/a/main.rs:\n"
     "/a/my\\ dir/x.vel:\n"
     "/a/y.c:\n"
+    "/a/docs/primer.md:\n"
+    "/a/natives.txt:\n"
     "/tmp/build/core.o:\n/tmp/build/symbols:\n"
     "# env-dep:HOME=/x:\n"
 )
 out = subprocess.run(["awk", "-f", str(awk)], input=sample, capture_output=True, text=True, check=True).stdout
-want = "/a/my dir/x.vel\n"
+want = "/a/my dir/x.vel\n/a/docs/primer.md\n/a/natives.txt\n"
 if out != want:
     sys.exit(f"depinfo mismatch: {out!r} != {want!r}")
 launcher = awk.parents[3] / "vela"

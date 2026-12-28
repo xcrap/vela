@@ -28,6 +28,7 @@ impl Ctx<'_> {
             E::Num(n) => Ok((Ty::U64, Imm(*n))),
             E::Float(x) => Ok((Ty::F64, Imm(x.to_bits()))),
             E::Bool(b) => Ok((Ty::Bool, Imm(*b as u64))),
+            E::Case(name, n) => Ok((Ty::Enum(name.clone()), Imm(*n))),
             E::Var(name) => match self.lookup(p, name)? {
                 Binding::Scalar(Ty::Callback(..) | Ty::Scoped(..), ..) => err(
                     p, "callback_value", "call the handler or forward it as a callback argument",
@@ -49,7 +50,7 @@ impl Ctx<'_> {
                 ),
             },
             E::Field(name, field) => {
-                if let Binding::Scalar(ty, r, _) = self.lookup(p, name)? {
+                if let Binding::Scalar(ty, r, _) = self.base(p, name, field)? {
                     if let Some(payload) = ty.payload() {
                         return self.result_field(p, payload, r, field);
                     }

@@ -13,7 +13,7 @@ fn vela_record_layout(fields: u8[]) -> TypeLayout {
         tag = fields[i]
         if tag == 's' || tag == 'B' {
             mask = mask | (1 << i)
-        } else if tag != 'u' && tag != 'i' && tag != 'f' && tag != 'b' {
+        } else if tag != 'u' && tag != 'i' && tag != 'f' && tag != 'b' && tag != 'e' {
             return TypeLayout(0, i)
         }
     }

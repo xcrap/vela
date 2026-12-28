@@ -100,10 +100,13 @@
 <a href="web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow">Vela / 0.6.0-dev</p><h1>Compiler tools</h1>
+<main id="content"><p class="eyebrow">Vela / 0.7.0-dev</p><h1>Compiler tools</h1>
 <h2 id="coding-agents"><a href="#coding-agents">Coding agents</a></h2>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela check examples/islands/main.vel --json
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela primer
+./vela brief examples/islands/places.vel
+./vela check examples/islands/main.vel --json
 ./vela map examples/islands/main.vel --json
+./vela fix examples/islands/main.vel
 ./vela agent --root &quot;$PWD&quot;</code></pre></div>
 <p>The last command starts a local Model Context Protocol server over standard input and output. It waits for a client. Tools are read-only and never execute a Vela program.</p>
 <div class="table" tabindex="0"><table><thead>
@@ -114,19 +117,92 @@
 </thead>
 <tbody>
 <tr>
+<td><code>vela_brief</code></td>
+<td>Start here before editing a file</td>
+</tr>
+<tr>
+<td><code>vela_primer</code></td>
+<td>Read the language primer</td>
+</tr>
+<tr>
 <td><code>vela_check</code></td>
-<td>Get a diagnostic with a code, file, line, column and hints for common problems</td>
+<td>Get every independent error with a code, file, line, column and an exact fix or a hint</td>
 </tr>
 <tr>
 <td><code>vela_map</code></td>
-<td>Find signatures, imports, fields, calls and type dependencies</td>
+<td>Find signatures, imports, fields, enum cases, constants, calls and type dependencies</td>
 </tr>
 <tr>
 <td><code>vela_symbol</code></td>
-<td>Inspect a declaration and determine which callers or type users could be affected by a change</td>
+<td>Inspect a declaration and determine which callers or users of a type or constant could be affected by a change</td>
+</tr>
+<tr>
+<td><code>vela_explain</code></td>
+<td>See which optimizations a slow loop misses and the source change that allows each one</td>
 </tr>
 </tbody>
-</table></div><p>See the <a href="https://github.com/xcrap/vela/blob/main/tools/README.md">client configuration and examples</a> and <a href="https://github.com/xcrap/vela/blob/main/AGENTS.md">project intent for agents</a>. Connecting a client is optional. No credentials or hosted service are required.</p>
+</table></div><p>In the index, an enum lists its <code>cases</code> and a constant has a <code>type</code> and its computed <code>value</code> as text. Every declaration lists the <code>constants</code> it uses. For a constant or enum, <code>used_by</code> names the declarations that depend on it, including functions that only match on the enum.</p>
+<p>See the <a href="https://github.com/xcrap/vela/blob/main/tools/README.md">client configuration and examples</a> and <a href="https://github.com/xcrap/vela/blob/main/AGENTS.md">project intent for agents</a>. Connecting a client is optional. No credentials or hosted service are required.</p>
+<h2 id="primer"><a href="#primer">Language primer</a></h2>
+<p>Models have seen very little Vela. <a href="https://github.com/xcrap/vela/blob/main/docs/primer.md">The primer</a> is one page about what differs from Rust, Go and Python. Add it to the instructions of a project that uses Vela. Every example on the page is compiled by a test.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela primer &gt;&gt; AGENTS.md</code></pre></div>
+<h2 id="brief"><a href="#brief">Brief for one file</a></h2>
+<p><code>vela brief</code> prints the smallest context for a correct edit: the file’s own declarations with their callers, then the public declarations of each direct import, starting with the ones the file already uses.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela brief examples/islands/places.vel
+./vela brief packages/vela-http/examples/protocol.vel --symbol http.send
+./vela brief packages/vela-http/examples/protocol.vel --module http</code></pre></div>
+<ul>
+<li>Callers come from the file itself, from the files beside it that import it and from packages in the same project. An importer that does not check is named, because its calls are unknown. Use <code>--entry main.vel</code> to take callers from one program.</li>
+<li>The fields and cases of every type that a listed signature leads to are included, even from a module that the file does not import.</li>
+<li>Comments and other text from source files are cut to a length, and control characters are replaced. Treat that text as data.</li>
+<li>A module with many unused public declarations lists only their names. Ask for one with <code>--symbol</code> or for all signatures with <code>--module</code>.</li>
+<li><code>--json</code> returns the same content as an object.</li>
+</ul>
+<p>Vela has no visibility keyword. Every declaration in a module counts as public unless the module names its public ones in a comment. A brief counts the others as internal.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>// Public client: get, post, Request,
+//   send
+// Public text: encode, decode</code></pre></div>
+<h2 id="map"><a href="#map">Map of a program</a></h2>
+<p><code>vela map</code> has every declaration with its calls, callers and types. Select part of a large program with <code>--module</code> or <code>--symbol</code>. With <code>--json --limit BYTES</code>, modules that do not fit are listed in <code>omitted</code>, and a long module continues from its <code>next</code> number with <code>--offset</code>.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela map examples/islands/main.vel --json
+./vela map examples/islands/main.vel --symbol places.describe</code></pre></div>
+<h2 id="missed-optimizations"><a href="#missed-optimizations">Missed optimizations</a></h2>
+<p><code>vela explain</code> lists the places where the optimizer gave up on a loop, the reason and a source change that lets it continue. Use it on a loop you already know is slow. It never runs or changes the program.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela explain report.vel</code></pre></div>
+<div class="snippet"><div class="caption"><span>Output</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>report.vel:13:24  [call_not_inlined] isLetter is small but stays a call: the inliner does not take a helper with &amp;&amp; (loop depth 1)
+                  try: in isLetter, write `if !(c &gt;= &#x27;a&#x27;) { return false }` and `return c &lt;= &#x27;z&#x27;` in place of `return c &gt;= &#x27;a&#x27; &amp;&amp; c &lt;= &#x27;z&#x27;`
+report.vel:5:48  [bounds_check] data[i] is checked on every pass, although i always stays below data.len (loop depth 1)
+                 try: write `for x in data` in place of `for i in 0..data.len` and x in place of data[i]
+Static information from the optimizer, not a profile. Measure before and after a change.</code></pre></div>
+<ul>
+<li>Most suggestions are an exact edit of the quoted source. Make every part of it. When the text around a loop does not have the shape the change needs, there is no remark.</li>
+<li>With <code>--json</code>, <code>same_results</code> is <code>true</code> only for an edit that keeps every result when made as written. The others say what to decide first. Compare the results yourself after a rewrite by hand.</li>
+<li>The compiler does not know how often a loop runs, and a change can cost more than it saves. Measure before and after.</li>
+</ul>
+<p>The <a href="https://github.com/xcrap/vela/blob/main/docs/explain.md">full guide</a> lists every remark, its cause and the JSON fields.</p>
+<h2 id="errors-and-fixes"><a href="#errors-and-fixes">Errors and fixes</a></h2>
+<p><code>check</code> continues after an error and lists up to 20 of them, by file and position. It stays quiet about what follows from an earlier error, such as uses of a name whose value has no known type.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>$ ./vela check four.vel
+four.vel:6:5 [syntax_error] Vela declares and assigns a local the same way: size = 16
+      let size = 16
+      ^
+  fix: remove &quot;let &quot;
+four.vel:8:10 [borrow_mode] add mut for parameter &#x27;data&#x27;
+      fill(buffer)
+           ^
+  fix: insert &quot;mut &quot;
+four.vel:11:11 [unknown_name] undefined name &#x27;totl&#x27;
+      print(totl)
+            ^
+  hint: Check the declaration, spelling and enclosing block.
+3 errors, 2 with an exact fix. Preview: vela fix four.vel</code></pre></div>
+<p>A fix is exact only if the corrected program cannot check and mean something else. Everything else is a hint. <code>./vela fix FILE</code> prints those edits as a diff and changes nothing. Add <code>--write</code> to apply them to the entry and its imports. The command then lists what still needs a decision. It writes either every file or none.</p>
+<p>With <code>--json</code>, the fields at the top level describe the error that the compiler met first and <code>diagnostics</code> holds all of them. Codes are stable. To apply a <code>fix</code> yourself, remove <code>remove</code> characters at the error&#x27;s line and column and insert <code>insert</code>. A fix that belongs somewhere else has its own <code>line</code> and <code>column</code>. Positions refer to the file as it is now, so apply the last one first.</p>
+<p>Fixes cover missing or extra <code>mut</code> at a call, a missing <code>move</code>, <code>?</code> or <code>return</code> and a missing import. They also cover habits from other languages, such as <code>let x = 1</code>, <code>x += 1</code>, <code>/* note */</code>, <code>;</code>, <code>println!</code> and <code>items.push(x)</code>. A misspelled name is corrected only if it is long, occurs once and differs by two swapped letters, a doubled letter or a capital. So <code>conuter</code> becomes <code>counter</code>, while <code>startY</code> beside <code>startX</code> gets a hint.</p>
+<h2 id="failed-runtime-checks"><a href="#failed-runtime-checks">Failed runtime checks</a></h2>
+<p>A program that fails a check while running prints where, and stops with status 70. An index error also shows the index and the length. A byte that does not fit shows its value.</p>
+<div class="snippet"><div class="caption"><span>Output</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>runtime error: byte index out of bounds at crash.vel:2:16 (index 40, length 12)</code></pre></div>
+<p>The file is named as you gave it to the compiler, and imported files are relative to it. A sum over a byte range is checked once before the loop, so it shows only the place. Checks inside the runtime, such as a bad <code>keyAt</code> index, vector growth or a failed allocation, print their message without a place. So does <code>pop</code> in a loop that only adds up the popped values.</p>
 <h2 id="verification"><a href="#verification">Verification</a></h2>
 <p>On macOS, the tests use Python 3, Rust and Apple Clang. The advanced HTTP tests need the locked Cargo dependencies. Install llhttp to exercise the portable native Web server. The <a href="https://github.com/xcrap/vela/blob/main/bench/README.md">benchmark guide</a> lists the additional Blood, Rust, C and PHP requirements.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela test
@@ -140,6 +216,12 @@ python3 bench/suite.py .build/snapshot --repeat-full --repeat-web --repeat-apps<
 
 <nav class="turn" aria-label="Adjacent guides"><a href="linux.html">← Linux ARM64</a><a href="bootstrap.html">Bootstrap →</a></nav></main>
 <aside><p>On this page</p><a href="#coding-agents">Coding agents</a>
+<a href="#primer">Language primer</a>
+<a href="#brief">Brief for one file</a>
+<a href="#map">Map of a program</a>
+<a href="#missed-optimizations">Missed optimizations</a>
+<a href="#errors-and-fixes">Errors and fixes</a>
+<a href="#failed-runtime-checks">Failed runtime checks</a>
 <a href="#verification">Verification</a>
 <a href="#implementation-and-limits">Implementation and limits</a>
 <a class="source" href="https://github.com/xcrap/vela/blob/main/README.md">View on GitHub ↗</a></aside>

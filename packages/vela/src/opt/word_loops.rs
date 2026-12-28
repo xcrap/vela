@@ -109,7 +109,7 @@ pub fn rows(
             }
         };
         let inst = match *inst {
-            Guard(Ge, Reg(j), Reg(len), "array index out of bounds")
+            Guard(Ge, Reg(j), Reg(len), Fault { why: "array index out of bounds", .. })
                 if fields.contains_key(&j) && len < index =>
             {
                 lengths.insert(len);

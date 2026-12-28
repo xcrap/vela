@@ -25,11 +25,13 @@ import modules
 import position_cases
 import layout_cases
 import immediate_cases
+import namecheck_cases
 import number_cases
 import ownership_cases
 import text_cases
 import register_cases
 import schedule_cases
+import recovery_cases
 import span_cases
 import quote_cases
 
@@ -42,7 +44,7 @@ class Trivia(c.Structure):
 
 
 def compile_asm(driver, source, out):
-    subprocess.run([driver, "asm", source, "-o", out], check=True)
+    modules.compile(driver, source, out)
     return out.read_bytes()
 
 
@@ -124,12 +126,14 @@ def verify(seed, rebuilt=None, linked=None):
         layout_cases.check(folder, seed, rebuilt)
         ownership_cases.check(folder, seed, rebuilt)
         number_cases.check(folder, seed, rebuilt)
+        namecheck_cases.check(folder, seed, rebuilt)
         atom_cases.check(folder, seed, rebuilt)
         buffercheck_cases.check(folder, seed, rebuilt)
         callbackcheck_cases.check(folder, seed, rebuilt)
         callcheck_cases.check(folder, seed, rebuilt)
         flow_cases.check(folder, seed, rebuilt)
         typecheck_cases.check(folder, seed, rebuilt)
+        recovery_cases.check(folder, seed, rebuilt)
         text_cases.check(folder, seed, rebuilt)
         for source in modules.SOURCES:
             expected = (folder / "front" / (source.stem + ".s")).read_bytes()

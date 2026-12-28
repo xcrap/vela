@@ -1,0 +1,231 @@
+# Vela for coding models
+
+Vela is a compiled language with `.vel` source files. It looks like a small Rust or Go, but do not assume a feature this page omits. Fragments belong inside a function.
+
+```vela
+struct Point {
+    x: i64
+    y: i64
+}
+
+fn name(p: Point) -> string {
+    return text(p.x) + "," + text(p.y)
+}
+
+// Notes the last step at which each place was reached.
+fn follow(steps: string, mut reached: dict) -> Result<Point> {
+    at = Point(0, 0)
+    for i in 0..steps.len {
+        if steps[i] == 'E' {
+            at.x = at.x + 1
+        } else if steps[i] == 'N' {
+            at.y = at.y + 1
+        } else {
+            return failure("unknown step at " + text(i))
+        }
+        reached[name(at)] = i + 1
+    }
+    return success(at)
+}
+
+fn main() {
+    reached = dict()
+    end = follow("ENE", mut reached)?
+    for i in 0..reached.len {
+        print(keyAt(reached, i) + " after " + text(valueAt(reached, i)))
+    }
+    print("end " + name(end))
+}
+```
+
+```text
+1,0 after 1
+1,1 after 2
+2,1 after 3
+end 2,1
+```
+
+## Locals and syntax
+
+- The first assignment declares a local and fixes its type: `x = 5`. There is no `let`, `var`, `:=`, `+=`, `++` or type annotation on a local.
+- Write parameter and return types: `fn area(w: u64, h: u64) -> u64`. Every path then needs an explicit `return`. A final `fail(...)` or `while true` does not count.
+- Parameters are read-only. Copy one into a new local to change it.
+- A local ends with the block that first assigned it. A loop variable is read-only and needs an unused name.
+- Write one statement per line without semicolons. Comments use `//`. Conditions must be `bool`. `&&` and `||` short-circuit, and `!` negates.
+- `for i in a..b` counts up and excludes `b`. `for x in v` takes the name of a string, vector or buffer.
+- There is no `break`, `continue`, ternary, tuple, method, generic, null or global variable. Put the exit test in `while` or return early, also from inside a loop. Return several values in a struct. Name a fixed value at the top of a file: `const limit = 10`.
+
+```vela error=unused
+for i in 0..10 {
+    if i == 3 { break }
+}
+```
+
+```vela error=unknown_name
+if arg(1) == "" { label = "none" } else { label = arg(1) }
+print(label)  // out of scope
+```
+
+```vela
+label = "none"
+if arg(1) != "" { label = arg(1) }
+size = "1280x720"
+at = 0
+while at < size.len && size[at] != 'x' { at = at + 1 }
+print(label + " " + slice(size, 0, at)?)
+```
+
+```text
+none 1280
+```
+
+`.field`, `.len` and `[i]` attach only to a plain name. `f().x`, `v[0].len` and `f()?.len` each give a `syntax_error`, and `p.name.len` a `nested_field` error. Bind the value to a local first.
+
+```vela error=syntax_error
+print(arg(1).len)
+```
+
+## Numbers
+
+- An integer literal is `u64`, which wraps. `3 - 5` is a huge number, as is `v.len - 1` when `v` is empty, and `i >= 0` is always true.
+- `-5` is an `i64`. Start a signed total with `i64(0)` and a float total with `0.0`. Types never mix, so convert with `i64(x)`, `f64(x)` or `u64(x)` and write `x * 2.0`. A literal after an `i64` adapts: `n + 1` and `n < 0` compile, `0 > n` does not.
+- Integer `/` truncates. `%` rejects `f64`. Bit operators are `&`, `|`, `^`, `~`, `<<` and `>>`. There is no `**`, `abs`, `min` or `max`.
+
+## Strings
+
+- A string is immutable UTF-8 bytes. `s.len` counts bytes. `s[i]` and `for c in s` give a byte as `u64`, which you compare with `'a'` in single quotes. Strings use double quotes.
+- `+` joins strings only. `text(n)` converts a number but not a `bool`, and `text(5.0)` is `5`. `==` and `<` compare contents.
+- `print` takes one value and adds a newline. There are no format strings.
+- There is no `split`, `trim` or `replace`. Walk the bytes and use `slice`, as above. `slice(s, i, i + 1)?` gives one ASCII character as text.
+- To parse a number, `import scan` and bind `n = scan.integer(s, at)`. `n.value` is an `i64`, with an optional sign. `n.end` is the offset after it, or `at` if there is no number or it does not fit. To make text from bytes, fill a `heap(n)` buffer and call `scan.asText(data)?`.
+
+```vela error=type_mismatch
+s = "vela"
+if s[0] == "v" { print("yes") }
+```
+
+```vela error=arity
+print("n =", 3)
+```
+
+```vela
+s = "vela"
+if s[0] == 'v' { print("n = " + text(3)) }
+```
+
+## Structs and enums
+
+Fields can be `u64`, `i64`, `f64`, `bool`, `string`, `Blob` or an enum, one to eight per struct. Construct by position: `Point(1, -2)`. Assignment copies. Structs cannot nest, hold a collection, go into one, or be compared or printed whole. For a list of records, keep one vector per field. To find a record by name, store its position first: `rows[name] = v.len`, then `push`. To update a struct in a function, return a new one.
+
+An enum has plain cases without data. Write a case as `Tone.Low`, compare with `==`, and get its number with `u64(tone)`. `Tone(n)` stops the program if `n` is not below `Tone.len`. `match` is a statement that must cover every case. Arms use bare names, and a comma lets cases share one.
+
+```vela error=missing_case
+enum Tone { Low, Middle, High }
+fn label(tone: Tone) -> string {
+    match tone {
+        Low { return "low" }
+        High { return "high" }
+    }
+}
+```
+
+```vela
+enum Tone { Low, Middle, High }
+fn label(tone: Tone) -> string {
+    match tone {
+        Low { return "low" }
+        Middle, High { return "not low" }
+    }
+}
+fn main() { print(label(Tone.High)) }
+```
+
+```text
+not low
+```
+
+## Collections and ownership
+
+- `vector` holds `u64`, `stringVector` strings and `byteVector` bytes. `dict` maps strings to `u64` and `wordMap` maps `u64` to `u64`. Read and write all of them, and buffers, with `x[i]` and `x[i] = y`. A missing key reads as zero. Keys cannot be removed.
+- `[1, 2, 3]` is a fixed `u8[]` of bytes and rejects 300. For a list, use `vector()` and `push`. Store an `i64` with `u64(x)` and an `f64` with `floatBits(x)`.
+- Assign a new collection to a fresh name before you use or pass it. You cannot reassign that name or copy with `b = a`.
+- A function that changes a collection declares `mut`, and the call repeats it. Reading needs no marker. Never write `mut` on a number, string or struct.
+- `b = move a` transfers a collection in the block that created it and invalidates `a`.
+- Return a `heap` or `array` buffer with `return move data`. Other collections cannot be returned, so the caller passes one to fill.
+
+```vela error=borrow_mode
+v = vector()
+push(v, 1)
+```
+
+```vela error=buffer_escape
+fn squares() -> vector { return vector() }
+```
+
+```vela
+fn squares(n: u64, mut out: vector) {
+    for i in 0..n { push(mut out, i * i) }
+}
+fn main() {
+    v = vector()
+    squares(4, mut v)
+    for mut x in v { x = x + 1 }
+    print(v[3])
+}
+```
+
+```text
+10
+```
+
+## Results
+
+- `Result<T>` carries a string, number, `bool`, `Blob`, enum or struct. `Result` alone means `Result<string>`. Return `success(value)` or `failure("message")`. With nothing to return, use `success("")`.
+- `f()?` unwraps the value or returns the error. The caller must be `main`, which prints it to standard error and exits with status 1, or return some `Result`. To handle it, bind `r = f()` and read `r.ok`, `r.value` and `r.error`. Ignoring a result does not compile.
+- `fail("message")` does the same from any function. A bad index, a byte over 255 or division by zero stops the program with status 70.
+
+## Built-ins
+
+```text
+print(x: value)  // string, number or bool
+text(n: number) -> string
+fail(message: string)  // stops the program
+arg(n: u64) -> string  // arg(1) is the first, "" if absent
+readFile(path: string) -> Result  // "/dev/stdin" works
+writeFile(path: string, body: string) -> Result
+files(directory: string) -> Result  // one path per line
+contains(s: string, part: string) -> bool
+slice(s: string, start: u64, stop: u64) -> Result  // byte offsets
+u64(x: number) -> u64
+i64(x: number) -> i64
+f64(x: number) -> f64
+sqrt(x: f64) -> f64
+floatBits(x: f64) -> u64
+fromBits(n: u64) -> f64
+heap(n: u64) -> u8[]  // zeroed
+bytes(n: constant) -> u8[]
+array(n: u64) -> u64[]  // zeroed
+vector() -> vector
+byteVector() -> byteVector
+stringVector() -> stringVector
+push(mut v: vector, x: u64)  // or byteVector, stringVector
+pop(mut v: vector) -> u64
+sort(mut v: vector)  // any vector or buffer, ascending, unsigned or by bytes
+clear(mut v: vector)
+joinText(parts: stringVector, separator: string) -> string
+dict() -> dict
+wordMap() -> wordMap
+hasKey(d: dict, key: string) -> bool  // or wordMap
+internKey(mut d: dict, key: string) -> u64  // position; a new key has value 0, not its position
+keyAt(d: dict, i: u64) -> string  // insertion order
+valueAt(d: dict, i: u64) -> u64
+freeze(data: u8[]) -> Blob
+snapshot(data: u8[], start: u64, count: u64) -> Result<Blob>
+thaw(b: Blob) -> u8[]
+```
+
+## Modules and tools
+
+- Imports come first. `import places` loads `places.vel` beside the entry file. Call `places.describe(x)` or `places.Island("Pico", 2351)`. Every declaration is visible without `pub`.
+- Standard modules: `json` (read fields), `scan` (parsing), `hex`, `net` (sockets, workers), `http` (client, server), `sqlite` and `ui` (HTML).
+- `./vela run FILE -- a b` runs a program with arguments. `./vela check FILE --json` returns every error with a code and line, some with an exact edit that `./vela fix FILE --write` applies. `./vela brief FILE` lists what a file and its imports offer. Add `--module http` for all signatures of one module. For a slow loop, `./vela explain FILE` names missed optimizations and the edits that allow them.

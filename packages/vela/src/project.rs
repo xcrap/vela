@@ -5,20 +5,38 @@ use crate::parse;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+mod places;
+pub use places::bundled;
 
 #[derive(Debug)]
 pub struct Module {
     pub name: String,
     pub path: String,
     pub imports: Vec<String>,
-    source: String,
-    start: Pos,
+    pub source: String,
+    pub start: Pos,
+    // The canonical path of a source file. Built-in modules have none.
+    file: Option<PathBuf>,
+}
+
+impl Module {
+    // Embedded HTTP modules import each other under the http prefix.
+    pub fn dependency<'a>(&self, import: &'a str) -> std::borrow::Cow<'a, str> {
+        let bundled = self.path == "@std/http.vel" || self.path.starts_with("@std/http/");
+        if bundled && !matches!(import, "net" | "scan" | "json" | "hex") {
+            return format!("http.{import}").into();
+        }
+        import.into()
+    }
 }
 
 #[derive(Default)]
 pub struct Project {
+    // Replacement text for source files, used only to look for more errors.
+    pub overlay: HashMap<PathBuf, String>,
     pub funcs: Vec<Func>,
     pub records: Vec<Record>,
+    pub names: crate::names::Names,
     pub modules: Vec<Module>,
     entry: String,
 }
@@ -31,6 +49,7 @@ impl Project {
     pub fn load(&mut self, file: &str) -> Res<()> {
         *self = Self {
             entry: file.into(),
+            overlay: std::mem::take(&mut self.overlay),
             ..Self::default()
         };
         let path = Path::new(file);
@@ -49,6 +68,8 @@ impl Project {
             units: Vec::new(),
         };
         loader.visit(self, canonical, name, 0)?;
+
+        self.names = crate::names::resolve(&self.modules, &mut loader.units)?;
 
         // Preserve preorder so the entry module appears first in project maps.
         for (index, mut unit) in loader.units.into_iter().enumerate() {
@@ -310,8 +331,11 @@ impl Loader {
                 format!("'{}' is not a regular file", path.display()),
             );
         }
+        let file = embedded.is_none().then(|| path.clone());
         let source = if let Some(text) = embedded {
             text.to_owned()
+        } else if let Some(text) = project.overlay.get(&path) {
+            text.clone()
         } else {
             fs::read_to_string(&path).map_err(|e| Error {
                 pos,
@@ -335,6 +359,7 @@ impl Loader {
             imports: vec![],
             source,
             start,
+            file,
         });
         let mut unit = parse::unit(&project.modules[id].source, start)?;
         let mut seen_names = HashSet::new();
@@ -353,17 +378,15 @@ impl Loader {
         self.seen.insert(path, id);
         self.chain.push(id);
         for (pos, import) in imports {
-            if (project.modules[id].path == "@std/http.vel" || project.modules[id].path.starts_with("@std/http/"))
-                && !matches!(import.as_str(), "net" | "scan" | "json" | "hex")
-            {
-                let key = format!("http.{import}");
+            let key = project.modules[id].dependency(&import).into_owned();
+            if key != import {
                 self.visit(project, PathBuf::from(format!("@std/http/{import}.vel")), &key, pos)?;
                 continue;
             }
             if self.complete.contains(&import) {
                 continue;
             }
-            if matches!(import.as_str(), "net" | "http" | "sqlite" | "json" | "ui" | "scan" | "hex" | "linuxsys") {
+            if bundled(&import) {
                 self.visit(
                     project,
                     PathBuf::from(format!("@std/{import}.vel")),
@@ -478,6 +501,7 @@ impl Scope<'_> {
             | E::Float(_)
             | E::Bool(_)
             | E::Str(_)
+            | E::Case(..)
             | E::Var(_)
             | E::Len(_)
             | E::Field(..) => {}
@@ -509,7 +533,13 @@ impl Scope<'_> {
                     self.block(body)?
                 }
                 S::Each(_, _, _, body) => self.block(body)?,
-                S::Move(..) | S::ReturnMove(_) | S::Return(None) => {}
+                S::Match(e, arms, _) => {
+                    self.expr(e)?;
+                    for arm in arms {
+                        self.block(&mut arm.body)?
+                    }
+                }
+                S::Constant(..) | S::Move(..) | S::ReturnMove(_) | S::Return(None) => {}
             }
         }
         Ok(())

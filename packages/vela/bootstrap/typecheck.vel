@@ -1,10 +1,10 @@
 // The same decision serves parsed Result<T> and inferred success(value).
-// T names a string, R a record, B a Blob, U/I/F numbers and L a boolean.
+// T names a string, R a record, B a Blob, U/I/F numbers, L a boolean, E an enum.
 // Text has its own two-string ABI, the other legal payloads carry a tag.
 fn vela_result_kind(kind: u64) -> u64 {
     if kind == 'T' { return 1 }
     if kind == 'R' || kind == 'B' || kind == 'U' || kind == 'I' ||
-        kind == 'F' || kind == 'L' { return 2 }
+        kind == 'F' || kind == 'L' || kind == 'E' { return 2 }
     return 0
 }
 

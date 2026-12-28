@@ -27,6 +27,7 @@ extern "C" {
         position: extern "C" fn(&mut Block) -> usize,
         is_head: extern "C" fn(&mut Block, Spelling) -> usize,
         read: extern "C" fn(&mut Block, usize, Spelling) -> usize,
+        ahead: extern "C" fn(&mut Block, usize) -> usize,
     ) -> usize;
 }
 
@@ -65,6 +66,10 @@ extern "C" fn read(block: &mut Block, pos: Pos, form: Spelling) -> usize {
     }
 }
 
+extern "C" fn ahead(block: &mut Block, distance: usize) -> usize {
+    block.parser.lead(distance)
+}
+
 impl Block<'_, '_> {
     fn append(&mut self, pos: Pos, form: &str) -> Res<()> {
         let p = &mut self.parser;
@@ -82,6 +87,7 @@ impl Block<'_, '_> {
                 return Ok(());
             }
             "while" => S::While(p.expr()?, p.block(child)?),
+            "match" => S::Match(p.expr()?, p.arms(child)?, Default::default()),
             "binding" => {
                 self.binding = Some(p.name()?);
                 return Ok(());
@@ -164,6 +170,7 @@ impl Parser<'_> {
                 position,
                 is_head,
                 read,
+                ahead,
             )
         };
         if let Some(error) = block.error {
@@ -178,7 +185,7 @@ impl Parser<'_> {
                 "nesting_limit",
                 "Too many nested statements",
             ),
-            4 => self.expected("a newline or '}' after the statement"),
+            4 => self.trailing(),
             _ => self.expected("a statement"),
         }
     }

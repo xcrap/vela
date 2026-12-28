@@ -3,15 +3,18 @@ use crate::ast::*;
 use crate::ir::{Inst::*, Op::*, Val::*, *};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+mod advice;
 mod buffers;
 mod builtins;
 mod calls;
 mod callbacks;
 mod closures;
+mod constants;
 mod expressions;
 mod inline;
 mod layout;
 mod loops;
+mod matches;
 mod numbers;
 mod ownership;
 mod repeat;
@@ -21,6 +24,9 @@ mod vectors;
 mod lists;
 mod network;
 mod rows;
+pub use constants::constant;
+use crate::names::Names;
+pub mod recover;
 
 impl fmt::Display for Ty {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -55,7 +61,7 @@ impl fmt::Display for Ty {
             Ty::Void => "void",
             Ty::Str => "string",
             Ty::Blob => "Blob",
-            Ty::Struct(name) => name.as_str(),
+            Ty::Struct(name) | Ty::Enum(name) => name.as_str(),
         })
     }
 }
@@ -87,9 +93,11 @@ enum Binding {
     Element(Ty, Val, Val, bool),
     Loaned,
     Moved,
+    // Its declaration failed. Only error recovery creates this binding.
+    Unknown,
 }
 mod scope;
-use scope::Scope;
+use scope::{Owners, Scope};
 
 fn expect(p: Pos, want: Ty, got: Ty) -> Res<()> {
     if want == got {
@@ -114,12 +122,12 @@ fn valid_type(p: Pos, t: &Ty, records: &Records) -> Res<()> {
     }
     if let Ty::Struct(name) = t {
         if !records.contains_key(name.as_str()) {
-            return err(p, "unknown_type", format!("unknown struct '{name}'"));
+            return err(p, "unknown_type", format!("unknown type '{name}'"));
         }
     }
     Ok(())
 }
-pub fn lower(program: &[Func], declarations: &[Record], executable: bool, trusted: bool, optimize: bool) -> Res<Vec<Function>> {
+fn signatures<'a>(program: &'a [Func], declarations: &'a [Record], names: &Names, executable: bool, trusted: bool) -> Res<(Sigs<'a>, Records<'a>)> {
     let mut sigs = Sigs::with_capacity(program.len());
     let mut records = Records::with_capacity(declarations.len());
     for record in declarations {
@@ -150,7 +158,7 @@ pub fn lower(program: &[Func], declarations: &[Record], executable: bool, truste
                 return err(
                     field.pos,
                     "field_type",
-                    "use a Blob, string, number or bool for a field",
+                    "use a Blob, string, number, bool or enum for a field",
                 );
             }
         }
@@ -159,7 +167,7 @@ pub fn lower(program: &[Func], declarations: &[Record], executable: bool, truste
             layout: shape.expect("field types checked above"),
         });
     }
-    if program.is_empty() && declarations.is_empty() {
+    if program.is_empty() && declarations.is_empty() && names.is_empty() {
         return err(0, "empty", "expected a function");
     }
     let mut externs = HashSet::new();
@@ -324,11 +332,15 @@ pub fn lower(program: &[Func], declarations: &[Record], executable: bool, truste
     if executable && !sigs.contains_key("main") {
         return err(0, "entry", "add fn main() to build an executable");
     }
+    Ok((sigs, records))
+}
+pub fn lower(program: &[Func], declarations: &[Record], names: &Names, executable: bool, trusted: bool, optimize: bool) -> Res<Vec<Function>> {
+    let (sigs, records) = signatures(program, declarations, names, executable, trusted)?;
     let mut closures = Vec::new();
     let mut functions = program
         .iter()
         .filter(|f| !f.external)
-        .map(|f| Ctx::new(&sigs, &records, f.ret.clone(), f.name == "main", optimize).function(f, &mut closures))
+        .map(|f| Ctx::new(&sigs, &records, names, f.ret.clone(), f.name == "main", optimize).function(f, &mut closures))
         .collect::<Res<Vec<_>>>()?;
     functions.extend(closures);
     if optimize {
@@ -340,6 +352,7 @@ pub fn lower(program: &[Func], declarations: &[Record], executable: bool, truste
 struct Ctx<'a> {
     sigs: &'a Sigs<'a>,
     records: &'a Records<'a>,
+    names: &'a Names,
     // Variable lifetimes end at block exit. Expression temporaries end earlier.
     drops: Vec<DropAction>,
     temps: Vec<Val>,
@@ -349,19 +362,23 @@ struct Ctx<'a> {
     prefix: String,
     imports: std::rc::Rc<[String]>,
     vars: Scope,
-    owners: HashSet<String>,
+    owners: Owners,
     static_lengths: HashMap<R, (R, u64)>,
     regs: usize,
     labels: usize,
     code: Vec<Inst>,
     closures: Vec<Function>,
     storage: usize,
+    // Only `vela explain` collects remarks.
+    notes: Option<Box<crate::explain::Notes>>,
+    recovery: recover::Shared,
 }
 impl<'a> Ctx<'a> {
-    fn new(sigs: &'a Sigs<'a>, records: &'a Records<'a>, ret: Ty, entry: bool, optimize: bool) -> Self {
+    fn new(sigs: &'a Sigs<'a>, records: &'a Records<'a>, names: &'a Names, ret: Ty, entry: bool, optimize: bool) -> Self {
         Self {
             sigs,
             records,
+            names,
             drops: vec![],
             temps: vec![],
             ret,
@@ -370,13 +387,15 @@ impl<'a> Ctx<'a> {
             prefix: String::new(),
             imports: Default::default(),
             vars: Scope::default(),
-            owners: HashSet::new(),
+            owners: Owners::default(),
             static_lengths: HashMap::new(),
             regs: 0,
             labels: 0,
             code: Vec::new(),
             closures: Vec::new(),
             storage: 0,
+            notes: crate::explain::notes(),
+            recovery: None,
         }
     }
     fn reg(&mut self) -> R {
@@ -456,12 +475,16 @@ impl<'a> Ctx<'a> {
             crate::opt::fuse_bitsets(&mut self.code, &mut self.labels);
             crate::opt::combine(&mut self.code, self.regs);
         }
-        Ok(Function {
+        let function = Function {
             name: crate::runtime::symbol(name),
             code: std::mem::take(&mut self.code),
             storage: self.storage,
             regs: self.regs,
-        })
+        };
+        if let Some(notes) = self.notes.take() {
+            crate::explain::collect(*notes, &function);
+        }
+        Ok(function)
     }
 
     fn lookup(&self, p: Pos, name: &str) -> Res<Binding> {
@@ -476,6 +499,7 @@ impl<'a> Ctx<'a> {
                 "borrow_conflict",
                 format!("'{name}' is exclusively borrowed by this loop"),
             ),
+            Some(Binding::Unknown) => err(p, recover::SILENT, ""),
             Some(b) => Ok(b.clone()),
             None => err(p, "unknown_name", format!("undefined name '{name}'")),
         }
@@ -499,9 +523,10 @@ impl<'a> Ctx<'a> {
         let outer = self.vars.enter();
         // Keep ownership transfers local to the declaring block. This lets
         // nested control flow borrow an outer buffer without consuming it.
-        let owners = std::mem::take(&mut self.owners);
+        let owners = self.owners.enter();
         let mark = self.drops.len();
-        let mut done = false;
+        let mut done = self.salvage(stmts);
+        let stmts = if self.recovery.is_some() { &[] } else { stmts };
         for Stmt(p, s) in stmts {
             if done {
                 return err(*p, "unreachable", "unreachable statement after return");
@@ -534,7 +559,10 @@ impl<'a> Ctx<'a> {
                     }
                 }
             }
-            self.code.push(Guard(op, a, b, why))
+            if let Some(notes) = &mut self.notes {
+                notes.check(p, op, a, b);
+            }
+            self.code.push(Guard(op, a, b, Fault::new(why, p)))
         }
         Ok(())
     }
@@ -579,6 +607,9 @@ impl<'a> Ctx<'a> {
 pub fn builtin_type(name: &str) -> Option<Ty> {
     builtins::signature(name).map(|(_, _, output)| output)
 }
+
+#[cfg(test)]
+pub(crate) use builtins::signature as native_signature;
 
 pub fn is_builtin(name: &str) -> bool {
     matches!(

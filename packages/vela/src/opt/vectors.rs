@@ -52,7 +52,7 @@ pub fn vector_range(ops: &[Inst], index: R, start: Val, stop: Val) -> Option<Ins
         }
         // Wrapping addition is associative and commutative. The exact popped
         // suffix may be summed in forward order, with a single underflow check.
-        [Pop(r, ptr, stride), Bin(dst, Add, a, b)]
+        [Pop(r, ptr, stride, _), Bin(dst, Add, a, b)]
             if r > index
                 && dst < index
                 && ((a, b) == (Reg(dst), Reg(r)) || (a, b) == (Reg(r), Reg(dst))) =>

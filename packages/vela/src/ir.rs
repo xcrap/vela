@@ -199,6 +199,28 @@ pub enum Pair {
     Sum(R, u8),
 }
 
+// Why a check stops the program, and the source offset of the checked
+// expression. Only the cold path reads it. No pass may choose a rewrite by
+// comparing offsets.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Fault {
+    pub why: &'static str,
+    pub pos: usize,
+}
+
+impl Fault {
+    pub const NOWHERE: usize = usize::MAX;
+    pub fn new(why: &'static str, pos: usize) -> Self {
+        Self { why, pos }
+    }
+}
+
+impl From<&'static str> for Fault {
+    fn from(why: &'static str) -> Self {
+        Self::new(why, Self::NOWHERE)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Inst {
     Arg(R, usize),
@@ -228,7 +250,7 @@ pub enum Inst {
     Address(R, usize),
     // Stable stack header, element and width in bytes. Push can grow storage.
     Push(Val, Val, u64),
-    Pop(R, Val, u64),
+    Pop(R, Val, u64, Fault),
     Load(R, Val, Val),
     LoadWord(R, Val, Val),
     // A private row body with no loop-carried values except cursor and count.
@@ -246,7 +268,7 @@ pub enum Inst {
     CountBytes(R, Val, Val, u8, u8, bool),
     Store(Val, Val, Val),
     StoreWord(Val, Val, Val),
-    Guard(Op, Val, Val, &'static str),
+    Guard(Op, Val, Val, Fault),
     Call(Option<R>, String, Vec<Val>),
     Return(Option<Val>),
     Print(Val, bool),
@@ -306,7 +328,7 @@ impl Inst {
                 v(ptr, &mut f);
                 v(x, &mut f)
             }
-            Sqrt(r, a) | Popcount(r, a) | Pop(r, a, _) | Copy(r, a)
+            Sqrt(r, a) | Popcount(r, a) | Pop(r, a, ..) | Copy(r, a)
             | Length(r, a) | Convert(r, _, a) => {
                 f(*r);
                 v(a, &mut f)
@@ -359,4 +381,15 @@ pub struct Function {
     pub code: Vec<Inst>,
     pub regs: usize,
     pub storage: usize,
+}
+
+impl Function {
+    // Offsets into embedded helper sources mean nothing in the user's files.
+    pub fn forget_sources(&mut self) {
+        for op in &mut self.code {
+            if let Guard(.., fault) | Pop(.., fault) = op {
+                fault.pos = Fault::NOWHERE;
+            }
+        }
+    }
 }

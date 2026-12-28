@@ -5,12 +5,21 @@ use crate::project::Project;
 use crate::quote;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "names/index.rs"]
+mod names;
+pub mod brief;
+mod importers;
+pub mod public;
+pub mod select;
+pub mod text;
+
 type Names = BTreeSet<String>;
 
 #[derive(Default)]
 struct Edges {
     calls: Names,
     types: Names,
+    constants: Names,
     builtins: Names,
     callers: Names,
     used_by: Names,
@@ -19,7 +28,7 @@ struct Edges {
 impl Edges {
     fn note_type(&mut self, ty: &Ty) {
         match ty {
-            Ty::Struct(name) => {
+            Ty::Struct(name) | Ty::Enum(name) => {
                 self.types.insert(name.clone());
             }
             Ty::Checked(value) => self.note_type(value),
@@ -59,6 +68,7 @@ impl Edges {
             | E::Float(_)
             | E::Bool(_)
             | E::Str(_)
+            | E::Case(..)
             | E::Var(_)
             | E::Len(_)
             | E::Field(_, _) => {}
@@ -75,7 +85,14 @@ impl Edges {
                     self.expr(i);
                     self.expr(e);
                 }
-                S::ReturnMove(_) | S::Return(None) | S::Move(_, _) => {}
+                S::Constant(..) | S::ReturnMove(_) | S::Return(None) | S::Move(_, _) => {}
+                S::Match(subject, arms, matched) => {
+                    self.expr(subject);
+                    self.types.extend(matched.get().cloned());
+                    for arm in arms {
+                        self.block(&arm.body);
+                    }
+                }
                 S::If(test, yes, no) => {
                     self.expr(test);
                     self.block(yes);
@@ -149,6 +166,7 @@ fn graph(project: &Project, functions: &[crate::ir::Function]) -> BTreeMap<Strin
         }
         index.insert(f.name.clone(), edges);
     }
+    names::uses(project, &mut index);
     // A checked call with no project declaration belongs to a compiler builtin.
     for name in index.keys().cloned().collect::<Vec<_>>() {
         for callee in index[&name].calls.clone() {
@@ -160,13 +178,32 @@ fn graph(project: &Project, functions: &[crate::ir::Function]) -> BTreeMap<Strin
                 owner.builtins.insert(callee);
             }
         }
-        for ty in index[&name].types.clone() {
+        for ty in index[&name].types.union(&index[&name].constants).cloned().collect::<Vec<_>>() {
             if let Some(target) = index.get_mut(&ty) {
                 target.used_by.insert(name.clone());
             }
         }
     }
     index
+}
+
+// The declaration as an importing file would write it. A missing result
+// type marks a struct, whose members are its fields.
+fn signature(project: &Project, name: &str, members: &[Param], ret: Option<&Ty>, external: bool) -> String {
+    let members = members
+        .iter()
+        .map(|p| {
+            let mode = if p.mutable { "mut " } else { "" };
+            format!("{mode}{}: {}", p.name, ty_name(project, &p.ty))
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let prefix = if external { "extern " } else { "" };
+    match ret {
+        Some(Ty::Void) => format!("{prefix}fn {name}({members})"),
+        Some(ty) => format!("{prefix}fn {name}({members}) -> {}", ty_name(project, ty)),
+        None => format!("struct {name} {{ {members} }}"),
+    }
 }
 
 fn ty_name(project: &Project, ty: &Ty) -> String {
@@ -177,9 +214,47 @@ fn ty_name(project: &Project, ty: &Ty) -> String {
     }
 }
 
+type Checked = (Project, Vec<crate::ir::Function>);
+
+// Load and check an entry for inspection. Failures keep the project, whose
+// sources locate the diagnostic.
+fn checked(file: &str) -> Result<Checked, (Project, crate::ast::Error)> {
+    let mut project = Project::new();
+    let result = project.load(file).and_then(|_| {
+        crate::lower::lower(&project.funcs, &project.records, &project.names, false, false, false)
+    });
+    match result {
+        Ok(functions) => Ok((project, functions)),
+        Err(error) => Err((project, error)),
+    }
+}
+
+// The same report as vela check, with every independent error.
+fn report(project: &Project, entry: &str, error: crate::ast::Error, json: bool) -> u8 {
+    let options = crate::recover::Options { executable: false, trusted: false };
+    crate::report::failure(project, entry, error, options, json);
+    1
+}
+
 pub fn map(project: &Project, functions: &[crate::ir::Function], json: bool) {
     let graph = graph(project, functions);
-    let mut lines = BTreeMap::<_, crate::position::Lines>::new();
+    let modules = modules(project, json);
+    let symbols = symbols(project, &graph, json, &|_| true);
+    if json {
+        println!(
+            r#"{{"ok":true,"modules":[{}],"symbols":[{}]}}"#,
+            modules.join(","),
+            symbols.into_iter().map(|(_, item)| item).collect::<Vec<_>>().join(",")
+        );
+    }
+}
+
+// Names for the terminal. JSON keeps each one whole, for use in a request.
+fn listed<'a>(names: impl IntoIterator<Item = &'a String>) -> String {
+    names.into_iter().map(|name| text::clean(name, text::NAME)).collect::<Vec<_>>().join(", ")
+}
+
+fn modules(project: &Project, json: bool) -> Vec<String> {
     let mut modules = Vec::new();
     for m in &project.modules {
         if json {
@@ -196,13 +271,19 @@ pub fn map(project: &Project, functions: &[crate::ir::Function], json: bool) {
                 imports
             ));
         } else {
-            println!("{}  {}", m.name, m.path);
+            println!("{}  {}", text::clean(&m.name, text::NAME), text::clean(&m.path, text::PATH));
             if !m.imports.is_empty() {
-                println!("  imports {}", m.imports.join(", "));
+                println!("  imports {}", listed(&m.imports));
             }
         }
     }
+    modules
+}
 
+// Render the wanted declarations in source order. JSON items come back with
+// their names, and text goes straight to standard output.
+fn symbols(project: &Project, graph: &BTreeMap<String, Edges>, json: bool, wanted: &dyn Fn(&str) -> bool) -> Vec<(String, String)> {
+    let mut lines = BTreeMap::<_, crate::position::Lines>::new();
     let mut symbols = Vec::new();
     let records = project
         .records
@@ -218,7 +299,9 @@ pub fn map(project: &Project, functions: &[crate::ir::Function], json: bool) {
         .funcs
         .iter()
         .map(|f| (f.pos, &f.name, &f.params, Some(&f.ret)));
-    let mut declarations: Vec<_> = records.chain(functions).collect();
+    let none = Vec::new();
+    let named = names::declarations(project).map(|(pos, name)| (pos, name, &none, None));
+    let mut declarations: Vec<_> = records.chain(functions).chain(named).filter(|d| wanted(d.1)).collect();
     declarations.sort_by_key(|d| d.0);
     for (pos, key, members, ret) in declarations {
         let (file, source, offset) = project.location(pos);
@@ -226,45 +309,25 @@ pub fn map(project: &Project, functions: &[crate::ir::Function], json: bool) {
         // module. The module base identifies its source unambiguously.
         let (line, column) = lines.entry(pos - offset).or_default().at(source, offset);
         let name = project.display_name(key);
-        let params = members
-            .iter()
-            .map(|p: &Param| {
-                let mode = if p.mutable { "mut " } else { "" };
-                format!("{mode}{}: {}", p.name, ty_name(project, &p.ty))
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        let (kind, member_key, signature) = match ret {
-            Some(ty) => {
-                let prefix = if externs.contains(key) { "extern " } else { "" };
-                let suffix = if *ty == Ty::Void {
-                    String::new()
-                } else {
-                    format!(" -> {}", ty_name(project, ty))
-                };
-                (
-                    "function",
-                    "parameters",
-                    format!("{prefix}fn {name}({params}){suffix}"),
-                )
-            }
-            None => ("struct", "fields", format!("struct {name} {{ {params} }}")),
+        let (kind, member_key) = if ret.is_some() { ("function", "parameters") } else { ("struct", "fields") };
+        let named = names::describe(project, key);
+        let (kind, signature) = match &named {
+            Some(named) => (named.kind, named.signature.clone()),
+            None => (kind, signature(project, &name, members, ret, externs.contains(key))),
         };
+        let signature = text::clean(&signature, text::SIGNATURE);
         let edges = &graph[key];
         if !json {
-            println!("{file}:{line}:{column}  {signature}");
+            println!("{}:{line}:{column}  {signature}", text::clean(file, text::PATH));
             for (title, items) in [
                 ("calls", &edges.calls),
                 ("called by", &edges.callers),
                 ("uses types", &edges.types),
+                ("uses constants", &edges.constants),
                 ("used by", &edges.used_by),
             ] {
                 if !items.is_empty() {
-                    let names = items
-                        .iter()
-                        .map(|s| project.display_name(s))
-                        .collect::<Vec<_>>();
-                    println!("  {title} {}", names.join(", "));
+                    println!("  {title} {}", listed(items));
                 }
             }
             continue;
@@ -295,27 +358,26 @@ pub fn map(project: &Project, functions: &[crate::ir::Function], json: bool) {
                 .collect::<Vec<_>>()
                 .join(",")
         };
+        let members = match named {
+            Some(named) => named.members,
+            None => format!(r#""{member_key}":[{params}]{result}"#),
+        };
         let declaration = format!(
-            r#""name":{},"kind":"{kind}","file":{},"line":{line},"column":{column},"signature":{},"{member_key}":[{params}]{result}"#,
+            r#""name":{},"kind":"{kind}","file":{},"line":{line},"column":{column},"signature":{},{members}"#,
             quote(&name),
             quote(file),
             quote(&signature)
         );
         let relations = format!(
-            r#""calls":[{}],"callers":[{}],"builtins":[{}],"types":[{}],"used_by":[{}]"#,
+            r#""calls":[{}],"callers":[{}],"builtins":[{}],"types":[{}],"constants":[{}],"used_by":[{}]"#,
             names(&edges.calls),
             names(&edges.callers),
             names(&edges.builtins),
             names(&edges.types),
+            names(&edges.constants),
             names(&edges.used_by)
         );
-        symbols.push(format!("{{{declaration},{relations}}}"));
+        symbols.push((key.clone(), format!("{{{declaration},{relations}}}")));
     }
-    if json {
-        println!(
-            r#"{{"ok":true,"modules":[{}],"symbols":[{}]}}"#,
-            modules.join(","),
-            symbols.join(",")
-        );
-    }
+    symbols
 }

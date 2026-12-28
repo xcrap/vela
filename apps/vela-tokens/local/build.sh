@@ -8,7 +8,8 @@ output=${2:-"$root/.build/vela-tokens"}
 mkdir -p "$(dirname "$output")"
 stage=$(mktemp -d "$(dirname "$output")/token-build.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
-"$driver" asm "$app/interactive.vel" -o "$stage/report.s" >/dev/null
+case "$driver" in /*) ;; *) driver=$(pwd)/$driver ;; esac
+(cd "$app" && "$driver" asm interactive.vel) > "$stage/report.s"
 /usr/bin/clang -O3 -arch arm64 -I "$root/packages/vela/src" "$stage/report.s" \
     "$app/local/tty.c" "$app/local/reader.c" "$app/local/cache.c" -lsqlite3 -o "$stage/vela-tokens"
 mv -f "$stage/vela-tokens" "$output"

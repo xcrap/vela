@@ -78,6 +78,25 @@
     "prefix": "struct",
     "body": ["struct ${1:Island} {", "\t${2:name}: ${3:string}", "\t${4:height}: ${5:u64}", "}$0"]
   },
+  "Constant": {
+    "prefix": "const",
+    "body": "const ${1:maxDepth} = ${2:64}$0",
+    "description": "Name a value known at compile time. Declare it outside functions."
+  },
+  "Enum with three cases": {
+    "prefix": "enum",
+    "body": "enum ${1:Loan} { ${2:None}, ${3:Shared}, ${4:Mutable} }$0"
+  },
+  "Match every enum case": {
+    "prefix": "match",
+    "body": [
+      "match ${1:loan} {",
+      "\t${2:None} { ${3:return false} }",
+      "\t${4:Shared, Mutable} { ${5:return true} }",
+      "}$0"
+    ],
+    "description": "Handle each case once. Cases can share an arm."
+  },
   "Function returning a string": {
     "prefix": "label",
     "body": ["fn ${1:label}(${2:value}: u64) -> string {", "\treturn \"${3:Count }\" + text($2)", "}$0"]

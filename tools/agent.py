@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Read-only local MCP server. Only check and map can reach the Vela compiler."""
+"""Read-only local MCP server. Only check, brief, map, explain and primer reach the compiler."""
 import argparse
-from collections import deque
-from difflib import get_close_matches
 import json
 import os
 from pathlib import Path
+import re
 import selectors
 import subprocess
 import sys
@@ -17,26 +16,29 @@ PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26")
 MAX_LINE = 64 * 1024
 MAX_BYTES = 1024 * 1024
 TIMEOUT = 8
+# Clients cut off long results, often near 25,000 tokens. Ask the compiler for
+# whole declarations up to this many bytes.
+PAGE = 60_000
+# Characters that move a cursor, reorder a line or stay invisible. Text from a
+# source file can contain any of them. Line breaks and tabs are harmless here.
+UNSAFE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\xad\u061c\u180e\u200b\u200e\u200f"
+                    "\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\U000e0000-\U000e0fff]")
+LONGEST = 4000
 
 TOOLS = {
-    "vela_check": "Type-check a .vel entry and its imports. Returns the first diagnostic with source coordinates.",
-    "vela_map": "Inspect imports, declarations, signatures, calls and callers of a checked Vela project.",
+    "vela_brief": "Start here before editing a .vel file. Returns its declarations with their callers, and the signatures it can use from its imports. Name a module for all its public signatures, or a symbol for one declaration and what it uses.",
+    "vela_primer": "One page on writing Vela. Read it once before writing Vela for the first time: syntax and ownership differ from Rust, Go and Python.",
+    "vela_check": "Type-check a .vel entry and its imports. Returns every independent error in "
+                  "diagnostics, some with an exact fix: remove that many characters at line and column, then insert.",
+    "vela_map": "Inspect imports, declarations, signatures, calls and callers of a checked Vela project. A large program lists the modules it left out. Name one of them to read its declarations, and pass next as offset for more.",
     "vela_symbol": "Return one declaration and all callers and type users potentially affected by changing it.",
+    "vela_explain": "Show optimizations the compiler could not apply, each with its reason and a source change that allows it. This is static information, not a profile. Use it on a loop known to be slow, then measure.",
 }
-HINTS = {
-    "unused_result": "Propagate with ? or bind the result and inspect .ok, .error and .value.",
-    "propagation": "Use ? inside main or declare the enclosing function with -> Result.",
-    "buffer_copy": "Borrow the collection or transfer ownership with move in its declaring block.",
-    "use_after_move": "Use the new owner's name, or move the transfer after the last read.",
-    "borrow_mode": "Match the mut markers at the call site and in the function signature.",
-    "borrow_conflict": "Keep one exclusive borrow, or pass shared read-only borrows.",
-    "buffer_escape": "Keep the buffer in the caller and pass it to the function with mut.",
-    "type_mismatch": "Compare the inferred expression type with the declared parameter or result type.",
-    "missing_return": "Check both arms of each conditional and the path after a loop with zero iterations.",
-    "unknown_function": "Check spelling and imports. Use module.function(...) for imported functions.",
-    "unknown_name": "Check the declaration, spelling and enclosing block.",
-    "import_cycle": "Extract shared declarations into a separate module imported by both sides.",
-}
+INSTRUCTIONS = (
+    "Use relative .vel paths. Call vela_brief on a file before you edit it: it is the smallest context "
+    "for a correct change. Read vela_primer once if Vela is new to you. Call vela_check after each edit. "
+    "Use vela_symbol before changing a signature, and vela_map for the whole program."
+)
 
 
 class ToolError(Exception):
@@ -49,18 +51,55 @@ class ProtocolError(Exception):
         self.code = code
 
 
+FILE = {"type": "string", "description": "Path to a .vel entry relative to the configured root."}
+# Every tool takes the required arguments first, then the optional ones.
+ARGUMENTS = {
+    "vela_check": ({"file": FILE}, {}),
+    "vela_map": ({"file": FILE}, {
+        "module": {"type": "string", "description": "Only this module, such as http or main."},
+        "offset": {"type": "integer", "minimum": 0, "description": "Skip this many declarations of the module."},
+    }),
+    "vela_symbol": ({"file": FILE, "symbol": {
+        "type": "string", "description": "Exact name from the map, such as main or math.add."}}, {}),
+    "vela_brief": ({"file": {"type": "string", "description": "Path to the .vel file to edit, relative to the configured root."}}, {
+        "symbol": {"type": "string", "description": "Only this declaration and what it uses, such as main or http.send."},
+        "module": {"type": "string", "description": "All public signatures of this imported module, such as http."},
+        "entry": {"type": "string", "description": "Program that imports the file, to limit callers to it. Needed for a package with its own imports."},
+    }),
+    "vela_primer": ({}, {}),
+    "vela_explain": ({"file": FILE}, {}),
+}
+
+
 def descriptor(name):
-    fields = {"file": {"type": "string", "description": "Path to a .vel entry relative to the configured root."}}
-    if name == "vela_symbol":
-        fields["symbol"] = {"type": "string", "description": "Exact name from the map, such as main or math.add."}
+    required, optional = ARGUMENTS[name]
     return {
         "name": name,
         "description": TOOLS[name],
-        "inputSchema": {"type": "object", "properties": fields,
-                        "required": list(fields), "additionalProperties": False},
+        "inputSchema": {"type": "object", "properties": {**required, **optional},
+                        "required": list(required), "additionalProperties": False},
         "annotations": {"readOnlyHint": True, "openWorldHint": False,
                         "destructiveHint": False, "idempotentHint": True},
     }
+
+
+def valid(name, args):
+    required, optional = ARGUMENTS[name]
+    fields = {**required, **optional}
+    if not isinstance(args, dict) or not set(required) <= set(args) <= set(fields):
+        return False
+    for key, value in args.items():
+        if fields[key]["type"] == "integer":
+            if type(value) is not int or not 0 <= value < 1 << 53:
+                return False
+        elif not isinstance(value, str) or not value or len(value) > 4096 or not printable(value):
+            return False
+    return True
+
+
+def printable(value):
+    # Process arguments cannot hold a NUL or half of a surrogate pair.
+    return not UNSAFE.search(value) and not any("\ud800" <= c <= "\udfff" for c in value)
 
 
 def entry(root, value):
@@ -79,11 +118,18 @@ def entry(root, value):
         raise ToolError("File missing or outside the configured root.") from None
 
 
-def compiler_output(root, filename, mode):
+def operand(root, value):
+    # A name such as --draft.vel would read as an option.
+    name = str(entry(root, value))
+    return "./" + name if name.startswith("-") else name
+
+
+def compiler_text(root, *args):
+    """Run one query. Return its exit status and standard output."""
     # Bound the pipe while reading. A large map must not fill the server's memory.
     data = bytearray()
     deadline = time.monotonic() + TIMEOUT
-    with subprocess.Popen([COMPILER, mode, filename, "--json"], cwd=root,
+    with subprocess.Popen([COMPILER, *map(str, args)], cwd=root,
                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL) as child:
         try:
@@ -99,43 +145,88 @@ def compiler_output(root, filename, mode):
                     data.extend(chunk)
                     if len(data) > MAX_BYTES:
                         raise ToolError("Compiler output exceeds 1 MiB. Select a smaller entry.")
-            if child.wait(timeout=max(0, deadline - time.monotonic())) not in (0, 1):
+            status = child.wait(timeout=max(0, deadline - time.monotonic()))
+            if status not in (0, 1):
                 raise ToolError("Compiler exited unexpectedly.")
         finally:
             if child.poll() is None:
                 child.kill()
+    return status, data
+
+
+def compiler_output(root, *args):
+    _, data = compiler_text(root, *args, "--json")
     try:
         result = json.loads(data)
     except (ValueError, RecursionError):
         raise ToolError("Compiler returned an invalid response.") from None
     if not isinstance(result, dict) or type(result.get("ok")) is not bool:
         raise ToolError("Expected a compiler JSON result.")
+    return tidy(root, result)
+
+
+def clean(text):
+    """Text that may come from a source file, safe to display and bounded."""
+    text = UNSAFE.sub("\ufffd", text)
+    return text if len(text) <= LONGEST else f"{text[:LONGEST]}... ({len(text)} characters)"
+
+
+def relative(root, name):
     # Keep every tool path relative and suitable for the next request.
-    for item in [result] + result.get("modules", []) + result.get("symbols", []):
-        if "file" in item and Path(item["file"]).is_absolute():
-            try:
-                item["file"] = str(Path(item["file"]).relative_to(root))
-            except ValueError:
-                raise ToolError("Invalid source location.") from None
-    return result
+    path = Path(name)
+    try:
+        return str(path.relative_to(root) if path.is_absolute() else path)
+    except ValueError:
+        raise ToolError("Invalid source location.") from None
 
 
-def lookup(index, target):
-    symbols = {s["name"]: s for s in index["symbols"]}
-    if target not in symbols:
-        return {"ok": False, "code": "unknown_symbol", "message": "Use an exact name from vela_map.",
-                "suggestions": get_close_matches(target, symbols)}
-    # Follow both call edges and explicit type dependencies. The visited set also
-    # handles recursion, mutual calls, and multiple paths to the same function.
-    todo = deque([target])
-    visited = {target}
-    while todo:
-        current = symbols[todo.popleft()]
-        for dependent in current["callers"] + current["used_by"]:
-            if dependent not in visited:
-                visited.add(dependent)
-                todo.append(dependent)
-    return {"ok": True, "symbol": symbols[target], "impact": sorted(visited - {target})}
+def tidy(root, value):
+    if isinstance(value, str):
+        return clean(value)
+    if isinstance(value, list):
+        return [tidy(root, item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    fix = value.get("fix")
+    if isinstance(fix, dict) and any(isinstance(v, str) and clean(v) != v for v in fix.values()):
+        # An altered edit would be wrong, so leave the error without one.
+        value = {key: item for key, item in value.items() if key != "fix"}
+    return {key: clean(relative(root, item)) if key == "file" and isinstance(item, str) else tidy(root, item)
+            for key, item in value.items()}
+
+
+def query(root, name, args):
+    """Return a result object, or plain text for the tools that produce pages."""
+    if name == "vela_primer":
+        status, data = compiler_text(root, "primer")
+        if status:
+            raise ToolError("This compiler has no primer.")
+        return data.decode("utf-8")
+    filename = operand(root, args["file"])
+    if name in ("vela_check", "vela_explain"):
+        return compiler_output(root, name.removeprefix("vela_"), filename)
+    if name == "vela_symbol":
+        return compiler_output(root, "map", filename, "--symbol", args["symbol"], "--limit", PAGE)
+    if name == "vela_map":
+        options = ["--limit", PAGE]
+        if "module" in args:
+            options += ["--module", args["module"], "--offset", args.get("offset", 0)]
+        elif "offset" in args:
+            raise ToolError("Name a module to use offset.")
+        return compiler_output(root, "map", filename, *options)
+    options = []
+    if "symbol" in args and "module" in args:
+        raise ToolError("Use either symbol or module.")
+    for key in ("symbol", "module"):
+        if key in args:
+            options += ["--" + key, args[key]]
+    if "entry" in args:
+        options += ["--entry", operand(root, args["entry"])]
+    status, data = compiler_text(root, "brief", filename, *options)
+    if status:
+        # Failures are easier to act on as an object with a code.
+        return compiler_output(root, "brief", filename, *options)
+    return data.decode("utf-8")
 
 
 def call_tool(root, params):
@@ -143,23 +234,25 @@ def call_tool(root, params):
     if not isinstance(name, str) or name not in TOOLS:
         raise ProtocolError(-32602, "Unknown Vela tool.")
     args = params.get("arguments", {})
-    schema = descriptor(name)["inputSchema"]
-    if (not isinstance(args, dict) or set(args) != set(schema["required"])
-            or any(not isinstance(v, str) or not v or len(v) > 4096 for v in args.values())):
-        raise ProtocolError(-32602, "Expected string arguments: " + ", ".join(schema["required"]))
+    if not valid(name, args):
+        required, optional = ARGUMENTS[name]
+        expected = [*required, *(key + " (optional)" for key in optional)]
+        raise ProtocolError(-32602, "Expected arguments: " + (", ".join(expected) or "none") +
+                            ". Text takes 1 to 4,096 characters, without control characters.")
     try:
-        filename = entry(root, args["file"])
-        result = compiler_output(root, filename, "check" if name == "vela_check" else "map")
-        if not result["ok"]:
-            if result.get("code") in HINTS:
-                result["hint"] = HINTS[result["code"]]
-        elif name == "vela_symbol":
-            result = lookup(result, args["symbol"])
-        return result
+        return query(root, name, args)
     except ToolError as exc:
         return {"ok": False, "code": "tool_error", "message": str(exc)}
     except (OSError, subprocess.SubprocessError):
         return {"ok": False, "code": "compiler_error", "message": "Unable to query the local compiler."}
+
+
+def compiler_version(root):
+    try:
+        words = compiler_text(root, "--version")[1].decode("utf-8").split()
+        return words[1] if len(words) > 1 and words[0] == "vela" else "unknown"
+    except (ToolError, OSError, subprocess.SubprocessError, ValueError):
+        return "unknown"
 
 
 class Session:
@@ -179,14 +272,16 @@ class Session:
                 raise ProtocolError(-32602, "Expected protocolVersion.")
             self.version = version if version in PROTOCOLS else PROTOCOLS[0]
             return {"protocolVersion": self.version, "capabilities": {"tools": {"listChanged": False}},
-                    "serverInfo": {"name": "vela", "version": "0.6.0-dev"},
-                    "instructions": "Use relative .vel paths. Check the entry, map it, then inspect qualified symbols."}
+                    "serverInfo": {"name": "vela", "version": compiler_version(self.root)},
+                    "instructions": INSTRUCTIONS}
         if not self.ready:
             raise ProtocolError(-32002, "Initialize this session before using tools.")
         if method == "tools/list":
             return {"tools": [descriptor(name) for name in TOOLS]}
         if method == "tools/call":
             value = call_tool(self.root, params)
+            if isinstance(value, str):
+                return {"content": [{"type": "text", "text": value}], "isError": False}
             result = {"content": [{"type": "text", "text": json.dumps(value, separators=(",", ":"))}],
                       "isError": not value["ok"]}
             if self.version != "2025-03-26":

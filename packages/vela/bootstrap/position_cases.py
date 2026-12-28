@@ -34,6 +34,7 @@ def check(folder, obj, seed, rebuilt=None):
         compare("check", False)
     imported.write_bytes('// São\r\nfn wave() {}\rfn tide() {}\nstruct Sky { x: u64 }'.encode())
     compare("map", True)
+    compare("brief", True)
 
     # A relative file can share the displayed name of the bundled module.
     # Check against source positions, since the seed also uses this index.

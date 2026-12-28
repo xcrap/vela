@@ -41,7 +41,8 @@ fn vela_name_allowed(word: u8[]) -> bool {
 fn vela_parse_unit(
     cursor: u64, at: fn(u64, string) -> bool, take: fn(u64, string) -> bool,
     newLine: fn(u64) -> bool, module: fn(u64) -> bool,
-    procedure: fn(u64) -> bool, record: fn(u64) -> bool
+    procedure: fn(u64) -> bool, record: fn(u64) -> bool,
+    constant: fn(u64) -> bool, variants: fn(u64) -> bool
 ) -> u64 {
     while take(cursor, "import") {
         if newLine(cursor) { return 1 }
@@ -53,6 +54,10 @@ fn vela_parse_unit(
             if !procedure(cursor) { return 0 }
         } else if at(cursor, "struct") {
             if !record(cursor) { return 0 }
+        } else if at(cursor, "const") {
+            if !constant(cursor) { return 0 }
+        } else if at(cursor, "enum") {
+            if !variants(cursor) { return 0 }
         } else if at(cursor, "import") {
             return 3
         } else {

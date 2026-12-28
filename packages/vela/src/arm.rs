@@ -61,13 +61,15 @@ struct Asm<'a> {
     long_branches: bool,
     target: Target,
     data: &'a mut Vec<String>,
-    traps: &'a mut BTreeMap<&'static str, usize>,
+    faults: &'a mut faults::Faults,
 }
 macro_rules! line { ($self:expr,$($arg:tt)*) => {writeln!($self.out,$($arg)*).unwrap()}; }
 mod arguments;
 mod data;
+mod faults;
 mod frames;
 mod guards;
+pub use faults::{Locate, Origin};
 mod arithmetic;
 mod scaled_add;
 mod rounded;
@@ -326,12 +328,11 @@ impl Asm<'_> {
             Jump(l) => line!(self, "    b L{id}_{l}"),
             Branch(op, a, b, l) => self.branch(op, a, b, &format!("L{id}_{l}"), self.long_branches),
             Guard(op, a, b, msg) => {
-                let next = self.traps.len();
-                let l = *self.traps.entry(msg).or_insert(next);
+                let l = self.guard_site(op, a, b, msg);
                 self.branch(op, a, b, &format!("Ltrap{l}"), self.far_traps());
             }
             Push(ptr, value, stride) => self.vector_push(ptr, value, stride),
-            Pop(r, ptr, stride) => self.vector_pop(r, ptr, stride),
+            Pop(r, ptr, stride, fault) => self.vector_pop(r, ptr, stride, fault),
             Address(r, n) => {
                 let d = self.dst(r);
                 let offset = self.frame.base + n;
@@ -526,28 +527,29 @@ impl Asm<'_> {
     }
 }
 
-pub fn generate(functions: &[Function], linux: bool) -> Result<String, String> {
-    generate_for(functions, if linux { Target::Linux } else { Target::Darwin })
+pub fn generate(functions: &[Function], linux: bool, locate: &mut Locate) -> Result<String, String> {
+    generate_for(functions, if linux { Target::Linux } else { Target::Darwin }, locate)
 }
 
-pub fn generate_freestanding(functions: &[Function]) -> Result<String, String> {
-    generate_for(functions, Target::Freestanding)
+pub fn generate_freestanding(functions: &[Function], locate: &mut Locate) -> Result<String, String> {
+    generate_for(functions, Target::Freestanding, locate)
 }
 
-fn generate_for(functions: &[Function], target: Target) -> Result<String, String> {
+fn generate_for(functions: &[Function], target: Target, locate: &mut Locate) -> Result<String, String> {
     // A large source module can still produce short jumps. Size the actual
     // text before adding constant data and the runtime, which are outside
     // the span of every conditional branch emitted by the compiler.
-    generate_with_branches(functions, target, functions.iter().any(|f| f.code.len() > 4096))
+    generate_with_branches(functions, target, functions.iter().any(|f| f.code.len() > 4096), locate)
 }
 
-fn generate_with_branches(functions: &[Function], target: Target, long_branches: bool) -> Result<String, String> {
+fn generate_with_branches(functions: &[Function], target: Target, long_branches: bool, locate: &mut Locate) -> Result<String, String> {
     let bare = target == Target::Freestanding;
     let instructions = functions.iter().map(|f| f.code.len()).sum::<usize>();
     let mut out = String::with_capacity(instructions.saturating_mul(48).min(1 << 24));
     out.push_str(".text\n");
     let mut data = Vec::new();
-    let mut traps = BTreeMap::new();
+    let mut faults = faults::Faults::default();
+    let mut ends = Vec::with_capacity(functions.len());
     for (id, f) in functions.iter().enumerate() {
         Asm {
             out: &mut out,
@@ -556,28 +558,19 @@ fn generate_with_branches(functions: &[Function], target: Target, long_branches:
             long_branches,
             target,
             data: &mut data,
-            traps: &mut traps,
+            faults: &mut faults,
         }
         .function(f, true);
-    }
-    for (message, id) in traps {
-        let s = data.len();
-        let text = format!("runtime error: {message}\n");
-        if bare {
-            writeln!(out, ".section .text.Ltrap{id},\"ax\",@progbits\n.p2align 2").unwrap();
-        }
-        writeln!(out, "Ltrap{id}:\n    mov x0, #2").unwrap();
-        target.address(&mut out, 1, format_args!("Lstr{s}"));
-        writeln!(out, "    mov x2, #{}\n    bl _write\n    mov x0, #70\n    bl _exit\n    brk #0", text.len()).unwrap();
-        data.push(text);
+        ends.push(out.len());
     }
     // Each line emits at most one word, except .p2align 4 before each
     // function, which pads by up to three words. Signed imm19 spans ±1 MiB.
     // Byte length is a cheap upper bound on lines for small programs.
-    if !long_branches && out.len() + 2 * functions.len() >= (1 << 18)
-        && out.as_bytes().iter().filter(|&&b| b == b'\n').count() + 2 * functions.len() >= (1 << 18) {
-        return generate_with_branches(functions, target, true);
+    if !long_branches && faults.needs_long_branches(&out, functions.len(), bare) {
+        return generate_with_branches(functions, target, true, locate);
     }
+    let far = long_branches || bare;
+    let tables = faults.emit(&mut out, &mut data, target, far, &ends, locate);
     if !bare && (target == Target::Linux || functions.iter().any(|f| {
         f.code.iter().any(|i| {
             matches!(i, Push(..))
@@ -605,6 +598,7 @@ fn generate_with_branches(functions: &[Function], target: Target, long_branches:
             out.push_str("    .byte 0\n");
         }
     }
+    out.push_str(&tables);
     if bare {
         out.push_str(".section .note.GNU-stack,\"\",@progbits\n");
     }

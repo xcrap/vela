@@ -39,7 +39,7 @@ pub fn byte_span(
     index: R,
     start: Val,
     stop: Val,
-) -> Option<(Val, Val, R, &'static str)> {
+) -> Option<(Val, Val, R, Fault)> {
     let [Guard(Ge, Reg(i), len, why), Load(value, base, Reg(j)), Bin(acc, Add, a, b)] = *ops else {
         return None;
     };

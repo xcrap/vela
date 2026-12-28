@@ -59,6 +59,10 @@ mod policy {
     }
 }
 
+#[path = "refusal.rs"]
+mod refusal;
+pub use refusal::{refusal, Refusal};
+
 fn eligible(f: &Function) -> Option<Template> {
     let recursive = policy::classify(f)?;
     Some(Template {
@@ -127,7 +131,7 @@ pub fn small_calls(functions: &mut [Function]) {
                     Mark(l) => Mark(label + l),
                     Jump(l) => Jump(label + l),
                     Branch(c, x, y, l) => Branch(*c, val(*x), val(*y), label + l),
-                    Guard(c, x, y, why) => Guard(*c, val(*x), val(*y), why),
+                    Guard(c, x, y, why) => Guard(*c, val(*x), val(*y), *why),
                     Load(r, p, k) => Load(reg(*r), val(*p), val(*k)),
                     Store(p, k, x) => Store(val(*p), val(*k), val(*x)),
                     Call(None, n, a) => Call(None, n.clone(), a.iter().copied().map(val).collect()),

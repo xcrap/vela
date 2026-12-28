@@ -101,7 +101,7 @@ fn main() {
     for effect in [
         Load(0, Reg(1), Reg(2)),
         Store(Reg(0), Imm(0), Reg(1)),
-        Guard(Eq, Reg(1), Imm(0), "division by zero"),
+        Guard(Eq, Reg(1), Imm(0), "division by zero".into()),
         Bin(0, Div, Reg(0), Imm(2)),
         Bin(0, Xor, Reg(0), Imm(1)),
         Call(None, "print".into(), vec![Reg(0)]),

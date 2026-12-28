@@ -11,7 +11,7 @@ impl Ctx<'_> {
         layout::of(t, self.records).tracked(i)
     }
     pub(super) fn field(&self, p: Pos, name: &str, field: &str) -> Res<(Ty, R, bool)> {
-        let Binding::Scalar(Ty::Struct(record), r, write) = self.lookup(p, name)? else {
+        let Binding::Scalar(Ty::Struct(record), r, write) = self.base(p, name, field)? else {
             return err(p, "not_struct", format!("'{name}' is not a struct"));
         };
         let fields = self.records[record.as_str()].fields;

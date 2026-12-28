@@ -1,6 +1,6 @@
 # Building the Vela compiler with Vela
 
-The seed compiler can build a clean checkout with Rust and an assembly scanner. **Stage 1** links 27 modules written in Vela into a second compiler. They process real source files and compiler data. The seed remains available as an independent reference.
+The seed compiler can build a clean checkout with Rust and an assembly scanner. **Stage 1** links 28 modules written in Vela into a second compiler. They process real source files and compiler data. The seed remains available as an independent reference.
 
 ## Use stage 1
 
@@ -24,6 +24,7 @@ Run `./vela bootstrap` to force a rebuild. The launcher replaces `.build/vela-bo
 | [Scanner](../packages/vela/bootstrap/scanner.vel) | Scan up to 256 tokens per call and report token spans and line breaks in a bounded input slice. |
 | [Literals](../packages/vela/bootstrap/literals.vel) | Check digits, separators, overflow and escapes. Decode integers and bytes and compact string escapes in a borrowed buffer. |
 | [Declarations](../packages/vela/bootstrap/declarations.vel) | Check identifiers, imports and declaration order. Drive function signatures, closure headers, parameter lists, field lists and external function endings. |
+| [Constants and cases](../packages/vela/bootstrap/names.vel) | Parse constant and enum declarations and the arms of a `match`, including shared arms and a final `else`. |
 | [Types](../packages/vela/bootstrap/types.vel) | Parse ordinary and qualified types, buffer suffixes, Result payloads and callback signatures, including scoped callbacks. |
 | [Expressions](../packages/vela/bootstrap/expression.vel) | Group operators by precedence, handle parentheses and postfix `?`, choose atoms, resolve member syntax and parse calls, arrays, indexes and closure lists. Build unary, postfix and binary nodes in 16-node batches with source byte offsets and stable child IDs. |
 | [Statements](../packages/vela/bootstrap/statements.vel) | Check blocks and line boundaries, assignment targets, move and field writes, indexing, ranges, loop forms and mutation markers. |

@@ -50,9 +50,10 @@ impl Ctx<'_> {
 
         // Every source local remains live throughout this call, including on
         // recursive calls. The closure has no way to mutate the outer binding.
-        let mut inner = Ctx::new(self.sigs, self.records, output.clone(), false, self.optimize);
+        let mut inner = Ctx::new(self.sigs, self.records, self.names, output.clone(), false, self.optimize);
         inner.prefix = self.prefix.clone();
         inner.imports = self.imports.clone();
+        inner.recovery = self.recovery.clone();
         let slot = inner.parameters(&params);
         let mut environment = Imm(0);
         if !c.captures.is_empty() {
@@ -75,7 +76,7 @@ impl Ctx<'_> {
                     );
                 }
                 let Binding::Scalar(
-                    ty @ (Ty::Str | Ty::U64 | Ty::I64 | Ty::F64 | Ty::Bool),
+                    ty @ (Ty::Str | Ty::U64 | Ty::I64 | Ty::F64 | Ty::Bool | Ty::Enum(_)),
                     source,
                     _,
                 ) = self.lookup(*pos, name)?
@@ -83,7 +84,7 @@ impl Ctx<'_> {
                     return err(
                         *pos,
                         "capture_type",
-                        "capture text, numbers or booleans only",
+                        "capture text, numbers, booleans or enums only",
                     );
                 };
                 let index = Imm(i as u64);

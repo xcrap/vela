@@ -138,6 +138,9 @@ impl Ctx<'_> {
             _ => unreachable!(),
         };
         let (source, x) = self.expr(arg)?;
+        if matches!((&source, &target), (Ty::Enum(_), Ty::U64)) {
+            return Ok((target, x));
+        }
         let bits = match x {
             Imm(bits) => bits,
             Reg(_) => 0,

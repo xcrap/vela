@@ -83,7 +83,7 @@ pub fn add_memory(functions: &mut Vec<Function>, standalone: bool) -> Result<(),
         if f.external || !valid {
             return Err(format!("invalid buffer helper signature for {name}"));
         }
-        let mut lowered = crate::lower::lower(std::slice::from_ref(f), &[], false, false, true)
+        let mut lowered = crate::lower::lower(std::slice::from_ref(f), &[], &Default::default(), false, false, true)
             .map_err(report)?;
         let [helper] = &mut lowered[..] else {
             return Err(format!("expected a single function for {name}"));
@@ -97,6 +97,7 @@ pub fn add_memory(functions: &mut Vec<Function>, standalone: bool) -> Result<(),
             return Err(format!("buffer helper {name} must be a leaf function"));
         }
         helper.name = symbol.into();
+        helper.forget_sources();
         helpers.append(&mut lowered);
     }
     functions.append(&mut helpers);

@@ -29,7 +29,7 @@ fn function(name: &str, code: Vec<Inst>) -> Function {
 fn helper(name: &str, size: usize) -> Function {
     let mut code = vec![
         Arg(0, 0),
-        Guard(Eq, Reg(0), Imm(0), "invalid index"),
+        Guard(Eq, Reg(0), Imm(0), "invalid index".into()),
         Load(1, Reg(0), Imm(0)),
     ];
     code.resize(size - 1, Copy(1, Reg(1)));
