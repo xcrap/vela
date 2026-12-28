@@ -222,7 +222,7 @@ impl Ctx<'_> {
                 }
                 if matches!(ty, Ty::Bytes | Ty::Words) {
                     let write = (name == "copyBytes" && index == 0) || matches!(
-                        name, "net.read" | "http.decodeInto" | "http.readInto" | "http.waitInto" | "hex.decode" | "jsonEvents"
+                        name, "net.read" | "http.fetchNative" | "http.readInto" | "http.waitInto" | "hex.decode" | "jsonEvents"
                             | "jsonNumericRows" | "jsonRows" | "scan.putVarint"
                     );
                     if *marker != write {
@@ -257,6 +257,9 @@ impl Ctx<'_> {
                     return err(e.0, "borrow_mode", "pass this argument by value");
                 }
                 words.push(self.value(e, ty.clone())?);
+            }
+            if name.starts_with("http.") {
+                self.http_policies(p, name, &mut words)?;
             }
             if name == "scan.little64" {
                 // Both targets support unaligned little-endian word loads.

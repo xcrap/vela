@@ -156,7 +156,7 @@ vx_result vx_net_peer_host(vx_socket *s) {
     return vx_ok(ip, strlen(ip));
 }
 
-static vx_count vx_net_open(vx_socket *s, const char *ip, uint64_t port, enum vx_net_kind kind) {
+static vx_count vx_net_open(vx_socket *s, const char *ip, uint64_t port, enum vx_net_kind kind, bool reuse) {
     if (s->worker || s->fd >= 0 || s->cancelled) return vx_net_state(s);
     struct sockaddr_storage a;
     if (!vx_net_addr(&a, ip, port)) return vx_net_error("expected a numeric IP and port 0..65535");
@@ -168,6 +168,10 @@ static vx_count vx_net_open(vx_socket *s, const char *ip, uint64_t port, enum vx
         else if (errno != EINPROGRESS) goto fail;
         s->peer = a;
     } else {
+        if (reuse) {
+            int yes = 1;
+            if (setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes)) goto fail;
+        }
         if (bind(fd, (struct sockaddr *)&a, vx_net_addr_len(&a))) goto fail;
         if (kind == VX_LISTENER && listen(fd, 128)) goto fail;
     }
@@ -181,13 +185,16 @@ fail: {
 }
 }
 vx_count vx_net_listen(vx_socket *s, const char *ip, uint64_t port) {
-    return vx_net_open(s, ip, port, VX_LISTENER);
+    return vx_net_open(s, ip, port, VX_LISTENER, false);
+}
+vx_count vx_net_listen_reusable(vx_socket *s, const char *ip, uint64_t port) {
+    return vx_net_open(s, ip, port, VX_LISTENER, true);
 }
 vx_count vx_net_bind(vx_socket *s, const char *ip, uint64_t port) {
-    return vx_net_open(s, ip, port, VX_UDP);
+    return vx_net_open(s, ip, port, VX_UDP, false);
 }
 vx_count vx_net_connect(vx_socket *s, const char *ip, uint64_t port) {
-    return vx_net_open(s, ip, port, VX_CONNECTING);
+    return vx_net_open(s, ip, port, VX_CONNECTING, false);
 }
 
 vx_count vx_net_accept(vx_socket *listener, vx_socket *peer) {

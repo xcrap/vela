@@ -148,8 +148,13 @@ impl Loader {
             Some("@std/net.vel") => Some(include_str!("runtime/net.vel")),
             Some("@std/http.vel") => Some(concat!(
                 include_str!("../../vela-http/src/http.vel"), "\n",
+                include_str!("../../vela-http/src/base64.vel"), "\n",
+                include_str!("../../vela-http/src/preview.vel"), "\n",
+                include_str!("../../vela-http/src/direct.vel"), "\n",
+                include_str!("../../vela-http/src/multipart.vel"), "\n",
                 include_str!("../../vela-http/src/client.vel"), "\n",
                 include_str!("../../vela-http/src/server.vel"), "\n",
+                include_str!("../../vela-http/src/streams.vel"), "\n",
                 include_str!("../../vela-http/src/concurrent.vel"), "\n",
                 include_str!("../../vela-http/src/content.vel"), "\n",
                 include_str!("../../vela-http/src/encoding.vel"), "\n",

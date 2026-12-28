@@ -28,6 +28,7 @@ pub(super) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)>
         "net.step" => ("vx_net_step", &[Reactor, U64], checked()),
         "net.abort" => ("vx_net_abort", &[Reactor, U64], checked()),
         "net.now" => ("vx_net_now", &[], U64),
+        "net.listenReusable" => ("vx_net_listen_reusable", &[Socket, Str, U64], checked()),
         "net.listen" => ("vx_net_listen", &[Socket, Str, U64], checked()),
         "net.connect" => ("vx_net_connect", &[Socket, Str, U64], checked()),
         "net.bind" => ("vx_net_bind", &[Socket, Str, U64], checked()),

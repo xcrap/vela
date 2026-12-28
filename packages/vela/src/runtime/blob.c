@@ -16,3 +16,13 @@ vx_buffer vx_thaw(const char *blob) {
     if (n) memcpy(data, blob, n);
     return (vx_buffer){data, n};
 }
+
+// Strings and immutable blobs have the same owner layout. Borrow the text
+// as bytes without copying. The reverse conversion always validates UTF-8.
+vx_result vx_blob_from_text(const char *text) {
+    vx_retain(text);
+    return (vx_result){text, VX_EMPTY};
+}
+vx_result vx_blob_to_text(const uint8_t *input, size_t length) {
+    return vx_ok(length ? (const char *)input : "", length);
+}

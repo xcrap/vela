@@ -8,7 +8,14 @@ pub fn retain_used(functions: &mut Vec<Function>, root: impl Fn(&str) -> bool) {
         .map(|(i, f)| (f.name.as_str(), i))
         .collect();
     let mut pending: Vec<_> = (0..functions.len())
-        .filter(|&i| root(&functions[i].name))
+        .filter(|&i| {
+            // Root predicates use source names. The native Linux compiler
+            // prefixes user symbols, including the bundled HTTP module.
+            let name = functions[i].name.as_str();
+            #[cfg(target_os = "linux")]
+            let name = name.strip_prefix("vx_user.").unwrap_or(name);
+            root(name)
+        })
         .collect();
     let mut keep = HashSet::new();
     while let Some(i) = pending.pop() {
@@ -39,7 +46,7 @@ pub fn retain_used(functions: &mut Vec<Function>, root: impl Fn(&str) -> bool) {
 pub fn needs_transport(functions: &[Function]) -> bool {
     functions.iter().flat_map(|f| &f.code).any(|i| {
         matches!(i, Inst::Invoke(_, name, _) if name == "vx_http_listen_tls"
-            || name == "vx_http_listen_concurrent" || name == "vx_http_run")
+            || name == "vx_http_listen_concurrent" || name == "vx_http_run_policy")
     })
 }
 

@@ -39,7 +39,9 @@
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">git clone https://github.com/xcrap/vela.git
 cd vela
 ./vela --version</code></pre></div>
-<p>The launcher builds the compiler on first use. Vela includes HTTP in its standard library. The system libcurl handles outgoing requests. The <a href="./concurrent.html">concurrent server</a> also uses Cargo to build its native transport.</p>
+<p>The launcher builds the compiler on first use. Vela includes HTTP in its standard library. Vela parses direct HTTP/1 requests, writes replies and handles WebSocket frames. It also checks client options and decides when to retry, redirect or resume a transfer.</p>
+<p>Outgoing requests use system libcurl. The <a href="./concurrent.html">concurrent server</a> uses Cargo to build a Rust transport for dispatch, TLS, HTTP/2 and HTTP/3. Direct HTTP/1 and preview servers run without that transport.</p>
+<p>All 12 HTTP test suites passed on Debian 13 ARM64. The tests used a Vela compiler built on Linux and a matching cross-built transport archive. The <a href="./concurrent.html#build-and-test">transport guide</a> explains how to run the TLS, HTTP/2 and HTTP/3 checks on loopback.</p>
 <h2 id="run-the-server"><a href="#run-the-server">Run the server</a></h2>
 <p>In the first terminal, start <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/examples/server.vel">server.vel</a>. It listens on IPv4 loopback, prints its address and waits up to 30 seconds for a single request.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run packages/vela-http/examples/server.vel</code></pre></div>

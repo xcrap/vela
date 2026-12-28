@@ -46,7 +46,7 @@ pub fn append(
         };
         match name.as_str() {
             "vx_sql" => sql = true,
-            n if n.starts_with("vx_net_") || n == "vx_http_serve" => server = true,
+            n if n.starts_with("vx_net_") => server = true,
             n if n.starts_with("vx_http_") => client = true,
             "vx_retain" | "vx_release" | "vx_append_num" | "vx_format_into" | "vx_text"
             | "vx_i64_text" | "vx_f64_text" | "vx_contains" | "vx_equal" | "vx_concat"

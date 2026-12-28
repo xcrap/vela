@@ -25,6 +25,7 @@ Network calls below return `Result<u64>` except where noted. Use `?` to propagat
 | Operation | Meaning |
 | --- | --- |
 | `net.listen(mut s, host, port)` | Start a TCP listener. |
+| `net.listenReusable(mut s, host, port)` | Start a TCP listener with `SO_REUSEADDR` set before binding. Use this for quick restarts while old connections finish closing. |
 | `net.accept(mut listener, mut peer)` | Place a pending TCP connection in an empty socket. |
 | `net.connect(mut s, host, port)` | Start a TCP connection. One means connected, zero means pending. Wait for write readiness to complete the connection and check its error. |
 | `net.bind(mut s, host, port)` | Bind a UDP socket. |

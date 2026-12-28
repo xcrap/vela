@@ -156,7 +156,8 @@ has its own <code>http.streamHead(id)?</code> and incremental reads.</p>
 use with <code>http.poll</code>, <code>http.cancel</code> and <code>http.wait</code>. Its ordinary wait returns
 the same padded Base64 body as <code>http.sendBinary(q)?</code>. Calling <code>collectBytes</code>,
 <code>waitBytes</code> or <code>waitInto</code> instead retrieves the original bytes directly.</p>
-<h2 id="read-incrementally-into-a-reusable-buffer"><a href="#read-incrementally-into-a-reusable-buffer">Read incrementally into a reusable buffer</a></h2>
+<h2 id="read-incrementally-into-a-reusable-buffer"><a href="#read-incrementally-into-a-reusable-buffer">Read a stream as bytes</a></h2>
+<p>Use <code>http.readChunkBytes(id)?</code> for an owned <code>Blob</code> of up to 64 KiB. Each chunk stays valid after later reads and after the job closes. An empty blob marks the end of the stream. Call <code>http.wait(id)?</code> to finish the job. You can switch between <code>readChunkBytes</code> and <code>readInto</code> without losing your position.</p>
 <p><code>http.readInto(id, mut data)?</code> returns the number of bytes read as a
 <code>u64</code>. A nonempty buffer of any size works. The next read picks up exactly
 where the previous read stopped. Only the first <code>n</code> bytes belong to this
@@ -201,7 +202,7 @@ job. To stop early, call <code>http.cancel(id)?</code>.</p>
     <span class="call">print</span>(http.decodeInto(reply.body, <span class="keyword">mut</span> data)?)
 }</code></pre></div>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run bytes.vel -- http://127.0.0.1:18083/echo</code></pre></div>
-<p>The echo gives <code>AP8BgA==</code> and then <code>4</code>. The second line is the number of decoded bytes as decimal text. Invalid Base64 or a destination that's too small leaves the buffer unchanged. For NUL-free UTF-8 text, <code>http.encode(text)?</code> and <code>http.decode(encoded)?</code> work directly with strings.</p>
+<p>The echo gives <code>AP8BgA==</code> and then <code>4</code>. The second line is the number of decoded bytes as decimal text. Invalid Base64 or a destination that's too small leaves the buffer unchanged. To decode into a new owned <code>Blob</code>, use <code>http.decodeBlob(reply.body)?</code>. For NUL-free UTF-8 text, <code>http.encode(text)?</code> and <code>http.decode(encoded)?</code> work directly with strings.</p>
 <p>Buffered request and response bodies each allow 16 MiB. For larger responses, choose a file destination or <a href="./client.html">read chunks incrementally</a>.</p>
 <h2 id="copy-a-file-through-an-endpoint"><a href="#copy-a-file-through-an-endpoint">Copy a file through an endpoint</a></h2>
 <p>Set <code>kind = &quot;upload&quot;</code> and give <code>body</code> a trusted file path to send a raw file. The default media type is <code>application/octet-stream</code>. This example also saves the echoed response to a second path. Save it as <code>copy.vel</code>.</p>
@@ -352,7 +353,7 @@ The checks assert response contents and status codes without measuring speed.</p
 <a href="#encode-a-form">Encode a form</a>
 <a href="#upload-fields-and-a-file-together">Upload fields and a file together</a>
 <a href="#send-and-receive-bytes">Send and receive bytes</a>
-<a href="#read-incrementally-into-a-reusable-buffer">Read incrementally into a reusable buffer</a>
+<a href="#read-incrementally-into-a-reusable-buffer">Read a stream as bytes</a>
 <a href="#send-and-receive-a-byte-buffer">Send and receive a byte buffer</a>
 <a href="#copy-a-file-through-an-endpoint">Copy a file through an endpoint</a>
 <a href="#download-and-replace-a-file-safely">Download and replace a file safely</a>

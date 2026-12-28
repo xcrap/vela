@@ -5,27 +5,33 @@ use super::*;
 pub(super) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)> {
     use Ty::*;
     let (symbol, args): (&str, &[Ty]) = match name {
-        "get" => ("vx_http_get", &[Str]),
-        "post" => ("vx_http_post", &[Str, Str]),
-        "serve" => ("vx_http_serve", &[U64, Str, U64]),
-        "encode" => ("vx_http_encode", &[Str]),
-        "encodeBytes" => ("vx_http_bytes", &[Bytes]),
-        "decodeInto" => ("vx_http_decode_into", &[Str, Bytes]),
-        "decode" => ("vx_http_decode", &[Str]),
-        "field" => ("vx_http_field", &[Str, Str, Str]),
-        "file" => ("vx_http_file", &[Str, Str, Str, Str]),
+        "fetchNative" => ("vx_http_fetch_native", &[Str, Str, Str, U64, U64, Words]),
+        "maxPathBytes" => return Some(("vx_http_max_path_bytes", &[], U64)),
+        "queueNative" => (
+            "vx_http_queue_native",
+            &[
+                Str, Str, Str, Str, Str, Str, Str, U64, Str, Str, U64, Str, Str, Str, Str, U64,
+                U64, U64, U64, U64, Words,
+            ],
+        ),
+        "queueBytesNative" => (
+            "vx_http_queue_bytes_native",
+            &[
+                Str, Str, Str, Bytes, Str, Str, U64, Str, Str, U64, Str, Str, Str, Str, U64, U64,
+                U64, U64, U64,
+            ],
+        ),
         "session" => ("vx_http_session", &[]),
         "clearCookies" => ("vx_http_clear_cookies", &[Str]),
         "closeSession" => ("vx_http_close_session", &[Str]),
-        "queue" => ("vx_http_queue", &[Str, Str, Str, Str, Str, Str, Str, Str]),
-        "wait" => ("vx_http_wait", &[Str]),
+        "waitNative" => ("vx_http_wait", &[Str]),
+        "binaryJob" => return Some(("vx_http_binary_job", &[Str], Bool)),
         "cancel" => ("vx_http_cancel", &[Str]),
         "poll" => ("vx_http_poll", &[Str, U64]),
         "streamHead" => ("vx_http_stream_head", &[Str]),
-        "readChunk" => ("vx_http_read_chunk", &[Str]),
-        "statusCode" => return Some(("vx_http_status_code", &[Str], U64)),
-        "responseHeaders" => return Some(("vx_http_response_headers", &[Str], Str)),
-        "responseBody" => return Some(("vx_http_response_body", &[Str], Str)),
+        "readChunkBytes" => {
+            return Some(("vx_http_read_chunk_bytes", &[Str], Checked(Box::new(Blob))))
+        }
         "listenTls" => ("vx_http_listen_tls", &[Str, U64, Str, Str]),
         "listenConcurrent" => ("vx_http_listen_concurrent", &[Str, U64]),
         "protocol" => ("vx_http_protocol", &[Str]),
@@ -39,46 +45,31 @@ pub(super) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)>
         "headers" => ("vx_http_headers", &[Str]),
         "header" => ("vx_http_header", &[Str, Str]),
         "body" => ("vx_http_body", &[Str]),
-        "body64" => ("vx_http_body64", &[Str]),
         "respond" => ("vx_http_respond", &[Str, U64, Str, Str]),
-        "respond64" => ("vx_http_respond64", &[Str, U64, Str, Str]),
         "start" => ("vx_http_start", &[Str, U64, Str]),
-        "chunk64" => ("vx_http_chunk64", &[Str, Str]),
         "chunk" => ("vx_http_chunk", &[Str, Str]),
         "finish" => ("vx_http_finish", &[Str]),
         "shutdown" => ("vx_http_shutdown", &[Str]),
-        "wsConnect" => ("vx_http_ws_connect", &[Str, Str, U64]),
-        "wsUpgrade" => ("vx_http_ws_upgrade", &[Str, U64]),
         "wsSend" => ("vx_http_ws_send", &[Str, Str]),
-        "wsSendBinary" => ("vx_http_ws_send_binary", &[Str, Str]),
-        "wsRead" => ("vx_http_ws_read", &[Str]),
         "wsBinary" => ("vx_http_ws_binary", &[Str]),
         "wsPing" => ("vx_http_ws_ping", &[Str, Str]),
         "wsClose" => ("vx_http_ws_close", &[Str, U64, Str]),
         "readInto" => return Some(("vx_http_read_into", &[Str, Bytes], Checked(Box::new(U64)))),
         "waitInto" => ("vx_http_wait_into", &[Str, Bytes]),
         "supportsVersion" => return Some(("vx_http_supports_version", &[Str], Bool)),
-        "responseVersion" => return Some(("vx_http_response_version", &[Str], Str)),
         "waitBytes" => return Some(("vx_http_wait_bytes", &[Str], Checked(Box::new(Blob)))),
-        "queueBytes" => (
-            "vx_http_queue_bytes",
-            &[Str, Str, Str, Bytes, Str, Str, Str],
-        ),
         "jobHead" => ("vx_http_job_head", &[Str]),
-        "configure" => ("vx_http_configure", &[Str, Str, Str]),
+        "configureNative" => ("vx_http_configure", &[Str, Str, Str, U64]),
         "bodyChunk" => return Some(("vx_http_body_chunk", &[Str], Checked(Box::new(Blob)))),
         "bodyBytes" => return Some(("vx_http_body_bytes", &[Str], Checked(Box::new(Blob)))),
         "respondBytes" => ("vx_http_respond_bytes", &[Str, U64, Str, Bytes]),
         "chunkBytes" => ("vx_http_chunk_bytes", &[Str, Bytes]),
         "peer" => ("vx_http_peer", &[Str]),
         "metrics" => ("vx_http_metrics", &[Str]),
-        "clockMillis" => return Some(("vx_http_clock_millis", &[], U64)),
         "headLength" => ("vx_http_head_length", &[Str, U64, Str, U64]),
         "openAsset" => ("vx_http_open_asset", &[Str]),
         "closeAsset" => ("vx_http_close_asset", &[Str]),
-        "assetSize" => return Some(("vx_http_asset_size", &[Str], Checked(Box::new(U64)))),
-        "assetTag" => ("vx_http_asset_tag", &[Str]),
-        "assetModified" => ("vx_http_asset_modified", &[Str]),
+        "assetInfo" => return Some(("vx_http_asset_info", &[Str, U64], Checked(Box::new(U64)))),
         "readAsset" => {
             return Some((
                 "vx_http_read_asset",
@@ -94,7 +85,7 @@ pub(super) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)>
                 Checked(Box::new(Blob)),
             ))
         }
-        "textBytes" => return Some(("vx_http_text_bytes", &[Str], Checked(Box::new(Blob)))),
+        "textBytes" => return Some(("vx_blob_from_text", &[Str], Checked(Box::new(Blob)))),
         "clientCertificate" => {
             return Some((
                 "vx_http_client_certificate",
@@ -102,7 +93,7 @@ pub(super) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)>
                 Checked(Box::new(Blob)),
             ))
         }
-        "bytesText" => ("vx_http_bytes_text", &[Bytes]),
+        "bytesText" => ("vx_blob_to_text", &[Bytes]),
         "trace" => ("vx_http_trace", &[Str]),
         "wsOpen" => ("vx_http_ws_open", &[Str, Str, U64, Str, Bool]),
         "wsAccept" => ("vx_http_ws_accept", &[Str, U64, Str, Bool]),
@@ -122,6 +113,77 @@ pub(super) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)>
 }
 
 impl Ctx<'_> {
+    // Bind only the bundled, checked protocol functions. Native code borrows
+    // buffers for one call and may retain the static function address. Pass
+    // the address explicitly so normal reachability and linking still apply.
+    fn http_policy(&mut self, p: Pos, name: &str, params: &[(bool, Ty)]) -> Res<Val> {
+        let target = if self.prefix == "http." {
+            E::Var(name.into())
+        } else {
+            E::Field("http".into(), name.into())
+        };
+        self.function_ref(&Expr(p, target), params, &Ty::U64)
+    }
+
+    pub(super) fn http_policies(&mut self, p: Pos, name: &str, words: &mut Vec<Val>) -> Res<()> {
+        use Ty::*;
+        const INPUT: (bool, Ty) = (false, Ty::Bytes);
+        const WORD: (bool, Ty) = (false, Ty::U64);
+        match name {
+            "http.accept" | "http.acceptFor" => {
+                words.push(self.http_policy(p, "directPolicy", &[INPUT, (true, Words), WORD])?);
+                words.push(self.http_policy(
+                    p,
+                    "directWrite",
+                    &[INPUT, (true, Bytes), (false, Words), WORD],
+                )?);
+            }
+            "http.wsOpen" | "http.wsAccept" => {
+                words.push(self.http_policy(
+                    p,
+                    "wsWireHandshake",
+                    &[INPUT, INPUT, INPUT, (true, Bytes)],
+                )?);
+                words.push(self.http_policy(
+                    p,
+                    "wsWireParse",
+                    &[INPUT, (true, Words), WORD, WORD, WORD],
+                )?);
+                words.push(self.http_policy(
+                    p,
+                    "wsWireWrite",
+                    &[(true, Bytes), WORD, WORD, WORD, WORD, WORD],
+                )?);
+            }
+            "http.fetchNative"
+            | "http.configureNative"
+            | "http.waitNative"
+            | "http.binaryJob"
+            | "http.assetInfo"
+            | "http.maxPathBytes"
+            | "http.queueNative"
+            | "http.queueBytesNative"
+                if self.prefix != "http." =>
+            {
+                return err(p, "unknown_function", "internal HTTP adapter");
+            }
+            "http.queueNative" | "http.queueBytesNative" => {
+                words.push(self.http_policy(
+                    p,
+                    "transferDecision",
+                    &[(false, Str), WORD, WORD, WORD, WORD],
+                )?);
+                words.push(self.function_ref(
+                    &Expr(p, E::Var("resumeDecision".into())),
+                    &[(false, Str), WORD, (false, Str), WORD],
+                    &Checked(Box::new(U64)),
+                )?);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     // Only named, checked Vela functions cross this callback boundary.
     // No captured environment or borrowed argument survives the caller.
     pub(super) fn http_handler(
@@ -135,7 +197,7 @@ impl Ctx<'_> {
                 "http.run",
                 [(false, server), (false, workers), (false, limit), (false, callback)],
             ) => (
-                "vx_http_run",
+                "vx_http_run_policy",
                 callback,
                 vec![
                     self.value(server, Ty::Str)?,
@@ -161,6 +223,18 @@ impl Ctx<'_> {
                 message: expected.into(),
             })?;
         words.push(handler);
+        if name == "http.run" {
+            words.push(self.http_policy(
+                p,
+                "streamPolicy",
+                &[
+                    (false, Ty::Bytes),
+                    (false, Ty::Bytes),
+                    (true, Ty::Words),
+                    (false, Ty::U64),
+                ],
+            )?);
+        }
         let r = self.reg();
         let second = self.reg();
         self.code
