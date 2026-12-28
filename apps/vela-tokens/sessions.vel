@@ -2,78 +2,88 @@ import usage
 import json
 import gemini
 
-fn claude(line: string, mut seen: dict, mut groups: dict, mut totals: dict) {
-    if usage.label(line, "type") != "assistant" { return }
-    message = usage.field(line, "message")
-    doc = usage.field(message, "usage")
-    if doc == "" || doc == "null" { return }
-    creation = usage.field(doc, "cache_creation")
-    hour = usage.count(creation, "ephemeral_1h_input_tokens")
-    write = usage.count(doc, "cache_creation_input_tokens")
-    if write == usage.invalid() || hour == usage.invalid() { return }
-    if write == 0 {
-        short = usage.count(creation, "ephemeral_5m_input_tokens")
-        if short == usage.invalid() { return }
-        write = short + hour
+// Keep offsets into the source line. Nested fields never require a copy of
+// the enclosing message, which can include a long transcript or tool result.
+fn claude(line: string, mut fields: dict, mut seen: dict) -> usage.Event {
+    if usage.labelAt(line, fields["type"]) != "assistant" { return usage.empty() }
+    start = fields["message"]
+    requestId = fields["requestId"]
+    if start == 0 || json.project(line, start, mut fields) == 0 { return usage.empty() }
+    model = fields["model"]
+    identifier = fields["id"]
+    start = fields["usage"]
+    if start == 0 || json.project(line, start, mut fields) == 0 { return usage.empty() }
+    write = usage.countAt(line, fields["cache_creation_input_tokens"])
+    if write == usage.invalid() { return usage.empty() }
+    input = usage.countAt(line, fields["input_tokens"])
+    output = usage.countAt(line, fields["output_tokens"])
+    cached = usage.countAt(line, fields["cache_read_input_tokens"])
+    creation = fields["cache_creation"]
+    hour = 0
+    if creation != 0 && json.project(line, creation, mut fields) != 0 {
+        hour = usage.countAt(line, fields["ephemeral_1h_input_tokens"])
+        if hour == usage.invalid() { return usage.empty() }
+        if write == 0 {
+            short = usage.countAt(line, fields["ephemeral_5m_input_tokens"])
+            if short == usage.invalid() { return usage.empty() }
+            write = short + hour
+        }
     }
-    if hour > write { return }
-    n = usage.Counts(usage.count(doc, "input_tokens"), usage.count(doc, "output_tokens"),
-        usage.count(doc, "cache_read_input_tokens"), write - hour, hour)
-    if !usage.valid(n) || usage.size(n) == 0 { return }
-    group = "claude " + usage.model(usage.label(message, "model"))
-    id = usage.label(message, "id")
-    request = usage.label(line, "requestId")
+    if hour > write { return usage.empty() }
+    n = usage.Counts(input, output, cached, write - hour, hour)
+    if !usage.valid(n) || usage.size(n) == 0 { return usage.empty() }
+    id = usage.labelAt(line, identifier)
+    request = usage.labelAt(line, requestId)
+    messages = 1
     if id != "" || request != "" {
         key = "claude " + json.quote(id) + json.quote(request)
         n = usage.observe(mut seen, key, n)
-        if usage.size(n) == 0 { return }
-        if !hasKey(seen, key) {
-            totals[group] = totals[group] + 1
-            seen[key] = 1
-        }
-    } else {
-        totals[group] = totals[group] + 1
+        if usage.size(n) == 0 { return usage.empty() }
+        if hasKey(seen, key) { messages = 0 }
+        else { seen[key] = 1 }
     }
-    usage.record(mut groups, mut totals, group, n)
+    return usage.event("claude " + usage.model(usage.labelAt(line, model)), messages, n)
 }
 
 // Codex includes cached input in input_tokens and reasoning in output_tokens.
-fn codexCounts(doc: string) -> usage.Counts {
-    input = usage.count(doc, "input_tokens")
-    cached = usage.count(doc, "cached_input_tokens")
+fn codexCounts(doc: string, start: u64, mut fields: dict) -> usage.Counts {
+    if start == 0 || json.project(doc, start, mut fields) == 0 { return usage.Counts(0, 0, 0, 0, 0) }
+    input = usage.countAt(doc, fields["input_tokens"])
+    cached = usage.countAt(doc, fields["cached_input_tokens"])
     if cached > input || input == usage.invalid() { input = usage.invalid() }
     else { input = input - cached }
-    return usage.Counts(input, usage.count(doc, "output_tokens"), cached, 0, 0)
+    return usage.Counts(input, usage.countAt(doc, fields["output_tokens"]), cached, 0, 0)
 }
 
-fn codex(line: string, session: string, model: string, payload: string,
-        mut seen: dict, mut groups: dict, mut totals: dict) {
-    if usage.label(payload, "type") != "token_count" { return }
-    info = usage.field(payload, "info")
-    if info == "" || info == "null" { return }
-    name = usage.label(info, "model")
-    if name == "" { name = usage.label(payload, "model") }
-    if name == "" { name = model }
-    group = "codex " + usage.model(name)
-    cumulative = usage.field(info, "total_token_usage")
-    n = codexCounts(cumulative)
-    if !usage.valid(n) { return }
+fn codex(line: string, session: string, model: string, stamp: u64, mut payload: dict,
+        mut seen: dict) -> usage.Event {
+    if usage.labelAt(line, payload["type"]) != "token_count" { return usage.empty() }
+    fallback = payload["model"]
+    info = payload["info"]
+    if info == 0 || json.project(line, info, mut payload) == 0 { return usage.empty() }
+    selected = payload["model"]
+    cumulative = payload["total_token_usage"]
+    last = payload["last_token_usage"]
+    n = codexCounts(line, cumulative, mut payload)
+    if !usage.valid(n) { return usage.empty() }
     if usage.size(n) > 0 {
         // Repeated snapshots and copies in archived_sessions share this id.
         n = usage.observe(mut seen, session, n)
     } else {
-        n = codexCounts(usage.field(info, "last_token_usage"))
-        if !usage.valid(n) { return }
-        stamp = usage.label(line, "timestamp")
-        if stamp != "" {
-            key = session + " last " + stamp + " " + text(n.input) + " " + text(n.output) + " " + text(n.read)
-            if hasKey(seen, key) { return }
+        n = codexCounts(line, last, mut payload)
+        if !usage.valid(n) || usage.size(n) == 0 { return usage.empty() }
+        time = usage.labelAt(line, stamp)
+        if time != "" {
+            key = session + " last " + time + " " + text(n.input) + " " + text(n.output) + " " + text(n.read)
+            if hasKey(seen, key) { return usage.empty() }
             seen[key] = 1
         }
     }
-    if usage.size(n) == 0 { return }
-    totals[group] = totals[group] + 1
-    usage.record(mut groups, mut totals, group, n)
+    if usage.size(n) == 0 { return usage.empty() }
+    name = usage.labelAt(line, selected)
+    if name == "" { name = usage.labelAt(line, fallback) }
+    if name == "" { name = model }
+    return usage.event("codex " + usage.model(name), 1, n)
 }
 
 fn endLine(data: string, start: u64) -> u64 {
@@ -85,25 +95,35 @@ fn endLine(data: string, start: u64) -> u64 {
 fn scan(data: string, path: string, client: string, mut seen: dict, mut groups: dict, mut totals: dict) {
     session = "file " + path
     model = ""
+    fields = dict()
     pos = 0
     while pos < data.len {
         end = endLine(data, pos)
         line = usage.part(data, pos, end)
         pos = end + 1
         if client == "claude" {
-            if contains(line, "\"usage\"") { claude(line, mut seen, mut groups, mut totals) }
-        } else if contains(line, "\"token_count\"") || contains(line, "\"turn_context\"") ||
-                contains(line, "\"session_meta\"") {
-            kind = usage.label(line, "type")
-            payload = usage.field(line, "payload")
-            if kind == "session_meta" {
-                id = usage.label(payload, "id")
-                if id != "" { session = "codex " + json.quote(id) }
-                model = usage.label(payload, "model")
-            } else if kind == "turn_context" {
-                model = usage.label(payload, "model")
-            } else if kind == "event_msg" {
-                codex(line, session, model, payload, mut seen, mut groups, mut totals)
+            if contains(line, "\"usage\"") && usage.line(line, client, mut fields) {
+                row = claude(line, mut fields, mut seen)
+                usage.commit(row, row.group, mut groups, mut totals)
+            }
+        } else if (contains(line, "\"token_count\"") || contains(line, "\"turn_context\"") ||
+                contains(line, "\"session_meta\"")) && usage.line(line, client, mut fields) {
+            stamp = fields["timestamp"]
+            kind = usage.labelAt(line, fields["type"])
+            start = fields["payload"]
+            if start != 0 && json.project(line, start, mut fields) != 0 {
+                if kind == "session_meta" {
+                    id = usage.labelAt(line, fields["id"])
+                    if id != "" { session = "codex " + json.quote(id) }
+                    model = usage.labelAt(line, fields["model"])
+                } else if kind == "turn_context" {
+                    model = usage.labelAt(line, fields["model"])
+                } else if kind == "event_msg" {
+                    row = codex(line, session, model, stamp, mut fields, mut seen)
+                    usage.commit(row, row.group, mut groups, mut totals)
+                }
+            } else if kind == "turn_context" || kind == "session_meta" {
+                model = ""
             }
         }
     }

@@ -3,6 +3,7 @@ import usage
 import decimal
 import report
 import controls
+import calendar
 
 fn min(a: u64, b: u64) -> u64 {
     if a < b { return a }
@@ -23,27 +24,31 @@ fn repeat(s: string, count: u64) -> string {
 
 fn code(s: string) -> string { return terminal.escape() + "[" + s }
 fn reset() -> string { return code("0m") }
-fn dim() -> string { return code("38;5;245m") }
+fn dim() -> string { return code("22;38;5;248m") }
+fn faint() -> string { return code("22;38;5;240m") }
+fn highlight() -> string { return code("48;5;237;38;5;255m") }
 fn bold() -> string { return code("1m") }
 fn amber() -> string { return code("38;5;221m") }
-fn green() -> string { return code("38;5;114m") }
+fn green() -> string { return code("38;5;121m") }
 fn accent(ui: dict) -> string {
     if ui["palette"] == 1 { return "141" }
     if ui["palette"] == 2 { return "114" }
     if ui["palette"] == 3 { return "215" }
-    return "81"
+    return "111"
 }
 fn ink(ui: dict) -> string { return code("1;38;5;" + accent(ui) + "m") }
 fn selected(ui: dict) -> string { return code("1;38;5;16;48;5;" + accent(ui) + "m") }
 fn line(n: u64) -> string { return code(text(n) + ";1H") + reset() + code("2K") }
-fn rule(w: u64) -> string { return dim() + repeat("─", w) + reset() }
+fn rule(w: u64) -> string { return faint() + repeat("─", w) + reset() }
 
 fn fit(s: string, width: u64, right: bool) -> string {
     if s.len > width {
-        if width < 2 { return "" }
-        return usage.part(s, 0, width - 1) + "~"
+        if width == 0 { return "" }
+        return usage.part(s, 0, width - 1) + "…"
     }
-    return report.pad(s, width, right)
+    space = repeat(" ", width - s.len)
+    if right { return space + s }
+    return s + space
 }
 
 fn scaled(n: u64, scale: u64, unit: string) -> string {
@@ -87,36 +92,88 @@ fn share(value: u64, total: u64, width: u64) -> u64 {
 
 fn tabs(ui: dict) -> string {
     w = ui["width"]
-    labels = " "
-    span = min(10, (w - 6) / 10)
-    if w >= 85 { span = 10 }
+    numbers = w >= 105
+    compact = w >= 77 && w < 85
+    gap = ""
+    if w >= 123 || (w >= 103 && !numbers) { gap = "  " }
+    labels = stringVector()
     first = 0
-    if ui["tab"] >= span { first = ui["tab"] - span + 1 }
-    if first > 0 { labels = labels + dim() + "‹ " + reset() }
-    for i in first..first + span {
-        title = controls.tab(i)
-        if ui["tab"] == i {
-            labels = labels + selected(ui) + " " + title + " " + reset()
-        } else { labels = labels + " " + title + " " }
+    count = 10
+    if w < 77 {
+        count = (w - 6) / 9
+        if ui["tab"] > count / 2 { first = min(10 - count, ui["tab"] - count / 2) }
     }
-    if first + span < 10 { labels = labels + dim() + " ›" + reset() }
-    return labels
+    if first > 0 { push(mut labels, dim() + "‹") }
+    else if compact { push(mut labels, "  ") }
+    else { push(mut labels, " ") }
+    for i in first..first + count {
+        title = controls.tab(i)
+        if numbers { title = text((i + 1) % 10) + " " + title }
+        if !compact { title = " " + title + " " }
+        if i == ui["tab"] { push(mut labels, selected(ui) + title + reset()) }
+        else { push(mut labels, dim() + title + reset()) }
+        if compact { push(mut labels, " ") }
+        else if i + 1 < first + count { push(mut labels, gap) }
+    }
+    if first + count < 10 { push(mut labels, dim() + "›") }
+    return joinText(labels, "")
+}
+
+fn masthead(ui: dict) -> string {
+    w = ui["width"]
+    mode = "OFFLINE"
+    shade = green()
+    if ui["loading"] != 0 {
+        mode = "SCANNING"
+        shade = amber()
+    } else if ui["auto"] == 1 { mode = "AUTO 60s" }
+    range = calendar.rangeName(ui)
+    if w >= 66 {
+        count = 0
+        for i in 0..4 {
+            if ui[controls.client(i)] == 1 { count = count + 1 }
+        }
+        noun = " sources"
+        if count == 1 { noun = " source" }
+        range = text(count) + noun + "  /  " + range
+    }
+    brand = "  " + ink(ui) + "◢ VELA " + reset() + bold() + "TOKENS" + reset()
+    return line(1) + brand + repeat(" ", w - 23 - range.len - mode.len) +
+        dim() + range + "    " + shade + "● " + reset() + mode + "  "
+}
+
+// Keep the estimate and exact counts visible before adding optional metrics.
+fn summary(ui: dict, stats: dict) -> string {
+    w = ui["width"]
+    costText = cost(stats, "")
+    shade = green()
+    if stats["?"] != 0 && stats["+"] == 0 { shade = amber() }
+    tokens = report.grouped(stats["tokens"]) + " tokens"
+    if costText.len + tokens.len + 17 > w { tokens = number(stats["tokens"]) + " tokens" }
+    split = faint() + "  │  " + reset()
+    lineText = "  " + bold() + shade + costText + dim() + " USD" + reset() + split +
+        ink(ui) + tokens + reset()
+    used = costText.len + tokens.len + 11
+    messages = report.grouped(stats["messages"]) + " messages"
+    if stats["messages"] == 1 { messages = "1 message" }
+    if used + messages.len + 7 <= w {
+        lineText = lineText + split + bold() + messages + reset()
+        used = used + messages.len + 5
+    }
+    models = text(stats["models"]) + " models"
+    if stats["models"] == 1 { models = "1 model" }
+    if used + models.len + 7 <= w {
+        lineText = lineText + split + models
+        used = used + models.len + 5
+    }
+    hit = share(stats["read"], stats["input"] + stats["read"], 1000)
+    hits = text(hit / 10) + "." + text(hit % 10) + "% cached"
+    if used + hits.len + 7 <= w { lineText = lineText + split + green() + hits }
+    return lineText + reset()
 }
 
 fn header(ui: dict, stats: dict) -> string {
-    w = ui["width"]
-    right = "OFFLINE"
-    if ui["loading"] != 0 { right = "SCANNING" }
-    if ui["auto"] == 1 { right = right + "  /  AUTO" }
-    head = line(1) + ink(ui) + "  VELA " + reset() + bold() + "TOKENS  " +
-        dim() + repeat("─", w - right.len - 19) + " " + right + reset()
-    money = cost(stats, "")
-    summary = ink(ui) + number(stats["tokens"]) + reset() + " tokens"
-    if w >= 70 {
-        summary = ink(ui) + report.grouped(stats["tokens"]) + reset() + " tokens" +
-            dim() + "   /   " + reset() + report.grouped(stats["messages"]) + " messages"
-    }
-    if w >= 92 { summary = summary + dim() + "   /   " + reset() + text(stats["models"]) + " models" }
-    return head + line(2) + tabs(ui) + line(3) + rule(w) + line(4) + "  " +
-        bold() + green() + money + reset() + dim() + "   /   " + reset() + summary
+    border = rule(ui["width"] - 4)
+    return masthead(ui) + line(2) + tabs(ui) + line(3) + "  " + border +
+        line(4) + summary(ui, stats) + line(5) + "  " + border
 }

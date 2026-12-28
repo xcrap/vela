@@ -88,6 +88,35 @@ class LocalReport(unittest.TestCase):
                          ("claude", "test-sonnet", 3))
         self.assertIn("unpriced", self.run_report().lower())
 
+    def test_counter_offsets_require_complete_unsigned_integers(self):
+        def row(raw):
+            return ('{"type":"assistant","message":{"model":"demo","usage":{"input_tokens":' +
+                    raw + ',"output_tokens":1}}}')
+
+        valid = [row("999999999999999999"), row("null"), row("0")]
+        invalid = [row(value) for value in ("1000000000000000000", "9999999999999999999999",
+                                            "-0", "2.0", "4e2", "3E-2", "true", '"7"', "[]", "{}")]
+        write(self.project, "\r\n".join(valid + invalid))
+        entry, = self.report()["entries"]
+        self.assertEqual((entry["input"], entry["output"], entry["messageCount"]),
+                         (999999999999999999, 3, 3))
+
+    def test_reused_projection_clears_missing_fields_and_rejects_junk(self):
+        start = lines(dict(type="session_meta", payload=dict(model="alpha")),
+                      codex((10, 4, 2)))
+        stale = '{"type":"event_msg","unrelated":"token_count"}'
+        malformed = lines(codex((900, 0, 3))) + " extra"
+        next_event = lines(codex((20, 8, 4)))
+        write(self.active, "\n".join([start, stale, malformed, next_event]))
+        record = ('{"type":"assistant","message":{"model":"ignored","model":"beta",'
+                  '"content":"' + SECRET * 1024 + '","usage":{"input_tokens":150,'
+                  '"input\\u005ftokens":3,"output_tokens":2}}}')
+        write(self.project, record + '\n{"type":"assistant","other":"usage"}')
+        report = self.report()
+        self.assertEqual((report["messageCount"], report["totalTokens"]), (3, 29))
+        self.assertEqual([(row["model"], row["input"]) for row in report["entries"]],
+                         [("alpha", 12), ("beta", 3)])
+
     def test_stable_group_order(self):
         messages = []
         for i in range(103):

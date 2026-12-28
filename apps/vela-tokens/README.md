@@ -17,7 +17,11 @@ Use `--light` or `models` for a one-shot table and `--json` for scripts. Redirec
 
 ## Using the dashboard
 
-Overview shows activity by day and the leading models. Usage groups local consumption by client. It cannot show subscription limits or remaining account balances. Explore Models, Daily, Hourly, Monthly, Sessions, Projects, Stats and Agents with the keyboard. Stats includes an hourly chart and, in taller terminals, a 52-week activity calendar.
+Overview shows daily activity and ranks models by estimated USD. The share column compares each model with the known subtotal. If all rates are missing, the default ranking uses tokens. Press `t` to rank by token count and see token shares. Short histories show individual days and an hourly chart when space allows.
+
+In Daily, Hourly and Monthly, volume bars compare token counts against the busiest row in the current selection. When the table fits, a strip beneath it breaks down input, output, cache reads and cache writes for the selected row. Use ↑ and ↓ to compare periods. Narrow terminals abbreviate Codex, Claude, Gemini and OpenCode as `CX`, `CL`, `GM` and `OC`.
+
+Usage groups local consumption by client. It cannot show subscription limits or remaining account balances. Explore Models, Daily, Hourly, Monthly, Sessions, Projects, Stats and Agents with the keyboard. Stats includes an hourly chart and a 52-week activity calendar at 80×24 and larger.
 
 | Key | Action |
 | --- | --- |
@@ -35,6 +39,8 @@ The dollar estimate appears first and updates during the scan. A `*` marks a sub
 Times use the local time zone. Project labels use directory names and sessions use short pseudonyms. Missing metadata appears as unknown. OpenCode groups by model and local hour when timestamps are available. It provides no individual sessions or projects to this report. Date filters exclude undated records.
 
 The dashboard saves completed hourly summaries for Codex, Claude and Gemini in `$HOME/.cache/vela-tokens/` with mode `0600`. These contain counts, model, project and agent labels, and session pseudonyms. They exclude prompts and transcripts. A change to the set of files or their metadata invalidates that client's summary. Refresh also reloads prices and queries OpenCode again. Use `--no-cache` to bypass summary reads and writes. The plain table and JSON modes always read the source files directly.
+
+Once a scan finishes, moving the cursor, opening details, resizing or changing colors reuses the current totals and row order. Sorting reorders the current rows. Switching views or editing the filters rebuilds groups from the hourly data in memory. Refresh checks the files again.
 
 The launcher builds the native executable on first use. To build it separately on Apple Silicon, run `sh apps/vela-tokens/local/build.sh` and copy `.build/vela-tokens`. Vela implements the dashboard and reporting logic. The build links small C adapters for terminal input, streaming files and private cache storage. The executable runs without Python, Tokscale or the Vela compiler. For a batch-only build, use `./vela build apps/vela-tokens/report.vel -o .build/tokens`.
 

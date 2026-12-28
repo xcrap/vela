@@ -2,6 +2,7 @@
 // Hourly writes are a subset of cache creation in Claude's logs.
 import json
 import decimal
+import scan
 
 struct Counts {
     input: u64
@@ -31,6 +32,28 @@ fn field(doc: string, key: string) -> string {
 fn label(doc: string, key: string) -> string {
     item = json.getString(doc, key)
     return item.value
+}
+
+// Offsets belong to a record already validated by json.project or json.object.
+// A zero field offset is absent. JSON null also denotes a missing counter.
+fn labelAt(doc: string, offset: u64) -> string {
+    if offset == 0 || offset >= doc.len || doc[offset] != '"' { return "" }
+    item = json.stringAt(doc, offset)
+    return item.value
+}
+
+fn countAt(doc: string, offset: u64) -> u64 {
+    if offset == 0 { return 0 }
+    if offset >= doc.len { return invalid() }
+    if doc[offset] == 'n' { return 0 }
+    if !json.digit(doc[offset]) { return invalid() }
+    number = scan.integer(doc, offset)
+    if number.end == offset || number.end - offset > 18 { return invalid() }
+    if number.end < doc.len {
+        tail = doc[number.end]
+        if tail == '.' || tail == 'e' || tail == 'E' { return invalid() }
+    }
+    return u64(number.value)
 }
 
 // Never echo an arbitrary piece of a transcript or terminal control sequence.
@@ -75,13 +98,41 @@ fn size(n: Counts) -> u64 {
     return add(add(n.input, n.output), add(n.read, add(n.write, n.hour)))
 }
 
+fn accumulate(mut totals: dict, key: string, amount: u64) {
+    totals[key] = add(totals[key], amount)
+}
+
 fn record(mut groups: dict, mut totals: dict, key: string, n: Counts) {
-    groups[key] = add(groups[key], size(n))
-    totals[key + " input"] = add(totals[key + " input"], n.input)
-    totals[key + " output"] = add(totals[key + " output"], n.output)
-    totals[key + " read"] = add(totals[key + " read"], n.read)
-    totals[key + " write"] = add(totals[key + " write"], n.write)
-    totals[key + " hour"] = add(totals[key + " hour"], n.hour)
+    accumulate(mut groups, key, size(n))
+    if n.input != 0 { accumulate(mut totals, key + " input", n.input) }
+    if n.output != 0 { accumulate(mut totals, key + " output", n.output) }
+    if n.read != 0 { accumulate(mut totals, key + " read", n.read) }
+    if n.write != 0 { accumulate(mut totals, key + " write", n.write) }
+    if n.hour != 0 { accumulate(mut totals, key + " hour", n.hour) }
+}
+
+// Each client emits at most one increment per input record. A streamed update
+// can add tokens without adding a message. The empty group means no change.
+struct Event {
+    group: string
+    messages: u64
+    input: u64
+    output: u64
+    read: u64
+    write: u64
+    hour: u64
+}
+
+fn empty() -> Event { return Event("", 0, 0, 0, 0, 0, 0) }
+
+fn event(group: string, messages: u64, n: Counts) -> Event {
+    return Event(group, messages, n.input, n.output, n.read, n.write, n.hour)
+}
+
+fn commit(row: Event, key: string, mut groups: dict, mut totals: dict) {
+    if row.group == "" { return }
+    accumulate(mut totals, key, row.messages)
+    record(mut groups, mut totals, key, Counts(row.input, row.output, row.read, row.write, row.hour))
 }
 
 fn counts(totals: dict, key: string) -> Counts {
@@ -99,7 +150,62 @@ fn increase(mut seen: dict, key: string, current: u64) -> u64 {
 }
 
 fn observe(mut seen: dict, key: string, n: Counts) -> Counts {
-    return Counts(increase(mut seen, key + " i", n.input), increase(mut seen, key + " o", n.output),
-        increase(mut seen, key + " r", n.read), increase(mut seen, key + " w", n.write),
-        increase(mut seen, key + " h", n.hour))
+    change = n
+    if n.input > 0 { change.input = increase(mut seen, key + " i", n.input) }
+    if n.output > 0 { change.output = increase(mut seen, key + " o", n.output) }
+    if n.read > 0 { change.read = increase(mut seen, key + " r", n.read) }
+    if n.write > 0 { change.write = increase(mut seen, key + " w", n.write) }
+    if n.hour > 0 { change.hour = increase(mut seen, key + " h", n.hour) }
+    return change
+}
+
+// A single projection is shared by all levels of one client's records.
+// json.project validates the object and resets absent keys to zero. Save
+// any offsets needed from a parent before descending into a child object.
+fn columns(client: string, mut fields: dict) {
+    fields["type"] = 0
+    fields["timestamp"] = 0
+    fields["id"] = 0
+    fields["model"] = 0
+    if client == "gemini" {
+        fields["tokens"] = 0
+        fields["input"] = 0
+        fields["output"] = 0
+        fields["cached"] = 0
+        fields["thoughts"] = 0
+        fields["tool"] = 0
+        return
+    }
+    fields["cwd"] = 0
+    fields["input_tokens"] = 0
+    fields["output_tokens"] = 0
+    if client == "codex" {
+        fields["payload"] = 0
+        fields["info"] = 0
+        fields["total_token_usage"] = 0
+        fields["last_token_usage"] = 0
+        fields["cached_input_tokens"] = 0
+    } else {
+        fields["message"] = 0
+        fields["requestId"] = 0
+        fields["sessionId"] = 0
+        fields["agentType"] = 0
+        fields["agentId"] = 0
+        fields["usage"] = 0
+        fields["cache_read_input_tokens"] = 0
+        fields["cache_creation_input_tokens"] = 0
+        fields["cache_creation"] = 0
+        fields["ephemeral_1h_input_tokens"] = 0
+        fields["ephemeral_5m_input_tokens"] = 0
+    }
+}
+
+fn project(doc: string, start: u64, client: string, mut fields: dict) -> u64 {
+    if fields.len == 0 { columns(client, mut fields) }
+    return json.project(doc, start, mut fields)
+}
+
+fn line(doc: string, client: string, mut fields: dict) -> bool {
+    end = project(doc, 0, client, mut fields)
+    return end != 0 && json.skip(doc, end) == doc.len
 }

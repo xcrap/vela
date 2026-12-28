@@ -1,8 +1,6 @@
 // Store only completed hourly rollups. A refresh always resolves prices anew.
-import sessions
 import usage
 import json
-import rollup
 
 extern fn cacheOpen(root: string, client: string) -> u64
 extern fn cacheInclude(path: string) -> u64
@@ -34,43 +32,72 @@ fn save(first: u64, facts: dict, data: dict) {
     cacheClose()
 }
 
+// Check the structural parts of the cache key in place. The hour is
+// subsequently sliced by byte offset and all labels are rendered on a TTY.
 fn safe(key: string, client: string) -> bool {
-    if key.len > 640 || json.wordEnd(key, 0, client + " ") == 0 { return false }
+    if key.len > 640 || key.len <= client.len || key[client.len] != ' ' ||
+            json.wordEnd(key, 0, client) == 0 { return false }
     separators = 0
-    for ch in key {
+    start = client.len + 1
+    for i in start..key.len {
+        ch = key[i]
         if ch < 32 || ch >= 127 { return false }
-        if ch == '|' { separators = separators + 1 }
+        if ch == '|' {
+            if i == start { return false }
+            if separators == 1 && i - start != 16 {
+                if json.wordEnd(key, start, "Unknown") != i { return false }
+            }
+            separators = separators + 1
+            start = i + 1
+        }
     }
-    if separators != 4 { return false }
-    b = rollup.decode(key)
-    hour = b.hour
-    return hour == "Unknown" || hour.len == 16
+    return separators == 4 && start < key.len
+}
+
+// The projection keeps its insertion order regardless of the order of the
+// input fields. Stage only one interned key and six words per hourly bucket.
+fn stage(doc: string, client: string, mut keys: dict, mut counts: vector) -> bool {
+    fields = dict(7)
+    fields["key"] = 0
+    fields["n"] = 0
+    fields["i"] = 0
+    fields["o"] = 0
+    fields["r"] = 0
+    fields["w"] = 0
+    fields["h"] = 0
+    i = 0
+    while i < doc.len {
+        end = json.project(doc, i, mut fields)
+        if end == 0 || (end < doc.len && doc[end] != 10) { return false }
+        key = usage.labelAt(doc, valueAt(fields, 0))
+        if !safe(key, client) { return false }
+        next = keys.len
+        if internKey(mut keys, key) != next { return false }
+        for j in 1..7 {
+            offset = valueAt(fields, j)
+            if offset == 0 || doc[offset] == 'n' { return false }
+            amount = usage.countAt(doc, offset)
+            if amount == usage.invalid() { return false }
+            push(mut counts, amount)
+        }
+        i = end + 1
+    }
+    return keys.len > 0
 }
 
 fn restore(client: string, mut facts: dict, mut data: dict) -> bool {
-    doc = cacheFetch()
-    if doc == "" { return false }
-    // Stage records first, so an invalid snapshot cannot leak partial totals.
-    rows = dict()
-    sums = dict()
-    i = 0
-    while i < doc.len {
-        end = sessions.endLine(doc, i)
-        line = usage.part(doc, i, end)
-        key = usage.label(line, "key")
-        if !safe(key, client) || hasKey(rows, key) { return false }
-        n = usage.Counts(usage.count(line, "i"), usage.count(line, "o"), usage.count(line, "r"),
-            usage.count(line, "w"), usage.count(line, "h"))
-        messages = usage.count(line, "n")
-        if !usage.valid(n) || messages == usage.invalid() { return false }
-        usage.record(mut rows, mut sums, key, n)
-        sums[key] = messages
-        i = end + 1
-    }
-    for j in 0..rows.len {
-        key = keyAt(rows, j)
-        usage.record(mut facts, mut data, key, usage.counts(sums, key))
-        data[key] = sums[key]
+    keys = dict()
+    counts = vector()
+    // Release the snapshot document before filling the permanent totals.
+    // No records are published when the last line or any counter is invalid.
+    if !stage(cacheFetch(), client, mut keys, mut counts) { return false }
+    for i in 0..keys.len {
+        key = keyAt(keys, i)
+        base = 6 * i
+        n = usage.Counts(counts[base + 1], counts[base + 2], counts[base + 3],
+            counts[base + 4], counts[base + 5])
+        usage.record(mut facts, mut data, key, n)
+        data[key] = counts[base]
     }
     cacheClose()
     return true

@@ -40,55 +40,60 @@ fn context(path: string, client: string) -> Context {
     return Context("file " + path, "", label)
 }
 
-fn record(key: string, groups: dict, totals: dict, mut facts: dict, mut data: dict) {
-    for i in 0..groups.len {
-        group = keyAt(groups, i)
-        bucket = group + "|" + key
-        usage.record(mut facts, mut data, bucket, usage.counts(totals, group))
-        data[bucket] = usage.add(data[bucket], totals[group])
-    }
+fn record(doc: string, row: usage.Event, stamp: u64, ctx: Context, agent: string,
+        mut facts: dict, mut data: dict) {
+    if row.group == "" { return }
+    hour = terminal.dateHour(usage.labelAt(doc, stamp))
+    bucket = row.group + "|" + hour + "|" + ctx.project + "|" + terminal.shortId(ctx.id) + "|" + agent
+    usage.commit(row, bucket, mut facts, mut data)
 }
 
 fn accept(line: string, client: string, context: Context, mut seen: dict,
-        mut facts: dict, mut data: dict) -> Context {
+        mut facts: dict, mut data: dict, mut fields: dict) -> Context {
+    if !usage.line(line, client, mut fields) { return context }
     ctx = context
-    groups = dict()
-    totals = dict()
+    stamp = fields["timestamp"]
+    row = usage.empty()
     agent = client
     if client == "codex" {
-        kind = usage.label(line, "type")
-        payload = usage.field(line, "payload")
-        if kind == "session_meta" {
-            id = usage.label(payload, "id")
-            if id != "" { ctx.id = "codex " + json.quote(id) }
-            ctx.model = usage.label(payload, "model")
-            ctx.project = name(usage.label(payload, "cwd"))
-        } else if kind == "turn_context" {
-            ctx.model = usage.label(payload, "model")
-            dir = usage.label(payload, "cwd")
-            if dir != "" { ctx.project = name(dir) }
-        } else if kind == "event_msg" {
-            sessions.codex(line, ctx.id, ctx.model, payload, mut seen, mut groups, mut totals)
+        kind = usage.labelAt(line, fields["type"])
+        start = fields["payload"]
+        if start != 0 && json.project(line, start, mut fields) != 0 {
+            if kind == "session_meta" {
+                id = usage.labelAt(line, fields["id"])
+                if id != "" { ctx.id = "codex " + json.quote(id) }
+                ctx.model = usage.labelAt(line, fields["model"])
+                ctx.project = name(usage.labelAt(line, fields["cwd"]))
+            } else if kind == "turn_context" {
+                ctx.model = usage.labelAt(line, fields["model"])
+                dir = usage.labelAt(line, fields["cwd"])
+                if dir != "" { ctx.project = name(dir) }
+            } else if kind == "event_msg" {
+                row = sessions.codex(line, ctx.id, ctx.model, stamp, mut fields, mut seen)
+            }
+        } else if kind == "turn_context" || kind == "session_meta" {
+            ctx.model = ""
+            if kind == "session_meta" { ctx.project = "unknown" }
         }
     } else if client == "claude" {
-        sessions.claude(line, mut seen, mut groups, mut totals)
-        if groups.len > 0 {
-            id = usage.label(line, "sessionId")
+        sessionId = fields["sessionId"]
+        cwd = fields["cwd"]
+        agentType = fields["agentType"]
+        agentId = fields["agentId"]
+        row = sessions.claude(line, mut fields, mut seen)
+        if row.group != "" {
+            id = usage.labelAt(line, sessionId)
             if id != "" { ctx.id = id }
-            dir = usage.label(line, "cwd")
+            dir = usage.labelAt(line, cwd)
             if dir != "" { ctx.project = name(dir) }
-            kind = usage.label(line, "agentType")
+            kind = usage.labelAt(line, agentType)
             if kind != "" { agent = usage.model(kind) }
-            else if usage.label(line, "agentId") != "" { agent = "subagent" }
+            else if usage.labelAt(line, agentId) != "" { agent = "subagent" }
         }
     } else {
-        gemini.message(line, mut seen, mut groups, mut totals)
+        row = gemini.message(line, mut fields, mut seen)
     }
-    if groups.len > 0 {
-        hour = terminal.dateHour(usage.label(line, "timestamp"))
-        record(hour + "|" + ctx.project + "|" + terminal.shortId(ctx.id) + "|" + agent,
-            groups, totals, mut facts, mut data)
-    }
+    record(line, row, stamp, ctx, agent, mut facts, mut data)
     return ctx
 }
 
@@ -99,13 +104,22 @@ fn legacy(path: string, mut seen: dict, mut facts: dict, mut data: dict) {
         return
     }
     ctx = context(path, "gemini")
-    doc = usage.field(file.value, "messages")
-    if doc.len < 2 || doc[0] != '[' { return }
-    i = json.skip(doc, 1)
+    doc = file.value
+    i = gemini.first(doc)
+    if i == 0 { return }
+    fields = dict()
     while i < doc.len && doc[i] != ']' {
-        end = json.next(doc, i)
-        if end == 0 { return }
-        ctx = accept(usage.part(doc, i, end), "gemini", ctx, mut seen, mut facts, mut data)
+        end = 0
+        if doc[i] == '{' {
+            end = usage.project(doc, i, "gemini", mut fields)
+            if end == 0 { return }
+            stamp = fields["timestamp"]
+            row = gemini.message(doc, mut fields, mut seen)
+            record(doc, row, stamp, ctx, "gemini", mut facts, mut data)
+        } else {
+            end = json.next(doc, i)
+            if end == 0 { return }
+        }
         i = json.skip(doc, end)
         if i < doc.len && doc[i] == ',' { i = json.skip(doc, i + 1) }
     }

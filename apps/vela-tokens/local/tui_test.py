@@ -1,5 +1,6 @@
 """Drive the compiled, dependency-free dashboard on an actual pseudo-terminal."""
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -96,12 +97,13 @@ class Dashboard(unittest.TestCase):
         self.assertIn("298 tokens", overview)
         self.assertIn("Models by cost", overview)
         self.assertIn("Tokens per day", overview)
+        self.assertIn("Activity by local hour", overview)
         self.assertIn("Usage by client", self.frame(b"\t"))
         self.assertIn("Cache R", self.frame(b"\x1b[C"))
         self.assertIn("2026-04-02", self.frame(b"4"))
         self.assertIn("2026-04-02 16:00", self.frame(b"5"))
         self.assertIn("2026-03", self.frame(b"6"))
-        self.assertIn("Sessions date", self.frame(b"7"))
+        self.assertIn("Sessions   ·   by date ↓", self.frame(b"7"))
         self.assertIn("islands", self.frame(b"8"))
         activity = self.frame(b"9")
         self.assertIn("Peak hour", activity)
@@ -109,7 +111,7 @@ class Dashboard(unittest.TestCase):
         self.assertIn("Today", self.frame(b"w"))
         for key in ["7 days", "30 days", "365 days", "All time"]:
             self.assertIn(key, self.frame(b"w"))
-        self.assertIn("Agents cost", self.frame(b"0"))
+        self.assertIn("Agents   ·   by cost ↓", self.frame(b"0"))
         self.assertIn("Keyboard shortcuts", self.frame(b"?"))
         self.frame(b"\x1b")
         self.frame(b"3")
@@ -151,6 +153,52 @@ class Dashboard(unittest.TestCase):
             path.write_bytes(b"corrupt")
         self.start()
         self.assertIn("342 tokens", self.ready())
+        self.finish()
+
+    def test_duplicate_snapshot_row_is_never_partially_loaded(self):
+        self.start()
+        self.assertIn("298 tokens", self.ready())
+        self.finish()
+        path = self.cache / "codex.v1"
+        raw = path.read_bytes()
+        body = raw[72:] + raw[72:].splitlines(keepends=True)[0]
+        path.write_bytes(raw[:40] + hashlib.sha256(body).digest() + body)
+        self.start()
+        ready = self.ready()
+        self.assertIn("298 tokens", ready)
+        self.assertIn("1 cached", ready)
+        self.finish()
+
+    def test_navigation_reuses_rows_and_filter_changes_update_them(self):
+        self.resize(80, 24)
+        self.start()
+        self.assertIn("298 tokens", self.ready())
+        self.assertIn("Last 52 weeks", self.frame(b"9"))
+        self.assertIn("2026-04", self.frame(b"6"))
+        self.assertIn("Token mix   2026-03", self.frame(b"j"))
+        self.assertIn("Total tokens    158", self.frame(b"\r"))
+        self.frame(b"\x1b")
+        self.assertIn("Token mix   2026-04", self.frame(b"k"))
+        self.frame(b"/")
+        self.assertIn("260 tokens", self.frame(b"g"))
+        self.assertIn("298 tokens", self.frame(b"\x7f"))
+        self.frame(b"\x1b")
+        self.assertIn("298 tokens", self.frame(b"p"))
+        self.finish()
+
+    def test_layout_at_column_breakpoints(self):
+        self.start()
+        self.ready()
+        for w, h in [(46, 17), (64, 21), (77, 24), (78, 24), (80, 24), (85, 24),
+                     (100, 25), (104, 28), (105, 28), (120, 32)]:
+            self.resize(w, h)
+            for key in [b"1", b"3", b"6", b"9"]:
+                os.write(self.fd, key)
+                raw = self.until(b"q quit\x1b[0m").decode()
+                for row, body in re.findall(r"\x1b\[(\d+);1H(.*?)(?=\x1b\[\d+;1H|$)", raw, re.S):
+                    plain = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", body)
+                    self.assertLessEqual(int(row), h, (w, h, key))
+                    self.assertLessEqual(len(plain), w, (w, h, key, plain))
         self.finish()
 
     def test_tty_batch_and_redirected_output(self):
@@ -197,7 +245,7 @@ class Dashboard(unittest.TestCase):
             if "2026-03" in month:
                 break
         self.assertIn("Scanning codex", month)
-        self.assertIn("Month date", month)
+        self.assertIn("Monthly   ·   by date ↓", month)
         self.assertEqual(month.count("$1,750.00"), 2, month)
         self.assertNotIn("pending", month)
         self.finish()
@@ -214,6 +262,8 @@ class Dashboard(unittest.TestCase):
         monthly = self.frame(b"6")
         self.assertEqual(monthly.count("$1,750.00*"), 2, monthly)
         self.assertIn("* subtotal", monthly)
+        self.assertIn("Token mix", monthly)
+        self.assertIn("Volume", monthly)
         self.assertIn("Missing rate    codex demo-auto-review", self.frame(b"\r"))
         self.finish()
 

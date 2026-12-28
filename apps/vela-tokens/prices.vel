@@ -65,7 +65,7 @@ fn index(doc: string, prefix: string, base: u64, mut rates: dict) -> Result {
     json.index(doc, mut fields)?
     for i in 0..fields.len {
         key = keyAt(fields, i)
-        rates[prefix + key] = base + fields[key]
+        rates[prefix + key] = base + valueAt(fields, i)
     }
     return success(doc)
 }
@@ -86,22 +86,23 @@ fn prepare(root: string, path: string, mut rates: dict) -> Result {
         if doc[json.skip(doc, 0)] != 123 { return failure("expected a JSON object keyed by model") }
         return index(doc, "!1", 0, mut rates)
     }
-    cache = ".config/tokscale/cache"
-    config = usage.under(root, cache)
-    paths = files(root, cache)
-    if !paths.ok { return success("") }
-    list = "\n" + paths.value + "\n"
-    book = ""
+    // Check only these three paths. The same directory may contain many
+    // unrelated session files. files(root, relative) checks each parent.
+    books = stringVector(3)
+    offset = 0
     for i in 1..4 {
         file = "pricing-litellm.json"
         if i == 2 { file = "pricing-models-dev.json" }
         if i == 3 { file = "pricing-openrouter.json" }
-        location = config + "/" + file
-        if contains(list, "\n" + location + "\n") {
-            book = book + catalog(location, "!" + text(i), book.len, mut rates)
+        relative = ".config/tokscale/cache/" + file
+        location = files(root, relative)
+        if location.ok && location.value == usage.under(root, relative) {
+            doc = catalog(location.value, "!" + text(i), offset, mut rates)
+            offset = offset + doc.len
+            push(mut books, doc)
         }
     }
-    return success(book)
+    return success(joinText(books, ""))
 }
 
 fn resolve(book: string, group: string, mut rates: dict) {
@@ -177,7 +178,11 @@ fn estimate(prices: dict, model: string, n: usage.Counts) -> u64 {
 // Only use an OpenCode amount when every contributing record has a positive
 // amount, no exact price applies and the user hasn't overridden the catalog.
 fn cost(mut rates: dict, model: string, totals: dict, key: string) -> u64 {
-    value = estimate(rates, model, usage.counts(totals, key))
+    return quote(mut rates, model, usage.counts(totals, key), totals, key)
+}
+
+fn quote(mut rates: dict, model: string, n: usage.Counts, totals: dict, key: string) -> u64 {
+    value = estimate(rates, model, n)
     if value == usage.invalid() && rates["!custom"] == 0 && totals[key + " usd"] > 0 &&
             totals[key + " missing"] == 0 {
         rates["!recorded"] = 1

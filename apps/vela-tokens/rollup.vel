@@ -19,8 +19,9 @@ fn decode(key: string) -> Bucket {
     c = history.split(key, b + 1)
     d = history.split(key, c + 1)
     group = usage.part(key, 0, a)
-    model = prices.name(group)
-    return Bucket(group, usage.part(group, 0, group.len - model.len - 1),
+    client = 0
+    while client < a && key[client] != ' ' { client = client + 1 }
+    return Bucket(group, usage.part(key, 0, client),
         usage.part(key, a + 1, b), usage.part(key, b + 1, c),
         usage.part(key, c + 1, d), usage.part(key, d + 1, key.len))
 }
@@ -64,77 +65,103 @@ fn recorded(data: dict, key: string, mut totals: dict, group: string) {
     if data[key + " missing"] != 0 { totals[group + " missing"] = 1 }
 }
 
-fn collect(ui: dict, facts: dict, data: dict, book: string, mut rates: dict, mut rows: dict, mut stats: dict, mut days: dict) {
+// Intern a row/model pair once, then add all of its hourly counters by
+// position. The vector stores five token classes, messages and last activity.
+fn combine(mut values: vector, index: u64, n: usage.Counts, messages: u64, date: u64) {
+    base = index * 7
+    if base == values.len {
+        push(mut values, n.input)
+        push(mut values, n.output)
+        push(mut values, n.read)
+        push(mut values, n.write)
+        push(mut values, n.hour)
+        push(mut values, messages)
+        push(mut values, date)
+    } else {
+        values[base] = usage.add(values[base], n.input)
+        values[base + 1] = usage.add(values[base + 1], n.output)
+        values[base + 2] = usage.add(values[base + 2], n.read)
+        values[base + 3] = usage.add(values[base + 3], n.write)
+        values[base + 4] = usage.add(values[base + 4], n.hour)
+        values[base + 5] = usage.add(values[base + 5], messages)
+        if date > values[base + 6] { values[base + 6] = date }
+    }
+}
+
+fn activity(hour: string, date: u64, tokens: u64, calendarView: bool, mut days: dict, mut stats: dict) {
+    if date == 0 { return }
+    dateKey = day(hour)
+    days[dateKey] = usage.add(days[dateKey], tokens)
+    if calendarView {
+        stats["day" + text(calendar.serial(date / 10000))] = days[dateKey]
+        if days[dateKey] > stats["peak"] { stats["peak"] = days[dateKey] }
+        if date > stats["last"] { stats["last"] = date }
+    }
+    usage.accumulate(mut stats, "hour" + usage.part(hour, 11, 13), tokens)
+}
+
+fn collect(ui: dict, facts: dict, data: dict, book: string, mut rates: dict,
+        mut rows: dict, mut stats: dict, mut days: dict) {
     filter = controls.query(ui)
-    models = dict()
-    sums = dict()
+    tab = ui["tab"]
     parts = dict()
-    amounts = dict()
+    amounts = vector()
     sessions = dict()
+    recordedCosts = dict()
     for i in 0..facts.len {
         key = keyAt(facts, i)
         b = decode(key)
         name = label(b, ui)
         date = stamp(b.hour)
         if ui[b.client] == 1 && calendar.within(date, ui) && (filter == "" || contains(name, filter) || contains(b.group, filter)) {
-            n = usage.counts(data, key)
-            usage.record(mut rows, mut stats, name, n)
-            usage.record(mut models, mut sums, b.group, n)
-            if b.client == "opencode" { recorded(data, key, mut sums, b.group) }
-            stats["#" + name] = usage.add(stats["#" + name], data[key])
-            stats["messages"] = usage.add(stats["messages"], data[key])
-            stats["tokens"] = usage.add(stats["tokens"], facts[key])
-            stats["input"] = usage.add(stats["input"], n.input)
-            stats["output"] = usage.add(stats["output"], n.output)
-            stats["read"] = usage.add(stats["read"], n.read)
-            stats["write"] = usage.add(stats["write"], n.write + n.hour)
-            sessions[b.client + b.session] = 1
-            if date > stats["@" + name] { stats["@" + name] = date }
-            if date != 0 {
-                dateKey = day(b.hour)
-                days[dateKey] = usage.add(days[dateKey], facts[key])
-                stats["date" + dateKey] = date / 10000
-                if ui["tab"] == 8 {
-                    stats["day" + text(calendar.serial(date / 10000))] = days[dateKey]
-                }
-                if days[dateKey] > stats["peak"] { stats["peak"] = days[dateKey] }
-                hour = b.hour
-                hourKey = usage.part(hour, 11, 13)
-                stats["hour" + hourKey] = stats["hour" + hourKey] + facts[key]
-                if date > stats["last"] { stats["last"] = date }
-            }
-            if ui["tab"] != 0 && ui["tab"] != 2 && ui["tab"] != 8 {
-                part = name + "|" + b.group
-                usage.record(mut parts, mut amounts, part, n)
-                if b.client == "opencode" { recorded(data, key, mut amounts, part) }
+            part = name + "|" + b.group
+            index = internKey(mut parts, part)
+            combine(mut amounts, index, usage.counts(data, key), data[key], date)
+            if b.client == "opencode" { recorded(data, key, mut recordedCosts, part) }
+            if tab == 8 { sessions[b.client + b.session] = 1 }
+            if tab == 0 || tab == 8 {
+                activity(b.hour, date, valueAt(facts, i), tab == 8, mut days, mut stats)
             }
         }
     }
     stats["sessions"] = sessions.len
-    stats["models"] = models.len
-    // Round the headline estimate once per client and model, just like --json.
-    for i in 0..models.len {
-        group = keyAt(models, i)
-        prices.resolve(book, group, mut rates)
-        value = prices.cost(mut rates, prices.name(group), sums, group)
-        addCost(mut stats, "", value)
-        if ui["tab"] == 0 || ui["tab"] == 2 || ui["tab"] == 8 {
-            name = group
-            if ui["merge"] == 1 { name = prices.name(group) }
-            addCost(mut stats, name, value)
-            if value == usage.invalid() { stats["!" + name + "|" + group] = 1 }
-        }
-    }
-    // Each date or project can contain several models. Keep known dollars
-    // even when one model has no rate, and round once per model per row.
+    models = dict()
+    sums = dict()
+    // Round at the client/model boundary within each row. Known costs
+    // survive alongside any missing prices, including a zero-dollar rate.
     for i in 0..parts.len {
         key = keyAt(parts, i)
         pos = history.split(key, 0)
         name = usage.part(key, 0, pos)
         group = usage.part(key, pos + 1, key.len)
-        value = prices.cost(mut rates, prices.name(group), amounts, key)
+        base = i * 7
+        n = usage.Counts(amounts[base], amounts[base + 1], amounts[base + 2],
+            amounts[base + 3], amounts[base + 4])
+        usage.record(mut rows, mut stats, name, n)
+        usage.record(mut models, mut sums, group, n)
+        if recordedCosts.len != 0 && contains(group, "opencode ") {
+            recorded(recordedCosts, key, mut sums, group)
+        }
+        if rows[name] > stats["largest"] { stats["largest"] = rows[name] }
+        if amounts[base + 6] > stats["@" + name] { stats["@" + name] = amounts[base + 6] }
+        usage.accumulate(mut stats, "#" + name, amounts[base + 5])
+        usage.accumulate(mut stats, "messages", amounts[base + 5])
+        prices.resolve(book, group, mut rates)
+        value = prices.quote(mut rates, prices.name(group), n, recordedCosts, key)
         addCost(mut stats, name, value)
         if value == usage.invalid() { stats["!" + key] = 1 }
+    }
+    stats["models"] = models.len
+    // Compute the headline once per model, regardless of which tab is open.
+    for i in 0..models.len {
+        group = keyAt(models, i)
+        n = usage.counts(sums, group)
+        usage.accumulate(mut stats, "tokens", valueAt(models, i))
+        usage.accumulate(mut stats, "input", n.input)
+        usage.accumulate(mut stats, "output", n.output)
+        usage.accumulate(mut stats, "read", n.read)
+        usage.accumulate(mut stats, "write", n.write + n.hour)
+        addCost(mut stats, "", prices.quote(mut rates, prices.name(group), n, sums, group))
     }
 }
 
@@ -145,13 +172,12 @@ fn order(rows: dict, stats: dict, mode: u64, ascending: bool, mut ids: u64[]) {
     for i in 0..rows.len {
         key = keyAt(rows, i)
         ids[i] = i
-        values[i] = rows[key]
+        values[i] = valueAt(rows, i)
         if mode == 2 {
             if stats["+" + key] != 0 { values[i] = stats["$" + key] + 1 }
             else { values[i] = 0 }
         } else if mode == 3 { values[i] = stats["@" + key] }
         else if mode == 4 { values[i] = stats["#" + key] }
-        else if mode == 5 { values[i] = stats["date" + key] }
     }
     stride = 1
     while stride < rows.len {
