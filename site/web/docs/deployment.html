@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Running a release — Vela Web documentation</title>
+<meta name="description" content="Run a release behind HTTPS, supervise workers and switch or roll back between healthy listeners."><meta name="theme-color" content="#ff581d">
+<link rel="canonical" href="https://xcrap.github.io/vela/web/docs/deployment.html"><meta property="og:url" content="https://xcrap.github.io/vela/web/docs/deployment.html">
+<meta property="og:title" content="Running a release — Vela Web documentation"><meta property="og:description" content="Run a release behind HTTPS, supervise workers and switch or roll back between healthy listeners.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/web/card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/web/card.png">
+<link rel="icon" href="../../assets/flame.svg"><link rel="stylesheet" href="../../assets/docs.css">
+<link rel="stylesheet" href="guides.css">
+<script defer src="../../assets/docs.js"></script><script defer src="find.js"></script></head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header><div class="wrap"><a class="logo" href="../../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a><a href="./" class="docs">Web docs</a>
+<nav aria-label="Main"><a href="../">Vela Web</a><a href="../../docs/">Language docs</a><a href="https://github.com/xcrap/vela/tree/main/packages/vela-web">GitHub ↗</a></nav>
+<button type="button" class="find" aria-label="Search Web docs" aria-keyshortcuts="/" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><span>Search</span><kbd>/</kbd></button>
+</div></header>
+<nav class="mobile" aria-label="Guides"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="portable.html">Portable Web</option><option value="commands.html">Web CLI</option><option value="development.html">Application setup</option><option value="tooling.html">Resources and clients</option><option value="providers.html">Provider updates</option><option value="http.html">HTTP and views</option><option value="database.html">Models and databases</option><option value="auth.html">Accounts and sessions</option><option value="teams.html">Teams starter</option><option value="frontend.html">Inertia and SSR</option><option value="services.html">Jobs and workflows</option><option value="cloud.html">Cloud storage</option><option value="utilities.html">Dates and strings</option><option value="testing.html">Testing and CI</option><option value="logging.html">Logging</option><option value="deployment.html" selected>Deployment</option><option value="snapshots.html">SQLite recovery</option><option value="coverage.html">Platform support</option><option value="../">Vela Web homepage</option><option value="../../docs/">Language docs</option></select></nav>
+<div class="wrap layout">
+<nav class="rail" aria-label="Documentation"><p>Essentials</p><a href="./">Get started</a>
+<a href="portable.html">Portable Web</a>
+<a href="commands.html">Web CLI</a>
+<p>Application</p><a href="development.html">Application setup</a>
+<a href="tooling.html">Resources and clients</a>
+<a href="providers.html">Provider updates</a>
+<a href="http.html">HTTP and views</a>
+<a href="database.html">Models and databases</a>
+<a href="auth.html">Accounts and sessions</a>
+<a href="teams.html">Teams starter</a>
+<a href="frontend.html">Inertia and SSR</a>
+<p>Services</p><a href="services.html">Jobs and workflows</a>
+<a href="cloud.html">Cloud storage</a>
+<a href="utilities.html">Dates and strings</a>
+<p>Operations</p><a href="testing.html">Testing and CI</a>
+<a href="logging.html">Logging</a>
+<a href="deployment.html" aria-current="page">Deployment</a>
+<a href="snapshots.html">SQLite recovery</a>
+<a href="coverage.html">Platform support</a></nav>
+<main id="content"><p class="eyebrow"><a href="../">Vela Web</a> / 0.6.0-dev</p><h1>Running a release</h1>
+<p>The full starter’s reference deployment uses <strong>one Apple Silicon Mac, one application account and one trusted HTTPS proxy</strong>. For the portable or concurrent Linux ARM64 server see <a href="portable.html#gnulinux-arm64-deployment-plan">Linux deployment plans</a>. The proxy and app share a private Unix socket. The public listener belongs to the proxy. The HTTP supervisor and application workers are native ARM64 executables. The release includes the Python management commands for migrations, scheduling and queues. Use macOS with /usr/bin/python3 (3.9 or newer) available. Install the same optional database client libraries on build and target machines.</p>
+<h2 id="prepare-a-directory" tabindex="-1"><a href="#prepare-a-directory">Prepare a directory</a></h2>
+<p>Start in the repository root with the <code>notes</code> project from <a href="./">Get started</a> or set <code>app</code> to your own trusted source app. Keep the release, private state and key outside the web root. The following example creates a disposable layout inside the build directory. Use durable storage for a real deployment.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>app=notes
+base=&quot;$PWD/.build/field-deployment&quot;
+mkdir -m 700 &quot;$base&quot;
+./vela web test &quot;$app&quot;
+./vela web release &quot;$app&quot; -o &quot;$base/v1&quot;
+cd &quot;$base/v1&quot;
+./web key:generate &quot;$base/key&quot;
+./web migrate --storage &quot;$base/state&quot;
+./web routes
+./web call notes:list --storage &quot;$base/state&quot;</code></pre></div>
+<p>Run the optional <a href="frontend.html">frontend build</a> first if the app uses it. The release copies views, compiled public assets, catalogs, migrations, database definitions, seeds, the process allowlist, OpenAPI metadata and optional SSR bundle. Inspect those directories for sensitive data before packaging. The manifest hashes bundle contents to catch accidental edits. Verify a trusted artifact separately before executing it. A checksum stored next to the executable cannot authenticate its origin.</p>
+<p>Generate the key <strong>once per application</strong>. Protect and back up the same 32-byte key across releases. Key loss affects signed links, encrypted values and authenticator enrollment. The CLI writes a new 0600 file and refuses to replace one. Supply it with <code>--key-file</code> or set <code>VELA_APP_KEY</code> in the process environment. Never pass a secret as a command argument.</p>
+<p>To rotate keys, generate a fresh private file. Pass it as <code>--key-file</code> and repeat <code>--previous-key-file OLD_PATH</code> for old keys in <code>start</code> or <code>service:plan</code>. Migrate stored encrypted data before retiring the old keys. See <a href="auth.html">account key rotation</a> for what is rewrapped automatically. Production app cookies and encrypted strings require libsodium.</p>
+<p>By default the local SQLite database, sessions, outbox, queues and uploads share <code>--storage</code>. Configure <a href="auth.html#shared-authentication">PostgreSQL authentication</a> to share accounts, sessions and rate limits across independent processes on different hosts. Use the same keys on every host and test failover. The <a href="teams.html#implementation-and-limits">Teams ledger</a>, local mail and private uploads still require local state. Do not mount SQLite over a network filesystem. Use an absolute, private 0700 directory and an owner-only 0600 database. Migrate each deployment before starting it. Older installations may need a permissions change by their owner. Keep public assets and mutable state separate. To use PostgreSQL, MySQL or MariaDB for application data, configure <code>VELA_DATABASE_URL</code> and follow the <a href="database.html">database guide</a>. The bundle supports <code>db:status</code>, <code>db:migrate</code>, <code>db:rollback</code>, <code>db:seed</code> and the starter&#39;s <code>db:setup</code>. Generate and check typed models in the source app.</p>
+<h2 id="serve-behind-https" tabindex="-1"><a href="#serve-behind-https">Serve behind HTTPS</a></h2>
+<p>Choose an HTTPS origin without a trailing slash. Use a short socket pathname, less than 104 UTF-8 bytes including directories. The listener creates a private parent directory if necessary and refuses unsafe existing permissions.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>origin=https://notes.example.org
+socket=&quot;$base/run/app.sock&quot;
+./web start --origin &quot;$origin&quot; --socket &quot;$socket&quot; \
+  --key-file &quot;$base/key&quot; --storage &quot;$base/state&quot;</code></pre></div>
+<p>The server accepts HTTP on that socket only. Use <code>./web service:plan</code> to generate a <a href="https://caddyserver.com/docs/caddyfile/directives/reverse_proxy">Caddy reverse proxy</a> configuration and macOS launchd property lists for the web supervisor, queue worker and scheduler.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./web service:plan --origin &quot;$origin&quot; --socket &quot;$socket&quot; \
+  --storage &quot;$base/state&quot; --key-file &quot;$base/key&quot; \
+  --label org.example.notes -o &quot;$base/plan&quot;
+plutil -lint &quot;$base/plan/&quot;*.plist
+caddy validate --config &quot;$base/plan/Caddyfile&quot; --adapter caddyfile</code></pre></div>
+<p>The command writes files only. Review them before installing through your service manager. Use an unprivileged account, protect log files, configure rotation and supply required environment settings independently for each service. Choose either a managed or a manual instance per socket. Use a unique label and a new output directory for each plan. A public deployment needs its own DNS, certificate management and network controls. For a proxy on another host, design and verify a separate trust boundary first.</p>
+<p>Keep the endpoint&#39;s Host and overwrite X-Forwarded-For with the transport peer. The generated plan expects a direct TLS connection to Caddy. Adding another proxy changes these assumptions. The listener checks the exact host and HTTPS protocol and rejects a different browser Origin. The starter uses Secure session cookies, HSTS and generic server errors. Notes stay publicly readable. Writes require an authenticated account and signup defaults to closed. Set <code>VELA_REGISTRATION=1</code> only when public registration is intended. Review <a href="auth.html">accounts and recovery</a> before enabling real users.</p>
+<h2 id="switch-between-running-releases" tabindex="-1"><a href="#switch-between-running-releases">Switch between running releases</a></h2>
+<p>A stable socket link lets Caddy use a new listener without changing its own configuration. Choose a separate socket and launchd service label for each release. The active link and its <code>.previous</code> link must live in a private directory owned by the app account. Use the same HTTPS origin on both servers.</p>
+<p>Generate a plan with <code>--active</code> for the proxy and <code>--socket</code> for the actual listener. Start the first listener before selecting it. From the first release directory, with the <code>app.sock</code> listener above already running, use</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>active=&quot;$base/run/active.sock&quot;
+./web service:plan --origin &quot;$origin&quot; --socket &quot;$socket&quot; --active &quot;$active&quot; \
+  --storage &quot;$base/state&quot; --key-file &quot;$base/key&quot; \
+  --label org.example.notes.v1 -o &quot;$base/blue&quot;
+./web deploy:switch --origin &quot;$origin&quot; --active &quot;$active&quot; --target &quot;$socket&quot;</code></pre></div>
+<p>Review the new Caddyfile and use the stable link in the proxy configuration. Prepare the second bundle in <code>$base/v2</code>. Keep the existing listener running. Apply only migrations that both releases can read and write. Start the candidate from that bundle in another terminal or service, with the same storage, key and origin, using <code>--socket &quot;$base/run/next.sock&quot;</code>. Avoid duplicate schedulers.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./web deploy:switch --origin &quot;$origin&quot; --active &quot;$active&quot; --target &quot;$base/run/next.sock&quot;</code></pre></div>
+<p>The command probes <code>/up</code> and <code>/ready</code> before and after replacing the link atomically. A failed second check restores the old selection. The checks use the private socket. Also verify the actual HTTPS origin and an authenticated workflow. New upstream connections follow the new link. Existing requests and WebSockets stay with their original listener. Leave that process running until connections drain and the rollback window ends. To return to the preceding healthy listener use</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./web deploy:rollback --origin &quot;$origin&quot; --active &quot;$active&quot;</code></pre></div>
+<p>These commands manage the proxy destination only. They leave schema, service lifetimes, files and jobs unchanged. A rollback requires the previous process to remain healthy and compatible with the current data. For incompatible migrations use a planned maintenance window and a tested <a href="snapshots.html">restore</a>.</p>
+<h2 id="worker-lifecycle" tabindex="-1"><a href="#worker-lifecycle">Worker lifecycle</a></h2>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Setting</th>
+<th scope="col">Default</th>
+<th scope="col">Range</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>VELA_WORKERS</code></td>
+<td>4 processes</td>
+<td>1–32</td>
+</tr>
+<tr>
+<td><code>VELA_REQUEST_TIMEOUT_MS</code></td>
+<td>10,000 ms</td>
+<td>100–120,000 ms</td>
+</tr>
+<tr>
+<td><code>VELA_WORKER_REQUESTS</code></td>
+<td>1,000 per process</td>
+<td>1–1,000,000</td>
+</tr>
+</tbody></table></div>
+<p>The supervisor handles HTTP parsing, WebSockets and response framing. Each worker handles one request at a time over a private socket. Request data never enters process arguments. An ordinary framed response can be at most 16 MiB including metadata. Streaming uses pieces of up to 64 KiB. Applications should keep individual responses small.</p>
+<ul>
+<li>A handler that calls <code>fail</code>, exits with an unhandled <code>?</code>, trips a bounds check, receives a fatal signal or fails to complete its response produces a generic 500. The supervisor discards incomplete headers and replaces the worker for the next request. If <a href="http.html#streaming-responses">streaming</a> has started, the status is already committed. A failure closes the connection without the terminating chunk. Clients must treat that response as incomplete.</li>
+<li>A handler that exceeds its deadline gets a 504. The supervisor kills and reaps it. A request waiting more than one second for a worker gets a 503.</li>
+<li>The supervisor never repeats a failed HTTP request. A committed write or published event may already have taken effect. Use transactions and application idempotency keys for retryable mutations.</li>
+<li>Healthy workers recycle after the configured request count. Request state and unfinished transactions are cleared between calls. Worker isolation protects the listener from handler failure. Trusted application code still runs with the application&#39;s OS permissions.</li>
+<li>SIGINT and SIGTERM stop admission and close WebSockets. The supervisor allows 15 seconds for requests to drain. A crash of the supervisor, machine or proxy still interrupts service. Use external supervision. A subsequent start recognizes its own abandoned socket through a private ownership record.</li>
+</ul>
+<h2 id="operations" tabindex="-1"><a href="#operations">Operations</a></h2>
+<p><code>GET /up</code> probes the supervisor. <code>GET /ready</code> runs the starter&#39;s real model query through a worker. Check both through the HTTPS proxy. Add any required external dependencies to the application&#39;s readiness handler. Neither route tests third-party delivery. Production request logs on stderr include an independent request ID, method, status and elapsed time. The same ID is returned in <code>X-Request-ID</code>. Use <code>VELA_ACCESS_LOG=1</code> on loopback. Keep query strings, credentials and message bodies out of event labels.</p>
+<p>Run <code>./web queue:work --watch --storage &quot;$base/state&quot;</code> and <code>./web schedule:work --storage &quot;$base/state&quot;</code> as separate supervised processes when needed. Delivery workers are opt-in. Configure and run <code>mail:work --watch</code> for each authorized channel. See <a href="services.html">delivery and retry behavior</a>. Monitor retries, uncertain deliveries, disk usage and error rates. Keep the number of scheduler instances deliberate.</p>
+<p>For an upgrade, stop writes, allow jobs to settle and back up the SQLite database consistently with its uploads, external database and key. Use <a href="snapshots.html">db:snapshot, db:verify and db:restore</a> to rehearse restoring SQLite into an isolated location. Back up files, secrets and external services separately. Build a new directory, apply migrations once, update service paths, restart workers and verify both health probes and a representative authenticated request. Keep the old bundle. Switch back only when the schema is compatible, otherwise restore a tested backup. Numbered local SQL migrations are forward-only.</p>
+<h2 id="distributed-tracing" tabindex="-1"><a href="#distributed-tracing">Distributed tracing</a></h2>
+<p>The supervisor validates version 00 <a href="https://www.w3.org/TR/trace-context/">W3C trace context</a>, chooses a new span ID and passes a normalized <code>traceparent</code> to handlers. Invalid or absent IDs start a new sampled trace. <code>web.traceId()</code> exposes the trace ID. The native HTTP client propagates the normalized header by default. Keep the independently generated request ID for local correlation. Never use an inbound trace ID to establish identity.</p>
+<p>Set <code>VELA_TRACES_ENDPOINT</code> to an explicit HTTPS collector URL ending in the trace ingestion path, or <code>http://127.0.0.1:4318/v1/traces</code> for a local collector. A serial exporter sends <a href="https://opentelemetry.io/docs/specs/otlp/">OTLP/HTTP JSON</a> after the request, including the method, status, request ID, elapsed events and any fatal outcome. It omits paths, queries, bodies and authentication headers. Only valid HTTP requests get a span. An unsampled parent suppresses export. No custom collector credentials, redirects, retry spool or full tracing SDK are included. A queue of 64 bounds memory. A full queue or a shutdown can drop spans. Connect a local collector for durable forwarding. <a href="logging.html">Application logging</a> is configured separately.</p>
+<h2 id="verification-boundary" tabindex="-1"><a href="#verification-boundary">Verification boundary</a></h2>
+<p>The package tests use private synthetic data, loopback HTTPS and optional disposable servers. No system service, DNS record, public listener or trust store is installed by the tests. Validate the target&#39;s TLS chain, resource limits, backup recovery, failure alerts, traffic capacity and external providers before accepting production traffic. See <a href="coverage.html">platform support</a> for framework limits.</p>
+
+<nav class="turn" aria-label="Adjacent guides"><a href="logging.html">← Logging</a><a href="snapshots.html">SQLite recovery →</a></nav></main>
+<aside><p>On this page</p><a href="#prepare-a-directory">Prepare a directory</a>
+<a href="#serve-behind-https">Serve behind HTTPS</a>
+<a href="#switch-between-running-releases">Switch between running releases</a>
+<a href="#worker-lifecycle">Worker lifecycle</a>
+<a href="#operations">Operations</a>
+<a href="#distributed-tracing">Distributed tracing</a>
+<a href="#verification-boundary">Verification boundary</a>
+<a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-web/docs/deployment.md">View on GitHub ↗</a></aside>
+</div>
+<dialog aria-labelledby="finder-label" closedby="any">
+<form method="dialog"><label for="query" id="finder-label">Search Web docs</label><button>Close</button></form>
+<input id="query" type="search" autocomplete="off" placeholder="Search guides, commands and examples" autofocus>
+<p id="summary" role="status"></p><ul id="results"></ul>
+</dialog>
+</body></html>

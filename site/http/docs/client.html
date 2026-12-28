@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HTTP client — Vela HTTP documentation</title>
+<meta name="description" content="Build requests with Vela, set headers and timeouts, handle HTTP errors and manage concurrent transfers and cookie sessions."><meta name="theme-color" content="#ff581d">
+<link rel="canonical" href="https://xcrap.github.io/vela/http/docs/client.html"><meta property="og:url" content="https://xcrap.github.io/vela/http/docs/client.html">
+<meta property="og:title" content="HTTP client — Vela HTTP documentation"><meta property="og:description" content="Build requests with Vela, set headers and timeouts, handle HTTP errors and manage concurrent transfers and cookie sessions.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/http/card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/http/card.png">
+<link rel="icon" href="../../assets/flame.svg"><link rel="stylesheet" href="../../assets/docs.css">
+<script defer src="../../assets/docs.js"></script></head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header><div class="wrap"><a class="logo" href="../../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a><a href="../" class="docs">HTTP</a>
+<nav aria-label="Main"><a href="../#examples">Examples</a><a href="../../docs/">Vela docs</a><a href="https://github.com/xcrap/vela/tree/main/packages/vela-http">GitHub ↗</a></nav></div></header>
+<div class="mobile"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="client.html" selected>HTTP client</option><option value="transfers.html">Forms and files</option><option value="server.html">Direct HTTP/1 server</option><option value="concurrent.html">Concurrent servers</option><option value="content.html">Content and logs</option><option value="websockets.html">WebSockets</option>
+<option value="../">HTTP home</option><option value="../../docs/">Vela docs</option></select></div>
+<div class="wrap layout">
+<nav class="rail" aria-label="Documentation"><p>Vela HTTP</p><a href="./">Get started</a>
+<p>Client</p><a href="client.html" aria-current="page">HTTP client</a>
+<a href="transfers.html">Forms and files</a>
+<p>Server</p><a href="server.html">Direct HTTP/1 server</a>
+<a href="concurrent.html">Concurrent servers</a>
+<a href="content.html">Content and logs</a>
+<p>Connections</p><a href="websockets.html">WebSockets</a>
+<p>Explore</p><a href="../">HTTP home</a><a href="../../docs/">Vela docs</a></nav>
+<main id="content"><p class="eyebrow">Vela HTTP / 0.6.0-dev</p><h1>HTTP client</h1>
+<p>Use <code>import http</code> to call an API, inspect an error response, or fetch several resources together. Vela 0.6.0-dev uses the system libcurl on Apple Silicon and Linux ARM64. The examples below run from the Vela repository root.</p>
+<h2 id="send-a-json-request"><a href="#send-a-json-request">Send a JSON request</a></h2>
+<p>Save this client as <code>island.vel</code>. It quotes the name as a JSON string and reads the server's validation message if the name is missing.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
+<span class="keyword">import</span> json
+
+<span class="keyword">fn</span> main() {
+    q = http.request(<span class="string">&quot;PATCH&quot;</span>, arg(<span class="number">1</span>))
+    q.headers = http.addHeader(<span class="string">&quot;&quot;</span>, <span class="string">&quot;Accept&quot;</span>, <span class="string">&quot;application/json&quot;</span>)?
+    q.kind = <span class="string">&quot;json&quot;</span>
+    q.body = <span class="string">&quot;{\&quot;name\&quot;:&quot;</span> + json.quote(arg(<span class="number">2</span>)) + <span class="string">&quot;}&quot;</span>
+
+    reply = http.response(http.send(q)?)
+    <span class="keyword">if</span> reply.status == <span class="number">422</span> {
+        fail(json.getString(reply.body, <span class="string">&quot;error&quot;</span>)?)
+    }
+    <span class="keyword">if</span> reply.status != <span class="number">200</span> { fail(<span class="string">&quot;HTTP &quot;</span> + <span class="call">text</span>(reply.status)) }
+    <span class="call">print</span>(json.getString(reply.body, <span class="string">&quot;message&quot;</span>)?)
+}</code></pre></div>
+<p>Start the <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/examples/server.vel">example server</a> in one terminal. It accepts a single PATCH request to <code>/island</code> and waits up to 30 seconds.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run packages/vela-http/examples/server.vel</code></pre></div>
+<p>Run the client in a second terminal. It prints <code>Hello, São Miguel</code>.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run island.vel -- http://127.0.0.1:8080/island &quot;São Miguel&quot;</code></pre></div>
+<p>Restart the server and omit the name to exercise the 422 response. The client prints <code>Expected a name</code> and exits with an error. This works because <code>http.send</code> preserves the status and body of a valid HTTP error response.</p>
+<h2 id="choose-a-client-call"><a href="#choose-a-client-call">Choose a client call</a></h2>
+<div class="table" tabindex="0"><table><thead>
+<tr>
+<th>Call</th>
+<th>What you get on success</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>http.get(url)</code></td>
+<td>The UTF-8 body of a 2xx response.</td>
+</tr>
+<tr>
+<td><code>http.post(url, text)</code></td>
+<td>The UTF-8 body of a 2xx response after sending plain text.</td>
+</tr>
+<tr>
+<td><code>http.postJson(url, document)</code></td>
+<td>A complete response for a POST with a validated JSON body.</td>
+</tr>
+<tr>
+<td><code>http.send(q)</code></td>
+<td>A complete response with a text body or a downloaded file.</td>
+</tr>
+<tr>
+<td><code>http.sendBytes(q)</code></td>
+<td>A <code>ByteResponse</code> with status, version, headers and a raw <code>Blob</code> body.</td>
+</tr>
+<tr>
+<td><code>http.submitBytes(q, data)</code></td>
+<td>A queued snapshot of a byte buffer or Blob. Read the reply with <code>http.collectBytes(id)</code>.</td>
+</tr>
+<tr>
+<td><code>http.sendBinary(q)</code></td>
+<td>A complete response with the body encoded as padded Base64.</td>
+</tr>
+<tr>
+<td><code>http.submit(q)</code></td>
+<td>A job ID for a queued request.</td>
+</tr>
+<tr>
+<td><code>http.stream(q)</code></td>
+<td>A job ID for incremental reads.</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>http.get</code> and <code>http.post</code> treat every status outside 200–299 as an error. They never follow redirects. They allow three seconds to connect and ten seconds overall. The POST content type is <code>text/plain; charset=utf-8</code>.</p>
+<p>For the calls that return a complete response, <code>?</code> propagates a failed <code>Result</code> from validation, transport, or local I/O. A valid 404 or 503 still gives you a response to inspect. To handle a failure locally, save the result and check <code>.ok</code> before using <code>.value</code> or <code>.error</code>.</p>
+<p>Use <code>http.response(raw)</code> to read the numeric <code>status</code>, ordered <code>headers</code>, and <code>body</code>. If you only need one field, use <code>http.statusCode(raw)</code>, <code>http.responseHeaders(raw)</code>, or <code>http.responseBody(raw)</code>. The response owns its data and needs no cleanup.</p>
+<p>Use <code>http.responseVersion(raw)</code> to read the protocol that handled the request. You can also <a href="./transfers.html#select-a-protocol-proxy-and-tls-identity">require a version, choose a proxy or supply a TLS identity</a>. On macOS, <a href="./transfers.html#enable-http3-for-a-macos-client">check for HTTP/3 support</a> in the linked libcurl.</p>
+<h2 id="build-a-request"><a href="#build-a-request">Build a request</a></h2>
+<p><code>http.request(method, url)</code> creates a copyable record. Changing a field performs no I/O. A submitted job keeps its own copy, so you can reuse the record for a second request.</p>
+<div class="table" tabindex="0"><table><thead>
+<tr>
+<th>Field</th>
+<th>Accepted value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>method</code></td>
+<td>A case-sensitive token up to 32 bytes, including GET, HEAD, POST, PUT, PATCH, DELETE, and OPTIONS. Request a CONNECT tunnel with <code>http.proxy</code>.</td>
+</tr>
+<tr>
+<td><code>url</code></td>
+<td>An explicit HTTP or HTTPS URL up to 64 KiB. Use <code>http.form</code> for query parameters.</td>
+</tr>
+<tr>
+<td><code>headers</code></td>
+<td>A list of request fields separated by CRLF. Starts empty.</td>
+</tr>
+<tr>
+<td><code>kind</code></td>
+<td>The request body format. Defaults to <code>&quot;text&quot;</code>. Other choices are <code>&quot;json&quot;</code>, <code>&quot;form&quot;</code>, <code>&quot;base64&quot;</code>, <code>&quot;multipart&quot;</code>, and <code>&quot;upload&quot;</code>.</td>
+</tr>
+<tr>
+<td><code>body</code></td>
+<td>Text, a complete JSON document, encoded data, a multipart description, or a local upload path. For HEAD, leave the body empty and the kind at its default.</td>
+</tr>
+<tr>
+<td><code>options</code></td>
+<td>The string returned by <code>http.options</code>. Leave empty for the defaults.</td>
+</tr>
+<tr>
+<td><code>session</code></td>
+<td>An optional in-memory cookie session ID.</td>
+</tr>
+<tr>
+<td><code>output</code></td>
+<td>A trusted local destination for a <a href="./transfers.html">file download</a>.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Use trusted URLs. The client can reach local services. It rejects credentials in URLs and verifies HTTPS certificates and hostnames. With <code>kind = &quot;json&quot;</code>, Vela validates the complete document before sending it.</p>
+<p>Buffered requests and responses each allow 16 MiB. Text must be NUL-free UTF-8. Ordinary responses use automatic decompression when libcurl supports the encoding. The original response headers describe the encoded transfer, so <code>Content-Length</code> can differ from the length of the decoded body.</p>
+<h2 id="set-headers-and-credentials"><a href="#set-headers-and-credentials">Set headers and credentials</a></h2>
+<p>Use <code>http.addHeader(list, name, value)?</code> to append one field. Start with <code>&quot;&quot;</code> and assign the returned list back to <code>q.headers</code>. This keeps a dynamic value from introducing extra fields.</p>
+<ul>
+<li><code>http.basic(list, user, password)?</code> adds Basic authorization. The username cannot contain a colon.</li>
+<li><code>http.bearer(list, token)?</code> adds Bearer authorization. The token must be nonempty.</li>
+<li><code>http.findHeader(list, name)</code> returns the first matching value, ignoring the case of the name. An empty field succeeds with <code>&quot;&quot;</code>. A missing field returns a failed result.</li>
+</ul>
+<p>Send credentials only to trusted HTTPS endpoints. Include at most one Authorization field and one Content-Type. Let the client set Content-Type for multipart bodies. It also manages Host, connection headers, and message framing.</p>
+<p>Request lists allow up to 128 fields and 64 KiB. Response headers allow 64 KiB of NUL-free UTF-8. They retain duplicate fields and exclude interim headers and trailers.</p>
+<h2 id="set-deadlines-redirects-and-retries"><a href="#set-deadlines-redirects-and-retries">Set deadlines, redirects, and retries</a></h2>
+<p>Assign <code>http.options(connectMs, timeoutMs, redirects, retries, backoffMs)</code> to <code>q.options</code>. The defaults are equivalent to <code>http.options(3000, 10000, 0, 0, 100)</code>.</p>
+<div class="table" tabindex="0"><table><thead>
+<tr>
+<th>Argument</th>
+<th>Range</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>connectMs</code></td>
+<td>1–300,000 ms</td>
+<td>Connection timeout.</td>
+</tr>
+<tr>
+<td><code>timeoutMs</code></td>
+<td>1–3,600,000 ms</td>
+<td>Total time from submission through all attempts, including delays between calls that advance the pool.</td>
+</tr>
+<tr>
+<td><code>redirects</code></td>
+<td>0–10</td>
+<td>Number of same-origin redirects to follow.</td>
+</tr>
+<tr>
+<td><code>retries</code></td>
+<td>0–5</td>
+<td>Number of additional attempts after a transient failure.</td>
+</tr>
+<tr>
+<td><code>backoffMs</code></td>
+<td>0–60,000 ms</td>
+<td>First retry delay. The delay doubles after each retry.</td>
+</tr>
+</tbody>
+</table></div>
+<p>For example, <code>http.options(2000, 10000, 2, 1, 150)</code> permits two redirects and one retry after 150 ms, all within ten seconds.</p>
+<p>When the redirect allowance runs out, the client returns the 3xx response. An attempted cross-origin redirect fails. A 303 switches to GET except for HEAD. A 301 or 302 also changes POST to GET. A 307 or 308 preserves the method and can resend the body.</p>
+<p>Only GET, HEAD, PUT, DELETE, and OPTIONS can retry automatically. Eligible failures include transient connection errors and HTTP 408, 429, 500, 502, 503, and 504. Enable retries only if the operation can safely run again.</p>
+<h2 id="run-requests-together"><a href="#run-requests-together">Run requests together</a></h2>
+<p>Save this program as <code>pair.vel</code> and pass two trusted URLs. Both requests enter the pool before either wait. If the second submission fails, the program cancels the first job. Once both are queued, it collects both results before reporting either failure.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
+
+<span class="keyword">fn</span> pair(a: <span class="call">string</span>, b: <span class="call">string</span>, jar: <span class="call">string</span>) -&gt; <span class="call">Result</span> {
+    q = http.request(<span class="string">&quot;GET&quot;</span>, a)
+    q.session = jar
+    first = http.submit(q)?
+    q.url = b
+    second = http.submit(q)
+    <span class="keyword">if</span> !second.ok {
+        http.cancel(first)?
+        <span class="keyword">return</span> failure(second.error)
+    }
+
+    left = http.wait(first)
+    right = http.wait(second.value)
+    <span class="keyword">if</span> !left.ok { <span class="keyword">return</span> failure(left.error) }
+    <span class="keyword">if</span> !right.ok { <span class="keyword">return</span> failure(right.error) }
+    <span class="keyword">return</span> success(<span class="call">text</span>(http.statusCode(left.value)) + <span class="string">&quot; &quot;</span> + <span class="call">text</span>(http.statusCode(right.value)))
+}
+
+<span class="keyword">fn</span> main() {
+    jar = http.session()?
+    result = pair(arg(<span class="number">1</span>), arg(<span class="number">2</span>), jar)
+    http.closeSession(jar)?
+    <span class="keyword">if</span> !result.ok { fail(result.error) }
+    <span class="call">print</span>(result.value)
+}</code></pre></div>
+<p>To try this against the <a href="./transfers.html">local receiver</a>, start <code>receiver.vel</code> and run the following command. The first path exists and the second returns an HTTP error. The program prints <code>200 404</code>.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run pair.vel -- http://127.0.0.1:8081/echo http://127.0.0.1:8081/missing</code></pre></div>
+<p>A session holds a separate in-memory cookie jar. A request with an empty <code>session</code> does not persist cookies. If one request sets a cookie needed by the next, wait for the first response before submitting the second. Finish or cancel all jobs using a session before calling <code>http.clearCookies(jar)?</code> or <code>http.closeSession(jar)?</code>.</p>
+<p>The client reuses connections across structured requests. In library functions, finish or cancel other pending jobs before using <code>?</code> to return an error. Each pool supports 32 live jobs and 32 sessions. Calls to <code>wait</code>, <code>poll</code>, and stream reads advance the pool on the calling thread. There is no background worker.</p>
+<ul>
+<li><code>http.poll(id, ms)?</code> returns <code>&quot;1&quot;</code> when the job has completed, failed, or has a stream chunk ready. It returns <code>&quot;0&quot;</code> when the interval expires. Use zero milliseconds for a nonblocking check. The maximum is 2,147,483,647 ms.</li>
+<li><code>http.wait(id)</code> consumes the job even on error. For a file download, a successful wait on a 2xx response publishes the file.</li>
+<li><code>http.cancel(id)?</code> abandons the job and discards pending file output.</li>
+</ul>
+<p>IDs are process-local. Copying an ID shares the same resource. Each <a href="./concurrent.html">concurrent handler</a> has a private pool whose IDs expire when the handler returns.</p>
+<h2 id="read-a-response-incrementally"><a href="#read-a-response-incrementally">Read a response incrementally</a></h2>
+<p>Use <code>http.stream</code> when you can process the response one chunk at a time. This program reads the status before accepting any bytes and prints the number of bytes read into a reusable buffer. Save it as <code>stream.vel</code> and pass a URL as the first argument.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
+
+<span class="keyword">fn</span> main() {
+    q = http.request(<span class="string">&quot;GET&quot;</span>, arg(<span class="number">1</span>))
+    id = http.stream(q)?
+    head = http.response(http.streamHead(id)?)
+    <span class="keyword">if</span> head.status &lt; <span class="number">200</span> || head.status &gt;= <span class="number">300</span> {
+        http.cancel(id)?
+        fail(<span class="string">&quot;HTTP &quot;</span> + <span class="call">text</span>(head.status))
+    }
+
+    data = <span class="call">heap</span>(<span class="number">65536</span>)
+    count = http.readInto(id, <span class="keyword">mut</span> data)?
+    <span class="keyword">while</span> count &gt; <span class="number">0</span> {
+        <span class="call">print</span>(count)
+        count = http.readInto(id, <span class="keyword">mut</span> data)?
+    }
+    http.wait(id)?
+}</code></pre></div>
+<p>With the same receiver running, read its four-byte binary response. The printed counts add up to four.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run stream.vel -- http://127.0.0.1:8081/file</code></pre></div>
+<p><code>http.streamHead(id)</code> reads metadata without consuming body bytes. Only the first <code>count</code> bytes are valid for each read. Zero marks the end. If your application needs Base64, <code>http.readChunk(id)?</code> returns independently padded chunks. Decode each before combining them. A UTF-8 character may span reads. Use <code>wait</code> to release the job and obtain final metadata with an empty body, or <code>cancel</code> to stop early. Calling <code>wait</code> before the end discards the remaining bytes. A terminal stream read error releases the job.</p>
+<p>Streams preserve the content encoding and allow up to 1 GiB. Vela stages up to 64 KiB at a time. The operating system and libcurl can buffer more. Keep <code>output</code> empty and set both redirects and retries to zero.</p>
+<p>For a complete file on disk, see <a href="./transfers.html">Forms and file transfers</a>. For a persistent two-way connection, see <a href="./websockets.html">WebSockets</a>.</p>
+
+<nav class="turn" aria-label="Adjacent guides"><a href="./">← Get started</a><a href="transfers.html">Forms and files →</a></nav></main>
+<aside><p>On this page</p><a href="#send-a-json-request">Send a JSON request</a>
+<a href="#choose-a-client-call">Choose a client call</a>
+<a href="#build-a-request">Build a request</a>
+<a href="#set-headers-and-credentials">Set headers and credentials</a>
+<a href="#set-deadlines-redirects-and-retries">Set deadlines, redirects, and retries</a>
+<a href="#run-requests-together">Run requests together</a>
+<a href="#read-a-response-incrementally">Read a response incrementally</a>
+<a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-http/README.md">View on GitHub ↗</a></aside>
+</div></body></html>

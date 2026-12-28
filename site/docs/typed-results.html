@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Returning checked values — Vela documentation</title>
+<meta name="description" content="Learn Vela with examples from the ARM64 compiler and standard library."><meta name="theme-color" content="#ff581d">
+<link rel="canonical" href="https://xcrap.github.io/vela/docs/typed-results.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/typed-results.html">
+<meta property="og:title" content="Returning checked values — Vela documentation"><meta property="og:description" content="Learn Vela with examples from the ARM64 compiler and standard library.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/vela-card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/vela-card.png">
+<link rel="icon" href="../assets/flame.svg"><link rel="stylesheet" href="../assets/docs.css">
+<script defer src="../assets/docs.js"></script></head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header><div class="wrap"><a class="logo" href="../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a><a href="./" class="docs">Docs</a>
+<nav aria-label="Main"><a href="../#examples">Examples</a><a href="../#benchmarks">Benchmarks</a><a href="https://github.com/xcrap/vela">GitHub ↗</a></nav></div></header>
+<div class="mobile"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="language.html">Language guide</option><option value="projects.html">Projects and packages</option><option value="bytes.html">Owned buffers</option><option value="vectors.html">Vectors</option><option value="typed-results.html" selected>Typed results</option><option value="callbacks.html">Callbacks</option><option value="network.html">Networking</option><option value="async.html">Async I/O</option><option value="jobs.html">Background jobs</option><option value="native.html">Native adapters</option><option value="linux.html">Linux ARM64</option><option value="tooling.html">Compiler tools</option><option value="bootstrap.html">Bootstrap</option><option value="roadmap.html">Roadmap</option><option value="measurements.html">Benchmark data</option></select></div>
+<div class="wrap layout">
+<nav class="rail" aria-label="Documentation"><p>Essentials</p><a href="./">Get started</a>
+<a href="language.html">Language guide</a>
+<a href="projects.html">Projects and packages</a>
+<p>Language</p><a href="bytes.html">Owned buffers</a>
+<a href="vectors.html">Vectors</a>
+<a href="typed-results.html" aria-current="page">Typed results</a>
+<a href="callbacks.html">Callbacks</a>
+<p>Runtime</p><a href="network.html">Networking</a>
+<a href="async.html">Async I/O</a>
+<a href="jobs.html">Background jobs</a>
+<a href="native.html">Native adapters</a>
+<a href="linux.html">Linux ARM64</a>
+<p>Project</p><a href="tooling.html">Compiler tools</a>
+<a href="bootstrap.html">Bootstrap</a>
+<a href="roadmap.html">Roadmap</a>
+<a href="measurements.html">Benchmark data</a></nav>
+<main id="content"><p class="eyebrow">Vela / 0.6.0-dev</p><h1>Returning checked values</h1>
+<p>A function that can fail declares the type of its successful value with <code>Result&lt;T&gt;</code>. The payload can be a struct, <code>u64</code>, <code>i64</code>, <code>f64</code>, <code>bool</code>, <code>string</code> or an immutable <a href="bytes.html"><code>Blob</code></a>. The existing <code>Result</code> spelling means <code>Result&lt;string&gt;</code>. Errors carry nonempty text.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">import</span> catalog
+
+<span class="keyword">fn</span> height(name: <span class="call">string</span>) -&gt; <span class="call">Result</span>&lt;<span class="call">u64</span>&gt; {
+    island = catalog.find(name)?
+    <span class="keyword">return</span> success(island.height)
+}
+
+<span class="keyword">fn</span> main() {
+    <span class="call">print</span>(height(<span class="string">&quot;Pico&quot;</span>)?)
+    missing = height(<span class="string">&quot;Atlantis&quot;</span>)
+    <span class="keyword">if</span> !missing.ok { <span class="call">print</span>(missing.error) }
+}</code></pre></div>
+<p>Run <code>./vela run examples/results/main.vel</code> to try the <a href="https://github.com/xcrap/vela/blob/main/examples/results/main.vel">example</a>. The <a href="https://github.com/xcrap/vela/blob/main/examples/results/catalog.vel">catalog</a> returns <code>Result&lt;Island&gt;</code>. Its caller can propagate an error with <code>?</code> even when its own success type is different. In <code>main</code>, an uncaught error prints its message and exits with status 1.</p>
+<h2 id="values-and-errors"><a href="#values-and-errors">Values and errors</a></h2>
+<ul>
+<li><code>success(item)</code> infers the payload from the item. <code>failure(message)</code> takes its result type from a function return, argument or reassignment. Without that context, a new local initialized with <code>failure(message)</code> has the original text <code>Result</code> type. An empty error message becomes <code>&quot;operation failed&quot;</code>.</li>
+<li>Use <code>.ok</code> to check a stored result before using <code>.value</code>. A successful result has an empty <code>.error</code>. On failure the inactive value contains zero numbers, false booleans and empty strings, including in struct fields. A call returning a result must be handled or explicitly propagated.</li>
+<li>Result strings and struct fields follow ordinary Vela value semantics. Copying a result preserves its text even after reassigning the original. Propagation releases temporaries and locals before transferring the owned error. It never converts the success payload.</li>
+<li><code>./vela map examples/results/main.vel --json</code> shows imported record names in signatures and type dependencies. The index normalizes <code>Result&lt;string&gt;</code> to <code>Result</code>.</li>
+<li>Nested results, mutable buffer and dictionary payloads, and result fields inside a struct are unsupported. Native adapters use the <a href="native.html">two-string Result ABI or a checked word</a> for <code>Result</code> and <code>Result&lt;u64&gt;</code> respectively.</li>
+</ul>
+<h2 id="internal-calling-convention"><a href="#internal-calling-convention">Internal calling convention</a></h2>
+<p>The compiler uses one word per payload field followed by a string containing the error. A function can return a result containing an eight-field record in nine registers. A result passed to another function uses one argument word per field plus its error word. Arguments after the first eight words use the stack. No heap box is allocated for a result.</p>
+<p>Run <code>python3 packages/vela/tests/typed_results.py</code> and <code>python3 packages/vela/tests/lifetimes.py</code> for the native ABI, diagnostics, module indexing and guarded allocation checks.</p>
+
+<nav class="turn" aria-label="Adjacent guides"><a href="vectors.html">← Vectors</a><a href="callbacks.html">Callbacks →</a></nav></main>
+<aside><p>On this page</p><a href="#values-and-errors">Values and errors</a>
+<a href="#internal-calling-convention">Internal calling convention</a>
+<a class="source" href="https://github.com/xcrap/vela/blob/main/docs/typed-results.md">View on GitHub ↗</a></aside>
+</div></body></html>

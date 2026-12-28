@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compiler tools — Vela documentation</title>
+<meta name="description" content="Learn Vela with examples from the ARM64 compiler and standard library."><meta name="theme-color" content="#ff581d">
+<link rel="canonical" href="https://xcrap.github.io/vela/docs/tooling.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/tooling.html">
+<meta property="og:title" content="Compiler tools — Vela documentation"><meta property="og:description" content="Learn Vela with examples from the ARM64 compiler and standard library.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/vela-card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/vela-card.png">
+<link rel="icon" href="../assets/flame.svg"><link rel="stylesheet" href="../assets/docs.css">
+<script defer src="../assets/docs.js"></script></head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header><div class="wrap"><a class="logo" href="../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a><a href="./" class="docs">Docs</a>
+<nav aria-label="Main"><a href="../#examples">Examples</a><a href="../#benchmarks">Benchmarks</a><a href="https://github.com/xcrap/vela">GitHub ↗</a></nav></div></header>
+<div class="mobile"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="language.html">Language guide</option><option value="projects.html">Projects and packages</option><option value="bytes.html">Owned buffers</option><option value="vectors.html">Vectors</option><option value="typed-results.html">Typed results</option><option value="callbacks.html">Callbacks</option><option value="network.html">Networking</option><option value="async.html">Async I/O</option><option value="jobs.html">Background jobs</option><option value="native.html">Native adapters</option><option value="linux.html">Linux ARM64</option><option value="tooling.html" selected>Compiler tools</option><option value="bootstrap.html">Bootstrap</option><option value="roadmap.html">Roadmap</option><option value="measurements.html">Benchmark data</option></select></div>
+<div class="wrap layout">
+<nav class="rail" aria-label="Documentation"><p>Essentials</p><a href="./">Get started</a>
+<a href="language.html">Language guide</a>
+<a href="projects.html">Projects and packages</a>
+<p>Language</p><a href="bytes.html">Owned buffers</a>
+<a href="vectors.html">Vectors</a>
+<a href="typed-results.html">Typed results</a>
+<a href="callbacks.html">Callbacks</a>
+<p>Runtime</p><a href="network.html">Networking</a>
+<a href="async.html">Async I/O</a>
+<a href="jobs.html">Background jobs</a>
+<a href="native.html">Native adapters</a>
+<a href="linux.html">Linux ARM64</a>
+<p>Project</p><a href="tooling.html" aria-current="page">Compiler tools</a>
+<a href="bootstrap.html">Bootstrap</a>
+<a href="roadmap.html">Roadmap</a>
+<a href="measurements.html">Benchmark data</a></nav>
+<main id="content"><p class="eyebrow">Vela / 0.6.0-dev</p><h1>Compiler tools</h1>
+<h2 id="coding-agents"><a href="#coding-agents">Coding agents</a></h2>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela check examples/islands/main.vel --json
+./vela map examples/islands/main.vel --json
+./vela agent --root &quot;$PWD&quot;</code></pre></div>
+<p>The last command starts a local Model Context Protocol server over standard input and output. It waits for a client. Tools are read-only and never execute a Vela program.</p>
+<div class="table" tabindex="0"><table><thead>
+<tr>
+<th>Tool</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>vela_check</code></td>
+<td>Get a diagnostic with a code, file, line, column and hints for common problems</td>
+</tr>
+<tr>
+<td><code>vela_map</code></td>
+<td>Find signatures, imports, fields, calls and type dependencies</td>
+</tr>
+<tr>
+<td><code>vela_symbol</code></td>
+<td>Inspect a declaration and determine which callers or type users could be affected by a change</td>
+</tr>
+</tbody>
+</table></div><p>See the <a href="https://github.com/xcrap/vela/blob/main/tools/README.md">client configuration and examples</a> and <a href="https://github.com/xcrap/vela/blob/main/AGENTS.md">project intent for agents</a>. Connecting a client is optional. No credentials or hosted service are required.</p>
+<h2 id="verification"><a href="#verification">Verification</a></h2>
+<p>On macOS, the tests use Python 3, Rust and Apple Clang. The advanced HTTP tests need the locked Cargo dependencies. Install llhttp to exercise the portable native Web server. The <a href="https://github.com/xcrap/vela/blob/main/bench/README.md">benchmark guide</a> lists the additional Blood, Rust, C and PHP requirements.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela test
+python3 packages/vela-web/framework_tests.py
+./vela verify --json .build/candidate.json
+python3 bench/suite.py .build/snapshot --repeat-full --repeat-web --repeat-apps</code></pre></div>
+<p>The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.6-parallel/README.md">0.6.0-dev performance update</a> lists wins, losses and inconclusive comparisons and includes a paired comparison with the <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.6-bulk/README.md">previous 0.6.0-dev build</a>. See the direct comparisons with <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.6-parallel/blood.md">Blood</a> and <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.6-parallel/rust.md">Rust</a> for individual CPU and elapsed-time results. A strict win requires a statistically significant reduction of at least 3% in median CPU time. The <a href="https://github.com/xcrap/vela/blob/main/bench/upstream/full/README.md">41 Blood workloads</a> use a separate elapsed-time measurement and check the published answers.</p>
+<h2 id="implementation-and-limits"><a href="#implementation-and-limits">Implementation and limits</a></h2>
+<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela/src/main.rs">bootstrap compiler</a> uses Rust, an <a href="https://github.com/xcrap/vela/blob/main/packages/vela/src/scan.s">assembly scanner</a> and a <a href="https://github.com/xcrap/vela/blob/main/packages/vela/src/arm.rs">direct ARM64 backend</a>. The runtime combines <a href="https://github.com/xcrap/vela/blob/main/packages/vela/src/runtime.s">assembly</a> and <a href="https://github.com/xcrap/vela/blob/main/packages/vela/src/core.c">C</a>. Collection element types are fixed. Scoped closures cannot escape their call. The event loop is cooperative, so a blocking callback delays other work. Foreign callers must supply valid pointers and lengths.</p>
+<p>See <a href="https://github.com/xcrap/vela/blob/main/AGENTS.md">AGENTS.md</a> for the code map and verification rules.</p>
+
+<nav class="turn" aria-label="Adjacent guides"><a href="linux.html">← Linux ARM64</a><a href="bootstrap.html">Bootstrap →</a></nav></main>
+<aside><p>On this page</p><a href="#coding-agents">Coding agents</a>
+<a href="#verification">Verification</a>
+<a href="#implementation-and-limits">Implementation and limits</a>
+<a class="source" href="https://github.com/xcrap/vela/blob/main/README.md">View on GitHub ↗</a></aside>
+</div></body></html>

@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vela 0.6.0-dev roadmap — Vela documentation</title>
+<meta name="description" content="Learn Vela with examples from the ARM64 compiler and standard library."><meta name="theme-color" content="#ff581d">
+<link rel="canonical" href="https://xcrap.github.io/vela/docs/roadmap.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/roadmap.html">
+<meta property="og:title" content="Vela 0.6.0-dev roadmap — Vela documentation"><meta property="og:description" content="Learn Vela with examples from the ARM64 compiler and standard library.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/vela-card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/vela-card.png">
+<link rel="icon" href="../assets/flame.svg"><link rel="stylesheet" href="../assets/docs.css">
+<script defer src="../assets/docs.js"></script></head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header><div class="wrap"><a class="logo" href="../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a><a href="./" class="docs">Docs</a>
+<nav aria-label="Main"><a href="../#examples">Examples</a><a href="../#benchmarks">Benchmarks</a><a href="https://github.com/xcrap/vela">GitHub ↗</a></nav></div></header>
+<div class="mobile"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="language.html">Language guide</option><option value="projects.html">Projects and packages</option><option value="bytes.html">Owned buffers</option><option value="vectors.html">Vectors</option><option value="typed-results.html">Typed results</option><option value="callbacks.html">Callbacks</option><option value="network.html">Networking</option><option value="async.html">Async I/O</option><option value="jobs.html">Background jobs</option><option value="native.html">Native adapters</option><option value="linux.html">Linux ARM64</option><option value="tooling.html">Compiler tools</option><option value="bootstrap.html">Bootstrap</option><option value="roadmap.html" selected>Roadmap</option><option value="measurements.html">Benchmark data</option></select></div>
+<div class="wrap layout">
+<nav class="rail" aria-label="Documentation"><p>Essentials</p><a href="./">Get started</a>
+<a href="language.html">Language guide</a>
+<a href="projects.html">Projects and packages</a>
+<p>Language</p><a href="bytes.html">Owned buffers</a>
+<a href="vectors.html">Vectors</a>
+<a href="typed-results.html">Typed results</a>
+<a href="callbacks.html">Callbacks</a>
+<p>Runtime</p><a href="network.html">Networking</a>
+<a href="async.html">Async I/O</a>
+<a href="jobs.html">Background jobs</a>
+<a href="native.html">Native adapters</a>
+<a href="linux.html">Linux ARM64</a>
+<p>Project</p><a href="tooling.html">Compiler tools</a>
+<a href="bootstrap.html">Bootstrap</a>
+<a href="roadmap.html" aria-current="page">Roadmap</a>
+<a href="measurements.html">Benchmark data</a></nav>
+<main id="content"><p class="eyebrow">Vela / 0.6.0-dev</p><h1>Vela 0.6.0-dev roadmap</h1>
+<p>Vela targets Apple Silicon and, experimentally, GNU/Linux ARM64. Start with the <a href="./">language guide</a> and <a href="linux.html">Linux setup</a>. The following examples exercise the compiler and runtime directly.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela run examples/blobs.vel
+./vela run examples/closures.vel
+./vela run examples/async/main.vel
+./vela run examples/async/pool.vel
+./vela run examples/async/providers.vel</code></pre></div>
+<p>The last example needs SQLite. It runs a query in a child process, resumes a waiting TCP connection and checks the HTTP response.</p>
+<h2 id="http-and-web-support"><a href="#http-and-web-support">HTTP and Web support</a></h2>
+<div class="table" tabindex="0"><table><thead>
+<tr>
+<th>Area</th>
+<th>Available</th>
+<th>Current boundary</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Binary data</td>
+<td><a href="bytes.html#owned-binary-fields">Immutable blobs</a> in records and <code>Result&lt;Blob&gt;</code>, owned buffer returns and checked byte ranges</td>
+<td>A mutable <code>u8[]</code> can be borrowed or transferred. Only immutable binary values can be stored in fields or results.</td>
+</tr>
+<tr>
+<td>Handlers</td>
+<td><a href="callbacks.html">Named callbacks and scoped closures</a>, typed results and stack arguments beyond eight words</td>
+<td>Closures can capture text, numbers and booleans during a synchronous call. Deferred callbacks require static function references.</td>
+</tr>
+<tr>
+<td>Async I/O</td>
+<td><a href="network.html">Nonblocking TCP and UDP</a>, a <a href="async.html">reactor</a> for sockets and timers, deadlines and cancellation</td>
+<td>A reactor handles up to 256 registrations. A blocking callback stalls the event loop.</td>
+</tr>
+<tr>
+<td>Blocking work</td>
+<td><a href="jobs.html">Background jobs</a> with completion callbacks and parked connections</td>
+<td>A job gets its own process by default. Opt into up to 16 reusable workers with <code>net.pool</code>. Native state may persist across jobs for one provider.</td>
+</tr>
+<tr>
+<td>Native adapters</td>
+<td><a href="native.html">Explicit link manifests</a> for C sources, objects and libraries</td>
+<td>The adapter must implement the declared ABI and honor buffer lifetimes.</td>
+</tr>
+</tbody>
+</table></div><p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/README.md">HTTP package</a> supports HTTP/1, HTTP/2, HTTP/3, TLS and WebSockets on Apple Silicon and Linux ARM64. Its <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/CONCURRENT.md">concurrent server</a> links a Rust transport. The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/PORTABLE.md">portable notebook</a> can run with a supervised native listener or the concurrent transport. Account management and release bundles in the <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/README.md">full Web starter</a> still need macOS.</p>
+<h2 id="changes-under-test"><a href="#changes-under-test">Changes under test</a></h2>
+<ul>
+<li><strong>Compiler.</strong> Standalone programs keep only the functions reachable from their entry point, including callback targets. The ARM64 backend can extract packed fields directly, combine scaled address calculations and pair adjacent checked stores. The <a href="bootstrap.html">first bootstrap stage</a> compiles the word and trivia scanner from Vela and verifies that rebuilding it produces identical assembly.</li>
+<li><strong>I/O.</strong> Pooled jobs keep worker processes available for later calls to the same provider. A failed or interrupted job is never automatically retried. The <a href="https://github.com/xcrap/vela/blob/main/bench/jobs/README.md">worker comparison</a> measures the cost of both modes. The <a href="https://github.com/xcrap/vela/blob/main/apps/vela-fanout/README.md">four-stream client</a> uses batched TCP reads. On macOS, the reactor can wait for a batch on any active stream while periodically polling all readers for smaller chunks. The <a href="https://github.com/xcrap/vela/blob/main/apps/vela-netbench/README.md">single-stream client</a> requests larger readiness batches on macOS and keeps the same 64 KiB reads.</li>
+<li><strong>Indexed loops and floating point.</strong> Repeated fixed traversals can reuse floating-point fields in registers until the last iteration. The compiler retains a checked path for short inputs and division errors. Checked indexed loops can compute two affine state updates from one snapshot. The ARM64 backend can fuse an exact power-of-two scale with an addition when the exponent check passes. The <a href="https://github.com/xcrap/vela/blob/main/bench/README.md#work-the-compiler-can-remove">benchmark notes</a> describe the fallbacks.</li>
+<li><strong>HTTP clients.</strong> Buffered text responses can transfer a validated allocation into an owned string. Body limits still apply to expanded data, including compressed responses.</li>
+<li><strong>Web workers.</strong> The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/native/README.md">portable server</a> reserves 72 KiB for SQLite pages and <a href="https://github.com/xcrap/vela/blob/main/packages/vela-sqlite/README.md#native-web-workers">32 KiB for small allocations</a> per worker. Each request still opens a fresh database connection.</li>
+<li><strong>Data processing.</strong> <a href="https://github.com/xcrap/vela/blob/main/packages/vela-json/README.md#read-unsigned-counters">Numeric row projection</a> validates unsigned counters while preserving source offsets for decimal prices. The JSON reader matches separators and keys together across rows. The SQLite encoder checks short fields in overlapping eight-byte groups before escaping. The <a href="https://github.com/xcrap/vela/blob/main/bench/upstream/full/README.md">Blood ports</a> include a more compact hash table and direct evaluation of literal children in expression trees.</li>
+</ul>
+<h2 id="remaining-work"><a href="#remaining-work">Remaining work</a></h2>
+<ol>
+<li><strong>Compiler.</strong> Extend the <a href="bootstrap.html">bootstrap checks</a> to token boundaries for numbers, strings and operators. Match source positions and diagnostics on malformed input before replacing more of the Rust lexer.</li>
+<li><strong>Applications.</strong> Use the <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.6-parallel/README.md#which-cpu-comparisons-still-need-work">CPU results</a> to distinguish startup, file I/O and network wakeups from actual processing. Keep a fresh connection per request for the <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/bench/README.md">notebook comparison</a>. Test connection reuse separately, with the same changes in all three languages.</li>
+<li><strong>Linux.</strong> Port the remaining account and deployment adapters. Recheck failure isolation and timeouts on Linux, then measure that host separately from macOS. ARM64 is the supported instruction set.</li>
+<li><strong>Numerical code.</strong> To close the <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.6-parallel/README.md#largest-remaining-elapsed-time-gaps">n-body gap</a>, measure the remaining time spent moving values between SIMD lanes and testing denominators. The compiler already groups independent square roots and divisions in pairs and schedules them ahead of their consumers. Preserve binary64 rounding, reduction order and all checks. Keep the ordinary loop when independence is uncertain.</li>
+<li><strong>Native dependencies.</strong> Track library time separately from Vela buffer and checksum costs for compression and hashing. Keep the full end-to-end inputs and checksums for both measurements of all 41 workloads.</li>
+</ol>
+<h2 id="language-requests-from-http-and-web"><a href="#language-requests-from-http-and-web">Language requests from HTTP and Web</a></h2>
+<ul>
+<li>Support a checked native result carrying an owned binary blob. The existing text result ABI and borrowed byte ranges cover only part of this use case.</li>
+<li>Let a suspended connection own typed state and resume a cancellable controller. Current reactors use bounded buffers and worker processes. Integrate TLS and QUIC through trusted transport adapters.</li>
+<li>Extend records with nested values and chained field access. Explore generic types and interfaces, checked binding metadata and stack traces with source locations.</li>
+<li>Support native x86-64 Linux code generation, a portable adapter ABI and registry resolution with version locks. Framework adapters that use Apple APIs also need portable implementations.</li>
+</ul>
+
+<nav class="turn" aria-label="Adjacent guides"><a href="bootstrap.html">← Bootstrap</a><a href="measurements.html">Benchmark data →</a></nav></main>
+<aside><p>On this page</p><a href="#http-and-web-support">HTTP and Web support</a>
+<a href="#changes-under-test">Changes under test</a>
+<a href="#remaining-work">Remaining work</a>
+<a href="#language-requests-from-http-and-web">Language requests from HTTP and Web</a>
+<a class="source" href="https://github.com/xcrap/vela/blob/main/docs/roadmap.md">View on GitHub ↗</a></aside>
+</div></body></html>

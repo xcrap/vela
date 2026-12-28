@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Portable Vela Web — Vela Web documentation</title>
+<meta name="description" content="Run the portable or concurrent Vela Web notebook on Linux ARM64 and Apple Silicon."><meta name="theme-color" content="#ff581d">
+<link rel="canonical" href="https://xcrap.github.io/vela/web/docs/portable.html"><meta property="og:url" content="https://xcrap.github.io/vela/web/docs/portable.html">
+<meta property="og:title" content="Portable Vela Web — Vela Web documentation"><meta property="og:description" content="Run the portable or concurrent Vela Web notebook on Linux ARM64 and Apple Silicon.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/web/card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/web/card.png">
+<link rel="icon" href="../../assets/flame.svg"><link rel="stylesheet" href="../../assets/docs.css">
+<link rel="stylesheet" href="guides.css">
+<script defer src="../../assets/docs.js"></script><script defer src="find.js"></script></head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header><div class="wrap"><a class="logo" href="../../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a><a href="./" class="docs">Web docs</a>
+<nav aria-label="Main"><a href="../">Vela Web</a><a href="../../docs/">Language docs</a><a href="https://github.com/xcrap/vela/tree/main/packages/vela-web">GitHub ↗</a></nav>
+<button type="button" class="find" aria-label="Search Web docs" aria-keyshortcuts="/" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><span>Search</span><kbd>/</kbd></button>
+</div></header>
+<nav class="mobile" aria-label="Guides"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="portable.html" selected>Portable Web</option><option value="commands.html">Web CLI</option><option value="development.html">Application setup</option><option value="tooling.html">Resources and clients</option><option value="providers.html">Provider updates</option><option value="http.html">HTTP and views</option><option value="database.html">Models and databases</option><option value="auth.html">Accounts and sessions</option><option value="teams.html">Teams starter</option><option value="frontend.html">Inertia and SSR</option><option value="services.html">Jobs and workflows</option><option value="cloud.html">Cloud storage</option><option value="utilities.html">Dates and strings</option><option value="testing.html">Testing and CI</option><option value="logging.html">Logging</option><option value="deployment.html">Deployment</option><option value="snapshots.html">SQLite recovery</option><option value="coverage.html">Platform support</option><option value="../">Vela Web homepage</option><option value="../../docs/">Language docs</option></select></nav>
+<div class="wrap layout">
+<nav class="rail" aria-label="Documentation"><p>Essentials</p><a href="./">Get started</a>
+<a href="portable.html" aria-current="page">Portable Web</a>
+<a href="commands.html">Web CLI</a>
+<p>Application</p><a href="development.html">Application setup</a>
+<a href="tooling.html">Resources and clients</a>
+<a href="providers.html">Provider updates</a>
+<a href="http.html">HTTP and views</a>
+<a href="database.html">Models and databases</a>
+<a href="auth.html">Accounts and sessions</a>
+<a href="teams.html">Teams starter</a>
+<a href="frontend.html">Inertia and SSR</a>
+<p>Services</p><a href="services.html">Jobs and workflows</a>
+<a href="cloud.html">Cloud storage</a>
+<a href="utilities.html">Dates and strings</a>
+<p>Operations</p><a href="testing.html">Testing and CI</a>
+<a href="logging.html">Logging</a>
+<a href="deployment.html">Deployment</a>
+<a href="snapshots.html">SQLite recovery</a>
+<a href="coverage.html">Platform support</a></nav>
+<main id="content"><p class="eyebrow"><a href="../">Vela Web</a> / 0.6.0-dev</p><h1>Portable Vela Web</h1>
+<p>Use this application on Linux ARM64 or Apple Silicon. See the <a href="./">framework guide</a> for the macOS starter with account management and release bundles.</p>
+<p>Build a local MVC app with native Vela routes, controllers, views and SQLite queries. The <a href="https://github.com/xcrap/vela/tree/main/packages/vela-web/example">example</a> is a working notebook. Add notes in a browser, follow a note&#39;s permalink, or use the JSON API.</p>
+<h2 id="start-a-project" tabindex="-1"><a href="#start-a-project">Start a project</a></h2>
+<p>Use the <a href="../../docs/">Vela toolchain</a> and Python 3.9 or newer. From the repository root, run</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web --portable new .build/notes
+./vela web routes .build/notes
+./vela web test .build/notes
+./vela web migrate .build/notes
+./vela web serve .build/notes --port 8000</code></pre></div>
+<p>Open <code>http://127.0.0.1:8000/</code>. In another terminal, try</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>curl -i http://127.0.0.1:8000/api/notes \
+  -H 'Content-Type: application/json' -d '{&quot;title&quot;:&quot;Watch the sunset at Capelinhos&quot;}'
+curl http://127.0.0.1:8000/api/notes</code></pre></div>
+<p><code>new</code> (also <code>scaffold</code>) requires a new directory. Choose a directory outside <code>.build</code> for a project you intend to keep. Other commands default to the current directory. Use <code>--port 0</code> to pick a free port. Stop with Ctrl-C and restart after editing Vela code. To run the included example directly, use <code>packages/vela-web/example</code> as the app directory.</p>
+<h2 id="follow-a-request" tabindex="-1"><a href="#follow-a-request">Follow a request</a></h2>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Route</th>
+<th scope="col">Action</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>GET /</code></td>
+<td>Display a form and the 20 most recent notes</td>
+</tr>
+<tr>
+<td><code>POST /notes</code></td>
+<td>Save a note and redirect to the index with 303</td>
+</tr>
+<tr>
+<td><code>GET /notes/{id}</code></td>
+<td>Render one note or return 404 for an unknown ID</td>
+</tr>
+<tr>
+<td><code>GET /api/notes</code></td>
+<td>Return the 20 most recent notes as a JSON array</td>
+</tr>
+<tr>
+<td><code>POST /api/notes</code></td>
+<td>Save a title and return it as JSON with 201</td>
+</tr>
+<tr>
+<td><code>GET /summary/{locale}</code></td>
+<td>In a new scaffold, show the recent notes in English or Portuguese</td>
+</tr>
+</tbody></table></div>
+<p><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/example/main.vel">main.vel</a> declares routes in order. The first matching method and path wins. The same declarations power <code>web routes</code>. <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/example/router.vel">router.vel</a> captures one nonempty path segment per named parameter. Use distinct names inside braces. Paths are case sensitive and trailing slashes matter. The adapter decodes percent escapes once and ignores the query string. HEAD uses GET without sending the body. A method mismatch on a known path returns 405 with an Allow header.</p>
+<p>To add a route, put this before <code>return router.unmatched(r)</code> in <code>dispatch</code></p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>r = router.<span class="call">get</span>(r, <span class="string">&quot;/hello/{name}&quot;</span>)
+<span class="keyword">if</span> r.matched {
+    name = router.<span class="call">param</span>(r, <span class="string">&quot;name&quot;</span>)
+    <span class="keyword">return</span> web.<span class="call">html</span>(<span class="number">200</span>, <span class="string">&quot;&lt;h1&gt;Hello &quot;</span> + <span class="call">escapeHtml</span>(name) + <span class="string">&quot;&lt;/h1&gt;&quot;</span>)
+}</code></pre></div>
+<p><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/example/controller.vel">controller.vel</a> checks the ID and uses <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/example/web.vel">web.required</a> to validate a single-line title of up to 120 UTF-8 bytes. Missing, blank or invalid values return 422. <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/example/model.vel">model.vel</a> binds values to SQL placeholders. <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/example/view.vel">view.vel</a> escapes text with <code>escapeHtml</code>. Only pass trusted markup to <code>web.html</code>. Use <code>json.quote</code> for strings in JSON responses. Check the <code>.ok</code> field of a <code>Result</code> before using its value, or propagate errors with <code>?</code> from a function returning <code>Result</code>.</p>
+<h2 id="templates-and-languages" tabindex="-1"><a href="#templates-and-languages">Templates and languages</a></h2>
+<p>New portable projects include a <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/concurrent/summary.vel">summary controller</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/concurrent/summary.html">template</a> and language catalogs. Try <code>/summary/en</code> and <code>/summary/pt</code>. The minimal <a href="https://github.com/xcrap/vela/tree/main/packages/vela-web/example">example</a> keeps the original notebook routes for matched comparisons.</p>
+<ul>
+<li>Use <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/validate.vel">validate</a> to collect field errors. The summary checks the locale against allowed choices before selecting a catalog.</li>
+<li><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/i18n.vel">i18n</a> reads <code>lang/LOCALE.json</code>, falls back to English and supports exact counts and plural forms. The count on this screen covers the displayed notes.</li>
+<li><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/template.vel">template</a> reads <code>views/NAME.html</code>. Use <code>{{title}}</code> for an escaped field, <code>{{#rows}}…{{/rows}}</code> for a list and <code>{{&gt;partial}}</code> for an include. Dotted names use <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/fields.vel">fields</a>. Templates are trusted markup. Keep user text in ordinary HTML text or quoted attributes, and validate URLs separately.</li>
+</ul>
+<p>Run a standalone binary from the project directory so its views and catalogs resolve. The CLI and deployment starter set this directory automatically.</p>
+<h2 id="migrations-and-tests" tabindex="-1"><a href="#migrations-and-tests">Migrations and tests</a></h2>
+<p>Use <a href="snapshots.html">SQLite snapshots and recovery</a> to back up, verify and restore the local database. The portable CLI accepts <code>db:snapshot</code>, <code>db:verify</code> and <code>db:restore</code> with the same file arguments as the full framework.</p>
+<p>Add numbered UTF-8 SQL files under <a href="https://github.com/xcrap/vela/tree/main/packages/vela-web/example/migrations">migrations/</a>. The migration command applies pending files in filename order, in one transaction, and records their names and checksums in <code>_migrations</code>. Leave transaction control to the runner. Append new files when changing the schema. Editing, removing or reordering applied files stops migration. The local database lives in <code>storage/app.sqlite3</code>. Serving requires an up-to-date database.</p>
+<p><code>web test</code> compiles the app, migrates a fresh temporary database and runs <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/example/tests.json">tests.json</a> in order over real loopback HTTP. Each case requires <code>method</code>, <code>path</code> and an expected <code>status</code>. Send an optional JSON object with <code>body</code>. Check the response using <code>json</code> for the whole decoded value, <code>contains</code> for a substring, or <code>location</code> for a redirect. A failing case exits nonzero. Run the portable integration tests separately with <code>python3 packages/vela-web/test.py</code>.</p>
+<h2 id="local-development-boundary" tabindex="-1"><a href="#local-development-boundary">Local development boundary</a></h2>
+<p>The Python standard library handles the CLI, migration transactions, HTTP transport and test client. The adapter binds to <code>127.0.0.1</code>, checks Host and any Origin header, and accepts UTF-8 JSON objects or URL-encoded forms up to 16 KiB. Duplicate keys, encoded path separators and chunked requests are rejected. There are no Python package dependencies.</p>
+<p><code>serve</code> builds once. Each request starts the compiled executable with four arguments, in order, for the method, decoded path, JSON body and absolute database path. <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/example/web.vel">web.send</a> prints the status, format and allowed methods on separate lines, then the response body. Reserve stdout for this protocol. A failed handler or five-second handler timeout gives a generic 500 response. <code>routes</code> runs the same executable with <code>--routes</code> and skips controller calls.</p>
+<p>Use trusted apps and synthetic data. Other local processes can reach the server and may see request arguments. There is no authentication or TLS. Keep this development server on loopback.</p>
+<h2 id="concurrent-starter" tabindex="-1"><a href="#concurrent-starter">Concurrent starter</a></h2>
+<p>Run the notebook with <code>http.run</code> and checked Vela handlers on Apple Silicon or <a href="../../docs/linux.html">Linux ARM64</a>. Use Python 3 for the CLI and install llhttp, SQLite and the <a href="../../http/docs/concurrent.html#build-and-test">concurrent HTTP transport dependencies</a>. The first build compiles the locked Cargo transport. Use a fresh project directory.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web new .build/parallel-notes --concurrent
+./vela web routes .build/parallel-notes
+./vela web test .build/parallel-notes --workers 4
+./vela web migrate .build/parallel-notes
+./vela web build .build/parallel-notes -o .build/parallel-server
+./vela web serve .build/parallel-notes --workers 4 --port 0</code></pre></div>
+<p>The scaffold keeps <code>.vela-portable</code> and <code>.vela-concurrent</code> markers. An existing portable app can opt in for a single command with <code>--concurrent</code> on <code>test</code>, <code>serve</code> or <code>build</code>. Use <code>--native</code> on <code>serve</code> or <code>test</code> for the HTTP/1 process pool. A compiled concurrent server accepts <code>PORT DATABASE [WORKERS [HANDLER_TIMEOUT_MS]]</code>. For example, run this from the repository root after the build above.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>(cd .build/parallel-notes &amp;&amp; ../parallel-server 0 &quot;$PWD/storage/app.sqlite3&quot; 4 5000)</code></pre></div>
+<p>The HTTP process owns the listener, all connections and asynchronous HTTP/1 and HTTP/2 transport. The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/concurrent/server.vel">Vela wrapper</a> validates requests and sends each to one of 1–32 reusable application processes, four by default. Each calls <code>main.dispatch</code> once. The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/concurrent/handlers.c">supervisor</a> uses private, length-bounded channels. Request bodies are limited to 16 KiB, with a 64 KiB transport buffering ceiling. The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/concurrent/bridge.c">bridge</a> applies the native Host, Origin, method, content, form and JSON checks. Responses are buffered up to 16 MiB.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Event</th>
+<th scope="col">Result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Handler calls <code>fail()</code>, traps or exits during dispatch</td>
+<td>Generic 500 for that request</td>
+</tr>
+<tr>
+<td>Handler exceeds its deadline</td>
+<td>Process terminated and a 504 returned</td>
+</tr>
+<tr>
+<td>Replacement unavailable</td>
+<td>503 for that request</td>
+</tr>
+<tr>
+<td>SIGINT or SIGTERM to the HTTP process</td>
+<td>Stop admitting requests and drain active requests</td>
+</tr>
+<tr>
+<td>Abrupt HTTP process loss</td>
+<td>A separate control pipe causes application processes to exit</td>
+</tr>
+</tbody></table></div>
+<p>Use <code>serve --handler-timeout-ms 8000</code> to change the deadline from the 5000 ms default, within 1–300000 ms. It starts at the application call and covers channel I/O and any necessary replacement. Network reads, admission and response writes have separate <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/CONCURRENT.md#limits-and-shutdown">transport limits</a>. One failed worker is discarded. Its next request starts a replacement. Other workers and other HTTP/2 streams continue. The supervisor never replays requests. A write may have committed before a crash, timeout or disconnect. Use application-level idempotency before retrying.</p>
+<p>HTTP sessions, pending transfers and direct listeners are released at the end of each invocation. A process can retain other native state. Process separation protects against application exits and traps. It provides no sandbox against malicious code and cannot recover a fatal error in the HTTP process itself. Use trusted applications, protect diagnostic logs and keep the listener on loopback.</p>
+<h3 id="concurrent-upstream-calls" tabindex="-1"><a href="#concurrent-upstream-calls">Concurrent upstream calls</a></h3>
+<p>Concurrent scaffolds include <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/concurrent/parallel.vel">parallel.vel</a>. Import <code>parallel</code> and <code>http</code>. Supply trusted provider addresses with explicit timeouts shorter than your handler deadline. Both HTTP transfers are submitted before waiting. A wait advances both transfers, and failed setup cancels any outstanding request. Inspect each HTTP status separately from transport errors.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>a = http.<span class="call">request</span>(<span class="string">&quot;GET&quot;</span>, firstURL)
+b = http.<span class="call">request</span>(<span class="string">&quot;GET&quot;</span>, secondURL)
+a.options = http.<span class="call">options</span>(<span class="number">500</span>, <span class="number">2000</span>, <span class="number">0</span>, <span class="number">0</span>, <span class="number">0</span>)
+b.options = a.options
+pair = parallel.<span class="call">fetch</span>(a, b)
+<span class="keyword">if</span> !pair.ok { <span class="keyword">return</span> web.<span class="call">error</span>(<span class="number">502</span>, <span class="string">&quot;Provider unavailable&quot;</span>) }
+left = http.<span class="call">response</span>(pair.first)
+right = http.<span class="call">response</span>(pair.second)
+<span class="keyword">if</span> left.status != <span class="number">200</span> || right.status != <span class="number">200</span> { <span class="keyword">return</span> web.<span class="call">error</span>(<span class="number">502</span>, <span class="string">&quot;Provider rejected request&quot;</span>) }
+<span class="keyword">return</span> web.<span class="call">html</span>(<span class="number">200</span>, <span class="call">escapeHtml</span>(left.body) + <span class="call">escapeHtml</span>(right.body))</code></pre></div>
+<p>Each call occupies a worker until it returns. Use the async HTTP client inside these handlers. The fork-based <a href="https://github.com/xcrap/vela/blob/main/docs/jobs.md">reactor job pool</a> requires a single-threaded parent and is unsuitable for a process with a supervisor watcher thread.</p>
+<h3 id="gnulinux-arm64-deployment-plan" tabindex="-1"><a href="#gnulinux-arm64-deployment-plan">GNU/Linux ARM64 deployment plan</a></h3>
+<p>Generate a directory for review. On Apple Silicon supply the <a href="../../docs/linux.html">ARM64 sysroot and Rust target</a>. On a native GNU/Linux ARM64 host omit <code>--sysroot</code>.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web deploy:plan .build/parallel-notes -o .build/notes-linux \
+  --sysroot /path/to/arm64-sysroot --workers 4 --port 8000 --handler-timeout-ms 5000</code></pre></div>
+<p>The destination must be new. This command builds the isolated server and writes <code>plan.json</code>, regular project files from <code>migrations/*.sql</code>, <code>views/*.html</code> and <code>lang/*.json</code>, migration tools, checksums, a systemd unit, a Dockerfile and a target-specific runbook. Local app storage and environment files stay outside the bundle. Review the copied files, including SQL seed data. No service is installed, started or published by generation.</p>
+<p>The target runs as an unprivileged user on a fixed port in 1024–65535 and keeps SQLite outside the bundle. Startup automatically applies pending migrations. Back up existing state before upgrading. The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/concurrent/linux/README.md">generated runbook</a> explains the loopback and proxy constraints. A local proxy must share the network namespace. A published bridge port cannot reach this loopback listener. Public Host and Origin values are rejected.</p>
+<h3 id="verification" tabindex="-1"><a href="#verification">Verification</a></h3>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>python3 packages/vela-web/concurrent/test_cli.py
+python3 packages/vela-web/concurrent/test_isolation.py
+python3 packages/vela-web/concurrent/test_plan.py</code></pre></div>
+<p>The isolation suite exercises crashes after committed writes, deadlines, large replies, upstream overlap, session cleanup and shutdown. Its HTTP/2 check sends requests on two streams of one TCP socket, verifies the failure on one stream and only then lets the other complete. The deployment test cross-builds on Apple Silicon when <code>VELA_LINUX_SYSROOT</code> points to the GNU ARM64 sysroot. On native GNU/Linux ARM64 it builds directly.</p>
+<h2 id="native-process-pool" tabindex="-1"><a href="#native-process-pool">Native process pool</a></h2>
+<p>The optional <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/native/README.md">native worker</a> compiles the same routes into a persistent executable. It dispatches each request directly to Vela and releases the request and response strings before accepting the next connection. The existing Python server stays available by default. Both modes use the same migrations and test cases.</p>
+<p>With llhttp installed, run these from the repository root.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web test packages/vela-web/example --native
+./vela web --portable new .build/pool-notes
+./vela web migrate .build/pool-notes
+./vela web serve .build/pool-notes --native --port 0 --workers 4</code></pre></div>
+<p>Native mode serves one request at a time by default. Pass <code>--workers 2</code> through <code>--workers 16</code> to <code>serve</code> or <code>test</code> for concurrent handling on one loopback address. Each worker has independent memory and shares the SQLite database. The development supervisor replaces failed workers even at a count of one. Repeated failures trigger a bounded delay. A crashed or timed-out native handler drops its connection. Configure the five-second default with <code>serve --native --handler-timeout-ms 5000</code>. Tests fail on any native worker exit. See <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/native/README.md">limits and shutdown</a> and <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/bench/README.md">matched comparison</a>.</p>
+
+<nav class="turn" aria-label="Adjacent guides"><a href="./">← Get started</a><a href="commands.html">Web CLI →</a></nav></main>
+<aside><p>On this page</p><a href="#start-a-project">Start a project</a>
+<a href="#follow-a-request">Follow a request</a>
+<a href="#templates-and-languages">Templates and languages</a>
+<a href="#migrations-and-tests">Migrations and tests</a>
+<a href="#local-development-boundary">Local development boundary</a>
+<a href="#concurrent-starter">Concurrent starter</a>
+<a href="#native-process-pool">Native process pool</a>
+<a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-web/PORTABLE.md">View on GitHub ↗</a></aside>
+</div>
+<dialog aria-labelledby="finder-label" closedby="any">
+<form method="dialog"><label for="query" id="finder-label">Search Web docs</label><button>Close</button></form>
+<input id="query" type="search" autocomplete="off" placeholder="Search guides, commands and examples" autofocus>
+<p id="summary" role="status"></p><ul id="results"></ul>
+</dialog>
+</body></html>

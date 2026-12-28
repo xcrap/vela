@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Asynchronous socket and worker handlers — Vela documentation</title>
+<meta name="description" content="Learn Vela with examples from the ARM64 compiler and standard library."><meta name="theme-color" content="#ff581d">
+<link rel="canonical" href="https://xcrap.github.io/vela/docs/async.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/async.html">
+<meta property="og:title" content="Asynchronous socket and worker handlers — Vela documentation"><meta property="og:description" content="Learn Vela with examples from the ARM64 compiler and standard library.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/vela-card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/vela-card.png">
+<link rel="icon" href="../assets/flame.svg"><link rel="stylesheet" href="../assets/docs.css">
+<script defer src="../assets/docs.js"></script></head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header><div class="wrap"><a class="logo" href="../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a><a href="./" class="docs">Docs</a>
+<nav aria-label="Main"><a href="../#examples">Examples</a><a href="../#benchmarks">Benchmarks</a><a href="https://github.com/xcrap/vela">GitHub ↗</a></nav></div></header>
+<div class="mobile"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="language.html">Language guide</option><option value="projects.html">Projects and packages</option><option value="bytes.html">Owned buffers</option><option value="vectors.html">Vectors</option><option value="typed-results.html">Typed results</option><option value="callbacks.html">Callbacks</option><option value="network.html">Networking</option><option value="async.html" selected>Async I/O</option><option value="jobs.html">Background jobs</option><option value="native.html">Native adapters</option><option value="linux.html">Linux ARM64</option><option value="tooling.html">Compiler tools</option><option value="bootstrap.html">Bootstrap</option><option value="roadmap.html">Roadmap</option><option value="measurements.html">Benchmark data</option></select></div>
+<div class="wrap layout">
+<nav class="rail" aria-label="Documentation"><p>Essentials</p><a href="./">Get started</a>
+<a href="language.html">Language guide</a>
+<a href="projects.html">Projects and packages</a>
+<p>Language</p><a href="bytes.html">Owned buffers</a>
+<a href="vectors.html">Vectors</a>
+<a href="typed-results.html">Typed results</a>
+<a href="callbacks.html">Callbacks</a>
+<p>Runtime</p><a href="network.html">Networking</a>
+<a href="async.html" aria-current="page">Async I/O</a>
+<a href="jobs.html">Background jobs</a>
+<a href="native.html">Native adapters</a>
+<a href="linux.html">Linux ARM64</a>
+<p>Project</p><a href="tooling.html">Compiler tools</a>
+<a href="bootstrap.html">Bootstrap</a>
+<a href="roadmap.html">Roadmap</a>
+<a href="measurements.html">Benchmark data</a></nav>
+<main id="content"><p class="eyebrow">Vela / 0.6.0-dev</p><h1>Asynchronous socket and worker handlers</h1>
+<p><code>import net</code> gives a program a cooperative event loop. One thread can drive up to 256 registrations per reactor for sockets, timers and worker processes. At most 16 worker processes can be live or unjoined across the parent. A callback runs until it returns, so keep each invocation short. Put blocking work such as a database call in an <a href="network.html#bounded-concurrency">isolated worker</a>. The loop uses <code>poll</code> on macOS and Linux. When all registrations are batched TCP readers, macOS can also use <a href="network.html">kqueue read filters</a>. It does not create threads or preempt a callback.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela run examples/async/main.vel
+./vela run examples/async/jobs.vel
+./vela run examples/async/providers.vel</code></pre></div>
+<p><a href="https://github.com/xcrap/vela/blob/main/examples/async/main.vel">The HTTP example</a> sends two requests to a loopback listener. A client pauses after its first eight bytes. The <a href="https://github.com/xcrap/vela/blob/main/examples/async/routes.vel">route</a> keeps its progress while the second request completes. The program validates both HTTP responses and prints <code>served 2</code> then <code>served 1</code>. Its deliberately fixed request shape demonstrates partial reads and writes for one route. Use an HTTP parser for untrusted requests.</p>
+<p><a href="https://github.com/xcrap/vela/blob/main/examples/async/jobs.vel">The jobs example</a> drains two workers' binary replies and awaits each exit before checking its status. It prints <code>42</code> twice.</p>
+<p>The <a href="https://github.com/xcrap/vela/blob/main/examples/async/providers.vel">provider example</a> sends an HTTP response over a parked TCP connection after a background SQLite query. See <a href="jobs.html">background jobs</a> for admission limits, deadlines, cancellation and resuming sockets.</p>
+<h2 id="api"><a href="#api">API</a></h2>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>q = net.reactor()
+net.schedule(<span class="keyword">mut</span> q, <span class="keyword">mut</span> listener, <span class="number">0</span>, <span class="keyword">false</span>, deadline, <span class="number">0</span>, routes.incoming)?
+<span class="keyword">while</span> net.pending(q) &gt; <span class="number">0</span> { net.step(<span class="keyword">mut</span> q, deadline)? }</code></pre></div>
+<p>Create a local <code>Reactor</code> with <code>net.reactor()</code>. Pass a shared or exclusive loan, or transfer ownership with <code>other = move q</code> inside the declaring block. The compiler releases all pending registrations at scope exit, including when a call propagates an error. Each key is a unique <code>u64</code> within one reactor. Both zero and the maximum word are valid. Reuse a key after the corresponding task ends.</p>
+<div class="table" tabindex="0"><table><thead>
+<tr>
+<th>Call</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>net.schedule(mut q, mut s, key, writing, deadline, bytes, handler)?</code></td>
+<td>Transfer the live descriptor and any worker to the reactor. Leave <code>s</code> empty and reusable. On error the caller keeps the original resources. Set <code>writing</code> to true for nonblocking connect or output, false for input or listeners. A dispatched worker without a channel waits for exit.</td>
+</tr>
+<tr>
+<td><code>net.at(mut q, key, deadline, handler)?</code></td>
+<td>Register a one-shot timer. Its callback gets an empty socket, zero bytes and eight state words.</td>
+</tr>
+<tr>
+<td><code>net.pending(q)</code></td>
+<td>Get a plain count, including any running callback.</td>
+</tr>
+<tr>
+<td><code>net.step(mut q, until)?</code></td>
+<td>Wait until one callback can run and return its key. Ready registrations rotate in round-robin order. The step reports <code>&quot;empty reactor&quot;</code> with no work or <code>&quot;timeout&quot;</code> if no task is ready by <code>until</code>. A step timeout preserves registrations.</td>
+</tr>
+<tr>
+<td><code>net.abort(mut q, key)?</code></td>
+<td>Synchronously remove a pending registration, close its socket and terminate and reap any live worker. Cancellation skips its callback. An unknown key reports <code>&quot;unknown task&quot;</code>.</td>
+</tr>
+</tbody>
+</table></div><p>The four checked calls return <code>Result&lt;u64&gt;</code> with the task key on success. Use absolute deadlines such as <code>net.now() + 5000</code> in monotonic milliseconds. <code>net.step(mut q, net.now())</code> polls without waiting. An expired task receives a final callback even if its descriptor is also ready. A step does not extend any task deadline. When consecutive TCP readers are ready together, each can use its own readiness hint once on its turn. The reactor checks the task deadline again before dispatch and discards the hint on cancellation. A batch size is a readiness hint. The callback can receive a smaller chunk or EOF, including when a peer closes mid-batch. Always honor the actual byte count and handle <code>&quot;would block&quot;</code>. Process exit checks use <code>waitid</code> without consuming the status, with a maximum requested sleep of one millisecond between checks while awaiting an exit.</p>
+<h2 id="handler-contract"><a href="#handler-contract">Handler contract</a></h2>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">fn</span> handle(<span class="keyword">mut</span> q: Reactor, <span class="keyword">mut</span> s: Socket, <span class="keyword">mut</span> data: <span class="call">u8</span>[], <span class="keyword">mut</span> state: <span class="call">u64</span>[], key: <span class="call">u64</span>, event: <span class="call">u64</span>) -&gt; <span class="call">u64</span> {
+    <span class="keyword">if</span> event != net.readable() { <span class="keyword">return</span> net.done() }
+    chunk = net.read(<span class="keyword">mut</span> s, <span class="keyword">mut</span> data, <span class="number">0</span>, data.len)
+    <span class="keyword">if</span> chunk.error == <span class="string">&quot;would block&quot;</span> { <span class="keyword">return</span> net.readable() }
+    <span class="keyword">if</span> !chunk.ok || chunk.value == <span class="number">0</span> { <span class="keyword">return</span> net.done() }
+    state[<span class="number">0</span>] = state[<span class="number">0</span>] + chunk.value
+    <span class="keyword">return</span> net.readable()
+}</code></pre></div>
+<p>Register a named Vela function with the exact signature above. The example consumes stream chunks and requires a nonzero byte capacity. Each task owns a zero-initialized buffer and eight zeroed <code>u64</code> state slots. These survive across events. Each buffer is limited to 1 MiB and the reactor allows 16 MiB total. Bounds checks and exclusive borrows apply normally. No callback keeps a pointer into the registering function’s stack.</p>
+<div class="table" tabindex="0"><table><thead>
+<tr>
+<th>Event</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>net.readable()</code></td>
+<td>Attempt to accept or read. Handle EOF and retry a would-block result.</td>
+</tr>
+<tr>
+<td><code>net.writable()</code></td>
+<td>A pending connection has succeeded or a socket may accept more bytes. Check the returned byte count.</td>
+</tr>
+<tr>
+<td><code>net.expired()</code></td>
+<td>Task deadline reached. Terminal.</td>
+</tr>
+<tr>
+<td><code>net.failed()</code></td>
+<td>Connect or readiness check failed. Terminal. A stream may also report an I/O error directly in a read or write.</td>
+</tr>
+<tr>
+<td><code>net.exited()</code></td>
+<td>Worker can be reaped with <code>net.join(mut s, net.now())</code>. Terminal.</td>
+</tr>
+<tr>
+<td><code>net.timer()</code></td>
+<td>Timer reached its deadline. Terminal.</td>
+</tr>
+<tr>
+<td><code>net.resumed()</code></td>
+<td>A parked socket received a reply. The byte count is in <code>state[7]</code>.</td>
+</tr>
+</tbody>
+</table></div><p>Return <code>net.done()</code> to release the task. After a read or write event return <code>net.readable()</code> or <code>net.writable()</code> to wait again with the same data and deadline. To await a worker after draining its reply, return <code>net.exited()</code>. To pause the task until an explicit <code>net.resume</code> or its deadline, return <code>net.park()</code>. A resumed callback may rearm the socket normally. A terminal callback always releases the task. An invalid action on a read or write event ends the task and reports <code>&quot;invalid task action&quot;</code>.</p>
+<p>A callback can schedule additional tasks or cancel other tasks. It cannot recursively step the same reactor or abort its own active registration. Return <code>net.done()</code> for the latter. A callback that blocks, loops indefinitely or calls <code>fail</code> affects the entire event-loop process. Use a separate worker for isolation.</p>
+
+<nav class="turn" aria-label="Adjacent guides"><a href="network.html">← Networking</a><a href="jobs.html">Background jobs →</a></nav></main>
+<aside><p>On this page</p><a href="#api">API</a>
+<a href="#handler-contract">Handler contract</a>
+<a class="source" href="https://github.com/xcrap/vela/blob/main/docs/async.md">View on GitHub ↗</a></aside>
+</div></body></html>

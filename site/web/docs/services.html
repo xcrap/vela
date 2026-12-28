@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jobs, workflows, messages and clients — Vela Web documentation</title>
+<meta name="description" content="Schedule jobs, coordinate Redis workers and deliver messages from Vela Web."><meta name="theme-color" content="#ff581d">
+<link rel="canonical" href="https://xcrap.github.io/vela/web/docs/services.html"><meta property="og:url" content="https://xcrap.github.io/vela/web/docs/services.html">
+<meta property="og:title" content="Jobs, workflows, messages and clients — Vela Web documentation"><meta property="og:description" content="Schedule jobs, coordinate Redis workers and deliver messages from Vela Web.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/web/card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/web/card.png">
+<link rel="icon" href="../../assets/flame.svg"><link rel="stylesheet" href="../../assets/docs.css">
+<link rel="stylesheet" href="guides.css">
+<script defer src="../../assets/docs.js"></script><script defer src="find.js"></script></head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header><div class="wrap"><a class="logo" href="../../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a><a href="./" class="docs">Web docs</a>
+<nav aria-label="Main"><a href="../">Vela Web</a><a href="../../docs/">Language docs</a><a href="https://github.com/xcrap/vela/tree/main/packages/vela-web">GitHub ↗</a></nav>
+<button type="button" class="find" aria-label="Search Web docs" aria-keyshortcuts="/" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><span>Search</span><kbd>/</kbd></button>
+</div></header>
+<nav class="mobile" aria-label="Guides"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="portable.html">Portable Web</option><option value="commands.html">Web CLI</option><option value="development.html">Application setup</option><option value="tooling.html">Resources and clients</option><option value="providers.html">Provider updates</option><option value="http.html">HTTP and views</option><option value="database.html">Models and databases</option><option value="auth.html">Accounts and sessions</option><option value="teams.html">Teams starter</option><option value="frontend.html">Inertia and SSR</option><option value="services.html" selected>Jobs and workflows</option><option value="cloud.html">Cloud storage</option><option value="utilities.html">Dates and strings</option><option value="testing.html">Testing and CI</option><option value="logging.html">Logging</option><option value="deployment.html">Deployment</option><option value="snapshots.html">SQLite recovery</option><option value="coverage.html">Platform support</option><option value="../">Vela Web homepage</option><option value="../../docs/">Language docs</option></select></nav>
+<div class="wrap layout">
+<nav class="rail" aria-label="Documentation"><p>Essentials</p><a href="./">Get started</a>
+<a href="portable.html">Portable Web</a>
+<a href="commands.html">Web CLI</a>
+<p>Application</p><a href="development.html">Application setup</a>
+<a href="tooling.html">Resources and clients</a>
+<a href="providers.html">Provider updates</a>
+<a href="http.html">HTTP and views</a>
+<a href="database.html">Models and databases</a>
+<a href="auth.html">Accounts and sessions</a>
+<a href="teams.html">Teams starter</a>
+<a href="frontend.html">Inertia and SSR</a>
+<p>Services</p><a href="services.html" aria-current="page">Jobs and workflows</a>
+<a href="cloud.html">Cloud storage</a>
+<a href="utilities.html">Dates and strings</a>
+<p>Operations</p><a href="testing.html">Testing and CI</a>
+<a href="logging.html">Logging</a>
+<a href="deployment.html">Deployment</a>
+<a href="snapshots.html">SQLite recovery</a>
+<a href="coverage.html">Platform support</a></nav>
+<main id="content"><p class="eyebrow"><a href="../">Vela Web</a> / 0.6.0-dev</p><h1>Jobs, workflows, messages and clients</h1>
+<p><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/services.vel">services.vel</a> exposes the application&#39;s queue, outbox, inbox and cache. Use <code>?</code> in a function returning <code>Result</code> or inspect <code>.ok</code> in a controller. The migration command also prepares the framework&#39;s <code>_vx_</code> tables. These live in <code>storage/app.sqlite3</code> even if an application model uses a different database. Use persistent local storage on each host. Multiple processes on that host may share it. The default worker uses SQLite. For workers on different hosts, configure Redis as described below.</p>
+<h2 id="start-a-worker" tabindex="-1"><a href="#start-a-worker">Start a worker</a></h2>
+<p>Run these commands from the repository root with a fresh directory.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>app=.build/job-demo
+./vela web new &quot;$app&quot;
+./vela web migrate &quot;$app&quot;
+./vela web queue:push &quot;$app&quot; notify '{&quot;recipient&quot;:&quot;ana&quot;,&quot;message&quot;:&quot;Report ready&quot;}'
+./vela web queue:push &quot;$app&quot; mail '{&quot;to&quot;:&quot;ana@example.test&quot;,&quot;subject&quot;:&quot;Report&quot;,&quot;body&quot;:&quot;Ready&quot;}'
+./vela web queue:work &quot;$app&quot;
+./vela web notifications:list &quot;$app&quot; ana
+./vela web mail:list &quot;$app&quot;</code></pre></div>
+<p>This delivers one in-app notification and leaves one email pending locally. No HTTP server or external service is needed. From Vela, import <code>services</code> and <code>json</code> to enqueue work.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>payload = <span class="string">&quot;{\&quot;recipient\&quot;:&quot;</span> + json.<span class="call">quote</span>(recipient) + <span class="string">&quot;,\&quot;message\&quot;:&quot;</span> + json.<span class="call">quote</span>(message) + <span class="string">&quot;}&quot;</span>
+services.<span class="call">enqueue</span>(database, <span class="string">&quot;notify&quot;</span>, payload)?</code></pre></div>
+<p>Register a handler in <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/jobs.vel">jobs.run</a>, validate its payload and return a <code>Result</code>. Names accept 1–80 ASCII letters, digits, dots, underscores or hyphens. Payloads are UTF-8 text up to 16 KiB. Only enqueue trusted handler names. Keep secrets out of command lines, job payloads, plans, flags and log messages. The database holds payloads in clear text. Production workers pass the payload to the compiled handler via standard input. Ordinary development jobs retain the original <code>--job</code> argument interface.</p>
+<ul>
+<li><code>queue:push APP NAME PAYLOAD</code> accepts <code>--delay SECONDS</code>, <code>--unique KEY</code>, <code>--tries N</code> and <code>--timeout SECONDS</code>. The unique key coalesces pending and reserved jobs across handler names. Add <code>--debounce</code> to replace the pending payload and reset its delay until the first attempt. The Vela equivalent is <code>services.debounce(database, name, payload, key, seconds)</code>. Vela also has <code>services.delayed(database, name, payload, seconds)</code> and <code>services.unique(database, name, payload, key)</code>.</li>
+<li><code>queue:work APP</code> alternates ready jobs with workflow steps. A batch stops after 100 attempts or when nothing is ready. Set <code>--limit N</code> to change this or <code>--watch</code> to keep polling once a second. Use <code>--concurrency N</code> to run 1–32 jobs at once. Each handler executes in a separate process. A parallel workflow step can run up to eight processes of its own, so budget concurrency accordingly.</li>
+<li>A handler has 30 seconds by default, configurable from 1 to 3600. Each transactional reservation expires 30 seconds after its timeout. A stale worker cannot acknowledge a new reservation. Failed attempts back off exponentially from two seconds to one hour. The default is three attempts, adjustable from 1 to 100.</li>
+<li>Inspect <code>queue:stats APP</code> and <code>queue:failed APP</code>. Use <code>queue:retry APP ID</code> after correcting a failed handler.</li>
+<li><code>queue:pause APP</code> stops new reservations until <code>queue:resume APP</code>. <code>queue:restart APP</code> tells existing workers to finish active work and exit. SIGTERM also drains a worker. Configure a supervisor to restart exited workers.</li>
+<li><code>queue:cancel APP ID</code> removes a job and invalidates its lease. The worker checks ownership while running and stops the handler if cancelled. Previously committed side effects remain. <code>services.jobAttempt()</code> is the current one-based attempt number.</li>
+</ul>
+<p><strong>Delivery is at least once.</strong> A crash between a side effect and its acknowledgement can repeat a handler. Use <code>services.jobId()</code> as a stable operation ID during retries. The scaffold&#39;s <code>notifyOnce</code>, <code>mailOnce</code>, <code>slackOnce</code> and <code>smsOnce</code> calls persist the ID with the effect. Each inbox and outbox has a separate uniqueness constraint. Append distinct suffixes for multiple effects in the same table. Outside a job the ID is empty and deduplication is disabled.</p>
+<h2 id="workers-on-different-hosts" tabindex="-1"><a href="#workers-on-different-hosts">Workers on different hosts</a></h2>
+<p>With <code>VELA_QUEUE_DRIVER=redis</code>, producers and workers use one Redis 7+ primary for jobs, schedules, workflow plans and results, listener registrations, feature flags, locks and counters. Each queue is isolated by <code>VELA_REDIS_NAMESPACE</code> and <code>VELA_QUEUE</code> (defaults to <code>default</code>). Names use 1–64 ASCII letters, digits, dots, underscores or hyphens. Locks and counters share the namespace across queues.</p>
+<p>Set the same environment on each producer, scheduler and worker. Inject the password from a secret manager. These illustrative settings assume a TLS Redis endpoint and a migrated bundle. Run the install command once per Redis server using a deployment identity with permission to load functions. Repeat it when upgrading the queue library.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>export VELA_QUEUE_DRIVER=redis VELA_QUEUE=reports VELA_REDIS_NAMESPACE=reports-prod
+export VELA_REDIS_HOST=redis.example.test VELA_REDIS_PORT=6380 VELA_REDIS_TLS=1
+./vela web queue:install &quot;$bundle&quot; --storage &quot;$storage&quot;
+./vela web queue:work &quot;$bundle&quot; --storage &quot;$storage&quot; --watch --concurrency 4</code></pre></div>
+<p><code>queue:install</code> loads or replaces the Redis function library <code>vela_queue_v1</code>. Its scripts use server time for scheduling and lease deadlines. Workers use <code>FCALL</code>, hashes and sorted sets for atomic state transitions. Counters and locks also use <code>EVAL</code>. Use a dedicated store with persistence and a no-eviction policy. Monitor free memory, replication, backup recovery and append-only log health. The durability of acknowledged writes depends on Redis persistence and failover settings. This driver targets a standalone Redis endpoint. It does not discover cluster nodes or Sentinel primaries. Connection failures surface as errors. Switching drivers does not transfer queued jobs.</p>
+<p><strong>Local state.</strong> Sessions use SQLite unless <code>VELA_AUTH_DATABASE_URL</code> selects <a href="auth.html#shared-authentication">shared PostgreSQL authentication</a>. Inboxes, delivery outboxes, local cache entries and the starter’s SQLite application data remain on their respective volumes. Run each required outbox worker on the host that creates those rows. Where a side effect must be unique across hosts, use a unique operation ID in a shared application database or pass the ID to an idempotent downstream service. Local inbox and outbox uniqueness only covers one SQLite file.</p>
+<h2 id="durable-workflows" tabindex="-1"><a href="#durable-workflows">Durable workflows</a></h2>
+<p>A <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/workflow.vel">workflow</a> is an ordered JSON plan under an immutable application key. This example creates a welcome message, waits for approval and sends the saved text to the local inbox.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>plan='[{&quot;job&quot;:&quot;welcome&quot;,&quot;payload&quot;:{&quot;recipient&quot;:&quot;ana&quot;,&quot;name&quot;:&quot;Ana&quot;}},{&quot;wait&quot;:&quot;approved&quot;},{&quot;job&quot;:&quot;notify&quot;,&quot;from&quot;:0,&quot;tries&quot;:4}]'
+./vela web workflow:start &quot;$app&quot; welcome-1 &quot;$plan&quot;
+./vela web queue:work &quot;$app&quot;
+./vela web workflow:status &quot;$app&quot; welcome-1
+./vela web workflow:resume &quot;$app&quot; welcome-1 approved yes
+./vela web queue:work &quot;$app&quot;
+./vela web notifications:list &quot;$app&quot; ana</code></pre></div>
+<p>A plan has 1–100 steps. A job accepts <code>payload</code> as text or JSON, or <code>from</code> as the zero-based index of an earlier result. Job steps can override <code>tries</code> and <code>timeout</code>. The worker captures the handler&#39;s return value from stdout, up to 16 KiB. Avoid extra prints in handlers. <code>{&quot;sleep&quot;:60}</code> releases the worker until the deadline. <code>{&quot;wait&quot;:&quot;approved&quot;}</code> pauses for a uniquely named signal and saves its payload as the result. A signal may arrive before the wait.</p>
+<p>Add <code>&quot;timeout&quot;:3600</code> to a wait to fail it after one hour without a signal. To run independent jobs concurrently, add one parallel step to the plan.</p>
+<div class="snippet"><div class="caption"><span>JSON</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="JSON example"><code>[
+  {&quot;parallel&quot;:[
+    {&quot;job&quot;:&quot;welcome&quot;,&quot;payload&quot;:{&quot;recipient&quot;:&quot;ana&quot;,&quot;name&quot;:&quot;Ana&quot;}},
+    {&quot;job&quot;:&quot;welcome&quot;,&quot;payload&quot;:{&quot;recipient&quot;:&quot;rui&quot;,&quot;name&quot;:&quot;Rui&quot;}}
+  ],&quot;tries&quot;:3,&quot;timeout&quot;:30}
+]</code></pre></div>
+<p>Each of the 1–8 branches may use a payload or refer to an earlier step. Successful branches checkpoint separately. Retries reuse their results and rerun incomplete branches. The final result is a JSON array of strings in input order, limited to 16 KiB in total. <code>workflow.batch(database, key, jobsJson)</code> starts a single parallel step.</p>
+<p>Both stores commit a completed step&#39;s result and advances the cursor together. A restart picks up at the next unfinished step. Use <code>workflow:list APP</code>, <code>workflow:retry APP KEY</code> or <code>workflow:cancel APP KEY</code>. Use <code>workflow:pause APP KEY</code> between steps and <code>workflow:continue APP KEY</code> to resume. Signals may arrive during a pause. Cancellation stops new steps and invalidates the active lease. An already running handler can still produce effects. <code>workflow:forget APP KEY</code> permanently removes a completed, failed or cancelled run, including results, branch checkpoints and signals. Reusing the forgotten key starts a fresh execution. Status output omits payloads and results. The Vela API is <code>workflow.start(database, key, plan)</code>, <code>workflow.resume(database, key, signal, payload)</code>, <code>workflow.status(database, key)</code> and <code>workflow.result(database, key, index)</code>. Reuse the same plan bytes for idempotent starts. Validate permissions before accepting external signals and keep plans in trusted application code.</p>
+<h2 id="scheduling-events-and-feature-flags" tabindex="-1"><a href="#scheduling-events-and-feature-flags">Scheduling, events and feature flags</a></h2>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web schedule:add &quot;$app&quot; notify '{&quot;recipient&quot;:&quot;ana&quot;,&quot;message&quot;:&quot;Hourly update&quot;}' --every 3600
+./vela web schedule:list &quot;$app&quot;
+./vela web schedule:run &quot;$app&quot;
+./vela web queue:work &quot;$app&quot;
+./vela web schedule:remove &quot;$app&quot; notify
+./vela web event:listen &quot;$app&quot; report.ready notify
+./vela web event:emit &quot;$app&quot; report.ready '{&quot;recipient&quot;:&quot;ana&quot;,&quot;message&quot;:&quot;Ready&quot;}'
+./vela web flag:set &quot;$app&quot; editor true --percent 10
+./vela web flag:set &quot;$app&quot; editor true --scope ana</code></pre></div>
+<p>A new schedule is due immediately. Run <code>schedule:run</code> periodically or keep <code>schedule:work</code> running. A tick enqueues due work and advances the clock atomically. Missed intervals and pending occurrences coalesce. Each handler has one interval in seconds. Updating it preserves its next execution time. Vela exposes <code>services.schedule(database, name, payload, seconds)</code> and <code>services.unschedule(database, name)</code>.</p>
+<p><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/events.vel">Events</a> map names to queued handlers. Use <code>events.listen(database, event, job)</code>, <code>events.emit(database, event, payload)</code> and <code>events.forget(database, event, job)</code>. One operation queues all listeners in the selected store. Redis accepts up to 256 registered event and handler pairs per queue. The equivalent CLI commands are <code>event:listen</code>, <code>event:emit</code>, <code>event:forget</code> and <code>event:list</code>.</p>
+<p><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/features.vel">Feature flags</a> support JSON values and scoped overrides. Define one with <code>features.define(database, name, scope, value, percent)</code>. An empty scope is global. <code>features.value(database, name, scope)</code> selects an explicit override first and returns JSON <code>false</code> for missing or excluded subjects. A stable hash of name and scope assigns rollout buckets from 0 to 99. <code>features.enabled</code> checks for boolean true and returns false on lookup failure. Use a stable authenticated ID for scope. Keep access control separate. <code>features.forget(database, name, scope)</code>, <code>flag:forget APP NAME --scope ID</code> and <code>flag:list APP</code> manage overrides.</p>
+<h2 id="cache" tabindex="-1"><a href="#cache">Cache</a></h2>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>services.<span class="call">put</span>(database, <span class="string">&quot;weather&quot;</span>, <span class="string">&quot;Clear&quot;</span>, <span class="number">300</span>)?
+cached = services.<span class="call">get</span>(database, <span class="string">&quot;weather&quot;</span>)
+<span class="keyword">if</span> cached.ok { <span class="call">print</span>(cached.value) }
+services.<span class="call">forget</span>(database, <span class="string">&quot;weather&quot;</span>)?</code></pre></div>
+<p>Missing or expired entries return <code>cache miss</code>. An empty string is a hit. TTLs range from one second to 365 days. Keys are limited to 1024 UTF-8 bytes and values to 1 MiB. SQLite removes expired entries on writes. <code>cache:clear APP</code> clears this app&#39;s local cache.</p>
+<p>Optional Redis operations are <code>services.redisPut(scope, key, value, ttl)</code>, <code>services.redisGet(scope, key)</code> and <code>services.redisForget(scope, key)</code>. Use a unique nonempty scope per app and environment. The encoded key limit includes the namespace. Each call opens one RESP2 connection for SET EX, GET or DEL. No command flushes a Redis database.</p>
+<p>Set <code>VELA_REDIS_PORT</code> and optionally <code>VELA_REDIS_HOST</code> (defaults to <code>127.0.0.1</code>). Production and all other hosts require <code>VELA_REDIS_PASSWORD</code> and verified TLS. Set <code>VELA_REDIS_USER</code> for an ACL user and <code>VELA_REDIS_CA</code> for a private PEM trust bundle. Credentials always require TLS. Only an unauthenticated development instance on <code>127.0.0.1</code> may use plaintext. Set <code>VELA_REDIS_TLS=1</code> to force TLS there too. The cache API is independent of the queue driver.</p>
+<h3 id="coordination" tabindex="-1"><a href="#coordination">Coordination</a></h3>
+<p><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/coordination.vel">Coordination</a> uses SQLite locally and Redis when the Redis queue driver is configured. <code>acquire</code> returns a random ownership token. A competing claim, an expired lease or a mismatched release returns a failed result. A lock expires even when the owner is still running. Check each refresh and stop protected work on failure. Use a unique database constraint for irreversible operations. <code>increment</code> returns a decimal string. Its first call opens a fixed window and further calls preserve the original deadline.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>owner = coordination.<span class="call">acquire</span>(database, <span class="string">&quot;report&quot;</span>, <span class="number">120</span>)?
+coordination.<span class="call">refresh</span>(database, <span class="string">&quot;report&quot;</span>, owner, <span class="number">120</span>)?
+coordination.<span class="call">release</span>(database, <span class="string">&quot;report&quot;</span>, owner)?
+visits = coordination.<span class="call">increment</span>(database, <span class="string">&quot;visits&quot;</span>, <span class="number">60</span>)?</code></pre></div>
+<h2 id="inbox-and-delivery" tabindex="-1"><a href="#inbox-and-delivery">Inbox and delivery</a></h2>
+<p><code>services.notify(database, recipient, message)</code> writes to the inbox. <code>services.notifications(database, recipient)</code> returns the latest 100 messages as JSON with Unix timestamps. <code>services.markRead(database, recipient, id)</code> marks the matching row read. In HTTP handlers derive the recipient from the authenticated user.</p>
+<p>Calling <code>services.mail(database, to, subject, body)</code>, <code>services.slack(database, message)</code> or <code>services.sms(database, phone, message)</code> only creates an outbox row. <strong>Delivery requires explicitly starting a channel worker.</strong> Configure each worker with its own secrets through the process environment.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Channel</th>
+<th scope="col">Configuration</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>mail</code></td>
+<td><code>VELA_SMTP_HOST</code>, <code>VELA_MAIL_FROM</code>, optional <code>VELA_SMTP_PORT</code> (465), <code>VELA_SMTP_USER</code> and <code>VELA_SMTP_PASSWORD</code> together. Implicit TLS starts immediately. Use one plain ASCII mailbox per address.</td>
+</tr>
+<tr>
+<td><code>slack</code></td>
+<td><code>VELA_SLACK_WEBHOOK</code> is the full HTTPS incoming webhook URL. Keep the entire URL secret. Messages are sent as text.</td>
+</tr>
+<tr>
+<td><code>sms</code></td>
+<td>Set <code>VELA_SMS_URL</code> to a full HTTPS endpoint, <code>VELA_SMS_FROM</code> and <code>VELA_SMS_TOKEN</code>. Default requests use a bearer token and JSON fields <code>from</code>, <code>to</code>, <code>body</code>. Setting <code>VELA_SMS_ACCOUNT</code> selects Basic authentication and form fields <code>From</code>, <code>To</code>, <code>Body</code> for a Twilio-compatible Messages endpoint. Use international numbers with a leading plus.</td>
+</tr>
+</tbody></table></div>
+<p>TLS uses system trust or <code>VELA_SMTP_CA</code> and <code>VELA_NOTIFY_CA</code> PEM files. The HTTPS workers refuse redirects. An accepted submission confirms relay acceptance only. A timeout after submission or a crashed worker can leave an <code>uncertain</code> item. Reconcile with the provider before running <code>mail:retry APP ID --confirmed</code>. A confirmed rejection may retry automatically up to three attempts. Inspect <code>mail:list APP</code>, requeue a failed item with <code>mail:retry APP ID</code>, or submit a specific pending or failed email with <code>mail:send APP ID</code>.</p>
+<p>Development account codes have state <code>local</code> and never leave the outbox. <strong>Anyone with database or local CLI access can read development codes</strong> using <code>mail:show APP ID</code>. Keep output out of logs. In production, body inspection is disabled. Production verification and recovery rows stay private across retries. The worker clears private bodies after acceptance or when it finds an expired item after 15 minutes. Protect the database, backups and worker environment.</p>
+<p>For a release bundle, point every process at the same migrated storage. Run the following as separate supervised processes. Start only configured channels intended to contact providers.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web queue:work &quot;$bundle&quot; --storage &quot;$storage&quot; --watch
+./vela web schedule:work &quot;$bundle&quot; --storage &quot;$storage&quot;
+./vela web mail:work &quot;$bundle&quot; --storage &quot;$storage&quot; --channel mail --watch
+./vela web mail:work &quot;$bundle&quot; --storage &quot;$storage&quot; --channel slack --watch
+./vela web mail:work &quot;$bundle&quot; --storage &quot;$storage&quot; --channel sms --watch</code></pre></div>
+<h2 id="outgoing-https-and-ai" tabindex="-1"><a href="#outgoing-https-and-ai">Outgoing HTTPS and AI</a></h2>
+<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/httpClient.vel">HTTP client</a> uses an operator-configured HTTPS origin in <code>VELA_HTTP_BASE</code>, optionally including a path prefix. Set <code>VELA_HTTP_TOKEN</code> to add bearer authentication. Pass paths starting with one slash. The native URL session verifies certificates, uses ephemeral storage and refuses redirects. <code>VELA_HTTP_CA</code> can select one private PEM root. Never pass an untrusted path to a privileged API.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>response = httpClient.<span class="call">get</span>(<span class="string">&quot;/reports/42&quot;</span>)?
+<span class="keyword">if</span> httpClient.<span class="call">status</span>(response) == <span class="number">404</span> { <span class="keyword">return</span> <span class="call">failure</span>(<span class="string">&quot;unknown report&quot;</span>) }
+<span class="keyword">return</span> httpClient.<span class="call">requireSuccess</span>(response)</code></pre></div>
+<p><code>get</code>, <code>head</code>, <code>delete</code> and JSON <code>post</code>, <code>put</code>, <code>patch</code> return a JSON envelope with status, lowercase headers and UTF-8 body. <code>httpClient.body(response)</code> reads any status. <code>requireSuccess</code> rejects non-2xx statuses. For custom headers and timeout use <code>httpClient.request(method, path, headersJson, body, seconds)</code>. Requests accept up to 1 MiB and responses up to 4 MiB. The default timeout is ten seconds, adjustable from 1 to 120.</p>
+<p><code>httpClient.retry(path, attempts, delayMs)</code> retries a GET on transport errors, 408, 429 and server errors. Use 1–5 attempts and a delay up to 5000 milliseconds. <code>httpClient.pool(pathsJson, seconds)</code> runs up to eight same-origin GET requests concurrently and returns response envelopes in input order. A transport failure fails the pool. The combined result is capped at 8 MiB. Requests carry the current trace context unless an explicit header overrides it.</p>
+<p>For server-sent events call <code>httpClient.events(path, seconds)</code> and repeatedly read <code>httpClient.nextEvent(handle)</code>. Each read returns one event&#39;s data with multiple data lines joined. EOF or a transport error ends the stream with a failed result. Close an unfinished reader with <code>httpClient.closeEvents(handle)</code>. The 4 MiB limit applies across the entire stream. Each event line is limited to 256 KiB. Up to four readers may be open in a request.</p>
+<p><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/ai.vel">AI helpers</a> use a separate <code>VELA_AI_BASE</code> (include the API version prefix), <code>VELA_AI_KEY</code> and optional <code>VELA_AI_CA</code>. Set these variables only for workers allowed to submit data. Model names are application arguments. Calls use a 30-second timeout and OpenAI-compatible Chat Completions and Embeddings endpoints.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>summary = ai.<span class="call">prompt</span>(model, <span class="string">&quot;Summarize this public report&quot;</span>)?
+answer = ai.<span class="call">structured</span>(model, <span class="string">&quot;Count the islands&quot;</span>, schema)?
+vector = ai.<span class="call">embed</span>(embeddingModel, summary)?</code></pre></div>
+<p><code>ai.chat(model, messagesJson, formatJson)</code> supports a conversation and optional response format (empty text omits it). <code>structured</code> asks the provider for a strict JSON object and checks the result locally. Use object schemas with all properties required and <code>additionalProperties: false</code>. Supported types are objects, arrays with <code>items</code>, strings, numbers, integers, booleans and null. Scalar <code>enum</code> is supported. The schema is limited to 64 KiB, 32 levels and 256 properties per object. <code>embed</code> returns a nonempty JSON array of numbers. Treat generated output as untrusted. These calls are synchronous, so long work belongs in a job with a suitable timeout.</p>
+<p>For a streamed chat completion, <code>ai.next</code> skips metadata and returns one content fragment. A successful empty fragment means the provider sent its terminal marker. A truncated connection fails the read. Call <code>ai.close(handle)</code> when stopping early.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>handle = ai.<span class="call">stream</span>(model, input)?
+part = ai.<span class="call">next</span>(handle)?
+<span class="keyword">while</span> part != <span class="string">&quot;&quot;</span> {
+    <span class="call">print</span>(part)
+    part = ai.<span class="call">next</span>(handle)?
+}</code></pre></div>
+<h3 id="model-tool-calls" tabindex="-1"><a href="#model-tool-calls">Model tool calls</a></h3>
+<p><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/agent.vel">agent.vel</a> runs OpenAI-compatible function requests against an <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/aiTools.vel">application registry</a> in Vela. Use an explicit allowlist per request and supply only catalog entries the current user may see. The example registry contains two read-only functions. <code>catalog_lookup</code> retrieves one JSON record by exact key. <code>text_bytes</code> counts UTF-8 bytes.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>allowed = <span class="string">&quot;[\&quot;catalog_lookup\&quot;,\&quot;text_bytes\&quot;]&quot;</span>
+catalog = <span class="string">&quot;{\&quot;A\&quot;:{\&quot;title\&quot;:\&quot;São Jorge\&quot;}}&quot;</span>
+answer = agent.<span class="call">ask</span>(model, <span class="string">&quot;Find the title of A and count its UTF-8 bytes.&quot;</span>, allowed, catalog, <span class="number">3</span>)?</code></pre></div>
+<p><code>ask</code> submits strict function schemas generated from the allowlist. It validates every requested name, call ID and argument object before dispatching a turn. It appends each result under the matching <code>tool_call_id</code> and returns the final text. A response can contain up to eight tool calls. The loop allows 1–8 tool rounds plus a final answer, with at most 16 calls total. Repeated IDs fail. Each argument document and tool output is limited to 16 KiB, and conversation history to 512 KiB.</p>
+<p>For an approval flow, call <code>agent.turn(model, historyJson, allowed)</code> to return a normalized assistant message without executing any tools. Inspect the proposed calls, obtain any necessary approvals, and use <code>agent.toolResult(id, output)</code> for each approved result. Keep an application record of fulfilled IDs when resuming later. Automatic orchestration belongs with safe read-only functions. Model output never supplies an executable, SQL statement or destination URL to either starter tool. A tool result is sent back to the configured provider, so restrict its contents independently of the prompt.</p>
+<p>To register an application tool, edit <code>aiTools.parameters</code>, <code>aiTools.description</code> and <code>aiTools.invoke</code>. Keep authorization and argument limits inside the handler too. Select allowed names in application code. The upstream model must support Chat Completions function calls and strict JSON schemas.</p>
+<h2 id="test-doubles" tabindex="-1"><a href="#test-doubles">Test doubles</a></h2>
+<p><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/testing.vel">testing.vel</a> enables request-local or command-local fakes only with <code>VELA_ENV=testing</code>. The built-in isolated web test runner selects this environment. Choose a service by name with <code>testing.fake(kind)</code>. Supported names are <code>queue</code>, <code>workflow</code>, <code>event</code>, <code>notification</code>, <code>mail</code>, <code>http</code> and <code>ai</code>. Restore one with <code>testing.restore(kind)</code>. Queue dispatch, workflow starts, event emission and outgoing message calls are recorded instead of persisted while faked. Use <code>testing.recorded(kind, name)</code> to read JSON records with name, target and payload. An empty name selects all calls. Use only synthetic payloads.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>testing.<span class="call">fake</span>(<span class="string">&quot;queue&quot;</span>)?
+services.<span class="call">enqueue</span>(database, <span class="string">&quot;notify&quot;</span>, <span class="string">&quot;{}&quot;</span>)?
+testing.<span class="call">assertCount</span>(<span class="string">&quot;queue&quot;</span>, <span class="string">&quot;notify&quot;</span>, <span class="number">1</span>)?
+testing.<span class="call">preventStrayRequests</span>()?
+testing.<span class="call">reply</span>(<span class="string">&quot;GET&quot;</span>, <span class="string">&quot;/version&quot;</span>, <span class="number">200</span>, <span class="string">&quot;test&quot;</span>)?
+version = httpClient.<span class="call">requireSuccess</span>(httpClient.<span class="call">get</span>(<span class="string">&quot;/version&quot;</span>)?)?
+testing.<span class="call">answer</span>(<span class="string">&quot;synthetic answer&quot;</span>)?
+answer = ai.<span class="call">prompt</span>(<span class="string">&quot;demo&quot;</span>, <span class="string">&quot;test&quot;</span>)?</code></pre></div>
+<p><code>preventStrayRequests</code> resets the HTTP and AI fakes together. Replies are consumed in order for each method and path. An unexpected or exhausted request fails without a network fallback. <code>testing.embedding(&quot;[1,2]&quot;)</code> queues a synthetic embedding. For a tool loop, queue <code>testing.toolCalls(callsJson)?</code> with a Chat Completions function-call array, then <code>testing.answer(&quot;done&quot;)?</code>. Inspect the outgoing conversation in <code>testing.recorded(&quot;ai&quot;, &quot;POST&quot;)?</code>. Fakes hold up to 256 calls and 256 responses per kind.</p>
+<h2 id="local-verification" tabindex="-1"><a href="#local-verification">Local verification</a></h2>
+<p>From the repository root, run <code>python3 -B -m unittest discover -s packages/vela-web -p &#39;test_services*.py&#39;</code>. The tests use disposable databases, synthetic credentials and loopback TLS fixtures. Set <code>VELA_TEST_REDIS_SERVER</code> to a trusted TLS-enabled <code>redis-server</code> executable to include the disposable Redis tests, including cross-volume workers, concurrent schedulers and recovery from an append-only log. No real mailbox, SMS, Slack or AI account is needed.</p>
+
+<nav class="turn" aria-label="Adjacent guides"><a href="frontend.html">← Inertia and SSR</a><a href="cloud.html">Cloud storage →</a></nav></main>
+<aside><p>On this page</p><a href="#start-a-worker">Start a worker</a>
+<a href="#workers-on-different-hosts">Workers on different hosts</a>
+<a href="#durable-workflows">Durable workflows</a>
+<a href="#scheduling-events-and-feature-flags">Scheduling, events and feature flags</a>
+<a href="#cache">Cache</a>
+<a href="#inbox-and-delivery">Inbox and delivery</a>
+<a href="#outgoing-https-and-ai">Outgoing HTTPS and AI</a>
+<a href="#test-doubles">Test doubles</a>
+<a href="#local-verification">Local verification</a>
+<a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-web/docs/services.md">View on GitHub ↗</a></aside>
+</div>
+<dialog aria-labelledby="finder-label" closedby="any">
+<form method="dialog"><label for="query" id="finder-label">Search Web docs</label><button>Close</button></form>
+<input id="query" type="search" autocomplete="off" placeholder="Search guides, commands and examples" autofocus>
+<p id="summary" role="status"></p><ul id="results"></ul>
+</dialog>
+</body></html>

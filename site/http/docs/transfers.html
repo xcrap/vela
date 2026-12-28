@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Forms, bytes and files — Vela HTTP documentation</title>
+<meta name="description" content="Upload files, work with binary data, resume downloads and choose a proxy, client identity or HTTP version in Vela."><meta name="theme-color" content="#ff581d">
+<link rel="canonical" href="https://xcrap.github.io/vela/http/docs/transfers.html"><meta property="og:url" content="https://xcrap.github.io/vela/http/docs/transfers.html">
+<meta property="og:title" content="Forms, bytes and files — Vela HTTP documentation"><meta property="og:description" content="Upload files, work with binary data, resume downloads and choose a proxy, client identity or HTTP version in Vela.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/http/card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/http/card.png">
+<link rel="icon" href="../../assets/flame.svg"><link rel="stylesheet" href="../../assets/docs.css">
+<script defer src="../../assets/docs.js"></script></head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header><div class="wrap"><a class="logo" href="../../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a><a href="../" class="docs">HTTP</a>
+<nav aria-label="Main"><a href="../#examples">Examples</a><a href="../../docs/">Vela docs</a><a href="https://github.com/xcrap/vela/tree/main/packages/vela-http">GitHub ↗</a></nav></div></header>
+<div class="mobile"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="client.html">HTTP client</option><option value="transfers.html" selected>Forms and files</option><option value="server.html">Direct HTTP/1 server</option><option value="concurrent.html">Concurrent servers</option><option value="content.html">Content and logs</option><option value="websockets.html">WebSockets</option>
+<option value="../">HTTP home</option><option value="../../docs/">Vela docs</option></select></div>
+<div class="wrap layout">
+<nav class="rail" aria-label="Documentation"><p>Vela HTTP</p><a href="./">Get started</a>
+<p>Client</p><a href="client.html">HTTP client</a>
+<a href="transfers.html" aria-current="page">Forms and files</a>
+<p>Server</p><a href="server.html">Direct HTTP/1 server</a>
+<a href="concurrent.html">Concurrent servers</a>
+<a href="content.html">Content and logs</a>
+<p>Connections</p><a href="websockets.html">WebSockets</a>
+<p>Explore</p><a href="../">HTTP home</a><a href="../../docs/">Vela docs</a></nav>
+<main id="content"><p class="eyebrow">Vela HTTP / 0.6.0-dev</p><h1>Forms, bytes and files</h1>
+<p>Use the <a href="./client.html">HTTP client</a> to submit fields, upload files, or save a response directly to disk. In Vela 0.6.0-dev, <code>q.kind</code> selects what to send. Choose how to receive the response separately. For example, a PUT can upload one file and save the reply in another.</p>
+<h2 id="try-a-transfer-locally"><a href="#try-a-transfer-locally">Try a transfer locally</a></h2>
+<p>Save this <a href="./server.html">HTTP/1 server</a> as <code>receiver.vel</code>. It echoes the request body at <code>/echo</code>, returns four binary bytes at <code>/file</code>, and returns 404 for other paths. It listens only on IPv4 loopback and stores nothing on disk.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
+
+<span class="keyword">fn</span> main() {
+    server = http.listen(<span class="string">&quot;&quot;</span>, <span class="number">18083</span>)?
+    req = http.acceptFor(server, <span class="number">60000</span>)?
+    <span class="keyword">while</span> req != <span class="string">&quot;&quot;</span> {
+        path = http.target(req)?
+        media = <span class="string">&quot;Content-Type: application/octet-stream&quot;</span>
+        <span class="keyword">if</span> path == <span class="string">&quot;/echo&quot;</span> {
+            payload = http.bodyBytes(req)?
+            http.respondBytes(req, <span class="number">200</span>, media, payload)?
+        } <span class="keyword">else</span> <span class="keyword">if</span> path == <span class="string">&quot;/file&quot;</span> {
+            data = [<span class="number">0</span>, <span class="number">255</span>, <span class="number">1</span>, <span class="number">128</span>]
+            http.respondBytes(req, <span class="number">200</span>, media, data)?
+        } <span class="keyword">else</span> {
+            http.respond(req, <span class="number">404</span>, <span class="string">&quot;&quot;</span>, <span class="string">&quot;Unknown path&quot;</span>)?
+        }
+        req = http.acceptFor(server, <span class="number">60000</span>)?
+    }
+    http.shutdown(server)?
+}</code></pre></div>
+<p>From the Vela repository root, run <code>./vela run receiver.vel</code> in one terminal. Restart it if it exits after 60 seconds of inactivity. This small receiver buffers each request and accepts up to 16 MiB, including multipart framing.</p>
+<p>Use a second terminal at the repository root for the following examples. Create a temporary directory and a sample file containing a NUL byte.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">work=$(mktemp -d)
+printf 'Pico\000Azores\n' &gt; &quot;$work/sample.bin&quot;</code></pre></div>
+<h2 id="encode-a-form"><a href="#encode-a-form">Encode a form</a></h2>
+<p>Use <code>http.form(previous, name, value)?</code> to append one field at a time. Start with an empty string. Repeated names keep their order. Save this as <code>form.vel</code>.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
+
+<span class="keyword">fn</span> main() {
+    q = http.request(<span class="string">&quot;POST&quot;</span>, arg(<span class="number">1</span>))
+    q.kind = <span class="string">&quot;form&quot;</span>
+    fields = http.form(<span class="string">&quot;&quot;</span>, <span class="string">&quot;island&quot;</span>, <span class="string">&quot;São Miguel&quot;</span>)?
+    fields = http.form(fields, <span class="string">&quot;tag&quot;</span>, <span class="string">&quot;sea &amp; sky&quot;</span>)?
+    q.body = http.form(fields, <span class="string">&quot;tag&quot;</span>, <span class="string">&quot;volcano&quot;</span>)?
+    reply = http.response(http.send(q)?)
+    <span class="keyword">if</span> reply.status != <span class="number">200</span> { fail(<span class="string">&quot;HTTP &quot;</span> + <span class="call">text</span>(reply.status)) }
+    <span class="call">print</span>(reply.body)
+}</code></pre></div>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run form.vel -- http://127.0.0.1:18083/echo</code></pre></div>
+<p>The receiver echoes <code>island=S%C3%A3o+Miguel&amp;tag=sea+%26+sky&amp;tag=volcano</code>. Spaces become <code>+</code>. Reserved characters and non-ASCII bytes use percent encoding. Supply the original values to avoid encoding them twice.</p>
+<p>The default media type is <code>application/x-www-form-urlencoded</code>. Encoded forms can occupy up to 16 MiB. To build a query instead, append <code>&quot;?&quot; + fields</code> to a URL without a query or fragment. The full URL must fit within 64 KiB.</p>
+<h2 id="upload-fields-and-a-file-together"><a href="#upload-fields-and-a-file-together">Upload fields and a file together</a></h2>
+<p>For a multipart form, add text with <code>http.field</code> and files with <code>http.file</code>. The client opens the file when the transfer starts. Only its filename appears in the file part. Save this as <code>multipart.vel</code>.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
+
+<span class="keyword">fn</span> main() {
+    q = http.request(<span class="string">&quot;POST&quot;</span>, arg(<span class="number">1</span>))
+    q.kind = <span class="string">&quot;multipart&quot;</span>
+    parts = http.field(<span class="string">&quot;&quot;</span>, <span class="string">&quot;caption&quot;</span>, <span class="string">&quot;View from Pico&quot;</span>)?
+    q.body = http.file(parts, <span class="string">&quot;attachment&quot;</span>, arg(<span class="number">2</span>), <span class="string">&quot;application/octet-stream&quot;</span>)?
+    reply = http.response(http.sendBinary(q)?)
+    <span class="keyword">if</span> reply.status != <span class="number">200</span> { fail(<span class="string">&quot;HTTP &quot;</span> + <span class="call">text</span>(reply.status)) }
+    <span class="call">print</span>(reply.status)
+}</code></pre></div>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run multipart.vel -- http://127.0.0.1:18083/echo &quot;$work/sample.bin&quot;</code></pre></div>
+<p>The example prints <code>200</code>. It uses <code>sendBinary</code> because the echo includes file bytes. For an endpoint that returns JSON, use <code>http.send(q)</code> and read the text in <code>reply.body</code>.</p>
+<ul>
+<li>Build the part description locally. Anyone who controls it can choose which local files to send. Pass external text as the value of <code>http.field</code>. Values may contain newlines.</li>
+<li>Choose nonempty field names and filenames without control characters, double quotes, or backslashes. Supply a media type without parameters. Let libcurl set the multipart Content-Type and boundary.</li>
+<li>A request allows 64 parts. Names and media types each allow 255 bytes. Text, paths, and framing in the part description together allow 16 MiB. The combined upload file limit is 1 GiB per attempt.</li>
+</ul>
+<h2 id="send-and-receive-bytes"><a href="#send-and-receive-bytes">Send and receive bytes</a></h2>
+<p>Use <code>http.sendBytes(q)?</code> for an in-memory binary response. The returned
+<code>ByteResponse</code> has a numeric <code>status</code>, negotiated <code>version</code>, ordered <code>headers</code>
+and an immutable <code>Blob</code> in <code>body</code>. The bytes may include NUL or invalid UTF-8.
+Both buffered request and response bodies allow 16 MiB each.</p>
+<p>To send raw bytes, leave <code>q.kind</code> and <code>q.body</code> at their defaults and pass a
+<code>u8[]</code> or <code>Blob</code> to <code>http.submitBytes</code>. The job takes a snapshot before
+returning and defaults to <code>application/octet-stream</code>. This example sends
+four bytes to an echo endpoint and prints the reply in hexadecimal. Save it as <code>bytes.vel</code> and run <code>./vela run bytes.vel -- http://127.0.0.1:18083/echo</code> while the receiver is running.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
+<span class="keyword">import</span> hex
+
+<span class="keyword">fn</span> main() {
+    q = http.request(<span class="string">&quot;POST&quot;</span>, arg(<span class="number">1</span>))
+    data = [<span class="number">0</span>, <span class="number">255</span>, <span class="number">0</span>, <span class="number">128</span>]
+    id = http.submitBytes(q, data)?
+    reply = http.collectBytes(id)?
+    <span class="call">print</span>(reply.status)
+    <span class="call">print</span>(reply.version)
+    <span class="call">print</span>(hex.encode(reply.body))
+}</code></pre></div>
+<p>Choose the completion call according to the response you need.</p>
+<div class="table" tabindex="0"><table><thead>
+<tr>
+<th>Call</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>http.collectBytes(id)?</code></td>
+<td>A <code>ByteResponse</code> including the raw bytes.</td>
+</tr>
+<tr>
+<td><code>http.jobHead(id)?</code></td>
+<td>Final buffered metadata after retries and redirects. A successful call leaves the job live. A terminal failure releases it.</td>
+</tr>
+<tr>
+<td><code>http.waitBytes(id)?</code></td>
+<td>The response body alone as a <code>Blob</code>. Read the status with <code>jobHead</code> first if needed.</td>
+</tr>
+<tr>
+<td><code>http.waitInto(id, mut data)?</code></td>
+<td>A response with the number of bytes written as decimal text in <code>body</code>. A short buffer or transfer error leaves the destination unchanged.</td>
+</tr>
+<tr>
+<td><code>http.sendInto(q, mut data)?</code></td>
+<td>The same result in one call.</td>
+</tr>
+</tbody>
+</table></div>
+<p>These calls operate on buffered jobs. Final waits consume the job even on
+transfer or capacity errors. Use <code>http.wait(id)?</code> for file output. A stream
+has its own <code>http.streamHead(id)?</code> and incremental reads.</p>
+<p>When a text protocol needs Base64, <code>http.submitBinary(q)?</code> queues a job for
+use with <code>http.poll</code>, <code>http.cancel</code> and <code>http.wait</code>. Its ordinary wait returns
+the same padded Base64 body as <code>http.sendBinary(q)?</code>. Calling <code>collectBytes</code>,
+<code>waitBytes</code> or <code>waitInto</code> instead retrieves the original bytes directly.</p>
+<h2 id="read-incrementally-into-a-reusable-buffer"><a href="#read-incrementally-into-a-reusable-buffer">Read incrementally into a reusable buffer</a></h2>
+<p><code>http.readInto(id, mut data)?</code> returns the number of bytes read as a
+<code>u64</code>. A nonempty buffer of any size works. The next read picks up exactly
+where the previous read stopped. Only the first <code>n</code> bytes belong to this
+read. Zero means the stream has ended. A terminal read failure releases the
+job. To stop early, call <code>http.cancel(id)?</code>.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
+
+<span class="keyword">fn</span> main() {
+    q = http.request(<span class="string">&quot;GET&quot;</span>, arg(<span class="number">1</span>))
+    id = http.stream(q)?
+    head = http.response(http.streamHead(id)?)
+    <span class="keyword">if</span> head.status != <span class="number">200</span> {
+        http.cancel(id)?
+        fail(<span class="string">&quot;HTTP &quot;</span> + <span class="call">text</span>(head.status))
+    }
+    data = <span class="call">heap</span>(<span class="number">8192</span>)
+    total = <span class="number">0</span>
+    n = http.readInto(id, <span class="keyword">mut</span> data)?
+    <span class="keyword">while</span> n &gt; <span class="number">0</span> {
+        total = total + n
+        n = http.readInto(id, <span class="keyword">mut</span> data)?
+    }
+    http.wait(id)?
+    <span class="call">print</span>(total)
+}</code></pre></div>
+<p>Streams preserve the content encoding and allow up to 1 GiB. Keep
+<code>q.output</code> empty and redirects and retries at zero.</p>
+<h2 id="send-and-receive-a-byte-buffer"><a href="#send-and-receive-a-byte-buffer">Send and receive a byte buffer</a></h2>
+<p>When the data is already in memory, use <code>http.encodeBytes</code> with <code>kind = &quot;base64&quot;</code>. The HTTP request carries the original bytes. <code>http.sendBinary</code> returns the response body as padded Base64 regardless of the request format. Save this as <code>bytes.vel</code>.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
+
+<span class="keyword">fn</span> main() {
+    source = [<span class="number">0</span>, <span class="number">255</span>, <span class="number">1</span>, <span class="number">128</span>]
+    q = http.request(<span class="string">&quot;POST&quot;</span>, arg(<span class="number">1</span>))
+    q.kind = <span class="string">&quot;base64&quot;</span>
+    q.body = http.encodeBytes(source)?
+    reply = http.response(http.sendBinary(q)?)
+    <span class="keyword">if</span> reply.status != <span class="number">200</span> { fail(<span class="string">&quot;HTTP &quot;</span> + <span class="call">text</span>(reply.status)) }
+
+    data = <span class="call">heap</span>(<span class="number">4</span>)
+    <span class="call">print</span>(reply.body)
+    <span class="call">print</span>(http.decodeInto(reply.body, <span class="keyword">mut</span> data)?)
+}</code></pre></div>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run bytes.vel -- http://127.0.0.1:18083/echo</code></pre></div>
+<p>The echo gives <code>AP8BgA==</code> and then <code>4</code>. The second line is the number of decoded bytes as decimal text. Invalid Base64 or a destination that's too small leaves the buffer unchanged. For NUL-free UTF-8 text, <code>http.encode(text)?</code> and <code>http.decode(encoded)?</code> work directly with strings.</p>
+<p>Buffered request and response bodies each allow 16 MiB. For larger responses, choose a file destination or <a href="./client.html">read chunks incrementally</a>.</p>
+<h2 id="copy-a-file-through-an-endpoint"><a href="#copy-a-file-through-an-endpoint">Copy a file through an endpoint</a></h2>
+<p>Set <code>kind = &quot;upload&quot;</code> and give <code>body</code> a trusted file path to send a raw file. The default media type is <code>application/octet-stream</code>. This example also saves the echoed response to a second path. Save it as <code>copy.vel</code>.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
+
+<span class="keyword">fn</span> main() {
+    <span class="keyword">if</span> arg(<span class="number">2</span>) == <span class="string">&quot;&quot;</span> || arg(<span class="number">3</span>) == <span class="string">&quot;&quot;</span> { fail(<span class="string">&quot;Expected input and output paths&quot;</span>) }
+    q = http.request(<span class="string">&quot;PUT&quot;</span>, arg(<span class="number">1</span>))
+    q.kind = <span class="string">&quot;upload&quot;</span>
+    q.body = arg(<span class="number">2</span>)
+    q.output = arg(<span class="number">3</span>)
+    reply = http.response(http.send(q)?)
+    <span class="keyword">if</span> reply.status &lt; <span class="number">200</span> || reply.status &gt;= <span class="number">300</span> {
+        fail(<span class="string">&quot;Upload failed with HTTP &quot;</span> + <span class="call">text</span>(reply.status))
+    }
+}</code></pre></div>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run copy.vel -- http://127.0.0.1:18083/echo &quot;$work/sample.bin&quot; &quot;$work/copy.bin&quot;
+cmp &quot;$work/sample.bin&quot; &quot;$work/copy.bin&quot;</code></pre></div>
+<p>A successful comparison prints nothing. To upload without saving the reply, leave <code>output</code> empty. Use <code>sendBinary</code> if the server might return binary data.</p>
+<p>Use trusted upload paths to regular files. Keep each file unchanged until the request completes, including any redirects or retries. Raw uploads allow 1 GiB per attempt. The client rejects a symbolic link at the final upload or download path.</p>
+<h2 id="download-and-replace-a-file-safely"><a href="#download-and-replace-a-file-safely">Download and replace a file safely</a></h2>
+<p>Set <code>output</code> to a trusted path in a directory you control. A download can receive up to 1 GiB. The response record has an empty body, even for an HTTP error. Check the status before using the file. Save this as <code>download.vel</code>.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
+
+<span class="keyword">fn</span> main() {
+    <span class="keyword">if</span> arg(<span class="number">2</span>) == <span class="string">&quot;&quot;</span> { fail(<span class="string">&quot;Expected a destination path&quot;</span>) }
+    q = http.request(<span class="string">&quot;GET&quot;</span>, arg(<span class="number">1</span>))
+    q.output = arg(<span class="number">2</span>)
+    id = http.submit(q)?
+    reply = http.response(http.wait(id)?)
+    <span class="keyword">if</span> reply.status &lt; <span class="number">200</span> || reply.status &gt;= <span class="number">300</span> {
+        fail(<span class="string">&quot;Download failed with HTTP &quot;</span> + <span class="call">text</span>(reply.status))
+    }
+    <span class="call">print</span>(reply.status)
+}</code></pre></div>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run download.vel -- http://127.0.0.1:18083/file &quot;$work/result.bin&quot;
+wc -c &lt; &quot;$work/result.bin&quot;</code></pre></div>
+<p>Expect status <code>200</code> and a four-byte file. Try the same destination with <code>/missing</code> to get a 404. The program fails and the four bytes remain intact.</p>
+<p>The client writes a private temporary file in the destination directory. After a complete 2xx response, <code>http.wait</code> publishes it with an atomic rename. <code>http.send</code> performs this wait for you. Even an empty 2xx response replaces the destination with an empty file.</p>
+<p>HTTP errors, partial transfers, cancellation, and local write failures leave the previous file intact. Use <code>http.cancel(id)?</code> to discard pending output. A process killed during a transfer may leave a temporary file named <code>.vela-http-*</code>. File output is incompatible with HEAD, <code>http.stream</code>, and <code>http.sendBinary</code>.</p>
+<p>Run <code>python3 packages/vela-http/tests/transfer.py</code> from the repository root for the <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/tests/transfer.py">loopback transfer tests</a>.</p>
+<h2 id="resume-a-download-with-a-strong-etag"><a href="#resume-a-download-with-a-strong-etag">Resume a download with a strong ETag</a></h2>
+<p>Use <code>http.resume</code> only when you already have a trusted prefix of the same
+resource and its <strong>strong ETag</strong>, including the double quotes. For example,
+an earlier GET with <code>Range: bytes=0-65535</code> and <code>Accept-Encoding: identity</code>
+can save the first 64 KiB. Check its 206 status, byte range and identity
+encoding, then retain <code>http.findHeader(reply.headers, &quot;ETag&quot;)?</code> alongside
+the file. A 200 already supplies the full representation. Failed downloads
+discard temporary bytes, so they cannot create a resumable prefix.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
+
+<span class="keyword">fn</span> main() {
+    q = http.request(<span class="string">&quot;GET&quot;</span>, arg(<span class="number">1</span>))
+    q.output = arg(<span class="number">2</span>)
+    q.options = http.resume(q.options, arg(<span class="number">3</span>))?
+    reply = http.response(http.send(q)?)
+    <span class="keyword">if</span> reply.status != <span class="number">200</span> &amp;&amp; reply.status != <span class="number">206</span> {
+        fail(<span class="string">&quot;Download failed with HTTP &quot;</span> + <span class="call">text</span>(reply.status))
+    }
+    <span class="call">print</span>(reply.status)
+}</code></pre></div>
+<p>Pass the URL, existing file and quoted ETag as arguments. The prefix must
+be a regular, nonempty file smaller than 1 GiB. Keep it unchanged until
+the wait finishes. The client controls Range, If-Range and Accept-Encoding.
+Leave the request body empty. Redirects are disabled for resume.</p>
+<ul>
+<li>A 206 must supply exactly one matching strong ETag and one Content-Range
+extending the prefix through the last byte. The total must fit in 1 GiB.
+At wait, the client combines the verified suffix and existing prefix in
+the private temporary file and atomically publishes the result.</li>
+<li>A 200 replaces the prefix with the complete new representation. An
+encoded, inconsistent or truncated reply fails without replacing it.
+A 416 leaves the existing file intact and returns its HTTP status.</li>
+<li>Without resume, an explicit Range request writes only the returned bytes.
+A file download rejects an unsolicited 206.</li>
+</ul>
+<h2 id="select-a-protocol-proxy-and-tls-identity"><a href="#select-a-protocol-proxy-and-tls-identity">Select a protocol, proxy and TLS identity</a></h2>
+<p>Compose these settings on <code>q.options</code> after choosing timeouts. Omit settings
+to keep libcurl's defaults. <code>http.supportsVersion(name)</code> checks the linked
+libcurl. A separate command-line curl may support different protocols.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
+
+<span class="keyword">fn</span> main() {
+    q = http.request(<span class="string">&quot;GET&quot;</span>, arg(<span class="number">1</span>))
+    q.options = http.options(<span class="number">2000</span>, <span class="number">10000</span>, <span class="number">0</span>, <span class="number">0</span>, <span class="number">100</span>)
+    q.options = http.version(q.options, <span class="string">&quot;HTTP/2&quot;</span>)?
+    q.options = http.trust(q.options, arg(<span class="number">2</span>))?
+    q.options = http.identity(q.options, arg(<span class="number">3</span>), arg(<span class="number">4</span>))?
+    raw = http.send(q)?
+    <span class="call">print</span>(http.responseVersion(raw))
+    <span class="call">print</span>(http.statusCode(raw))
+}</code></pre></div>
+<p>This example expects an HTTPS URL, a CA bundle, a client certificate and
+its matching private key. Use trusted PEM files and an unencrypted key.
+Pass <code>trust</code> only for a custom CA and <code>identity</code> only for client authentication.
+Certificates and hostnames are always verified. Custom TLS settings require
+HTTPS and use a fresh connection with TLS session caching disabled. The
+cookie session binds to its first trust and identity files, including the
+default configuration. Use a separate session when changing identity, or
+finish its jobs and call <code>http.clearCookies</code> before reusing it.</p>
+<ul>
+<li><code>http.version(options, name)?</code> accepts <code>&quot;HTTP/1.1&quot;</code>, <code>&quot;HTTP/2&quot;</code> or
+<code>&quot;HTTP/3&quot;</code>. A mismatch fails the transfer. With no version selected,
+<code>http.responseVersion(raw)</code> still reports the negotiated protocol,
+including HTTP/1.0 where applicable. Cleartext HTTP/2 uses prior knowledge.
+HTTP/3 requires direct HTTPS and libcurl with HTTP/3-only support.</li>
+<li><code>http.proxy(options, url, tunnel)?</code> uses an explicit HTTP or HTTPS proxy
+even for loopback. Supply only its scheme, host and optional port.
+Credentials in the URL are rejected. Set <code>tunnel</code> to <code>true</code> for CONNECT
+even to a plaintext origin. HTTPS origins already use a tunnel. CONNECT
+response fields stay separate from the origin's headers. An empty proxy
+URL with <code>false</code> disables proxies for the request.</li>
+</ul>
+<h2 id="enable-http3-for-a-macos-client"><a href="#enable-http3-for-a-macos-client">Enable HTTP/3 for a macOS client</a></h2>
+<p>Run <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/examples/protocol.vel">protocol.vel</a> without arguments to print whether
+the linked client supports HTTP/3. On Apple Silicon the system libcurl may
+lack QUIC. If Homebrew curl is installed, use the explicit
+<a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/examples/homebrew-curl.link">link manifest</a> to select its library.
+Review the path before using a native manifest. The ordinary build continues
+to use the system library.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run packages/vela-http/examples/protocol.vel
+./vela run packages/vela-http/examples/protocol.vel --native packages/vela-http/examples/homebrew-curl.link</code></pre></div>
+<p>Append <code>-- URL HTTP/3</code> to either command for a GET with an exact protocol.
+For a private CA, supply the PEM file as a third argument after the version.
+The example prints the negotiated version, response status and text body.</p>
+<p>Run the loopback tests from the repository root. The TLS and QUIC checks
+use OpenSSL and Cargo or a prebuilt Linux transport. They exercise this same
+example against a Vela listener. The HTTP/3 client test skips if the linked
+libcurl lacks HTTP/3.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">python3 packages/vela-http/tests/transfer.py
+python3 packages/vela-http/tests/client_ops.py</code></pre></div>
+<h2 id="check-interoperability-under-concurrent-requests"><a href="#check-interoperability-under-concurrent-requests">Check interoperability under concurrent requests</a></h2>
+<p>The loopback suite uses curl and a temporary CA to check the protocol on
+both ends, binary downloads, conditional GET and HEAD, and single byte ranges
+over HTTP/1.1, HTTP/2 and HTTP/3. It needs Cargo, OpenSSL and curl with TLS
+and HTTP/2. Testing HTTP/3 requires curl with HTTP/3. To verify multiplexing,
+two handlers must enter together to open a pipe, and all four requests must
+share one client port. When available, <code>--parallel-max-host</code> limits curl
+to one connection per host. The port check runs on older curl too.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">python3 packages/vela-http/tests/interop.py
+VELA_HTTP_CLIENTS=6 VELA_HTTP_ROUNDS=5 python3 packages/vela-http/tests/interop.py</code></pre></div>
+<p>Each client sends four parallel requests per round and protocol. Choose
+1–8 clients and 1–100 rounds. Defaults are three clients and two rounds.
+The checks assert response contents and status codes without measuring speed.</p>
+
+<nav class="turn" aria-label="Adjacent guides"><a href="client.html">← HTTP client</a><a href="server.html">Direct HTTP/1 server →</a></nav></main>
+<aside><p>On this page</p><a href="#try-a-transfer-locally">Try a transfer locally</a>
+<a href="#encode-a-form">Encode a form</a>
+<a href="#upload-fields-and-a-file-together">Upload fields and a file together</a>
+<a href="#send-and-receive-bytes">Send and receive bytes</a>
+<a href="#read-incrementally-into-a-reusable-buffer">Read incrementally into a reusable buffer</a>
+<a href="#send-and-receive-a-byte-buffer">Send and receive a byte buffer</a>
+<a href="#copy-a-file-through-an-endpoint">Copy a file through an endpoint</a>
+<a href="#download-and-replace-a-file-safely">Download and replace a file safely</a>
+<a href="#resume-a-download-with-a-strong-etag">Resume a download with a strong ETag</a>
+<a href="#select-a-protocol-proxy-and-tls-identity">Select a protocol, proxy and TLS identity</a>
+<a href="#enable-http3-for-a-macos-client">Enable HTTP/3 for a macOS client</a>
+<a href="#check-interoperability-under-concurrent-requests">Check interoperability under concurrent requests</a>
+<a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-http/TRANSFERS.md">View on GitHub ↗</a></aside>
+</div></body></html>

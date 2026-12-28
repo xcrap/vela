@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ordered HTTP tests — Vela Web documentation</title>
+<meta name="description" content="Run parallel HTTP and Chromium tests, measure route coverage and set up CI."><meta name="theme-color" content="#ff581d">
+<link rel="canonical" href="https://xcrap.github.io/vela/web/docs/testing.html"><meta property="og:url" content="https://xcrap.github.io/vela/web/docs/testing.html">
+<meta property="og:title" content="Ordered HTTP tests — Vela Web documentation"><meta property="og:description" content="Run parallel HTTP and Chromium tests, measure route coverage and set up CI.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/web/card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/web/card.png">
+<link rel="icon" href="../../assets/flame.svg"><link rel="stylesheet" href="../../assets/docs.css">
+<link rel="stylesheet" href="guides.css">
+<script defer src="../../assets/docs.js"></script><script defer src="find.js"></script></head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header><div class="wrap"><a class="logo" href="../../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a><a href="./" class="docs">Web docs</a>
+<nav aria-label="Main"><a href="../">Vela Web</a><a href="../../docs/">Language docs</a><a href="https://github.com/xcrap/vela/tree/main/packages/vela-web">GitHub ↗</a></nav>
+<button type="button" class="find" aria-label="Search Web docs" aria-keyshortcuts="/" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><span>Search</span><kbd>/</kbd></button>
+</div></header>
+<nav class="mobile" aria-label="Guides"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="portable.html">Portable Web</option><option value="commands.html">Web CLI</option><option value="development.html">Application setup</option><option value="tooling.html">Resources and clients</option><option value="providers.html">Provider updates</option><option value="http.html">HTTP and views</option><option value="database.html">Models and databases</option><option value="auth.html">Accounts and sessions</option><option value="teams.html">Teams starter</option><option value="frontend.html">Inertia and SSR</option><option value="services.html">Jobs and workflows</option><option value="cloud.html">Cloud storage</option><option value="utilities.html">Dates and strings</option><option value="testing.html" selected>Testing and CI</option><option value="logging.html">Logging</option><option value="deployment.html">Deployment</option><option value="snapshots.html">SQLite recovery</option><option value="coverage.html">Platform support</option><option value="../">Vela Web homepage</option><option value="../../docs/">Language docs</option></select></nav>
+<div class="wrap layout">
+<nav class="rail" aria-label="Documentation"><p>Essentials</p><a href="./">Get started</a>
+<a href="portable.html">Portable Web</a>
+<a href="commands.html">Web CLI</a>
+<p>Application</p><a href="development.html">Application setup</a>
+<a href="tooling.html">Resources and clients</a>
+<a href="providers.html">Provider updates</a>
+<a href="http.html">HTTP and views</a>
+<a href="database.html">Models and databases</a>
+<a href="auth.html">Accounts and sessions</a>
+<a href="teams.html">Teams starter</a>
+<a href="frontend.html">Inertia and SSR</a>
+<p>Services</p><a href="services.html">Jobs and workflows</a>
+<a href="cloud.html">Cloud storage</a>
+<a href="utilities.html">Dates and strings</a>
+<p>Operations</p><a href="testing.html" aria-current="page">Testing and CI</a>
+<a href="logging.html">Logging</a>
+<a href="deployment.html">Deployment</a>
+<a href="snapshots.html">SQLite recovery</a>
+<a href="coverage.html">Platform support</a></nav>
+<main id="content"><p class="eyebrow"><a href="../">Vela Web</a> / 0.6.0-dev</p><h1>Ordered HTTP tests</h1>
+<p>On Apple Silicon macOS, use a fresh directory in the Vela checkout to create a framework app and run its <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/tests.json">starter cases</a>.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web new .build/check-book
+./vela web test .build/check-book</code></pre></div>
+<p>The CLI compiles the app, migrates a temporary SQLite database and starts its native server on a private loopback port. The test process removes inherited <code>VELA_*</code> settings from the server environment and sets <code>VELA_ENV=testing</code>. The app&#39;s normal database and uploads stay separate. Each invocation starts a new cookie jar and an empty collection of saved values.</p>
+<p>Put a nonempty array of cases in <code>tests.json</code> beside <code>main.vel</code>. Cases run in order and stop at the first failure. The error reports the one-based case number. Use synthetic data for every case.</p>
+<h2 id="requests-and-inline-assertions" tabindex="-1"><a href="#requests-and-inline-assertions">Requests and inline assertions</a></h2>
+<p>Each case requires a <code>method</code>, a local <code>path</code> beginning with a single slash and a numeric expected <code>status</code>. Here a validation preview succeeds, then the next request verifies the dataset still matches its initial snapshot.</p>
+<div class="snippet"><div class="caption"><span>JSON</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="JSON example"><code>[
+  {
+    &quot;method&quot;: &quot;POST&quot;, &quot;path&quot;: &quot;/api/notes&quot;, &quot;status&quot;: 204,
+    &quot;headers&quot;: {&quot;Precognition&quot;: &quot;true&quot;, &quot;Precognition-Validate-Only&quot;: &quot;title&quot;},
+    &quot;body&quot;: {&quot;title&quot;: &quot;Preview only&quot;},
+    &quot;expectHeaders&quot;: {&quot;Precognition-Success&quot;: &quot;true&quot;},
+    &quot;text&quot;: &quot;&quot;
+  },
+  {
+    &quot;method&quot;: &quot;GET&quot;, &quot;path&quot;: &quot;/api/notes&quot;, &quot;status&quot;: 200,
+    &quot;json&quot;: [
+      {&quot;id&quot;: 2, &quot;title&quot;: &quot;Sketch the Pico skyline&quot;},
+      {&quot;id&quot;: 1, &quot;title&quot;: &quot;Check the tide at Porto Pim&quot;}
+    ],
+    &quot;notContains&quot;: &quot;Preview only&quot;
+  }
+]</code></pre></div>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Field</th>
+<th scope="col">Behavior</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>headers</code>, <code>body</code></td>
+<td>Send request headers and a JSON payload.</td>
+</tr>
+<tr>
+<td><code>csrf</code></td>
+<td>With <code>true</code>, fetch a fresh token from <code>/auth/csrf</code> and send it as <code>X-CSRF-Token</code> with the current cookies.</td>
+</tr>
+<tr>
+<td><code>expectHeaders</code></td>
+<td>Match response headers by case-insensitive name. A string expects an exact value. Boolean true requires presence and false requires absence.</td>
+</tr>
+<tr>
+<td><code>json</code></td>
+<td>Compare the complete JSON value. Object key order is irrelevant. Array order matters.</td>
+</tr>
+<tr>
+<td><code>jsonPath</code></td>
+<td>Match selected values, for example <code>{&quot;errors.title.0&quot;:&quot;title failed required&quot;}</code>.</td>
+</tr>
+<tr>
+<td><code>jsonCount</code></td>
+<td>Check array lengths or object field counts, for example <code>{&quot;$&quot;:2}</code>.</td>
+</tr>
+<tr>
+<td><code>jsonMissing</code></td>
+<td>Require an array of paths to be absent. A field with a null value is still present.</td>
+</tr>
+<tr>
+<td><code>text</code>, <code>base64</code></td>
+<td>Compare the complete response as UTF-8 text or as bytes decoded from a Base64 fixture.</td>
+</tr>
+<tr>
+<td><code>contains</code>, <code>notContains</code></td>
+<td>Require or forbid a literal substring. An array checks every entry.</td>
+</tr>
+<tr>
+<td><code>location</code></td>
+<td>Match the first response&#39;s Location header exactly.</td>
+</tr>
+<tr>
+<td><code>follow</code></td>
+<td>With <code>true</code>, follow up to five local redirects. Status, body and response headers then refer to the final response.</td>
+</tr>
+</tbody></table></div>
+<p>JSON paths use periods between keys and zero-based array positions. Use <code>$</code> for the whole document. For example, <code>0.title</code> names the first note in the array above. Use the complete <code>json</code> assertion to check a key containing a literal period. JSON assertions require an <code>application/json</code> response.</p>
+<p>Redirects stay on the original loopback connection address. Absolute URLs and network-path references are rejected. A 303 switches to GET except for HEAD. A 301 or 302 after POST also switches to GET. A 307 or 308 preserves the method and request body. Cookies set on each hop are available on the next request.</p>
+<h2 id="save-values-and-test-files" tabindex="-1"><a href="#save-values-and-test-files">Save values and test files</a></h2>
+<p>After registering the synthetic account in the starter, submit a real multipart upload. The server chooses a new key. The next case uses it to download and compare the original bytes.</p>
+<div class="snippet"><div class="caption"><span>JSON</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="JSON example"><code>[
+  {
+    &quot;method&quot;: &quot;POST&quot;, &quot;path&quot;: &quot;/api/files&quot;, &quot;status&quot;: 201, &quot;csrf&quot;: true,
+    &quot;multipart&quot;: {
+      &quot;caption&quot;: &quot;Tide sample&quot;,
+      &quot;file&quot;: {&quot;filename&quot;: &quot;sample.bin&quot;, &quot;base64&quot;: &quot;AP9WZWxveA0KgA==&quot;}
+    },
+    &quot;save&quot;: {&quot;file&quot;: &quot;key&quot;}
+  },
+  {
+    &quot;method&quot;: &quot;GET&quot;, &quot;path&quot;: &quot;/api/files/{{file}}&quot;, &quot;status&quot;: 200,
+    &quot;expectHeaders&quot;: {&quot;Content-Disposition&quot;: &quot;attachment&quot;, &quot;X-Request-ID&quot;: true},
+    &quot;base64&quot;: &quot;AP9WZWxveA0KgA==&quot;
+  }
+]</code></pre></div>
+<p><code>save</code> maps each variable name to a JSON dot path. Names start with a letter or underscore and may also contain digits. Values must be integers or nonempty strings other than <code>.</code> and <code>..</code>. Captures become available only when all assertions pass. In a later <code>path</code>, each <code>{{name}}</code> is URL-encoded as one value. A missing variable fails the case before sending it.</p>
+<p>Use either <code>body</code> or <code>multipart</code>. Multipart string values become text fields. A file object requires <code>filename</code> and exactly one of <code>text</code> or <code>base64</code>. Its optional <code>type</code> defaults to <code>application/octet-stream</code>. The filename is metadata. All fixture data is inline, so the runner never opens the supplied filename.</p>
+<p>Run <code>python3 packages/vela-web/test_checks.py -v</code> for the runner&#39;s positive and negative checks.</p>
+<h2 id="parallel-files-and-route-coverage" tabindex="-1"><a href="#parallel-files-and-route-coverage">Parallel files and route coverage</a></h2>
+<p>Use <code>web test</code> to run only <code>tests.json</code>. Use <code>web suite</code> to include any <code>tests/*.json</code> alongside it. Each file has the same array format. Start with the notebook above and create a second file.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>app=.build/check-book
+mkdir -p &quot;$app/tests&quot;
+cat &gt; &quot;$app/tests/list.json&quot; &lt;&lt;'JSON'
+[
+  {&quot;method&quot;:&quot;GET&quot;,&quot;path&quot;:&quot;/api/notes&quot;,&quot;status&quot;:200,&quot;jsonCount&quot;:{&quot;$&quot;:2}},
+  {&quot;method&quot;:&quot;GET&quot;,&quot;path&quot;:&quot;/notes/1&quot;,&quot;status&quot;:200,&quot;contains&quot;:&quot;Porto Pim&quot;}
+]
+JSON
+./vela web suite &quot;$app&quot; --jobs 2 --coverage .build/coverage.json --min-coverage 10</code></pre></div>
+<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/suite.py">suite runner</a> compiles the app once. It starts a separate loopback server and a fresh migrated SQLite database per file. Cookies, uploaded files and saved variables are private to that file. Keep writes in the supplied storage directory because the app&#39;s source and views are shared. Use 1–8 concurrent files with <code>--jobs</code>. The default is one. A failed assertion stops its own file. Other files finish and results print in filename order after <code>tests.json</code>.</p>
+<p>Coverage measures the fraction of declared method and path pairs matched by the <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/router.vel">Vela router</a>. The denominator comes from the compiled <code>--routes</code> listing. For example, two different IDs count toward one <code>GET /notes/{id}</code> operation. A handler that returns 404 still counts. An unmatched path, a middleware rejection before dispatch, and the supervisor&#39;s <code>/up</code> endpoint contribute no hits. HEAD reaches the GET handler. Token requests and followed redirects contribute their own matches.</p>
+<p>In testing mode the router reports the final matched pattern in <code>X-Vela-Test-Route</code>. A custom router must call <code>router.inspectRoute(pattern)</code> on a successful match for its operation to count. Earlier scaffolds need the current router hook. The report includes per-file status and match counts, total and covered operations, percentage, and each declared method and path with its hit count. It omits concrete request paths, inputs and cookies. Supply a new output file. The report is written even when the floor fails. <code>--min-coverage</code> accepts a percentage from 0 to 100 and checks the unrounded fraction. Route coverage does not measure source lines or branches.</p>
+<h2 id="browser-checks" tabindex="-1"><a href="#browser-checks">Browser checks</a></h2>
+<p>Use Node with Playwright and its Chromium executable already installed. Make the <code>playwright</code> package available in your application or through <code>NODE_PATH</code>. Set <code>VELA_TEST_CHROMIUM</code> to use a compatible local executable. Browser checks are opt-in. The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/suite_browser.cjs">browser runner</a> uses a fresh browser context with a 375 × 720 viewport, blocks cross-origin requests, disables service workers and closes WebSockets. Continue to use trusted application code and synthetic data.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>mkdir -p &quot;$app/tests/browser&quot;
+cat &gt; &quot;$app/tests/browser/note.json&quot; &lt;&lt;'JSON'
+[
+  {&quot;visit&quot;:&quot;/&quot;,&quot;visible&quot;:&quot;#title&quot;},
+  {&quot;fill&quot;:&quot;#title&quot;,&quot;value&quot;:&quot;Watch the tide&quot;},
+  {&quot;click&quot;:&quot;form button&quot;,&quot;contains&quot;:&quot;Watch the tide&quot;},
+  {&quot;click&quot;:&quot;a[href='/notes/3']&quot;,&quot;path&quot;:&quot;/notes/3&quot;,&quot;visible&quot;:&quot;h1&quot;,&quot;contains&quot;:&quot;Watch the tide&quot;}
+]
+JSON
+./vela web suite &quot;$app&quot; --browser --jobs 2</code></pre></div>
+<p>Each file in <code>tests/browser/*.json</code> has its own server, database and browser. Each step may visit a local path, fill one selector with a value, or click one selector. Use <code>status</code> with <code>visit</code> to change the expected final status from 200. Assert an exact local <code>path</code>, a <code>visible</code> selector or visible text using <code>contains</code>. A step can contain assertions alone. Uncaught page errors fail the test. Without browser fixtures <code>--browser</code> checks that <code>/</code> returns 200. The <a href="frontend.html#reproduce-the-browser-checks">frontend integration tests</a> separately cover Inertia, SSR and Pusher.</p>
+<h2 id="framework-ci" tabindex="-1"><a href="#framework-ci">Framework CI</a></h2>
+<p>From the checkout root run <code>python3 -B packages/vela-web/ci.py -v</code>. This is the package test command. Use <code>--list</code> to inspect the suites without running them. Both Apple Silicon macOS and GNU/Linux ARM64 run portable CLI, native parser, process pool, concurrent HTTP, handler isolation and deployment plan checks. macOS also runs <code>framework_tests.py</code> with the application and adapter suites. Use <code>--portable-only</code> for the shared subset on a Mac. See <a href="../../docs/linux.html">Linux prerequisites</a> and <a href="../../http/docs/concurrent.html#build-and-test">the transport build</a>. The multiplexed HTTP/2 isolation test uses two streams on one loopback socket. It runs on both platforms with the Python standard library. The portable native tests require llhttp. The concurrent build needs the locked Cargo transport or a compatible configured Linux archive.</p>
+<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/ci.py">CI entry point</a> groups skipped checks by prerequisite. Any failed test exits nonzero. Add <code>--require NAME</code> repeatedly to fail on selected skips, or <code>--require-integrations</code> to fail on any skip in the platform&#39;s selected suites.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Name</th>
+<th scope="col">Runner setup</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>deploy</code></td>
+<td>Native Linux ARM64, or the <a href="../../docs/linux.html">Linux cross-build</a> toolchain with <code>VELA_LINUX_SYSROOT</code> on a Mac</td>
+</tr>
+<tr>
+<td><code>databases</code></td>
+<td>macOS <a href="database.html#driver-checks">PostgreSQL and MariaDB fixtures</a>. Requiring this sets <code>VELA_WEB_TEST_SERVERS=1</code>.</td>
+</tr>
+<tr>
+<td><code>mysql</code></td>
+<td>macOS <code>VELA_TEST_MYSQL_HOME</code> for a private Oracle MySQL instance</td>
+</tr>
+<tr>
+<td><code>redis</code></td>
+<td>macOS <code>VELA_TEST_REDIS_SERVER</code> for a TLS-enabled Redis executable</td>
+</tr>
+<tr>
+<td><code>clients</code></td>
+<td>macOS <a href="frontend.html#reproduce-the-browser-checks">frontend fixtures</a> with <code>VELA_TEST_CLIENTS</code></td>
+</tr>
+<tr>
+<td><code>browser</code></td>
+<td>macOS Node and Playwright on <code>NODE_PATH</code>. Requiring this sets <code>VELA_TEST_BROWSER=1</code>.</td>
+</tr>
+<tr>
+<td><code>caddy</code></td>
+<td>macOS <code>VELA_TEST_CADDY</code> for a local TLS proxy</td>
+</tr>
+<tr>
+<td><code>libsodium</code></td>
+<td>macOS Homebrew libsodium for encryption checks</td>
+</tr>
+</tbody></table></div>
+<p>For a Mac with a prepared GNU/Linux ARM64 sysroot and cached Cargo dependencies, use the following command. If the matching Rust target lives outside the default toolchain, point <code>CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS</code> at its Rust sysroot using <code>--sysroot=/path/to/rust</code>. This is separate from the C and system library sysroot.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>VELA_LINUX_SYSROOT=/path/to/arm64-sysroot CARGO_NET_OFFLINE=true \
+  python3 -B packages/vela-web/ci.py --portable-only --require deploy</code></pre></div>
+<p>A manually triggered GitHub Actions job can run both platforms on preconfigured, trusted ARM64 runners. The example uses cached dependencies. It runs no benchmark or deployment.</p>
+<div class="snippet"><div class="caption"><span>YAML</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="YAML example"><code>name: Vela Web checks
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  web:
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [macOS, Linux]
+    runs-on: [self-hosted, ARM64, &quot;${{ matrix.system }}&quot;]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -B packages/vela-web/ci.py --require-integrations -v
+        env:
+          CARGO_NET_OFFLINE: &quot;true&quot;</code></pre></div>
+
+<nav class="turn" aria-label="Adjacent guides"><a href="utilities.html">← Dates and strings</a><a href="logging.html">Logging →</a></nav></main>
+<aside><p>On this page</p><a href="#requests-and-inline-assertions">Requests and inline assertions</a>
+<a href="#save-values-and-test-files">Save values and test files</a>
+<a href="#parallel-files-and-route-coverage">Parallel files and route coverage</a>
+<a href="#browser-checks">Browser checks</a>
+<a href="#framework-ci">Framework CI</a>
+<a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-web/docs/testing.md">View on GitHub ↗</a></aside>
+</div>
+<dialog aria-labelledby="finder-label" closedby="any">
+<form method="dialog"><label for="query" id="finder-label">Search Web docs</label><button>Close</button></form>
+<input id="query" type="search" autocomplete="off" placeholder="Search guides, commands and examples" autofocus>
+<p id="summary" role="status"></p><ul id="results"></ul>
+</dialog>
+</body></html>

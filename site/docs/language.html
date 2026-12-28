@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Language guide — Vela documentation</title>
+<meta name="description" content="Learn Vela with examples from the ARM64 compiler and standard library."><meta name="theme-color" content="#ff581d">
+<link rel="canonical" href="https://xcrap.github.io/vela/docs/language.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/language.html">
+<meta property="og:title" content="Language guide — Vela documentation"><meta property="og:description" content="Learn Vela with examples from the ARM64 compiler and standard library.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/vela-card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/vela-card.png">
+<link rel="icon" href="../assets/flame.svg"><link rel="stylesheet" href="../assets/docs.css">
+<script defer src="../assets/docs.js"></script></head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header><div class="wrap"><a class="logo" href="../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a><a href="./" class="docs">Docs</a>
+<nav aria-label="Main"><a href="../#examples">Examples</a><a href="../#benchmarks">Benchmarks</a><a href="https://github.com/xcrap/vela">GitHub ↗</a></nav></div></header>
+<div class="mobile"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="language.html" selected>Language guide</option><option value="projects.html">Projects and packages</option><option value="bytes.html">Owned buffers</option><option value="vectors.html">Vectors</option><option value="typed-results.html">Typed results</option><option value="callbacks.html">Callbacks</option><option value="network.html">Networking</option><option value="async.html">Async I/O</option><option value="jobs.html">Background jobs</option><option value="native.html">Native adapters</option><option value="linux.html">Linux ARM64</option><option value="tooling.html">Compiler tools</option><option value="bootstrap.html">Bootstrap</option><option value="roadmap.html">Roadmap</option><option value="measurements.html">Benchmark data</option></select></div>
+<div class="wrap layout">
+<nav class="rail" aria-label="Documentation"><p>Essentials</p><a href="./">Get started</a>
+<a href="language.html" aria-current="page">Language guide</a>
+<a href="projects.html">Projects and packages</a>
+<p>Language</p><a href="bytes.html">Owned buffers</a>
+<a href="vectors.html">Vectors</a>
+<a href="typed-results.html">Typed results</a>
+<a href="callbacks.html">Callbacks</a>
+<p>Runtime</p><a href="network.html">Networking</a>
+<a href="async.html">Async I/O</a>
+<a href="jobs.html">Background jobs</a>
+<a href="native.html">Native adapters</a>
+<a href="linux.html">Linux ARM64</a>
+<p>Project</p><a href="tooling.html">Compiler tools</a>
+<a href="bootstrap.html">Bootstrap</a>
+<a href="roadmap.html">Roadmap</a>
+<a href="measurements.html">Benchmark data</a></nav>
+<main id="content"><p class="eyebrow">Vela / 0.6.0-dev</p><h1>Language guide</h1>
+<h2 id="strings-and-structs"><a href="#strings-and-structs">Strings and structs</a></h2>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">struct</span> User {
+    name: <span class="call">string</span>
+    score: <span class="call">u64</span>
+    active: <span class="call">bool</span>
+}
+
+<span class="keyword">fn</span> summary(user: User) -&gt; <span class="call">string</span> {
+    <span class="keyword">return</span> user.name + <span class="string">&quot; scored &quot;</span> + <span class="call">text</span>(user.score)
+}
+
+<span class="keyword">fn</span> main() {
+    player = User(<span class="string">&quot;Ana&quot;</span>, <span class="number">9</span>, <span class="keyword">true</span>)
+    player.score = player.score + <span class="number">1</span>
+    message = summary(player)
+    <span class="call">print</span>(message)
+    <span class="call">print</span>(contains(message, <span class="string">&quot;10&quot;</span>))
+}</code></pre></div>
+<p>A <code>string</code> can be a local, parameter, field or return value. Use <code>+</code> to concatenate, <code>text(n)</code> to format a <code>u64</code>, <code>==</code> and <code>!=</code> for content equality, and <code>contains(s, part)</code> for a substring test. Ordering operators compare UTF-8 bytes lexicographically. A string's <code>.len</code>, indexing and iteration operate on UTF-8 <strong>bytes</strong>. String literals support escaped quotes, backslashes, tabs, line feeds and carriage returns. Embedded NUL is unsupported.</p>
+<p>Construct a struct in field order. Assigning a struct copies its value, so changing a local field leaves the original intact. Parameters are read-only. Each struct can have one to eight <code>u64</code>, <code>bool</code> or <code>string</code> fields. The name <code>len</code> is reserved for lengths. Use named locals for field and index access. Struct nesting, methods and buffer fields are outside this version.</p>
+<h2 id="heap-allocation-and-ownership"><a href="#heap-allocation-and-ownership">Heap allocation and ownership</a></h2>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">fn</span> fill(<span class="keyword">mut</span> data: <span class="call">u8</span>[]) {
+    <span class="keyword">for</span> <span class="keyword">mut</span> item <span class="keyword">in</span> data {
+        item = <span class="number">42</span>
+    }
+}
+
+<span class="keyword">fn</span> main() {
+    size = 100_000
+    buffer = <span class="call">heap</span>(size)
+    fill(<span class="keyword">mut</span> buffer)
+    result = <span class="keyword">move</span> buffer
+    <span class="call">print</span>(result[99_999])
+}</code></pre></div>
+<ul>
+<li><code>heap(n)</code> reserves a zero-filled byte buffer of runtime length. Vela frees it on scope exit or an early return. A zero-length buffer is valid. An invalid runtime size, allocation failure, invalid index or out-of-range byte write stops the program with status 70.</li>
+<li><code>bytes(256)</code> and <code>[5, 6, 7]</code> create stack-owned byte buffers. Stack buffer length must be known at compile time. The total limit is 16,384 bytes per function. Reads yield <code>u64</code> and writes must fit 0–255.</li>
+<li><a href="bytes.html#byte-operations">Binary operations</a> include checked copies between buffers, little-endian word loads and unsigned variable-length integers.</li>
+<li>A buffer parameter borrows by default. Write <code>mut</code> in the signature and at the call site for exclusive mutation. A call cannot simultaneously borrow one buffer as both mutable and shared. <code>for mut pixel in pixels</code> grants exclusive access through the current byte.</li>
+<li><code>result = move buffer</code> transfers ownership without copying data. The old name becomes invalid. A move requires a fresh destination in the declaring block. Use <code>return move buffer</code> to return a heap allocation as <code>u8[]</code> or <code>u64[]</code>. Stack storage and borrowed parameters stay local. See <a href="https://github.com/xcrap/vela/blob/main/examples/ownership.vel">ownership.vel</a> for an intentional diagnostic.</li>
+<li>String literals have static storage. Dynamic strings use automatic reference counting. The compiler can reuse stack storage when it proves a formatted string stays local. These checks cover the language features above. This prototype has no formal memory-safety proof or general lifetime system.</li>
+</ul>
+<h2 id="arrays-and-dictionaries"><a href="#arrays-and-dictionaries">Arrays and dictionaries</a></h2>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">fn</span> main() {
+    bins = array(<span class="number">256</span>)
+    counts = dict()
+    word = <span class="string">&quot;vela&quot;</span>
+    <span class="keyword">for</span> byte <span class="keyword">in</span> word {
+        bins[byte] = bins[byte] + <span class="number">1</span>
+    }
+    counts[word] = bins['v']
+    <span class="call">print</span>(counts[word])
+}</code></pre></div>
+<p><code>array(n)</code> allocates a zeroed <code>u64[]</code> of runtime length. <code>dict()</code> maps strings to unsigned words. <code>wordMap()</code> maps unsigned words to unsigned words. Either map accepts an optional initial capacity, starts empty and grows as needed. A missing key reads as zero. Use <code>hasKey(counts, word)</code> to distinguish missing from present. Arrays and maps support <code>.len</code>, moves and checked borrows. For example, a function taking <code>mut counts: dict</code> requires <code>mut counts</code> at the call site.</p>
+<p>For a string dictionary, <code>internKey(mut labels, text)</code> returns a zero-based insertion index. New keys get value zero and existing values stay unchanged. <code>keyAt(labels, i)</code> and <code>valueAt(labels, i)</code> read the key and value in insertion order. Invalid indices stop the program with status 70. Numeric maps have no iteration order. Try <a href="https://github.com/xcrap/vela/blob/main/examples/maps.vel">maps.vel</a> with <code>./vela run examples/maps.vel</code>.</p>
+<h2 id="files-errors-and-standard-modules"><a href="#files-errors-and-standard-modules">Files, errors and standard modules</a></h2>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">import</span> json
+
+<span class="keyword">fn</span> name(path: <span class="call">string</span>) -&gt; <span class="call">Result</span> {
+    doc = readFile(path)?
+    <span class="keyword">return</span> json.getString(doc, <span class="string">&quot;name&quot;</span>)
+}
+
+<span class="keyword">fn</span> main() {
+    <span class="call">print</span>(name(arg(<span class="number">1</span>))?)
+}</code></pre></div>
+<ul>
+<li><code>arg(1)</code> is the first argument after <code>--</code>. An absent argument gives an empty string. <code>home()</code> reads <code>HOME</code>. <code>files(directory)?</code> lists regular files recursively in sorted traversal order, separated by newlines. <code>files(root, relative)?</code> also rejects links and dot components in the supplied relative path. The walk skips symlinks and filenames it cannot represent.</li>
+<li><code>readFile(path)?</code> and <code>writeFile(path, text)?</code> handle NUL-free UTF-8. Writing replaces existing contents. <code>slice(text, start, stop)?</code> checks byte offsets and UTF-8 boundaries and excludes <code>stop</code>.</li>
+<li><code>success(value)</code> and <code>failure(message)</code> construct a <a href="typed-results.html">typed result</a>. Plain <code>Result</code> means <code>Result&lt;string&gt;</code>. Store it, then use <code>.ok</code>, <code>.value</code> and <code>.error</code>, or propagate with <code>?</code>. An error returns early from a <code>Result</code> function. In <code>main</code> it prints to standard error and exits with status 1. The checker rejects a standalone call that discards a result.</li>
+<li><code>import json</code> loads the <a href="https://github.com/xcrap/vela/blob/main/packages/vela-json/src/json.vel">Vela parser</a>. <code>json.parse</code> validates a complete document. <code>get</code> reads a field, <code>getString</code> requires a string, <code>raw</code> preserves JSON encoding, <code>at</code> selects an array element and <code>quote</code> encodes a string. Single lookups validate the document on each call. Use <code>json.index(doc, mut fields)?</code> with a dictionary to validate once and store the byte offsets of its direct members. Use <code>json.stringAt(doc, fields[&quot;name&quot;])?</code> on the same input. The nesting limit is 128. Unicode surrogate pairs work. Escaped NUL is unsupported.</li>
+<li><code>import sqlite</code> provides <code>sqlite.exec(path, sql, ...)</code> for a single statement without returned rows. <code>sqlite.query(path, sql, ...)</code> returns rows as a JSON array from a read-only connection. Use <a href="https://github.com/xcrap/vela/blob/main/packages/vela-sqlite/README.md#one-pass-reads"><code>sqlite.scan</code></a> for a one-pass aggregate with a small page cache. Use <code>sqlite.batch</code> to execute several statements on one connection. Each call accepts up to four bound text values. Batches follow normal SQLite autocommit rules unless you include an explicit transaction. Use unique column names and JSON-compatible values. See <a href="https://github.com/xcrap/vela/tree/main/apps/vela-expenses">the expense model</a>.</li>
+<li><a href="network.html"><code>import net</code></a> provides scoped sockets, readiness waits and process workers. The <a href="https://github.com/xcrap/vela/blob/main/examples/async/pool.vel">pool example</a> opts into <a href="jobs.html">worker reuse</a>. The <a href="https://github.com/xcrap/vela/blob/main/apps/vela-netbench/README.md">binary TCP app</a> reads through EOF and sums every byte.</li>
+<li><a href="../http/"><code>import http</code></a> provides GET, POST and a preview server on both targets. Both targets support structured requests, streaming, WebSockets and an optional <a href="../http/docs/concurrent.html">concurrent transport</a> for TLS, HTTP/2 and HTTP/3. <a href="https://github.com/xcrap/vela/blob/main/apps/vela-dashboard/README.md"><code>import ui</code></a> provides escaped text and HTML components. Built-in modules take precedence over sibling files. The index identifies their sources with <code>@std/</code>.</li>
+</ul>
+<h2 id="modules-control-flow-and-numbers"><a href="#modules-control-flow-and-numbers">Modules, control flow and numbers</a></h2>
+<ul>
+<li>Put <code>import places</code> on its own line before declarations. Vela looks for <code>places.vel</code> beside the entry file, then <code>packages/places/places.vel</code> below the same directory. Use <code>places.Island</code> for a type or constructor and <code>places.describe(...)</code> for a function. Imported modules must explicitly import their own dependencies. Cycles, duplicate imports and paths outside these locations are rejected.</li>
+<li>Use <code>fn main()</code> as the entry point. <code>check</code>, <code>map</code> and <code>asm</code> also accept libraries. The first eight argument words use registers and additional words use the stack. A signature can use up to 2,048 words subject to the frame spill limit. A buffer uses two words, a struct uses one per field, and a string uses one.</li>
+<li>Use braces, one statement per line and <code>//</code> comments. First assignment declares a local with an inferred, fixed type. Names are case-sensitive. <code>if</code>, <code>else if</code> and <code>while</code> require a boolean. <code>&amp;&amp;</code> and <code>||</code> short-circuit. <code>for i in start..stop</code> evaluates its bounds once and excludes the upper bound.</li>
+<li><code>u64</code> wraps modulo 2⁶⁴. Use decimal or hexadecimal literals with optional underscores. Shifts use the low six bits of the count. Division and remainder by zero are errors. See <a href="https://github.com/xcrap/vela/blob/main/examples/fibonacci.vel">Fibonacci</a>, <a href="https://github.com/xcrap/vela/blob/main/examples/pixels.vel">pixel inversion</a> and the <a href="https://github.com/xcrap/vela/blob/main/examples/sieve.vel">prime sieve</a>.</li>
+<li><code>i64</code> uses wrapping two’s-complement arithmetic. Signed division truncates toward zero. <code>i64</code> right shifts extend the sign. Decimal fractions and exponent literals use <code>f64</code>. Division by either sign of zero fails. Use <code>i64(x)</code>, <code>u64(x)</code> or <code>f64(x)</code> to convert explicitly. Use <code>floatBits(x)</code> and <code>fromBits(n)</code> to preserve IEEE-754 bits. Integer-to-integer conversions preserve bits. Float-to-integer conversion truncates and saturates, mapping NaN to zero.</li>
+<li>Single quotes denote a byte value of type <code>u64</code>. Write <code>'A'</code>, <code>'\n'</code> or <code>'\xFF'</code>. See <a href="https://github.com/xcrap/vela/blob/main/examples/bytes.vel">byte iteration</a>.</li>
+</ul>
+
+<nav class="turn" aria-label="Adjacent guides"><a href="./">← Get started</a><a href="projects.html">Projects and packages →</a></nav></main>
+<aside><p>On this page</p><a href="#strings-and-structs">Strings and structs</a>
+<a href="#heap-allocation-and-ownership">Heap allocation and ownership</a>
+<a href="#arrays-and-dictionaries">Arrays and dictionaries</a>
+<a href="#files-errors-and-standard-modules">Files, errors and standard modules</a>
+<a href="#modules-control-flow-and-numbers">Modules, control flow and numbers</a>
+<a class="source" href="https://github.com/xcrap/vela/blob/main/README.md">View on GitHub ↗</a></aside>
+</div></body></html>

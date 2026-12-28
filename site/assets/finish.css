@@ -1,0 +1,232 @@
+/* Vela · flagship */
+.signal{--wrap:89%;--height:max(680px,100svh);--gutter:5.5vw;--surface:#fbfbf9;--ink:#131210;background:var(--surface);color:var(--ink);font-feature-settings:'ss01'}
+.signal :is(.wrap,.measureWrap,.lab,.guide){width:var(--wrap);margin-inline:auto}
+.signal .cover,.signal .stage{height:var(--height)}
+.signal .stage{isolation:isolate;overflow:hidden}
+.signal .hero{position:absolute;inset:0;display:grid;grid-template-rows:1fr auto;padding-top:clamp(78px,11svh,124px);isolation:isolate;color:var(--ink);background:radial-gradient(ellipse at 70% 42%,#ff7b32 0,transparent 46%),#ff581d}
+.signal .mast{height:clamp(78px,11svh,124px);gap:clamp(24px,3vw,60px);font-size:clamp(14px,1.08vw,21px);font-weight:510;letter-spacing:-.02em;color:var(--ink)}
+.signal .mast .stamp{width:clamp(108px,8.35vw,166px);display:block}
+.signal .mast .stamp svg{width:100%;height:auto}
+.signal .mast .release{font:400 clamp(11px,.83vw,17px)/1 var(--mono);letter-spacing:-.04em;margin-left:calc(-1 * clamp(24px,3vw,60px) + 1.15vw);padding-left:1.15vw;border-left:1px solid #13121060;height:1.5em}
+.signal .mast .gh{display:block;width:1.25em}
+.signal .mast nav{gap:clamp(24px,2.7vw,68px)}
+.signal .mast>.repo{border:1px solid #15141172;padding:.73em 1.12em;gap:.56em;border-radius:4em;transition:background .22s}
+.signal .mast>.repo .ne{width:1em}
+.opening{display:grid;grid-template-columns:52% 48%;align-items:center;position:relative}
+.copyLead{position:relative;z-index:2;pointer-events:none;padding-bottom:1.1vw}
+.copyLead :is(button,a){pointer-events:auto}
+.signal h1{font-size:clamp(70px,min(8.44vw,14.4svh),250px);font-weight:535;line-height:.98;letter-spacing:-.071em;margin-left:-.055em}
+.signal .mask{margin-block:-.14em;padding-block:.14em}
+.signal .mask+.mask{margin-top:-.15em}
+.copyLead p{max-width:36ch;letter-spacing:-.028em;font-size:clamp(18px,1.46vw,32px);line-height:1.42;font-weight:450;margin-top:clamp(24px,4.1svh,65px);text-wrap:pretty;animation:appear .6s .175s var(--ease) both}
+.leadActions,.closer>div:last-child{display:flex;align-items:center;gap:clamp(20px,2.5vw,56px);font-size:clamp(15px,1.16vw,24px);font-weight:550;letter-spacing:-.022em}
+.leadActions{margin-top:clamp(28px,4.7svh,78px);animation:appear .6s .26s var(--ease) both}
+.seeCode{position:relative}
+.seeCode svg{width:1.23em;height:1.23em}
+.seeCode:after{content:'';position:absolute;left:0;bottom:-4px;right:0;height:1px;background:currentColor;clip-path:inset(0 100% 0 0);transition:clip-path .24s var(--ease)}
+.launch{gap:1.55em;background:var(--ink);color:#fff;border-radius:6em;padding:1.04em 1.55em;line-height:1.3;letter-spacing:-.022em;isolation:isolate;position:relative;overflow:hidden;transition:color .22s}
+.launch .arr,.downLink svg,.toTop svg{width:1.24em;height:1.24em}
+.launch:before{content:'';position:absolute;inset:0;background:#fff;clip-path:inset(105% -5% -5% -5% round 40%);transition:clip-path .28s var(--ease);z-index:-1}
+.artFrame{position:relative;align-self:stretch}
+.sculpt{position:absolute;width:min(54vw,83svh);aspect-ratio:1;left:52%;top:47%;transform:translate(-50%,-50%);animation:lightIn .6s var(--ease) both}
+.sculpt canvas{position:absolute;inset:0;cursor:grab;width:100%;height:100%;display:block;touch-action:pan-y;opacity:0}
+.sculpt canvas:active{cursor:grabbing}
+.sculpt canvas:focus-visible{outline:2px solid #19130f;outline-offset:-20px}
+.sculpt .backup{position:absolute;inset:14% 21%;color:white;display:grid;place-items:center}
+.sculpt .backup svg{width:100%;height:auto}
+.sculpt.lit:not(.still) canvas{opacity:1}
+.sculpt.lit:not(.still) .backup,.sculpt.still canvas,.sculpt.still+#splay{display:none}
+.floor{position:absolute;bottom:1.2%;width:73%;left:13%;height:12%;background:radial-gradient(ellipse,#85140091 0,rgba(170,26,0,.26) 33%,transparent 69%);mix-blend-mode:multiply;pointer-events:none}
+#splay{position:absolute;bottom:6%;right:0;border:1px solid #14121068;height:43px;width:43px;border-radius:50%;transition:background .2s,color .2s}
+#splay svg{width:21px;height:21px;overflow:visible}
+#splay path{transition:transform .24s var(--ease)}
+#splay[aria-pressed=true]{color:white;background:var(--ink)}
+#splay[aria-pressed=true] path:first-child{transform:translateY(-3px)}
+#splay[aria-pressed=true] path:last-child{transform:translateY(3px)}
+.signal .previewLine{margin-top:0;border-top:1px solid #1116;grid-template-columns:1fr auto;gap:3vw;height:clamp(79px,10.6svh,148px);font-size:clamp(13px,1.02vw,20px)}
+.downLink i{display:grid;place-items:center}
+.meter{display:flex;align-items:center;gap:1.55vw;justify-content:flex-end}
+.signal .ticks{position:relative;width:clamp(210px,19vw,390px);height:clamp(23px,3.2svh,46px)}
+.signal .ticks i{width:55%;pointer-events:none}
+.signal .ticks a{min-width:0;touch-action:pan-y pinch-zoom}
+.signal .ticks a::before{content:"";position:absolute;inset:-8px 0}
+.signal .ticks a.reading::after{content:"";position:absolute;top:calc(100% + 6px);width:5px;height:5px;border-radius:50%;background:currentColor;pointer-events:none}
+.signal .ticks:has(.reading) a:not(.reading) i{opacity:.55}
+.signal .ticks a:focus-visible{outline-offset:1px}
+/* A single, stationary readout. Its contents cannot change the chart's layout or hit targets. */
+.tickReadout{position:absolute;z-index:3;bottom:calc(100% + 10px);left:50%;width:max(100%,32ch);display:flex;align-items:center;justify-content:space-between;pointer-events:none;white-space:nowrap;letter-spacing:-.025em;font:400 clamp(11px,.85vw,16px)/1.3 var(--mono);background:var(--ink);color:#fff;border-radius:5px;padding:.56em .86em;opacity:0;transform:translate(-50%,3px)}
+.tickReadout strong{font:inherit;color:#ff9867}
+.ticks:has(.reading) .tickReadout{opacity:1;transform:translate(-50%,0)}
+@media(hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference){
+ .ticks:not(:focus-within) .tickReadout{transition:opacity 125ms cubic-bezier(.23,1,.32,1),transform 125ms cubic-bezier(.23,1,.32,1)}
+}
+.signal .tickLabel{min-width:0;justify-content:flex-end;min-height:40px}
+.signal .menu{margin-left:auto}
+@media (hover:hover) and (pointer:fine){
+ .launch:hover:before,.seeCode:hover:after{clip-path:inset(0 0 0 0)}
+ .launch:hover{color:var(--ink)}
+ .signal .mast>.repo:hover,#splay[aria-pressed=false]:hover{background:#ffffff35}
+ .signal .tickLabel:hover{text-decoration:underline;text-underline-offset:.3em}
+}
+.signal .mask+.mask{margin-top:-.263em}
+.signal .ownIntro h2,.signal .lab h2,.signal .horizon h2,.signal .guide h2,.signal .closer h2{max-width:none;line-height:1;letter-spacing:-.062em;font-size:clamp(54px,6.45vw,154px);font-weight:525}
+.signal .minor{display:flex;align-items:center;font-size:clamp(13px,1vw,20px);line-height:1;font-weight:510;letter-spacing:-.014em;gap:.45em}
+.signal .minor span{font-weight:350}
+.signal .minor:before{content:'';height:1em;width:1em;background:repeating-linear-gradient(111deg,var(--accent) 0 2px,transparent 2px 4px);clip-path:polygon(25% 0,100% 0,75% 100%,0 100%);margin-right:.45em}
+.signal #ownership{background:var(--surface);position:relative;padding-block:clamp(80px,8.5vw,222px)}
+.signal .ownIntro p{max-width:31ch}
+.signal .ownGrid{grid-template-columns:39% 54%}
+.signal .program button{padding-inline:.4em;font-size:clamp(14px,1.14vw,27px);height:clamp(52px,4.23vw,94px)}
+.signal .ownState h3{font-weight:535}
+.signal .ownState p{min-height:3em;max-width:47ch}
+.signal #stateIndex{font-weight:460}
+.signal .examples{position:relative;background:#121211;--panel:#1b1b1a}
+.signal .lab{grid-template-columns:38% 56%;padding-block:clamp(90px,8.4vw,210px)}
+.signal .lab h2{font-size:clamp(49px,6.1vw,145px);color:var(--paper)}
+.signal .lab .lesson h3{font-weight:510;color:#ff7946;font-size:clamp(22px,1.8vw,40px);margin-top:3vw}
+.signal .lab p{line-height:1.42;max-width:35ch}
+.signal .choices{margin-top:1.8vw;gap:.42vw}
+.signal .choices button,.signal .platform button{border-radius:100px;padding:.7em 1.18em;font-weight:510;font-size:clamp(13px,1vw,20px)}
+.signal .codepanel{border:1px solid #ffffff24;border-radius:14px;box-shadow:0 40px 72px #0001}
+.signal .source pre{min-height:clamp(200px,20vw,390px);max-height:max(350px,38svh)}
+.signal .source .line,.signal .result .line{font-size:.98em}
+.signal .capture,.signal .tools{height:clamp(50px,3.98vw,80px);font-size:clamp(13px,.96vw,19px)}
+.signal .measures{padding-top:clamp(60px,6.2vw,136px)}
+.signal .measures .minor{margin-bottom:1.8vw}
+.signal .measures .minor:before{background:repeating-linear-gradient(111deg,#111 0 2px,transparent 2px 4px)}
+.signal .measures .minor span{color:inherit}
+.signal .application{padding-top:2.7vw;padding-bottom:clamp(68px,7vw,162px)}
+.signal .application .horizon h2{font-size:clamp(40px,4.46vw,104px);letter-spacing:-.057em}
+.signal .cpuIntro p{font-size:clamp(19px,1.7vw,40px);max-width:41ch;font-weight:475}
+.signal .cpuRead{font-size:clamp(16px,1.3vw,34px)}
+.signal .cpuRows summary{padding-bottom:0}
+.signal .cpuRows[open] summary{padding-bottom:20px}
+.signal .guide{grid-template-columns:42% 51%;align-items:start;padding-block:8.5vw;background:var(--surface)}
+.signal .guide h2{font-size:clamp(42px,5.6vw,128px)}
+.signal .guide summary{font-weight:470;font-size:clamp(22px,1.94vw,42px);letter-spacing:-.036em;padding:1.07em 0}
+.signal .guide .sub,.signal .silicon button,.signal .accordion a{font:520 clamp(16px,1.2vw,28px) Geist,sans-serif;letter-spacing:-.025em}
+.signal .closing{width:100%;margin:0;padding:clamp(52px,6.4vw,140px) 0 0;background:var(--accent);border:0;display:block;position:relative}
+.closer,.endline{display:flex;align-items:center;justify-content:space-between}
+.closer p{font-size:clamp(15px,1.3vw,28px);margin-top:1.28em;letter-spacing:-.028em;font-weight:460}
+.signal .closing .brand{width:100%;margin:6vw 0 4vw;color:white}
+.endline{font-weight:500;justify-content:flex-end;gap:3vw;border-top:1px solid #14121068;padding:2.7vw 0;font-size:clamp(14px,1.17vw,24px)}
+.signal footer .endline span{margin-right:auto;display:inline;font-size:inherit}
+.signal dialog{border-radius:16px}
+.signal .installBox h2{margin-bottom:18px}
+.signal .installBox .close{background:#1212110c}
+@media(min-width:761px) and (max-width:1100px){
+ .signal .mast{gap:2.2vw;font-size:14px}
+ .signal .mast nav{gap:2.1vw}
+ .signal .mast .stamp{width:9.6vw}
+ .signal .mast .release{margin-left:-1vw}
+ .signal .leadActions{gap:2vw}
+ .signal .copyLead p{max-width:33ch}
+ .signal h1{font-size:8.45vw}
+ .signal .lab{grid-template-columns:37% 58%}
+ .signal .lab .choices button{font-size:12px;padding:.7em 1em}
+ .signal .program button{font-size:1.4vw}
+ .signal .guide{grid-template-columns:42% 52%}
+ .signal .guide .silicon{display:block}
+ .signal .silicon p{margin-block:16px}
+ .signal .appName{font-size:1.32vw}
+}
+@media(max-width:900px){
+ .signal .lab{display:flex;flex-direction:column;align-items:stretch}
+ .signal .lab p{max-width:52ch}
+ .signal .guide{display:block}
+ .signal .guide .silicon{display:grid;margin-bottom:50px}
+ .signal .program button{font-size:1.47vw;height:46px;padding:0}
+ .signal .mast>.repo .gh{display:none}
+}
+@media(max-width:760px),(min-width:761px) and (max-aspect-ratio:4/5){
+ .signal{--height:max(742px,100svh);--wrap:88%}
+ .signal .mast{height:76px;min-height:0;justify-content:flex-start;gap:12px}
+ .signal .hero{padding-top:76px}
+ .signal .mast .release{margin:0;padding-left:12px}
+ .signal .mast .stamp{width:94px}
+ .signal .mast nav{margin-left:auto}
+ .signal .mast.open nav{gap:0}
+ .opening{display:flex;flex-direction:column;align-items:stretch;min-height:0}
+ .signal .copyLead{padding:clamp(16px,3svh,48px) 0 0}
+ .signal .mask+.mask{margin-top:-.235em}
+ .signal h1{font-size:clamp(48px,min(15.6vw,8.3svh),96px)}
+ .signal .copyLead p{font-size:clamp(16px,4.15vw,22px);max-width:37ch;line-height:1.37;margin:20px 0 0}
+ .signal .leadActions{font-size:clamp(14px,3.66vw,18px);margin-top:23px;gap:6.5vw;white-space:nowrap}
+ .signal .launch{gap:1em;padding:.95em 1.35em}
+ .artFrame{flex:1;min-height:0;container-type:size}
+ .sculpt{width:min(111cqh,98vw);left:50%;top:48.2%}
+ .signal .previewLine{height:65px;min-height:0;position:relative;grid-template-columns:1fr auto;gap:4vw}
+ .tickReadout{right:0;left:auto;translate:50% 0}
+ .signal .previewLine .downLink{font-size:13px;gap:6px;white-space:nowrap}
+ .signal .ticks{width:min(37vw,215px);height:22px}
+ #splay{width:36px;height:36px}
+ #splay svg{width:18px;height:18px}
+ .signal .minor{font-size:13px;margin:0 0 22px}
+ .signal #ownership{padding:64px 0}
+ .signal .ownIntro h2,.signal .lab h2,.signal .horizon h2,.signal .guide h2,.signal .closer h2{font-size:clamp(40px,11.8vw,76px)}
+ .signal .program button{font-size:clamp(13px,3.54vw,18px);height:51px}
+ .signal .ownState p{min-height:4.5em}
+ .signal .lab{padding-block:64px}
+ .signal .lab .lesson h3{margin-top:24px}
+ .signal .choices{margin-top:20px;gap:5px}
+ .signal .choices button{font-size:clamp(12px,3.36vw,17px);padding:.7em 1em}
+ .signal .codepanel{border-radius:10px}
+ .signal .source pre{min-height:140px;max-height:335px}
+ .signal .capture,.signal .tools{font-size:clamp(11px,3.05vw,16px)}
+ .signal .barFoot{gap:10px}
+ .signal .measures .minor{margin-bottom:16px}
+ .signal .application{padding-top:36px}
+ .signal .application .horizon h2{font-size:clamp(28px,8.32vw,56px)}
+ .signal .guide{padding-block:66px}
+ .signal .guide .silicon{display:block;margin-bottom:33px}
+ .signal .guide summary{font-size:21px;padding:.98em 0}
+ .closer{display:block}
+ .closer p{line-height:1.4;font-size:14px;margin-top:1em}
+ .closer>div:last-child{margin:28px 0 44px;justify-content:space-between}
+ .endline{padding:23px 0;font-size:13px;gap:6vw}
+ .signal .closing .brand{margin-bottom:10vw}
+ .endline a[href="#examples"]{display:none}
+}
+@media(max-width:360px){
+ .signal .choices button{padding-inline:8px}
+ .signal .leadActions{gap:5vw;font-size:13px}
+ .signal .previewLine .downLink{font-size:12px}
+ .signal .ticks{width:36vw}
+ .signal .previewLine{gap:3vw}
+ .signal .program button{font-size:12px}
+}
+@media(min-width:540px) and (max-aspect-ratio:4/5){
+ .signal .copyLead{padding-top:4svh}
+ .signal .copyLead p{font-size:clamp(17px,2.4vw,24px)}
+ .signal .copyLead .leadActions{gap:4vw}
+ .signal .hero{padding-top:88px}
+ .signal .mast{height:88px}
+ .signal .mast nav{gap:2vw}
+ .signal .mast>.repo{padding:.72em}
+ .signal .ownGrid{display:flex;flex-direction:column;align-items:stretch}
+ .signal .program button{font-size:17px}
+ .signal .ownScene{margin-top:45px}
+}
+.signal .lineFrame{display:block;overflow:hidden;padding:.12em .085em .16em;margin:-.12em -.085em -.16em}
+.signal .lineFrame span{display:block}
+.signal .lineFrame+.lineFrame{margin-top:-.15em}
+.signal{--surface:#fff2e4}
+.signal main{position:relative;background:transparent;z-index:2;isolation:isolate}
+.signal .ownGrid{position:relative;z-index:4}
+.signal .closing .brand{position:relative}
+.signal .openingField{display:none}
+@media(prefers-reduced-motion:no-preference){
+ .signal :is(.cover,.hero,#ownership){background:transparent}
+ .signal .cover{z-index:1}
+ .signal .stage{position:relative;top:auto}
+ .signal .openingField{display:block;position:absolute;inset:0 0 -103%;pointer-events:none;background:radial-gradient(ellipse 42% 23% at 70% 20.7%,#ff7b32 0,transparent 100%),#ff581d}
+}
+.signal .closing h2 span{font:inherit;letter-spacing:inherit}
+.signal .examples{grid-template-columns:minmax(0,1fr)}
+.signal .lab{min-width:0}
+.signal .guide h2{max-width:100%;font-size:clamp(38px,4.78vw,110px)}
+.signal .lab h2{line-height:.98}
+.signal .lineFrame+.lineFrame{margin-top:-.20em}
+.signal .lab .lesson h3{margin-top:clamp(22px,3vw,60px)}
+.signal .mast .stamp{color:inherit}
+@media(max-width:900px){.signal .guide h2{font-size:clamp(36px,10.3vw,68px)}}

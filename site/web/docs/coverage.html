@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Platform support — Vela Web documentation</title>
+<meta name="description" content="Check feature support, test prerequisites and limits for Vela Web on each platform."><meta name="theme-color" content="#ff581d">
+<link rel="canonical" href="https://xcrap.github.io/vela/web/docs/coverage.html"><meta property="og:url" content="https://xcrap.github.io/vela/web/docs/coverage.html">
+<meta property="og:title" content="Platform support — Vela Web documentation"><meta property="og:description" content="Check feature support, test prerequisites and limits for Vela Web on each platform.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/web/card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/web/card.png">
+<link rel="icon" href="../../assets/flame.svg"><link rel="stylesheet" href="../../assets/docs.css">
+<link rel="stylesheet" href="guides.css">
+<script defer src="../../assets/docs.js"></script><script defer src="find.js"></script></head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header><div class="wrap"><a class="logo" href="../../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a><a href="./" class="docs">Web docs</a>
+<nav aria-label="Main"><a href="../">Vela Web</a><a href="../../docs/">Language docs</a><a href="https://github.com/xcrap/vela/tree/main/packages/vela-web">GitHub ↗</a></nav>
+<button type="button" class="find" aria-label="Search Web docs" aria-keyshortcuts="/" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><span>Search</span><kbd>/</kbd></button>
+</div></header>
+<nav class="mobile" aria-label="Guides"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="portable.html">Portable Web</option><option value="commands.html">Web CLI</option><option value="development.html">Application setup</option><option value="tooling.html">Resources and clients</option><option value="providers.html">Provider updates</option><option value="http.html">HTTP and views</option><option value="database.html">Models and databases</option><option value="auth.html">Accounts and sessions</option><option value="teams.html">Teams starter</option><option value="frontend.html">Inertia and SSR</option><option value="services.html">Jobs and workflows</option><option value="cloud.html">Cloud storage</option><option value="utilities.html">Dates and strings</option><option value="testing.html">Testing and CI</option><option value="logging.html">Logging</option><option value="deployment.html">Deployment</option><option value="snapshots.html">SQLite recovery</option><option value="coverage.html" selected>Platform support</option><option value="../">Vela Web homepage</option><option value="../../docs/">Language docs</option></select></nav>
+<div class="wrap layout">
+<nav class="rail" aria-label="Documentation"><p>Essentials</p><a href="./">Get started</a>
+<a href="portable.html">Portable Web</a>
+<a href="commands.html">Web CLI</a>
+<p>Application</p><a href="development.html">Application setup</a>
+<a href="tooling.html">Resources and clients</a>
+<a href="providers.html">Provider updates</a>
+<a href="http.html">HTTP and views</a>
+<a href="database.html">Models and databases</a>
+<a href="auth.html">Accounts and sessions</a>
+<a href="teams.html">Teams starter</a>
+<a href="frontend.html">Inertia and SSR</a>
+<p>Services</p><a href="services.html">Jobs and workflows</a>
+<a href="cloud.html">Cloud storage</a>
+<a href="utilities.html">Dates and strings</a>
+<p>Operations</p><a href="testing.html">Testing and CI</a>
+<a href="logging.html">Logging</a>
+<a href="deployment.html">Deployment</a>
+<a href="snapshots.html">SQLite recovery</a>
+<a href="coverage.html" aria-current="page">Platform support</a></nav>
+<main id="content"><p class="eyebrow"><a href="../">Vela Web</a> / 0.6.0-dev</p><h1>Platform support</h1>
+<p>The full starter runs on Apple Silicon macOS. The portable and concurrent notebooks run on Apple Silicon and GNU/Linux ARM64. Choose the server that fits your host and the features your app needs.</p>
+<h2 id="choose-a-server" tabindex="-1"><a href="#choose-a-server">Choose a server</a></h2>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Server</th>
+<th scope="col">Host</th>
+<th scope="col">Unhandled handler failure</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><a href="deployment.html#worker-lifecycle">Framework</a></td>
+<td>Apple Silicon</td>
+<td>The supervisor returns a generic error, replaces the worker and keeps other requests running. A committed stream closes early.</td>
+</tr>
+<tr>
+<td><a href="portable.html">Portable</a></td>
+<td>Both</td>
+<td>The local Python transport starts one process per request. A failed handler returns 500.</td>
+</tr>
+<tr>
+<td><a href="portable.html#native-process-pool">Native pool</a></td>
+<td>Both</td>
+<td>The failed connection closes. The supervisor replaces the process and slows down after repeated failures.</td>
+</tr>
+<tr>
+<td><a href="portable.html#concurrent-starter">Concurrent</a></td>
+<td>Both</td>
+<td>The HTTP process keeps other streams open. A crashed worker returns 500 and a timeout returns 504. The next request starts a replacement.</td>
+</tr>
+</tbody></table></div>
+<h2 id="features-and-limits" tabindex="-1"><a href="#features-and-limits">Features and limits</a></h2>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Area</th>
+<th scope="col">Available and exercised</th>
+<th scope="col">Limits</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><a href="development.html">Application lifecycle</a></td>
+<td>Scaffolds, live rebuild, generators, checked provider injection, scoped handler captures, <a href="providers.html">locked local packages</a>, update plans and <a href="tooling.html">scaffold upgrades</a></td>
+<td>Explicit dependency wiring. No constructor reflection or remote registry. A captured callback cannot outlive its registration call.</td>
+</tr>
+<tr>
+<td><a href="http.html">HTTP</a></td>
+<td>Groups, signed paths, record binding, generated resource controllers, middleware, nested validation, streaming, SSE, <a href="tooling.html">OpenAPI, offline reference and client modules</a>, <a href="tooling.html#inspect-a-request">request inspector</a></td>
+<td>Bounded bodies. Explicit binding and annotations. Generated clients do not infer model types from unannotated routes.</td>
+</tr>
+<tr>
+<td><a href="frontend.html">Views</a></td>
+<td>Escaped templates, dotted fields, equality sections, partials, layouts, components, regional catalogs, integer plurals, React, Vue and Svelte starters, server rendering, deferred props and partial reloads</td>
+<td>Limited expressions and locale rules. No long-running rendering service. Client-side behavior depends on the selected Inertia client.</td>
+</tr>
+<tr>
+<td><a href="deployment.html">Runtime</a></td>
+<td>Isolated workers, replacement and deadlines, structured logs, trace context, OTLP JSON, probes, private sockets, <a href="deployment.html#switch-between-running-releases">checked release switching</a>, Caddy and launchd plans</td>
+<td>Full framework uses macOS ARM64 and Apple frameworks. External TLS and supervision required. No cloud deploy command or durable trace agent.</td>
+</tr>
+<tr>
+<td><a href="portable.html">Portable and concurrent servers</a></td>
+<td>ARM64 Linux and macOS, MVC and SQLite, templates and catalogs, isolated handlers, parallel HTTP client, Linux systemd and Docker plans</td>
+<td>Loopback only. No full account, file, queue or Apple runtime adapters. The native pool drops failed connections. The concurrent supervisor can return a generic error. Linux x86-64 is unsupported.</td>
+</tr>
+<tr>
+<td><a href="auth.html">Accounts</a></td>
+<td>Local or PostgreSQL sessions, shared identity and throttles, resets, verification, API tokens, permissions, MFA, linked providers and <a href="teams.html">team roles</a></td>
+<td>OAuth providers need explicit mapping. Some data must be re-encrypted by the app during rotation. The example invoice ledger is local and records no payments.</td>
+</tr>
+<tr>
+<td><a href="database.html">Database</a></td>
+<td>SQLite, PostgreSQL, MySQL and MariaDB, transactions, savepoints, schema plans, reversible migrations, seeds, typed records, cursors, bounded nested eager loading, relation projections, N+1 diagnostics, factories, search and <a href="snapshots.html">SQLite recovery</a></td>
+<td>Explicit model hooks. Up to five relationship levels and bounded result sizes. No comprehensive faker library. External search verified against local HTTPS fixtures.</td>
+</tr>
+<tr>
+<td><a href="development.html">Execution</a></td>
+<td>Checked closures, process batches, cancellation deadlines, response deferral to isolated jobs, named jobs and console commands</td>
+<td>Deferred jobs can complete the response after releasing a worker. Ordinary blocking database calls occupy a worker. There is no general async/await handler syntax.</td>
+</tr>
+<tr>
+<td><a href="services.html">Services</a></td>
+<td>Local SQLite or Redis-backed jobs, concurrent workers, leases, cancellation, retries, unique jobs, schedules, event fanout, flags, locks, caches, durable workflows, signals and retry checkpoints</td>
+<td>At-least-once delivery. Redis requires a standalone primary with functions. No automatic cluster discovery or complete driver matrix. Local mail and notification state stays per host.</td>
+</tr>
+<tr>
+<td><a href="http.html">Files and broadcasting</a></td>
+<td>Private multipart uploads, <a href="cloud.html">S3-compatible multipart writes</a>, WebSocket text channels, broker fanout, presence and Pusher protocol 7 subscriptions</td>
+<td>Bounded object reads. No universal cloud transfer manager. One Pusher application key, no encrypted channels, client events, polling fallback or REST publish API.</td>
+</tr>
+<tr>
+<td><a href="services.html">Notifications and AI</a></td>
+<td>TLS SMTP, Slack and SMS endpoints, local inbox, native HTTP, streaming HTTP and model responses, structured results, embeddings and bounded allowlisted tool calls</td>
+<td>No complete vendor catalog or multimedia SDK. Provider behavior and external delivery require separate verification.</td>
+</tr>
+<tr>
+<td><a href="testing.html">Testing</a> and <a href="utilities.html">utilities</a></td>
+<td>Isolated parallel suites, browser tests, route coverage thresholds, HTTP assertions, multipart fixtures, service fakes, clock control, dates and factories</td>
+<td>Route coverage measures HTTP operations. Line and branch coverage are unavailable. Clock fakes cover app helpers. External servers, OS clocks and independent processes keep real time.</td>
+</tr>
+</tbody></table></div>
+<h2 id="how-to-verify" tabindex="-1"><a href="#how-to-verify">How to verify</a></h2>
+<p>From the workspace root, run <code>python3 -B -W error packages/vela-web/ci.py -v</code>. To exercise one notebook, run <code>./vela web test packages/vela-web/starter</code> on macOS or <code>./vela web test packages/vela-web/example</code> on Linux ARM64. The tests use temporary applications. Each optional integration advertises its prerequisite when skipped. Set up a <a href="testing.html">CI runner</a> with <code>--require-integrations</code> to reject skipped tests. Linux runs the portable suites only.</p>
+<ul>
+<li>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_isolation.py">isolation tests</a> exercise fatal exits, an unhandled result, a real bounds failure, a blocked handler, SIGKILL, simultaneous failures, worker recycling, no replay of a committed write and an open WebSocket. The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_stream.py">stream tests</a> exercise a fatal error after a response starts.</li>
+<li>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_release.py">release tests</a> use a private socket, check duplicate supervisors and restarts, verify release selection and rollback, exercise standalone commands, validate plists and check production cookies. With <code>VELA_TEST_CADDY</code> set to the absolute path of a Caddy executable, a temporary loopback proxy uses a short-lived test certificate. No system trust changes are needed.</li>
+<li>Set <code>VELA_WEB_TEST_SERVERS=1</code>, <code>VELA_TEST_PGBIN</code> and <code>VELA_TEST_MYSQL_HOME</code> as described in the <a href="database.html">database guide</a> for private database processes. The <a href="services.html">services tests</a> and <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_broker.py">broker tests</a> use <code>VELA_TEST_REDIS_SERVER</code> for a TLS-enabled Redis executable.</li>
+<li><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_application.py">Typed application tests</a> use the workspace compiler by default. The <a href="frontend.html">frontend guide</a> describes the optional browser and client interoperability checks.</li>
+<li>OAuth, SMTP, S3, Meilisearch, OTLP, Slack, SMS and model providers use isolated local fixtures. Their real accounts, quotas, vendor changes, production DNS and remote TLS policies need verification in the deployment environment.</li>
+</ul>
+
+<nav class="turn" aria-label="Adjacent guides"><a href="snapshots.html">← SQLite recovery</a><a href="../">Vela Web →</a></nav></main>
+<aside><p>On this page</p><a href="#choose-a-server">Choose a server</a>
+<a href="#features-and-limits">Features and limits</a>
+<a href="#how-to-verify">How to verify</a>
+<a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-web/docs/coverage.md">View on GitHub ↗</a></aside>
+</div>
+<dialog aria-labelledby="finder-label" closedby="any">
+<form method="dialog"><label for="query" id="finder-label">Search Web docs</label><button>Close</button></form>
+<input id="query" type="search" autocomplete="off" placeholder="Search guides, commands and examples" autofocus>
+<p id="summary" role="status"></p><ul id="results"></ul>
+</dialog>
+</body></html>

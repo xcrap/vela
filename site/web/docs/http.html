@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HTTP and views — Vela Web documentation</title>
+<meta name="description" content="Match requests, validate forms, render views, stream a response and subscribe to live events."><meta name="theme-color" content="#ff581d">
+<link rel="canonical" href="https://xcrap.github.io/vela/web/docs/http.html"><meta property="og:url" content="https://xcrap.github.io/vela/web/docs/http.html">
+<meta property="og:title" content="HTTP and views — Vela Web documentation"><meta property="og:description" content="Match requests, validate forms, render views, stream a response and subscribe to live events.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/web/card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/web/card.png">
+<link rel="icon" href="../../assets/flame.svg"><link rel="stylesheet" href="../../assets/docs.css">
+<link rel="stylesheet" href="guides.css">
+<script defer src="../../assets/docs.js"></script><script defer src="find.js"></script></head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header><div class="wrap"><a class="logo" href="../../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a><a href="./" class="docs">Web docs</a>
+<nav aria-label="Main"><a href="../">Vela Web</a><a href="../../docs/">Language docs</a><a href="https://github.com/xcrap/vela/tree/main/packages/vela-web">GitHub ↗</a></nav>
+<button type="button" class="find" aria-label="Search Web docs" aria-keyshortcuts="/" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><span>Search</span><kbd>/</kbd></button>
+</div></header>
+<nav class="mobile" aria-label="Guides"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="portable.html">Portable Web</option><option value="commands.html">Web CLI</option><option value="development.html">Application setup</option><option value="tooling.html">Resources and clients</option><option value="providers.html">Provider updates</option><option value="http.html" selected>HTTP and views</option><option value="database.html">Models and databases</option><option value="auth.html">Accounts and sessions</option><option value="teams.html">Teams starter</option><option value="frontend.html">Inertia and SSR</option><option value="services.html">Jobs and workflows</option><option value="cloud.html">Cloud storage</option><option value="utilities.html">Dates and strings</option><option value="testing.html">Testing and CI</option><option value="logging.html">Logging</option><option value="deployment.html">Deployment</option><option value="snapshots.html">SQLite recovery</option><option value="coverage.html">Platform support</option><option value="../">Vela Web homepage</option><option value="../../docs/">Language docs</option></select></nav>
+<div class="wrap layout">
+<nav class="rail" aria-label="Documentation"><p>Essentials</p><a href="./">Get started</a>
+<a href="portable.html">Portable Web</a>
+<a href="commands.html">Web CLI</a>
+<p>Application</p><a href="development.html">Application setup</a>
+<a href="tooling.html">Resources and clients</a>
+<a href="providers.html">Provider updates</a>
+<a href="http.html" aria-current="page">HTTP and views</a>
+<a href="database.html">Models and databases</a>
+<a href="auth.html">Accounts and sessions</a>
+<a href="teams.html">Teams starter</a>
+<a href="frontend.html">Inertia and SSR</a>
+<p>Services</p><a href="services.html">Jobs and workflows</a>
+<a href="cloud.html">Cloud storage</a>
+<a href="utilities.html">Dates and strings</a>
+<p>Operations</p><a href="testing.html">Testing and CI</a>
+<a href="logging.html">Logging</a>
+<a href="deployment.html">Deployment</a>
+<a href="snapshots.html">SQLite recovery</a>
+<a href="coverage.html">Platform support</a></nav>
+<main id="content"><p class="eyebrow"><a href="../">Vela Web</a> / 0.6.0-dev</p><h1>HTTP and views</h1>
+<p>Follow a request from the router to its response. The examples below use the full macOS starter. For the smaller Linux ARM64 notebook, see <a href="portable.html">Portable Web</a>.</p>
+<h2 id="dispatch" tabindex="-1"><a href="#dispatch">Dispatch</a></h2>
+<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/main.vel">entry point</a> passes a <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/web.vel">web.Request</a> to <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/middleware.vel">middleware</a>. <code>before</code> can return a response immediately. A zero status continues to the router. <code>after</code> can add headers before <code>web.send</code>.</p>
+<p><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/router.vel">router.vel</a> matches routes in declaration order. Use <code>router.get</code>, <code>post</code>, <code>put</code>, <code>patch</code>, <code>delete</code> or <code>router.route(r, &quot;OPTIONS&quot;, pattern)</code>. A placeholder such as <code>{id}</code> captures exactly one nonempty segment. Use a distinct name for each placeholder. Read it with <code>router.param(r, &quot;id&quot;)</code> after checking <code>r.matched</code>. The adapter decodes percent escapes once and rejects encoded path separators. Paths are case sensitive, including trailing slashes. HEAD follows GET without sending the body. An unmatched method on a known route returns 405 with an Allow header.</p>
+<p><a href="tooling.html#checked-route-handlers">Checked route handlers</a> can also receive typed route data. The <a href="tooling.html#edit-a-resource">resource generator</a> registers six operations at once.</p>
+<p>Use <code>router.group(request.path, &quot;/account&quot;)</code> to delegate a prefix to another module. Pass the <code>--routes</code> inspection request through all subrouters for the CLI listing. Guard side effects behind a successful route match.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">API</th>
+<th scope="col">Behavior</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>request.method</code>, <code>request.path</code></td>
+<td>Method and decoded path without the query string</td>
+</tr>
+<tr>
+<td><code>request.body</code></td>
+<td>JSON object text. Form fields become strings. No body gives <code>{}</code>.</td>
+</tr>
+<tr>
+<td><code>request.database</code></td>
+<td>Absolute path to this application&#39;s local SQLite database</td>
+</tr>
+<tr>
+<td><code>web.query(&quot;q&quot;)</code>, <code>web.header(&quot;Accept&quot;)</code></td>
+<td>One query value or header, empty when absent</td>
+</tr>
+<tr>
+<td><code>web.setHeader(name, value)</code></td>
+<td>Write a response header. The host owns transport and safety headers.</td>
+</tr>
+<tr>
+<td><code>web.cookie(&quot;locale&quot;)</code></td>
+<td>A decoded value as <code>Result</code>. Missing or duplicate names fail.</td>
+</tr>
+<tr>
+<td><code>web.setCookie(&quot;locale&quot;, &quot;pt&quot;, 3600)</code></td>
+<td>Returns <code>Result</code>. Age in seconds, up to a year. Zero expires the cookie. Preferences use HttpOnly and SameSite=Lax.</td>
+</tr>
+<tr>
+<td><code>web.data(status, document)</code>, <code>web.html(status, markup)</code></td>
+<td>JSON and HTML responses</td>
+</tr>
+<tr>
+<td><code>web.redirect(&quot;/account&quot;)</code>, <code>web.noContent()</code></td>
+<td>Local 303 redirect or empty 204</td>
+</tr>
+</tbody></table></div>
+<p>Production preference cookies use authenticated encryption and require libsodium. Loopback preference cookies are plain by default. See <a href="auth.html">account cookies</a> for explicit signed and encrypted APIs. The separate session cookie is an opaque random ID.</p>
+<p>Use <a href="development.html#openapi">OpenAPI</a> to enumerate the running application&#39;s HTTP routes. For scoped model binding, pass a query to <code>orm.bind</code> as in <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/controller.vel">controller.show</a>. The handler decides which ID formats and scopes are appropriate.</p>
+<h2 id="validate-input" tabindex="-1"><a href="#validate-input">Validate input</a></h2>
+<p>Use <code>web.required(request.body, &quot;title&quot;, 120)</code> for a required single-line string up to 120 UTF-8 bytes. For several checks, accumulate <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/validate.vel">rules</a> in order.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>rules = validate.<span class="call">check</span>(request.body)
+rules = validate.<span class="call">field</span>(rules, <span class="string">&quot;name&quot;</span>, <span class="number">1</span>, <span class="number">100</span>)
+rules = validate.<span class="call">integer</span>(rules, <span class="string">&quot;count&quot;</span>, <span class="number">1</span>, <span class="number">20</span>)
+rules = validate.<span class="call">choice</span>(rules, <span class="string">&quot;color&quot;</span>, <span class="string">&quot;[\&quot;red\&quot;,\&quot;blue\&quot;]&quot;</span>)
+rules = validate.<span class="call">boolean</span>(rules, <span class="string">&quot;visible&quot;</span>)
+rules = validate.<span class="call">confirmed</span>(rules, <span class="string">&quot;email&quot;</span>, <span class="string">&quot;email_confirmation&quot;</span>)
+<span class="keyword">if</span> rules.first != <span class="string">&quot;&quot;</span> { <span class="keyword">return</span> web.<span class="call">data</span>(<span class="number">422</span>, validate.<span class="call">errors</span>(rules)) }</code></pre></div>
+<p>Boolean expects a JSON boolean. Integer accepts an unsigned decimal string or integer with no leading zeroes, and rejects overflow. <code>validate.errors</code> returns an object with an <code>errors</code> array of field names and messages. Select explicitly which fields to send to a model.</p>
+<h3 id="nested-forms-and-live-validation" tabindex="-1"><a href="#nested-forms-and-live-validation">Nested forms and live validation</a></h3>
+<p>For an object containing a list of contacts, use <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/forms.vel">forms.vel</a> to validate the list and each field.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>form = forms.<span class="call">start</span>(request.body)
+form = forms.<span class="call">field</span>(form, <span class="string">&quot;contacts&quot;</span>, <span class="string">&quot;required|array|between:1,20&quot;</span>)
+form = forms.<span class="call">field</span>(form, <span class="string">&quot;contacts.*.email&quot;</span>, <span class="string">&quot;trim|lower|bail|required|email&quot;</span>)
+checked = forms.<span class="call">validate</span>(form)
+<span class="keyword">if</span> checked.status != <span class="number">0</span> { <span class="keyword">return</span> checked }</code></pre></div>
+<p><code>forms.validate</code> returns status zero after ordinary success, 422 with an error map on invalid input, or 500 for an invalid schema. <code>forms.report(form)?</code> returns a JSON object with <code>errors</code> and <code>values</code>. Values contain only checked scalar fields keyed by path, such as <code>contacts.0.email</code>. An error empties the values map. An array or object rule alone does not whitelist its children. The validator accepts up to 128 definitions, 32 rules per field, 512 paths in a wildcard expansion and 2,048 checks across all expanded fields.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Check</th>
+<th scope="col">Rules</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Presence</td>
+<td><code>required</code>, <code>sometimes</code>, <code>nullable</code>, <code>present</code>, <code>missing</code>, <code>prohibited</code>, <code>required_if:mode,ship</code>, <code>required_unless</code>, <code>required_with</code>, <code>required_without</code>, <code>prohibited_if</code></td>
+</tr>
+<tr>
+<td>Types and size</td>
+<td><code>string</code>, <code>object</code>, <code>array</code>, <code>distinct</code>, <code>integer</code>, <code>numeric</code>, <code>boolean</code>, <code>accepted</code>, <code>digits:6</code>, <code>min</code>, <code>max</code>, <code>between</code>, <code>max_bytes</code></td>
+</tr>
+<tr>
+<td>Format</td>
+<td><code>line</code>, <code>email</code>, <code>url</code>, <code>uuid</code>, <code>ip</code>, <code>json</code>, <code>alpha</code>, <code>alpha_num</code>, <code>date</code>, <code>before</code>, <code>after</code>, <code>starts_with</code>, <code>ends_with</code></td>
+</tr>
+<tr>
+<td>Comparison</td>
+<td><code>in</code>, <code>not_in</code>, <code>same</code>, <code>different</code>, <code>confirmed</code>, <code>password</code></td>
+</tr>
+<tr>
+<td>Files and processing</td>
+<td><code>file</code>, <code>extensions:png,jpg</code>, <code>trim</code>, <code>upper</code>, <code>lower</code>, <code>bail</code></td>
+</tr>
+</tbody></table></div>
+<p>Use ISO calendar dates such as <code>2026-12-27</code>. Length checks count Unicode scalar values for strings, elements for lists and numeric values with <code>integer</code> or <code>numeric</code>. File extensions are only a client-supplied label. <code>forms.record(scopedQuery, true)</code> checks that a record exists. Pass <code>false</code> to require its absence. Keep the corresponding database constraint to prevent competing inserts.</p>
+<p>Send <code>Precognition: true</code> to <code>POST /api/notes</code> or <code>POST /notes</code> for validation without saving. <code>Precognition-Validate-Only: title</code> selects fields. Successful preflight returns 204 with <code>Precognition-Success: true</code>. Middleware still checks authentication and CSRF. To add more endpoints, explicitly allow them in middleware and return the validation response before doing any work.</p>
+<h2 id="streaming-responses" tabindex="-1"><a href="#streaming-responses">Streaming responses</a></h2>
+<p><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/stream.vel">stream.vel</a> exposes <code>open</code> and <code>finish</code>. Set headers, authenticate and validate before opening. Each piece waits for the supervisor to write it. The handler deadline covers the entire stream.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Mode</th>
+<th scope="col">Write a piece</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>&quot;text&quot;</code></td>
+<td><code>stream.chunk(&quot;hello&quot;)?</code></td>
+</tr>
+<tr>
+<td><code>&quot;json&quot;</code></td>
+<td><code>stream.item(document)?</code> appends one JSON value to a streamed array</td>
+</tr>
+<tr>
+<td><code>&quot;events&quot;</code></td>
+<td><code>stream.event(&quot;update&quot;, data, &quot;42&quot;)?</code> emits a server-sent event</td>
+</tr>
+<tr>
+<td><code>&quot;bytes&quot;</code></td>
+<td><code>stream.streamBytes(buffer)?</code> sends a binary attachment piece</td>
+</tr>
+</tbody></table></div>
+<p>A successful handler returns <code>stream.finish()</code>. The maximum encoded piece is 64 KiB. See <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/controller.vel">exportNotes</a> for an example that reads 50 rows at a time using increasing IDs. The export can include concurrent changes. An interrupted HTTP/1.1 response lacks its final chunk. Treat it as incomplete and discard partial output. Do not retry writes automatically.</p>
+<h2 id="templates" tabindex="-1"><a href="#templates">Templates</a></h2>
+<p><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/template.vel">template.view</a> reads <code>views/NAME.html</code>, with a simple view name and a JSON object. <code>template.render</code> takes a template string directly. Both return <code>Result</code>. The notebook uses the same helpers for <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/views/index.html">notes</a> and <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/views/files.html">private files</a>.</p>
+<div class="snippet"><div class="caption"><span>HTML</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="HTML example"><code>&lt;h1&gt;{{title}}&lt;/h1&gt;
+{{?active}}&lt;p&gt;Active&lt;/p&gt;{{/active}}
+{{#items}}&lt;a href=&quot;/items/{{id}}&quot;&gt;{{label}}&lt;/a&gt;{{/items}}
+{{^items}}&lt;p&gt;No entries.&lt;/p&gt;{{/items}}</code></pre></div>
+<p>A field expands to HTML-escaped text. An array section runs once per object in its own scope. <code>?</code> renders when a field is truthy and <code>^</code> when it is empty, false, zero or null. Use exact field names without spaces. A referenced missing field is an error. Nest up to 16 sections. Use interpolation in HTML text and quoted attributes. URL schemes, scripts and CSS need their own context-specific validation. There is no raw interpolation directive.</p>
+<p>Include a trusted partial with <code>{{&gt;note-row}}</code>. It receives the current scope. Includes count toward the same nesting limit as sections. <code>template.layout(&quot;frame&quot;, &quot;body&quot;, data)</code> renders <code>views/body.html</code> at the top-level <code>{{@content}}</code> slot of <code>views/frame.html</code>. The layout and child share data. The renderer never reparses text inserted by a field.</p>
+<p>Dotted fields such as <code>{{user.name}}</code> traverse nested objects. An equality section compares a field with a literal. <code>{{?user.role=owner}}</code> renders for the owner and <code>{{^user.role=owner}}</code> for everyone else. Both close with <code>{{/user.role}}</code>. These checks control presentation only. Check permissions in the handler before returning private data.</p>
+<p>A component wraps inline markup. Put <code>&lt;aside&gt;{{@content}}&lt;/aside&gt;</code> in <code>views/card.html</code> and use the following in a parent view.</p>
+<div class="snippet"><div class="caption"><span>HTML</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="HTML example"><code>{{+card}}
+  &lt;h2&gt;{{user.name}}&lt;/h2&gt;
+  {{?user.role=owner}}&lt;p&gt;Owner&lt;/p&gt;{{/user.role}}
+{{/card}}</code></pre></div>
+<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/head.vel">head module</a> supports <code>head.social(title, description)?</code>, <code>head.meta(&quot;robots&quot;, &quot;noindex&quot;)?</code>, <code>head.link(&quot;canonical&quot;, &quot;/notes&quot;)?</code> and <code>head.structured(&quot;post&quot;, document)?</code>. Named defaults set in middleware can be replaced by the route or page. The starter renders the tags for initial Inertia documents and ordinary HTML. JSON-LD input must be an array or object. Link targets must use HTTPS or a root-relative path.</p>
+<h2 id="files" tabindex="-1"><a href="#files">Files</a></h2>
+<p>Visit <code>/account</code> to use the browser flow. The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/uploads.vel">file API</a> accepts a browser session with CSRF on writes or an authenticated bearer token. See <a href="auth.html">account setup</a>. Send <code>multipart/form-data</code> with a binary field named <code>file</code> to <code>POST /api/files</code>. The 201 response includes a random <code>key</code>. Use <code>GET /api/files/{key}</code> to download or <code>DELETE /api/files/{key}</code> to delete it. The caller must own the key.</p>
+<p>Use <code>storage.save(owner, field)</code>, <code>storage.storedFiles(owner)</code>, <code>storage.download(owner, key)</code> and <code>storage.delete(owner, key)</code> in your own controller. Derive the owner from the authenticated identity. The starter stores files under the database directory in <code>uploads/OWNER/</code>. Only the generated key becomes a disk name. The display label is optional filesystem metadata. Downloads use attachment disposition and a binary content type. Use the separate <a href="cloud.html">S3 adapter</a> for private cloud objects. The starter has no malware scanning or per-user storage quota. Use separate storage directories for independent apps.</p>
+<h2 id="live-updates" tabindex="-1"><a href="#live-updates">Live updates</a></h2>
+<p>When a client upgrades <code>GET /ws/notes</code>, <code>web.socket(&quot;notes&quot;)</code> subscribes it to a process-local channel. The starter publishes <code>{&quot;event&quot;:&quot;created&quot;}</code> after a successful insert. <code>web.broadcast(channel, message)</code> returns the number of subscribers reached. Protect private channels before returning the socket response.</p>
+<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/native/socket.m">WebSocket adapter</a> implements the <a href="https://www.rfc-editor.org/rfc/rfc6455.html">RFC 6455 handshake and text framing</a>. It supports masked text fragments, ping, pong and close. A client&#39;s text echoes only to that client. Only server handlers publish to a channel. Text input is limited to 16 KiB, with a 60-second socket receive timeout. All workers publish through their supervisor. Subscribers survive an application worker crash. The optional broker forwards events to other supervisors.</p>
+<p><code>GET /ws/team</code> requires sign-in. <code>web.presence(&quot;team&quot;, memberId)</code> joins the account to a room. Membership changes emit <code>{&quot;event&quot;:&quot;presence&quot;,&quot;members&quot;:[&quot;1&quot;,&quot;2&quot;]}</code>. Duplicate tabs count once. <code>web.publish(channel, text)</code> returns a <code>Result</code> with the local delivery count or a delivery error. <code>web.broadcast</code> returns zero on failure.</p>
+<p>Set <code>VELA_BROADCAST_DRIVER=redis</code> and a shared <code>VELA_REDIS_NAMESPACE</code> with the <a href="services.html">Redis connection settings</a>. The listener reads a bounded Redis Stream from the current tail. Live messages are best effort. A disconnected subscriber can miss them. Redis presence entries expire after ten seconds without refresh. Each supervisor coalesces membership changes, limits in-flight deliveries and stops waiting at the handler deadline. A started broadcast may still be delivered after a timeout.</p>
+<h3 id="pusher-clients" tabindex="-1"><a href="#pusher-clients">Pusher clients</a></h3>
+<p>The starter accepts <a href="https://pusher.com/docs/channels/library_auth_reference/pusher-websockets-protocol/">Channels protocol 7</a> on <code>/app/{key}?protocol=7</code> when <code>VELA_PUSHER_KEY</code> and <code>VELA_PUSHER_SECRET</code> are set. Use a public application key of 1–64 letters, digits, hyphens or underscores and a separate random secret of at least 32 bytes. Keep the secret on the server. Point the client at the same origin and enable the WebSocket transport. Production needs a proxy that supports upgrades.</p>
+<p>The public <code>notes</code> channel receives <code>note.created</code> after an insert. See <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/channels.vel">channels.vel</a> for <code>channels.send(room, event, json)</code>. Signed-in users can subscribe to <code>private-team</code> or <code>presence-team</code> via <code>POST /broadcasting/auth</code>. Pass the session&#39;s <code>X-CSRF-Token</code> or a bearer credential with the subscription request. Signatures cover the socket, channel and any presence identity. Authorization happens at subscription time. Closing a login session does not close existing sockets automatically.</p>
+<p>The server supports subscribe, unsubscribe, ping, pong, server events and membership deltas. It limits each socket to 16 subscriptions and 20 incoming application frames per second. It has no client-published events, encrypted-channel protocol, multi-app key registry, HTTP publishing API or fallback polling transport.</p>
+<h2 id="limits" tabindex="-1"><a href="#limits">Limits</a></h2>
+<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/native/request.m">HTTP adapter</a> uses one request per connection. The development listener accepts a local Host. The private listener requires the configured HTTPS host and proxy protocol. Both check Origin when supplied and close the connection after each ordinary response. It bounds header and body reads to five seconds total. Request targets can use up to 2,048 bytes. Headers and ordinary JSON or URL-encoded bodies can each use up to 16 KiB. Multipart bodies can use up to 2 MiB including boundaries and up to 32 parts. The host rejects duplicate input keys, malformed UTF-8, chunked requests and compressed request bodies. There are up to 32 simultaneous connections, including at most 16 WebSocket subscribers. A worker handles one request at a time. The supervisor enforces a separate <a href="deployment.html#worker-lifecycle">handler deadline</a>.</p>
+
+<nav class="turn" aria-label="Adjacent guides"><a href="providers.html">← Provider updates</a><a href="database.html">Models and databases →</a></nav></main>
+<aside><p>On this page</p><a href="#dispatch">Dispatch</a>
+<a href="#validate-input">Validate input</a>
+<a href="#streaming-responses">Streaming responses</a>
+<a href="#templates">Templates</a>
+<a href="#files">Files</a>
+<a href="#live-updates">Live updates</a>
+<a href="#limits">Limits</a>
+<a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-web/docs/http.md">View on GitHub ↗</a></aside>
+</div>
+<dialog aria-labelledby="finder-label" closedby="any">
+<form method="dialog"><label for="query" id="finder-label">Search Web docs</label><button>Close</button></form>
+<input id="query" type="search" autocomplete="off" placeholder="Search guides, commands and examples" autofocus>
+<p id="summary" role="status"></p><ul id="results"></ul>
+</dialog>
+</body></html>

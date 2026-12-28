@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vela Web — A native MVC framework for ARM64</title>
+<meta name="theme-color" content="#ff581d">
+<meta name="description" content="Build an MVC app in Vela. Explore generated API routes and worker recovery, then run a starter on Apple Silicon or Linux ARM64.">
+<link rel="canonical" href="https://xcrap.github.io/vela/web/">
+<meta property="og:url" content="https://xcrap.github.io/vela/web/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Vela">
+<meta property="og:title" content="Vela Web — A native MVC framework for ARM64">
+<meta property="og:description" content="Build an MVC app in Vela. Explore generated API routes and worker recovery, then run a starter on Apple Silicon or Linux ARM64.">
+<meta property="og:image" content="https://xcrap.github.io/vela/web/card.png">
+<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Vela Web's layered ivory server on orange. Web apps. Native code.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://xcrap.github.io/vela/web/card.png">
+<link rel="icon" href="../assets/flame.svg">
+<link rel="preload" href="../assets/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="web.css">
+<script defer src="stack.js"></script>
+<script defer src="web.js"></script>
+</head>
+<body id="top">
+<a class="skip" href="#content">Skip to content</a>
+<header><div class="wrap mast">
+<a href="../" aria-label="Vela home" class="logo"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a>
+<a href="#top" class="section-name">Web</a>
+<nav aria-label="Main" id="nav"><a href="#request">Routing</a><a href="#workers">Workers</a><a href="#resources">API</a><a href="#start">Installation</a><a href="docs/">Docs</a><a href="https://github.com/xcrap/vela/tree/main/packages/vela-web" target="_blank" rel="noopener noreferrer" class="repo"><svg class="icon gh" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path stroke="none" fill="currentColor" d="M12 .8a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2.23c-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.72.08-.7.08-.7 1.16.08 1.76 1.19 1.76 1.19 1.02 1.76 2.69 1.25 3.34.95.1-.74.4-1.25.73-1.54-2.56-.29-5.25-1.28-5.25-5.69 0-1.26.45-2.29 1.19-3.1-.12-.3-.52-1.48.11-3.06 0 0 .97-.31 3.16 1.18a11 11 0 0 1 5.78 0c2.19-1.49 3.16-1.18 3.16-1.18.63 1.58.23 2.76.11 3.06.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.15v3.23c0 .31.21.67.79.56A11.5 11.5 0 0 0 12 .8Z"/></svg> GitHub <svg class="icon ne" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a></nav>
+<a class="quick-docs" href="docs/">Docs</a>
+<button class="navbutton" type="button" aria-expanded="false" aria-controls="nav" aria-label="Menu"><svg class="" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 6h20M2 12h20M2 18h20"/></svg></button>
+</div></header>
+<main id="content">
+<section class="hero" aria-labelledby="headline">
+<div class="wrap opening">
+<div class="lead">
+<h1 id="headline">Web apps.<br>Native code.</h1>
+<p>Write routes, query databases and render HTML in Vela. Run your MVC app on Apple Silicon or Linux ARM64.</p>
+<div class="actions">
+<a href="#start" class="pill">Get started <svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+<a href="docs/" class="inline"><svg class="" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg> Read the docs</a>
+</div>
+</div>
+<div class="art">
+<div class="stage">
+<svg class="fallback" viewBox="290 161 378 480" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/></svg>
+<canvas id="server" width="720" height="720" role="slider" aria-label="Rotate the layered Vela Web server" aria-valuemin="-180" aria-valuemax="180" aria-valuenow="0" tabindex="0"></canvas>
+</div>
+<div class="controls">
+<button class="round" id="pause" aria-label="Pause motion" title="Pause motion"><svg class="hold" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg><svg class="play" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v16l12-8Z"/></svg></button>
+<button class="round" id="layers" aria-label="Spread the layers" title="Spread the layers" aria-pressed="false"><svg class="" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8 12 3 22 8 12 13Z M2 12l10 5 10-5M2 16l10 5 10-5"/></svg></button>
+</div>
+</div>
+</div>
+<div class="wrap hero-foot">
+<a href="#request"><svg class="" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v17M6 14l6 6 6-6"/></svg> Follow a request</a>
+<a class="request-log" href="#request"><span class="meter" aria-hidden="true"><i style="--h:46%"></i><i style="--h:66%"></i><i style="--h:73%"></i><i style="--h:53%"></i><i style="--h:90%"></i><i style="--h:34%"></i><i style="--h:32%"></i><i style="--h:55%"></i><i style="--h:94%"></i><i style="--h:58%"></i><i style="--h:66%"></i><i style="--h:48%"></i><i style="--h:92%"></i><i style="--h:37%"></i><i style="--h:42%"></i><i style="--h:62%"></i><i style="--h:81%"></i><i style="--h:39%"></i><i style="--h:47%"></i><i style="--h:43%"></i><i style="--h:84%"></i><i style="--h:54%"></i><i style="--h:71%"></i><i style="--h:41%"></i><i style="--h:97%"></i><i style="--h:48%"></i><i style="--h:61%"></i><i style="--h:73%"></i><i style="--h:55%"></i><i style="--h:31%"></i><i style="--h:80%"></i><i style="--h:74%"></i><i style="--h:59%"></i><i style="--h:48%"></i><i style="--h:78%"></i><i style="--h:100%"></i><i style="--h:47%"></i><i style="--h:76%"></i><i style="--h:51%"></i><i style="--h:59%"></i><i style="--h:81%"></i></span> GET /notes/1 <svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg> 200 OK</a>
+</div>
+</section>
+
+<section tabindex="-1" id="request" class="section request"><div class="wrap split">
+<div class="intro">
+<p class="minor">01 <span>/</span> Request lifecycle</p>
+<h2>One request.<br>Four steps.</h2>
+<p>Follow <code>GET /notes/1</code> through the starter app, from the first route match to the final HTML.</p>
+<div class="steps" role="group" aria-label="Request steps"><button type="button" class="step"><span>01</span>Route<code>main.vel</code><svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
+<button type="button" class="step"><span>02</span>Controller<code>controller.vel</code><svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
+<button type="button" class="step"><span>03</span>Database<code>orm.vel</code><svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
+<button type="button" class="step"><span>04</span>View<code>view.vel</code><svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button></div>
+<a href="docs/http.html" class="inline">Read the routing guide <svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+</div>
+<div class="walkthrough">
+<div class="diagram" aria-hidden="true"><svg viewBox="0 0 640 284" xmlns="http://www.w3.org/2000/svg" fill="none">
+ <defs>
+  <pattern id="grid" width="72" height="36" patternUnits="userSpaceOnUse"><path d="M0 0 72 36M0 36 72 0" stroke="#1b100d" stroke-opacity=".14" stroke-width=".8"/></pattern>
+  <radialGradient id="fade"><stop stop-color="#fff"/><stop offset=".6" stop-color="#fff" stop-opacity=".85"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+  <mask id="mesh"><ellipse cx="320" cy="145" rx="348" ry="153" fill="url(#fade)"/></mask>
+  <g id="unit" stroke="#161411" stroke-linejoin="round" stroke-width="1.5">
+   <path d="M-65 8 0 41 65 8V13L0 46 -65 13Z" fill="#171410" transform="translate(0 3)"/>
+   <path d="M-65 -10 0 23 0 44 -65 11Z" fill="var(--side,#f1e4d7)"/>
+   <path d="M65 -10 0 23V44L65 11Z" fill="#201914"/>
+   <path d="M-65 -10 0 -43 65 -10 0 23Z" fill="var(--top,#fff8ee)"/>
+   <path d="M-55 1v-5m6 8v-5m6 8V2m6 8V5m6 8V8m6 8v-5m6 8v-5m6 8v-5" stroke-width="3.5"/>
+   <path d="m19 24 11-5" stroke="white" stroke-width="2.5"/>
+   <circle cx="53" cy="8" r="2" fill="#ff6622" stroke="none"/>
+  </g>
+ </defs>
+ <path d="M0 0H640V284H0Z" fill="url(#grid)" mask="url(#mesh)"/>
+ <g stroke="#211711" stroke-width="1.6" stroke-dasharray="4 5"><path d="M90 140 238 66 395 144 548 68"/></g>
+ <path d="M90 140 238 66 395 144 548 68" stroke="#ff581d" stroke-width="3" pathLength="3" class="wire"/>
+ <g class="node" transform="translate(90 139)">
+  <g class="move"><use href="#unit"/><g transform="matrix(.95 .48 -.95 .48 0 -10)" stroke="#151310" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M-19 0H19m-11-11 11 11L8 11M-19-9h9m-9 18h9"/></g></g>
+  <text y="83">Route</text>
+ </g>
+ <g class="node" transform="translate(238 65)">
+  <g class="move"><use href="#unit"/><g transform="matrix(.95 .48 -.95 .48 0 -10)" stroke="#151310" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M-13-8-22 0l9 8M13-8l9 8-9 8M5-14-5 14"/></g></g>
+  <text y="83">Controller</text>
+ </g>
+ <g class="node" transform="translate(395 144)">
+  <g class="move" stroke="#171410" stroke-width="1.5">
+   <g fill="#211814"><ellipse cy="31" rx="45" ry="22"/><ellipse cy="11" rx="45" ry="22"/><ellipse cy="-9" rx="45" ry="22"/></g>
+   <g fill="var(--side,#f1e4d7)">
+    <path d="M-45 12a45 22 0 0 0 90 0v15a45 22 0 0 1-90 0Z"/>
+    <path d="M-45-8a45 22 0 0 0 90 0V7a45 22 0 0 1-90 0Z"/>
+    <path d="M-45-28a45 22 0 0 0 90 0v15a45 22 0 0 1-90 0Z"/>
+   </g>
+   <ellipse cy="-28" rx="45" ry="22" fill="var(--top,#fff8ee)"/>
+   <ellipse cy="-28" rx="28" ry="12"/>
+   <path d="m-31-6 7 3m-7 17 7 3m-7 17 7 3" stroke-width="3"/>
+  </g><text y="88">Database</text>
+ </g>
+ <g class="node" transform="translate(548 68)">
+  <g class="move"><use href="#unit"/><g transform="matrix(.95 .48 -.95 .48 0 -10)" stroke="#151310" stroke-width="3.2" stroke-linejoin="round"><rect x="-20" y="-15" width="40" height="30" rx="2"/><path d="M-20-6h40M-14 3h7m5 0h15"/></g></g><text y="83">View</text>
+ </g>
+</svg>
+</div>
+<div class="stages"><div class="stage-detail" id="stage-0">
+<div class="source"><pre tabindex="0" role="group" aria-label="Route example"><code>r = router.<span class="call">get</span>(r, <span class="string">"/notes/{id}"</span>)
+<span class="keyword">if</span> r.matched {
+    <span class="keyword">return</span> controller.<span class="call">show</span>(request, router.<span class="call">param</span>(r, <span class="string">"id"</span>))
+}</code></pre></div>
+<div class="detail"><span>01</span><div><h3>Match the URL</h3><p>The router captures <code>1</code> as the note ID and calls <code>controller.show</code> with the request and that ID.</p></div></div>
+</div>
+<div class="stage-detail" id="stage-1">
+<div class="source"><pre tabindex="0" role="group" aria-label="Controller example"><code><span class="keyword">if</span> !validate.<span class="call">number</span>(id, <span class="number">1</span>, <span class="number">9223372036854775807</span>) {
+    <span class="keyword">return</span> web.<span class="call">error</span>(<span class="number">422</span>, <span class="string">"Invalid note id"</span>)
+}</code></pre></div>
+<div class="detail"><span>02</span><div><h3>Check the ID</h3><p>The controller checks for a positive integer before looking up the note. Invalid IDs return HTTP 422.</p></div></div>
+</div>
+<div class="stage-detail" id="stage-2">
+<div class="source"><pre tabindex="0" role="group" aria-label="Database example"><code>record = orm.<span class="call">bind</span>(orm.<span class="call">table</span>(orm.<span class="call">connection</span>(request.database),
+    <span class="string">"notes"</span>), <span class="string">"id"</span>, id)
+<span class="keyword">if</span> record.status == <span class="number">404</span> { <span class="keyword">return</span> web.<span class="call">error</span>(<span class="number">404</span>, <span class="string">"Note not found"</span>) }</code></pre></div>
+<div class="detail"><span>03</span><div><h3>Find the note</h3><p>The model query binds the ID as a value. An unknown ID returns HTTP 404. The first seeded note is about Porto Pim.</p></div></div>
+</div>
+<div class="stage-detail" id="stage-3">
+<div class="source"><pre tabindex="0" role="group" aria-label="View example"><code>page = view.<span class="call">show</span>(record.row)
+<span class="keyword">if</span> !page.ok { <span class="keyword">return</span> web.<span class="call">error</span>(<span class="number">500</span>, <span class="string">"Could not render note"</span>) }
+<span class="keyword">return</span> web.<span class="call">html</span>(<span class="number">200</span>, page.value)</code></pre></div>
+<div class="detail"><span>04</span><div><h3>Send the page</h3><p>The view escapes the title in the template. The controller checks the result and sends the rendered HTML to the browser.</p></div></div>
+</div></div>
+</div>
+</div></section>
+
+<section tabindex="-1" class="section workers" id="workers"><div class="wrap split">
+<div class="intro">
+<p class="minor">02 <span>/</span> Fault isolation</p>
+<h2>A worker fails.<br>The app stays up.</h2>
+<p>The full framework and concurrent starter run handlers in separate processes. If one crashes, other workers keep serving requests.</p>
+<button type="button" id="fail" class="pill">Simulate a crash <svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
+<a href="docs/deployment.html#worker-lifecycle" class="inline">Worker lifecycle <svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+</div>
+<div class="pool" aria-label="Worker recovery simulation">
+<div class="rail-top"><span>HTTP supervisor</span><strong>Listening</strong></div>
+<div class="routes" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+<div class="processes">
+<div class="process"><span>01</span><b aria-hidden="true"></b><small>Ready</small></div><div class="process"><span>02</span><b aria-hidden="true"></b><small>Ready</small></div><div class="process"><span>03</span><b aria-hidden="true"></b><small>Ready</small></div><div class="process"><span>04</span><b aria-hidden="true"></b><small>Ready</small></div>
+</div>
+<div class="explain" aria-live="polite" aria-atomic="true"><span>GET /notes/1</span><h3>Four workers ready</h3><p>Simulate a handler failure before the response headers are sent.</p></div>
+</div></div></section>
+<section tabindex="-1" id="resources" class="section resources" aria-labelledby="resource-title"><div class="wrap split">
+<div class="intro">
+<p class="minor">03 <span>/</span> API resources</p>
+<h2 id="resource-title">One command.<br>Six routes.</h2>
+<p>In a full starter named <code>notes</code>, generate a books controller, a SQLite migration and the OpenAPI contract. Each route requires the <code>books.manage</code> permission.</p>
+<div class="terminal"><div><span>Terminal</span><button type="button" class="copy">Copy</button></div><pre tabindex="0" role="region" aria-label="Generate a resource"><code>./vela web make:resource notes books</code></pre></div>
+<a class="inline" href="docs/tooling.html">Build a client <svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+</div>
+<div class="operations">
+<div class="operations-head"><span>Books API</span><span>Success</span></div>
+<details name="book-operation" open>
+<summary><b>GET</b><code>/api/books</code><span>200</span></summary>
+<div><p>Read up to 50 books, newest first. Each result includes an ID and a title.</p><small>Client function</small> <code>call_books_list</code></div>
+</details>
+<details name="book-operation">
+<summary><b>POST</b><code>/api/books</code><span>201</span></summary>
+<div><p>Send a JSON title to add a book. A blank title or a title longer than 120 UTF-8 bytes returns 422.</p><small>Client function</small> <code>call_books_create</code></div>
+</details>
+<details name="book-operation">
+<summary><b>GET</b><code>/api/books/{id}</code><span>200</span></summary>
+<div><p>Read a single book by its positive integer ID. A missing record returns 404.</p><small>Client function</small> <code>call_books_show</code></div>
+</details>
+<details name="book-operation">
+<summary><b>PUT</b><code>/api/books/{id}</code><span>204</span></summary>
+<div><p>Replace the book’s title. A successful write returns an empty response.</p><small>Client function</small> <code>call_books_replace</code></div>
+</details>
+<details name="book-operation">
+<summary><b>PATCH</b><code>/api/books/{id}</code><span>204</span></summary>
+<div><p>Update the title of an existing book. The generated controller validates the title before writing.</p><small>Client function</small> <code>call_books_update</code></div>
+</details>
+<details name="book-operation">
+<summary><b>DELETE</b><code>/api/books/{id}</code><span>204</span></summary>
+<div><p>Remove a book by ID. A second request for the same record returns 404.</p><small>Client function</small> <code>call_books_delete</code></div>
+</details>
+</div></div></section>
+<section tabindex="-1" class="section start" id="start"><div class="wrap split">
+<div class="intro"><p class="minor">04 <span>/</span> Installation</p>
+<h2>Run your first<br>web app.</h2>
+<p>Start with a working notebook. Add a note in your browser, open its permalink and fetch the same data as JSON.</p>
+<a class="pill" href="docs/">Get started <svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+</div>
+<div>
+<div class="tabs" role="group" aria-label="Choose a starter"><button type="button">Framework</button>
+<button type="button">Portable</button>
+<button type="button">Concurrent</button></div>
+<div class="install" id="install-0"><h3>macOS on Apple Silicon</h3><p>The full starter includes accounts, private files and background jobs. Add <a href="docs/teams.html">Teams</a> for roles, invitations and invoices. Install Rust, Xcode Command Line Tools and Python 3.9 or later. <a href="docs/">Quickstart ↗</a></p>
+<div class="terminal"><div><span>Terminal</span><button type="button" class="copy">Copy</button></div><pre tabindex="0" role="region" aria-label="Install and run"><code>git clone https://github.com/xcrap/vela.git
+cd vela
+./vela web new notes
+./vela web test notes
+./vela web migrate notes
+./vela web serve notes --port 8000</code></pre></div>
+</div>
+<div class="install" id="install-1"><h3>Linux ARM64 or Apple Silicon</h3><p>Use the smaller SQLite notebook with a local Python HTTP server. Install the Vela toolchain, Python 3.9 or later and SQLite development headers. <a href="docs/portable.html">Portable notebook ↗</a></p>
+<div class="terminal"><div><span>Terminal</span><button type="button" class="copy">Copy</button></div><pre tabindex="0" role="region" aria-label="Install and run"><code>git clone https://github.com/xcrap/vela.git
+cd vela
+./vela web --portable new notes
+./vela web test notes
+./vela web migrate notes
+./vela web serve notes --port 8000</code></pre></div>
+</div>
+<div class="install" id="install-2"><h3>Linux ARM64 or Apple Silicon</h3><p>Run the notebook on HTTP/1 and HTTP/2 with isolated workers and per-request deadlines. Install the native transport dependencies before the first build. <a href="docs/portable.html#concurrent-starter">Concurrent starter ↗</a></p>
+<div class="terminal"><div><span>Terminal</span><button type="button" class="copy">Copy</button></div><pre tabindex="0" role="region" aria-label="Install and run"><code>git clone https://github.com/xcrap/vela.git
+cd vela
+./vela web new notes --concurrent
+./vela web test notes --workers 4
+./vela web migrate notes
+./vela web serve notes --workers 4 --port 8000</code></pre></div>
+</div>
+
+<p class="address">Open <code>http://127.0.0.1:8000/</code> once the server starts.</p>
+</div></div></section>
+
+<section id="guides" class="section guides"><div class="wrap split">
+<div class="intro"><p class="minor">05 <span>/</span> Documentation</p>
+<h2>Build on it.</h2>
+<p>Inspect a request, share sessions across servers or switch releases behind HTTPS. Start with the guide for the task at hand.</p>
+<a href="docs/" class="inline"><svg class="" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg> All 19 guides <svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div>
+<div class="chapters"><a href="docs/tooling.html">Resources and clients<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="docs/database.html">Models and databases<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="docs/teams.html">Teams and permissions<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="docs/auth.html#shared-authentication">Shared sessions<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="docs/services.html">Jobs and workflows<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="docs/testing.html">Testing and CI<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="docs/deployment.html#switch-between-running-releases">Release switching<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="docs/snapshots.html">SQLite recovery<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div>
+</div></section>
+</main>
+<footer><div class="wrap">
+<div class="foot-nav"><a class="section-name" href="#top">Vela Web <svg class="" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21V4m-6 6 6-6 6 6"/></svg></a>
+<a href="../">Language</a><a href="docs/">Docs</a><a href="https://github.com/xcrap/vela/tree/main/packages/vela-web">GitHub <svg class="" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
+<a class="foot-logo" href="../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a>
+</div></footer>
+</body></html>

@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Direct HTTP/1 server — Vela HTTP documentation</title>
+<meta name="description" content="Accept HTTP/1 requests, stream uploads into Vela, set listener limits and send text or binary responses."><meta name="theme-color" content="#ff581d">
+<link rel="canonical" href="https://xcrap.github.io/vela/http/docs/server.html"><meta property="og:url" content="https://xcrap.github.io/vela/http/docs/server.html">
+<meta property="og:title" content="Direct HTTP/1 server — Vela HTTP documentation"><meta property="og:description" content="Accept HTTP/1 requests, stream uploads into Vela, set listener limits and send text or binary responses.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/http/card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/http/card.png">
+<link rel="icon" href="../../assets/flame.svg"><link rel="stylesheet" href="../../assets/docs.css">
+<script defer src="../../assets/docs.js"></script></head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header><div class="wrap"><a class="logo" href="../../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a><a href="../" class="docs">HTTP</a>
+<nav aria-label="Main"><a href="../#examples">Examples</a><a href="../../docs/">Vela docs</a><a href="https://github.com/xcrap/vela/tree/main/packages/vela-http">GitHub ↗</a></nav></div></header>
+<div class="mobile"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="client.html">HTTP client</option><option value="transfers.html">Forms and files</option><option value="server.html" selected>Direct HTTP/1 server</option><option value="concurrent.html">Concurrent servers</option><option value="content.html">Content and logs</option><option value="websockets.html">WebSockets</option>
+<option value="../">HTTP home</option><option value="../../docs/">Vela docs</option></select></div>
+<div class="wrap layout">
+<nav class="rail" aria-label="Documentation"><p>Vela HTTP</p><a href="./">Get started</a>
+<p>Client</p><a href="client.html">HTTP client</a>
+<a href="transfers.html">Forms and files</a>
+<p>Server</p><a href="server.html" aria-current="page">Direct HTTP/1 server</a>
+<a href="concurrent.html">Concurrent servers</a>
+<a href="content.html">Content and logs</a>
+<p>Connections</p><a href="websockets.html">WebSockets</a>
+<p>Explore</p><a href="../">HTTP home</a><a href="../../docs/">Vela docs</a></nav>
+<main id="content"><p class="eyebrow">Vela HTTP / 0.6.0-dev</p><h1>Direct HTTP/1 server</h1>
+<p>Use <code>http.listen</code> when your program should decide when to accept the next request. Vela reads several connections at once while your code handles replies synchronously. Choose a <a href="./concurrent.html">concurrent server</a> for parallel handlers, HTTPS, HTTP/2 or HTTP/3.</p>
+<h2 id="echo-a-post-body"><a href="#echo-a-post-body">Echo a POST body</a></h2>
+<p>Save this as <code>echo.vel</code> in the Vela checkout. It listens on IPv4 loopback and stops after 30 seconds without a complete request.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
+
+<span class="keyword">fn</span> echo(req: <span class="call">string</span>) -&gt; <span class="call">Result</span> {
+    <span class="keyword">if</span> http.target(req)? != <span class="string">&quot;/echo&quot;</span> {
+        <span class="keyword">return</span> http.respond(req, <span class="number">404</span>, <span class="string">&quot;&quot;</span>, <span class="string">&quot;Unknown path\n&quot;</span>)
+    }
+    <span class="keyword">if</span> http.method(req)? != <span class="string">&quot;POST&quot;</span> {
+        <span class="keyword">return</span> http.respond(req, <span class="number">405</span>, <span class="string">&quot;Allow: POST&quot;</span>, <span class="string">&quot;&quot;</span>)
+    }
+    body = http.body(req)
+    <span class="keyword">if</span> !body.ok {
+        <span class="keyword">return</span> http.respond(req, <span class="number">400</span>, <span class="string">&quot;&quot;</span>, <span class="string">&quot;Expected UTF-8 text\n&quot;</span>)
+    }
+    <span class="keyword">return</span> http.respond(req, <span class="number">200</span>, <span class="string">&quot;Content-Type: text/plain; charset=utf-8&quot;</span>, body.value)
+}
+
+<span class="keyword">fn</span> main() {
+    server = http.listen(<span class="string">&quot;&quot;</span>, <span class="number">8080</span>)?
+    running = <span class="keyword">true</span>
+    <span class="keyword">while</span> running {
+        req = http.acceptFor(server, <span class="number">30000</span>)?
+        <span class="keyword">if</span> req == <span class="string">&quot;&quot;</span> {
+            running = <span class="keyword">false</span>
+        } <span class="keyword">else</span> {
+            sent = echo(req)
+            <span class="keyword">if</span> !sent.ok { <span class="call">print</span>(sent.error) }
+        }
+    }
+    http.shutdown(server)?
+}</code></pre></div>
+<p>Run <code>./vela run echo.vel</code> from the repository root. In another terminal, try a valid POST, a GET and a different path.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">curl -i --data 'São Miguel' http://127.0.0.1:8080/echo
+curl -i http://127.0.0.1:8080/echo
+curl -i http://127.0.0.1:8080/missing</code></pre></div>
+<p>The POST returns <code>200</code> and the original text. The GET returns <code>405</code> with <code>Allow: POST</code>. The last request returns <code>404</code>. Try <code>/echo?format=text</code> too. It returns <code>404</code> because the example compares the entire request target, including the query.</p>
+<p>The <code>?</code> operator propagates errors. The example checks <code>body.ok</code> explicitly so it can return a useful <code>400</code> to the client. For a JSON endpoint, see the <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/examples/server.vel">PATCH example</a>.</p>
+<h2 id="listen-and-accept"><a href="#listen-and-accept">Listen and accept</a></h2>
+<ul>
+<li><code>http.listen(address, port)?</code> returns an opaque listener ID. Both <code>&quot;&quot;</code> and <code>&quot;localhost&quot;</code> bind to <code>127.0.0.1</code>. Supply a numeric IPv4 or IPv6 address to choose an interface. IPv6 listeners accept IPv6 only.</li>
+<li>Set the port to <code>0</code> to let the OS choose. Read the chosen port as decimal text with <code>http.port(server)?</code>.</li>
+<li><code>http.accept(server)?</code> returns a request ID. By default it waits for the full body. In streaming mode it waits for the headers.</li>
+<li><code>http.acceptFor(server, milliseconds)?</code> returns <code>&quot;&quot;</code> on timeout. Partially read requests stay available for the next call, subject to the read deadline. Use <code>0</code> for one nonblocking poll. The maximum is 2,147,483,647 ms.</li>
+</ul>
+<p>The timeout in the example controls how long the application waits for <strong>any</strong> request. Each client has its own read deadline, five seconds by default. Call <code>accept</code> or <code>acceptFor</code> regularly to advance reads and enforce deadlines. A slow handler or response write can delay other clients.</p>
+<h2 id="read-a-request"><a href="#read-a-request">Read a request</a></h2>
+<div class="table" tabindex="0"><table><thead>
+<tr>
+<th>Call</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>http.protocol(req)?</code></td>
+<td><code>HTTP/1.0</code> or <code>HTTP/1.1</code> on a direct listener</td>
+</tr>
+<tr>
+<td><code>http.method(req)?</code></td>
+<td>Original method, including case</td>
+</tr>
+<tr>
+<td><code>http.target(req)?</code></td>
+<td>Raw path and query, or <code>*</code> for <code>OPTIONS *</code></td>
+</tr>
+<tr>
+<td><code>http.header(req, name)?</code></td>
+<td>First case-insensitive match, or <code>&quot;&quot;</code> if absent</td>
+</tr>
+<tr>
+<td><code>http.headers(req)?</code></td>
+<td>CRLF-separated fields with outer whitespace trimmed, preserving order and duplicates</td>
+</tr>
+<tr>
+<td><code>http.trailers(req)?</code></td>
+<td>Separate list of trailing fields</td>
+</tr>
+<tr>
+<td><code>http.body(req)?</code></td>
+<td>UTF-8 text without embedded NUL bytes</td>
+</tr>
+<tr>
+<td><code>http.bodyBytes(req)?</code></td>
+<td>A raw <code>Blob</code> for a buffered request</td>
+</tr>
+<tr>
+<td><code>http.peer(req)?</code></td>
+<td>Numeric IP of the connected peer</td>
+</tr>
+<tr>
+<td><code>http.trace(req)?</code></td>
+<td>A process-local request ID</td>
+</tr>
+<tr>
+<td><code>http.body64(req)?</code></td>
+<td>Arbitrary bytes as standard padded base64</td>
+</tr>
+</tbody>
+</table></div>
+<p>Use <code>http.findHeader(list, name)</code> when an absent field and an empty value have different meanings. A missing field gives a failed <code>Result</code>. By default the server buffers the full request body and leaves content encodings intact. Your program handles URL decoding, form parsing and routing.</p>
+<h2 id="receive-a-body-incrementally"><a href="#receive-a-body-incrementally">Receive a body incrementally</a></h2>
+<p>Call <code>http.streaming(server, true)?</code> before the first accept. The listener
+delivers a request once its fields are ready. Each <code>http.bodyChunk(req)?</code>
+returns a <code>Blob</code> of up to 16 KiB, stripping chunk framing. An empty Blob
+indicates EOF. Read trailers then. Buffered accessors reject streaming
+requests. The read deadline covers the entire request, including time
+spent in the application. An invalid or late upload fails the read and
+closes the connection. A reply started before the end of the body also
+disables keep-alive. The handler may alternate body reads and response
+chunks before calling <code>finish</code>. Once the reply is complete the ID expires.</p>
+<p>Try the <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/examples/stream.vel">one-request counter</a> from the repository root.
+Start the server in one terminal and run curl in another.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run packages/vela-http/examples/stream.vel
+curl --data-binary @README.md http://127.0.0.1:18081/count</code></pre></div>
+<p>Set <code>http.maxConnections(server, n)?</code>, <code>http.maxHeaders(server, bytes)?</code>,
+<code>http.maxBody(server, bytes)?</code>, <code>http.readTimeout(server, ms)?</code>,
+<code>http.writeTimeout(server, ms)?</code> and <code>http.idleTimeout(server, ms)?</code> before
+accepting requests. Enable streaming first when raising the body limit
+above 16 MiB. Timeout values are 1–2,147,483,647 milliseconds.</p>
+<p>For a JSON snapshot of connections, requests and errors, use <code>http.metrics(server)?</code>. See <a href="./content.html#access-logs">access logs</a> for a request record that can be used after the reply.</p>
+<h2 id="send-one-reply"><a href="#send-one-reply">Send one reply</a></h2>
+<p>Use <code>http.respondBytes(req, status, headers, data)?</code> to send a Blob or a byte buffer directly. For a known file, <code>http.serveFile(req, path, media)?</code> handles <a href="./content.html#serve-a-file">caching and byte ranges</a>.</p>
+<p>Use <code>http.respond(req, status, headers, text)?</code> for text or <code>http.respond64(req, status, headers, base64)?</code> to send decoded bytes. Pass <code>&quot;&quot;</code> for no extra headers. Build dynamic fields with <code>http.addHeader(list, name, value)?</code> to keep untrusted values from adding extra fields. Vela sets connection and framing fields such as <code>Content-Length</code>.</p>
+<p>Choose a final status from 200 through 599. For <code>HEAD</code>, supply the body you would send for <code>GET</code>. Vela calculates the length and suppresses the bytes. Statuses <code>204</code>, <code>205</code> and <code>304</code> require an empty body. Vela omits <code>Content-Length</code> for <code>204</code> and <code>304</code> and sends a zero length for <code>205</code>.</p>
+<h2 id="stream-a-reply"><a href="#stream-a-reply">Stream a reply</a></h2>
+<p>To try streaming, replace the <code>echo</code> function with <code>islands</code> below and change its call to <code>sent = islands(req)</code>. Run the program again and try <code>curl -iN http://127.0.0.1:8080/</code>. The fixed reply also lets HTTP/1.0 and HEAD clients use this endpoint.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">fn</span> islands(req: <span class="call">string</span>) -&gt; <span class="call">Result</span> {
+    headers = <span class="string">&quot;Content-Type: text/plain; charset=utf-8&quot;</span>
+    <span class="keyword">if</span> http.method(req)? == <span class="string">&quot;HEAD&quot;</span> || http.protocol(req)? == <span class="string">&quot;HTTP/1.0&quot;</span> {
+        <span class="keyword">return</span> http.respond(req, <span class="number">200</span>, headers, <span class="string">&quot;Pico\nFaial\n&quot;</span>)
+    }
+    http.start(req, <span class="number">200</span>, headers)?
+    http.chunk(req, <span class="string">&quot;Pico\n&quot;</span>)?
+    http.chunk(req, <span class="string">&quot;Faial\n&quot;</span>)?
+    <span class="keyword">return</span> http.finish(req)
+}</code></pre></div>
+<p>For HTTP/1.1, <code>http.start(req, status, headers)?</code> begins a chunked response. Send text with <code>http.chunk(req, data)?</code>, bytes with <code>http.chunkBytes(req, data)?</code> or decoded bytes with <code>http.chunk64(req, base64)?</code>. Empty chunks have no effect. Always end the stream with <code>http.finish(req)?</code>. Streaming requires a response body and excludes <code>HEAD</code>, <code>204</code>, <code>205</code> and <code>304</code>.</p>
+<h2 id="close-connections"><a href="#close-connections">Close connections</a></h2>
+<p>A completed reply or socket write failure expires the request ID. A local validation error leaves it available to fix the reply. Copying an ID still refers to the same resource. A successful <a href="./websockets.html">WebSocket upgrade</a> transfers the connection to a separate socket ID.</p>
+<p>The server delivers one request per connection to your application at a time. Pipelined requests arrive in order after the preceding reply. HTTP/1.0 connections close after one response. Finish pending replies before calling <code>http.shutdown(server)?</code>. It closes the listener and every HTTP connection it owns, including unanswered requests. Upgraded WebSockets stay open independently.</p>
+<h2 id="protocol-rules-and-limits"><a href="#protocol-rules-and-limits">Protocol rules and limits</a></h2>
+<p>A poll loop reads concurrent clients, including clients waiting on different
+parts of a request. One connection can have one request with the application
+at a time. Pipelined requests are delivered in wire order after the previous
+response. Handlers and response writes run synchronously. A long handler or a
+slow reader can delay other clients. Call <code>accept</code> or <code>acceptFor</code> regularly
+to make progress and enforce receive deadlines.</p>
+<div class="table" tabindex="0"><table><thead>
+<tr>
+<th>Resource</th>
+<th>Limit</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Listeners per process</td>
+<td>8</td>
+</tr>
+<tr>
+<td>Active connections per listener</td>
+<td>64 by default, configurable from 1 to 1024</td>
+</tr>
+<tr>
+<td>Requests per HTTP/1.1 connection</td>
+<td>100</td>
+</tr>
+<tr>
+<td>Request line and headers together, trailers, each chunk size line</td>
+<td>8192 bytes per section by default, configurable from 512 to 65536</td>
+</tr>
+<tr>
+<td>Custom reply headers</td>
+<td>8192 bytes</td>
+</tr>
+<tr>
+<td>Request fields including trailers, custom reply fields</td>
+<td>100 per message</td>
+</tr>
+<tr>
+<td>Request body</td>
+<td>16 MiB by default, configurable up to 16 MiB buffered or 1 TiB streamed</td>
+</tr>
+<tr>
+<td>Fixed reply body, individual response chunk</td>
+<td>16 MiB each</td>
+</tr>
+<tr>
+<td>Total request body storage across listeners</td>
+<td>64 MiB of allocated capacity</td>
+</tr>
+<tr>
+<td>Request chunk count and framing overhead</td>
+<td>65,536 chunks and 1 MiB</td>
+</tr>
+<tr>
+<td>Read deadline and idle time between requests</td>
+<td>5 seconds each by default</td>
+</tr>
+<tr>
+<td>Write deadline</td>
+<td>5 seconds per reply or streaming call by default</td>
+</tr>
+</tbody>
+</table></div>
+<p>HTTP/1.1 requires a single Host field. The server accepts Content-Length,
+chunked requests with extensions and trailers, and <code>Expect: 100-continue</code>.
+It validates and ignores chunk extensions. It rejects ambiguous framing,
+folded fields and trailers that would change framing, routing or credentials.
+A rejection closes the connection. With streaming enabled, a bad body
+may be discovered after dispatch. HTTP/1.0 connections close after one response. Proxy requests and
+CONNECT tunnels are unsupported.</p>
+<p><code>http.listen</code> accepts plaintext connections. To serve TLS directly, use
+<a href="concurrent.html"><code>http.listenTls</code> and <code>http.run</code></a>. Validate allowed hosts,
+browser origins and credentials in the application or a trusted proxy.</p>
+<p>Run <code>python3 packages/vela-http/tests/server.py</code> and
+<code>python3 packages/vela-http/tests/direct_ops.py</code> from the repository root
+for loopback integration tests.</p>
+<h2 id="preview-a-single-html-page"><a href="#preview-a-single-html-page">Preview a single HTML page</a></h2>
+<p>For a local preview, <code>http.serve(port, html, connections)?</code> serves one UTF-8 page on <code>127.0.0.1</code>. Use a port from 1 through 65535 and up to 16 MiB of HTML. Escape untrusted text with <code>escapeHtml(text)</code>. Other local processes can reach the page.</p>
+<p>This call blocks and handles one connection at a time. Each accepted connection counts toward the limit, including malformed requests and disconnects. Pass <code>0</code> to continue until interrupted. Reaching the limit returns an empty success string. Bind and listen failures return errors.</p>
+<p>Only <code>GET /</code> and <code>HEAD /</code> with an optional query are supported. HTTP/1.1 requires one <code>Host</code> of <code>localhost</code> or <code>127.0.0.1</code> with an optional matching port. Other paths return <code>404</code> and unsupported methods return <code>405</code>. Requests cannot include bodies or transfer encoding. Headers are limited to 8,192 bytes. Each connection closes after one request, with a five-second deadline for headers and response.</p>
+
+<nav class="turn" aria-label="Adjacent guides"><a href="transfers.html">← Forms and files</a><a href="concurrent.html">Concurrent servers →</a></nav></main>
+<aside><p>On this page</p><a href="#echo-a-post-body">Echo a POST body</a>
+<a href="#listen-and-accept">Listen and accept</a>
+<a href="#read-a-request">Read a request</a>
+<a href="#receive-a-body-incrementally">Receive a body incrementally</a>
+<a href="#send-one-reply">Send one reply</a>
+<a href="#stream-a-reply">Stream a reply</a>
+<a href="#close-connections">Close connections</a>
+<a href="#protocol-rules-and-limits">Protocol rules and limits</a>
+<a href="#preview-a-single-html-page">Preview a single HTML page</a>
+<a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-http/SERVER.md">View on GitHub ↗</a></aside>
+</div></body></html>

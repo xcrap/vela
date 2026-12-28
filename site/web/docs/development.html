@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Application development — Vela Web documentation</title>
+<meta name="description" content="Configure providers, packages, middleware, typed handlers, commands and OpenAPI."><meta name="theme-color" content="#ff581d">
+<link rel="canonical" href="https://xcrap.github.io/vela/web/docs/development.html"><meta property="og:url" content="https://xcrap.github.io/vela/web/docs/development.html">
+<meta property="og:title" content="Application development — Vela Web documentation"><meta property="og:description" content="Configure providers, packages, middleware, typed handlers, commands and OpenAPI.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/web/card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/web/card.png">
+<link rel="icon" href="../../assets/flame.svg"><link rel="stylesheet" href="../../assets/docs.css">
+<link rel="stylesheet" href="guides.css">
+<script defer src="../../assets/docs.js"></script><script defer src="find.js"></script></head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header><div class="wrap"><a class="logo" href="../../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a><a href="./" class="docs">Web docs</a>
+<nav aria-label="Main"><a href="../">Vela Web</a><a href="../../docs/">Language docs</a><a href="https://github.com/xcrap/vela/tree/main/packages/vela-web">GitHub ↗</a></nav>
+<button type="button" class="find" aria-label="Search Web docs" aria-keyshortcuts="/" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><span>Search</span><kbd>/</kbd></button>
+</div></header>
+<nav class="mobile" aria-label="Guides"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="portable.html">Portable Web</option><option value="commands.html">Web CLI</option><option value="development.html" selected>Application setup</option><option value="tooling.html">Resources and clients</option><option value="providers.html">Provider updates</option><option value="http.html">HTTP and views</option><option value="database.html">Models and databases</option><option value="auth.html">Accounts and sessions</option><option value="teams.html">Teams starter</option><option value="frontend.html">Inertia and SSR</option><option value="services.html">Jobs and workflows</option><option value="cloud.html">Cloud storage</option><option value="utilities.html">Dates and strings</option><option value="testing.html">Testing and CI</option><option value="logging.html">Logging</option><option value="deployment.html">Deployment</option><option value="snapshots.html">SQLite recovery</option><option value="coverage.html">Platform support</option><option value="../">Vela Web homepage</option><option value="../../docs/">Language docs</option></select></nav>
+<div class="wrap layout">
+<nav class="rail" aria-label="Documentation"><p>Essentials</p><a href="./">Get started</a>
+<a href="portable.html">Portable Web</a>
+<a href="commands.html">Web CLI</a>
+<p>Application</p><a href="development.html" aria-current="page">Application setup</a>
+<a href="tooling.html">Resources and clients</a>
+<a href="providers.html">Provider updates</a>
+<a href="http.html">HTTP and views</a>
+<a href="database.html">Models and databases</a>
+<a href="auth.html">Accounts and sessions</a>
+<a href="teams.html">Teams starter</a>
+<a href="frontend.html">Inertia and SSR</a>
+<p>Services</p><a href="services.html">Jobs and workflows</a>
+<a href="cloud.html">Cloud storage</a>
+<a href="utilities.html">Dates and strings</a>
+<p>Operations</p><a href="testing.html">Testing and CI</a>
+<a href="logging.html">Logging</a>
+<a href="deployment.html">Deployment</a>
+<a href="snapshots.html">SQLite recovery</a>
+<a href="coverage.html">Platform support</a></nav>
+<main id="content"><p class="eyebrow"><a href="../">Vela Web</a> / 0.6.0-dev</p><h1>Application development</h1>
+<p>Start with <code>./vela web new APP</code>. Use <code>./vela web migrate APP</code> and <code>./vela web dev APP --port 8000</code> for a loopback server that watches sibling <code>.vel</code> files. A successful build replaces the old process and closes open connections. A failed build leaves the last good process running. Views and catalogs are read on demand. Restart manually after changing native adapters or applying migrations.</p>
+<h2 id="providers-and-configuration" tabindex="-1"><a href="#providers-and-configuration">Providers and configuration</a></h2>
+<p><code>context.configValue(&quot;BRAND&quot;, &quot;Field notes&quot;)</code> reads <code>VELA_CONFIG_BRAND</code> with a fallback. Only uppercase setting names are accepted. Keep credentials out of templates, logs and project files. Use the service-specific environment variables documented for each adapter.</p>
+<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/context.vel">context module</a> provides request-scoped bindings. A provider registers a string value or JSON document under a stable name. Resolve it in handlers, or replace it with a test value before calling them. State is discarded at the end of each request.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>app=notes
+./vela web package:new .build/billing
+./vela web package:add &quot;$app&quot; .build/billing</code></pre></div>
+<p>The installer generates <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/providers.vel">providers.vel</a> from <code>providers.json</code>. The entry point calls <code>providers.boot()</code> once before request middleware. A failure returns a generic 503. Route inspection and console commands do not execute request providers. Handlers can use <code>context.resolve(&quot;billing&quot;)</code>. The generated module reads <code>VELA_CONFIG_BILLING</code>.</p>
+<p>Review every provider before installation. It contains executable Vela code and can include SQL. The manifest <code>vela-web.json</code> can specify <code>{&quot;provider&quot;:&quot;billing&quot;,&quot;version&quot;:&quot;2.0.0&quot;,&quot;requires&quot;:{&quot;money&quot;:&quot;^1.2.0&quot;}}</code>. A package includes a matching <code>billing.vel</code> file, optional sibling modules and optional <code>views/*.html</code>, <code>lang/*.json</code> or <code>migrations/*.sql</code>. Use <code>package:discover APP DIRECTORY</code> to resolve all provider manifests one directory below a reviewed local directory. Use <code>package:list APP</code> to inspect version choices and boot order.</p>
+<p>Commit <code>providers.lock</code> alongside <code>providers.json</code>. Run <code>package:verify APP</code> to check installed content, <code>package:restore APP DIRECTORY</code> to restore missing files and <code>package:update APP DIRECTORY</code> to preview a local update. See <a href="providers.html">provider updates</a> for the workflow and <a href="tooling.html#refresh-an-existing-application">framework upgrades</a> for scaffold changes.</p>
+<p>The resolver tries newer compatible local candidates first, pins installed versions and registers dependencies first. Requirements support <code>*</code>, exact three-part versions and caret ranges, which pin through the first nonzero part. Cycles, incompatible versions, file collisions, symlinks and edits to the generated registry are rejected. Keep the copied files and registry under version control. The installer does not fetch packages or run scripts. Register an application&#39;s routes explicitly.</p>
+<h2 id="typed-providers-and-middleware" tabindex="-1"><a href="#typed-providers-and-middleware">Typed providers and middleware</a></h2>
+<p>The optional <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/typed/pipeline.vel">pipeline</a> and <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/typed/feed.vel">feed controller</a> use checked callbacks in the current workspace compiler. To test a different compiler, set <code>VELA_WEB_COMPILER</code> to its absolute path. A prebuilt driver under <code>.build</code> uses its checkout’s matching adapter header.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web new .build/typed-book --typed
+./vela web test .build/typed-book
+./vela web migrate .build/typed-book
+VELA_CONFIG_FEED_SIZE=5 ./vela web serve .build/typed-book</code></pre></div>
+<p><code>pipeline.serve(request, middleware.before, dispatch, middleware.after)</code> checks each callback at compile time. <code>GET /api/feed</code> calls <code>pipeline.inject(request, feed.resolve, feed.index)</code>. The provider returns <code>Result&lt;Feed&gt;</code> containing the selected data source, title and page size. Invalid configuration stops dispatch with 503. The handler receives a checked record. A test can substitute another named provider or handler. Configuration accepts <code>VELA_CONFIG_FEED_TITLE</code> and <code>VELA_CONFIG_FEED_SIZE</code> in the range 1–50. The pipeline uses named callbacks. A <a href="tooling.html#checked-route-handlers">scoped route callback</a> can also capture explicit local values for the duration of a call.</p>
+<h2 id="openapi" tabindex="-1"><a href="#openapi">OpenAPI</a></h2>
+<p>Run <code>./vela web openapi APP -o api.json</code> to create a new <a href="https://spec.openapis.org/oas/v3.1.1.html">OpenAPI 3.1</a> document. Omit <code>-o</code> for standard output. A standalone release supports <code>./web openapi</code>. The tool enumerates the compiled routes and the host&#39;s <code>/up</code> probe. Each operation gets a stable ID, required path parameters and a default response. The optional <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/config/openapi.json">config/openapi.json</a> adds explicit metadata, components and per-operation details keyed by method and path. Unknown routes, ambiguous shapes and duplicate operation IDs fail generation. Supply body schemas and authorization requirements yourself. Inspect the document before publishing it, since it includes private and internal routes.</p>
+<p>Use <a href="tooling.html#generate-the-reference-and-clients">the API generators</a> to turn this description into searchable offline HTML, a Vela module or a browser module. The portable and concurrent inventories omit the full framework’s <code>/up</code> probe.</p>
+<h2 id="requests-and-operations" tabindex="-1"><a href="#requests-and-operations">Requests and operations</a></h2>
+<ul>
+<li><code>router.path(&quot;/notes/{id}&quot;, &quot;{\&quot;id\&quot;:\&quot;3\&quot;}&quot;)</code> returns a percent-encoded path as <code>Result</code>. Each value must be one nonempty string segment. For expiring links, see <a href="auth.html">signed URLs</a>.</li>
+<li><code>context.throttle(&quot;write:&quot; + context.clientAddress(), 60, 60)</code> returns a response with status zero on success, 429 with Retry-After on exhaustion or 503 if storage is unavailable. The fixed window starts on the first attempt. Workers share the <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/migrations/005_limits.sql">local limit table</a> by default. <a href="auth.html#shared-authentication">Shared authentication</a> can share rate limits across hosts. The starter checks production POST, PUT, PATCH and DELETE requests. Choose a stable per-account key for other operations. The trusted proxy must overwrite the client address header.</li>
+<li><code>web.requestId()</code> identifies the current request. <code>context.recordEvent(&quot;notes.loaded&quot;)</code> adds an elapsed-time marker to the structured request log. Use constant labels of up to 64 lowercase letters, dots, underscores or hyphens. The supervisor receives at most 32 events with a completed response. A killed worker can lose its in-progress markers.</li>
+<li><code>support.unixTime()</code> reads seconds since the Unix epoch. <code>support.iso(0)?</code> produces <code>1970-01-01T00:00:00Z</code>. <code>support.dateText(seconds, &quot;Atlantic/Azores&quot;, &quot;yyyy-MM-dd HH:mm&quot;)</code> accepts an IANA zone and a date format. <code>support.slug(&quot;São Miguel&quot;)</code> produces <code>sao-miguel</code>. <code>support.chance(1, 100)</code> samples a one-in-one-hundred chance. For stable per-account rollouts use <a href="services.html">feature flags</a>.</li>
+</ul>
+<h2 id="models-and-test-data" tabindex="-1"><a href="#models-and-test-data">Models and test data</a></h2>
+<p><code>GET /api/notes?q=pico</code> performs a bound substring search. <code>orm.search(query, &quot;title&quot;, value)</code> escapes SQL wildcard characters and uses the database&#39;s lowercase conversion. Unicode folding can differ across engines. Apply <code>orm.page</code> and <code>orm.orderBy</code> as usual.</p>
+<p>Generate <code>./vela web make:factory &quot;$app&quot; articles</code> alongside the matching migration and model. In a disposable database, <code>articles_factory.make(1, &quot;&quot;)</code> constructs a JSON row with a repeatable title, <code>create(database, 1, &quot;Example&quot;)</code> inserts an override and <code>batch(database, 3)</code> inserts three rows in one statement. Edit the module for other schemas. Keep test IDs and account fixtures synthetic.</p>
+<h2 id="commands-and-concurrent-tasks" tabindex="-1"><a href="#commands-and-concurrent-tasks">Commands and concurrent tasks</a></h2>
+<p>Register named commands in <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/commands.vel">commands.vel</a>. <code>./vela web call &quot;$app&quot; notes:list</code> runs the model query. <code>./vela web call &quot;$app&quot; inspect --input FILE</code> passes up to 16 KiB of UTF-8 through stdin. The command returns a <code>Result</code>. A failure exits nonzero.</p>
+<p>Use <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/tasks.vel">tasks.vel</a> for independent, bounded work that must finish before the response. A task can be a handler from <code>jobs.vel</code> or a fixed program from <code>config/processes.json</code>. A minimal allowlist is <code>{&quot;echo&quot;:[&quot;/bin/cat&quot;]}</code>. Use trusted absolute executables and fixed arguments. Put variable input in the second argument to <code>tasks.process</code>. It travels via stdin. External programs receive only PATH and LC_ALL. Job processes inherit the application environment. Review the allowlist before release.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>first = tasks.<span class="call">process</span>(<span class="string">&quot;echo&quot;</span>, <span class="string">&quot;Ready&quot;</span>)
+second = tasks.<span class="call">job</span>(<span class="string">&quot;welcome&quot;</span>, <span class="string">&quot;{\&quot;recipient\&quot;:\&quot;ana\&quot;,\&quot;name\&quot;:\&quot;Ana\&quot;}&quot;</span>)
+results = tasks.<span class="call">join</span>(first, second, <span class="number">1500</span>)?</code></pre></div>
+<p><code>tasks.run(task, milliseconds)</code> returns a JSON result with <code>status</code>, <code>stdout</code>, <code>stderr</code> and <code>timeout</code>. Check the exit status even when the call succeeds. <code>join</code> preserves input order. <code>taskBatch</code> accepts a JSON array with one to four entries. Timeouts are capped at 30 seconds and by the handler&#39;s remaining budget. Combined UTF-8 output is bounded at 64 KiB per process. Production job stderr is suppressed. Job tasks require an active HTTP request. Keep durable work in <a href="services.html">queues and workflows</a>.</p>
+<h3 id="release-the-handler-while-waiting" tabindex="-1"><a href="#release-the-handler-while-waiting">Release the handler while waiting</a></h3>
+<p>Import <code>tasks</code> and return a deferred response from an authenticated handler after validating the input. This example calls the starter&#39;s local <code>welcome</code> job. It returns a message without sending it.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">return</span> tasks.<span class="call">defer</span>(<span class="string">&quot;welcome&quot;</span>, <span class="string">&quot;{\&quot;recipient\&quot;:\&quot;ana\&quot;,\&quot;name\&quot;:\&quot;Ana\&quot;}&quot;</span>, <span class="number">1500</span>)</code></pre></div>
+<p>The supervisor releases the HTTP worker, then starts an isolated copy of the application to execute the named <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/jobs.vel">job</a>. A successful job returns one JSON document on the original connection. Use a constant job name and a JSON payload of at most 16 KiB. Pass only the data the job needs. The task receives no active browser session. Its deadline is the smaller of the remaining request budget and the chosen timeout of 1–30,000 milliseconds. The supervisor admits 16 deferred jobs at a time. Saturation returns 503, timeout returns 504 and a failed job or invalid JSON returns 500.</p>
+<p>The supervisor never replays this work. A write may have committed even if the client lost the response. Use an idempotency key and the durable queue for work that must outlive a request. This mechanism only defers the final response. The portable concurrent starter has a separate <a href="portable.html#concurrent-upstream-calls">parallel HTTP helper</a>.</p>
+
+<nav class="turn" aria-label="Adjacent guides"><a href="commands.html">← Web CLI</a><a href="tooling.html">Resources and clients →</a></nav></main>
+<aside><p>On this page</p><a href="#providers-and-configuration">Providers and configuration</a>
+<a href="#typed-providers-and-middleware">Typed providers and middleware</a>
+<a href="#openapi">OpenAPI</a>
+<a href="#requests-and-operations">Requests and operations</a>
+<a href="#models-and-test-data">Models and test data</a>
+<a href="#commands-and-concurrent-tasks">Commands and concurrent tasks</a>
+<a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-web/docs/development.md">View on GitHub ↗</a></aside>
+</div>
+<dialog aria-labelledby="finder-label" closedby="any">
+<form method="dialog"><label for="query" id="finder-label">Search Web docs</label><button>Close</button></form>
+<input id="query" type="search" autocomplete="off" placeholder="Search guides, commands and examples" autofocus>
+<p id="summary" role="status"></p><ul id="results"></ul>
+</dialog>
+</body></html>

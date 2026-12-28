@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Growable vectors — Vela documentation</title>
+<meta name="description" content="Learn Vela with examples from the ARM64 compiler and standard library."><meta name="theme-color" content="#ff581d">
+<link rel="canonical" href="https://xcrap.github.io/vela/docs/vectors.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/vectors.html">
+<meta property="og:title" content="Growable vectors — Vela documentation"><meta property="og:description" content="Learn Vela with examples from the ARM64 compiler and standard library.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/vela-card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/vela-card.png">
+<link rel="icon" href="../assets/flame.svg"><link rel="stylesheet" href="../assets/docs.css">
+<script defer src="../assets/docs.js"></script></head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header><div class="wrap"><a class="logo" href="../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a><a href="./" class="docs">Docs</a>
+<nav aria-label="Main"><a href="../#examples">Examples</a><a href="../#benchmarks">Benchmarks</a><a href="https://github.com/xcrap/vela">GitHub ↗</a></nav></div></header>
+<div class="mobile"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="language.html">Language guide</option><option value="projects.html">Projects and packages</option><option value="bytes.html">Owned buffers</option><option value="vectors.html" selected>Vectors</option><option value="typed-results.html">Typed results</option><option value="callbacks.html">Callbacks</option><option value="network.html">Networking</option><option value="async.html">Async I/O</option><option value="jobs.html">Background jobs</option><option value="native.html">Native adapters</option><option value="linux.html">Linux ARM64</option><option value="tooling.html">Compiler tools</option><option value="bootstrap.html">Bootstrap</option><option value="roadmap.html">Roadmap</option><option value="measurements.html">Benchmark data</option></select></div>
+<div class="wrap layout">
+<nav class="rail" aria-label="Documentation"><p>Essentials</p><a href="./">Get started</a>
+<a href="language.html">Language guide</a>
+<a href="projects.html">Projects and packages</a>
+<p>Language</p><a href="bytes.html">Owned buffers</a>
+<a href="vectors.html" aria-current="page">Vectors</a>
+<a href="typed-results.html">Typed results</a>
+<a href="callbacks.html">Callbacks</a>
+<p>Runtime</p><a href="network.html">Networking</a>
+<a href="async.html">Async I/O</a>
+<a href="jobs.html">Background jobs</a>
+<a href="native.html">Native adapters</a>
+<a href="linux.html">Linux ARM64</a>
+<p>Project</p><a href="tooling.html">Compiler tools</a>
+<a href="bootstrap.html">Bootstrap</a>
+<a href="roadmap.html">Roadmap</a>
+<a href="measurements.html">Benchmark data</a></nav>
+<main id="content"><p class="eyebrow">Vela / 0.6.0-dev</p><h1>Growable vectors</h1>
+<p>Use <code>vector()</code> for unsigned 64-bit words and <code>byteVector()</code> for bytes. Both start empty. A capacity argument reserves room for at least that many elements and leaves the length at zero.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">fn</span> record(<span class="keyword">mut</span> heights: vector, metres: <span class="call">u64</span>) {
+    push(<span class="keyword">mut</span> heights, metres)
+}
+
+<span class="keyword">fn</span> main() {
+    peaks = vector(<span class="number">2</span>)
+    record(<span class="keyword">mut</span> peaks, <span class="number">2351</span>)
+    record(<span class="keyword">mut</span> peaks, <span class="number">1103</span>)
+    latest = pop(<span class="keyword">mut</span> peaks)
+    peaks[<span class="number">0</span>] = peaks[<span class="number">0</span>] + <span class="number">1</span>
+    <span class="call">print</span>(latest)
+    <span class="call">print</span>(peaks.len)
+}</code></pre></div>
+<p>This prints <code>1103</code> and <code>1</code>. Run <code>./vela run examples/vectors.vel</code> for a <a href="https://github.com/xcrap/vela/blob/main/examples/vectors.vel">byte and word example</a>.</p>
+<h2 id="checked-operations"><a href="#checked-operations">Checked operations</a></h2>
+<ul>
+<li><code>push(mut v, x)</code> appends one element. <code>pop(mut v)</code> removes the last element and returns it as a <code>u64</code>. Check <code>v.len &gt; 0</code> before popping if the vector might be empty.</li>
+<li>Indexes start at zero and must be less than <code>v.len</code>. Reading and writing use <code>v[i]</code> and <code>v[i] = x</code>. Byte writes and appends require values from 0 to 255. An invalid constant is diagnosed when the compiler can prove the error. A failed runtime check or allocation exits with status 70.</li>
+<li><code>for x in v</code> borrows the vector for reading. <code>for mut x in v</code> gives exclusive access through the current element. Both prevent resizing during iteration.</li>
+<li>Parameters of type <code>vector</code> and <code>byteVector</code> borrow the collection. Mark both sides of a mutable borrow with <code>mut</code>. Use <code>next = move v</code> in the declaring block to transfer ownership. The original name becomes invalid. Scope exit and early return free the current allocation once.</li>
+<li>Vectors are distinct from fixed-length <code>u64[]</code> and <code>u8[]</code> buffers. Vectors cannot be returned, placed in fields or passed directly to a native adapter in this version.</li>
+</ul>
+<h2 id="code-generation"><a href="#code-generation">Code generation</a></h2>
+<p>The stack holds a three-word header with the data pointer, length and capacity. Passing its address takes one ABI word. The payload grows geometrically and each size calculation is checked before allocation. The <a href="https://github.com/xcrap/vela/blob/main/packages/vela/src/arm/vectors.rs">ARM64 back end</a> emits direct loads and stores for scalar operations and calls the <a href="https://github.com/xcrap/vela/blob/main/packages/vela/src/runtime/vectors.c">runtime</a> only when capacity runs out.</p>
+<p>For a pure range of index appends, the <a href="https://github.com/xcrap/vela/blob/main/packages/vela/src/opt/vectors.rs">optimizer</a> can check the combined extent once, reserve space and store every item. The same applies to a constant mask on the index when the mask proves byte values fit. A pure wrapping sum of popped values checks the count once and sums that suffix in forward order. Wrapping addition gives the same answer in either direction. A loop with other effects retains its ordinary checked operations.</p>
+<p>Run <code>python3 packages/vela/tests/vectors.py</code> for differential tests, including nonempty destinations, incomplete SIMD blocks, reversed ranges, growth, aliases, overflow and diagnostic checks.</p>
+<h2 id="sorting-and-sharing-text"><a href="#sorting-and-sharing-text">Sorting and sharing text</a></h2>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">fn</span> main() {
+    names = stringVector()
+    push(<span class="keyword">mut</span> names, <span class="string">&quot;Pico&quot;</span>)
+    push(<span class="keyword">mut</span> names, <span class="string">&quot;Faial&quot;</span>)
+    ordered = stringVector(names)
+    sort(<span class="keyword">mut</span> ordered)
+    <span class="call">print</span>(joinText(ordered, <span class="string">&quot; · &quot;</span>))
+    clear(<span class="keyword">mut</span> ordered)
+    <span class="call">print</span>(names[<span class="number">0</span>])
+}</code></pre></div>
+<p>This prints <code>Faial · Pico</code> and <code>Pico</code>. Run <a href="https://github.com/xcrap/vela/blob/main/examples/labels.vel">labels.vel</a> for an example that includes accented text.</p>
+<ul>
+<li>A <code>stringVector</code> owns its entries. Indexing and popping give you strings that survive replacement, sorting, clearing and scope exit. Copying with <code>stringVector(source)</code> gives the new list independent storage and shares immutable strings.</li>
+<li>Read a list with <code>for label in names</code>. Replace strings by index outside iteration. A function may borrow a <code>stringVector</code> or take <code>mut names: stringVector</code> to change it.</li>
+<li><code>sort(mut items)</code> supports all three vector types, <code>u8[]</code> and <code>u64[]</code>. Numbers sort in unsigned ascending order. String comparisons and sorting use lexicographic UTF-8 byte order without locale-specific folding.</li>
+<li><code>clear(mut items)</code> releases live entries and keeps vector capacity. <code>push(mut byteBuffer, text)</code> appends every UTF-8 byte of the string to a byte vector.</li>
+<li><code>joinText(names, separator)</code> produces one string. An empty list gives empty text. With multiple parts the runtime checks the total size before allocating once. The compiler also combines ordinary chains of up to eight text additions when each intermediate is consumed directly by the next addition.</li>
+</ul>
+<p>The runtime applies counting sort to bytes, insertion sort to small word inputs and stable radix passes to larger word inputs. Medium-sized lists can use one high-digit partition followed by insertion within the ordered groups. Skewed groups fall back to full radix passes. It skips digits shared by every word. String sorting moves references in a temporary array. For 64 to 65,536 strings, it partitions on varying bits of the first eight bytes and compares complete strings within each partition. Identical prefixes fall back to a stable merge. All methods preserve duplicate values. Sorting requires an exclusive borrow.</p>
+<h2 id="owned-vector-rows"><a href="#owned-vector-rows">Owned vector rows</a></h2>
+<p>Use <code>vectors(count)</code> for a fixed number of independent word vectors and <code>byteVectors(count)</code> for byte vectors. Every row starts empty and grows separately. This supports a bounded set of connection buffers or a table of groups. See <a href="https://github.com/xcrap/vela/blob/main/examples/rows.vel">rows.vel</a>.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">fn</span> receive(<span class="keyword">mut</span> data: byteVector, chunk: <span class="call">string</span>) {
+    push(<span class="keyword">mut</span> data, chunk)
+}
+
+<span class="keyword">fn</span> main() {
+    pending = byteVectors(<span class="number">8</span>)
+    receive(<span class="keyword">mut</span> pending[<span class="number">2</span>], <span class="string">&quot;Pico&quot;</span>)
+    ready = byteVector()
+    swapRow(<span class="keyword">mut</span> pending[<span class="number">2</span>], <span class="keyword">mut</span> ready)
+    <span class="call">print</span>(ready.len)
+}</code></pre></div>
+<ul>
+<li>The table's <code>.len</code> is its row count. Pass <code>table[i]</code> to a matching vector parameter. Pass <code>mut table[i]</code> for a mutable borrow. Indices are checked before the call. A mutable argument reserves the whole table for that call, including other rows.</li>
+<li><code>swapRow(mut table[i], mut v)</code> exchanges the row and a standalone vector of the same kind, including their lengths and capacities. No elements are copied. With an empty vector, this takes the payload and leaves an empty row.</li>
+<li>Pass the entire table as <code>vectors</code> or <code>byteVectors</code> or transfer it with <code>move</code>. The table owns every row and releases all remaining allocations at scope exit. Rows cannot be copied, returned or held as local aliases.</li>
+<li>For a zero-based loop containing a single append of a pure arithmetic expression, the compiler can reserve one suffix and store each value directly. If arithmetic might trap, a byte might exceed 255 or the loop accesses memory, it keeps the ordinary per-append checks.</li>
+</ul>
+<h2 id="storage-reuse-and-checked-fills"><a href="#storage-reuse-and-checked-fills">Storage reuse and checked fills</a></h2>
+<p>While row tables are live, the runtime can reuse discarded vector blocks of
+the same byte size. The thread-local cache holds at most 128 KiB of payload
+and releases every cached allocation when its last row table leaves scope.
+Capacity and length are separate. A reused vector starts empty, and no
+read can observe its storage until the corresponding element is initialized.</p>
+<p>The compiler can fill a reserved suffix for ranges of the form
+<code>seed ^ (i * scale)</code> and <code>bias + ((seed + i) &amp; mask)</code>. Word arithmetic wraps.
+For byte appends, the mask and bias must prove every value fits in one byte.
+Both paths write all elements. Additional side effects and unproven ranges
+retain the ordinary checked operations.</p>
+
+<nav class="turn" aria-label="Adjacent guides"><a href="bytes.html">← Owned buffers</a><a href="typed-results.html">Typed results →</a></nav></main>
+<aside><p>On this page</p><a href="#checked-operations">Checked operations</a>
+<a href="#code-generation">Code generation</a>
+<a href="#sorting-and-sharing-text">Sorting and sharing text</a>
+<a href="#owned-vector-rows">Owned vector rows</a>
+<a href="#storage-reuse-and-checked-fills">Storage reuse and checked fills</a>
+<a class="source" href="https://github.com/xcrap/vela/blob/main/docs/vectors.md">View on GitHub ↗</a></aside>
+</div></body></html>

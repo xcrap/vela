@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Socket I/O and worker processes — Vela documentation</title>
+<meta name="description" content="Learn Vela with examples from the ARM64 compiler and standard library."><meta name="theme-color" content="#ff581d">
+<link rel="canonical" href="https://xcrap.github.io/vela/docs/network.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/network.html">
+<meta property="og:title" content="Socket I/O and worker processes — Vela documentation"><meta property="og:description" content="Learn Vela with examples from the ARM64 compiler and standard library.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/vela-card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/vela-card.png">
+<link rel="icon" href="../assets/flame.svg"><link rel="stylesheet" href="../assets/docs.css">
+<script defer src="../assets/docs.js"></script></head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header><div class="wrap"><a class="logo" href="../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a><a href="./" class="docs">Docs</a>
+<nav aria-label="Main"><a href="../#examples">Examples</a><a href="../#benchmarks">Benchmarks</a><a href="https://github.com/xcrap/vela">GitHub ↗</a></nav></div></header>
+<div class="mobile"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="language.html">Language guide</option><option value="projects.html">Projects and packages</option><option value="bytes.html">Owned buffers</option><option value="vectors.html">Vectors</option><option value="typed-results.html">Typed results</option><option value="callbacks.html">Callbacks</option><option value="network.html" selected>Networking</option><option value="async.html">Async I/O</option><option value="jobs.html">Background jobs</option><option value="native.html">Native adapters</option><option value="linux.html">Linux ARM64</option><option value="tooling.html">Compiler tools</option><option value="bootstrap.html">Bootstrap</option><option value="roadmap.html">Roadmap</option><option value="measurements.html">Benchmark data</option></select></div>
+<div class="wrap layout">
+<nav class="rail" aria-label="Documentation"><p>Essentials</p><a href="./">Get started</a>
+<a href="language.html">Language guide</a>
+<a href="projects.html">Projects and packages</a>
+<p>Language</p><a href="bytes.html">Owned buffers</a>
+<a href="vectors.html">Vectors</a>
+<a href="typed-results.html">Typed results</a>
+<a href="callbacks.html">Callbacks</a>
+<p>Runtime</p><a href="network.html" aria-current="page">Networking</a>
+<a href="async.html">Async I/O</a>
+<a href="jobs.html">Background jobs</a>
+<a href="native.html">Native adapters</a>
+<a href="linux.html">Linux ARM64</a>
+<p>Project</p><a href="tooling.html">Compiler tools</a>
+<a href="bootstrap.html">Bootstrap</a>
+<a href="roadmap.html">Roadmap</a>
+<a href="measurements.html">Benchmark data</a></nav>
+<main id="content"><p class="eyebrow">Vela / 0.6.0-dev</p><h1>Socket I/O and worker processes</h1>
+<p>Run <a href="https://github.com/xcrap/vela/blob/main/examples/net/main.vel">the fragmented echo example</a> and <a href="https://github.com/xcrap/vela/blob/main/examples/net/workers.vel">the worker example</a> with the normal launcher.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela run examples/net/main.vel
+./vela run examples/net/workers.vel</code></pre></div>
+<h2 id="one-owner-per-socket"><a href="#one-owner-per-socket">One owner per socket</a></h2>
+<p><code>import net</code> exposes nonblocking TCP, UDP and local byte channels. A fresh <code>s = net.socket()</code> holds no descriptor. Pass <code>s: Socket</code> for inspection or <code>mut s: Socket</code> to change state. Transfer an owner within its block with <code>next = move s</code>. Copying, escaping or borrowing the same handle twice for mutation fails at compile time. The compiler releases owned sockets on block exit, return and error propagation. A borrowed parameter remains the caller's responsibility.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">import</span> net
+
+<span class="keyword">fn</span> connect(<span class="keyword">mut</span> stream: Socket, port: <span class="call">u64</span>) -&gt; <span class="call">Result</span>&lt;<span class="call">u64</span>&gt; {
+    net.connect(<span class="keyword">mut</span> stream, <span class="string">&quot;127.0.0.1&quot;</span>, port)?
+    <span class="keyword">return</span> net.wait(<span class="keyword">mut</span> stream, <span class="keyword">true</span>, net.now() + <span class="number">2000</span>)
+}</code></pre></div>
+<p>Network calls below return <code>Result&lt;u64&gt;</code> except where noted. Use <code>?</code> to propagate failures or inspect <code>.ok</code>, <code>.error</code> and <code>.value</code>. Addresses are numeric IPv4 or IPv6. Ports must fit 16 bits. Use port zero when binding to request an available port.</p>
+<div class="table" tabindex="0"><table><thead>
+<tr>
+<th>Operation</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>net.listen(mut s, host, port)</code></td>
+<td>Start a TCP listener.</td>
+</tr>
+<tr>
+<td><code>net.accept(mut listener, mut peer)</code></td>
+<td>Place a pending TCP connection in an empty socket.</td>
+</tr>
+<tr>
+<td><code>net.connect(mut s, host, port)</code></td>
+<td>Start a TCP connection. One means connected, zero means pending. Wait for write readiness to complete the connection and check its error.</td>
+</tr>
+<tr>
+<td><code>net.bind(mut s, host, port)</code></td>
+<td>Bind a UDP socket.</td>
+</tr>
+<tr>
+<td><code>net.port(s)</code>, <code>net.peerPort(s)</code></td>
+<td>Read the local or remote port.</td>
+</tr>
+<tr>
+<td><code>net.peerHost(s)</code></td>
+<td>Return the peer address as a text <code>Result</code>. UDP uses the most recently received datagram.</td>
+</tr>
+<tr>
+<td><code>net.now()</code></td>
+<td>Obtain monotonic milliseconds as a plain <code>u64</code>.</td>
+</tr>
+<tr>
+<td><code>net.wait(mut s, writing, deadline)</code></td>
+<td>Wait for read readiness when false, write readiness when true. Pass an absolute monotonic deadline. A ready descriptor can still return an error or EOF.</td>
+</tr>
+<tr>
+<td><code>net.readBatch(mut s, bytes)</code></td>
+<td>Request a TCP read batch of 1–524,288 bytes on a connected or connecting socket. Returns the requested size on success.</td>
+</tr>
+<tr>
+<td><code>net.read(mut s, mut buf, start, count)</code></td>
+<td>Receive up to <code>count</code> bytes. A stream requires positive capacity. Zero bytes from a stream means EOF. An empty UDP datagram is valid.</td>
+</tr>
+<tr>
+<td><code>net.write(mut s, buf, start, count)</code></td>
+<td>Write part or all of a byte range to a stream. Advance by the returned count.</td>
+</tr>
+<tr>
+<td><code>net.sendTo(mut s, buf, start, count, host, port)</code></td>
+<td>Send a single UDP datagram.</td>
+</tr>
+<tr>
+<td><code>net.close(mut s)</code></td>
+<td>Close and reset the handle for reuse. This returns nothing.</td>
+</tr>
+<tr>
+<td><code>net.cancel(mut s)</code></td>
+<td>Close the socket and terminate a live associated worker. Further I/O reports cancellation until close resets the handle. This returns nothing.</td>
+</tr>
+</tbody>
+</table></div><p>Byte ranges use an offset and a length. The runtime verifies both against the borrowed <code>u8[]</code> before making a system call. A truncated datagram is consumed and reports <code>&quot;datagram truncated&quot;</code>. Discard partial data on error. Retry <code>&quot;would block&quot;</code> after waiting for readiness. A wait with no event by its deadline reports <code>&quot;timeout&quot;</code>. Keep a single deadline for the whole operation. Socket cancellation is synchronous and cooperative between calls. Use a worker to isolate an operation that needs external cancellation.</p>
+<p>For a bulk download ending at EOF, <code>net.readBatch(mut peer, 65536)?</code> requests a 64 KiB receive low-water mark and a kernel receive queue of four batches (at least 64 KiB). Larger requests can increase the requested queue up to 2 MiB. The OS may adjust these hints. Fewer wakeups can reduce CPU time while increasing latency. A peer closing the stream makes a short final batch readable. Reads remain nonblocking and can still be partial. Keep reading until EOF. For hints above 64 KiB, an explicit <code>net.wait</code> on macOS uses a temporary kqueue filter when the actual queue has room for two batches. It waits up to one millisecond for the requested batch, then uses ordinary polling with the remaining deadline. The socket low-water mark stays capped at 64 KiB for nonblocking reads, Linux, the reactor and fallback polling. The returned size is the requested hint. A successful read can return fewer bytes.</p>
+<p>When a batched TCP socket moves into a reactor on macOS, the reactor requests a one-byte socket low-water mark. This lets a running callback drain partial chunks. When all the tasks are batched TCP readers, a reusable kqueue waits for each requested batch up to 64 KiB. Each wait registers the current descriptors again, so a change of task or callback order cannot reuse stale positions. EOF can signal a short batch. At the next millisecond or after 16 waits, the reactor polls for a full rotation. This gives a partial batch a turn even when another reader is always ready. If a filter is unavailable, polling takes over with the remaining deadline. Mixed registrations and Linux use ordinary polling. See the <a href="https://github.com/xcrap/vela/blob/main/apps/vela-fanout/README.md">four-stream example</a>.</p>
+<p>For request/response protocols, leave the default unchanged unless you know when the sender will flush enough data or close. A sender waiting for a response after a short message could otherwise wait until the deadline.</p>
+<h2 id="asynchronous-handlers"><a href="#asynchronous-handlers">Asynchronous handlers</a></h2>
+<p>Use a <a href="async.html">scoped reactor</a> for a shared event loop over many sockets, timers and worker channels. It supports nonblocking callbacks, per-task deadlines and cancellation. The <a href="https://github.com/xcrap/vela/blob/main/examples/async/main.vel">HTTP example</a> finishes one request while another is still arriving.</p>
+<h2 id="bounded-concurrency"><a href="#bounded-concurrency">Bounded concurrency</a></h2>
+<p>A named handler has type <code>fn(mut Socket)</code>. Use a standalone, single-threaded Vela parent process. Each worker uses a separate process and an independent copy of the runtime. Only bytes travel over the socket. The worker does not capture caller variables. It closes its copies of other managed sockets before invoking the callback.</p>
+<ul>
+<li><code>net.spawn(mut task, handle)?</code> starts a child and gives the parent and child opposite ends of a nonblocking, full-duplex byte stream. The task handle must be empty.</li>
+<li><code>net.dispatch(mut peer, handle)?</code> transfers a connected stream to a child. The parent's handle becomes a job. It can join or cancel the job and can no longer read or write the transferred stream.</li>
+<li><code>code = net.join(mut task, deadline)?</code> waits for process exit and returns the status. A timeout leaves the job live. A signal reports an error. Read any remaining channel bytes before closing. Drain large results before joining to avoid blocking the writer.</li>
+<li>There are at most 16 live or unjoined workers per parent. Workers cannot start nested workers. Releasing a live job terminates and reaps its child. A forced cancellation cannot run child cleanup callbacks.</li>
+</ul>
+<p>This is a process API for isolation and bounded concurrency. It assumes the parent owns child reaping. Do not fork from a threaded native host. Other native file descriptors and process privileges can be inherited. Workers provide no sandbox. For a client or server using <code>import http</code>, see the <a href="../http/docs/">Vela HTTP guides</a>. For HTTPS and HTTP/3 through a native link, see the <a href="https://github.com/xcrap/vela/blob/main/examples/transport/README.md">explicit libcurl adapter</a>.</p>
+
+<nav class="turn" aria-label="Adjacent guides"><a href="callbacks.html">← Callbacks</a><a href="async.html">Async I/O →</a></nav></main>
+<aside><p>On this page</p><a href="#one-owner-per-socket">One owner per socket</a>
+<a href="#asynchronous-handlers">Asynchronous handlers</a>
+<a href="#bounded-concurrency">Bounded concurrency</a>
+<a class="source" href="https://github.com/xcrap/vela/blob/main/docs/network.md">View on GitHub ↗</a></aside>
+</div></body></html>

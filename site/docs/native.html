@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Calling native adapters — Vela documentation</title>
+<meta name="description" content="Learn Vela with examples from the ARM64 compiler and standard library."><meta name="theme-color" content="#ff581d">
+<link rel="canonical" href="https://xcrap.github.io/vela/docs/native.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/native.html">
+<meta property="og:title" content="Calling native adapters — Vela documentation"><meta property="og:description" content="Learn Vela with examples from the ARM64 compiler and standard library.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/vela-card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/vela-card.png">
+<link rel="icon" href="../assets/flame.svg"><link rel="stylesheet" href="../assets/docs.css">
+<script defer src="../assets/docs.js"></script></head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header><div class="wrap"><a class="logo" href="../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a><a href="./" class="docs">Docs</a>
+<nav aria-label="Main"><a href="../#examples">Examples</a><a href="../#benchmarks">Benchmarks</a><a href="https://github.com/xcrap/vela">GitHub ↗</a></nav></div></header>
+<div class="mobile"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="language.html">Language guide</option><option value="projects.html">Projects and packages</option><option value="bytes.html">Owned buffers</option><option value="vectors.html">Vectors</option><option value="typed-results.html">Typed results</option><option value="callbacks.html">Callbacks</option><option value="network.html">Networking</option><option value="async.html">Async I/O</option><option value="jobs.html">Background jobs</option><option value="native.html" selected>Native adapters</option><option value="linux.html">Linux ARM64</option><option value="tooling.html">Compiler tools</option><option value="bootstrap.html">Bootstrap</option><option value="roadmap.html">Roadmap</option><option value="measurements.html">Benchmark data</option></select></div>
+<div class="wrap layout">
+<nav class="rail" aria-label="Documentation"><p>Essentials</p><a href="./">Get started</a>
+<a href="language.html">Language guide</a>
+<a href="projects.html">Projects and packages</a>
+<p>Language</p><a href="bytes.html">Owned buffers</a>
+<a href="vectors.html">Vectors</a>
+<a href="typed-results.html">Typed results</a>
+<a href="callbacks.html">Callbacks</a>
+<p>Runtime</p><a href="network.html">Networking</a>
+<a href="async.html">Async I/O</a>
+<a href="jobs.html">Background jobs</a>
+<a href="native.html" aria-current="page">Native adapters</a>
+<a href="linux.html">Linux ARM64</a>
+<p>Project</p><a href="tooling.html">Compiler tools</a>
+<a href="bootstrap.html">Bootstrap</a>
+<a href="roadmap.html">Roadmap</a>
+<a href="measurements.html">Benchmark data</a></nav>
+<main id="content"><p class="eyebrow">Vela / 0.6.0-dev</p><h1>Calling native adapters</h1>
+<p>Use an external declaration when Vela needs a trusted C implementation. The <a href="https://github.com/xcrap/vela/blob/main/examples/native/main.vel">decoder</a> passes a byte buffer to a <a href="https://github.com/xcrap/vela/blob/main/examples/native/decode.c">C function</a> that validates UTF-8 and returns an owned string.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>extern <span class="keyword">fn</span> decode(data: <span class="call">u8</span>[]) -&gt; <span class="call">Result</span>
+
+<span class="keyword">fn</span> main() {
+    label = ['P', 'i', 'c', 'o']
+    <span class="call">print</span>(decode(label)?)
+}</code></pre></div>
+<p>Run these commands from the repository root. The program prints <code>Pico</code>.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela check examples/native/main.vel --json
+./vela run examples/native/main.vel --native examples/native/vela.link
+./vela build examples/native/main.vel --native examples/native/vela.link -o .build/decoder</code></pre></div>
+<h2 id="explicit-linking"><a href="#explicit-linking">Explicit linking</a></h2>
+<p>The <a href="https://github.com/xcrap/vela/blob/main/examples/native/vela.link">example manifest</a> contains <code>input decode.c</code>. Each directive occupies one line. Relative paths resolve beside the manifest. Blank lines and lines beginning with <code>#</code> are ignored.</p>
+<div class="table" tabindex="0"><table><thead>
+<tr>
+<th>Directive</th>
+<th>Accepted input</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>input decode.c</code></td>
+<td>C source, object file, static archive or macOS dynamic library</td>
+</tr>
+<tr>
+<td><code>include headers</code></td>
+<td>Directory of native headers</td>
+</tr>
+<tr>
+<td><code>library sqlite3</code></td>
+<td>Library name for the linker</td>
+</tr>
+</tbody>
+</table></div><p>Review the manifest and its inputs before use. Native code runs with the program’s permissions. The compiler checks the Vela declarations and loans. The adapter author is responsible for matching the C signatures, respecting bounds and handling lifetimes correctly. Neither <code>check</code> nor <code>map</code> loads native libraries.</p>
+<p>The driver supplies the matching <a href="https://github.com/xcrap/vela/blob/main/packages/vela/src/vela.h">vela.h</a>. Use <code>--native</code> for <code>run</code> and <code>build</code>. See <a href="linux.html">Linux ARM64</a> for cross-compilation and target dependencies. On Apple Silicon macOS, manual linking is also available.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela asm examples/native/main.vel -o .build/adapter.s
+clang -Ipackages/vela/src .build/adapter.s examples/native/decode.c -o .build/adapter
+.build/adapter</code></pre></div>
+<h2 id="arm64-calling-convention"><a href="#arm64-calling-convention">ARM64 calling convention</a></h2>
+<p>The declaration <code>extern fn decode</code> requires the C symbol <code>vx_ext_decode</code>, including when imported through a module. Use C linkage for C++. Each external symbol must be unique. The first eight argument words use registers <code>x0</code> through <code>x7</code>. Remaining words occupy consecutive eight-byte slots beginning at the caller’s 16-byte-aligned stack pointer. The compiler accepts up to 2,048 words subject to the frame size limit.</p>
+<ul>
+<li><code>u64</code> and <code>i64</code> use one word each. Use <code>floatBits</code> and <code>fromBits</code> to exchange the exact bits of a floating-point number as an unsigned word.</li>
+<li>A <code>string</code> argument is a borrowed pointer to immutable NUL-terminated UTF-8. Read its byte length with <code>vx_len</code>.</li>
+<li>A <code>u8[]</code> or <code>u64[]</code> argument supplies two C parameters, a pointer followed by the element count. A zero count permits no access. Only a <code>mut</code> loan permits writes. Never free or retain a borrowed pointer.</li>
+</ul>
+<h2 id="return-values"><a href="#return-values">Return values</a></h2>
+<div class="table" tabindex="0"><table><thead>
+<tr>
+<th>Vela type</th>
+<th>Adapter contract</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>u64</code>, <code>i64</code> or no return</td>
+<td>Use the matching integer type or <code>void</code>.</td>
+</tr>
+<tr>
+<td><code>string</code></td>
+<td>Transfer an independently owned Vela string with its length and reference-count header.</td>
+</tr>
+<tr>
+<td><code>Result</code></td>
+<td>Return a <code>vx_result</code> with two valid Vela strings. Use <code>vx_ok(bytes, n)</code> for validated text or <code>vx_error(message)</code> for an error.</td>
+</tr>
+<tr>
+<td><code>Result&lt;u64&gt;</code></td>
+<td>Return a <code>vx_count</code> containing a word and an independently owned error string.</td>
+</tr>
+<tr>
+<td><code>u8[]</code></td>
+<td>Transfer a <a href="#owned-bytes-in-05">fresh allocation</a> in a <code>vx_buffer</code>.</td>
+</tr>
+</tbody>
+</table></div><p>For <code>extern fn read(mut data: u8[]) -&gt; Result&lt;u64&gt;</code>, check capacity before writing. Return <code>(vx_count){count, vx_ok(&quot;&quot;, 0).error}</code> on success or <code>(vx_count){0, vx_error(&quot;short buffer&quot;).error}</code> on failure. The reported count must fit the supplied buffer. The caller can propagate failures with <code>?</code>. See the <a href="https://github.com/xcrap/vela/blob/main/packages/vela/tests/linked.py">link tests</a>.</p>
+<h2 id="owned-bytes-in-05"><a href="#owned-bytes-in-05">Owned bytes</a></h2>
+<p>A <code>vx_buffer</code> contains a writable, fully initialized allocation compatible with C <code>free</code> and its byte count. Allocate at least one byte for an empty buffer. A null pointer or a length above <code>PTRDIFF_MAX</code> stops execution. Returning a loan, static data, an interior pointer or a Vela string violates this contract.</p>
+<p>Vela takes ownership immediately. Bind the buffer to a fresh local or return the call directly. The scope frees the allocation automatically. Use <code>return move name</code> to transfer an existing heap allocation. To keep immutable bytes inside records or checked results, use a <a href="bytes.html#owned-binary-fields">Blob</a>.</p>
+
+<nav class="turn" aria-label="Adjacent guides"><a href="jobs.html">← Background jobs</a><a href="linux.html">Linux ARM64 →</a></nav></main>
+<aside><p>On this page</p><a href="#explicit-linking">Explicit linking</a>
+<a href="#arm64-calling-convention">ARM64 calling convention</a>
+<a href="#return-values">Return values</a>
+<a href="#owned-bytes-in-05">Owned bytes</a>
+<a class="source" href="https://github.com/xcrap/vela/blob/main/docs/native.md">View on GitHub ↗</a></aside>
+</div></body></html>

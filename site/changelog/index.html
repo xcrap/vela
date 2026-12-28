@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Changelog — Vela</title>
+  <meta name="description" content="Track changes to Vela, its ARM64 compiler and runtime, Vela HTTP and Vela Web. Follow each update to the original commit and documentation.">
+  <meta name="theme-color" content="#faf9f6">
+  <link rel="canonical" href="https://xcrap.github.io/vela/changelog/">
+  <meta property="og:url" content="https://xcrap.github.io/vela/changelog/">
+  <meta property="og:title" content="Changelog — Vela">
+  <meta property="og:type" content="website">
+  <meta property="og:description" content="Updates to the Vela language, compiler, runtime and packages.">
+  <meta property="og:image" content="https://xcrap.github.io/vela/vela-card.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://xcrap.github.io/vela/vela-card.png">
+  <link rel="icon" href="../assets/flame.svg">
+  <link rel="stylesheet" href="log.css">
+  <script defer src="log.js"></script>
+</head>
+<body id="top">
+  <a class="skip" href="#updates">Skip to updates</a>
+  <header class="wrap">
+    <a class="brand" href="../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a>
+    <nav aria-label="Main">
+      <a href="../docs/">Docs</a>
+      <a href="../docs/roadmap.html">Roadmap</a>
+      <a class="repo" href="https://github.com/xcrap/vela">GitHub <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+  <main>
+    <div class="wrap intro">
+      <div>
+        <h1>Changelog<span>.</span></h1>
+        <p>Follow changes to the Vela language, compiler, runtime and packages.</p>
+      </div>
+      <div class="art" aria-hidden="true">
+        <div class="stack">
+          <i></i><i></i><i></i><i></i><i></i>
+          <i><span></span></i>
+        </div>
+      </div>
+    </div>
+    <div id="updates">
+      <div class="filters" hidden>
+        <div class="wrap">
+          <div role="group" aria-label="Filter updates">
+            <button type="button" aria-pressed="true" data-filter="all">All updates</button>
+            <button type="button" aria-pressed="false" data-filter="language">Language</button>
+            <button type="button" aria-pressed="false" data-filter="http">HTTP</button>
+            <button type="button" aria-pressed="false" data-filter="web">Web</button>
+          </div>
+          <output aria-live="polite"></output>
+        </div>
+      </div>
+      <section class="wrap build" id="v0.6.0-dev" aria-labelledby="heading-v0.6.0-dev">
+        <div class="version">
+          <h2 id="heading-v0.6.0-dev"><a href="#v0.6.0-dev">0.6.0-dev</a></h2>
+          <time datetime="2026-12-28">28 December 2026</time>
+        </div>
+        <div class="changes">
+          <article data-area="language" id="change-37cbd0e">
+            <div class="meta">
+              <span>Compiler and runtime</span>
+              <a class="hash" href="https://github.com/xcrap/vela/commit/37cbd0e64f0be269547e97f40dd54461d775a919" aria-label="View commit 37cbd0e on GitHub">37cbd0e <span aria-hidden="true">↗</span></a>
+            </div>
+            <h3><a href="#change-37cbd0e">Faster UTF-8 checks and fairer TCP reads</a></h3>
+            <p>In paired tests against the previous Vela build, UTF-8 validation took 21% less time and the N-body simulation took 4.5% less. The reactor now shares read time across busy TCP streams. SQLite workers also reserve memory for page allocations.</p>
+            <a class="detail" href="https://github.com/xcrap/vela/tree/37cbd0e64f0be269547e97f40dd54461d775a919/bench/results/v0.6-parallel">Read the benchmark report <span aria-hidden="true">↗</span></a>
+          </article>
+          <article data-area="web" id="change-5313a81">
+            <div class="meta">
+              <span>Vela Web</span>
+              <a class="hash" href="https://github.com/xcrap/vela/commit/5313a814c6ba90ebd0123267506b07c7d3781238" aria-label="View commit 5313a81 on GitHub">5313a81 <span aria-hidden="true">↗</span></a>
+            </div>
+            <h3><a href="#change-5313a81">Isolated handlers and typed APIs</a></h3>
+            <p>The concurrent starter now handles requests in separate Vela processes. You can generate a client from a typed API, inspect requests locally and start a project with the new Teams starter.</p>
+            <a class="detail" href="../web/">Explore Vela Web <span aria-hidden="true">→</span></a>
+          </article>
+          <article data-area="http" id="change-05e8902">
+            <div class="meta">
+              <span>Vela HTTP</span>
+              <a class="hash" href="https://github.com/xcrap/vela/commit/05e890216f36f72ce1d950c72d2dc0c79b1f306d" aria-label="View commit 05e8902 on GitHub">05e8902 <span aria-hidden="true">↗</span></a>
+            </div>
+            <h3><a href="#change-05e8902">Streaming bodies and resumable downloads</a></h3>
+            <p>Clients can resume a download after an interruption. Servers can stream responses, serve byte ranges and hand off long-lived WebSocket connections. The listener can drain active requests before shutdown.</p>
+            <a class="detail" href="../http/">Explore Vela HTTP <span aria-hidden="true">→</span></a>
+          </article>
+          <article data-area="language" id="change-0dad4bb">
+            <div class="meta">
+              <span>Compiler and runtime</span>
+              <a class="hash" href="https://github.com/xcrap/vela/commit/0dad4bb3cc8bdf65eedbd3d05d46e9a176cbe767" aria-label="View commit 0dad4bb on GitHub">0dad4bb <span aria-hidden="true">↗</span></a>
+            </div>
+            <h3><a href="#change-0dad4bb">Paired divisions and batched reads</a></h3>
+            <p>The ARM64 backend can pair independent floating-point operations. TCP clients can opt into batched reads, and SQLite imports now process rows in bulk. The benchmark report covers four passes, including workloads where Vela lost ground.</p>
+            <a class="detail" href="https://github.com/xcrap/vela/tree/0dad4bb3cc8bdf65eedbd3d05d46e9a176cbe767/bench/results/v0.6-bulk">Read the four-pass results <span aria-hidden="true">↗</span></a>
+          </article>
+          <article data-area="language" id="change-f4ccd5a">
+            <div class="meta">
+              <span>Compiler and libraries</span>
+              <a class="hash" href="https://github.com/xcrap/vela/commit/f4ccd5ab1727b07d9459dd48d7867ad532e97875" aria-label="View commit f4ccd5a on GitHub">f4ccd5a <span aria-hidden="true">↗</span></a>
+            </div>
+            <h3><a href="#change-f4ccd5a">Less work inside repeated loops</a></h3>
+            <p>The compiler can keep floating-point fields in registers across loop iterations. The JSON reader now matches keys and separators together, and the SQLite encoder checks several bytes at once before escaping text.</p>
+            <a class="detail" href="https://github.com/xcrap/vela/tree/f4ccd5ab1727b07d9459dd48d7867ad532e97875/bench/results/v0.6-performance">See the measurements <span aria-hidden="true">↗</span></a>
+          </article>
+          <article data-area="language" id="change-ef19e6e">
+            <div class="meta">
+              <span>Runtime and tooling</span>
+              <a class="hash" href="https://github.com/xcrap/vela/commit/ef19e6e3a0be5aef035e4adb0816c95ee8fda37f" aria-label="View commit ef19e6e on GitHub">ef19e6e <span aria-hidden="true">↗</span></a>
+            </div>
+            <h3><a href="#change-ef19e6e">Reusable workers and a scanner written in Vela</a></h3>
+            <p>A background job can reuse a worker process with <code>net.pool</code>. The HTTP library now runs on Linux ARM64. Run <code>./vela bootstrap</code> to build and check the part of the scanner that reads words, whitespace and comments.</p>
+            <a class="detail" href="../docs/bootstrap.html">Build the scanner <span aria-hidden="true">→</span></a>
+          </article>
+        </div>
+      </section>
+      <section class="wrap build" id="v0.5.0-dev" aria-labelledby="heading-v0.5.0-dev">
+        <div class="version">
+          <h2 id="heading-v0.5.0-dev"><a href="#v0.5.0-dev">0.5.0-dev</a></h2>
+          <time datetime="2026-12-27">27 December 2026</time>
+        </div>
+        <div class="changes">
+          <article data-area="language" id="change-b487c85">
+            <div class="meta">
+              <span>Language</span>
+              <a class="hash" href="https://github.com/xcrap/vela/commit/b487c85bb21a4a0289c767c1e1bea21d2d108553" aria-label="View commit b487c85 on GitHub">b487c85 <span aria-hidden="true">↗</span></a>
+            </div>
+            <h3><a href="#change-b487c85">First public source snapshot</a></h3>
+            <p>The initial toolchain includes an ARM64 compiler, inferred local types, explicit ownership transfers and bounds checks. The <code>check</code> and <code>map</code> commands expose diagnostics and program structure to editor tools.</p>
+            <a class="detail" href="https://github.com/xcrap/vela/tree/b487c85bb21a4a0289c767c1e1bea21d2d108553/examples">Browse the original examples <span aria-hidden="true">↗</span></a>
+          </article>
+        </div>
+      </section>
+    </div>
+  </main>
+  <footer>
+    <div class="wrap">
+      <a href="../" class="home">Vela home</a>
+      <a href="https://github.com/xcrap/vela/commits/main/">Full history ↗</a>
+      <a href="#top">Back to top ↑</a>
+    </div>
+  </footer>
+</body>
+</html>

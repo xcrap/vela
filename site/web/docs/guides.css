@@ -1,0 +1,50 @@
+[hidden]{display:none!important}
+main .eyebrow a{color:inherit!important;text-decoration:none!important}
+main .eyebrow a:hover{text-decoration:underline!important}
+main h3 a{color:inherit!important;text-decoration:none!important}
+main h3 a:hover{color:var(--link)!important}
+main ol{padding-left:1.35em}
+main td code{overflow-wrap:anywhere}
+main .table{overscroll-behavior-x:contain}
+main pre{overscroll-behavior-x:contain}
+.rail,aside{overscroll-behavior:contain}
+.find{display:flex;align-items:center;gap:8px;margin-left:clamp(16px,2.4vw,48px);font-size:15px;line-height:1;height:39px;background:transparent;border:1px solid #14131180;padding:0 12px;border-radius:22px}
+kbd{font:14px var(--mono);margin-left:8px}
+html:has(dialog[open]){overflow:hidden}
+dialog{background:#fffcf8;border:0;border-radius:16px;width:min(610px,92vw);max-height:85svh;padding:clamp(15px,3vw,26px);color:var(--ink);box-shadow:0 20px 70px #17161538;overscroll-behavior:contain}
+dialog::backdrop{background:#14131180}
+dialog form{display:flex;align-items:center;justify-content:space-between;font-size:21px;font-weight:560;letter-spacing:-.04em}
+dialog button{background:transparent;padding:5px 0 5px 12px;border:0;font-size:15px}
+dialog input{font:inherit;letter-spacing:inherit;width:100%;margin-top:14px;background:white;border-radius:8px;padding:10px 12px;border:1px solid #948d85;color:inherit}
+dialog :focus-visible{outline:2px solid var(--link);outline-offset:1px}
+dialog p{margin:18px 0 6px;font-size:14px;color:#625b53}
+dialog ul{list-style:none;padding:0;margin:0 -8px;max-height:45svh;overflow:auto;overscroll-behavior:contain;scroll-padding-block:3px}
+dialog li+li{border-top:1px solid var(--line)}
+dialog a{display:block;padding:10px 8px;line-height:1.4;font-weight:530;overflow-wrap:anywhere}
+dialog a:focus-visible{outline-offset:-2px;background:#fff0e5}
+dialog small{display:block;color:var(--link);font-size:13px;font-weight:480}
+@media(hover:hover) and (pointer:fine){
+ .find:hover{background:#ffffff30}
+ dialog button:hover{text-decoration:underline}
+ dialog a:hover{background:#fff0e5}
+}
+@media(max-width:850px){
+ .find{padding:0;width:40px;height:40px;justify-content:center}
+ .find span,kbd{display:none}
+}
+@media(max-width:370px){
+ header nav{display:none}
+ .find{margin-left:auto}
+}
+@media(scripting:none) and (max-width:760px){
+ .mobile{display:none}
+ .rail{display:block;position:static;max-height:none;columns:2;column-gap:1.75em;padding-block:28px 8px}
+ .rail p{break-after:avoid}
+ .rail a{break-inside:avoid}
+}
+
+.example{margin:28px 0}
+.example img{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:8px}
+.example figcaption{font-size:.875em;margin-top:8px;color:#625b53}
+.example a{display:block}
+main h2[tabindex="-1"]:focus,main h3[tabindex="-1"]:focus{outline-offset:4px}

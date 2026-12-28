@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Linux ARM64 — Vela documentation</title>
+<meta name="description" content="Learn Vela with examples from the ARM64 compiler and standard library."><meta name="theme-color" content="#ff581d">
+<link rel="canonical" href="https://xcrap.github.io/vela/docs/linux.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/linux.html">
+<meta property="og:title" content="Linux ARM64 — Vela documentation"><meta property="og:description" content="Learn Vela with examples from the ARM64 compiler and standard library.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/vela-card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/vela-card.png">
+<link rel="icon" href="../assets/flame.svg"><link rel="stylesheet" href="../assets/docs.css">
+<script defer src="../assets/docs.js"></script></head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header><div class="wrap"><a class="logo" href="../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a><a href="./" class="docs">Docs</a>
+<nav aria-label="Main"><a href="../#examples">Examples</a><a href="../#benchmarks">Benchmarks</a><a href="https://github.com/xcrap/vela">GitHub ↗</a></nav></div></header>
+<div class="mobile"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="language.html">Language guide</option><option value="projects.html">Projects and packages</option><option value="bytes.html">Owned buffers</option><option value="vectors.html">Vectors</option><option value="typed-results.html">Typed results</option><option value="callbacks.html">Callbacks</option><option value="network.html">Networking</option><option value="async.html">Async I/O</option><option value="jobs.html">Background jobs</option><option value="native.html">Native adapters</option><option value="linux.html" selected>Linux ARM64</option><option value="tooling.html">Compiler tools</option><option value="bootstrap.html">Bootstrap</option><option value="roadmap.html">Roadmap</option><option value="measurements.html">Benchmark data</option></select></div>
+<div class="wrap layout">
+<nav class="rail" aria-label="Documentation"><p>Essentials</p><a href="./">Get started</a>
+<a href="language.html">Language guide</a>
+<a href="projects.html">Projects and packages</a>
+<p>Language</p><a href="bytes.html">Owned buffers</a>
+<a href="vectors.html">Vectors</a>
+<a href="typed-results.html">Typed results</a>
+<a href="callbacks.html">Callbacks</a>
+<p>Runtime</p><a href="network.html">Networking</a>
+<a href="async.html">Async I/O</a>
+<a href="jobs.html">Background jobs</a>
+<a href="native.html">Native adapters</a>
+<a href="linux.html" aria-current="page">Linux ARM64</a>
+<p>Project</p><a href="tooling.html">Compiler tools</a>
+<a href="bootstrap.html">Bootstrap</a>
+<a href="roadmap.html">Roadmap</a>
+<a href="measurements.html">Benchmark data</a></nav>
+<main id="content"><p class="eyebrow">Vela / 0.6.0-dev</p><h1>Linux ARM64</h1>
+<p>Vela can build and run on GNU/Linux AArch64. An Apple Silicon host can also cross-compile executables for the same target. This backend is experimental. Linux x86-64 and musl are outside its scope.</p>
+<h2 id="on-a-linux-host"><a href="#on-a-linux-host">On a Linux host</a></h2>
+<p>Start with a current Rust compiler, GCC (<code>cc</code>), glibc development headers and GNU binutils. The <a href="https://github.com/xcrap/vela/blob/main/tools/linux/driver.sh">Linux launcher</a> builds the assembler scanner and Rust driver in <code>.build/vela-linux</code> on first use. The C runtime compiles with each program. Use Python 3.9 or later for Web, testing, <a href="bootstrap.html">scanner bootstrap</a> and agent tools. The networking runtime uses system sockets directly.</p>
+<p>For Debian 13 install the dependencies for the features you use.</p>
+<div class="table" tabindex="0"><table><thead>
+<tr>
+<th>Feature</th>
+<th>Additional requirements</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../web/docs/portable.html">Portable Web</a> with a native listener</td>
+<td><code>libsqlite3-dev</code> and <code>libllhttp-dev</code></td>
+</tr>
+<tr>
+<td><code>http.get</code> and <code>http.post</code></td>
+<td><code>libcurl4-openssl-dev</code> and a configured HTTPS trust store</td>
+</tr>
+<tr>
+<td>Extended HTTP client, direct servers and WebSockets</td>
+<td><code>libcurl4-openssl-dev</code> and <code>libssl-dev</code></td>
+</tr>
+<tr>
+<td><a href="../http/docs/content.html#choose-a-content-encoding">HTTP compression</a> and WebSocket deflate</td>
+<td>Optional <code>zlib1g-dev</code> at build time and <code>zlib1g</code> at run time for gzip and deflate. Optional <code>libbrotli1</code> and <code>libzstd1</code> at run time for Brotli and Zstandard.</td>
+</tr>
+<tr>
+<td>Concurrent HTTP servers and the concurrent Web starter</td>
+<td>Extended HTTP dependencies, Cargo and its locked sources, plus the Web dependencies for a Web app</td>
+</tr>
+<tr>
+<td>TLS integration tests</td>
+<td>A configured CA bundle such as <code>ca-certificates</code>, <code>openssl</code> and a <code>curl</code> CLI with HTTP/2 support, plus HTTP/3 support to exercise QUIC</td>
+</tr>
+</tbody>
+</table></div><p><code>http.serve</code> uses sockets alone. The HTTP transport uses the same <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/transport/Cargo.toml">locked Cargo package</a> as macOS for <code>http.listenConcurrent</code>, <code>http.listenTls</code> and <code>http.run</code>. The first build can fetch crates unless they are already cached. Checking and mapping never build the transport.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela check examples/islands/main.vel --json
+./vela run examples/net/main.vel
+./vela build examples/net/workers.vel -o .build/worker
+.build/worker
+./vela run examples/native/main.vel --native examples/native/vela.link
+./vela web test packages/vela-web/example --native --workers 4
+./vela test</code></pre></div>
+<p>The Linux test command runs socket, worker, reactor, job, HTTP and Web integration tests, including the native HTTP parser and one- and four-worker examples. Check the output for skips when optional transport or test dependencies are unavailable. The complete macOS suite and CPU comparisons remain separate. The Linux <code>asm</code> command emits ELF assembly for inspection. Use <code>build</code> or <code>run</code> for the C runtime, entry wrapper and package link flags.</p>
+<h2 id="concurrent-web-starter"><a href="#concurrent-web-starter">Concurrent Web starter</a></h2>
+<p>Create a <a href="../web/docs/portable.html#concurrent-starter">portable notebook</a> with 1 to 32 isolated application processes. The HTTP process owns the loopback listener. Each application process handles one request at a time and uses SQLite. Run the server from the app directory so it can find its templates. The last two arguments select four workers and a 5,000 ms handler timeout.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela web new .build/notes --concurrent
+./vela web test .build/notes --workers 4
+./vela web migrate .build/notes
+./vela web build .build/notes -o .build/notes-server
+(cd .build/notes &amp;&amp; ../notes-server 0 &quot;$PWD/storage/app.sqlite3&quot; 4 5000)</code></pre></div>
+<p>The same <code>web build</code> command works for existing portable apps on a Linux host. Without the concurrent marker or flag, it builds the single-process llhttp worker. The full account, upload and deployment adapters in the macOS starter depend on Apple frameworks.</p>
+<h2 id="from-macos"><a href="#from-macos">From macOS</a></h2>
+<p>Use Zig for cross-builds. The default Zig glibc target handles core programs, networking, callbacks and trusted adapters.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela build examples/islands/main.vel --target aarch64-linux-gnu -o .build/islands-linux
+./vela build examples/net/main.vel --target aarch64-linux-gnu -o .build/echo-linux
+./vela build examples/native/main.vel --target aarch64-linux-gnu --native examples/native/vela.link -o .build/adapter-linux</code></pre></div>
+<p>An explicit <code>--sysroot</code> supplies ARM64 headers and shared libraries for SQLite, HTTP and the native Web listener. Use a trusted directory populated from the target system. For example, extract the above Debian development packages plus their runtime packages into one directory, preserving symlinks. Supply the target directory itself, one level above <code>usr/</code>. Place the option after <code>--target</code> and before any <a href="native.html">native manifest</a>.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>sdk=/path/to/arm64-sysroot
+./vela build packages/vela-web/example/main.vel --target aarch64-linux-gnu --sysroot &quot;$sdk&quot; -o .build/notes-linux
+./vela web build packages/vela-web/example --target aarch64-linux-gnu --sysroot &quot;$sdk&quot; -o .build/server-linux</code></pre></div>
+<p>The first binary runs the application's command-line handler. The second runs the persistent <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/native/README.md">loopback listener</a>. Run it on Linux as <code>./server-linux 0 /path/to/migrated.sqlite3</code>. Port zero prints a dynamically assigned port. Use the same migrations as the application and keep shared libraries installed on the Linux host. The server executable contains no database or migration runner.</p>
+<p>For concurrent servers, include <code>libgcc_s.so.1</code> from the target system in the SDK. With Zig and Cargo installed, add the Linux Rust standard library once. Vela uses Cargo's GNU target and <a href="https://github.com/xcrap/vela/blob/main/tools/linux/zig-cc.sh">Zig C wrapper</a> for the transport's native dependencies.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>rustup target add aarch64-unknown-linux-gnu
+./vela build packages/vela-http/examples/secure.vel --target aarch64-linux-gnu --sysroot &quot;$sdk&quot; -o .build/tls-linux
+./vela web build packages/vela-web/example --concurrent --target aarch64-linux-gnu --sysroot &quot;$sdk&quot; -o .build/notes-concurrent</code></pre></div>
+<p>To build offline in a Linux guest without Cargo, set <code>VELA_LINUX_HTTP_ARCHIVE</code> to an absolute path to the matching <code>libvela_http_transport.a</code> built for GNU Linux ARM64. This is a trusted native code input. Use an archive from the same Vela checkout and rebuild it when the transport changes. The compiler only consults the setting for concurrent Linux executables.</p>
+<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela/src/linux.rs">Linux backend</a> keeps Zig's compiler and libc headers. The supplied sysroot extends the search with <code>usr/include/aarch64-linux-gnu</code>, <code>usr/include</code>, <code>usr/lib/aarch64-linux-gnu</code>, <code>usr/lib64</code> and <code>usr/lib</code>. A sysroot build uses Zig's glibc 2.38 target for Debian 13 library references. Deploy with compatible glibc and the matching target libraries. Vela leaves system libraries in the SDK and expects them on the target. An incomplete SDK or failed link leaves an existing executable intact.</p>
+<h2 id="reproduce-the-execution-checks"><a href="#reproduce-the-execution-checks">Reproduce the execution checks</a></h2>
+<p>On macOS, run the ELF checks and prepare a fresh directory of test programs with a disposable notebook database.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>python3 packages/vela/tests/linux.py
+python3 tools/linux/prepare.py --sysroot &quot;$sdk&quot; .build/linux-tests</code></pre></div>
+<p>Copy the prepared directory to a Linux ARM64 environment with the runtime libraries and loopback enabled. Run <code>sh linux-tests/check.sh</code>. The <a href="https://github.com/xcrap/vela/blob/main/tools/linux/check.sh">checks</a> cover UTF-8 output, callbacks, owned rows, sockets, process workers, an external adapter, SQLite inserts, wide arguments, floating-point formatting, live HTTP requests and a 404 response. The probe uses an ephemeral loopback port and a copy of the bundled database.</p>
+<p>Verified in an isolated Debian 13 ARM64 virtual machine with kernel 6.12.117, Rust 1.98.1, GCC 14.2, SQLite 3.46.1, llhttp 9.2.1 and libcurl 8.14.1. The Linux driver built from source inside the guest. The standard Web bridge and native Web server with one and four workers each passed 12 notebook cases. The concurrent starter passed the same 12 cases with four handlers. The guest linked the cross-built transport archive, then served live HTTP/1.1, HTTP/2, HTTP/3 and secure WebSockets on loopback. Parallel handler tests ran on all three protocols. HTTP/2 and HTTP/3 each passed a separate test that requires two handlers to overlap on one connection.</p>
+<p>The single-connection test uses curl’s <code>--parallel-max-host</code> where available. Older CLIs such as Debian 13’s curl 8.14.1 use a <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/tests/multiplex.c">libcurl multi client</a> that requires libcurl 8.2 or newer. It reads both connection IDs as data arrives and checks that the two transfers opened exactly one connection.</p>
+<p>The cross-build tests used Zig 0.17.1. These were execution checks. The benchmark reports measure macOS.</p>
+
+<nav class="turn" aria-label="Adjacent guides"><a href="native.html">← Native adapters</a><a href="tooling.html">Compiler tools →</a></nav></main>
+<aside><p>On this page</p><a href="#on-a-linux-host">On a Linux host</a>
+<a href="#concurrent-web-starter">Concurrent Web starter</a>
+<a href="#from-macos">From macOS</a>
+<a href="#reproduce-the-execution-checks">Reproduce the execution checks</a>
+<a class="source" href="https://github.com/xcrap/vela/blob/main/docs/linux.md">View on GitHub ↗</a></aside>
+</div></body></html>

@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vela HTTP — Client and server for ARM64</title>
+<meta name="description" content="Stream uploads, resume downloads and serve HTTP/1.1, HTTP/2 and HTTP/3 on one port. Try Vela examples for mutual TLS, files, events and WebSockets.">
+<meta name="theme-color" content="#ff581d">
+<link rel="canonical" href="https://xcrap.github.io/vela/http/">
+<meta property="og:url" content="https://xcrap.github.io/vela/http/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Vela">
+<meta property="og:title" content="Vela HTTP — One handler. Three protocols.">
+<meta property="og:description" content="Stream uploads, resume downloads and serve HTTP/1.1, HTTP/2 and HTTP/3 on one port. Try Vela examples for mutual TLS, files, events and WebSockets.">
+<meta property="og:image" content="https://xcrap.github.io/vela/http/card.png">
+<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Vela HTTP with a white globe on orange. One handler. Three protocols.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://xcrap.github.io/vela/http/card.png">
+<link rel="icon" href="../assets/flame.svg">
+<link rel="preload" href="../assets/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="http.css">
+<noscript><style>.menu,.copy,.request,.panelLead .switch{display:none}.example{padding-top:2rem}</style></noscript>
+<script defer src="http.js"></script>
+<script defer src="globe.js"></script>
+</head>
+<body id="top">
+<a class="skip" href="#protocols">Skip to content</a>
+<div class="opening">
+ <header class="wrap mast">
+  <a class="brand" href="../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a>
+  <a class="package" href="./" aria-current="page">HTTP</a>
+  <a class="phone" href="docs/">Docs</a>
+  <button class="menu" type="button" aria-expanded="false" aria-label="Menu" aria-controls="nav"><svg width="26" height="26" viewBox="0 0 26 26" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 9H24M2 17H24"/></svg></button>
+  <nav aria-label="Main" id="nav">
+    <a href="#protocols">Protocols</a><a href="#examples">Examples</a><a href="#guides">Guides</a><a href="docs/">Docs</a>
+    <a class="repo" href="https://github.com/xcrap/vela/tree/main/packages/vela-http"><svg class="icon gh" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path stroke="none" fill="currentColor" d="M12 .8a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2.23c-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.72.08-.7.08-.7 1.16.08 1.76 1.19 1.76 1.19 1.02 1.76 2.69 1.25 3.34.95.1-.74.4-1.25.73-1.54-2.56-.29-5.25-1.28-5.25-5.69 0-1.26.45-2.29 1.19-3.1-.12-.3-.52-1.48.11-3.06 0 0 .97-.31 3.16 1.18a11 11 0 0 1 5.78 0c2.19-1.49 3.16-1.18 3.16-1.18.63 1.58.23 2.76.11 3.06.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.15v3.23c0 .31.21.67.79.56A11.5 11.5 0 0 0 12 .8Z"/></svg> GitHub <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+  </nav>
+ </header>
+ <div class="wrap lead">
+  <div class="intro">
+   <h1><span>One handler.</span> <span>Three protocols.</span></h1>
+   <p>Serve HTTP/1.1, HTTP/2 and HTTP/3 on one port. Stream uploads, resume downloads and open WebSockets with Vela on ARM64.</p>
+   <div class="actions"><a href="docs/" class="primary">Get started <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="#examples" class="secondary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 6 1 12 7 18M17 6 23 12 17 18M14 4l-4 16"/></svg> See examples</a></div>
+  </div>
+  <div class="globe">
+   <div class="floor"></div>
+   <img src="globe.webp" alt="" width="1100" height="1100" fetchpriority="high">
+   <canvas role="slider" aria-label="Rotate the globe" aria-valuenow="0" aria-valuemin="0" aria-valuemax="360" tabindex="-1"></canvas>
+   <button class="motion" type="button" aria-label="Pause rotation"><svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M6 4h2.5v12H6zM12 4h2.5v12H12z"/><path d="M6 3.5v13L16 10Z"/></svg></button>
+  </div>
+ </div>
+ <div class="wrap baseline">
+   <a href="#protocols"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18m-7-7 7 7 7-7"/></svg> Follow a request</a>
+   <div class="import"><span class="bits" aria-hidden="true"><i style="--bits:2"></i><i style="--bits:3"></i><i style="--bits:3"></i><i style="--bits:2"></i><i style="--bits:2"></i><i style="--bits:3"></i><i style="--bits:4"></i><i style="--bits:2"></i><i style="--bits:2"></i><i style="--bits:4"></i><i style="--bits:1"></i><i style="--bits:1"></i><i style="--bits:2"></i><i style="--bits:3"></i><i style="--bits:4"></i><i style="--bits:4"></i><i style="--bits:2"></i><i style="--bits:4"></i><i style="--bits:1"></i><i style="--bits:3"></i><i style="--bits:2"></i><i style="--bits:4"></i><i style="--bits:2"></i><i style="--bits:1"></i><i style="--bits:1"></i><i style="--bits:3"></i><i style="--bits:1"></i><i style="--bits:1"></i><i style="--bits:2"></i><i style="--bits:3"></i><i style="--bits:3"></i><i style="--bits:1"></i><i style="--bits:2"></i><i style="--bits:4"></i><i style="--bits:2"></i><i style="--bits:1"></i><i style="--bits:2"></i><i style="--bits:4"></i><i style="--bits:2"></i><i style="--bits:1"></i><i style="--bits:2"></i><i style="--bits:4"></i><i style="--bits:1"></i><i style="--bits:1"></i></span><code>import http</code><button class="copy" type="button" aria-label="Copy import http"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 8h12v13H8zM15 5V3H4v13h1"/></svg></button></div>
+ </div>
+</div>
+<main>
+ <section id="protocols" class="wrap block">
+  <div class="panelLead">
+    <p class="minor">01 / Protocols</p>
+    <h2>Follow a <br>request.</h2>
+    <p>Choose a protocol and a request. Compare replies recorded from the same <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/examples/secure.vel">Vela handler</a> on loopback.</p>
+    <div class="switch" role="group" aria-label="Protocol">
+     <button type="button" aria-pressed="true" data-protocol="1.1">HTTP/1.1</button>
+     <button type="button" aria-pressed="false" data-protocol="2">HTTP/2</button>
+     <button type="button" aria-pressed="false" data-protocol="3">HTTP/3</button>
+    </div>
+    <label class="request">Request<select id="method"><option>GET /</option><option>HEAD /</option><option>GET /missing</option><option>POST /</option></select></label>
+  </div>
+  <div class="trace">
+   <div class="wire" aria-hidden="true">
+    <svg viewBox="0 0 540 176" fill="none"><defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto-start-reverse"><path d="m0 0 6 3-6 3" stroke="#181615"/></marker></defs>
+     <g stroke="#181615" stroke-width="1.5" marker-end="url(#arrow)"><path d="M81 77C152 4 383 4 459 77"/><path d="M459 99C383 172 152 172 81 99"/></g>
+     <circle cx="49" cy="88" r="26" fill="#171514"/><circle cx="491" cy="88" r="26" fill="#ff581d"/>
+     <g stroke="#fff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m39 82 7 6-7 6m10 0h9"/><path d="M480 80h22v6h-22zM480 91h22v6h-22zM485 83h1M485 94h1"/></g>
+     <g class="dots"><circle r="7" fill="#ff581d"/><circle r="7" fill="#171514"/></g>
+    </svg>
+    <span>Client</span><strong id="transport">TCP + TLS</strong><span>Server</span>
+   </div>
+   <div class="reply" aria-live="polite" aria-atomic="true">
+    <div class="status"><span>HTTP/1.1</span><strong>200 OK</strong></div>
+    <pre id="fields">content-type: text/plain
+content-length: 20
+alt-svc: h3=":18443"; ma=300</pre>
+    <p id="payload">Hello over HTTP/1.1</p>
+   </div>
+   <a class="textLink" href="docs/concurrent.html#serve-https-and-http3">Run the TLS example <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+  </div>
+  <script type="application/json" id="captures">{"1.1 GET /":[200,["content-type: text/plain","content-length: 20","alt-svc: h3=\":18443\"; ma=300"],"Hello over HTTP/1.1\n"],"1.1 HEAD /":[200,["content-type: text/plain","content-length: 20","alt-svc: h3=\":18443\"; ma=300"],""],"1.1 POST /":[405,["allow: GET, HEAD","content-length: 0","alt-svc: h3=\":18443\"; ma=300"],""],"1.1 GET /missing":[404,["content-length: 13","alt-svc: h3=\":18443\"; ma=300"],"Unknown path\n"],"2 GET /":[200,["content-type: text/plain","content-length: 18","alt-svc: h3=\":18443\"; ma=300"],"Hello over HTTP/2\n"],"2 HEAD /":[200,["content-type: text/plain","content-length: 18","alt-svc: h3=\":18443\"; ma=300"],""],"2 POST /":[405,["allow: GET, HEAD","content-length: 0","alt-svc: h3=\":18443\"; ma=300"],""],"2 GET /missing":[404,["content-length: 13","alt-svc: h3=\":18443\"; ma=300"],"Unknown path\n"],"3 GET /":[200,["content-type: text/plain","content-length: 18"],"Hello over HTTP/3\n"],"3 HEAD /":[200,["content-type: text/plain","content-length: 18"],""],"3 POST /":[405,["allow: GET, HEAD","content-length: 0"],""],"3 GET /missing":[404,["content-length: 13"],"Unknown path\n"]}</script>
+ </section>
+ <section id="examples" class="dark">
+  <div class="wrap block">
+   <p class="minor">02 / Examples</p>
+   <h2>Import HTTP.</h2>
+   <nav class="switch" aria-label="Code examples"><a href="#client" data-choice="client" aria-current="true">Client</a><a href="#server" data-choice="server">Server</a><a href="#secure" data-choice="secure">TLS</a><a href="#socket" data-choice="socket">WebSocket</a><a href="#files" data-choice="files">Files</a><a href="#events" data-choice="events">Events</a></nav>
+   <article class="example" id="client"><div class="explain"><h3>Read a response.</h3><p>Pass a URL after the command. A completed request gives you the status and the body, even when the server returns an error.</p><a class="textLink" href="docs/client.html">Read the guide <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div><div class="editor"><div class="bar"><span>client.vel</span><button class="copy" type="button" aria-label="Copy client.vel"><span>Copy</span><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 8h12v13H8zM15 5V3H4v13h1"/></svg></button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
+
+<span class="keyword">fn</span> main() {
+    q = http.request(<span class="string">&quot;GET&quot;</span>, arg(<span class="number">1</span>))
+    q.headers = http.addHeader(<span class="string">&quot;&quot;</span>, <span class="string">&quot;Accept&quot;</span>, <span class="string">&quot;text/plain&quot;</span>)?
+    reply = http.response(http.send(q)?)
+    <span class="call">print</span>(reply.status)
+    <span class="call">print</span>(reply.body)
+}</code></pre><div class="cmd"><b aria-hidden="true">$</b><code>./vela run client.vel -- https://example.com/</code></div></div></article>
+<article class="example" id="server"><div class="explain"><h3>Answer one request.</h3><p>Start the listener, then open http://127.0.0.1:8080/ in a browser. The server closes after one reply.</p><a class="textLink" href="docs/server.html">Read the guide <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div><div class="editor"><div class="bar"><span>server.vel</span><button class="copy" type="button" aria-label="Copy server.vel"><span>Copy</span><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 8h12v13H8zM15 5V3H4v13h1"/></svg></button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
+
+<span class="keyword">fn</span> main() {
+    server = http.listen(<span class="string">&quot;&quot;</span>, <span class="number">8080</span>)?
+    req = http.accept(server)?
+    http.respond(req, <span class="number">200</span>, <span class="string">&quot;Content-Type: text/plain&quot;</span>, <span class="string">&quot;Hello, Vela!&quot;</span>)?
+    http.shutdown(server)?
+}</code></pre><div class="cmd"><b aria-hidden="true">$</b><code>./vela run server.vel</code></div></div></article>
+<article class="example" id="secure"><div class="explain"><h3>Serve three protocols.</h3><p>Supply a PEM certificate chain and its matching key. Four workers share port 18443 across TCP and UDP. Press Ctrl-C to drain active requests.</p><a class="textLink" href="docs/concurrent.html">Read the guide <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div><div class="editor"><div class="bar"><span>secure.vel</span><button class="copy" type="button" aria-label="Copy secure.vel"><span>Copy</span><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 8h12v13H8zM15 5V3H4v13h1"/></svg></button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
+
+<span class="keyword">fn</span> handle(req: <span class="call">string</span>) -&gt; <span class="call">Result</span> {
+    protocol = http.protocol(req)?
+    <span class="keyword">return</span> http.respond(req, <span class="number">200</span>, <span class="string">&quot;&quot;</span>, protocol)
+}
+
+<span class="keyword">fn</span> main() {
+    server = http.listenTls(<span class="string">&quot;&quot;</span>, <span class="number">18443</span>, arg(<span class="number">1</span>), arg(<span class="number">2</span>))?
+    http.drainOnSignal(server, <span class="keyword">true</span>)?
+    http.run(server, <span class="number">4</span>, <span class="number">0</span>, handle)?
+}</code></pre><div class="cmd"><b aria-hidden="true">$</b><code>./vela run secure.vel -- chain.pem key.pem</code></div></div></article>
+<article class="example" id="socket"><div class="explain"><h3>Exchange messages.</h3><p>Start the echo server from the WebSockets guide first. This client sends two messages over a single connection and prints both replies.</p><a class="textLink" href="docs/websockets.html">Read the guide <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div><div class="editor"><div class="bar"><span>socket.vel</span><button class="copy" type="button" aria-label="Copy socket.vel"><span>Copy</span><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 8h12v13H8zM15 5V3H4v13h1"/></svg></button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
+
+<span class="keyword">fn</span> main() {
+    ws = http.wsConnect(<span class="string">&quot;ws://127.0.0.1:8080/echo&quot;</span>, <span class="string">&quot;&quot;</span>, <span class="number">5000</span>)?
+    http.wsSend(ws, <span class="string">&quot;Hello&quot;</span>)?
+    <span class="call">print</span>(http.wsRead(ws)?)
+    http.wsSend(ws, <span class="string">&quot;Vela&quot;</span>)?
+    <span class="call">print</span>(http.wsRead(ws)?)
+    http.wsClose(ws, <span class="number">1000</span>, <span class="string">&quot;done&quot;</span>)?
+}</code></pre><div class="cmd"><b aria-hidden="true">$</b><code>./vela run socket.vel</code></div></div></article>
+<article class="example" id="files"><div class="explain"><h3>Serve a byte range.</h3><p>Start the server with a local file. In another terminal, run <code>curl -i --range 0-23 http://127.0.0.1:18080/</code> to read its first 24 bytes.</p><a class="textLink" href="docs/content.html">Read the guide <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div><div class="editor"><div class="bar"><span>files.vel</span><button class="copy" type="button" aria-label="Copy files.vel"><span>Copy</span><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 8h12v13H8zM15 5V3H4v13h1"/></svg></button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
+
+<span class="keyword">fn</span> main() {
+    server = http.listen(<span class="string">&quot;&quot;</span>, <span class="number">18080</span>)?
+    req = http.accept(server)?
+    http.serveFile(req, arg(<span class="number">1</span>), <span class="string">&quot;text/plain&quot;</span>)?
+    http.shutdown(server)?
+}</code></pre><div class="cmd"><b aria-hidden="true">$</b><code>./vela run files.vel -- README.md</code></div></div></article>
+<article class="example" id="events"><div class="explain"><h3>Send a live update.</h3><p>Run <code>curl -N http://127.0.0.1:18082/</code> in a second terminal. The client receives one event and the server prints a JSON access log.</p><a class="textLink" href="docs/content.html#server-sent-events">Read the guide <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div><div class="editor"><div class="bar"><span>events.vel</span><button class="copy" type="button" aria-label="Copy events.vel"><span>Copy</span><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 8h12v13H8zM15 5V3H4v13h1"/></svg></button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
+
+<span class="keyword">fn</span> main() {
+    server = http.listen(<span class="string">&quot;&quot;</span>, <span class="number">18082</span>)?
+    req = http.accept(server)?
+    info = http.access(req)?
+    http.beginEvents(req)?
+    http.event(req, <span class="string">&quot;ready&quot;</span>, <span class="string">&quot;São Miguel&quot;</span>, <span class="string">&quot;1&quot;</span>)?
+    http.finish(req)?
+    http.logAccess(info, <span class="number">200</span>)
+    http.shutdown(server)?
+}</code></pre><div class="cmd"><b aria-hidden="true">$</b><code>./vela run events.vel</code></div></div></article>
+  </div>
+ </section>
+ <section id="guides" class="wrap block">
+  <div><p class="minor">03 / Documentation</p><h2>HTTP guides.</h2><a class="textLink" href="docs/">Open the docs <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div>
+  <ul><li><a href="docs/"><span>Get started</span><small>Run your first client and server</small><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a></li>
+<li><a href="docs/client.html"><span>HTTP client</span><small>Requests, headers and sessions</small><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a></li>
+<li><a href="docs/transfers.html"><span>Forms and files</span><small>Raw bytes and resumable downloads</small><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a></li>
+<li><a href="docs/server.html"><span>Direct HTTP/1 server</span><small>Stream uploads and replies</small><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a></li>
+<li><a href="docs/concurrent.html"><span>Concurrent servers</span><small>Mutual TLS and graceful shutdown</small><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a></li>
+<li><a href="docs/content.html"><span>Content and logs</span><small>Ranges, compression and events</small><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a></li>
+<li><a href="docs/websockets.html"><span>WebSockets</span><small>Subprotocols and socket handoff</small><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a></li></ul>
+ </section>
+</main>
+<footer><div class="wrap">
+ <div class="wordmark"><a href="../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a><span>HTTP</span></div>
+ <div class="links"><a href="../">Vela 0.6.0-dev</a><a href="docs/">HTTP docs</a><a href="../docs/">Language</a><a href="https://github.com/xcrap/vela/tree/main/packages/vela-http">GitHub <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a><a href="#top" aria-label="Back to top"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21V3m-7 7 7-7 7 7"/></svg></a></div>
+</div></footer>
+<div role="status" id="notice"></div>
+</body></html>

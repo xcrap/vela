@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Benchmark data — Vela documentation</title>
+<meta name="description" content="Elapsed time and application CPU data from two Vela benchmark runs."><meta name="theme-color" content="#ff581d">
+<link rel="canonical" href="https://xcrap.github.io/vela/docs/measurements.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/measurements.html">
+<meta property="og:title" content="Benchmark data — Vela documentation"><meta property="og:description" content="Elapsed time and application CPU data from two Vela benchmark runs.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/vela-card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/vela-card.png">
+<link rel="icon" href="../assets/flame.svg"><link rel="stylesheet" href="../assets/docs.css">
+<script defer src="../assets/docs.js"></script></head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header><div class="wrap"><a class="logo" href="../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a><a href="./" class="docs">Docs</a>
+<nav aria-label="Main"><a href="../#examples">Examples</a><a href="../#benchmarks">Benchmarks</a><a href="https://github.com/xcrap/vela">GitHub ↗</a></nav></div></header>
+<div class="mobile"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="language.html">Language guide</option><option value="projects.html">Projects and packages</option><option value="bytes.html">Owned buffers</option><option value="vectors.html">Vectors</option><option value="typed-results.html">Typed results</option><option value="callbacks.html">Callbacks</option><option value="network.html">Networking</option><option value="async.html">Async I/O</option><option value="jobs.html">Background jobs</option><option value="native.html">Native adapters</option><option value="linux.html">Linux ARM64</option><option value="tooling.html">Compiler tools</option><option value="bootstrap.html">Bootstrap</option><option value="roadmap.html">Roadmap</option><option value="measurements.html" selected>Benchmark data</option></select></div>
+<div class="wrap layout">
+<nav class="rail" aria-label="Documentation"><p>Essentials</p><a href="./">Get started</a>
+<a href="language.html">Language guide</a>
+<a href="projects.html">Projects and packages</a>
+<p>Language</p><a href="bytes.html">Owned buffers</a>
+<a href="vectors.html">Vectors</a>
+<a href="typed-results.html">Typed results</a>
+<a href="callbacks.html">Callbacks</a>
+<p>Runtime</p><a href="network.html">Networking</a>
+<a href="async.html">Async I/O</a>
+<a href="jobs.html">Background jobs</a>
+<a href="native.html">Native adapters</a>
+<a href="linux.html">Linux ARM64</a>
+<p>Project</p><a href="tooling.html">Compiler tools</a>
+<a href="bootstrap.html">Bootstrap</a>
+<a href="roadmap.html">Roadmap</a>
+<a href="measurements.html" aria-current="page">Benchmark data</a></nav>
+<main id="content"><p class="eyebrow">Vela / 0.6.0-dev</p><h1>Benchmark data</h1>
+<p>These are the medians behind the <a href="../#benchmarks">interactive charts</a> for Vela 0.6.0-dev on Apple M4 Pro, macOS 27.2.1, with Blood 0.0.24 and Rust 1.98.1. All times are in milliseconds. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.6-parallel/README.md">full 0.6.0-dev report</a> includes the other suites and raw data.</p>
+ <h2 id="elapsed"><a href="#elapsed">Elapsed time</a></h2><p>All 41 checksums matched on both runs. Vela had the lowest elapsed time on 36 workloads in the first run and 37 in the repeat, with 36 in common. Across <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.6-parallel/README.md#four-complete-passes">all four passes</a>, 36 workloads led every time. The table shows the first two passes. Each cell is the median of six process medians, with five calls per process. Startup, compilation and input preparation are excluded.</p><p>Some workloads call native libraries. In <code>vec_index_write</code>, Vela removes overwritten stores and performs only the last 4,096 of four million writes.</p>
+ <a class="getCsv" href="elapsed-ms.csv" download>Download CSV ↓</a><div class="table" tabindex="0"><table><thead><tr><th>Workload</th><th>Run</th><th>Vela</th><th>Blood</th><th>Rust</th></tr></thead><tbody><tr><td>vec_sum_i64</td><td>1</td><td>0.3005835</td><td>0.4684795</td><td>0.4144165</td></tr>
+<tr><td>vec_sum_i64</td><td>2</td><td>0.2863125</td><td>0.383979</td><td>0.370229</td></tr>
+<tr><td>bytes_eq</td><td>1</td><td>0.1757915</td><td>0.2015415</td><td>0.1885625</td></tr>
+<tr><td>bytes_eq</td><td>2</td><td>0.1422495</td><td>0.1465005</td><td>0.148146</td></tr>
+<tr><td>str_split_lines</td><td>1</td><td>0.2845</td><td>0.943375</td><td>0.9633125</td></tr>
+<tr><td>str_split_lines</td><td>2</td><td>0.284854</td><td>0.837083</td><td>0.8283125</td></tr>
+<tr><td>u64_to_str</td><td>1</td><td>13.1459795</td><td>21.507</td><td>29.154687</td></tr>
+<tr><td>u64_to_str</td><td>2</td><td>11.51625</td><td>19.4773335</td><td>26.2184795</td></tr>
+<tr><td>str_to_u64</td><td>1</td><td>0.6524585</td><td>1.038521</td><td>2.371646</td></tr>
+<tr><td>str_to_u64</td><td>2</td><td>0.608625</td><td>0.9695005</td><td>2.2898955</td></tr>
+<tr><td>hex_encode</td><td>1</td><td>0.098521</td><td>0.135104</td><td>0.1655625</td></tr>
+<tr><td>hex_encode</td><td>2</td><td>0.095917</td><td>0.134396</td><td>0.138687</td></tr>
+<tr><td>hex_decode</td><td>1</td><td>0.2179795</td><td>0.289521</td><td>0.920458</td></tr>
+<tr><td>hex_decode</td><td>2</td><td>0.2154165</td><td>0.286541</td><td>0.898937</td></tr>
+<tr><td>json_parse</td><td>1</td><td>1.2705205</td><td>2.2555835</td><td>8.1811875</td></tr>
+<tr><td>json_parse</td><td>2</td><td>1.1866045</td><td>1.880208</td><td>6.663271</td></tr>
+<tr><td>blake3_16mb</td><td>1</td><td>7.4411875</td><td>5.076729</td><td>7.4712085</td></tr>
+<tr><td>blake3_16mb</td><td>2</td><td>7.13975</td><td>4.848208</td><td>7.165583</td></tr>
+<tr><td>arena_alloc_20k</td><td>1</td><td>0.3256465</td><td>0.335563</td><td>0.3620625</td></tr>
+<tr><td>arena_alloc_20k</td><td>2</td><td>0.3163125</td><td>0.3316665</td><td>0.348854</td></tr>
+<tr><td>interner_100k</td><td>1</td><td>0.708375</td><td>0.828</td><td>2.7411455</td></tr>
+<tr><td>interner_100k</td><td>2</td><td>0.678729</td><td>0.806125</td><td>2.5691875</td></tr>
+<tr><td>bitset_and</td><td>1</td><td>0.021687</td><td>0.054896</td><td>0.0477915</td></tr>
+<tr><td>bitset_and</td><td>2</td><td>0.0224375</td><td>0.0542295</td><td>0.046813</td></tr>
+<tr><td>map_u64_lookup</td><td>1</td><td>0.0676665</td><td>0.3574585</td><td>0.480563</td></tr>
+<tr><td>map_u64_lookup</td><td>2</td><td>0.066896</td><td>0.356229</td><td>0.4406255</td></tr>
+<tr><td>map_str_insert</td><td>1</td><td>2.5928335</td><td>2.5892915</td><td>4.5010835</td></tr>
+<tr><td>map_str_insert</td><td>2</td><td>2.227937</td><td>2.4178125</td><td>4.041208</td></tr>
+<tr><td>diff_10k</td><td>1</td><td>1.1260835</td><td>2.485792</td><td>2.2706875</td></tr>
+<tr><td>diff_10k</td><td>2</td><td>1.0298335</td><td>2.2295205</td><td>1.9250835</td></tr>
+<tr><td>str_push</td><td>1</td><td>0.0755835</td><td>0.6305415</td><td>0.4192915</td></tr>
+<tr><td>str_push</td><td>2</td><td>0.072729</td><td>0.6334375</td><td>0.389833</td></tr>
+<tr><td>map_count_words</td><td>1</td><td>6.3615</td><td>8.0955</td><td>9.18675</td></tr>
+<tr><td>map_count_words</td><td>2</td><td>5.636125</td><td>7.076167</td><td>8.1701455</td></tr>
+<tr><td>vec_sort_str</td><td>1</td><td>0.9374165</td><td>2.191396</td><td>2.0651245</td></tr>
+<tr><td>vec_sort_str</td><td>2</td><td>0.894771</td><td>2.114708</td><td>2.066958</td></tr>
+<tr><td>str_join</td><td>1</td><td>12.879979</td><td>13.91875</td><td>17.0975205</td></tr>
+<tr><td>str_join</td><td>2</td><td>12.2444585</td><td>12.7428335</td><td>15.966979</td></tr>
+<tr><td>vec_sort_u64</td><td>1</td><td>0.64225</td><td>0.742729</td><td>2.0815835</td></tr>
+<tr><td>vec_sort_u64</td><td>2</td><td>0.61325</td><td>0.708062</td><td>1.962021</td></tr>
+<tr><td>bytes_push</td><td>1</td><td>0.1382295</td><td>1.1219995</td><td>1.382958</td></tr>
+<tr><td>bytes_push</td><td>2</td><td>0.1250835</td><td>1.5327915</td><td>1.3475205</td></tr>
+<tr><td>map_insert_u64</td><td>1</td><td>11.7132915</td><td>18.50125</td><td>51.4349165</td></tr>
+<tr><td>map_insert_u64</td><td>2</td><td>10.2792295</td><td>15.9019995</td><td>47.167042</td></tr>
+<tr><td>vec_index_write</td><td>1</td><td>0.001625</td><td>1.1191665</td><td>1.003646</td></tr>
+<tr><td>vec_index_write</td><td>2</td><td>0.001458</td><td>1.108959</td><td>0.9922915</td></tr>
+<tr><td>vec_push_pop</td><td>1</td><td>0.919521</td><td>3.606354</td><td>5.5186665</td></tr>
+<tr><td>vec_push_pop</td><td>2</td><td>0.618771</td><td>2.594583</td><td>4.3117085</td></tr>
+<tr><td>vec_push</td><td>1</td><td>0.272479</td><td>2.065104</td><td>3.8638335</td></tr>
+<tr><td>vec_push</td><td>2</td><td>0.259458</td><td>1.4762085</td><td>3.278312</td></tr>
+<tr><td>heapsort</td><td>1</td><td>71.486896</td><td>81.5933755</td><td>82.161479</td></tr>
+<tr><td>heapsort</td><td>2</td><td>50.311167</td><td>56.4564375</td><td>55.2918955</td></tr>
+<tr><td>nbody</td><td>1</td><td>43.65325</td><td>75.2906245</td><td>41.699229</td></tr>
+<tr><td>nbody</td><td>2</td><td>40.455458</td><td>69.8982085</td><td>39.7765</td></tr>
+<tr><td>particles</td><td>1</td><td>23.1464795</td><td>102.216979</td><td>55.663</td></tr>
+<tr><td>particles</td><td>2</td><td>22.190625</td><td>97.4903125</td><td>52.321646</td></tr>
+<tr><td>hashmap</td><td>1</td><td>3.58675</td><td>4.6220835</td><td>4.5050415</td></tr>
+<tr><td>hashmap</td><td>2</td><td>3.0206875</td><td>3.2988545</td><td>3.3864165</td></tr>
+<tr><td>ast_enum_fold</td><td>1</td><td>2.887104</td><td>3.093917</td><td>3.0567085</td></tr>
+<tr><td>ast_enum_fold</td><td>2</td><td>2.520167</td><td>2.985562</td><td>2.958604</td></tr>
+<tr><td>closure_hof_chain</td><td>1</td><td>0.504</td><td>0.759479</td><td>0.7651665</td></tr>
+<tr><td>closure_hof_chain</td><td>2</td><td>0.512021</td><td>0.7653955</td><td>0.763125</td></tr>
+<tr><td>fails_propagate</td><td>1</td><td>1.3912705</td><td>1.9932915</td><td>2.237375</td></tr>
+<tr><td>fails_propagate</td><td>2</td><td>1.3954165</td><td>1.983729</td><td>2.2225</td></tr>
+<tr><td>service_dispatch</td><td>1</td><td>6.2533335</td><td>6.235542</td><td>6.2511245</td></tr>
+<tr><td>service_dispatch</td><td>2</td><td>6.0502705</td><td>6.043979</td><td>6.0544795</td></tr>
+<tr><td>alloc_churn_mixed</td><td>1</td><td>15.262792</td><td>18.4374585</td><td>22.127625</td></tr>
+<tr><td>alloc_churn_mixed</td><td>2</td><td>14.9039585</td><td>18.0810835</td><td>21.5810415</td></tr>
+<tr><td>nested_map_vec_mut</td><td>1</td><td>4.5570835</td><td>5.3421875</td><td>5.152021</td></tr>
+<tr><td>nested_map_vec_mut</td><td>2</td><td>4.1251875</td><td>4.7600625</td><td>4.7621455</td></tr>
+<tr><td>bytes_find_any</td><td>1</td><td>9.008375</td><td>34.0837915</td><td>9.9292295</td></tr>
+<tr><td>bytes_find_any</td><td>2</td><td>8.6599165</td><td>32.8708965</td><td>9.6204585</td></tr>
+<tr><td>utf8_validate_16mb</td><td>1</td><td>0.785042</td><td>0.9494165</td><td>1.3525205</td></tr>
+<tr><td>utf8_validate_16mb</td><td>2</td><td>0.680229</td><td>0.8673335</td><td>1.2162295</td></tr>
+<tr><td>f64_parse_and_fmt</td><td>1</td><td>3.3900835</td><td>3.499396</td><td>4.6896665</td></tr>
+<tr><td>f64_parse_and_fmt</td><td>2</td><td>2.8970625</td><td>3.1375415</td><td>3.8750835</td></tr>
+<tr><td>wire_varint_codec</td><td>1</td><td>9.8760625</td><td>10.3355835</td><td>12.657854</td></tr>
+<tr><td>wire_varint_codec</td><td>2</td><td>6.9182295</td><td>8.1865205</td><td>9.2872915</td></tr>
+<tr><td>zstd_decompress</td><td>1</td><td>4.844167</td><td>4.138104</td><td>4.5823335</td></tr>
+<tr><td>zstd_decompress</td><td>2</td><td>2.9582085</td><td>2.453521</td><td>2.9488125</td></tr>
+<tr><td>sha256_16mb</td><td>1</td><td>6.702313</td><td>7.9351875</td><td>7.5496455</td></tr>
+<tr><td>sha256_16mb</td><td>2</td><td>5.4125835</td><td>6.360917</td><td>6.331521</td></tr></tbody></table></div>
+ <h2 id="cpu"><a href="#cpu">Application CPU time</a></h2><p>Vela met the win criteria in 14 of 20 comparisons in both runs. The other six were inconclusive in at least one run. These measurements include startup, computation, I/O and exit. A win requires a median reduction of at least 3% and a significant paired sign test over 30 rounds after correction for multiple comparisons.</p>
+ <a class="getCsv" href="application-cpu-ms.csv" download>Download CSV ↓</a><div class="table" tabindex="0"><table><thead><tr><th>Application</th><th>Run</th><th>Vela</th><th>Blood</th><th>Rust</th><th>vs Blood</th><th>vs Rust</th></tr></thead><tbody><tr><td>textstat</td><td>1</td><td>3.160</td><td>4.666</td><td>7.205</td><td>win</td><td>win</td></tr>
+<tr><td>ledger</td><td>1</td><td>3.861</td><td>4.371</td><td>4.322</td><td>win</td><td>win</td></tr>
+<tr><td>manifest</td><td>1</td><td>2.624</td><td>3.244</td><td>3.341</td><td>win</td><td>win</td></tr>
+<tr><td>balance</td><td>1</td><td>10.079</td><td>10.246</td><td>10.531</td><td>inconclusive</td><td>inconclusive</td></tr>
+<tr><td>tokens</td><td>1</td><td>3.164</td><td>3.183</td><td>3.376</td><td>inconclusive</td><td>inconclusive</td></tr>
+<tr><td>expenses</td><td>1</td><td>10.877</td><td>11.417</td><td>11.372</td><td>win</td><td>win</td></tr>
+<tr><td>http</td><td>1</td><td>7.114</td><td>7.297</td><td>7.577</td><td>inconclusive</td><td>inconclusive</td></tr>
+<tr><td>http-patch</td><td>1</td><td>5.976</td><td>6.444</td><td>6.393</td><td>win</td><td>win</td></tr>
+<tr><td>tcp</td><td>1</td><td>2.266</td><td>2.816</td><td>2.656</td><td>win</td><td>win</td></tr>
+<tr><td>fanout</td><td>1</td><td>4.785</td><td>7.061</td><td>5.771</td><td>win</td><td>win</td></tr>
+<tr><td>textstat</td><td>2</td><td>2.548</td><td>3.939</td><td>6.255</td><td>win</td><td>win</td></tr>
+<tr><td>ledger</td><td>2</td><td>3.358</td><td>3.921</td><td>3.962</td><td>win</td><td>win</td></tr>
+<tr><td>manifest</td><td>2</td><td>2.187</td><td>2.676</td><td>2.818</td><td>win</td><td>win</td></tr>
+<tr><td>balance</td><td>2</td><td>8.309</td><td>8.790</td><td>8.713</td><td>win</td><td>win</td></tr>
+<tr><td>tokens</td><td>2</td><td>1.643</td><td>1.848</td><td>2.014</td><td>inconclusive</td><td>win</td></tr>
+<tr><td>expenses</td><td>2</td><td>9.296</td><td>9.726</td><td>9.964</td><td>win</td><td>win</td></tr>
+<tr><td>http</td><td>2</td><td>5.595</td><td>5.954</td><td>5.954</td><td>win</td><td>win</td></tr>
+<tr><td>http-patch</td><td>2</td><td>5.883</td><td>6.249</td><td>6.368</td><td>win</td><td>win</td></tr>
+<tr><td>tcp</td><td>2</td><td>2.048</td><td>2.487</td><td>2.384</td><td>win</td><td>win</td></tr>
+<tr><td>fanout</td><td>2</td><td>4.564</td><td>6.729</td><td>5.622</td><td>win</td><td>win</td></tr></tbody></table></div>
+ <p>A <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.6-parallel/integrated/README.md">separate run with the updated HTTP and Web packages</a> recorded 15 of 20 application wins in both passes. The charts and downloads above use the original comparison.</p>
+<nav class="turn" aria-label="Adjacent guides"><a href="roadmap.html">← Roadmap</a><a href="../">Vela home →</a></nav></main>
+<aside><p>On this page</p><a href="#elapsed">Elapsed time</a>
+<a href="#cpu">Application CPU time</a>
+<a class="source" href="../#benchmarks">Interactive charts</a></aside>
+</div></body></html>

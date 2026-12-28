@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Private S3-compatible file storage — Vela Web documentation</title>
+<meta name="description" content="Upload and retrieve private files with the S3-compatible storage adapter."><meta name="theme-color" content="#ff581d">
+<link rel="canonical" href="https://xcrap.github.io/vela/web/docs/cloud.html"><meta property="og:url" content="https://xcrap.github.io/vela/web/docs/cloud.html">
+<meta property="og:title" content="Private S3-compatible file storage — Vela Web documentation"><meta property="og:description" content="Upload and retrieve private files with the S3-compatible storage adapter.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/web/card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/web/card.png">
+<link rel="icon" href="../../assets/flame.svg"><link rel="stylesheet" href="../../assets/docs.css">
+<link rel="stylesheet" href="guides.css">
+<script defer src="../../assets/docs.js"></script><script defer src="find.js"></script></head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header><div class="wrap"><a class="logo" href="../../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a><a href="./" class="docs">Web docs</a>
+<nav aria-label="Main"><a href="../">Vela Web</a><a href="../../docs/">Language docs</a><a href="https://github.com/xcrap/vela/tree/main/packages/vela-web">GitHub ↗</a></nav>
+<button type="button" class="find" aria-label="Search Web docs" aria-keyshortcuts="/" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><span>Search</span><kbd>/</kbd></button>
+</div></header>
+<nav class="mobile" aria-label="Guides"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="portable.html">Portable Web</option><option value="commands.html">Web CLI</option><option value="development.html">Application setup</option><option value="tooling.html">Resources and clients</option><option value="providers.html">Provider updates</option><option value="http.html">HTTP and views</option><option value="database.html">Models and databases</option><option value="auth.html">Accounts and sessions</option><option value="teams.html">Teams starter</option><option value="frontend.html">Inertia and SSR</option><option value="services.html">Jobs and workflows</option><option value="cloud.html" selected>Cloud storage</option><option value="utilities.html">Dates and strings</option><option value="testing.html">Testing and CI</option><option value="logging.html">Logging</option><option value="deployment.html">Deployment</option><option value="snapshots.html">SQLite recovery</option><option value="coverage.html">Platform support</option><option value="../">Vela Web homepage</option><option value="../../docs/">Language docs</option></select></nav>
+<div class="wrap layout">
+<nav class="rail" aria-label="Documentation"><p>Essentials</p><a href="./">Get started</a>
+<a href="portable.html">Portable Web</a>
+<a href="commands.html">Web CLI</a>
+<p>Application</p><a href="development.html">Application setup</a>
+<a href="tooling.html">Resources and clients</a>
+<a href="providers.html">Provider updates</a>
+<a href="http.html">HTTP and views</a>
+<a href="database.html">Models and databases</a>
+<a href="auth.html">Accounts and sessions</a>
+<a href="teams.html">Teams starter</a>
+<a href="frontend.html">Inertia and SSR</a>
+<p>Services</p><a href="services.html">Jobs and workflows</a>
+<a href="cloud.html" aria-current="page">Cloud storage</a>
+<a href="utilities.html">Dates and strings</a>
+<p>Operations</p><a href="testing.html">Testing and CI</a>
+<a href="logging.html">Logging</a>
+<a href="deployment.html">Deployment</a>
+<a href="snapshots.html">SQLite recovery</a>
+<a href="coverage.html">Platform support</a></nav>
+<main id="content"><p class="eyebrow"><a href="../">Vela Web</a> / 0.6.0-dev</p><h1>Private S3-compatible file storage</h1>
+<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/cloud.vel">cloud module</a> supports private objects and multipart uploads with a path-style S3 API. Configure a pre-existing bucket, keep it private and grant the app only the permissions it needs. Each request is synchronous and signed with AWS Signature Version 4 by the system libcurl. Single-request object reads and writes are limited to 2 MiB. Multipart writes accept up to 8 MiB per part.</p>
+<p>Set these variables in the server process environment. The adapter does not search local credential files or contact a metadata service.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Variable</th>
+<th scope="col">Value</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>VELA_S3_ENDPOINT</code></td>
+<td>HTTPS origin with no trailing slash, for example <code>https://s3.us-east-1.amazonaws.com</code></td>
+</tr>
+<tr>
+<td><code>VELA_S3_REGION</code></td>
+<td>Signing region, for example <code>us-east-1</code></td>
+</tr>
+<tr>
+<td><code>VELA_S3_BUCKET</code></td>
+<td>Existing bucket name</td>
+</tr>
+<tr>
+<td><code>VELA_S3_ACCESS_KEY</code>, <code>VELA_S3_SECRET_KEY</code></td>
+<td>Explicit credentials supplied by your secret manager</td>
+</tr>
+<tr>
+<td><code>VELA_S3_SESSION_TOKEN</code></td>
+<td>Security token when using temporary credentials</td>
+</tr>
+</tbody></table></div>
+<p>Use the correct regional endpoint. Redirects and HTTP proxies are disabled. The adapter verifies the HTTPS peer and hostname, permits 1.5 seconds to connect and allows 4 seconds for a single-object operation or 30 seconds for an individual multipart operation. Only <code>VELA_ENV=testing</code> permits plain HTTP, restricted to an explicit <code>http://127.0.0.1:PORT</code> endpoint.</p>
+<h2 id="application-code" tabindex="-1"><a href="#application-code">Application code</a></h2>
+<p>Choose the object key after checking authorization. A key may have up to 1,024 ASCII characters. Separate nonempty path segments with slashes. Use letters, digits, dot, underscore, hyphen or tilde. A segment cannot be <code>.</code> or <code>..</code>. Never use the original upload filename as the storage key. Saving to an existing key replaces its contents.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> cloud
+<span class="keyword">import</span> web
+
+<span class="keyword">fn</span> <span class="call">storeReport</span>(ownerId: string, report: string) -&gt; Result {
+    <span class="keyword">return</span> cloud.<span class="call">put</span>(<span class="string">&quot;reports/&quot;</span> + ownerId + <span class="string">&quot;/latest.txt&quot;</span>, report)
+}
+
+<span class="keyword">fn</span> <span class="call">readReport</span>(ownerId: string) -&gt; web.Response {
+    <span class="keyword">return</span> cloud.<span class="call">download</span>(<span class="string">&quot;reports/&quot;</span> + ownerId + <span class="string">&quot;/latest.txt&quot;</span>)
+}</code></pre></div>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Call</th>
+<th scope="col">Successful result</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>put(key, text)</code>, <code>putBytes(key, bytes)</code></td>
+<td>Stored key</td>
+</tr>
+<tr>
+<td><code>save(key, field)</code></td>
+<td>Stored key for a multipart file in the current request</td>
+</tr>
+<tr>
+<td><code>get(key)</code></td>
+<td>UTF-8 text without NUL bytes</td>
+</tr>
+<tr>
+<td><code>fetch(key, mut buffer)</code></td>
+<td>Number of bytes copied, as text. A short buffer is left unchanged.</td>
+</tr>
+<tr>
+<td><code>exists(key)</code></td>
+<td>Text <code>true</code> for HTTP 200 or <code>false</code> for HTTP 404. Access denied is an error.</td>
+</tr>
+<tr>
+<td><code>delete(key)</code></td>
+<td>Key accepted for deletion</td>
+</tr>
+<tr>
+<td><code>download(key)</code></td>
+<td>A binary attachment response, 404 for a missing object or 502 for other storage failures</td>
+</tr>
+</tbody></table></div>
+<p>Except for <code>download</code>, these operations return a Vela <code>Result</code>. Propagate errors using <code>?</code> or inspect <code>.ok</code>. The module has no public URL, ACL, bucket management or credential refresh API.</p>
+<h2 id="upload-a-large-object-in-parts" tabindex="-1"><a href="#upload-a-large-object-in-parts">Upload a large object in parts</a></h2>
+<p>Use the <a href="https://docs.aws.amazon.com/AmazonS3/latest/API/API_CreateMultipartUpload.html">multipart upload API</a> when a complete object would exceed the single-write limit. A job or command can produce one bounded buffer at a time. This API works with S3 object parts. Browser form uploads through <code>cloud.save</code> still have the incoming HTTP size limit.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Operation</th>
+<th scope="col">Successful <code>Result.value</code></th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>cloud.initiate(key)</code></td>
+<td>An opaque upload ID. Save the original ID with the authorized key and owner.</td>
+</tr>
+<tr>
+<td><code>cloud.putPart(key, upload, number, bytes)</code></td>
+<td>A JSON receipt containing the part number, byte count and quoted provider ETag.</td>
+</tr>
+<tr>
+<td><code>cloud.complete(key, upload, receipts)</code></td>
+<td>The object key after S3 confirms assembly. Supply an ordered JSON array of receipts.</td>
+</tr>
+<tr>
+<td><code>cloud.abortUpload(key, upload)</code></td>
+<td>The object key after S3 acknowledges cancellation.</td>
+</tr>
+</tbody></table></div>
+<p>The following helper finishes a two-part upload. Pass a prior <code>cloud.initiate(key)?</code> result as <code>upload</code>. The first buffer must contain 5–8 MiB. The last can contain one byte through 8 MiB.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> cloud
+
+<span class="keyword">fn</span> <span class="call">finishArchive</span>(key: string, upload: string, first: u8[], last: u8[]) -&gt; Result {
+    a = cloud.<span class="call">putPart</span>(key, upload, <span class="number">1</span>, first)?
+    b = cloud.<span class="call">putPart</span>(key, upload, <span class="number">2</span>, last)?
+    <span class="keyword">return</span> cloud.<span class="call">complete</span>(key, upload, <span class="string">&quot;[&quot;</span> + a + <span class="string">&quot;,&quot;</span> + b + <span class="string">&quot;]&quot;</span>)
+}</code></pre></div>
+<p>For longer transfers, persist each receipt after uploading the part. Keep the ID and receipts in trusted application storage. Authorize every retry, completion and cancellation against the stored owner. Resending a <a href="https://docs.aws.amazon.com/AmazonS3/latest/API/API_UploadPart.html">part number</a> replaces that part. Retain the latest receipt for each number. This adapter accepts consecutive numbers from 1 through 10,000, a manifest up to 4 MiB and <a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html">at least 5 MiB for each nonfinal part</a>. The adapter accepts quoted ASCII ETags from the S3 response. Treat them as opaque.</p>
+<p><a href="https://docs.aws.amazon.com/AmazonS3/latest/API/API_CompleteMultipartUpload.html">Completion</a> can return an error document even with HTTP 200. Vela checks the XML result type, bucket, key and ETag. Initiation and completion accept flat UTF-8 XML up to 128 KiB. DTDs, external entities, nested results and duplicate fields are rejected. The adapter verifies the response without following redirects.</p>
+<p>S3 may take longer than the adapter deadline to finalize an upload. A timeout can leave the outcome unknown. Check the provider before retrying or canceling. For abandoned uploads, stop sending parts and <a href="https://docs.aws.amazon.com/AmazonS3/latest/API/API_AbortMultipartUpload.html">abort the upload</a>. Configure a bucket lifecycle rule to clean up incomplete uploads if the job is interrupted. The module does not automatically retry transfers or list previously uploaded parts.</p>
+<p><code>cloud.exists</code> and <code>cloud.delete</code> work with completed large objects. <code>cloud.get</code>, <code>cloud.fetch</code> and <code>cloud.download</code> retain the 2 MiB read limit. Serve larger downloads through an authorized application with streaming or range support.</p>
+<h2 id="tests" tabindex="-1"><a href="#tests">Tests</a></h2>
+<p>Run <code>python3 packages/vela-web/test_cloud.py -v</code> from the repository root. The test starts an isolated loopback endpoint with synthetic credentials and checks signed methods and query strings, part contents, completion XML, cancellation, provider failures, redirect refusal and size limits. It requires no cloud account.</p>
+
+<nav class="turn" aria-label="Adjacent guides"><a href="services.html">← Jobs and workflows</a><a href="utilities.html">Dates and strings →</a></nav></main>
+<aside><p>On this page</p><a href="#application-code">Application code</a>
+<a href="#upload-a-large-object-in-parts">Upload a large object in parts</a>
+<a href="#tests">Tests</a>
+<a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-web/docs/cloud.md">View on GitHub ↗</a></aside>
+</div>
+<dialog aria-labelledby="finder-label" closedby="any">
+<form method="dialog"><label for="query" id="finder-label">Search Web docs</label><button>Close</button></form>
+<input id="query" type="search" autocomplete="off" placeholder="Search guides, commands and examples" autofocus>
+<p id="summary" role="status"></p><ul id="results"></ul>
+</dialog>
+</body></html>
