@@ -2,6 +2,8 @@
 
 Vela can build and run on GNU/Linux AArch64. An Apple Silicon host can also cross-compile executables for the same target. This backend is experimental. Linux x86-64 and musl are outside its scope.
 
+For a static executable without libc, see [Freestanding Linux ARM64](freestanding.md). The remaining instructions cover hosted builds.
+
 ## On a Linux host
 
 Start with a current Rust compiler, GCC (`cc`), glibc development headers and GNU binutils. The [Linux launcher](../tools/linux/driver.sh) builds the assembler scanner and Rust driver in `.build/vela-linux` on first use. The C runtime compiles with each program. Use Python 3.9 or later for Web, testing, [scanner bootstrap](bootstrap.md) and agent tools. The networking runtime uses system sockets directly.

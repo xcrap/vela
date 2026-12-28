@@ -89,13 +89,13 @@ impl Ctx<'_> {
             }
             let start = self.regs;
             self.regs += rec.fields.len();
-            for (i, ((marker, arg), field)) in args.iter().zip(&rec.fields).enumerate() {
+            for (i, ((marker, arg), field)) in args.iter().zip(rec.fields).enumerate() {
                 if *marker {
                     return err(arg.0, "borrow_mode", "struct fields take values");
                 }
                 let fresh = self.regs;
                 let value = self.value(arg, field.ty.clone())?;
-                if matches!(field.ty, Ty::Str | Ty::Blob) {
+                if rec.layout.tracked(i) {
                     self.code.push(Copy(start + i, value))
                 } else {
                     self.assign(start + i, value, fresh)
@@ -224,7 +224,7 @@ impl Ctx<'_> {
                 }
             } else {
                 let v = self.value(e, param.ty.clone())?;
-                words.extend(self.flatten(&param.ty, v));
+                words.extend(layout::of(&param.ty, self.records).parts(v));
             }
         }
         // A trusted adapter follows the same word and ownership rules as
@@ -234,7 +234,8 @@ impl Ctx<'_> {
                 return Ok(Some((f.ret.clone(), v)));
             }
         }
-        let n = width(&f.ret, self.records);
+        let shape = layout::of(&f.ret, self.records);
+        let n = shape.words;
         let start = self.regs;
         self.regs += n;
         if let Some((target, _, environment)) = &indirect {
@@ -256,7 +257,7 @@ impl Ctx<'_> {
             }
         }
         for i in 0..n {
-            if self.is_managed(&f.ret, i) {
+            if shape.tracked(i) {
                 self.temps.push(Reg(start + i))
             }
         }

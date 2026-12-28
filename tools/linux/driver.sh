@@ -1,5 +1,5 @@
 #!/bin/sh
-# Native AArch64 GNU/Linux driver. The C runtime is linked into each executable.
+# Native AArch64 GNU/Linux driver. Hosted programs use the C runtime.
 set -eu
 root=$1
 shift
@@ -11,16 +11,20 @@ for source in "$src"/*.rs "$src"/*/*.rs "$src"/*.s "$src"/vela.h "$src"/runtime/
     if [ ! -x "$driver" ] || [ "$source" -nt "$driver" ]; then
         stage=$(mktemp -d "$build/linux.XXXXXXXX")
         trap 'rm -rf "$stage"' EXIT
+        # Changes made during compilation must invalidate the next invocation.
+        touch "$stage/started"
         cc -x assembler-with-cpp -D_vela_scan_word=vela_scan_word -D_vela_scan_trivia=vela_scan_trivia \
             -c "$src/scan.s" -o "$stage/scan.o"
         rustc --edition 2021 -O -C "link-arg=$stage/scan.o" -C link-arg=-Wl,-z,noexecstack \
             "$src/main.rs" -o "$stage/driver"
+        touch -r "$stage/started" "$stage/driver"
         mv "$stage/driver" "$driver"
         rm -rf "$stage"
         trap - EXIT
         break
     fi
 done
+. "$root/packages/vela/bootstrap/select.sh"
 case "${1-}" in
     bootstrap)
         [ "$#" -eq 1 ] || { echo "usage: ./vela bootstrap" >&2; exit 1; }
@@ -28,7 +32,7 @@ case "${1-}" in
         ;;
     test)
         echo "Linux ARM64 integration tests"
-        for test in network workers reactor jobs; do
+        for test in freestanding network workers reactor jobs; do
             path=$root/packages/vela/tests/$test.py
             if [ -f "$path" ]; then python3 "$path"; fi
         done

@@ -1,0 +1,58 @@
+"""Cross-check ownership masks and ABI eligibility through both compilers."""
+import json
+import subprocess
+
+
+def records():
+    # Visit every reference mask up to eight words. Both the inactive
+    # payload and the extra ninth error word must receive correct cleanup.
+    for width in range(1, 9):
+        for mask in range(1 << width):
+            tag = f"R{width}_{mask}"
+            fields = []
+            for i in range(width):
+                choices = ("string", "Blob") if mask & (1 << i) else ("bool", "u64", "f64", "i64")
+                fields.append(f"f{i}: {choices[(i + width + mask) % len(choices)]}")
+            yield f"""struct {tag} {{ {', '.join(fields)} }}
+fn pass{tag}(item: {tag}, other: Result<{tag}>) -> Result<{tag}> {{
+    copy = item
+    if !other.ok {{ return failure(other.error) }}
+    copy = other.value
+    return success(copy)
+}}"""
+
+
+def errors():
+    yield "struct Bad { n: u64, x: u8[] }", "field_type"
+    yield "struct Bad { n: u64, n: u8[] }", "duplicate_field"
+    yield "struct Bad { n: u8[], n: bool }", "field_type"
+    yield "struct Bad { len: Result }", "reserved_field"
+    yield "struct Bad { " + ", ".join(f"x{i}: u64" for i in range(9)) + " }", "field_limit"
+    yield "struct Bad { x: u64 }\nstruct Bad { y: u8[] }", "duplicate"
+    yield "fn bad(mut n: string) {}", "parameter"
+    for ty in ("Result", "Blob", "bool", "f64", "Result<u64>"):
+        yield f"extern fn foreign(x: {ty})", "extern_type"
+    for ty in ("Result<Blob>", "Result<i64>", "u64[]", "bool", "f64"):
+        yield f"extern fn foreign() -> {ty}", "extern_type"
+
+
+def check(folder, seed, rebuilt):
+    path = folder / "layouts.vel"
+    programs = list(records())
+    path.write_text("\n".join(programs) + "\n")
+
+    def assembly(driver):
+        out = path.with_suffix(".s")
+        subprocess.run([driver, "asm", path, "-o", out], check=True)
+        return out.read_bytes()
+
+    if assembly(seed) != assembly(rebuilt):
+        raise ValueError("ownership masks or ABI widths changed generated assembly")
+    for count, (source, code) in enumerate(errors(), 1):
+        path.write_text(source + "\n")
+        rows = [subprocess.run([driver, "check", path, "--json"], capture_output=True)
+                for driver in (seed, rebuilt)]
+        if (any(row.returncode != 1 for row in rows) or rows[0].stdout != rows[1].stdout
+                or json.loads(rows[0].stdout)["code"] != code):
+            raise ValueError(f"expected matching {code} for {source}: {rows!r}")
+    print(f"Layouts matched assembly for {len(programs)} record masks and {count} diagnostics")

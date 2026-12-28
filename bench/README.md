@@ -1,6 +1,32 @@
 # Benchmarking Vela
 
-The [Vela 0.6 development results](results/v0.6-parallel/README.md) compare optimized Vela, Blood and Rust. C and PHP provide additional context. All timed comparisons use Apple Silicon macOS. [Linux ARM64](../docs/linux.md) has separate execution tests.
+The [Vela 0.6 development results](results/v0.6-parser/README.md) compare optimized Vela, Blood and Rust. C and PHP provide additional context. All timed comparisons use Apple Silicon macOS. [Linux ARM64](../docs/linux.md) has separate execution tests.
+
+## Current compiler measurements
+
+The [17-module report](results/v0.6-native/README.md) includes the previous stage 1 compiler, the current seed, checksums, two strict CPU passes, three controls with stock BLAKE3 and two final full-suite passes with the [paired NEON provider](upstream/full/blake3.md). Replay the stored results without running timers.
+
+```sh
+python3 -B bench/check_stage.py --compiler-update bench/results/v0.6-native
+```
+
+For a new paired comparison, build both stage 1 drivers first. Set `PREVIOUS` to a separate trusted checkout. Both prebuilt drivers must generate identical bytes from the current input. The focused run builds both Vela workers and rotates all 24 orders against Rust and Blood. It verifies the pinned upstream inputs in both checkouts. Run each command separately on an idle Apple Silicon machine.
+
+```sh
+./vela bootstrap
+(cd "$PREVIOUS" && ./vela bootstrap)
+python3 -B bench/compiler_stages.py --previous-stage "$PREVIOUS/.build/vela-bootstrap" --json .build/previous.json
+VELA_STAGE=1 python3 -B bench/upstream/full/focus.py --previous "$PREVIOUS" arena_alloc_20k zstd_decompress blake3_16mb --json .build/focus.json
+```
+
+## Compiler and notebook measurements
+
+The [stage 1 and worker report](results/v0.6-compiler/README.md) includes two complete 41-workload passes, paired Vela builds, strict CPU comparisons and independent compiler timings. Replay the samples with the first command. The second runs a fresh build and times the two prebuilt compilers, including process startup and output. Run it separately from other timing suites.
+
+```sh
+python3 -B bench/check_stage.py bench/results/v0.6-compiler
+python3 -B bench/compiler_stages.py --json .build/compiler-stages.json
+```
 
 ## Reproduce the comparisons
 
@@ -38,20 +64,24 @@ If both checkouts support HTML expense reports, add `--expense-html` for 40 addi
 
 For a longer diagnostic on selected apps, add `--recheck manifest fanout` and choose a separate file such as `.build/stability.json`. This runs 160 new pairs per named app, using seed 938. The [stability check](results/v0.6-performance/README.md#rechecking-apparent-slowdowns) verifies that these two apps used the same binaries as the 40-pair comparison. Always keep the ten-app results alongside the diagnostic.
 
-The [paired notebook runner](web_versions.py) uses the same server and client counts, database fixture, warm-up, batch size and response checks as the [three-language comparison](../packages/vela-web/bench/README.md). Run `python3 bench/web_versions.py /path/to/previous-checkout --json .build/web-versions.json` on macOS with both checkouts available. It measures 40 pairs each with one and four workers. These diagnostics are separate from the strict three-language verdicts.
+The [paired notebook runner](web_versions.py) uses the same server and client counts, database fixture, warm-up, batch size and response checks as the [three-language comparison](../packages/vela-web/bench/README.md). Run `python3 bench/web_versions.py /path/to/previous-checkout --json .build/web-versions.json` on macOS with both checkouts available. It measures 40 pairs each with one and four workers. To repeat with 160 extra pairs per configuration and a different seed, add `--recheck` and change the output name to `web-recheck.json`. Keep both reports together so the audit can verify matching assembly and linked worker binaries. These diagnostics are separate from the strict three-language verdicts.
 
-The [paired results](results/v0.6-parallel/README.md#paired-vela-builds) report CPU medians, faster pairs and whether the binaries were identical. To check for a change, use the same 3% margin and two-sided sign test with a threshold of 0.05 divided by ten apps. This comparison is separate from the repeated competition with Blood and Rust.
+The [paired results](results/v0.6-parser/README.md#paired-vela-builds) report CPU medians, faster pairs and whether the binaries were identical. To check for a change, use the same 3% margin and two-sided sign test with a threshold of 0.05 divided by ten apps. This comparison is separate from the repeated competition with Blood and Rust.
 
-The [concurrent networking and server update](results/v0.6-parallel/README.md) adds 160 pairs for each of Expenses and single-stream TCP, plus a separate Manifest and fanout recheck, with the same executable hashes as the first 40 pairs. To reproduce it, pass `--recheck expenses tcp --json .build/snapshot/bulk-pairs.json` instead of `--expense-html` and its output path.
+The [parser and runtime update](results/v0.6-parser/README.md) includes 160 pairs for each of Expenses and single-stream TCP, plus a separate Manifest and fanout recheck, with the same executable hashes as the first 40 pairs. To reproduce it, pass `--recheck expenses tcp --json .build/snapshot/bulk-pairs.json` instead of `--expense-html` and its output path.
+
+### Recheck close workloads
+
+After all four complete passes, run `python3 bench/elapsed_recheck.py .build/snapshot`. This [supplemental run](elapsed_recheck.py) includes every row where Vela missed a lead in at least one pass. Each language runs 30 times, with five calls per process and five repeats of every launch order. The runner compares build metadata with the original reports and checks all answers. `bench/audit.py` reproduces the selection and medians. These observations leave the four-pass result unchanged.
 
 ### Isolate elapsed-time changes in a Vela port
 
-The [port runner](port_versions.py) builds each checkout with its own compiler and adapters. Supply the two complete suite reports and the workload names in measurement order. It checks each build against its source and assembly hashes before timing. The concurrent networking update checked all seven workloads where the previous build missed a lead in at least one of four passes, plus the wire codec.
+The [port runner](port_versions.py) builds each checkout with its own compiler and adapters. Supply the two complete suite reports and the workload names in measurement order. It checks each build against its source and assembly hashes before timing. The latest update checked all four workloads where the previous build missed a lead in at least one of four passes, plus dictionary insertion and the wire codec.
 
 ```sh
 python3 bench/port_versions.py /path/to/previous-checkout \
-  bench/results/v0.6-bulk/full.json .build/snapshot/full.json \
-  utf8_validate_16mb service_dispatch nbody blake3_16mb zstd_decompress str_join bytes_eq wire_varint_codec \
+  bench/results/v0.6-throughput/full.json .build/snapshot/full.json \
+  map_str_insert service_dispatch nbody blake3_16mb zstd_decompress wire_varint_codec \
   --json .build/snapshot/paired-ports.json
 ```
 
@@ -81,22 +111,24 @@ python3 bench/bulk.py --json .build/snapshot/bulk-repeat.json
 
 ## Native library costs
 
-The [codec probe](codec_costs.py) separates time spent preparing inputs, running a native adapter and processing its output. It covers the two largest remaining library gaps in the [four passes](results/v0.6-parallel/README.md#four-complete-passes). On the same Apple Silicon setup, use a full report from this build and run the probe separately from timing suites.
+The [codec probe](codec_costs.py) separates time spent preparing inputs, running a native adapter and processing its output. It covers the two library-assisted workloads BLAKE3 and Zstandard in the [four passes](results/v0.6-parser/README.md#four-complete-passes). On the same Apple Silicon setup, use a full report from this build and run the probe separately from timing suites.
 
 ```sh
 python3 bench/test_codec_costs.py
-python3 bench/codec_costs.py --reference bench/results/v0.6-parallel/full.json --json .build/codec-costs.json
+python3 bench/codec_costs.py --reference bench/results/v0.6-parser/full.json --json .build/codec-costs.json
 ```
 
 The runner checks the source hashes, build settings and generated Vela assembly against the reference. If your toolchain differs, first generate a fresh report with `python3 bench/upstream/full/run.py --json .build/local-full.json` and use that file as the reference. [C wrappers](codec_probe.c) record wall time and process minor page faults around the existing native calls. They run in a temporary build with unchanged inputs and checksums. The first call of each process is kept separate from later calls. Instrumentation has a cost, particularly for very short phases. These observations are diagnostic and carry no performance verdict.
+
+The [BLAKE3 control](blake3-control/README.md) compares Vela with a standalone C driver using the same provider objects. The [Zstandard build](upstream/full/zstd.md) uses a private ARM64 decoder when the exact sources are available. Run `python3 -B bench/upstream/full/test_zstd.py -v` for the decoder checks. The provider appears in the full report under `environment.zstd`.
 
 ## Compare one rival
 
 For a snapshot with four full runs and all the repeated CPU suites, [head_to_head.py](head_to_head.py) rechecks the raw timings and shows one rival at a time. Use the existing CPU verdicts for decisions. The extra 3% column for elapsed time shows how many leads survive a minimum gap in every run. It has no statistical test.
 
 ```sh
-python3 bench/head_to_head.py bench/results/v0.6-parallel
-python3 bench/head_to_head.py bench/results/v0.6-parallel --rival rust
+python3 bench/head_to_head.py bench/results/v0.6-parser
+python3 bench/head_to_head.py bench/results/v0.6-parser --rival rust
 python3 bench/test_head_to_head.py
 ```
 
@@ -140,7 +172,7 @@ This command runs tests and applies the strict gate to the 26 kernel comparisons
 ## Replay a complete comparison
 
 ```sh
-python3 bench/audit.py bench/results/v0.6-parallel
+python3 bench/audit.py bench/results/v0.6-parser
 python3 bench/test_audit.py
 ```
 

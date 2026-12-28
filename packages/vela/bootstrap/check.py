@@ -1,15 +1,29 @@
-"""Cross-check the Vela scanner against the seed assembly and verify stage 1."""
+"""Cross-check the Vela scanner and parser against the seed and verify stage 1."""
 import ctypes as c
 from itertools import product
 from pathlib import Path
 import random
+import shutil
 import subprocess
 import sys
 import tempfile
 
+import expressions
+import inline_cases
+import integer_cases
+import modules
+import position_cases
+import layout_cases
+import immediate_cases
+import number_cases
+import text_cases
+import register_cases
+import schedule_cases
+import span_cases
+import quote_cases
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-SOURCE = HERE / "scanner.vel"
 
 
 class Trivia(c.Structure):
@@ -61,28 +75,49 @@ def cases():
         yield data, len(data)
 
 
-def verify(seed, rebuilt=None):
+def verify(seed, rebuilt=None, linked=None):
     with tempfile.TemporaryDirectory() as work:
         folder = Path(work)
-        assembly = folder / "first.s"
-        first = compile_asm(seed, SOURCE, assembly)
+        front = folder / "front"
+        if linked is None:
+            objects = modules.assemble(seed, front)
+        else:
+            # Verify the exact artifacts used to link this stage. Copy into
+            # scratch so the probes cannot mutate the build directory.
+            shutil.copytree(linked, front)
+            objects = [front / (module.stem + ".o") for module in modules.SOURCES]
+        assembly = folder / "front/scanner.s"
         original = scanner(HERE.parent / "src/scan.s", folder / "original.dylib")
         generated = scanner(assembly, folder / "generated.dylib")
         for count, (data, n) in enumerate(cases(), 1):
             if original(data, n) != generated(data, n):
                 raise ValueError(f"scanner disagreement at length {n} on {data[:48]!r}")
         print(f"Scanner passed {count:,} comparisons")
+        span_cases.check(folder / "generated.dylib")
+        expressions.check(folder, objects)
+        immediate_cases.check(folder, folder / "front/immediates.s")
+        position_cases.check(folder, folder / "front/position.o", seed, rebuilt)
+        inline_cases.check(folder, objects)
+        integer_cases.check(folder, folder / "front/integers.s", seed, rebuilt)
+        quote_cases.check(folder, folder / "front/quote.s", seed, rebuilt)
+        register_cases.check(folder, folder / "front/registers.o")
+        schedule_cases.check(folder, folder / "front/schedule.o")
         if not rebuilt:
             return
-        if first != compile_asm(rebuilt, SOURCE, folder / "second.s"):
-            raise ValueError("rebuilding the scanner changed its assembly")
+        layout_cases.check(folder, seed, rebuilt)
+        number_cases.check(folder, seed, rebuilt)
+        text_cases.check(folder, seed, rebuilt)
+        for source in modules.SOURCES:
+            expected = (folder / "front" / (source.stem + ".s")).read_bytes()
+            if expected != compile_asm(rebuilt, source, folder / "second.s"):
+                raise ValueError(f"rebuilding {source.name} changed its assembly")
         for name in ("examples/islands/main.vel", "apps/vela-tokens/main.vel",
                      "bench/upstream/full/vela/main.vel"):
             a = compile_asm(seed, ROOT / name, folder / "seed.s")
             b = compile_asm(rebuilt, ROOT / name, folder / "rebuilt.s")
             if a != b:
                 raise ValueError(f"different assembly for {name}")
-        print("Scanner, Islands, Tokens and the 41-workload program reproduced byte for byte")
+        print(f"{len(modules.SOURCES)} Vela modules, Islands, Tokens and the 41-workload program reproduced byte for byte")
 
 
 if __name__ == "__main__":

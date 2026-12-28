@@ -80,6 +80,30 @@ def replay_full(report):
     return leads
 
 
+def missed_leads(reports):
+    check(len(reports) == 4 and len({r["time_utc"] for r in reports}) == 4, "four distinct runs")
+    check(all(r["environment"] == reports[0]["environment"] for r in reports), "matching builds")
+    wins = set.intersection(*(replay_full(r) for r in reports))
+    return reports[0]["cases"].keys() - wins
+
+
+def replay_recheck(report, reports):
+    check(report["upstream_commit"] == REV and report["strict_pass"] is None, "elapsed recheck")
+    check(report["environment"] == reports[0]["environment"], "recheck environment")
+    check(report["orders_per_row"] == 30 and report["samples_per_process"] == 5, "recheck plan")
+    check(report["cases"].keys() == missed_leads(reports), "missed workloads")
+    orders = Counter({order: 5 for order in permutations(LANGS)})
+    for name, case in report["cases"].items():
+        check(case["checksum"] == reports[0]["cases"][name]["checksum"], f"{name} checksum")
+        samples = case["samples"]
+        check(Counter(tuple(r["order"]) for r in samples) == orders, f"{name} order")
+        for row in samples:
+            check(set(row["wall_ns"]) == set(LANGS) and min(row["wall_ns"].values()) > 0,
+                  f"{name} times")
+        times = {lang: median(r["wall_ns"][lang] for r in samples) for lang in LANGS}
+        check(times == case["median_ns"], f"{name} wall medians")
+
+
 def replay_jobs(report):
     check((report["jobs"], report["worker_limit"], report["pairs"], report["seed"]) ==
           (128, 4, 25, 44), "worker comparison plan")
@@ -194,8 +218,17 @@ def replay_bulk(first, repeat):
                       f"{key} elapsed median")
 
 
-def replay_web_versions(report, servers):
-    check(report["seed"] == 607 and report["pairs"] == 40, "web version plan")
+def replay_web_versions(report, servers, original=None):
+    seed, pairs = (607, 40) if original is None else (608, 160)
+    check(report["seed"] == seed and report["pairs"] == pairs, "web version plan")
+    if original is not None:
+        check(report["assembly_sha256"] == original["assembly_sha256"], "web recheck assembly")
+        check(report.get("binary_sha256") == original.get("binary_sha256"), "web recheck binaries")
+    if "binary_sha256" in report:
+        hashes = report["binary_sha256"]
+        check(set(hashes) == {"previous", "current"} and
+              all(len(h) == 64 and set(h) <= set("0123456789abcdef") for h in hashes.values()),
+              "web version binaries")
     check(set(report["cases"]) == {"1", "4"}, "web version workers")
     rng = random.Random(report["seed"])
     keys = ["previous", "current"]
@@ -207,7 +240,7 @@ def replay_web_versions(report, servers):
         for field in ("output_sha256", "fixture_rows", "workers", "requests_per_batch",
                       "warmup_per_client", "preflight_cases"):
             check(case[field] == reference[field], f"web version {field}")
-        orders = [keys, keys[::-1]] * 20
+        orders = [keys, keys[::-1]] * (pairs // 2)
         rng.shuffle(orders)
         samples = case["samples"]
         check([s["order"] for s in samples] == orders, "web version order")
@@ -302,6 +335,10 @@ def audit(folder):
         check(all(r["environment"] == first["environment"] for r in group), "matching builds")
         extra = replay_full(third) & replay_full(fourth)
         print(f"Additional pair · {len(extra)} repeated leads · {len(leads & extra)} across all four")
+    if (folder / "elapsed-recheck.json").exists():
+        report = load("elapsed-recheck")
+        replay_recheck(report, [first, second, load("full-3"), load("full-4")])
+        print(f"Elapsed recheck · 30 additional rounds for each of {len(report['cases'])} workloads")
     large = ("large-tokens", "large-tokens-repeat", "large-versions")
     if any((folder / f"{name}.json").exists() for name in large):
         a, b, versions = (load(name) for name in large)
@@ -328,6 +365,9 @@ def audit(folder):
     if (folder / "web-versions.json").exists():
         replay_web_versions(load("web-versions"), [load("web"), load("pool")])
         print("Paired notebook workers · 40 pairs each with 1 and 4 workers")
+    if (folder / "web-recheck.json").exists():
+        replay_web_versions(load("web-recheck"), [load("web"), load("pool")], load("web-versions"))
+        print("Paired notebook recheck · 160 extra pairs per configuration with matching assembly")
     if any((folder / f"{n}.json").exists() for n in ("bulk", "bulk-repeat")):
         replay_bulk(load("bulk"), load("bulk-repeat"))
         print("Controlled inputs · two page sizes and two TCP sizes, repeated")

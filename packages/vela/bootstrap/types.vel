@@ -1,0 +1,55 @@
+// Only parameter types can start a callback. Each argument goes through
+// the ordinary type parser, which cannot open another callback signature.
+fn vela_parse_type(
+    cursor: u64, parameter: bool,
+    at: fn(u64, u64, string) -> bool,
+    take: fn(u64, string) -> bool,
+    need: fn(u64, string) -> bool,
+    name: fn(u64) -> bool,
+    argument: fn(u64, bool) -> bool,
+    callback: fn(u64, bool, bool) -> bool
+) -> bool {
+    if parameter {
+        // "scoped" by itself is an ordinary record name.
+        scoped = at(cursor, 1, "fn") && take(cursor, "scoped")
+        if take(cursor, "fn") {
+            if !need(cursor, "(") { return false }
+            more = true
+            while more && !take(cursor, ")") {
+                mutable = take(cursor, "mut")
+                if !argument(cursor, mutable) { return false }
+                more = take(cursor, ",")
+                if !more && !need(cursor, ")") { return false }
+            }
+            output = take(cursor, "->") && !take(cursor, "void")
+            return callback(cursor, scoped, output)
+        }
+    }
+
+    // Reject a nested Result immediately, without recursing. This is the
+    // only failure that doesn't already have a diagnostic from a callback.
+    wrapped = take(cursor, "Result")
+    if wrapped {
+        if !take(cursor, "<") { return true }
+        if at(cursor, 0, "Result") { return false }
+    }
+
+    if take(cursor, "u64") {
+        if take(cursor, "[") && !need(cursor, "]") { return false }
+    } else if take(cursor, "u8") {
+        if !need(cursor, "[") || !need(cursor, "]") { return false }
+    } else if !simpleType(cursor, take) {
+        if !name(cursor) { return false }
+        if take(cursor, ".") && !name(cursor) { return false }
+    }
+    return !wrapped || need(cursor, ">")
+}
+
+fn simpleType(cursor: u64, take: fn(u64, string) -> bool) -> bool {
+    return take(cursor, "i64") || take(cursor, "f64") || take(cursor, "bool") ||
+        take(cursor, "string") || take(cursor, "Blob") || take(cursor, "dict") ||
+        take(cursor, "vector") || take(cursor, "byteVector") ||
+        take(cursor, "stringVector") || take(cursor, "vectors") ||
+        take(cursor, "byteVectors") || take(cursor, "wordMap") ||
+        take(cursor, "Socket") || take(cursor, "Reactor")
+}

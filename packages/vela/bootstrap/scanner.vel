@@ -5,23 +5,32 @@ struct Trivia {
     lineBreak: u64
 }
 
-fn vela_scan_word(source: u8[]) -> u64 {
-    i = 0
-    for ch in source {
+fn wordEnd(source: u8[], start: u64) -> u64 {
+    i = start
+    while i < source.len {
+        ch = source[i]
         if (ch | 32) - 'a' > 25 && ch - '0' > 9 && ch != '_' { return i }
         i = i + 1
     }
     return i
 }
 
+fn vela_scan_word(source: u8[]) -> u64 {
+    return wordEnd(source, 0)
+}
+
 fn vela_scan_trivia(source: u8[]) -> Trivia {
-    i = 0
+    return scanTrivia(source, 0)
+}
+
+fn scanTrivia(source: u8[], start: u64) -> Trivia {
+    i = start
     line = 0
     while i < source.len {
         ch = source[i]
         if ch == '/' {
             if i + 1 >= source.len || source[i + 1] != '/' {
-                return Trivia(i, line)
+                return Trivia(i - start, line)
             }
             i = i + 2
             while i < source.len && source[i] != '\n' && source[i] != '\r' {
@@ -31,10 +40,119 @@ fn vela_scan_trivia(source: u8[]) -> Trivia {
             if ch == '\r' || ch == '\n' {
                 line = 1
             } else if ch != ' ' && ch != '\t' {
-                return Trivia(i, line)
+                return Trivia(i - start, line)
             }
             i = i + 1
         }
     }
-    return Trivia(i, line)
+    return Trivia(i - start, line)
+}
+
+// A token starts after trivia. A length of zero reports an error at
+// the first byte, or at the offset of a NUL inside a quoted literal.
+struct TokenSpan {
+    length: u64
+    offset: u64
+}
+
+fn digitsEnd(source: u8[], start: u64) -> u64 {
+    i = start
+    while i < source.len && (source[i] - '0' <= 9 || source[i] == '_') {
+        i = i + 1
+    }
+    return i
+}
+
+fn numberEnd(source: u8[], start: u64) -> u64 {
+    i = digitsEnd(source, start + 1)
+    // Keep the range separator in 0..n separate from the number.
+    if i + 1 < source.len && source[i] == '.' && source[i + 1] - '0' <= 9 {
+        i = digitsEnd(source, i + 2)
+    }
+    if i < source.len && (source[i] == 'e' || source[i] == 'E') {
+        i = i + 1
+        if i < source.len && (source[i] == '+' || source[i] == '-') { i = i + 1 }
+    }
+    // Include hex digits or a malformed suffix for the literal decoder.
+    return wordEnd(source, i)
+}
+
+fn quotedSpan(source: u8[], start: u64, quote: u64) -> TokenSpan {
+    escaped = false
+    i = start + 1
+    while i < source.len {
+        ch = source[i]
+        if ch == '\r' || ch == '\n' { return TokenSpan(0, 0) }
+        if ch == 0 { return TokenSpan(0, i - start) }
+        if ch == quote && !escaped { return TokenSpan(i + 1 - start, 0) }
+        escaped = !escaped && ch == '\\'
+        i = i + 1
+    }
+    return TokenSpan(0, 0)
+}
+
+fn pairedSymbol(ch: u64, next: u64) -> bool {
+    if ch == next {
+        return ch == '.' || ch == '=' || ch == '<' || ch == '>' || ch == '&' || ch == '|'
+    }
+    return (ch == '-' && next == '>') ||
+        (next == '=' && (ch == '!' || ch == '<' || ch == '>'))
+}
+
+// Two ASCII masks let the compiler fold the symbol sets into constants.
+fn singleSymbol(ch: u64) -> bool {
+    if ch < 64 {
+        low = (1 << '!') | (1 << '%') | (1 << '&') | (1 << '(') | (1 << ')') |
+            (1 << '*') | (1 << '+') | (1 << ',') | (1 << '-') | (1 << '.') |
+            (1 << '/') | (1 << ':') | (1 << '<') | (1 << '=') | (1 << '>') | (1 << '?')
+        return (low & (1 << ch)) != 0
+    }
+    if ch >= 128 { return false }
+    high = (1 << ('[' - 64)) | (1 << (']' - 64)) | (1 << ('^' - 64)) |
+        (1 << ('{' - 64)) | (1 << ('|' - 64)) | (1 << ('}' - 64)) | (1 << ('~' - 64))
+    return (high & (1 << (ch - 64))) != 0
+}
+
+fn vela_scan_token(source: u8[]) -> TokenSpan {
+    if source.len == 0 { return TokenSpan(0, 0) }
+    return tokenSpan(source, 0)
+}
+
+fn tokenSpan(source: u8[], start: u64) -> TokenSpan {
+    ch = source[start]
+    if (ch | 32) - 'a' <= 25 || ch == '_' { return TokenSpan(wordEnd(source, start + 1) - start, 0) }
+    if ch - '0' <= 9 { return TokenSpan(numberEnd(source, start) - start, 0) }
+    if ch == '"' || ch == '\'' { return quotedSpan(source, start, ch) }
+    if start + 1 < source.len && pairedSymbol(ch, source[start + 1]) { return TokenSpan(2, 0) }
+    if singleSymbol(ch) { return TokenSpan(1, 0) }
+    return TokenSpan(0, 0)
+}
+
+struct TokenBatch {
+    words: u64
+    offset: u64
+}
+
+// Each pair stores (byte position shifted left once | line break, length).
+// The source is a host slice of at most 2^63 - 1 bytes. A zero length
+// terminates the stream at EOF or reports an error inside the final token.
+// Stop before consuming any trivia if the next pair will not fit.
+fn vela_scan_batch(source: u8[], mut spans: u64[]) -> TokenBatch {
+    end = 0
+    used = 0
+    while used + 1 < spans.len {
+        skip = scanTrivia(source, end)
+        pos = end + skip.length
+        spans[used] = (pos << 1) | skip.lineBreak
+        if pos == source.len {
+            spans[used + 1] = 0
+            return TokenBatch(used + 2, 0)
+        }
+        token = tokenSpan(source, pos)
+        spans[used + 1] = token.length
+        used = used + 2
+        if token.length == 0 { return TokenBatch(used, token.offset) }
+        end = pos + token.length
+    }
+    return TokenBatch(used, 0)
 }

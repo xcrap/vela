@@ -1,0 +1,50 @@
+// Each bit denotes one owned reference in the consecutive ABI words.
+// The Rust bridge provides type tags and resolves named declarations.
+struct TypeLayout {
+    words: u64
+    managed: u64
+}
+
+// The caller checks the 1..8 field limit. A zero width reports the first
+// invalid field index, so the driver can preserve diagnostic order.
+fn vela_record_layout(fields: u8[]) -> TypeLayout {
+    mask = 0
+    for i in 0..fields.len {
+        tag = fields[i]
+        if tag == 's' || tag == 'B' {
+            mask = mask | (1 << i)
+        } else if tag != 'u' && tag != 'i' && tag != 'f' && tag != 'b' {
+            return TypeLayout(0, i)
+        }
+    }
+    return TypeLayout(fields.len, mask)
+}
+
+fn vela_type_layout(tag: u64, words: u64, managed: u64) -> TypeLayout {
+    // A checked result appends an owned error string after its payload.
+    if tag == '?' { return TypeLayout(words + 1, managed | (1 << words)) }
+    if tag == 'R' { return TypeLayout(2, 3) }
+    if tag == 's' || tag == 'B' { return TypeLayout(1, 1) }
+    // Buffers and scoped callbacks each occupy two borrowed words.
+    if tag == 'a' || tag == 'w' || tag == 'c' { return TypeLayout(2, 0) }
+    if tag == '0' { return TypeLayout(0, 0) }
+    return TypeLayout(1, 0)
+}
+
+// Values eligible for an exclusive mut borrow.
+fn vela_collection(tag: u64) -> u64 {
+    if tag == 'a' || tag == 'w' || tag == 'd' || tag == 'm' { return 1 }
+    if tag == 'v' || tag == 'V' || tag == 't' || tag == 'r' || tag == 'X' { return 1 }
+    if tag == 'S' || tag == 'E' { return 1 }
+    return 0
+}
+
+fn vela_native_type(tag: u64, payload: u64, output: u64) -> u64 {
+    if tag == 'u' || tag == 'i' || tag == 's' || tag == 'a' { return 1 }
+    if output == 0 {
+        if tag == 'w' { return 1 }
+        return 0
+    }
+    if tag == '0' || tag == 'R' || (tag == '?' && payload == 'u') { return 1 }
+    return 0
+}

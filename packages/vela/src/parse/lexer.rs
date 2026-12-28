@@ -1,6 +1,12 @@
 // Each token borrows its spelling from the input.
 use crate::ast::*;
 
+#[cfg(vela_bootstrap)]
+mod batch;
+#[cfg(vela_bootstrap)]
+pub(super) use batch::lex_unit;
+
+#[cfg(not(vela_bootstrap))]
 #[repr(C)]
 struct Trivia {
     len: usize,
@@ -8,7 +14,13 @@ struct Trivia {
 }
 
 extern "C" {
+    #[cfg(not(vela_bootstrap))]
     fn vela_scan_trivia(ptr: *const u8, len: usize) -> Trivia;
+    #[cfg(any(not(vela_bootstrap), test))]
+    #[cfg_attr(
+        all(target_os = "linux", vela_bootstrap),
+        link_name = "vx_user.vela_scan_word"
+    )]
     pub(super) fn vela_scan_word(ptr: *const u8, len: usize) -> usize;
 }
 
@@ -19,85 +31,35 @@ pub(super) struct Token<'a> {
     pub(super) new_line: bool,
 }
 
+#[cfg(all(test, vela_bootstrap))]
+pub(super) fn lex(source: &str) -> Res<Vec<Token<'_>>> {
+    lex_unit(source, 0)
+}
+
+#[cfg(not(vela_bootstrap))]
 pub(super) fn lex(source: &str) -> Res<Vec<Token<'_>>> {
     let mut tokens = Vec::new();
     let mut end = 0;
     loop {
         let bytes = &source.as_bytes()[end..];
-        // SAFETY: scan.s reads at most len bytes, retains no pointers and returns at
+        // SAFETY: both scanners read at most len bytes, retain no pointers and return at
         // an ASCII delimiter or EOF, including when a comment contains UTF-8.
         let skip = unsafe { vela_scan_trivia(bytes.as_ptr(), bytes.len()) };
         let pos = end + skip.len;
         let rest = &source[pos..];
         let b = rest.as_bytes();
         let new_line = skip.line_break != 0;
-        let Some(&first) = b.first() else {
+        if b.is_empty() {
             tokens.push(Token {
                 pos,
                 text: "",
                 new_line,
             });
             return Ok(tokens);
-        };
-        let size = match first {
-            b'0'..=b'9' => number_len(b),
-            b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
-                // SAFETY: same bounded slice contract. A word contains only ASCII.
-                unsafe { vela_scan_word(b.as_ptr(), b.len()) }
-            }
-            b'"' | b'\'' => {
-                let mut escaped = false;
-                let mut i = 1;
-                loop {
-                    match b.get(i) {
-                        None | Some(b'\n' | b'\r') => {
-                            if first == b'\'' {
-                                return err(
-                                    pos,
-                                    "unterminated_byte",
-                                    "Close this byte literal with a single quote on the same line",
-                                );
-                            }
-                            return err(
-                                pos,
-                                "unterminated_string",
-                                "Expected a closing quote before the end of the line",
-                            );
-                        }
-                        Some(0) => {
-                            if first == b'\'' {
-                                return err(pos + i, "invalid_byte", r"Use '\0' for a zero byte");
-                            }
-                            return err(pos + i, "invalid_string", "NUL is not allowed in a string");
-                        }
-                        Some(&c) if c == first && !escaped => break i + 1,
-                        Some(c) => escaped = !escaped && *c == b'\\',
-                    }
-                    i += 1;
-                }
-            }
-            b';' => {
-                return err(
-                    pos,
-                    "unexpected_semicolon",
-                    "Use a newline between statements",
-                )
-            }
-            _ if matches!(
-                b.get(..2),
-                Some(b"->" | b".." | b"==" | b"!=" | b"<=" | b">=" | b"<<" | b">>" | b"&&" | b"||")
-            ) =>
-            {
-                2
-            }
-            _ if b"()[]{}.,:~!+-*/%&|^<>=?".contains(&first) => 1,
-            _ => {
-                return err(
-                    pos,
-                    "invalid_character",
-                    format!("Unexpected character {:?}", rest.chars().next().unwrap()),
-                )
-            }
+        }
+        let size = match token_len(b) {
+            Ok(size) => size,
+            Err(offset) => return token_error(rest, pos, offset),
         };
         end = pos + size;
         tokens.push(Token {
@@ -108,8 +70,80 @@ pub(super) fn lex(source: &str) -> Res<Vec<Token<'_>>> {
     }
 }
 
+#[cold]
+fn token_error<T>(rest: &str, pos: Pos, offset: usize) -> Res<T> {
+    match rest.as_bytes()[0] {
+        b'\'' if offset > 0 => err(pos + offset, "invalid_byte", r"Use '\0' for a zero byte"),
+        b'"' if offset > 0 => err(
+            pos + offset,
+            "invalid_string",
+            "NUL is not allowed in a string",
+        ),
+        b'\'' => err(
+            pos,
+            "unterminated_byte",
+            "Close this byte literal with a single quote on the same line",
+        ),
+        b'"' => err(
+            pos,
+            "unterminated_string",
+            "Expected a closing quote before the end of the line",
+        ),
+        b';' => err(
+            pos,
+            "unexpected_semicolon",
+            "Use a newline between statements",
+        ),
+        _ => err(
+            pos,
+            "invalid_character",
+            format!("Unexpected character {:?}", rest.chars().next().unwrap()),
+        ),
+    }
+}
+
+// The seed receives nonempty input after trivia. Return either the
+// length of the token or the offset of the offending byte.
+#[cfg(not(vela_bootstrap))]
+fn token_len(input: &[u8]) -> Result<usize, usize> {
+    match input[0] {
+        b'0'..=b'9' => Ok(number_len(input)),
+        b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
+            // SAFETY: the scanner is bounded by the slice. A word is ASCII.
+            Ok(unsafe { vela_scan_word(input.as_ptr(), input.len()) })
+        }
+        quote @ (b'"' | b'\'') => {
+            let mut escaped = false;
+            for (i, &ch) in input.iter().enumerate().skip(1) {
+                match ch {
+                    b'\n' | b'\r' => return Err(0),
+                    0 => return Err(i),
+                    _ if ch == quote && !escaped => return Ok(i + 1),
+                    _ => escaped = !escaped && ch == b'\\',
+                }
+            }
+            Err(0)
+        }
+        _ if matches!(
+            input.get(..2),
+            Some(b"->" | b".." | b"==" | b"!=" | b"<=" | b">=" | b"<<" | b">>" | b"&&" | b"||")
+        ) =>
+        {
+            Ok(2)
+        }
+        ch if b"()[]{}.,:~!+-*/%&|^<>=?".contains(&ch) => Ok(1),
+        _ => Err(0),
+    }
+}
+
+#[cfg(vela_bootstrap)]
+mod literals;
+#[cfg(vela_bootstrap)]
+pub(super) use literals::{byte, number, string};
+
 // A byte literal is an integer spelling. It can name all 256 bytes without
 // introducing a non-UTF-8 sequence or an embedded NUL into a Vela string.
+#[cfg(not(vela_bootstrap))]
 pub(super) fn byte(token: Token<'_>) -> Res<u8> {
     let payload = &token.text.as_bytes()[1..token.text.len() - 1];
     match payload {
@@ -137,6 +171,7 @@ pub(super) fn byte(token: Token<'_>) -> Res<u8> {
     }
 }
 
+#[cfg(not(vela_bootstrap))]
 pub(super) fn string(token: Token<'_>) -> Res<String> {
     let mut chars = token.text[1..token.text.len() - 1].char_indices();
     let mut text = String::new();
@@ -160,6 +195,7 @@ pub(super) fn string(token: Token<'_>) -> Res<String> {
 
 // A decimal dot must be followed by a digit. In particular 0..n still
 // tokenizes as an integer, a range operator, and a name.
+#[cfg(not(vela_bootstrap))]
 fn number_len(input: &[u8]) -> usize {
     let mut end = 0;
     let digits = |end: &mut usize| {
@@ -185,6 +221,7 @@ fn number_len(input: &[u8]) -> usize {
     end + unsafe { vela_scan_word(suffix.as_ptr(), suffix.len()) }
 }
 
+#[cfg(not(vela_bootstrap))]
 pub(super) fn number(t: Token<'_>) -> Res<E> {
     let (radix, digits) = match t
         .text
@@ -207,21 +244,7 @@ pub(super) fn number(t: Token<'_>) -> Res<E> {
                     );
                 }
             }
-            let Ok(value) = t.text.replace('_', "").parse::<f64>() else {
-                return err(
-                    t.pos,
-                    "invalid_float",
-                    "Expected a decimal number, e.g. 1.5e-2",
-                );
-            };
-            if !value.is_finite() {
-                return err(
-                    t.pos,
-                    "float_overflow",
-                    "Literal exceeds the finite f64 range",
-                );
-            }
-            return Ok(E::Float(value));
+            return float(t);
         }
         None => (10, t.text),
     };
@@ -253,4 +276,22 @@ pub(super) fn number(t: Token<'_>) -> Res<E> {
         return err(t.pos, "invalid_integer", "Expected an integer digit");
     }
     Ok(E::Num(value))
+}
+
+fn float(t: Token<'_>) -> Res<E> {
+    let Ok(value) = t.text.replace('_', "").parse::<f64>() else {
+        return err(
+            t.pos,
+            "invalid_float",
+            "Expected a decimal number, e.g. 1.5e-2",
+        );
+    };
+    if !value.is_finite() {
+        return err(
+            t.pos,
+            "float_overflow",
+            "Literal exceeds the finite f64 range",
+        );
+    }
+    Ok(E::Float(value))
 }

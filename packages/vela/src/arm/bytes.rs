@@ -1,5 +1,40 @@
 use super::*;
 
+// A leading-bit mask selects an interval of width 256 - mask. If the
+// interval starts at the minimum unsigned or signed byte, comparing its
+// exclusive upper bound is sufficient. Keep other masks as AND + equality.
+#[derive(Clone, Copy)]
+enum BytePredicate {
+    Below(u8, bool),
+    Masked(u8, u8),
+}
+
+impl BytePredicate {
+    fn new(mask: u8, target: u8) -> Self {
+        let width = mask.wrapping_neg();
+        if width > 1 && width.is_power_of_two() && matches!(target, 0 | 128) {
+            Self::Below(target.wrapping_add(width), target == 128)
+        } else {
+            Self::Masked(mask, target)
+        }
+    }
+
+    fn emit(self, asm: &mut Asm<'_>, lane: u8) {
+        match self {
+            Self::Below(_, signed) => {
+                let op = if signed { "cmgt" } else { "cmhi" };
+                line!(asm, "    {op} v{lane}.16b, v1.16b, v{lane}.16b");
+            }
+            Self::Masked(mask, _) => {
+                if mask != u8::MAX {
+                    line!(asm, "    and v{lane}.16b, v{lane}.16b, v0.16b");
+                }
+                line!(asm, "    cmeq v{lane}.16b, v{lane}.16b, v1.16b");
+            }
+        }
+    }
+}
+
 impl Asm<'_> {
     pub(super) fn count_bytes(
         &mut self,
@@ -17,18 +52,22 @@ impl Asm<'_> {
         self.mov(2, Reg(r));
         line!(self, "    cmp x1, #16");
         line!(self, "    b.lo 2f");
-        if mask != u8::MAX {
-            line!(self, "    movi v0.16b, #{mask}");
-        }
-        line!(self, "    movi v1.16b, #{target}");
-        self.count_blocks(mask, equal);
+        let predicate = BytePredicate::new(mask, target);
+        let bound = match predicate {
+            BytePredicate::Below(limit, _) => limit,
+            BytePredicate::Masked(mask, value) => {
+                if mask != u8::MAX {
+                    line!(self, "    movi v0.16b, #{mask}");
+                }
+                value
+            }
+        };
+        line!(self, "    movi v1.16b, #{bound}");
+        self.count_blocks(predicate, equal);
         line!(self, "    cmp x1, #16");
         line!(self, "    b.lo 2f");
         line!(self, "1:  ldr q2, [x0], #16");
-        if mask != u8::MAX {
-            line!(self, "    and v2.16b, v2.16b, v0.16b");
-        }
-        line!(self, "    cmeq v2.16b, v2.16b, v1.16b");
+        predicate.emit(self, 2);
         if !equal {
             line!(self, "    not v2.16b, v2.16b");
         }
@@ -59,7 +98,7 @@ impl Asm<'_> {
     // Four counters let the CPU work on independent vectors. Subtracting
     // a true comparison (0xff) adds one modulo 256, so reduce after at most
     // 255 blocks. Only v0..v7 are scratch registers in generated functions.
-    fn count_blocks(&mut self, mask: u8, equal: bool) {
+    fn count_blocks(&mut self, predicate: BytePredicate, equal: bool) {
         line!(self, "    mov x4, #255");
         line!(self, "5:  lsr x3, x1, #6");
         line!(self, "    cbz x3, 7f");
@@ -78,10 +117,7 @@ impl Asm<'_> {
             line!(self, "    ldp q2, q3, [x0], #32");
             for lane in 2..4 {
                 let i = start + lane - 2;
-                if mask != u8::MAX {
-                    line!(self, "    and v{lane}.16b, v{lane}.16b, v0.16b");
-                }
-                line!(self, "    cmeq v{lane}.16b, v{lane}.16b, v1.16b");
+                predicate.emit(self, lane);
                 line!(self, "    sub v{i}.16b, v{i}.16b, v{lane}.16b");
             }
         }

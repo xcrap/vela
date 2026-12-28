@@ -53,21 +53,23 @@ vx_integer vx_scan_integer(const char *text, uint64_t start) {
     size_t n = vx_len(text);
     if (start >= n) return empty;
     int negative = p[start] == '-';
-    int sign = negative || p[start] == '+';
+    // ASCII '+' and '-' are the two values at offsets zero and two.
+    int sign = ((unsigned)(p[start] - '+') & ~2u) == 0;
     size_t i = start + sign;
     uint64_t value = 0;
     if (n - start >= 8) {
         uint64_t bytes;
         memcpy(&bytes, p + start, 8);
-        // Read one word at the original address. Treat a leading sign as
-        // a zero digit so the next load never depends on checking the sign.
-        if (sign) bytes = (bytes & ~UINT64_C(255)) | '0';
-        // For each initial digit, subtracting '0' and adding 127 - '9'
-        // both keep the high bit clear. Carries after a non-digit are
-        // irrelevant because only the first set bit is inspected.
-        uint64_t stop = ((bytes - UINT64_C(0x3030303030303030)) |
-                         (bytes + UINT64_C(0x4646464646464646))) &
-                         UINT64_C(0x8080808080808080);
+        // Check the leading byte separately so locating the next token
+        // does not depend on first replacing a possible sign.
+        if (!(sign | ((unsigned)(p[start] - '0') < 10))) return empty;
+        // The low byte of each constant is zero. After it, subtracting
+        // '0' and adding 127 - '9' keep the high bit clear for each digit.
+        // Carries past the first non-digit do not affect its position.
+        uint64_t stop = ((bytes - UINT64_C(0x3030303030303000)) |
+                         (bytes + UINT64_C(0x4646464646464600))) &
+                         UINT64_C(0x8080808080808000);
+        bytes &= ~((uint64_t)sign * 255);
         if (stop) {
             unsigned digits = __builtin_ctzll(stop) / 8;
             if (digits <= (unsigned)sign) return empty;

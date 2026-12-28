@@ -1,15 +1,5 @@
 use super::*;
 
-impl Ty {
-    pub(super) fn collection(&self) -> bool {
-        matches!(
-            self,
-            Ty::Reactor | Ty::Socket | Ty::Bytes | Ty::Words | Ty::Dict | Ty::WordMap | Ty::Vector | Ty::ByteVector | Ty::StringVector
-                | Ty::Vectors | Ty::ByteVectors
-        )
-    }
-}
-
 impl Ctx<'_> {
     // Only the payload can move when growing. The header's address remains
     // stable through transfers, borrowed calls, and all cleanup paths.

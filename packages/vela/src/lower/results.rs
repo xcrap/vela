@@ -18,7 +18,7 @@ impl Ctx<'_> {
         };
         let result = Ty::result(arg.0, ty.clone())?;
         let first = self.regs;
-        for word in self.flatten(&ty, value) {
+        for word in layout::of(&ty, self.records).parts(value) {
             let r = self.reg();
             self.code.push(Copy(r, word));
         }
@@ -31,9 +31,10 @@ impl Ctx<'_> {
     // copy and release. A null pointer is never a valid Vela string.
     pub(super) fn failure(&mut self, payload: &Ty, error: Val) -> Val {
         let first = self.regs;
-        for i in 0..width(payload, self.records) {
+        let shape = layout::of(payload, self.records);
+        for i in 0..shape.words {
             let r = self.reg();
-            if self.is_managed(payload, i) {
+            if shape.tracked(i) {
                 self.code.push(Literal(r, String::new()));
             } else {
                 self.code.push(Copy(r, Imm(0)));
@@ -101,7 +102,7 @@ impl Ctx<'_> {
         } else {
             let target = self.ret.payload().unwrap().clone();
             let failure = self.failure(&target, error);
-            self.code.push(Yield(self.flatten(&self.ret, failure)));
+            self.code.push(Yield(layout::of(&self.ret, self.records).parts(failure).collect()));
         }
         self.code.push(Mark(success));
         Ok((payload.clone(), value))

@@ -1,0 +1,70 @@
+// Stage 1 numeric decisions. The driver owns the expression tree, diagnostic
+// spans and IR. Return two words so the ordinary Vela and C ABIs agree.
+struct NumberPlan {
+    action: u64
+    operand: u64
+}
+
+fn vela_number_literal(n: u64, negative: u64) -> NumberPlan {
+    limit = 1 << 63
+    if negative == 1 {
+        if n > limit { return NumberPlan(0, 0) }
+        return NumberPlan(1, 0 - n)
+    }
+    if n >= limit { return NumberPlan(0, 0) }
+    return NumberPlan(1, n)
+}
+
+// '-' subtracts from zero, '^' toggles the indicated bits. Negating an
+// unsigned variable needs a more specific diagnostic than a type error.
+fn vela_number_unary(op: u64, kind: u64) -> NumberPlan {
+    if op == '-' {
+        if kind == 'i' { return NumberPlan('-', 0) }
+        if kind == 'f' { return NumberPlan('^', 1 << 63) }
+        if kind == 'u' { return NumberPlan('u', 0) }
+    }
+    if op == '!' && kind == 'b' { return NumberPlan('^', 1) }
+    if op == '~' && (kind == 'u' || kind == 'i') { return NumberPlan('^', ~0) }
+    return NumberPlan(0, 0)
+}
+
+// Op tags match integers.vel. Select the IR operation and the type rule
+// before checking the RHS. '/' requires a zero guard, 's' an unsigned
+// shift count and '?' a boolean result. '=' preserves the operand type.
+fn vela_number_binary(kind: u64, op: u64) -> NumberPlan {
+    if kind == 'f' {
+        if op < 3 { return NumberPlan('=', op) }
+        if op == 3 { return NumberPlan('/', op) }
+        if op >= 13 && op <= 18 { return NumberPlan('?', op) }
+        return NumberPlan(0, 0)
+    }
+    if kind == 'i' {
+        if op == 3 { return NumberPlan('/', 5) } // signed division
+        if op == 4 { return NumberPlan('/', 6) } // signed remainder
+        if op == 7 { return NumberPlan('s', 7) }
+        if op == 8 { return NumberPlan('s', 9) } // arithmetic right shift
+        if op == 13 || op == 14 { return NumberPlan('?', op) }
+        if op >= 15 && op <= 18 { return NumberPlan('?', op + 4) } // signed order
+        if op < 3 || (op >= 10 && op <= 12) { return NumberPlan('=', op) }
+    }
+    return NumberPlan(0, 0)
+}
+
+// An identity cast, including integer reinterpretation, preserves all bits.
+// For a constant the second word is the folded value. Dynamic conversions
+// use the same action and leave instruction emission to the driver.
+fn vela_number_cast(source: u64, target: u64, bits: u64) -> NumberPlan {
+    if source == 'i' || source == 'u' {
+        if target == 'i' || target == 'u' { return NumberPlan('=', bits) }
+        if target == 'f' {
+            if source == 'i' { return NumberPlan('I', floatBits(f64(i64(bits)))) }
+            return NumberPlan('U', floatBits(f64(bits)))
+        }
+    }
+    if source == 'f' {
+        if target == 'i' { return NumberPlan('i', u64(i64(fromBits(bits)))) }
+        if target == 'u' { return NumberPlan('u', u64(fromBits(bits))) }
+        if target == 'f' { return NumberPlan('=', bits) }
+    }
+    return NumberPlan(0, 0)
+}

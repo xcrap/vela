@@ -2,7 +2,7 @@
 
 **Vela 0.6.0-dev** is a systems programming language for ARM64. It infers local types and checks ownership, bounds and fallible calls. The compiler emits assembly for Apple Silicon and has an experimental [Linux ARM64 backend](docs/linux.md).
 
-[Language guide](#language-guide) · [Examples](examples/) · [Packages](packages/) · [Benchmarks](bench/results/v0.6-parallel/README.md) · [Roadmap](docs/roadmap.md) · [Bootstrap](docs/bootstrap.md)
+[Language guide](#language-guide) · [Examples](examples/) · [Packages](packages/) · [Benchmarks](bench/results/v0.6-native/README.md) · [Roadmap](docs/roadmap.md) · [Bootstrap](docs/bootstrap.md)
 
 ## Run a project
 
@@ -19,7 +19,7 @@ cd vela
 .build/islands
 ```
 
-Run `./vela bootstrap` to build a second compiler with its [scanner written in Vela](docs/bootstrap.md).
+Vela generates ARM64 assembly directly. The seed compiler uses Rust and an assembly scanner. Run `VELA_STAGE=1 ./vela run examples/islands/main.vel` to build and use the [second compiler](docs/bootstrap.md). Seventeen Vela modules handle token batches, most of the grammar, source positions, numeric rules, type layout, integer folding, JSON quoting, inlining decisions, local text storage, live intervals, register allocation, loop scheduling and ARM64 integer literals. Both compilers must emit identical assembly for the bootstrap sources and reference programs.
 
 [main.vel](examples/islands/main.vel) imports [places.vel](examples/islands/places.vel) from the same directory.
 
@@ -53,6 +53,7 @@ The executable runs independently of the compiler. Use `./vela --help` for the f
 | [Callbacks](docs/callbacks.md) | Pass a checked [named handler](examples/handlers.vel) or a scoped closure that borrows local state. |
 | [Network I/O](docs/network.md) | Use nonblocking TCP and UDP sockets, partial reads, deadlines and [worker processes](examples/net/workers.vel). |
 | [Asynchronous work](docs/async.md) | Dispatch a SQLite query to a [cancellable job](docs/jobs.md) and [resume the HTTP response](examples/async/providers.vel). |
+| [Freestanding Linux](docs/freestanding.md) | Build a static ARM64 executable with [typed kernel calls](examples/freestanding/main.vel) and no libc dependency. |
 | [Native adapters](docs/native.md) | Link trusted C sources and system libraries using a local manifest. |
 
 ```sh
@@ -76,7 +77,7 @@ On Apple Silicon, scaffold a Web project with routes, templates, SQLite and a su
 ./vela web test .build/notes
 ```
 
-For the smaller notebook on either platform, use `./vela web --portable new .build/notebook`. For the concurrent notebook, use `./vela web new .build/concurrent --concurrent` and `./vela web test .build/concurrent --workers 4`. The full Web starter still depends on macOS adapters. The [server benchmark](packages/vela-web/bench/) compares its one- and four-worker configurations against Blood and Rust using the same HTTP transport.
+For the smaller notebook on either platform, use `./vela web --portable new .build/notebook`. For the concurrent notebook, use `./vela web new .build/concurrent --concurrent` and `./vela web test .build/concurrent --workers 4`. The full Web starter runs on Apple Silicon and [Linux ARM64 with GNUstep](packages/vela-web/LINUX.md). The [server benchmark](packages/vela-web/bench/) compares its one- and four-worker configurations against Blood and Rust using the same HTTP transport.
 
 ## Language guide
 
@@ -211,10 +212,10 @@ python3 packages/vela-web/framework_tests.py
 python3 bench/suite.py .build/snapshot --repeat-full --repeat-web --repeat-apps
 ```
 
-The [0.6 performance update](bench/results/v0.6-parallel/README.md) lists wins, losses and inconclusive comparisons and includes a paired comparison with the [previous 0.6 build](bench/results/v0.6-bulk/README.md). See the direct comparisons with [Blood](bench/results/v0.6-parallel/blood.md) and [Rust](bench/results/v0.6-parallel/rust.md) for individual CPU and elapsed-time results. A strict win requires a statistically significant reduction of at least 3% in median CPU time. The [41 Blood workloads](bench/upstream/full/README.md) use a separate elapsed-time measurement and check the published answers.
+The [latest compiler report](bench/results/v0.6-native/README.md) compares stage 1 with the previous build and the Rust seed and includes two passes over the applications and all 41 Blood workloads. The [compiler and worker report](bench/results/v0.6-compiler/README.md) covers the 13-module bootstrap, paired server builds, application CPU and all 41 Blood workloads. The [earlier 0.6 performance update](bench/results/v0.6-parser/README.md) lists wins, losses and inconclusive comparisons and includes a paired comparison with the [previous 0.6 build](bench/results/v0.6-throughput/README.md). See the direct comparisons with [Blood](bench/results/v0.6-parser/blood.md) and [Rust](bench/results/v0.6-parser/rust.md) for individual CPU and elapsed-time results. A strict win requires a statistically significant reduction of at least 3% in median CPU time. The [41 Blood workloads](bench/upstream/full/README.md) use a separate elapsed-time measurement and check the published answers.
 
 ## Implementation and limits
 
-The [bootstrap compiler](packages/vela/src/main.rs) uses Rust, an [assembly scanner](packages/vela/src/scan.s) and a [direct ARM64 backend](packages/vela/src/arm.rs). The runtime combines [assembly](packages/vela/src/runtime.s) and [C](packages/vela/src/core.c). Collection element types are fixed. Scoped closures cannot escape their call. The event loop is cooperative, so a blocking callback delays other work. Foreign callers must supply valid pointers and lengths.
+The [seed compiler](packages/vela/src/main.rs) uses Rust, an [assembly scanner](packages/vela/src/scan.s) and a [direct ARM64 backend](packages/vela/src/arm.rs). The runtime combines [assembly](packages/vela/src/runtime.s) and [C](packages/vela/src/core.c). Collection element types are fixed. Scoped closures cannot escape their call. The event loop is cooperative, so a blocking callback delays other work. Foreign callers must supply valid pointers and lengths.
 
 See [AGENTS.md](AGENTS.md) for the code map and verification rules.

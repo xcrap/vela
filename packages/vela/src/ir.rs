@@ -39,6 +39,7 @@ pub enum Op {
     SGe,
 }
 use Op::*;
+#[cfg(not(vela_bootstrap))]
 impl Op {
     pub fn comparison(self) -> bool {
         matches!(self, Eq | Ne | Lt | Le | Gt | Ge | SLt | SLe | SGt | SGe)
@@ -97,6 +98,85 @@ impl Op {
             SGt => ((a as i64) > b as i64) as u64,
             SGe => ((a as i64) >= b as i64) as u64,
         }
+    }
+}
+
+#[cfg(vela_bootstrap)]
+extern "C" {
+    #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_op_comparison")]
+    fn vela_op_comparison(op: u64) -> u64;
+    #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_op_invert")]
+    fn vela_op_invert(op: u64) -> u64;
+    #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_op_reverse")]
+    fn vela_op_reverse(op: u64) -> u64;
+    #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_fold_integer")]
+    fn vela_fold_integer(op: u64, a: u64, b: u64) -> u64;
+}
+
+#[cfg(vela_bootstrap)]
+impl Op {
+    // Shared by bootstrap/integers.vel and bootstrap/numbers.vel. Keep the
+    // ABI independent of Rust's enum representation and new variants explicit.
+    pub(crate) fn bootstrap_tag(self) -> u64 {
+        match self {
+            Add => 0,
+            Sub => 1,
+            Mul => 2,
+            Div => 3,
+            Rem => 4,
+            SDiv => 5,
+            SRem => 6,
+            Shl => 7,
+            Shr => 8,
+            AShr => 9,
+            And => 10,
+            Or => 11,
+            Xor => 12,
+            Eq => 13,
+            Ne => 14,
+            Lt => 15,
+            Le => 16,
+            Gt => 17,
+            Ge => 18,
+            SLt => 19,
+            SLe => 20,
+            SGt => 21,
+            SGe => 22,
+        }
+    }
+
+    pub(crate) fn from_bootstrap_tag(tag: u64) -> Self {
+        const OPS: [Op; 23] = [
+            Add, Sub, Mul, Div, Rem, SDiv, SRem, Shl, Shr, AShr, And, Or, Xor, Eq, Ne, Lt, Le, Gt,
+            Ge, SLt, SLe, SGt, SGe,
+        ];
+        let op = OPS[tag as usize];
+        debug_assert_eq!(op.bootstrap_tag(), tag);
+        op
+    }
+
+    pub fn comparison(self) -> bool {
+        // SAFETY: the linked Vela helper only accepts and returns a word.
+        unsafe { vela_op_comparison(self.bootstrap_tag()) != 0 }
+    }
+
+    pub fn invert(self) -> Self {
+        // SAFETY: the linked Vela helper only accepts and returns a word.
+        let tag = unsafe { vela_op_invert(self.bootstrap_tag()) };
+        if tag == u64::MAX {
+            unreachable!()
+        }
+        Self::from_bootstrap_tag(tag)
+    }
+
+    pub fn reverse(self) -> Self {
+        // SAFETY: the linked Vela helper only accepts and returns a word.
+        Self::from_bootstrap_tag(unsafe { vela_op_reverse(self.bootstrap_tag()) })
+    }
+
+    pub fn fold(self, a: u64, b: u64) -> u64 {
+        // SAFETY: the linked Vela helper only accepts and returns words.
+        unsafe { vela_fold_integer(self.bootstrap_tag(), a, b) }
     }
 }
 

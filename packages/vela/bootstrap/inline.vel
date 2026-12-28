@@ -1,0 +1,32 @@
+// The host supplies one byte per IR instruction it can safely remap.
+// A byte helper may contain guards and a failure path. Only one recursive
+// record call can be exposed, and only inside that same function.
+fn vela_inline_template(storage: u64, regs: u64, ops: u8[]) -> u64 {
+    if storage != 0 || ops.len > 72 || regs > 128 { return 0 }
+    memory = false
+    recursive = false
+    for op in ops {
+        if op == 'L' || op == 'S' {
+            memory = true
+        } else if op == 'R' {
+            if recursive { return 0 }
+            recursive = true
+        } else if op != '.' && op != 'G' && op != '!' {
+            return 0
+        }
+    }
+    if recursive { return 2 }
+    if memory { return 1 }
+    return 0
+}
+
+fn vela_inline_budget() -> u64 {
+    return 256
+}
+
+// A sentinel distinguishes a rejected site from one that spends the last
+// instruction. The caller only records the remainder after a successful copy.
+fn vela_inline_reserve(left: u64, cost: u64, recursive: u64, same: u64) -> u64 {
+    if cost > left || (recursive != 0 && same == 0) { return ~0 }
+    return left - cost
+}

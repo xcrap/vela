@@ -1,8 +1,18 @@
 use super::*;
 use std::collections::HashMap;
 
+#[cfg(vela_bootstrap)]
+#[path = "liveness.rs"]
+mod liveness;
+
+#[cfg(vela_bootstrap)]
+pub(super) fn allocate(f: &Function) -> Result<Frame, String> {
+    liveness::allocate(f)
+}
+
 // Linear scan over conservative live intervals. A back edge keeps every
 // incoming live value in place through the end of the loop, including nests.
+#[cfg(not(vela_bootstrap))]
 pub(super) fn allocate(f: &Function) -> Result<Frame, String> {
     let mut live = vec![(usize::MAX, 0); f.regs];
     let mut floating = vec![false; f.regs];
@@ -81,11 +91,49 @@ pub(super) fn allocate(f: &Function) -> Result<Frame, String> {
     }
     let mut order: Vec<_> = (0..f.regs).filter(|&i| live[i].0 != usize::MAX).collect();
     order.sort_by_key(|&i| live[i].0);
-    let mut homes = vec![Home::Cpu(8); f.regs];
+    let (homes, saved, spills) = assign(&order, &live, &floating, &call_sites, fp_limit, outgoing);
+    frame(f, homes, saved, spills, outgoing, calls)
+}
+
+fn frame(
+    f: &Function,
+    homes: Vec<Home>,
+    saved: Vec<u8>,
+    spills: usize,
+    outgoing: usize,
+    calls: bool,
+) -> Result<Frame, String> {
+    let base = if calls || spills != 0 {
+        outgoing + spills * 8
+    } else {
+        0
+    };
+    if base > 32760 {
+        return Err(format!("{} exceeds the stack spill limit", f.name));
+    }
+    Ok(Frame {
+        homes,
+        saved,
+        bytes: (base + f.storage).next_multiple_of(16),
+        base,
+        calls,
+    })
+}
+
+#[cfg(not(vela_bootstrap))]
+fn assign(
+    order: &[usize],
+    live: &[(usize, usize)],
+    floating: &[bool],
+    call_sites: &[usize],
+    fp_limit: usize,
+    outgoing: usize,
+) -> (Vec<Home>, Vec<u8>, usize) {
+    let mut homes = vec![Home::Cpu(8); live.len()];
     let mut ends = [None; 29];
     let mut fp_ends = [None; 16];
     let mut slots: Vec<usize> = Vec::new();
-    for r in order {
+    for &r in order {
         let (start, end) = live[r];
         // Intervals entirely between calls can also use volatile registers.
         // Include both endpoints to keep call operands and results conservative.
@@ -126,21 +174,7 @@ pub(super) fn allocate(f: &Function) -> Result<Frame, String> {
         .filter(|&i| ends[i].is_some())
         .map(|r| r as u8)
         .collect();
-    let base = if calls || !slots.is_empty() {
-        outgoing + slots.len() * 8
-    } else {
-        0
-    };
-    if base > 32760 {
-        return Err(format!("{} exceeds the stack spill limit", f.name));
-    }
-    Ok(Frame {
-        homes,
-        saved,
-        bytes: (base + f.storage).next_multiple_of(16),
-        base,
-        calls,
-    })
+    (homes, saved, slots.len())
 }
 
 #[test]

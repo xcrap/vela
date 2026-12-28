@@ -50,7 +50,7 @@ impl Ctx<'_> {
 
         // Every source local remains live throughout this call, including on
         // recursive calls. The closure has no way to mutate the outer binding.
-        let mut inner = Ctx::new(self.sigs, self.records, output.clone(), false);
+        let mut inner = Ctx::new(self.sigs, self.records, output.clone(), false, self.optimize);
         inner.prefix = self.prefix.clone();
         inner.imports = self.imports.clone();
         let slot = inner.parameters(&params);

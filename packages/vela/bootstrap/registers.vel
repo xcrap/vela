@@ -1,0 +1,32 @@
+// Lay out all candidates in preference order to search them in one scan.
+// [32 - fpLimit, 16) maps to d16 up to the first register reserved by a
+// vector pair, [16, 24) to x8..x15, [24, 34) to x19..x28 and 34+ to spills.
+// Zero means unused in ends. An occupied slot holds its inclusive last use.
+fn vela_allocate_registers(mut live: u64[], timeline: u64[], mut ends: u64[], fpLimit: u64) -> u64 {
+    slots = 34
+    bucket = 0
+    while bucket < timeline.len {
+        link = timeline[bucket]
+        while link != 0 {
+            i = link - 1
+            start = live[i]
+            last = live[i + 1]
+            // Calls on either endpoint count. A volatile home is safe
+            // only if the most recent call at the end predates the start.
+            home = 24
+            if timeline[last * 2 - 1] < start {
+                home = 16
+                if live[i + 2] != 0 { home = 32 - fpLimit }
+            }
+            while home < slots && ends[home] >= start {
+                home = home + 1
+            }
+            if home == slots { slots = slots + 1 }
+            ends[home] = last
+            live[i + 2] = home
+            link = live[i + 3]
+        }
+        bucket = bucket + 2
+    }
+    return slots - 34
+}

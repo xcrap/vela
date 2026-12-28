@@ -190,4 +190,27 @@ uint64_t vx_dict_add_at(vx_map *m, const vx_map *source, size_t i, uint64_t delt
     return vx_forward_key(m, source, i)->value += delta;
 }
 
+// A contiguous run of source entries has distinct keys. In an empty
+// destination with enough room, every probe ends in an unoccupied slot.
+// Rebuild the index from the source hashes, retaining each key as usual.
+void vx_dict_index_range(vx_map *m, const vx_map *source, size_t start, size_t stop) {
+    if (stop <= start) return;
+    if (m == source || m->count || stop > source->count ||
+        stop - start > m->capacity - m->capacity / 4) {
+        for (size_t i = start; i < stop; ++i) vx_dict_set_at(m, source, i, i);
+        return;
+    }
+    const size_t mask = m->capacity - 1;
+    for (size_t i = start; i < stop; ++i) {
+        const vx_entry *e = source->entries + i;
+        if (stop - i > 6) __builtin_prefetch(m->slots + (e[6].hash & mask), 1, 1);
+        size_t slot = e->hash & mask;
+        while (m->slots[slot]) slot = (slot + 1) & mask;
+        vx_retain(e->key);
+        m->entries[i - start] = (vx_entry){e->key, e->hash, i};
+        m->slots[slot] = i - start + 1;
+    }
+    m->count = stop - start;
+}
+
 #include "wordmap.c"

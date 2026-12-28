@@ -146,6 +146,11 @@ impl Loader {
             Some("@std/scan.vel") => Some(include_str!("runtime/scan.vel")),
             Some("@std/ui.vel") => Some(include_str!("../../vela-ui/src/ui.vel")),
             Some("@std/net.vel") => Some(include_str!("runtime/net.vel")),
+            Some("@std/linuxsys.vel") => Some(concat!(
+                include_str!("runtime/linuxsys.vel"), "\n",
+                include_str!("runtime/zero.vel"), "\n",
+                include_str!("runtime/memory.vel"),
+            )),
             Some("@std/http.vel") => Some(concat!(
                 include_str!("../../vela-http/src/http.vel"), "\n",
                 include_str!("../../vela-http/src/base64.vel"), "\n",
@@ -214,7 +219,7 @@ impl Loader {
         self.seen.insert(path, id);
         self.chain.push(id);
         for (pos, import) in imports {
-            if matches!(import.as_str(), "net" | "http" | "sqlite" | "json" | "ui" | "scan" | "hex") {
+            if matches!(import.as_str(), "net" | "http" | "sqlite" | "json" | "ui" | "scan" | "hex" | "linuxsys") {
                 self.visit(
                     project,
                     PathBuf::from(format!("@std/{import}.vel")),

@@ -1,0 +1,90 @@
+// Emit the same mov/movn or sparse movz/movk sequence as the ARM64 seed.
+// The compiler lends room for four copies of the longest possible line:
+// "    movk x30, #65535, lsl #48\n". Reject a short buffer before writing.
+fn vela_arm_literal(reg: u64, value: u64, mut out: u8[]) -> u64 {
+    if reg > 30 || out.len < 120 { return 0 }
+    if value <= 65535 {
+        return armMove(mut out, 0, reg, 0, value, 0)
+    }
+    if ~value <= 65535 {
+        return armMove(mut out, 0, reg, 'n', ~value, 0)
+    }
+    end = 0
+    op = 'z'
+    for lane in 0..4 {
+        shift = lane * 16
+        part = (value >> shift) & 65535
+        if part != 0 {
+            end = armMove(mut out, end, reg, op, part, shift)
+            op = 'k'
+        }
+    }
+    return end
+}
+
+fn armMove(mut out: u8[], start: u64, reg: u64, op: u64, part: u64, shift: u64) -> u64 {
+    out[start] = ' '
+    out[start + 1] = ' '
+    out[start + 2] = ' '
+    out[start + 3] = ' '
+    out[start + 4] = 'm'
+    out[start + 5] = 'o'
+    out[start + 6] = 'v'
+    at = start + 7
+    if op != 0 {
+        out[at] = op
+        at = at + 1
+    }
+    out[at] = ' '
+    out[at + 1] = 'x'
+    at = at + 2
+    tens = (reg * 52429) >> 19
+    if tens != 0 {
+        out[at] = '0' + tens
+        at = at + 1
+    }
+    out[at] = '0' + reg - tens * 10
+    out[at + 1] = ','
+    out[at + 2] = ' '
+    out[at + 3] = '#'
+    at = at + 4
+
+    // A part is at most five decimal digits. Write the digits backwards
+    // inside the reserved span, keeping zero as one explicit digit.
+    width = 1
+    if part >= 10 { width = 2 }
+    if part >= 100 { width = 3 }
+    if part >= 1000 { width = 4 }
+    if part >= 10000 { width = 5 }
+    i = at + width
+    digits = part
+    while i > at {
+        i = i - 1
+        // 52429 / 2^19 rounds 1/10 up. On a 16-bit value the
+        // error stays below 0.025, too little to change the quotient.
+        q = (digits * 52429) >> 19
+        out[i] = '0' + digits - q * 10
+        digits = q
+    }
+    at = at + width
+
+    if op == 'z' || op == 'k' {
+        out[at] = ','
+        out[at + 1] = ' '
+        out[at + 2] = 'l'
+        out[at + 3] = 's'
+        out[at + 4] = 'l'
+        out[at + 5] = ' '
+        out[at + 6] = '#'
+        at = at + 7
+        tens = (shift * 52429) >> 19
+        if shift != 0 {
+            out[at] = '0' + tens
+            at = at + 1
+        }
+        out[at] = '0' + shift - tens * 10
+        at = at + 1
+    }
+    out[at] = '\n'
+    return at + 1
+}

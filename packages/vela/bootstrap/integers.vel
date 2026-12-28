@@ -1,0 +1,53 @@
+// Stage 1 folds integers with the language's own wrapping arithmetic.
+// The tag comes from the exhaustive Op match in ir.rs. Lowering rejects zero
+// divisors with the source position before requesting a constant result.
+fn vela_fold_integer(op: u64, a: u64, b: u64) -> u64 {
+    if op == 0 { return a + b }
+    if op == 1 { return a - b }
+    if op == 2 { return a * b }
+    if op == 3 { return a / b }
+    if op == 4 { return a % b }
+    if op == 5 { return u64(i64(a) / i64(b)) }
+    if op == 6 { return u64(i64(a) % i64(b)) }
+    if op == 7 { return a << b }
+    if op == 8 { return a >> b }
+    if op == 9 { return u64(i64(a) >> b) }
+    if op == 10 { return a & b }
+    if op == 11 { return a | b }
+    if op == 12 { return a ^ b }
+
+    if op == 13 { return vela_flag(a == b) }
+    if op == 14 { return vela_flag(a != b) }
+    if op == 15 { return vela_flag(a < b) }
+    if op == 16 { return vela_flag(a <= b) }
+    if op == 17 { return vela_flag(a > b) }
+    if op == 18 { return vela_flag(a >= b) }
+    if op == 19 { return vela_flag(i64(a) < i64(b)) }
+    if op == 20 { return vela_flag(i64(a) <= i64(b)) }
+    if op == 21 { return vela_flag(i64(a) > i64(b)) }
+    return vela_flag(i64(a) >= i64(b)) // 22, SGe
+}
+
+fn vela_flag(test: bool) -> u64 {
+    if test { return 1 }
+    return 0
+}
+
+// Eq, Ne, then two groups in Lt, Le, Gt, Ge order (unsigned, signed).
+// Swapping operands changes direction. Negating the predicate also changes
+// whether equality is included. Only comparisons have a logical inverse.
+fn vela_op_comparison(op: u64) -> u64 {
+    return vela_flag(op >= 13 && op <= 22)
+}
+
+fn vela_op_reverse(op: u64) -> u64 {
+    if op < 15 || op > 22 { return op }
+    return 15 + ((op - 15) ^ 2)
+}
+
+fn vela_op_invert(op: u64) -> u64 {
+    if op == 13 { return 14 }
+    if op == 14 { return 13 }
+    if op < 15 || op > 22 { return ~0 }
+    return 15 + ((op - 15) ^ 3)
+}

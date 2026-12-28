@@ -20,23 +20,48 @@ fn next_label(code: &[Inst]) -> usize {
         .unwrap_or_default()
 }
 
-fn eligible(f: &Function) -> Option<Template> {
-    if f.storage != 0 || f.code.len() > 72 || f.regs > 128 {
-        return None;
-    }
-    let mut bytes = false;
-    let mut recursive = false;
-    for op in &f.code {
-        match op {
-            Arg(..) | Copy(..) | Literal(..) | Bin(..) | Madd(..) | Mark(..) | Jump(..)
-            | Branch(..) | Guard(..) | Return(Some(_)) | Yield(..) => {}
-            Call(None, name, _) if name == "vx_fail" => {}
-            Load(..) | Store(..) => bytes = true,
-            Invoke(_, name, _) if name == &f.name && !recursive => recursive = true,
-            _ => return None,
+#[cfg(vela_bootstrap)]
+#[path = "inline_stage.rs"]
+mod policy;
+
+#[cfg(not(vela_bootstrap))]
+mod policy {
+    use super::*;
+
+    pub(super) fn classify(f: &Function) -> Option<bool> {
+        if f.storage != 0 || f.code.len() > 72 || f.regs > 128 {
+            return None;
         }
+        let mut bytes = false;
+        let mut recursive = false;
+        for op in &f.code {
+            match op {
+                Arg(..) | Copy(..) | Literal(..) | Bin(..) | Madd(..) | Mark(..) | Jump(..)
+                | Branch(..) | Guard(..) | Return(Some(_)) | Yield(..) => {}
+                Call(None, name, _) if name == "vx_fail" => {}
+                Load(..) | Store(..) => bytes = true,
+                Invoke(_, name, _) if name == &f.name && !recursive => recursive = true,
+                _ => return None,
+            }
+        }
+        (bytes || recursive).then_some(recursive)
     }
-    (bytes || recursive).then(|| Template {
+
+    pub(super) fn budget() -> usize {
+        256
+    }
+
+    pub(super) fn reserve(left: usize, t: &Template, same: bool) -> Option<usize> {
+        if t.recursive && !same {
+            return None;
+        }
+        left.checked_sub(t.code.len())
+    }
+}
+
+fn eligible(f: &Function) -> Option<Template> {
+    let recursive = policy::classify(f)?;
+    Some(Template {
         code: f.code.clone(),
         regs: f.regs,
         labels: next_label(&f.code),
@@ -59,7 +84,7 @@ pub fn small_calls(functions: &mut [Function]) {
         {
             continue;
         }
-        let mut budget = 256;
+        let mut budget = policy::budget();
         let mut out = Vec::with_capacity(f.code.len());
         for op in f.code.drain(..) {
             let site = match &op {
@@ -71,10 +96,10 @@ pub fn small_calls(functions: &mut [Function]) {
                 out.push(op);
                 continue;
             };
-            let Some(t) = templates
-                .get(name)
-                .filter(|t| t.code.len() <= budget && (!t.recursive || name == &f.name))
-            else {
+            let Some((t, remaining)) = templates.get(name).and_then(|t| {
+                let left = policy::reserve(budget, t, name == &f.name)?;
+                Some((t, left))
+            }) else {
                 out.push(op);
                 continue;
             };
@@ -120,7 +145,7 @@ pub fn small_calls(functions: &mut [Function]) {
             out.push(Mark(done));
             label = done + 1;
             f.regs += t.regs;
-            budget -= t.code.len();
+            budget = remaining;
         }
         f.code = out;
     }

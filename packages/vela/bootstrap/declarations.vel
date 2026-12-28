@@ -1,0 +1,118 @@
+// The compiler owns the token text. Match borrowed bytes against literal
+// spellings without constructing or retaining a string in the parser.
+fn spelling(word: u8[], keyword: string) -> bool {
+    if word.len != keyword.len { return false }
+    for i in 0..word.len {
+        if word[i] != keyword[i] { return false }
+    }
+    return true
+}
+
+fn vela_name_allowed(word: u8[]) -> bool {
+    if word.len == 0 { return false }
+    first = word[0]
+    lower = first | 32
+    if first != '_' && (lower < 'a' || lower > 'z') { return false }
+    if word.len == 2 {
+        return !(spelling(word, "fn") || spelling(word, "if")
+            || spelling(word, "in") || spelling(word, "u8"))
+    }
+    if word.len == 3 {
+        return !(spelling(word, "mut") || spelling(word, "for")
+            || spelling(word, "u64") || spelling(word, "i64") || spelling(word, "f64"))
+    }
+    if word.len == 4 {
+        return !(spelling(word, "move") || spelling(word, "Blob") || spelling(word, "else")
+            || spelling(word, "true") || spelling(word, "dict") || spelling(word, "bool")
+            || spelling(word, "void"))
+    }
+    if word.len == 5 {
+        return !(spelling(word, "while") || spelling(word, "false"))
+    }
+    if word.len == 6 {
+        return !(spelling(word, "extern") || spelling(word, "struct") || spelling(word, "import")
+            || spelling(word, "string") || spelling(word, "return") || spelling(word, "Result"))
+    }
+    return true
+}
+
+// Cursor callbacks act synchronously. An empty spelling matches EOF.
+// Return immediately on failure so the host keeps the original diagnostic.
+fn vela_parse_unit(
+    cursor: u64, at: fn(u64, string) -> bool, take: fn(u64, string) -> bool,
+    newLine: fn(u64) -> bool, module: fn(u64) -> bool,
+    procedure: fn(u64) -> bool, record: fn(u64) -> bool
+) -> u64 {
+    while take(cursor, "import") {
+        if newLine(cursor) { return 1 }
+        if !module(cursor) { return 0 }
+        if !newLine(cursor) && !at(cursor, "") { return 2 }
+    }
+    while !at(cursor, "") {
+        if at(cursor, "fn") || at(cursor, "extern") {
+            if !procedure(cursor) { return 0 }
+        } else if at(cursor, "struct") {
+            if !record(cursor) { return 0 }
+        } else if at(cursor, "import") {
+            return 3
+        } else {
+            return 4
+        }
+    }
+    return 0
+}
+
+// Require records a diagnostic at the current token on a failed match.
+// Read each name before its colon so a bad name takes precedence.
+fn vela_parse_fields(
+    cursor: u64, at: fn(u64, string) -> bool, take: fn(u64, string) -> bool,
+    require: fn(u64, string) -> bool, newLine: fn(u64) -> bool,
+    begin: fn(u64) -> bool, name: fn(u64) -> bool, field: fn(u64) -> bool
+) -> u64 {
+    if !require(cursor, "struct") || !begin(cursor) || !require(cursor, "{") { return 0 }
+    while !take(cursor, "}") {
+        if at(cursor, "len") { return 1 }
+        if !name(cursor) || !require(cursor, ":") || !field(cursor) { return 0 }
+        if !take(cursor, ",") && !newLine(cursor) && !at(cursor, "}") { return 2 }
+    }
+    return 0
+}
+
+fn vela_parse_function(
+    cursor: u64, at: fn(u64, string) -> bool, take: fn(u64, string) -> bool,
+    require: fn(u64, string) -> bool, newLine: fn(u64) -> bool,
+    begin: fn(u64, bool) -> bool, name: fn(u64) -> bool,
+    parameter: fn(u64, bool) -> bool, output: fn(u64) -> bool, body: fn(u64) -> bool
+) -> u64 {
+    external = take(cursor, "extern")
+    if !require(cursor, "fn") || !begin(cursor, external) || !require(cursor, "(") { return 0 }
+    more = true
+    while more && !take(cursor, ")") {
+        mutable = take(cursor, "mut")
+        if !name(cursor) || !require(cursor, ":") || !parameter(cursor, mutable) { return 0 }
+        if !take(cursor, ",") {
+            if !require(cursor, ")") { return 0 }
+            more = false
+        }
+    }
+    if take(cursor, "->") && !take(cursor, "void") && !output(cursor) { return 0 }
+    if external {
+        if !newLine(cursor) && !at(cursor, "") { return 1 }
+    } else {
+        body(cursor)
+    }
+    return 0
+}
+
+// Closures use the same comma and mut rules as ordinary item lists.
+// Reject nesting at the inner fn before looking for its capture list.
+fn vela_parse_closure(
+    cursor: u64, nested: bool, require: fn(u64, string) -> bool,
+    read: fn(u64, string) -> bool
+) -> u64 {
+    if nested { return 1 }
+    if !require(cursor, "fn") || !require(cursor, "[") || !read(cursor, "captures") { return 0 }
+    if !require(cursor, "(") || !read(cursor, "parameters") { return 0 }
+    read(cursor, "body")
+    return 0
+}

@@ -1,6 +1,11 @@
 use super::lexer::{byte, number, string};
 use super::*;
 
+#[cfg(vela_bootstrap)]
+#[path = "atoms.rs"]
+mod atoms;
+
+#[cfg(not(vela_bootstrap))]
 fn precedence(op: &str) -> Option<usize> {
     Some(match op {
         "||" => 1,
@@ -26,6 +31,7 @@ impl Parser<'_> {
     // Newlines inside delimiters or after operators continue the expression.
     // Bound both parsing recursion and the resulting tree. In a long left-
     // associative chain every operator adds one level to the entire left side.
+    #[cfg(not(vela_bootstrap))]
     fn binary(
         &mut self,
         min: usize,
@@ -88,6 +94,9 @@ impl Parser<'_> {
     // Called after the opening parenthesis of a function or constructor call.
     fn call(&mut self, name: String, depth: usize, height: &mut usize) -> Res<E> {
         let mut args = Vec::new();
+        #[cfg(vela_bootstrap)]
+        self.items(depth, height, b')', false, |m, e| args.push((m, e)))?;
+        #[cfg(not(vela_bootstrap))]
         while !self.take(")") {
             let mutable = self.take("mut");
             args.push((mutable, self.binary(0, depth, true, height)?));
@@ -101,6 +110,7 @@ impl Parser<'_> {
 
     // Context supplies parameter and return types. Explicit captures prevent
     // accidentally holding a resource or an outer mutable borrow.
+    #[cfg(not(vela_bootstrap))]
     fn closure(&mut self, pos: Pos) -> Res<E> {
         if self.in_closure {
             return err(pos, "nested_closure", "move the inner closure to a named function");
@@ -131,7 +141,8 @@ impl Parser<'_> {
         Ok(E::Closure(Box::new(Closure { captures, params, body })))
     }
 
-    fn atom(&mut self, depth: usize, multiline: bool, height: &mut usize) -> Res<Expr> {
+    #[cfg(not(vela_bootstrap))]
+    pub(super) fn atom(&mut self, depth: usize, multiline: bool, height: &mut usize) -> Res<Expr> {
         let t = self.peek();
         let value = match t.text {
             "fn" => self.closure(t.pos)?,

@@ -58,6 +58,10 @@ impl Ctx<'_> {
         self.vars.remove(name);
         let mut ops = self.code.split_off(before);
         if !exits {
+            if let Some(op) = crate::opt::index_range(&ops, index, start, stop) {
+                self.code.push(op);
+                return Ok(());
+            }
             if let Some(op) = crate::opt::word_sum(&ops, index, start, stop) {
                 self.code.push(op);
                 return Ok(());

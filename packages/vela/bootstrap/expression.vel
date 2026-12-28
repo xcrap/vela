@@ -1,0 +1,136 @@
+// The lexer packs at most two ASCII punctuation bytes, low byte first.
+// Zero means the expression has reached a delimiter or another statement.
+fn pair(first: u64, second: u64) -> u64 {
+    return first | (second << 8)
+}
+
+fn precedence(op: u64) -> u64 {
+    if op == 0 || op == ')' || op == ',' || op == ']' || op == '}' { return 0 }
+    if op == pair('|', '|') { return 1 }
+    if op == pair('&', '&') { return 2 }
+    if op == pair('=', '=') || op == pair('!', '=') { return 3 }
+    if op == '<' || op == '>' || op == pair('<', '=') || op == pair('>', '=') {
+        return 4
+    }
+    if op == '|' { return 5 }
+    if op == '^' { return 6 }
+    if op == '&' { return 7 }
+    if op == pair('<', '<') || op == pair('>', '>') { return 8 }
+    if op == '+' || op == '-' { return 9 }
+    if op == '*' || op == '/' || op == '%' { return 10 }
+    return 0
+}
+
+// The cursor belongs to the compiler. This parser never dereferences or
+// stores it. The bridge owns token spellings, AST nodes and diagnostics.
+// Return the deepest level reached, or zero to stop at the current error.
+// Limit the tree as well as recursion. A left-associative chain can have
+// a tall tree even when each right operand is just a single token.
+fn vela_parse_expression(
+    cursor: u64, minimum: u64, depth: u64, multiline: u64,
+    peekOperator: fn(u64, u64) -> u64,
+    takeOperator: fn(u64) -> u64,
+    reduceOperator: fn(u64, u64, u64),
+    readAtom: fn(u64, u64, u64) -> u64,
+    closeGroup: fn(u64) -> u64
+) -> u64 {
+    if depth >= 64 { return 0 }
+    first = peekOperator(cursor, 1)
+    height = 0
+    if first == '(' {
+        takeOperator(cursor)
+        height = vela_parse_expression(cursor, 0, depth + 1, 1,
+            peekOperator, takeOperator, reduceOperator, readAtom, closeGroup)
+        if height == 0 || closeGroup(cursor) == 0 { return 0 }
+    } else if first == '!' || first == '~' || first == '-' {
+        token = takeOperator(cursor)
+        height = vela_parse_expression(cursor, 11, depth + 1, multiline,
+            peekOperator, takeOperator, reduceOperator, readAtom, closeGroup)
+        if height == 0 { return 0 }
+        reduceOperator(cursor, token, 1)
+    } else {
+        height = readAtom(cursor, depth + 1, multiline)
+        if height == 0 { return 0 }
+    }
+
+    op = peekOperator(cursor, multiline)
+    if op == '?' {
+        if height >= 64 { return 0 }
+        token = takeOperator(cursor)
+        reduceOperator(cursor, token, 1)
+        height = height + 1
+        op = peekOperator(cursor, multiline)
+    }
+    level = precedence(op)
+    while level != 0 && level >= minimum {
+        if height >= 64 { return 0 }
+        token = takeOperator(cursor)
+        right = vela_parse_expression(cursor, level + 1, depth + 1, multiline,
+            peekOperator, takeOperator, reduceOperator, readAtom, closeGroup)
+        if right == 0 { return 0 }
+        reduceOperator(cursor, token, 2)
+        height = height + 1
+        if right > height { height = right }
+        level = precedence(peekOperator(cursor, multiline))
+    }
+    return height
+}
+
+// The opening delimiter has already been consumed. Calls allow mut before
+// each argument. Calls and arrays allow a final comma, indices take one item.
+fn vela_parse_items(
+    cursor: u64, closing: u64, single: u64,
+    takeMark: fn(u64, u64) -> u64,
+    takeMutable: fn(u64) -> u64,
+    readItem: fn(u64, u64) -> u64
+) -> u64 {
+    if single != 0 {
+        if readItem(cursor, 0) == 0 { return 0 }
+        return takeMark(cursor, closing)
+    }
+    while takeMark(cursor, closing) == 0 {
+        mutable = 0
+        if closing == ')' { mutable = takeMutable(cursor) }
+        if readItem(cursor, mutable) == 0 { return 0 }
+        if takeMark(cursor, ',') == 0 { return takeMark(cursor, closing) }
+    }
+    return 1
+}
+
+// One identifier may be followed by a call, index or member. A line break
+// ends the suffix outside parentheses, brackets and argument lists. Always
+// validate a name before looking past it so errors point at that name.
+fn vela_parse_atom(
+    cursor: u64, first: u64, multiline: bool,
+    at: fn(u64, string) -> bool, take: fn(u64, string) -> bool,
+    newline: fn(u64) -> bool, name: fn(u64) -> bool, emit: fn(u64, string)
+) {
+    if first == '"' { emit(cursor, "string") }
+    else if first == '\'' { emit(cursor, "byte") }
+    else if first >= '0' && first <= '9' { emit(cursor, "number") }
+    else if first == '[' && take(cursor, "[") { emit(cursor, "array") }
+    else if first == 'f' && at(cursor, "fn") { emit(cursor, "closure") }
+    else if first == 't' && take(cursor, "true") { emit(cursor, "true") }
+    else if first == 'f' && take(cursor, "false") { emit(cursor, "false") }
+    else if (first == 'u' && take(cursor, "u64")) || (first == 'i' && take(cursor, "i64")) ||
+        (first == 'f' && take(cursor, "f64")) || (first == 'd' && take(cursor, "dict")) {
+        if take(cursor, "(") { emit(cursor, "constructor") }
+        else { emit(cursor, "missing (") }
+    } else {
+        letter = first | 32
+        if first != '_' && (letter < 'a' || letter > 'z') { return }
+        if !name(cursor) { return }
+        if !multiline && newline(cursor) { emit(cursor, "variable") }
+        else if take(cursor, "(") { emit(cursor, "call") }
+        else if take(cursor, "[") { emit(cursor, "index") }
+        else if take(cursor, ".") {
+            length = at(cursor, "len")
+            if !name(cursor) { return }
+            if (multiline || !newline(cursor)) && take(cursor, "(") { emit(cursor, "method") }
+            else if length { emit(cursor, "length") }
+            else { emit(cursor, "field") }
+        } else {
+            emit(cursor, "variable")
+        }
+    }
+}

@@ -12,11 +12,11 @@ python3 packages/vela/tests/containers.py
 
 The loader embeds the JSON, UI and scan modules. [The runtime build](src/core.c) includes HTTP and SQLite helpers in the relevant variants. Changes in those packages rebuild the compiler. See [the workspace map](../README.md) for their entry points. The compiler does not import applications.
 
-For macOS, the launcher embeds each runtime variant as both assembly and an assembled object. Ordinary `build` and `run` link the object separately, allowing the linker to discard unreachable C helpers. This costs an extra assembly step for each variant when rebuilding the compiler. The `asm` command and explicit `--native` builds keep the runtime in the same assembly unit so adapter authors can still link that output directly. Linux uses its existing target-specific runtime.
+For macOS, the launcher embeds each runtime variant as both assembly and an assembled object. Ordinary `build` and `run` link the object separately, allowing the linker to discard unreachable C helpers. This costs an extra assembly step for each variant when rebuilding the compiler. The `asm` command and explicit `--native` builds keep the runtime in the same assembly unit so adapter authors can still link that output directly. Hosted Linux uses its target-specific runtime. The [freestanding target](../../docs/freestanding.md) links the Vela program directly with the [kernel entry and syscall adapters](src/freestanding.s). Use `asm --no-runtime FILE` for the application assembly alone.
 
-## Scanner bootstrap
+## Bootstrap compiler
 
-Use `./vela bootstrap` to build a second compiler with the [word and comment scanner](bootstrap/scanner.vel) compiled from Vela. The [bootstrap checks](../../docs/bootstrap.md) compare both scanners on bounded byte slices and compare the emitted assembly across two stages. The launcher retains the original seed compiler for ordinary builds.
+Run `./vela bootstrap` to build and verify the [compiler modules written in Vela](bootstrap/). Use `VELA_STAGE=1 ./vela check examples/islands/main.vel --json` to select the second compiler. The [bootstrap guide](../../docs/bootstrap.md) maps each module and explains how to compare syntax trees, diagnostics, integer results and assembly with the seed.
 
 ## Async handlers
 

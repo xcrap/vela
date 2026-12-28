@@ -6,6 +6,7 @@ use super::*;
 struct Pack<'a> {
     src: &'a Plan,
     pipeline: bool,
+    rematerialize: Vec<(usize, usize)>,
     out: Plan,
     id: BTreeMap<usize, usize>,
     high: BTreeSet<usize>,
@@ -97,6 +98,24 @@ impl Pack<'_> {
             (Action::Arithmetic(op), Action::Arithmetic(q))
                 if op == q && matches!(op, Add | Mul) =>
             {
+                // Launch the independent scalar side of a sum of squares
+                // while the vector squares are still in flight.
+                if self.pipeline && op == Add {
+                    let (u, v) = (self.src.steps[l.a], self.src.steps[r.a]);
+                    let (a, b) = (self.src.steps[l.b], self.src.steps[r.b]);
+                    if matches!((u.action, v.action), (Action::Sum, Action::Sum))
+                        && matches!(
+                            (a.action, b.action),
+                            (Action::Arithmetic(Mul), Action::Arithmetic(Mul))
+                        )
+                        && a.a == a.b
+                        && b.a == b.b
+                    {
+                        for i in [u.a, v.a, a.a, b.a] {
+                            self.scalar(i, 16)?;
+                        }
+                    }
+                }
                 (
                     l.action,
                     self.zip(l.a, r.a, depth - 1)?,
@@ -106,6 +125,16 @@ impl Pack<'_> {
             _ => (Action::Zip, self.scalar(x, 16)?, self.scalar(y, 16)?),
         };
         let v = self.push(op, a, b, true);
+        // Rematerialize a cheap difference rather than keeping two
+        // scalar temporaries live across several long-running quotients.
+        if self.pipeline && matches!(op, Action::Zip) {
+            self.rematerialize.push((x, y));
+            for id in [x, y] {
+                if matches!(self.src.steps[id].action, Action::Arithmetic(Sub)) {
+                    self.id.remove(&id);
+                }
+            }
+        }
         self.pairs.insert((x, y), v);
         Some(v)
     }
@@ -134,6 +163,7 @@ impl Plan {
         let mut p = Pack {
             src: self,
             pipeline,
+            rematerialize: Vec::new(),
             out: Plan {
                 slots: self.slots.clone(),
                 writes: self.writes.clone(),
@@ -160,6 +190,9 @@ impl Plan {
         }
         let mut visited = 0;
         let mut next = 0;
+        // Resume each released scalar near its original use, after
+        // launching the independent work for that pair.
+        let mut resume = vec![Vec::new(); guards.len()];
         for (i, s) in self.steps.iter().enumerate() {
             if matches!(s.action, Action::Check) {
                 // Both checks must be consumed exclusively by adjacent
@@ -171,7 +204,7 @@ impl Plan {
                 // Start the next independent pair before using the current
                 // one. Each division remains behind its exact guard. The
                 // producer walk rejects a cycle or an unguarded quotient.
-                let limit = visited + if pipeline { 2 } else { 0 };
+                let limit = visited + if pipeline { 3 } else { 0 };
                 while next < guards.len() && next < limit {
                     let i = guards[next];
                     let j = guards[next + 1];
@@ -194,7 +227,17 @@ impl Plan {
                     p.id.insert(i + 1, v);
                     p.id.insert(j + 1, v);
                     p.high.insert(j + 1);
+                    for (left, right) in p.rematerialize.drain(..) {
+                        resume[next].push(left);
+                        resume[next + 1].push(right);
+                    }
                     next += 2;
+                }
+                for &id in &resume[visited - 1] {
+                    if matches!(self.steps[id].action, Action::Arithmetic(Sub)) && self.last[id] > i
+                    {
+                        p.scalar(id, 16)?;
+                    }
                 }
             } else if !matches!(s.action, Action::Arithmetic(Div))
                 && !p.reload(s.action)

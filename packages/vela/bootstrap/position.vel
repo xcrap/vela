@@ -1,0 +1,30 @@
+// Source is borrowed UTF-8. Offsets count bytes, while a displayed column
+// counts Unicode scalar values. A CR is an ordinary column, even before LF.
+struct Position {
+    line: u64
+    column: u64
+}
+
+fn boundary(source: u8[], offset: u64) -> bool {
+    return offset == source.len || (source[offset] & 0xc0) != 0x80
+}
+
+// Start at a known position so a sorted declaration map scans each byte at
+// most once. Diagnostics start at byte zero, line one, column one. Return
+// (0, 0) for an invalid range, including an offset inside a code point.
+fn vela_position(source: u8[], start: u64, end: u64, line: u64, column: u64) -> Position {
+    if start > end || end > source.len { return Position(0, 0) }
+    if !boundary(source, start) || !boundary(source, end) { return Position(0, 0) }
+    row = line
+    col = column
+    for i in start..end {
+        ch = source[i]
+        if ch == '\n' {
+            row = row + 1
+            col = 1
+        } else if (ch & 0xc0) != 0x80 {
+            col = col + 1
+        }
+    }
+    return Position(row, col)
+}

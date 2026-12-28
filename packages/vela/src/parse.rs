@@ -1,9 +1,21 @@
 // Recursive descent for declarations/statements, precedence climbing for expressions.
 use crate::ast::*;
 
+#[cfg(vela_bootstrap)]
+mod bootstrap;
+#[cfg(vela_bootstrap)]
+mod declarations;
+#[cfg(vela_bootstrap)]
+mod spelling;
+#[cfg(vela_bootstrap)]
+mod statements;
+#[cfg(vela_bootstrap)]
+mod types;
 mod expressions;
 mod lexer;
-use lexer::{lex, Token};
+#[cfg(any(not(vela_bootstrap), test))]
+use lexer::lex;
+use lexer::Token;
 
 #[derive(Debug, Default)]
 pub struct Unit {
@@ -13,16 +25,34 @@ pub struct Unit {
 }
 
 // Offsets are unique across the full import graph. Lexer errors precede
-// token rebasing so they need to be shifted separately.
+// token rebasing in the seed. Stage 1 folds rebasing into token creation.
 pub fn unit(source: &str, base: Pos) -> Res<Unit> {
+    #[cfg(vela_bootstrap)]
+    let tokens = lexer::lex_unit(source, base)?;
+    #[cfg(not(vela_bootstrap))]
     let mut tokens = lex(source).map_err(|mut e| {
         e.pos += base;
         e
     })?;
+    #[cfg(not(vela_bootstrap))]
     for token in &mut tokens {
         token.pos += base;
     }
-    let mut parser = Parser { tokens, index: 0, in_closure: false };
+    let parser = Parser {
+        tokens,
+        index: 0,
+        in_closure: false,
+        #[cfg(vela_bootstrap)]
+        operands: Vec::new(),
+    };
+    #[cfg(vela_bootstrap)]
+    return declarations::parse(parser);
+    #[cfg(not(vela_bootstrap))]
+    parse_unit(parser)
+}
+
+#[cfg(not(vela_bootstrap))]
+fn parse_unit(mut parser: Parser<'_>) -> Res<Unit> {
     let mut unit = Unit::default();
     while parser.take("import") {
         let t = parser.peek();
@@ -61,6 +91,8 @@ struct Parser<'a> {
     tokens: Vec<Token<'a>>,
     index: usize,
     in_closure: bool,
+    #[cfg(vela_bootstrap)]
+    operands: Vec<Expr>,
 }
 
 impl<'a> Parser<'a> {
@@ -101,7 +133,10 @@ impl<'a> Parser<'a> {
 
     fn name(&mut self) -> Res<String> {
         let word = self.peek().text;
-        if !matches!(
+        #[cfg(vela_bootstrap)]
+        let invalid = !declarations::name_allowed(word);
+        #[cfg(not(vela_bootstrap))]
+        let invalid = !matches!(
             word.as_bytes().first(),
             Some(b'a'..=b'z' | b'A'..=b'Z' | b'_')
         ) || matches!(
@@ -129,13 +164,15 @@ impl<'a> Parser<'a> {
                 | "bool"
                 | "u8"
                 | "void"
-        ) {
+        );
+        if invalid {
             return self.expected("a name");
         }
         self.index += 1;
         Ok(word.into())
     }
 
+    #[cfg(not(vela_bootstrap))]
     fn ty(&mut self) -> Res<Ty> {
         if self.take("u64") {
             if self.take("[") {
@@ -198,6 +235,7 @@ impl<'a> Parser<'a> {
         }
     }
 
+    #[cfg(not(vela_bootstrap))]
     fn record(&mut self) -> Res<Record> {
         self.need("struct")?;
         let pos = self.peek().pos;
@@ -231,6 +269,7 @@ impl<'a> Parser<'a> {
 
     // Only parameters introduce callback signatures. Their inputs and
     // output are ordinary types, keeping type parsing non-recursive.
+    #[cfg(not(vela_bootstrap))]
     fn parameter_type(&mut self) -> Res<Ty> {
         let scoped = self.peek().text == "scoped" && self.tokens[self.index + 1].text == "fn";
         if scoped { self.index += 1; }
@@ -258,6 +297,7 @@ impl<'a> Parser<'a> {
         }
     }
 
+    #[cfg(not(vela_bootstrap))]
     fn function(&mut self) -> Res<Func> {
         let external = self.take("extern");
         self.need("fn")?;
@@ -306,6 +346,7 @@ impl<'a> Parser<'a> {
         })
     }
 
+    #[cfg(not(vela_bootstrap))]
     fn block(&mut self, depth: usize) -> Res<Vec<Stmt>> {
         self.need("{")?;
         let mut stmts = Vec::new();
@@ -321,11 +362,13 @@ impl<'a> Parser<'a> {
         Ok(stmts)
     }
 
+    #[cfg(not(vela_bootstrap))]
     fn at_end_of_stmt(&self) -> bool {
         let next = self.peek();
         next.new_line || matches!(next.text, "}" | "")
     }
 
+    #[cfg(not(vela_bootstrap))]
     fn statement(&mut self, depth: usize) -> Res<Stmt> {
         let pos = self.peek().pos;
         if depth >= 48 {
@@ -354,44 +397,54 @@ impl<'a> Parser<'a> {
             S::While(self.expr()?, self.block(depth + 1)?)
         } else if self.take("for") {
             let mutable = self.take("mut");
-            let name = self.name()?;
-            self.need("in")?;
-            let start = self.expr()?;
-            if self.take("..") {
-                if mutable {
-                    return err(pos, "mutable_range", "A range index is read-only");
-                }
-                S::Range(name, start, self.expr()?, self.block(depth + 1)?)
-            } else if let E::Var(array) = start.1 {
-                S::Each(name, mutable, array, self.block(depth + 1)?)
-            } else {
-                return err(
-                    start.0,
-                    "invalid_loop",
-                    "Expected an array name or a start..end range",
-                );
-            }
+            self.for_body(pos, depth, mutable)?
         } else {
-            let left = self.expr()?;
-            if !self.peek().new_line && self.take("=") {
-                match left.1 {
-                    E::Var(name) if self.take("move") => S::Move(name, self.name()?),
-                    E::Var(name) => S::Assign(name, self.expr()?),
-                    E::Index(name, index) => S::SetIndex(name, *index, self.expr()?),
-                    E::Field(name, field) => S::SetField(name, field, self.expr()?),
-                    _ => {
-                        return err(
-                            pos,
-                            "invalid_assignment",
-                            "Assign to a variable, field or buffer element",
-                        )
-                    }
-                }
-            } else {
-                S::Eval(left)
-            }
+            self.expression_statement(pos)?
         };
         Ok(Stmt(pos, stmt))
+    }
+
+    #[cfg(not(vela_bootstrap))]
+    fn for_body(&mut self, pos: Pos, depth: usize, mutable: bool) -> Res<S> {
+        let name = self.name()?;
+        self.need("in")?;
+        let start = self.expr()?;
+        if self.take("..") {
+            if mutable {
+                return err(pos, "mutable_range", "A range index is read-only");
+            }
+            Ok(S::Range(name, start, self.expr()?, self.block(depth + 1)?))
+        } else if let E::Var(array) = start.1 {
+            Ok(S::Each(name, mutable, array, self.block(depth + 1)?))
+        } else {
+            err(
+                start.0,
+                "invalid_loop",
+                "Expected an array name or a start..end range",
+            )
+        }
+    }
+
+    #[cfg(not(vela_bootstrap))]
+    fn expression_statement(&mut self, pos: Pos) -> Res<S> {
+        let left = self.expr()?;
+        Ok(if !self.peek().new_line && self.take("=") {
+            match left.1 {
+                E::Var(name) if self.take("move") => S::Move(name, self.name()?),
+                E::Var(name) => S::Assign(name, self.expr()?),
+                E::Index(name, index) => S::SetIndex(name, *index, self.expr()?),
+                E::Field(name, field) => S::SetField(name, field, self.expr()?),
+                _ => {
+                    return err(
+                        pos,
+                        "invalid_assignment",
+                        "Assign to a variable, field or buffer element",
+                    )
+                }
+            }
+        } else {
+            S::Eval(left)
+        })
     }
 }
 

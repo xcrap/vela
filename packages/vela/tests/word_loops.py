@@ -483,17 +483,42 @@ with open("state", "r+b") as f:
                 }
             }
         """
+        # Reversing the product changes which register can be reused.
+        # Neither variant may exchange operands or alter NaN payloads.
+        for text in (kernel, kernel.replace("sqrt(norm) * norm", "norm * sqrt(norm)")):
+            with self.subTest(root_first=text == kernel):
+                self.check_interleaved_rows(text)
+
+    def check_interleaved_rows(self, kernel):
         scalar = kernel.replace("field(", "scalar(").replace("rounds: u64)", "rounds: u64, n: u64)")
         self.source.write_text(kernel + scalar.replace("..5", "..n"))
-        asm, path = self.base / "checked.s", self.base / "checked.dylib"
+        asm = self.base / "checked.s"
+        path = self.base / ("root.dylib" if "sqrt(norm) *" in kernel else "norm.dylib")
         self.run_cmd(VELA, "asm", self.source, "-o", asm)
         code = asm.read_text().split("_field:")[1].split("    ret")[0]
         self.assertEqual(code.count("fdiv v"), 5)
-        # Issue a second checked pair before consuming the first quotient.
-        between = code.split("fdiv v")[1]
+        # Issue independent roots while the first quotient is in flight.
+        # Both zero-divisor checks must remain attached to every division.
+        body = code.split("3:\n")[1].split("b.ne 3b")[0]
+        first = body.split("fmul v")[0]
+        self.assertEqual(first.count("fsub v"), 2)
+        self.assertEqual(first.count("fsub d"), 2)
+        between = body.split("fdiv v")[1]
         self.assertIn("fsqrt v", between)
-        self.assertNotIn(".d[0]", between)
-        self.assertNotIn("    dup v", code.split("3:\n")[1].split("b.ne 3b")[0])
+        self.assertNotIn(".d[0]", between.split("fsqrt v")[0])
+        divisions = body.split("fdiv v")
+        for group, divide in zip(divisions, divisions[1:]):
+            # The last operand is the denominator of this exact division.
+            # Both guards must read its lanes, even after reordering.
+            denominator = divide.splitlines()[0].rsplit("v", 1)[1].split(".")[0]
+            guards = [line.strip() for line in group.rstrip().splitlines()[-6:]]
+            self.assertEqual(guards, [
+                f"fmov x0, d{denominator}", f"mov x2, v{denominator}.d[1]",
+                "tst x0, #9223372036854775807", "b.eq 4f",
+                "tst x2, #9223372036854775807", "b.eq 4f",
+            ])
+            self.assertEqual(group.count("b.eq 4f"), 2)
+        self.assertNotIn("    dup v", body)
         self.run_cmd("/usr/bin/clang", "-dynamiclib", asm, "-o", path)
         lib = c.CDLL(str(path))
         args = [c.c_void_p, c.c_uint64, c.c_uint64]

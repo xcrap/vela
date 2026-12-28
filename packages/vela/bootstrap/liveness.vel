@@ -1,0 +1,67 @@
+// Each register has four words: first use, last use, floating flag and
+// next register at this start. Positions and register links start at one.
+// Each instruction has two words: bucket head and last call through it.
+struct LivePlan {
+    outgoing: u64
+    fpLimit: u64
+}
+
+// One tagged word per register operand, followed by one instruction tag.
+// See arm/liveness.rs for the translation from typed IR.
+fn vela_live_intervals(events: u64[], mut live: u64[], mut timeline: u64[], argRegs: u64) -> LivePlan {
+    position = 1
+    recent = 0
+    outgoing = 0
+    fpLimit = 32
+    for event in events {
+        tag = event & 7
+        value = event >> 3
+        if tag <= 1 {
+            i = value * 4
+            if live[i] == 0 { live[i] = position }
+            live[i + 1] = position
+            if tag == 1 { live[i + 2] = 1 }
+        } else {
+            // 2 is an ordinary instruction. 3 carries the loop header.
+            if tag == 3 {
+                // Keep incoming values used inside the loop live until the
+                // branch. An earlier extension can cross another header.
+                r = 0
+                while r < live.len {
+                    if live[r] < value && live[r + 1] >= value {
+                        live[r + 1] = position
+                    }
+                    r = r + 4
+                }
+            } else if tag == 7 {
+                // Vector pairs can reserve the top scalar FP registers.
+                if value >= 16 && value < fpLimit { fpLimit = value }
+            } else if tag == 4 || tag == 5 || (tag == 6 && (value > 64 || (value & 7) != 0)) {
+                // Calls, terminating traps and non-inline zeroing all need
+                // a frame. A trap cannot clobber any subsequent use.
+                if outgoing == 0 { outgoing = 16 }
+                if tag != 5 { recent = position }
+                if tag == 4 && value > argRegs {
+                    bytes = (value - argRegs) * 8
+                    if bytes > outgoing { outgoing = bytes }
+                }
+            }
+            timeline[position * 2 - 1] = recent
+            position = position + 1
+        }
+    }
+
+    // Prepending in descending register order gives the seed's stable
+    // ordering on ties without comparison sorting or moving intervals.
+    left = live.len
+    while left != 0 {
+        left = left - 4
+        start = live[left]
+        if start != 0 {
+            bucket = (start - 1) * 2
+            live[left + 3] = timeline[bucket]
+            timeline[bucket] = left + 1
+        }
+    }
+    return LivePlan(outgoing, fpLimit)
+}

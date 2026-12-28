@@ -40,6 +40,12 @@ fn main() {
                  "9" * 100, "-00000000000000000000000000000000009",
                  "-9223372036854775808", "-9223372036854775809",
                  "+9223372036854775807", "+9223372036854775808"]
+        # Classify the first byte independently, including punctuation
+        # adjacent to both signs. The next seven bytes are all digits.
+        for first in range(1, 128):
+            if first != 10:
+                cases.extend((chr(first) + "7654321:", chr(first) + "1234567890123456789!"))
+        cases.extend(["🌊12345678", "++12345678", "-+12345678", "-9999999", "+0000000"])
         rng = random.Random(127)
         # Exercise every stop position and many terminators in the 8-byte load.
         for n in range(24):

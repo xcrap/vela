@@ -16,7 +16,7 @@ pub use bytes::{byte_span, progression};
 pub use word_loops::{rows, sweep, word_zip};
 mod collections;
 mod dictionaries;
-pub use dictionaries::word_sum;
+pub use dictionaries::{index_range, word_sum};
 mod vectors;
 pub use collections::{buffer_sum, overwrite_period};
 pub use vectors::{cache_append, reserve_append, vector_range};
@@ -199,12 +199,20 @@ pub fn combine(code: &mut Vec<Inst>, regs: usize) {
 // size is unknown, so retain every release for the owned fallback.
 const JOIN_LIMIT: usize = 128 - 16 - 1; // Header and trailing NUL share the slot.
 
+#[cfg(vela_bootstrap)]
+mod text_stage;
+
 // An immutable local initialized with a literal prefix plus an unsigned
 // integer needs at most prefix.len + 20 payload bytes. Allocate a private
 // scratch slot only when *every* use is a non-escaping read or a release.
 // References passed to ordinary functions, reassigned, copied, packaged
 // into a return value, or captured by a record keep the heap representation.
-pub fn local_text(code: &mut Vec<Inst>, regs: &mut usize, storage: &mut usize) {
+#[cfg(not(vela_bootstrap))]
+fn text_plan(
+    code: &[Inst],
+    regs: &mut usize,
+    storage: &mut usize,
+) -> BTreeMap<usize, Option<(usize, R)>> {
     let mut uses = vec![Vec::<usize>::new(); *regs];
     let mut literals = BTreeMap::new();
     for (i, op) in code.iter().enumerate() {
@@ -271,6 +279,13 @@ pub fn local_text(code: &mut Vec<Inst>, regs: &mut usize, storage: &mut usize) {
             }
         }
     }
+    edits
+}
+
+pub fn local_text(code: &mut Vec<Inst>, regs: &mut usize, storage: &mut usize) {
+    #[cfg(vela_bootstrap)]
+    use text_stage::text_plan;
+    let edits = text_plan(code, regs, storage);
     if edits.is_empty() {
         return;
     }

@@ -1,0 +1,13 @@
+// Echo one argument without a hosted runtime.
+import linuxsys
+
+fn main() {
+    data = bytes(256)
+    n = linuxsys.osArg(1, mut data)
+    sent = 0
+    while sent < n {
+        wrote = linuxsys.osWrite(1, data, sent, n - sent)
+        if wrote == 0 || wrote > n - sent { linuxsys.osExit(1) }
+        sent = sent + wrote
+    }
+}

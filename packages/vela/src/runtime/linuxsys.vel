@@ -1,0 +1,31 @@
+// Freestanding Linux ARM64. Kernel errors are negative errno values wrapped
+// to u64. Buffer borrows end when the call returns.
+extern fn osArg(index: u64, mut data: u8[]) -> u64
+extern fn osExit(code: u64)
+extern fn osRead(fd: u64, mut data: u8[], start: u64, count: u64) -> u64
+extern fn osWrite(fd: u64, data: u8[], start: u64, count: u64) -> u64
+extern fn osClose(fd: u64)
+extern fn osRandom(mut data: u8[], flags: u64) -> u64
+
+extern fn osSocket(domain: u64, kind: u64, protocol: u64) -> u64
+// A local nonblocking stream pair writes two 32-bit file descriptors.
+extern fn osSocketPair(mut fds: u8[]) -> u64
+extern fn osShutdown(fd: u64, how: u64) -> u64
+// The peer is exactly one 16-byte IPv4 sockaddr_in, including the port.
+extern fn osRecvFrom(fd: u64, mut data: u8[], mut peer: u8[]) -> u64
+extern fn osSendTo(fd: u64, data: u8[], count: u64, peer: u8[]) -> u64
+extern fn osListen(fd: u64, backlog: u64) -> u64
+extern fn osBind(fd: u64, address: u8[]) -> u64
+extern fn osConnect(fd: u64, address: u8[]) -> u64
+extern fn osAccept(fd: u64, flags: u64) -> u64
+extern fn osSetOption(fd: u64, level: u64, option: u64, value: u8[]) -> u64
+extern fn osError(fd: u64, mut option: u8[]) -> u64
+extern fn osPoll(mut descriptor: u8[], mut timeout: u8[]) -> u64
+extern fn osTime(mut data: u8[]) -> u64
+
+extern fn osFork() -> u64
+extern fn osWait(pid: u64, mut status: u8[]) -> u64
+extern fn osPid() -> u64
+extern fn osParent() -> u64
+extern fn osParentSignal(option: u64, signal: u64, a: u64, b: u64, c: u64) -> u64
+extern fn osKill(pid: u64, signal: u64) -> u64

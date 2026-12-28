@@ -179,7 +179,7 @@ fn ty_name(project: &Project, ty: &Ty) -> String {
 
 pub fn map(project: &Project, functions: &[crate::ir::Function], json: bool) {
     let graph = graph(project, functions);
-    let mut lines = BTreeMap::new();
+    let mut lines = BTreeMap::<_, crate::position::Lines>::new();
     let mut modules = Vec::new();
     for m in &project.modules {
         if json {
@@ -222,13 +222,9 @@ pub fn map(project: &Project, functions: &[crate::ir::Function], json: bool) {
     declarations.sort_by_key(|d| d.0);
     for (pos, key, members, ret) in declarations {
         let (file, source, offset) = project.location(pos);
-        let starts: &Vec<usize> = lines.entry(file).or_insert_with(|| {
-            std::iter::once(0)
-                .chain(source.match_indices('\n').map(|(i, _)| i + 1))
-                .collect()
-        });
-        let line = starts.partition_point(|&i| i <= offset);
-        let column = source[starts[line - 1]..offset].chars().count() + 1;
+        // The entry file may have the same display path as an embedded
+        // module. The module base identifies its source unambiguously.
+        let (line, column) = lines.entry(pos - offset).or_default().at(source, offset);
         let name = project.display_name(key);
         let params = members
             .iter()

@@ -231,6 +231,51 @@ fn main() {
         fallback = code.replace("b[key] = 4", 'print(key)\n    b[key] = 4')
         self.assertNotIn("bl _vx_dict_set_at", self.invoke(fallback, "asm").stdout)
 
+    def test_dictionary_index_range(self):
+        src = """
+fn index(mut dest: dict, first: u64, last: u64) {
+    source = dict(3000)
+    for i in 0..3000 { source["á:" + text(i)] = 9000 - i }
+    for i in first..last {
+        key = keyAt(source, i)
+        dest[key] = i
+    }
+}
+fn main() {
+    dest = dict(3000)
+    index(mut dest, 9, 9)
+    index(mut dest, 9999, 2)
+    index(mut dest, 7, 3000)
+    if dest.len != 2993 { fail("len") }
+    for i in 7..3000 {
+        key = "á:" + text(i)
+        if keyAt(dest, i-7) != key || dest[key] != i { fail("key") }
+    }
+    small = dict()
+    index(mut small, 0, 130)
+    small["á:42"] = 99
+    index(mut small, 42, 250)
+    print(small.len)
+    print(small["á:42"])
+    for i in 3..small.len {
+        key = keyAt(small, i)
+        small[key] = i
+    }
+    print(small["á:249"])
+}
+"""
+        self.assertEqual(self.invoke(src).stdout, "250\n42\n249\n")
+        bad = src.replace("7, 3000)", "7, 3001)")
+        self.assertIn("dictionary index", self.invoke(bad, status=70).stderr)
+        asm = self.invoke(src, "asm").stdout
+        self.assertIn("bl _vx_dict_index_range", asm)
+        # Another store or a different value must retain the ordinary loop.
+        for change in ('dest[key] = i + 1', 'print(key)\n        dest[key] = i'):
+            changed = src.replace("dest[key] = i", change).split("fn main()")[0]
+            changed += "fn main() { d = dict()\n index(mut d, 0, 3) }"
+            self.assertNotIn("bl _vx_dict_index_range", self.invoke(changed, "asm").stdout)
+
+
     def test_word_map_resize_and_reduction(self):
         src = """
 fn add(mut values: wordMap, key: u64) {

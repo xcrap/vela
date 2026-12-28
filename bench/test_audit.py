@@ -105,6 +105,60 @@ class Audit(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "web version CPU"):
             replay_web_versions(report, servers)
 
+    def test_web_recheck(self):
+        folder = BASE.parent / "v0.6-performance"
+        servers = [json.loads((folder / f"{name}.json").read_bytes()) for name in ("web", "pool")]
+        original = json.loads((folder / "web-versions.json").read_bytes())
+        report = copy.deepcopy(original)
+        report.update(seed=608, pairs=160)
+        rng = random.Random(report["seed"])
+        for workers in ("1", "4"):
+            case = report["cases"][workers]
+            orders = [["previous", "current"], ["current", "previous"]] * 80
+            rng.shuffle(orders)
+            groups = {order: [s for s in case["samples"] if s["order"][0] == order] * 4
+                      for order in ("previous", "current")}
+            case["samples"] = [groups[order[0]].pop() for order in orders]
+            case["current_faster"] *= 4
+        replay_web_versions(report, servers, original)
+        with self.assertRaisesRegex(ValueError, "web version plan"):
+            replay_web_versions(report, servers)
+        original["binary_sha256"] = {"previous": "1" * 64, "current": "2" * 64}
+        report["binary_sha256"] = original["binary_sha256"].copy()
+        replay_web_versions(report, servers, original)
+        report["binary_sha256"]["current"] = "3" * 64
+        with self.assertRaisesRegex(ValueError, "web recheck binaries"):
+            replay_web_versions(report, servers, original)
+        report["binary_sha256"] = original["binary_sha256"].copy()
+        report["assembly_sha256"]["previous"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "web recheck assembly"):
+            replay_web_versions(report, servers, original)
+
+    def test_elapsed_recheck(self):
+        from audit import missed_leads, replay_recheck
+        folder = BASE.parent / "v0.6-throughput"
+        reports = [json.loads((folder / f"{name}.json").read_bytes())
+                   for name in ("full", "full-repeat", "full-3", "full-4")]
+        misses = missed_leads(reports)
+        self.assertEqual(len(misses), 4)
+        sample = copy.deepcopy(reports[0])
+        sample["orders_per_row"] = 30
+        sample["cases"] = {k: v for k, v in sample["cases"].items() if k in misses}
+        for c in sample["cases"].values():
+            c["samples"] *= 5
+        replay_recheck(sample, reports)
+        bad = copy.deepcopy(sample)
+        bad["cases"].popitem()
+        with self.assertRaisesRegex(ValueError, "missed workloads"):
+            replay_recheck(bad, reports)
+        bad = copy.deepcopy(sample)
+        next(iter(bad["cases"].values()))["samples"].pop()
+        with self.assertRaisesRegex(ValueError, "order"):
+            replay_recheck(bad, reports)
+        next(iter(sample["cases"].values()))["median_ns"]["vela"] += 1
+        with self.assertRaisesRegex(ValueError, "medians"):
+            replay_recheck(sample, reports)
+
     def test_kernel_builds(self):
         folder = BASE.parent / "v0.6-performance"
         report = json.loads((folder / "identity.json").read_bytes())

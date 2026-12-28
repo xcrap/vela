@@ -1,0 +1,3119 @@
+{
+  "row": "blake3_16mb",
+  "checksum": "5492782376953613958",
+  "seed": 13061,
+  "offsets": {
+    "c0": 0,
+    "c8": 8,
+    "c16": 16,
+    "c64": 64,
+    "c128": 128
+  },
+  "rounds_per_phase": 16,
+  "calls_per_process": 5,
+  "medians": {
+    "vela": {
+      "median_ns": 7400437.5,
+      "process_cpu_ns": 50549500.0,
+      "process_wall_ns": 52613666.5,
+      "instructions": 729394190.0,
+      "cycles": 195693776.5
+    },
+    "rust": {
+      "median_ns": 7583187.5,
+      "process_cpu_ns": 46474500.0,
+      "process_wall_ns": 48354750.5,
+      "instructions": 543946549.0,
+      "cycles": 178558363.5
+    },
+    "blood": {
+      "median_ns": 5027688.0,
+      "process_cpu_ns": 37479500.0,
+      "process_wall_ns": 39363687.5,
+      "instructions": 726524443.0,
+      "cycles": 146186840.0
+    },
+    "c0": {
+      "median_ns": 7427146.0,
+      "process_cpu_ns": 44061500.0,
+      "process_wall_ns": 46139687.5,
+      "instructions": 497899229.5,
+      "cycles": 170217415.0
+    },
+    "c8": {
+      "median_ns": 7520833.5,
+      "process_cpu_ns": 44463000.0,
+      "process_wall_ns": 46454833.5,
+      "instructions": 497470741.0,
+      "cycles": 174020489.0
+    },
+    "c16": {
+      "median_ns": 7377083.5,
+      "process_cpu_ns": 43552000.0,
+      "process_wall_ns": 45402437.5,
+      "instructions": 497826229.5,
+      "cycles": 170291952.0
+    },
+    "c64": {
+      "median_ns": 7431396.0,
+      "process_cpu_ns": 43910000.0,
+      "process_wall_ns": 45940395.5,
+      "instructions": 498013344.0,
+      "cycles": 170489690.5
+    },
+    "c128": {
+      "median_ns": 7440229.5,
+      "process_cpu_ns": 44079000.0,
+      "process_wall_ns": 46079541.0,
+      "instructions": 497997977.5,
+      "cycles": 170109070.5
+    }
+  },
+  "rounds": [
+    {
+      "order": [
+        "c0",
+        "c128",
+        "rust",
+        "blood",
+        "c64",
+        "c8",
+        "c16",
+        "vela"
+      ],
+      "phases": [
+        "clock",
+        "counters"
+      ],
+      "samples": {
+        "clock": {
+          "c0": {
+            "wall_ns": [
+              7637583,
+              7878458,
+              8286667,
+              7850167,
+              7227083
+            ],
+            "median_ns": 7850167,
+            "process_user_ns": 42726000,
+            "process_system_ns": 2735000,
+            "process_cpu_ns": 45461000,
+            "process_wall_ns": 217409583
+          },
+          "c128": {
+            "wall_ns": [
+              7354208,
+              7212334,
+              7326667,
+              7315750,
+              7463958
+            ],
+            "median_ns": 7326667,
+            "process_user_ns": 40875000,
+            "process_system_ns": 2040000,
+            "process_cpu_ns": 42915000,
+            "process_wall_ns": 44684333
+          },
+          "rust": {
+            "median_ns": 7218750,
+            "process_user_ns": 43292000,
+            "process_system_ns": 2347000,
+            "process_cpu_ns": 45639000,
+            "process_wall_ns": 47636291
+          },
+          "blood": {
+            "median_ns": 5335334,
+            "process_user_ns": 35709000,
+            "process_system_ns": 2469000,
+            "process_cpu_ns": 38178000,
+            "process_wall_ns": 40221875
+          },
+          "c64": {
+            "wall_ns": [
+              7371875,
+              7206500,
+              7232542,
+              7584875,
+              7377375
+            ],
+            "median_ns": 7371875,
+            "process_user_ns": 41110000,
+            "process_system_ns": 2322000,
+            "process_cpu_ns": 43432000,
+            "process_wall_ns": 45367250
+          },
+          "c8": {
+            "wall_ns": [
+              8581125,
+              7593292,
+              7419291,
+              7348542,
+              7361292
+            ],
+            "median_ns": 7419291,
+            "process_user_ns": 42372000,
+            "process_system_ns": 2099000,
+            "process_cpu_ns": 44471000,
+            "process_wall_ns": 46446542
+          },
+          "c16": {
+            "wall_ns": [
+              8026625,
+              7935042,
+              7492375,
+              7290541,
+              7409334
+            ],
+            "median_ns": 7492375,
+            "process_user_ns": 42246000,
+            "process_system_ns": 2140000,
+            "process_cpu_ns": 44386000,
+            "process_wall_ns": 46277875
+          },
+          "vela": {
+            "median_ns": 7627417,
+            "process_user_ns": 48758000,
+            "process_system_ns": 2278000,
+            "process_cpu_ns": 51036000,
+            "process_wall_ns": 53098292
+          }
+        },
+        "counters": {
+          "c0": {
+            "wall_ns": [
+              7556917,
+              7389042,
+              8020458,
+              7829792,
+              7610625
+            ],
+            "median_ns": 7610625,
+            "instructions": 500491194,
+            "cycles": 174213893
+          },
+          "c128": {
+            "wall_ns": [
+              8273958,
+              7249625,
+              7198625,
+              7222500,
+              7215708
+            ],
+            "median_ns": 7222500,
+            "instructions": 498486851,
+            "cycles": 170969792
+          },
+          "rust": {
+            "median_ns": 8046042,
+            "instructions": 545771949,
+            "cycles": 181425092
+          },
+          "blood": {
+            "median_ns": 5136292,
+            "instructions": 727928090,
+            "cycles": 147169856
+          },
+          "c64": {
+            "wall_ns": [
+              7633500,
+              7185416,
+              7329500,
+              7243667,
+              7293916
+            ],
+            "median_ns": 7293916,
+            "instructions": 498700382,
+            "cycles": 171213008
+          },
+          "c8": {
+            "wall_ns": [
+              9304500,
+              7725625,
+              7594208,
+              7337375,
+              7291166
+            ],
+            "median_ns": 7594208,
+            "instructions": 499689550,
+            "cycles": 178370565
+          },
+          "c16": {
+            "wall_ns": [
+              7435875,
+              7732583,
+              7449750,
+              7886333,
+              7465125
+            ],
+            "median_ns": 7465125,
+            "instructions": 499612086,
+            "cycles": 171218646
+          },
+          "vela": {
+            "median_ns": 7348333,
+            "instructions": 729486753,
+            "cycles": 196578889
+          }
+        }
+      }
+    },
+    {
+      "order": [
+        "c128",
+        "rust",
+        "blood",
+        "c64",
+        "c8",
+        "c16",
+        "vela",
+        "c0"
+      ],
+      "phases": [
+        "clock",
+        "counters"
+      ],
+      "samples": {
+        "clock": {
+          "c128": {
+            "wall_ns": [
+              8291042,
+              7814792,
+              7332167,
+              7191834,
+              7229125
+            ],
+            "median_ns": 7332167,
+            "process_user_ns": 41911000,
+            "process_system_ns": 2249000,
+            "process_cpu_ns": 44160000,
+            "process_wall_ns": 45983541
+          },
+          "rust": {
+            "median_ns": 7882917,
+            "process_user_ns": 44674000,
+            "process_system_ns": 2798000,
+            "process_cpu_ns": 47472000,
+            "process_wall_ns": 49937375
+          },
+          "blood": {
+            "median_ns": 4979750,
+            "process_user_ns": 35098000,
+            "process_system_ns": 2354000,
+            "process_cpu_ns": 37452000,
+            "process_wall_ns": 39070167
+          },
+          "c64": {
+            "wall_ns": [
+              8093250,
+              7599625,
+              7560458,
+              7423917,
+              7220916
+            ],
+            "median_ns": 7560458,
+            "process_user_ns": 42047000,
+            "process_system_ns": 2503000,
+            "process_cpu_ns": 44550000,
+            "process_wall_ns": 46683833
+          },
+          "c8": {
+            "wall_ns": [
+              7619291,
+              7992458,
+              7923750,
+              8059042,
+              8930459
+            ],
+            "median_ns": 7992458,
+            "process_user_ns": 44106000,
+            "process_system_ns": 2468000,
+            "process_cpu_ns": 46574000,
+            "process_wall_ns": 49064916
+          },
+          "c16": {
+            "wall_ns": [
+              7509709,
+              7206750,
+              7237334,
+              7232916,
+              7483667
+            ],
+            "median_ns": 7237334,
+            "process_user_ns": 41265000,
+            "process_system_ns": 2070000,
+            "process_cpu_ns": 43335000,
+            "process_wall_ns": 44970042
+          },
+          "vela": {
+            "median_ns": 7297917,
+            "process_user_ns": 48759000,
+            "process_system_ns": 2681000,
+            "process_cpu_ns": 51440000,
+            "process_wall_ns": 54004875
+          },
+          "c0": {
+            "wall_ns": [
+              7611166,
+              7569084,
+              7922458,
+              8503375,
+              7316125
+            ],
+            "median_ns": 7611166,
+            "process_user_ns": 42169000,
+            "process_system_ns": 2141000,
+            "process_cpu_ns": 44310000,
+            "process_wall_ns": 46836000
+          }
+        },
+        "counters": {
+          "c128": {
+            "wall_ns": [
+              7435000,
+              7253709,
+              7625042,
+              7514250,
+              7712750
+            ],
+            "median_ns": 7514250,
+            "instructions": 499476449,
+            "cycles": 172075701
+          },
+          "rust": {
+            "median_ns": 7320959,
+            "instructions": 544060888,
+            "cycles": 180773575
+          },
+          "blood": {
+            "median_ns": 5339042,
+            "instructions": 727686858,
+            "cycles": 147445808
+          },
+          "c64": {
+            "wall_ns": [
+              7299125,
+              7251375,
+              7415833,
+              8654458,
+              7523125
+            ],
+            "median_ns": 7415833,
+            "instructions": 499336160,
+            "cycles": 172112369
+          },
+          "c8": {
+            "wall_ns": [
+              8726125,
+              8346583,
+              7313208,
+              7293542,
+              7281834
+            ],
+            "median_ns": 7313208,
+            "instructions": 499255646,
+            "cycles": 177575162
+          },
+          "c16": {
+            "wall_ns": [
+              8052625,
+              7612708,
+              7932250,
+              7684750,
+              7491541
+            ],
+            "median_ns": 7684750,
+            "instructions": 499322286,
+            "cycles": 172465650
+          },
+          "vela": {
+            "median_ns": 7844666,
+            "instructions": 730954160,
+            "cycles": 198668578
+          },
+          "c0": {
+            "wall_ns": [
+              7359791,
+              7437292,
+              7234458,
+              7351042,
+              7388458
+            ],
+            "median_ns": 7359791,
+            "instructions": 498242383,
+            "cycles": 170153483
+          }
+        }
+      }
+    },
+    {
+      "order": [
+        "blood",
+        "c64",
+        "c8",
+        "c16",
+        "vela",
+        "c0",
+        "c128",
+        "rust"
+      ],
+      "phases": [
+        "counters",
+        "clock"
+      ],
+      "samples": {
+        "counters": {
+          "blood": {
+            "median_ns": 4893250,
+            "instructions": 726840874,
+            "cycles": 145962692
+          },
+          "c64": {
+            "wall_ns": [
+              7243750,
+              7336291,
+              7375417,
+              7387042,
+              7726875
+            ],
+            "median_ns": 7375417,
+            "instructions": 496809185,
+            "cycles": 168079711
+          },
+          "c8": {
+            "wall_ns": [
+              7354916,
+              7266667,
+              7370166,
+              7426709,
+              7366625
+            ],
+            "median_ns": 7366625,
+            "instructions": 496636484,
+            "cycles": 170415883
+          },
+          "c16": {
+            "wall_ns": [
+              8167792,
+              7927084,
+              7366833,
+              7189542,
+              7219750
+            ],
+            "median_ns": 7366833,
+            "instructions": 497431102,
+            "cycles": 169710333
+          },
+          "vela": {
+            "median_ns": 7859250,
+            "instructions": 731062007,
+            "cycles": 197641452
+          },
+          "c0": {
+            "wall_ns": [
+              7284125,
+              7279333,
+              7524667,
+              7549500,
+              7975875
+            ],
+            "median_ns": 7524667,
+            "instructions": 498134699,
+            "cycles": 168933307
+          },
+          "c128": {
+            "wall_ns": [
+              7439500,
+              7199625,
+              7179458,
+              7220875,
+              7234542
+            ],
+            "median_ns": 7220875,
+            "instructions": 496741494,
+            "cycles": 168203999
+          },
+          "rust": {
+            "median_ns": 7974709,
+            "instructions": 545052648,
+            "cycles": 179656877
+          }
+        },
+        "clock": {
+          "blood": {
+            "median_ns": 5139833,
+            "process_user_ns": 35180000,
+            "process_system_ns": 2309000,
+            "process_cpu_ns": 37489000,
+            "process_wall_ns": 39304833
+          },
+          "c64": {
+            "wall_ns": [
+              7786334,
+              7275375,
+              7200250,
+              7209042,
+              7239417
+            ],
+            "median_ns": 7239417,
+            "process_user_ns": 42136000,
+            "process_system_ns": 2173000,
+            "process_cpu_ns": 44309000,
+            "process_wall_ns": 46459542
+          },
+          "c8": {
+            "wall_ns": [
+              7465750,
+              7651375,
+              7949291,
+              7941334,
+              7408625
+            ],
+            "median_ns": 7651375,
+            "process_user_ns": 42555000,
+            "process_system_ns": 1918000,
+            "process_cpu_ns": 44473000,
+            "process_wall_ns": 46464875
+          },
+          "c16": {
+            "wall_ns": [
+              7309792,
+              7259458,
+              7288958,
+              7280708,
+              7387833
+            ],
+            "median_ns": 7288958,
+            "process_user_ns": 40961000,
+            "process_system_ns": 1906000,
+            "process_cpu_ns": 42867000,
+            "process_wall_ns": 44549917
+          },
+          "vela": {
+            "median_ns": 7228000,
+            "process_user_ns": 47586000,
+            "process_system_ns": 2054000,
+            "process_cpu_ns": 49640000,
+            "process_wall_ns": 51546500
+          },
+          "c0": {
+            "wall_ns": [
+              7734084,
+              7432375,
+              7455459,
+              7322291,
+              7180625
+            ],
+            "median_ns": 7432375,
+            "process_user_ns": 41245000,
+            "process_system_ns": 2084000,
+            "process_cpu_ns": 43329000,
+            "process_wall_ns": 45182583
+          },
+          "c128": {
+            "wall_ns": [
+              7260875,
+              7226250,
+              7453167,
+              7464542,
+              7562667
+            ],
+            "median_ns": 7453167,
+            "process_user_ns": 41508000,
+            "process_system_ns": 1768000,
+            "process_cpu_ns": 43276000,
+            "process_wall_ns": 45046083
+          },
+          "rust": {
+            "median_ns": 7270708,
+            "process_user_ns": 43519000,
+            "process_system_ns": 1952000,
+            "process_cpu_ns": 45471000,
+            "process_wall_ns": 47364250
+          }
+        }
+      }
+    },
+    {
+      "order": [
+        "c16",
+        "vela",
+        "c0",
+        "c128",
+        "rust",
+        "blood",
+        "c64",
+        "c8"
+      ],
+      "phases": [
+        "clock",
+        "counters"
+      ],
+      "samples": {
+        "clock": {
+          "c16": {
+            "wall_ns": [
+              7949167,
+              8180209,
+              8396000,
+              7592958,
+              7193750
+            ],
+            "median_ns": 7949167,
+            "process_user_ns": 42543000,
+            "process_system_ns": 2481000,
+            "process_cpu_ns": 45024000,
+            "process_wall_ns": 47557125
+          },
+          "vela": {
+            "median_ns": 7610500,
+            "process_user_ns": 48189000,
+            "process_system_ns": 2343000,
+            "process_cpu_ns": 50532000,
+            "process_wall_ns": 52939833
+          },
+          "c0": {
+            "wall_ns": [
+              7524417,
+              7191959,
+              7194625,
+              7227041,
+              7222584
+            ],
+            "median_ns": 7222584,
+            "process_user_ns": 41065000,
+            "process_system_ns": 1968000,
+            "process_cpu_ns": 43033000,
+            "process_wall_ns": 44915209
+          },
+          "c128": {
+            "wall_ns": [
+              8043834,
+              8222125,
+              8215125,
+              7636917,
+              7198334
+            ],
+            "median_ns": 8043834,
+            "process_user_ns": 42441000,
+            "process_system_ns": 2492000,
+            "process_cpu_ns": 44933000,
+            "process_wall_ns": 47516000
+          },
+          "rust": {
+            "median_ns": 7655959,
+            "process_user_ns": 44148000,
+            "process_system_ns": 2360000,
+            "process_cpu_ns": 46508000,
+            "process_wall_ns": 48960292
+          },
+          "blood": {
+            "median_ns": 4929792,
+            "process_user_ns": 34929000,
+            "process_system_ns": 2314000,
+            "process_cpu_ns": 37243000,
+            "process_wall_ns": 39146792
+          },
+          "c64": {
+            "wall_ns": [
+              7661875,
+              7923375,
+              8510833,
+              7519750,
+              7143667
+            ],
+            "median_ns": 7661875,
+            "process_user_ns": 42100000,
+            "process_system_ns": 2361000,
+            "process_cpu_ns": 44461000,
+            "process_wall_ns": 47233042
+          },
+          "c8": {
+            "wall_ns": [
+              7845667,
+              8274750,
+              7538625,
+              7397583,
+              7297833
+            ],
+            "median_ns": 7538625,
+            "process_user_ns": 42768000,
+            "process_system_ns": 2043000,
+            "process_cpu_ns": 44811000,
+            "process_wall_ns": 46633250
+          }
+        },
+        "counters": {
+          "c16": {
+            "wall_ns": [
+              7905542,
+              7147250,
+              7273666,
+              7637709,
+              7453083
+            ],
+            "median_ns": 7453083,
+            "instructions": 497602271,
+            "cycles": 170178405
+          },
+          "vela": {
+            "median_ns": 7544791,
+            "instructions": 728444821,
+            "cycles": 195032517
+          },
+          "c0": {
+            "wall_ns": [
+              7392916,
+              7944583,
+              7389625,
+              7502542,
+              7656625
+            ],
+            "median_ns": 7502542,
+            "instructions": 499625605,
+            "cycles": 171188086
+          },
+          "c128": {
+            "wall_ns": [
+              7478917,
+              7321167,
+              7476292,
+              7439417,
+              7543666
+            ],
+            "median_ns": 7476292,
+            "instructions": 498312042,
+            "cycles": 170245210
+          },
+          "rust": {
+            "median_ns": 7432333,
+            "instructions": 543511623,
+            "cycles": 178246270
+          },
+          "blood": {
+            "median_ns": 5230250,
+            "instructions": 726476140,
+            "cycles": 145787186
+          },
+          "c64": {
+            "wall_ns": [
+              7298834,
+              7330375,
+              7693209,
+              7252375,
+              7411417
+            ],
+            "median_ns": 7330375,
+            "instructions": 496892765,
+            "cycles": 168554830
+          },
+          "c8": {
+            "wall_ns": [
+              8389666,
+              7858667,
+              7370916,
+              7552000,
+              7792250
+            ],
+            "median_ns": 7792250,
+            "instructions": 497569014,
+            "cycles": 173912018
+          }
+        }
+      }
+    },
+    {
+      "order": [
+        "c64",
+        "c8",
+        "c16",
+        "vela",
+        "c0",
+        "c128",
+        "rust",
+        "blood"
+      ],
+      "phases": [
+        "clock",
+        "counters"
+      ],
+      "samples": {
+        "clock": {
+          "c64": {
+            "wall_ns": [
+              7478000,
+              7365500,
+              7215584,
+              7173292,
+              8057375
+            ],
+            "median_ns": 7365500,
+            "process_user_ns": 41559000,
+            "process_system_ns": 2083000,
+            "process_cpu_ns": 43642000,
+            "process_wall_ns": 45583917
+          },
+          "c8": {
+            "wall_ns": [
+              7802459,
+              7368875,
+              7756834,
+              7854667,
+              7334833
+            ],
+            "median_ns": 7756834,
+            "process_user_ns": 42631000,
+            "process_system_ns": 2005000,
+            "process_cpu_ns": 44636000,
+            "process_wall_ns": 47471042
+          },
+          "c16": {
+            "wall_ns": [
+              7536625,
+              7736667,
+              7338583,
+              7398458,
+              7445792
+            ],
+            "median_ns": 7445792,
+            "process_user_ns": 41654000,
+            "process_system_ns": 1948000,
+            "process_cpu_ns": 43602000,
+            "process_wall_ns": 45525416
+          },
+          "vela": {
+            "median_ns": 7496167,
+            "process_user_ns": 48918000,
+            "process_system_ns": 2440000,
+            "process_cpu_ns": 51358000,
+            "process_wall_ns": 53439750
+          },
+          "c0": {
+            "wall_ns": [
+              7403333,
+              7608584,
+              7651750,
+              7652041,
+              7174917
+            ],
+            "median_ns": 7608584,
+            "process_user_ns": 42093000,
+            "process_system_ns": 1971000,
+            "process_cpu_ns": 44064000,
+            "process_wall_ns": 45718792
+          },
+          "c128": {
+            "wall_ns": [
+              8058833,
+              7799459,
+              7747000,
+              7443667,
+              7651375
+            ],
+            "median_ns": 7747000,
+            "process_user_ns": 42753000,
+            "process_system_ns": 2166000,
+            "process_cpu_ns": 44919000,
+            "process_wall_ns": 46937666
+          },
+          "rust": {
+            "median_ns": 7652792,
+            "process_user_ns": 44507000,
+            "process_system_ns": 2327000,
+            "process_cpu_ns": 46834000,
+            "process_wall_ns": 49036834
+          },
+          "blood": {
+            "median_ns": 5241709,
+            "process_user_ns": 36913000,
+            "process_system_ns": 2343000,
+            "process_cpu_ns": 39256000,
+            "process_wall_ns": 41049333
+          }
+        },
+        "counters": {
+          "c64": {
+            "wall_ns": [
+              7801875,
+              7594750,
+              7535500,
+              7752042,
+              7175042
+            ],
+            "median_ns": 7594750,
+            "instructions": 497510267,
+            "cycles": 170670025
+          },
+          "c8": {
+            "wall_ns": [
+              7868500,
+              7710625,
+              8408084,
+              7367083,
+              7558125
+            ],
+            "median_ns": 7710625,
+            "instructions": 497125738,
+            "cycles": 173173006
+          },
+          "c16": {
+            "wall_ns": [
+              7668167,
+              7209292,
+              7410708,
+              7233083,
+              7539084
+            ],
+            "median_ns": 7410708,
+            "instructions": 497016289,
+            "cycles": 168342475
+          },
+          "vela": {
+            "median_ns": 7507542,
+            "instructions": 729913864,
+            "cycles": 196362180
+          },
+          "c0": {
+            "wall_ns": [
+              7599792,
+              7471667,
+              7299875,
+              7113459,
+              7797250
+            ],
+            "median_ns": 7471667,
+            "instructions": 497187034,
+            "cycles": 168567856
+          },
+          "c128": {
+            "wall_ns": [
+              7379333,
+              7304667,
+              7370541,
+              7614834,
+              7346083
+            ],
+            "median_ns": 7370541,
+            "instructions": 496956215,
+            "cycles": 168338024
+          },
+          "rust": {
+            "median_ns": 7291583,
+            "instructions": 543492914,
+            "cycles": 178591529
+          },
+          "blood": {
+            "median_ns": 5292958,
+            "instructions": 726986736,
+            "cycles": 146877314
+          }
+        }
+      }
+    },
+    {
+      "order": [
+        "vela",
+        "c0",
+        "c128",
+        "rust",
+        "blood",
+        "c64",
+        "c8",
+        "c16"
+      ],
+      "phases": [
+        "counters",
+        "clock"
+      ],
+      "samples": {
+        "counters": {
+          "vela": {
+            "median_ns": 7675792,
+            "instructions": 728458318,
+            "cycles": 194730568
+          },
+          "c0": {
+            "wall_ns": [
+              7858625,
+              7263083,
+              7206708,
+              7410792,
+              7628750
+            ],
+            "median_ns": 7410792,
+            "instructions": 497096065,
+            "cycles": 168901815
+          },
+          "c128": {
+            "wall_ns": [
+              7773875,
+              7296416,
+              7114333,
+              7603042,
+              7596291
+            ],
+            "median_ns": 7596291,
+            "instructions": 497843990,
+            "cycles": 170611449
+          },
+          "rust": {
+            "median_ns": 7339709,
+            "instructions": 542356185,
+            "cycles": 177614163
+          },
+          "blood": {
+            "median_ns": 4893084,
+            "instructions": 726287034,
+            "cycles": 145573730
+          },
+          "c64": {
+            "wall_ns": [
+              7425667,
+              7504583,
+              7673333,
+              7197417,
+              7142333
+            ],
+            "median_ns": 7425667,
+            "instructions": 496766553,
+            "cycles": 167809280
+          },
+          "c8": {
+            "wall_ns": [
+              7514250,
+              7510250,
+              7408708,
+              7260375,
+              7442542
+            ],
+            "median_ns": 7442542,
+            "instructions": 496638043,
+            "cycles": 170674872
+          },
+          "c16": {
+            "wall_ns": [
+              7860250,
+              7249833,
+              7416333,
+              7178333,
+              7339750
+            ],
+            "median_ns": 7339750,
+            "instructions": 496914598,
+            "cycles": 168463518
+          }
+        },
+        "clock": {
+          "vela": {
+            "median_ns": 7618125,
+            "process_user_ns": 48619000,
+            "process_system_ns": 2133000,
+            "process_cpu_ns": 50752000,
+            "process_wall_ns": 52568000
+          },
+          "c0": {
+            "wall_ns": [
+              7300667,
+              7469041,
+              7331792,
+              7172041,
+              7221042
+            ],
+            "median_ns": 7300667,
+            "process_user_ns": 40955000,
+            "process_system_ns": 1787000,
+            "process_cpu_ns": 42742000,
+            "process_wall_ns": 44390500
+          },
+          "c128": {
+            "wall_ns": [
+              7654333,
+              7722125,
+              8052625,
+              7304208,
+              7265833
+            ],
+            "median_ns": 7654333,
+            "process_user_ns": 42427000,
+            "process_system_ns": 1895000,
+            "process_cpu_ns": 44322000,
+            "process_wall_ns": 46384042
+          },
+          "rust": {
+            "median_ns": 7360709,
+            "process_user_ns": 43677000,
+            "process_system_ns": 1880000,
+            "process_cpu_ns": 45557000,
+            "process_wall_ns": 47434208
+          },
+          "blood": {
+            "median_ns": 5037625,
+            "process_user_ns": 35344000,
+            "process_system_ns": 2313000,
+            "process_cpu_ns": 37657000,
+            "process_wall_ns": 39671875
+          },
+          "c64": {
+            "wall_ns": [
+              7560125,
+              7563834,
+              7212750,
+              7316125,
+              7436834
+            ],
+            "median_ns": 7436834,
+            "process_user_ns": 41682000,
+            "process_system_ns": 1757000,
+            "process_cpu_ns": 43439000,
+            "process_wall_ns": 45106167
+          },
+          "c8": {
+            "wall_ns": [
+              8051458,
+              7471875,
+              7329209,
+              7437417,
+              7671417
+            ],
+            "median_ns": 7471875,
+            "process_user_ns": 42401000,
+            "process_system_ns": 2009000,
+            "process_cpu_ns": 44410000,
+            "process_wall_ns": 46463125
+          },
+          "c16": {
+            "wall_ns": [
+              7348000,
+              7371167,
+              7230875,
+              7295791,
+              7740083
+            ],
+            "median_ns": 7348000,
+            "process_user_ns": 41566000,
+            "process_system_ns": 1973000,
+            "process_cpu_ns": 43539000,
+            "process_wall_ns": 45486750
+          }
+        }
+      }
+    },
+    {
+      "order": [
+        "c8",
+        "c16",
+        "vela",
+        "c0",
+        "c128",
+        "rust",
+        "blood",
+        "c64"
+      ],
+      "phases": [
+        "counters",
+        "clock"
+      ],
+      "samples": {
+        "counters": {
+          "c8": {
+            "wall_ns": [
+              7354541,
+              7394667,
+              7443416,
+              7601917,
+              7203333
+            ],
+            "median_ns": 7394667,
+            "instructions": 496757469,
+            "cycles": 171086616
+          },
+          "c16": {
+            "wall_ns": [
+              7269459,
+              7521084,
+              7890500,
+              7622750,
+              7455333
+            ],
+            "median_ns": 7521084,
+            "instructions": 496744318,
+            "cycles": 168726968
+          },
+          "vela": {
+            "median_ns": 7450875,
+            "instructions": 728112467,
+            "cycles": 193033171
+          },
+          "c0": {
+            "wall_ns": [
+              8138166,
+              8049458,
+              7437875,
+              7396708,
+              7459583
+            ],
+            "median_ns": 7459583,
+            "instructions": 497058842,
+            "cycles": 170281347
+          },
+          "c128": {
+            "wall_ns": [
+              7245334,
+              7487458,
+              7687458,
+              7262292,
+              7900250
+            ],
+            "median_ns": 7487458,
+            "instructions": 496733843,
+            "cycles": 169031071
+          },
+          "rust": {
+            "median_ns": 7557250,
+            "instructions": 542485872,
+            "cycles": 176659696
+          },
+          "blood": {
+            "median_ns": 5178208,
+            "instructions": 725489705,
+            "cycles": 144001637
+          },
+          "c64": {
+            "wall_ns": [
+              7897750,
+              7480333,
+              7389625,
+              7171750,
+              7224166
+            ],
+            "median_ns": 7389625,
+            "instructions": 497782578,
+            "cycles": 169833171
+          }
+        },
+        "clock": {
+          "c8": {
+            "wall_ns": [
+              7762042,
+              7778958,
+              7334500,
+              7503042,
+              7391791
+            ],
+            "median_ns": 7503042,
+            "process_user_ns": 42088000,
+            "process_system_ns": 1852000,
+            "process_cpu_ns": 43940000,
+            "process_wall_ns": 45703334
+          },
+          "c16": {
+            "wall_ns": [
+              7245708,
+              7206208,
+              7209375,
+              7368459,
+              7533625
+            ],
+            "median_ns": 7245708,
+            "process_user_ns": 41133000,
+            "process_system_ns": 1726000,
+            "process_cpu_ns": 42859000,
+            "process_wall_ns": 44494583
+          },
+          "vela": {
+            "median_ns": 7546542,
+            "process_user_ns": 48891000,
+            "process_system_ns": 2835000,
+            "process_cpu_ns": 51726000,
+            "process_wall_ns": 53667917
+          },
+          "c0": {
+            "wall_ns": [
+              7801583,
+              8030458,
+              8500542,
+              7347458,
+              7645167
+            ],
+            "median_ns": 7801583,
+            "process_user_ns": 43389000,
+            "process_system_ns": 2385000,
+            "process_cpu_ns": 45774000,
+            "process_wall_ns": 48082291
+          },
+          "c128": {
+            "wall_ns": [
+              8160000,
+              7153084,
+              7263875,
+              7345500,
+              7683000
+            ],
+            "median_ns": 7345500,
+            "process_user_ns": 42066000,
+            "process_system_ns": 2154000,
+            "process_cpu_ns": 44220000,
+            "process_wall_ns": 46117500
+          },
+          "rust": {
+            "median_ns": 7681083,
+            "process_user_ns": 44463000,
+            "process_system_ns": 2388000,
+            "process_cpu_ns": 46851000,
+            "process_wall_ns": 49051875
+          },
+          "blood": {
+            "median_ns": 5228708,
+            "process_user_ns": 36049000,
+            "process_system_ns": 2411000,
+            "process_cpu_ns": 38460000,
+            "process_wall_ns": 40119125
+          },
+          "c64": {
+            "wall_ns": [
+              7597334,
+              7350500,
+              7405041,
+              7431667,
+              7224917
+            ],
+            "median_ns": 7405041,
+            "process_user_ns": 41422000,
+            "process_system_ns": 2355000,
+            "process_cpu_ns": 43777000,
+            "process_wall_ns": 46087750
+          }
+        }
+      }
+    },
+    {
+      "order": [
+        "rust",
+        "blood",
+        "c64",
+        "c8",
+        "c16",
+        "vela",
+        "c0",
+        "c128"
+      ],
+      "phases": [
+        "counters",
+        "clock"
+      ],
+      "samples": {
+        "counters": {
+          "rust": {
+            "median_ns": 7553458,
+            "instructions": 545303539,
+            "cycles": 181799530
+          },
+          "blood": {
+            "median_ns": 4919375,
+            "instructions": 726550145,
+            "cycles": 146563351
+          },
+          "c64": {
+            "wall_ns": [
+              7666416,
+              7243667,
+              7208667,
+              7331125,
+              7137708
+            ],
+            "median_ns": 7243667,
+            "instructions": 498974424,
+            "cycles": 171592985
+          },
+          "c8": {
+            "wall_ns": [
+              7674333,
+              8167667,
+              7458708,
+              7553708,
+              7606917
+            ],
+            "median_ns": 7606917,
+            "instructions": 497920607,
+            "cycles": 174128960
+          },
+          "c16": {
+            "wall_ns": [
+              7418208,
+              7279667,
+              7233833,
+              7398792,
+              8058083
+            ],
+            "median_ns": 7398792,
+            "instructions": 497086489,
+            "cycles": 170405499
+          },
+          "vela": {
+            "median_ns": 7303791,
+            "instructions": 729883260,
+            "cycles": 195507090
+          },
+          "c0": {
+            "wall_ns": [
+              8146958,
+              7570708,
+              7245792,
+              7397000,
+              7376541
+            ],
+            "median_ns": 7397000,
+            "instructions": 498498985,
+            "cycles": 171967519
+          },
+          "c128": {
+            "wall_ns": [
+              7343042,
+              7495584,
+              8468334,
+              7393959,
+              7532084
+            ],
+            "median_ns": 7495584,
+            "instructions": 499167288,
+            "cycles": 171793146
+          }
+        },
+        "clock": {
+          "rust": {
+            "median_ns": 7360125,
+            "process_user_ns": 43821000,
+            "process_system_ns": 2170000,
+            "process_cpu_ns": 45991000,
+            "process_wall_ns": 47865250
+          },
+          "blood": {
+            "median_ns": 4966041,
+            "process_user_ns": 34905000,
+            "process_system_ns": 2158000,
+            "process_cpu_ns": 37063000,
+            "process_wall_ns": 38840041
+          },
+          "c64": {
+            "wall_ns": [
+              7369917,
+              7296166,
+              8215292,
+              7710291,
+              7372292
+            ],
+            "median_ns": 7372292,
+            "process_user_ns": 41778000,
+            "process_system_ns": 2184000,
+            "process_cpu_ns": 43962000,
+            "process_wall_ns": 45793041
+          },
+          "c8": {
+            "wall_ns": [
+              8151917,
+              7246333,
+              7361375,
+              7321375,
+              7710667
+            ],
+            "median_ns": 7361375,
+            "process_user_ns": 42148000,
+            "process_system_ns": 2042000,
+            "process_cpu_ns": 44190000,
+            "process_wall_ns": 45950583
+          },
+          "c16": {
+            "wall_ns": [
+              7682375,
+              7367750,
+              7344209,
+              8018875,
+              7250958
+            ],
+            "median_ns": 7367750,
+            "process_user_ns": 41672000,
+            "process_system_ns": 2284000,
+            "process_cpu_ns": 43956000,
+            "process_wall_ns": 46106084
+          },
+          "vela": {
+            "median_ns": 7750708,
+            "process_user_ns": 48598000,
+            "process_system_ns": 2272000,
+            "process_cpu_ns": 50870000,
+            "process_wall_ns": 53438917
+          },
+          "c0": {
+            "wall_ns": [
+              7683166,
+              7194542,
+              7247958,
+              7285958,
+              8370333
+            ],
+            "median_ns": 7285958,
+            "process_user_ns": 41951000,
+            "process_system_ns": 2514000,
+            "process_cpu_ns": 44465000,
+            "process_wall_ns": 46564208
+          },
+          "c128": {
+            "wall_ns": [
+              7415833,
+              7364625,
+              7667375,
+              7976958,
+              7189166
+            ],
+            "median_ns": 7415833,
+            "process_user_ns": 41822000,
+            "process_system_ns": 2060000,
+            "process_cpu_ns": 43882000,
+            "process_wall_ns": 46233375
+          }
+        }
+      }
+    },
+    {
+      "order": [
+        "rust",
+        "vela",
+        "c64",
+        "c128",
+        "c8",
+        "c0",
+        "c16",
+        "blood"
+      ],
+      "phases": [
+        "counters",
+        "clock"
+      ],
+      "samples": {
+        "counters": {
+          "rust": {
+            "median_ns": 7501167,
+            "instructions": 543832210,
+            "cycles": 178359100
+          },
+          "vela": {
+            "median_ns": 7496791,
+            "instructions": 730501619,
+            "cycles": 197750237
+          },
+          "c64": {
+            "wall_ns": [
+              8242209,
+              7404250,
+              7224250,
+              7230833,
+              7344250
+            ],
+            "median_ns": 7344250,
+            "instructions": 498622472,
+            "cycles": 170523012
+          },
+          "c128": {
+            "wall_ns": [
+              7775500,
+              7400333,
+              7263750,
+              7181292,
+              7218458
+            ],
+            "median_ns": 7263750,
+            "instructions": 497690393,
+            "cycles": 169972931
+          },
+          "c8": {
+            "wall_ns": [
+              7829542,
+              8816833,
+              7483500,
+              7268541,
+              7445834
+            ],
+            "median_ns": 7483500,
+            "instructions": 498456289,
+            "cycles": 174775986
+          },
+          "c0": {
+            "wall_ns": [
+              7347084,
+              7232417,
+              7216208,
+              8075625,
+              7789833
+            ],
+            "median_ns": 7347084,
+            "instructions": 499431723,
+            "cycles": 173581477
+          },
+          "c16": {
+            "wall_ns": [
+              7977416,
+              7439292,
+              7192542,
+              7211250,
+              7222541
+            ],
+            "median_ns": 7222541,
+            "instructions": 498928987,
+            "cycles": 171718967
+          },
+          "blood": {
+            "median_ns": 5080666,
+            "instructions": 725589643,
+            "cycles": 144236798
+          }
+        },
+        "clock": {
+          "rust": {
+            "median_ns": 7354375,
+            "process_user_ns": 43935000,
+            "process_system_ns": 2366000,
+            "process_cpu_ns": 46301000,
+            "process_wall_ns": 48348417
+          },
+          "vela": {
+            "median_ns": 7226250,
+            "process_user_ns": 48114000,
+            "process_system_ns": 2356000,
+            "process_cpu_ns": 50470000,
+            "process_wall_ns": 52659333
+          },
+          "c64": {
+            "wall_ns": [
+              8276333,
+              7420125,
+              7487500,
+              7513166,
+              7249250
+            ],
+            "median_ns": 7487500,
+            "process_user_ns": 42304000,
+            "process_system_ns": 2187000,
+            "process_cpu_ns": 44491000,
+            "process_wall_ns": 46612583
+          },
+          "c128": {
+            "wall_ns": [
+              7426042,
+              7310584,
+              7607416,
+              7917750,
+              7807667
+            ],
+            "median_ns": 7607416,
+            "process_user_ns": 42126000,
+            "process_system_ns": 2013000,
+            "process_cpu_ns": 44139000,
+            "process_wall_ns": 46054041
+          },
+          "c8": {
+            "wall_ns": [
+              8191125,
+              7594708,
+              7284542,
+              7486500,
+              7370458
+            ],
+            "median_ns": 7486500,
+            "process_user_ns": 42307000,
+            "process_system_ns": 2148000,
+            "process_cpu_ns": 44455000,
+            "process_wall_ns": 46346708
+          },
+          "c0": {
+            "wall_ns": [
+              8275458,
+              7282542,
+              7307542,
+              7249083,
+              7534375
+            ],
+            "median_ns": 7307542,
+            "process_user_ns": 41582000,
+            "process_system_ns": 2148000,
+            "process_cpu_ns": 43730000,
+            "process_wall_ns": 45649000
+          },
+          "c16": {
+            "wall_ns": [
+              7290166,
+              7230250,
+              7490584,
+              7941500,
+              7402459
+            ],
+            "median_ns": 7402459,
+            "process_user_ns": 41400000,
+            "process_system_ns": 2209000,
+            "process_cpu_ns": 43609000,
+            "process_wall_ns": 45613875
+          },
+          "blood": {
+            "median_ns": 4913541,
+            "process_user_ns": 35118000,
+            "process_system_ns": 2352000,
+            "process_cpu_ns": 37470000,
+            "process_wall_ns": 39422542
+          }
+        }
+      }
+    },
+    {
+      "order": [
+        "c64",
+        "c128",
+        "c8",
+        "c0",
+        "c16",
+        "blood",
+        "rust",
+        "vela"
+      ],
+      "phases": [
+        "clock",
+        "counters"
+      ],
+      "samples": {
+        "clock": {
+          "c64": {
+            "wall_ns": [
+              7898375,
+              7448542,
+              7193417,
+              7262375,
+              7213291
+            ],
+            "median_ns": 7262375,
+            "process_user_ns": 41141000,
+            "process_system_ns": 1964000,
+            "process_cpu_ns": 43105000,
+            "process_wall_ns": 44910584
+          },
+          "c128": {
+            "wall_ns": [
+              7340209,
+              7427292,
+              7254791,
+              7851334,
+              7720167
+            ],
+            "median_ns": 7427292,
+            "process_user_ns": 41595000,
+            "process_system_ns": 2122000,
+            "process_cpu_ns": 43717000,
+            "process_wall_ns": 45735958
+          },
+          "c8": {
+            "wall_ns": [
+              7633375,
+              7868458,
+              7301875,
+              7281083,
+              7301792
+            ],
+            "median_ns": 7301875,
+            "process_user_ns": 41991000,
+            "process_system_ns": 1964000,
+            "process_cpu_ns": 43955000,
+            "process_wall_ns": 45804667
+          },
+          "c0": {
+            "wall_ns": [
+              7950833,
+              7625917,
+              7409334,
+              7456917,
+              7618500
+            ],
+            "median_ns": 7618500,
+            "process_user_ns": 42217000,
+            "process_system_ns": 1951000,
+            "process_cpu_ns": 44168000,
+            "process_wall_ns": 46216417
+          },
+          "c16": {
+            "wall_ns": [
+              7213208,
+              7210458,
+              7239250,
+              7613625,
+              8017625
+            ],
+            "median_ns": 7239250,
+            "process_user_ns": 41523000,
+            "process_system_ns": 1836000,
+            "process_cpu_ns": 43359000,
+            "process_wall_ns": 45318125
+          },
+          "blood": {
+            "median_ns": 5018459,
+            "process_user_ns": 35611000,
+            "process_system_ns": 2429000,
+            "process_cpu_ns": 38040000,
+            "process_wall_ns": 40339416
+          },
+          "rust": {
+            "median_ns": 7680083,
+            "process_user_ns": 44109000,
+            "process_system_ns": 1963000,
+            "process_cpu_ns": 46072000,
+            "process_wall_ns": 48156583
+          },
+          "vela": {
+            "median_ns": 7388208,
+            "process_user_ns": 48305000,
+            "process_system_ns": 2262000,
+            "process_cpu_ns": 50567000,
+            "process_wall_ns": 51973208
+          }
+        },
+        "counters": {
+          "c64": {
+            "wall_ns": [
+              7653959,
+              7552042,
+              7349416,
+              7345875,
+              7402292
+            ],
+            "median_ns": 7402292,
+            "instructions": 497959459,
+            "cycles": 169434278
+          },
+          "c128": {
+            "wall_ns": [
+              8427750,
+              7759500,
+              7333625,
+              7310833,
+              7491250
+            ],
+            "median_ns": 7491250,
+            "instructions": 499223609,
+            "cycles": 171551640
+          },
+          "c8": {
+            "wall_ns": [
+              7828667,
+              7302583,
+              7720292,
+              8369834,
+              7603750
+            ],
+            "median_ns": 7720292,
+            "instructions": 498352411,
+            "cycles": 175456197
+          },
+          "c0": {
+            "wall_ns": [
+              7769416,
+              7217334,
+              7220292,
+              7237958,
+              7242375
+            ],
+            "median_ns": 7237958,
+            "instructions": 497677017,
+            "cycles": 169961800
+          },
+          "c16": {
+            "wall_ns": [
+              7637541,
+              7185875,
+              7110125,
+              7555250,
+              7175083
+            ],
+            "median_ns": 7185875,
+            "instructions": 498050188,
+            "cycles": 171238180
+          },
+          "blood": {
+            "median_ns": 5338958,
+            "instructions": 728297725,
+            "cycles": 147491336
+          },
+          "rust": {
+            "median_ns": 7502708,
+            "instructions": 544303078,
+            "cycles": 178525198
+          },
+          "vela": {
+            "median_ns": 7328667,
+            "instructions": 728508256,
+            "cycles": 194874453
+          }
+        }
+      }
+    },
+    {
+      "order": [
+        "c128",
+        "c8",
+        "c0",
+        "c16",
+        "blood",
+        "rust",
+        "vela",
+        "c64"
+      ],
+      "phases": [
+        "counters",
+        "clock"
+      ],
+      "samples": {
+        "counters": {
+          "c128": {
+            "wall_ns": [
+              7509000,
+              8210750,
+              7477042,
+              7209500,
+              7442958
+            ],
+            "median_ns": 7477042,
+            "instructions": 498151965,
+            "cycles": 169606897
+          },
+          "c8": {
+            "wall_ns": [
+              7482458,
+              7252708,
+              7275500,
+              7398167,
+              7958708
+            ],
+            "median_ns": 7398167,
+            "instructions": 497372468,
+            "cycles": 171639885
+          },
+          "c0": {
+            "wall_ns": [
+              7451583,
+              7323500,
+              7734167,
+              7304209,
+              7200041
+            ],
+            "median_ns": 7323500,
+            "instructions": 497345095,
+            "cycles": 168790212
+          },
+          "c16": {
+            "wall_ns": [
+              7550625,
+              7606833,
+              7852417,
+              7428333,
+              7439833
+            ],
+            "median_ns": 7550625,
+            "instructions": 498380276,
+            "cycles": 170902014
+          },
+          "blood": {
+            "median_ns": 5070041,
+            "instructions": 726342581,
+            "cycles": 146629527
+          },
+          "rust": {
+            "median_ns": 7378416,
+            "instructions": 542682062,
+            "cycles": 177758592
+          },
+          "vela": {
+            "median_ns": 7518583,
+            "instructions": 729538369,
+            "cycles": 196164500
+          },
+          "c64": {
+            "wall_ns": [
+              7359458,
+              7343500,
+              7708584,
+              7912375,
+              7893959
+            ],
+            "median_ns": 7708584,
+            "instructions": 497413830,
+            "cycles": 169449823
+          }
+        },
+        "clock": {
+          "c128": {
+            "wall_ns": [
+              7577834,
+              7590167,
+              7344667,
+              7374209,
+              7340292
+            ],
+            "median_ns": 7374209,
+            "process_user_ns": 41921000,
+            "process_system_ns": 2080000,
+            "process_cpu_ns": 44001000,
+            "process_wall_ns": 45956625
+          },
+          "c8": {
+            "wall_ns": [
+              8341125,
+              7889667,
+              7408417,
+              7993791,
+              7710917
+            ],
+            "median_ns": 7889667,
+            "process_user_ns": 43642000,
+            "process_system_ns": 2081000,
+            "process_cpu_ns": 45723000,
+            "process_wall_ns": 47881542
+          },
+          "c0": {
+            "wall_ns": [
+              7448542,
+              7393750,
+              7740875,
+              7708708,
+              7634334
+            ],
+            "median_ns": 7634334,
+            "process_user_ns": 41955000,
+            "process_system_ns": 2224000,
+            "process_cpu_ns": 44179000,
+            "process_wall_ns": 46225209
+          },
+          "c16": {
+            "wall_ns": [
+              7953666,
+              7386417,
+              7406541,
+              7373584,
+              7328666
+            ],
+            "median_ns": 7386417,
+            "process_user_ns": 41835000,
+            "process_system_ns": 2319000,
+            "process_cpu_ns": 44154000,
+            "process_wall_ns": 45851125
+          },
+          "blood": {
+            "median_ns": 5224042,
+            "process_user_ns": 35867000,
+            "process_system_ns": 2694000,
+            "process_cpu_ns": 38561000,
+            "process_wall_ns": 40561125
+          },
+          "rust": {
+            "median_ns": 7409875,
+            "process_user_ns": 43781000,
+            "process_system_ns": 2030000,
+            "process_cpu_ns": 45811000,
+            "process_wall_ns": 47520291
+          },
+          "vela": {
+            "median_ns": 7341959,
+            "process_user_ns": 47845000,
+            "process_system_ns": 2276000,
+            "process_cpu_ns": 50121000,
+            "process_wall_ns": 52068041
+          },
+          "c64": {
+            "wall_ns": [
+              7684875,
+              7881041,
+              8937375,
+              7793792,
+              7438625
+            ],
+            "median_ns": 7793792,
+            "process_user_ns": 42704000,
+            "process_system_ns": 2682000,
+            "process_cpu_ns": 45386000,
+            "process_wall_ns": 48521792
+          }
+        }
+      }
+    },
+    {
+      "order": [
+        "c0",
+        "c16",
+        "blood",
+        "rust",
+        "vela",
+        "c64",
+        "c128",
+        "c8"
+      ],
+      "phases": [
+        "clock",
+        "counters"
+      ],
+      "samples": {
+        "clock": {
+          "c0": {
+            "wall_ns": [
+              7247750,
+              7233208,
+              7252208,
+              7547667,
+              7507167
+            ],
+            "median_ns": 7252208,
+            "process_user_ns": 41288000,
+            "process_system_ns": 2412000,
+            "process_cpu_ns": 43700000,
+            "process_wall_ns": 45341958
+          },
+          "c16": {
+            "wall_ns": [
+              7329709,
+              7276250,
+              7433750,
+              7418958,
+              7665833
+            ],
+            "median_ns": 7418958,
+            "process_user_ns": 41468000,
+            "process_system_ns": 2097000,
+            "process_cpu_ns": 43565000,
+            "process_wall_ns": 45240875
+          },
+          "blood": {
+            "median_ns": 4960917,
+            "process_user_ns": 35382000,
+            "process_system_ns": 2218000,
+            "process_cpu_ns": 37600000,
+            "process_wall_ns": 39606541
+          },
+          "rust": {
+            "median_ns": 7624333,
+            "process_user_ns": 44771000,
+            "process_system_ns": 1913000,
+            "process_cpu_ns": 46684000,
+            "process_wall_ns": 48598333
+          },
+          "vela": {
+            "median_ns": 7387958,
+            "process_user_ns": 47826000,
+            "process_system_ns": 2038000,
+            "process_cpu_ns": 49864000,
+            "process_wall_ns": 52148667
+          },
+          "c64": {
+            "wall_ns": [
+              8369917,
+              7479833,
+              7499791,
+              7778500,
+              7438167
+            ],
+            "median_ns": 7499791,
+            "process_user_ns": 42657000,
+            "process_system_ns": 2238000,
+            "process_cpu_ns": 44895000,
+            "process_wall_ns": 47059000
+          },
+          "c128": {
+            "wall_ns": [
+              7266917,
+              7217333,
+              7364625,
+              7440292,
+              7855167
+            ],
+            "median_ns": 7364625,
+            "process_user_ns": 41493000,
+            "process_system_ns": 2025000,
+            "process_cpu_ns": 43518000,
+            "process_wall_ns": 45194250
+          },
+          "c8": {
+            "wall_ns": [
+              7543959,
+              7623708,
+              8044291,
+              7286583,
+              7269292
+            ],
+            "median_ns": 7543959,
+            "process_user_ns": 42056000,
+            "process_system_ns": 2112000,
+            "process_cpu_ns": 44168000,
+            "process_wall_ns": 46168250
+          }
+        },
+        "counters": {
+          "c0": {
+            "wall_ns": [
+              7877417,
+              7937875,
+              7573916,
+              7727042,
+              7571458
+            ],
+            "median_ns": 7727042,
+            "instructions": 498121442,
+            "cycles": 171071120
+          },
+          "c16": {
+            "wall_ns": [
+              7565917,
+              7678500,
+              7392041,
+              7664250,
+              7583084
+            ],
+            "median_ns": 7583084,
+            "instructions": 498207150,
+            "cycles": 172114850
+          },
+          "blood": {
+            "median_ns": 5054542,
+            "instructions": 726498741,
+            "cycles": 146272175
+          },
+          "rust": {
+            "median_ns": 7672542,
+            "instructions": 544125969,
+            "cycles": 179192370
+          },
+          "vela": {
+            "median_ns": 7675916,
+            "instructions": 728942255,
+            "cycles": 194422213
+          },
+          "c64": {
+            "wall_ns": [
+              7907416,
+              7710792,
+              7182500,
+              7624417,
+              7696166
+            ],
+            "median_ns": 7696166,
+            "instructions": 498523028,
+            "cycles": 170855949
+          },
+          "c128": {
+            "wall_ns": [
+              8067000,
+              7502292,
+              7569458,
+              7311625,
+              7376417
+            ],
+            "median_ns": 7502292,
+            "instructions": 499173218,
+            "cycles": 172724163
+          },
+          "c8": {
+            "wall_ns": [
+              7820542,
+              7777292,
+              8769792,
+              7476750,
+              7510000
+            ],
+            "median_ns": 7777292,
+            "instructions": 498923718,
+            "cycles": 175601467
+          }
+        }
+      }
+    },
+    {
+      "order": [
+        "c8",
+        "c0",
+        "c16",
+        "blood",
+        "rust",
+        "vela",
+        "c64",
+        "c128"
+      ],
+      "phases": [
+        "clock",
+        "counters"
+      ],
+      "samples": {
+        "clock": {
+          "c8": {
+            "wall_ns": [
+              7550833,
+              7367750,
+              7355209,
+              7273708,
+              7668083
+            ],
+            "median_ns": 7367750,
+            "process_user_ns": 41668000,
+            "process_system_ns": 2342000,
+            "process_cpu_ns": 44010000,
+            "process_wall_ns": 45501625
+          },
+          "c0": {
+            "wall_ns": [
+              7479500,
+              7483041,
+              7421917,
+              7255833,
+              7285042
+            ],
+            "median_ns": 7421917,
+            "process_user_ns": 41277000,
+            "process_system_ns": 2033000,
+            "process_cpu_ns": 43310000,
+            "process_wall_ns": 45252417
+          },
+          "c16": {
+            "wall_ns": [
+              7323792,
+              7393333,
+              7245042,
+              7509542,
+              7473375
+            ],
+            "median_ns": 7393333,
+            "process_user_ns": 41200000,
+            "process_system_ns": 1901000,
+            "process_cpu_ns": 43101000,
+            "process_wall_ns": 44730291
+          },
+          "blood": {
+            "median_ns": 5175750,
+            "process_user_ns": 35456000,
+            "process_system_ns": 2014000,
+            "process_cpu_ns": 37470000,
+            "process_wall_ns": 38952834
+          },
+          "rust": {
+            "median_ns": 7591750,
+            "process_user_ns": 44572000,
+            "process_system_ns": 2071000,
+            "process_cpu_ns": 46643000,
+            "process_wall_ns": 48802125
+          },
+          "vela": {
+            "median_ns": 7833208,
+            "process_user_ns": 49664000,
+            "process_system_ns": 2645000,
+            "process_cpu_ns": 52309000,
+            "process_wall_ns": 54509542
+          },
+          "c64": {
+            "wall_ns": [
+              7755667,
+              7476833,
+              7168625,
+              7324875,
+              7724000
+            ],
+            "median_ns": 7476833,
+            "process_user_ns": 41844000,
+            "process_system_ns": 2014000,
+            "process_cpu_ns": 43858000,
+            "process_wall_ns": 45677791
+          },
+          "c128": {
+            "wall_ns": [
+              7736833,
+              7950375,
+              7237625,
+              7475208,
+              7402375
+            ],
+            "median_ns": 7475208,
+            "process_user_ns": 41745000,
+            "process_system_ns": 2307000,
+            "process_cpu_ns": 44052000,
+            "process_wall_ns": 46118709
+          }
+        },
+        "counters": {
+          "c8": {
+            "wall_ns": [
+              7647750,
+              7577375,
+              7832834,
+              7791750,
+              8240583
+            ],
+            "median_ns": 7791750,
+            "instructions": 496876712,
+            "cycles": 174191317
+          },
+          "c0": {
+            "wall_ns": [
+              8090666,
+              7710459,
+              7601791,
+              8041292,
+              7420833
+            ],
+            "median_ns": 7710459,
+            "instructions": 497353250,
+            "cycles": 171146292
+          },
+          "c16": {
+            "wall_ns": [
+              7501333,
+              7505542,
+              7695167,
+              7260125,
+              7458500
+            ],
+            "median_ns": 7501333,
+            "instructions": 496928483,
+            "cycles": 169284486
+          },
+          "blood": {
+            "median_ns": 5089625,
+            "instructions": 725607291,
+            "cycles": 145124424
+          },
+          "rust": {
+            "median_ns": 7456375,
+            "instructions": 542492989,
+            "cycles": 177429520
+          },
+          "vela": {
+            "median_ns": 7250083,
+            "instructions": 728897318,
+            "cycles": 194954472
+          },
+          "c64": {
+            "wall_ns": [
+              7560041,
+              7350375,
+              7259917,
+              7428041,
+              7311667
+            ],
+            "median_ns": 7350375,
+            "instructions": 498067229,
+            "cycles": 170456369
+          },
+          "c128": {
+            "wall_ns": [
+              7532917,
+              7704208,
+              7797000,
+              7558542,
+              7162375
+            ],
+            "median_ns": 7558542,
+            "instructions": 497539553,
+            "cycles": 169018014
+          }
+        }
+      }
+    },
+    {
+      "order": [
+        "blood",
+        "rust",
+        "vela",
+        "c64",
+        "c128",
+        "c8",
+        "c0",
+        "c16"
+      ],
+      "phases": [
+        "clock",
+        "counters"
+      ],
+      "samples": {
+        "clock": {
+          "blood": {
+            "median_ns": 5001083,
+            "process_user_ns": 35280000,
+            "process_system_ns": 1963000,
+            "process_cpu_ns": 37243000,
+            "process_wall_ns": 39000833
+          },
+          "rust": {
+            "median_ns": 7787542,
+            "process_user_ns": 44536000,
+            "process_system_ns": 1905000,
+            "process_cpu_ns": 46441000,
+            "process_wall_ns": 48361084
+          },
+          "vela": {
+            "median_ns": 7412667,
+            "process_user_ns": 48349000,
+            "process_system_ns": 2061000,
+            "process_cpu_ns": 50410000,
+            "process_wall_ns": 52257959
+          },
+          "c64": {
+            "wall_ns": [
+              8428750,
+              7927792,
+              7380125,
+              7643250,
+              7448375
+            ],
+            "median_ns": 7643250,
+            "process_user_ns": 42661000,
+            "process_system_ns": 2379000,
+            "process_cpu_ns": 45040000,
+            "process_wall_ns": 47202250
+          },
+          "c128": {
+            "wall_ns": [
+              7392250,
+              7433375,
+              7643208,
+              7461667,
+              7979500
+            ],
+            "median_ns": 7461667,
+            "process_user_ns": 42314000,
+            "process_system_ns": 2290000,
+            "process_cpu_ns": 44604000,
+            "process_wall_ns": 46553375
+          },
+          "c8": {
+            "wall_ns": [
+              8352292,
+              7836250,
+              7833583,
+              7652666,
+              7376250
+            ],
+            "median_ns": 7833583,
+            "process_user_ns": 43527000,
+            "process_system_ns": 2247000,
+            "process_cpu_ns": 45774000,
+            "process_wall_ns": 47415750
+          },
+          "c0": {
+            "wall_ns": [
+              7466458,
+              7605083,
+              7973209,
+              8010125,
+              7378083
+            ],
+            "median_ns": 7605083,
+            "process_user_ns": 42495000,
+            "process_system_ns": 2103000,
+            "process_cpu_ns": 44598000,
+            "process_wall_ns": 46611166
+          },
+          "c16": {
+            "wall_ns": [
+              7924084,
+              7913250,
+              7273583,
+              7268000,
+              7664459
+            ],
+            "median_ns": 7664459,
+            "process_user_ns": 42320000,
+            "process_system_ns": 2335000,
+            "process_cpu_ns": 44655000,
+            "process_wall_ns": 46523500
+          }
+        },
+        "counters": {
+          "blood": {
+            "median_ns": 5138625,
+            "instructions": 725656178,
+            "cycles": 143996725
+          },
+          "rust": {
+            "median_ns": 7549625,
+            "instructions": 542373758,
+            "cycles": 176961527
+          },
+          "vela": {
+            "median_ns": 7431625,
+            "instructions": 728625392,
+            "cycles": 195880463
+          },
+          "c64": {
+            "wall_ns": [
+              7774709,
+              7835584,
+              7570417,
+              7367625,
+              7640042
+            ],
+            "median_ns": 7640042,
+            "instructions": 496889009,
+            "cycles": 169198163
+          },
+          "c128": {
+            "wall_ns": [
+              7565000,
+              7421916,
+              7130709,
+              7465375,
+              7491833
+            ],
+            "median_ns": 7465375,
+            "instructions": 496700457,
+            "cycles": 168465593
+          },
+          "c8": {
+            "wall_ns": [
+              8284250,
+              8026917,
+              7219208,
+              7267875,
+              7531917
+            ],
+            "median_ns": 7531917,
+            "instructions": 496913376,
+            "cycles": 171920717
+          },
+          "c0": {
+            "wall_ns": [
+              7492334,
+              7130041,
+              7467750,
+              7380542,
+              7744500
+            ],
+            "median_ns": 7467750,
+            "instructions": 496724028,
+            "cycles": 168434670
+          },
+          "c16": {
+            "wall_ns": [
+              7489625,
+              7130833,
+              7635042,
+              7356125,
+              7285541
+            ],
+            "median_ns": 7356125,
+            "instructions": 497406446,
+            "cycles": 168974006
+          }
+        }
+      }
+    },
+    {
+      "order": [
+        "c16",
+        "blood",
+        "rust",
+        "vela",
+        "c64",
+        "c128",
+        "c8",
+        "c0"
+      ],
+      "phases": [
+        "counters",
+        "clock"
+      ],
+      "samples": {
+        "counters": {
+          "c16": {
+            "wall_ns": [
+              7335167,
+              7659375,
+              7747333,
+              7601084,
+              7212916
+            ],
+            "median_ns": 7601084,
+            "instructions": 498051138,
+            "cycles": 169668603
+          },
+          "blood": {
+            "median_ns": 5106250,
+            "instructions": 727073144,
+            "cycles": 146101505
+          },
+          "rust": {
+            "median_ns": 7443250,
+            "instructions": 544329780,
+            "cycles": 179752149
+          },
+          "vela": {
+            "median_ns": 7629209,
+            "instructions": 729832143,
+            "cycles": 197338878
+          },
+          "c64": {
+            "wall_ns": [
+              8376667,
+              7734083,
+              7163167,
+              7460416,
+              7773334
+            ],
+            "median_ns": 7734083,
+            "instructions": 498597942,
+            "cycles": 171408892
+          },
+          "c128": {
+            "wall_ns": [
+              8145292,
+              7442250,
+              7201583,
+              7568541,
+              7629167
+            ],
+            "median_ns": 7568541,
+            "instructions": 497168338,
+            "cycles": 168822661
+          },
+          "c8": {
+            "wall_ns": [
+              7427917,
+              7556125,
+              7353542,
+              7921083,
+              8047167
+            ],
+            "median_ns": 7556125,
+            "instructions": 496747482,
+            "cycles": 171471182
+          },
+          "c0": {
+            "wall_ns": [
+              7529250,
+              7658750,
+              7252542,
+              7557625,
+              7308458
+            ],
+            "median_ns": 7529250,
+            "instructions": 497171197,
+            "cycles": 169467925
+          }
+        },
+        "clock": {
+          "c16": {
+            "wall_ns": [
+              7307958,
+              7110542,
+              7408042,
+              7441833,
+              7271292
+            ],
+            "median_ns": 7307958,
+            "process_user_ns": 40965000,
+            "process_system_ns": 1845000,
+            "process_cpu_ns": 42810000,
+            "process_wall_ns": 44762917
+          },
+          "blood": {
+            "median_ns": 5036917,
+            "process_user_ns": 34859000,
+            "process_system_ns": 2010000,
+            "process_cpu_ns": 36869000,
+            "process_wall_ns": 38683875
+          },
+          "rust": {
+            "median_ns": 7574625,
+            "process_user_ns": 44242000,
+            "process_system_ns": 2447000,
+            "process_cpu_ns": 46689000,
+            "process_wall_ns": 48500167
+          },
+          "vela": {
+            "median_ns": 7234292,
+            "process_user_ns": 47923000,
+            "process_system_ns": 2203000,
+            "process_cpu_ns": 50126000,
+            "process_wall_ns": 52019000
+          },
+          "c64": {
+            "wall_ns": [
+              7846500,
+              7136291,
+              7279958,
+              7263209,
+              7331208
+            ],
+            "median_ns": 7279958,
+            "process_user_ns": 41246000,
+            "process_system_ns": 1881000,
+            "process_cpu_ns": 43127000,
+            "process_wall_ns": 44842084
+          },
+          "c128": {
+            "wall_ns": [
+              7329458,
+              7225584,
+              8210167,
+              7603291,
+              7698750
+            ],
+            "median_ns": 7603291,
+            "process_user_ns": 42213000,
+            "process_system_ns": 1893000,
+            "process_cpu_ns": 44106000,
+            "process_wall_ns": 46105041
+          },
+          "c8": {
+            "wall_ns": [
+              8212375,
+              7931500,
+              7663375,
+              7463042,
+              7295750
+            ],
+            "median_ns": 7663375,
+            "process_user_ns": 42934000,
+            "process_system_ns": 2020000,
+            "process_cpu_ns": 44954000,
+            "process_wall_ns": 46880667
+          },
+          "c0": {
+            "wall_ns": [
+              8014708,
+              7857583,
+              7402000,
+              7275500,
+              7378458
+            ],
+            "median_ns": 7402000,
+            "process_user_ns": 42141000,
+            "process_system_ns": 1918000,
+            "process_cpu_ns": 44059000,
+            "process_wall_ns": 46062958
+          }
+        }
+      }
+    },
+    {
+      "order": [
+        "vela",
+        "c64",
+        "c128",
+        "c8",
+        "c0",
+        "c16",
+        "blood",
+        "rust"
+      ],
+      "phases": [
+        "clock",
+        "counters"
+      ],
+      "samples": {
+        "clock": {
+          "vela": {
+            "median_ns": 7338000,
+            "process_user_ns": 47976000,
+            "process_system_ns": 2407000,
+            "process_cpu_ns": 50383000,
+            "process_wall_ns": 52100333
+          },
+          "c64": {
+            "wall_ns": [
+              7647792,
+              7425958,
+              7403542,
+              7609667,
+              7161875
+            ],
+            "median_ns": 7425958,
+            "process_user_ns": 41856000,
+            "process_system_ns": 1995000,
+            "process_cpu_ns": 43851000,
+            "process_wall_ns": 45506250
+          },
+          "c128": {
+            "wall_ns": [
+              7277000,
+              7756750,
+              7384375,
+              7158750,
+              7414958
+            ],
+            "median_ns": 7384375,
+            "process_user_ns": 41349000,
+            "process_system_ns": 1916000,
+            "process_cpu_ns": 43265000,
+            "process_wall_ns": 45214167
+          },
+          "c8": {
+            "wall_ns": [
+              8332166,
+              7872042,
+              7262625,
+              7421292,
+              7307042
+            ],
+            "median_ns": 7421292,
+            "process_user_ns": 42258000,
+            "process_system_ns": 1998000,
+            "process_cpu_ns": 44256000,
+            "process_wall_ns": 46410750
+          },
+          "c0": {
+            "wall_ns": [
+              7454458,
+              7328167,
+              7296041,
+              7419667,
+              8518584
+            ],
+            "median_ns": 7419667,
+            "process_user_ns": 41810000,
+            "process_system_ns": 2155000,
+            "process_cpu_ns": 43965000,
+            "process_wall_ns": 46804959
+          },
+          "c16": {
+            "wall_ns": [
+              7246042,
+              7232417,
+              7539667,
+              7673958,
+              7365917
+            ],
+            "median_ns": 7365917,
+            "process_user_ns": 41369000,
+            "process_system_ns": 1856000,
+            "process_cpu_ns": 43225000,
+            "process_wall_ns": 44994125
+          },
+          "blood": {
+            "median_ns": 4909917,
+            "process_user_ns": 34717000,
+            "process_system_ns": 2244000,
+            "process_cpu_ns": 36961000,
+            "process_wall_ns": 38533709
+          },
+          "rust": {
+            "median_ns": 7573584,
+            "process_user_ns": 44410000,
+            "process_system_ns": 2153000,
+            "process_cpu_ns": 46563000,
+            "process_wall_ns": 48316416
+          }
+        },
+        "counters": {
+          "vela": {
+            "median_ns": 7290000,
+            "instructions": 729301627,
+            "cycles": 195351840
+          },
+          "c64": {
+            "wall_ns": [
+              8202125,
+              7500167,
+              7509375,
+              7641958,
+              7401042
+            ],
+            "median_ns": 7509375,
+            "instructions": 498245699,
+            "cycles": 170887989
+          },
+          "c128": {
+            "wall_ns": [
+              7284667,
+              7330000,
+              8526041,
+              7905292,
+              7895792
+            ],
+            "median_ns": 7895792,
+            "instructions": 498314486,
+            "cycles": 170408378
+          },
+          "c8": {
+            "wall_ns": [
+              8917167,
+              8875042,
+              7278792,
+              7302541,
+              7321084
+            ],
+            "median_ns": 7321084,
+            "instructions": 499118220,
+            "cycles": 177262216
+          },
+          "c0": {
+            "wall_ns": [
+              7842750,
+              7421875,
+              7089667,
+              7229125,
+              7369083
+            ],
+            "median_ns": 7369083,
+            "instructions": 498591035,
+            "cycles": 171423102
+          },
+          "c16": {
+            "wall_ns": [
+              7310625,
+              7225916,
+              7834500,
+              7948584,
+              7431750
+            ],
+            "median_ns": 7431750,
+            "instructions": 498905860,
+            "cycles": 171306753
+          },
+          "blood": {
+            "median_ns": 4903083,
+            "instructions": 727260588,
+            "cycles": 146773180
+          },
+          "rust": {
+            "median_ns": 7512167,
+            "instructions": 544450723,
+            "cycles": 179457800
+          }
+        }
+      }
+    }
+  ],
+  "environment": {
+    "provider": "1.8.9",
+    "flags": [
+      "-O3",
+      "-mcpu=native"
+    ],
+    "source_sha256": {
+      "blake3_control.c": "fe3f2eb97365f1a943b17ebee4c2c21a06ca252d494e8983d7ab2801e983f1ab",
+      "blake3_control.py": "08e6b52da1d2a3c050c4ab2462b27ed66df6375ecef825b486c7751dfcb8242e",
+      "blake3.h": "46d19744aa113945880479fbbb7405e60f0be6ab6a64cc9a7f516206a97bbeea"
+    },
+    "object_sha256": {
+      "blake3.o": "652f25163fbb740e5eaa7318c34b83044067dd146a068429c1d914f52c1ff08a",
+      "blake3_dispatch.o": "f6ccf0081b0f65fac6b22cb73f314abf8beca7c61635841f7c28f94962870199",
+      "blake3_neon.o": "e4b42c6c42af56cce6da4659fccf5287c84d59c7e2428c1b927857c821a469b5",
+      "blake3_portable.o": "9e60631978f54a778ab70e7bac736b15acffd0dd9b5d716527f8811d8c2bea92"
+    },
+    "pilot_sha256": {
+      "control": "722221f028ce9e310d26d49dbb7811683384f2ce8cc25174b3a78add3c32315a",
+      "vx": "c5389471c7a41afa14ab48e2e789db922aa61a2fe450388f89b6a4b8176f63b2",
+      "rs": "3388987939f0077811e8113c8f6b39e4fd2d0adc3f2a58ac602ed7a7551b200c",
+      "bvr": "2057d899a38b0854fcd45697b588de39030849050a54436c9776e3530b556b7a",
+      "program.s": "9faa9263026791949354db526227892f5b42b406fff9102c851af8f6bd841e19",
+      "blake3_neon.o": "e4b42c6c42af56cce6da4659fccf5287c84d59c7e2428c1b927857c821a469b5",
+      "blake3.o": "652f25163fbb740e5eaa7318c34b83044067dd146a068429c1d914f52c1ff08a",
+      "blake3_portable.o": "9e60631978f54a778ab70e7bac736b15acffd0dd9b5d716527f8811d8c2bea92",
+      "blake3_dispatch.o": "f6ccf0081b0f65fac6b22cb73f314abf8beca7c61635841f7c28f94962870199"
+    },
+    "os": "27.2.1",
+    "page_size": 16384,
+    "cpu": "Apple M4 Pro",
+    "clang": "Apple clang version 21.0.0 (clang-2100.5.3.3)",
+    "blood": "blood 0.0.24 (store vintage #e480e909)",
+    "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+    "upstream_commit": "41b020de0f8213cccfbd1d538d937ca0eb4b9c1a"
+  },
+  "time_utc": "2026-12-28T06:12:26.445079+00:00"
+}

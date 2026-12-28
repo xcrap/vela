@@ -8,10 +8,11 @@ source_dir="$compiler/src"
 tokens="$root/apps/vela-tokens"
 web="$packages/vela-web"
 export PATH="$PATH:$HOME/.cargo/bin:$HOME/Library/Developer/Blood/bin:/opt/homebrew/opt/lld@22/bin"
-if [ "$(uname -sm)" = "Linux aarch64" ]; then
+host=$(uname -sm)
+if [ "$host" = "Linux aarch64" ]; then
     exec sh "$root/tools/linux/driver.sh" "$root" "$@"
 fi
-if [ "$(uname -sm)" != "Darwin arm64" ]; then
+if [ "$host" != "Darwin arm64" ]; then
     echo "This prototype requires Apple Silicon or Linux ARM64." >&2
     exit 1
 fi
@@ -20,22 +21,39 @@ compile_driver() {
     mkdir -p "$build"
     staging=$(mktemp -d "$build/stage.XXXXXXXX")
     trap 'rm -rf "$staging"; if [ -n "${lock:-}" ]; then rm -f "$lock"; fi' EXIT
+    # Changes made during compilation must invalidate the next invocation.
+    touch "$staging/started"
     if [ "${1-}" = --bootstrap ]; then
         shift
-        "$build/vela" asm "$compiler/bootstrap/scanner.vel" -o "$staging/scanner.asm"
-        /usr/bin/clang -arch arm64 -x assembler -c "$staging/scanner.asm" -o "$staging/scan.o"
+        python3 -B "$compiler/bootstrap/modules.py" "$build/vela" "$staging/front"
+        set -- --cfg vela_bootstrap "$@"
+        for object in "$staging/front/"*.o; do
+            set -- -C "link-arg=$object" "$@"
+        done
     else
         /usr/bin/clang -arch arm64 -c "$source_dir/scan.s" -o "$staging/scan.o"
+        set -- -C "link-arg=$staging/scan.o" "$@"
     fi
     export VX_RUNTIME="$staging"
+    # Each runtime variant has private outputs. Reap every assembler before
+    # inspecting symbols or clearing the staging directory, even on failure.
+    jobs=
     for package in core db web full server dbserver service; do
-        /usr/bin/clang -arch arm64 -O3 -mcpu=native -S -D"VX_${package}" "$source_dir/core.c" -o "$staging/$package.s"
-        /usr/bin/clang -arch arm64 -c "$staging/$package.s" -o "$staging/$package.o"
+        (
+            /usr/bin/clang -arch arm64 -O3 -mcpu=native -S -D"VX_${package}" "$source_dir/core.c" -o "$staging/$package.s" &&
+            /usr/bin/clang -arch arm64 -c "$staging/$package.s" -o "$staging/$package.o"
+        ) &
+        jobs="$jobs $!"
     done
+    failed=0
+    for pid in $jobs; do
+        wait "$pid" || failed=1
+    done
+    if [ "$failed" != 0 ]; then return 1; fi
     # Collect C helper and library symbols once, outside the compiler hot path.
     LC_ALL=C awk -F '[^a-zA-Z0-9_]+' '{for (i=1;i<=NF;i++) if ($i ~ /^_./) print substr($i,2)}' \
         "$staging"/*.s | LC_ALL=C sort -u > "$staging/symbols"
-    rustc --edition 2021 -O -C "link-arg=$staging/scan.o" "$source_dir/main.rs" "$@" -o "$staging/driver"
+    rustc --edition 2021 -O "$source_dir/main.rs" "$@" -o "$staging/driver"
 }
 for source in "$source_dir"/*.rs "$source_dir"/*/*.rs "$source_dir"/*.s "$source_dir"/*.c "$source_dir"/*.h "$source_dir"/runtime/*.c "$source_dir"/runtime/*.vel "$packages"/vela-*/src/*.vel "$packages"/vela-*/src/*.c "$packages"/vela-*/src/*.h "$root/vela"; do
     if [ ! -x "$build/vela" ] || [ "$source" -nt "$build/vela" ]; then
@@ -49,6 +67,7 @@ for source in "$source_dir"/*.rs "$source_dir"/*/*.rs "$source_dir"/*.s "$source
         trap 'rm -f "$lock"' EXIT
         if [ ! -x "$build/vela" ] || [ "$source" -nt "$build/vela" ]; then
             compile_driver
+            touch -r "$staging/started" "$staging/driver"
             mv -f "$staging/driver" "$build/vela"
             rm -rf "$staging"
         fi
@@ -58,20 +77,23 @@ for source in "$source_dir"/*.rs "$source_dir"/*/*.rs "$source_dir"/*.s "$source
         break
     fi
 done
+driver=$build/vela
+. "$root/packages/vela/bootstrap/select.sh"
 case "${1-}" in
     bootstrap)
         [ "$#" -eq 1 ] || { echo "usage: ./vela bootstrap" >&2; exit 1; }
         compile_driver --bootstrap
-        python3 "$compiler/bootstrap/check.py" "$build/vela" "$staging/driver"
+        python3 -B "$compiler/bootstrap/check.py" "$build/vela" "$staging/driver" "$staging/front"
+        touch -r "$staging/started" "$staging/driver"
         mv -f "$staging/driver" "$build/vela-bootstrap"
-        echo "Built .build/vela-bootstrap with Vela scanner"
+        echo "Built .build/vela-bootstrap with Vela compiler modules"
         ;;
     test|verify)
         mode=$1
         shift
         compile_driver --test
         "$staging/driver"
-        python3 "$compiler/bootstrap/check.py" "$build/vela"
+        python3 -B "$compiler/bootstrap/check.py" "$build/vela"
         python3 "$compiler/tests/language.py"
         python3 "$compiler/tests/optimizer.py"
         python3 "$compiler/tests/features.py"
@@ -94,6 +116,7 @@ case "${1-}" in
         python3 "$compiler/tests/small_calls.py"
         python3 "$compiler/tests/containers.py"
         python3 "$compiler/tests/extern.py"
+        python3 "$compiler/tests/freestanding.py"
         python3 "$compiler/tests/scanning.py"
         python3 "$compiler/tests/wire.py"
         python3 "$compiler/tests/packages.py"
@@ -121,7 +144,7 @@ case "${1-}" in
             python3 "$web/native/test_http.py"
             python3 "$web/native/test_cli.py"
             python3 "$web/native/test_pool.py"
-            "$build/vela" check "$web/example/main.vel" --json
+            "$driver" check "$web/example/main.vel" --json
             "$root/vela" web test "$web/example" --native
         else
             echo "Native Web preview tests skipped. Install llhttp to run them." >&2
@@ -135,10 +158,11 @@ case "${1-}" in
     tokens)
         shift
         exe="$build/vela-tokens"
-        for source in "$build/vela" "$tokens"/*.vel "$tokens"/local/*.c "$tokens/local/build.sh"; do
+        if [ "$driver" = "$build/vela-bootstrap" ]; then exe="$exe-stage1"; fi
+        for source in "$driver" "$tokens"/*.vel "$tokens"/local/*.c "$tokens/local/build.sh"; do
             if [ ! -x "$exe" ] || [ "$source" -nt "$exe" ]; then
                 if [ -t 1 ] && [ -t 0 ]; then printf 'Building Vela Tokens…\n' >&2; fi
-                sh "$tokens/local/build.sh" "$build/vela" "$exe"
+                sh "$tokens/local/build.sh" "$driver" "$exe"
                 break
             fi
         done
@@ -152,5 +176,5 @@ case "${1-}" in
         shift
         exec python3 "$root/bench/run.py" "$@"
         ;;
-    *) exec "$build/vela" "$@" ;;
+    *) exec "$driver" "$@" ;;
 esac

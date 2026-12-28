@@ -1,5 +1,6 @@
 mod arm;
 mod ast;
+mod freestanding;
 mod inspect;
 mod ir;
 mod lower;
@@ -7,6 +8,7 @@ mod link;
 mod linux;
 mod opt;
 mod parse;
+mod position;
 mod project;
 mod runtime_http;
 #[cfg(not(target_os = "linux"))]
@@ -32,8 +34,10 @@ const HELP: &str = "vela 0.6.0-dev · native compiler for ARM64
   vela run   FILE [--native FILE.link] [-- ARGS...]  Compile, link and run in a temporary directory
   vela build FILE [--native FILE.link] [-o EXE]     Build a standalone executable (default FILE without .vel)
   vela build FILE --target aarch64-linux-gnu [--sysroot DIR] [--native FILE.link] -o EXE   Cross-build for Linux ARM64 with Zig (experimental)
-  vela bootstrap             Rebuild the compiler with a Vela scanner and compare assembly
+  vela build FILE --target aarch64-linux-freestanding -o EXE   Link a static Linux ARM64 executable without libc
+  vela bootstrap             Build and verify Vela modules (use with VELA_STAGE=1)
   vela asm   FILE [-o FILE.s]  Write assembly (stdout by default)
+  vela asm   FILE --no-runtime [-o FILE.s]  Emit Linux ARM64 functions, traps and literals only
   vela check FILE [--json]     Validate a program or library
   vela map FILE [--json]       Inspect signatures, modules and caller relationships
   vela tokens [OPTIONS]       Show local AI usage and costs
@@ -43,6 +47,24 @@ const HELP: &str = "vela 0.6.0-dev · native compiler for ARM64
   vela bench [--json PATH]     Compare Vela, Blood and Rust
   vela verify [--json PATH]    Run tests and require wins against both rivals";
 
+#[cfg(vela_bootstrap)]
+fn quote(text: &str) -> String {
+    extern "C" {
+        #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_quote_json")]
+        fn vela_quote_json(src: *const u8, len: usize, out: *mut u8, capacity: usize) -> usize;
+    }
+    // Each byte can expand to six ASCII bytes, plus the two quotes.
+    let capacity = text.len().checked_mul(6).and_then(|n| n.checked_add(2))
+        .expect("quoted JSON string too large");
+    let mut out = vec![0; capacity];
+    // SAFETY: the two disjoint slices remain live for this call and do not escape.
+    let used = unsafe { vela_quote_json(text.as_ptr(), text.len(), out.as_mut_ptr(), out.len()) };
+    assert!((2..=capacity).contains(&used));
+    out.truncate(used);
+    String::from_utf8(out).expect("JSON quoting preserves UTF-8")
+}
+
+#[cfg(not(vela_bootstrap))]
 fn quote(text: &str) -> String {
     let mut s = String::from("\"");
     for c in text.chars() {
@@ -57,9 +79,7 @@ fn quote(text: &str) -> String {
     s
 }
 fn diagnose(file: &str, src: &str, error: ast::Error, json: bool) {
-    let before = &src[..error.pos];
-    let line = before.matches('\n').count() + 1;
-    let col = before.rsplit('\n').next().unwrap().chars().count() + 1;
+    let (line, col) = position::diagnostic(src, error.pos);
     if json {
         println!("{{\"ok\":false,\"file\":{},\"line\":{line},\"column\":{col},\"code\":{},\"message\":{}}}",quote(file),quote(error.code),quote(&error.message));
     } else {
@@ -128,16 +148,23 @@ fn driver() -> Result<u8, String> {
         "run" | "check" | "build" | "asm" | "map" => {}
         _ => return Err(format!("unknown command '{cmd}'. See --help")),
     }
-    let file = args.get(1).ok_or("expected an input path")?;
+    let mut bare = cmd == "asm" && args.get(1).is_some_and(|s| s == "--no-runtime");
+    let input = if bare { 2 } else { 1 };
+    let file = args.get(input).ok_or("expected an input path")?;
     let mut output = None;
     let mut json = false;
     let mut run_args: &[String] = &[];
-    let mut options = &args[2..];
+    let mut options = &args[input + 1..];
+    if cmd == "asm" && !bare && options.first().is_some_and(|s| s == "--no-runtime") {
+        bare = true;
+        options = &options[1..];
+    }
     let mut explicit_target = false;
     if let [flag, target, rest @ ..] = options {
         if cmd == "build" && flag == "--target" {
-            if target != linux::TARGET {
-                return Err(format!("unsupported target '{target}'. Try {}", linux::TARGET));
+            bare = target == freestanding::TARGET;
+            if !bare && target != linux::TARGET {
+                return Err(format!("unsupported target '{target}'. Try {} or {}", linux::TARGET, freestanding::TARGET));
             }
             explicit_target = true;
             options = rest;
@@ -146,7 +173,7 @@ fn driver() -> Result<u8, String> {
     let mut sysroot = None;
     if let [flag, path, rest @ ..] = options {
         if flag == "--sysroot" {
-            if !explicit_target {
+            if !explicit_target || bare {
                 return Err("--sysroot requires --target aarch64-linux-gnu".into());
             }
             sysroot = Some(Path::new(path));
@@ -157,6 +184,9 @@ fn driver() -> Result<u8, String> {
     if matches!(cmd, "run" | "build") {
         if let [flag, file, rest @ ..] = options {
             if flag == "--native" {
+                if bare {
+                    return Err("--native cannot be used with a freestanding build".into());
+                }
                 native = Some(link::Link::load(Path::new(file))?);
                 options = rest;
             }
@@ -176,11 +206,15 @@ fn driver() -> Result<u8, String> {
     }
     let mut project = project::Project::new();
     let mut funcs = match project.load(file).and_then(|_| {
+        if bare && cmd == "build" {
+            freestanding::validate(&project.funcs)?;
+        }
         lower::lower(
             &project.funcs,
             &project.records,
             matches!(cmd, "run" | "build"),
-            native.is_some(),
+            native.is_some() || (bare && cmd == "build"),
+            cmd != "check",
         )
     }) {
         Ok(x) => x,
@@ -211,16 +245,23 @@ fn driver() -> Result<u8, String> {
     } else if project.modules.iter().any(|m| m.path == "@std/http.vel") {
         runtime_http::retain_used(&mut funcs, |name| !name.starts_with("http."));
     }
-    let linux = explicit_target || cfg!(target_os = "linux");
-    let mut assembly = arm::generate(&funcs, linux)?;
-    if linux {
-        assembly = linux::assembly(&assembly, &funcs)?;
-    }
-    #[cfg(not(target_os = "linux"))]
-    let runtime_object = if linux {
-        None
+    let linux = bare || explicit_target || cfg!(target_os = "linux");
+    let assembly = if bare {
+        if cmd == "build" {
+            freestanding::add_memory(&mut funcs)?;
+        }
+        arm::generate_freestanding(&funcs)?
     } else {
-        runtime::append(&mut assembly, &funcs, cmd != "asm" && native.is_none())
+        let text = arm::generate(&funcs, linux)?;
+        if linux { linux::assembly(&text, &funcs)? } else { text }
+    };
+    #[cfg(not(target_os = "linux"))]
+    let (assembly, runtime_object) = if linux {
+        (assembly, None)
+    } else {
+        let mut text = assembly;
+        let object = runtime::append(&mut text, &funcs, cmd != "asm" && native.is_none());
+        (text, object)
     };
     if cmd == "build" && output.is_none() {
         let path = Path::new(file);
@@ -287,7 +328,9 @@ fn driver() -> Result<u8, String> {
     let source = dir.0.join("program.s");
     let exe = dir.0.join("program");
     fs::write(&source, &assembly).map_err(|e| e.to_string())?;
-    let mut clang = if linux {
+    let mut clang = if bare {
+        freestanding::linker(&source, &dir.0)?
+    } else if linux {
         linux::compiler(&source, &funcs, sysroot)?
     } else {
         let mut cmd = Command::new("/usr/bin/clang");
@@ -311,6 +354,9 @@ fn driver() -> Result<u8, String> {
         .status()
         .map_err(|e| format!("cannot run {compiler}: {e}"))?;
     if !status.success() {
+        if bare {
+            return Err("freestanding link failed. This target provides only the Linux syscall subset, buffers and literal text. Hosted runtime calls require aarch64-linux-gnu".into());
+        }
         return Err("assembly or linking failed".into());
     }
     if let Some(dest) = output {

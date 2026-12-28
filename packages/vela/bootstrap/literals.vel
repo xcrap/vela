@@ -1,0 +1,117 @@
+// The compiler lends the token bytes. Quotes are removed before the call.
+// A zero status means that value is a decoded integer, byte or string length.
+struct Literal {
+    value: u64
+    status: u64
+}
+
+fn literalDigit(ch: u64) -> u64 {
+    if ch - '0' <= 9 { return ch - '0' }
+    lower = ch | 32
+    if lower - 'a' <= 5 { return lower - 'a' + 10 }
+    return 16
+}
+
+// A decimal point or exponent marks the entire token as a float, even if
+// an earlier digit sequence would overflow an integer. Hexadecimal e is a digit.
+fn vela_parse_number(token: u8[]) -> Literal {
+    radix = 10
+    i = 0
+    if token.len >= 2 && token[0] == '0' && (token[1] | 32) == 'x' {
+        radix = 16
+        i = 2
+    } else {
+        for ch in token {
+            if ch == '.' || (ch | 32) == 'e' { return floatLiteral(token) }
+        }
+    }
+
+    // Reject overflow before a wrapping multiply or addition can lose a bit.
+    limit = ~0 / radix
+    last = ~0 % radix
+    value = 0
+    afterDigit = false
+    while i < token.len {
+        ch = token[i]
+        if ch == '_' && afterDigit {
+            afterDigit = false
+        } else {
+            digit = literalDigit(ch)
+            if digit >= radix { return Literal(radix, 3) }
+            if value > limit || (value == limit && digit > last) {
+                return Literal(0, 5)
+            }
+            value = value * radix + digit
+            afterDigit = true
+        }
+        i = i + 1
+    }
+    if !afterDigit { return Literal(0, 4) }
+    return Literal(value, 0)
+}
+
+// Status 1 requests the host's correctly rounded decimal conversion.
+fn floatLiteral(token: u8[]) -> Literal {
+    for i in 0..token.len {
+        if token[i] == '_' {
+            if i == 0 || i + 1 == token.len || token[i - 1] - '0' > 9 || token[i + 1] - '0' > 9 {
+                return Literal(0, 2)
+            }
+        }
+    }
+    return Literal(0, 1)
+}
+
+// The shared escapes are ASCII. A value above the byte range means unknown.
+fn literalEscape(ch: u64) -> u64 {
+    if ch == 'n' { return '\n' }
+    if ch == 't' { return '\t' }
+    if ch == 'r' { return '\r' }
+    if ch == '\\' || ch == '"' { return ch }
+    return 256
+}
+
+fn vela_parse_byte(data: u8[]) -> Literal {
+    if data.len != 0 && data[0] == '\\' {
+        if data.len == 2 {
+            ch = data[1]
+            if ch == '0' { return Literal(0, 0) }
+            if ch == '\'' { return Literal(ch, 0) }
+            decoded = literalEscape(ch)
+            if decoded < 256 { return Literal(decoded, 0) }
+        }
+        if data.len >= 2 && data[1] == 'x' {
+            if data.len == 4 {
+                high = literalDigit(data[2])
+                low = literalDigit(data[3])
+                if high < 16 && low < 16 { return Literal(high * 16 + low, 0) }
+            }
+            return Literal(0, 1)
+        }
+        return Literal(0, 2)
+    }
+    if data.len == 1 && data[0] >= ' ' && data[0] <= '~' {
+        return Literal(data[0], 0)
+    }
+    return Literal(0, 3)
+}
+
+// Compact in place, always writing at or behind the current source index.
+// Copy UTF-8 bytes unchanged. An invalid escape reports the backslash offset.
+fn vela_parse_string(mut data: u8[]) -> Literal {
+    i = 0
+    used = 0
+    while i < data.len {
+        ch = data[i]
+        if ch == '\\' {
+            if i + 1 == data.len { return Literal(i, 1) }
+            ch = literalEscape(data[i + 1])
+            if ch > 255 { return Literal(i, 1) }
+            i = i + 1
+        }
+        data[used] = ch
+        used = used + 1
+        i = i + 1
+    }
+    return Literal(used, 0)
+}

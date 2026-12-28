@@ -2,37 +2,61 @@
 // differ only where the sign matters. Floats never use integer optimizations.
 use super::*;
 
+#[cfg_attr(vela_bootstrap, path = "number_stage.rs")]
+#[cfg_attr(not(vela_bootstrap), path = "number_seed.rs")]
+mod rules;
+
+enum Unary {
+    Negate,
+    Toggle(u64),
+    Unsigned,
+    Invalid,
+}
+
+enum Rule {
+    Same,
+    Comparison,
+    Shift,
+    Division,
+}
+
+enum Cast {
+    Identity,
+    Convert(Conversion, u64),
+    Invalid,
+}
+
 pub(super) fn signed_literal(p: Pos, n: u64) -> Res<Val> {
-    if n > i64::MAX as u64 {
-        return err(p, "integer_overflow", "Literal exceeds the i64 maximum");
+    match rules::literal(n, false) {
+        Some(bits) => Ok(Imm(bits)),
+        None => err(p, "integer_overflow", "Literal exceeds the i64 maximum"),
     }
-    Ok(Imm(n))
 }
 
 impl Ctx<'_> {
     pub(super) fn unary(&mut self, p: Pos, op: &str, operand: &Expr) -> Res<(Ty, Val)> {
         if op == "-" {
             if let E::Num(n) = operand.1 {
-                if n > 1u64 << 63 {
-                    return err(p, "integer_overflow", "Literal is below the i64 minimum");
-                }
-                return Ok((Ty::I64, Imm(n.wrapping_neg())));
+                return match rules::literal(n, true) {
+                    Some(bits) => Ok((Ty::I64, Imm(bits))),
+                    None => err(p, "integer_overflow", "Literal is below the i64 minimum"),
+                };
             }
         }
         let (ty, v) = self.expr(operand)?;
-        let result = match (op, &ty) {
-            ("-", Ty::I64) => self.binary(Sub, Imm(0), v),
-            ("-", Ty::F64) => self.binary(Xor, v, Imm(1 << 63)),
-            ("-", Ty::U64) => {
+        let result = match rules::unary(op, &ty) {
+            Unary::Negate => self.binary(Sub, Imm(0), v),
+            Unary::Toggle(bits) => self.binary(Xor, v, Imm(bits)),
+            Unary::Unsigned => {
                 return err(
                     p,
                     "unsigned_negation",
                     "Convert with i64(x) before negating a u64, or use 0 - x to wrap",
                 )
             }
-            ("!", Ty::Bool) => self.binary(Xor, v, Imm(1)),
-            ("~", Ty::I64 | Ty::U64) => self.binary(Xor, v, Imm(u64::MAX)),
-            _ => return err(p, "type_mismatch", format!("Cannot apply '{op}' to {ty}")),
+            Unary::Invalid => {
+                return err(p, "type_mismatch", format!("Cannot apply '{op}' to {ty}"))
+            }
         };
         Ok((ty, result))
     }
@@ -45,37 +69,32 @@ impl Ctx<'_> {
         op: Op,
         rhs: &Expr,
     ) -> Res<(Ty, Val)> {
-        let result_ty = if op.comparison() {
+        // Reject unsupported operators before evaluating a possibly invalid RHS.
+        let Some((rule, op)) = rules::binary(&ty, op) else {
+            return err(p, "operator", "f64 supports +, -, *, / and comparisons");
+        };
+        let rhs_ty = if matches!(rule, Rule::Shift) {
+            Ty::U64
+        } else {
+            ty.clone()
+        };
+        let result_ty = if matches!(rule, Rule::Comparison) {
             Ty::Bool
         } else {
             ty.clone()
         };
-        if ty == Ty::I64 {
-            let count = matches!(op, Shl | Shr);
-            let y = self.value(rhs, if count { Ty::U64 } else { Ty::I64 })?;
-            if matches!(op, Div | Rem) {
-                self.guard(rhs.0, Eq, y, Imm(0), "division by zero")?;
-            }
-            let signed_op = match op {
-                Div => SDiv,
-                Rem => SRem,
-                Shr => AShr,
-                Lt => SLt,
-                Le => SLe,
-                Gt => SGt,
-                Ge => SGe,
-                _ => op,
-            };
-            return Ok((result_ty, self.binary(signed_op, x, y)));
-        }
-        if !op.comparison() && !matches!(op, Add | Sub | Mul | Div) {
-            return err(p, "operator", "f64 supports +, -, *, / and comparisons");
-        }
-        let y = self.value(rhs, Ty::F64)?;
-        if op == Div {
+        let y = self.value(rhs, rhs_ty)?;
+        if matches!(rule, Rule::Division) {
             // The sign bit distinguishes +0.0 from -0.0. Trap on either.
-            let magnitude = self.binary(And, y, Imm(i64::MAX as u64));
-            self.guard(rhs.0, Eq, magnitude, Imm(0), "division by zero")?;
+            let divisor = if ty == Ty::F64 {
+                self.binary(And, y, Imm(i64::MAX as u64))
+            } else {
+                y
+            };
+            self.guard(rhs.0, Eq, divisor, Imm(0), "division by zero")?;
+        }
+        if ty == Ty::I64 {
+            return Ok((result_ty, self.binary(op, x, y)));
         }
         let value = match (x, y) {
             (Imm(a), Imm(b)) => {
@@ -109,7 +128,6 @@ impl Ctx<'_> {
         name: &str,
         args: &[(bool, Expr)],
     ) -> Res<(Ty, Val)> {
-        use Conversion::*;
         let [(false, arg)] = args else {
             return err(p, "arity", format!("{name} requires one numeric value"));
         };
@@ -120,13 +138,14 @@ impl Ctx<'_> {
             _ => unreachable!(),
         };
         let (source, x) = self.expr(arg)?;
-        let conversion = match (&source, &target) {
-            (Ty::I64, Ty::F64) => SignedToFloat,
-            (Ty::U64, Ty::F64) => UnsignedToFloat,
-            (Ty::F64, Ty::I64) => FloatToSigned,
-            (Ty::F64, Ty::U64) => FloatToUnsigned,
-            (Ty::I64 | Ty::U64 | Ty::F64, _) => return Ok((target, x)),
-            _ => {
+        let bits = match x {
+            Imm(bits) => bits,
+            Reg(_) => 0,
+        };
+        let (conversion, folded) = match rules::cast(&source, &target, bits) {
+            Cast::Identity => return Ok((target, x)),
+            Cast::Convert(op, bits) => (op, bits),
+            Cast::Invalid => {
                 return err(
                     arg.0,
                     "type_mismatch",
@@ -135,12 +154,7 @@ impl Ctx<'_> {
             }
         };
         let value = match x {
-            Imm(bits) => Imm(match conversion {
-                SignedToFloat => (bits as i64 as f64).to_bits(),
-                UnsignedToFloat => (bits as f64).to_bits(),
-                FloatToSigned => f64::from_bits(bits) as i64 as u64,
-                FloatToUnsigned => f64::from_bits(bits) as u64,
-            }),
+            Imm(_) => Imm(folded),
             Reg(_) => {
                 let r = self.reg();
                 self.code.push(Convert(r, conversion, x));

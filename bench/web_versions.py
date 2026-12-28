@@ -15,8 +15,8 @@ SUITE = Path("packages/vela-web/bench")
 sys.path.insert(0, str(ROOT / SUITE))
 from run import BATCH, ROWS, WARMUP, cpu_sampler, expected, measure, preflight, sha
 
-SEED = 607
-PAIRS = 40
+BASELINE = (607, 40)
+RECHECK = (608, 160)
 
 
 def build(repo, directory):
@@ -29,13 +29,13 @@ def build(repo, directory):
     return exe
 
 
-def paired(work, binaries, workers, cpu, rng):
+def paired(work, binaries, workers, cpu, rng, pairs):
     db = work / f"notes-{workers}.sqlite3"
     count = preflight(db, binaries, workers)
     output = expected(ROWS)
     digest = sha(db)
     keys = list(binaries)
-    orders = [keys, keys[::-1]] * (PAIRS // 2)
+    orders = [keys, keys[::-1]] * (pairs // 2)
     rng.shuffle(orders)
     samples = []
     for order in orders:
@@ -47,7 +47,7 @@ def paired(work, binaries, workers, cpu, rng):
     medians = {k: median(v) for k, v in values.items()}
     faster = sum(new < old for new, old in zip(values["current"], values["previous"]))
     print(f"{workers} workers · {medians['previous']/1000:.3f} to "
-          f"{medians['current']/1000:.3f} µs CPU per request · {faster}/{PAIRS} faster")
+          f"{medians['current']/1000:.3f} µs CPU per request · {faster}/{pairs} faster")
     return {"preflight_cases": count, "workers": workers, "requests_per_batch": BATCH,
             "warmup_per_client": WARMUP, "fixture_rows": len(ROWS), "database_sha256": digest,
             "output_sha256": hashlib.sha256(output).hexdigest(), "median_cpu_ns": medians,
@@ -58,19 +58,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("previous", type=Path)
     parser.add_argument("--json", type=Path, required=True)
+    parser.add_argument("--recheck", action="store_true", help="run 160 new pairs with an independent seed")
     args = parser.parse_args()
     if args.json.exists() or not args.json.parent.is_dir():
         parser.error("choose a new report file in an existing directory")
-    rng = random.Random(SEED)
+    seed, pairs = RECHECK if args.recheck else BASELINE
+    rng = random.Random(seed)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         binaries = {name: build(repo, work / name) for name, repo in
                     (("previous", args.previous.resolve()), ("current", ROOT))}
         cpu = cpu_sampler(work)
         report = {"time_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                  "seed": SEED, "pairs": PAIRS,
+                  "seed": seed, "pairs": pairs,
+                  # Native SQLite worker code is linked after the assembly step.
+                  "binary_sha256": {k: sha(v) for k, v in binaries.items()},
                   "assembly_sha256": {k: sha(v.parent / "worker.s") for k, v in binaries.items()},
-                  "cases": {str(n): paired(work, binaries, n, cpu, rng) for n in (1, 4)}}
+                  "cases": {str(n): paired(work, binaries, n, cpu, rng, pairs) for n in (1, 4)}}
     with args.json.open("x") as out:
         json.dump(report, out, indent=2)
         out.write("\n")

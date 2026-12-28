@@ -1,0 +1,1933 @@
+{
+  "time_utc": "2026-12-28T14:24:39.628113+00:00",
+  "versions": {
+    "earlier": {
+      "assembly_sha256": "68b72d911597643238b27f061bec665ca29fe624d538a8d913f8d523e96aeec3",
+      "formatter": "fmt 12.2.1",
+      "blake3_c": "1.8.9",
+      "zstd": "1.6.0 (zstd-sys, Vela ARM64 sequence path)",
+      "clang_flags": [
+        "-O3",
+        "-mcpu=native"
+      ],
+      "vela": "vela 0.6.0-dev (arm64 macOS)",
+      "executable_sha256": "24ff8cc3e885ec8a663432e1e0e5d0df4d9c09ed6f07149f277a160c76c416e8",
+      "objects": {
+        "blake3.o": "652f25163fbb740e5eaa7318c34b83044067dd146a068429c1d914f52c1ff08a",
+        "blake3_dispatch.o": "f6ccf0081b0f65fac6b22cb73f314abf8beca7c61635841f7c28f94962870199",
+        "blake3_neon.o": "e4b42c6c42af56cce6da4659fccf5287c84d59c7e2428c1b927857c821a469b5",
+        "blake3_portable.o": "9e60631978f54a778ab70e7bac736b15acffd0dd9b5d716527f8811d8c2bea92",
+        "provider_debug.o": "41981138bec04fe82ca3e8b805f606f3d3d6ae59d6d75987fe98f99bc60fa12b",
+        "provider_entropy_common.o": "8c00bb06bbb947a0639b823246b37da64cde720c27a24061a9ec90092f7ad755",
+        "provider_error_private.o": "793d807a432c42bd5b007a23ca4191af80a46cccf02b673cc8ed04c95c67d656",
+        "provider_fse_decompress.o": "6fa4e70a9431320cc0ab563728e81d08ae1da26653ba6e86cf387e1c02fc2f88",
+        "provider_huf_decompress.o": "3f29d99bc7a55384663d3611f9d885fe32930e4dc4321b40db91d3bca99254af",
+        "provider_pool.o": "317fe09a60a8e9922f9859a4c9309bfd9d19f4598cf431741876642700159717",
+        "provider_threading.o": "20a7df3e094cd9c045eac4c04cd3c4db093e68b0bf62d4a2f8d731b8fd850865",
+        "provider_xxhash.o": "a3074be957ae0eaaa8f8f3b198bf72cd7a9e6adb64d554a29a3ed8782f177da4",
+        "provider_zstd_common.o": "b22bb50376a270b22e764fa61c48fee15389969208e2d9bbd6cb430b50db141a",
+        "provider_zstd_ddict.o": "573af639b79d94d7251ac6e519360a2e2a9b9401f6b7088b2838472e2b21976e",
+        "provider_zstd_decompress.o": "c621b1829b70c83279de84201ba1ebaa58117abb310b825742e8deec046aa12b",
+        "provider_zstd_decompress_block.o": "1a3ab579810165d422f5217213813765b0400cfbd300e00091d9f6b2da66c21e",
+        "timer.o": "4bd740efa3bd47dc0fd78f74a3e20e5db756847b29b7a065faad162752cd0263"
+      }
+    },
+    "current": {
+      "assembly_sha256": "ce1c648b51a8cda074ea39ca827feb85f5c204733417f8d56accc9b93650a2de",
+      "formatter": "fmt 12.2.1",
+      "blake3_c": "1.8.9",
+      "zstd": "1.6.0 (zstd-sys, Vela ARM64 packed sequences)",
+      "clang_flags": [
+        "-O3",
+        "-mcpu=native"
+      ],
+      "vela": "vela 0.6.0-dev (arm64 macOS)",
+      "executable_sha256": "245136fe5788111467cf5c741b364b4a8b8b65af287b296bac0f6e3d8ce5c87b",
+      "objects": {
+        "blake3.o": "652f25163fbb740e5eaa7318c34b83044067dd146a068429c1d914f52c1ff08a",
+        "blake3_dispatch.o": "f6ccf0081b0f65fac6b22cb73f314abf8beca7c61635841f7c28f94962870199",
+        "blake3_neon.o": "e4b42c6c42af56cce6da4659fccf5287c84d59c7e2428c1b927857c821a469b5",
+        "blake3_portable.o": "9e60631978f54a778ab70e7bac736b15acffd0dd9b5d716527f8811d8c2bea92",
+        "provider_debug.o": "41981138bec04fe82ca3e8b805f606f3d3d6ae59d6d75987fe98f99bc60fa12b",
+        "provider_entropy_common.o": "8c00bb06bbb947a0639b823246b37da64cde720c27a24061a9ec90092f7ad755",
+        "provider_error_private.o": "793d807a432c42bd5b007a23ca4191af80a46cccf02b673cc8ed04c95c67d656",
+        "provider_fse_decompress.o": "6fa4e70a9431320cc0ab563728e81d08ae1da26653ba6e86cf387e1c02fc2f88",
+        "provider_huf_decompress.o": "3f29d99bc7a55384663d3611f9d885fe32930e4dc4321b40db91d3bca99254af",
+        "provider_pool.o": "317fe09a60a8e9922f9859a4c9309bfd9d19f4598cf431741876642700159717",
+        "provider_threading.o": "20a7df3e094cd9c045eac4c04cd3c4db093e68b0bf62d4a2f8d731b8fd850865",
+        "provider_xxhash.o": "a3074be957ae0eaaa8f8f3b198bf72cd7a9e6adb64d554a29a3ed8782f177da4",
+        "provider_zstd_common.o": "b22bb50376a270b22e764fa61c48fee15389969208e2d9bbd6cb430b50db141a",
+        "provider_zstd_ddict.o": "573af639b79d94d7251ac6e519360a2e2a9b9401f6b7088b2838472e2b21976e",
+        "provider_zstd_decompress.o": "c621b1829b70c83279de84201ba1ebaa58117abb310b825742e8deec046aa12b",
+        "provider_zstd_decompress_block.o": "379382e917c523e70d17a73437c2f17cd4716cc421d52336702599ece53aaf8a",
+        "timer.o": "4bd740efa3bd47dc0fd78f74a3e20e5db756847b29b7a065faad162752cd0263"
+      }
+    }
+  },
+  "seed": 606,
+  "samples_per_process": 5,
+  "pairs": 30,
+  "metric": "paired process medians, elapsed ns",
+  "cases": {
+    "map_str_insert": {
+      "median_ns": {
+        "earlier": 2332146.0,
+        "current": 2365125.0
+      },
+      "checksum": "12306548881492584688",
+      "current_faster": 17,
+      "samples": [
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 2333833,
+            "current": 2383167
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 2353375,
+            "earlier": 2798000
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 2160750,
+            "current": 2400042
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 2178625,
+            "earlier": 2183083
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 2335083,
+            "earlier": 2330459
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 2796042,
+            "earlier": 2264417
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 2557208,
+            "current": 2287083
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 2738459,
+            "current": 2339708
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 2489250,
+            "earlier": 2735708
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 2505333,
+            "current": 2495625
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 3109083,
+            "current": 2457292
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 2762041,
+            "current": 2411625
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 2450167,
+            "current": 2369875
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 2441000,
+            "current": 2417708
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 2418833,
+            "current": 2489625
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 2594417,
+            "earlier": 2241167
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 2205208,
+            "earlier": 2348209
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 2437167,
+            "earlier": 2583709
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 2246584,
+            "current": 2797958
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 2395125,
+            "earlier": 2061583
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 2191042,
+            "current": 2360375
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 2201208,
+            "current": 2315917
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 2309666,
+            "current": 2194208
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 2340084,
+            "earlier": 2373584
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 2474875,
+            "earlier": 2540959
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 2123791,
+            "earlier": 2290167
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 2302000,
+            "earlier": 2267583
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 2094542,
+            "earlier": 2327084
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 2206833,
+            "current": 2225625
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 2338208,
+            "earlier": 2217958
+          }
+        }
+      ]
+    },
+    "service_dispatch": {
+      "median_ns": {
+        "earlier": 6171604.5,
+        "current": 6181687.0
+      },
+      "checksum": "1238993384745835304",
+      "current_faster": 17,
+      "samples": [
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 6246042,
+            "earlier": 6168959
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 6182834,
+            "current": 6189416
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 6217250,
+            "current": 6130958
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 6177833,
+            "current": 6281584
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 6268084,
+            "earlier": 6363334
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 6380416,
+            "earlier": 6552250
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 6610917,
+            "current": 6252875
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 6237292,
+            "earlier": 6247083
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 6182916,
+            "earlier": 6250791
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 6204500,
+            "earlier": 6170917
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 6180458,
+            "earlier": 6118000
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 6098208,
+            "earlier": 6128416
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 6152125,
+            "earlier": 6157583
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 6208500,
+            "current": 6150333
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 6161459,
+            "earlier": 6152959
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 6209792,
+            "current": 6169209
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 6123209,
+            "current": 6274667
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 6169417,
+            "earlier": 6182292
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 6237083,
+            "current": 6156250
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 6262042,
+            "current": 6172250
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 6093334,
+            "earlier": 6146209
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 6080750,
+            "current": 6197125
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 6132708,
+            "earlier": 6137916
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 6217791,
+            "current": 6112125
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 6093792,
+            "current": 6212334
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 6172292,
+            "current": 6312333
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 6195042,
+            "earlier": 6137042
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 6135292,
+            "earlier": 6142458
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 6065708,
+            "current": 6143834
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 6136667,
+            "current": 6189333
+          }
+        }
+      ]
+    },
+    "nbody": {
+      "median_ns": {
+        "earlier": 40953625.0,
+        "current": 39805750.5
+      },
+      "checksum": "7590811516298630182",
+      "current_faster": 30,
+      "samples": [
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 39834417,
+            "earlier": 41449666
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 40333500,
+            "earlier": 41000042
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 40014417,
+            "earlier": 41192958
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 39932375,
+            "earlier": 40902250
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 39988750,
+            "earlier": 40826500
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 41089334,
+            "current": 39706958
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 40802541,
+            "current": 39760667
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 40987167,
+            "current": 39787209
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 40456875,
+            "earlier": 40853292
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 40967291,
+            "current": 39639084
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 40647625,
+            "current": 39427083
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 39824292,
+            "earlier": 41074208
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 40511875,
+            "current": 39209208
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 39397125,
+            "earlier": 40731083
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 40762833,
+            "current": 39434625
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 39605792,
+            "earlier": 40892334
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 41421083,
+            "current": 40191625
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 40913958,
+            "current": 39328833
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 39276708,
+            "earlier": 40389917
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 39403084,
+            "earlier": 40418417
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 40483417,
+            "current": 39591834
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 44390666,
+            "current": 40308125
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 41599583,
+            "current": 39889458
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 39899959,
+            "earlier": 41223042
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 41127000,
+            "current": 40397292
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 41237750,
+            "current": 40220000
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 39692917,
+            "earlier": 40939959
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 39985209,
+            "earlier": 40842125
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 39745833,
+            "earlier": 41260750
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 41447334,
+            "current": 40152583
+          }
+        }
+      ]
+    },
+    "blake3_16mb": {
+      "median_ns": {
+        "earlier": 7457875.0,
+        "current": 7494875.0
+      },
+      "checksum": "5492782376953613958",
+      "current_faster": 15,
+      "samples": [
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 7456875,
+            "earlier": 7455292
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 7561167,
+            "current": 7522000
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 7834083,
+            "earlier": 7510125
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 7499167,
+            "earlier": 7533125
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 7355250,
+            "earlier": 7434583
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 7333250,
+            "earlier": 7340416
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 7460917,
+            "current": 7460125
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 7609084,
+            "current": 7962708
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 7850292,
+            "current": 7842625
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 7899709,
+            "current": 8287916
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 7966125,
+            "current": 7408916
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 7563208,
+            "earlier": 7475000
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 7434042,
+            "earlier": 7322708
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 7301459,
+            "earlier": 7448666
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 7308834,
+            "current": 7550834
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 7252416,
+            "earlier": 7350875
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 7712584,
+            "current": 7523042
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 7511834,
+            "earlier": 7319917
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 7410000,
+            "current": 7274500
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 7369666,
+            "current": 7580458
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 7633750,
+            "earlier": 7364709
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 7460458,
+            "current": 7560958
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 7435250,
+            "earlier": 7370542
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 7480958,
+            "current": 7490583
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 7454458,
+            "current": 7414333
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 7314125,
+            "earlier": 7592500
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 8042209,
+            "earlier": 7398041
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 7254250,
+            "current": 7548042
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 7384667,
+            "earlier": 7465958
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 7593833,
+            "current": 7296041
+          }
+        }
+      ]
+    },
+    "zstd_decompress": {
+      "median_ns": {
+        "earlier": 2928125.5,
+        "current": 2606166.5
+      },
+      "checksum": "12801449386499857693",
+      "current_faster": 30,
+      "samples": [
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 2833542,
+            "current": 2466875
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 2587917,
+            "earlier": 3006375
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 2934750,
+            "current": 2683292
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 3015833,
+            "current": 2672208
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 2574042,
+            "earlier": 2867083
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 2583500,
+            "earlier": 2973292
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 2919500,
+            "current": 2488916
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 2735291,
+            "earlier": 2934083
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 2623250,
+            "earlier": 3012083
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 2546750,
+            "earlier": 3010083
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 2538125,
+            "earlier": 2861292
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 2716583,
+            "earlier": 2986917
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 2820917,
+            "current": 2719417
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 2540625,
+            "earlier": 2929417
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 2627666,
+            "earlier": 2842958
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 2949375,
+            "current": 2549625
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 2767875,
+            "current": 2597583
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 2665583,
+            "earlier": 2974500
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 2825958,
+            "current": 2610500
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 2650667,
+            "earlier": 2894791
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 2779459,
+            "current": 2621916
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 2536542,
+            "earlier": 2905833
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 2639084,
+            "earlier": 2913791
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 2926834,
+            "current": 2675875
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 2971209,
+            "current": 2601833
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 3015750,
+            "current": 2887625
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 3143959,
+            "current": 2740083
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 3015958,
+            "current": 2552792
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 2876292,
+            "current": 2487667
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 2580500,
+            "earlier": 2852125
+          }
+        }
+      ]
+    },
+    "wire_varint_codec": {
+      "median_ns": {
+        "earlier": 7260854.5,
+        "current": 7216083.0
+      },
+      "checksum": "4667030636082247010",
+      "current_faster": 14,
+      "samples": [
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 7357250,
+            "earlier": 7290709
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 7295750,
+            "current": 7211416
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 7437375,
+            "earlier": 7465250
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 7145791,
+            "current": 7201916
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 7166458,
+            "current": 7008250
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 7456750,
+            "current": 7412084
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 7267958,
+            "current": 7455917
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 7257209,
+            "current": 7552959
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 7545250,
+            "earlier": 7103583
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 7197417,
+            "earlier": 7091583
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 7084792,
+            "current": 7275709
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 7176792,
+            "earlier": 7264500
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 7440791,
+            "current": 7189125
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 7296125,
+            "current": 7125541
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 7160333,
+            "earlier": 7576042
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 7171541,
+            "earlier": 7393708
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 7532334,
+            "current": 7236625
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 6970375,
+            "current": 7220750
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 7419750,
+            "earlier": 6985167
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 7307000,
+            "current": 7394792
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 7293333,
+            "current": 7301291
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 7231583,
+            "earlier": 7241333
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 7395583,
+            "earlier": 7271667
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 7278584,
+            "earlier": 7114375
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 7326375,
+            "current": 7095167
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 7131541,
+            "earlier": 7198125
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 7157916,
+            "earlier": 7217875
+          }
+        },
+        {
+          "order": [
+            "earlier",
+            "current"
+          ],
+          "wall_ns": {
+            "earlier": 6981541,
+            "current": 7013625
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 7107084,
+            "earlier": 7070000
+          }
+        },
+        {
+          "order": [
+            "current",
+            "earlier"
+          ],
+          "wall_ns": {
+            "current": 7072791,
+            "earlier": 7027791
+          }
+        }
+      ]
+    }
+  }
+}

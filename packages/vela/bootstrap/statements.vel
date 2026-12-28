@@ -1,0 +1,88 @@
+// A line break belongs to the following token, even before a brace or EOF.
+fn atEnd(cursor: u64, at: fn(u64, string) -> bool, newline: fn(u64) -> bool) -> bool {
+    return newline(cursor) || at(cursor, "}") || at(cursor, "")
+}
+
+// Read the first expression only once. Its tree stays on this block's
+// cursor until we choose a range or a loop over a named array.
+fn parseLoop(
+    cursor: u64, pos: u64,
+    take: fn(u64, string) -> bool,
+    isHead: fn(u64, string) -> bool,
+    read: fn(u64, u64, string) -> bool
+) -> bool {
+    mutable = take(cursor, "mut")
+    if !read(cursor, pos, "binding") { return false }
+    if !take(cursor, "in") { return read(cursor, pos, "missing in") }
+    if !read(cursor, pos, "head") { return false }
+    if take(cursor, "..") {
+        if mutable { return read(cursor, pos, "mutable range") }
+        return read(cursor, pos, "range")
+    }
+    if !isHead(cursor, "variable") { return read(cursor, pos, "invalid loop") }
+    if mutable { return read(cursor, pos, "each mut") }
+    return read(cursor, pos, "each")
+}
+
+// A newline before '=' ends the statement. A newline after it is allowed.
+// Only a variable can take ownership from another name with move.
+fn parseExpressionStatement(
+    cursor: u64, pos: u64,
+    take: fn(u64, string) -> bool,
+    newline: fn(u64) -> bool,
+    isHead: fn(u64, string) -> bool,
+    read: fn(u64, u64, string) -> bool
+) -> bool {
+    if !read(cursor, pos, "head") { return false }
+    if newline(cursor) || !take(cursor, "=") { return read(cursor, pos, "eval") }
+    if isHead(cursor, "variable") {
+        if take(cursor, "move") { return read(cursor, pos, "move") }
+        return read(cursor, pos, "assign")
+    }
+    if isHead(cursor, "field") { return read(cursor, pos, "set field") }
+    if isHead(cursor, "index") { return read(cursor, pos, "set index") }
+    return read(cursor, pos, "invalid assignment")
+}
+
+// Each read builds the tree or records an error on the Rust cursor. An
+// else-if is one statement without braces. Nonzero codes identify syntax
+// errors in this loop, with the cursor still at the offending token.
+fn vela_parse_block(
+    cursor: u64, depth: u64, single: u64,
+    at: fn(u64, string) -> bool,
+    take: fn(u64, string) -> bool,
+    newline: fn(u64) -> bool,
+    position: fn(u64) -> u64,
+    isHead: fn(u64, string) -> bool,
+    read: fn(u64, u64, string) -> bool
+) -> u64 {
+    if single == 0 && !take(cursor, "{") { return 1 }
+    while single != 0 || !take(cursor, "}") {
+        if at(cursor, "") { return 2 }
+        if depth >= 48 { return 3 }
+        pos = position(cursor)
+        if take(cursor, "return") {
+            if atEnd(cursor, at, newline) {
+                if !read(cursor, pos, "return") { return 0 }
+            } else if take(cursor, "move") {
+                if !read(cursor, pos, "return move") { return 0 }
+            } else if !read(cursor, pos, "return value") { return 0 }
+        } else if take(cursor, "if") {
+            if !read(cursor, pos, "if") { return 0 }
+            if take(cursor, "else") {
+                if at(cursor, "if") {
+                    if !read(cursor, pos, "else if") { return 0 }
+                } else if !read(cursor, pos, "else") { return 0 }
+            }
+        } else if take(cursor, "while") {
+            if !read(cursor, pos, "while") { return 0 }
+        } else if take(cursor, "for") {
+            if !parseLoop(cursor, pos, take, isHead, read) { return 0 }
+        } else if !parseExpressionStatement(cursor, pos, take, newline, isHead, read) {
+            return 0
+        }
+        if single != 0 { return 0 }
+        if !atEnd(cursor, at, newline) { return 4 }
+    }
+    return 0
+}

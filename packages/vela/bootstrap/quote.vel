@@ -1,0 +1,46 @@
+// The compiler lends UTF-8 bytes with an explicit length, including any NUL.
+// Leave space for the closing quote. Zero signals an undersized destination.
+fn vela_quote_json(source: u8[], mut out: u8[]) -> u64 {
+    if out.len < 2 { return 0 }
+    out[0] = '"'
+    used = 1
+    i = 0
+    while i < source.len {
+        ch = source[i]
+        i = i + 1
+        // C1 controls are encoded as C2 80 through C2 9F. A continuation
+        // byte of the same value inside another character is ordinary data.
+        c1 = ch == 0xc2 && i < source.len && source[i] >= 0x80 && source[i] <= 0x9f
+        space = out.len - used - 1
+        if ch < 32 || ch == 127 || c1 {
+            if space < 6 { return 0 }
+            if c1 {
+                ch = source[i]
+                i = i + 1
+            }
+            out[used] = '\\'
+            out[used + 1] = 'u'
+            out[used + 2] = '0'
+            out[used + 3] = '0'
+            out[used + 4] = quoteHex(ch >> 4)
+            out[used + 5] = quoteHex(ch & 15)
+            used = used + 6
+        } else {
+            if space == 0 { return 0 }
+            if ch == '"' || ch == '\\' {
+                if space < 2 { return 0 }
+                out[used] = '\\'
+                used = used + 1
+            }
+            out[used] = ch
+            used = used + 1
+        }
+    }
+    out[used] = '"'
+    return used + 1
+}
+
+fn quoteHex(digit: u64) -> u64 {
+    if digit < 10 { return '0' + digit }
+    return 'a' + digit - 10
+}

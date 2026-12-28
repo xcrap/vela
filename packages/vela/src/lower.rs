@@ -11,6 +11,7 @@ mod closures;
 mod expressions;
 mod http;
 mod inline;
+mod layout;
 mod loops;
 mod numbers;
 mod ownership;
@@ -60,7 +61,7 @@ impl fmt::Display for Ty {
     }
 }
 type Sigs<'a> = HashMap<&'a str, &'a Func>;
-type Records<'a> = HashMap<&'a str, &'a Record>;
+type Records<'a> = HashMap<&'a str, layout::RecordInfo<'a>>;
 #[derive(Clone, Copy)]
 enum DropAction {
     Release(Val),
@@ -99,13 +100,7 @@ fn expect(p: Pos, want: Ty, got: Ty) -> Res<()> {
 }
 
 fn width(ty: &Ty, records: &Records) -> usize {
-    match ty {
-        Ty::Struct(name) => records[name.as_str()].fields.len(),
-        Ty::Bytes | Ty::Words | Ty::Result | Ty::Scoped(..) => 2,
-        Ty::Checked(value) => width(value, records) + 1,
-        Ty::Void => 0,
-        _ => 1,
-    }
+    layout::of(ty, records).words
 }
 fn valid_type(p: Pos, t: &Ty, records: &Records) -> Res<()> {
     if let Ty::Checked(value) = t {
@@ -118,17 +113,17 @@ fn valid_type(p: Pos, t: &Ty, records: &Records) -> Res<()> {
     }
     Ok(())
 }
-pub fn lower(program: &[Func], declarations: &[Record], executable: bool, trusted: bool) -> Res<Vec<Function>> {
+pub fn lower(program: &[Func], declarations: &[Record], executable: bool, trusted: bool, optimize: bool) -> Res<Vec<Function>> {
     let mut sigs = Sigs::new();
     let mut records = Records::new();
     for record in declarations {
-        if records.insert(&record.name, record).is_some() {
+        let std::collections::hash_map::Entry::Vacant(slot) = records.entry(record.name.as_str()) else {
             return err(
                 record.pos,
                 "duplicate",
                 format!("duplicate struct '{}'", record.name),
             );
-        }
+        };
         if record.fields.is_empty() || record.fields.len() > 8 {
             return err(
                 record.pos,
@@ -136,8 +131,9 @@ pub fn lower(program: &[Func], declarations: &[Record], executable: bool, truste
                 "a struct must have between one and eight fields",
             );
         }
+        let shape = layout::record(&record.fields);
         let mut fields = HashSet::new();
-        for field in &record.fields {
+        for (i, field) in record.fields.iter().enumerate() {
             if field.name == "len" || !fields.insert(&field.name) {
                 return err(
                     field.pos,
@@ -145,7 +141,7 @@ pub fn lower(program: &[Func], declarations: &[Record], executable: bool, truste
                     format!("duplicate or reserved field '{}'", field.name),
                 );
             }
-            if !matches!(field.ty, Ty::Blob | Ty::Str | Ty::U64 | Ty::Bool | Ty::I64 | Ty::F64) {
+            if matches!(shape, Err(index) if i == index) {
                 return err(
                     field.pos,
                     "field_type",
@@ -153,6 +149,10 @@ pub fn lower(program: &[Func], declarations: &[Record], executable: bool, truste
                 );
             }
         }
+        slot.insert(layout::RecordInfo {
+            fields: &record.fields,
+            layout: shape.expect("field types checked above"),
+        });
     }
     if program.is_empty() && declarations.is_empty() {
         return err(0, "empty", "expected a function");
@@ -177,8 +177,7 @@ pub fn lower(program: &[Func], declarations: &[Record], executable: bool, truste
                     format!("duplicate external symbol 'vx_ext_{symbol}'"),
                 );
             }
-            if !matches!(f.ret, Ty::Void | Ty::U64 | Ty::I64 | Ty::Str | Ty::Result | Ty::Bytes)
-                && !matches!(&f.ret, Ty::Checked(t) if **t == Ty::U64) {
+            if !layout::native(&f.ret, true) {
                 return err(
                     f.pos,
                     "extern_type",
@@ -186,7 +185,7 @@ pub fn lower(program: &[Func], declarations: &[Record], executable: bool, truste
                 );
             }
             for p in &f.params {
-                if !matches!(p.ty, Ty::U64 | Ty::I64 | Ty::Str | Ty::Bytes | Ty::Words) {
+                if !layout::native(&p.ty, false) {
                     return err(
                         p.pos,
                         "extern_type",
@@ -279,7 +278,7 @@ pub fn lower(program: &[Func], declarations: &[Record], executable: bool, truste
         if f.ret == Ty::Socket {
             return err(f.pos, "socket_escape", "borrow a Socket parameter instead of returning a socket");
         }
-        if matches!(f.ret, Ty::Dict | Ty::WordMap | Ty::Vector | Ty::ByteVector | Ty::StringVector | Ty::Vectors | Ty::ByteVectors) {
+        if f.ret.collection() && !matches!(f.ret, Ty::Bytes | Ty::Words) {
             return err(
                 f.pos,
                 "buffer_escape",
@@ -324,10 +323,12 @@ pub fn lower(program: &[Func], declarations: &[Record], executable: bool, truste
     let mut functions = program
         .iter()
         .filter(|f| !f.external)
-        .map(|f| Ctx::new(&sigs, &records, f.ret.clone(), f.name == "main").function(f, &mut closures))
+        .map(|f| Ctx::new(&sigs, &records, f.ret.clone(), f.name == "main", optimize).function(f, &mut closures))
         .collect::<Res<Vec<_>>>()?;
     functions.extend(closures);
-    crate::opt::small_calls(&mut functions);
+    if optimize {
+        crate::opt::small_calls(&mut functions);
+    }
     Ok(functions)
 }
 
@@ -339,6 +340,7 @@ struct Ctx<'a> {
     temps: Vec<Val>,
     ret: Ty,
     entry: bool,
+    optimize: bool,
     prefix: String,
     imports: std::rc::Rc<[String]>,
     vars: Scope,
@@ -351,7 +353,7 @@ struct Ctx<'a> {
     storage: usize,
 }
 impl<'a> Ctx<'a> {
-    fn new(sigs: &'a Sigs<'a>, records: &'a Records<'a>, ret: Ty, entry: bool) -> Self {
+    fn new(sigs: &'a Sigs<'a>, records: &'a Records<'a>, ret: Ty, entry: bool, optimize: bool) -> Self {
         Self {
             sigs,
             records,
@@ -359,6 +361,7 @@ impl<'a> Ctx<'a> {
             temps: vec![],
             ret,
             entry,
+            optimize,
             prefix: String::new(),
             imports: Default::default(),
             vars: Scope::new(),
@@ -441,9 +444,13 @@ impl<'a> Ctx<'a> {
             }
             self.code.push(Return(None));
         }
-        crate::opt::local_text(&mut self.code, &mut self.regs, &mut self.storage);
-        crate::opt::fuse_bitsets(&mut self.code, &mut self.labels);
-        crate::opt::combine(&mut self.code, self.regs);
+        // check still lowers every body, closure and cleanup edge, but
+        // does not need to rewrite the finished IR into machine idioms.
+        if self.optimize {
+            crate::opt::local_text(&mut self.code, &mut self.regs, &mut self.storage);
+            crate::opt::fuse_bitsets(&mut self.code, &mut self.labels);
+            crate::opt::combine(&mut self.code, self.regs);
+        }
         Ok(Function {
             name: crate::runtime::symbol(name),
             code: std::mem::take(&mut self.code),

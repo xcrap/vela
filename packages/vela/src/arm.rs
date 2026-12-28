@@ -1,4 +1,4 @@
-// Direct Darwin AArch64 emitter. x0..x7 are arguments and instruction scratch,
+// Direct AArch64 emitter. x0..x7 are arguments and instruction scratch,
 // x16/x17 are reserved for spills, x18 belongs to the platform.
 use crate::ir::{Inst::*, Op::*, Val::*, *};
 use std::collections::BTreeMap;
@@ -22,12 +22,44 @@ struct Frame {
 mod registers;
 use registers::allocate;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Target {
+    Darwin,
+    Linux,
+    Freestanding,
+}
+
+impl Target {
+    fn symbol(self, name: &str) -> &str {
+        if self != Self::Freestanding {
+            return name;
+        }
+        // The hosted Linux driver protects every user name from libc, Darwin
+        // only those that collide. The static ABI must be independent of the
+        // host for definitions, direct calls and callback addresses.
+        match name.strip_prefix("vx_user.").unwrap_or(name) {
+            "start" => "vx_user.start", // _start belongs to the kernel entry.
+            user => user,
+        }
+    }
+
+    fn address(self, out: &mut String, d: u8, symbol: impl std::fmt::Display) {
+        // Hosted Linux translates the runtime and program together in linux.rs.
+        // Freestanding output goes straight to the ELF assembler on both hosts.
+        if self == Self::Freestanding {
+            writeln!(out, "    adrp x{d}, {symbol}\n    add x{d}, x{d}, :lo12:{symbol}").unwrap();
+        } else {
+            writeln!(out, "    adrp x{d}, {symbol}@PAGE\n    add x{d}, x{d}, {symbol}@PAGEOFF").unwrap();
+        }
+    }
+}
+
 struct Asm<'a> {
     out: &'a mut String,
     frame: Frame,
     id: usize,
     long_branches: bool,
-    linux: bool,
+    target: Target,
     data: &'a mut Vec<String>,
     traps: &'a mut BTreeMap<&'static str, usize>,
 }
@@ -59,6 +91,21 @@ fn cond(op: Op) -> &'static str {
     }
 }
 impl Asm<'_> {
+    #[cfg(vela_bootstrap)]
+    fn literal(&mut self, d: u8, n: u64) {
+        extern "C" {
+            #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_arm_literal")]
+            fn vela_arm_literal(reg: u64, value: u64, out: *mut u8, capacity: usize) -> usize;
+        }
+        // At most four 30-byte lines, including the terminating newlines.
+        let mut bytes = [0u8; 120];
+        // SAFETY: the checked Vela emitter borrows this buffer only for the call.
+        let used = unsafe { vela_arm_literal(d.into(), n, bytes.as_mut_ptr(), bytes.len()) };
+        assert!((1..=bytes.len()).contains(&used));
+        self.out.push_str(std::str::from_utf8(&bytes[..used]).expect("ASCII immediate"));
+    }
+
+    #[cfg(not(vela_bootstrap))]
     fn literal(&mut self, d: u8, n: u64) {
         if n <= 0xffff {
             line!(self, "    mov x{d}, #{n}");
@@ -134,8 +181,8 @@ impl Asm<'_> {
         }
         cond(op)
     }
-    fn branch(&mut self, op: Op, a: Val, b: Val, label: &str) {
-        if self.long_branches {
+    fn branch(&mut self, op: Op, a: Val, b: Val, label: &str, far: bool) {
+        if far {
             self.branch_near(op.invert(), a, b, "1f");
             line!(self, "    b {label}\n1:");
         } else {
@@ -159,8 +206,7 @@ impl Asm<'_> {
     fn data(&mut self, d: u8, s: &str) {
         let id = self.data.len();
         self.data.push(s.into());
-        line!(self, "    adrp x{d}, Lstr{id}@PAGE");
-        line!(self, "    add x{d}, x{d}, Lstr{id}@PAGEOFF");
+        self.target.address(self.out, d, format_args!("Lstr{id}"));
     }
     fn emit(&mut self, inst: &Inst, last: bool) {
         let id = self.id;
@@ -180,14 +226,13 @@ impl Asm<'_> {
             FunctionAddress(r, ref name) => {
                 let d = self.dst(r);
                 let symbol = crate::runtime::symbol(name);
-                line!(self, "    adrp x{d}, _{symbol}@PAGE");
-                line!(self, "    add x{d}, x{d}, _{symbol}@PAGEOFF");
+                self.target.address(self.out, d, format_args!("_{}", self.target.symbol(&symbol)));
                 self.write(r, d);
             }
             Invoke(ref dest, _, ref args) | Indirect(ref dest, _, ref args) => {
                 self.arguments(args);
                 match inst {
-                    Invoke(_, name, _) => line!(self, "    bl _{name}"),
+                    Invoke(_, name, _) => line!(self, "    bl _{}", self.target.symbol(name)),
                     Indirect(_, target, _) => {
                         let x = self.read(*target, 16);
                         line!(self, "    blr x{x}");
@@ -277,11 +322,11 @@ impl Asm<'_> {
             }
             Mark(l) => line!(self, "L{id}_{l}:"),
             Jump(l) => line!(self, "    b L{id}_{l}"),
-            Branch(op, a, b, l) => self.branch(op, a, b, &format!("L{id}_{l}")),
+            Branch(op, a, b, l) => self.branch(op, a, b, &format!("L{id}_{l}"), self.long_branches),
             Guard(op, a, b, msg) => {
                 let next = self.traps.len();
                 let l = *self.traps.entry(msg).or_insert(next);
-                self.branch(op, a, b, &format!("Ltrap{l}"));
+                self.branch(op, a, b, &format!("Ltrap{l}"), self.far_traps());
             }
             Push(ptr, value, stride) => self.vector_push(ptr, value, stride),
             Pop(r, ptr, stride) => self.vector_pop(r, ptr, stride),
@@ -363,7 +408,7 @@ impl Asm<'_> {
             }
             Call(dst, ref name, ref args) => {
                 self.arguments(args);
-                line!(self, "    bl _{name}");
+                line!(self, "    bl _{}", self.target.symbol(name));
                 if let Some(r) = dst {
                     self.write(r, 0)
                 }
@@ -382,7 +427,7 @@ impl Asm<'_> {
             }
             Print(v, false) | PrintNumber(v, _) => {
                 let x = self.read(v, 0);
-                if self.linux {
+                if self.target != Target::Darwin {
                     // AAPCS64 variadics consume GP and FP argument registers.
                     if matches!(inst, PrintNumber(_, "%.17g\n")) {
                         line!(self, "    fmov d0, x{x}")
@@ -412,7 +457,10 @@ impl Asm<'_> {
     }
     fn function(&mut self, f: &Function, export: bool) {
         let id = self.id;
-        let name = &f.name;
+        let name = self.target.symbol(&f.name);
+        if self.target == Target::Freestanding {
+            line!(self, ".section .text._{name},\"ax\",@progbits");
+        }
         if export { line!(self, "\n.globl _{name}"); }
         line!(self, "\n.p2align 4\n_{name}:");
         if self.frame.calls {
@@ -462,7 +510,7 @@ impl Asm<'_> {
                     continue;
                 }
             }
-            if !self.long_branches && self.adjacent_words(&f.code[i..]).is_some() {
+            if !self.far_traps() && self.adjacent_words(&f.code[i..]).is_some() {
                 i += 6;
                 continue;
             }
@@ -506,18 +554,29 @@ impl Asm<'_> {
 }
 
 pub fn generate(functions: &[Function], linux: bool) -> Result<String, String> {
+    generate_for(functions, if linux { Target::Linux } else { Target::Darwin })
+}
+
+pub fn generate_freestanding(functions: &[Function]) -> Result<String, String> {
+    generate_for(functions, Target::Freestanding)
+}
+
+fn generate_for(functions: &[Function], target: Target) -> Result<String, String> {
     // A large source module can still produce short jumps. Size the actual
     // text before adding constant data and the runtime, which are outside
     // the span of every conditional branch emitted by the compiler.
-    generate_with_branches(functions, linux, functions.iter().any(|f| f.code.len() > 4096))
+    generate_with_branches(functions, target, functions.iter().any(|f| f.code.len() > 4096))
 }
 
-fn generate_with_branches(functions: &[Function], linux: bool, long_branches: bool) -> Result<String, String> {
-    let mut out = String::from(".text\n");
+fn generate_with_branches(functions: &[Function], target: Target, long_branches: bool) -> Result<String, String> {
+    let bare = target == Target::Freestanding;
+    let instructions = functions.iter().map(|f| f.code.len()).sum::<usize>();
+    let mut out = String::with_capacity(instructions.saturating_mul(48).min(1 << 24));
+    out.push_str(".text\n");
     let mut data = Vec::new();
     let mut traps = BTreeMap::new();
     #[cfg(not(target_os = "linux"))]
-    let transport = !linux && crate::runtime::needs_transport(functions);
+    let transport = target == Target::Darwin && crate::runtime::needs_transport(functions);
     #[cfg(target_os = "linux")]
     let transport = false;
     for (id, f) in functions.iter().enumerate() {
@@ -526,7 +585,7 @@ fn generate_with_branches(functions: &[Function], linux: bool, long_branches: bo
             frame: allocate(f)?,
             id,
             long_branches,
-            linux,
+            target,
             data: &mut data,
             traps: &mut traps,
         }
@@ -535,20 +594,27 @@ fn generate_with_branches(functions: &[Function], linux: bool, long_branches: bo
     for (message, id) in traps {
         let s = data.len();
         let text = format!("runtime error: {message}\n");
-        writeln!(out,"Ltrap{id}:\n    mov x0, #2\n    adrp x1, Lstr{s}@PAGE\n    add x1, x1, Lstr{s}@PAGEOFF\n    mov x2, #{}\n    bl _write\n    mov x0, #70\n    bl _exit\n    brk #0",text.len()).unwrap();
+        if bare {
+            writeln!(out, ".section .text.Ltrap{id},\"ax\",@progbits\n.p2align 2").unwrap();
+        }
+        writeln!(out, "Ltrap{id}:\n    mov x0, #2").unwrap();
+        target.address(&mut out, 1, format_args!("Lstr{s}"));
+        writeln!(out, "    mov x2, #{}\n    bl _write\n    mov x0, #70\n    bl _exit\n    brk #0", text.len()).unwrap();
         data.push(text);
     }
     // Each line emits at most one word, except .p2align 4 before each
     // function, which pads by up to three words. Signed imm19 spans ±1 MiB.
-    if !long_branches && out.lines().count() + 2 * functions.len() >= (1 << 18) {
-        return generate_with_branches(functions, linux, true);
+    // Byte length is a cheap upper bound on lines for small programs.
+    if !long_branches && out.len() + 2 * functions.len() >= (1 << 18)
+        && out.lines().count() + 2 * functions.len() >= (1 << 18) {
+        return generate_with_branches(functions, target, true);
     }
-    if linux || functions.iter().any(|f| {
+    if !bare && (target == Target::Linux || functions.iter().any(|f| {
         f.code.iter().any(|i| {
             matches!(i, Push(..))
                 || matches!(i,Call(_,name,_) | Invoke(_,name,_) if name.starts_with("vx_"))
         })
-    }) {
+    })) {
         out.push_str(include_str!("runtime.s"));
         out.push_str(include_str!("decimal.s"));
         if functions.iter().flat_map(|f| &f.code).any(|i| {
@@ -558,8 +624,13 @@ fn generate_with_branches(functions: &[Function], linux: bool, long_branches: bo
         }
     }
     if !data.is_empty() {
-        out.push_str("\n.section __TEXT,__const\n");
+        if !bare {
+            out.push_str("\n.section __TEXT,__const\n");
+        }
         for (i, s) in data.iter().enumerate() {
+            if bare {
+                writeln!(out, ".section .rodata.Lstr{i},\"a\",@progbits").unwrap();
+            }
             writeln!(out, ".p2align 3\n    .quad 0, {}\nLstr{i}:", s.len()).unwrap();
             for chunk in s.as_bytes().chunks(24) {
                 out.push_str("    .byte ");
@@ -571,6 +642,9 @@ fn generate_with_branches(functions: &[Function], linux: bool, long_branches: bo
             }
             out.push_str("    .byte 0\n");
         }
+    }
+    if bare {
+        out.push_str(".section .note.GNU-stack,\"\",@progbits\n");
     }
     Ok(out)
 }

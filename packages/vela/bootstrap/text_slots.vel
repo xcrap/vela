@@ -1,0 +1,39 @@
+// Each register gets four words: total uses, possible escapes, literal
+// byte length plus one (zero if unknown), and whether to remove releases.
+// Each site has instruction, result, local, kind, prefix and output offset.
+// The host initializes offsets to ~0, which leaves that site on the heap.
+fn vela_text_slots(uses: u64[], mut facts: u64[], mut sites: u64[], start: u64, joinLimit: u64) -> u64 {
+    for useWord in uses {
+        at = (useWord >> 1) * 4
+        facts[at] = facts[at] + 1
+        if useWord & 1 == 0 { facts[at + 1] = facts[at + 1] + 1 }
+    }
+    storage = start
+    for i in 0..(sites.len / 6) {
+        site = i * 6
+        result = sites[site + 1] * 4
+        local = sites[site + 2] * 4
+        // The result is only defined and copied. Its copy is the local's
+        // sole non-read use, ruling out reassignment and escaping aliases.
+        if facts[result] == 2 && facts[local + 1] == 1 && storage < 16384 {
+            kind = sites[site + 3]
+            size = 20
+            if kind == 1 {
+                size = joinLimit
+            } else if kind == 2 {
+                prefix = facts[sites[site + 4] * 4 + 2]
+                if prefix == 0 { size = 16384 } else { size = size + prefix - 1 }
+            }
+            offset = (storage + 7) & ~7
+            // Header, payload and terminating NUL. A string join may
+            // outgrow its temporary slot and still needs its release.
+            end = offset + 16 + size + 1
+            if end <= 16384 {
+                sites[site + 5] = offset
+                storage = end
+                if kind != 1 { facts[local + 3] = 1 }
+            }
+        }
+    }
+    return storage
+}

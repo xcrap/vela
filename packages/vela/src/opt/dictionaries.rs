@@ -65,3 +65,40 @@ pub fn word_sum(ops: &[Inst], index: R, start: Val, stop: Val) -> Option<Inst> {
         vec![ptr, start, stop, Reg(*dst)],
     ))
 }
+
+// Number a contiguous sequence of keys in a second dictionary. Match the
+// complete body, including cleanup of the iteration-local key. The helper
+// still checks each index if it cannot prove the whole interval safe.
+pub fn index_range(ops: &[Inst], index: R, start: Val, stop: Val) -> Option<Inst> {
+    let [Call(Some(tmp), key, from), Copy(local, Reg(input)), Call(None, set, to), Call(None, drop, args)] =
+        ops
+    else {
+        return None;
+    };
+    let &[Reg(source), Reg(i)] = from.as_slice() else {
+        return None;
+    };
+    let &[Reg(target), Reg(k), Reg(v)] = to.as_slice() else {
+        return None;
+    };
+    if key != "vx_dict_key"
+        || set != "vx_dict_set"
+        || drop != "vx_release"
+        || source >= index
+        || target >= index
+        || i != index
+        || v != index
+        || *tmp <= index
+        || *local <= index
+        || tmp != input
+        || k != *local
+        || args.as_slice() != [Reg(k)]
+    {
+        return None;
+    }
+    Some(Call(
+        None,
+        "vx_dict_index_range".into(),
+        vec![Reg(target), Reg(source), start, stop],
+    ))
+}

@@ -5,6 +5,8 @@
 use super::*;
 #[path = "repeat_pack.rs"]
 mod packed;
+#[path = "repeat_schedule.rs"]
+mod schedule;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -239,6 +241,16 @@ impl Plan {
         // A read-only slot may remain resident after its last scheduled use.
         // Reuse it until an actual register assignment displaces its value.
         let mut loaded = [None; 32];
+        let mut schedule = schedule::Schedule::default();
+        // Only packed plans have a BroadcastDivide. The packer puts
+        // its exact guard immediately before it. If v0 is also used for
+        // an implicit splat, preserve the original instruction order.
+        let reorder = first_temp == 0
+            && self
+                .steps
+                .iter()
+                .any(|s| matches!(s.action, Action::BroadcastDivide));
+
         // An operand can be overwritten by its final consumer. Prefer the
         // left operand so updates to a field naturally reuse its home.
         for (i, s) in self.steps.iter().enumerate() {
@@ -336,6 +348,15 @@ impl Plan {
                     }
                 }
                 Action::Check | Action::Input => unreachable!(),
+            }
+            if reorder {
+                schedule.record(body.len(), s.action, d, a, b);
+            }
+        }
+        if reorder {
+            if let Some(scheduled) = schedule.order(&body) {
+                body = scheduled;
+                init.push_str("    .p2align 6\n");
             }
         }
         // Every back edge must already have exactly the entry layout.

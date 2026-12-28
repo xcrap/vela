@@ -4,6 +4,9 @@ import words
 
 fn arena(n: u64) -> u64 {
     storage = array(n * 4)
+    prime = 0x100000001b3
+    multiplierA = 0xbf58476d1ce4e5b9
+    multiplierB = 0x94d049bb133111eb
     last = 0
     used = 0
     // Consecutive records share a boundary. Carry its mix forward,
@@ -15,7 +18,8 @@ fn arena(n: u64) -> u64 {
         storage[at + 1] = hash
         last = used
         used = used + 1
-        hash = common.mix(used)
+        part = mixBase(used, multiplierA, multiplierB)
+        hash = part ^ (part >> 31)
         storage[at + 2] = used
         storage[at + 3] = hash
     }
@@ -24,13 +28,18 @@ fn arena(n: u64) -> u64 {
     h = common.fold(last, used)
     carry = 0
     for x in storage {
-        m = common.fold(h ^ x, carry)
-        a = (m ^ (m >> 30)) * 0xbf58476d1ce4e5b9
-        b = (a ^ (a >> 27)) * 0x94d049bb133111eb
-        h = b
-        carry = b >> 31
+        m = (h ^ x ^ carry) * prime
+        h = mixBase(m, multiplierA, multiplierB)
+        carry = h >> 31
     }
     return h ^ carry
+}
+
+// Keep the two multipliers in registers for both passes. The fold
+// consumes the final xor on the next step to overlap it with the load.
+fn mixBase(word: u64, multiplierA: u64, multiplierB: u64) -> u64 {
+    x = (word ^ (word >> 30)) * multiplierA
+    return (x ^ (x >> 27)) * multiplierB
 }
 
 // Four Horner steps modulo 2^64. Check each adjacent pair before

@@ -28,9 +28,15 @@ fn unpack(src: u8[], size: u64, limit: u64) -> u64 {
     n = decompress(src, size, mut decoded)
     if n == 0 { return 0 }
     h = common.fold(0xcbf29ce484222325, n)
+    prime = 0x100000001b3
     i = 0
+    while i + 16 <= n {
+        h = (h ^ scan.little64(decoded, i)) * prime
+        h = (h ^ scan.little64(decoded, i + 8)) * prime
+        i = i + 16
+    }
     while i + 8 <= n {
-        h = common.fold(h, scan.little64(decoded, i))
+        h = (h ^ scan.little64(decoded, i)) * prime
         i = i + 8
     }
     while i < n {

@@ -37,7 +37,7 @@ fn adjacent_stores_require_identical_base_and_encodable_start() {
             storage: 0,
             code,
         };
-        generate_with_branches(&[f], false, false).unwrap()
+        generate_with_branches(&[f], Target::Darwin, false).unwrap()
     }
     for start in [0, 1, 63] {
         assert!(emit(0, start, start + 1, false)

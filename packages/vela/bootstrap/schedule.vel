@@ -1,0 +1,78 @@
+// Each node starts as (destination, left, right, latency). Register 32
+// denotes a load with no register inputs. All other indices are in 0..31.
+fn rankLoop(mut nodes: u64[], mut writers: u64[], mut readers: u64[]) {
+    // Look ahead two more trips for costs only. Ranks start at one so zero
+    // can mean "no reader" here and "already issued" when picking nodes.
+    left = 3 * nodes.len
+    while left != 0 {
+        left = left - 4
+        i = left % nodes.len
+        dst = nodes[i]
+        a = nodes[i + 1]
+        b = nodes[i + 2]
+        rank = 1
+        // Every reader up to and including the next write depends on our
+        // result. Only these data edges pay the producer's latency.
+        if readers[dst] != 0 {
+            rank = readers[dst] + nodes[i + 3]
+        }
+        // Physical register reuse also orders writers after all prior reads
+        // and writes. These edges carry no additional latency.
+        if writers[dst] > rank { rank = writers[dst] }
+        if a != 32 {
+            if writers[a] > rank { rank = writers[a] }
+            if writers[b] > rank { rank = writers[b] }
+        }
+
+        writers[dst] = rank
+        readers[dst] = 0
+        inputs = 0
+        if a != 32 {
+            // Add inputs after killing the destination to preserve the read
+            // of the old value in a read-modify-write instruction.
+            if rank > readers[a] { readers[a] = rank }
+            if rank > readers[b] { readers[b] = rank }
+            inputs = (1 << a) | (1 << b)
+        }
+        // On the last backwards pass these fields are no longer needed.
+        if left < nodes.len {
+            nodes[i] = 1 << dst
+            nodes[i + 1] = inputs
+            nodes[i + 2] = rank
+        }
+    }
+}
+
+// Emit only the first trip. The masks cover earlier, still pending nodes.
+// A candidate cannot pass a writer of either operand or an earlier read
+// or write of its destination. On equal ranks prefer the first node.
+fn vela_schedule(mut nodes: u64[], mut writers: u64[], mut readers: u64[], mut order: u64[]) -> u64 {
+    rankLoop(mut nodes, mut writers, mut readers)
+    issued = 0
+    while issued < order.len {
+        reads = 0
+        writes = 0
+        bestRank = 0
+        best = 0
+        i = 0
+        while i < nodes.len {
+            rank = nodes[i + 2]
+            if rank != 0 {
+                dst = nodes[i]
+                inputs = nodes[i + 1]
+                if rank > bestRank && (writes & (dst | inputs)) == 0 && (reads & dst) == 0 {
+                    best = i
+                    bestRank = rank
+                }
+                reads = reads | inputs
+                writes = writes | dst
+            }
+            i = i + 4
+        }
+        if bestRank == 0 { return 0 }
+        nodes[best + 2] = 0
+        order[issued] = best / 4
+        issued = issued + 1
+    }
+    return issued
+}

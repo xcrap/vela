@@ -6,6 +6,13 @@ from pathlib import Path
 import shutil
 import subprocess
 
+if __package__:
+    from . import blake3_build
+    from .zstd_build import prepare as prepare_zstd
+else:
+    import blake3_build
+    from zstd_build import prepare as prepare_zstd
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 MANIFEST = HERE / "rust/Cargo.toml"
@@ -60,13 +67,14 @@ def decimal_backend():
 
 
 def build_vela(folder):
-    # Reuse the official BLAKE3 C library from the same locked dependency as Rust.
+    # Build both native providers from locked offline sources in private folders.
     metadata = json.loads(read("cargo", "metadata", "--locked", "--offline", "--format-version", "1",
                                "--manifest-path", MANIFEST))
     crate = next(p for p in metadata["packages"] if p["name"] == "blake3")
-    b3 = Path(crate["manifest_path"]).parent / "c"
+    b3, b3label = blake3_build.prepare(crate, folder)
     zstd = Path("/opt/homebrew/opt/zstd")
-    includes = ["-I", ROOT / "packages/vela/src", "-I", b3, "-I", zstd / "include"]
+    zinclude, zargs, zlabel = prepare_zstd(metadata, folder, zstd, CPU)
+    includes = ["-I", ROOT / "packages/vela/src", "-I", b3, "-I", zinclude]
     assembly = folder / "program.s"
     subprocess.run([ROOT / "vela", "asm", HERE / "vela/main.vel", "-o", assembly], check=True)
     lib = [b3 / f"blake3{suffix}.c" for suffix in ("", "_dispatch", "_portable", "_neon")]
@@ -78,14 +86,15 @@ def build_vela(folder):
         objects.append(obj)
     decimal_flags, formatter = decimal_backend()
     subprocess.run(["clang++", *CPU, "-std=c++20", *decimal_flags, *includes, *sorted(native.glob("*.cpp")),
-                    assembly, *objects, "-L", zstd / "lib", "-lzstd", "-o", folder / "vx"], check=True)
+                    assembly, *objects, *zargs, "-o", folder / "vx"], check=True)
     return {"assembly_sha256": sha(assembly), "formatter": formatter, "blake3_c": crate["version"],
-            "zstd": str(zstd.resolve().name), "clang_flags": CPU}
+            "blake3_provider": b3label,
+            "zstd": zlabel, "clang_flags": CPU}
 
 
 def build(folder):
     sources = {str(f.relative_to(HERE)): sha(f) for f in sorted(HERE.rglob("*"))
-               if f.is_file() and f.suffix in (".rs", ".toml", ".lock", ".vel", ".cpp", ".hpp",
+               if f.is_file() and f.suffix in (".rs", ".toml", ".lock", ".vel", ".cpp", ".hpp", ".h",
                                                ".c", ".blood", ".py", ".tsv", ".bin")}
     env = build_vela(folder)
     shutil.copytree(HERE / "blood", folder / "blood")

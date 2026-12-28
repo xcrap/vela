@@ -3,27 +3,14 @@ use super::*;
 // Structs are consecutive virtual registers. Passing a value copies its
 // fields, so no reference into the callee's stack can escape on return.
 impl Ctx<'_> {
-    pub(super) fn flatten(&self, t: &Ty, v: Val) -> Vec<Val> {
-        if matches!(t, Ty::Result | Ty::Checked(_) | Ty::Struct(_)) {
-            let Reg(first) = v else { unreachable!() };
-            (first..first + width(t, self.records)).map(Reg).collect()
-        } else {
-            vec![v]
-        }
-    }
     pub(super) fn is_managed(&self, t: &Ty, i: usize) -> bool {
-        match t {
-            Ty::Str | Ty::Blob | Ty::Result => true,
-            Ty::Checked(value) => i == width(value, self.records) || self.is_managed(value, i),
-            Ty::Struct(name) => matches!(self.records[name.as_str()].fields[i].ty, Ty::Str | Ty::Blob),
-            _ => false,
-        }
+        layout::of(t, self.records).tracked(i)
     }
     pub(super) fn field(&self, p: Pos, name: &str, field: &str) -> Res<(Ty, R, bool)> {
         let Binding::Scalar(Ty::Struct(record), r, write) = self.lookup(p, name)? else {
             return err(p, "not_struct", format!("'{name}' is not a struct"));
         };
-        let fields = &self.records[record.as_str()].fields;
+        let fields = self.records[record.as_str()].fields;
         if let Some((i, f)) = fields.iter().enumerate().find(|(_, f)| f.name == field) {
             Ok((f.ty.clone(), r + i, write))
         } else {
@@ -108,16 +95,16 @@ impl Ctx<'_> {
             self.assign(dst, v, fresh);
             return;
         }
-        let parts = self.flatten(ty, v);
+        let shape = layout::of(ty, self.records);
         // Retain every source field before releasing any destination field.
-        for (i, &word) in parts.iter().enumerate() {
-            if self.is_managed(ty, i) {
+        for (i, word) in shape.parts(v).enumerate() {
+            if shape.tracked(i) {
                 self.keep(word)
             }
         }
-        for (i, word) in parts.into_iter().enumerate() {
+        for (i, word) in shape.parts(v).enumerate() {
             let slot = dst + i;
-            if self.is_managed(ty, i) {
+            if shape.tracked(i) {
                 if new {
                     self.drops.push(DropAction::Release(Reg(slot)))
                 } else {

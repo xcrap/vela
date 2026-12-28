@@ -280,9 +280,10 @@ impl Ctx<'_> {
                 let mut words = vec![];
                 if let Some(e) = e {
                     let v = self.value(e, self.ret.clone())?;
-                    words = self.flatten(&self.ret, v);
+                    let shape = layout::of(&self.ret, self.records);
+                    words = shape.parts(v).collect();
                     for (i, &word) in words.iter().enumerate() {
-                        if self.is_managed(&self.ret, i) {
+                        if shape.tracked(i) {
                             self.keep(word)
                         }
                     }

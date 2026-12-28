@@ -24,11 +24,30 @@ pub use crate::runtime_http::needs_transport;
 // or libc dependency. Keep other exported names stable for native callers.
 pub fn symbol(name: &str) -> String {
     const SYSTEM: &str = include_str!(concat!(env!("VX_RUNTIME"), "/symbols"));
-    if name != "main" && SYSTEM.lines().any(|symbol| symbol == name) {
+    // The launcher sorts in byte order (LC_ALL=C). Index it once per
+    // process instead of walking the full runtime for every call site.
+    static SYMBOLS: std::sync::OnceLock<Vec<&str>> = std::sync::OnceLock::new();
+    if name != "main" && SYMBOLS.get_or_init(|| SYSTEM.lines().collect()).binary_search(&name).is_ok() {
         format!("vx_user.{name}")
     } else {
         name.to_owned()
     }
+}
+
+#[test]
+fn runtime_names_are_reserved_exactly() {
+    let names = include_str!(concat!(env!("VX_RUNTIME"), "/symbols"));
+    let mut previous = "";
+    for name in names.lines() {
+        assert!(previous < name);
+        previous = name;
+        if name != "main" {
+            assert_eq!(symbol(name), format!("vx_user.{name}"));
+        }
+    }
+    assert!(!previous.is_empty());
+    assert_eq!(symbol("main"), "main");
+    assert_eq!(symbol("user.close"), "user.close");
 }
 
 pub fn append(

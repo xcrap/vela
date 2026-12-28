@@ -351,6 +351,9 @@ class Numbers(unittest.TestCase):
         # Compare byte predicates on unaligned addresses and every vector tail.
         # The final two loops have extra work or a wide mask and must keep it.
         specs = [(255, 0, "==", 1), (255, 255, "!=", 1), (170, 2, "==", 1),
+                 (128, 128, "==", 1), (240, 128, "!=", 1),
+                 (128, 0, "!=", 1), (254, 0, "==", 1), (224, 0, "!=", 1),
+                 (138, 128, "==", 1), (192, 64, "!=", 1),
                  (192, 128, "!=", 1), (0, 0, "==", 1), (5, 6, "!=", 1),
                  (7, 6, "==", 2), (511, 1, "!=", 1)]
         source = ""
@@ -369,10 +372,12 @@ class Numbers(unittest.TestCase):
         asm, path = self.work / "bytes.s", self.work / "bytes.dylib"
         subprocess.run([VELA, "asm", self.source, "-o", asm], check=True)
         self.assertEqual(asm.read_text().count("addv b2, v2.16b"), len(specs) - 2)
+        self.assertIn("cmgt v2.16b, v1.16b, v2.16b", asm.read_text())
+        self.assertIn("cmhi v2.16b, v1.16b, v2.16b", asm.read_text())
         subprocess.run(["/usr/bin/clang", "-dynamiclib", asm, "-o", path], check=True)
         library = c.CDLL(str(path))
         rng = random.Random(37)
-        data = bytes(rng.getrandbits(8) for _ in range(4100))
+        data = bytes(range(256)) + bytes(rng.getrandbits(8) for _ in range(16384))
         buf = c.create_string_buffer(data)
         seed = 2 ** 64 - 2
         for i, (mask, target, op, step) in enumerate(specs):
@@ -380,7 +385,7 @@ class Numbers(unittest.TestCase):
             count.argtypes = [c.c_void_p, c.c_uint64, c.c_uint64]
             count.restype = c.c_uint64
             for offset in range(4):
-                for n in [*range(33), 63, 64, 255, 256, 511, 4096]:
+                for n in [*range(33), 63, 64, 255, 256, 511, 4096, 16319, 16320, 16321]:
                     hits = sum(((x & mask) == target) == (op == "==")
                                for x in data[offset:offset+n])
                     self.assertEqual(count(c.byref(buf, offset), n, seed),
