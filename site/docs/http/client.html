@@ -101,7 +101,7 @@
 </details>
 </nav>
 <main id="content"><p class="eyebrow"><a href="../../http/">Vela HTTP</a> / 0.6.0-dev</p><h1>HTTP client</h1>
-<p>Use <code>import http</code> to call an API, inspect an error response, or fetch several resources together. Vela 0.6.0-dev uses the system libcurl on Apple Silicon and Linux ARM64. The examples below run from the Vela repository root.</p>
+<p>Use <code>import http</code> to call an API, inspect an error response, or fetch several resources together. Vela implements the HTTP client on Apple Silicon and Linux ARM64. The examples below run from the Vela repository root.</p>
 <h2 id="send-a-json-request"><a href="#send-a-json-request">Send a JSON request</a></h2>
 <p>Save this client as <code>island.vel</code>. It quotes the name as a JSON string and reads the server's validation message if the name is missing.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
@@ -174,7 +174,7 @@
 <p><code>http.get</code> and <code>http.post</code> treat every status outside 200–299 as an error. They never follow redirects. They allow three seconds to connect and ten seconds overall. The POST content type is <code>text/plain; charset=utf-8</code>.</p>
 <p>For the calls that return a complete response, <code>?</code> propagates a failed <code>Result</code> from validation, transport, or local I/O. A valid 404 or 503 still gives you a response to inspect. To handle a failure locally, save the result and check <code>.ok</code> before using <code>.value</code> or <code>.error</code>.</p>
 <p>Use <code>http.response(raw)</code> to read the numeric <code>status</code>, ordered <code>headers</code>, and <code>body</code>. If you only need one field, use <code>http.statusCode(raw)</code>, <code>http.responseHeaders(raw)</code>, or <code>http.responseBody(raw)</code>. The response owns its data and needs no cleanup.</p>
-<p>Use <code>http.responseVersion(raw)</code> to read the protocol that handled the request. You can also <a href="./transfers.html#select-a-protocol-proxy-and-tls-identity">require a version, choose a proxy or supply a TLS identity</a>. On macOS, <a href="./transfers.html#enable-http3-for-a-macos-client">check for HTTP/3 support</a> in the linked libcurl.</p>
+<p>Use <code>http.responseVersion(raw)</code> to read the protocol that handled the request. You can also <a href="./transfers.html#select-a-protocol-proxy-and-tls-identity">require a version, choose a proxy or supply a TLS identity</a>. See the <a href="./transfers.html#enable-http3-for-a-macos-client">HTTP/3 example</a> for a direct QUIC connection.</p>
 <h2 id="build-a-request"><a href="#build-a-request">Build a request</a></h2>
 <p><code>http.request(method, url)</code> creates a copyable record. Changing a field performs no I/O. A submitted job keeps its own copy, so you can reuse the record for a second request.</p>
 <div class="table" tabindex="0"><table><thead>
@@ -218,8 +218,47 @@
 </tr>
 </tbody>
 </table></div>
-<p>Use trusted URLs. The client can reach local services. It rejects credentials in URLs and verifies HTTPS certificates and hostnames. With <code>kind = &quot;json&quot;</code>, Vela validates the complete document before sending it.</p>
-<p>Buffered requests and responses each allow 16 MiB. Text must be NUL-free UTF-8. Ordinary responses use automatic decompression when libcurl supports the encoding. The original response headers describe the encoded transfer, so <code>Content-Length</code> can differ from the length of the decoded body.</p>
+<p>Use trusted URLs. The client can reach local services. It checks local host entries first. DNS queries use IPv4 resolvers and try AAAA after an A response with no address. It rejects credentials in URLs and verifies HTTPS certificates and hostnames.</p>
+<p>HTTPS uses peer-supplied intermediates and a system CA bundle. Set <code>http.defaultTrust(path)?</code> or <code>http.trust(q.options, path)?</code> to use your own CA bundle or exact leaf. Call <code>http.defaultTrust("")?</code> to disable implicit trust and <code>http.systemTrust()?</code> to reload system roots.</p>
+<p>Vela reads regular files such as <code>/etc/ssl/certs/ca-certificates.crt</code> or <code>/etc/ssl/cert.pem</code>. Vela reads files on macOS and leaves the Keychain untouched. Vela verifies Ed25519, P-256, P-384 and 2048–4096-bit RSA keys. A chain may contain up to eight intermediate CAs. Vela applies DNS and IP name constraints along the path and rejects unsupported constraints or unknown critical extensions.</p>
+<p>With <code>kind = &quot;json&quot;</code>, Vela validates the complete document before sending it.</p>
+<p>Buffered requests and responses each allow 16 MiB. Text must be NUL-free UTF-8. Ordinary buffered responses support automatic gzip decompression. The original response headers describe the encoded transfer, so <code>Content-Length</code> can differ from the length of the decoded body.</p>
+<h2 id="certificate-status"><a href="#certificate-status">Certificate downloads and revocation</a></h2>
+<p>Certificate downloads and revocation checks start disabled. To fetch a
+missing intermediate automatically, call <code>http.certificateFetch("public")?</code>
+before opening the connection. Vela tries local paths first, then reads
+HTTP caIssuers locations from Authority Information Access (AIA). The
+response can hold a DER certificate or a certs-only CMS bundle, up to
+16 KiB. Downloaded certificates can only extend a path to a root you
+already trust.</p>
+<p>The public setting allows public IPv4 destinations on port 80. For a private
+CA, use an exact numeric origin such as
+<code>http.certificateFetch("http://127.0.0.1:8080")?</code> instead. This limits
+requests to that one IP and port. Use <code>http.certificateFetch("")?</code> to stop
+network lookups. Each lookup uses a fresh connection, without redirects,
+cookies, proxy settings or credentials. The CA service can observe the
+request. The shared five-second fetch budget also respects the client
+deadline. The path builder allows four issuer requests and twelve status
+requests in total.</p>
+<p>Call <code>http.revocation("required", "")?</code> to require current signed evidence
+for each certificate below the trust anchor. With downloads enabled, Vela
+tries a complete certificate revocation list (CRL) from the distribution
+points, then an OCSP responder. A revoked certificate or missing evidence
+fails the connection. Use a CA trust store with this setting so that the
+issuer is available to verify the evidence. The <code>"advertised"</code> mode
+requires evidence only where the certificate advertises CRL or OCSP
+locations. Use <code>http.revocation("off", "")?</code> to disable checking.</p>
+<p>For offline validation use <code>http.revocation("required", "lists.pem")?</code>.
+The file can hold up to 32 PEM or concatenated DER CRLs in 1 MiB.
+Vela checks local lists first. Only direct, complete CRLs are supported.
+OCSP requests use a SHA-256 CertID and HTTP POST. A response needs a
+current nextUpdate and a signature from the issuer or one authorized
+responder it certified directly. A delegated signer needs digitalSignature
+usage, the OCSP Signing purpose and the OCSP no-check extension. The
+client checks both signatures. HTTPS and LDAP fetches, delta CRLs and
+OCSP stapling are outside this profile. Set the policy before
+queueing work. Each job retains its original settings.</p>
+<p>For HTTP/3, see <a href="./concurrent.html#quic-early-data">QUIC Retry, key updates and early data</a>.</p>
 <h2 id="set-headers-and-credentials"><a href="#set-headers-and-credentials">Set headers and credentials</a></h2>
 <p>Use <code>http.addHeader(list, name, value)?</code> to append one field. Start with <code>&quot;&quot;</code> and assign the returned list back to <code>q.headers</code>. This keeps a dynamic value from introducing extra fields.</p>
 <ul>
@@ -303,7 +342,7 @@
 <p>To try this against the <a href="./transfers.html">local receiver</a>, start <code>receiver.vel</code> and run the following command. The first path exists and the second returns an HTTP error. The program prints <code>200 404</code>.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run pair.vel -- http://127.0.0.1:8081/echo http://127.0.0.1:8081/missing</code></pre></div>
 <p>A session holds a separate in-memory cookie jar. A request with an empty <code>session</code> does not persist cookies. If one request sets a cookie needed by the next, wait for the first response before submitting the second. Finish or cancel all jobs using a session before calling <code>http.clearCookies(jar)?</code> or <code>http.closeSession(jar)?</code>.</p>
-<p>The client reuses connections across structured requests. In library functions, finish or cancel other pending jobs before using <code>?</code> to return an error. Each pool supports 32 live jobs and 32 sessions. Calls to <code>wait</code>, <code>poll</code>, and stream reads advance the pool on the calling thread. There is no background worker.</p>
+<p>Structured requests can reuse idle direct HTTP/1 connections over plaintext. In library functions, finish or cancel other pending jobs before using <code>?</code> to return an error. Each pool supports 32 live jobs and 32 sessions. Calls to <code>wait</code>, <code>poll</code>, and stream reads advance the pool on the calling thread. Polled HTTP/2 and HTTP/3 attempts use separate worker processes.</p>
 <ul>
 <li><code>http.poll(id, ms)?</code> returns <code>&quot;1&quot;</code> when the job has completed, failed, or has a stream chunk ready. It returns <code>&quot;0&quot;</code> when the interval expires. Use zero milliseconds for a nonblocking check. The maximum is 2,147,483,647 ms.</li>
 <li><code>http.wait(id)</code> consumes the job even on error. For a file download, a successful wait on a 2xx response publishes the file.</li>
@@ -334,13 +373,14 @@
 <p>With the same receiver running, read its four-byte binary response. The printed counts add up to four.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run stream.vel -- http://127.0.0.1:8081/file</code></pre></div>
 <p><code>http.streamHead(id)</code> reads metadata without consuming body bytes. Only the first <code>count</code> bytes are valid for each read. Zero marks the end. To keep the bytes after the next read, use <code>http.readChunkBytes(id)?</code>. It returns an owned <code>Blob</code> of up to 64 KiB and an empty blob at the end. If your application needs Base64, <code>http.readChunk(id)?</code> returns independently padded chunks. Decode each before combining them. A UTF-8 character may span reads. Use <code>wait</code> to release the job and obtain final metadata with an empty body, or <code>cancel</code> to stop early. Calling <code>wait</code> before the end discards the remaining bytes. A terminal stream read error releases the job.</p>
-<p>Streams preserve the content encoding and allow up to 1 GiB. Vela stages up to 64 KiB at a time. The operating system and libcurl can buffer more. Keep <code>output</code> empty and set both redirects and retries to zero.</p>
+<p>Streams preserve the content encoding and allow up to 1 GiB. Vela stages up to 64 KiB at a time. The operating system and multiplexed protocols can buffer more. Keep <code>output</code> empty and set both redirects and retries to zero.</p>
 <p>For a complete file on disk, see <a href="./transfers.html">Forms and file transfers</a>. For a persistent two-way connection, see <a href="./websockets.html">WebSockets</a>.</p>
 
 <nav class="turn" aria-label="Adjacent guides"><a href="./">← Get started</a><a href="transfers.html">Forms and files →</a></nav></main>
 <aside><p>On this page</p><a href="#send-a-json-request">Send a JSON request</a>
 <a href="#choose-a-client-call">Choose a client call</a>
 <a href="#build-a-request">Build a request</a>
+<a href="#certificate-status">Certificate downloads and revocation</a>
 <a href="#set-headers-and-credentials">Set headers and credentials</a>
 <a href="#set-deadlines-redirects-and-retries">Set deadlines, redirects, and retries</a>
 <a href="#run-requests-together">Run requests together</a>

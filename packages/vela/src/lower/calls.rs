@@ -273,7 +273,9 @@ impl Ctx<'_> {
             self.code
                 .push(Indirect((start..start + n).collect(), *target, words));
         } else {
-            let symbol = if f.external {
+            let symbol = if f.external && name.starts_with("http.linuxsys.") {
+                format!("vx_host_{}", name.rsplit('.').next().unwrap())
+            } else if f.external {
                 format!("vx_ext_{}", name.rsplit('.').next().unwrap())
             } else {
                 crate::runtime::symbol(name)

@@ -1,5 +1,5 @@
 /* Vela · flagship */
-.signal{--wrap:89%;--height:max(680px,100svh);--gutter:5.5vw;--surface:#fbfbf9;--ink:#131210;background:var(--surface);color:var(--ink);font-feature-settings:'ss01'}
+.signal{--wrap:89%;--height:max(680px,100svh);--gutter:5.5vw;--surface:#fbfbf9;--ink:#131210;background:var(--surface);color:var(--ink)}
 .signal :is(.wrap,.measureWrap,.lab,.guide){width:var(--wrap);margin-inline:auto}
 .signal .cover,.signal .stage{height:var(--height)}
 .signal .stage{isolation:isolate;overflow:hidden}
@@ -15,7 +15,7 @@
 .opening{display:grid;grid-template-columns:52% 48%;align-items:center;position:relative}
 .copyLead{position:relative;z-index:2;pointer-events:none;padding-bottom:1.1vw}
 .copyLead :is(button,a){pointer-events:auto}
-.signal h1{font-size:clamp(70px,min(8.44vw,14.4svh),250px);font-weight:535;line-height:.98;letter-spacing:-.071em;margin-left:-.055em}
+.signal h1{font-size:clamp(70px,min(8.44vw,14.4svh),250px);font-weight:535;line-height:.98;letter-spacing:var(--vela-display-tracking);margin-left:-.055em}
 .signal .mask{margin-block:-.14em;padding-block:.14em}
 .signal .mask+.mask{margin-top:-.15em}
 .copyLead p{max-width:36ch;letter-spacing:-.028em;font-size:clamp(18px,1.46vw,32px);line-height:1.42;font-weight:450;margin-top:clamp(24px,4.1svh,65px);text-wrap:pretty;animation:appear .6s .175s var(--ease) both}
@@ -69,7 +69,7 @@
  .signal .tickLabel:hover{text-decoration:underline;text-underline-offset:.3em}
 }
 .signal .mask+.mask{margin-top:-.263em}
-.signal .ownIntro h2,.signal .lab h2,.signal .horizon h2,.signal .guide h2,.signal .closer h2{max-width:none;line-height:1;letter-spacing:-.062em;font-size:clamp(54px,6.45vw,154px);font-weight:525}
+.signal .ownIntro h2,.signal .lab h2,.signal .horizon h2,.signal .guide h2,.signal .closer h2{max-width:none;line-height:1;letter-spacing:var(--vela-display-tracking);font-size:clamp(54px,6.45vw,154px);font-weight:525}
 .signal .minor{display:flex;align-items:center;font-size:clamp(13px,1vw,20px);line-height:1;font-weight:510;letter-spacing:-.014em;gap:.45em}
 .signal .minor span{font-weight:350}
 .signal .minor:before{content:'';height:1em;width:1em;background:repeating-linear-gradient(111deg,var(--accent) 0 2px,transparent 2px 4px);clip-path:polygon(25% 0,100% 0,75% 100%,0 100%);margin-right:.45em}
@@ -96,7 +96,7 @@
 .signal .measures .minor:before{background:repeating-linear-gradient(111deg,#111 0 2px,transparent 2px 4px)}
 .signal .measures .minor span{color:inherit}
 .signal .application{padding-top:2.7vw;padding-bottom:clamp(68px,7vw,162px)}
-.signal .application .horizon h2{font-size:clamp(40px,4.46vw,104px);letter-spacing:-.057em}
+.signal .application .horizon h2{font-size:clamp(40px,4.46vw,104px);letter-spacing:var(--vela-display-tracking)}
 .signal .cpuIntro p{font-size:clamp(19px,1.7vw,40px);max-width:41ch;font-weight:475}
 .signal .cpuRead{font-size:clamp(16px,1.3vw,34px)}
 .signal .cpuRows summary{padding-bottom:0}
@@ -104,7 +104,7 @@
 .signal .guide{grid-template-columns:42% 51%;align-items:start;padding-block:8.5vw;background:var(--surface)}
 .signal .guide h2{font-size:clamp(42px,5.6vw,128px)}
 .signal .guide summary{font-weight:470;font-size:clamp(22px,1.94vw,42px);letter-spacing:-.036em;padding:1.07em 0}
-.signal .guide .sub,.signal .silicon button,.signal .accordion a{font:520 clamp(16px,1.2vw,28px) Geist,sans-serif;letter-spacing:-.025em}
+.signal .guide .sub,.signal .silicon button,.signal .accordion a{font:520 clamp(16px,1.2vw,28px) var(--vela-sans);letter-spacing:-.025em}
 .signal .closing{width:100%;margin:0;padding:clamp(52px,6.4vw,140px) 0 0;background:var(--accent);border:0;display:block;position:relative}
 .closer,.endline{display:flex;align-items:center;justify-content:space-between}
 .closer p{font-size:clamp(15px,1.3vw,28px);margin-top:1.28em;letter-spacing:-.028em;font-weight:460}

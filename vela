@@ -38,7 +38,7 @@ compile_driver() {
     # Each runtime variant has private outputs. Reap every assembler before
     # inspecting symbols or clearing the staging directory, even on failure.
     jobs=
-    for package in core db web full server dbserver service; do
+    for package in core db server dbserver; do
         (
             /usr/bin/clang -arch arm64 -O3 -mcpu=native -S -D"VX_${package}" "$source_dir/core.c" -o "$staging/$package.s" &&
             /usr/bin/clang -arch arm64 -c "$staging/$package.s" -o "$staging/$package.o"
@@ -53,30 +53,47 @@ compile_driver() {
     # Collect C helper and library symbols once, outside the compiler hot path.
     LC_ALL=C awk -F '[^a-zA-Z0-9_]+' '{for (i=1;i<=NF;i++) if ($i ~ /^_./) print substr($i,2)}' \
         "$staging"/*.s | LC_ALL=C sort -u > "$staging/symbols"
-    rustc --edition 2021 -O "$source_dir/main.rs" "$@" -o "$staging/driver"
+    # The dep-info lists every file rustc read, including embedded package sources.
+    rustc --edition 2021 -O "$source_dir/main.rs" "$@" \
+        --emit "dep-info=$staging/driver.d,link=$staging/driver"
 }
-for source in "$source_dir"/*.rs "$source_dir"/*/*.rs "$source_dir"/*.s "$source_dir"/*.c "$source_dir"/*.h "$source_dir"/runtime/*.c "$source_dir"/runtime/*.vel "$packages"/vela-*/src/*.vel "$packages"/vela-*/src/*.c "$packages"/vela-*/src/*.h "$root/vela"; do
-    if [ ! -x "$build/vela" ] || [ "$source" -nt "$build/vela" ]; then
-        mkdir -p "$build"
-        if [ "${1-}" = tokens ] && [ -t 0 ] && [ -t 1 ]; then
-            printf 'Preparing the Vela compiler…\n' >&2
-        fi
-        # Parallel editor, MCP and test clients share one compiler rebuild.
-        lock="$build/compiler.lock"
-        until /usr/bin/shlock -f "$lock" -p "$$"; do sleep 0.1; done
-        trap 'rm -f "$lock"' EXIT
-        if [ ! -x "$build/vela" ] || [ "$source" -nt "$build/vela" ]; then
-            compile_driver
-            touch -r "$staging/started" "$staging/driver"
-            mv -f "$staging/driver" "$build/vela"
-            rm -rf "$staging"
-        fi
-        rm -f "$lock"
-        unset lock
-        trap - EXIT
-        break
+# Stale when the compiler's own sources, or a Vela module embedded by rustc,
+# are newer than the driver. A missing or empty record forces a rebuild.
+compiler_stale() {
+    [ -x "$build/vela" ] || return 0
+    for source in "$source_dir"/*.rs "$source_dir"/*/*.rs "$source_dir"/parse/lexer/*.rs \
+        "$source_dir"/*.s "$source_dir"/freestanding/*.s "$source_dir"/*.c "$source_dir"/*.h \
+        "$source_dir"/runtime/*.c "$source_dir"/runtime/*.h "$packages"/vela-*/src/*.c \
+        "$packages"/vela-*/src/*.h "$root/vela" "$compiler/bootstrap/depinfo.awk"; do
+        if [ "$source" -nt "$build/vela" ]; then return 0; fi
+    done
+    [ -s "$build/vela.deps" ] || return 0
+    while IFS= read -r source; do
+        if [ ! -e "$source" ] || [ "$source" -nt "$build/vela" ]; then return 0; fi
+    done < "$build/vela.deps"
+    return 1
+}
+if compiler_stale; then
+    mkdir -p "$build"
+    if [ "${1-}" = tokens ] && [ -t 0 ] && [ -t 1 ]; then
+        printf 'Preparing the Vela compiler…\n' >&2
     fi
-done
+    # Parallel editor, MCP and test clients share one compiler rebuild.
+    lock="$build/compiler.lock"
+    until /usr/bin/shlock -f "$lock" -p "$$"; do sleep 0.1; done
+    trap 'rm -f "$lock"' EXIT
+    if compiler_stale; then
+        compile_driver
+        awk -f "$compiler/bootstrap/depinfo.awk" "$staging/driver.d" > "$staging/deps"
+        touch -r "$staging/started" "$staging/driver"
+        mv -f "$staging/deps" "$build/vela.deps"
+        mv -f "$staging/driver" "$build/vela"
+        rm -rf "$staging"
+    fi
+    rm -f "$lock"
+    unset lock
+    trap - EXIT
+fi
 driver=$build/vela
 . "$root/packages/vela/bootstrap/select.sh"
 case "${1-}" in
@@ -94,6 +111,7 @@ case "${1-}" in
         compile_driver --test
         "$staging/driver"
         python3 -B "$compiler/bootstrap/check.py" "$build/vela"
+        python3 "$compiler/tests/launcher_deps.py"
         python3 "$compiler/tests/language.py"
         python3 "$compiler/tests/optimizer.py"
         python3 "$compiler/tests/features.py"
@@ -127,9 +145,12 @@ case "${1-}" in
         python3 "$compiler/tests/linked.py"
         python3 "$packages/vela-json/tests/json_api.py"
         python3 "$packages/vela-sqlite/tests/sqlite_api.py"
-        for suite in http client client_ops transfer server direct_ops content websocket ws_ops modern concurrent_ops interop; do
+        for suite in http client client_ops transfer server direct_ops content websocket ws_ops modern concurrent_ops interop host_client host_server https_proxy certificate_paths p384_sign cert_fetch ocsp early_data; do
             python3 "$packages/vela-http/tests/$suite.py"
         done
+        if command -v ld.lld >/dev/null 2>&1; then
+            python3 "$packages/vela-http/tests/static_api.py" --build-only "$staging/http-static"
+        fi
         python3 "$packages/vela-ui/tests/ui.py"
         python3 "$root/apps/vela-expenses/test.py"
         python3 "$tokens/test_export.py"

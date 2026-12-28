@@ -154,6 +154,35 @@ class Modules(unittest.TestCase):
         (self.src / "linked.vel").symlink_to(outside)
         self.rejected("module_path", line=1, column=8)
 
+    def test_shared_import_paths(self):
+        # Finishing one branch must not mask another spelling that resolves
+        # to the same file, nor turn a dangling link into a package import.
+        module = self.write("shared", "fn value() -> u64 { return 7 }")
+        self.write("first", "import shared")
+        self.write("other", "import alias")
+        self.write("main", "import first\nimport other")
+        alias = self.src / "alias.vel"
+        alias.symlink_to(module)
+        self.rejected("module_alias", "other", 1, 8)
+        alias.unlink()
+        package = self.src / "packages" / "alias"
+        package.mkdir(parents=True)
+        (package / "alias.vel").write_text("fn ok() {}")
+        alias.symlink_to(self.src / "absent.vel")
+        self.rejected("missing_module", "other", 1, 8)
+
+    def test_shared_package_is_local_to_each_load(self):
+        package = self.src / "packages" / "leaf"
+        package.mkdir(parents=True)
+        leaf = package / "leaf.vel"
+        leaf.write_text("fn value() -> u64 { return 3 }")
+        for mod in ("left", "right"):
+            self.write(mod, "import leaf\nfn get() -> u64 { return leaf.value() }")
+        main = "import left\nimport right\nfn main() { print(left.get() + right.get()) }"
+        self.run_program(main, "6\n")
+        self.write("leaf", "fn value() -> u64 { return 9 }")
+        self.run_program(main, "18\n")
+
     def test_depth_limit(self):
         self.write("main", "import file1")
         for i in range(1, 66):

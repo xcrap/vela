@@ -92,7 +92,14 @@ fn main() {
                     source += '    if arg(1) == "serve" { http.serve(8080, "test", 1)? }\n}'
                     app = self.build(source)
                     linked = self.run_cmd("otool", "-L", app).stdout
-                    self.assertEqual("libcurl." in linked, client)
+                    for library in ("libcurl.", "libcrypto.", "libssl.", "libnghttp", "libquiche"):
+                        self.assertNotIn(library, linked)
+                    symbols = self.run_cmd("nm", app).stdout
+                    self.assertNotIn("vx_http_", symbols)
+                    self.assertNotIn("vela_http_transport", symbols)
+                    if not db:
+                        self.assertIn("_vx_new", symbols)
+                        self.assertNotIn("_vx_io_error", symbols)
                     self.assertEqual("libsqlite3." in linked, db)
                     self.run_cmd(app)
 

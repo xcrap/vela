@@ -18,8 +18,6 @@ macro_rules! package {
     };
 }
 
-pub use crate::runtime_http::needs_transport;
-
 // A user function called e.g. request or close must never shadow a C helper
 // or libc dependency. Keep other exported names stable for native callers.
 pub fn symbol(name: &str) -> String {
@@ -27,7 +25,9 @@ pub fn symbol(name: &str) -> String {
     // The launcher sorts in byte order (LC_ALL=C). Index it once per
     // process instead of walking the full runtime for every call site.
     static SYMBOLS: std::sync::OnceLock<Vec<&str>> = std::sync::OnceLock::new();
-    if name != "main" && SYMBOLS.get_or_init(|| SYSTEM.lines().collect()).binary_search(&name).is_ok() {
+    if name.starts_with("vx_host_") || (name != "main"
+        && SYMBOLS.get_or_init(|| SYSTEM.lines().collect()).binary_search(&name).is_ok())
+    {
         format!("vx_user.{name}")
     } else {
         name.to_owned()
@@ -55,7 +55,7 @@ pub fn append(
     functions: &[Function],
     separate: bool,
 ) -> Option<&'static [u8]> {
-    let (mut core, mut sql, mut server, mut client) = (false, false, false, false);
+    let (mut core, mut sql, mut server) = (false, false, false);
     for inst in functions.iter().flat_map(|f| &f.code) {
         if matches!(inst, Inst::Push(..)) {
             core = true;
@@ -66,7 +66,6 @@ pub fn append(
         match name.as_str() {
             "vx_sql" => sql = true,
             n if n.starts_with("vx_net_") => server = true,
-            n if n.starts_with("vx_http_") => client = true,
             "vx_retain" | "vx_release" | "vx_append_num" | "vx_format_into" | "vx_text"
             | "vx_i64_text" | "vx_f64_text" | "vx_contains" | "vx_equal" | "vx_concat"
             | "vx_sum_words" | "vx_sum_bits" => {}
@@ -74,26 +73,15 @@ pub fn append(
             _ => {}
         }
     }
-    if core || sql || server || client {
-        // A local preview listener uses sockets alone. Keep libcurl and its
-        // dynamic dependencies out of applications that issue no requests.
-        let package = match (sql, server, client) {
-            _ if needs_transport(functions) => {
-                sql = true;
-                package!("service")
-            }
-            (false, false, false) => package!("core"),
-            (true, false, false) => package!("db"),
-            (false, true, false) => package!("server"),
-            (true, true, false) => package!("dbserver"),
-            (false, _, true) => package!("web"),
-            (true, _, true) => package!("full"),
+    if core || sql || server {
+        let package = match (sql, server) {
+            (false, false) => package!("core"),
+            (true, false) => package!("db"),
+            (false, true) => package!("server"),
+            (true, true) => package!("dbserver"),
         };
         if sql {
             assembly.push_str("\n.linker_option \"-lsqlite3\"\n");
-        }
-        if client {
-            assembly.push_str("\n.linker_option \"-lcurl\"\n");
         }
         if separate {
             return Some(package.object);
@@ -108,18 +96,4 @@ pub fn append(
         assembly.push('\n');
     }
     None
-}
-
-// Build only the optional TLS/QUIC transport. Library inspection and plain
-// clients never invoke Cargo. Cargo's lock protects concurrent builds.
-pub fn link_transport(link: &mut std::process::Command) -> Result<(), String> {
-    link.arg(crate::runtime_http::transport_archive(false)?)
-        .args([
-            "-framework",
-            "Security",
-            "-framework",
-            "CoreFoundation",
-            "-Wl,-dead_strip",
-        ]);
-    Ok(())
 }

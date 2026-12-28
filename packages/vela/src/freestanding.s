@@ -166,27 +166,39 @@ entry _vx_ext_osRecvFrom
     b.cs .Linvalid
     span x3, x4, 16
     cmp x4, #16
+    b.eq 1f
+    cmp x4, #28
     b.ne .Linvalid
-    sub sp, sp, #32
-    stp x4, x3, [sp]                // address capacity and destination
+1:  sub sp, sp, #48
+    stp x3, x4, [sp, #32]
+    str w4, [sp, #44]              // preserve the expected address length
     mov x3, #0
-    add x4, sp, #16
-    mov x5, sp
+    mov x4, sp
+    add x5, sp, #40
     mov x8, #207
     svc #0
-    tbnz x0, #63, 2f
-    ldr w9, [sp]
-    cmp w9, #16
-    b.ne 1f
-    ldrh w9, [sp, #16]
-    cmp w9, #2
-    b.ne 1f
-    ldr x9, [sp, #8]
-    ldp x10, x11, [sp, #16]
+    tbnz x0, #63, 5f
+    ldr x9, [sp, #32]
+    ldp w10, w11, [sp, #40]
+    cmp w10, w11
+    b.ne 4f
+    ldrh w11, [sp]
+    cmp w10, #16
+    b.ne 2f
+    cmp w11, #2
+    b.ne 4f
+    b 3f
+2:  cmp w11, #10
+    b.ne 4f
+    ldr x10, [sp, #16]
+    ldr w11, [sp, #24]
+    str x10, [x9, #16]
+    str w11, [x9, #24]
+3:  ldp x10, x11, [sp]
     stp x10, x11, [x9]
-    b 2f
-1:  mov x0, #-97                    // EAFNOSUPPORT
-2:  add sp, sp, #32
+    b 5f
+4:  mov x0, #-97                    // EAFNOSUPPORT
+5:  add sp, sp, #48
     ret
 
 entry _vx_ext_osSendTo
@@ -196,12 +208,17 @@ entry _vx_ext_osSendTo
     cmp x3, x2
     b.hi .Linvalid
     span x4, x5, 16
-    cmp x5, #16
-    b.ne .Linvalid
     ldrh w9, [x4]
+    cmp x5, #16
+    b.ne 1f
     cmp w9, #2                      // AF_INET
     b.ne .Linvalid
-    mov x2, x3
+    b 2f
+1:  cmp x5, #28
+    b.ne .Linvalid
+    cmp w9, #10                     // AF_INET6
+    b.ne .Linvalid
+2:  mov x2, x3
     mov x3, #0x4000                 // MSG_NOSIGNAL
     invoke 206
 
@@ -282,6 +299,12 @@ entry _vx_ext_osTime
     span x0, x1, 16
     mov x1, x0
     mov x0, #1                      // CLOCK_MONOTONIC
+    invoke 113
+
+entry _vx_ext_osRealtime
+    span x0, x1, 16
+    mov x1, x0
+    mov x0, #0                      // CLOCK_REALTIME
     invoke 113
 
 entry _vx_ext_osRandom
@@ -365,21 +388,20 @@ entry _free
     cbnz x0, .Laborted
 1:  ret
 
-// Freestanding programs currently support immortal string literals only.
-entry _vx_retain
-    b _vx_release
-
-entry _vx_release
-    ldur x9, [x0, #-16]
-    cbnz x9, .Laborted
-    ret
-
+// Failure of a checked Result is an application error (exit 1).
+// Arithmetic, memory and bounds traps continue to use status 70.
 entry _vx_fail
     mov x1, x0
     ldur x2, [x0, #-8]
     mov x0, #2
-    bl _write
-    b .Laborted
+    bl .Lfile_write_all
+    mov x0, #2
+    adrp x1, .Lfile_lf
+    add x1, x1, :lo12:.Lfile_lf
+    mov x2, #1
+    bl .Lfile_write_all
+    mov x0, #1
+    b _exit
 
 .section .text.aborted,"ax",@progbits
 .Laborted:

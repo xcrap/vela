@@ -161,13 +161,13 @@
  .signal .edition .endline a{justify-self:start}
  .signal .edition .closer>div:last-child{margin-bottom:20px}
  .signal .measures .axis span{font-size:9px}
- .signal .lab .capture{font-family:Geist,sans-serif;letter-spacing:-.03em}
+ .signal .lab .capture{font-family:var(--vela-sans);letter-spacing:-.03em}
 }
 /* Vela greeting shown as a matrix of real character codes */
 .signal .closing.edition{padding:clamp(50px,5vw,120px) 0 0}
 .matrixCover{display:grid;grid-template-columns:44% 51%;align-items:center;justify-content:space-between}
 .signal .edition .closer{display:block;max-width:none}
-.signal .edition .closer h2{font-size:clamp(52px,8.48vw,216px);line-height:.96;font-weight:510;letter-spacing:-.071em;margin-left:-.052em}
+.signal .edition .closer h2{font-size:clamp(52px,8.48vw,216px);line-height:.96;font-weight:510;letter-spacing:var(--vela-display-tracking);margin-left:-.052em}
 .signal .edition .closer h2 span{display:block}
 .signal .edition .closer p{margin:2.1em 0;font:400 clamp(12px,.97vw,21px)/1.4 var(--mono);letter-spacing:.015em}
 .signal .edition .closer>div:last-child{flex-direction:row;align-items:center;gap:2em;justify-content:flex-start;margin:0}
@@ -176,7 +176,7 @@
 .signal .edSpec dd{font-size:clamp(14px,1.22vw,26px)}
 .signal .edition .endline{width:100%;margin-top:4.7vw;padding:2.6vw 0;justify-content:flex-end;align-items:center;display:flex;gap:2.6vw}
 .signal .edition .endline span{display:none}
-.signal .closing.edition .endline a{font:500 clamp(15px,1.06vw,23px) Geist,sans-serif}
+.signal .closing.edition .endline a{font:500 clamp(15px,1.06vw,23px) var(--vela-sans)}
 .matrix{min-width:0}
 #bits{display:block;width:100%;height:auto;overflow:visible}
 #keys{filter:drop-shadow(-4px 14px 5px #ae450b1c) drop-shadow(-8px 18px 22px #85200218)}
@@ -245,11 +245,11 @@ html.at-closing{--edge-color:var(--closing-color)}
 #agents .minor{margin-bottom:clamp(27px,2.4vw,60px)}
 #agents .minor:before{background:repeating-linear-gradient(111deg,currentColor 0 2px,transparent 2px 4px)}
 #agents .minor span{color:inherit}
-#agents h2{font-size:8vw;font-weight:535;line-height:1;letter-spacing:-.07em;margin-left:-.045em}
+#agents h2{font-size:8vw;font-weight:535;line-height:1;letter-spacing:var(--vela-display-tracking);margin-left:-.045em}
 .agentCopy>p{max-width:39ch;font-size:clamp(18px,1.56vw,38px);font-weight:450;line-height:1.39;letter-spacing:-.031em;margin:1.2em 0 2em;text-wrap:pretty}
 .agentTools{border-bottom:1px solid #1312105e}
 .agentTools details{border-top:1px solid #1312105e}
-.agentTools summary{display:flex;align-items:center;gap:1.4vw;list-style:none;padding:.89em 0;font-size:clamp(19px,1.79vw,42px);line-height:1.23;font-weight:515;letter-spacing:-.04em}
+.agentTools summary{display:flex;align-items:center;gap:1.4vw;list-style:none;padding:.89em 0;font-size:clamp(19px,1.79vw,42px);line-height:1.23;font-weight:515;letter-spacing:var(--vela-display-tracking)}
 .agentTools summary::-webkit-details-marker{display:none}
 .agentTools summary::after{content:"";width:.69em;height:.69em;background:linear-gradient(currentColor,currentColor) center/100% 1.65px no-repeat,linear-gradient(currentColor,currentColor) center/1.65px 100% no-repeat;transition:transform .28s var(--ease)}
 .agentTools [open] summary::after{transform:rotate(45deg)}
@@ -371,7 +371,7 @@ html.at-closing{--edge-color:var(--closing-color)}
 .ecoLinks .ecoIcon{color:var(--ed-deep)}
 .ecoLinks .ecoArrow{margin-left:auto;width:clamp(19px,1.4vw,35px);transition:transform .28s var(--ease)}
 .ecoLinks strong,.ecoLinks small{display:block}
-.ecoLinks strong{font-size:clamp(23px,2.1vw,48px);font-weight:540;line-height:1.16;letter-spacing:-.045em}
+.ecoLinks strong{font-size:clamp(23px,2.1vw,48px);font-weight:540;line-height:1.16;letter-spacing:var(--vela-display-tracking)}
 .ecoLinks small{font-size:clamp(16px,1.2vw,25px);line-height:1.38;letter-spacing:-.02em;margin-top:.6em;max-width:36ch;font-weight:420}
 @media(hover:hover){
  .ecoLinks a:hover{background:#ff580d0e}

@@ -19,6 +19,7 @@
 <meta name="twitter:image" content="https://xcrap.github.io/vela/vela-card.png">
 <meta name="twitter:image:alt" content="Vela’s layered white flame on orange beside the words “Write it plain. Run it native.”">
 <link rel="icon" href="assets/flame.svg">
+<link rel="preload" href="assets/fonts/waka-sans-1.0.7.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="assets/design.css">
 <link rel="stylesheet" href="assets/signal.css">
 <script defer src="assets/signal-data.js?v=37cbd0e"></script>
@@ -58,7 +59,7 @@
    <a class="phoneDocs" href="docs/">Docs</a>
    <nav aria-label="Main" id="nav">
     <a href="#ownership">Language</a>
-    <a href="#benchmarks">Benchmarks</a>
+    <a href="benchmarks/">Benchmarks</a>
     <a href="#agents">Agents</a>
     <a href="#ecosystem">Ecosystem</a>
     <a href="changelog/">Changelog</a>
@@ -94,7 +95,7 @@
      <a class="downLink" href="#ownership"><i><svg class="icon down" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18m-7-7 7 7 7-7"/></svg></i>Explore the language</a>
      <div class="meter"><div class="ticks" role="group" aria-label="Benchmark timings, run 1. Use arrow keys to browse.">
        <div class="tickReadout" aria-hidden="true"><span></span><strong></strong></div>
-     </div><a href="#benchmarks" class="tickLabel">36 / 41 · Benchmarks</a></div>
+     </div><a href="#benchmarks" class="tickLabel">36 / 41 · Earlier runs</a></div>
    </div>
   </div>
  </div>
@@ -104,7 +105,7 @@
  <button type="button" aria-expanded="false" aria-controls="quickLinks">Menu <span aria-hidden="true"></span></button>
  <div class="quickLinks" id="quickLinks">
   <a href="#ownership">Language</a>
-  <a href="#benchmarks">Benchmarks</a>
+  <a href="benchmarks/">Benchmarks</a>
   <a href="#agents">Agents</a>
   <a href="#ecosystem">Ecosystem</a>
   <a href="changelog/">Changelog</a>
@@ -218,11 +219,12 @@
 </section>
 <section class="measures" id="benchmarks" aria-labelledby="measured">
  <div class="measureWrap">
-  <div class="minor">04 <span>/</span> Performance · Vela 0.6.0-dev</div>
+  <div class="minor">04 <span>/</span> Earlier results · Vela 0.6.0-dev</div>
   <div class="suiteTop"><h2 id="measured">Benchmarks.</h2>
    <div class="suiteSummary"><div class="dialMini" aria-hidden="true"></div>
      <p><b><span id="repeated">36</span> / 41</b> workloads with the lowest median time in both runs.</p></div>
   </div>
+  <p class="snapshot-link">These charts show the earlier parallel build. <a href="benchmarks/">Explore the newer four-run dashboard →</a></p>
   <div class="baseline">
    <label>Vela vs <span class="compare"><select id="rival" aria-label="Comparison baseline"><option value="0">Faster of Blood and Rust</option><option value="1">Blood</option><option value="2">Rust</option></select><svg class="icon chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg></span></label>
    <div class="suiteSwitch" role="group" aria-label="Suite runs"><button data-suite="0" aria-pressed="true">Run 1</button><button data-suite="1" aria-pressed="false">Run 2</button></div>
@@ -265,7 +267,7 @@
  <div class="measureWrap">
  <header class="horizon"><h2 id="appHeading">Application CPU time.</h2>
  <div class="run" role="group" aria-label="Benchmark run"><button data-run="0" aria-pressed="true">Run 1</button><button data-run="1" aria-pressed="false">Run 2</button></div></header>
- <div class="cpuIntro"><p>Vela met the CPU win criteria in 14 of 20 comparisons in both runs. The other six were inconclusive in at least one run.</p><div><div class="cpuKey"><span>Vela</span><span>Blood</span><span>Rust</span></div><span class="cpuUnit">Median process CPU time · ms · Lower is faster</span></div></div>
+ <div class="cpuIntro"><p>On this earlier build, Vela met the CPU win criteria in 14 of 20 comparisons in both runs. The other six were inconclusive in at least one run.</p><div><div class="cpuKey"><span>Vela</span><span>Blood</span><span>Rust</span></div><span class="cpuUnit">Median process CPU time · ms · Lower is faster</span></div></div>
  <div class="cpuViz" role="group" aria-label="Application CPU times by program"></div>
  <div class="cpuRead" aria-live="polite"></div>
  <div class="cpuLinks"><details class="method"><summary>How to read the results <svg class="icon plus" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M12 4v16"/></svg></summary><p>Each workload ran for 30 rounds. CPU time includes startup, computation, I/O and exit. A win requires a median reduction of at least 3% and a significant paired sign test after correction for multiple comparisons. Losses use the reverse rule.</p><p>These are the ten application workloads. The data page lists both runs for Vela 0.6.0-dev. Linux tests checked correctness separately.</p><a href="https://github.com/xcrap/vela/blob/main/bench/README.md" target="_blank" rel="noopener noreferrer" class="">Benchmark harness <svg class="icon ne" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a></details><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.6-parallel/README.md" target="_blank" rel="noopener noreferrer" class="sub">Full benchmark report <svg class="icon ne" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
@@ -366,7 +368,7 @@
    <div><dt>Target</dt><dd>ARM64 · Apple Silicon</dd></div>
    <div><dt>Linux ARM64</dt><dd>Experimental · ELF</dd></div>
    <div><dt>Public build</dt><dd>0.6.0-dev</dd></div>
-   <div><dt>Benchmarks · 0.6.0-dev</dt><dd><a href="#benchmarks">36 / 41 led in both runs</a></dd></div>
+   <div><dt>Benchmarks · 0.6.0-dev</dt><dd><a href="benchmarks/">Performance dashboard →</a></dd></div>
   </dl>
   <div class="endline">
    <a class="brand" aria-label="Vela home" href="#top"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >

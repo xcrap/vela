@@ -4,6 +4,18 @@ The [Vela 0.6 development results](results/v0.6-parser/README.md) compare optimi
 
 ## Current compiler measurements
 
+The [performance dashboard](../site/benchmarks/) presents the [20-module snapshot](results/v0.6-bootstrap/README.md) and a separate [21-module follow-up](results/v0.6-trees/README.md). The follow-up covers the compiler, the strict CPU kernels and two runs of all 41 Blood workloads. Application and Web comparisons come from the earlier snapshot.
+
+The following commands replay archived measurements and verify the website data without running timers. To regenerate the data after changing the selected snapshots, run the last command without `--check`. Preview the [dashboard](http://127.0.0.1:4173/benchmarks/) with `python3 tools/preview_site.py`.
+
+```sh
+python3 -B bench/results/v0.6-bootstrap/replay.py
+python3 -B bench/results/v0.6-trees/replay.py
+python3 -B tools/benchmark_dashboard.py --check
+```
+
+## Earlier compiler measurements
+
 The [17-module report](results/v0.6-native/README.md) includes the previous stage 1 compiler, the current seed, checksums, two strict CPU passes, three controls with stock BLAKE3 and two final full-suite passes with the [paired NEON provider](upstream/full/blake3.md). Replay the stored results without running timers.
 
 ```sh

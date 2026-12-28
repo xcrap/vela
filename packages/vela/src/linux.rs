@@ -62,41 +62,11 @@ pub fn assembly(darwin: &str, funcs: &[Function]) -> Result<String, String> {
 // Keep Zig's target libc and compiler headers. Add only explicitly supplied
 // target dependencies, never the build host's package directories.
 fn packages(cmd: &mut Command, funcs: &[Function], sysroot: Option<&Path>) -> Result<(), String> {
-    let (mut sql, mut curl, mut extended) = (false, false, false);
-    for inst in funcs.iter().flat_map(|f| &f.code) {
-        if let Inst::Call(_, name, _) | Inst::Invoke(_, name, _) = inst {
-            match name.as_str() {
-                "vx_sql" => sql = true,
-                "vx_http_fetch_native" | "vx_http_fetch_checked" => curl = true,
-                n if n.starts_with("vx_http_") => extended = true,
-                _ => {}
-            }
-        }
-    }
-    if curl && !extended {
-        cmd.arg("-DVX_SIMPLE_CLIENT");
-    }
-    cmd.arg(match (sql, curl || extended) {
-        (true, true) => "-DVX_full",
-        (false, true) => "-DVX_web",
-        (true, false) => "-DVX_dbserver",
-        (false, false) => "-DVX_server",
+    let sql = funcs.iter().flat_map(|f| &f.code).any(|i| {
+        matches!(i, Inst::Call(_, name, _) | Inst::Invoke(_, name, _) if name == "vx_sql")
     });
-    let deps = [
-        (sql, "SQLite", "sqlite3.h", "sqlite3"),
-        (
-            curl || extended,
-            "the libcurl HTTP client",
-            "curl/curl.h",
-            "curl",
-        ),
-        (
-            extended,
-            "the HTTP WebSocket handshake",
-            "openssl/sha.h",
-            "crypto",
-        ),
-    ];
+    cmd.arg(if sql { "-DVX_dbserver" } else { "-DVX_server" });
+    let deps = [(sql, "SQLite", "sqlite3.h", "sqlite3")];
     let Some(path) = sysroot else {
         for (used, package, _, lib) in deps {
             if used && cfg!(target_os = "linux") {
@@ -154,6 +124,7 @@ pub fn compiler(
     source: &Path,
     funcs: &[Function],
     sysroot: Option<&Path>,
+    managed: bool,
 ) -> Result<Command, String> {
     let compiler = std::env::current_exe().map_err(|e| e.to_string())?;
     let root = compiler
@@ -161,7 +132,7 @@ pub fn compiler(
         .and_then(Path::parent)
         .ok_or("missing compiler checkout")?;
     let runtime = root.join("packages/vela/src/core.c");
-    if !runtime.is_file() {
+    if !managed && !runtime.is_file() {
         return Err("Linux builds require the Vela runtime sources beside the checkout".into());
     }
     let mut cmd = if cfg!(target_os = "linux") && sysroot.is_none() {
@@ -191,18 +162,8 @@ pub fn compiler(
         "-Wl,--gc-sections",
         "-g0",
     ])
-    .arg(source)
-    .arg(runtime);
+    .arg(source);
+    if !managed { cmd.arg(runtime); }
     packages(&mut cmd, funcs, sysroot)?;
-    if crate::runtime_http::needs_transport(funcs) {
-        cmd.arg("-DVX_service")
-            .arg(crate::runtime_http::transport_archive(true)?)
-            .args(["-pthread", "-ldl", "-lm", "-lrt", "-lutil"]);
-        if sysroot.is_some() {
-            // Zig does not implicitly link the Rust standard library's
-            // unwinder. Use the runtime SONAME from the GNU target only.
-            cmd.arg("-l:libgcc_s.so.1");
-        }
-    }
     Ok(cmd)
 }

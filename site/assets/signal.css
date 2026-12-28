@@ -20,7 +20,7 @@
 .measures{padding:6svh 0 4svh}
 .horizon,.runHead,.barFoot,.plotNote,.tbar,.cpuRead,.cpuLinks,.cpuIntro,.ownState,.hardware,.cpuKey,.dialKey,.miniKey{display:flex;align-items:center;justify-content:space-between}
 .horizon{border-bottom:1px solid;gap:2.9vw;padding-bottom:2.65svh}
-.signal .horizon h2,.ownIntro h2{font-size:clamp(52px,min(6.6vw,11svh),164px);font-weight:545;line-height:1;letter-spacing:-.067em;margin-left:-.045em}
+.signal .horizon h2,.ownIntro h2{font-size:clamp(52px,min(6.6vw,11svh),164px);font-weight:545;line-height:1;letter-spacing:var(--vela-display-tracking);margin-left:-.045em}
 .hardware{gap:12px;margin-left:auto}
 .hardware span+span:before{content:'·';margin-right:12px}
 .hardware,.methodBtn,.barFoot,.tbar,.plotNote,.dialKey,.runHead,.miniKey,.cpuKey,.cpuLinks,.cpuUnit,.exampleLink{font-size:clamp(14px,1.12vw,24px);letter-spacing:-.025em;font-weight:510}
@@ -39,7 +39,7 @@
 .beam[aria-pressed=true] span,.beam:focus-visible span{transform:translateY(-3%)}
 .beam:focus-visible span{outline:2px solid;outline-offset:3px}
 .hub{display:grid;place-items:center;position:relative;pointer-events:none;top:-.8%}
-.ratio{font-weight:550;display:flex;font-size:16.5cqw;letter-spacing:-.077em;line-height:1;align-items:center;gap:2cqw;padding-right:.05em}
+.ratio{font-weight:550;display:flex;font-size:16.5cqw;letter-spacing:var(--vela-display-tracking);line-height:1;align-items:center;gap:2cqw;padding-right:.05em}
 .ratio b{color:#fff;font-weight:inherit}
 .ratio i{font-weight:280;font-style:normal;font-size:.81em;line-height:1;position:relative;top:-.025em}
 .hub p{text-align:center;font-size:3.48cqw;line-height:1.18;font-weight:510;letter-spacing:-.033em;margin-top:1.8cqw}
@@ -51,10 +51,10 @@
 .cpuKey span:nth-child(3):before{background:var(--stripe)}
 .focusPlot{min-width:0}
 .signal .runHead{border-bottom:var(--rule);padding-bottom:1.45svh}
-.signal :is(.suiteSwitch,.run) button{font:520 clamp(14px,1.09vw,22px)/1.2 Geist,Arial,sans-serif;letter-spacing:-.022em;border:1px solid #19191570;background:none;border-radius:40px;padding:.6em 1.18em}
+.signal :is(.suiteSwitch,.run) button{font:520 clamp(14px,1.09vw,22px)/1.2 var(--vela-sans);letter-spacing:-.022em;border:1px solid #19191570;background:none;border-radius:40px;padding:.6em 1.18em}
 .signal :is(.suiteSwitch,.run) button[aria-pressed=true]{color:white;background:var(--ink);border-color:var(--ink)}
 .signal .plotHead{padding:2.4svh 0 1.2svh}
-.signal .picker select{font:540 clamp(32px,3.34vw,80px)/1.2 Geist,Arial,sans-serif;letter-spacing:-.05em;max-width:100%;padding-right:34px}
+.signal .picker select{font:540 clamp(32px,3.34vw,80px)/1.2 var(--vela-sans);letter-spacing:var(--vela-display-tracking);max-width:100%;padding-right:34px}
 .signal .picker select option{background:#fff;color:#111;font-size:16px;letter-spacing:0}
 .signal .picker svg{width:22px;height:22px}
 .signal .step button{border-color:#17130f8a}
@@ -62,7 +62,7 @@
 .signal .bars{margin-top:2.2svh}
 .signal .bar+.bar{margin-top:2.65svh}
 .signal .barTitle{font-size:clamp(18px,1.5vw,36px);line-height:1.1;margin-bottom:1.05svh}
-.signal .bar strong{font:500 1em Geist,Arial,sans-serif;letter-spacing:-.035em;font-variant-numeric:tabular-nums}
+.signal .bar strong{font:500 1em var(--vela-sans);letter-spacing:-.035em;font-variant-numeric:tabular-nums}
 .signal .track{height:clamp(23px,3.7svh,64px);background:#170d080f}
 .signal .track div{background:var(--ink);transition:transform .24s var(--ease)}
 .signal .bar:first-child .track div{background:white}
@@ -125,7 +125,7 @@
 .upper rect{fill:#ffb08d}
 .upper .high{fill:#121211}
 .upper .addr{fill:#fff;font:400 18px var(--mono)}
-.upper .byte{font-size:46px;font-weight:580;letter-spacing:-.06em}
+.upper .byte{font-size:46px;font-weight:580;letter-spacing:var(--vela-display-tracking)}
 .cargo{transition:transform .6s var(--move)}
 #ownership:is([data-phase="2"],[data-phase="3"]) .cargo{transform:translate(-194px,116px)}
 #ownership:is([data-phase="0"],[data-phase="1"]) .original text,
@@ -134,9 +134,9 @@
 #ownership[data-phase="3"] .original text,#ownership[data-phase="3"] .original circle{fill:#c63804}
 #ownership[data-phase="3"] #stateTitle{color:#c63804}
 .ownState{align-items:flex-start;justify-content:flex-start;gap:2vw;padding-top:1.8vw;border-top:1px solid}
-.ownState h3{margin:0 0 10px;font-size:clamp(24px,2.1vw,48px);font-weight:550;letter-spacing:-.043em}
+.ownState h3{margin:0 0 10px;font-size:clamp(24px,2.1vw,48px);font-weight:550;letter-spacing:var(--vela-display-tracking)}
 .ownState p{font-size:clamp(16px,1.22vw,26px);min-height:3em;max-width:50ch}
-#stateIndex{color:var(--accent);font-size:clamp(44px,5.25vw,124px);line-height:.9;letter-spacing:-.07em;font-weight:540;min-width:1.23em}
+#stateIndex{color:var(--accent);font-size:clamp(44px,5.25vw,124px);line-height:.9;letter-spacing:var(--vela-display-tracking);font-weight:540;min-width:1.23em}
 .signal .lab{padding-block:clamp(76px,9vw,218px)}
 .signal .examples{min-height:0}
 .signal .lab h2{max-width:8ch}
@@ -152,10 +152,10 @@
 .trio i{width:21%;transform-origin:50% 100%;background:#fff;transition:clip-path .24s var(--ease)}
 .trio i:nth-child(2){background:var(--ink)}
 .trio i:last-child{background:var(--stripe)}
-.appName{display:block;font:530 1.12vw/1.2 Geist,Arial,sans-serif;letter-spacing:-.022em;padding:14px 0}
+.appName{display:block;font:530 1.12vw/1.2 var(--vela-sans);letter-spacing:-.022em;padding:14px 0}
 .cpuItem[aria-pressed=true] .appName{background:var(--ink);color:#fff}
 .cpuRead{border-block:1px solid;padding:1.4vw 0;font-size:clamp(16px,1.45vw,32px);font-weight:510;gap:3vw}
-.cpuRead strong{margin-right:auto;letter-spacing:-.04em;font-size:1.25em;font-weight:575}
+.cpuRead strong{margin-right:auto;letter-spacing:var(--vela-display-tracking);font-size:1.25em;font-weight:575}
 .cpuRead b{font-weight:550;margin-left:.7em;font-variant-numeric:tabular-nums}
 .cpuLinks{align-items:baseline;gap:4vw;padding:1.2vw 0}
 .cpuLinks .method{border:0;width:62%;max-width:70ch}
@@ -260,7 +260,7 @@
  .dialKey,.cpuKey{gap:20px}
  .dialKey{margin-top:7px;font-size:13px}
  .runHead{border:0}
- .signal .picker select{font-size:clamp(19px,5.75vw,32px);letter-spacing:-.042em}
+ .signal .picker select{font-size:clamp(19px,5.75vw,32px);letter-spacing:var(--vela-display-tracking)}
  .signal .plotHead{padding:16px 0 9px}
  .signal .explain{min-height:4.05em;max-width:100%}
  .signal .bar+.bar{margin-top:18px}

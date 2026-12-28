@@ -1,0 +1,17 @@
+// Process-local storage and descriptor operations shared by hosted services.
+extern fn osCellGet(index: u64) -> u64
+extern fn osCellSet(index: u64, value: u64)
+extern fn osCellBlob(index: u64) -> Blob
+extern fn osCellStore(index: u64, value: Blob)
+extern fn osLocal(fd: u64, mut address: u8[]) -> u64
+extern fn osPeer(fd: u64, mut address: u8[]) -> u64
+extern fn osPollMany(mut descriptors: u8[], count: u64, mut timeout: u8[]) -> u64
+extern fn osOpen(path: string, mode: u64) -> u64
+extern fn osFileRead(fd: u64, offset: u64, mut data: u8[], count: u64) -> u64
+extern fn osFileWrite(fd: u64, data: u8[], start: u64, count: u64) -> u64
+extern fn osFileInfo(fd: u64, mut info: u8[]) -> u64
+extern fn osRename(from: string, to: string) -> u64
+extern fn osUnlink(path: string) -> u64
+extern fn osDrain(enable: u64) -> u64
+extern fn osDraining() -> u64
+extern fn osDatagramPair(mut fds: u8[]) -> u64

@@ -2,7 +2,9 @@
 from pathlib import Path
 import shutil
 import struct
+import subprocess
 import sys
+import time
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
@@ -74,6 +76,7 @@ class Freestanding(NativeCase):
         self.out.write_bytes(b"keep")
         for signature, code in [
             ("osTime(clock: u8[]) -> u64", "freestanding_signature"),
+            ("osRealtime(clock: u8[]) -> u64", "freestanding_signature"),
             ("osWrite(fd: u64, ptr: u64) -> u64", "freestanding_signature"),
             ("osExit(code: u64) -> u64", "freestanding_signature"),
             ("osSocketPair(fds: u8[]) -> u64", "freestanding_signature"),
@@ -125,14 +128,100 @@ class Freestanding(NativeCase):
         for name in (b"_main", b"_bzero", b"_vx_ext_osArg"):
             self.assertIn(name, symbols)
         self.assertNotIn(b"_vx_ext_osFork", symbols)
+        self.assertNotIn(b"_vx_ext_osRealtime", symbols)
+        self.assertNotIn(b"_vx_sum_bytes", symbols)
         if LINUX:
             result = self.run_cmd(self.out, "oversize", "ABCD")
             self.assertEqual((result.stdout, result.stderr), ("ABCD", ""))
 
     @unittest.skipUnless(LINK, "Cross-linking from macOS requires ld.lld")
+    def test_reductions(self):
+        self.src.write_text("""
+import linuxsys
+
+// A user function can have the same source name as a private helper.
+fn sumBytes(month: u64) -> u64 {
+    lengths = [31, 28, 31]
+    days = 1
+    for i in 0..month - 1 { days = days + lengths[i] }
+    return days
+}
+
+fn span(data: u8[], start: u64, stop: u64) -> u64 {
+    total = ~0
+    for i in start..stop { total = total + data[i] }
+    return total
+}
+
+fn main() {
+    if sumBytes(1) != 1 || sumBytes(3) != 60 { fail("prefix sum") }
+    data = [7, 255, 1, 2]
+    if span(data, 1, 4) != 257 || span(data, 8, 7) != ~0 { fail("subrange") }
+    empty = heap(0)
+    total = 17
+    for b in empty { total = total + b }
+    for b in data { total = total + b }
+    if total != 282 { fail("byte sum") }
+    words = array(3)
+    words[0] = ~0
+    words[1] = 2
+    words[2] = 1 << 63
+    sum = ~0
+    for w in words { sum = sum + w }
+    if sum != (1 << 63) { fail("word sum") }
+    bits = ~0
+    for w in words { bits = bits + popcount(w) }
+    if bits != 65 { fail("bit sum") }
+    if linuxsys.osArg(1, mut data) > 0 { linuxsys.osExit(sumBytes(5)) }
+}
+""")
+        asm = self.run_cmd(VELA, "asm", self.src, "--no-runtime").stdout
+        for symbol in ("_vx_sum_bytes", "_vx_sum_words", "_vx_sum_bits"):
+            self.assertIn(f"bl {symbol}", asm)
+            self.assertNotIn(f"{symbol}:", asm)
+        self.compile()
+        if LINUX:
+            self.run_cmd(self.out)
+            trap = self.run_cmd(self.out, "bad", status=70)
+            self.assertIn("byte index out of bounds", trap.stderr)
+
+    @unittest.skipUnless(LINK, "Cross-linking from macOS requires ld.lld")
+    def test_realtime(self):
+        self.src.write_text("""
+import linuxsys
+fn main() {
+    short = bytes(15)
+    short[0] = 77
+    if linuxsys.osRealtime(mut short) != 0 - 22 || short[0] != 77 { fail("short buffer") }
+    exact = bytes(16)
+    if linuxsys.osRealtime(mut exact) != 0 { fail("read realtime") }
+    wide = bytes(17)
+    wide[16] = 77
+    if linuxsys.osRealtime(mut wide) != 0 || wide[16] != 77 { fail("timespec span") }
+    if linuxsys.osWrite(1, exact, 0, 16) != 16 { fail("write timespec") }
+}
+""")
+        self.compile()
+        if LINUX:
+            before = time.time_ns()
+            result = subprocess.run([self.out], capture_output=True, timeout=5)
+            after = time.time_ns()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            seconds, nanos = struct.unpack("<qq", result.stdout)
+            self.assertTrue(0 <= nanos < 1_000_000_000)
+            self.assertTrue(before <= seconds * 1_000_000_000 + nanos <= after)
+
+    @unittest.skipUnless(LINK, "Cross-linking from macOS requires ld.lld")
     def test_no_hosted_fallback(self):
         self.out.write_bytes(b"keep")
+        # Text and unsigned words have their own syscall-based output.
         self.src.write_text("fn main() { print(42) }")
+        self.compile()
+        self.assertNotIn(b"_printf", self.out.read_bytes())
+        if LINUX:
+            self.assertEqual(self.run_cmd(self.out).stdout, "42\n")
+        self.out.write_bytes(b"keep")
+        self.src.write_text("fn main() { print(1.25) }")
         self.assertIn("freestanding link failed", self.compile(status=1).stderr)
         self.assertEqual(self.out.read_bytes(), b"keep")
 

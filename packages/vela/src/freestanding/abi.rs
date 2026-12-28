@@ -14,7 +14,7 @@ pub(super) fn validate(funcs: &[Func]) -> Res<()> {
         return Ok(());
     }
     let abi = parse::unit(SOURCE, 0)?;
-    for f in funcs.iter().filter(|f| f.external) {
+    for f in funcs.iter().filter(|f| f.external && !f.name.starts_with("http.linuxsys.")) {
         let name = f.name.rsplit('.').next().unwrap();
         let Some(decl) = abi.funcs.iter().find(|d| d.external && d.name == name) else {
             return err(
@@ -41,9 +41,12 @@ mod tests {
 
     #[test]
     fn module_and_parameter_names_do_not_change_the_abi() {
-        let mut unit = parse::unit("extern fn osTime(mut clock: u8[]) -> u64", 0).unwrap();
-        unit.funcs[0].name.insert_str(0, "timer.");
-        validate(&unit.funcs).unwrap();
+        for name in ["osTime", "osRealtime"] {
+            let declaration = format!("extern fn {name}(mut clock: u8[]) -> u64");
+            let mut unit = parse::unit(&declaration, 0).unwrap();
+            unit.funcs[0].name.insert_str(0, "timer.");
+            validate(&unit.funcs).unwrap();
+        }
     }
 
     #[test]

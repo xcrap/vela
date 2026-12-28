@@ -1,0 +1,31 @@
+// The caller has already checked the slice. Keep explicit while loops here
+// so recognizing a for-loop reduction cannot introduce a recursive call.
+fn sumBytes(data: u8[], seed: u64) -> u64 {
+    total = seed
+    i = 0
+    while i < data.len {
+        total = total + data[i]
+        i = i + 1
+    }
+    return total
+}
+
+fn sumWords(data: u64[], seed: u64) -> u64 {
+    total = seed
+    i = 0
+    while i < data.len {
+        total = total + data[i]
+        i = i + 1
+    }
+    return total
+}
+
+fn sumBits(data: u64[], seed: u64) -> u64 {
+    total = seed
+    i = 0
+    while i < data.len {
+        total = total + popcount(data[i])
+        i = i + 1
+    }
+    return total
+}

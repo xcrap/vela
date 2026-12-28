@@ -3,30 +3,41 @@ import decimal
 import json
 import scan
 
-// Parse ordinary decimal costs directly from a validated JSON number.
-// Longer fractions and exponents keep the general exact conversion.
-fn entryCost(doc: string, start: u64) -> u64 {
-    if doc[start] - '0' <= 9 {
-        dot = start + 1
-        dollars = doc[start] - '0'
-        if dot < doc.len && doc[dot] != '.' {
-            whole = scan.integer(doc, start)
-            dot = whole.end
-            dollars = u64(whole.value)
-        }
-        if dot > start && dollars < 1000000 && dot < doc.len && doc[dot] == '.' {
-            part = scan.integer(doc, dot + 1)
-            digits = part.end - dot - 1
-            if digits > 0 && digits <= 7 && part.end < doc.len &&
-                doc[part.end] != 'e' && doc[part.end] != 'E' {
-                // Keep one extra digit for exact half-up rounding.
-                amount = u64(part.value)
-                for i in digits..7 { amount = amount * 10 }
-                return dollars * 1000000 + (amount + 5) / 10
-            }
-        }
-    }
+fn extendedCost(doc: string, start: u64) -> u64 {
     return decimal.scaledRange(doc, start, json.next(doc, start), 1000000000000)
+}
+
+// numericRows has validated the document. Each number in an object
+// therefore has a delimiter, even in the final row.
+fn entryCost(doc: string, start: u64) -> u64 {
+    dollars = doc[start] - '0'
+    if dollars > 9 { return extendedCost(doc, start) }
+    dot = start + 1
+    tail = doc[dot]
+    if tail - '0' <= 9 {
+        whole = scan.integer(doc, start)
+        dollars = u64(whole.value)
+        if whole.end == start || dollars >= 1000000 { return extendedCost(doc, start) }
+        dot = whole.end
+        tail = doc[dot]
+    }
+    micros = dollars * 1000000
+    if tail != '.' {
+        if tail == 'e' || tail == 'E' { return extendedCost(doc, start) }
+        return micros
+    }
+
+    part = scan.integer(doc, dot + 1)
+    digits = part.end - dot - 1
+    after = doc[part.end]
+    if digits == 0 || digits > 7 || after == 'e' || after == 'E' {
+        return extendedCost(doc, start)
+    }
+    amount = u64(part.value)
+    // The seventh fractional digit decides whether to round up.
+    if digits == 7 { return micros + (amount + 5) / 10 }
+    for i in digits..6 { amount = amount * 10 }
+    return micros + amount
 }
 
 fn main() {
@@ -47,19 +58,35 @@ fn main() {
     result = json.numericRows(doc, "entries", 5, mut row, mut values)
     if result == 0 { fail("expected an entries array with unsigned token counters") }
     models = result - 1
+    totals = summarize(doc, values, models)
+    print("models " + text(models))
+    print("messages " + text(totals.messages))
+    print("tokens " + text(totals.tokens))
+    print("cost_usd " + decimal.usd(totals.cost))
+}
+
+struct Totals {
+    messages: u64
+    tokens: u64
+    cost: u64
+}
+
+fn summarize(doc: string, values: u64[], models: u64) -> Totals {
     messages = 0
     tokens = 0
     cost = 0
-    for i in 0..models {
-        at = i * 6
+    at = 0
+    end = models * 6
+    while at < end {
+        // Read counters after parsing the cost so they stay local to the additions.
+        start = values[at + 5]
+        if start == 0 { fail("missing entry cost") }
+        price = entryCost(doc, start)
         input = values[at]
         output = values[at + 1]
         cacheRead = values[at + 2]
         cacheWrite = values[at + 3]
         messageCount = values[at + 4]
-        start = values[at + 5]
-        if start == 0 { fail("missing entry cost") }
-        price = entryCost(doc, start)
         direct = input + output
         cached = cacheRead + cacheWrite
         count = direct + cached
@@ -73,9 +100,7 @@ fn main() {
         messages = nextMessages
         tokens = nextTokens
         cost = nextCost
+        at = at + 6
     }
-    print("models " + text(models))
-    print("messages " + text(messages))
-    print("tokens " + text(tokens))
-    print("cost_usd " + decimal.usd(cost))
+    return Totals(messages, tokens, cost)
 }

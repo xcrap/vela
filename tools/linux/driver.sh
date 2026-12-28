@@ -7,7 +7,7 @@ build=$root/.build
 src=$root/packages/vela/src
 driver=$build/vela-linux
 mkdir -p "$build"
-for source in "$src"/*.rs "$src"/*/*.rs "$src"/*.s "$src"/vela.h "$src"/runtime/*.vel "$root"/packages/vela-*/src/*.vel "$0"; do
+for source in "$src"/*.rs "$src"/*/*.rs "$src"/*.s "$src"/freestanding/*.s "$src"/vela.h "$src"/runtime/*.vel "$root"/packages/vela-http/pure/*.vel "$root"/packages/vela-*/src/*.vel "$0"; do
     if [ ! -x "$driver" ] || [ "$source" -nt "$driver" ]; then
         stage=$(mktemp -d "$build/linux.XXXXXXXX")
         trap 'rm -rf "$stage"' EXIT
@@ -36,14 +36,11 @@ case "${1-}" in
             path=$root/packages/vela/tests/$test.py
             if [ -f "$path" ]; then python3 "$path"; fi
         done
-        for suite in http client client_ops transfer server direct_ops content websocket ws_ops modern concurrent_ops interop; do
+        for suite in http client client_ops transfer server direct_ops content websocket ws_ops modern concurrent_ops interop host_client host_server https_proxy certificate_paths p384_sign cert_fetch ocsp early_data; do
             python3 "$root/packages/vela-http/tests/$suite.py"
         done
-        if command -v cargo >/dev/null || [ -n "${VELA_LINUX_HTTP_ARCHIVE:-}" ]; then
-            python3 "$root/packages/vela-web/concurrent/test_cli.py"
-        else
-            echo "Concurrent Web tests skipped. Install Cargo or supply VELA_LINUX_HTTP_ARCHIVE." >&2
-        fi
+        python3 "$root/packages/vela-http/tests/static_api.py"
+        python3 "$root/packages/vela-web/concurrent/test_cli.py"
         python3 "$root/packages/vela-web/native/test_http.py"
         "$root/vela" web test "$root/packages/vela-web/example" --native
         exec "$root/vela" web test "$root/packages/vela-web/example" --native --workers 4

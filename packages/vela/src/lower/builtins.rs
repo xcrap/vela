@@ -51,7 +51,8 @@ pub(super) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)>
         "jsonNumericRows" => ("vx_json_numeric_rows", &[Str, Str, U64, Dict, Words], U64),
         "jsonRows" => ("vx_json_rows", &[Str, Str, Dict, Words], U64),
         "jsonFields" => ("vx_json_fields", &[Str, U64, Bool, Bool, Dict], U64),
-        _ if name.starts_with("http.") => return super::http::signature(&name[5..]),
+        "scan.asBytes" => ("vx_blob_from_text", &[Str], Checked(Box::new(Blob))),
+        "scan.asText" => ("vx_blob_to_text", &[Bytes], Result),
         _ => return None,
     })
 }
@@ -64,9 +65,6 @@ impl Ctx<'_> {
         name: &str,
         args: &[(bool, Expr)],
     ) -> Res<Option<Option<(Ty, Val)>>> {
-        if matches!(name, "http.run" | "http.wsHandoff") {
-            return Ok(Some(Some(self.http_handler(p, name, args)?)));
-        }
         if name == "net.reactor" {
             return err(p, "reactor_owner", "assign net.reactor() to a fresh local");
         }
@@ -223,14 +221,7 @@ impl Ctx<'_> {
                 if matches!(ty, Ty::Bytes | Ty::Words) {
                     let write = match name {
                         "copyBytes" => index == 0,
-                        "http.compressNative" => index == 2,
                         "net.read"
-                        | "http.assetInfo"
-                        | "http.readAssetInto"
-                        | "http.metricSnapshot"
-                        | "http.fetchNative"
-                        | "http.readInto"
-                        | "http.waitInto"
                         | "hex.decode"
                         | "jsonEvents"
                         | "jsonNumericRows"
@@ -260,13 +251,6 @@ impl Ctx<'_> {
                     };
                     expect(e.0, ty.clone(), actual)?;
                     let (base, len) = self.buffer(e.0, id, write)?;
-                    if name == "http.compressNative" && index == 2 && words[1] == base {
-                        return err(
-                            e.0,
-                            "borrow_conflict",
-                            "compression needs two distinct buffers",
-                        );
-                    }
                     if name == "copyBytes" && index == 2 && words[0] == base {
                         return err(e.0, "borrow_conflict", "copyBytes needs two distinct buffers");
                     }
@@ -277,9 +261,6 @@ impl Ctx<'_> {
                     return err(e.0, "borrow_mode", "pass this argument by value");
                 }
                 words.push(self.value(e, ty.clone())?);
-            }
-            if name.starts_with("http.") {
-                self.http_policies(p, name, &mut words)?;
             }
             if name == "scan.little64" {
                 // Both targets support unaligned little-endian word loads.

@@ -1,0 +1,162 @@
+// Scan one token at the exact byte offset. Whitespace belongs to the caller
+// except inside a collection. A scalar may appear within 128 containers.
+fn portableScan(s: string, start: u64, depth: u64) -> u64 {
+    if depth > 128 || start >= s.len { return 0 }
+    c = s[start]
+    if c == '"' { return stringEnd(s, start) }
+    if c == 'n' { return wordEnd(s, start, "null") }
+    if c == 't' { return wordEnd(s, start, "true") }
+    if c == 'f' { return wordEnd(s, start, "false") }
+    object = c == '{'
+    if !object && c != '[' { return numberEnd(s, start) }
+    if depth == 128 { return 0 }
+    close = ']'
+    if object { close = '}' }
+    i = skip(s, start + 1)
+    if i < s.len && s[i] == close { return i + 1 }
+    while i < s.len {
+        if object {
+            key = stringEnd(s, i)
+            if key == 0 { return 0 }
+            colon = skip(s, key)
+            if colon >= s.len || s[colon] != ':' { return 0 }
+            i = skip(s, colon + 1)
+        }
+        end = portableScan(s, i, depth + 1)
+        if end == 0 { return 0 }
+        pos = skip(s, end)
+        if pos >= s.len { return 0 }
+        if s[pos] == close { return pos + 1 }
+        if s[pos] != ',' { return 0 }
+        i = skip(s, pos + 1)
+    }
+    return 0
+}
+
+// Size the UTF-8 output before allocating it. Match jsonQuote's lowercase
+// six-byte escapes for every control byte, including tab and newline.
+fn portableQuote(s: string) -> string {
+    if s.len > (0x7fffffffffffffff - 20) / 6 { fail("allocation failed") }
+    n = s.len + 2
+    for c in s {
+        if c < 32 { n = n + 5 }
+        else if c == '"' || c == '\\' { n = n + 1 }
+    }
+    hex = "0123456789abcdef"
+    out = heap(n)
+    out[0] = '"'
+    i = 1
+    for c in s {
+        if c < 32 {
+            out[i] = '\\'
+            out[i + 1] = 'u'
+            out[i + 2] = '0'
+            out[i + 3] = '0'
+            out[i + 4] = hex[c / 16]
+            out[i + 5] = hex[c % 16]
+            i = i + 6
+        } else {
+            if c == '"' || c == '\\' {
+                out[i] = '\\'
+                i = i + 1
+            }
+            out[i] = c
+            i = i + 1
+        }
+    }
+    out[i] = '"'
+    textResult = scan.asText(out)
+    if !textResult.ok { fail(textResult.error) }
+    return textResult.value
+}
+
+// Validate and measure in one pass. Each escape shortens the original
+// token, leaving ~0 available as a failure marker even for the empty string.
+fn portableSize(s: string) -> u64 {
+    if s.len < 2 { return ~0 }
+    size = 0
+    i = 1
+    while i < s.len - 1 {
+        c = s[i]
+        if c < 32 || c == '"' { return ~0 }
+        if c == '\\' {
+            end = escapedEnd(s, i + 1)
+            if end == 0 || end >= s.len { return ~0 }
+            if end == i + 12 {
+                size = size + 4
+            } else if end == i + 6 {
+                cp = unit(s, i + 2)
+                if cp >= 2048 { size = size + 3 }
+                else if cp >= 128 { size = size + 2 }
+                else { size = size + 1 }
+            } else {
+                size = size + 1
+            }
+            i = end
+        } else {
+            size = size + 1
+            i = i + 1
+        }
+    }
+    return size
+}
+
+fn portableScalar(mut out: u8[], i: u64, cp: u64) -> u64 {
+    if cp < 128 {
+        out[i] = cp
+        return i + 1
+    }
+    pos = i
+    if cp < 2048 {
+        out[pos] = 192 | (cp >> 6)
+    } else {
+        if cp < 65536 {
+            out[pos] = 224 | (cp >> 12)
+        } else {
+            out[pos] = 240 | (cp >> 18)
+            pos = pos + 1
+            out[pos] = 128 | ((cp >> 12) & 63)
+        }
+        pos = pos + 1
+        out[pos] = 128 | ((cp >> 6) & 63)
+    }
+    out[pos + 1] = 128 | (cp & 63)
+    return pos + 2
+}
+
+fn portableUnquote(s: string) -> Result {
+    if s.len < 2 || s[0] != '"' || s[s.len - 1] != '"' { return failure("expected a JSON string") }
+    n = portableSize(s)
+    if n == ~0 { return failure("invalid JSON escape or unsupported NUL") }
+    if n == s.len - 2 { return slice(s, 1, s.len - 1) }
+    out = heap(n)
+    i = 1
+    pos = 0
+    while i < s.len - 1 {
+        c = s[i]
+        i = i + 1
+        if c != '\\' {
+            out[pos] = c
+            pos = pos + 1
+        } else {
+            // escapedEnd has checked both code units of every pair.
+            code = s[i]
+            i = i + 1
+            if code == 'u' {
+                code = unit(s, i)
+                i = i + 4
+                if code >= 0xd800 && code <= 0xdbff {
+                    low = unit(s, i + 2)
+                    code = 65536 + ((code - 0xd800) << 10) + low - 0xdc00
+                    i = i + 6
+                }
+            } else if code == 'b' { code = 8 }
+            else if code == 'f' { code = 12 }
+            else if code == 'n' { code = 10 }
+            else if code == 'r' { code = 13 }
+            else if code == 't' { code = 9 }
+            pos = portableScalar(mut out, pos, code)
+        }
+    }
+    return scan.asText(out)
+}

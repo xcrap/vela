@@ -1,8 +1,7 @@
-@font-face{font-family:Geist;src:url(fonts/geist.woff2);font-weight:100 900;font-display:swap}
-@font-face{font-family:Plex;src:url(fonts/ibm-plex-mono.woff2);font-display:swap}
+@import url("fonts.css");
 :root{--accent:#ff581d;--link:#b03206;--ink:#141311;--line:#dedbd6;--mono:Plex,monospace;scroll-padding-top:115px}
 *{box-sizing:border-box}
-body{margin:0;color:var(--ink);background:#fffcf8;font:420 17px/1.65 Geist,Arial,sans-serif;letter-spacing:-.014em;-webkit-font-smoothing:antialiased}
+body{margin:0;color:var(--ink);background:#fffcf8;font:420 17px/1.65 var(--vela-sans);letter-spacing:-.01em;-webkit-font-smoothing:antialiased}
 a{color:inherit;text-decoration:none}
 button,select{cursor:pointer;color:inherit;font:inherit}
 :focus-visible{outline:2px solid currentColor;outline-offset:3px}
@@ -27,9 +26,9 @@ aside .source{margin-top:22px;border-top:1px solid var(--line);padding-top:18px;
 main{padding:50px 0 88px;min-width:0;overflow-wrap:anywhere}
 .eyebrow{display:flex;align-items:center;color:#383333;gap:4px;margin-bottom:24px}
 h1,h2,h3{font-weight:545;line-height:1.06;text-wrap:balance;margin:0}
-h1{font-size:clamp(48px,5.25vw,90px);letter-spacing:-.064em;margin-left:-.04em;margin-bottom:28px}
-h2{font-size:clamp(29px,2.45vw,46px);margin:1.6em 0 .58em;letter-spacing:-.044em}
-h3{font-size:24px;letter-spacing:-.04em;margin:28px 0 15px}
+h1{font-size:clamp(48px,5.25vw,90px);letter-spacing:var(--vela-display-tracking);margin-left:-.04em;margin-bottom:28px}
+h2{font-size:clamp(29px,2.45vw,46px);margin:1.6em 0 .58em;letter-spacing:var(--vela-display-tracking)}
+h3{font-size:24px;letter-spacing:var(--vela-display-tracking);margin:28px 0 15px}
 main p,main ul{margin:0 0 1.15em}
 main ul{padding-left:1.15em}
 main li{margin-bottom:13px}
@@ -39,7 +38,7 @@ main a:not(h2 a,.turn a){color:var(--link);text-decoration:underline;text-underl
 code{font:400 .88em/1.4 var(--mono);background:#f4ede6;padding:.08em .25em;border-radius:4px;letter-spacing:-.027em}
 .snippet{margin:24px 0;color:#fffbf6;background:#171615;border-radius:11px;overflow:hidden}
 .caption{margin:0;justify-content:space-between;padding:0 24px;color:#ccc6c0;border-bottom:1px solid #ffffff24;height:46px}
-.copyCode{background:transparent;border:0;padding:10px 0 10px 10px;font:500 14px Geist,sans-serif;letter-spacing:-.01em;color:white}
+.copyCode{background:transparent;border:0;padding:10px 0 10px 10px;font:500 14px var(--vela-sans);letter-spacing:-.01em;color:white}
 pre{margin:0;padding:22px 24px;overflow:auto;tab-size:4;line-height:1.5}
 pre:focus-visible,.table:focus-visible{outline-offset:-3px}
 pre code{font-size:15px;line-height:1.65;padding:0;background:transparent}

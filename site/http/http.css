@@ -1,9 +1,8 @@
-@font-face{font-family:Geist;src:url(../assets/fonts/geist.woff2);font-weight:100 900;font-display:swap}
-@font-face{font-family:Plex;src:url(../assets/fonts/ibm-plex-mono.woff2);font-display:swap}
+@import url("../assets/fonts.css");
 :root{--accent:#ff581d;--ink:#131210;--warm:#fffcf8;--line:#211c184a;--mono:Plex,monospace;--ease:cubic-bezier(.2,.72,.16,1)}
 *{box-sizing:border-box}
 body,h1,h2,h3,p,pre,ul{margin:0}
-body{background:var(--warm);color:var(--ink);font:440 16px/1.45 Geist,Arial,sans-serif;letter-spacing:-.02em;-webkit-font-smoothing:antialiased;font-feature-settings:"ss01"}
+body{background:var(--warm);color:var(--ink);font:440 16px/1.45 var(--vela-sans);letter-spacing:-.01em;-webkit-font-smoothing:antialiased}
 a,button,select{font:inherit;color:inherit;letter-spacing:inherit;cursor:pointer;touch-action:manipulation}
 a,button{display:inline-flex;align-items:center;justify-content:center;gap:.57em;text-decoration:none}
 button{border:none;background:none;padding:0}
@@ -30,8 +29,8 @@ code,pre{font-family:var(--mono)}
 .menu,.phone{display:none}
 .lead{display:grid;grid-template-columns:55% 45%;align-items:center}
 .intro{padding-bottom:1vw;z-index:1}
-h1,h2,h3{font-weight:535;line-height:1;letter-spacing:-.066em;margin-left:-.048em}
-h1{font-size:clamp(52px,min(7.25vw,13.7svh),158px);letter-spacing:-.072em;line-height:1.01}
+h1,h2,h3{font-weight:535;line-height:1;letter-spacing:var(--vela-display-tracking);margin-left:-.048em}
+h1{font-size:clamp(52px,min(7.25vw,13.7svh),158px);letter-spacing:var(--vela-display-tracking);line-height:1.01}
 h1 span{display:block;white-space:nowrap}
 .intro p,.panelLead>p:not(.minor),.explain p{max-width:37ch;font-size:clamp(18px,1.46vw,30px);letter-spacing:-.028em;line-height:1.42;text-wrap:pretty}
 .intro p{margin-top:clamp(24px,4.1svh,65px)}
@@ -63,7 +62,7 @@ h1 span{display:block;white-space:nowrap}
 .minor{font:400 12px/1.4 var(--mono);text-transform:uppercase;letter-spacing:.07em;margin-bottom:clamp(20px,2.2vw,48px)}
 .minor:before{content:'';width:1.12em;height:1.06em;background:repeating-linear-gradient(111deg,var(--accent) 0 2px,transparent 2px 4px);clip-path:polygon(25% 0,100% 0,75% 100%,0 100%);margin-right:.72em}
 h2{font-size:clamp(54px,6.3vw,134px)}
-h3{font-size:clamp(26px,2.2vw,52px);letter-spacing:-.044em}
+h3{font-size:clamp(26px,2.2vw,52px);letter-spacing:var(--vela-display-tracking)}
 .panelLead>p:not(.minor){margin:1.45em 0;max-width:33ch}
 .panelLead p a{display:inline;text-decoration:underline;text-underline-offset:3px}
 .switch{gap:8px;font-size:clamp(14px,1.06vw,22px);font-weight:520;flex-wrap:wrap}
@@ -84,7 +83,7 @@ select{max-width:75%;background:transparent;border-radius:0;border:0;padding:1em
 .status strong{color:#ae330b}
 #fields,#payload{font-size:clamp(13px,1.08vw,23px);line-height:1.6;overflow-wrap:anywhere;white-space:pre-wrap;min-height:4.8em;margin-top:1.12em}
 #payload{font-family:var(--mono);min-height:1.6em}
-#payload.empty{font-family:Geist,Arial,sans-serif;color:#5a554f}
+#payload.empty{font-family:var(--vela-sans);color:#5a554f}
 .textLink{font-size:clamp(15px,1.15vw,24px);font-weight:545;margin-top:1.7em;gap:.75em}
 .dark{color:var(--warm);background:#151412}
 #examples h2,#guides h2{font-size:min(6.08vw,129px);letter-spacing:-.032em}
@@ -103,7 +102,7 @@ select{max-width:75%;background:transparent;border-radius:0;border:0;padding:1em
 .enhanced .editor{grid-column:2;grid-row:1/5}
 .bar,.cmd{padding:.55em 1.6em;gap:1em}
 .bar{border-bottom:1px solid #ffffff30;justify-content:space-between}
-.bar .copy{font:500 1em Geist,Arial,sans-serif}
+.bar .copy{font:500 1em var(--vela-sans)}
 .bar svg{width:1.25em}
 .editor pre{overflow:auto;min-height:24em;padding:2em 1.6em;line-height:1.68;tab-size:4;white-space:pre-wrap;overflow-wrap:anywhere}
 .editor pre:focus-visible{outline-offset:-3px}
@@ -114,7 +113,7 @@ select{max-width:75%;background:transparent;border-radius:0;border:0;padding:1em
 #guides ul{list-style:none;padding:0}
 #guides li{border-top:1px solid var(--line)}
 #guides li:last-child{border-bottom:1px solid var(--line)}
-#guides li a{display:grid;grid-template-columns:1fr 1fr auto;align-items:center;gap:3%;padding:1em 0;width:100%;font-size:clamp(19px,1.6vw,35px);font-weight:530;letter-spacing:-.04em}
+#guides li a{display:grid;grid-template-columns:1fr 1fr auto;align-items:center;gap:3%;padding:1em 0;width:100%;font-size:clamp(19px,1.6vw,35px);font-weight:530;letter-spacing:var(--vela-display-tracking)}
 #guides li small{font-size:clamp(14px,1vw,22px);font-weight:435;letter-spacing:-.02em;color:#59534e}
 .wordmark{gap:min(3vw,64px);justify-content:space-between;padding-block:6vw}
 .wordmark a{width:50%}

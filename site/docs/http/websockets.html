@@ -143,12 +143,13 @@
 }</code></pre></div>
 <p>Start the server in the first terminal.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run echo.vel</code></pre></div>
-<p><code>http.wsUpgrade(req, timeoutMs)</code> requires an HTTP/1.1 GET with valid handshake fields and no body. The <a href="./server.html">direct listener</a> also rejects buffered follow-up data. If handshake validation fails, you can still send an HTTP error. On success the socket ID replaces the request ID. Closing the direct listener leaves upgraded sockets open.</p>
+<p><code>http.wsUpgrade(req, timeoutMs)</code> requires an HTTP/1.1 GET with valid handshake fields and no body. The <a href="./server.html">direct listener</a> preserves bytes already read after the handshake for the first frame. If handshake validation fails, you can still send an HTTP error. On success the socket ID replaces the request ID. Closing the direct listener leaves upgraded sockets open.</p>
 <h2 id="send-text-and-bytes"><a href="#send-text-and-bytes">Send text and bytes</a></h2>
 <p>Save this client as <code>client.vel</code>. It sends a ping, a text message and three bytes, including a zero byte that a Vela string cannot contain.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
 
 <span class="keyword">fn</span> main() {
+    <span class="keyword">if</span> arg(<span class="number">2</span>) != <span class="string">&quot;&quot;</span> { http.defaultTrust(arg(<span class="number">2</span>))? }
     socket = http.wsConnect(arg(<span class="number">1</span>), <span class="string">&quot;&quot;</span>, <span class="number">5000</span>)?
     http.wsPing(socket, <span class="string">&quot;hello&quot;</span>)?
     http.wsSend(socket, <span class="string">&quot;São Miguel 🌊&quot;</span>)?
@@ -165,7 +166,14 @@
 }</code></pre></div>
 <p>Run it in a second terminal. The client prints <code>São Miguel 🌊</code>, <code>3 bytes</code> and <code>255</code> on separate lines.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run client.vel -- ws://127.0.0.1:8080/echo</code></pre></div>
-<p><code>http.wsConnect(url, headers, timeoutMs)</code> accepts <code>ws://</code> and <code>wss://</code> URLs. Percent-encode the path and query. URL credentials and fragments are rejected. The client connects directly without proxy discovery or redirects. For WSS, system libcurl verifies the certificate and hostname.</p>
+<p><code>http.wsConnect(url, headers, timeoutMs)</code> accepts <code>ws://</code> and <code>wss://</code> URLs. Percent-encode the path and query. URL credentials and fragments are rejected. The client connects directly without proxy discovery or redirects.</p>
+<p>WSS uses TLS 1.3 and verifies the server name, certificate dates and chain.
+Vela reads a system CA bundle by default. To trust a private CA or exact
+leaf, call <code>http.defaultTrust(path)?</code> before connecting. A bundle can hold
+up to 512 certificates in 1 MiB. Vela verifies Ed25519, P-256, P-384 and RSA keys.
+WSS shares the HTTP <a href="./client.html#certificate-status">certificate download and revocation policy</a>.
+Use <code>http.defaultTrust("")?</code> to disable default trust or
+<code>http.systemTrust()?</code> to reload the system bundle.</p>
 <p>Use <code>&quot;&quot;</code> for no extra headers. The <a href="./client.html">HTTP client helpers</a> <code>http.addHeader</code>, <code>http.basic</code> and <code>http.bearer</code> build a header list. Send credentials only to a trusted WSS endpoint. Vela manages Host, connection, framing and handshake fields.</p>
 <h2 id="serve-over-tls"><a href="#serve-over-tls">Serve over TLS</a></h2>
 <p>Save <code>secure.vel</code> beside <code>echo.vel</code>. The <a href="./concurrent.html">concurrent server</a> calls the same handler for each request. This example keeps one worker occupied until the exchange ends. For longer sessions, <a href="#hand-off-a-long-lived-connection">hand off the socket</a> before the HTTP handler returns.</p>
@@ -176,9 +184,9 @@
     server = http.listenTls(<span class="string">&quot;&quot;</span>, <span class="number">18443</span>, arg(<span class="number">1</span>), arg(<span class="number">2</span>))?
     http.run(server, <span class="number">4</span>, <span class="number">0</span>, echo.handle)?
 }</code></pre></div>
-<p>The first build uses Cargo for the native transport. Supply a PEM certificate chain for localhost and its matching unencrypted PEM key. Keep the key outside the repository. The client must trust the issuing CA. Run the server and client in separate terminals.</p>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run secure.vel -- /path/to/chain.pem /path/to/key.pem
-./vela run client.vel -- wss://localhost:18443/echo</code></pre></div>
+<p>Supply a P-256, Ed25519 or RSA leaf certificate for <code>localhost</code> and its matching unencrypted PKCS#8 private key. Keep the key outside the repository. Pass the issuing CA certificate to the client as its second argument. Run the server and client in separate terminals.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run secure.vel -- /path/to/leaf.pem /path/to/key.pem
+./vela run client.vel -- wss://localhost:18443/echo /path/to/ca.pem</code></pre></div>
 <p>For browser clients, replace the example's Origin check with an exact allowlist. Check the requested host, route and credentials before upgrading. Other local processes can reach a loopback listener. WebSocket upgrades use HTTP/1.1. Extended CONNECT over HTTP/2 or HTTP/3 is unavailable.</p>
 <h2 id="negotiate-a-protocol-and-compression"><a href="#negotiate-a-protocol-and-compression">Negotiate a protocol and compression</a></h2>
 <p><code>http.wsOptions()</code> returns <code>http.WsOptions</code> with empty headers and protocols,
@@ -187,6 +195,7 @@ that supports at least one of the requested subprotocols.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
 
 <span class="keyword">fn</span> main() {
+    <span class="keyword">if</span> arg(<span class="number">2</span>) != <span class="string">&quot;&quot;</span> { http.defaultTrust(arg(<span class="number">2</span>))? }
     options = http.wsOptions()
     options.timeoutMs = <span class="number">10000</span>
     options.protocols = <span class="string">&quot;chat.v2, chat.v1&quot;</span>
@@ -211,9 +220,8 @@ Both ends can fall back to uncompressed messages. <code>wsCompressed</code> retu
 <code>&quot;1&quot;</code> when negotiated and <code>&quot;0&quot;</code> otherwise. The client requires the server
 to reset compression history between messages. The server requests the
 same of its clients. Only the full-window, stateless profile is supported.</li>
-<li>Compression needs zlib headers at build time and the system zlib library
-at runtime. Enabling it when unavailable returns an error. Leave it off
-for messages combining secrets with untrusted input.</li>
+<li>Vela implements DEFLATE and inflation directly. Compression is
+  optional. Leave it off for messages combining secrets with untrusted input.</li>
 </ul>
 <h2 id="read-and-close"><a href="#read-and-close">Read and close</a></h2>
 <ul>
@@ -238,7 +246,7 @@ returns an error containing the close code when present.</li>
 data and skipping the close handshake.</li>
 </ul>
 <h2 id="poll-several-sockets"><a href="#poll-several-sockets">Poll several sockets</a></h2>
-<p>Use these operations to share a thread across established sockets. A waiting
+<p>Use these operations to drive several sockets from one process. A waiting
 period of zero makes one bounded pass through immediately available I/O.
 Positive waits allow up to 300000 ms. Partial frames survive between calls.</p>
 <ul>
@@ -271,8 +279,8 @@ incoming upgrade requests between calls.</p>
 }</code></pre></div>
 <h2 id="hand-off-a-long-lived-connection"><a href="#hand-off-a-long-lived-connection">Hand off a long-lived connection</a></h2>
 <p>After an upgrade inside <a href="concurrent.html"><code>http.run</code></a>, <code>http.wsHandoff(id, message)</code>
-transfers the socket to the listener's shared WebSocket thread. The HTTP
-worker can then handle another request. A successful handoff invalidates
+starts a separate callback process for that socket. Return from the HTTP
+handler to free its worker slot. A successful handoff invalidates
 the original ID. A failed handoff leaves the socket with the worker.
 Hand off before reading and with no pending writes. Direct listeners and
 outgoing clients use the polling API above.</p>
@@ -303,38 +311,40 @@ with a single HTTP worker. Supply the certificate and key paths as arguments.</p
 }</code></pre></div>
 <ul>
 <li>The callback must be a named <code>fn message(socket: string) -&gt; Result</code>.
-It receives the new ID for one complete message. Read once with
+It receives the socket ID once per complete message. Read once with
 <code>wsRead</code> or <code>wsReadBlob</code>. Returning an error or leaving the message
 unread drops that socket. Peer disconnects require no callback.</li>
 <li>Send a reply with <code>wsQueue</code> or <code>wsQueueBytes</code>. The next callback for that
 socket waits for its output to drain. <code>wsClose</code> schedules an orderly
 close after any queued reply, bounded by the socket's timeout.
 <code>wsAbort</code> closes immediately.</li>
-<li>Callbacks run serially. Avoid blocking work. Blocking WebSocket sends,
-pings, waits and connections are rejected. <code>wsPoll(id, 0)</code> checks the
-current message and <code>wsFlush(id, 0)</code> can advance a pending write.
-Other sockets' IDs are inaccessible.</li>
-<li>Up to 1024 handed-off sockets, including pending transfers, share one
-thread per running listener. The listener's connection limit still applies.
-Shutting down the listener releases these sockets.</li>
+<li>Callbacks run serially on one socket. Different sockets run independently.
+  Keep callbacks brief. Blocking sends, pings and positive waits in
+  <code>wsPoll</code> and <code>wsFlush</code> are rejected on the callback socket.
+  <code>wsPoll(id, 0)</code> checks the current message and <code>wsFlush(id, 0)</code>
+  can advance a pending write.</li>
+<li>Each handed-off socket still occupies one connection slot. Secure
+  connections also use a TLS relay process. Listener shutdown closes
+  the control channel and the callback loop exits when it next polls.</li>
 </ul>
 <h2 id="limits-and-recovery"><a href="#limits-and-recovery">Limits and recovery</a></h2>
-<p>Opening a connection, upgrading and using the synchronous operations can
-block for up to the configured timeout of 1–300000 ms.
-Partial reads, fragments and control frames share that deadline. Transport
+<p>The upgrade and synchronous operations use a timeout of 1–300000 ms.
+Partial reads, fragments and control frames share the operation deadline.
+A WSS connection also has a separate 15-second TLS handshake deadline. Transport
 errors, blocking timeouts and malformed frames invalidate the ID. A poll
 or flush returning <code>&quot;0&quot;</code> leaves it open. An invalid local send argument
 leaves a live socket available to retry.</p>
 <p><code>http.wsPoll</code>, <code>http.wsFlush</code> and <code>http.wsWaitAny</code> accept waits of 0–300000 ms. Vela checks this range before looking up a socket ID, so an invalid wait takes precedence over a stale ID.</p>
-<p>Each caller has up to 1024 WebSockets and 64 MiB of shared payload buffer
-capacity, subject to OS limits. Messages may use up to 4096 fragments
+<p>WebSockets share a table of 4096 handles per process with other HTTP
+resources. File descriptor, process and memory limits can reduce capacity.
+Messages may use up to 4096 fragments
 and 16 MiB of payload, enforced on both wire and decompressed data before
 base64 encoding. Compression runs synchronously. Inbound text containing NUL
 is unsupported. Send arbitrary bytes as binary. There is no automatic
 reconnect. Outside handoff, the caller drives all socket progress.</p>
 <p>Run both loopback suites from the repository root. TLS checks generate
-temporary certificates with OpenSSL. The handoff test needs the optional
-native transport.</p>
+temporary certificates with OpenSSL. The WebSocket client, server,
+compression and TLS code are part of the Vela HTTP package.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">python3 packages/vela-http/tests/websocket.py
 python3 packages/vela-http/tests/ws_ops.py</code></pre></div>
 

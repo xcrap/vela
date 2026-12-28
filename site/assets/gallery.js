@@ -106,12 +106,12 @@
    c.fillStyle=ink;c.textBaseline='middle';
    c.font='400 '+(portrait?.047:.027)*w+'px Plex,monospace';
    c.fillText(file.name,padX,header*.51);
-   c.textAlign='right';c.font='500 '+(portrait?.066:.044)*w+'px Geist,sans-serif';
+   c.textAlign='right';c.font='500 '+(portrait?.066:.044)*w+'px "Waka Sans",Arial,sans-serif';
    c.fillText('↗',w-padX,header*.51);
    c.globalAlpha=.32;c.fillRect(padX,header,w-2*padX,2);c.fillRect(padX,h-header,w-2*padX,2);c.globalAlpha=1;
-   c.font='510 '+(portrait?.048:.028)*w+'px Geist,sans-serif';
+   c.font='510 '+(portrait?.048:.028)*w+'px "Waka Sans",Arial,sans-serif';
    c.fillText(file.title,w-padX,h-header*.49);
-   c.textAlign='left';c.font='530 '+Math.min(header*.68,(portrait?.102:.056)*w)+'px Geist,sans-serif';
+   c.textAlign='left';c.font='530 '+Math.min(header*.68,(portrait?.102:.056)*w)+'px "Waka Sans",Arial,sans-serif';
    c.fillText(pad(index+1),padX,h-header*.5);
    const lines=file.code.replace(/^\/\/.*\n/,'').split('\n').slice(0,11);
    const leading=Math.min(size*1.56,(h-2.42*header)/lines.length);

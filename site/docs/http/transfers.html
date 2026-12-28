@@ -163,7 +163,7 @@ printf 'Pico\000Azores\n' &gt; &quot;$work/sample.bin&quot;</code></pre></div>
 <p>The example prints <code>200</code>. It uses <code>sendBinary</code> because the echo includes file bytes. For an endpoint that returns JSON, use <code>http.send(q)</code> and read the text in <code>reply.body</code>.</p>
 <ul>
 <li>Build the part description locally. Anyone who controls it can choose which local files to send. Pass external text as the value of <code>http.field</code>. Values may contain newlines.</li>
-<li>Choose nonempty field names and filenames without control characters, double quotes, or backslashes. Supply a media type without parameters. Let libcurl set the multipart Content-Type and boundary.</li>
+<li>Choose nonempty field names and filenames without control characters, double quotes, or backslashes. Supply a media type without parameters. Let Vela set the multipart Content-Type and boundary.</li>
 <li>A request allows 64 parts. Names and media types each allow 255 bytes. Text, paths, and framing in the part description together allow 16 MiB. The combined upload file limit is 1 GiB per attempt.</li>
 </ul>
 <h2 id="send-and-receive-bytes"><a href="#send-and-receive-bytes">Send and receive bytes</a></h2>
@@ -349,8 +349,7 @@ A file download rejects an unsolicited 206.</li>
 </ul>
 <h2 id="select-a-protocol-proxy-and-tls-identity"><a href="#select-a-protocol-proxy-and-tls-identity">Select a protocol, proxy and TLS identity</a></h2>
 <p>Compose these settings on <code>q.options</code> after choosing timeouts. Omit settings
-to keep libcurl's defaults. <code>http.supportsVersion(name)</code> checks the linked
-libcurl. A separate command-line curl may support different protocols.</p>
+for the default HTTP/1.1 behavior. <code>http.supportsVersion(name)</code> checks which protocol names Vela accepts.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
 
 <span class="keyword">fn</span> main() {
@@ -365,9 +364,15 @@ libcurl. A separate command-line curl may support different protocols.</p>
 }</code></pre></div>
 <p>This example expects an HTTPS URL, a CA bundle, a client certificate and
 its matching private key. Use trusted PEM files and an unencrypted key.
-Pass <code>trust</code> only for a custom CA and <code>identity</code> only for client authentication.
-Certificates and hostnames are always verified. Custom TLS settings require
-HTTPS and use a fresh connection with TLS session caching disabled. The
+By default Vela builds the server's certificate chain using the system
+CA bundle and the intermediates supplied by the peer. Use <code>trust</code> or
+<code>http.defaultTrust(path)?</code> to replace the roots with your own trusted CAs
+or an exact leaf. Use <code>identity</code> for client authentication. The identity
+file should include the leaf followed by any intermediate certificates.
+Set the <a href="./client.html#certificate-status">certificate policy</a> before submitting a transfer.
+HTTPS verifies the certificate and hostname on a full handshake. An HTTPS
+proxy uses the same trust bundle but verifies its own hostname separately.
+Client identities are sent only to authenticated HTTPS origins. The
 cookie session binds to its first trust and identity files, including the
 default configuration. Use a separate session when changing identity, or
 finish its jobs and call <code>http.clearCookies</code> before reusing it.</p>
@@ -376,7 +381,7 @@ finish its jobs and call <code>http.clearCookies</code> before reusing it.</p>
 <code>&quot;HTTP/3&quot;</code>. A mismatch fails the transfer. With no version selected,
 <code>http.responseVersion(raw)</code> still reports the negotiated protocol,
 including HTTP/1.0 where applicable. Cleartext HTTP/2 uses prior knowledge.
-HTTP/3 requires direct HTTPS and libcurl with HTTP/3-only support.</li>
+HTTP/3 requires direct HTTPS and UDP connectivity.</li>
 <li><code>http.proxy(options, url, tunnel)?</code> uses an explicit HTTP or HTTPS proxy
 even for loopback. Supply only its scheme, host and optional port.
 Credentials in the URL are rejected. Set <code>tunnel</code> to <code>true</code> for CONNECT
@@ -384,28 +389,18 @@ even to a plaintext origin. HTTPS origins already use a tunnel. CONNECT
 response fields stay separate from the origin's headers. An empty proxy
 URL with <code>false</code> disables proxies for the request.</li>
 </ul>
-<h2 id="enable-http3-for-a-macos-client"><a href="#enable-http3-for-a-macos-client">Enable HTTP/3 for a macOS client</a></h2>
-<p>Run <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/examples/protocol.vel">protocol.vel</a> without arguments to print whether
-the linked client supports HTTP/3. On Apple Silicon the system libcurl may
-lack QUIC. If Homebrew curl is installed, use the explicit
-<a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/examples/homebrew-curl.link">link manifest</a> to select its library.
-Review the path before using a native manifest. The ordinary build continues
-to use the system library.</p>
+<h2 id="enable-http3-for-a-macos-client"><a href="#enable-http3-for-a-macos-client">Use HTTP/3</a></h2>
+<p>Run <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/examples/protocol.vel">protocol.vel</a> without arguments to check HTTP/3 support. To send a GET to the example server, supply its URL, the protocol and a trusted certificate file.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run packages/vela-http/examples/protocol.vel
-./vela run packages/vela-http/examples/protocol.vel --native packages/vela-http/examples/homebrew-curl.link</code></pre></div>
-<p>Append <code>-- URL HTTP/3</code> to either command for a GET with an exact protocol.
-For a private CA, supply the PEM file as a third argument after the version.
-The example prints the negotiated version, response status and text body.</p>
-<p>Run the loopback tests from the repository root. The TLS and QUIC checks
-use OpenSSL and Cargo or a prebuilt Linux transport. They exercise this same
-example against a Vela listener. The HTTP/3 client test skips if the linked
-libcurl lacks HTTP/3.</p>
+./vela run packages/vela-http/examples/protocol.vel -- https://localhost:18443/ HTTP/3 /path/to/ca.pem</code></pre></div>
+<p>The example prints the negotiated version, response status and text body. Run the transfer and worker tests from the repository root.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">python3 packages/vela-http/tests/transfer.py
-python3 packages/vela-http/tests/client_ops.py</code></pre></div>
+python3 packages/vela-http/tests/client_ops.py
+python3 packages/vela-http/tests/host_client.py</code></pre></div>
 <h2 id="check-interoperability-under-concurrent-requests"><a href="#check-interoperability-under-concurrent-requests">Check interoperability under concurrent requests</a></h2>
 <p>The loopback suite uses curl and a temporary CA to check the protocol on
 both ends, binary downloads, conditional GET and HEAD, and single byte ranges
-over HTTP/1.1, HTTP/2 and HTTP/3. It needs Cargo, OpenSSL and curl with TLS
+over HTTP/1.1, HTTP/2 and HTTP/3. It needs OpenSSL and curl with TLS
 and HTTP/2. Testing HTTP/3 requires curl with HTTP/3. To verify multiplexing,
 two handlers must enter together to open a pipe, and all four requests must
 share one client port. When available, <code>--parallel-max-host</code> limits curl
@@ -427,7 +422,7 @@ The checks assert response contents and status codes without measuring speed.</p
 <a href="#download-and-replace-a-file-safely">Download and replace a file safely</a>
 <a href="#resume-a-download-with-a-strong-etag">Resume a download with a strong ETag</a>
 <a href="#select-a-protocol-proxy-and-tls-identity">Select a protocol, proxy and TLS identity</a>
-<a href="#enable-http3-for-a-macos-client">Enable HTTP/3 for a macOS client</a>
+<a href="#enable-http3-for-a-macos-client">Use HTTP/3</a>
 <a href="#check-interoperability-under-concurrent-requests">Check interoperability under concurrent requests</a>
 <a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-http/TRANSFERS.md">View on GitHub ↗</a></aside>
 </div></body></html>

@@ -3,16 +3,16 @@
 .signal .lab>.minor{margin-bottom:2vw}
 .worktop,.suiteTop,.baseline,.labCaption,.suiteSummary,.plotKey{display:flex;align-items:center;justify-content:space-between}
 .worktop{margin:0 0 3.2vw;gap:15px}
-.signal .lab h2,.signal .measures h2{font-size:clamp(52px,6.42vw,152px);line-height:1;letter-spacing:-.062em}
+.signal .lab h2,.signal .measures h2{font-size:clamp(52px,6.42vw,152px);line-height:1;letter-spacing:var(--vela-display-tracking)}
 .signal .choices{margin:0;gap:0;position:relative;display:flex;align-items:center;padding:4px;border-radius:200px;background:#232322;border:1px solid #ffffff12}
-.signal .choices button{color:#c3c0bd;letter-spacing:-.02em;border:0;background:transparent;font:510 clamp(14px,1.05vw,23px)/1.2 Geist,sans-serif;transition:background .22s,color .22s;padding:.81em 1.28em}
+.signal .choices button{color:#c3c0bd;letter-spacing:-.02em;border:0;background:transparent;font:510 clamp(14px,1.05vw,23px)/1.2 var(--vela-sans);transition:background .22s,color .22s;padding:.81em 1.28em}
 .signal .choices button[aria-pressed=true]{background:#fff;color:#161615}
 .signal .lab .codepanel{--panel:#1a1a1a;display:grid;grid-template-columns:52% 48%;border-radius:1vw;background:var(--panel);box-shadow:none;border:1px solid #ffffff2b}
 .signal .pane{display:grid;grid-template-rows:auto 1fr;min-width:0}
 .signal .source{background:#1b1b1a}
 .signal .pane.result{border:none;border-left:var(--divider);background:#151514}
 .signal .lab .tools,.signal .lab .capture{padding:0 2vw;border-color:#ffffff20;height:clamp(54px,4.35vw,94px);gap:1.55vw;font-size:clamp(13px,1.015vw,22px)}
-.signal .lab .tools{font-family:Geist,Arial,sans-serif;font-weight:485;color:#b1b1af}
+.signal .lab .tools{font-family:var(--vela-sans);font-weight:485;color:#b1b1af}
 .fileicon{width:1.06em;color:var(--accent);margin-right:calc(.58em - 1.55vw)}
 .fileicon svg{width:100%;height:auto}
 #mainfile{font:400 1em var(--mono);letter-spacing:-.04em;color:white}
@@ -45,16 +45,16 @@
 .signal .string{color:#ffb784}
 .byteMap,.moveSeq,.sequence{display:flex;gap:.45vw;width:100%;align-items:stretch}
 .byteMap button,.moveSeq button{border:1px solid #ffffff25;background:#222220;border-radius:.5vw;flex:1;display:grid;grid-template-rows:auto auto auto;gap:1vw;color:#f5f5f3;min-width:0;padding:1.16vw .25vw;transition:border-color .16s,opacity .18s,background .22s}
-.byteMap b,.moveSeq b{font-size:clamp(28px,3.8vw,95px);font-weight:475;line-height:1;letter-spacing:-.07em}
+.byteMap b,.moveSeq b{font-size:clamp(28px,3.8vw,95px);font-weight:475;line-height:1;letter-spacing:var(--vela-display-tracking)}
 .byteMap button.digit,.moveSeq button:last-child{background:var(--accent);color:#110f0d;border-color:var(--accent)}
 .byteMap small,.moveSeq small,.moveSeq span,#traceNote{font:400 clamp(12px,.95vw,23px)/1.35 var(--mono);letter-spacing:-.025em}
 .byteMap button span{width:3.55vw;display:grid;gap:2px;grid-template-columns:repeat(4,1fr);justify-self:center}
 .byteMap i{aspect-ratio:1;border:1px solid;border-radius:1px;opacity:.34}
 .byteMap .bit1{background:currentColor;opacity:1}
 .byteMap .now,.moveSeq .now{outline:1px solid #fff;outline-offset:3px}
-#traceNote{font-family:Geist,Arial,sans-serif;text-align:center;margin-top:1.6vw;font-size:clamp(14px,1.12vw,24px);color:#e1dfdb;font-weight:480}
+#traceNote{font-family:var(--vela-sans);text-align:center;margin-top:1.6vw;font-size:clamp(14px,1.12vw,24px);color:#e1dfdb;font-weight:480}
 #tracePreview .faint{opacity:.42}
-.bigHello{display:flex;justify-content:center;font-size:clamp(32px,5.25vw,120px);white-space:pre;line-height:1.5;letter-spacing:-.07em}
+.bigHello{display:flex;justify-content:center;font-size:clamp(32px,5.25vw,120px);white-space:pre;line-height:1.5;letter-spacing:var(--vela-display-tracking)}
 .bigHello b{font-weight:510;animation:titleIn .6s var(--ease) both}
 .bigHello b:nth-child(n+8){color:var(--accent)}
 .sequence{height:12vw;gap:2px;align-items:stretch;border-bottom:1px solid #ffffff60;padding-bottom:2px}
@@ -75,12 +75,14 @@
 .dialMini i:before{content:'';position:absolute;inset:0 0 59%;background:var(--ink)}
 .dialMini .led:before{background:white}
 .suiteSummary p{font-size:clamp(16px,1.31vw,30px);max-width:23ch;line-height:1.35;letter-spacing:-.03em;font-weight:470}
-.suiteSummary p b{font-weight:655;white-space:nowrap;letter-spacing:-.04em}
+.suiteSummary p b{font-weight:655;white-space:nowrap;letter-spacing:var(--vela-display-tracking)}
 .suiteTop{gap:3vw;padding-bottom:3.3vw}
+.signal .snapshot-link{margin:0 0 1.5em;font-size:clamp(16px,1.14vw,22px)}
+.signal .snapshot-link a{text-decoration:underline;text-underline-offset:.2em}
 .signal .baseline{border-top:1px solid #13131099;padding-top:1.53vw;gap:14px}
 .baseline label{display:flex;align-items:center;gap:.45em;font-size:clamp(18px,1.55vw,34px);font-weight:450;letter-spacing:-.028em}
 .compare{display:inline-flex;position:relative}
-.compare select{background:transparent;color:inherit;appearance:none;border:0;border-bottom:1px solid;padding:0 1.12em 0 0;letter-spacing:-.035em;font:550 1em Geist,sans-serif;cursor:pointer;border-radius:0;field-sizing:content}
+.compare select{background:transparent;color:inherit;appearance:none;border:0;border-bottom:1px solid;padding:0 1.12em 0 0;letter-spacing:-.035em;font:550 1em var(--vela-sans);cursor:pointer;border-radius:0;field-sizing:content}
 .compare svg{position:absolute;right:0;pointer-events:none;top:50%;transform:translateY(-50%)}
 .signal .measures .instruments{display:grid;grid-template-columns:3.5em 1fr;gap:1.35em;padding:0;margin:clamp(52px,4.4vw,86px) 0 42px;font:400 clamp(11px,.88vw,19px)/1 var(--mono);letter-spacing:-.04em}
 .spectrum,.axis{height:clamp(216px,28svh,430px);position:relative;min-width:0}
@@ -123,7 +125,7 @@
 .signal .focusPlot .step button{width:clamp(36px,2.9vw,66px);height:auto;aspect-ratio:1}
 .readBars{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2.15vw}
 .readBar>span{display:block;font-size:clamp(15px,1.2vw,26px);letter-spacing:-.03em;font-weight:530}
-.readBar>strong{display:block;font-weight:525;font-size:clamp(18px,2.62vw,75px);letter-spacing:-.041em;line-height:1.2;white-space:nowrap;margin:.15em 0 .45em}
+.readBar>strong{display:block;font-weight:525;font-size:clamp(18px,2.62vw,75px);letter-spacing:var(--vela-display-tracking);line-height:1.2;white-space:nowrap;margin:.15em 0 .45em}
 .timing{position:relative;overflow:hidden;font-variant-numeric:tabular-nums}
 .timing .timeFace,.timing .lastTime{display:block;white-space:nowrap}
 .timing .lastTime{position:absolute;inset:0;pointer-events:none;opacity:0}

@@ -124,7 +124,7 @@ data: connected
 <h2 id="serve-a-file"><a href="#serve-a-file">Serve a file</a></h2>
 <p>Pass a trusted local path to <code>http.serveFile(req, path, media)?</code>. For
 example, map a fixed route to a known file. Never append a request target
-directly to a filesystem path. The file adapter accepts regular files
+directly to a filesystem path. Vela opens regular files
 and rejects a final symlink. Directories in the path must be trusted.
 Publish updates by replacing the file atomically. An open file descriptor
 survives replacement, but in-place edits can change its contents during a read.</p>
@@ -152,7 +152,7 @@ response has already started.</li>
 HEAD response, <code>http.headLength(req, status, headers, byteCount)?</code> sets
 the length without allocating a body.</p>
 <p>For custom reads, open a trusted path with <code>file = http.openAsset(path)?</code>.
-<code>n = http.readAssetInto(file, offset, mut data)?</code> fills up to <code>data.len</code> bytes and returns zero at the original end of the file. Only the first <code>n</code> bytes belong to this read. An offset past the end or an unexpected short read fails. Close the handle with <code>http.closeAsset(file)</code> even on error. Use a mutable buffer of 1 byte to 16 MiB and discard its contents after a failed read.</p>
+<code>n = http.readAssetInto(file, offset, mut data)?</code> fills up to <code>data.len</code> bytes and returns zero at the original end of the file. Only the first <code>n</code> bytes belong to this read. An offset past the end or an unexpected short read fails. Close the handle with <code>http.closeAsset(file)</code> even on error. Use a mutable buffer of 1 byte to 16 MiB and discard its contents after a failed read. A process can hold up to 16 open HTTP assets.</p>
 <h2 id="choose-a-content-encoding"><a href="#choose-a-content-encoding">Choose a content encoding</a></h2>
 <p>Use <code>http.respondCompressed(req, status, headers, text)?</code> or
 <code>http.respondCompressedBytes(req, status, headers, data)?</code> for a complete
@@ -161,22 +161,20 @@ Leave streaming, partial and bodyless replies uncompressed. Both input and
 encoded output must fit the 16 MiB buffered limit. Avoid compressing secrets
 together with user-controlled content.</p>
 <p><a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/src/encoding.vel">Negotiation</a> uses Accept-Encoding weights, wildcards,
-explicit exclusions and installed encoders. Equal weights favor Zstandard,
+explicit exclusions and the three built-in Vela encoders. Equal weights favor Zstandard,
 then Brotli, then gzip. An absent field selects identity. Replies vary on
 Accept-Encoding. If every available representation is excluded the client
 receives 406. Compression changes a strong ETag such as <code>"v1"</code> to <code>W/"v1"</code>. Identity replies keep the original tag.</p>
 <ul>
 <li><code>http.selectEncoding(offer)?</code> chooses a coding. <code>http.hasCodec(name)</code>
-tests runtime availability. <code>http.compressBytes(name, data)?</code> returns a Blob.
+checks whether Vela recognizes a coding. <code>http.compressBytes(name, data)?</code> returns a Blob.
 Use <code>&quot;gzip&quot;</code>, <code>&quot;br&quot;</code> or <code>&quot;zstd&quot;</code> for an encoder.</li>
 <li><code>n = http.compressInto(name, data, mut output)?</code> writes into a separate reusable buffer of 1 byte to 16 MiB. Keep the first <code>n</code> bytes or copy them with <code>snapshot(output, 0, n)?</code>. A buffer that is too small returns an error and may contain partial output.</li>
 <li><code>http.textBytes(value)?</code> converts a string to a Blob.
 <code>http.bytesText(data)?</code> requires NUL-free UTF-8.</li>
-<li>Gzip requires zlib headers when building the runtime and a system zlib
-at execution. On Debian install <code>zlib1g-dev</code> for the headers. Brotli
-and Zstandard load from <code>libbrotlienc.so.1</code> and <code>libzstd.so.1</code> on Linux
-or the Homebrew <code>brotli</code> and <code>zstd</code> prefixes under <code>/opt/homebrew</code> on macOS.
-Missing encoders are left out of negotiation.</li>
+<li>Vela implements gzip, Brotli and Zstandard directly. All three are
+  available in the same build. Compression runs synchronously. An input
+  near the size limit can expand beyond the available output buffer.</li>
 </ul>
 <h2 id="server-sent-events"><a href="#server-sent-events">Server-sent events</a></h2>
 <p>Call <code>http.beginEvents(req)?</code> on a GET request. It starts a UTF-8 event
@@ -189,7 +187,9 @@ CRLF, CR and LF. <code>http.eventText(name, data, id)?</code> formats an event a
 <code>http.heartbeat(req)?</code> to send a comment. For resumption, read
 <code>http.header(req, &quot;Last-Event-ID&quot;)?</code> and have the application select events
 to replay. Finish with <code>http.finish(req)?</code>. An open stream occupies its
-handler until it returns. Bound long-lived streams to the worker budget.</p>
+handler until it returns. Plan for one worker process per active event
+stream on a concurrent server. Use HTTP/1.1 or HTTP/2 for long-lived
+streams. The HTTP/3 connection deadline is 10 seconds.</p>
 <p>Try this one-request listener in <code>events.vel</code>. In a second terminal, run <code>curl -N http://127.0.0.1:18082/</code>.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
 
@@ -216,9 +216,10 @@ values. Use <code>http.peer(req)?</code> and <code>http.trace(req)?</code> for i
 The trace is local to the server and does not automatically propagate to
 other services.</p>
 <p><code>http.metrics(server)?</code> on a direct listener, or <code>http.metrics(req)?</code> in a
-handler, returns JSON with connections, accepted connections, requests,
+handler before replying, returns JSON with connections, accepted connections, requests,
 active requests, rejections, timeouts and errors. See <a href="concurrent.html#observe-a-running-server">the concurrent listener guide</a>
 for its counter definitions.
+Workers inherit a snapshot at dispatch. Counts can lag concurrent activity.
 Keep metrics behind application access controls.</p>
 <p>Run <code>python3 packages/vela-http/tests/content.py</code> for range, validation and
 independent decoder checks. The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/tests/interop.py">interoperability suite</a>

@@ -9,7 +9,6 @@ mod calls;
 mod callbacks;
 mod closures;
 mod expressions;
-mod http;
 mod inline;
 mod layout;
 mod loops;
@@ -167,7 +166,7 @@ pub fn lower(program: &[Func], declarations: &[Record], executable: bool, truste
     for f in program {
         // Only asm or a trusted native manifest can link a host adapter. Keep the host
         // namespace separate from user exports, libc and runtime helpers.
-        if f.external {
+        if f.external && !f.name.starts_with("http.linuxsys.") {
             let symbol = f.name.rsplit('.').next().unwrap();
             if (executable && !trusted) || symbol == "main" {
                 return err(

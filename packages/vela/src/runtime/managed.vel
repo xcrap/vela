@@ -1,0 +1,87 @@
+// Standalone implementations of the scan and hex builtins. The compiler
+// selects only the requested functions and gives them private ABI names.
+import scan
+
+struct DecimalPrefix {
+    value: i64
+    end: u64
+}
+
+fn scanInteger(input: string, start: u64) -> DecimalPrefix {
+    miss = DecimalPrefix(i64(0), start)
+    if start >= input.len { return miss }
+    negative = input[start] == '-'
+    first = start
+    if negative || input[start] == '+' { first = start + 1 }
+    i = first
+    value = 0
+    lastDigit = 7
+    if negative { lastDigit = 8 }
+    while i < input.len && input[i] >= '0' && input[i] <= '9' {
+        digit = input[i] - '0'
+        if value > 922_337_203_685_477_580 ||
+            (value == 922_337_203_685_477_580 && digit > lastDigit) { return miss }
+        value = value * 10 + digit
+        i = i + 1
+    }
+    if i == first { return miss }
+    // Negate in the unsigned domain so INT64_MIN remains representable.
+    if negative { value = 0 - value }
+    return DecimalPrefix(i64(value), i)
+}
+
+fn hexEncode(data: u8[]) -> string {
+    if data.len > 4_611_686_018_427_387_895 { fail("hex input is too large") }
+    digits = "0123456789abcdef"
+    encoded = heap(2 * data.len)
+    for i in 0..data.len {
+        encoded[2 * i] = digits[data[i] >> 4]
+        encoded[2 * i + 1] = digits[data[i] & 15]
+    }
+    result = scan.asText(encoded)
+    if !result.ok { fail(result.error) }
+    return result.value
+}
+
+fn hexDecode(input: string, mut output: u8[]) -> bool {
+    if input.len % 2 != 0 || input.len / 2 != output.len { return false }
+    high = 0
+    for i in 0..input.len {
+        digit = input[i] - '0'
+        if digit > 9 {
+            letter = (input[i] | 32) - 'a'
+            if letter > 5 {
+                // A malformed same-size input never exposes a decoded prefix.
+                for j in 0..output.len { output[j] = 0 }
+                return false
+            }
+            digit = letter + 10
+        }
+        if i % 2 == 0 { high = digit << 4 }
+        else { output[i / 2] = high | digit }
+    }
+    return true
+}
+
+// Unlike text, a raw UTF-8 byte range may contain U+0000.
+fn scanUtf8(data: u8[], start: u64, stop: u64) -> bool {
+    if start > stop || stop > data.len { return false }
+    i = start
+    while i < stop {
+        lead = data[i]
+        i = i + 1
+        if lead >= 128 {
+            if lead < 194 || lead > 244 || i == stop { return false }
+            count = 1
+            if lead >= 224 { count = 2 }
+            if lead >= 240 { count = 3 }
+            if count > stop - i { return false }
+            next = data[i]
+            if (lead == 224 && next < 160) || (lead == 237 && next > 159) ||
+                (lead == 240 && next < 144) || (lead == 244 && next > 143) { return false }
+            for j in i..i + count { if data[j] < 128 || data[j] > 191 { return false } }
+            i = i + count
+        }
+    }
+    return true
+}

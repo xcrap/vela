@@ -43,6 +43,20 @@ class Export(unittest.TestCase):
         self.assertEqual(result.stdout, f"models {n}\nmessages {n}\ntokens {n * 12345696}\n"
                          f"cost_usd {total // 1000000}.{total % 1000000:06d}\n")
 
+    def test_whole_prices_and_integer_exponents(self):
+        # Integer mantissas can still have exponents. Each half-microdollar
+        # rounds up before summation, and the price limit applies per row.
+        prices = ["7", "42", "999999", "1000000", "12e-6", "5E-7", "5e-7"]
+        result = self.report(prices)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "models 7\nmessages 7\ntokens 86419872\n"
+                         "cost_usd 2000048.000014\n")
+        for price in ["1000001", "11e5"]:
+            with self.subTest(price=price):
+                result = self.report([*prices, price])
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+
     def test_checked_counters_and_totals(self):
         def run(*rows):
             self.path.write_text(json.dumps({"entries": rows}))

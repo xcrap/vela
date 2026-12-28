@@ -1,0 +1,9 @@
+# Converts rustc dep-info into one input path per line (spaces unescaped).
+# Uses the per-file "path:" rules rustc appends after the target rule.
+NR > 1 && !/^#/ && /:$/ {
+    line = substr($0, 1, length($0) - 1)
+    gsub(/\\ /, " ", line)
+    # Generated objects and symbols in the temporary staging directory
+    # disappear after the build. Only embedded Vela inputs belong here.
+    if (line ~ /[.]vel$/) print line
+}

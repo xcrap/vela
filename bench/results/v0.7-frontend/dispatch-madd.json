@@ -1,0 +1,451 @@
+{
+  "time_utc": "2026-12-28T18:49:37.688514+00:00",
+  "upstream_commit": "41b020de0f8213cccfbd1d538d937ca0eb4b9c1a",
+  "samples_per_process": 5,
+  "variant": "madd",
+  "extra_checks": 195,
+  "environment": {
+    "assembly_sha256": "09163badd6d6627a75534d23c16e8c4fb36a11b85b7dd0593857073f530dbd79",
+    "formatter": "fmt 12.2.1",
+    "blake3_c": "1.8.9",
+    "blake3_provider": "1.8.9 (C, paired NEON x4, single thread)",
+    "zstd": "1.6.0 (zstd-sys, Vela ARM64 packed sequences, 32-byte literals)",
+    "clang_flags": [
+      "-O3",
+      "-mcpu=native"
+    ],
+    "source_sha256": {
+      "blake3_build.py": "a8149aa7cbccbaa51a90557940bd9da0591ce69de1c34c340a56c795b7d9d4cf",
+      "blood/package.blood": "b954de98739130e9eafceb05f1ab9b16ec0237fcd546c037d9d97d370b7c88d9",
+      "blood/suite.blood": "2bfc7f956efd2b6505a6baeec70058ad131bd41e2318a3d6cd2f5a1533ac96fa",
+      "blood/suite_ext.blood": "7c00246d54de77853e30f1a5feebf1058a9e485449aa2e2e30dd274795cfbca7",
+      "blood/tls.blood": "7d7bd004e5c6727c7b42432b55a86e899e1132d6da9d3a303e1f24a7c00d88d5",
+      "build.py": "57c1187696da5e771af9792a377812e5101817ad70b1e60e9bf0edf71b06dee1",
+      "fixtures/zstd_frame.bin": "77e73cfeb68a293e758cea4513758abefb665d9aae6dbfbed77bbd8f51ea04e0",
+      "focus.py": "31479673f144e6ad1cf0e58673ddb6bab94e9009f34a2ceca3db6b8655055ee3",
+      "native/binary.cpp": "1dbbedf44411d3a2de2a47479b80db0e733df77a106723eefdca5ad3c17b714a",
+      "native/blake3_pairs.h": "a083ec361b62fec8f04fdd1ec35091775a30e7df4247fd7a2e1894ccb52251a9",
+      "native/decimal.hpp": "10904934451f0bcaf223a6af781c529d4128d26e22508d0b44bd23afa3aa8c02",
+      "native/timer.c": "eac6715de28b8e9fb037a2b971c671a7ed021f6c86ba68bb6f87a4113ba32628",
+      "run.py": "86261289f654260eac2a7e6d2cfd7c3f3f3c2ad80e780784b4ba6d3f54dfa42e",
+      "rust/Cargo.lock": "4326859c5e97b4b0fb4d6d7d6d2c41f5b03d29df8affed6bbfa8f2a2dd23c774",
+      "rust/Cargo.toml": "8d6a4c8f556312bf394b634d4d19ea2ef7cccaf35e8dc18672a97dc445175b1f",
+      "rust/src/ast.rs": "24e8af2b792b611508bd1d4055ec0c8f88d48b929c3fdeb35916a9df8a9b5046",
+      "rust/src/codec.rs": "ba298553939b7e0da157dbf4255e5c1e1108c929370b9c2b9c6f6ac93b001489",
+      "rust/src/collections.rs": "21165cc793930fcf35df73a6d4e7833729105cf287176c618bb5ec8b1fa1de93",
+      "rust/src/compute.rs": "21498fc07d6aff42b7926f780fa49f8254f3656a56638944a5fb4c6bf10d332a",
+      "rust/src/data.rs": "e93e3fea682eae7e3c3924f07b02594ba5bd4dc9e810e9118498bc9035013447",
+      "rust/src/diff.rs": "3992cecac02f2990480e5a4a9479e5b8ef05d57097be8af54edb664a48685620",
+      "rust/src/features.rs": "ece01eafd916ead11c0de45f98aa946d4a7c6f7544a39c3b9a691ac152ff7c16",
+      "rust/src/main.rs": "f3cfdf52c74401f482c0911d3eb47d3469becdfd82256ea6bed93edefdca6538",
+      "rust/src/scan.rs": "f213c6fb169a68de5f71d1b4df7bd15a82f96520d05a53456d155b61642498ad",
+      "sums.tsv": "01e4ce8f38fb925f04dcae5d20b6a2db786863f494bd5fff31e99e80f84a18af",
+      "test_blake3.py": "9e126e945ea91a1e21990cee4784fb3e8b935c2f890500f6631ec5efcc8f019a",
+      "test_data.py": "65040875dcd8944ef84422ff516fac341c375015175b2ecc7c07ecb0c5206fc7",
+      "test_decimal.cpp": "90caa369846e90080e7c075602e1771265ccc7d0740e82a8e5a60c41571b138d",
+      "test_ports.py": "f6303341086cbde1ae40d4989c15ab4b03303c5adb7c81082f30a25b10e41743",
+      "test_wire.py": "4b0a47aef6abdbd42e760f21c41341fdb4cf9986abd9a923cf5f4cb955113c84",
+      "test_zstd.py": "516abc3bf819a800c87b6f419a1de24a88b3e8c1897f3d677b7d7dafb3415670",
+      "vela/binary.vel": "1b539daf18e5b47bca95f160bdacc3d6aee33001b1b5f54223ea05438cb0c664",
+      "vela/churn.vel": "8c3c1ef0540c98d5022af968e1f8eae32387d3d04caf3856b61cc5c50c2a9a81",
+      "vela/codecs.vel": "b102465d089db03d7376d6323a1dd759254fbe4752eb3efc2422b8f585efc364",
+      "vela/common.vel": "64442c43ad8868450d9c847fca6911411c98e9ecf4e8a90fc39b8abcad505cf6",
+      "vela/compute.vel": "87361882277228ccc9d98473ced4191c714801f705881e89fef021337cf5ef5d",
+      "vela/control.vel": "82ef9393b18c7469c9ebeac0acfea0b30c8e407ec104fdd934a038fe1ff1b316",
+      "vela/diff.vel": "1370cec22ac520ca8c077fc3930bd505807783790efdda942bf69ca552ee4e21",
+      "vela/documents.vel": "1368d2eaa17bd0217028358f88bd18ad3f150e2a0fa481139c9f47700043a743",
+      "vela/keywords.vel": "d7683173eb8e07fa5c36484f9955fffbe5853206684a1065a6eb80d10493983f",
+      "vela/main.vel": "9d231e6af611259daf3c49df6fa7d9febbf38d6b8927fd08d0b9d9488dc4cb65",
+      "vela/maps.vel": "93e6a6d501d84d4a96c7f4354ab242e897acab73b3d5c608cc5228689977bd79",
+      "vela/numerics.vel": "274373f271541537d10c7a2e821316fe6180d5ca4be707cae29dd766f4a27c6d",
+      "vela/scans.vel": "c5daf9d29ab27e786caf0e1dd53911ab93f18eb5d525eed1a9fd550f92952bd7",
+      "vela/strings.vel": "ec580ba4a321bd571057797e387adad1883213f7faa271cd056ea55e2660f79c",
+      "vela/timer.vel": "accc42a0975c411f28380202e1c8f56816998d291198f4879fd99b4a6457d065",
+      "vela/trees.vel": "940b71fad2e580709ec882749b26ea395ed6197decf6df8f8319eaf3f0c958f7",
+      "vela/vectors.vel": "2e17385499a3abf5f1b36cdc062876ab83774664e6cc02cd9251bca199e45156",
+      "vela/wire.vel": "802dcd6bf757ad2f72bd969076232f96d553ca6fe40f4e443224071d791ce9c3",
+      "vela/words.vel": "a81da76f71be83b167022a90a4cc8b99c900d4ba991b721a28e1d06ffee8f83b",
+      "zstd_build.py": "61df66739f9b9b7177b914eb95b3e9ff83dddc09ff3e4ffd7ab555f9e164fcf1"
+    },
+    "vela": "vela 0.7.0-dev (arm64 macOS)",
+    "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+    "rustflags": "-C target-cpu=native",
+    "cargo_flags": [
+      "--release",
+      "--locked",
+      "--offline"
+    ],
+    "blood": "blood 0.0.24 (store vintage #e480e909)",
+    "blood_flags": [
+      "--release",
+      "--opt",
+      "3"
+    ],
+    "blood_cpu": "native",
+    "clang": "Apple clang version 21.0.0 (clang-2100.5.3.3)",
+    "macos": "27.2.1",
+    "hardware": "Apple M4 Pro"
+  },
+  "vela_variant": {
+    "assembly_sha256": "03c76a6cbae3b4674b397751181cf1745056f02b44fe4f6e63ca454f0cf009b4",
+    "formatter": "fmt 12.2.1",
+    "blake3_c": "1.8.9",
+    "blake3_provider": "1.8.9 (C, paired NEON x4, single thread)",
+    "zstd": "1.6.0 (zstd-sys, Vela ARM64 packed sequences, 32-byte literals)",
+    "clang_flags": [
+      "-O3",
+      "-mcpu=native"
+    ]
+  },
+  "source": "import common\nimport timer\n\n// Explicit tagged values carry three distinct failures through eight frames.\nstruct Outcome {\n    error: u64\n    value: u64\n}\n\nfn step(depth: u64, x: u64, trigger: bool, tag: u64) -> Outcome {\n    if depth == 0 {\n        if trigger {\n            if tag % 3 == 0 { return Outcome(1, tag) }\n            if tag % 3 == 1 { return Outcome(2, tag + 1) }\n            return Outcome(3, x)\n        }\n        return Outcome(0, (x ^ 0x9e3779b97f4a7c15) * 0xbf58476d1ce4e5b9)\n    }\n    pre = (x + depth * 0x517cc1b7) ^ (x >> 13)\n    inner = step(depth - 1, pre, trigger, tag)\n    if inner.error != 0 { return inner }\n    return Outcome(0, (inner.value ^ pre) + depth * 0x100000001b3)\n}\n\nfn propagate(n: u64) -> u64 {\n    depth = timer.opaque(8)\n    acc = 0xcbf29ce484222325\n    for i in 0..n {\n        result = step(depth, i * 0x9e3779b97f4a7c15 + 17, i % 50 == 0, i)\n        acc = common.fold(acc, result.value ^ (result.error * 0x1111))\n    }\n    return acc\n}\n\n// Captured parameters become ordinary arguments in the fused filter/map/fold.\nfn pipeline(xs: u64[], threshold: u64, factor: u64, salt: u64) -> u64 {\n    acc = 0xcbf29ce484222325\n    for x in xs {\n        if (x & 65535) >= threshold {\n            acc = common.fold(acc, (x * factor) ^ salt)\n        }\n    }\n    return acc\n}\n\n// Choose a concrete scoring policy outside the hot loop, just as\n// the generic scorer does. Both policies use the same mixing function.\nfn mixScore(h: u64, offset: u64, bias: u64, salt: u64, factor: u64) -> u64 {\n    t = (h ^ ((h >> 33) * bias + offset)) + salt\n    return (t ^ (t >> 27)) * factor\n}\n\nfn score(n: u64, seed: u64, policy: u64) -> u64 {\n    h = seed\n    // Materialize the wide constants once. This keeps the ARM64\n    // loop body small even when the scoring helper is inlined.\n    salt = 0x517cc1b727220a95\n    factor = 0x94d049bb133111eb\n    if policy == 0 {\n        bias = 0x9e3779b97f4a7c15\n        offset = 0\n        for pair in 0..(n >> 1) {\n            h = mixScore(h, offset, bias, salt, factor)\n            h = mixScore(h, offset + bias, bias, salt, factor)\n            offset = offset + bias + bias\n        }\n        if (n & 1) != 0 { h = mixScore(h, offset, bias, salt, factor) }\n    } else {\n        bias = 0xbf58476d1ce4e5b9\n        mask = 0x123456789abcdef0\n        offset = 0\n        for pair in 0..(n >> 1) {\n            h = mixScore(h, offset, bias, salt, factor) ^ mask\n            h = mixScore(h, offset + bias, bias, salt, factor) ^ mask\n            offset = offset + bias + bias\n        }\n        if (n & 1) != 0 { h = mixScore(h, offset, bias, salt, factor) ^ mask }\n    }\n    return h\n}\n\nfn run(row: string) -> bool {\n    if row == \"closure_hof_chain\" {\n        xs = array(500000)\n        for i in 0..xs.len { xs[i] = common.mix(i + 0x517cc1b7) }\n        for r in 0..timer.rounds() {\n            timer.begin()\n            timer.end(pipeline(xs, timer.opaque(16384), timer.opaque(0x9e3779b97f4a7c15),\n                timer.opaque(0xbf58476d1ce4e5b9)))\n        }\n    } else if row == \"fails_propagate\" {\n        for r in 0..timer.rounds() {\n            timer.begin()\n            timer.end(propagate(200000))\n        }\n    } else if row == \"service_dispatch\" {\n        for r in 0..timer.rounds() {\n            timer.begin()\n            n = timer.opaque(2000000)\n            seed = timer.opaque(0xcbf29ce484222325)\n            timer.end(score(n, seed, timer.opaque(0)))\n        }\n    } else { return false }\n    return true\n}\n",
+  "order_seed": 617,
+  "cases": {
+    "service_dispatch": {
+      "checksum": "1238993384745835304",
+      "samples": [
+        {
+          "order": [
+            "vela",
+            "blood",
+            "previous",
+            "rust"
+          ],
+          "wall_ns": {
+            "vela": 6363875,
+            "blood": 6353417,
+            "previous": 6083500,
+            "rust": 6512958
+          }
+        },
+        {
+          "order": [
+            "blood",
+            "vela",
+            "rust",
+            "previous"
+          ],
+          "wall_ns": {
+            "blood": 6080042,
+            "vela": 6219833,
+            "rust": 6178292,
+            "previous": 6147209
+          }
+        },
+        {
+          "order": [
+            "rust",
+            "previous",
+            "vela",
+            "blood"
+          ],
+          "wall_ns": {
+            "rust": 6162167,
+            "previous": 6133208,
+            "vela": 6097209,
+            "blood": 6147750
+          }
+        },
+        {
+          "order": [
+            "vela",
+            "previous",
+            "rust",
+            "blood"
+          ],
+          "wall_ns": {
+            "vela": 6166625,
+            "previous": 6168708,
+            "rust": 6152458,
+            "blood": 6118166
+          }
+        },
+        {
+          "order": [
+            "previous",
+            "blood",
+            "vela",
+            "rust"
+          ],
+          "wall_ns": {
+            "previous": 6212292,
+            "blood": 6019000,
+            "vela": 6051500,
+            "rust": 6196875
+          }
+        },
+        {
+          "order": [
+            "previous",
+            "rust",
+            "blood",
+            "vela"
+          ],
+          "wall_ns": {
+            "previous": 6156250,
+            "rust": 6037625,
+            "blood": 5977750,
+            "vela": 6123167
+          }
+        },
+        {
+          "order": [
+            "vela",
+            "previous",
+            "blood",
+            "rust"
+          ],
+          "wall_ns": {
+            "vela": 5986583,
+            "previous": 6150125,
+            "blood": 6076083,
+            "rust": 6090459
+          }
+        },
+        {
+          "order": [
+            "rust",
+            "previous",
+            "blood",
+            "vela"
+          ],
+          "wall_ns": {
+            "rust": 6173708,
+            "previous": 6184583,
+            "blood": 6089916,
+            "vela": 6088750
+          }
+        },
+        {
+          "order": [
+            "previous",
+            "vela",
+            "blood",
+            "rust"
+          ],
+          "wall_ns": {
+            "previous": 6118375,
+            "vela": 6161625,
+            "blood": 6120500,
+            "rust": 6180000
+          }
+        },
+        {
+          "order": [
+            "rust",
+            "vela",
+            "blood",
+            "previous"
+          ],
+          "wall_ns": {
+            "rust": 6173250,
+            "vela": 6137833,
+            "blood": 6136584,
+            "previous": 6122459
+          }
+        },
+        {
+          "order": [
+            "previous",
+            "vela",
+            "rust",
+            "blood"
+          ],
+          "wall_ns": {
+            "previous": 6130417,
+            "vela": 6214292,
+            "rust": 6186500,
+            "blood": 6210667
+          }
+        },
+        {
+          "order": [
+            "previous",
+            "blood",
+            "rust",
+            "vela"
+          ],
+          "wall_ns": {
+            "previous": 6136750,
+            "blood": 6158792,
+            "rust": 6170875,
+            "vela": 6186292
+          }
+        },
+        {
+          "order": [
+            "vela",
+            "rust",
+            "previous",
+            "blood"
+          ],
+          "wall_ns": {
+            "vela": 6151583,
+            "rust": 6205334,
+            "previous": 6220167,
+            "blood": 6181208
+          }
+        },
+        {
+          "order": [
+            "blood",
+            "rust",
+            "previous",
+            "vela"
+          ],
+          "wall_ns": {
+            "blood": 6255500,
+            "rust": 6227416,
+            "previous": 6083833,
+            "vela": 6084250
+          }
+        },
+        {
+          "order": [
+            "blood",
+            "vela",
+            "previous",
+            "rust"
+          ],
+          "wall_ns": {
+            "blood": 6077833,
+            "vela": 6087250,
+            "previous": 6082916,
+            "rust": 6065125
+          }
+        },
+        {
+          "order": [
+            "rust",
+            "vela",
+            "previous",
+            "blood"
+          ],
+          "wall_ns": {
+            "rust": 6165208,
+            "vela": 6113042,
+            "previous": 6172666,
+            "blood": 6129042
+          }
+        },
+        {
+          "order": [
+            "vela",
+            "blood",
+            "rust",
+            "previous"
+          ],
+          "wall_ns": {
+            "vela": 6129083,
+            "blood": 6178042,
+            "rust": 6205041,
+            "previous": 6163625
+          }
+        },
+        {
+          "order": [
+            "blood",
+            "previous",
+            "rust",
+            "vela"
+          ],
+          "wall_ns": {
+            "blood": 6203583,
+            "previous": 6120375,
+            "rust": 6006084,
+            "vela": 6131959
+          }
+        },
+        {
+          "order": [
+            "vela",
+            "rust",
+            "blood",
+            "previous"
+          ],
+          "wall_ns": {
+            "vela": 6075417,
+            "rust": 6113875,
+            "blood": 6099667,
+            "previous": 6068542
+          }
+        },
+        {
+          "order": [
+            "blood",
+            "previous",
+            "vela",
+            "rust"
+          ],
+          "wall_ns": {
+            "blood": 6063000,
+            "previous": 6063292,
+            "vela": 6061708,
+            "rust": 6131291
+          }
+        },
+        {
+          "order": [
+            "blood",
+            "rust",
+            "vela",
+            "previous"
+          ],
+          "wall_ns": {
+            "blood": 6089958,
+            "rust": 6164542,
+            "vela": 6089833,
+            "previous": 6135500
+          }
+        },
+        {
+          "order": [
+            "rust",
+            "blood",
+            "vela",
+            "previous"
+          ],
+          "wall_ns": {
+            "rust": 6106417,
+            "blood": 6134125,
+            "vela": 6108875,
+            "previous": 6110250
+          }
+        },
+        {
+          "order": [
+            "rust",
+            "blood",
+            "previous",
+            "vela"
+          ],
+          "wall_ns": {
+            "rust": 6141375,
+            "blood": 6077375,
+            "previous": 6164334,
+            "vela": 6155916
+          }
+        },
+        {
+          "order": [
+            "previous",
+            "rust",
+            "vela",
+            "blood"
+          ],
+          "wall_ns": {
+            "previous": 6171500,
+            "rust": 6182750,
+            "vela": 6127042,
+            "blood": 6108208
+          }
+        }
+      ],
+      "median_ns": {
+        "vela": 6125104.5,
+        "blood": 6119333.0,
+        "rust": 6168041.5,
+        "previous": 6136125.0
+      }
+    }
+  }
+}

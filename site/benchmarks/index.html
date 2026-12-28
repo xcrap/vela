@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Benchmarks · Vela</title>
+<meta name="description" content="Compare Vela with Blood and Rust on 41 workloads, real applications and web servers. Inspect every run and compare compiler builds.">
+<meta name="theme-color" content="#ff581d">
+<link rel="canonical" href="https://xcrap.github.io/vela/benchmarks/">
+<link rel="icon" href="../assets/flame.svg">
+<link rel="preload" href="../assets/fonts/waka-sans-1.0.7.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="benchmarks.css">
+<script defer src="benchmarks.js"></script>
+</head>
+<body>
+<a class="skip" href="#explore">Skip to results</a>
+<header><div class="wrap">
+<nav aria-label="Main"><a class="logo" href="../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a>
+<a href="../docs/">Docs</a><a href="#method">Method</a>
+<a class="download" href="data.json" download="vela-0.6-bootstrap.json">JSON <span aria-hidden="true">↓</span></a>
+</nav>
+<div class="intro">
+<div><p class="label">Vela 0.6.0-dev · 20-module build</p>
+<h1>Benchmarks.</h1></div>
+<p class="machine"><span>Apple M4 Pro / ARM64</span><span>macOS 27.2.1</span><span>Blood 0.0.24 · Rust 1.98.1</span></p>
+</div>
+<div class="scores" id="scores" aria-label="Repeated performance results"></div>
+</div></header>
+<main class="wrap">
+<section id="explore" aria-label="Explore benchmark results">
+<nav id="suites" aria-label="Benchmark suites"></nav>
+<div class="tools">
+<label class="search"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input id="filter" type="search" placeholder="Find a workload" aria-label="Find a workload"></label>
+<label id="limit"><input id="gaps" type="checkbox"> Only unresolved</label>
+<label id="choose"><span id="choose-label">Run</span> <select id="pass" aria-labelledby="choose-label"></select></label>
+</div>
+<p id="status" role="status">Loading the measurements…</p>
+<noscript><p>Enable JavaScript to filter runs or <a href="data.json">open the data</a>.</p></noscript>
+<div class="scroll" tabindex="0" role="region" aria-label="Benchmark results">
+<table hidden><caption></caption><thead></thead><tbody></tbody></table>
+</div>
+<p id="empty" hidden>No matching rows. <button id="reset">Clear filters</button></p>
+<p id="reading"></p>
+<a class="more" href="#update">See the 21-module compiler update ↓</a>
+</section>
+<section id="update">
+<h2>21-module<br> update.</h2>
+<div>
+<p>The next compiler build moved operator nodes and reference transfers into Vela. It emitted the same assembly for the 41 workloads. Applications and Web were measured on the earlier build shown above.</p>
+<ol id="followup"></ol>
+<p>Checking the full program used 1.5–1.8% more CPU. Emitting assembly used 0.2–1.9% more. See <a href="../docs/bootstrap.html">how the compiler builds itself</a>.</p>
+</div>
+</section>
+<section id="method">
+<h2>How to read <br>the results.</h2>
+<div>
+<h3>Elapsed time</h3>
+<p>All 41 Blood workloads returned the expected answers in four runs. Each time is the median across six execution orders, with five samples per process. A lead means a lower median than both rivals. Small gaps can disappear between runs.</p>
+<h3>CPU time</h3>
+<p>A win requires at least 3% less median CPU time and a paired sign test that stays significant after correction for multiple comparisons. A loss uses the reverse test. Other results are inconclusive. The unresolved filter keeps a row if Vela missed a win against either rival in any run.</p>
+<h3>What each comparison includes</h3>
+<p>Applications include process startup. Web measures worker CPU per request on a persistent server. The HTTP clients share native request code. BLAKE3 and Zstandard use native providers. Three Blood CPU workloads also appear in the elapsed suite, so the scores stay separate.</p>
+<p>The compiler comparison uses prebuilt drivers on identical input and checks their output byte for byte. It excludes building the compiler, assembly and linking. The previous build used 17 Vela modules. The seed uses Rust and an assembly scanner.</p>
+<p class="sources"><a href="../docs/bootstrap.html">Compiler stages →</a><a href="data.json" download="vela-0.6-bootstrap.json">Snapshot data ↓</a><a href="https://github.com/xcrap/vela/tree/main/bench">Benchmark harness ↗</a></p>
+</div>
+</section>
+</main>
+<footer><div class="wrap"><a href="../">← Vela home</a><a href="../docs/measurements.html">Earlier measurements →</a></div></footer>
+</body>
+</html>

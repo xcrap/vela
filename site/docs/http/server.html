@@ -244,12 +244,15 @@ above 16 MiB. Timeout values are 1–2,147,483,647 milliseconds.</p>
 <p>A completed reply or socket write failure expires the request ID. A local validation error leaves it available to fix the reply. Copying an ID still refers to the same resource. A successful <a href="./websockets.html">WebSocket upgrade</a> transfers the connection to a separate socket ID.</p>
 <p>The server delivers one request per connection to your application at a time. Pipelined requests arrive in order after the preceding reply. HTTP/1.0 connections close after one response. Finish pending replies before calling <code>http.shutdown(server)?</code>. It closes the listener and every HTTP connection it owns, including unanswered requests. Upgraded WebSockets stay open independently.</p>
 <h2 id="protocol-rules-and-limits"><a href="#protocol-rules-and-limits">Protocol rules and limits</a></h2>
-<p>A poll loop reads concurrent clients, including clients waiting on different
-parts of a request. One connection can have one request with the application
+<p>The Vela poll loop reads several clients on the calling process, including
+clients waiting on different parts of a request. One connection can have one request with the application
 at a time. Pipelined requests are delivered in wire order after the previous
 response. Handlers and response writes run synchronously. A long handler or a
 slow reader can delay other clients. Call <code>accept</code> or <code>acceptFor</code> regularly
-to make progress and enforce receive deadlines.</p>
+to make progress and enforce receive deadlines. Listener and request IDs
+share a table of 4096 handles per process with other HTTP resources.
+Each accepted connection also needs a file descriptor. The operating
+system can impose a lower limit.</p>
 <div class="table" tabindex="0"><table><thead>
 <tr>
 <th>Resource</th>
@@ -258,7 +261,7 @@ to make progress and enforce receive deadlines.</p>
 </thead>
 <tbody>
 <tr>
-<td>Listeners per process</td>
+<td>Direct and concurrent listeners combined per process</td>
 <td>8</td>
 </tr>
 <tr>
@@ -290,8 +293,8 @@ to make progress and enforce receive deadlines.</p>
 <td>16 MiB each</td>
 </tr>
 <tr>
-<td>Total request body storage across listeners</td>
-<td>64 MiB of allocated capacity</td>
+<td>Buffered request body data per listener</td>
+<td>64 MiB of payload across connections</td>
 </tr>
 <tr>
 <td>Request chunk count and framing overhead</td>
@@ -320,9 +323,10 @@ CONNECT tunnels are unsupported.</p>
 <p><code>http.listen</code> accepts plaintext connections. To serve TLS directly, use
 <a href="concurrent.html"><code>http.listenTls</code> and <code>http.run</code></a>. Validate allowed hosts,
 browser origins and credentials in the application or a trusted proxy.</p>
-<p>Run <code>python3 packages/vela-http/tests/server.py</code> and
-<code>python3 packages/vela-http/tests/direct_ops.py</code> from the repository root
-for loopback integration tests.</p>
+<p>Run the direct server checks from the repository root.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">python3 packages/vela-http/tests/server.py
+python3 packages/vela-http/tests/direct_ops.py
+python3 packages/vela-http/tests/host_server.py</code></pre></div>
 <h2 id="preview-a-single-html-page"><a href="#preview-a-single-html-page">Preview a single HTML page</a></h2>
 <p>For a local preview, <code>http.serve(port, html, connections)?</code> serves one UTF-8 page on <code>127.0.0.1</code>. Use a port from 1 through 65535 and up to 16 MiB of HTML. Escape untrusted text with <code>escapeHtml(text)</code>. Other local processes can reach the page.</p>
 <p>This call blocks and handles one connection at a time. Each accepted connection counts toward the limit, including malformed requests and disconnects. Pass <code>0</code> to continue until interrupted. Reaching the limit returns an empty success string. Bind and listen failures return errors.</p>

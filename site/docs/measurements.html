@@ -101,7 +101,8 @@
 </details>
 </nav>
 <main id="content"><p class="eyebrow">Vela / 0.6.0-dev</p><h1>Benchmark data</h1>
-<p>These are the medians behind the <a href="../#benchmarks">interactive charts</a> for Vela 0.6.0-dev on Apple M4 Pro, macOS 27.2.1, with Blood 0.0.24 and Rust 1.98.1. All times are in milliseconds. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.6-parallel/README.md">full 0.6.0-dev report</a> includes the other suites and raw data.</p>
+<p>The <a href="../benchmarks/">performance dashboard</a> compares the 20-module compiler build with Rust and Blood. It includes all four elapsed-time runs, both CPU runs, compiler timings and a JSON download. Select “Only unresolved” to find workloads where Vela missed a win in any run.</p>
+<p>The historical tables and CSV downloads below cover the earlier <code>v0.6-parallel</code> build. These are the medians behind the <a href="../#benchmarks">interactive charts</a> for Vela 0.6.0-dev on Apple M4 Pro, macOS 27.2.1, with Blood 0.0.24 and Rust 1.98.1. All times are in milliseconds. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.6-parallel/README.md">full 0.6.0-dev report</a> includes the other suites and raw data.</p>
  <h2 id="elapsed"><a href="#elapsed">Elapsed time</a></h2><p>All 41 checksums matched on both runs. Vela had the lowest elapsed time on 36 workloads in the first run and 37 in the repeat, with 36 in common. Across <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.6-parallel/README.md#four-complete-passes">all four passes</a>, 36 workloads led every time. The table shows the first two passes. Each cell is the median of six process medians, with five calls per process. Startup, compilation and input preparation are excluded.</p><p>Some workloads call native libraries. In <code>vec_index_write</code>, Vela removes overwritten stores and performs only the last 4,096 of four million writes.</p>
  <a class="getCsv" href="elapsed-ms.csv" download>Download CSV ↓</a><div class="table" tabindex="0"><table><thead><tr><th>Workload</th><th>Run</th><th>Vela</th><th>Blood</th><th>Rust</th></tr></thead><tbody><tr><td>vec_sum_i64</td><td>1</td><td>0.3005835</td><td>0.4684795</td><td>0.4144165</td></tr>
 <tr><td>vec_sum_i64</td><td>2</td><td>0.2863125</td><td>0.383979</td><td>0.370229</td></tr>
@@ -210,5 +211,5 @@
 <nav class="turn" aria-label="Adjacent guides"><a href="roadmap.html">← Roadmap</a><a href="../">Vela home →</a></nav></main>
 <aside><p>On this page</p><a href="#elapsed">Elapsed time</a>
 <a href="#cpu">Application CPU time</a>
-<a class="source" href="../#benchmarks">Interactive charts</a></aside>
+<a class="source" href="../benchmarks/">Performance dashboard</a></aside>
 </div></body></html>

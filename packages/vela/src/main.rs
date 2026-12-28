@@ -10,7 +10,9 @@ mod opt;
 mod parse;
 mod position;
 mod project;
-mod runtime_http;
+mod reachability;
+mod hostsys;
+mod managed;
 #[cfg(not(target_os = "linux"))]
 mod runtime;
 #[cfg(target_os = "linux")]
@@ -29,7 +31,7 @@ use std::{
     process::{Command, ExitCode},
 };
 
-const HELP: &str = "vela 0.6.0-dev · native compiler for ARM64
+const HELP: &str = "vela 0.7.0-dev · native compiler for ARM64
 
   vela run   FILE [--native FILE.link] [-- ARGS...]  Compile, link and run in a temporary directory
   vela build FILE [--native FILE.link] [-o EXE]     Build a standalone executable (default FILE without .vel)
@@ -142,7 +144,7 @@ fn driver() -> Result<u8, String> {
         }
         "--version" | "-V" => {
             let os = if cfg!(target_os = "linux") { "Linux" } else { "macOS" };
-            println!("vela 0.6.0-dev (arm64 {os})");
+            println!("vela 0.7.0-dev (arm64 {os})");
             return Ok(0);
         }
         "run" | "check" | "build" | "asm" | "map" => {}
@@ -237,26 +239,41 @@ fn driver() -> Result<u8, String> {
         }
         return Ok(0);
     }
+    let executable = cmd != "asm" && native.is_none();
+    let bundled_http = project.modules.iter().any(|m| m.path == "@std/http.vel");
+    if executable && (bare || bundled_http) && project.modules.iter().any(|m| m.path == "@std/json.vel") {
+        freestanding::portable_json(&mut funcs);
+    }
     // A standalone program has only one entry point. Keep any transitive
     // calls and function addresses as well, including checked callbacks.
     // Assembly and native adapters can have external callers.
-    if cmd != "asm" && native.is_none() {
-        runtime_http::retain_used(&mut funcs, |name| name == "main");
-    } else if project.modules.iter().any(|m| m.path == "@std/http.vel") {
-        runtime_http::retain_used(&mut funcs, |name| !name.starts_with("http."));
+    if executable {
+        reachability::retain_used(&mut funcs, |name| name == "main");
+    } else if bundled_http {
+        reachability::retain_used(&mut funcs, |name| !name.starts_with("http."));
     }
     let linux = bare || explicit_target || cfg!(target_os = "linux");
-    let assembly = if bare {
-        if cmd == "build" {
-            freestanding::add_memory(&mut funcs)?;
-        }
+    let managed = !bare && executable && managed::supported(&funcs);
+    if managed || (bare && cmd == "build") {
+        freestanding::add_memory(&mut funcs, bare)?;
+    }
+    let mut assembly = if bare {
         arm::generate_freestanding(&funcs)?
     } else {
         let text = arm::generate(&funcs, linux)?;
         if linux { linux::assembly(&text, &funcs)? } else { text }
     };
+    if managed || (!bare && funcs.iter().flat_map(|f| &f.code).any(|op| {
+        matches!(op, ir::Inst::Call(_, name, _) | ir::Inst::Invoke(_, name, _)
+            if name.starts_with("vx_host_os"))
+    })) {
+        hostsys::append(&mut assembly, linux);
+        if managed {
+            managed::append(&mut assembly, linux)?;
+        }
+    }
     #[cfg(not(target_os = "linux"))]
-    let (assembly, runtime_object) = if linux {
+    let (assembly, runtime_object) = if linux || managed {
         (assembly, None)
     } else {
         let mut text = assembly;
@@ -331,7 +348,7 @@ fn driver() -> Result<u8, String> {
     let mut clang = if bare {
         freestanding::linker(&source, &dir.0)?
     } else if linux {
-        linux::compiler(&source, &funcs, sysroot)?
+        linux::compiler(&source, &funcs, sysroot, managed)?
     } else {
         let mut cmd = Command::new("/usr/bin/clang");
         cmd.arg("-arch").arg("arm64").arg(&source);
@@ -341,8 +358,6 @@ fn driver() -> Result<u8, String> {
             fs::write(&path, bytes).map_err(|e| e.to_string())?;
             cmd.arg(path).arg("-Wl,-dead_strip");
         }
-        #[cfg(not(target_os = "linux"))]
-        if runtime::needs_transport(&funcs) { runtime::link_transport(&mut cmd)?; }
         cmd
     };
     if let Some(link) = native {
@@ -355,7 +370,7 @@ fn driver() -> Result<u8, String> {
         .map_err(|e| format!("cannot run {compiler}: {e}"))?;
     if !status.success() {
         if bare {
-            return Err("freestanding link failed. This target provides only the Linux syscall subset, buffers and literal text. Hosted runtime calls require aarch64-linux-gnu".into());
+            return Err("freestanding link failed. This target provides Linux syscalls, buffers and managed text. Unsupported runtime calls require aarch64-linux-gnu".into());
         }
         return Err("assembly or linking failed".into());
     }

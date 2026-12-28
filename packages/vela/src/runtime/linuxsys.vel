@@ -11,7 +11,7 @@ extern fn osSocket(domain: u64, kind: u64, protocol: u64) -> u64
 // A local nonblocking stream pair writes two 32-bit file descriptors.
 extern fn osSocketPair(mut fds: u8[]) -> u64
 extern fn osShutdown(fd: u64, how: u64) -> u64
-// The peer is exactly one 16-byte IPv4 sockaddr_in, including the port.
+// Use a 16-byte IPv4 or 28-byte IPv6 socket address, including the port.
 extern fn osRecvFrom(fd: u64, mut data: u8[], mut peer: u8[]) -> u64
 extern fn osSendTo(fd: u64, data: u8[], count: u64, peer: u8[]) -> u64
 extern fn osListen(fd: u64, backlog: u64) -> u64
@@ -21,7 +21,10 @@ extern fn osAccept(fd: u64, flags: u64) -> u64
 extern fn osSetOption(fd: u64, level: u64, option: u64, value: u8[]) -> u64
 extern fn osError(fd: u64, mut option: u8[]) -> u64
 extern fn osPoll(mut descriptor: u8[], mut timeout: u8[]) -> u64
+// The first 16 bytes receive a Linux timespec. Use monotonic time for
+// elapsed intervals and realtime for timestamps relative to the Unix epoch.
 extern fn osTime(mut data: u8[]) -> u64
+extern fn osRealtime(mut data: u8[]) -> u64
 
 extern fn osFork() -> u64
 extern fn osWait(pid: u64, mut status: u8[]) -> u64

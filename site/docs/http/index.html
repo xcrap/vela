@@ -101,15 +101,15 @@
 </details>
 </nav>
 <main id="content"><p class="eyebrow"><a href="../../http/">Vela HTTP</a> / 0.6.0-dev</p><h1>Get started</h1>
-<p>Send a JSON request to a server on your own machine. Both programs use <code>import http</code> and come with the Vela checkout.</p>
+<p>Send a JSON request to a server on your own machine. Both programs use the hosted <code>import http</code> API and come with the Vela checkout. To build a static Linux ARM64 executable without linked C or Rust code, see <a href="#freestanding">Freestanding HTTP</a>.</p>
 <h2 id="set-up-vela"><a href="#set-up-vela">Set up Vela</a></h2>
-<p>On Apple Silicon, install Rust and the Xcode Command Line Tools. On GNU Linux ARM64, follow the <a href="../linux.html">Linux setup</a> and install the development packages for libcurl and OpenSSL. Run the commands below from the same checkout.</p>
+<p>On Apple Silicon, install Rust and the Xcode Command Line Tools. On GNU Linux ARM64, follow the <a href="../linux.html">Linux setup</a>. Run the commands below from the same checkout.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">git clone https://github.com/xcrap/vela.git
 cd vela
 ./vela --version</code></pre></div>
 <p>The launcher builds the compiler on first use. Vela includes HTTP in its standard library. Vela reads fragmented HTTP/1 requests, checks concurrent uploads and controls WebSocket framing and send queues. The client checks response headers and decides when to retry, redirect, resume or publish a download.</p>
-<p>Outgoing requests use system libcurl. The <a href="./concurrent.html">concurrent server</a> uses Cargo to build a Rust transport for dispatch, TLS, HTTP/2 and HTTP/3. Direct HTTP/1 and preview servers run without that transport.</p>
-<p>All 12 HTTP test suites passed on Debian 13 ARM64. The tests used a Vela compiler built on Linux and a matching cross-built transport archive. The <a href="./concurrent.html#build-and-test">transport guide</a> explains how to run the TLS, HTTP/2 and HTTP/3 checks on loopback.</p>
+<p>Vela implements the client and <a href="./concurrent.html">concurrent server</a>, including TLS, HTTP/2, HTTP/3, QUIC, WebSockets and compression. Both ship with the compiler. There is no separate transport archive to build or link.</p>
+<p>The <a href="./concurrent.html#build-and-test">server guide</a> explains how to check interoperability on loopback. TLS and QUIC are experimental and have no independent security audit. HTTPS and WSS build certificate chains with peer-supplied intermediates and a local system CA bundle. Vela signs and verifies with Ed25519, P-256, P-384 and RSA keys. You can enable <a href="./client.html#certificate-status">issuer downloads and revocation checks</a> or configure <a href="./concurrent.html#quic-early-data">QUIC Retry and early data</a>. To use private roots or pin a leaf, call <code>http.defaultTrust(path)?</code> or provide a <a href="./transfers.html#select-a-protocol-proxy-and-tls-identity">request-specific trust file</a>.</p>
 <h2 id="run-the-server"><a href="#run-the-server">Run the server</a></h2>
 <p>In the first terminal, start <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/examples/server.vel">server.vel</a>. It listens on IPv4 loopback, prints its address and waits up to 30 seconds for a single request.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run packages/vela-http/examples/server.vel</code></pre></div>
@@ -138,6 +138,29 @@ cd vela
 <div class="snippet"><div class="caption"><span>Output</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="text">422
 {&quot;error&quot;:&quot;Expected a name&quot;}</code></pre></div>
 <p>The server received valid JSON, but the object had no <code>name</code>. The response is still available to the client. If the server is offline, <code>http.send</code> returns a failed <code>Result</code> and <code>?</code> propagates the connection error.</p>
+<h2 id="freestanding"><a href="#freestanding">Freestanding HTTP</a></h2>
+<p>The regular <code>import http</code> API builds as a static Linux ARM64 executable. Use the same application source and select <code>aarch64-linux-freestanding</code>. The executable uses Vela and ARM64 startup, memory and system call adapters. It links no C or Rust libraries. The compiler itself uses Rust. Ordinary macOS and GNU/Linux programs still use system libraries.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">mkdir -p .build/http
+./vela build packages/vela-http/examples/server.vel --target aarch64-linux-freestanding -o .build/http/server
+./vela build packages/vela-http/examples/client.vel --target aarch64-linux-freestanding -o .build/http/client</code></pre></div>
+<p>On Linux ARM64, start the server and run the client in another terminal. It prints <code>Hello, São Miguel</code>. Run <code>python3 packages/vela-http/tests/static_api.py</code> on that platform to inspect all seven example binaries and exercise this loopback exchange. Add <code>--full</code> to run all 20 HTTP suites against static executables.</p>
+<p>The <a href="https://github.com/xcrap/vela/tree/main/packages/vela-http/pure">lower-level modules</a> also offer a caller-buffer API with its own examples, pin format and connection limits.</p>
+<p>Build the HTTPS and QUIC examples from the repository root. Run the resulting programs on Linux ARM64.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">mkdir -p .build/http
+./vela build packages/vela-http/pure/identity_example.vel --target aarch64-linux-freestanding -o .build/http/identity
+./vela build packages/vela-http/pure/secure_example.vel --target aarch64-linux-freestanding -o .build/http/secure
+./vela build packages/vela-http/pure/quic_example.vel --target aarch64-linux-freestanding -o .build/http/quic</code></pre></div>
+<p>Generate a temporary localhost identity and run one HTTPS request. The client prints <code>Hello over TLS!</code>. Keep the identity private and remove the temporary files after testing.</p>
+<div class="snippet"><div class="caption"><span>Linux ARM64</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">umask 077
+id_dir=$(mktemp -d)
+.build/http/identity 1 &gt; "$id_dir/identity.bin"
+.build/http/identity 0 &lt; "$id_dir/identity.bin" &gt; "$id_dir/pin.bin"
+.build/http/secure 8443 1 &lt; "$id_dir/identity.bin" &amp;
+server=$!
+sleep 1
+.build/http/secure 8443 0 &lt; "$id_dir/pin.bin"
+wait "$server"</code></pre></div>
+<p>The experimental TLS and QUIC code has no independent security audit. The lower-level clients in these examples require a SHA-256 pin for the exact Ed25519 leaf, a matching DNS or IPv4 subject alternative name and a valid certificate date. They do not check a public CA chain. The HTTP/3 example handles one request per connection and supports dynamic QPACK and path migration. The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/FREESTANDING.md#encrypted-connections">freestanding guide</a> covers WSS, HTTP/2, HTTP/3, transport limits and interoperability tests.</p>
 <h2 id="choose-a-guide"><a href="#choose-a-guide">Choose a guide</a></h2>
 <ul>
 <li><a href="./client.html">HTTP client</a> explains how to set headers, check responses and run several requests at once.</li>
@@ -154,6 +177,7 @@ cd vela
 <a href="#run-the-server">Run the server</a>
 <a href="#send-the-request">Send the request</a>
 <a href="#inspect-an-error">Inspect an error</a>
+<a href="#freestanding">Freestanding HTTP</a>
 <a href="#choose-a-guide">Choose a guide</a>
 <a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-http/README.md">View on GitHub ↗</a></aside>
 </div></body></html>

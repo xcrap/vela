@@ -44,6 +44,7 @@ impl Project {
         let mut loader = Loader {
             root,
             seen: HashMap::new(),
+            complete: HashSet::new(),
             chain: Vec::new(),
             units: Vec::new(),
         };
@@ -105,6 +106,10 @@ impl Project {
 struct Loader {
     root: PathBuf,
     seen: HashMap<PathBuf, usize>,
+    // Every import uses the same root. Share finished dependencies within
+    // this load only. Active visits still resolve by canonical path so that
+    // aliases and cycles report the original edge and source location.
+    complete: HashSet<String>,
     chain: Vec<usize>,
     units: Vec<parse::Unit>,
 }
@@ -142,7 +147,11 @@ impl Loader {
         // Built-in packages are embedded at compiler build time. They never
         // let check/map read files outside the selected project.
         let embedded = match path.to_str() {
-            Some("@std/json.vel") => Some(include_str!("../../vela-json/src/json.vel")),
+            Some("@std/json.vel") => Some(concat!(
+                "import scan\n",
+                include_str!("../../vela-json/src/json.vel"), "\n",
+                include_str!("../../vela-json/src/portable.vel"),
+            )),
             Some("@std/scan.vel") => Some(include_str!("runtime/scan.vel")),
             Some("@std/ui.vel") => Some(include_str!("../../vela-ui/src/ui.vel")),
             Some("@std/net.vel") => Some(include_str!("runtime/net.vel")),
@@ -151,7 +160,96 @@ impl Loader {
                 include_str!("runtime/zero.vel"), "\n",
                 include_str!("runtime/memory.vel"),
             )),
+            Some("@std/http/sock.vel") => Some(include_str!("../../vela-http/pure/sock.vel")),
+            Some("@std/http/client.vel") => Some(include_str!("../../vela-http/pure/client.vel")),
+            Some("@std/http/dns.vel") => Some(include_str!("../../vela-http/pure/dns.vel")),
+            Some("@std/http/resolve.vel") => Some(include_str!("../../vela-http/pure/resolve.vel")),
+            Some("@std/http/tls.vel") => Some(include_str!("../../vela-http/pure/tls.vel")),
+            Some("@std/http/tls12.vel") => Some(include_str!("../../vela-http/pure/tls12.vel")),
+            Some("@std/http/tlsio.vel") => Some(include_str!("../../vela-http/pure/tlsio.vel")),
+            Some("@std/http/quic.vel") => Some(include_str!("../../vela-http/pure/quic.vel")),
+            Some("@std/http/certfetch.vel") => Some(include_str!("../../vela-http/pure/certfetch.vel")),
+            Some("@std/http/crl.vel") => Some(include_str!("../../vela-http/pure/crl.vel")),
+            Some("@std/http/ocsp.vel") => Some(include_str!("../../vela-http/pure/ocsp.vel")),
+            Some("@std/http/qretry.vel") => Some(include_str!("../../vela-http/pure/qretry.vel")),
+            Some("@std/http/qupdate.vel") => Some(include_str!("../../vela-http/pure/qupdate.vel")),
+            Some("@std/http/qearly.vel") => Some(include_str!("../../vela-http/pure/qearly.vel")),
+            Some("@std/http/tickets.vel") => Some(include_str!("../../vela-http/pure/tickets.vel")),
+            Some("@std/http/h2.vel") => Some(include_str!("../../vela-http/pure/h2.vel")),
+            Some("@std/http/h2client.vel") => Some(include_str!("../../vela-http/pure/h2client.vel")),
+            Some("@std/http/hpack.vel") => Some(include_str!("../../vela-http/pure/hpack.vel")),
+            Some("@std/http/huff.vel") => Some(include_str!("../../vela-http/pure/huff.vel")),
+            Some("@std/http/inflate.vel") => Some(include_str!("../../vela-http/pure/inflate.vel")),
+            Some("@std/http/gzip.vel") => Some(include_str!("../../vela-http/pure/gzip.vel")),
+            Some("@std/http/cert.vel") => Some(include_str!("../../vela-http/pure/cert.vel")),
+            Some("@std/http/certnames.vel") => Some(include_str!("../../vela-http/pure/certnames.vel")),
+            Some("@std/http/sha256.vel") => Some(include_str!("../../vela-http/pure/sha256.vel")),
+            Some("@std/http/ed25519.vel") => Some(include_str!("../../vela-http/pure/ed25519.vel")),
+            Some("@std/http/qpacket.vel") => Some(include_str!("../../vela-http/pure/qpacket.vel")),
+            Some("@std/http/h3.vel") => Some(include_str!("../../vela-http/pure/h3.vel")),
+            Some("@std/http/wsframe.vel") => Some(include_str!("../../vela-http/pure/wsframe.vel")),
+            Some("@std/http/wsauth.vel") => Some(include_str!("../../vela-http/pure/wsauth.vel")),
+            Some("@std/http/x25519.vel") => Some(include_str!("../../vela-http/pure/x25519.vel")),
+            Some("@std/http/hello.vel") => Some(include_str!("../../vela-http/pure/hello.vel")),
+            Some("@std/http/helloread.vel") => Some(include_str!("../../vela-http/pure/helloread.vel")),
+            Some("@std/http/gcm.vel") => Some(include_str!("../../vela-http/pure/gcm.vel")),
+            Some("@std/http/aes.vel") => Some(include_str!("../../vela-http/pure/aes.vel")),
+            Some("@std/http/hkdf.vel") => Some(include_str!("../../vela-http/pure/hkdf.vel")),
+            Some("@std/http/sha512.vel") => Some(include_str!("../../vela-http/pure/sha512.vel")),
+            Some("@std/http/qpack.vel") => Some(include_str!("../../vela-http/pure/qpack.vel")),
+            Some("@std/http/p384.vel") => Some(include_str!("../../vela-http/pure/p384.vel")),
+            Some("@std/http/p256.vel") => Some(include_str!("../../vela-http/pure/p256.vel")),
+            Some("@std/http/qpath.vel") => Some(include_str!("../../vela-http/pure/qpath.vel")),
+            Some("@std/http/qtable.vel") => Some(include_str!("../../vela-http/pure/qtable.vel")),
+            Some("@std/http/rsa.vel") => Some(include_str!("../../vela-http/pure/rsa.vel")),
+            Some("@std/http/rsaalg.vel") => Some(include_str!("../../vela-http/pure/rsaalg.vel")),
+            Some("@std/http/rsader.vel") => Some(include_str!("../../vela-http/pure/rsader.vel")),
+            Some("@std/http/rsaops.vel") => Some(include_str!("../../vela-http/pure/rsaops.vel")),
+            Some("@std/http/rsapad.vel") => Some(include_str!("../../vela-http/pure/rsapad.vel")),
+            Some("@std/http/constraints.vel") => Some(include_str!("../../vela-http/pure/constraints.vel")),
+            Some("@std/http/chain.vel") => Some(include_str!("../../vela-http/pure/chain.vel")),
+            Some("@std/http/linuxsys.vel") => Some(concat!(
+                include_str!("runtime/linuxsys.vel"), "\n",
+                include_str!("runtime/zero.vel"), "\n",
+                include_str!("runtime/memory.vel"), "\n",
+                include_str!("runtime/hostsys.vel"),
+            )),
             Some("@std/http.vel") => Some(concat!(
+                "import sock\n",
+                "import client\n",
+                "import linuxsys\n",
+                "import dns\n",
+                "import resolve\n",
+                "import tls\n",
+                "import tls12\n",
+                "import tlsio\n",
+                "import quic\n",
+                "import h2\n",
+                "import h2client\n",
+                "import hpack\n",
+                "import huff\n",
+                "import inflate\n",
+                "import gzip\n",
+                "import cert\n",
+                "import certnames\n",
+                "import rsa\n",
+                "import p384\n",
+                "import sha256\n",
+                "import ed25519\n",
+                "import qpacket\n",
+                "import h3\n",
+                "import wsframe\n",
+                "import wsauth\n",
+                "import x25519\n",
+                "import hello\n",
+                "import helloread\n",
+                "import gcm\n",
+                "import aes\n",
+                "import hkdf\n",
+                "import sha512\n",
+                "import qpack\n",
+                "import p256\n",
+                "import chain\n",
                 include_str!("../../vela-http/src/http.vel"), "\n",
                 include_str!("../../vela-http/src/base64.vel"), "\n",
                 include_str!("../../vela-http/src/preview.vel"), "\n",
@@ -164,7 +262,43 @@ impl Loader {
                 include_str!("../../vela-http/src/content.vel"), "\n",
                 include_str!("../../vela-http/src/encoding.vel"), "\n",
                 include_str!("../../vela-http/src/fields.vel"), "\n",
-                include_str!("../../vela-http/src/websocket.vel"),
+                include_str!("../../vela-http/src/websocket.vel"), "\n",
+                include_str!("../../vela-http/src/host_assets.vel"), "\n",
+                include_str!("../../vela-http/src/host_client.vel"), "\n",
+                include_str!("../../vela-http/src/host_client_attempt.vel"), "\n",
+                include_str!("../../vela-http/src/host_client_files.vel"), "\n",
+                include_str!("../../vela-http/src/host_client_modern.vel"), "\n",
+                include_str!("../../vela-http/src/host_client_stream.vel"), "\n",
+                include_str!("../../vela-http/src/host_client_wire.vel"), "\n",
+                include_str!("../../vela-http/src/host_client_worker.vel"), "\n",
+                include_str!("../../vela-http/src/host_compress.vel"), "\n",
+                include_str!("../../vela-http/src/host_cookie.vel"), "\n",
+                include_str!("../../vela-http/src/host_deflate.vel"), "\n",
+                include_str!("../../vela-http/src/host_dns.vel"), "\n",
+                include_str!("../../vela-http/src/host_h2.vel"), "\n",
+                include_str!("../../vela-http/src/host_h2_fields.vel"), "\n",
+                include_str!("../../vela-http/src/host_h2_stream.vel"), "\n",
+                include_str!("../../vela-http/src/host_h3_body.vel"), "\n",
+                include_str!("../../vela-http/src/host_h3_stream.vel"), "\n",
+                include_str!("../../vela-http/src/host_handoff.vel"), "\n",
+                include_str!("../../vela-http/src/host_hpack.vel"), "\n",
+                include_str!("../../vela-http/src/host_identity.vel"), "\n",
+                include_str!("../../vela-http/src/host_io.vel"), "\n",
+                include_str!("../../vela-http/src/host_quic.vel"), "\n",
+                include_str!("../../vela-http/src/host_run.vel"), "\n",
+                include_str!("../../vela-http/src/host_server.vel"), "\n",
+                include_str!("../../vela-http/src/host_server_address.vel"), "\n",
+                include_str!("../../vela-http/src/host_server_input.vel"), "\n",
+                include_str!("../../vela-http/src/host_server_output.vel"), "\n",
+                include_str!("../../vela-http/src/host_server_poll.vel"), "\n",
+                include_str!("../../vela-http/src/host_service.vel"), "\n",
+                include_str!("../../vela-http/src/host_slots.vel"), "\n",
+                include_str!("../../vela-http/src/host_trust.vel"), "\n",
+                include_str!("../../vela-http/src/host_cert_policy.vel"), "\n",
+                include_str!("../../vela-http/src/host_early.vel"), "\n",
+                include_str!("../../vela-http/src/host_ws_open.vel"), "\n",
+                include_str!("../../vela-http/src/host_ws_read.vel"), "\n",
+                include_str!("../../vela-http/src/host_ws_send.vel"), "\n",
             )),
             Some("@std/sqlite.vel" | "@std/hex.vel") => Some(""),
             _ => None,
@@ -202,7 +336,7 @@ impl Loader {
             source,
             start,
         });
-        let unit = parse::unit(&project.modules[id].source, start)?;
+        let mut unit = parse::unit(&project.modules[id].source, start)?;
         let mut seen_names = HashSet::new();
         for (pos, name) in &unit.imports {
             if !seen_names.insert(name) {
@@ -214,11 +348,21 @@ impl Loader {
             }
             project.modules[id].imports.push(name.clone());
         }
-        let imports = unit.imports.clone();
+        let imports = std::mem::take(&mut unit.imports);
         self.units.push(unit);
         self.seen.insert(path, id);
         self.chain.push(id);
         for (pos, import) in imports {
+            if (project.modules[id].path == "@std/http.vel" || project.modules[id].path.starts_with("@std/http/"))
+                && !matches!(import.as_str(), "net" | "scan" | "json" | "hex")
+            {
+                let key = format!("http.{import}");
+                self.visit(project, PathBuf::from(format!("@std/http/{import}.vel")), &key, pos)?;
+                continue;
+            }
+            if self.complete.contains(&import) {
+                continue;
+            }
             if matches!(import.as_str(), "net" | "http" | "sqlite" | "json" | "ui" | "scan" | "hex" | "linuxsys") {
                 self.visit(
                     project,
@@ -226,14 +370,15 @@ impl Loader {
                     &import,
                     pos,
                 )?;
+                self.complete.insert(import);
                 continue;
             }
             let requested = self.root.join(format!("{import}.vel"));
             // Only fall back when the sibling is absent. Reject links that
             // escape the exact package directory or the project root.
             let package = self.root.join("packages").join(&import);
-            let packaged = !requested.try_exists().unwrap_or(true)
-                && fs::symlink_metadata(&requested).is_err();
+            let packaged = fs::symlink_metadata(&requested)
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
             let requested = if packaged {
                 package.join(format!("{import}.vel"))
             } else {
@@ -254,6 +399,7 @@ impl Loader {
                 );
             }
             self.visit(project, canonical, &import, pos)?;
+            self.complete.insert(import);
         }
         self.chain.pop();
         Ok(())
@@ -283,6 +429,9 @@ impl Scope<'_> {
                     "unknown_module",
                     format!("add 'import {module}' before using '{name}'"),
                 );
+            }
+            if self.prefix.starts_with("http.") && !matches!(module, "net" | "scan" | "json" | "hex") {
+                name.insert_str(0, "http.");
             }
         } else {
             // An unqualified reference in a dependency must never fall back
