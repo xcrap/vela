@@ -2,9 +2,9 @@
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Jobs, workflows, messages and clients — Vela Web documentation</title>
-<meta name="description" content="Schedule jobs, coordinate Redis workers, manage notifications and stream AI responses."><meta name="theme-color" content="#ff581d">
+<meta name="description" content="Schedule jobs, choose mail providers, send notifications and stream AI responses."><meta name="theme-color" content="#ff581d">
 <link rel="canonical" href="https://xcrap.github.io/vela/web/docs/services.html"><meta property="og:url" content="https://xcrap.github.io/vela/web/docs/services.html">
-<meta property="og:title" content="Jobs, workflows, messages and clients — Vela Web documentation"><meta property="og:description" content="Schedule jobs, coordinate Redis workers, manage notifications and stream AI responses.">
+<meta property="og:title" content="Jobs, workflows, messages and clients — Vela Web documentation"><meta property="og:description" content="Schedule jobs, choose mail providers, send notifications and stream AI responses.">
 <meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/web/card.png">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/web/card.png">
 <link rel="icon" href="../../assets/flame.svg"><link rel="stylesheet" href="../../assets/docs.css">
@@ -24,7 +24,7 @@
 <nav aria-label="Main"><a href="../">Vela Web</a><a href="../../docs/">Language docs</a><a href="https://github.com/xcrap/vela/tree/main/packages/vela-web">GitHub ↗</a></nav>
 <button type="button" class="find" aria-label="Search Web docs" aria-keyshortcuts="/" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><span>Search</span><kbd>/</kbd></button>
 </div></header>
-<nav class="mobile" aria-label="Guides"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="linux.html">Linux ARM64</option><option value="portable.html">Portable Web</option><option value="commands.html">Web CLI</option><option value="development.html">Application setup</option><option value="tooling.html">Resources and clients</option><option value="providers.html">Providers and services</option><option value="http.html">HTTP and views</option><option value="cors.html">Cross-origin requests</option><option value="database.html">Models and databases</option><option value="auth.html">Accounts and sessions</option><option value="teams.html">Teams starter</option><option value="frontend.html">Inertia and SSR</option><option value="services.html" selected>Jobs and workflows</option><option value="cloud.html">Cloud storage</option><option value="utilities.html">Dates and strings</option><option value="testing.html">Testing and CI</option><option value="logging.html">Logging</option><option value="deployment.html">Deployment</option><option value="snapshots.html">SQLite recovery</option><option value="coverage.html">Platform support</option><option value="../">Vela Web homepage</option><option value="../../docs/">Language docs</option></select></nav>
+<nav class="mobile" aria-label="Guides"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="linux.html">Linux ARM64</option><option value="portable.html">Portable Web</option><option value="commands.html">Web CLI</option><option value="development.html">Application setup</option><option value="tooling.html">Resources and clients</option><option value="providers.html">Providers and services</option><option value="registry.html">Install a package</option><option value="http.html">HTTP and views</option><option value="cors.html">Cross-origin requests</option><option value="database.html">Models and databases</option><option value="auth.html">Accounts and sessions</option><option value="teams.html">Teams starter</option><option value="frontend.html">Inertia and SSR</option><option value="services.html" selected>Jobs and workflows</option><option value="cloud.html">Cloud storage</option><option value="utilities.html">Dates and strings</option><option value="testing.html">Testing and CI</option><option value="logging.html">Logging</option><option value="deployment.html">Deployment</option><option value="snapshots.html">SQLite recovery</option><option value="coverage.html">Platform support</option><option value="../">Vela Web homepage</option><option value="../../docs/">Language docs</option></select></nav>
 <div class="wrap layout">
 <nav class="rail" aria-label="Documentation"><p>Essentials</p><a href="./">Get started</a>
 <a href="linux.html">Linux ARM64</a>
@@ -33,6 +33,7 @@
 <p>Application</p><a href="development.html">Application setup</a>
 <a href="tooling.html">Resources and clients</a>
 <a href="providers.html">Providers and services</a>
+<a href="registry.html">Install a package</a>
 <a href="http.html">HTTP and views</a>
 <a href="cors.html">Cross-origin requests</a>
 <a href="database.html">Models and databases</a>
@@ -200,7 +201,7 @@ visits = coordination.<span class="call">increment</span>(database, <span class=
 </thead>
 <tbody><tr>
 <td><code>mail</code></td>
-<td><code>VELA_SMTP_HOST</code>, <code>VELA_MAIL_FROM</code>, optional <code>VELA_SMTP_PORT</code> (465), <code>VELA_SMTP_USER</code> and <code>VELA_SMTP_PASSWORD</code> together. Implicit TLS starts immediately. Use one plain ASCII mailbox per address.</td>
+<td><code>VELA_MAIL_FROM</code> and the providers listed in <code>VELA_MAIL_PROVIDERS</code> (default <code>smtp</code>). SMTP uses <code>VELA_SMTP_HOST</code>, optional <code>VELA_SMTP_PORT</code> (465), and <code>VELA_SMTP_USER</code> with <code>VELA_SMTP_PASSWORD</code>. Implicit TLS starts immediately. Use one plain ASCII mailbox per address. Resend and Postmark are described below.</td>
 </tr>
 <tr>
 <td><code>slack</code></td>
@@ -211,7 +212,7 @@ visits = coordination.<span class="call">increment</span>(database, <span class=
 <td>Set <code>VELA_SMS_URL</code> to a full HTTPS endpoint, <code>VELA_SMS_FROM</code> and <code>VELA_SMS_TOKEN</code>. Default requests use a bearer token and JSON fields <code>from</code>, <code>to</code>, <code>body</code>. Setting <code>VELA_SMS_ACCOUNT</code> selects Basic authentication and form fields <code>From</code>, <code>To</code>, <code>Body</code> for a Twilio-compatible Messages endpoint. Use international numbers with a leading plus.</td>
 </tr>
 </tbody></table></div>
-<p>TLS uses system trust or <code>VELA_SMTP_CA</code> and <code>VELA_NOTIFY_CA</code> PEM files. The HTTPS workers refuse redirects. An accepted submission confirms relay acceptance only. A timeout after submission or a crashed worker can leave an <code>uncertain</code> item. Reconcile with the provider before running <code>mail:retry APP ID --confirmed</code>. A confirmed rejection may retry automatically up to three attempts. Inspect <code>mail:list APP</code>, requeue a failed item with <code>mail:retry APP ID</code>, or submit a specific pending or failed email with <code>mail:send APP ID</code>.</p>
+<p>TLS uses system trust or the <code>VELA_SMTP_CA</code>, <code>VELA_NOTIFY_CA</code>, <code>VELA_RESEND_CA</code> and <code>VELA_POSTMARK_CA</code> PEM files. The HTTPS workers refuse redirects. An accepted submission confirms relay acceptance only. A timeout after submission or a crashed worker can leave an <code>uncertain</code> item. Reconcile with the provider before running <code>mail:retry APP ID --confirmed</code>. A confirmed rejection may retry automatically up to three attempts. Inspect <code>mail:list APP</code>, requeue a failed item with <code>mail:retry APP ID</code>, or submit a specific pending or failed email with <code>mail:send APP ID</code>.</p>
 <p>Development account codes have state <code>local</code> and never leave the outbox. <strong>Anyone with database or local CLI access can read development codes</strong> using <code>mail:show APP ID</code>. Keep output out of logs. In production, body inspection is disabled. Production verification and recovery rows stay private across retries. The worker clears private bodies after acceptance or when it finds an expired item after 15 minutes. Protect the database, backups and worker environment.</p>
 <p>For a release bundle, point every process at the same migrated storage. Run the following as separate supervised processes. Start only configured channels intended to contact providers.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web queue:work &quot;$bundle&quot; --storage &quot;$storage&quot; --watch
@@ -219,6 +220,61 @@ visits = coordination.<span class="call">increment</span>(database, <span class=
 ./vela web mail:work &quot;$bundle&quot; --storage &quot;$storage&quot; --channel mail --watch
 ./vela web mail:work &quot;$bundle&quot; --storage &quot;$storage&quot; --channel slack --watch
 ./vela web mail:work &quot;$bundle&quot; --storage &quot;$storage&quot; --channel sms --watch</code></pre></div>
+<h3 id="transactional-mail-providers" tabindex="-1"><a href="#transactional-mail-providers">Transactional mail providers</a></h3>
+<p>The mail worker can submit plain-text messages through <a href="https://resend.com/docs/api-reference/emails/send-email">Resend</a> or <a href="https://postmarkapp.com/developer/api/email-api">Postmark</a>. Set <code>VELA_MAIL_PROVIDERS</code> to an ordered, comma-separated list of distinct names. Leaving it unset keeps the SMTP-only default. <code>VELA_MAIL_FROM</code> must be a sender verified with each provider. Inject credentials from a secret manager.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Name</th>
+<th scope="col">Request</th>
+<th scope="col">Configuration</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>smtp</code></td>
+<td>Implicit TLS SMTP submission</td>
+<td>As in the table above</td>
+</tr>
+<tr>
+<td><code>resend</code></td>
+<td><code>POST</code> with a bearer key, the outbox envelope as <code>Idempotency-Key</code> and tag <code>vela_outbox</code> set to the outbox ID</td>
+<td><code>VELA_RESEND_KEY</code>, optional <code>VELA_RESEND_URL</code> (<code>https://api.resend.com/emails</code>), <code>VELA_RESEND_CA</code></td>
+</tr>
+<tr>
+<td><code>postmark</code></td>
+<td><code>POST</code> with <code>X-Postmark-Server-Token</code>, open and link tracking disabled and metadata <code>vela_outbox</code> set to the outbox ID</td>
+<td><code>VELA_POSTMARK_TOKEN</code>, optional <code>VELA_POSTMARK_URL</code> (<code>https://api.postmarkapp.com/email</code>), <code>VELA_POSTMARK_STREAM</code> (<code>outbound</code>), <code>VELA_POSTMARK_CA</code></td>
+</tr>
+</tbody></table></div>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>export VELA_MAIL_FROM=app@example.test VELA_MAIL_PROVIDERS=resend,postmark
+./vela web mail:work &quot;$bundle&quot; --storage &quot;$storage&quot; --channel mail --watch</code></pre></div>
+<p>The worker checks every listed provider&#39;s configuration before it claims a message. Credentials must be printable ASCII without spaces. Endpoints must be HTTPS without embedded credentials or a fragment. Error messages name the variable, never its value.</p>
+<p><strong>Failover happens only before submission.</strong> The worker tries providers in order for every attempt. It moves to the next one only when a DNS, TCP or TLS connection fails, or when an SMTP connection drops before the message is submitted. Once a request has been sent, its outcome is final for that attempt:</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Reply</th>
+<th scope="col">State</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>2xx with the provider&#39;s message ID (Resend <code>id</code>, Postmark <code>MessageID</code> with <code>ErrorCode</code> 0)</td>
+<td><code>sent</code>. The log names the provider.</td>
+</tr>
+<tr>
+<td>429</td>
+<td>Retried later from the first provider, up to three attempts</td>
+</tr>
+<tr>
+<td>Other 3xx or 4xx, such as 401, 422 or a redirect</td>
+<td><code>failed</code></td>
+</tr>
+<tr>
+<td>408, 409, 5xx, a 2xx without a valid ID, a reply over 64 KiB, a timeout or a dropped connection</td>
+<td><code>uncertain</code></td>
+</tr>
+</tbody></table></div>
+<p>Resend reuses the stable outbox envelope as its idempotency key and returns its first reply to a repeated key for 24 hours. Postmark has no idempotency key. Reconcile an <code>uncertain</code> item through the provider&#39;s activity log, using the outbox ID tag or metadata, before running <code>mail:retry APP ID --confirmed</code>. Providers keep message content under their own retention policies. Private verification and recovery codes leave the host once submitted, just as with SMTP.</p>
 <h2 id="outgoing-https-and-ai" tabindex="-1"><a href="#outgoing-https-and-ai">Outgoing HTTPS and AI</a></h2>
 <p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/httpClient.vel">HTTP client</a> uses an operator-configured HTTPS origin in <code>VELA_HTTP_BASE</code>, optionally including a path prefix. Set <code>VELA_HTTP_TOKEN</code> to add bearer authentication. Pass paths starting with one slash. The transport uses NSURLSession on macOS and libcurl on Linux. Both verify TLS, refuse redirects and keep cookies isolated. <code>VELA_HTTP_CA</code> can select one private PEM root. Never pass an untrusted path to a privileged API.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>response = httpClient.<span class="call">get</span>(<span class="string">&quot;/reports/42&quot;</span>)?
@@ -243,7 +299,7 @@ part = ai.<span class="call">next</span>(handle)?
     part = ai.<span class="call">next</span>(handle)?
 }</code></pre></div>
 <h3 id="text-providers-and-failover" tabindex="-1"><a href="#text-providers-and-failover">Text providers and failover</a></h3>
-<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/aiProviders.vel">Vela adapters</a> support single-turn text prompts and streaming across three provider protocols. Configure only the HTTPS endpoints approved to receive your input. Include the API version prefix in the base URL. Each provider has a separate key and optional private PEM root.</p>
+<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/aiProviders.vel">Vela adapters</a> support single-turn text prompts and streaming for six allowlisted providers across three protocols. Configure only the HTTPS endpoints approved to receive your input. Include the API version prefix in the base URL. Each provider has its own base, key and optional private PEM root. A provider never falls back to another provider&#39;s settings. For example, <code>groq</code> fails with <code>set VELA_GROQ_KEY</code> even when <code>VELA_AI_KEY</code> is present. In production, a CA setting must be an absolute path.</p>
 <div class="table" tabindex="0"><table>
 <thead>
 <tr>
@@ -258,29 +314,49 @@ part = ai.<span class="call">next</span>(handle)?
 <td><code>VELA_AI_BASE</code>, <code>VELA_AI_KEY</code>, <code>VELA_AI_CA</code></td>
 </tr>
 <tr>
+<td><code>groq</code></td>
+<td><a href="https://console.groq.com/docs/api-reference#chat-create">Chat Completions</a> through the OpenAI protocol</td>
+<td><code>VELA_GROQ_BASE</code>, <code>VELA_GROQ_KEY</code>, <code>VELA_GROQ_CA</code></td>
+</tr>
+<tr>
+<td><code>mistral</code></td>
+<td><a href="https://docs.mistral.ai/api/#tag/chat">Chat Completions</a> through the OpenAI protocol</td>
+<td><code>VELA_MISTRAL_BASE</code>, <code>VELA_MISTRAL_KEY</code>, <code>VELA_MISTRAL_CA</code></td>
+</tr>
+<tr>
+<td><code>deepseek</code></td>
+<td><a href="https://api-docs.deepseek.com/api/create-chat-completion">Chat Completions</a> through the OpenAI protocol. Reasoning content is never returned.</td>
+<td><code>VELA_DEEPSEEK_BASE</code>, <code>VELA_DEEPSEEK_KEY</code>, <code>VELA_DEEPSEEK_CA</code></td>
+</tr>
+<tr>
 <td><code>anthropic</code></td>
-<td><a href="https://platform.claude.com/docs/en/api/messages/create">Messages</a>, version <code>2023-06-01</code>, 4,096 output token limit</td>
+<td><a href="https://platform.claude.com/docs/en/api/messages/create">Messages</a>, version <code>2023-06-01</code>, 4,096 output token default</td>
 <td><code>VELA_ANTHROPIC_BASE</code>, <code>VELA_ANTHROPIC_KEY</code>, <code>VELA_ANTHROPIC_CA</code></td>
 </tr>
 <tr>
 <td><code>gemini</code></td>
-<td><a href="https://ai.google.dev/api/generate-content">generateContent and streamGenerateContent</a></td>
+<td><a href="https://ai.google.dev/api/generate-content">generateContent, streamGenerateContent</a> and <a href="https://ai.google.dev/api/embeddings">embedContent</a></td>
 <td><code>VELA_GEMINI_BASE</code>, <code>VELA_GEMINI_KEY</code>, <code>VELA_GEMINI_CA</code></td>
 </tr>
 </tbody></table></div>
-<p>For example, use <code>https://api.anthropic.com/v1</code> for Anthropic or <code>https://generativelanguage.googleapis.com/v1beta</code> for Gemini. Choose models available to your deployment. Pass the Gemini model ID without a <code>models/</code> prefix. The following example accepts model IDs from trusted application code.</p>
+<p>For example, use <code>https://api.groq.com/openai/v1</code>, <code>https://api.mistral.ai/v1</code>, <code>https://api.deepseek.com/v1</code>, <code>https://api.anthropic.com/v1</code> or <code>https://generativelanguage.googleapis.com/v1beta</code>. Choose models available to your deployment. Pass the Gemini model ID without a <code>models/</code> prefix. Other model IDs, such as Groq&#39;s <code>openai/gpt-oss-20b</code>, travel only in the JSON body. The native client sends each key only to its own base, as a bearer token, <code>x-api-key</code> or <code>x-goog-api-key</code>. AI requests accept only a <code>Content-Type</code> header, so application code cannot attach another credential. The following example accepts model IDs from trusted application code.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>answer = ai.<span class="call">promptWith</span>(<span class="string">&quot;anthropic&quot;</span>, primaryModel, input)?
 chain = <span class="string">&quot;[{\&quot;provider\&quot;:\&quot;anthropic\&quot;,\&quot;model\&quot;:&quot;</span> + json.<span class="call">quote</span>(primaryModel) +
     <span class="string">&quot;},{\&quot;provider\&quot;:\&quot;gemini\&quot;,\&quot;model\&quot;:&quot;</span> + json.<span class="call">quote</span>(backupModel) + <span class="string">&quot;}]&quot;</span>
 reply = ai.<span class="call">failover</span>(chain, input)?
 answeringProvider = json.<span class="call">getString</span>(reply, <span class="string">&quot;provider&quot;</span>)?
 answerText = json.<span class="call">getString</span>(reply, <span class="string">&quot;text&quot;</span>)?</code></pre></div>
-<p>As in the <a href="https://laravel.com/rust/docs/ai">Laravel Rust provider guide</a>, the application chooses the order. The two calls above are independent examples. <code>failover</code> validates 1–4 provider and model pairs in up to 4 KiB of JSON before sending anything. It returns JSON fields <code>provider</code>, <code>model</code> and <code>text</code>. Each attempt has its own 30-second limit. Only HTTP 408, 429, 500, 502, 503, 504 and 529 advance to the next entry. A transport or configuration error, failed authentication, malformed response or incomplete generation stops the chain. Grant access to every fallback deliberately. Each attempted provider can receive the entire prompt and charge for it.</p>
+<p>As in the <a href="https://laravel.com/rust/docs/ai">Laravel Rust provider guide</a>, the application chooses the order. The two calls above are independent examples. <code>failover</code> validates 1–4 provider and model pairs in up to 4 KiB of JSON before sending anything. It returns JSON fields <code>provider</code>, <code>model</code> and <code>text</code>. Each attempt has its own 30-second limit. Only HTTP 408, 429, 500, 502, 503, 504 and 529 advance to the next entry, plus 498 from <code>groq</code>, which reports that its flex tier is at capacity. A transport or configuration error, failed authentication, malformed response or incomplete generation stops the chain. Grant access to every fallback deliberately. Each attempted provider can receive the entire prompt and charge for it.</p>
+<p><strong>Response controls.</strong> <code>ai.promptUsing(provider, model, input, options)</code>, <code>ai.failoverUsing(chain, input, options)</code> and <code>ai.streamUsing(provider, model, input, options, callback)</code> accept a JSON object with optional <code>maxTokens</code> (1–65536) and <code>temperature</code>. Temperature must be a plain decimal with up to four fractional digits. The range is 0–2, or 0–1 for <code>anthropic</code>. Empty text keeps provider defaults. Unknown fields, exponents and out-of-range values fail before any request. <code>failoverUsing</code> checks the controls against every entry first. The adapters send <code>max_completion_tokens</code> to <code>openai</code> and <code>groq</code>, <code>max_tokens</code> to <code>mistral</code>, <code>deepseek</code> and <code>anthropic</code>, and <code>generationConfig.maxOutputTokens</code> to <code>gemini</code>. A provider may enforce a narrower model limit.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>answer = ai.<span class="call">promptUsing</span>(<span class="string">&quot;groq&quot;</span>, model, input, <span class="string">&quot;{\&quot;maxTokens\&quot;:256,\&quot;temperature\&quot;:0.2}&quot;</span>)?</code></pre></div>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>ai.<span class="call">streamTo</span>(<span class="string">&quot;gemini&quot;</span>, model, input, <span class="keyword">fn</span>[](piece) {
     <span class="call">print</span>(piece)
     <span class="keyword">return</span> <span class="call">success</span>(<span class="string">&quot;&quot;</span>)
 })?</code></pre></div>
-<p>The callback receives visible text as it arrives. Returning a failed result closes the stream and passes the failure back to the caller. The reader checks provider completion markers and fails on premature EOF. A stream is never replayed to another provider. Structured output, embeddings and automatic model tool calls use the OpenAI-compatible profile. Tests use synthetic loopback HTTPS endpoints, so verify live model IDs, permissions and quotas before deployment.</p>
+<p>The callback receives visible text as it arrives. Returning a failed result closes the stream and passes the failure back to the caller. The reader checks provider completion markers and fails on premature EOF. OpenAI-protocol streams, including Groq, Mistral and DeepSeek, must send a <code>stop</code> finish reason followed by <code>[DONE]</code>. A usage-only event may come between them. An <code>error</code> event, another finish reason or a missing marker fails the call, even after partial text. A stream is never replayed to another provider.</p>
+<p><code>ai.structuredWith(provider, model, input, schema)</code> uses the same schema rules as <code>structured</code>. <code>openai</code>, <code>groq</code> and <code>mistral</code> receive a strict <code>json_schema</code> response format. <code>gemini</code> receives <code>responseMimeType</code> <code>application/json</code> with <code>responseJsonSchema</code>. <code>anthropic</code> and <code>deepseek</code> fail before sending. <code>ai.embedWith(provider, model, input)</code> accepts <code>openai</code> (Embeddings) or <code>gemini</code>, which uses native <code>embedContent</code> and returns <code>embedding.values</code> as a nonempty JSON array of numbers. Automatic model tool calls use the <code>openai</code> profile. Tests use synthetic loopback HTTPS endpoints, so verify live model IDs, permissions and quotas before deployment.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>counted = ai.<span class="call">structuredWith</span>(<span class="string">&quot;gemini&quot;</span>, model, <span class="string">&quot;Count the islands&quot;</span>, schema)?
+vector = ai.<span class="call">embedWith</span>(<span class="string">&quot;gemini&quot;</span>, <span class="string">&quot;gemini-embedding-001&quot;</span>, summary)?</code></pre></div>
 <h3 id="model-tool-calls" tabindex="-1"><a href="#model-tool-calls">Model tool calls</a></h3>
 <p><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/agent.vel">agent.vel</a> runs OpenAI-compatible function requests against an <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/aiTools.vel">application registry</a> in Vela. Use an explicit allowlist per request and supply only catalog entries the current user may see. The example registry contains two read-only functions. <code>catalog_lookup</code> retrieves one JSON record by exact key. <code>text_bytes</code> counts UTF-8 bytes.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>allowed = <span class="string">&quot;[\&quot;catalog_lookup\&quot;,\&quot;text_bytes\&quot;]&quot;</span>
@@ -296,7 +372,7 @@ answer = agent.<span class="call">askWithApproval</span>(model, input, allowed, 
 <p>For human review across requests, call <code>agent.turn(model, historyJson, allowed)</code> to return a normalized assistant message without executing any tools. Inspect the proposed calls, obtain any necessary approvals, and use <code>agent.toolResult(id, output)</code> for each approved result. Keep an application record of fulfilled IDs when resuming later. Automatic orchestration belongs with safe read-only functions. Model output never supplies an executable, SQL statement or destination URL to either starter tool. A tool result is sent back to the configured provider, so restrict its contents independently of the prompt.</p>
 <p>To register an application tool, edit <code>aiTools.parameters</code>, <code>aiTools.description</code> and <code>aiTools.invoke</code>. Keep authorization and argument limits inside the handler too. Select allowed names in application code. The upstream model must support Chat Completions function calls and strict JSON schemas.</p>
 <h2 id="test-doubles" tabindex="-1"><a href="#test-doubles">Test doubles</a></h2>
-<p><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/testing.vel">testing.vel</a> enables request-local or command-local fakes only with <code>VELA_ENV=testing</code>. The built-in isolated web test runner selects this environment. Choose a service by name with <code>testing.fake(kind)</code>. Supported names are <code>queue</code>, <code>workflow</code>, <code>event</code>, <code>notification</code>, <code>mail</code>, <code>http</code> and <code>ai</code>. Restore one with <code>testing.restore(kind)</code>. Queue dispatch, workflow starts, event emission and outgoing message calls are recorded instead of persisted while faked. Use <code>testing.recorded(kind, name)</code> to read JSON records with name, target and payload. An empty name selects all calls. Use only synthetic payloads. The AI fake covers all three text providers. For a provider-specific reply, use <code>testing.serviceReply(&quot;ai&quot;, &quot;POST&quot;, path, status, body)</code> with the exact path, such as <code>/messages</code> or <code>/models/demo-1:generateContent</code>.</p>
+<p><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/testing.vel">testing.vel</a> enables request-local or command-local fakes only with <code>VELA_ENV=testing</code>. The built-in isolated web test runner selects this environment. Choose a service by name with <code>testing.fake(kind)</code>. Supported names are <code>queue</code>, <code>workflow</code>, <code>event</code>, <code>notification</code>, <code>mail</code>, <code>http</code> and <code>ai</code>. Restore one with <code>testing.restore(kind)</code>. Queue dispatch, workflow starts, event emission and outgoing message calls are recorded instead of persisted while faked. Use <code>testing.recorded(kind, name)</code> to read JSON records with name, target and payload. An empty name selects all calls. Use only synthetic payloads. The AI fake covers all six providers and needs no base or key. In production, fakes are refused. For a provider-specific reply, use <code>testing.serviceReply(&quot;ai&quot;, &quot;POST&quot;, path, status, body)</code> with the exact path, such as <code>/messages</code>, <code>/models/demo-1:generateContent</code> or <code>/models/demo-1:embedContent</code>. <code>openai</code>, <code>groq</code>, <code>mistral</code> and <code>deepseek</code> share <code>/chat/completions</code>, so their replies are consumed in call order. Each recorded payload includes the model. A faked stream reply is an event-stream body and must still end with the provider&#39;s completion marker.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>testing.<span class="call">fake</span>(<span class="string">&quot;queue&quot;</span>)?
 services.<span class="call">enqueue</span>(database, <span class="string">&quot;notify&quot;</span>, <span class="string">&quot;{}&quot;</span>)?
 testing.<span class="call">assertCount</span>(<span class="string">&quot;queue&quot;</span>, <span class="string">&quot;notify&quot;</span>, <span class="number">1</span>)?
@@ -307,7 +383,7 @@ testing.<span class="call">answer</span>(<span class="string">&quot;synthetic an
 answer = ai.<span class="call">prompt</span>(<span class="string">&quot;demo&quot;</span>, <span class="string">&quot;test&quot;</span>)?</code></pre></div>
 <p><code>preventStrayRequests</code> resets the HTTP and AI fakes together. Replies are consumed in order for each method and path. An unexpected or exhausted request fails without a network fallback. <code>testing.embedding(&quot;[1,2]&quot;)</code> queues a synthetic embedding. For a tool loop, queue <code>testing.toolCalls(callsJson)?</code> with a Chat Completions function-call array, then <code>testing.answer(&quot;done&quot;)?</code>. Inspect the outgoing conversation in <code>testing.recorded(&quot;ai&quot;, &quot;POST&quot;)?</code>. Fakes hold up to 256 calls and 256 responses per kind.</p>
 <h2 id="local-verification" tabindex="-1"><a href="#local-verification">Local verification</a></h2>
-<p>From the repository root, run <code>python3 -B -m unittest discover -s packages/vela-web -p &#39;test_services*.py&#39;</code>. The tests use disposable databases, synthetic credentials and loopback TLS fixtures. Set <code>VELA_TEST_REDIS_SERVER</code> to a trusted TLS-enabled <code>redis-server</code> executable to include the disposable Redis tests, including cross-volume workers, concurrent schedulers and recovery from an append-only log. No real mailbox, SMS, Slack or AI account is needed.</p>
+<p>From the repository root, run <code>python3 -B -m unittest discover -s packages/vela-web -p &#39;test_services*.py&#39;</code>. The tests use disposable databases, synthetic credentials and loopback TLS fixtures. Set <code>VELA_TEST_REDIS_SERVER</code> to a trusted TLS-enabled <code>redis-server</code> executable to include the disposable Redis tests, including cross-volume workers, concurrent schedulers and recovery from an append-only log. Run <code>python3 -B packages/vela-web/test_mail_http.py</code> for the Resend and Postmark adapters, reply validation and failover against loopback TLS endpoints. No real mailbox, SMS, Slack, mail provider or AI account is needed.</p>
 
 <nav class="turn" aria-label="Adjacent guides"><a href="frontend.html">← Inertia and SSR</a><a href="cloud.html">Cloud storage →</a></nav></main>
 <aside><p>On this page</p><a href="#start-a-worker">Start a worker</a>

@@ -24,7 +24,7 @@
 <nav aria-label="Main"><a href="../">Vela Web</a><a href="../../docs/">Language docs</a><a href="https://github.com/xcrap/vela/tree/main/packages/vela-web">GitHub ↗</a></nav>
 <button type="button" class="find" aria-label="Search Web docs" aria-keyshortcuts="/" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><span>Search</span><kbd>/</kbd></button>
 </div></header>
-<nav class="mobile" aria-label="Guides"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="linux.html">Linux ARM64</option><option value="portable.html">Portable Web</option><option value="commands.html">Web CLI</option><option value="development.html">Application setup</option><option value="tooling.html">Resources and clients</option><option value="providers.html">Providers and services</option><option value="http.html">HTTP and views</option><option value="cors.html">Cross-origin requests</option><option value="database.html">Models and databases</option><option value="auth.html" selected>Accounts and sessions</option><option value="teams.html">Teams starter</option><option value="frontend.html">Inertia and SSR</option><option value="services.html">Jobs and workflows</option><option value="cloud.html">Cloud storage</option><option value="utilities.html">Dates and strings</option><option value="testing.html">Testing and CI</option><option value="logging.html">Logging</option><option value="deployment.html">Deployment</option><option value="snapshots.html">SQLite recovery</option><option value="coverage.html">Platform support</option><option value="../">Vela Web homepage</option><option value="../../docs/">Language docs</option></select></nav>
+<nav class="mobile" aria-label="Guides"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="linux.html">Linux ARM64</option><option value="portable.html">Portable Web</option><option value="commands.html">Web CLI</option><option value="development.html">Application setup</option><option value="tooling.html">Resources and clients</option><option value="providers.html">Providers and services</option><option value="registry.html">Install a package</option><option value="http.html">HTTP and views</option><option value="cors.html">Cross-origin requests</option><option value="database.html">Models and databases</option><option value="auth.html" selected>Accounts and sessions</option><option value="teams.html">Teams starter</option><option value="frontend.html">Inertia and SSR</option><option value="services.html">Jobs and workflows</option><option value="cloud.html">Cloud storage</option><option value="utilities.html">Dates and strings</option><option value="testing.html">Testing and CI</option><option value="logging.html">Logging</option><option value="deployment.html">Deployment</option><option value="snapshots.html">SQLite recovery</option><option value="coverage.html">Platform support</option><option value="../">Vela Web homepage</option><option value="../../docs/">Language docs</option></select></nav>
 <div class="wrap layout">
 <nav class="rail" aria-label="Documentation"><p>Essentials</p><a href="./">Get started</a>
 <a href="linux.html">Linux ARM64</a>
@@ -33,6 +33,7 @@
 <p>Application</p><a href="development.html">Application setup</a>
 <a href="tooling.html">Resources and clients</a>
 <a href="providers.html">Providers and services</a>
+<a href="registry.html">Install a package</a>
 <a href="http.html">HTTP and views</a>
 <a href="cors.html">Cross-origin requests</a>
 <a href="database.html">Models and databases</a>
@@ -301,36 +302,68 @@ authCookies.<span class="call">forget</span>(<span class="string">&quot;theme&qu
 <p>Confirmation, regeneration and removal revoke all other sessions, personal tokens and pending challenges for the account. Each rotates the current session. Password rechecks and code checks have separate limits of five unsuccessful attempts per minute per account. A password reset alone cannot bypass an active second factor.</p>
 <p>The implementation follows <a href="https://www.rfc-editor.org/rfc/rfc6238.html">RFC 6238</a> and <a href="https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html">OWASP guidance on authenticator secrets</a>. CommonCrypto on macOS and OpenSSL on Linux compute six digits with HMAC-SHA1 at 30-second intervals and protect the random seed with RFC 3394 AES-256 key wrap. QR generation uses Core Image on macOS or libqrencode and libpng on Linux. No secret is sent to an image service. Each user has a separate wrapping key. The server accepts one adjacent time step on either side and rejects previously accepted steps. Keep the server clock synchronized. See also <a href="https://laravel.com/rust/docs/two-factor-authentication">Laravel Rust two-factor authentication</a>.</p>
 <h2 id="provider-sign-in" tabindex="-1"><a href="#provider-sign-in">Provider sign-in</a></h2>
-<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/authProviders.vel">provider routes</a> support <code>google</code>, <code>github</code>, <code>microsoft</code> and <code>custom</code>. Register the exact callback URI at your provider. For example, use <code>https://notes.example.org/auth/oauth/github/callback</code> for a deployment with origin <code>https://notes.example.org</code>. Set <code>VELA_OAUTH_GITHUB_CLIENT_ID</code> and <code>VELA_OAUTH_GITHUB_CLIENT_SECRET</code> on the server. Substitute the uppercase provider name for other providers. A missing configuration disables that provider.</p>
+<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/authProviders.vel">provider routes</a> support <code>google</code>, <code>github</code>, <code>microsoft</code>, <code>gitlab</code>, <code>discord</code>, <code>linkedin</code> and <code>custom</code>. Register the exact callback URI at your provider. For example, use <code>https://notes.example.org/auth/oauth/github/callback</code> for a deployment with origin <code>https://notes.example.org</code>. Set <code>VELA_OAUTH_GITHUB_CLIENT_ID</code> and <code>VELA_OAUTH_GITHUB_CLIENT_SECRET</code> on the server. Substitute the uppercase provider name for other providers. A missing configuration disables that provider.</p>
 <div class="table" tabindex="0"><table>
 <thead>
 <tr>
 <th scope="col">Provider</th>
 <th scope="col">Identity source</th>
+<th scope="col">Subject type</th>
 <th scope="col">Scope</th>
+<th scope="col">PKCE</th>
 </tr>
 </thead>
 <tbody><tr>
 <td><a href="https://developers.google.com/identity/openid-connect/openid-connect">Google</a></td>
 <td>UserInfo <code>sub</code></td>
+<td>String</td>
 <td><code>openid profile</code></td>
+<td>S256</td>
 </tr>
 <tr>
 <td><a href="https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps">GitHub</a></td>
 <td>Authenticated user <code>id</code></td>
+<td>Positive integer</td>
 <td><code>read:user</code></td>
+<td>S256</td>
 </tr>
 <tr>
 <td><a href="https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow">Microsoft</a></td>
 <td><a href="https://learn.microsoft.com/en-us/graph/api/user-get">Graph user</a> <code>id</code></td>
+<td>String</td>
 <td><code>User.Read</code></td>
+<td>S256</td>
+</tr>
+<tr>
+<td><a href="https://docs.gitlab.com/api/oauth2/">GitLab</a></td>
+<td><a href="https://docs.gitlab.com/api/users/">Current user</a> <code>id</code> on gitlab.com</td>
+<td>Positive integer</td>
+<td><code>read_user</code></td>
+<td>S256</td>
+</tr>
+<tr>
+<td><a href="https://discord.com/developers/docs/topics/oauth2">Discord</a></td>
+<td><a href="https://discord.com/developers/docs/resources/user">Current user</a> <code>id</code></td>
+<td>Decimal snowflake string</td>
+<td><code>identify</code></td>
+<td>S256</td>
+</tr>
+<tr>
+<td><a href="https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2">LinkedIn</a></td>
+<td>OpenID UserInfo <code>sub</code></td>
+<td>String</td>
+<td><code>openid profile</code></td>
+<td>None</td>
 </tr>
 <tr>
 <td>Custom</td>
 <td>UserInfo <code>sub</code></td>
+<td>String</td>
 <td><code>openid profile</code></td>
+<td>S256</td>
 </tr>
 </tbody></table></div>
+<p>Each built-in provider accepts only the JSON type listed for its subject. A GitLab <code>&quot;42&quot;</code> or a Discord numeric <code>42</code> fails with 502 rather than matching a linked <code>42</code>. Integer IDs must be JSON integers from 1 to 2<sup>53</sup> − 1 and are stored as decimal text. Snowflakes are decimal strings without a leading zero. LinkedIn&#39;s web authorization code flow doesn&#39;t offer PKCE, so the one-time state and the client secret in the token request bind its callback. The built-in endpoints are fixed. Setting <code>VELA_OAUTH_GITLAB_URL</code> or another built-in provider&#39;s URL disables that provider. Only <code>VELA_ENV=testing</code> accepts a loopback HTTP origin, which keeps the vendor&#39;s paths, scope and subject type. For self-managed GitLab, use a named provider as described below.</p>
 <p>The browser shows only configured providers. Choose <strong>Connect</strong> on the security page, confirm the account password and continue to the provider. On the next visit, use the same provider from the sign-in page. HTML callbacks redirect to the account, second-factor challenge or registration form. JSON clients receive the callback status directly.</p>
 <p>For a custom provider, set <code>VELA_OAUTH_CUSTOM_URL</code> to a trusted HTTPS origin without a trailing slash. It must support <code>/authorize</code>, <code>/token</code> and <code>/userinfo</code>, PKCE S256, client credentials in the token request body and JSON bearer token responses. Only <code>VELA_ENV=testing</code> permits a loopback HTTP provider.</p>
 <p>To add named providers, list lowercase identifiers such as <code>campus,partner</code> in <code>VELA_OAUTH_PROVIDERS</code>. Each has a separate trusted origin, client credentials, callback and subject namespace. The following example changes the default endpoint paths and profile field. Supply <code>VELA_OAUTH_CAMPUS_CLIENT_ID</code> and <code>VELA_OAUTH_CAMPUS_CLIENT_SECRET</code> privately.</p>
@@ -342,13 +375,14 @@ export VELA_OAUTH_CAMPUS_PROFILE_PATH=/profile/me
 export VELA_OAUTH_CAMPUS_SUBJECT=uid
 export VELA_OAUTH_CAMPUS_SCOPE=profile:read</code></pre></div>
 <p>The profile field must hold a stable nonempty ASCII identifier. Never use an email or display name for this field. Paths stay on the configured origin. No client input chooses the host.</p>
+<p>Listing <code>gitlab</code>, <code>discord</code> or <code>linkedin</code> in <code>VELA_OAUTH_PROVIDERS</code> keeps the named configuration in place of the built-in provider. It reads that provider&#39;s URL, path, subject and scope settings, and existing links keep the <code>gitlab:https://gitlab.example.org</code> namespace. Remove the name from the list to use the built-in provider. Built-in identities use a separate namespace, so link the account again.</p>
 <h3 id="existing-accounts" tabindex="-1"><a href="#existing-accounts">Existing accounts</a></h3>
 <ol>
 <li>Sign in to an existing account. Send <code>POST /auth/oauth/{provider}/link</code> with the current password and CSRF token. Navigate the same browser to the returned <code>url</code>. The provider returns to <code>GET /auth/oauth/{provider}/callback</code>. A successful link rotates the cookie. Each account can link one identity per provider.</li>
 <li>To sign in later, obtain a guest cookie and CSRF token. Send <code>POST /auth/oauth/{provider}/start</code>, then navigate to the returned <code>url</code>. The JSON callback returns 200 with a signed-in cookie or 202 requiring the authenticator challenge. Unknown provider identities cannot create accounts or merge by email.</li>
 <li>To remove the link, send <code>POST /auth/oauth/{provider}/unlink</code> with the current browser session, password and CSRF token. This revokes other sessions, personal tokens and pending login challenges. Revoke provider-side consent separately.</li>
 </ol>
-<p>Only the latest authorization attempt in one browser is active. Its state is bound to the session and provider, expires after five minutes and is consumed before exchange. The server uses <a href="https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html">PKCE S256</a>, fetches the profile directly and discards access tokens. Exclude callback query strings from proxy logs. The automated tests exercise a synthetic loopback provider. They do not certify live vendor configuration. See <a href="https://laravel.com/rust/docs/social-login">Laravel Rust social login</a>.</p>
+<p>Only the latest authorization attempt in one browser is active. Its state is bound to the session and provider, expires after five minutes and is consumed before exchange. The server uses <a href="https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html">PKCE S256</a> wherever the table lists it, fetches the profile directly and discards access tokens. Exclude callback query strings from proxy logs. The automated tests exercise synthetic loopback providers, including fixtures that mirror the GitLab, Discord and LinkedIn paths and profile shapes. They do not certify live vendor configuration. See <a href="https://laravel.com/rust/docs/social-login">Laravel Rust social login</a>.</p>
 <h3 id="optional-provider-registration" tabindex="-1"><a href="#optional-provider-registration">Optional provider registration</a></h3>
 <p>Registration through a provider is off by default. Enable <code>VELA_OAUTH_REGISTRATION=1</code> alongside open account registration. Visitors choose <strong>Create a new account with…</strong> on <code>/account/register</code>. This is a separate action from signing in. The starter verifies the chosen address independently, even if the provider returns an email claim.</p>
 <ol>

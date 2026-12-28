@@ -24,7 +24,7 @@
 <nav aria-label="Main"><a href="../">Vela Web</a><a href="../../docs/">Language docs</a><a href="https://github.com/xcrap/vela/tree/main/packages/vela-web">GitHub ↗</a></nav>
 <button type="button" class="find" aria-label="Search Web docs" aria-keyshortcuts="/" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><span>Search</span><kbd>/</kbd></button>
 </div></header>
-<nav class="mobile" aria-label="Guides"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="linux.html">Linux ARM64</option><option value="portable.html">Portable Web</option><option value="commands.html">Web CLI</option><option value="development.html">Application setup</option><option value="tooling.html">Resources and clients</option><option value="providers.html">Providers and services</option><option value="http.html">HTTP and views</option><option value="cors.html">Cross-origin requests</option><option value="database.html">Models and databases</option><option value="auth.html">Accounts and sessions</option><option value="teams.html">Teams starter</option><option value="frontend.html">Inertia and SSR</option><option value="services.html">Jobs and workflows</option><option value="cloud.html">Cloud storage</option><option value="utilities.html">Dates and strings</option><option value="testing.html">Testing and CI</option><option value="logging.html">Logging</option><option value="deployment.html">Deployment</option><option value="snapshots.html">SQLite recovery</option><option value="coverage.html" selected>Platform support</option><option value="../">Vela Web homepage</option><option value="../../docs/">Language docs</option></select></nav>
+<nav class="mobile" aria-label="Guides"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="linux.html">Linux ARM64</option><option value="portable.html">Portable Web</option><option value="commands.html">Web CLI</option><option value="development.html">Application setup</option><option value="tooling.html">Resources and clients</option><option value="providers.html">Providers and services</option><option value="registry.html">Install a package</option><option value="http.html">HTTP and views</option><option value="cors.html">Cross-origin requests</option><option value="database.html">Models and databases</option><option value="auth.html">Accounts and sessions</option><option value="teams.html">Teams starter</option><option value="frontend.html">Inertia and SSR</option><option value="services.html">Jobs and workflows</option><option value="cloud.html">Cloud storage</option><option value="utilities.html">Dates and strings</option><option value="testing.html">Testing and CI</option><option value="logging.html">Logging</option><option value="deployment.html">Deployment</option><option value="snapshots.html">SQLite recovery</option><option value="coverage.html" selected>Platform support</option><option value="../">Vela Web homepage</option><option value="../../docs/">Language docs</option></select></nav>
 <div class="wrap layout">
 <nav class="rail" aria-label="Documentation"><p>Essentials</p><a href="./">Get started</a>
 <a href="linux.html">Linux ARM64</a>
@@ -33,6 +33,7 @@
 <p>Application</p><a href="development.html">Application setup</a>
 <a href="tooling.html">Resources and clients</a>
 <a href="providers.html">Providers and services</a>
+<a href="registry.html">Install a package</a>
 <a href="http.html">HTTP and views</a>
 <a href="cors.html">Cross-origin requests</a>
 <a href="database.html">Models and databases</a>
@@ -59,8 +60,8 @@
 </thead>
 <tbody><tr>
 <td><a href="development.html">Application lifecycle</a></td>
-<td>Scaffolds, live rebuild, generators, <a href="providers.html#typed-services">typed services</a> with three lifetimes, automatic injection of declared dependencies, scoped handler captures, <a href="providers.html">locked local packages</a>, update plans and <a href="tooling.html">scaffold upgrades</a></td>
-<td>Factories and service types are declared by each package. No constructor reflection or remote registry. A captured callback cannot outlive its registration call.</td>
+<td>Scaffolds, live rebuild, generators, <a href="providers.html#typed-services">typed services</a> with three lifetimes, automatic injection of declared dependencies, scoped handler captures, <a href="registry.html">local and pinned HTTPS packages</a>, update plans and <a href="tooling.html">scaffold upgrades</a></td>
+<td>Factories and service types are declared by each package. The package catalog uses static HTTPS hosting and caller-approved digests. It has no central publishing account or automatic trust discovery. A captured callback cannot outlive its registration call.</td>
 </tr>
 <tr>
 <td><a href="http.html">HTTP</a></td>
@@ -84,8 +85,8 @@
 </tr>
 <tr>
 <td><a href="auth.html">Accounts</a></td>
-<td>Local or PostgreSQL sessions, shared identity and throttles, resets, verification, API tokens, permissions, MFA, bulk authenticator key rotation, linked providers and <a href="teams.html">team roles</a></td>
-<td>OAuth providers need explicit mapping. Some data must be re-encrypted by the app during rotation. The example invoice ledger is local and records no payments.</td>
+<td>Local or PostgreSQL sessions, shared identity and throttles, resets, verification, API tokens, permissions, MFA, bulk authenticator key rotation, Google, GitHub, Microsoft, GitLab, Discord and LinkedIn sign-in and <a href="teams.html">team roles</a></td>
+<td>Other OAuth providers need explicit mapping. Some data must be re-encrypted by the app during rotation. The example invoice ledger is local and records no payments.</td>
 </tr>
 <tr>
 <td><a href="database.html">Database</a></td>
@@ -94,8 +95,8 @@
 </tr>
 <tr>
 <td><a href="development.html">Execution</a></td>
-<td>Checked closures, process batches, cancellation deadlines, response deferral to isolated jobs, named jobs and console commands</td>
-<td>Deferred jobs can complete the response after releasing a worker. Ordinary blocking database calls occupy a worker. There is no general async/await handler syntax.</td>
+<td>Checked closures, process batches, cancellation deadlines, <a href="development.html#asynchronous-http-handlers">cancellable HTTP handlers</a>, response deferral to isolated jobs, named jobs and console commands</td>
+<td>Handlers run as bounded child processes. Cancellation cannot reverse committed writes. Ordinary blocking database calls occupy a worker. There is no general async/await handler syntax.</td>
 </tr>
 <tr>
 <td><a href="services.html">Services</a></td>
@@ -109,13 +110,13 @@
 </tr>
 <tr>
 <td><a href="services.html">Notifications and AI</a></td>
-<td>TLS SMTP, Slack and SMS endpoints, recipient-scoped inbox controls, native HTTP, OpenAI, Anthropic and Gemini text streams, explicit failover for prompts, structured results, embeddings and bounded allowlisted tool calls</td>
+<td>SMTP, Postmark, Resend, mail transport failover, Slack and SMS endpoints, recipient-scoped inbox controls, native HTTP, OpenAI, Anthropic, Gemini, Groq, DeepSeek and Mistral text streams, explicit failover for prompts, structured results, embeddings and bounded allowlisted tool calls</td>
 <td>No complete vendor catalog or multimedia SDK. Provider behavior and external delivery require separate verification.</td>
 </tr>
 <tr>
 <td><a href="testing.html">Testing</a> and <a href="utilities.html">utilities</a></td>
-<td>Isolated parallel suites, browser tests, route coverage thresholds, named sessions, form submissions, cookie, HTML, JSON and database assertions, multipart fixtures, service fakes, clock control, deterministic lottery draws, dates and factories</td>
-<td>Route coverage measures HTTP operations. Line and branch coverage are unavailable. Clock fakes cover app helpers. External servers, OS clocks and independent processes keep real time.</td>
+<td>Isolated parallel suites, browser tests, route, <a href="testing.html#source-coverage">line and branch coverage</a>, JSON and LCOV reports, named sessions, form submissions, cookie, HTML, JSON and database assertions, multipart fixtures, service fakes, clock control, deterministic lottery draws, dates and factories</td>
+<td>Source reports count Vela statement lines and the outcomes of if, else if and while. They omit the native runtime, short-circuit operands and error propagation edges. Clock fakes cover app helpers. External servers, OS clocks and independent processes keep real time.</td>
 </tr>
 </tbody></table></div>
 <h2 id="find-a-working-example" tabindex="-1"><a href="#find-a-working-example">Find a working example</a></h2>
@@ -132,6 +133,21 @@
 <td>Bind dependencies</td>
 <td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/typed/pipeline.vel">Typed pipeline</a> and <a href="providers.html#typed-services">services</a></td>
 <td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_application.py">Provider startup and discovery</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_container.py">dependency graphs and lifetimes</a></td>
+</tr>
+<tr>
+<td>Install a package</td>
+<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/registry/reading/reading.vel">Reading time</a></td>
+<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_provider_remote.py">HTTPS integrity, locking and restoration</a></td>
+</tr>
+<tr>
+<td>Count executed code</td>
+<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/coverage/vwcov.vel">Probe helper</a></td>
+<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_source_coverage.py">Source coverage and thresholds</a></td>
+</tr>
+<tr>
+<td>Defer a response</td>
+<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/handlers.vel">Registered handlers</a></td>
+<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_async_handlers.py">Cancellation, disconnection and timeouts</a></td>
 </tr>
 <tr>
 <td>Route an HTTP request</td>
@@ -156,7 +172,7 @@
 <tr>
 <td>Secure accounts</td>
 <td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/authPolicy.vel">Account policies</a> and <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/authFactors.vel">second factors</a></td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_auth_rotate.py">Key rotation</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_auth_providers.py">provider sign-in</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_auth_shared.py">shared sessions</a></td>
+<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_auth_rotate.py">Key rotation</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_auth_providers.py">provider sign-in</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_auth_vendors.py">vendor identities</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_auth_shared.py">shared sessions</a></td>
 </tr>
 <tr>
 <td>Query models</td>
@@ -171,7 +187,7 @@
 <tr>
 <td>Connect a service</td>
 <td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/cloud.vel">Cloud storage</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/httpClient.vel">HTTP</a> and <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/aiTools.vel">model tools</a></td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_cloud.py">Object transfers</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_services_http.py">provider requests</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_services_ai.py">model streams</a></td>
+<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_cloud.py">Object transfers</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_services_http.py">provider requests</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_services_ai.py">model streams</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_mail_http.py">mail APIs</a></td>
 </tr>
 <tr>
 <td>Inspect a release</td>
@@ -186,7 +202,7 @@
 <li>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_release.py">release tests</a> use a private socket, check duplicate supervisors and restarts, verify release selection and rollback, exercise standalone commands, check service plans for both platforms and verify production cookies. With <code>VELA_TEST_CADDY</code> set to the absolute path of a Caddy executable, a temporary loopback proxy uses a short-lived test certificate. No system trust changes are needed.</li>
 <li>Set <code>VELA_WEB_TEST_SERVERS=1</code>, <code>VELA_TEST_PGBIN</code> and <code>VELA_TEST_MYSQL_HOME</code> as described in the <a href="database.html">database guide</a> for private database processes. The <a href="services.html">services tests</a> and <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_broker.py">broker tests</a> use <code>VELA_TEST_REDIS_SERVER</code> for a TLS-enabled Redis executable.</li>
 <li><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_application.py">Typed application tests</a> use the workspace compiler by default. The <a href="frontend.html">frontend guide</a> describes the optional browser and client interoperability checks.</li>
-<li>OAuth, SMTP, S3, Meilisearch, OTLP, Slack, SMS and model providers use isolated local fixtures. Their real accounts, quotas, vendor changes, production DNS and remote TLS policies need verification in the deployment environment.</li>
+<li>OAuth, mail, S3, Meilisearch, OTLP, Slack, SMS and model providers use isolated local fixtures. Their real accounts, quotas, vendor changes, production DNS and remote TLS policies need verification in the deployment environment.</li>
 </ul>
 
 <nav class="turn" aria-label="Adjacent guides"><a href="snapshots.html">← SQLite recovery</a><a href="../">Vela Web →</a></nav></main>

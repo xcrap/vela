@@ -1,0 +1,10 @@
+{
+  "files": {
+    "reading.vel": "// Estimate at 200 words per minute. Splitting on ASCII whitespace preserves\n// the bytes within a UTF-8 word and works on plain text, including newlines.\nfn minutes(body: string) -> u64 {\n    words = 0\n    inside = false\n    for byte in body {\n        if byte == 32 || (byte >= 9 && byte <= 13) {\n            inside = false\n        } else if !inside {\n            words = words + 1\n            inside = true\n        }\n    }\n    return (words + 199) / 200\n}\n\nfn register() -> Result {\n    return success(\"\")\n}\n"
+  },
+  "manifest": {
+    "provider": "reading",
+    "requires": {},
+    "version": "1.0.0"
+  }
+}

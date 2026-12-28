@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install a remote package — Vela Web documentation</title>
+<meta name="description" content="Install the public reading time package, test a new route and verify your lock."><meta name="theme-color" content="#ff581d">
+<link rel="canonical" href="https://xcrap.github.io/vela/web/docs/registry.html"><meta property="og:url" content="https://xcrap.github.io/vela/web/docs/registry.html">
+<meta property="og:title" content="Install a remote package — Vela Web documentation"><meta property="og:description" content="Install the public reading time package, test a new route and verify your lock.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/web/card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/web/card.png">
+<link rel="icon" href="../../assets/flame.svg"><link rel="stylesheet" href="../../assets/docs.css">
+<link rel="stylesheet" href="guides.css">
+<script defer src="../../assets/docs.js"></script><script defer src="find.js"></script></head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header><div class="wrap"><a class="logo" href="../../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a><a href="./" class="docs">Web docs</a>
+<nav aria-label="Main"><a href="../">Vela Web</a><a href="../../docs/">Language docs</a><a href="https://github.com/xcrap/vela/tree/main/packages/vela-web">GitHub ↗</a></nav>
+<button type="button" class="find" aria-label="Search Web docs" aria-keyshortcuts="/" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><span>Search</span><kbd>/</kbd></button>
+</div></header>
+<nav class="mobile" aria-label="Guides"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="linux.html">Linux ARM64</option><option value="portable.html">Portable Web</option><option value="commands.html">Web CLI</option><option value="development.html">Application setup</option><option value="tooling.html">Resources and clients</option><option value="providers.html">Providers and services</option><option value="registry.html" selected>Install a package</option><option value="http.html">HTTP and views</option><option value="cors.html">Cross-origin requests</option><option value="database.html">Models and databases</option><option value="auth.html">Accounts and sessions</option><option value="teams.html">Teams starter</option><option value="frontend.html">Inertia and SSR</option><option value="services.html">Jobs and workflows</option><option value="cloud.html">Cloud storage</option><option value="utilities.html">Dates and strings</option><option value="testing.html">Testing and CI</option><option value="logging.html">Logging</option><option value="deployment.html">Deployment</option><option value="snapshots.html">SQLite recovery</option><option value="coverage.html">Platform support</option><option value="../">Vela Web homepage</option><option value="../../docs/">Language docs</option></select></nav>
+<div class="wrap layout">
+<nav class="rail" aria-label="Documentation"><p>Essentials</p><a href="./">Get started</a>
+<a href="linux.html">Linux ARM64</a>
+<a href="portable.html">Portable Web</a>
+<a href="commands.html">Web CLI</a>
+<p>Application</p><a href="development.html">Application setup</a>
+<a href="tooling.html">Resources and clients</a>
+<a href="providers.html">Providers and services</a>
+<a href="registry.html" aria-current="page">Install a package</a>
+<a href="http.html">HTTP and views</a>
+<a href="cors.html">Cross-origin requests</a>
+<a href="database.html">Models and databases</a>
+<a href="auth.html">Accounts and sessions</a>
+<a href="teams.html">Teams starter</a>
+<a href="frontend.html">Inertia and SSR</a>
+<p>Services</p><a href="services.html">Jobs and workflows</a>
+<a href="cloud.html">Cloud storage</a>
+<a href="utilities.html">Dates and strings</a>
+<p>Operations</p><a href="testing.html">Testing and CI</a>
+<a href="logging.html">Logging</a>
+<a href="deployment.html">Deployment</a>
+<a href="snapshots.html">SQLite recovery</a>
+<a href="coverage.html">Platform support</a></nav>
+<main id="content"><p class="eyebrow"><a href="../">Vela Web</a> / 0.6.0-dev</p><h1>Install a remote package</h1>
+<p>Add a reading time estimate to a new notebook. This example uses a small <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/registry/reading/reading.vel">Vela module</a> published with these guides. The CLI downloads the version you select and verifies its contents before changing the project.</p>
+<h2 id="check-the-catalog" tabindex="-1"><a href="#check-the-catalog">Check the catalog</a></h2>
+<p>Run these commands in the repository root with the <a href="./">framework installed</a>. The public catalog needs no account or access token.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>app=.build/reader
+index=https://xcrap.github.io/vela/web/packages/index.json
+pin=a6e0e5e8cc0ac3db2e344df22e077aa0f3c818670771c1174b3273c3e8000637
+./vela web --framework new &quot;$app&quot;
+./vela web package:search &quot;$index&quot; --sha256 &quot;$pin&quot;</code></pre></div>
+<p>Look for <code>reading 1.0.0</code>. The pin is a SHA-256 digest of the published index. For a real dependency, review the source and obtain this digest through a channel you trust. A digest identifies specific bytes. It cannot tell you whether code is safe to run.</p>
+<h2 id="install-and-verify" tabindex="-1"><a href="#install-and-verify">Install and verify</a></h2>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web package:add &quot;$app&quot; &quot;$index&quot; --sha256 &quot;$pin&quot; --provider reading --version 1.0.0
+./vela web package:verify &quot;$app&quot;</code></pre></div>
+<p>Check the changes in <code>reading.vel</code>, <code>providers.vel</code>, <code>providers.json</code> and <code>providers.lock</code>. The verification step runs offline. Keep the files together in version control.</p>
+<h2 id="use-the-module" tabindex="-1"><a href="#use-the-module">Use the module</a></h2>
+<p>In <code>main.vel</code>, add <code>import reading</code> alongside the imports. Inside <code>dispatch</code>, insert this route immediately after <code>r = router.start(request)</code>.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>r = router.<span class="call">get</span>(r, <span class="string">&quot;/reading/{title}&quot;</span>)
+<span class="keyword">if</span> r.matched {
+    title = router.<span class="call">param</span>(r, <span class="string">&quot;title&quot;</span>)
+    minutes = reading.<span class="call">minutes</span>(title)
+    <span class="keyword">return</span> web.<span class="call">data</span>(<span class="number">200</span>, <span class="string">&quot;{\&quot;minutes\&quot;:&quot;</span> + <span class="call">text</span>(minutes) + <span class="string">&quot;}&quot;</span>)
+}</code></pre></div>
+<p>The function counts words separated by ASCII whitespace and rounds up at 200 words per minute. It accepts plain UTF-8 text. An empty string takes zero minutes. Use the same function on a stored article body to estimate a longer read.</p>
+<h2 id="exercise-the-new-route" tabindex="-1"><a href="#exercise-the-new-route">Exercise the new route</a></h2>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>mkdir -p &quot;$app/tests&quot;
+cat &gt; &quot;$app/tests/reading.json&quot; &lt;&lt;'JSON'
+[
+  {&quot;method&quot;:&quot;GET&quot;,&quot;path&quot;:&quot;/reading/June%20at%20Porto%20Pim&quot;,&quot;status&quot;:200,&quot;json&quot;:{&quot;minutes&quot;:1}}
+]
+JSON
+./vela web suite &quot;$app&quot; --jobs 2 --source-file reading.vel --source-coverage .build/reading.json</code></pre></div>
+<p>The <a href="testing.html#source-coverage">source report</a> shows which statements and conditions ran inside the package. Choose a fresh output path on each run.</p>
+<h2 id="restore-a-missing-file" tabindex="-1"><a href="#restore-a-missing-file">Restore a missing file</a></h2>
+<p>If the installed module goes missing, recover the original bundle from its locked digest. This command leaves modified files alone and refuses a different source URL.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web package:restore &quot;$app&quot; &quot;$index&quot; --provider reading
+./vela web package:verify &quot;$app&quot;</code></pre></div>
+<p>See <a href="providers.html#publish-an-https-catalog">publishing an HTTPS catalog</a> for the upload order, trusted origins, private certificate authorities and version updates.</p>
+
+<nav class="turn" aria-label="Adjacent guides"><a href="providers.html">← Providers and services</a><a href="http.html">HTTP and views →</a></nav></main>
+<aside><p>On this page</p><a href="#check-the-catalog">Check the catalog</a>
+<a href="#install-and-verify">Install and verify</a>
+<a href="#use-the-module">Use the module</a>
+<a href="#exercise-the-new-route">Exercise the new route</a>
+<a href="#restore-a-missing-file">Restore a missing file</a>
+<a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-web/docs/registry.md">View on GitHub ↗</a></aside>
+</div>
+<dialog aria-labelledby="finder-label" closedby="any">
+<form method="dialog"><label for="query" id="finder-label">Search Web docs</label><button>Close</button></form>
+<input id="query" type="search" autocomplete="off" placeholder="Search guides, commands and examples" autofocus>
+<p id="summary" role="status"></p><ul id="results"></ul>
+</dialog>
+</body></html>

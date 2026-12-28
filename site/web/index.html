@@ -45,7 +45,7 @@
 <div class="wrap opening">
 <div class="lead">
 <h1 id="headline">Web apps.<br>Native code.</h1>
-<p>Build an MVC app with typed services, relational queries and isolated workers. Run it on Linux ARM64 or Apple Silicon.</p>
+<p>Build an MVC app with typed services, async handlers and isolated workers. Run it on Linux ARM64 or Apple Silicon.</p>
 <div class="actions">
 <a href="#start" class="pill">Get started <svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
 <a href="docs/" class="inline"><svg class="" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg> Read the docs</a>
@@ -207,7 +207,8 @@
 <div class="intro">
 <p class="minor">04 <span>/</span> Vela examples</p>
 <h2 id="examples-title">Inside<br>the app.</h2>
-<p>See how a handler gets its dependencies, a query filters related records and a callback handles a stream.</p>
+<p>Explore the code behind a request. Then install a reading time package and measure how much of it your tests cover.</p>
+<a class="inline" href="docs/registry.html">Try a remote package <svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
 </div>
 <div class="operations examples-list">
 <details name="vela-example" open>
@@ -247,6 +248,17 @@
     <span class="keyword">return</span> <span class="call">success</span>(<span class="string">&quot;&quot;</span>)
 })?</code></pre></div>
 <a href="docs/services.html#text-providers-and-failover">Configure a model provider</a>
+</div>
+</details>
+<details name="vela-example">
+<summary><b>04</b>Run an async handler</summary>
+<div>
+<p>Release the HTTP worker while a separate process builds the preview. The client receives the result on its original connection.</p>
+<div class="terminal"><div><span>Vela</span><button type="button" class="copy">Copy</button></div><pre tabindex="0" role="group" aria-label="Run an async handler"><code>title = web.<span class="call">required</span>(request.body, <span class="string">&quot;title&quot;</span>, <span class="number">120</span>)
+<span class="keyword">if</span> !title.ok { <span class="keyword">return</span> web.<span class="call">error</span>(<span class="number">422</span>, <span class="string">&quot;A title is required&quot;</span>) }
+payload = <span class="string">&quot;{\&quot;title\&quot;:&quot;</span> + json.<span class="call">quote</span>(title.value) + <span class="string">&quot;}&quot;</span>
+<span class="keyword">return</span> tasks.<span class="call">respond</span>(<span class="string">&quot;preview&quot;</span>, payload, <span class="string">&quot;&quot;</span>, <span class="number">3000</span>)</code></pre></div>
+<a href="docs/development.html#asynchronous-http-handlers">Register and cancel a handler</a>
 </div>
 </details>
 </div></div></section>
@@ -291,8 +303,8 @@ cd vela
 <section id="guides" class="section guides"><div class="wrap split">
 <div class="intro"><p class="minor">06 <span>/</span> Documentation</p>
 <h2>Build on it.</h2>
-<p>Inspect a request, share sessions across servers or switch releases behind HTTPS. Start with the guide for the task at hand.</p>
-<a href="docs/" class="inline"><svg class="" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg> All 21 guides <svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div>
+<p>Measure line and branch coverage, configure mail delivery or move between releases behind HTTPS.</p>
+<a href="docs/" class="inline"><svg class="" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg> All 22 guides <svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div>
 <div class="chapters"><a href="docs/tooling.html">Resources and clients<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="docs/database.html">Models and databases<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="docs/teams.html">Teams and permissions<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="docs/auth.html#shared-authentication">Shared sessions<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="docs/services.html">Jobs and workflows<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="docs/testing.html">Testing and CI<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="docs/deployment.html#switch-between-running-releases">Release switching<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="docs/snapshots.html">SQLite recovery<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div>
 </div></section>
 </main>

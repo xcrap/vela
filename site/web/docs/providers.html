@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Local providers and the service container — Vela Web documentation</title>
-<meta name="description" content="Inject typed services, choose worker or request lifetimes and update locked local packages."><meta name="theme-color" content="#ff581d">
+<title>Providers and the service container — Vela Web documentation</title>
+<meta name="description" content="Inject typed services, publish HTTPS catalogs and update or restore locked packages."><meta name="theme-color" content="#ff581d">
 <link rel="canonical" href="https://xcrap.github.io/vela/web/docs/providers.html"><meta property="og:url" content="https://xcrap.github.io/vela/web/docs/providers.html">
-<meta property="og:title" content="Local providers and the service container — Vela Web documentation"><meta property="og:description" content="Inject typed services, choose worker or request lifetimes and update locked local packages.">
+<meta property="og:title" content="Providers and the service container — Vela Web documentation"><meta property="og:description" content="Inject typed services, publish HTTPS catalogs and update or restore locked packages.">
 <meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/web/card.png">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/web/card.png">
 <link rel="icon" href="../../assets/flame.svg"><link rel="stylesheet" href="../../assets/docs.css">
@@ -24,7 +24,7 @@
 <nav aria-label="Main"><a href="../">Vela Web</a><a href="../../docs/">Language docs</a><a href="https://github.com/xcrap/vela/tree/main/packages/vela-web">GitHub ↗</a></nav>
 <button type="button" class="find" aria-label="Search Web docs" aria-keyshortcuts="/" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><span>Search</span><kbd>/</kbd></button>
 </div></header>
-<nav class="mobile" aria-label="Guides"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="linux.html">Linux ARM64</option><option value="portable.html">Portable Web</option><option value="commands.html">Web CLI</option><option value="development.html">Application setup</option><option value="tooling.html">Resources and clients</option><option value="providers.html" selected>Providers and services</option><option value="http.html">HTTP and views</option><option value="cors.html">Cross-origin requests</option><option value="database.html">Models and databases</option><option value="auth.html">Accounts and sessions</option><option value="teams.html">Teams starter</option><option value="frontend.html">Inertia and SSR</option><option value="services.html">Jobs and workflows</option><option value="cloud.html">Cloud storage</option><option value="utilities.html">Dates and strings</option><option value="testing.html">Testing and CI</option><option value="logging.html">Logging</option><option value="deployment.html">Deployment</option><option value="snapshots.html">SQLite recovery</option><option value="coverage.html">Platform support</option><option value="../">Vela Web homepage</option><option value="../../docs/">Language docs</option></select></nav>
+<nav class="mobile" aria-label="Guides"><select aria-label="Choose a guide"><option value="./">Get started</option><option value="linux.html">Linux ARM64</option><option value="portable.html">Portable Web</option><option value="commands.html">Web CLI</option><option value="development.html">Application setup</option><option value="tooling.html">Resources and clients</option><option value="providers.html" selected>Providers and services</option><option value="registry.html">Install a package</option><option value="http.html">HTTP and views</option><option value="cors.html">Cross-origin requests</option><option value="database.html">Models and databases</option><option value="auth.html">Accounts and sessions</option><option value="teams.html">Teams starter</option><option value="frontend.html">Inertia and SSR</option><option value="services.html">Jobs and workflows</option><option value="cloud.html">Cloud storage</option><option value="utilities.html">Dates and strings</option><option value="testing.html">Testing and CI</option><option value="logging.html">Logging</option><option value="deployment.html">Deployment</option><option value="snapshots.html">SQLite recovery</option><option value="coverage.html">Platform support</option><option value="../">Vela Web homepage</option><option value="../../docs/">Language docs</option></select></nav>
 <div class="wrap layout">
 <nav class="rail" aria-label="Documentation"><p>Essentials</p><a href="./">Get started</a>
 <a href="linux.html">Linux ARM64</a>
@@ -33,6 +33,7 @@
 <p>Application</p><a href="development.html">Application setup</a>
 <a href="tooling.html">Resources and clients</a>
 <a href="providers.html" aria-current="page">Providers and services</a>
+<a href="registry.html">Install a package</a>
 <a href="http.html">HTTP and views</a>
 <a href="cors.html">Cross-origin requests</a>
 <a href="database.html">Models and databases</a>
@@ -47,11 +48,11 @@
 <a href="deployment.html">Deployment</a>
 <a href="snapshots.html">SQLite recovery</a>
 <a href="coverage.html">Platform support</a></nav>
-<main id="content"><p class="eyebrow"><a href="../">Vela Web</a> / 0.6.0-dev</p><h1>Local providers and the service container</h1>
-<p>A provider can contain executable Vela code and SQL. Read the source and migration files in a local directory you trust. The commands below inspect local manifests and copy files. They never fetch packages or run installation scripts.</p>
+<main id="content"><p class="eyebrow"><a href="../">Vela Web</a> / 0.6.0-dev</p><h1>Providers and the service container</h1>
+<p>A provider can contain executable Vela code and SQL. Review the code and migrations before you use them. A local directory keeps installation offline. A pinned HTTPS index lets a team distribute the same reviewed packages. Neither workflow runs install scripts.</p>
 <p>For <a href="development.html#providers-and-configuration">provider registration and configuration</a>, start with <code>package:new</code>, <code>package:add</code> or <code>package:discover</code>. Keep the installed files, generated <code>providers.vel</code>, <code>providers.json</code> and <code>providers.lock</code> together in version control.</p>
 <h2 id="typed-services" tabindex="-1"><a href="#typed-services">Typed services</a></h2>
-<p>The <a href="https://laravel.com/rust/docs/container">Laravel Rust service container</a> and <a href="https://laravel.com/rust/docs/context">context</a> describe lazy services and request-local state. Vela generates ordinary, statically checked calls during local package installation. The compiler checks the factory arguments, results and handler types. Discovery reads manifests without loading provider code.</p>
+<p>The <a href="https://laravel.com/rust/docs/container">Laravel Rust service container</a> and <a href="https://laravel.com/rust/docs/context">context</a> describe lazy services and request-local state. Vela generates ordinary, statically checked calls during package installation. The compiler checks the factory arguments, results and handler types. Discovery reads manifests without loading provider code.</p>
 <p>Start with a worker-wide rate table and a request-specific price quote.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web package:new .build/catalog/rates --service Rates --lifetime singleton
 ./vela web package:new .build/catalog/quote --service Quote</code></pre></div>
@@ -113,6 +114,30 @@
 ./vela web test APP</code></pre></div>
 <p>The first update command prints the old and new versions, paths and SHA-256 digests of changed files, boot order and proposed lock digest. It leaves the app untouched. Review the files in the local directory and keep it unchanged until applying. The second command recalculates the plan from disk, stages the provider files, registry and lock together, then verifies installed checksums. The publisher restores replaced files if a write fails. Perform updates in a development checkout before deploying the rebuilt app.</p>
 <p>A new migration must sort after the app&#39;s existing SQL migrations, both on installation and during updates. The update command never runs migrations. Test the changes on a separate database, then use <code>./vela web migrate APP</code> when ready.</p>
+<h2 id="publish-an-https-catalog" tabindex="-1"><a href="#publish-an-https-catalog">Publish an HTTPS catalog</a></h2>
+<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/provider_catalog.py">index builder</a> creates ordinary JSON files that can be served by a static HTTPS host. Start with one package directory or a parent containing one directory per package version.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web package:new .build/team-catalog/rates --service Rates
+./vela web package:index .build/team-catalog -o .build/registry</code></pre></div>
+<p>Choose a new output directory. Review the files, then upload the digest-named objects first and <code>index.json</code> last. Keep existing objects available for applications pinned to older versions. The index command prints its SHA-256 digest. Give consumers that digest through a trusted channel, such as a reviewed deployment manifest. A digest from the same untrusted download provides no independent evidence of who approved the package.</p>
+<p>A bundle contains the normalized provider manifest and the supported UTF-8 module, view, language and migration files. Each object lives beside the index at <code>&lt;sha256&gt;.json</code>. Nothing in a manifest can redirect a download. The limits are 128 versions, a 1 MiB index, 256 files and 4 MiB per object, and 32 MiB of objects per catalog. Preserve the exact bytes when publishing.</p>
+<h2 id="install-from-https" tabindex="-1"><a href="#install-from-https">Install from HTTPS</a></h2>
+<p>Use the full URL to the index. Set <code>INDEX_SHA256</code> to the approved 64-character lowercase digest. Replace the example hostname and <code>APP</code> with the registry and application you use.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>index=https://packages.example.org/web/index.json
+./vela web package:search &quot;$index&quot; --sha256 &quot;$INDEX_SHA256&quot;
+./vela web package:add APP &quot;$index&quot; --provider rates --version '^1.0.0' --sha256 &quot;$INDEX_SHA256&quot;
+./vela web package:list APP
+./vela web package:verify APP</code></pre></div>
+<p><code>package:search</code> lists provider names, versions and object digests without downloading packages. <code>package:add</code> selects the named provider and its transitive dependencies, trying newer compatible versions first. Omit <code>--version</code> to consider every version. This option filters the initial selection only. It does not constrain a later explicit update. Existing dependencies stay pinned during installation. To register every new provider from a curated catalog, use <code>./vela web package:discover APP &quot;$index&quot; --sha256 &quot;$INDEX_SHA256&quot;</code>.</p>
+<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/provider_remote.py">download client</a> uses verified HTTPS. For a private CA, add <code>--ca-file PATH</code> to each network command. The URL must have a plain path with no credentials, query, fragment or percent escapes. Redirects and compressed responses are rejected. The client checks the index digest before selecting versions and each object digest before reading its files. The app changes only after every selected package passes validation. A provider can execute code when the application runs. Review your app diff before compiling or running migrations.</p>
+<h2 id="update-and-restore-https-packages" tabindex="-1"><a href="#update-and-restore-https-packages">Update and restore HTTPS packages</a></h2>
+<p>Keep the exact URL recorded in <code>providers.json</code> and supply the reviewed digest of the new index in <code>NEXT_SHA256</code>.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web package:update APP &quot;$index&quot; --sha256 &quot;$NEXT_SHA256&quot;
+./vela web package:update APP &quot;$index&quot; --sha256 &quot;$NEXT_SHA256&quot; --apply
+./vela web package:restore APP &quot;$index&quot;
+./vela web package:verify APP</code></pre></div>
+<p>The first command previews changed paths and hashes. The second applies the same pinned catalog after checking local files and migration history. An update from one URL cannot replace a local provider or one from a different URL. Install any new dependencies separately before upgrading.</p>
+<p>Restore reads the locked index URL and object digests in <code>providers.json</code>, whose checksum is in <code>providers.lock</code>. It only fetches objects needed to repair missing files at the URL you explicitly supply. This works even after the index changes or disappears. For mixed sources, restore from each relevant URL or local directory and finish with the offline <code>package:verify</code> command. Recover a damaged or missing registry and lock from version control first. The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_provider_remote.py">HTTPS tests</a> exercise this workflow with a private test CA and loopback server.</p>
+<p>An app can accumulate locked objects across multiple releases of the same catalog. If a repair would exceed the download limit, run <code>./vela web package:restore APP &quot;$index&quot; --provider rates</code> to fetch only the missing files for that locked provider. Repeat for other names from <code>package:list</code> and finish with <code>package:verify</code>. The filtered repair does not download dependencies or select new versions.</p>
 <h2 id="update-related-providers-together" tabindex="-1"><a href="#update-related-providers-together">Update related providers together</a></h2>
 <p>An update directory can instead contain up to 128 direct subdirectories with manifests. For example, a catalog might contain these two files and their matching modules.</p>
 <div class="snippet"><div class="caption"><span>Output</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Output example"><code>reviewed/money-2/vela-web.json     {&quot;provider&quot;:&quot;money&quot;,&quot;version&quot;:&quot;2.0.0&quot;}
@@ -128,9 +153,12 @@ reviewed/billing-3/vela-web.json   {&quot;provider&quot;:&quot;billing&quot;,&qu
 </ul>
 <p>Run <code>python3 packages/vela-web/test_provider_update.py</code> for the integrated CLI, resolver, rollback, migration, ownership and integrity checks.</p>
 
-<nav class="turn" aria-label="Adjacent guides"><a href="tooling.html">← Resources and clients</a><a href="http.html">HTTP and views →</a></nav></main>
+<nav class="turn" aria-label="Adjacent guides"><a href="tooling.html">← Resources and clients</a><a href="registry.html">Install a package →</a></nav></main>
 <aside><p>On this page</p><a href="#typed-services">Typed services</a>
 <a href="#preview-and-apply">Preview and apply</a>
+<a href="#publish-an-https-catalog">Publish an HTTPS catalog</a>
+<a href="#install-from-https">Install from HTTPS</a>
+<a href="#update-and-restore-https-packages">Update and restore HTTPS packages</a>
 <a href="#update-related-providers-together">Update related providers together</a>
 <a href="#files-and-recovery">Files and recovery</a>
 <a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-web/docs/providers.md">View on GitHub ↗</a></aside>
