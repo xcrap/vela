@@ -5,6 +5,7 @@ use super::*;
 
 struct Pack<'a> {
     src: &'a Plan,
+    pipeline: bool,
     out: Plan,
     id: BTreeMap<usize, usize>,
     high: BTreeSet<usize>,
@@ -12,6 +13,13 @@ struct Pack<'a> {
 }
 
 impl Pack<'_> {
+    // While two quotients are in flight, a free register is often more
+    // useful than a cached field. Only a read-only slot can be loaded
+    // again, since updated slots live in registers.
+    fn reload(&self, action: Action) -> bool {
+        self.pipeline && matches!(action, Action::Read(k) if !self.src.writes.contains(&k))
+    }
+
     fn push(&mut self, action: Action, a: usize, b: usize, wide: bool) -> usize {
         let i = self.out.steps.len();
         if !matches!(action, Action::Read(_) | Action::Input) {
@@ -59,7 +67,9 @@ impl Pack<'_> {
                 }
             }
         };
-        self.id.insert(i, id);
+        if !self.reload(s.action) {
+            self.id.insert(i, id);
+        }
         Some(id)
     }
 
@@ -102,7 +112,7 @@ impl Pack<'_> {
 }
 
 impl Plan {
-    pub(super) fn packed(&self) -> Option<Self> {
+    pub(super) fn packed(&self, pipeline: bool) -> Option<Self> {
         let guards: Vec<_> = self
             .steps
             .iter()
@@ -123,6 +133,7 @@ impl Plan {
         }
         let mut p = Pack {
             src: self,
+            pipeline,
             out: Plan {
                 slots: self.slots.clone(),
                 writes: self.writes.clone(),
@@ -147,6 +158,7 @@ impl Plan {
                 delayed.insert(s.b);
             }
         }
+        let mut visited = 0;
         let mut next = 0;
         for (i, s) in self.steps.iter().enumerate() {
             if matches!(s.action, Action::Check) {
@@ -155,7 +167,13 @@ impl Plan {
                 if self.last[i] != i {
                     return None;
                 }
-                if next < guards.len() && guards[next] == i {
+                visited += 1;
+                // Start the next independent pair before using the current
+                // one. Each division remains behind its exact guard. The
+                // producer walk rejects a cycle or an unguarded quotient.
+                let limit = visited + if pipeline { 2 } else { 0 };
+                while next < guards.len() && next < limit {
+                    let i = guards[next];
                     let j = guards[next + 1];
                     let (l, r) = (*self.steps.get(i + 1)?, *self.steps.get(j + 1)?);
                     for (g, d) in [(i, l), (j, r)] {
@@ -179,6 +197,7 @@ impl Plan {
                     next += 2;
                 }
             } else if !matches!(s.action, Action::Arithmetic(Div))
+                && !p.reload(s.action)
                 && (!delayed.contains(&i) || self.last[i] == usize::MAX)
             {
                 p.scalar(i, 24)?;

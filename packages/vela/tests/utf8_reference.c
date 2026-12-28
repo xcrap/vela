@@ -166,9 +166,35 @@ static void mixed(void) {
         check(p, n);
     }
 }
+// Rotate the same multibyte run through every column, including
+// splits over packed batches. Mutate both retained and discarded lanes.
+static void packed_columns(void) {
+    static const uint8_t seq[] = {0xf0, 0x9f, 0x92, 0xa1};
+    static const uint8_t special[] = {0, 0x80, 0xc0, 0xc2, 0xe0, 0xed, 0xf0, 0xf4, 0xff};
+    uint8_t buf[16 + 1024 * 3 + 64];
+    for (size_t phase = 0; phase < 16; ++phase) {
+        memset(buf, 'A', sizeof buf);
+        for (size_t j = phase; j + sizeof seq <= sizeof buf; j += 16)
+            memcpy(buf + j, seq, sizeof seq);
+        check(buf, sizeof buf);
+        for (size_t edge = 16; edge + 1024 <= sizeof buf; edge += 1024) {
+            for (size_t pos = edge - 5; pos < edge + 40; ++pos) {
+                uint8_t original = buf[pos];
+                for (size_t k = 0; k < sizeof special; ++k) {
+                    buf[pos] = special[k];
+                    check(buf, sizeof buf);
+                    check(buf, edge + 1024);
+                }
+                buf[pos] = original;
+            }
+        }
+        for (size_t n = 1036; n <= 1044; ++n) check(buf, n);
+    }
+}
 int main(void) {
     exhaustive();
     guarded();
+    packed_columns();
     mixed();
     printf("PASS %llu validation calls against scalar reference\n", cases);
 }

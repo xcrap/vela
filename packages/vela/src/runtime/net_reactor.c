@@ -27,6 +27,11 @@ struct vx_reactor {
     size_t count, bytes;
     unsigned limit, running, queued;
     bool pooled;
+#ifdef __APPLE__
+    int read_queue;
+    uint64_t read_started;
+    unsigned read_waits, poll_turns;
+#endif
 };
 
 static void vx_job_free(vx_reactor *q, vx_task *t);
@@ -36,6 +41,9 @@ vx_reactor *vx_net_reactor(void) {
     vx_reactor *q = calloc(1, sizeof(*q));
     if (!q) vx_oom();
     q->limit = 4;
+#ifdef __APPLE__
+    q->read_queue = -1;
+#endif
     return q;
 }
 
@@ -48,11 +56,24 @@ static vx_task *vx_find_task(vx_reactor *q, uint64_t key) {
     return NULL;
 }
 
+#ifdef __APPLE__
+static void vx_close_read_queue(vx_reactor *q) {
+    if (q->read_queue >= 0) close(q->read_queue);
+    q->read_queue = -1;
+}
+#endif
+
 static void vx_drop_task(vx_reactor *q, vx_task *t) {
     if (q->head == t) q->head = t->next == t ? NULL : t->next;
     t->prev->next = t->next;
     t->next->prev = t->prev;
     --q->count;
+#ifdef __APPLE__
+    if (!q->count) {
+        vx_close_read_queue(q);
+        q->poll_turns = 0;
+    }
+#endif
     q->bytes -= t->capacity;
     if (t->job) vx_job_free(q, t);
     if (t->socket) vx_net_free(t->socket);
@@ -88,6 +109,15 @@ static vx_count vx_add_task(vx_reactor *q, vx_socket *s, uint64_t key, uint64_t 
     if (capacity > VX_TASK_BYTES || capacity > VX_REACTOR_BYTES - q->bytes)
         return vx_net_error("task buffer limit");
     if (vx_find_task(q, key)) return vx_net_error("duplicate task");
+#ifdef __APPLE__
+    // Keep short reads visible during fair polling turns. If the socket
+    // refuses the change, leave the original registration and owner intact.
+    if (s && s->read_batch > 1 && !s->scheduled) {
+        int one = 1;
+        if (setsockopt(s->fd, SOL_SOCKET, SO_RCVLOWAT, &one, sizeof(one)))
+            return vx_net_errno();
+    }
+#endif
     vx_task *t = calloc(1, sizeof(*t) + capacity);
     if (!t) vx_oom();
     t->key = key;
@@ -96,6 +126,9 @@ static vx_count vx_add_task(vx_reactor *q, vx_socket *s, uint64_t key, uint64_t 
     t->capacity = capacity;
     t->handler = handler;
     t->socket = vx_net_new();
+#ifdef __APPLE__
+    t->socket->scheduled = true;
+#endif
     // Only consume the source after validating the whole registration.
     // Leave both independent registry links intact for cleanup after fork.
     if (s) {
@@ -140,6 +173,12 @@ vx_count vx_net_at(vx_reactor *q, uint64_t key, uint64_t deadline, vx_event_fn h
 // or append new ones. Remember only one read hint per owned stream, never
 // a descriptor, list index or task pointer beyond the callback.
 static vx_count vx_run_task(vx_reactor *q, vx_task *t, uint64_t event) {
+#ifdef __APPLE__
+    // Expiration can preempt an armed filter. Discard it before the
+    // handler can transfer this socket to a different reactor.
+    if (event == VX_EXPIRED) vx_close_read_queue(q);
+    if (q->poll_turns) --q->poll_turns;
+#endif
     t->readable = false;
     uint64_t key = t->key;
     q->active = t;
@@ -168,6 +207,8 @@ static uint64_t vx_worker_event(vx_socket *s) {
     return info.si_pid ? VX_EXITED : 0;
 }
 
+#include "net_readers.c"
+
 vx_count vx_net_step(vx_reactor *q, uint64_t deadline) {
     if (q->active) return vx_net_error("reactor already running");
     if (!q->count) return vx_net_error("empty reactor");
@@ -195,8 +236,7 @@ vx_count vx_net_step(vx_reactor *q, uint64_t deadline) {
             short events = t->interest == VX_WRITABLE ? POLLOUT : POLLIN;
             fds[i] = (struct pollfd){fd, events, 0};
         }
-        uint64_t ms = wake > now ? wake - now : 0;
-        int ready = poll(fds, q->count, ms > INT_MAX ? INT_MAX : (int)ms);
+        int ready = vx_wait_readers(q, fds, now, wake);
         if (ready < 0 && errno == EINTR) continue;
         if (ready < 0) return vx_net_errno();
         // Keep timers and ready descriptors in the same round-robin order,

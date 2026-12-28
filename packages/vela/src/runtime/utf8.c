@@ -59,6 +59,8 @@ static inline uint8x16_t vx_utf8_any(const uint8_t *p) {
                     vorrq_u8(vld1q_u8(p + 32), vld1q_u8(p + 48)));
 }
 
+#include "utf8_pack.c"
+
 static inline __attribute__((always_inline))
 int vx_validate_utf8(const uint8_t *p, size_t length, int reject_nul) {
     if (!length) return 1;
@@ -86,6 +88,20 @@ int vx_validate_utf8(const uint8_t *p, size_t length, int reject_nul) {
             // a missing continuation is an error for the whole input.
             bad = vorrq_u8(bad, pending);
         } else {
+            // On regular text, many columns contain only ASCII. Try a
+            // packed scan before the general mixed-text loop. Keep the
+            // actual trailing bytes, including incomplete sequences.
+            if (length >= VX_UTF8_BATCH && vmaxvq_u8(vx_utf8_any(p + 64)) >= 128) {
+                int ok = vx_utf8_packed(p, prev, reject_nul);
+                if (ok < 0) return 0;
+                if (ok) {
+                    p += VX_UTF8_BATCH;
+                    length -= VX_UTF8_BATCH;
+                    prev = vld1q_u8(p - 16);
+                    pending = vcgtq_u8(prev, end_limit);
+                    continue;
+                }
+            }
             uint8x16_t err = vx_utf8_block(p);
             // Repeated non-ASCII blocks justify amortizing the classification
             // and horizontal reduction. Return to the ordinary path within 4 KiB.

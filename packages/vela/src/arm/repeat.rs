@@ -217,6 +217,28 @@ impl Plan {
                 }
             }
         }
+        // A pinned scalar keeps its low half throughout the loop. Vela
+        // never allocates its upper half, so one splat can serve every use.
+        let mut splats = BTreeSet::new();
+        let mut first_temp = 0;
+        for s in &self.steps {
+            let input = match s.action {
+                Action::Scale(true) => s.b,
+                Action::BroadcastDivide => s.a,
+                _ => continue,
+            };
+            if let Some(&reg) = self.pinned.get(&input) {
+                if splats.insert(reg) {
+                    writeln!(init, "    dup v{reg}.2d, v{reg}.d[0]").ok()?;
+                }
+            } else {
+                // A varying broadcast still needs v0 as scratch.
+                first_temp = 1;
+            }
+        }
+        // A read-only slot may remain resident after its last scheduled use.
+        // Reuse it until an actual register assignment displaces its value.
+        let mut loaded = [None; 32];
         // An operand can be overwritten by its final consumer. Prefer the
         // left operand so updates to a field naturally reuse its home.
         for (i, s) in self.steps.iter().enumerate() {
@@ -231,14 +253,12 @@ impl Plan {
                     return None;
                 }
                 if s.wide {
-                    // Ignore only the sign bits. Zero lanes become all-ones
-                    // masks. The sum is nonzero for one or two failed checks.
-                    writeln!(
-                        body,
-                        "    shl v0.2d, v{a}.2d, #1\n    cmeq v0.2d, v0.2d, #0"
-                    )
-                    .ok()?;
-                    body.push_str("    addp d0, v0.2d\n    fmov x0, d0\n    cbnz x0, 4f\n");
+                    // Test each lane as integer bits. Both signs of zero
+                    // fail, while subnormal values and NaNs still pass.
+                    writeln!(body, "    fmov x0, d{a}\n    mov x2, v{a}.d[1]").ok()?;
+                    for reg in [0, 2] {
+                        writeln!(body, "    tst x{reg}, #9223372036854775807\n    b.eq 4f").ok()?;
+                    }
                     continue;
                 }
                 writeln!(
@@ -248,15 +268,29 @@ impl Plan {
                 .ok()?;
                 continue;
             }
+            if let Action::Read(slot) = s.action {
+                if let Some(r) = loaded.iter().position(|&k| k == Some(slot)) {
+                    homes[i] = r;
+                    ends[r] = ends[r].max(self.last[i]);
+                    continue;
+                }
+            }
             let d = if !matches!(s.action, Action::Read(..)) && ends[a] <= i {
                 a
             } else {
-                (1..32).rev().find(|&r| ends[r] <= i)?
+                (first_temp..32)
+                    .rev()
+                    .find(|&r| ends[r] <= i && loaded[r].is_none())
+                    .or_else(|| (first_temp..32).rev().find(|&r| ends[r] <= i))?
             };
             homes[i] = d;
             ends[d] = self.last[i];
+            loaded[d] = None;
             match s.action {
-                Action::Read(slot) => body.push_str(&memory(true, s.wide, slot, d)),
+                Action::Read(slot) => {
+                    body.push_str(&memory(true, s.wide, slot, d));
+                    loaded[d] = Some(slot);
+                }
                 Action::Sum if s.wide => {
                     writeln!(body, "    faddp v{d}.2d, v{a}.2d, v{b}.2d").ok()?
                 }
@@ -266,12 +300,18 @@ impl Plan {
                     writeln!(body, "    fmul v{d}.2d, v{a}.2d, v{b}.d[1]").ok()?
                 }
                 Action::ScaleHigh => writeln!(body, "    fmul d{d}, d{a}, v{b}.d[1]").ok()?,
+                Action::BroadcastDivide if splats.contains(&a) => {
+                    writeln!(body, "    fdiv v{d}.2d, v{a}.2d, v{b}.2d").ok()?
+                }
                 Action::BroadcastDivide => writeln!(
                     body,
                     "    dup v0.2d, v{a}.d[0]\n    fdiv v{d}.2d, v0.2d, v{b}.2d"
                 )
                 .ok()?,
                 Action::Sum => writeln!(body, "    faddp d{d}, v{a}.2d").ok()?,
+                Action::Scale(true) if splats.contains(&b) => {
+                    writeln!(body, "    fmul v{d}.2d, v{b}.2d, v{a}.2d").ok()?
+                }
                 Action::Scale(true) => writeln!(
                     body,
                     "    dup v0.2d, v{b}.d[0]\n    fmul v{d}.2d, v0.2d, v{a}.2d"
@@ -329,7 +369,11 @@ impl Asm<'_> {
         if base >= local {
             return None;
         }
-        let (init, body, done) = p.packed().and_then(|q| q.emit()).or_else(|| p.emit())?;
+        let (init, body, done) = p
+            .packed(true)
+            .and_then(|q| q.emit())
+            .or_else(|| p.packed(false).and_then(|q| q.emit()))
+            .or_else(|| p.emit())?;
         self.mov(2, Reg(len));
         self.literal(0, words);
         line!(self, "    cmp x2, x0\n    b.lo 5f");

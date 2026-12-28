@@ -418,7 +418,6 @@ class WordLoops(NativeCase):
             lib.scalar(c.byref(b, offset), 16, trial % 9, 4)
             self.assertEqual(a.raw, b.raw)
 
-        # A zero divisor in the second lane must replay the earlier stores.
         call = """
 import ctypes as c, mmap, sys
 with open("state", "r+b") as f:
@@ -428,15 +427,92 @@ with open("state", "r+b") as f:
     fn(words, 16, 1, 4)
 """
         state = self.base / "state"
-        raw = struct.pack("16d", 0, 0, 0, 1, 2, 0, 1, 0, 0, 0, 1, 1, -1, 1, 1, 1)
-        outputs = []
-        for name in ("fixed", "scalar"):
-            state.write_bytes(raw)
-            result = self.run_cmd(sys.executable, "-c", call, name, status=70)
-            self.assertIn("division by zero", result.stderr)
-            outputs.append(state.read_bytes())
-        self.assertEqual(*outputs)
-        self.assertNotEqual(outputs[0], raw)
+        # Coincident points can trip either lane in a pair that was
+        # scheduled early. The fallback must replay exactly the same prefix.
+        for duplicate in (2, 3):
+            values = [0, 0, 0, 1, 2, 0, 1, 0, 3, 0, 1, 1, -1, 1, 1, 1]
+            values[4 * duplicate:4 * duplicate + 2] = [-0.0, 0]
+            raw = struct.pack("16d", *values)
+            outputs = []
+            for name in ("fixed", "scalar"):
+                state.write_bytes(raw)
+                result = self.run_cmd(sys.executable, "-c", call, name, status=70)
+                self.assertIn("division by zero", result.stderr)
+                outputs.append(state.read_bytes())
+            self.assertEqual(*outputs)
+            self.assertNotEqual(outputs[0], raw)
+
+    def test_interleaved_checked_rows(self):
+        # Paired XY values plus individual Z components leave very few
+        # temporaries. Read-only scale fields must survive register reuse.
+        kernel = """
+            fn field(mut a: u64[], rounds: u64) {
+                t = 0.03125
+                for step in 0..rounds {
+                    for i in 0..5 {
+                        j = i * 7
+                        x = fromBits(a[j])
+                        y = fromBits(a[j + 1])
+                        z = fromBits(a[j + 2])
+                        u = fromBits(a[j + 3])
+                        v = fromBits(a[j + 4])
+                        w = fromBits(a[j + 5])
+                        q = fromBits(a[j + 6])
+                        for k in i + 1..5 {
+                            p = k * 7
+                            dx = x - fromBits(a[p])
+                            dy = y - fromBits(a[p + 1])
+                            dz = z - fromBits(a[p + 2])
+                            norm = dx * dx + dy * dy + dz * dz
+                            s = t / (sqrt(norm) * norm)
+                            r = fromBits(a[p + 6])
+                            u = u - dx * r * s
+                            v = v - dy * r * s
+                            w = w - dz * r * s
+                            a[p + 3] = floatBits(fromBits(a[p + 3]) + dx * q * s)
+                            a[p + 4] = floatBits(fromBits(a[p + 4]) + dy * q * s)
+                            a[p + 5] = floatBits(fromBits(a[p + 5]) + dz * q * s)
+                        }
+                        a[j + 3] = floatBits(u)
+                        a[j + 4] = floatBits(v)
+                        a[j + 5] = floatBits(w)
+                        a[j] = floatBits(x + t * u)
+                        a[j + 1] = floatBits(y + t * v)
+                        a[j + 2] = floatBits(z + t * w)
+                    }
+                }
+            }
+        """
+        scalar = kernel.replace("field(", "scalar(").replace("rounds: u64)", "rounds: u64, n: u64)")
+        self.source.write_text(kernel + scalar.replace("..5", "..n"))
+        asm, path = self.base / "checked.s", self.base / "checked.dylib"
+        self.run_cmd(VELA, "asm", self.source, "-o", asm)
+        code = asm.read_text().split("_field:")[1].split("    ret")[0]
+        self.assertEqual(code.count("fdiv v"), 5)
+        # Issue a second checked pair before consuming the first quotient.
+        between = code.split("fdiv v")[1]
+        self.assertIn("fsqrt v", between)
+        self.assertNotIn(".d[0]", between)
+        self.assertNotIn("    dup v", code.split("3:\n")[1].split("b.ne 3b")[0])
+        self.run_cmd("/usr/bin/clang", "-dynamiclib", asm, "-o", path)
+        lib = c.CDLL(str(path))
+        args = [c.c_void_p, c.c_uint64, c.c_uint64]
+        lib.field.argtypes = args
+        lib.scalar.argtypes = args + [c.c_uint64]
+        lib.field.restype = lib.scalar.restype = None
+        rng = random.Random(425)
+        extra = [0, 1, 1 << 63, 0x7ff0000000000000, 0xfff8000000000034, 0x7ff000000000000a]
+        for trial in range(240):
+            words = [bits(rng.uniform(-2, 2)) for _ in range(35)]
+            if trial % 3:
+                for _ in range(4):
+                    words[rng.randrange(35)] = rng.choice(extra)
+            offset = trial % 16
+            raw = b"x" * offset + struct.pack("35Q", *words) + b"suffix"
+            a, b = c.create_string_buffer(raw), c.create_string_buffer(raw)
+            lib.field(c.byref(a, offset), 35, trial % 10)
+            lib.scalar(c.byref(b, offset), 35, trial % 10, 5)
+            self.assertEqual(a.raw, b.raw)
 
     def test_repeated_float_rows(self):
         fixed = """

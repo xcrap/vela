@@ -17,6 +17,9 @@ typedef struct vx_socket {
     int fd;
     enum vx_net_kind kind;
     bool cancelled;
+#ifdef __APPLE__
+    bool scheduled;
+#endif
     uint32_t read_batch;
     pid_t worker;
     struct sockaddr_storage peer;

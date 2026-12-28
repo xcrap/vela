@@ -79,7 +79,14 @@ vx_count vx_net_read_batch(vx_socket *s, uint64_t bytes) {
         if (setsockopt(s->fd, SOL_SOCKET, SO_RCVBUF, &buffer, sizeof(buffer)))
             return vx_net_errno();
     }
-    if (setsockopt(s->fd, SOL_SOCKET, SO_RCVLOWAT, &low, sizeof(low))) return vx_net_errno();
+    int threshold = low;
+#ifdef __APPLE__
+    // A handler can change its preferred batch while the socket still
+    // contains bytes. Keep partial reads available to the poll fallback.
+    if (s->scheduled) threshold = 1;
+#endif
+    if (setsockopt(s->fd, SOL_SOCKET, SO_RCVLOWAT, &threshold, sizeof(threshold)))
+        return vx_net_errno();
     s->read_batch = (uint32_t)low;
 #ifdef __APPLE__
     socklen_t len = sizeof(buffer);

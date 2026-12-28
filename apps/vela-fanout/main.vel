@@ -36,7 +36,7 @@ fn main() {
     for key in 0..4 {
         peer = net.socket()
         net.connect(mut peer, "127.0.0.1", u64(port.value))?
-        net.readBatch(mut peer, 65536)?
+        net.readBatch(mut peer, 32768)?
         net.schedule(mut q, mut peer, key, true, deadline, 65536, consume)?
     }
     while net.pending(q) > 0 { net.step(mut q, deadline)? }

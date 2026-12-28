@@ -33,14 +33,14 @@ The Linux test command runs socket, worker, reactor, job, HTTP and Web integrati
 
 ## Concurrent Web starter
 
-Create a [portable notebook](../packages/vela-web/PORTABLE.md#concurrent-starter) with an in-process Vela request handler. It binds to loopback, uses SQLite and accepts 1 through 32 concurrent handlers.
+Create a [portable notebook](../packages/vela-web/PORTABLE.md#concurrent-starter) with 1 to 32 isolated application processes. The HTTP process owns the loopback listener. Each application process handles one request at a time and uses SQLite. Run the server from the app directory so it can find its templates. The last two arguments select four workers and a 5,000 ms handler timeout.
 
 ```sh
 ./vela web new .build/notes --concurrent
 ./vela web test .build/notes --workers 4
 ./vela web migrate .build/notes
 ./vela web build .build/notes -o .build/notes-server
-.build/notes-server 0 "$PWD/.build/notes/storage/app.sqlite3" 4
+(cd .build/notes && ../notes-server 0 "$PWD/storage/app.sqlite3" 4 5000)
 ```
 
 The same `web build` command works for existing portable apps on a Linux host. Without the concurrent marker or flag, it builds the single-process llhttp worker. The full account, upload and deployment adapters in the macOS starter depend on Apple frameworks.

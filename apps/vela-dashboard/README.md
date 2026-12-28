@@ -8,7 +8,7 @@ Run from the repository root with a matching set of reports. The preparation ste
 
 ```sh
 mkdir -p .build
-results=bench/results/v0.6-bulk
+results=bench/results/v0.6-parallel
 python3 apps/vela-dashboard/prepare.py "$results/kernels.json" \
   --kernel-repeat "$results/repeat.json" --web "$results/web.json" "$results/pool.json" \
   --web-repeat "$results/web-repeat.json" "$results/pool-repeat.json" \
@@ -44,7 +44,7 @@ python3 apps/vela-dashboard/prepare.py .build/candidate.json > .build/report.jso
 
 ## Explain the remaining CPU gaps
 
-Run `python3 apps/vela-dashboard/gaps.py bench/results/v0.6-bulk` to print the comparisons without two strict wins. Each cell shows the change in median Vela CPU time relative to its rival, followed by the number of faster pairs over all non-tied pairs. A negative percentage favors Vela.
+Run `python3 apps/vela-dashboard/gaps.py bench/results/v0.6-parallel` to print the comparisons without two strict wins. Each cell shows the change in median Vela CPU time relative to its rival, followed by the number of faster pairs over all non-tied pairs. A negative percentage favors Vela.
 
 - **margin** means the median missed the required reduction (3% in this suite).
 - **pairs** means Vela failed to establish a consistent lead with the corrected paired sign test.

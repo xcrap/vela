@@ -163,6 +163,37 @@ fn main() {
         self.assertEqual(self.run_cmd(self.build(code)).stdout.splitlines(),
                          ["true"] + ["false"] * 10 + ["true"])
 
+    def test_utf8_ascii_columns(self):
+        # Non-ASCII runs cross the first vector and the boundary between
+        # packed batches. A separating ASCII byte must never disappear.
+        code = """
+import scan
+fn main() {
+    data = heap(2130)
+    for mut ch in data { ch = 32 }
+    for i in 0..132 {
+        data[16 * i + 16] = 0xc3
+        data[16 * i + 17] = 0xb1
+    }
+    print(scan.utf8(data, 1, data.len))
+    print(scan.utf8(data, 1, 1041))
+    data[1041] = 32
+    data[1042] = 0xb1
+    print(scan.utf8(data, 1, data.len))
+    data[1041] = 0xb1
+    data[1042] = 32
+    data[481] = 0
+    print(scan.utf8(data, 1, data.len))
+    data[481] = 0xb1
+    data[482] = 0
+    print(scan.utf8(data, 1, data.len))
+    data[482] = 0x80
+    print(scan.utf8(data, 1, data.len))
+}
+"""
+        self.assertEqual(self.run_cmd(self.build(code)).stdout.splitlines(),
+                         ["true", "false", "false", "false", "true", "false"])
+
     def test_equal_borrows_and_compares_complete_buffers(self):
         src = """
 import scan

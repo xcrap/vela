@@ -12,9 +12,11 @@ the same input so completion order may vary. Each timed client processes
 16 MiB plus 76 bytes in total. The recorded input digest describes one copy.
 
 Vela uses a single [reactor](../../docs/async.md) and reads up to four
-64 KiB chunks per callback. It requests a 64 KiB TCP read readiness threshold
-and a 256 KiB kernel receive queue with [`net.readBatch`](../../docs/network.md).
-This can reduce wakeups and CPU time at the cost of higher elapsed time.
+64 KiB chunks per callback. It requests a 32 KiB TCP readiness batch
+and a 128 KiB kernel receive queue with [`net.readBatch`](../../docs/network.md).
+On macOS, the reactor can wait for batched reads with kqueue while callbacks
+continue to drain smaller chunks without waiting. A short batch falls back
+to polling after at most one millisecond within the same five-second deadline.
 All four Vela buffers remain 64 KiB, and every stream reads and checksums
 the final partial chunk before EOF. Rust uses three scoped threads and the caller.
 Blood uses three pool tasks and the caller. C uses poll and PHP uses
