@@ -13,9 +13,9 @@ entry _vx_vector_reserve
     mov x12, #0x7fffffffffffffff
     udiv x12, x12, x1
     adds x11, x9, x2
-    b.cs .Laborted
+    b.cs .Lvector_large
     cmp x11, x12
-    b.hi .Laborted
+    b.hi .Lvector_large
     cbnz x10, 2f
     // A single initial push gets eight slots. An explicit reserve gets
     // its requested capacity, including when that capacity is below eight.
@@ -51,6 +51,19 @@ entry _vx_vector_reserve
     ldp x19, x20, [sp, #16]
     ldp x29, x30, [sp], #48
     ret
+
+// An impossible extent is distinct from an in-range allocation failure.
+.Lvector_large:
+    mov x0, #2
+    adrp x1, .Lvector_message
+    add x1, x1, :lo12:.Lvector_message
+    mov x2, #35
+    bl _write
+    mov x0, #70
+    b _exit
+.section .rodata.vectors,"a",@progbits
+.Lvector_message:
+    .ascii "runtime error: vector is too large\n"
 
 // Return the start of the newly reserved suffix. The compiler emits this
 // helper only for loops proven to initialize every new element.

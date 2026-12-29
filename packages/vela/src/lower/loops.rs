@@ -104,6 +104,21 @@ impl Ctx<'_> {
         let top = self.label();
         let end = self.label();
         self.code.push(Branch(Ge, start, stop, end));
+        if self.portable && !exits && crate::opt::vector_range(&ops, index, start, stop).is_some() {
+            // The native helpers check a complete range before changing
+            // any element. Keep that contract for the portable loop too.
+            if let Some(&Pop(_, ptr, _, _)) = ops.first() {
+                let count = self.binary(Sub, stop, start);
+                let len = self.vector_slot(ptr, 1);
+                self.code.push(Guard(Gt, count, len, "pop from empty vector".into()));
+            } else if start != Imm(0) {
+                // Zero-based fills already use reserve_append below.
+                if let Some(&Push(ptr, _, stride)) = ops.last() {
+                    let count = self.binary(Sub, stop, start);
+                    self.code.push(Call(None, "vx_vector_reserve".into(), vec![ptr, Imm(stride), count]));
+                }
+            }
+        }
         if is_range && !exits && !self.portable {
             if let Some((repeat, bound, skip)) = self.repeat_push(body, &ops, index, stop) {
                 self.code.push(Copy(index, start));
