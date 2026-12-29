@@ -741,6 +741,18 @@ export VELA_DATABASE_URL='postgresql://dev@127.0.0.1:5432/notebook'
 </tbody></table></div>
 <p>Write calls return an asynchronous receipt with <code>taskUid</code>, <code>indexUid</code> and <code>status</code>. A successful task lookup can report <code>failed</code> or <code>canceled</code>. Check for <code>succeeded</code> before assuming the change is searchable. The adapter omits upstream error messages and task details. To opt in to automatic updates, use a <a href="#synchronize-models-after-commit">search transaction</a>.</p>
 <p>Index names and document IDs accept 1–128 ASCII letters, digits, hyphens or underscores. Documents require distinct IDs within each request. Text queries accept up to 4,096 UTF-8 bytes. The client caps outgoing bodies at 512 KiB and replies at 1 MiB. It verifies HTTPS, disables redirects and proxies, and allows 1.5 seconds to connect and 4 seconds total. Only <code>VELA_ENV=testing</code> permits plain HTTP to <code>127.0.0.1</code> with an explicit port.</p>
+<h3 id="return-current-models-in-search-order" tabindex="-1"><a href="#return-current-models-in-search-order">Return current models in search order</a></h3>
+<p>A search index can still contain an old title or a row that has just become private. For user-facing results, give <code>ormsearch.models</code> the caller's authorized database scope and an explicit projection including <code>id</code>.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> orm
+<span class="keyword">import</span> ormsearch
+
+<span class="keyword">fn</span> <span class="call">findCurrent</span>(database: string, author: string, words: string) -&gt; Result {
+    essays = orm.<span class="call">where</span>(orm.<span class="call">table</span>(database, <span class="string">&quot;essays&quot;</span>), <span class="string">&quot;state&quot;</span>, <span class="string">&quot;ready&quot;</span>)
+    visible = orm.<span class="call">where</span>(essays, <span class="string">&quot;author_id&quot;</span>, author)
+    <span class="keyword">return</span> ormsearch.<span class="call">models</span>(visible, <span class="string">&quot;public_essays&quot;</span>, <span class="string">&quot;id, title&quot;</span>, words, <span class="number">0</span>, <span class="number">20</span>)
+}</code></pre></div>
+<p>Derive the scope from the authorized request. Keep it unordered and unpaged. Call outside a transaction. The last two arguments are the provider offset and limit. For a nonempty page, one bound SQL query checks the IDs and loads the requested columns. Deleted and out-of-scope rows disappear. The result is a ranked JSON array with current SQL values. It can be shorter than the provider page or empty. No hit metadata or provider total is returned.</p>
+<p>Use <code>ormsearch.keys(visible, "public_essays", words, 0, 20)?</code> for current IDs alone, or <code>ormsearch.first(visible, "public_essays", "id, title", words, 20)?</code> for the first visible model among the first 20 hits. A window with no visible match returns JSON <code>null</code> from <code>first</code>. Duplicate or malformed hit IDs and failed reads return errors. The lower-level <code>search</code> and <code>page</code> calls still return provider data directly. Keep separate indexes where even ranking or gaps between results could reveal sensitive information.</p>
 <h3 id="synchronize-models-after-commit" tabindex="-1"><a href="#synchronize-models-after-commit">Synchronize models after commit</a></h3>
 <p>Use <code>ormsearch.transaction</code> around a write to one searchable model. Give it an unordered, unpaged query describing which rows may be public, an application-owned index and a list of public columns including <code>id</code>. Authorize the write separately. The visibility query controls what reaches search.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> orm
@@ -794,6 +806,26 @@ export VELA_DATABASE_URL='postgresql://dev@127.0.0.1:5432/notebook'
 <li><code>failed</code> counts failed reads, transfers and terminal task failures in this pass. Retries wait one second, then five seconds, then 30 seconds. A failed or canceled task triggers a fresh read on retry. Inspect IDs after ten failures with <code>ormsearch.parked(visible(db), "public_essays", "id, title", 100)?</code>. Fix the cause and call <code>enqueue</code> for the ID. A new tracked edit also resets the retry count.</li>
 </ul>
 <p>The <a href="https://github.com/xcrap/vela-web/blob/main/test_orm_search_outbox.py">outbox tests</a> use separate writer and worker processes, SQLite, a test clock and a loopback search service.</p>
+<h3 id="repair-and-backfill-the-search-index" tabindex="-1"><a href="#repair-and-backfill-the-search-index">Repair and backfill the search index</a></h3>
+<p>After <a href="#durable-search-outbox">installing the outbox</a>, call <code>ormsearch.enqueueAll(visible(db), "public_essays", "id, title", 50)?</code> outside a transaction to import existing visible rows. It returns the number of pages staged as text. Each page of 1–100 rows commits independently. The scan stops at the initial maximum ID. Use nonnegative integer IDs of at most 16 digits. Rerun after interruption to refresh earlier entries and pick up later rows. A backfill cannot discover rows already deleted or hidden.</p>
+<p>For a bulk write, save the affected IDs before the change. Inside the same ORM transaction, use <code>ormsearch.enqueueMany(visible(db), "public_essays", "id, title", ids)?</code>. The whole list stages in one savepoint and returns the number of keys as text. Pass a JSON array of 1–100 distinct document IDs. Strings follow the index naming rules. Unsigned decimal numbers can have up to 16 digits. The values <code>1</code> and <code>"1"</code> identify the same document. Include keys that should be removed.</p>
+<p>For an <a href="#atomic-model-batches">atomic model batch</a>, append the same repairs before submitting the ticket. This example assumes the caller has authorized every ID for withdrawal.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> db
+<span class="keyword">import</span> orm
+<span class="keyword">import</span> ormAsync
+<span class="keyword">import</span> ormBatch
+<span class="keyword">import</span> ormSearchBatch
+
+<span class="keyword">fn</span> <span class="call">withdraw</span>(database: string, ids: string) -&gt; Result {
+    essays = orm.<span class="call">table</span>(database, <span class="string">&quot;essays&quot;</span>)
+    visible = orm.<span class="call">where</span>(essays, <span class="string">&quot;state&quot;</span>, <span class="string">&quot;ready&quot;</span>)
+    selected = orm.<span class="call">whereIn</span>(essays, <span class="string">&quot;id&quot;</span>, ids)
+    edits = ormBatch.<span class="call">update</span>(ormBatch.<span class="call">start</span>(database), selected, <span class="string">&quot;{\&quot;state\&quot;:\&quot;draft\&quot;}&quot;</span>)?
+    batch = ormSearchBatch.<span class="call">enqueue</span>(edits, visible, <span class="string">&quot;public_essays&quot;</span>, <span class="string">&quot;id, title&quot;</span>, ids)?
+    <span class="keyword">return</span> db.<span class="call">await</span>(ormAsync.<span class="call">transaction</span>(batch, <span class="number">5000</span>)?)
+}</code></pre></div>
+<p>Each group of up to 16 keys adds one upsert step and one result to the batch. The usual 64-step and 256 KiB limits apply. Use known IDs on the same database. The batch cannot infer generated keys. Failed steps roll back the edits and repairs together. After a timeout, check whether the transaction committed before resubmitting. All three helpers schedule immediate work for the same <code>drain</code> worker and preserve any active delivery lease.</p>
+<p>The <a href="https://github.com/xcrap/vela-web/blob/main/test_orm_search_models.py">model search tests</a> cover scoped reads, stale hits, savepoints and bounded imports. The <a href="https://github.com/xcrap/vela-web/blob/main/test_orm_search_batch.py">batch tests</a> cover cancellation, rollback and delivery after commit.</p>
 <h3 id="algolia-and-typesense-indexes" tabindex="-1"><a href="#algolia-and-typesense-indexes">Algolia and Typesense indexes</a></h3>
 <p>With <code>VELA_SEARCH_PROVIDER=algolia</code> or <code>VELA_SEARCH_PROVIDER=typesense</code>, the same <code>ormsearch</code> calls reach <a href="https://www.algolia.com/doc/rest-api/search/">Algolia</a> or <a href="https://typesense.org/docs/latest/api/">Typesense</a>. Each provider reads only its own variables, so Meilisearch credentials are never sent elsewhere. <code>&lt;P&gt;</code> stands for <code>ALGOLIA</code> or <code>TYPESENSE</code>.</p>
 <div class="table" tabindex="0"><table>
@@ -934,6 +966,21 @@ export VELA_TURBOPUFFER_INDEX_PREFIX=public_</code></pre></div>
 <p>For <a href="#asynchronous-model-queries">model futures</a>, use <code>ormAsync.chunkById(query, size, visit, 5000)?</code> for ascending IDs or <code>ormAsync.chunkByIdDesc(query, size, visit, 5000)?</code> for descending IDs. Each awaits a ticket for the initial maximum or minimum, then one per cursor page. Other unwatched tickets can progress during the waits. Each visitor finishes before the next page starts.</p>
 <p>To load relationships on each page, use <code>ormAsync.eagerChunkById(authors, books, 50, visit, 5000)?</code> or <code>ormAsync.eagerChunkByIdDesc</code> with the same arguments. Choose at most 128 parents per page. A failed relationship query stops the scan before the visitor receives that page.</p>
 <p>One deadline of 1–30,000 milliseconds covers the scan. The synchronous visitor counts against the deadline and runs to completion. A timeout cannot undo its writes. Use the same ID and size constraints as the synchronous scan. To cancel individual tickets directly, use <code>ormAsync.cursor</code> or <code>ormAsync.eagerCursor</code>.</p>
+<h3 id="visit-one-model-at-a-time" tabindex="-1"><a href="#visit-one-model-at-a-time">Visit one model at a time</a></h3>
+<p>Use <code>ormAsync.lazyById</code> to visit matching rows in ascending ID order. This example stops at the first unread item. The result is the number of visited rows as text, including the row that stopped the scan.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> json
+<span class="keyword">import</span> orm
+<span class="keyword">import</span> ormAsync
+
+<span class="keyword">fn</span> <span class="call">untilUnread</span>(database: string, reader: string) -&gt; Result {
+    items = orm.<span class="call">where</span>(orm.<span class="call">table</span>(database, <span class="string">&quot;items&quot;</span>), <span class="string">&quot;reader_id&quot;</span>, reader)
+    <span class="keyword">return</span> ormAsync.<span class="call">lazyById</span>(items, <span class="number">50</span>, <span class="keyword">fn</span>[](path, row) {
+        <span class="keyword">return</span> <span class="call">success</span>(json.<span class="call">raw</span>(row, <span class="string">&quot;read_at&quot;</span>)? != <span class="string">&quot;null&quot;</span>)
+    }, <span class="number">5000</span>)
+}</code></pre></div>
+<p>The visitor receives the database and one JSON object. Return <code>success(true)</code> to continue, <code>success(false)</code> to stop or <code>failure(message)</code> to propagate an error. Empty scans return <code>"0"</code>. Use <code>lazyByIdDesc</code> to start at the highest ID.</p>
+<p>Each scan buffers a page of 1–1,000 records and waits for its model ticket before calling the visitor. For relationships, use <code>ormAsync.eagerLazyById(authors, books, 50, visit, 5000)?</code> or <code>eagerLazyByIdDesc</code> with up to 128 parents per page. A failed relationship load stops the scan before any row from that page reaches the visitor.</p>
+<p>The same ID bounds and deadline apply as for <a href="#process-matching-rows-in-batches">batch scans</a>. Stopping skips the rest of the page and prevents another request. A synchronous visitor can run past the deadline. The scan checks time before and after each call and cannot undo completed writes. The caller still owns any independent tickets it created.</p>
 <h3 id="route-model-binding" tabindex="-1"><a href="#route-model-binding">Route model binding</a></h3>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> orm
 <span class="keyword">import</span> web
