@@ -45,6 +45,7 @@ const HELP: &str = "vela 0.8.0-dev · native compiler for ARM64
 
   vela run   FILE [--native FILE.link] [-- ARGS...]  Compile, link and run in a temporary directory
   vela build FILE [--native FILE.link] [-o EXE]     Build a standalone executable (default FILE without .vel)
+  vela build FILE --no-foreign [-o EXE]   Require the standalone Linux runtime, rejecting foreign services
   vela build FILE --target aarch64-linux-gnu [--sysroot DIR] [--native FILE.link] -o EXE   Build for Linux ARM64 (experimental)
   vela build FILE --target aarch64-linux-freestanding -o EXE   Link a static Linux ARM64 executable without libc
   vela build FILE --target wasm32-unknown-unknown -o FILE.wasm   Export a standalone WebAssembly library (experimental)
@@ -141,7 +142,17 @@ fn publish(path: &Path, data: &[u8], executable: bool) -> Result<(), String> {
 }
 
 fn driver() -> Result<u8, String> {
-    let args: Vec<_> = env::args().skip(1).collect();
+    let mut args: Vec<_> = env::args().skip(1).collect();
+    // A build policy shared by the independent seed and stage parsers.
+    // Accept it only immediately after the source, never in program args.
+    let strict = matches!(args.first().map(String::as_str), Some("build" | "run"))
+        && args.get(2).is_some_and(|s| s == "--no-foreign");
+    if strict {
+        args.remove(2);
+        if args.iter().skip(2).take_while(|s| s.as_str() != "--").any(|s| s == "--native" || s == "--sysroot") {
+            return Err("--no-foreign excludes --native and --sysroot".into());
+        }
+    }
     let cmd = args.first().map(String::as_str).unwrap_or("--help");
     match cmd {
         "--help" | "-h" | "help" => {
@@ -166,6 +177,10 @@ fn driver() -> Result<u8, String> {
     let driver::Plan { file, bare, mut output, json, run_args, explicit_target, sysroot, native } =
         driver::parse(cmd, &args)?;
     let wasm = explicit_target == Some(wasm::TARGET);
+    let linux = bare || explicit_target == Some(linux::TARGET) || cfg!(target_os = "linux");
+    if strict && (!linux || wasm) {
+        return Err("--no-foreign requires a Linux ARM64 executable".into());
+    }
     if cmd == "explain" {
         explain::start();
     }
@@ -176,7 +191,7 @@ fn driver() -> Result<u8, String> {
             freestanding::validate(&project.funcs)?;
         }
         let portable = needs_main && native.is_none()
-            && (bare || project.modules.iter().any(|m| m.path == "@std/http.vel"));
+            && (linux || project.modules.iter().any(|m| m.path == "@std/http.vel"));
         lower::with_runtime(
             &project.funcs,
             &project.records,
@@ -213,7 +228,6 @@ fn driver() -> Result<u8, String> {
         }
         return Ok(0);
     }
-    let linux = bare || explicit_target == Some(linux::TARGET) || cfg!(target_os = "linux");
     let default_output = cmd == "build" && output.is_none();
     if default_output {
         let path = Path::new(file);
@@ -282,15 +296,16 @@ fn driver() -> Result<u8, String> {
     let executable = cmd != "asm" && native.is_none();
     let bundled_http = project.modules.iter().any(|m| m.path == "@std/http.vel");
     let bundled_json = project.modules.iter().any(|m| m.path == "@std/json.vel");
-    // A hosted HTTP program can do without the C runtime if JSON also stays in
-    // Vela. When another service links that runtime anyway, its scanner is faster.
-    if executable && !bare && bundled_http && bundled_json {
+    // Resolve the managed JSON implementations before reachability pruning.
+    // Keep the original calls if a native service needs the C ABI.
+    let candidate = executable && !bare && (linux || bundled_http);
+    if candidate && bundled_json {
         // Copy only what either version can reach, not every bundled function.
         reachability::retain_used(&mut funcs, |name| name == "main" || name.starts_with("json.portable"));
         let mut portable = funcs.clone();
         managed::portable_json(&mut portable);
         reachability::retain_used(&mut portable, |name| name == "main");
-        if managed::supported(&portable) {
+        if managed::supported(&portable, linux) {
             funcs = portable;
         }
     } else if executable && bare && bundled_json {
@@ -304,11 +319,15 @@ fn driver() -> Result<u8, String> {
     } else if bundled_http {
         reachability::retain_used(&mut funcs, |name| !name.starts_with("http."));
     }
-    let managed = !bare && executable && bundled_http && managed::supported(&funcs);
+    let managed = candidate && managed::supported(&funcs, linux);
+    if strict && !bare && !managed {
+        let service = managed::unsupported(&funcs, linux).unwrap_or("unknown");
+        return Err(format!("--no-foreign excludes native runtime service '{service}'"));
+    }
     let managed_linux = managed && linux;
     let user_count = funcs.len();
     if managed {
-        managed::prepare(&mut funcs);
+        managed::prepare(&mut funcs)?;
     }
     if managed || (bare && cmd == "build") {
         freestanding::add_memory(&mut funcs, bare, bare || managed_linux)?;

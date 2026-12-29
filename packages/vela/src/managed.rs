@@ -3,47 +3,28 @@
 // links and separately callable assembly on their ordinary runtime path.
 use crate::ir::{Function, Inst, Val};
 mod maps;
+mod json;
+mod services;
 
-// Remap the remaining JSON services only in a candidate that owns the
-// managed dictionary ABI. The public JSON wrappers may already be inlined.
+// Prefer the already lowered standard module whenever it is imported.
 pub fn portable_json(functions: &mut [Function]) {
-    crate::freestanding::portable_json(functions);
-    for f in functions {
-        let mut i = 0;
-        while i < f.code.len() {
-            let mut reset = None;
-            if let Inst::Call(_, name, args) = &mut f.code[i] {
-                let helper = match name.as_str() {
-                    "vx_json_fields" => {
-                        reset = Some(Inst::Call(None, "vx_dict_reset".into(), vec![args[4], args[3]]));
-                        Some("json.portableFields")
-                    }
-                    "vx_json_events" => Some("json.portableEvents"),
-                    "vx_json_rows" => Some("json.portableRows"),
-                    "vx_json_numeric_rows" => Some("json.portableNumericRows"),
-                    _ => None,
-                };
-                if let Some(helper) = helper {
-                    *name = crate::runtime::symbol(helper);
-                }
-            }
-            if let Some(reset) = reset {
-                f.code.insert(i, reset);
-                i += 1;
-            }
-            i += 1;
-        }
-    }
+    json::redirect(functions, |name| crate::runtime::symbol(&format!("json.{name}")));
 }
 
-pub fn supported(functions: &[Function]) -> bool {
-    // Eligibility depends on reachable services. The driver has already
-    // resolved the bundled HTTP module, even when every call was inlined.
+pub fn supported(functions: &[Function], linux: bool) -> bool {
+    unsupported(functions, linux).is_none()
+}
+
+pub fn unsupported(functions: &[Function], linux: bool) -> Option<&str> {
+    // Eligibility depends on the reachable services and target ABI.
     for op in functions.iter().flat_map(|f| &f.code) {
         let (Inst::Call(_, name, _) | Inst::Invoke(_, name, _)) = op else {
             continue;
         };
         match name.as_str() {
+            "vx_home" | "vx_files" | "vx_files_under" | "vx_sort_strings" | "vx_net_now"
+            | "vx_net_worker_id"
+            | "vx_rows_new" | "vx_rows_swap" | "vx_rows_free" if linux => {}
             n if n.starts_with("vx_host_os") => {}
             "vx_retain"
             | "vx_release"
@@ -83,17 +64,19 @@ pub fn supported(functions: &[Function]) -> bool {
             | "vx_strings_clone"
             | "vx_strings_join"
             | "vx_strings_join_into" => {}
-            n if crate::freestanding::helper(n).is_some() || maps::supported(n) => {}
-            n if n.starts_with("vx_") && !n.starts_with("vx_user.") => return false,
+            n if crate::freestanding::helper(n).is_some() || maps::supported(n) || json::helper(n).is_some() => {}
+            n if n.starts_with("vx_") && !n.starts_with("vx_user.") => return Some(n),
             _ => {}
         }
     }
-    true
+    None
 }
 
 // Expand the private map ABI and route both forms of numeric output
 // through the same formatter. Each temporary owns one reference.
-pub fn prepare(functions: &mut [Function]) {
+pub fn prepare(functions: &mut Vec<Function>) -> Result<(), String> {
+    json::direct(functions)?;
+    services::add(functions)?;
     for f in functions {
         if !f.code.iter().any(|op| matches!(op, Inst::Print(_, false) | Inst::PrintNumber(..)
             | Inst::Call(_, _, _))) {
@@ -129,6 +112,7 @@ pub fn prepare(functions: &mut [Function]) {
         }
         f.code = code;
     }
+    Ok(())
 }
 
 const SHARED: &str = concat!(
