@@ -139,13 +139,84 @@ class ManagedSockets(unittest.TestCase):
                 self.assertEqual(p.returncode, 0, err)
                 self.assertEqual(out, "expected a numeric IP and port 0..65535\ncancelled\nprivate\n")
 
-    def test_reactor_stays_on_native_path(self):
+    def test_reactor_services(self):
+        for sample, expected in (("main", "served 2\nserved 1\n"), ("jobs", "42\n42\n")):
+            program = self.base / ("async-" + sample)
+            source = ROOT / "examples/async" / (sample + ".vel")
+            subprocess.run([VELA, "build", source, "--no-foreign", "-o", program], check=True, timeout=120)
+            audit(self, program)
+            run = subprocess.run([*self.runner, program], text=True, capture_output=True, timeout=10)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(run.stdout, expected)
+
+    def test_reactor_limits_and_resume(self):
         source = self.base / "reactor.vel"
-        source.write_text("import net\nfn main() { q = net.reactor()\nprint(net.id(q)) }\n")
-        p = subprocess.run([VELA, "build", source, "--no-foreign", "-o", self.base / "reactor"],
-                           text=True, capture_output=True, timeout=30)
-        self.assertNotEqual(p.returncode, 0)
-        self.assertIn("vx_net_reactor", p.stderr)
+        source.write_text("""
+import net
+import http
+fn handle(mut q: Reactor, mut s: Socket, mut data: u8[], mut state: u64[], key: u64, event: u64) -> u64 {
+    if event == net.timer() { return net.done() }
+    if event == net.writable() { return net.park() }
+    if event != net.resumed() || state[7] != 2 || data[0] != 195 || data[1] != 169 {
+        fail("resumed payload")
+    }
+    return net.done()
+}
+fn main() {
+    q = net.reactor()
+    id = net.id(q)
+    if id == 0 { fail("missing identity") }
+    s = net.socket()
+    end = net.now() + 5000
+    for i in 0..16 {
+        net.bind(mut s, "127.0.0.1", 0)?
+        net.schedule(mut q, mut s, i, true, end, 1048576, handle)?
+    }
+    net.bind(mut s, "127.0.0.1", 0)?
+    before = net.port(s)?
+    over = net.schedule(mut q, mut s, 16, true, end, 1, handle)
+    if over.error != "task buffer limit" || net.port(s)? != before { fail("limit or owner") }
+    for i in 0..16 { net.abort(mut q, i)? }
+    net.schedule(mut q, mut s, 16, true, end, 2, handle)?
+    net.step(mut q, end)?
+    wait = net.step(mut q, net.now())
+    large = net.resume(mut q, 16, "abc")
+    if wait.error != "timeout" || large.error != "reply exceeds task capacity" { fail("parked") }
+    net.resume(mut q, 16, "é")?
+    print(net.step(mut q, end)?)
+    for i in 0..256 { net.at(mut q, i, 0, handle)? }
+    extra = net.at(mut q, 256, 0, handle)
+    if extra.error != "task limit" { fail("task limit") }
+    for i in 0..256 { if net.step(mut q, 0)? != i { fail("timer order") } }
+    print(net.pending(q))
+}
+""")
+        program = self.base / "reactor"
+        subprocess.run([VELA, "build", source, "--no-foreign", "-o", program], check=True, timeout=120)
+        audit(self, program)
+        run = subprocess.run([*self.runner, program], text=True, capture_output=True, timeout=10)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout, "16\n0\n")
+
+    def test_reactor_borrow_checks(self):
+        source = self.base / "invalid.vel"
+        for bad in (
+            "q = net.reactor()\nprint(q[0])",
+            "q = net.reactor()\nother = q",
+            "q = net.reactor()\nnet.step(q, 0)?",
+            "q = net.reactor()\nprint(net.id(mut q))",
+            "q = net.reactor()\nnet.at(mut q, 1, 0, main)?",
+            "q = array(4104)\nnet.step(mut q, 0)?",
+            "q = net.socket()\nprint(net.pending(q))",
+            "net.reactor()",
+            "print(net.reactorInstall())",
+        ):
+            with self.subTest(bad=bad):
+                source.write_text("import net\nfn main() {\n" + bad + "\n}\n")
+                run = subprocess.run([VELA, "check", source, "--self-hosted"],
+                                     text=True, capture_output=True, timeout=30)
+                self.assertNotEqual(run.returncode, 0, run.stdout)
+                self.assertEqual(run.stdout, "")
 
 
 if __name__ == "__main__":

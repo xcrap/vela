@@ -39,7 +39,7 @@ class Boundary(unittest.TestCase):
             ["/bin/sh", HERE / "linux.sh"], cwd=cls.work, env=cls.env)
         cls.kernel = cls.work / "kernel.s"
         common = ("program.s", "kernel.s", "collections.s", "io.s", "checks.s", "values.s", "files.s")
-        cls.adapters += (HERE / "services.s").read_bytes()
+        cls.adapters += (HERE / "services.s").read_bytes() + (HERE / "reactor.s").read_bytes()
         cls.kernel.write_bytes(b"".join((HERE / f).read_bytes() for f in common) + cls.adapters)
 
     def invoke(self, exe, *args, status=0):
@@ -74,8 +74,8 @@ class Linux(Boundary):
         # allowlist and the complete generated assembly API.
         names = set()
         checks = []
-        tags = {"u64": "1", "string": "2", "Blob": "B", "u8[]": "9", "mut u8[]": "8"}
-        for module in ("linuxsys", "hostsys", "services", "sockets"):
+        tags = {"u64": "1", "string": "2", "Blob": "B", "u8[]": "9", "mut u8[]": "8", "mut u64[]": "4"}
+        for module in ("linuxsys", "hostsys", "services", "sockets", "reactor"):
             data = (RUNTIME / (module + ".vel")).read_text()
             for line in data.splitlines():
                 if not line.startswith("extern "):
@@ -86,7 +86,9 @@ class Linux(Boundary):
                 tag = {None: 0, "u64": 1, "Blob": 14, "Result": 16777218}[result]
                 names.add(name)
                 checks.append(f'check("linuxsys_{name}", {tag}, "{types}")')
-        public = r"^vc_((?:os|directory|monotonic|socket|worker)[A-Z]\w+):"
+        # The bundle supplies the callback bridge after parsing modules.
+        names.add("reactorInstall")
+        public = r"^vc_((?:os|directory|monotonic|socket|worker|reactor)[A-Z]\w+):"
         self.assertCountEqual(names, re.findall(public, self.adapters.decode(), re.M))
         main = self.work / "validate.vel"
         main.write_text("""
@@ -108,6 +110,32 @@ fn check(name: string, result: u64, types: string) {
     }
 }
 fn main() {
+    p = array(230009)
+    name = "linuxsys_reactorInstall"
+    p[1] = 4
+    p[3] = 4
+    p[4] = 1
+    p[5] = 8
+    p[6] = 230000
+    p[230001] = 6
+    p[230002] = 1
+    p[230003] = 23
+    p[230004] = 18
+    p[230005] = 8
+    p[230006] = 4
+    p[230007] = 1
+    p[230008] = 1
+    if !linux.linuxExtern(name, p, 0) { fail(name) }
+    for i in 1..7 {
+        p[i] = p[i] ^ 1
+        if linux.linuxExtern(name, p, 0) { fail(name) }
+        p[i] = p[i] ^ 1
+    }
+    for i in 230001..230009 {
+        p[i] = p[i] ^ 1
+        if linux.linuxExtern(name, p, 0) { fail(name) }
+        p[i] = p[i] ^ 1
+    }
 """ + "\n".join(checks) + "\n}\n")
         asm = self.invoke("vela-core", main, HERE / "linux.vel")
         self.assertEqual(self.invoke(self.assemble("validate", asm.decode())), b"")

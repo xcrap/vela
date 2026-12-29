@@ -1,0 +1,200 @@
+// Linux reactor. The public owner is opaque. Internally the first five
+// words hold identity, count, live bytes, head and the running callback.
+// Each stable 16-word slot stores queue links, key, interest, deadline,
+// capacity and a one-use read hint. The adapter owns the socket snapshot
+// and references in words 8..13. Slot zero is the null link.
+import net
+import sockets
+
+extern fn osPollMany(mut descriptors: u8[], count: u64, mut timeout: u8[]) -> u64
+extern fn reactorWait(pid: u64) -> u64
+extern fn reactorClear(mut q: u64[], slot: u64)
+extern fn reactorInvoke(mut q: u64[], slot: u64, event: u64) -> u64
+extern fn reactorReply(mut q: u64[], slot: u64, reply: string)
+
+fn reactorIdentity(q: u64[]) -> u64 { return q[0] }
+fn reactorPending(q: u64[]) -> u64 { return q[1] }
+
+fn reactorFind(q: u64[], key: u64) -> u64 {
+    at = q[3]
+    for i in 0..q[1] {
+        if q[at + 2] == key { return at }
+        at = q[at]
+    }
+    return 0
+}
+
+fn reactorKind(q: u64[], at: u64) -> u64 { return (q[at + 8] >> 32) & 255 }
+
+fn reactorValid(kind: u64, pid: u64, action: u64) -> bool {
+    if action == net.exited() { return pid != 0 }
+    if kind == 0 || kind == 5 { return false }
+    if action == net.park() { return true }
+    if action == net.readable() { return kind != 2 }
+    return action == net.writable() && kind != 1
+}
+
+// Validate the full registration before consuming a descriptor. Inserting
+// immediately before the head appends a task to the circular queue.
+fn reactorRegister(mut q: u64[], s: u8[], key: u64, deadline: u64, size: u64, action: u64) -> Result<u64> {
+    interest = action
+    if interest != net.timer() {
+        pid = sockets.socketWorker(s)
+        if s[4] == 0 && pid != 0 { interest = net.exited() }
+        if !reactorValid(s[4], pid, interest) { return failure(sockets.socketState(s)) }
+    }
+    if q[1] == 256 { return failure("task limit") }
+    if size > 1_048_576 || size > 16_777_216 - q[2] { return failure("task buffer limit") }
+    if reactorFind(q, key) != 0 { return failure("duplicate task") }
+    at = 8
+    while q[at] != 0 { at = at + 16 }
+    head = q[3]
+    if head == 0 {
+        q[3] = at
+        q[at] = at
+        q[at + 1] = at
+    } else {
+        last = q[head + 1]
+        q[at] = head
+        q[at + 1] = last
+        q[last] = at
+        q[head + 1] = at
+    }
+    q[at + 2] = key
+    q[at + 3] = interest
+    q[at + 4] = deadline
+    q[at + 5] = size
+    q[at + 6] = 0
+    q[1] = q[1] + 1
+    q[2] = q[2] + size
+    return success(at)
+}
+
+fn reactorRemove(mut q: u64[], at: u64) {
+    next = q[at]
+    prev = q[at + 1]
+    q[prev] = next
+    q[next + 1] = prev
+    if q[3] == at { q[3] = next }
+    if next == at { q[3] = 0 }
+    q[1] = q[1] - 1
+    q[2] = q[2] - q[at + 5]
+    q[at] = 0
+    reactorClear(mut q, at)
+}
+
+fn reactorAbort(mut q: u64[], key: u64) -> Result<u64> {
+    at = reactorFind(q, key)
+    if at == 0 { return failure("unknown task") }
+    if q[4] == at { return failure("return net.done() to stop this task") }
+    reactorRemove(mut q, at)
+    return success(key)
+}
+
+fn reactorResume(mut q: u64[], key: u64, payload: string) -> Result<u64> {
+    at = reactorFind(q, key)
+    if at == 0 { return failure("unknown task") }
+    if q[at + 3] != net.park() || q[4] == at { return failure("task is not parked") }
+    if q[at + 4] <= net.now() { return failure("timeout") }
+    if payload.len > q[at + 5] { return failure("reply exceeds task capacity") }
+    reactorReply(mut q, at, payload)
+    q[at + 3] = net.resumed()
+    return success(key)
+}
+
+fn reactorRun(mut q: u64[], at: u64, event: u64) -> Result<u64> {
+    key = q[at + 2]
+    q[at + 6] = 0
+    q[4] = at
+    action = reactorInvoke(mut q, at, event)
+    q[4] = 0
+    // The callback may have appended or cancelled other registrations.
+    // Resolve the successor only after control returns to this reactor.
+    q[3] = q[at]
+    if (event >= net.expired() && event <= net.timer()) || action == net.done() {
+        reactorRemove(mut q, at)
+    } else if !reactorValid(reactorKind(q, at), q[at + 9], action) {
+        reactorRemove(mut q, at)
+        return failure("invalid task action")
+    } else { q[at + 3] = action }
+    return success(key)
+}
+
+// All watched entries (including idle timers and parked tasks) keep their
+// relative positions in the poll array. A dispatch child has no pollable
+// descriptor, so cap the sleep at one millisecond while waiting for it.
+fn reactorPoll(q: u64[], now: u64, deadline: u64, mut fds: u8[], mut timeout: u8[]) -> u64 {
+    wake = deadline
+    at = q[3]
+    for i in 0..q[1] {
+        if q[at + 4] < wake { wake = q[at + 4] }
+        interest = q[at + 3]
+        fd = 0xffffffff
+        if interest == net.readable() || interest == net.writable() { fd = q[at + 8] & 0xffffffff }
+        if interest == net.exited() && wake > now + 1 { wake = now + 1 }
+        if interest == net.resumed() { wake = now }
+        sockets.socketStore(mut fds, i * 8, fd)
+        fds[i * 8 + 4] = 1
+        if interest == net.writable() { fds[i * 8 + 4] = 4 }
+        at = q[at]
+    }
+    ms = 0
+    if wake > now { ms = wake - now }
+    if ms > 0x7fffffff { ms = 0x7fffffff }
+    sockets.socketStore(mut timeout, 0, ms / 1000)
+    sockets.socketStore(mut timeout, 8, (ms % 1000) * 1000000)
+    return osPollMany(mut fds, q[1], mut timeout)
+}
+
+fn reactorReady(mut q: u64[], at: u64, index: u64, fds: u8[]) -> Result<u64> {
+    if (fds[index * 8 + 6] & 32) != 0 { return reactorRun(mut q, at, net.failed()) }
+    if reactorKind(q, at) == 2 {
+        option = bytes(8)
+        status = sockets.osError(q[at + 8] & 0xffffffff, mut option)
+        if status != 0 || sockets.socketWord(option) != 0 { return reactorRun(mut q, at, net.failed()) }
+    }
+    // Readiness is a hint on a live stream, never on a recycled fd.
+    next = q[at]
+    for j in index + 1..q[1] {
+        flags = fds[j * 8 + 6]
+        if (flags & 33) != 1 || q[next + 3] != net.readable() || reactorKind(q, next) != 3 { break }
+        q[next + 6] = 1
+        next = q[next]
+    }
+    interest = q[at + 3]
+    return reactorRun(mut q, at, interest)
+}
+
+fn reactorStep(mut q: u64[], deadline: u64) -> Result<u64> {
+    if q[4] != 0 { return failure("reactor already running") }
+    if q[1] == 0 { return failure("empty reactor") }
+    fds = bytes(2048)
+    timeout = bytes(16)
+    while true {
+        now = net.now()
+        at = q[3]
+        if q[at + 6] != 0 && q[at + 3] == net.readable() {
+            if now >= q[at + 4] { return reactorRun(mut q, at, net.expired()) }
+            return reactorRun(mut q, at, net.readable())
+        }
+        status = reactorPoll(q, now, deadline, mut fds, mut timeout)
+        if status == 0 - 4 { continue }
+        if status > q[1] { return failure(sockets.socketError(status)) }
+        now = net.now()
+        for i in 0..q[1] {
+            interest = q[at + 3]
+            if now >= q[at + 4] {
+                if interest == net.timer() { return reactorRun(mut q, at, net.timer()) }
+                return reactorRun(mut q, at, net.expired())
+            }
+            if interest == net.exited() {
+                event = reactorWait(q[at + 9])
+                if event != 0 { return reactorRun(mut q, at, event) }
+            } else if interest == net.resumed() { return reactorRun(mut q, at, interest) }
+            else if fds[i * 8 + 6] != 0 { return reactorReady(mut q, at, i, fds) }
+            at = q[at]
+        }
+        if now >= deadline { return failure("timeout") }
+    }
+    return failure("timeout")
+}

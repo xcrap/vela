@@ -113,7 +113,8 @@ fn dependency(owner: string, name: string, mut modules: stringVector, mut index:
     alias = owner + ":" + name
     if hasKey(index, alias) { fail("duplicate import " + name) }
     target = name
-    if (owner == "http" || privateModule(owner)) && name != "scan" && name != "json" &&
+    if owner == "~reactor" && name == "sockets" { target = "~sockets" }
+    else if (owner == "http" || privateModule(owner)) && name != "scan" && name != "json" &&
         name != "net" && name != "hex" && name != "linuxsys" {
         if !contains(privateFiles(), " " + name + " ") { fail("unknown HTTP dependency " + name) }
         target = "@" + name
@@ -190,7 +191,8 @@ fn package(root: string, module: string, mut files: stringVector, mut modules: s
     } else if module == "json" {
         dependency(module, "scan", mut modules, mut index)
         filenames(root + "/packages/vela-json/src/", "json portable", mut files)
-    } else if module == "~managed" || module == "~format" || module == "~services" || module == "~sockets" {
+    } else if module == "~managed" || module == "~format" || module == "~services" ||
+              module == "~sockets" || module == "~reactor" {
         push(mut files, runtime + part(module, 1, module.len) + ".vel")
     } else if module == "scan" || module == "net" {
         push(mut files, runtime + module + ".vel")
@@ -256,7 +258,35 @@ fn socketBridges() -> string {
            "    return socketStart(mut s, handler, true)\n}\n"
 }
 
+// Keep the handler typed through registration. Only the bootstrap
+// runtime may retain this code pointer, never a scoped callback.
+fn reactorBridges() -> string {
+    handler = "handler: fn(mut Reactor, mut Socket, mut u8[], mut u64[], u64, u64) -> u64"
+    return "\nextern fn reactorInstall(mut q: u64[], slot: u64, mut s: u8[], " + handler + ")\n" +
+           "fn reactorSchedule(mut q: u64[], mut s: u8[], key: u64, writing: bool, deadline: u64, size: u64, " + handler + ") -> Result<u64> {\n" +
+           "    action = net.readable()\n    if writing { action = net.writable() }\n" +
+           "    slot = reactorRegister(mut q, s, key, deadline, size, action)?\n" +
+           "    reactorInstall(mut q, slot, mut s, handler)\n    return success(key)\n}\n" +
+           "fn reactorAt(mut q: u64[], key: u64, deadline: u64, " + handler + ") -> Result<u64> {\n" +
+           "    empty = bytes(40)\n    slot = reactorRegister(mut q, empty, key, deadline, 0, net.timer())?\n" +
+           "    reactorInstall(mut q, slot, mut empty, handler)\n    return success(key)\n}\n"
+}
+
+fn reactorAlias(name: string) -> string {
+    if name == "reactorIdentity" { return "net.id" }
+    if name == "reactorPending" { return "net.pending" }
+    if name == "reactorSchedule" { return "net.schedule" }
+    if name == "reactorAt" { return "net.at" }
+    if name == "reactorStep" { return "net.step" }
+    if name == "reactorAbort" { return "net.abort" }
+    if name == "reactorResume" { return "net.resume" }
+    return ""
+}
+
 fn adapter(module: string, key: string) -> bool {
+    if module == "~reactor" {
+        return contains(" reactorWait reactorClear reactorInvoke reactorReply reactorInstall ", " " + key + " ")
+    }
     if module == "~sockets" {
         return contains(" socketReceive socketSend socketThreshold workerCount workerTake workerPoll workerStop ", " " + key + " ")
     }
@@ -268,7 +298,7 @@ fn adapter(module: string, key: string) -> bool {
 
 fn flatName(module: string, name: string) -> string {
     if module == "~services" { return "net_" + name }
-    if module == "~sockets" { return "net_private_" + name }
+    if module == "~sockets" || module == "~reactor" { return "net_private_" + name }
     // These private names are used by the hosted emitter for polymorphic
     // print/text/sort. Do not expose them as scan module members.
     if module == "~format" {
@@ -317,6 +347,7 @@ fn define(module: string, key: string, kind: u64, mut meta: u64[], mut index: di
     if module == "~managed" { alias = managedName(key) }
     if module == "~services" && key == "clockMilliseconds" { alias = "net.now" }
     if module == "~sockets" { alias = socketAlias(key) }
+    if module == "~reactor" { alias = reactorAlias(key) }
     if alias != "" {
         if hasKey(index, alias) { fail("duplicate public alias " + alias) }
         cut = 0
@@ -380,7 +411,7 @@ fn catalog(s: string, file: u64, owner: u64, hosted: bool, mut modules: stringVe
         else if head == "struct" { kind = 's' }
         else if head == "enum" { kind = 'e' }
         else if head == "extern" {
-            if (module != "linuxsys" && module != "~services" && module != "~sockets") ||
+            if (module != "linuxsys" && module != "~services" && module != "~sockets" && module != "~reactor") ||
                identifier(s, begin) != "fn" { fail("unsupported external declaration") }
             kind = 'x'
             begin = skip(s, begin + 2)
@@ -391,8 +422,8 @@ fn catalog(s: string, file: u64, owner: u64, hosted: bool, mut modules: stringVe
             if module == "~services" || key.len < 3 || key[0] != 'o' || key[1] != 's' {
                 fail("unsupported external declaration")
             }
-            if module == "~sockets" {
-                // Both services use the exact same kernel declarations.
+            if module == "~sockets" || module == "~reactor" {
+                // Services share the same checked kernel declarations.
                 original = index["linuxsys." + key]
                 if original == 0 || meta[original+3] != 'x' { fail("missing kernel operation " + key) }
                 index[module + "." + key] = original
@@ -666,11 +697,16 @@ fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[]
             if alias == 0 { fail("module not imported " + key) }
             dependencyName = modules[alias]
             if dependencyName == "json" && member == "bootstrapFields" { fail("private JSON implementation") }
-            if dependencyName == "net" && member == "reactor" {
-                fail("net.reactor requires vx_net_reactor, unavailable in a Vela-only build")
-            }
             target = index[dependencyName + "." + member]
             if target == 0 { fail("unknown member " + key + "." + member) }
+            if dependencyName == "net" && !call {
+                service = modules[meta[target+4]]
+                if service == "~sockets" || service == "~reactor" {
+                    // The internal buffer ABI is only valid for a direct
+                    // call with the public Socket or Reactor borrow.
+                    fail("opaque net operations require a direct call")
+                }
+            }
             if dependencyName == "sqlite" {
                 fail("sqlite." + member + " requires vx_sql, unavailable in a Vela-only build")
             }
@@ -781,6 +817,7 @@ fn main() {
             value = readFile(file)?
             if module == "json" && i == start + 1 { value = value + jsonBridge() }
             if module == "~sockets" { value = value + socketBridges() }
+            if module == "~reactor" { value = value + reactorBridges() }
             push(mut inputs, value)
             catalog(value, i, owner, module == "linuxsys" && i == start + 3,
                     mut modules, mut meta, mut index, mut names)
@@ -793,10 +830,11 @@ fn main() {
             primitives(module, "asBytes asText little64", mut meta, mut index, mut names)
         }
         if module == "net" {
-            primitives(module, "socket workerId", mut meta, mut index, mut names)
+            primitives(module, "socket workerId reactor", mut meta, mut index, mut names)
             intern("linuxsys", mut modules, mut index)
             intern("~services", mut modules, mut index)
             intern("~sockets", mut modules, mut index)
+            intern("~reactor", mut modules, mut index)
         }
         if module == "sqlite" { primitives(module, "exec query batch scan", mut meta, mut index, mut names) }
         if module == "scan" || module == "hex" { intern("~managed", mut modules, mut index) }

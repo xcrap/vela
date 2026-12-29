@@ -238,13 +238,26 @@ fn main() {
         self.assertIn("extern fn linuxsys_workerTake(", flat)
         self.assertEqual(flat.count("extern fn linuxsys_osClose("), 1)
 
+    def test_reactor_api(self):
+        flat = self.invoke(self.bundle, "--hosted", ROOT, ROOT / "examples/async/main.vel").decode()
+        self.parse(flat)
+        self.assertIn("q = net_reactor()", flat)
+        self.assertIn("handler: fn(mut Reactor, mut Socket, mut u8[], mut u64[], u64, u64) -> u64", flat)
+        for signature in ("fn net_schedule(", "fn net_step(", "fn net_pending(",
+                          "fn net_private_reactorRegister(", "extern fn linuxsys_reactorInstall(",
+                          "extern fn linuxsys_osPollMany(", "extern fn linuxsys_osError("):
+            self.assertEqual(flat.count(signature), 1, signature)
+        self.assertNotIn("fn net_at(", flat)
+        self.assertNotIn("fn net_resume(", flat)
+
     def test_unsupported_runtime_calls(self):
         # Imports, unrelated fields and string literals alone are harmless.
         prefix = "import net\nimport sqlite\n"
         self.parse(self.combine(prefix + 'fn main() { print("sqlite.query net.reactor") }'))
         entry = self.work / "native.vel"
         for call, symbol in [('sqlite.query("x", "select 1")', b"vx_sql"),
-                             ('net.reactor()', b"vx_net_reactor")]:
+                             ('net.reactorInstall()', b"unknown member net.reactorInstall"),
+                             ('net.step', b"opaque net operations require a direct call")]:
             entry.write_text(prefix + "fn main() { value = " + call + " }")
             result = subprocess.run([*self.runner, self.bundle, ROOT, entry], env=self.env,
                                     cwd=self.work, capture_output=True, timeout=30)
