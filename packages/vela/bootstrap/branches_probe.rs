@@ -1,0 +1,101 @@
+// Feed identical typed branches to the Rust and Vela implementations. Check
+// the selected values separately by executing each arm as straight-line IR.
+#![allow(dead_code)]
+#[path = "../src/ir.rs"]
+mod ir;
+use ir::{Inst::*, Op::*, Val::*, *};
+use std::collections::{BTreeMap, BTreeSet};
+#[path = "../src/opt/branches_seed.rs"]
+mod seed;
+#[path = "../src/opt/branches_stage.rs"]
+mod stage;
+
+fn fresh(next: &mut usize) -> usize {
+    let n = *next;
+    *next += 1;
+    n
+}
+
+fn evaluate(code: &[Inst], input: u64) -> [u64; 4] {
+    let mut regs = [0; 48];
+    regs[..4].copy_from_slice(&[input, u64::MAX, 1 << 63, 107]);
+    for op in code {
+        let v = |x| match x {
+            Imm(k) => k,
+            Reg(i) => regs[i],
+        };
+        let (r, value) = match *op {
+            Copy(d, x) => (d, v(x)),
+            Bin(d, Add, x, y) => (d, v(x).wrapping_add(v(y))),
+            Bin(d, Xor, x, y) => (d, v(x) ^ v(y)),
+            Select(d, Ne, x, y, a, b) => (d, if v(x) != v(y) { v(a) } else { v(b) }),
+            _ => panic!("unexpected instruction {op:?}"),
+        };
+        regs[r] = value;
+    }
+    regs[..4].try_into().unwrap()
+}
+
+fn run(first: &[Inst], second: &[Inst], eligible: bool) {
+    let mut a = vec![Branch(Eq, Reg(0), Imm(0), 9)];
+    a.extend_from_slice(first);
+    a.push(Jump(10));
+    let split = a.len();
+    a.push(Mark(9));
+    a.extend_from_slice(second);
+    let mut b = a.clone();
+    let (mut n, mut m) = (8, 8);
+    assert_eq!(seed::select_diamond(&mut a, 0, split, 4, &mut n), eligible);
+    assert_eq!(stage::select_diamond(&mut b, 0, split, 4, &mut m), eligible);
+    assert_eq!(n, m);
+    assert_eq!(format!("{a:?}"), format!("{b:?}"));
+    if eligible {
+        for input in [0, 1, u64::MAX] {
+            let arm = if input == 0 { second } else { first };
+            assert_eq!(evaluate(&b, input), evaluate(arm, input));
+        }
+    }
+}
+
+fn main() {
+    let steps = [
+        Copy(1, Reg(0)),
+        Copy(0, Reg(3)),
+        Copy(0, Imm(u64::MAX)),
+        Bin(0, Add, Reg(0), Imm(1)),
+        Bin(1, Xor, Reg(3), Reg(0)),
+        Copy(3, Reg(1)),
+        Copy(2, Imm(1 << 63)),
+    ];
+    let mut tested = 0;
+    for n in 0..=16 {
+        for split in 0..=n {
+            for start in 0..steps.len() {
+                let both: Vec<_> = steps.iter().cycle().skip(start).take(n).cloned().collect();
+                run(&both[..split], &both[split..], n <= 15);
+                tested += 1;
+            }
+        }
+    }
+    let tmp = [
+        Bin(5, Add, Reg(1), Reg(2)),
+        Copy(1, Reg(5)),
+        Copy(3, Reg(1)),
+    ];
+    run(&tmp, &steps, true);
+    for effect in [
+        Guard(Eq, Reg(2), Imm(0), "division by zero".into()),
+        Call(None, "print".into(), vec![]),
+        Load(4, Reg(1), Reg(0)),
+        Store(Reg(3), Reg(1), Imm(0)),
+        FloatBin(1, Add, Reg(1), Reg(1)),
+    ] {
+        run(std::slice::from_ref(&effect), &steps, false);
+        run(&tmp, &[effect], false);
+        tested += 2;
+    }
+    println!(
+        "Branch selection matched {} rewrites and fallbacks",
+        tested + 1
+    );
+}

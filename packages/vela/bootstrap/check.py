@@ -12,6 +12,7 @@ import tempfile
 import affine_cases
 import alu_cases
 import atom_cases
+import branches_cases
 import buffercheck_cases
 import callbackcheck_cases
 import callcheck_cases
@@ -125,6 +126,7 @@ def verify(seed, rebuilt=None, linked=None):
             names_cases.check(folder, objects)
             typed.result()
         affine_cases.check(folder, objects)
+        branches_cases.check(folder, objects)
         data_cases.check(folder, front / "data.s")
         frame_cases.check(folder, front / "frames.o", seed, rebuilt)
         alu_cases.check(folder, front / "alu.s")
