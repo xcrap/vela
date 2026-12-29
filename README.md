@@ -1,10 +1,10 @@
 # Vela
 
-**Vela 0.8.0-rc.2** is a systems programming language for Apple Silicon and experimental [GNU/Linux ARM64 and x86-64](docs/linux.md) targets. It infers local types and checks ownership, bounds and fallible calls.
+**Vela 0.8.0-rc.3** is a systems programming language for Apple Silicon and experimental [GNU/Linux ARM64 and x86-64](docs/linux.md) targets. It infers local types and checks ownership, bounds and fallible calls.
 
 [Language guide](#language-guide) · [Examples](examples/) · [Packages](packages/) · [Benchmarks](bench/README.md#native-linux-x86-64) · [Roadmap](docs/roadmap.md) · [Bootstrap](docs/bootstrap.md) · [Count Vela source](tools/source_stats/guide.md)
 
-This checkout contains [0.8.0-rc.2](docs/0.8-rc2.md). The published `dev/0.8` branch below contains [0.8.0-rc.1](docs/0.8-rc1.md). Try the [experimental WebAssembly library target](docs/wasm.md) or run a [typed background job](docs/typed-jobs.md). For the 0.7.0 release, use [main](https://github.com/xcrap/vela/tree/main).
+This checkout contains [0.8.0-rc.3](docs/0.8-rc3.md). The published `dev/0.8` branch below contains [0.8.0-rc.1](docs/0.8-rc1.md). Try the [experimental WebAssembly library target](docs/wasm.md) or run a [typed background job](docs/typed-jobs.md). For the 0.7.0 release, use [main](https://github.com/xcrap/vela/tree/main).
 
 ## Run a project
 
@@ -23,7 +23,7 @@ cd vela
 
 For an existing checkout, run `git submodule update --init --recursive`. The [workspace guide](docs/workspace.md) explains how to migrate local work and update one package at a time.
 
-Vela generates ARM64 assembly directly. On Linux x86-64 it lowers checked instructions to C and uses GCC to emit native assembly. The seed compiler uses Rust and an assembly scanner. Run `VELA_STAGE=2 ./vela run examples/islands/main.vel` to use the [rebuilt compiler](docs/bootstrap.md). The seed compiles 40 Vela modules for stage 1. Stage 1 rebuilds them for stage 2. They handle command options, parsing, parts of type and ownership checking, call and control flow planning, result propagation, optimization, register allocation and ARM64 emission. All three compilers must emit identical assembly for the modules and reference programs. The two rebuilt compilers still share a Rust host. After a successful bootstrap, `./vela rebuild` reuses that host to rebuild the Vela modules twice without calling `rustc`.
+Vela generates ARM64 assembly directly. On Linux x86-64 it lowers checked instructions to C and uses GCC to emit native assembly. The seed compiler uses Rust and an assembly scanner. Run `VELA_STAGE=2 ./vela run examples/islands/main.vel` to use the [rebuilt compiler](docs/bootstrap.md). The seed compiles 41 Vela modules for stage 1. Stage 1 rebuilds them for stage 2. They handle command options, parsing, parts of type and ownership checking, call and control flow planning, result propagation, optimization, register allocation and ARM64 emission. All three compilers must emit identical assembly for the modules and reference programs. The two rebuilt compilers still share a Rust host. After a successful bootstrap, `./vela rebuild` reuses that host to rebuild the Vela modules twice without calling `rustc`.
 
 [main.vel](examples/islands/main.vel) imports [places.vel](examples/islands/places.vel) from the same directory.
 
@@ -262,7 +262,7 @@ python3 packages/vela-web/framework_tests.py
 python3 bench/suite.py .build/snapshot --repeat-full --repeat-web --repeat-apps
 ```
 
-The [0.8.0-rc.2 Linux results](bench/results/v0.8-linux-rc2/README.md) include all six comparison runs and the alternating Tokens and Expenses comparisons with [RC1](bench/results/v0.8-linux-rc1/README.md).
+The [0.8.0-rc.3 Linux results](bench/results/v0.8-linux-rc3/README.md) include all six native runs with the 41-module compiler. The [0.8.0-rc.2 Linux results](bench/results/v0.8-linux-rc2/README.md) include all six comparison runs and the alternating Tokens and Expenses comparisons with [RC1](bench/results/v0.8-linux-rc1/README.md).
 
 The [0.7 measurements](bench/results/v0.7-frontend/README.md) cover the 27-module compiler, both service-dispatch experiments and two runs of the 41 workloads. The [shared syntax tree](bench/results/v0.7-tree/README.md) lowered the cost of checking and compiling large programs. The [21-module follow-up](bench/results/v0.6-trees/README.md) covers the operator tree and reference-transfer changes. The [performance dashboard](site/benchmarks/) presents the [20-module compiler report](bench/results/v0.6-bootstrap/README.md). It compares stage 1 with the previous build and the Rust seed and includes two application passes and four passes over all 41 Blood workloads. The [compiler and worker report](bench/results/v0.6-compiler/README.md) covers the 13-module bootstrap, paired server builds, application CPU and all 41 Blood workloads. The [earlier 0.6 performance update](bench/results/v0.6-parser/README.md) lists wins, losses and inconclusive comparisons and includes a paired comparison with the [previous 0.6 build](bench/results/v0.6-throughput/README.md). See the direct comparisons with [Blood](bench/results/v0.6-bootstrap/blood.md) and [Rust](bench/results/v0.6-bootstrap/rust.md) for individual CPU and elapsed-time results. A strict win requires a statistically significant reduction of at least 3% in median CPU time. The [41 Blood workloads](bench/upstream/full/README.md) use a separate elapsed-time measurement and check the published answers.
 

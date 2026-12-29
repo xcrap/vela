@@ -27,11 +27,15 @@ The [x86-64 backend](../packages/vela/src/x86.rs) lowers checked Vela instructio
 
 The backend can keep floating-point temporaries in floating-point registers until a use requires their raw bits. It narrows unsigned division and remainder only when both inputs fit in 32 bits. The source-level zero check still runs first. For a conditional reduction, the backend can use one shared mask for a zero addend and a unit multiplier when the two selections test the same unchanged predicate. This preserves wrapping arithmetic and avoids a data-dependent branch in the tested GCC build.
 
+When a word loop combines a loaded value, the current state and a shift from the previous iteration with XOR, the backend can group the first two operands. This lets that work start before the shift finishes. The grouping preserves every load, shift and bounds check.
+
 For repeated updates of independent rows, the [row emitter](../packages/vela/src/x86/rows.rs) can process four rows together with AVX2 or eight with AVX-512. It keeps each group in registers across iterations and applies conditional updates per lane. Partial groups, short buffers and unsupported operations use the checked loop. UTF-8 validation carries the preceding three bytes across vector boundaries and pads the ends in private storage. When SSSE3 is available, `scan.integer` can parse a short decimal token in place when eight bytes are readable and a delimiter is present. The general parser handles long numbers, incomplete reads and overflow.
 
 The JSON reader uses SSE2 to find string delimiters and control bytes. When reading validated numeric rows it can convert up to eight unsigned digits from one word. Fractions, exponents and out-of-range values retain their validation rules.
 
 Byte search tests two positions at each possible start with SSE2, AVX2 or AVX-512BW, then checks candidates in order. Byte equality uses the system `memcmp` after length and identity checks. For a local `text(value)` result of 17 to 20 decimal digits, the runtime formats the final 16 digits together using SSE2. Smaller integers, prefixes and owned strings use the general conversion routine.
+
+Byte sums use sums of absolute differences against zero to widen groups of eight bytes. Hexadecimal decoding validates and packs full blocks with SSSE3, AVX2 or AVX-512BW where available. Overlapping writes into upcoming input keep the original read order. Incomplete blocks use the common decoder. An invalid digit clears the entire matching-length destination.
 
 The x86-64 test set covers the native ABI, wrapping arithmetic, runtime checks, buffers, reference lifetimes, closures, records, typed results, socket operations, workers, jobs and WebAssembly. The [Linux benchmark guide](../bench/README.md#native-linux-x86-64) separates CPU comparisons from elapsed medians. Package-specific HTTP and Web integration remains separate from this test set.
 
