@@ -68,6 +68,33 @@
           <time datetime="2026-12-28">28 December 2026</time>
         </div>
         <div class="changes">
+          <article data-area="http" id="change-f9d9d81">
+            <div class="meta">
+              <span>Vela HTTP</span>
+              <a class="hash" href="https://github.com/xcrap/vela/commit/f9d9d819a3fe918c68b47ec2ddf2f3a061c4f326" aria-label="View commit f9d9d81 on GitHub">f9d9d81 <span aria-hidden="true">↗</span></a>
+            </div>
+            <h3><a href="#change-f9d9d81">Fixes from a TLS and QUIC review</a></h3>
+            <p>An internal review and a round of attacks on the fixes led to stricter certificate checks and a server that keeps answering while other clients stall, flood or reset. Slow clients no longer hold workers. If you set a revocation policy after <code>http.clientCA</code>, <code>http.run</code> now fails. TLS and QUIC are still experimental, without an independent security audit.</p>
+            <a class="detail" href="../docs/http/concurrent.html#capacity-and-deadlines">Read the server limits <span aria-hidden="true">→</span></a>
+          </article>
+          <article data-area="language" id="change-a482d44">
+            <div class="meta">
+              <span>Packages</span>
+              <a class="hash" href="https://github.com/xcrap/vela/commit/a482d44d83186a9fd5736cea600a15e04466dd1e" aria-label="View commit a482d44 on GitHub">a482d44 <span aria-hidden="true">↗</span></a>
+            </div>
+            <h3><a href="#change-a482d44">Fewer reads in SQLite scans</a></h3>
+            <p>SQLite queries that scan a table read ahead in larger blocks. The <code>balance</code> comparison makes 64 file reads where the default SQLite settings need 785.</p>
+            <a class="detail" href="https://github.com/xcrap/vela/blob/main/apps/README.md">Read about the comparison <span aria-hidden="true">↗</span></a>
+          </article>
+          <article data-area="language" id="change-5432fe6">
+            <div class="meta">
+              <span>Compiler</span>
+              <a class="hash" href="https://github.com/xcrap/vela/commit/5432fe663013d2759c54b4cc0bd02ef102552381" aria-label="View commit 5432fe6 on GitHub">5432fe6 <span aria-hidden="true">↗</span></a>
+            </div>
+            <h3><a href="#change-5432fe6">Faster JSON in HTTP programs</a></h3>
+            <p>Programs that use HTTP and link the C runtime parse JSON with the native scanner again.</p>
+            <a class="detail" href="https://github.com/xcrap/vela/blob/main/packages/vela-json/README.md">Read the JSON guide <span aria-hidden="true">↗</span></a>
+          </article>
           <article data-area="language" id="change-150d2ec">
             <div class="meta">
               <span>Language</span>

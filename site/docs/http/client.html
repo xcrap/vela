@@ -234,7 +234,8 @@ already trust.</p>
 <p>The public setting allows public IPv4 destinations on port 80. For a private
 CA, use an exact numeric origin such as
 <code>http.certificateFetch("http://127.0.0.1:8080")?</code> instead. This limits
-requests to that one IP and port. Use <code>http.certificateFetch("")?</code> to stop
+requests to that one IP and port. Add a path to limit certificate downloads
+to one document, or to one directory if the path ends in a slash. Use <code>http.certificateFetch("")?</code> to stop
 network lookups. Each lookup uses a fresh connection, without redirects,
 cookies, proxy settings or credentials. The CA service can observe the
 request. The shared five-second fetch budget also respects the client
@@ -247,10 +248,12 @@ points, then an OCSP responder. A revoked certificate or missing evidence
 fails the connection. Use a CA trust store with this setting so that the
 issuer is available to verify the evidence. The <code>"advertised"</code> mode
 requires evidence only where the certificate advertises CRL or OCSP
-locations. Use <code>http.revocation("off", "")?</code> to disable checking.</p>
+locations, or where you configured a CRL of the same issuer. Use <code>http.revocation("off", "")?</code> to disable checking.</p>
 <p>For offline validation use <code>http.revocation("required", "lists.pem")?</code>.
 The file can hold up to 32 PEM or concatenated DER CRLs in 1 MiB.
-Vela checks local lists first. Only direct, complete CRLs are supported.
+Vela checks local lists first. Only direct, complete CRLs are supported,
+and the call fails for any other file. An expired list counts as missing
+evidence.
 OCSP requests use a SHA-256 CertID and HTTP POST. A response needs a
 current nextUpdate and a signature from the issuer or one authorized
 responder it certified directly. A delegated signer needs digitalSignature
@@ -342,7 +345,8 @@ queueing work. Each job retains its original settings.</p>
 <p>To try this against the <a href="./transfers.html">local receiver</a>, start <code>receiver.vel</code> and run the following command. The first path exists and the second returns an HTTP error. The program prints <code>200 404</code>.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run pair.vel -- http://127.0.0.1:8081/echo http://127.0.0.1:8081/missing</code></pre></div>
 <p>A session holds a separate in-memory cookie jar. A request with an empty <code>session</code> does not persist cookies. If one request sets a cookie needed by the next, wait for the first response before submitting the second. Finish or cancel all jobs using a session before calling <code>http.clearCookies(jar)?</code> or <code>http.closeSession(jar)?</code>.</p>
-<p>Structured requests can reuse idle direct HTTP/1 connections over plaintext. In library functions, finish or cancel other pending jobs before using <code>?</code> to return an error. Each pool supports 32 live jobs and 32 sessions. Calls to <code>wait</code>, <code>poll</code>, and stream reads advance the pool on the calling thread. Polled HTTP/2 and HTTP/3 attempts use separate worker processes.</p>
+<p>Structured requests can reuse idle direct HTTP/1 connections over plaintext. In library functions, finish or cancel other pending jobs before using <code>?</code> to return an error. Each pool supports 32 live jobs and 32 sessions. Calls to <code>wait</code>, <code>poll</code>, and stream reads advance the pool on the calling thread. Polled HTTPS, HTTP/2 and HTTP/3 attempts use separate worker processes, and
+so do large or slow plaintext requests.</p>
 <ul>
 <li><code>http.poll(id, ms)?</code> returns <code>&quot;1&quot;</code> when the job has completed, failed, or has a stream chunk ready. It returns <code>&quot;0&quot;</code> when the interval expires. Use zero milliseconds for a nonblocking check. The maximum is 2,147,483,647 ms.</li>
 <li><code>http.wait(id)</code> consumes the job even on error. For a file download, a successful wait on a 2xx response publishes the file.</li>
