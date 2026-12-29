@@ -1,0 +1,606 @@
+// Bundle a closed list of Vela sources, with the same standard packages as
+// the host compiler. Source files remain separate. Only reachable bodies
+// are rescanned for identifiers, and replacement spans refer back to the
+// original strings so literals and comments never undergo text substitution.
+fn part(s: string, a: u64, b: u64) -> string {
+    value = slice(s, a, b)
+    if !value.ok { fail("invalid source span") }
+    return value.value
+}
+
+fn letter(c: u64) -> bool { return (c | 32) - 'a' < 26 || c == '_' }
+fn digit(c: u64) -> bool { return c - '0' <= 9 }
+
+fn skip(s: string, start: u64) -> u64 {
+    i = start
+    while i < s.len {
+        if s[i] == '/' && i + 1 < s.len && s[i+1] == '/' {
+            while i < s.len && s[i] != 10 && s[i] != 13 { i = i + 1 }
+        } else if s[i] == ' ' || s[i] == 9 || s[i] == 10 || s[i] == 13 {
+            i = i + 1
+        } else { break }
+    }
+    return i
+}
+
+fn endOf(s: string, start: u64) -> u64 {
+    if start >= s.len { return s.len }
+    first = s[start]
+    i = start + 1
+    if letter(first) || digit(first) {
+        while i < s.len && (letter(s[i]) || digit(s[i])) { i = i + 1 }
+    } else if first == 34 || first == 39 {
+        while i < s.len && s[i] != first {
+            if s[i] == 10 || s[i] == 13 { fail("unterminated literal") }
+            if s[i] == 92 { i = i + 1 }
+            i = i + 1
+        }
+        if i >= s.len { fail("unterminated literal") }
+        i = i + 1
+    } else if i < s.len {
+        if first == '.' && s[i] == '.' { return i + 1 }
+        if s[i] == '=' && (first == '=' || first == '!' || first == '<' || first == '>') { return i + 1 }
+    }
+    return i
+}
+
+fn identifier(s: string, start: u64) -> string {
+    if start >= s.len || !letter(s[start]) { fail("expected identifier") }
+    return part(s, start, endOf(s, start))
+}
+
+fn moduleName(path: string) -> string {
+    start = 0
+    for i in 0..path.len {
+        if path[i] == '/' { start = i + 1 }
+    }
+    name = identifier(path, start)
+    if part(path, start + name.len, path.len) != ".vel" { fail("expected a .vel module") }
+    return name
+}
+
+fn standard(name: string) -> bool {
+    return name == "http" || name == "linuxsys" || name == "json" || name == "net" ||
+        name == "scan" || name == "hex" || name == "sqlite" || name == "ui"
+}
+
+fn privateModule(name: string) -> bool {
+    return name.len != 0 && name[0] == '@'
+}
+
+fn httpImports() -> string {
+    return "sock client linuxsys dns resolve tls tls12 tlsio quic h2 h2client hpack huff inflate gzip cert certnames rsa p384 sha256 ed25519 qpacket h3 wsframe wsauth x25519 hello helloread gcm aes hkdf sha512 qpack p256 chain"
+}
+
+fn httpParts() -> string {
+    return "http base64 preview direct multipart client server streams concurrent content encoding fields websocket " +
+        "host_assets host_client host_client_attempt host_client_files host_client_modern host_client_stream host_client_wire " +
+        "host_client_worker host_compress host_cookie host_deflate host_dns host_h2 host_h2_fields host_h2_stream " +
+        "host_h3_body host_h3_stream host_handoff host_hpack host_identity host_io host_quic host_run host_server " +
+        "host_server_address host_server_input host_server_output host_server_poll host_service host_resume host_slots " +
+        "host_trust host_cert_policy host_early host_ws_open host_ws_read host_ws_send"
+}
+
+fn privateFiles() -> string {
+    return " sock client dns resolve kex qrecovery tls tls12 tls12client tlsio quic certfetch crl ocsp qretry qupdate qearly tickets " +
+        "h2 h2client hpack huff inflate gzip cert certnames sha256 ed25519 qpacket h3 wsframe wsauth x25519 hello helloread " +
+        "gcm chacha aes hkdf sha512 qpack p384 p256 qpath qtable rsa rsaalg rsader rsaops rsapad constraints chain "
+}
+
+fn intern(target: string, mut modules: stringVector, mut index: dict) -> u64 {
+    key = "+" + target
+    if !hasKey(index, key) {
+        if modules.len >= 128 { fail("too many modules") }
+        index[key] = modules.len
+        push(mut modules, target)
+    }
+    return index[key]
+}
+
+// Package keys starting with @ are never legal user module names. Direct
+// imports are tracked separately from the table of already loaded modules.
+fn dependency(owner: string, name: string, mut modules: stringVector, mut index: dict) {
+    alias = owner + ":" + name
+    if hasKey(index, alias) { fail("duplicate import " + name) }
+    target = name
+    if (owner == "http" || privateModule(owner)) && name != "scan" && name != "json" &&
+        name != "net" && name != "hex" && name != "linuxsys" {
+        if !contains(privateFiles(), " " + name + " ") { fail("unknown HTTP dependency " + name) }
+        target = "@" + name
+    } else if !standard(name) && !hasKey(index, "/" + name) { fail("missing module " + name) }
+    id = intern(target, mut modules, mut index)
+    index[alias] = id
+    edges = "#" + owner + ":"
+    index[edges + text(index[edges])] = id
+    index[edges] = index[edges] + 1
+}
+
+// Validate even the imports whose declarations will be dropped. Heights
+// include the module itself and the longest path through its dependencies.
+fn validate(id: u64, modules: stringVector, index: dict, mut heights: u64[]) -> u64 {
+    if heights[id] == 1 { fail("cyclic import " + modules[id]) }
+    if heights[id] > 1 { return heights[id] - 1 }
+    heights[id] = 1
+    edges = "#" + modules[id] + ":"
+    height = 1
+    for i in 0..index[edges] {
+        child = index[edges + text(i)]
+        h = validate(child, modules, index, mut heights)
+        if h >= 64 { fail("import chain exceeds 64 modules") }
+        if height <= h { height = h + 1 }
+    }
+    heights[id] = height + 1
+    return height
+}
+
+fn jsonTarget(key: string) -> string {
+    if key == "jsonScan" || key == "jsonQuote" || key == "jsonUnquote" ||
+        key == "jsonEvents" || key == "jsonRows" || key == "jsonNumericRows" {
+        return "json.portable" + part(key, 4, key.len)
+    }
+    return ""
+}
+
+fn filenames(dir: string, list: string, mut files: stringVector) {
+    i = 0
+    while i < list.len {
+        name = identifier(list, i)
+        push(mut files, dir + name + ".vel")
+        i = i + name.len + 1
+    }
+}
+
+fn package(root: string, module: string, mut files: stringVector, mut modules: stringVector, mut index: dict) {
+    runtime = root + "/packages/vela/src/runtime/"
+    if module == "http" {
+        list = httpImports()
+        i = 0
+        while i < list.len {
+            name = identifier(list, i)
+            dependency(module, name, mut modules, mut index)
+            i = i + name.len + 1
+        }
+        filenames(root + "/packages/vela-http/src/", httpParts(), mut files)
+    } else if privateModule(module) {
+        push(mut files, root + "/packages/vela-http/pure/" + part(module, 1, module.len) + ".vel")
+    } else if module == "linuxsys" {
+        filenames(runtime, "linuxsys zero memory hostsys", mut files)
+    } else if module == "json" {
+        dependency(module, "scan", mut modules, mut index)
+        filenames(root + "/packages/vela-json/src/", "json portable", mut files)
+    } else if module == "scan" || module == "net" {
+        push(mut files, runtime + module + ".vel")
+    } else if module == "ui" {
+        push(mut files, root + "/packages/vela-ui/src/ui.vel")
+    } else if module != "hex" && module != "sqlite" {
+        push(mut files, arg(index["/" + module]))
+    }
+}
+
+fn flatName(module: string, name: string) -> string {
+    if module == "" { return name }
+    if privateModule(module) { return "http_" + part(module, 1, module.len) + "_" + name }
+    return module + "_" + name
+}
+
+fn reserved(name: string) -> bool {
+    for i in 0..name.len {
+        if name[i] == '_' { return standard(part(name, 0, i)) }
+    }
+    return false
+}
+
+// One ten-word declaration record starting at 10 * name index. The first
+// five slots describe source and kind, followed by queue membership, edit
+// bounds, the name position and a flag for hosted-only kernel operations.
+fn define(module: string, key: string, kind: u64, mut meta: u64[], mut index: dict,
+          mut names: stringVector) -> u64 {
+    out = flatName(module, key)
+    if (module == "" && reserved(key)) || jsonTarget(key) != "" || key == "jsonFields" { fail("reserved identifier " + key) }
+    if hasKey(index, "=" + out) { fail("duplicate or colliding declaration " + out) }
+    if names.len >= 6000 { fail("too many declarations") }
+    id = names.len * 10
+    index[module + "." + key] = id
+    index["=" + out] = id
+    push(mut names, out)
+    meta[id+3] = kind
+    return id
+}
+
+fn lineEnd(s: string, start: u64) -> u64 {
+    i = start
+    while i < s.len && s[i] != 10 && s[i] != 13 { i = i + 1 }
+    return i
+}
+
+fn declarationEnd(s: string, start: u64, kind: u64) -> u64 {
+    if kind == 'c' || kind == 'x' { return lineEnd(s, start) }
+    level = 0
+    i = skip(s, start)
+    while i < s.len {
+        if s[i] == '{' { level = level + 1 }
+        if s[i] == '}' {
+            if level == 0 { fail("unexpected closing brace") }
+            level = level - 1
+            if level == 0 { return i + 1 }
+        }
+        i = skip(s, endOf(s, i))
+    }
+    fail("unterminated declaration")
+    return 0
+}
+
+fn catalog(s: string, file: u64, owner: u64, hosted: bool, mut modules: stringVector,
+           mut meta: u64[], mut index: dict, mut names: stringVector) {
+    module = modules[owner]
+    i = skip(s, 0)
+    imports = true
+    while i < s.len {
+        head = identifier(s, i)
+        begin = skip(s, i + head.len)
+        if head == "import" {
+            if !imports { fail("late import") }
+            name = identifier(s, begin)
+            after = skip(s, begin + name.len)
+            if begin > lineEnd(s, i) || after < lineEnd(s, begin) { fail("invalid import") }
+            dependency(module, name, mut modules, mut index)
+            i = after
+            continue
+        }
+        imports = false
+        kind = 'f'
+        if head == "const" { kind = 'c' }
+        else if head == "struct" { kind = 's' }
+        else if head == "enum" { kind = 'e' }
+        else if head == "extern" {
+            if module != "linuxsys" || identifier(s, begin) != "fn" { fail("unsupported external declaration") }
+            kind = 'x'
+            begin = skip(s, begin + 2)
+        } else if head != "fn" { fail("unsupported declaration " + head) }
+        key = identifier(s, begin)
+        if kind == 'x' && (key.len < 3 || key[0] != 'o' || key[1] != 's') {
+            fail("unsupported external declaration")
+        }
+        id = define(module, key, kind, mut meta, mut index, mut names)
+        end = declarationEnd(s, begin + key.len, kind)
+        meta[id] = file
+        meta[id+1] = i
+        meta[id+2] = end
+        meta[id+4] = owner
+        meta[id+8] = begin
+        if hosted { meta[id+9] = 1 }
+        i = skip(s, end)
+    }
+}
+
+fn primitives(module: string, list: string, mut meta: u64[], mut index: dict, mut names: stringVector) {
+    i = 0
+    while i < list.len {
+        key = identifier(list, i)
+        define(module, key, 'b', mut meta, mut index, mut names)
+        i = i + key.len + 1
+    }
+}
+
+// A reusable token buffer for the current declaration. Each span holds
+// start:end byte offsets. The second and third ranges link block boundaries.
+const limit = 32768
+
+fn tokenize(s: string, start: u64, stop: u64, mut spans: u64[]) -> u64 {
+    i = start
+    n = 1
+    parent = 0
+    while i < stop {
+        if n >= limit - 4 { fail("declaration token limit") }
+        end = endOf(s, i)
+        spans[n] = (i << 32) | end
+        if s[i] == '{' {
+            spans[limit*2+n] = parent
+            parent = n
+        }
+        if s[i] == '}' {
+            if parent == 0 { fail("unbalanced braces") }
+            spans[limit+parent] = n
+            spans[n+limit*2] = spans[limit*2+parent]
+            parent = spans[limit*2+parent]
+        }
+        i = skip(s, end)
+        n = n + 1
+    }
+    for j in n..n+4 { spans[j] = 0 }
+    return n
+}
+
+fn mark(s: string, span: u64) -> u64 {
+    if (span & 0xffffffff) != (span >> 32) + 1 { return 0 }
+    return s[span >> 32]
+}
+
+fn spelling(s: string, span: u64) -> string {
+    return part(s, span >> 32, span & 0xffffffff)
+}
+
+// Queue each symbol once, including callbacks used as values. No recursion
+// through function bodies, so mutually recursive calls have bounded cost.
+fn enqueue(id: u64, mut meta: u64[]) {
+    if id == 0 { fail("unresolved declaration") }
+    if meta[id+5] != 0 { return }
+    meta[id+5] = 1
+    meta[60000+meta[0]] = id
+    meta[0] = meta[0] + 1
+}
+
+fn edit(span: u64, id: u64, mut meta: u64[], mut edits: u64[]) {
+    n = meta[1]
+    if n + 2 > edits.len { fail("bundle edit limit") }
+    edits[n] = span
+    edits[n+1] = id
+    meta[1] = n + 2
+}
+
+fn qualified(s: string, i: u64, spans: u64[], target: u64, mut meta: u64[], mut edits: u64[]) {
+    enqueue(target, mut meta)
+    begin = spans[i]
+    dot = spans[i+1]
+    end = spans[i+2]
+    if (end >> 32) == (begin & 0xffffffff) + 1 {
+        edit((begin & 0xffffffff00000000) | (end & 0xffffffff), target, mut meta, mut edits)
+    } else {
+        // Preserve comments and newlines between a module and its member.
+        edit(begin, target, mut meta, mut edits)
+        edit(dot, 0, mut meta, mut edits)
+        edit(end, 0, mut meta, mut edits)
+    }
+}
+
+fn loopName(s: string, spans: u64[], i: u64) -> bool {
+    if i < 2 { return false }
+    if spelling(s, spans[i-1]) == "for" { return true }
+    return i > 2 && spelling(s, spans[i-1]) == "mut" && spelling(s, spans[i-2]) == "for"
+}
+
+// Bind the left side only after its initializer. A same-named constant
+// or function on the RHS still denotes the outer declaration.
+fn bindingStart(s: string, spans: u64[], start: u64, stop: u64) -> u64 {
+    level = 0
+    for i in start..stop {
+        c = mark(s, spans[i])
+        if c == '(' || c == '[' || c == '{' { level = level + 1 }
+        if c == ')' || c == ']' || c == '}' { level = level - 1 }
+        if level == 0 && i + 1 < stop {
+            a = spans[i] & 0xffffffff
+            b = spans[i+1] >> 32
+            for j in a..b {
+                if s[j] == 10 || s[j] == 13 { return i+1 }
+            }
+        }
+    }
+    return stop
+}
+
+fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[],
+         mut edits: u64[], mut spans: u64[]) {
+    meta[id+6] = meta[1]
+    if meta[id+3] == 'b' {
+        // The result type may be implicit at every call site.
+        if index["scan.integer"] == id { enqueue(index["scan.Integer"], mut meta) }
+        if index["scan.unsigned"] == id { enqueue(index["scan.Unsigned"], mut meta) }
+        if index["scan.varint"] == id { enqueue(index["scan.Varint"], mut meta) }
+        meta[id+7] = meta[1]
+        return
+    }
+    if meta[id+3] == 'e' { fail("enum references require full module support") }
+    owner = modules[meta[id+4]]
+    user = !standard(owner) && !privateModule(owner)
+    n = tokenize(s, meta[id+1], meta[id+2], mut spans)
+    locals = dict()
+    callbacks = dict()
+    block = 0
+    i = 1
+    while i < n {
+        span = spans[i]
+        start = span >> 32
+        i = i + 1
+        if s[start] == '{' {
+            block = i - 1
+            continue
+        }
+        if s[start] == '}' {
+            block = spans[2*limit+i-1]
+            continue
+        }
+        if !letter(s[start]) { continue }
+        if start == meta[id+8] {
+            if owner != "" { edit(span, id, mut meta, mut edits) }
+            continue
+        }
+        if start < meta[id+8] || mark(s, spans[i-2]) == '.' { continue }
+        key = spelling(s, span)
+        following = mark(s, spans[i])
+        if user && (following != ':' || block == 0) {
+            existing = index["=" + key]
+            if reserved(key) || (existing != 0 && meta[existing+4] != 0) {
+                fail("reserved identifier " + key)
+            }
+        }
+        if block != 0 && key == "fn" && following == '[' { fail("unsupported closure") }
+        if following == ':' {
+            if meta[id+3] == 'f' && block == 0 {
+                locals[key] = n
+                if spelling(s, spans[i+1]) == "fn" || spelling(s, spans[i+1]) == "scoped" { callbacks[key] = 1 }
+            }
+            continue
+        }
+        scope = locals[key]
+        local = block != 0 && i-1 >= (scope >> 32) && i-1 < (scope & 0xffffffff)
+        if block != 0 && loopName(s, spans, i-1) {
+            open = i
+            while open < n && mark(s, spans[open]) != '{' { open = open + 1 }
+            if open == n { fail("missing loop body") }
+            if !local { locals[key] = (open << 32) | spans[limit+open] }
+            continue
+        }
+        if following == '=' && block != 0 {
+            if !local {
+                end = spans[limit+block]
+                begin = bindingStart(s, spans, i+1, end)
+                locals[key] = (begin << 32) | end
+            }
+            continue
+        }
+        if following == '.' {
+            if i+1 >= n { fail("expected member name") }
+            member = spelling(s, spans[i+1])
+            alias = index[owner + ":" + key]
+            call = mark(s, spans[i+2]) == '('
+            if !call && (local || alias == 0) { continue }
+            if alias == 0 { fail("module not imported " + key) }
+            dependencyName = modules[alias]
+            target = index[dependencyName + "." + member]
+            if target == 0 { fail("unknown member " + key + "." + member) }
+            if meta[target+9] != 0 && owner != "http" && !privateModule(owner) {
+                fail("host-only kernel operation " + member)
+            }
+            qualified(s, i-1, spans, target, mut meta, mut edits)
+            i = i + 2
+            continue
+        }
+        if local && (following != '(' || hasKey(callbacks, key)) { continue }
+        target = index[owner + "." + key]
+        if following == '(' && key.len > 4 && key[0] == 'j' {
+            // jsonFields requires a projected dictionary reset before the
+            // portable call. Reject until this sequence can be emitted.
+            if key == "jsonFields" { fail("unsupported jsonFields reset") }
+            helper = jsonTarget(key)
+            if helper != "" {
+                target = index[helper]
+                if target == 0 { fail("missing JSON helper") }
+            }
+        }
+        if target != 0 {
+            enqueue(target, mut meta)
+            edit(span, target, mut meta, mut edits)
+        } else if hasKey(index, "=" + key) {
+            fail("unqualified reference crosses a module boundary " + key)
+        }
+    }
+    meta[id+7] = meta[1]
+}
+
+fn emit(id: u64, s: string, names: stringVector, meta: u64[], edits: u64[]) {
+    pos = meta[id+1]
+    stop = meta[id+2]
+    j = meta[id+6]
+    while pos < stop {
+        end = lineEnd(s, pos)
+        if end > stop { end = stop }
+        line = ""
+        while j < meta[id+7] && (edits[j] >> 32) < end {
+            line = line + part(s, pos, edits[j] >> 32) + names[edits[j+1] / 10]
+            pos = edits[j] & 0xffffffff
+            j = j + 2
+        }
+        print(line + part(s, pos, end))
+        pos = end + 1
+        if end < stop && s[end] == 13 && pos < stop && s[pos] == 10 { pos = pos + 1 }
+    }
+}
+
+// Constants and record field types precede their consumers, independent
+// of the order in which the user supplies the source files.
+fn emitStatic(id: u64, depth: u64, inputs: stringVector, names: stringVector, mut meta: u64[], edits: u64[]) {
+    kind = meta[id+3]
+    if (kind != 'c' && kind != 's') || meta[id+5] == 3 { return }
+    if depth >= 64 || meta[id+5] == 2 { fail("cyclic or deeply nested type or constant") }
+    meta[id+5] = 2
+    i = meta[id+6]
+    while i < meta[id+7] {
+        target = edits[i+1]
+        if target != 0 && (edits[i] >> 32) != meta[id+8] {
+            emitStatic(target, depth+1, inputs, names, mut meta, edits)
+        }
+        i = i + 2
+    }
+    source = inputs[meta[id]]
+    emit(id, source, names, meta, edits)
+    meta[id+5] = 3
+}
+
+fn main() {
+    root = arg(1)
+    if root.len == 0 || root[0] != '/' || arg(2) == "" { fail("usage: vela-bundle ROOT ENTRY.vel [SIBLING.vel ...]") }
+    index = dict()
+    index["/"] = 2
+    argn = 3
+    while arg(argn) != "" {
+        key = moduleName(arg(argn))
+        if standard(key) || reserved(key) || hasKey(index, "/" + key) { fail("duplicate or reserved module " + key) }
+        index["/" + key] = argn
+        argn = argn + 1
+    }
+    modules = stringVector()
+    push(mut modules, "")
+    names = stringVector()
+    push(mut names, "")
+    files = stringVector()
+    inputs = stringVector()
+    meta = array(66000)
+    owner = 0
+    while owner < modules.len {
+        module = modules[owner]
+        start = files.len
+        package(root, module, mut files, mut modules, mut index)
+        for i in start..files.len {
+            file = files[i]
+            value = readFile(file)?
+            push(mut inputs, value)
+            catalog(value, i, owner, module == "linuxsys" && i == start + 3,
+                    mut modules, mut meta, mut index, mut names)
+            // Direct JSON builtins are available even without import json.
+            if contains(value, "json") { intern("json", mut modules, mut index) }
+        }
+        if module == "scan" {
+            primitives(module, "asBytes asText equal find lineLengths words unsigned varint putVarint little64 utf8 integer", mut meta, mut index, mut names)
+        }
+        if module == "net" {
+            primitives(module, "socket reactor id pending running workerId pool limit resume submit submitWord schedule at step abort now " +
+                "listenReusable listen connect bind accept wait readBatch read write sendTo port peerHost peerPort join spawn dispatch cancel close",
+                mut meta, mut index, mut names)
+        }
+        if module == "sqlite" { primitives(module, "exec query batch scan", mut meta, mut index, mut names) }
+        if module == "hex" { primitives(module, "encode decode", mut meta, mut index, mut names) }
+        owner = owner + 1
+    }
+    heights = array(128)
+    for i in 0..modules.len { validate(i, modules, index, mut heights) }
+    for i in 3..argn {
+        if !hasKey(index, "+" + moduleName(arg(i))) { fail("unreferenced module " + arg(i)) }
+    }
+    entry = index[".main"]
+    if entry == 0 || meta[entry+3] != 'f' { fail("missing entry function") }
+    edits = array(400000)
+    spans = array(3 * limit)
+    enqueue(entry, mut meta)
+    head = 0
+    while head < meta[0] {
+        id = meta[60000+head]
+        source = inputs[meta[id]]
+        visit(id, source, modules, index, mut meta, mut edits, mut spans)
+        head = head + 1
+    }
+    for pass in 0..3 {
+        for i in 1..names.len {
+            id = i * 10
+            if meta[id+5] == 0 || meta[id+3] == 'b' { continue }
+            section = 0
+            if meta[id+3] == 'x' { section = 1 }
+            if meta[id+3] == 'f' { section = 2 }
+            if section != pass { continue }
+            if pass == 0 { emitStatic(id, 0, inputs, names, mut meta, edits) }
+            else {
+                source = inputs[meta[id]]
+                emit(id, source, names, meta, edits)
+            }
+        }
+    }
+}
