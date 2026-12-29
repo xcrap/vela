@@ -6,7 +6,7 @@ The [agent benchmark](agents/README.md) measures something else: how many model 
 
 ## Native Linux x86-64
 
-The [0.8 development measurements](results/v0.8-linux-x86_64/README.md) include all 13 kernels, six apps and 41 pinned workloads on a native Linux cloud host. The report lists each loss and inconclusive result, with replay commands for all six raw files.
+The [39-module compiler results](results/v0.8-linux-optimizer/README.md) cover two runs of all 13 kernels, six apps and 41 pinned workloads on a native Linux cloud host. The [earlier 38-module results](results/v0.8-linux-x86_64/README.md) remain available for comparison. Each report includes the raw samples and replay commands.
 
 Use a GNU/Linux x86-64 host with the native Vela build dependencies, a C++20 compiler, pkg-config, OpenSSL and Zstandard development files, SQLite development files, Rust with Cargo, [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24), Clang 16 or newer and LLD. Put the compilers and linker on `PATH`. Initialize the pinned submodules. Populate the locked Cargo cache once from the checkout root.
 
