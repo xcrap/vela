@@ -213,3 +213,20 @@ pub fn linker(inputs: &[&Path], pie: bool) -> Result<Command, String> {
     }
     Ok(link)
 }
+
+// Accept a deliberate executable path only. Never search the source tree,
+// current project or PATH for a program that can replace the linker.
+pub fn vela_linker(path: &Path, source: &Path) -> Result<Command, String> {
+    if !path.is_absolute() || !path.is_file() {
+        return Err("VELA_LINKER must name an absolute path to the Vela ELF linker".into());
+    }
+    let mut cmd = if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        Command::new(path)
+    } else {
+        let mut runner = Command::new("qemu-aarch64");
+        runner.arg(path);
+        runner
+    };
+    cmd.arg(source);
+    Ok(cmd)
+}

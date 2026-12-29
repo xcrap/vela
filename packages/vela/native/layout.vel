@@ -1,0 +1,170 @@
+// Track section-relative offsets on pass one. The second pass uses the
+// identical location counters, with final page addresses known.
+import expand
+
+const code = 0
+const ro = 1
+const bss = 2
+const skip = 3
+const header = 320
+
+fn number(s: string) -> u64 {
+    v = 0
+    if s.len == 0 { fail("missing integer") }
+    for c in s {
+        if c < '0' || c > '9' || v > 1844674407370955161 || (v == 1844674407370955161 && c > '5') {
+            fail("invalid assembly integer " + s)
+        }
+        v = v * 10 + c - '0'
+    }
+    return v
+}
+
+fn label(name: string, counters: u64[]) -> string {
+    if name.len == 2 && name[0] >= '0' && name[0] <= '9' && (name[1] == 'b' || name[1] == 'f') {
+        count = counters[name[0] - '0']
+        if name[1] == 'f' { count = count + 1 }
+        return text(name[0] - '0') + "#" + text(count)
+    }
+    return name
+}
+
+fn address(sym: string, symbols: dict, counters: u64[], bases: u64[]) -> u64 {
+    name = label(sym, counters)
+    if !hasKey(symbols, name) { fail("undefined assembly symbol " + sym) }
+    offset = symbols[name]
+    return bases[offset >> 32] + (offset & 0xffffffff)
+}
+
+// Branch labels and split page relocations are the only absolute names
+// in the compiler's instruction operands. Keep the low 12 bits unscaled
+// here. Each memory instruction applies its own alignment and scale.
+fn target(line: string, symbols: dict, counters: u64[], bases: u64[]) -> u64 {
+    first = line[0]
+    if first == 'b' || first == 'c' || first == 't' || first == 'a' {
+        n = expand.token(line)
+        op = expand.part(line, 0, n)
+        if op == "b" || op == "bl" || expand.starts(op, "b.") || op == "cbz" || op == "cbnz" ||
+           op == "tbz" || op == "tbnz" || op == "adrp" || op == "adr" {
+            i = line.len
+            while i > n && line[i - 1] > 32 && line[i - 1] != ',' { i = i - 1 }
+            return address(expand.part(line, i, line.len), symbols, counters, bases)
+        }
+    }
+    if contains(line, ":lo12:") {
+        for i in 0..line.len {
+            if line[i] != ':' { continue }
+            end = line.len
+            if line[end - 1] == ']' { end = end - 1 }
+            return address(expand.part(line, i + 6, end), symbols, counters, bases)
+        }
+    }
+    return 0
+}
+
+fn put(mut data: u8[], at: u64, width: u64, v: u64) {
+    for i in 0..width { data[at + i] = (v >> (8 * i)) & 255 }
+}
+
+fn ascii(s: string, mut data: u8[], start: u64, emit: bool) -> u64 {
+    if s.len < 2 || s[0] != '"' || s[s.len - 1] != '"' { fail("invalid ASCII directive") }
+    used = 0
+    i = 1
+    while i < s.len - 1 {
+        c = s[i]
+        i = i + 1
+        if c == '\\' {
+            c = s[i]
+            i = i + 1
+            if c == 'n' { c = 10 }
+            else if c == 't' { c = 9 }
+            else if c != '\\' && c != '"' { fail("unsupported assembly escape") }
+        }
+        if emit { data[start + used] = c }
+        used = used + 1
+    }
+    return used
+}
+
+fn difference(s: string, symbols: dict, counters: u64[], bases: u64[]) -> u64 {
+    for i in 0..s.len {
+        if s[i] == '-' {
+            a = address(expand.trim(s, 0, i), symbols, counters, bases)
+            b = address(expand.trim(s, i + 1, s.len), symbols, counters, bases)
+            if a < b { fail("negative assembly extent") }
+            return a - b
+        }
+    }
+    return number(s)
+}
+
+fn section(line: string, current: u64) -> u64 {
+    if line == ".text" || expand.starts(line, ".section .text.") { return code }
+    if line == ".bss" { return bss }
+    if expand.starts(line, ".section .rodata") { return ro }
+    if expand.starts(line, ".section .note.GNU-stack,") { return skip }
+    return current
+}
+
+fn directive(line: string, area: u64, pc: u64, symbols: dict, counters: u64[], bases: u64[], mut data: u8[], emit: bool) -> u64 {
+    n = expand.token(line)
+    op = expand.part(line, 0, n)
+    args = expand.trim(line, n, line.len)
+    if op == ".globl" || op == ".type" { return 0 }
+    if op == ".p2align" {
+        bits = number(args)
+        if bits > 16 { fail("unsupported section alignment") }
+        pad = (0 - pc) & ((1 << bits) - 1)
+        if emit && area == code {
+            for i in 0..pad / 4 { put(mut data, pc + i * 4, 4, 0xd503201f) }
+        }
+        return pad
+    }
+    if op == ".skip" || op == ".zero" {
+        // A length followed by " - (. - label [- offset])" pads the
+        // current record to a fixed width. Resolve only backward labels.
+        if contains(args, "(") {
+            first = expand.token(args)
+            length = number(expand.part(args, 0, first))
+            body = expand.trim(args, first, args.len)
+            if !expand.starts(body, "- (. - ") || body[body.len - 1] != ')' {
+                fail("unsupported padding expression " + args)
+            }
+            rest = expand.trim(body, 7, body.len - 1)
+            nLabel = expand.token(rest)
+            base = address(expand.part(rest, 0, nLabel), symbols, counters, bases)
+            if nLabel < rest.len {
+                tail = expand.trim(rest, nLabel, rest.len)
+                if !expand.starts(tail, "- ") { fail("invalid record offset") }
+                base = base + number(expand.trim(tail, 2, tail.len))
+            }
+            if pc < base || pc - base > length { fail("invalid record extent") }
+            return length - (pc - base)
+        }
+        return number(args)
+    }
+    if area == bss || area == skip { fail("initialized data outside text or rodata") }
+    if op == ".ascii" || op == ".asciz" {
+        size = ascii(args, mut data, pc, emit)
+        if op == ".asciz" { return size + 1 }
+        return size
+    }
+    width = 0
+    if op == ".byte" { width = 1 }
+    else if op == ".word" || op == ".long" { width = 4 }
+    else if op == ".quad" { width = 8 }
+    else { fail("unsupported directive " + line) }
+    start = 0
+    used = 0
+    for i in 0..args.len + 1 {
+        if i < args.len && args[i] != ',' { continue }
+        if emit {
+            v = difference(expand.trim(args, start, i), symbols, counters, bases)
+            if width < 8 && v >> (width * 8) != 0 { fail("literal does not fit " + op) }
+            put(mut data, pc + used, width, v)
+        }
+        used = used + width
+        start = i + 1
+    }
+    return used
+}

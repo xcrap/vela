@@ -49,6 +49,7 @@ const HELP: &str = "vela 0.8.0-dev · native compiler for ARM64
   vela build FILE --target aarch64-linux-gnu [--sysroot DIR] [--native FILE.link] -o EXE   Build for Linux ARM64 (experimental)
   vela build FILE --target aarch64-linux-freestanding -o EXE   Link a static Linux ARM64 executable without libc
   vela build FILE --target wasm32-unknown-unknown -o FILE.wasm   Export a standalone WebAssembly library (experimental)
+  vela bootstrap-link        Rebuild and compare the Vela Linux assembler/linker twice
   vela bootstrap             Build and verify both Vela stages (use VELA_STAGE=1 or 2)
   vela rebuild               Rebuild the modules against a verified host without rustc
   vela asm   FILE [-o FILE.s]  Write assembly (stdout by default)
@@ -372,13 +373,23 @@ fn driver() -> Result<u8, String> {
     let source = dir.0.join("program.s");
     let exe = dir.0.join("program");
     fs::write(&source, &assembly).map_err(|e| e.to_string())?;
+    // Only the standalone Linux ABI can use the Vela assembler. An explicit
+    // request must never silently select cc or the platform assembler.
+    let vela_linker = env::var_os("VELA_LINKER");
+    if vela_linker.is_some() && !managed_linux {
+        return Err("VELA_LINKER requires the managed Linux runtime".into());
+    }
     let mut clang = if bare {
         freestanding::linker(&source, &dir.0)?
     } else if managed_linux {
         if let Some(path) = sysroot {
             linux::sysroot_dir(path)?;
         }
-        linux::linker(&[&source], true)?
+        if let Some(path) = &vela_linker {
+            linux::vela_linker(Path::new(path), &source)?
+        } else {
+            linux::linker(&[&source], true)?
+        }
     } else if linux {
         linux::compiler(&source, &funcs, sysroot)?
     } else {
@@ -405,6 +416,11 @@ fn driver() -> Result<u8, String> {
             return Err("freestanding link failed. This target provides Linux syscalls, buffers and managed text. Unsupported runtime calls require aarch64-linux-gnu".into());
         }
         return Err("assembly or linking failed".into());
+    }
+    if vela_linker.is_some() {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("cannot prepare Vela ELF: {e}"))?;
     }
     if let Some(dest) = output {
         publish(&dest, &fs::read(&exe).map_err(|e| e.to_string())?, true)?;

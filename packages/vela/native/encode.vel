@@ -1,0 +1,320 @@
+import a64args
+import a64mem
+import a64simd
+
+// A64 instruction words for the Linux emitter. The assembler supplies byte
+// addresses, including the complete target of ADRP and :lo12: relocations.
+// ~0 is outside the 32-bit instruction space and signals a rejected form.
+
+fn relative(delta: u64, bits: u64, shift: u64) -> u64 {
+    half = 2 << bits
+    if (delta & 3) != 0 || delta + half >= 2 * half { return ~0 }
+    return ((delta >> 2) & ((1 << bits) - 1)) << shift
+}
+
+fn control(op: string, line: string, a: a64args.Arg, pc: u64, target: u64) -> u64 {
+    rn = a.value
+    if op == "svc" || op == "brk" {
+        if a.kind != '#' || rn > 65535 || a.end != line.len { return ~0 }
+        if op == "svc" { return 0xd4000001 | (rn << 5) }
+        return 0xd4200000 | (rn << 5)
+    }
+    if op == "br" || op == "blr" {
+        if a.kind != 'x' || a.end != line.len { return ~0 }
+        if op == "br" { return 0xd61f0000 | (rn << 5) }
+        return 0xd63f0000 | (rn << 5)
+    }
+    if !a64args.gp(a.kind) || a64args.next(line, a.end) == line.len { return ~0 }
+    delta = target - pc
+    if op == "cbz" || op == "cbnz" {
+        code = 0x34000000 | a64args.sf(a.kind)
+        if op == "cbnz" { code = code | 0x1000000 }
+        return code | relative(delta, 19, 5) | rn
+    }
+    if op == "tbnz" || op == "tbz" {
+        n = a64args.after(line, a.end)
+        if n.kind != '#' || n.value > 63 || (a.kind == 'w' && n.value > 31) ||
+            a64args.next(line, n.end) == line.len { return ~0 }
+        code = 0x36000000 | ((n.value & 32) << 26) | ((n.value & 31) << 19)
+        if op == "tbnz" { code = code | 0x1000000 }
+        return code | relative(delta, 14, 5) | rn
+    }
+    if a.kind != 'x' { return ~0 }
+    code = 0x10000000
+    if op == "adrp" {
+        code = 0x90000000
+        delta = (target >> 12) - (pc >> 12)
+    } else if op != "adr" { return ~0 }
+    if delta + 0x100000 >= 0x200000 { return ~0 }
+    return code | ((delta & 3) << 29) | ((delta & 0x1ffffc) << 3) | rn
+}
+
+// A logical immediate repeats one power-of-two-width element. Rotate the
+// element back to a low run of ones and record the inverse rotation.
+fn logical(n: u64, sf: u64) -> u64 {
+    width = 64
+    if sf == 0 { width = 32 }
+    x = n & (~0 >> (64 - width))
+    if x == 0 || x == (~0 >> (64 - width)) { return ~0 }
+    while width > 2 {
+        half = width / 2
+        if (x >> half) != (x & ((1 << half) - 1)) { break }
+        width = half
+        x = x >> half
+    }
+    high = 1 << (width - 1)
+    rot = 0
+    while (x & 1) == 0 || (x & high) != 0 {
+        x = (x >> 1) | ((x & 1) * high)
+        rot = (rot - 1) & (width - 1)
+    }
+    if (x & (x + 1)) != 0 { return ~0 }
+    ones = 0
+    while x != 0 {
+        x = x >> 1
+        ones = ones + 1
+    }
+    imms = ((0 - 2 * width) | (ones - 1)) & 63
+    return ((width & 64) << 16) | (rot << 16) | (imms << 10)
+}
+
+fn constant(n: u64, sf: u64) -> u64 {
+    if n <= 65535 { return 0x52800000 | sf | (n << 5) }
+    mask = ~0
+    if sf == 0 {
+        if n > 0xffffffff && n < 0xffffffff80000000 { return ~0 }
+        mask = 0xffffffff
+    }
+    for invert in 0..2 {
+        x = n & mask
+        code = 0x52800000
+        if invert == 1 {
+            x = x ^ mask
+            code = 0x12800000
+        }
+        for half in 0..4 {
+            shift = 16 * half
+            if (x & ~(65535 << shift)) == 0 {
+                return code | sf | (half << 21) | ((x >> shift) << 5)
+            }
+        }
+    }
+    return 0x320003e0 | sf | logical(n, sf)
+}
+
+fn movReg(op: string, line: string, d: a64args.Arg, n: a64args.Arg) -> u64 {
+    sf = a64args.sf(d.kind)
+    if op == "mov" {
+        if n.end != line.len { return ~0 }
+        if d.kind == 'p' || n.kind == 'p' {
+            if !a64args.address(d.kind) || !a64args.address(n.kind) { return ~0 }
+            return 0x91000000 | (n.value << 5) | d.value
+        }
+        if n.kind == '#' { return constant(n.value, sf) | d.value }
+        if n.kind != d.kind { return ~0 }
+        return 0x2a0003e0 | sf | (n.value << 16) | d.value
+    }
+    if n.kind != '#' || n.value > 65535 || d.kind == 'p' { return ~0 }
+    code = 0x52800000
+    if op == "movk" { code = 0x72800000 }
+    else if op == "movn" { code = 0x12800000 }
+    else if op != "movz" { return ~0 }
+    if n.end != line.len {
+        sh = a64args.shift(line, a64args.next(line, n.end))
+        if sh.kind != '<' || sh.end != line.len || (sh.value & 15) != 0 ||
+            sh.value >= 64 || (sf == 0 && sh.value >= 32) { return ~0 }
+        code = code | (sh.value << 17)
+    }
+    return code | sf | (n.value << 5) | d.value
+}
+
+fn arithmetic(op: string, line: string, d: a64args.Arg, n: a64args.Arg, pos: u64, target: u64) -> u64 {
+    sf = a64args.sf(d.kind)
+    if sf != a64args.sf(n.kind) || (!a64args.gp(n.kind) && n.kind != 'p') { return ~0 }
+    base = sf | (n.value << 5) | d.value
+    isAddSub = true
+    if op == "add" { base = base | 0x0b000000 }
+    else if op == "sub" { base = base | 0x4b000000 }
+    else if op == "cmp" || op == "subs" { base = base | 0x6b000000 }
+    else if op == "cmn" || op == "adds" { base = base | 0x2b000000 }
+    else {
+        isAddSub = false
+        if op == "orr" { base = base | 0x2a000000 }
+        else if op == "and" { base = base | 0x0a000000 }
+        else if op == "eor" { base = base | 0x4a000000 }
+        else if op == "tst" || op == "ands" { base = base | 0x6a000000 }
+        else if op == "bic" { base = base | 0x0a200000 }
+        else if op == "bics" { base = base | 0x6a200000 }
+        else { return ~0 }
+    }
+    if a64args.low12(line, pos) && op == "add" {
+        return (base ^ 0x1a000000) | ((target & 4095) << 10)
+    }
+    m = a64args.read(line, pos)
+    if m.kind == '#' {
+        if !isAddSub {
+            if m.end != line.len || (base & 0x200000) != 0 { return ~0 }
+            return (base ^ 0x18000000) | logical(m.value, sf)
+        }
+        imm = m.value
+        if m.end != line.len {
+            sh = a64args.shift(line, a64args.next(line, m.end))
+            if sh.kind != '<' || sh.value != 12 || sh.end != line.len { return ~0 }
+            base = base | 0x400000
+        } else if imm >= 4096 && (imm & 4095) == 0 {
+            imm = imm >> 12
+            base = base | 0x400000
+        }
+        if imm >= 4096 { return ~0 }
+        return (base ^ 0x1a000000) | (imm << 10)
+    }
+    if !a64args.gp(m.kind) { return ~0 }
+    base = base | (m.value << 16)
+    if m.end != line.len {
+        sh = a64args.shift(line, a64args.next(line, m.end))
+        if sh.end != line.len || sh.value >= 64 || (sf == 0 && sh.value >= 32) { return ~0 }
+        if sh.kind == 'u' && isAddSub && m.kind == 'w' && sh.value <= 4 {
+            return base | 0x204000 | (sh.value << 10)
+        }
+        if sh.kind == '>' { base = base | 0x400000 }
+        else if sh.kind == 'a' { base = base | 0x800000 }
+        else if sh.kind != '<' { return ~0 }
+        base = base | (sh.value << 10)
+    }
+    if a64args.sf(m.kind) != sf { return ~0 }
+    if d.kind == 'p' || n.kind == 'p' {
+        if !isAddSub || (base & 0xc0fc00) > 4096 { return ~0 }
+        base = base | 0x206000
+    }
+    return base
+}
+
+fn select(op: string, line: string, d: a64args.Arg, n: a64args.Arg) -> u64 {
+    code = 0x1a800400 | a64args.sf(d.kind) | d.value
+    i = a64args.next(line, d.end)
+    inverse = 1
+    if op == "cset" { code = code | 0x1f03e0 }
+    else {
+        if n.kind != d.kind { return ~0 }
+        code = code | (n.value << 5)
+        i = a64args.next(line, n.end)
+        if op == "cinc" { code = code | (n.value << 16) }
+        else {
+            if op == "csel" { code = code ^ 0x400 }
+            else if op != "csinc" { return ~0 }
+            m = a64args.read(line, i)
+            if m.kind != d.kind { return ~0 }
+            code = code | (m.value << 16)
+            i = a64args.next(line, m.end)
+            inverse = 0
+        }
+    }
+    cc = a64args.condition(line, i)
+    if cc > 13 || i + 2 != line.len { return ~0 }
+    return code | ((cc ^ inverse) << 12)
+}
+
+fn scalar(op: string, line: string, d: a64args.Arg, n: a64args.Arg) -> u64 {
+    sf = a64args.sf(d.kind)
+    if d.kind != n.kind { return ~0 }
+    if n.end == line.len {
+        if op == "mvn" { return 0x2a2003e0 | sf | (n.value << 16) | d.value }
+        if op == "neg" { return 0x4b0003e0 | sf | (n.value << 16) | d.value }
+        if op == "clz" { return 0x5ac01000 | sf | (n.value << 5) | d.value }
+        return ~0
+    }
+    base = sf | (n.value << 5) | d.value
+    m = a64args.after(line, n.end)
+    if m.kind == '#' {
+        mask = 63
+        if sf == 0 { mask = 31 }
+        if m.value > mask { return ~0 }
+        lo = m.value
+        hi = mask
+        if op == "ubfx" {
+            width = a64args.after(line, m.end)
+            if width.kind != '#' || width.end != line.len || width.value - 1 > mask - lo { return ~0 }
+            hi = lo + width.value - 1
+        } else {
+            if m.end != line.len { return ~0 }
+            if op == "lsl" {
+                hi = mask - lo
+                lo = (0 - lo) & mask
+            } else if op == "asr" { base = base | 0x40000000 }
+            else if op != "lsr" { return ~0 }
+        }
+        return (base ^ 0x53000000) | (sf >> 9) | (lo << 16) | (hi << 10)
+    }
+    if m.kind != d.kind { return ~0 }
+    base = base | (m.value << 16)
+    if op == "madd" || op == "msub" {
+        acc = a64args.after(line, m.end)
+        if acc.kind != d.kind || acc.end != line.len { return ~0 }
+        if op == "msub" { base = base | 0x8000 }
+        return 0x1b000000 | base | (acc.value << 10)
+    }
+    if m.end != line.len { return ~0 }
+    if op == "mul" { return base | 0x1b007c00 }
+    if op == "umulh" && sf != 0 { return base | 0x1bc07c00 }
+    if op == "udiv" { return base | 0x1ac00800 }
+    if op == "sdiv" { return base | 0x1ac00c00 }
+    if op == "lsl" { return base | 0x1ac02000 }
+    if op == "lsr" { return base | 0x1ac02400 }
+    if op == "asr" { return base | 0x1ac02800 }
+    if op == "adc" { return base | 0x1a000000 }
+    return ~0
+}
+
+fn instruction(line: string, pc: u64, target: u64) -> u64 {
+    end = 0
+    while end < line.len && line[end] > 32 { end = end + 1 }
+    if end == 0 { return ~0 }
+    if end == line.len {
+        if line == "ret" { return 0xd65f03c0 }
+        if line == "nop" { return 0xd503201f }
+        return ~0
+    }
+    first = a64args.spaces(line, end)
+    if first >= line.len { return ~0 }
+    if line[0] == 'b' {
+        if end == 1 { return 0x14000000 | relative(target - pc, 26, 0) }
+        if end == 2 && line[1] == 'l' { return 0x94000000 | relative(target - pc, 26, 0) }
+        if end == 4 && line[1] == '.' {
+            return 0x54000000 | relative(target - pc, 19, 5) | a64args.condition(line, 2)
+        }
+    }
+    name = slice(line, 0, end)
+    if !name.ok { return ~0 }
+    op = name.value
+    if line[first] == '{' { return a64simd.structure(op, line, first) }
+    d = a64args.read(line, first)
+    if d.kind == 0 { return ~0 }
+    if end >= 3 && ((line[0] == 'l' && line[1] == 'd') || (line[0] == 's' && line[1] == 't')) {
+        return a64mem.memory(op, line, d, target)
+    }
+    if op == "cbz" || op == "cbnz" || op == "adrp" || op == "adr" || op == "tbnz" ||
+        op == "tbz" || op == "svc" || op == "brk" || op == "br" || op == "blr" {
+        return control(op, line, d, pc, target)
+    }
+    if op == "cmp" || op == "cmn" || op == "tst" {
+        zero = a64args.Arg(d.kind, 31, 0)
+        return arithmetic(op, line, zero, d, a64args.next(line, d.end), target)
+    }
+    n = a64args.after(line, d.end)
+    if op == "cset" || op == "csel" || op == "csinc" || op == "cinc" {
+        return select(op, line, d, n)
+    }
+    if op == "tbl" { return a64simd.table(line, d) }
+    if n.kind == 0 { return ~0 }
+    if n.kind >= 0x200 || (!a64args.gp(d.kind) && d.kind != 'p') || op == "fmov" || op == "umov" || op == "fcvtzs" || op == "fcvtzu" {
+        return a64simd.compute(op, line, d, n)
+    }
+    if op == "mov" || op == "movz" || op == "movk" || op == "movn" {
+        return movReg(op, line, d, n)
+    }
+    if op == "add" || op == "sub" || op == "orr" || op == "and" || op == "eor" ||
+        op == "adds" || op == "subs" || op == "bic" || op == "bics" || op == "ands" {
+        return arithmetic(op, line, d, n, a64args.next(line, n.end), target)
+    }
+    return scalar(op, line, d, n)
+}

@@ -1,0 +1,149 @@
+// Operands in the compiler's AArch64 spelling. Keep positions in the input
+// instead of allocating strings for register names and immediates.
+struct Arg {
+    kind: u64
+    value: u64
+    end: u64
+}
+
+fn spaces(s: string, start: u64) -> u64 {
+    i = start
+    while i < s.len && s[i] <= 32 { i = i + 1 }
+    return i
+}
+
+fn next(s: string, start: u64) -> u64 {
+    i = spaces(s, start)
+    if i < s.len && s[i] == ',' { return spaces(s, i + 1) }
+    return s.len
+}
+
+fn number(s: string, start: u64) -> Arg {
+    i = start
+    neg = i < s.len && s[i] == '-'
+    if neg { i = i + 1 }
+    base = 10
+    if i + 1 < s.len && s[i] == '0' && s[i+1] == 'x' {
+        i = i + 2
+        base = 16
+    }
+    first = i
+    n = 0
+    while i < s.len {
+        c = s[i]
+        digit = c - '0'
+        if digit > 9 {
+            letter = (c | 32) - 'a'
+            if base != 16 || letter >= 6 { break }
+            digit = letter + 10
+        }
+        if n > (~0 - digit) / base { return Arg(0, 0, i) }
+        n = n * base + digit
+        i = i + 1
+    }
+    if i == first { return Arg(0, 0, i) }
+    if neg { n = 0 - n }
+    return Arg('#', n, i)
+}
+
+// Arrangement 0x100 + Q:size for vectors, 0x200 + index:size for a single lane.
+fn vectorReg(s: string, start: u64, n: u64) -> Arg {
+    if start + 2 >= s.len || s[start] != '.' { return Arg(0, 0, start) }
+    count = number(s, start + 1)
+    i = count.end
+    if i >= s.len { return Arg(0, 0, i) }
+    size = 0
+    if s[i] == 'h' { size = 1 }
+    else if s[i] == 's' { size = 2 }
+    else if s[i] == 'd' { size = 3 }
+    else if s[i] != 'b' { return Arg(0, 0, i) }
+    if count.kind == '#' {
+        if count.value == (16 >> size) { return Arg(0x104 + size, n, i + 1) }
+        if count.value == (8 >> size) { return Arg(0x100 + size, n, i + 1) }
+    } else if i + 3 < s.len && s[i+1] == '[' && s[i+2] - '0' < 2 && s[i+3] == ']' {
+        return Arg(0x200 + 4 * (s[i+2] - '0') + size, n, i + 4)
+    }
+    return Arg(0, 0, i)
+}
+
+fn read(s: string, start: u64) -> Arg {
+    if start >= s.len { return Arg(0, 0, start) }
+    c = s[start]
+    if c == '#' { return number(s, start + 1) }
+    if start + 1 >= s.len { return Arg(0, 0, start) }
+    if c == 's' && s[start+1] == 'p' { return Arg('p', 31, start + 2) }
+    if c == 'x' || c == 'w' {
+        if start + 2 < s.len && s[start+1] == 'z' && s[start+2] == 'r' {
+            return Arg(c, 31, start + 3)
+        }
+    } else if c != 'v' && c != 'q' && c != 'd' && c != 's' && c != 'h' && c != 'b' {
+        return Arg(0, 0, start)
+    }
+    r = s[start+1] - '0'
+    if r > 9 { return Arg(0, 0, start) }
+    i = start + 2
+    if i < s.len && s[i] - '0' <= 9 {
+        r = 10 * r + s[i] - '0'
+        i = i + 1
+    }
+    if r > 31 || (r == 31 && (c == 'x' || c == 'w')) { return Arg(0, 0, start) }
+    if c == 'v' { return vectorReg(s, i, r) }
+    return Arg(c, r, i)
+}
+
+fn after(s: string, pos: u64) -> Arg {
+    return read(s, next(s, pos))
+}
+
+fn low12(s: string, i: u64) -> bool {
+    return i + 6 < s.len && s[i] == ':' && s[i+1] == 'l' && s[i+2] == 'o' &&
+        s[i+3] == '1' && s[i+4] == '2' && s[i+5] == ':'
+}
+
+fn gp(k: u64) -> bool { return k == 'x' || k == 'w' }
+fn address(k: u64) -> bool { return k == 'x' || k == 'p' }
+fn sf(k: u64) -> u64 {
+    if k == 'w' { return 0 }
+    return 0x80000000
+}
+
+fn shift(s: string, start: u64) -> Arg {
+    if start + 3 >= s.len { return Arg(0, 0, start) }
+    if s[start] == 'u' && s[start+1] == 'x' && s[start+2] == 't' && s[start+3] == 'w' {
+        i = spaces(s, start + 4)
+        if i >= s.len || s[i] == ']' { return Arg('u', 0, i) }
+        a = read(s, i)
+        if a.kind == '#' { return Arg('u', a.value, a.end) }
+        return Arg(0, 0, i)
+    }
+    k = 0
+    if s[start] == 'l' && s[start+1] == 's' {
+        if s[start+2] == 'l' { k = '<' }
+        if s[start+2] == 'r' { k = '>' }
+    }
+    if s[start] == 'a' && s[start+1] == 's' && s[start+2] == 'r' { k = 'a' }
+    n = read(s, spaces(s, start + 3))
+    if n.kind != '#' { return Arg(0, 0, start) }
+    return Arg(k, n.value, n.end)
+}
+
+fn condition(s: string, i: u64) -> u64 {
+    if i + 2 > s.len { return ~0 }
+    a = s[i]
+    b = s[i+1]
+    if a == 'e' && b == 'q' { return 0 }
+    if a == 'n' && b == 'e' { return 1 }
+    if (a == 'h' && b == 's') || (a == 'c' && b == 's') { return 2 }
+    if (a == 'l' && b == 'o') || (a == 'c' && b == 'c') { return 3 }
+    if a == 'm' && b == 'i' { return 4 }
+    if a == 'p' && b == 'l' { return 5 }
+    if a == 'v' && b == 's' { return 6 }
+    if a == 'v' && b == 'c' { return 7 }
+    if a == 'h' && b == 'i' { return 8 }
+    if a == 'l' && b == 's' { return 9 }
+    if a == 'g' && b == 'e' { return 10 }
+    if a == 'l' && b == 't' { return 11 }
+    if a == 'g' && b == 't' { return 12 }
+    if a == 'l' && b == 'e' { return 13 }
+    return ~0
+}

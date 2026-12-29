@@ -61,6 +61,9 @@ if stale; then
 fi
 . "$root/packages/vela/bootstrap/select.sh"
 case "${1-}" in
+    bootstrap-link)
+        [ "$#" -eq 1 ] || { echo "usage: ./vela bootstrap-link" >&2; exit 1; }
+        exec sh "$root/tools/linux/bootstrap-link.sh" "$root" "$driver" ;;
     bootstrap)
         [ "$#" -eq 1 ] || { echo "usage: ./vela bootstrap" >&2; exit 1; }
         exec sh "$root/packages/vela/bootstrap/linux.sh" "$root"
@@ -73,6 +76,7 @@ case "${1-}" in
             tests=$root/packages/vela-http/tests
             python3 -B "$root/packages/vela/tests/managed_services.py"
             python3 -B "$root/packages/vela/tests/managed_sockets.py"
+            python3 -B "$root/packages/vela/tests/vela_link.py"
             python3 -B "$root/packages/vela/tests/hosted_http.py"
             python3 -B "$tests/static_api.py"
             if python3 -c "import aioquic" >/dev/null 2>&1; then
@@ -86,7 +90,7 @@ case "${1-}" in
         fi
         echo "Linux ARM64 integration tests"
         if [ "${VELA_STAGE:-0}" = 2 ]; then python3 -B "$root/packages/vela/tests/rebuild.py"; fi
-        for test in managed_services managed_sockets hosted_http freestanding lifetimes owned_buffers vectors managed_text blobs blob_files crashes network workers reactor jobs float_buffers byte_views nested_records loop_control wasm; do
+        for test in managed_services managed_sockets vela_link hosted_http freestanding lifetimes owned_buffers vectors managed_text blobs blob_files crashes network workers reactor jobs float_buffers byte_views nested_records loop_control wasm; do
             path=$root/packages/vela/tests/$test.py
             if [ -f "$path" ]; then python3 "$path"; fi
         done
