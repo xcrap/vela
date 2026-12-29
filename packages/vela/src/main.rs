@@ -375,10 +375,15 @@ fn driver() -> Result<u8, String> {
     fs::write(&source, &assembly).map_err(|e| e.to_string())?;
     // Only the standalone Linux ABI can use the Vela assembler. An explicit
     // request must never silently select cc or the platform assembler.
-    let vela_linker = env::var_os("VELA_LINKER");
-    if vela_linker.is_some() && !managed_linux {
-        return Err("VELA_LINKER requires the managed Linux runtime".into());
-    }
+    let vela_linker = match env::var_os("VELA_LINKER") {
+        Some(path) if path == "system" => None,
+        Some(_) if !managed_linux => {
+            return Err("VELA_LINKER requires the managed Linux runtime".into());
+        }
+        Some(path) => Some(path),
+        None if managed_linux => env::var_os("VELA_INSTALLED_LINKER"),
+        None => None,
+    };
     let mut clang = if bare {
         freestanding::linker(&source, &dir.0)?
     } else if managed_linux {

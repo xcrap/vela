@@ -59,6 +59,16 @@ if stale; then
     mkdir -p "$build"
     prepare 9>"$build/linux.lock"
 fi
+# Only this launcher knows where it installed its trusted tools. Never
+# search a source directory for an executable. The seed can also run
+# detached, or link a fresh assembler before there is an installed one.
+unset VELA_INSTALLED_LINKER
+case "${1-}" in
+    build|run)
+        if [ -x "$build/vela-link" ] && [ -z "${VELA_LINKER+x}" ]; then
+            export VELA_INSTALLED_LINKER="$build/vela-link"
+        fi ;;
+esac
 . "$root/packages/vela/bootstrap/select.sh"
 case "${1-}" in
     bootstrap-link)

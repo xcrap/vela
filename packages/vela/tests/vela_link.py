@@ -49,6 +49,28 @@ class VelaLink(unittest.TestCase):
         audit(self, binary)
         return binary
 
+    def test_ordinary_launcher_uses_installed_linker(self):
+        # The launcher has an installed linker after setUpClass. A plain
+        # build must work without any system assembler, linker or compiler.
+        source = self.work / "ordinary.vel"
+        source.write_text('import http\nfn main() { print(http.responseBody("200 11\\r\\nContent-Length: 4\\r\\n\\r\\nbody")) }')
+        out = self.work / "ordinary"
+        denied = self.work / "denied"
+        denied.mkdir()
+        for tool in ("cc", "rustc", "cargo", "gcc", "clang", "as", "ld", "zig",
+                     "aarch64-linux-gnu-as", "aarch64-linux-gnu-ld", "aarch64-linux-gnu-gcc"):
+            path = denied / tool
+            path.write_text('#!/bin/sh\necho "unexpected tool $0" >&2\nexit 1\n')
+            path.chmod(0o700)
+        env = os.environ.copy()
+        env.pop("VELA_LINKER", None)
+        env["PATH"] = str(denied) + os.pathsep + env["PATH"]
+        run = subprocess.run([VELA, "build", source, "-o", out], cwd=self.work,
+                             env=env, capture_output=True, timeout=120)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        audit(self, out)
+        self.assertEqual(self.execute(*self.runner, out).stdout, "body\n")
+
     def test_instruction_words(self):
         audit(self, self.linker)
         source = ROOT / "packages/vela/native/test_encode.vel"
