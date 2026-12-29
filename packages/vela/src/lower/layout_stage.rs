@@ -13,7 +13,7 @@ extern "C" {
     fn vela_collection(kind: u64) -> u64;
 }
 
-fn tag(ty: &Ty) -> u8 {
+pub(crate) fn tag(ty: &Ty) -> u8 {
     match ty {
         Ty::U64 => b'u',
         Ty::I64 => b'i',
