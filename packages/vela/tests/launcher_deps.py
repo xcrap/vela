@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Checks the launcher's rustc dep-info parser (spaces, comments, target line)."""
+import os
 import pathlib
 import subprocess
 import sys
@@ -45,4 +46,33 @@ with tempfile.TemporaryDirectory() as tmp:
             sys.exit(f"missing submodule diagnostic for {path}: {result.stderr!r}")
         (root / path).parent.mkdir(parents=True, exist_ok=True)
         (root / path).touch()
+
+    # Exercise the Darwin launcher with real Clang runtime assembly. A tiny
+    # stand-in for rustc reports the embedded target and records seed builds.
+    if sys.platform == "darwin" and os.uname().machine == "arm64":
+        pkg = root / "packages/vela"
+        (pkg / "src").mkdir(parents=True)
+        (pkg / "src/core.c").write_text("int value;\n")
+        (pkg / "src/scan.s").touch()
+        (pkg / "bootstrap").mkdir()
+        (pkg / "bootstrap/depinfo.awk").write_text(awk.read_text())
+        (pkg / "bootstrap/select.sh").touch()
+        stub = root / "rustc"
+        stub.write_text("""#!/bin/sh
+set -eu
+echo build >> builds
+printf 'driver: main.rs\\n%s:\\n' "$PWD/packages/vela-ui/src/ui.vel" > "$VX_RUNTIME/driver.d"
+echo '#!/bin/sh' > "$VX_RUNTIME/driver"
+grep build_version "$VX_RUNTIME/core.s" | sed 's/^/echo /' >> "$VX_RUNTIME/driver"
+chmod +x "$VX_RUNTIME/driver"
+""")
+        stub.chmod(0o755)
+        env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"])
+        for target, builds in [("13.0", 1), ("13.0", 1), ("14.0", 2), ("13.0", 3)]:
+            env["MACOSX_DEPLOYMENT_TARGET"] = target
+            out = subprocess.check_output(["sh", "vela", "--version"], cwd=root, env=env, text=True)
+            count = len((root / "builds").read_text().splitlines())
+            if f"macos, {target[:2]}, 0" not in out or count != builds:
+                sys.exit(f"stale target for macOS {target}, {count} builds, got {out!r}")
+
 print("launcher dependency tests passed")

@@ -87,8 +87,9 @@ compile_driver() {
     rustc --edition 2021 -O "$source_dir/main.rs" "$@" \
         --emit "dep-info=$staging/driver.d,link=$staging/driver"
 }
-# Stale when the compiler's own sources, or a Vela module embedded by rustc,
-# are newer than the driver. A missing or empty record forces a rebuild.
+# Clang embeds its Darwin target in every runtime variant. Bootstrap
+# must compare against a seed built with the same target and SDK.
+darwin_key="macos=${MACOSX_DEPLOYMENT_TARGET-} sdk=${SDKROOT-} developer=${DEVELOPER_DIR-}"
 compiler_stale() {
     [ -x "$build/vela" ] || return 0
     for source in "$source_dir"/*.rs "$source_dir"/*/*.rs "$source_dir"/parse/lexer/*.rs \
@@ -98,9 +99,16 @@ compiler_stale() {
         if [ "$source" -nt "$build/vela" ]; then return 0; fi
     done
     [ -s "$build/vela.deps" ] || return 0
-    while IFS= read -r source; do
-        if [ ! -e "$source" ] || [ "$source" -nt "$build/vela" ]; then return 0; fi
-    done < "$build/vela.deps"
+    {
+        IFS= read -r cached_key || return 0
+        [ "$darwin_key" = "$cached_key" ] || return 0
+        found=
+        while IFS= read -r source; do
+            if [ ! -e "$source" ] || [ "$source" -nt "$build/vela" ]; then return 0; fi
+            found=1
+        done
+        [ -n "$found" ] || return 0
+    } < "$build/vela.deps"
     return 1
 }
 if compiler_stale; then
@@ -114,7 +122,8 @@ if compiler_stale; then
     trap 'rm -f "$lock"' EXIT
     if compiler_stale; then
         compile_driver
-        awk -f "$compiler/bootstrap/depinfo.awk" "$staging/driver.d" > "$staging/deps"
+        printf '%s\n' "$darwin_key" > "$staging/deps"
+        awk -f "$compiler/bootstrap/depinfo.awk" "$staging/driver.d" >> "$staging/deps"
         touch -r "$staging/started" "$staging/driver"
         mv -f "$staging/deps" "$build/vela.deps"
         mv -f "$staging/driver" "$build/vela"
