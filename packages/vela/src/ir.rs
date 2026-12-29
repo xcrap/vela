@@ -107,8 +107,6 @@ extern "C" {
     fn vela_op_comparison(op: u64) -> u64;
     #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_op_invert")]
     fn vela_op_invert(op: u64) -> u64;
-    #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_op_reverse")]
-    fn vela_op_reverse(op: u64) -> u64;
     #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_fold_integer")]
     fn vela_fold_integer(op: u64, a: u64, b: u64) -> u64;
 }
@@ -169,7 +167,14 @@ impl Op {
         Self::from_bootstrap_tag(tag)
     }
 
+    // The integer probe checks this ABI directly. The rebuilt compiler
+    // calls integers.vela_op_reverse from conditions.vel.
+    #[allow(dead_code)]
     pub fn reverse(self) -> Self {
+        extern "C" {
+            #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_op_reverse")]
+            fn vela_op_reverse(op: u64) -> u64;
+        }
         // SAFETY: the linked Vela helper only accepts and returns a word.
         Self::from_bootstrap_tag(unsafe { vela_op_reverse(self.bootstrap_tag()) })
     }

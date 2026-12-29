@@ -1,62 +1,45 @@
-// Choose the ARM64 instruction form for an integer operation with an
-// immediate right operand. Operation codes: 1 add, 2 sub, 3 mul, 4 udiv,
-// 5 sdiv, 6 urem, 7 srem, 8 shl, 9 lshr, 10 ashr, 11 and, 12 or, 13 xor.
-// Forms: 1 op #k, 2 op #k, lsl #12, 3 shift #k, 4 mov #0, 5 and #k,
+// Use the same Op tags as integers.vel and ir.rs. Form 0 needs a register.
+// Other forms: 1 op #k, 2 op #k, lsl #12, 3 shift #k, 4 mov #0, 5 and #k,
 // 6 lsr #k, 7 lsl #k, 8 add x, x, lsl #k, 9 mvn, 10 logical #k,
-// 11 signed power-of-two division or remainder. 0 means use the register form.
-// out[0] is the form operand, and out[1] is the small bias for form 11
-// or zero when the bias must be built from the sign mask.
+// 11 signed power-of-two division or remainder. A zero bias in form 11
+// means to synthesize the correction from the sign mask.
+struct Form {
+    kind: u64
+    operand: u64
+    bias: u64
+}
+
+// The probe uses a borrowed slice. Instruction emission keeps the plan local.
 fn vela_arm_alu(op: u64, k: u64, mut out: u64[]) -> u64 {
     if out.len < 2 { return 0 }
-    out[0] = 0
-    out[1] = 0
-    isAddSub = op == 1 || op == 2
-    isLogic = op == 11 || op == 12 || op == 13
-    if isAddSub && k <= 4095 {
-        out[0] = k
-        return 1
-    }
-    if op >= 8 && op <= 10 {
-        out[0] = k & 63
-        return 3
-    }
-    if isAddSub && k < 16777216 && (k & 4095) == 0 {
-        out[0] = k >> 12
-        return 2
-    }
+    plan = immediate(op, k)
+    out[0] = plan.operand
+    out[1] = plan.bias
+    return plan.kind
+}
+
+fn immediate(op: u64, k: u64) -> Form {
+    if op <= 1 && k <= 4095 { return Form(1, k, 0) }
+    if op >= 7 && op <= 9 { return Form(3, k & 63, 0) }
+    if op <= 1 && k < 16777216 && (k & 4095) == 0 { return Form(2, k >> 12, 0) }
     pow2 = k != 0 && (k & (k - 1)) == 0
-    if op == 6 && k == 1 { return 4 }
-    if op == 6 && pow2 {
-        out[0] = k - 1
-        return 5
+    if op == 4 && k == 1 { return Form(4, 0, 0) }
+    if op == 4 && pow2 { return Form(5, k - 1, 0) }
+    if op == 3 && pow2 { return Form(6, trailingZeros(k), 0) }
+    if op == 2 && pow2 { return Form(7, trailingZeros(k), 0) }
+    if op == 2 && k >= 3 && ((k - 1) & (k - 2)) == 0 {
+        return Form(8, trailingZeros(k - 1), 0)
     }
-    if op == 4 && pow2 {
-        out[0] = trailingZeros(k)
-        return 6
+    if op == 12 && ~k == 0 { return Form(9, 0, 0) }
+    if op >= 10 && op <= 12 && k != 0 && ~k != 0 && (pow2 || ((k + 1) & k) == 0) {
+        return Form(10, k, 0)
     }
-    if op == 3 && pow2 {
-        out[0] = trailingZeros(k)
-        return 7
+    if (op == 5 || op == 6) && pow2 && k > 1 && k <= 9223372036854775807 {
+        bias = 0
+        if k <= 4096 { bias = k - 1 }
+        return Form(11, trailingZeros(k), bias)
     }
-    if op == 3 && k >= 3 && ((k - 1) & (k - 2)) == 0 {
-        out[0] = trailingZeros(k - 1)
-        return 8
-    }
-    if op == 13 && ~k == 0 { return 9 }
-    if isLogic && k != 0 && ~k != 0 && ((k + 1) & k) == 0 {
-        out[0] = k
-        return 10
-    }
-    if isLogic && pow2 {
-        out[0] = k
-        return 10
-    }
-    if (op == 5 || op == 7) && pow2 && k > 1 && k <= 9223372036854775807 {
-        out[0] = trailingZeros(k)
-        if k <= 4096 { out[1] = k - 1 }
-        return 11
-    }
-    return 0
+    return Form(0, 0, 0)
 }
 
 fn trailingZeros(value: u64) -> u64 {

@@ -72,6 +72,8 @@ mod guards;
 mod memory;
 pub use faults::{Locate, Origin};
 mod arithmetic;
+#[cfg(vela_bootstrap)]
+mod scalar;
 mod scaled_add;
 mod rounded;
 mod store_pair;
@@ -168,6 +170,7 @@ impl Asm<'_> {
             _ => {}
         }
     }
+    #[cfg(not(vela_bootstrap))]
     fn compare(&mut self, mut op: Op, mut a: Val, mut b: Val) -> &'static str {
         if matches!(a, Imm(_)) && matches!(b, Reg(_)) {
             op = op.reverse();
@@ -186,6 +189,7 @@ impl Asm<'_> {
         }
         cond(op)
     }
+    #[cfg(not(vela_bootstrap))]
     fn branch(&mut self, op: Op, a: Val, b: Val, label: &str, far: bool) {
         if far {
             self.branch_near(op.invert(), a, b, "1f");
@@ -194,6 +198,7 @@ impl Asm<'_> {
             self.branch_near(op, a, b, label)
         }
     }
+    #[cfg(not(vela_bootstrap))]
     fn branch_near(&mut self, op: Op, a: Val, b: Val, label: &str) {
         if let (Imm(x), Imm(y)) = (a, b) {
             if op.fold(x, y) != 0 {
@@ -257,11 +262,15 @@ impl Asm<'_> {
                     line!(self, "    b Lret{id}")
                 }
             }
+            #[cfg(vela_bootstrap)]
+            Copy(..) | Bin(..) | Madd(..) | Select(..) | SelectInc(..) => self.scalar(inst),
+            #[cfg(not(vela_bootstrap))]
             Copy(r, v) => {
                 let d = self.dst(r);
                 self.mov(d, v);
                 self.write(r, d)
             }
+            #[cfg(not(vela_bootstrap))]
             Bin(r, op, a, b) => self.alu(r, op, a, b),
             FloatPair(op) => self.float_pair(op),
             FloatBin(r, op, a, b) => self.float_alu(r, op, a, b),
@@ -281,6 +290,7 @@ impl Asm<'_> {
             }
             Convert(r, op, a) => self.convert(r, op, a),
             // An index scaled by 2^k needs no multiply or materialized scale.
+            #[cfg(not(vela_bootstrap))]
             Madd(r, a @ Reg(_), Imm(scale), c) | Madd(r, Imm(scale), a @ Reg(_), c)
                 if scale.is_power_of_two() =>
             {
@@ -298,6 +308,7 @@ impl Asm<'_> {
                 }
                 self.write(r, d)
             }
+            #[cfg(not(vela_bootstrap))]
             Madd(r, a, b, c) => {
                 let d = self.dst(r);
                 let x = self.read(a, 0);
@@ -306,6 +317,7 @@ impl Asm<'_> {
                 line!(self, "    madd x{d}, x{x}, x{y}, x{z}");
                 self.write(r, d)
             }
+            #[cfg(not(vela_bootstrap))]
             Select(r, op, a, b, t, f) | SelectInc(r, op, a, b, t, f) => {
                 let d = self.dst(r);
                 let cc = self.compare(op, a, b);
@@ -414,11 +426,16 @@ impl Asm<'_> {
             if let [SelectInc(r, _, Reg(x), Reg(y), ..), Select(dst, op, Reg(a), Reg(b), t, fallback), ..] = &f.code[i..] {
                 if r != x && r != y && x == a && y == b {
                     self.emit(&f.code[i], false);
-                    let d = self.dst(*dst);
-                    let yes = self.read(*t, 2);
-                    let no = self.read(*fallback, 3);
-                    line!(self, "    csel x{d}, x{yes}, x{no}, {}", cond(*op));
-                    self.write(*dst, d);
+                    #[cfg(vela_bootstrap)]
+                    self.select(b'R', *op, *dst, [Reg(*a), Reg(*b), *t, *fallback]);
+                    #[cfg(not(vela_bootstrap))]
+                    {
+                        let d = self.dst(*dst);
+                        let yes = self.read(*t, 2);
+                        let no = self.read(*fallback, 3);
+                        line!(self, "    csel x{d}, x{yes}, x{no}, {}", cond(*op));
+                        self.write(*dst, d);
+                    }
                     i += 2;
                     continue;
                 }

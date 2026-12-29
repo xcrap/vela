@@ -4,7 +4,7 @@ use super::*;
 
 #[cfg(vela_bootstrap)]
 impl Asm<'_> {
-    fn operand(&self, value: Val) -> (u8, u64) {
+    pub(super) fn operand(&self, value: Val) -> (u8, u64) {
         match value {
             Imm(n) => (b'#', n),
             Reg(r) => match self.frame.homes[r] {

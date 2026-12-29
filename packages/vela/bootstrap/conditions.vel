@@ -1,0 +1,141 @@
+// Integer comparisons, conditional values and branches use the Op tags
+// shared by ir.rs and integers.vel. All instruction writes are bounded.
+import integers
+import memory
+
+struct Flags {
+    op: u64
+    end: u64
+}
+
+fn condition(mut out: u8[], at: u64, op: u64) -> u64 {
+    if op == 13 { return memory.put(mut out, at, "eq") }
+    if op == 14 { return memory.put(mut out, at, "ne") }
+    if op == 15 { return memory.put(mut out, at, "lo") }
+    if op == 16 { return memory.put(mut out, at, "ls") }
+    if op == 17 { return memory.put(mut out, at, "hi") }
+    if op == 18 { return memory.put(mut out, at, "hs") }
+    if op == 19 { return memory.put(mut out, at, "lt") }
+    if op == 20 { return memory.put(mut out, at, "le") }
+    if op == 21 { return memory.put(mut out, at, "gt") }
+    return memory.put(mut out, at, "ge")
+}
+
+// The fault reporter expects the register first, in x0 if spilled.
+// A swapped comparison reverses its predicate at the same time.
+fn compare(mut out: u8[], op: u64, a: memory.Operand, b: memory.Operand) -> Flags {
+    left = a
+    right = b
+    cc = op
+    if a.kind == '#' && b.kind != '#' {
+        left = b
+        right = a
+        cc = integers.vela_op_reverse(op)
+    }
+    x = memory.loadRegister(mut out, 0, left, 0)
+    k = right.value
+    direct = right.kind == '#' && (k <= 4095 || (k < 16777216 && (k & 4095) == 0))
+    y = memory.Register(0, x.end)
+    if !direct { y = memory.loadRegister(mut out, x.end, right, 1) }
+    at = memory.put(mut out, y.end, "    cmp ")
+    at = memory.operand(mut out, at, 'x', x.id)
+    at = memory.put(mut out, at, ", ")
+    if !direct {
+        at = memory.operand(mut out, at, 'x', y.id)
+    } else if k <= 4095 {
+        at = memory.operand(mut out, at, '#', k)
+    } else {
+        at = memory.operand(mut out, at, '#', k >> 12)
+        at = memory.put(mut out, at, ", lsl #12")
+    }
+    return Flags(cc, memory.put(mut out, at, "\n"))
+}
+
+// Bytes 0..4 hold the five operand kinds, byte 5 the predicate and byte 6
+// the instruction. Four literals cost at most 480 bytes. Leave room for
+// the comparison, selection and a possible spill. 'R' reuses live flags.
+fn vela_arm_select(tags: u64, a: u64, b: u64, t: u64, f: u64, dest: u64, mut out: u8[]) -> u64 {
+    if out.len < 576 { return ~0 }
+    mode = tags >> 48
+    op = (tags >> 40) & 255
+    if mode != 'B' && mode != 'S' && mode != 'I' && mode != 'R' { return ~0 }
+    if integers.vela_op_comparison(op) == 0 { return ~0 }
+    left = memory.Operand(tags & 255, a)
+    right = memory.Operand((tags >> 8) & 255, b)
+    yes = memory.Operand((tags >> 16) & 255, t)
+    no = memory.Operand((tags >> 24) & 255, f)
+    data = memory.Operand((tags >> 32) & 255, dest)
+    if !memory.validOperand(left) || !memory.validOperand(right) { return ~0 }
+    if !memory.validOperand(yes) || !memory.validOperand(no) { return ~0 }
+    if !memory.validOperand(data) || data.kind == '#' { return ~0 }
+
+    flags = Flags(op, 0)
+    if mode != 'R' { flags = compare(mut out, op, left, right) }
+    at = flags.end
+    d = memory.destination(data)
+    if mode == 'B' {
+        at = memory.put(mut out, at, "    cset ")
+        at = memory.operand(mut out, at, 'x', d)
+    } else {
+        x = memory.loadRegister(mut out, at, yes, 2)
+        y = memory.loadRegister(mut out, x.end, no, 3)
+        if mode == 'I' {
+            at = memory.put(mut out, y.end, "    csinc ")
+        } else {
+            at = memory.put(mut out, y.end, "    csel ")
+        }
+        at = memory.operand(mut out, at, 'x', d)
+        at = memory.put(mut out, at, ", ")
+        at = memory.operand(mut out, at, 'x', x.id)
+        at = memory.put(mut out, at, ", ")
+        at = memory.operand(mut out, at, 'x', y.id)
+    }
+    at = memory.put(mut out, at, ", ")
+    at = condition(mut out, at, flags.op)
+    at = memory.put(mut out, at, "\n")
+    return memory.writeBack(mut out, at, data)
+}
+
+// Long branches first skip over an unconditional branch when the
+// predicate is false. Constant folding applies to the near branch only.
+fn vela_arm_branch(tags: u64, a: u64, b: u64, label: u8[], mut out: u8[]) -> u64 {
+    if out.len < 256 || label.len == 0 || label.len > 42 || tags >> 25 != 0 { return ~0 }
+    left = memory.Operand(tags & 255, a)
+    right = memory.Operand((tags >> 8) & 255, b)
+    op = (tags >> 16) & 255
+    far = tags >> 24 != 0
+    if integers.vela_op_comparison(op) == 0 { return ~0 }
+    if !memory.validOperand(left) || !memory.validOperand(right) { return ~0 }
+    if far { op = integers.vela_op_invert(op) }
+    at = 0
+    if left.kind == '#' && right.kind == '#' {
+        if integers.vela_fold_integer(op, a, b) != 0 {
+            at = memory.put(mut out, at, "    b ")
+        }
+    } else if right.kind == '#' && b == 0 && op <= 14 {
+        x = memory.loadRegister(mut out, at, left, 0)
+        if op == 13 {
+            at = memory.put(mut out, x.end, "    cbz ")
+        } else {
+            at = memory.put(mut out, x.end, "    cbnz ")
+        }
+        at = memory.operand(mut out, at, 'x', x.id)
+        at = memory.put(mut out, at, ", ")
+    } else {
+        flags = compare(mut out, op, left, right)
+        at = memory.put(mut out, flags.end, "    b.")
+        at = condition(mut out, at, flags.op)
+        at = memory.put(mut out, at, " ")
+    }
+    if far {
+        if at != 0 { at = memory.put(mut out, at, "1f\n") }
+        at = memory.put(mut out, at, "    b ")
+    }
+    if at == 0 { return 0 }
+    for ch in label {
+        out[at] = ch
+        at = at + 1
+    }
+    if far { at = memory.put(mut out, at, "\n1:") }
+    return memory.put(mut out, at, "\n")
+}

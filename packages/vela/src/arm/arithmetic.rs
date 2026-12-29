@@ -1,10 +1,13 @@
 use super::*;
 
+#[cfg(not(vela_bootstrap))]
 #[path = "alu_stage.rs"]
 mod alu_stage;
+#[cfg(not(vela_bootstrap))]
 use alu_stage::Form;
 
 impl Asm<'_> {
+    #[cfg(not(vela_bootstrap))]
     pub(super) fn alu(&mut self, r: R, op: Op, mut a: Val, mut b: Val) {
         let dst = self.dst(r);
         if op.comparison() {
@@ -38,8 +41,7 @@ impl Asm<'_> {
             Rem | SRem => "msub",
             _ => unreachable!(),
         };
-        // The immediate form comes from the checked policy in alu_stage.
-        let form = if let Imm(k) = b { alu_stage::form(op, k) } else { None };
+        let form = if let Imm(k) = b { alu_stage::seed_form(op, k) } else { None };
         match (op, b) {
             _ if form.is_some() => match form.unwrap() {
                 Form::AddSub(k) => line!(self, "    {mnemonic} x{dst}, x{x}, #{k}"),
