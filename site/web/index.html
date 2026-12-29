@@ -207,7 +207,7 @@
 <div class="intro">
 <p class="minor">04 <span>/</span> Vela examples</p>
 <h2 id="examples-title">Inside<br>the app.</h2>
-<p>Explore the code behind a request. Then install a reading time package and measure how much of it your tests cover.</p>
+<p>Follow a request from a database query to a streamed response. Schedule background work in the same Vela app.</p>
 <a class="inline" href="../docs/web/registry.html">Try a remote package <svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
 </div>
 <div class="operations examples-list">
@@ -261,6 +261,24 @@ payload = <span class="string">&quot;{\&quot;title\&quot;:&quot;</span> + json.<
 <a href="../docs/web/development.html#await-vela-providers">Run providers in parallel</a>
 </div>
 </details>
+<details name="vela-example">
+<summary><b>05</b>Schedule a weekday update</summary>
+<div>
+<p>Queue a notification at 09:00 in the Azores, Monday through Friday. The scheduler uses local time across daylight saving changes.</p>
+<div class="terminal"><div><span>Vela</span><button type="button" class="copy">Copy</button></div><pre tabindex="0" role="group" aria-label="Schedule a weekday update"><code><span class="keyword">import</span> schedule
+
+<span class="keyword">fn</span> morning(
+    db: string, message: string
+) -&gt; Result {
+    <span class="keyword">return</span> schedule.<span class="call">weekdays</span>(
+        db, <span class="string">"morning"</span>, <span class="string">"notify"</span>,
+        message, <span class="string">"09:00"</span>,
+        <span class="string">"Atlantic/Azores"</span>
+    )
+}</code></pre></div>
+<a href="../docs/web/services.html#calendar-jobs">Set up the scheduler and worker</a>
+</div>
+</details>
 </div></div></section>
 <section tabindex="-1" class="section start" id="start"><div class="wrap split">
 <div class="intro"><p class="minor">05 <span>/</span> Installation</p>
@@ -303,9 +321,9 @@ cd vela
 <section id="guides" class="section guides"><div class="wrap split">
 <div class="intro"><p class="minor">06 <span>/</span> Documentation</p>
 <h2>Build on it.</h2>
-<p>Measure branch coverage, queue jobs with Redis Cluster or SQS, and stream private files from S3.</p>
+<p>Chain jobs across Redis workers, store private files locally or on S3, and keep AI conversations separate for each user.</p>
 <a href="../docs/web/" class="inline"><svg class="" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg> All 22 guides <svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div>
-<div class="chapters"><a href="../docs/web/tooling.html">Resources and clients<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="../docs/web/database.html">Models and databases<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="../docs/web/teams.html">Teams and permissions<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="../docs/web/auth.html#shared-authentication">Shared sessions<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="../docs/web/services.html">Jobs and workflows<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="../docs/web/testing.html">Testing and CI<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="../docs/web/deployment.html#switch-between-running-releases">Release switching<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="../docs/web/snapshots.html">SQLite recovery<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div>
+<div class="chapters"><a href="../docs/web/tooling.html">Resources and clients<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="../docs/web/database.html">Models and databases<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="../docs/web/teams.html">Teams and permissions<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="../docs/web/auth.html#shared-authentication">Shared sessions<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="../docs/web/services.html">Jobs and workflows<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="../docs/web/services.html#conversation-memory">AI conversations<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="../docs/web/cloud.html#named-local-disks">Local and S3 storage<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="../docs/web/testing.html">Testing and CI<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="../docs/web/deployment.html#switch-between-running-releases">Release switching<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a href="../docs/web/snapshots.html">SQLite recovery<svg class="arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div>
 </div></section>
 </main>
 <footer><div class="wrap">

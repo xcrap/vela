@@ -251,16 +251,36 @@ export VELA_DATABASE_URL='postgresql://dev@127.0.0.1:5432/notebook'
 <td>Add an equality or SQL NULL condition. Successive conditions use AND.</td>
 </tr>
 <tr>
-<td><code>whereBetween(q, key, low, high)</code></td>
-<td>Add two bound comparisons including both endpoints.</td>
+<td><code>whereCompare(q, key, op, value)</code></td>
+<td>Compare against a bound value with <code>=</code>, <code>&lt;&gt;</code>, <code>&lt;</code>, <code>&gt;</code>, <code>&lt;=</code>, <code>&gt;=</code>, <code>LIKE</code> or <code>NOT LIKE</code>.</td>
+</tr>
+<tr>
+<td><code>whereColumn(q, key, op, other)</code></td>
+<td>Compare two columns of the same table with one of the six non-pattern operators.</td>
+</tr>
+<tr>
+<td><code>whereBetween(q, key, low, high)</code>, <code>whereNotBetween(q, key, low, high)</code></td>
+<td>Include both endpoints in the range. Each range is one condition in an OR group.</td>
 </tr>
 <tr>
 <td><code>when(q, enabled, scope)</code></td>
 <td>Apply a checked query callback when enabled. Otherwise keep the input query.</td>
 </tr>
 <tr>
+<td><code>scope(q, callback)</code>, <code>whereAny(q, callback)</code>, <code>whereNot(q, callback)</code></td>
+<td>Append a group using AND, OR or the negation of the whole AND group.</td>
+</tr>
+<tr>
 <td><code>whereIn(q, key, &quot;[1,2]&quot;)</code></td>
 <td>Bind each item in a JSON array of non-null scalars. An empty array matches no rows.</td>
+</tr>
+<tr>
+<td><code>whereNotIn(q, key, &quot;[1,2]&quot;)</code></td>
+<td>Exclude a nonempty array. An empty exclusion list fails to avoid an accidental unfiltered write.</td>
+</tr>
+<tr>
+<td><code>whereInQuery(q, key, inner, column)</code></td>
+<td>Match against a single column of an unordered, unpaged query on the same connection.</td>
 </tr>
 <tr>
 <td><code>search(q, key, text)</code></td>
@@ -269,10 +289,6 @@ export VELA_DATABASE_URL='postgresql://dev@127.0.0.1:5432/notebook'
 <tr>
 <td><code>fullText(q, key, words)</code></td>
 <td>Database-native token search on a column with a <code>fulltext</code> migration.</td>
-</tr>
-<tr>
-<td><code>filter(q, compare(key, op, value))</code></td>
-<td>Accepts <code>=</code>, <code>&lt;&gt;</code>, <code>&lt;</code>, <code>&gt;</code>, <code>&lt;=</code>, <code>&gt;=</code> and <code>LIKE</code>.</td>
 </tr>
 <tr>
 <td><code>orderBy(q, key, descending)</code>, <code>page(q, number, size)</code></td>
@@ -324,6 +340,47 @@ export VELA_DATABASE_URL='postgresql://dev@127.0.0.1:5432/notebook'
 </tr>
 </tbody></table></div>
 <p>All terminal operations return a text <code>Result</code>. Propagate failures with <code>?</code> or inspect <code>.ok</code>, <code>.error</code> and <code>.value</code>. Supply writes as JSON objects with up to 64 scalar fields. Use JSON numbers, strings and null for portable data. SQL comparisons, numeric conversion and text collation follow the selected engine. The builder checks identifiers and values at runtime.</p>
+<h3 id="reuse-filters-without-losing-the-outer-scope" tabindex="-1"><a href="#reuse-filters-without-losing-the-outer-scope">Reuse filters without losing the outer scope</a></h3>
+<p>This query selects a team&#39;s entries that exceeded their goal and either scored 10–20 or match a requested category. The category alone cannot select another team&#39;s entries.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> orm
+
+<span class="keyword">fn</span> <span class="call">winning</span>(q: orm.Query) -&gt; orm.Query {
+    <span class="keyword">return</span> orm.<span class="call">whereColumn</span>(q, <span class="string">&quot;score&quot;</span>, <span class="string">&quot;&gt;&quot;</span>, <span class="string">&quot;goal&quot;</span>)
+}
+
+<span class="keyword">fn</span> <span class="call">shortlist</span>(db: string, teamId: string, kind: string) -&gt; Result {
+    team = orm.<span class="call">where</span>(orm.<span class="call">table</span>(db, <span class="string">&quot;entries&quot;</span>), <span class="string">&quot;team_id&quot;</span>, teamId)
+    choices = orm.<span class="call">whereAny</span>(orm.<span class="call">scope</span>(team, winning), <span class="keyword">fn</span>[kind](q) {
+        <span class="keyword">return</span> orm.<span class="call">where</span>(orm.<span class="call">whereBetween</span>(q, <span class="string">&quot;score&quot;</span>, <span class="string">&quot;10&quot;</span>, <span class="string">&quot;20&quot;</span>), <span class="string">&quot;kind&quot;</span>, kind)
+    })
+    <span class="keyword">return</span> orm.<span class="call">pluck</span>(choices, <span class="string">&quot;id&quot;</span>)
+}</code></pre></div>
+<p>Each group callback starts with a fresh query for the same model. Return at least one predicate. Switching model or database, ordering and pagination inside a group fail at execution. The caller&#39;s filters, order and page remain intact. Use <code>whereNot(q, winning)</code> to exclude winners. SQL comparisons against null remain unknown, including under negation. Include a separate <code>whereNull</code> branch to match them.</p>
+<p>To select teams that have a winning entry, pass <code>orm.scope(orm.table(db, &quot;entries&quot;), winning)</code> as the inner query to <code>orm.whereInQuery(teams, &quot;id&quot;, inner, &quot;team_id&quot;)</code>. This compiles to a single SQL statement with bound values. Groups and subqueries share a budget of eight levels, 64 conditions including group nodes and 128 bound values per statement. Apply authorization filters to each query in your application.</p>
+<h3 id="group-and-filter-totals" tabindex="-1"><a href="#group-and-filter-totals">Group and filter totals</a></h3>
+<p>Use <code>groupBy</code> for one or more comma-separated columns. Each result contains those keys and an <code>aggregate</code> field. The following returns up to 25 teams with at least three scored entries, highest count first.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> orm
+
+<span class="keyword">fn</span> <span class="call">busiestTeams</span>(db: string) -&gt; Result {
+    entries = orm.<span class="call">whereNotNull</span>(orm.<span class="call">table</span>(db, <span class="string">&quot;entries&quot;</span>), <span class="string">&quot;score&quot;</span>)
+    ranked = orm.<span class="call">page</span>(orm.<span class="call">orderBy</span>(entries, <span class="string">&quot;aggregate&quot;</span>, <span class="keyword">true</span>), <span class="number">1</span>, <span class="number">25</span>)
+    teams = orm.<span class="call">having</span>(orm.<span class="call">groupBy</span>(<span class="string">&quot;team_id&quot;</span>), <span class="string">&quot;&gt;=&quot;</span>, <span class="string">&quot;3&quot;</span>)
+    <span class="keyword">return</span> orm.<span class="call">groupCount</span>(ranked, teams)
+}</code></pre></div>
+<p><code>groupCount(q, group)</code> counts rows. <code>groupSum(q, group, column)</code>, <code>groupAvg</code>, <code>groupMin</code> and <code>groupMax</code> operate on a single column. For example, <code>orm.groupSum(entries, orm.groupBy(&quot;team_id, kind&quot;), &quot;score&quot;)?</code> sums scores for each team and category. Exact decimals may arrive as strings.</p>
+<p>Query predicates run before grouping. <code>having(group, op, threshold)</code> compares a numeric aggregate with a bound decimal using <code>=</code>, <code>&lt;&gt;</code>, <code>&lt;</code>, <code>&gt;</code>, <code>&lt;=</code> or <code>&gt;=</code>. Use a signed decimal string with at most 19 integer and eight fractional digits. Up to eight calls combine with AND. The default order follows the group keys, which also break ties after explicit ordering. Reserve the output name <code>aggregate</code>.</p>
+<h3 id="join-or-combine-two-filtered-queries" tabindex="-1"><a href="#join-or-combine-two-filtered-queries">Join or combine two filtered queries</a></h3>
+<p>Apply the required filters separately to each input. A left join keeps teams without a matching blue entry and returns null for their entry columns.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> orm
+
+<span class="keyword">fn</span> <span class="call">teamsWithBlueEntries</span>(db: string) -&gt; Result {
+    teams = orm.<span class="call">table</span>(db, <span class="string">&quot;teams&quot;</span>)
+    blue = orm.<span class="call">where</span>(orm.<span class="call">table</span>(db, <span class="string">&quot;entries&quot;</span>), <span class="string">&quot;kind&quot;</span>, <span class="string">&quot;blue&quot;</span>)
+    <span class="keyword">return</span> orm.<span class="call">leftJoin</span>(teams, blue, <span class="string">&quot;id&quot;</span>, <span class="string">&quot;team_id&quot;</span>, <span class="string">&quot;id&quot;</span>, <span class="string">&quot;id AS entry_id, score&quot;</span>)
+}</code></pre></div>
+<p><code>join</code> has the same signature and returns matching pairs only. Both forms use an equality join on the specified keys. List columns for each input separately. Use <code>column AS name</code> to avoid duplicate output fields. The two tables&#39; IDs determine the default ordering and break ties.</p>
+<p><code>orm.union(first, second, &quot;id, kind&quot;)?</code> selects the named columns from each query and removes duplicate rows. Use <code>unionAll</code> to preserve duplicates. Supply the same column names with compatible types on both tables. Selected columns determine the default ordering.</p>
+<p>Apply <code>orderBy</code> and <code>page</code> to the first query to order and page the combined result. Choose a selected output name for ordering. Both inputs must use the same database. All these grouped and combined queries accept up to 64 distinct output names and 128 bindings. Pages default to 100 rows and allow at most 1,000.</p>
 <h3 id="find-or-write-one-record" tabindex="-1"><a href="#find-or-write-one-record">Find or write one record</a></h3>
 <p>Use a database <strong>unique constraint</strong> on the lookup column. Pass an object containing the other fields. Both helpers return the stored row with its generated ID and defaults.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> orm
@@ -659,8 +716,8 @@ export VELA_TYPESENSE_ENDPOINT=https://search.example.com VELA_TYPESENSE_QUERY_B
 </tr>
 </thead>
 <tbody><tr>
-<td><code>matching(relation, column, value)</code></td>
-<td>Add a bound equality condition on the related table. Up to eight filters combine with AND.</td>
+<td><code>matching(relation, column, value)</code>, <code>matchingCompare(relation, column, op, value)</code></td>
+<td>Add an equality test or another <code>whereCompare</code> operator on the related table. Up to eight related and pivot filters combine with AND.</td>
 </tr>
 <tr>
 <td><code>columns(relation, names)</code></td>
@@ -669,6 +726,18 @@ export VELA_TYPESENSE_ENDPOINT=https://search.example.com VELA_TYPESENSE_QUERY_B
 <tr>
 <td><code>latestChild(table, foreignKey)</code></td>
 <td>One matching child with the largest ID, or <code>null</code>.</td>
+</tr>
+<tr>
+<td><code>orderRelated(relation, column, descending)</code></td>
+<td>Sort a collection by a related column. Nulls come last and ascending ID breaks ties.</td>
+</tr>
+<tr>
+<td><code>takeRelated(relation, size)</code></td>
+<td>Keep 1–1,000 matches per parent. A parent with no matches gets an empty array.</td>
+</tr>
+<tr>
+<td><code>ofMany(relation, column, descending)</code></td>
+<td>Choose one record per parent by the same sort rules. A parent with no matches gets <code>null</code>.</td>
 </tr>
 <tr>
 <td><code>through(&quot;reviews&quot;, &quot;essays&quot;, &quot;writer_id&quot;, &quot;essay_id&quot;)</code></td>
@@ -692,8 +761,9 @@ export VELA_TYPESENSE_ENDPOINT=https://search.example.com VELA_TYPESENSE_QUERY_B
 </tr>
 </tbody></table></div>
 <p>For example, <code>orm.eager(writers, orm.withSum(essays, &quot;rating&quot;))?</code> loads totals without fetching every essay. Use <code>orm.load</code> for additional aggregates or <code>orm.named</code> for a custom result key. Empty groups and all-null measures yield zero for sums and null for averages and extremes. Exact decimals may be strings. Aggregates accept related filters and reject projections and nested children.</p>
-<p>Use explicit projections before returning data to clients. An unrestricted load reads every column. Use <code>orm.select</code> followed by <code>orm.load</code> to project the root records. Choose all table and column names in application code. The loader reserves <code>__vw_owner</code> internally on joins and projections. A relationship may not overwrite a parent field or a sibling branch. Link writes accept plain pivot descriptors only.</p>
-<p>Each call accepts at most 128 root records, five relationship levels, 16 branches, 1,000 fetched or expanded rows in each branch and 4,096 expanded rows across the graph. Single-record branches still enforce the fetched-row limit. Batches hold up to 128 bound parameters including filters. Larger levels split into batches. A limit violation returns a failure so the application can request a narrower page.</p>
+<p>For each writer&#39;s two highest-rated essays, use <code>orm.takeRelated(orm.orderRelated(essays, &quot;rating&quot;, true), 2)</code>. For one best essay, use <code>orm.ofMany(essays, &quot;rating&quot;, true)</code>. The database ranks each writer&#39;s matching rows before the graph budget is applied. These operations and single-child selection require SQL window functions. Apply one ordering and one limit to a collection. Omit ordering and limits when computing aggregates or filtering parents with <code>whereHas</code> or <code>whereCount</code>.</p>
+<p>Use explicit projections before returning data to clients. An unrestricted load reads every column. Use <code>orm.select</code> followed by <code>orm.load</code> to project the root records. Choose all table and column names in application code. The loader reserves the <code>__vw_</code> prefix for hidden join, rank and pivot columns. A relationship may not overwrite a parent field or a sibling branch. Link writes accept plain pivot descriptors only.</p>
+<p>Each call accepts at most 128 root records, five relationship levels, 16 branches, 1,000 fetched or expanded rows in each branch and 4,096 expanded rows across the graph. Batches hold up to 128 bound parameters including filters. Larger levels split into batches. A limit violation returns a failure so the application can request a narrower page.</p>
 <h3 id="polymorphic-relationships" tabindex="-1"><a href="#polymorphic-relationships">Polymorphic relationships</a></h3>
 <p>Suppose <code>marks</code> contains <code>subject_type</code> and <code>subject_id</code>. Load the inverse relation with a fixed map of stored aliases to permitted tables.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> orm
@@ -735,6 +805,40 @@ export VELA_TYPESENSE_ENDPOINT=https://search.example.com VELA_TYPESENSE_QUERY_B
     <span class="keyword">return</span> orm.<span class="call">sync</span>(writer, topicIds)
 }</code></pre></div>
 <p>Authorize the owner and target keys before making changes. Pass a JSON array of distinct positive integer keys, for example <code>[1,3]</code>. <code>attach</code> adds missing links, <code>detach</code> removes listed links, <code>toggle</code> flips membership and <code>sync</code> replaces the set. Syncing an empty array removes all the owner&#39;s links. Each returns a JSON object with <code>attached</code> and <code>detached</code> arrays. The operation locks the owner inside a transaction, preserves unchanged pivot rows and supports up to 128 links per owner. Use <code>related(writer)</code> to read one owner&#39;s topics or <code>eager(writers, topics)</code> for a page.</p>
+<h3 id="pivot-attributes-and-polymorphic-links" tabindex="-1"><a href="#pivot-attributes-and-polymorphic-links">Pivot attributes and polymorphic links</a></h3>
+<p>Suppose <code>writer_topic</code> also has a <code>state</code> column and an integer <code>priority</code>. Select the public attributes explicitly. Each topic includes a <code>pivot</code> object with those fields.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> orm
+
+<span class="keyword">fn</span> <span class="call">featured</span>(db: string, writerId: string) -&gt; Result {
+    topics = orm.<span class="call">manyToMany</span>(<span class="string">&quot;topics&quot;</span>, <span class="string">&quot;writer_topic&quot;</span>, <span class="string">&quot;writer_id&quot;</span>, <span class="string">&quot;topic_id&quot;</span>)
+    active = orm.<span class="call">wherePivot</span>(topics, <span class="string">&quot;state&quot;</span>, <span class="string">&quot;active&quot;</span>)
+    sorted = orm.<span class="call">orderByPivot</span>(active, <span class="string">&quot;priority&quot;</span>, <span class="keyword">true</span>)
+    details = orm.<span class="call">withPivot</span>(orm.<span class="call">columns</span>(sorted, <span class="string">&quot;id, title&quot;</span>), <span class="string">&quot;priority, state&quot;</span>)
+    <span class="keyword">return</span> orm.<span class="call">related</span>(orm.<span class="call">link</span>(db, <span class="string">&quot;writers&quot;</span>, writerId, details))
+}</code></pre></div>
+<p><code>wherePivot</code> also applies to relationship counts and parent filters. Use the plain <code>topics</code> descriptor to build the link for writes. Supply a nonempty JSON object of scalar attributes and allow only application-approved columns. The link&#39;s two keys and any type discriminator are reserved.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Operation</th>
+<th scope="col">Effect</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>attachWithPivot(link, keys, fields)</code></td>
+<td>Set the attributes only on newly attached links.</td>
+</tr>
+<tr>
+<td><code>syncWithPivot(link, keys, fields)</code></td>
+<td>Replace membership and apply the attributes to new and retained links.</td>
+</tr>
+<tr>
+<td><code>updatePivot(link, key, fields)</code></td>
+<td>Update one existing link by its related ID and return the driver&#39;s affected-row count. A missing link fails.</td>
+</tr>
+</tbody></table></div>
+<p>The first two operations return the same membership changes as <code>attach</code> and <code>sync</code>. Membership and attribute changes commit together. For example, <code>orm.updatePivot(writer, &quot;3&quot;, &quot;{\&quot;priority\&quot;:5}&quot;)?</code> updates the writer&#39;s link to topic 3.</p>
+<p>To share topics across essays and videos, give <code>topic_links</code> a composite primary key of <code>subject_type</code>, <code>subject_id</code> and <code>topic_id</code>. Use <code>orm.morphToMany(&quot;topics&quot;, &quot;topic_links&quot;, &quot;subject&quot;, &quot;topic_id&quot;, &quot;essay&quot;)</code> from essays and <code>orm.morphedByMany(&quot;essays&quot;, &quot;topic_links&quot;, &quot;subject&quot;, &quot;topic_id&quot;, &quot;essay&quot;)</code> from topics. Both directions constrain reads and writes by the declared type, including sync and detach. Choose stable application-defined aliases that are distinct under the column&#39;s database collation.</p>
 <h2 id="model-events" tabindex="-1"><a href="#model-events">Model events</a></h2>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> orm
 
@@ -782,7 +886,7 @@ export VELA_TYPESENSE_ENDPOINT=https://search.example.com VELA_TYPESENSE_QUERY_B
 <p><code>forParent</code> copies an explicit integer or nonempty text <code>id</code> to the child factory as a state override. It accepts a generated parent or an existing model row. Generated rows omit database defaults and automatically assigned IDs, so include the parent ID in the template. Text IDs containing the factory marker <code>{index}</code> are rejected. See the <a href="https://github.com/xcrap/vela-web/blob/main/test_orm_factory.py">three-level fixture test</a> for nested saves and rollback.</p>
 <h2 id="driver-checks" tabindex="-1"><a href="#driver-checks">Driver checks</a></h2>
 <p><code>python3 packages/vela-web/test_orm_blueprint.py -v</code> checks invalid schema definitions and a detached release with its own storage directory. <code>python3 packages/vela-web/test_orm_search.py -v</code> exercises the external search adapter against an isolated loopback fixture with synthetic keys and a temporary HTTPS certificate. <code>python3 packages/vela-web/test_orm_search_hosted.py -v</code> checks the Algolia and Typesense adapters against a local TLS fixture, including untrusted certificates, hostname mismatches and key separation. Neither requires a live search provider.</p>
-<p>Run <code>python3 packages/vela-web/test_orm.py</code> for SQLite, including <a href="https://github.com/xcrap/vela-web/blob/main/test_orm_query.py">query and relationship checks</a>, <a href="https://github.com/xcrap/vela-web/blob/main/test_orm_callbacks.py">transaction and batch callbacks</a>, and the checks for missing or local URLs during server setup. Set <code>VELA_WEB_TEST_SERVERS=1</code> to include disposable PostgreSQL and MariaDB clusters. Run as an unprivileged user. The tests use new private data directories under <code>.build</code> and Unix sockets with TCP disabled. They ignore your application database URL.</p>
+<p>Run <code>python3 packages/vela-web/test_orm.py</code> for SQLite, including <a href="https://github.com/xcrap/vela-web/blob/main/test_orm_query.py">query and relationship checks</a>, <a href="https://github.com/xcrap/vela-web/blob/main/test_orm_scopes.py">scopes, per-parent limits and pivot writes</a>, <a href="https://github.com/xcrap/vela-web/blob/main/test_orm_callbacks.py">transaction and batch callbacks</a>, and the checks for missing or local URLs during server setup. Set <code>VELA_WEB_TEST_SERVERS=1</code> to include disposable PostgreSQL and MariaDB clusters. Run as an unprivileged user. The tests use new private data directories under <code>.build</code> and Unix sockets with TCP disabled. They ignore your application database URL.</p>
 <p>On Debian ARM64, provide the server tools from <code>postgresql</code>, <code>mariadb-server</code> and <code>mariadb-client</code> in the test environment. The runner selects the highest installed PostgreSQL version under <code>/usr/lib/postgresql</code>. Set <code>VELA_TEST_PGBIN</code> to choose another directory containing <code>initdb</code>, <code>postgres</code> and <code>pg_isready</code>. The MariaDB fixture expects <code>/usr/bin/mariadb-install-db</code>, <code>/usr/bin/mariadb</code> and <code>/usr/sbin/mariadbd</code>.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>VELA_WEB_TEST_SERVERS=1 python3 packages/vela-web/test_orm.py -v</code></pre></div>
 <p>On macOS, provide Homebrew MariaDB and a PostgreSQL server installation.</p>
