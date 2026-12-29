@@ -611,7 +611,42 @@ you retry a message it already accepted.</p>
 <li><strong>Redis 7+</strong> shares receipts across HTTP hosts. Set <code>VELA_QUEUE_DRIVER=redis</code> and use the same <a href="#workers-on-different-hosts">namespace and queue</a> for every producer and worker. Run <code>./vela web queue:install APP</code> after upgrading. One <code>FCALL</code> enqueues the job and stores a receipt with its own expiration. The runtime needs <code>GET</code> and <code>SET</code> on the receipt keys and <code>ZCARD</code> on the ready set in addition to the queue's write permissions. The Redis call has a two-second deadline. If the reply is lost, return an error so the same interaction can be retried against the same queue.</li>
 <li><strong>SQS</strong> is unavailable for Slack actions. Standard queues have no send deduplication and the five-minute FIFO window is shorter than the receipt lifetime. Unsupported drivers and failed remote calls return errors without writing local jobs.</li>
 </ul>
-<p>The queue fake records attempts without storing receipts. <a href="https://github.com/xcrap/vela-web/blob/main/test_slack_actions.py">Loopback tests</a> cover verification, menu choices, replay, worker dispatch, SQLite rollback and remote errors. Set <code>VELA_TEST_REDIS_SERVER</code> to a TLS-enabled Redis executable to include the shared queue test. Workspace installation via OAuth and replies through response URLs are outside this helper.</p>
+<p>The queue fake records attempts without storing receipts. <a href="https://github.com/xcrap/vela-web/blob/main/test_slack_actions.py">Loopback tests</a> cover verification, menu choices, replay, worker dispatch, SQLite rollback and remote errors. Set <code>VELA_TEST_REDIS_SERVER</code> to a TLS-enabled Redis executable to include the shared queue test. Workspace installation via OAuth is outside this helper.</p>
+<h3 id="reply-to-a-slack-action" tabindex="-1"><a href="#reply-to-a-slack-action">Reply to a Slack action</a></h3>
+<p>For an immediate <a href="https://laravel.com/rust/docs/slack#replying-to-the-user">response to a verified click</a>, enable <code>VELA_SLACK_RESPONSES=1</code> in the production HTTP worker. The default is off. Call one of these helpers inside the signed callback, after checking the app, team, channel, action and user's permissions.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr class="header">
+<th scope="col">Call</th>
+<th scope="col">Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>slack.reply(a, m)</code></td>
+<td>Send a private message visible to the person who clicked</td>
+</tr>
+<tr class="even">
+<td><code>slack.update(a, m)</code></td>
+<td>Replace the original message, preserving its visibility</td>
+</tr>
+<tr class="odd">
+<td><code>slack.delete(a)</code></td>
+<td>Remove the original message</td>
+</tr>
+</tbody>
+</table></div>
+<p>Use <code>slack.message(text)</code> for plain text or add blocks with the same builders as an outgoing notification. For example, after the application has checked the interaction, it can privately direct a reviewer to their inbox.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> slack
+
+<span class="keyword">fn</span> <span class="call">reviewHint</span>(a: slack.Interaction) -&gt; Result {
+    m = slack.<span class="call">message</span>(<span class="string">&quot;Open your review inbox to see this invoice.&quot;</span>)
+    m = slack.<span class="call">section</span>(m, <span class="string">&quot;The invoice is in your review inbox.&quot;</span>)
+    <span class="keyword">return</span> slack.<span class="call">reply</span>(a, m)
+}</code></pre></div>
+<p>Return an empty HTTP 200 to Slack within three seconds even when sending a reply. Each helper checks that <code>a</code> still matches the active signed request. The worker accepts only <code>https://hooks.slack.com/actions/</code> URLs with the signed app or team ID, a numeric identifier and a token. It sends a verified HTTPS POST with a two-second deadline. It sends no bot token or browser credentials and follows no redirects. A 200 response containing <code>ok</code> confirms the submission. On an unconfirmed outcome, check delivery before retrying.</p>
+<p>The worker permits one network attempt per HTTP request. A new HTTP delivery can repeat that attempt. The <code>queueAction</code> receipts cover queued jobs only. Keep business effects idempotent and avoid long work in this callback. The <a href="https://docs.slack.dev/interactivity/handling-user-interaction/">Slack response URL</a> is a credential. Never log the incoming form or raw body. The helper keeps the destination out of <code>Interaction</code>, fakes, errors and queued jobs. Jobs cannot use these helpers for delayed replies.</p>
+<p>With <code>testing.fake("notification")?</code>, inspect <code>slack.reply</code>, <code>slack.update</code> or <code>slack.delete</code> using <code>testing.recorded</code>. The fake records the outgoing JSON and an empty target. In <code>VELA_ENV=testing</code>, actual requests require explicit opt-in, <code>VELA_SLACK_RESPONSE_TEST_PORT</code> and an absolute <code>VELA_SLACK_RESPONSE_TEST_CA</code> path. The destination is always TLS loopback on <code>127.0.0.1</code> in that mode. See the <a href="https://github.com/xcrap/vela-web/blob/main/test_slack_responses.py">response tests</a>.</p>
 <h3 id="telnyx-sms" tabindex="-1"><a href="#telnyx-sms">Telnyx SMS</a></h3>
 <p>With <code>VELA_SMS_PROVIDER=telnyx</code> the SMS worker posts JSON fields <code>from</code>, <code>to</code> and <code>text</code> to <code>https://api.telnyx.com/v2/messages</code>, or to <code>VELA_TELNYX_URL</code>. Set <code>VELA_TELNYX_API_KEY</code> in the worker environment only and <code>VELA_SMS_FROM</code> to the sending number in international form. Optional <code>VELA_TELNYX_PROFILE</code> adds a messaging profile ID. Configuration is checked before any item is claimed, and a recipient that is not an international number or equals the sender fails without a request. Only a 2xx reply carrying a Telnyx message ID marks an item <code>sent</code>. A 429 retries. Other 4xx replies fail, except 408 and 409. A 5xx reply, a 2xx reply without an ID or a lost connection after submission leaves the item <code>uncertain</code>, because a resubmission could deliver a second message. The key never appears in the outbox, the worker output or an error.</p>
 <p>TLS uses system trust or the <code>VELA_SMTP_CA</code>, <code>VELA_NOTIFY_CA</code>, <code>VELA_TELNYX_CA</code>, <code>VELA_RESEND_CA</code> and <code>VELA_POSTMARK_CA</code> PEM files. The HTTPS workers refuse redirects. An accepted submission confirms relay acceptance only. A timeout after submission or a crashed worker can leave an <code>uncertain</code> item. Reconcile with the provider before running <code>mail:retry APP ID --confirmed</code>. A confirmed rejection may retry automatically up to three attempts. Inspect <code>mail:list APP</code>, requeue a failed item with <code>mail:retry APP ID</code>, or submit a specific pending or failed email with <code>mail:send APP ID</code>.</p>
