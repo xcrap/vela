@@ -6,6 +6,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
 from native_case import NativeCase, VELA
+from adapter_watch import AdapterWatch
 
 
 class Link(NativeCase):
@@ -64,8 +65,6 @@ fn main() {
         out = self.run_cmd(VELA, "check", "main.vel", "--json", status=1)
         self.assertEqual(json.loads(out.stdout)["code"], "module_path")
 
-
-from adapter_watch import AdapterWatch
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

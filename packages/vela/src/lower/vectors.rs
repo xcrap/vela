@@ -10,6 +10,7 @@ impl Ctx<'_> {
         plan: u8,
         args: Args,
     ) -> Res<()> {
+        debug_assert!(args.is_empty() || matches!(args.exact(), Some([(false, _)])));
         let (ty, stride) = match plan {
             b'V' => (Ty::Vector, 8),
             b'S' | b'C' => (Ty::StringVector, 8),
