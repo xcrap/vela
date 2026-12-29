@@ -648,6 +648,51 @@ export VELA_DATABASE_URL='postgresql://dev@127.0.0.1:5432/notebook'
     <span class="keyword">return</span> orm.<span class="call">updateOrCreate</span>(db, <span class="string">&quot;aliases&quot;</span>, <span class="string">&quot;code&quot;</span>, code, <span class="string">&quot;{\&quot;label\&quot;:\&quot;revised\&quot;}&quot;</span>)
 }</code></pre></div>
 <p><code>firstOrCreate</code> leaves an existing match unchanged. <code>updateOrCreate</code> updates it and reloads the record. Both lock existing matches in a transaction and reject ambiguous matches. A failed insert, changed identity or missing lookup after an update rolls back that scope. A concurrent insert can still win the race for a missing key. The losing call returns a failure without retrying. Handle conflicts explicitly, especially when writing inside a larger transaction.</p>
+<h3 id="model-hooks-and-deleting-by-id" tabindex="-1"><a href="#model-hooks-and-deleting-by-id">Model hooks and deleting by ID</a></h3>
+<p>Use <a href="https://github.com/xcrap/vela-web/blob/main/starter/ormHooks.vel">ormHooks.vel</a> when a write should first pass through application code. A creating hook receives the proposed insert. An updating hook receives the locked row and the proposed changes. Each returns a JSON object containing the fields to write, or a failure to veto the write. A deleting hook receives the locked row. Return success to allow deletion.</p>
+<p>This example assumes an <code>articles</code> table with a unique primary key <code>id</code>, a <code>tenant</code> column, text columns <code>title</code> and <code>slug</code>, and an integer <code>locked</code> flag defaulting to zero.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> json
+<span class="keyword">import</span> orm
+<span class="keyword">import</span> ormHooks
+<span class="keyword">import</span> strings
+
+<span class="keyword">fn</span> <span class="call">publish</span>(database: string, tenant: string, title: string) -&gt; Result {
+    draft = <span class="string">&quot;{\&quot;title\&quot;:&quot;</span> + json.<span class="call">quote</span>(title) + <span class="string">&quot;}&quot;</span>
+    <span class="keyword">return</span> ormHooks.<span class="call">create</span>(database, <span class="string">&quot;articles&quot;</span>, draft, <span class="keyword">fn</span>[tenant](fields) {
+        name = json.<span class="call">getString</span>(fields, <span class="string">&quot;title&quot;</span>)?
+        <span class="keyword">return</span> <span class="call">success</span>(<span class="string">&quot;{\&quot;tenant\&quot;:&quot;</span> + json.<span class="call">quote</span>(tenant) + <span class="string">&quot;,\&quot;title\&quot;:&quot;</span> + json.<span class="call">quote</span>(name) +
+            <span class="string">&quot;,\&quot;slug\&quot;:&quot;</span> + json.<span class="call">quote</span>(strings.<span class="call">slug</span>(name)?) + <span class="string">&quot;}&quot;</span>)
+    })
+}
+
+<span class="keyword">fn</span> <span class="call">editable</span>(row: string) -&gt; Result {
+    <span class="keyword">if</span> json.<span class="call">get</span>(row, <span class="string">&quot;locked&quot;</span>)? != <span class="string">&quot;0&quot;</span> { <span class="keyword">return</span> <span class="call">failure</span>(<span class="string">&quot;Article is locked&quot;</span>) }
+    <span class="keyword">return</span> <span class="call">success</span>(<span class="string">&quot;&quot;</span>)
+}
+
+<span class="keyword">fn</span> <span class="call">rename</span>(database: string, tenant: string, id: string, title: string) -&gt; Result {
+    articles = orm.<span class="call">where</span>(orm.<span class="call">table</span>(database, <span class="string">&quot;articles&quot;</span>), <span class="string">&quot;tenant&quot;</span>, tenant)
+    changes = <span class="string">&quot;{\&quot;title\&quot;:&quot;</span> + json.<span class="call">quote</span>(title) + <span class="string">&quot;}&quot;</span>
+    <span class="keyword">return</span> ormHooks.<span class="call">update</span>(articles, id, changes, <span class="keyword">fn</span>[](row, fields) {
+        <span class="call">editable</span>(row)?
+        name = json.<span class="call">getString</span>(fields, <span class="string">&quot;title&quot;</span>)?
+        <span class="keyword">return</span> <span class="call">success</span>(<span class="string">&quot;{\&quot;title\&quot;:&quot;</span> + json.<span class="call">quote</span>(name) + <span class="string">&quot;,\&quot;slug\&quot;:&quot;</span> + json.<span class="call">quote</span>(strings.<span class="call">slug</span>(name)?) + <span class="string">&quot;}&quot;</span>)
+    })
+}
+
+<span class="keyword">fn</span> <span class="call">remove</span>(database: string, tenant: string, ids: string) -&gt; Result {
+    articles = orm.<span class="call">where</span>(orm.<span class="call">table</span>(database, <span class="string">&quot;articles&quot;</span>), <span class="string">&quot;tenant&quot;</span>, tenant)
+    <span class="keyword">return</span> ormHooks.<span class="call">destroyWith</span>(articles, ids, editable)
+}
+
+<span class="keyword">fn</span> <span class="call">prune</span>(database: string, tenant: string) -&gt; Result {
+    articles = orm.<span class="call">where</span>(orm.<span class="call">table</span>(database, <span class="string">&quot;articles&quot;</span>), <span class="string">&quot;tenant&quot;</span>, tenant)
+    <span class="keyword">return</span> ormHooks.<span class="call">deleteFirst</span>(orm.<span class="call">orderBy</span>(articles, <span class="string">&quot;id&quot;</span>, false), <span class="number">10</span>, editable)
+}</code></pre></div>
+<p>Derive <code>tenant</code> from the authorized caller. For writes by explicit ID pass an unordered, unpaged query. For a single key use <code>ormHooks.delete(articles, "42", editable)</code>. For several pass a JSON array such as <code>"[42,57]"</code> to <code>destroyWith</code>. Use <code>ormHooks.destroy(articles, ids)</code> to delete individually without a veto callback. A list accepts 1–100 distinct, nonempty text or signed integer keys and up to 64 KiB. The values <code>1</code> and <code>"1"</code> identify the same key. The query's filters and keys share the 128-binding limit.</p>
+<p>For a bounded selection, use <code>ormHooks.deleteFirst(ordered, limit, deleting)</code> or <code>ormHooks.updateFirst(ordered, limit, changes, updating)</code>. These calls require a filtered, explicitly ordered query with no pagination and a limit of 1–100. A locking read selects the batch before updates can change its order. Ties on a non-ID column use ascending ID. The example's <code>prune</code> attempts to delete at most ten articles and vetoes the whole batch if one is locked.</p>
+<p>The helpers return the affected count as text. Missing and out-of-scope records skip the hook and contribute zero. Updates cannot change the primary key. Deletion by ID list loads scoped matches in ID order with one locking read. Each update or delete reapplies the scope. A veto or failed write rolls back the whole call, including hook writes on the same connection. Inside an ORM transaction the helper uses a savepoint. Leave transaction control to the helper and defer external effects until commit.</p>
+<p>Hooks apply only to calls through this module. Direct ORM calls and asynchronous batches keep their existing behavior. Each successful model write participates in <a href="#model-events">observation</a> and <a href="#synchronize-models-after-commit">active search transactions</a>. To stage removals atomically, call <code>remove</code> inside <a href="#durable-search-outbox"><code>ormsearch.durable</code></a> on the same database and model. Keep the search transaction's ID and write limits in mind. The <a href="https://github.com/xcrap/vela-web/blob/main/test_orm_destroy.py">hook tests</a> cover vetoes, scoped deletion, rollback and outbox capture.</p>
 <h3 id="atomic-upserts" tabindex="-1"><a href="#atomic-upserts">Atomic upserts</a></h3>
 <p>Use <code>orm.upsert(db, table, rows, identity, changes)</code> for a single bound statement that inserts missing rows and updates only the listed columns on a matching identity. The example requires a composite unique index on <code>(area, code)</code>.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> orm
@@ -753,6 +798,25 @@ export VELA_DATABASE_URL='postgresql://dev@127.0.0.1:5432/notebook'
 }</code></pre></div>
 <p>Derive the scope from the authorized request. Keep it unordered and unpaged. Call outside a transaction. The last two arguments are the provider offset and limit. For a nonempty page, one bound SQL query checks the IDs and loads the requested columns. Deleted and out-of-scope rows disappear. The result is a ranked JSON array with current SQL values. It can be shorter than the provider page or empty. No hit metadata or provider total is returned.</p>
 <p>Use <code>ormsearch.keys(visible, "public_essays", words, 0, 20)?</code> for current IDs alone, or <code>ormsearch.first(visible, "public_essays", "id, title", words, 20)?</code> for the first visible model among the first 20 hits. A window with no visible match returns JSON <code>null</code> from <code>first</code>. Duplicate or malformed hit IDs and failed reads return errors. The lower-level <code>search</code> and <code>page</code> calls still return provider data directly. Keep separate indexes where even ranking or gaps between results could reveal sensitive information.</p>
+<h3 id="filter-sort-and-load-related-search-results" tabindex="-1"><a href="#filter-sort-and-load-related-search-results">Filter, sort and load related search results</a></h3>
+<p>Use <a href="https://github.com/xcrap/vela-web/blob/main/starter/ormSearchQuery.vel">ormSearchQuery.vel</a> for Meilisearch filters and sorting before pagination. Configure the index's filterable and sortable attributes first. Pass the corresponding comma-separated public field lists to <code>options</code> in application code. The primary key <code>id</code> is always allowed as a filter by the helper. Meilisearch still needs that attribute configured for filtering when you use it.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> orm
+<span class="keyword">import</span> ormSearchQuery
+
+<span class="keyword">fn</span> <span class="call">findEssays</span>(database: string, author: string, words: string, offset: u64) -&gt; Result {
+    essays = orm.<span class="call">where</span>(orm.<span class="call">table</span>(database, <span class="string">&quot;essays&quot;</span>), <span class="string">&quot;state&quot;</span>, <span class="string">&quot;ready&quot;</span>)
+    visible = orm.<span class="call">where</span>(essays, <span class="string">&quot;author_id&quot;</span>, author)
+    options = ormSearchQuery.<span class="call">options</span>(<span class="string">&quot;topic, year&quot;</span>, <span class="string">&quot;year, id&quot;</span>)
+    options = ormSearchQuery.<span class="call">whereIn</span>(options, <span class="string">&quot;topic&quot;</span>, <span class="string">&quot;[\&quot;design\&quot;,\&quot;science\&quot;]&quot;</span>)
+    options = ormSearchQuery.<span class="call">whereInteger</span>(options, <span class="string">&quot;year&quot;</span>, <span class="string">&quot;&gt;=&quot;</span>, <span class="call">i64</span>(<span class="number">2020</span>))
+    options = ormSearchQuery.<span class="call">orderBy</span>(options, <span class="string">&quot;year&quot;</span>, true)
+    options = ormSearchQuery.<span class="call">orderBy</span>(options, <span class="string">&quot;id&quot;</span>, false)
+    notes = orm.<span class="call">matching</span>(orm.<span class="call">children</span>(<span class="string">&quot;notes&quot;</span>, <span class="string">&quot;essay_id&quot;</span>), <span class="string">&quot;approved&quot;</span>, <span class="string">&quot;1&quot;</span>)
+    <span class="keyword">return</span> ormSearchQuery.<span class="call">eager</span>(visible, <span class="string">&quot;public_essays&quot;</span>, <span class="string">&quot;id, title&quot;</span>, words, options,
+        offset, <span class="number">20</span>, orm.<span class="call">columns</span>(notes, <span class="string">&quot;body&quot;</span>))
+}</code></pre></div>
+<p>For just the parent records call <code>ormSearchQuery.models(visible, "public_essays", "id, title", words, options, offset, 20)</code>. Both calls request only IDs from Meilisearch, then load current SQL values in rank order using the caller's visibility scope. Keep every authorization condition in that scope. The helper applies relation conditions separately. Here the approved notes for all visible essays take one additional query. Include any local foreign key required by an owner relation in the parent projection.</p>
+<p>Combine up to 16 filters with AND and up to eight distinct sort fields in priority order. Pass <code>true</code> to <code>orderBy</code> for descending order. Use <code>whereText</code> and <code>whereBoolean</code> with <code>=</code> or <code>!=</code>. Signed <code>whereInteger</code> also accepts <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code> and <code>&gt;=</code>. Use <code>whereIn</code> or <code>whereNotIn</code> with a JSON array of 1–100 strings or signed integers. Text literals accept 1–512 bytes and exclude quotes, backslashes and control characters. Keep the encoded clauses within 64 KiB. Invalid options and other providers fail before a request. See the <a href="https://github.com/xcrap/vela-web/blob/main/test_orm_search_query.py">loopback tests</a> for the request body and query counts.</p>
 <h3 id="synchronize-models-after-commit" tabindex="-1"><a href="#synchronize-models-after-commit">Synchronize models after commit</a></h3>
 <p>Use <code>ormsearch.transaction</code> around a write to one searchable model. Give it an unordered, unpaged query describing which rows may be public, an application-owned index and a list of public columns including <code>id</code>. Authorize the write separately. The visibility query controls what reaches search.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> orm
@@ -807,7 +871,7 @@ export VELA_DATABASE_URL='postgresql://dev@127.0.0.1:5432/notebook'
 </ul>
 <p>The <a href="https://github.com/xcrap/vela-web/blob/main/test_orm_search_outbox.py">outbox tests</a> use separate writer and worker processes, SQLite, a test clock and a loopback search service.</p>
 <h3 id="repair-and-backfill-the-search-index" tabindex="-1"><a href="#repair-and-backfill-the-search-index">Repair and backfill the search index</a></h3>
-<p>After <a href="#durable-search-outbox">installing the outbox</a>, call <code>ormsearch.enqueueAll(visible(db), "public_essays", "id, title", 50)?</code> outside a transaction to import existing visible rows. It returns the number of pages staged as text. Each page of 1–100 rows commits independently. The scan stops at the initial maximum ID. Use nonnegative integer IDs of at most 16 digits. Rerun after interruption to refresh earlier entries and pick up later rows. A backfill cannot discover rows already deleted or hidden.</p>
+<p>After <a href="#durable-search-outbox">installing the outbox</a>, call <code>ormsearch.enqueueAll(visible(db), "public_essays", "id, title", 50)?</code> outside a transaction to import existing visible rows. It returns the number of pages staged as text. The backfill reads only IDs. Each page of 1–100 rows commits independently. The scan stops at the initial maximum ID. Use nonnegative integer IDs of at most 16 digits. Rerun after interruption to refresh earlier entries and pick up later rows. A backfill cannot discover rows already deleted or hidden.</p>
 <p>For a bulk write, save the affected IDs before the change. Inside the same ORM transaction, use <code>ormsearch.enqueueMany(visible(db), "public_essays", "id, title", ids)?</code>. The whole list stages in one savepoint and returns the number of keys as text. Pass a JSON array of 1–100 distinct document IDs. Strings follow the index naming rules. Unsigned decimal numbers can have up to 16 digits. The values <code>1</code> and <code>"1"</code> identify the same document. Include keys that should be removed.</p>
 <p>For an <a href="#atomic-model-batches">atomic model batch</a>, append the same repairs before submitting the ticket. This example assumes the caller has authorized every ID for withdrawal.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> db
@@ -993,6 +1057,33 @@ export VELA_TURBOPUFFER_INDEX_PREFIX=public_</code></pre></div>
     <span class="keyword">return</span> web.<span class="call">data</span>(<span class="number">200</span>, article.row)
 }</code></pre></div>
 <p>Pass the route value from <code>router.param</code> and choose the lookup column in application code. The <code>id</code> binding accepts positive signed 64-bit decimal IDs without leading zeros. Other columns accept nonempty strings such as a unique slug. The helper keeps the query&#39;s scopes. Missing or invalid values yield status 404 and query failures yield 500. The controller returns the response through middleware.</p>
+<h3 id="bind-a-parent-and-child-before-a-route-handler" tabindex="-1"><a href="#bind-a-parent-and-child-before-a-route-handler">Bind a parent and child before a route handler</a></h3>
+<p><a href="https://github.com/xcrap/vela-web/blob/main/starter/routeModels.vel">routeModels.vel</a> resolves a route parameter inside an application-supplied ORM query. A checked callback receives the matching row only after the lookup succeeds. Use <code>routeModels.bind(action, query, routeModels.Key("writer", "id"), handler)</code> for a single model. The handler takes a <code>routes.Action</code> and the row as JSON, and returns a <code>web.Response</code>.</p>
+<p>For a nested route, pass both authorized scopes and the foreign key on the child. In this example the route is <code>/writers/{writer}/essays/{essay}</code>. The parameter <code>writer</code> contains a public handle. The helper uses the matched writer's stored <code>id</code> to constrain <code>essays.writer_id</code>. Different writers may have the same essay slug.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> json
+<span class="keyword">import</span> orm
+<span class="keyword">import</span> routeModels
+<span class="keyword">import</span> routes
+<span class="keyword">import</span> web
+
+<span class="keyword">fn</span> <span class="call">show</span>(action: routes.Action, writer: string, essay: string) -&gt; web.Response {
+    title = json.<span class="call">raw</span>(essay, <span class="string">&quot;title&quot;</span>)
+    <span class="keyword">if</span> !title.ok { <span class="keyword">return</span> web.<span class="call">error</span>(<span class="number">500</span>, <span class="string">&quot;Missing title&quot;</span>) }
+    <span class="keyword">return</span> web.<span class="call">data</span>(<span class="number">200</span>, <span class="string">&quot;{\&quot;title\&quot;:&quot;</span> + title.value + <span class="string">&quot;}&quot;</span>)
+}
+
+<span class="keyword">fn</span> <span class="call">article</span>(action: routes.Action) -&gt; web.Response {
+    writers = orm.<span class="call">where</span>(orm.<span class="call">table</span>(action.database, <span class="string">&quot;writers&quot;</span>), <span class="string">&quot;public&quot;</span>, <span class="string">&quot;1&quot;</span>)
+    essays = orm.<span class="call">where</span>(orm.<span class="call">table</span>(action.database, <span class="string">&quot;essays&quot;</span>), <span class="string">&quot;published&quot;</span>, <span class="string">&quot;1&quot;</span>)
+    <span class="keyword">return</span> routeModels.<span class="call">nested</span>(action, writers, routeModels.<span class="call">Key</span>(<span class="string">&quot;writer&quot;</span>, <span class="string">&quot;handle&quot;</span>),
+        essays, routeModels.<span class="call">Key</span>(<span class="string">&quot;essay&quot;</span>, <span class="string">&quot;slug&quot;</span>), <span class="string">&quot;writer_id&quot;</span>, show)
+}
+
+<span class="keyword">fn</span> <span class="call">register</span>(group: routes.Group) -&gt; routes.Group {
+    <span class="keyword">return</span> routes.<span class="call">get</span>(group, <span class="string">&quot;/writers/{writer}/essays/{essay}&quot;</span>, article)
+}</code></pre></div>
+<p>Choose the parameter and column names in application code. Use unordered, unpaged queries on the action's database. Require each lookup key to be unique within its scope. The helper loads complete rows for the callback. Return only permitted fields. Authorize the request before binding and repeat ownership checks on any subsequent write.</p>
+<p>A missing or malformed parameter on a matched action returns 400. A noncanonical numeric <code>id</code>, a missing model or a record outside the scope returns 404. Ambiguous custom keys, query failures and incompatible scopes return 500. No handler runs on a binding failure. A rejected parent stops before the child query. The <a href="https://github.com/xcrap/vela-web/blob/main/test_route_models.py">loopback tests</a> check these cases and continued service after an error.</p>
 <h2 id="transactions-and-workers" tabindex="-1"><a href="#transactions-and-workers">Transactions and workers</a></h2>
 <p>Each worker reuses one ORM connection. Switching databases closes the previous session and is disallowed during a transaction or while committed model events are waiting. The first call of the next request checks a reused server connection. Writes are never automatically replayed. A failed commit may leave the result unknown, so reconcile the data before retrying.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> orm
@@ -1287,6 +1378,55 @@ export VELA_TURBOPUFFER_INDEX_PREFIX=public_</code></pre></div>
 }</code></pre></div>
 <p><code>Options</code> sets the result limit (1–100), candidate budget (limit through 999), and inclusive minimum cosine similarity (−1 to 1). One SQL query skips null embeddings and requests one extra row to detect overflow. Vela ranks the full filtered set by exact cosine similarity, breaking ties by ascending <code>id</code>. Each hit contains <code>score</code> and a <code>row</code> with only the requested fields. Exceeding the budget, preordering or paging the query, or encountering malformed, zero or mismatched vectors returns an error. Use nonzero finite vectors of 1–4096 numbers. See the <a href="https://github.com/xcrap/vela-web/blob/main/test_orm_vector.py">four-driver tests</a>.</p>
 
+<h3 id="refresh-embeddings-after-commit" tabindex="-1"><a href="#refresh-embeddings-after-commit">Refresh embeddings after commit</a></h3>
+<p>Use <a href="https://github.com/xcrap/vela-web/blob/main/starter/ormSemantic.vel">ormSemantic</a> to maintain a nullable text column containing a JSON vector. Install the <a href="#durable-search-outbox">search outbox</a> once on the same persistent database. A profile identifies the model version, the approved text fields in order, the vector column and the required dimensions.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> orm
+<span class="keyword">import</span> ormSemantic
+<span class="keyword">import</span> ormVector
+
+<span class="keyword">fn</span> <span class="call">published</span>(database: string) -&gt; orm.Query {
+    <span class="keyword">return</span> orm.<span class="call">where</span>(orm.<span class="call">table</span>(database, <span class="string">&quot;passages&quot;</span>), <span class="string">&quot;state&quot;</span>, <span class="string">&quot;ready&quot;</span>)
+}
+
+<span class="keyword">fn</span> <span class="call">profile</span>() -&gt; ormSemantic.Index {
+    <span class="keyword">return</span> ormSemantic.<span class="call">Index</span>(<span class="string">&quot;passages_v1&quot;</span>, <span class="string">&quot;title, body&quot;</span>, <span class="string">&quot;embedding&quot;</span>, <span class="number">384</span>)
+}
+
+<span class="keyword">fn</span> <span class="call">rename</span>(database: string, id: string, fields: string) -&gt; Result {
+    <span class="keyword">return</span> ormSemantic.<span class="call">durable</span>(<span class="call">published</span>(database), <span class="call">profile</span>(), <span class="keyword">fn</span>[id, fields](db) {
+        <span class="keyword">return</span> orm.<span class="call">update</span>(orm.<span class="call">where</span>(<span class="call">published</span>(db), <span class="string">&quot;id&quot;</span>, id), fields)
+    })
+}
+
+<span class="keyword">fn</span> <span class="call">refresh</span>(database: string, embed: scoped <span class="keyword">fn</span>(string) -&gt; Result) -&gt; Result {
+    result = ormSemantic.<span class="call">drain</span>(<span class="call">published</span>(database), <span class="call">profile</span>(), <span class="number">10</span>, embed)?
+    <span class="keyword">if</span> result.failed != <span class="number">0</span> { <span class="keyword">return</span> <span class="call">failure</span>(<span class="string">&quot;Embedding delivery failed&quot;</span>) }
+    <span class="keyword">return</span> <span class="call">success</span>(<span class="call">text</span>(result.succeeded))
+}
+
+<span class="keyword">fn</span> <span class="call">find</span>(database: string, words: string, embed: scoped <span class="keyword">fn</span>(string) -&gt; Result) -&gt; Result {
+    <span class="keyword">return</span> ormSemantic.<span class="call">nearest</span>(<span class="call">published</span>(database), <span class="call">profile</span>(), words, <span class="string">&quot;id, title&quot;</span>,
+        ormVector.<span class="call">Options</span>(<span class="number">10</span>, <span class="number">200</span>, <span class="number">0</span>.<span class="number">4</span>), embed)
+}</code></pre></div>
+<p>Authorize edits and construct the allowed fields in application code. The writer commits the change and key together, with the same single-model limits as <code>ormsearch.durable</code>. Rollback discards both. Embeddings stay in SQL. The queue contains no document text or vectors.</p>
+<p>For a <a href="#combine-keyword-and-vector-rankings">hybrid index</a>, replace the writer's <code>ormSemantic.durable(published(database), profile(), work)</code> with <code>ormSemantic.withKeywords(published(database), profile(), "public_passages", "id, title", work)</code>. Both destinations capture the same keys, including generated IDs. A veto, failed enqueue or rollback discards the change and both deliveries together. Exclude the vector column from the keyword fields. Run the <a href="#durable-search-outbox">keyword worker</a> and the embedding worker separately. They retry independently and may finish at different times.</p>
+<p>Run <code>refresh</code> from a recurring worker after settling pending database futures. The callback must leave no open transactions or pending futures. Supply an application callback that returns a JSON array from a local model or a configured embedding service. Use compatible document and query encoders. The worker trims each listed text field, skips nulls and blanks, then joins the rest with blank lines. Empty input clears the vector without calling the encoder. Hidden or deleted rows are skipped. A failed or invalid response keeps the previous vector. The worker checks the input, visibility, revision and lease again under a lock before saving. Keep each callback within the 30-second lease. The caller bears any provider costs, including retries.</p>
+<p>Backfill existing visible rows with <code>ormSemantic.enqueueAll(scope, profile(), 50)?</code>. For bulk changes use <code>ormSemantic.enqueueMany(scope, profile(), ids)?</code> with the same key and page limits as <a href="#repair-and-backfill-the-search-index">keyword repairs</a>. The keyword and vector queues are independent. Inspect IDs after ten failed attempts with <code>ormSemantic.parked(scope, profile(), 100)?</code> and requeue them after fixing the cause.</p>
+<p>Keep one embedding model per column. A new profile name separates queued work. For a live migration, use a fresh name <strong>and</strong> column, backfill, switch readers and retire the old worker. Never mix models in one column, even when their dimensions agree. The <a href="https://github.com/xcrap/vela-web/blob/main/test_orm_semantic.py">worker tests</a> exercise rollback, concurrent edits, retries, missing storage and blank text with synthetic encoders.</p>
+<h3 id="combine-keyword-and-vector-rankings" tabindex="-1"><a href="#combine-keyword-and-vector-rankings">Combine keyword and vector rankings</a></h3>
+<p><a href="https://laravel.com/rust/docs/search/sections/5-semantic-search.md#hybrid-search">Hybrid search</a> combines exact matches with matches by meaning. Pass a nonblank phrase and its vector from the same model used for the stored embeddings. The following example makes no network requests.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> orm
+<span class="keyword">import</span> ormHybrid
+
+<span class="keyword">fn</span> <span class="call">related</span>(database: string, tenant: string, words: string, vector: string, offset: u64) -&gt; Result {
+    scope = orm.<span class="call">where</span>(orm.<span class="call">table</span>(database, <span class="string">&quot;passages&quot;</span>), <span class="string">&quot;tenant&quot;</span>, tenant)
+    settings = ormHybrid.<span class="call">options</span>(<span class="number">50</span>, <span class="number">200</span>)
+    settings.semanticWeight = <span class="number">2</span>.<span class="number">0</span>
+    <span class="keyword">return</span> ormHybrid.<span class="call">local</span>(scope, <span class="string">&quot;title&quot;</span>, words, <span class="string">&quot;embedding&quot;</span>, vector, <span class="string">&quot;id, title&quot;</span>, settings, offset, <span class="number">10</span>)
+}</code></pre></div>
+<p>Use a trusted tenant and an unordered, unpaged visibility scope. <code>local</code> uses literal substring matches in ascending ID order. For an external text index use <code>ormHybrid.page(scope, "public_passages", words, "embedding", vector, "id, title", settings, offset, 10)?</code>. It rechecks the provider's hits in SQL. Both paths apply the scope again when loading the final projection. Include <code>id</code> and omit the embedding column.</p>
+<p><code>options(50, 200)</code> takes the top 50 from each ranking and scans at most 200 stored vectors. Use a fixed window of 1–100 per source and a candidate budget from the window size through 999. The default <code>minimum</code> of 0.4 filters the vector side only. Both weights default to 1.0 and accept positive values up to 1,000,000.</p>
+<p>Each ranking adds its weight divided by 60 plus the one-based rank, using <code>weight / (60 + rank)</code>. A matching ID appears once. Ties keep keyword order followed by vector order. Pagination happens after the merge. Use a zero-based offset below 200 and a limit of 1–100. The result is a JSON array of current SQL rows. A failed query, invalid vector or over-budget scan fails the search. The <a href="https://github.com/xcrap/vela-web/blob/main/test_orm_hybrid.py">hybrid tests</a> use a loopback index and synthetic vectors.</p>
 <nav class="turn" aria-label="Adjacent guides"><a href="cors.html">← Cross-origin requests</a><a href="auth.html">Accounts and sessions →</a></nav></main>
 <aside><p>On this page</p><a href="#choose-a-connection">Choose a connection</a>
 <a href="#database-futures">Database futures</a>
