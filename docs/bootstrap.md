@@ -29,7 +29,7 @@ After a successful bootstrap you can edit the bodies of the Vela compiler module
 
 The [rebuild script](../packages/vela/bootstrap/cycle.py) starts from the verified stage 2 and links the new objects with the cached Rust host. That compiler rebuilds the modules again. All three compilers must agree on the assembly for every module and the reference programs. Only then does the script replace `.build/vela-rebuilt`. It leaves the seed and both installed stages alone.
 
-The script checks hashes of the starting compiler, host objects and host inputs before and after the cycle. Run `./vela bootstrap` again if the cache is missing or stale, or to check a change against the independent seed. The cycle still uses Python, the platform assembler and linker through `cc`, and GNU binutils on Linux. A clean checkout still needs Rust.
+A lock prevents a concurrent bootstrap from replacing the host during a rebuild. The script checks hashes of the starting compiler, host objects and host inputs before and after the cycle. Run `./vela bootstrap` again if the cache is missing or stale, or to check a change against the independent seed. The cycle still uses Python, the platform assembler and linker through `cc`, and GNU binutils on Linux. A clean checkout still needs Rust.
 
 ## What runs in Vela
 
@@ -104,7 +104,7 @@ The main compiler still performs the full checking pass for `check`, including c
 
 Each project load remembers completed imports from its own root. Unfinished imports still go through canonical path resolution for cycle and alias diagnostics. Nested blocks keep one binding table and discard only names declared inside the block. The ownership checks still reject moving an outer buffer from a nested block.
 
-The bootstrap assembles independent modules in groups of up to four and verifies the same files that were linked. On macOS, the seven C runtime variants build in separate processes. The launcher waits for every variant before linking and publishes a driver only on success.
+The bootstrap assembles independent modules in groups of up to four and verifies the same files that were linked. On macOS, the four C runtime variants build in separate processes. The launcher waits for every variant before linking and publishes a driver only on success.
 
 ## How to change the parser
 
@@ -134,7 +134,7 @@ The runtime has its own test. Inspect the objects and imports of an ordinary hos
 | Area | Next independent change | Reference to keep |
 | --- | --- | --- |
 | [Expression types](../packages/vela/src/lower/expr_walk.rs) | Extend checked calls to callback arguments, mutable buffers and native adapters. | Keep the first error in evaluation order and the seed's messages. |
-| [Statements](../packages/vela/src/lower/statements.rs) | Choose bindings, moves and buffer writes from the tree in Vela. | Compare every diagnostic with the Rust seed. |
+| [Statements](../packages/vela/src/lower/statements.rs) | Move allocation constructors and remaining assignment diagnostics into Vela. | Compare every diagnostic with the Rust seed. |
 | [Lowering](../packages/vela/src/lower/) | Track borrows and moves across control-flow joins and move cleanup instruction emission into Vela. | Retain move, borrow and cleanup checks on each exit. |
 | [Optimization](../packages/vela/src/opt/) | Move another bounded loop transformation into Vela, keeping a scalar fallback. | Compare against the unoptimized program and the C reference. |
 | [JSON](../packages/vela-json/) | Move decoded string escape handling into a checked byte writer. | Compare valid UTF-8, surrogate pairs, invalid input and short output buffers. |
