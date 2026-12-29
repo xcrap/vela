@@ -39,6 +39,14 @@ case "${1-}" in
         for suite in http client client_ops transfer server direct_ops content websocket ws_ops modern concurrent_ops interop host_client host_server https_proxy certificate_paths p384_sign cert_fetch ocsp early_data; do
             python3 "$root/packages/vela-http/tests/$suite.py"
         done
+        # These wait for timeouts more than they compute, so run a few together.
+        security="security_supervisor security_tls_protocol security_slow_clients security_certificates security_quic_admission security_rsa security_h2_server security_clients security_crypto"
+        if python3 -c "import aioquic" >/dev/null 2>&1; then
+            security="$security hostile security_h3_streams security_quic_core"
+        else
+            echo "skipped: hostile, security_h3_streams, security_quic_core need aioquic"
+        fi
+        printf '%s\n' $security | xargs -P 3 -I % python3 "$root/packages/vela-http/tests/%.py"
         python3 "$root/packages/vela-http/tests/static_api.py"
         python3 "$root/packages/vela-web/concurrent/test_cli.py"
         python3 "$root/packages/vela-web/native/test_http.py"
