@@ -10,13 +10,11 @@ entry _start
     mov x10, sp
     str x10, [x9, :lo12:.Linitial_stack]
     bl vx_linux_entry
-    b vx_host_exit
+    b exit
 
 // The shared allocation and trap reporters call write and exit.
 entry write
     b vx_host_write
-entry exit
-    b vx_host_exit
 
 // GNU ld puts .text.exit before the entire application. Keep short
 // conditional branches from the managed helpers within their own group.
@@ -35,7 +33,7 @@ entry vx_fail
     mov x2, #1
     bl .Lfile_write_all
     mov x0, #1
-    b vx_host_exit
+    b exit
 
 // argv[argc] is followed by the initial environment vector. Do not read
 // past the terminator of a short variable. Missing or invalid HOME is "".
@@ -75,12 +73,6 @@ entry vx_home
 
 entry vx_ext_monotonicClock
     b vx_host_osTime
-
-// A program that creates net workers selects the native net runtime.
-// Outside those worker processes the public worker ID is always zero.
-entry vx_net_worker_id
-    mov x0, #0
-    ret
 
 // Rows are one count followed by stable, zeroed three-word vector headers.
 entry vx_rows_new

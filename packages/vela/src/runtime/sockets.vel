@@ -1,6 +1,7 @@
 // Managed Linux sockets. Each exclusive owner has a 40-byte record.
 // Bytes 0..4 hold the descriptor, byte 4 the state, byte 5 the local
-// address family, and bytes 8..36 the latest peer's sockaddr.
+// address family, bytes 8..36 the latest peer's sockaddr, and bytes
+// 36..40 a worker PID (zero once joined). A dispatched job has no fd.
 import net
 
 extern fn osSocket(domain: u64, kind: u64, protocol: u64) -> u64
@@ -19,6 +20,16 @@ extern fn osSendTo(fd: u64, data: u8[], count: u64, peer: u8[]) -> u64
 extern fn socketReceive(fd: u64, mut data: u8[], start: u64, count: u64, mut peer: u8[]) -> u64
 extern fn socketSend(fd: u64, data: u8[], start: u64, count: u64) -> u64
 extern fn socketThreshold(fd: u64, option: u64, value: u64) -> u64
+extern fn osSocketPair(mut pair: u8[]) -> u64
+extern fn osFork() -> u64
+extern fn osPid() -> u64
+extern fn osParent() -> u64
+extern fn osParentSignal(option: u64, signal: u64, a: u64, b: u64, c: u64) -> u64
+extern fn osExit(code: u64)
+extern fn workerCount() -> u64
+extern fn workerTake(mut s: u8[])
+extern fn workerPoll(pid: u64, mut status: u8[]) -> u64
+extern fn workerStop(pid: u64)
 
 fn socketError(code: u64) -> string {
     n = 0 - code
@@ -26,6 +37,7 @@ fn socketError(code: u64) -> string {
     if n == 1 { return "Operation not permitted" }
     if n == 4 { return "Interrupted system call" }
     if n == 9 { return "Bad file descriptor" }
+    if n == 10 { return "No child processes" }
     if n == 12 { return "Cannot allocate memory" }
     if n == 13 { return "Permission denied" }
     if n == 22 { return "Invalid argument" }
@@ -69,14 +81,93 @@ fn socketStore(mut data: u8[], pos: u64, value: u64) {
     for i in 0..4 { data[pos + i] = (value >> (i * 8)) & 255 }
 }
 
+fn socketWorker(s: u8[]) -> u64 {
+    return socketWord(view(s, 36, 4))
+}
+
 fn socketStop(mut s: u8[]) {
     if s[4] != 0 && s[4] != 5 { osClose(socketWord(s)) }
+    pid = socketWorker(s)
+    if pid != 0 { workerStop(pid) }
     for i in 0..s.len { s[i] = 0 }
 }
 
 fn socketCancel(mut s: u8[]) {
     socketStop(mut s)
     s[4] = 5
+}
+
+// A channel borrows a new local stream. Dispatch instead transfers a
+// connected descriptor and leaves only a joinable job in the parent.
+fn socketStart(mut s: u8[], handler: fn(mut u8[]), transfer: bool) -> Result<u64> {
+    if socketWorker(s) != 0 || (transfer && s[4] != 3) || (!transfer && s[4] != 0) {
+        return failure(socketState(s))
+    }
+    if net.workerId() != 0 { return failure("nested worker") }
+    if workerCount() >= 16 { return failure("worker limit") }
+    pair = bytes(8)
+    if !transfer {
+        code = osSocketPair(mut pair)
+        if code != 0 { return failure(socketError(code)) }
+    }
+    parent = osPid()
+    pid = osFork()
+    if pid > 0x7fffffff {
+        if !transfer {
+            osClose(socketWord(pair))
+            osClose(socketWord(view(pair, 4, 4)))
+        }
+        return failure(socketError(pid))
+    }
+    if pid == 0 {
+        // Cover abrupt parent death, including the gap before prctl.
+        if osParentSignal(1, 9, 0, 0, 0) != 0 || osParent() != parent { osExit(1) }
+        workerTake(mut s)
+        if !transfer {
+            osClose(socketWord(pair))
+            socketStore(mut s, 0, socketWord(view(pair, 4, 4)))
+            s[4] = 3
+            s[5] = 1
+        }
+        handler(mut s)
+        socketStop(mut s)
+        osExit(0)
+    }
+    if transfer {
+        socketStop(mut s)
+    } else {
+        osClose(socketWord(view(pair, 4, 4)))
+        socketStore(mut s, 0, socketWord(pair))
+        s[4] = 3
+        s[5] = 1
+    }
+    socketStore(mut s, 36, pid)
+    return success(1)
+}
+
+// Always poll once, even at the deadline. A completed channel remains
+// readable after join. A timed-out job still owns its slot and child.
+fn socketJoin(mut s: u8[], deadline: u64) -> Result<u64> {
+    pid = socketWorker(s)
+    if pid == 0 { return failure(socketState(s)) }
+    status = bytes(4)
+    ignored = bytes(8)
+    socketStore(mut ignored, 0, 0xffffffff)
+    delay = bytes(16)
+    while true {
+        code = workerPoll(pid, mut status)
+        if code == pid {
+            socketStore(mut s, 36, 0)
+            if status[0] != 0 { return failure("worker terminated by signal") }
+            return success(status[1])
+        }
+        if code != 0 && code != 0 - 4 { return failure(socketError(code)) }
+        if net.now() >= deadline { return failure("timeout") }
+        // ppoll ignores negative descriptors and mutates its timeout.
+        socketStore(mut delay, 8, 1000000)
+        osPoll(mut ignored, mut delay)
+    }
+    return failure("timeout")
 }
 
 // Numeric IPs only. Match inet_pton's four decimal components, optional
@@ -232,6 +323,7 @@ fn socketPeerPort(s: u8[]) -> Result<u64> {
 
 fn socketPort(s: u8[]) -> Result<u64> {
     if s[4] == 0 || s[4] == 5 { return failure(socketState(s)) }
+    if s[5] == 1 { return failure("no peer address") }
     address = bytes(28)
     code = osLocal(socketWord(s), mut address)
     if code != 0 { return failure(socketError(code)) }
@@ -241,7 +333,7 @@ fn socketPort(s: u8[]) -> Result<u64> {
 // State 0 is an unused owner, 1 a listener, 2 a pending connect, 3 a
 // connected stream, 4 a datagram socket, 5 a cancelled owner.
 fn socketOpen(mut s: u8[], host: string, port: u64, kind: u64, reuse: bool) -> Result<u64> {
-    if s[4] != 0 { return failure(socketState(s)) }
+    if s[4] != 0 || socketWorker(s) != 0 { return failure(socketState(s)) }
     address = bytes(28)
     length = socketAddress(host, port, mut address)
     if length == 0 { return failure("expected a numeric IP and port 0..65535") }
@@ -293,7 +385,7 @@ fn socketConnect(mut s: u8[], host: string, port: u64) -> Result<u64> {
 
 fn socketAccept(mut s: u8[], mut peer: u8[]) -> Result<u64> {
     if s[4] != 1 { return failure(socketState(s)) }
-    if peer[4] != 0 { return failure(socketState(peer)) }
+    if peer[4] != 0 || socketWorker(peer) != 0 { return failure(socketState(peer)) }
     address = bytes(28)
     fd = osAccept(socketWord(s), 0x80800)
     if fd > 0x7fffffff { return failure(socketError(fd)) }

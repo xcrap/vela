@@ -139,12 +139,13 @@ class ManagedSockets(unittest.TestCase):
                 self.assertEqual(p.returncode, 0, err)
                 self.assertEqual(out, "expected a numeric IP and port 0..65535\ncancelled\nprivate\n")
 
-    def test_worker_stays_on_native_path(self):
-        source = ROOT / "examples/net/workers.vel"
-        p = subprocess.run([VELA, "build", source, "--no-foreign", "-o", self.base / "workers"],
+    def test_reactor_stays_on_native_path(self):
+        source = self.base / "reactor.vel"
+        source.write_text("import net\nfn main() { q = net.reactor()\nprint(net.id(q)) }\n")
+        p = subprocess.run([VELA, "build", source, "--no-foreign", "-o", self.base / "reactor"],
                            text=True, capture_output=True, timeout=30)
         self.assertNotEqual(p.returncode, 0)
-        self.assertIn("vx_net_spawn", p.stderr)
+        self.assertIn("vx_net_reactor", p.stderr)
 
 
 if __name__ == "__main__":
