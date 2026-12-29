@@ -1,21 +1,23 @@
 # Building the Vela compiler with Vela
 
-The seed uses Rust and an assembly scanner. It compiles 38 Vela modules that handle work from scanning source text to writing ARM64 instructions. We link these modules with a Rust host to make **stage 1**. Stage 1 recompiles the same Vela sources for **stage 2**. Both stages use the same host library. This tests whether the Vela modules reproduce themselves while work continues on replacing the host.
+Linux has a [self-hosted compiler](../packages/vela/bootstrap/core/compiler.vel) for the subset used by hosted HTTP applications. Its package loader, parser, type and ownership checks, ARM64 code generator, assembler and ELF writer run in Vela. The runtime includes ARM64 assembly for startup, allocation, values and Linux system calls. Use a Linux ARM64 host, or Linux x86-64 with `qemu-aarch64`.
+
+The general compiler follows a separate bootstrap path. It starts with Rust and an assembly scanner, then builds 38 Vela modules that share a Rust host in stages 1 and 2. That path remains available for full-language diagnostics, the optimizer and other targets.
 
 ## Rebuild the small compiler
 
-Linux also has a [self-compiling subset](../packages/vela/bootstrap/core/compiler.vel) with a separate [ARM64 kernel interface](../packages/vela/bootstrap/core/kernel.s). Use an ARM64 host or an x86-64 Linux host with `qemu-aarch64`. From the workspace root, prepare the [assembler and ELF linker](linux.md#assemble-and-link-in-vela) and use the full seed once.
-
 ```sh
-./vela bootstrap-link
-packages/vela/bootstrap/core/build.sh seed
-packages/vela/bootstrap/core/build.sh rebuild
-python3 -B packages/vela/bootstrap/core/test.py
+./vela bootstrap-core
+./vela build packages/vela-http/examples/server.vel -o .build/server
+./vela build packages/vela-http/examples/client.vel --self-hosted -o .build/client
+python3 -B packages/vela/bootstrap/core/selfhost_test.py
 ```
 
-The `rebuild` command starts with the installed `.build/vela-core` and `.build/vela-core-link`. Each generation compiles the next compiler and the [same Vela assembler and linker sources](../packages/vela/native/main.vel) used by the hosted driver. After building an updated pair, the script compares three successive generations of assembly and executable bytes for both tools. Only a successful comparison replaces the installed pair. Shell utilities manage files and compare results. The compiler and linker run without a Rust host, C compiler or system assembler. Keep both starting binaries for the next cycle. Creating them from a clean checkout still uses the general seed.
+With no installed tools, the first build uses a [pinned pair of static ARM64 executables](../packages/vela/bootstrap/seed/linux-arm64/README.md). The script checks the hashes of private copies before executing them. That pair was reproduced using both the preceding Vela tools and an independent reference compiler. The trust boundary includes the checkout and its seed. To start over from the pinned pair, run `sh packages/vela/bootstrap/core/build.sh snapshot`.
 
-The core includes the production scanner, declaration grammar, type syntax, expression and statement grammar, literal decoder, tree builder and position mapper. The seed script stages these seven sibling modules for the project loader. Each subsequent self-build reads the same seven files explicitly. The syntax mode runs this parser without invoking the subset emitter.
+Subsequent builds start with the installed `.build/vela-core` and `.build/vela-core-link`. Each generation compiles the next compiler, the [package loader](../packages/vela/bootstrap/core/bundle.vel) and the [Vela assembler and linker](../packages/vela/native/main.vel). The script compares three successive generations of assembly and executable bytes for all three tools before installing them. Shell utilities manage files, locking and comparisons. No C or Rust compiler, reference driver, SDK, system assembler or external linker is needed. The low-level `build.sh seed` command deliberately uses the independent reference compiler for differential testing.
+
+The compiler uses seven production parser modules and a Linux adapter signature table. The hosted loader resolves sibling imports, retains user declarations and emits reachable standard-library functions, including callbacks. The compiler checks the flattened source, validates the names, arities, return types and mutability of kernel calls, and lowers typed results, error propagation, byte views, immutable Blobs, vectors, dictionaries and process-owned sockets. Self-hosted lowering currently reports byte offsets in the combined source. The direct compiler interface below accepts explicit inputs without package search.
 
 ```sh
 # Prefix .build/vela-core with qemu-aarch64 on x86-64.
@@ -28,11 +30,15 @@ python3 -B packages/vela/bootstrap/core/protocol_test.py
 
 Supply the entry file first, followed after the new output path by every imported file, including transitive dependencies. Omit the list for a single-file program. The output must be new and on the checkout filesystem. The compiler resolves modules by filename and rejects duplicate, missing, cyclic and unused inputs. It does not search for packages. Syntax mode accepts files individually without resolving imports or checking types.
 
-The subset supports recursive functions, scalar records, integer arithmetic, floating-point conversions and operations, strings, byte and word buffers, vectors, string dictionaries, branches and loops. It accepts up to 48 files and 1 MiB of UTF-8 input in total. The compiler and generated programs use a bounded 64 MiB arena. Complex inputs can exhaust it before reaching the input limit. Invalid indexing, byte overflow and division by zero terminate with status 70. Assembly adapters implement startup, memory, collections and file operations. The linker has a separate 224 MiB arena and accepts assembly files of up to 16 MiB. Its bounded writer only creates new files and rejects symlinks in the output path.
+A direct build accepts up to 48 files and 1 MiB of UTF-8 input in total. Small standalone programs use a 64 MiB arena. Hosted compilation accepts a combined bundle of up to 2 MiB, 4,096 functions, 32 parameters per call, 512 record types, 32 scalar fields per record and 160 live locals per function. The linker accepts assembly files of up to 16 MiB. Its bounded writer only creates new files and rejects symlinks in the output path.
 
-Run `tools/linux/test-bootstrap.sh` for the full check, including a reference seed. The isolated tests also run separately with only QEMU on the cross host's tool path. They build all 38 production bootstrap modules together, compare 9,120 integer results, check parsed trees and compare ARM64 emitter output. The standalone protocol tests compile and run 19 closed HTTP package programs through the small compiler and linker, including HPACK, QPACK and HTTP/3. The compiler has a separate emitter and runtime ABI. It still lacks general results, closures, the full language's ownership and optimization passes and the standard library loader. It cannot yet compile the full driver or applications using `import http`. Use the regular compiler for application code.
+The hosted runtime and tools use a 224 MiB non-moving arena. Byte allocations of at least 1 MiB use sparse mappings bounded by 1 GiB per allocation and 4 GiB in aggregate. Word arrays remain scannable. Conservative collection can retain address-like words and fragmentation can reduce available space. Invalid indexing, byte overflow and division by zero terminate with status 70. HTTP protocol limits apply independently.
 
-Run `python3 -B packages/vela/bootstrap/core/hosted_test.py` after the full check to build all seven hosted HTTP examples with each version of the linker. The test compares executable bytes, checks ELF dependencies and runs client and server loopback. This step uses the full Rust-based compiler for application code generation. Its isolated tool path contains only QEMU on a cross host.
+The compiler implements a subset. Its move checks require a local owner in the same block. It does not provide the general compiler’s closures, full expression and ownership analysis, all numeric syntax, optimizations or diagnostic tools. It has no C adapter fallback. For the scope of automatic selection see the [Linux guide](linux.md).
+
+Run `python3 -B packages/vela/bootstrap/core/selfhost_test.py` for the isolated build. It copies sources and the seed into a fresh checkout without a reference compiler, C or Rust sources or compiler toolchain, verifies corruption rejection, rebuilds from the seed, checks ELF dependencies of the tools and all seven HTTP examples, and runs a UTF-8 client/server loopback. Python runs the tests. The builder itself uses shell utilities and the Vela tools.
+
+Run `tools/linux/test-bootstrap.sh` for the full check, including the reference compiler. The module tests build all 38 production bootstrap modules together, compare 9,120 integer results, check parsed trees and compare ARM64 emitter output. Protocol tests compile and run 19 closed HTTP package programs including HPACK, QPACK and HTTP/3. The separate `hosted_test.py` compares the two linker builds on output generated by the Rust reference driver.
 
 ## Run the standalone parser
 
@@ -70,7 +76,7 @@ After a successful bootstrap you can edit the bodies of the Vela compiler module
 
 The [rebuild script](../packages/vela/bootstrap/cycle.py) starts from the verified stage 2 and links the new objects with the cached Rust host. That compiler rebuilds the modules again. All three compilers must agree on the assembly for every module and the reference programs. Only then does the script replace `.build/vela-rebuilt`. It leaves the seed and both installed stages alone.
 
-A lock prevents a concurrent bootstrap from replacing the host during a rebuild. The script checks hashes of the starting compiler, host objects and host inputs before and after the cycle. Run `./vela bootstrap` again if the cache is missing or stale, or to check a change against the independent seed. The cycle still uses Python, the platform assembler and linker through `cc`, and GNU binutils on Linux. A clean checkout still needs Rust.
+A lock prevents a concurrent bootstrap from replacing the host during a rebuild. The script checks hashes of the starting compiler, host objects and host inputs before and after the cycle. Run `./vela bootstrap` again if the cache is missing or stale, or to check a change against the independent seed. The cycle still uses Python, the platform assembler and linker through `cc`, and GNU binutils on Linux. The general-purpose bootstrap still needs Rust. The Linux self-hosted subset has a separate seed.
 
 ## What runs in Vela
 
@@ -133,7 +139,7 @@ Before the host emits an expression, Vela walks it in evaluation order. It reads
 
 The host mirrors the names in scope as words. Each live name has one entry, which a move or a loan updates in place. A hash table in front of the entries leads to a name directly, so reading a name takes the same time however many others are alive.
 
-The Rust host opens files, loads link manifests and modules, owns the buffers and diagnostic messages and builds the intermediate representation. Vela checks moves within a block and loans for iteration, then selects the live owners to release in reverse order when a scope ends. Rust still maintains the live bindings, emits cleanup instructions and handles most rewrites and much of ARM64 emission. Building a fresh host still requires Rust. Native services use C and assembly.
+In the general compiler, the Rust host opens files, loads link manifests and modules, owns the buffers and diagnostic messages and builds the intermediate representation. Vela checks moves within a block and loans for iteration, then selects the live owners to release in reverse order when a scope ends. Rust still maintains the live bindings, emits cleanup instructions and handles most rewrites and much of ARM64 emission. Building a fresh host still requires Rust. Native services use C and assembly.
 
 ## How the back end works
 
