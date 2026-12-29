@@ -326,7 +326,7 @@ fn driver() -> Result<u8, String> {
         (assembly, None)
     } else {
         let mut text = assembly;
-        let object = runtime::append(&mut text, &funcs, cmd != "asm" && native.is_none());
+        let object = runtime::append(&mut text, &funcs, cmd == "asm", native.is_some());
         (text, object)
     };
     if cmd == "asm" {

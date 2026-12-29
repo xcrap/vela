@@ -1,5 +1,6 @@
 """Adapter-owned connections can wake a Vela reactor without surrendering I/O."""
 import json
+import sys
 from native_case import NativeCase, VELA
 
 
@@ -114,6 +115,14 @@ fn main() {
         (self.base / "main.vel").write_text("extern fn value() -> u64\nfn main() { print(value()) }\n")
         result = self.run_cmd(VELA, "run", "main.vel", "--native", "db.link")
         self.assertEqual(result.stdout, "7\n")
+
+    def test_plain_text_needs_no_socket_fallback(self):
+        if sys.platform != "darwin":
+            return  # Linux links its hosted runtime separately.
+        (self.base / "main.vel").write_text('fn main() { print(arg(1) + "!") }\n')
+        asm = self.run_cmd(VELA, "asm", "main.vel").stdout
+        self.assertIn("_vx_concat", asm)
+        self.assertNotIn("_vx_net_", asm)
 
     def test_checked_borrows(self):
         for proto, call, code in [

@@ -53,9 +53,10 @@ fn runtime_names_are_reserved_exactly() {
 pub fn append(
     assembly: &mut String,
     functions: &[Function],
-    separate: bool,
+    emit_assembly: bool,
+    native: bool,
 ) -> Option<&'static [u8]> {
-    let (mut core, mut sql, mut server) = (false, false, false);
+    let (mut core, mut sql, mut server, mut adapter) = (native, false, false, native);
     for inst in functions.iter().flat_map(|f| &f.code) {
         if matches!(inst, Inst::Push(..)) {
             core = true;
@@ -65,6 +66,10 @@ pub fn append(
         };
         match name.as_str() {
             "vx_sql" => sql = true,
+            n if n.starts_with("vx_ext_") => {
+                adapter = true;
+                core = true;
+            }
             n if n.starts_with("vx_net_") => server = true,
             "vx_retain" | "vx_release" | "vx_append_num" | "vx_format_into" | "vx_text"
             | "vx_i64_text" | "vx_f64_text" | "vx_contains" | "vx_equal" | "vx_concat"
@@ -83,7 +88,12 @@ pub fn append(
         if sql {
             assembly.push_str("\n.linker_option \"-lsqlite3\"\n");
         }
-        if separate {
+        // Even a query-only entry point may link an adapter object containing
+        // a watcher. Ordinary programs never need its fallback symbol.
+        if adapter && !server {
+            assembly.push_str(include_str!("watch_fallback.s"));
+        }
+        if !emit_assembly && !native {
             return Some(package.object);
         }
         // Keep asm and native adapter builds self-contained.

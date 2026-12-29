@@ -31,13 +31,4 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include "runtime/net.c"
-#else
-// A native adapter object can include both query and watch functions.
-// Programs with no net calls have no live Socket but still need to resolve
-// that object's watch reference, even when dead stripping is disabled.
-vx_count vx_net_watch_fd(vx_socket *slot, int fd) {
-    (void)slot;
-    (void)fd;
-    return (vx_count){0, vx_error("socket runtime unavailable").error};
-}
 #endif
