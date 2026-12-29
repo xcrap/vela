@@ -1,4 +1,4 @@
-// Plan adjacent integer operations. The host retains the typed operands.
+// Plan adjacent arithmetic operations. The host retains the typed operands.
 // Register indices never occupy all 64 bits. An immediate in a register
 // field is ~0, and a register in a literal field is 0. Only nonzero
 // literals affect the rules below.
@@ -57,4 +57,26 @@ fn vela_masked_fold(
         if op > 22 || (op >= 3 && op <= 6) || prefix[2 * i + 1] < limit { return 0 }
     }
     return 1
+}
+
+// Fuse only a single-use product by a positive normal binary power.
+// Pack the lower exponent and width in two 16-bit fields. Bit 32 picks
+// the right addend. Bit 33 allows the integer difference guard.
+fn vela_scaled_add(
+    scale: u64, mentions: u64, product: u64, left: u64, right: u64
+) -> u64 {
+    if mentions != 2 || left == right || (left != product && right != product) { return 0 }
+    exponent = scale >> 52
+    if exponent == 0 || exponent >= 2047 || (exponent << 52) != scale { return 0 }
+    low = 1
+    high = 2046
+    if exponent < 1023 { low = low + (1023 - exponent) }
+    if exponent > 1023 { high = high - (exponent - 1023) }
+    plan = low | ((high - low + 1) << 16)
+    if left == product { plan = plan | (1 << 32) }
+    // A nonzero integer converted to binary64 has magnitude at least 1.
+    // The closest distinct neighbor is at least 2^-53 away, so a scale
+    // of 2^-969 or greater keeps every nonzero finite difference normal.
+    if exponent >= 54 && exponent < 1023 { plan = plan | (1 << 33) }
+    return plan
 }

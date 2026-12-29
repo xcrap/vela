@@ -236,8 +236,8 @@ impl Unit<'_> {
     // Keep contraction disabled in general. Only use a hardware FMA when
     // the multiplication cannot round, preserving the original order of
     // both operations on the fallback path.
-    fn scaled_add(&mut self, code: &[Inst], refs: &[usize]) -> bool {
-        let Some(ScaledAdd { x, addend, dst, bits, low, width }) = ScaledAdd::from_pair(code, refs)
+    fn scaled_add(&mut self, f: &Function, code: &[Inst], refs: &[usize]) -> bool {
+        let Some(ScaledAdd { x, addend, dst, bits, low, width, integer_difference }) = ScaledAdd::from_pair(code, refs)
         else {
             return false;
         };
@@ -245,12 +245,30 @@ impl Unit<'_> {
         if bits == 1.0f64.to_bits() {
             return false;
         }
+        // An immediately converted nonzero integer has no distinct double
+        // neighbor closer than 2^-53. For a qualifying downscale, test the
+        // original integer in parallel with subtraction. Zero still needs
+        // separate rounding, as do overwritten inputs and smaller scales.
+        let before = &f.code[..f.code.len() - code.len()];
+        let sample = match *before {
+            [.., Convert(t, SignedToFloat | UnsignedToFloat, Reg(raw)),
+             FloatBin(diff, Sub, Reg(input), _)]
+                if integer_difference && diff == x && t == input && raw != t && raw != diff =>
+            {
+                Some(raw)
+            }
+            _ => None,
+        };
         let x = self.floating(Reg(x));
         let y = self.floating(Reg(addend));
         let fused = format!("__builtin_fma({x},fp({bits}UL),{y})");
         let expr = if self.floats[dst] { fused } else { format!("bits({fused})") };
         line!(self, "#ifdef __FMA__");
-        line!(self, "if (__builtin_expect(((bits({x})>>52)&2047UL)-{low}UL < {width}UL,1))");
+        if let Some(raw) = sample {
+            line!(self, "if (__builtin_expect(r{raw} != 0,1))");
+        } else {
+            line!(self, "if (__builtin_expect(((bits({x})>>52)&2047UL)-{low}UL < {width}UL,1))");
+        }
         line!(self, "r{dst}={expr}; else");
         line!(self, "#endif");
         line!(self, "{{");
@@ -587,7 +605,7 @@ fn source(funcs: &[Function], locate: &mut Locate) -> Result<String, String> {
                 line!(unit, "{rem}");
                 code = rest;
             } else if matches!(op, FloatBin(_, Mul, ..))
-                && unit.scaled_add(code, refs.get_or_insert_with(|| f.reference_counts()))
+                && unit.scaled_add(f, code, refs.get_or_insert_with(|| f.reference_counts()))
             {
                 code = &code[2..];
             } else if matches!(op, Bin(_, Shl | Shr | AShr, ..))

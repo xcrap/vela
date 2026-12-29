@@ -79,6 +79,14 @@ fn floating() {
 
 fn main() {
     floating();
+    // Give the scale-add plan a single-use product and floating homes.
+    emit(vec![
+        Arg(0, 0), Arg(1, 1),
+        FloatBin(2, Sub, Reg(0), Reg(1)),
+        FloatBin(3, Mul, Reg(2), Imm(0.125f64.to_bits())),
+        FloatBin(1, Add, Reg(1), Reg(3)),
+        Yield(vec![Reg(1)]),
+    ]);
     let mut constants = vec![
         0, 1, 3, 10, 4095, 4096, 4097, 8192, 0xfff000, 1 << 24, LARGE, u64::MAX,
     ];
