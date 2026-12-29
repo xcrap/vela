@@ -201,10 +201,87 @@ export VELA_DATABASE_URL='postgresql://dev@127.0.0.1:5432/notebook'
 <td>Discard the result, stop local work and close the connection. A committed write may already have taken effect.</td>
 </tr>
 </tbody></table></div>
-<p>Each operation owns a separate session. Two reads can see different snapshots. Use a regular ORM transaction for changes that must commit together. Settle all futures before opening a transaction. The framework rejects futures inside a transaction.</p>
+<p>Each operation owns a separate session. Two reads can see different snapshots. Use an <a href="#atomic-model-batches">atomic model batch</a> or a regular ORM transaction for changes that must commit together. Settle all futures before opening a transaction. The framework rejects futures inside a transaction.</p>
 <p>Use trusted read statements with <code>db.query</code> and <code>db.map</code>. SQLite checks the prepared statement. PostgreSQL, MySQL and MariaDB start read sessions with read-only transactions by default. Keep normal database permissions in place. Use <code>db.execute</code> for changes.</p>
 <p>Each request can hold eight tickets. Each statement accepts a deadline of 1–30,000 milliseconds. The request deadline still applies. Results are limited to 10,000 rows and 4 MiB. Consume or cancel every ticket. Outstanding work is discarded on exit, including when a worker handles another request. A timeout never triggers an automatic retry.</p>
 <p>PostgreSQL uses <a href="https://www.postgresql.org/docs/17/libpq-async.html">libpq asynchronous commands</a>. MySQL and MariaDB use Connector/C prepared statements with start and continue calls. Use a local socket or configure name resolution separately if DNS latency matters. SQLite runs a single statement in an isolated process and reports through a nonblocking socket. It requires a file database. The regular ORM continues to use its existing synchronous connections. <a href="https://github.com/xcrap/vela-web/blob/main/test_database_futures.py">Driver tests</a> exercise cancellation, deadlines, nulls, concurrent requests and recovery.</p>
+<h3 id="asynchronous-model-queries" tabindex="-1"><a href="#asynchronous-model-queries">Asynchronous model queries</a></h3>
+<p>Build a query with <a href="https://github.com/xcrap/vela-web/blob/main/starter/orm.vel">orm</a>. Call a terminal operation on <a href="https://github.com/xcrap/vela-web/blob/main/starter/ormAsync.vel">ormAsync</a> with the same arguments and a deadline in milliseconds. It returns a <code>db.Future</code>. Check submission with <code>?</code> and check completion with <code>db.await</code>, <code>db.both</code> or the <a href="#use-the-vela-reactor">reactor</a>. A submission can fail before a ticket exists. If a second submission fails, cancel the first.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> db
+<span class="keyword">import</span> orm
+<span class="keyword">import</span> ormAsync
+
+<span class="keyword">fn</span> <span class="call">summary</span>(path: string) -&gt; Result {
+    notes = orm.<span class="call">table</span>(path, <span class="string">&quot;notes&quot;</span>)
+    top = orm.<span class="call">page</span>(notes, <span class="number">1</span>, <span class="number">5</span>)
+    page = ormAsync.<span class="call">all</span>(top, <span class="number">1500</span>)?
+    total = ormAsync.<span class="call">count</span>(notes, <span class="number">1500</span>)
+    <span class="keyword">if</span> !total.ok {
+        db.<span class="call">cancel</span>(page)?
+        <span class="keyword">return</span> <span class="call">failure</span>(total.error)
+    }
+    rows = db.<span class="call">both</span>(page, total.value)?
+    <span class="keyword">return</span> <span class="call">success</span>(
+        <span class="string">&quot;[&quot;</span> + rows.left + <span class="string">&quot;,&quot;</span> +
+        rows.right + <span class="string">&quot;]&quot;</span>
+    )
+}</code></pre></div>
+<p>The response is a pair such as <code>[[{&quot;id&quot;:1,&quot;title&quot;:&quot;Pico&quot;}],1]</code>. The two reads can see different snapshots. Use <code>ormAsync.paginate</code> for the usual pagination envelope. It runs the page and count as successive reads under a single deadline. Use <code>simplePaginate</code> to omit the count.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Operation</th>
+<th scope="col">How it runs</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>all</code>, <code>select</code>, <code>firstOrFail</code>, <code>pluck</code>, <code>find</code>, <code>exists</code>, aggregates and grouped queries</td>
+<td>The ordinary query builder validates the model and binds its filters. A missing required row fails at completion.</td>
+</tr>
+<tr>
+<td>Joins, unions, cursor pages, <code>eager</code>, <code>eagerOne</code>, <code>eagerCursor</code> and <code>load</code></td>
+<td>The ticket advances through the required statements. Each completed query supplies rows to the next step.</td>
+</tr>
+<tr>
+<td><code>insert</code>, <code>insertMany</code>, <code>upsert</code>, <code>update</code>, <code>updateFrom</code>, <code>increment</code>, <code>delete</code> and related inserts</td>
+<td>One statement per ticket. Observe a model before submission and drain its events after completion.</td>
+</tr>
+<tr>
+<td><code>firstOrCreate</code>, <code>updateOrCreate</code>, pivot operations and transaction batches</td>
+<td>One isolated worker keeps the connection and any locks for the life of the transaction.</td>
+</tr>
+</tbody></table></div>
+<p>For a relationship, pass the same descriptor you would pass to <code>orm.eager</code>.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> db
+<span class="keyword">import</span> orm
+<span class="keyword">import</span> ormAsync
+
+<span class="keyword">fn</span> <span class="call">bookshelf</span>(path: string) -&gt; Result {
+    authors = orm.<span class="call">table</span>(path, <span class="string">&quot;authors&quot;</span>)
+    books = orm.<span class="call">children</span>(<span class="string">&quot;books&quot;</span>, <span class="string">&quot;author_id&quot;</span>)
+    page = ormAsync.<span class="call">eagerCursor</span>(authors, books, <span class="string">&quot;&quot;</span>, <span class="number">20</span>, <span class="number">2000</span>)?
+    <span class="keyword">return</span> db.<span class="call">await</span>(page)
+}</code></pre></div>
+<p>The eight-ticket limit includes SQL and model futures together. <code>db.both</code> expects exactly two live, unwatched tickets. A model ticket allows up to 64 statements and 4 MiB of combined statement results. Relationship limits still apply. The framework uses the same <a href="https://github.com/xcrap/vela-web/blob/main/test_database_futures.py">driver tests</a> and <a href="https://github.com/xcrap/vela-web/blob/main/test_orm_async.py">model tests</a> on SQLite, PostgreSQL, MariaDB and MySQL. SQLite needs a file.</p>
+<h3 id="atomic-model-batches" tabindex="-1"><a href="#atomic-model-batches">Atomic model batches</a></h3>
+<p>Use <a href="https://github.com/xcrap/vela-web/blob/main/starter/ormBatch.vel">ormBatch</a> when several changes must succeed together. Each call returns an updated batch. Submit it once with <code>ormAsync.transaction</code>. This example checks that the counter exists, increments it and returns the final row. A missing counter rolls back the batch.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> db
+<span class="keyword">import</span> orm
+<span class="keyword">import</span> ormAsync
+<span class="keyword">import</span> ormBatch
+
+<span class="keyword">fn</span> <span class="call">recordVisit</span>(path: string, id: string) -&gt; Result {
+    counter = orm.<span class="call">where</span>(orm.<span class="call">table</span>(path, <span class="string">&quot;counters&quot;</span>), <span class="string">&quot;id&quot;</span>, id)
+    steps = ormBatch.<span class="call">start</span>(path)
+    steps = ormBatch.<span class="call">firstOrFail</span>(steps, counter)?
+    steps = ormBatch.<span class="call">increment</span>(steps, counter, <span class="string">&quot;visits&quot;</span>, <span class="number">1</span>)?
+    steps = ormBatch.<span class="call">firstOrFail</span>(steps, counter)?
+    task = ormAsync.<span class="call">transaction</span>(steps, <span class="number">2000</span>)?
+    <span class="keyword">return</span> db.<span class="call">await</span>(task)
+}</code></pre></div>
+<p>The result is a JSON array in step order. Use <code>ormBatch.forUpdate</code> for row locks on a server database. Other steps include <code>all</code>, <code>count</code>, <code>first</code>, <code>insert</code>, <code>insertMany</code>, <code>upsert</code>, <code>update</code>, <code>delete</code>, lookup writes and pivot changes. For logic that branches on an intermediate result, use the regular <code>orm.transaction</code> callback. Settle independent tickets first.</p>
+<p>One batch accepts 1–64 steps on a single database, up to 256 KiB of encoded commands and 4 MiB of response including events and statistics. The parent communicates with a fresh process over a private socket. The child checks the deadline before starting, between steps and before requesting commit. It uses the parent’s production setting and explicit <code>PGSSLROOTCERT</code> path. Supply the connection URL through trusted configuration. Batch workers do not inherit arbitrary application variables.</p>
+<p>Failed steps roll back together. Observers receive events only from successful batches. An expired or cancelled ticket cannot undo a write already committed by the server. Check the stored state before retrying an operation with external effects. <a href="https://github.com/xcrap/vela-web/blob/main/test_orm_batch.py">Transaction tests</a> cover conflicts, an expired lock wait, observer capacity and pivot changes.</p>
 <h3 id="run-a-bounded-set-of-reads" tabindex="-1"><a href="#run-a-bounded-set-of-reads">Run a bounded set of reads</a></h3>
 <p>Use one statement for up to 64 sets of bindings. Each item in the input vector holds a JSON array. This SQLite example processes at most two queries at once under one 1.5 second deadline. It returns an array of three result sets in the order requested.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> db
@@ -220,7 +297,7 @@ export VELA_DATABASE_URL='postgresql://dev@127.0.0.1:5432/notebook'
 }</code></pre></div>
 <p>Settle pending tickets first. Choose a concurrency limit from 1 to 8. A failed submission, query error, timeout or combined result over 4 MiB cancels the remaining work and leaves the output vector unchanged. Use a single query with an <code>IN</code> clause when you only need one combined result.</p>
 <h3 id="use-the-vela-reactor" tabindex="-1"><a href="#use-the-vela-reactor">Use the Vela reactor</a></h3>
-<p>This optional integration needs a compiler and runtime with <code>VX_NET_WATCH_FD</code>, including the Vela 0.8 development revision <code>2642339</code>. Copy <a href="https://github.com/xcrap/vela-web/blob/main/reactor/dbReactor.vel">dbReactor.vel</a> alongside <code>db.vel</code> in the app. The Vela 0.7 starter uses the database API above without this module.</p>
+<p>This optional integration needs a compiler and runtime with <code>VX_NET_WATCH_FD</code> and <code>net.id</code>, tested at Vela 0.8 development revision <code>46e886e</code>. Copy <a href="https://github.com/xcrap/vela-web/blob/main/reactor/dbReactor.vel">dbReactor.vel</a> alongside <code>db.vel</code> in the app. The Vela 0.7 starter uses the database API above without this module.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> db
 <span class="keyword">import</span> dbReactor
 <span class="keyword">import</span> net
@@ -235,7 +312,7 @@ export VELA_DATABASE_URL='postgresql://dev@127.0.0.1:5432/notebook'
     <span class="keyword">return</span> db.<span class="call">await</span>(task)
 }</code></pre></div>
 <p>A watch registers a readiness-only duplicate of the driver socket for one event. The driver owns all I/O. It uses the ticket ID as the reactor key. Reserve keys at or above 2⁴⁸ for the database across all reactors in the request. After each event for that key, check readiness and register again if necessary. The connector may have changed sockets. The same reactor can also process timers or independent tasks.</p>
-<p>Use <code>dbReactor.cancel(mut q, task)?</code> with the <strong>original reactor</strong> before dropping an active watch. The runtime identifies a registration by its key within a reactor. It cannot verify that you passed the original reactor. Reusing the same key on a second reactor could cancel the wrong registration. With no other work to schedule, <code>dbReactor.await(task)?</code> runs the watch loop for you. These APIs use ordinary Vela functions. They do not require new language keywords.</p>
+<p>Use <code>dbReactor.cancel(mut q, task)?</code> with the <strong>original reactor</strong> before dropping an active watch. The adapter checks <code>net.id(q)</code> before cancellation. A second reactor with a matching key keeps its own timer or socket registration. With no other work to schedule, <code>dbReactor.await(task)?</code> runs the watch loop for you. In the <a href="#asynchronous-model-queries">model example</a>, import <code>dbReactor</code> and use <code>dbReactor.both(page, total.value)?</code>. It advances two tickets on one private reactor, rearming each driver independently. A failed operation cancels its sibling. Both APIs use ordinary Vela functions.</p>
 <h2 id="migrations-and-seeds" tabindex="-1"><a href="#migrations-and-seeds">Migrations and seeds</a></h2>
 <p>These commands use <code>VELA_DATABASE_URL</code> when configured and otherwise target the app&#39;s <code>storage/app.sqlite3</code>. The <code>--storage DIRECTORY</code> option changes the location of that local file. Run them against a development database to try the scaffold&#39;s tags table and two sample rows.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web db:status .build/model-book
@@ -584,7 +661,7 @@ export VELA_DATABASE_URL='postgresql://dev@127.0.0.1:5432/notebook'
 <h3 id="indexed-search" tabindex="-1"><a href="#indexed-search">Indexed search</a></h3>
 <p><code>orm.all(orm.fullText(orm.table(db, &quot;essays&quot;), &quot;title&quot;, &quot;islands&quot;))?</code> uses a trigger-maintained FTS5 index on SQLite, a GIN index with the simple dictionary on PostgreSQL, or a FULLTEXT index with natural language matching on MySQL and MariaDB. Index creation includes existing records. Treat the full-text column and table names as stable because the index name depends on both. Use a migration with explicit SQL to rebuild indexes if renaming an indexed table or column. SQLite requires an integer <code>id</code>. Terms, stop words, minimum token length and matching rules depend on the database. The result order follows <code>orderBy</code>. Use <code>search</code> for literal substrings.</p>
 <h3 id="meilisearch-compatible-indexes" tabindex="-1"><a href="#meilisearch-compatible-indexes">Meilisearch-compatible indexes</a></h3>
-<p><a href="https://github.com/xcrap/vela-web/blob/main/starter/ormsearch.vel">ormsearch.vel</a> talks to an optional external search service. Leave <code>VELA_SEARCH_PROVIDER</code> unset for Meilisearch or select <code>meilisearch</code>, <a href="#algolia-and-typesense-indexes"><code>algolia</code> or <code>typesense</code></a> explicitly. An empty or unknown value fails before a request. Configure the worker process with an existing index whose primary key is <code>id</code>. Supply <a href="https://www.meilisearch.com/docs/reference/api/authorization">scoped API keys</a> from the environment. Keep the master key out of the web process.</p>
+<p><a href="https://github.com/xcrap/vela-web/blob/main/starter/ormsearch.vel">ormsearch.vel</a> talks to an optional external search service. Leave <code>VELA_SEARCH_PROVIDER</code> unset for Meilisearch or select <code>meilisearch</code>, <a href="#algolia-and-typesense-indexes"><code>algolia</code> or <code>typesense</code></a> or <a href="#turbopuffer-full-text-search"><code>turbopuffer</code></a> explicitly. An empty or unknown value fails before a request. Configure the worker process with an existing index whose primary key is <code>id</code>. Supply <a href="https://www.meilisearch.com/docs/reference/api/authorization">scoped API keys</a> from the environment. Keep the master key out of the web process.</p>
 <div class="table" tabindex="0"><table>
 <thead>
 <tr>
@@ -746,6 +823,26 @@ export VELA_TYPESENSE_ENDPOINT=https://search.example.com VELA_TYPESENSE_QUERY_B
 <p>Write documents as for Meilisearch. Integer IDs must be non-negative and have at most 16 digits. For Algolia, the adapter copies each ID into a text <code>objectID</code> beside the original <code>id</code>, and it rejects records that already contain <code>objectID</code>. Typesense requires text IDs, so an integer ID such as <code>7</code> is stored as <code>&quot;7&quot;</code>. The adapter sends no other action. Index clears, index deletion and batches for other indexes are refused before the key is attached.</p>
 <p>Algolia write receipts contain <code>taskUid</code>, <code>indexUid</code> and <code>status: &quot;enqueued&quot;</code>. Typesense receipts contain <code>indexUid</code> and <code>status: &quot;succeeded&quot;</code>, with no <code>taskUid</code>. In both cases, <code>indexUid</code> is the application&#39;s name without the prefix. A Typesense import can store some documents and reject others. The call then fails with the rejected count and omits the provider&#39;s messages. Fix the data and send the whole page again. Both import actions are idempotent.</p>
 <p>Searches return <code>{&quot;hits&quot;:[...],&quot;offset&quot;:n,&quot;limit&quot;:n,&quot;total&quot;:n}</code>. <code>total</code> comes from Algolia&#39;s <code>nbHits</code> or Typesense&#39;s <code>found</code>. Each hit is a stored record. Algolia records include <code>objectID</code>. Typesense hits are unwrapped from <code>document</code>, so highlights, scores and request parameters are dropped. Algolia stops at its <code>paginationLimitedTo</code> index setting, which defaults to 1,000 hits. The body, reply, timeout, redirect and proxy limits match the Meilisearch adapter.</p>
+<h3 id="turbopuffer-full-text-search" tabindex="-1"><a href="#turbopuffer-full-text-search">Turbopuffer full-text search</a></h3>
+<p>Set <code>VELA_SEARCH_PROVIDER=turbopuffer</code> for <a href="https://turbopuffer.com/docs/fts">BM25 full-text queries</a>. The worker maps each index to a namespace. Use a separate namespace for each visibility scope and project only public fields.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>export VELA_SEARCH_PROVIDER=turbopuffer
+export VELA_TURBOPUFFER_REGION=aws-us-west-2
+export VELA_TURBOPUFFER_QUERY_BY=title
+export VELA_TURBOPUFFER_INDEX_PREFIX=public_</code></pre></div>
+<p>Supply <code>VELA_TURBOPUFFER_WRITE_KEY</code> for writes and <code>VELA_TURBOPUFFER_SEARCH_KEY</code> for queries. Only the key for the requested operation is required. If both are present they must differ. An explicit <code>VELA_TURBOPUFFER_ENDPOINT</code> HTTPS origin overrides the region. Use <code>VELA_TURBOPUFFER_CA</code> for an absolute path to a private CA bundle.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> orm
+<span class="keyword">import</span> ormsearch
+
+<span class="keyword">fn</span> <span class="call">publishBooks</span>(database: string) -&gt; Result {
+    books = orm.<span class="call">where</span>(orm.<span class="call">table</span>(database, <span class="string">&quot;books&quot;</span>), <span class="string">&quot;state&quot;</span>, <span class="string">&quot;public&quot;</span>)
+    <span class="keyword">return</span> ormsearch.<span class="call">indexPage</span>(orm.<span class="call">page</span>(books, <span class="number">1</span>, <span class="number">50</span>), <span class="string">&quot;books&quot;</span>, <span class="string">&quot;id, title&quot;</span>)
+}
+
+<span class="keyword">fn</span> <span class="call">findBooks</span>(words: string) -&gt; Result {
+    <span class="keyword">return</span> ormsearch.<span class="call">page</span>(<span class="string">&quot;books&quot;</span>, words, <span class="number">0</span>, <span class="number">20</span>)
+}</code></pre></div>
+<p>Call <code>indexPage</code> on a nonempty page after the SQL transaction commits. The adapter sends a <a href="https://turbopuffer.com/docs/write">namespace write</a> with a schema for one string field. <code>replace</code> and <code>indexPage</code> use <code>upsert_rows</code>, convert IDs to strings and require that field. <code>update</code> uses <code>patch_rows</code> for existing rows. If fewer rows change than requested the call fails. Some rows may already have changed. <code>delete</code> accepts an already absent ID. Successful writes report <code>succeeded</code> immediately.</p>
+<p>A <a href="https://turbopuffer.com/docs/query">query</a> requests the top <code>offset + limit</code> matches and returns <code>hits</code>, <code>offset</code> and <code>limit</code>. The adapter removes score metadata. It has no total count. Use 1–100 results per page and keep the sum at or below 1,000. The <a href="https://github.com/xcrap/vela-web/blob/main/test_orm_search_hosted.py">local HTTPS tests</a> check payloads, key selection and response handling.</p>
 <h3 id="numbered-pagination" tabindex="-1"><a href="#numbered-pagination">Numbered pagination</a></h3>
 <p><code>orm.paginate(query, number, size)</code> reads a page and counts all matches with a second query. The response includes <code>data</code>, <code>current_page</code>, <code>per_page</code>, <code>from</code>, <code>to</code>, <code>prev_page</code>, <code>next_page</code>, <code>has_more_pages</code>, <code>total</code> and <code>last_page</code>. Empty results have one page and null row positions. A missing neighbor has a null page number.</p>
 <p><code>orm.simplePaginate(query, number, size)</code> reads one extra record to decide whether another page exists. It uses one query and omits <code>total</code> and <code>last_page</code>. Both variants accept pages starting at 1 and sizes from 1 to 1,000. Concurrent changes may shift offset pages or affect the separate count. Use a cursor to traverse a changing feed.</p>

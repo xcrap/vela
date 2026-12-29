@@ -122,6 +122,8 @@
 ./vela web api:client &quot;$app&quot; -o .build/client.vel
 ./vela web api:client &quot;$app&quot; -o .build/client.mjs</code></pre></div>
 <p>Open the HTML file locally to search operations and expand request and response schemas. Generated clients use caller-supplied credentials. Keep internal endpoint descriptions private.</p>
+<h2 id="check-service-integrations" tabindex="-1"><a href="#check-service-integrations">Check service integrations</a></h2>
+<p>Run <a href="services.html#verify-local-providers"><code>./vela web providers:verify</code></a> from the source checkout after provisioning the local tools. Pass <code>ai</code>, <code>search</code>, <code>storage</code>, <code>mail</code> or <code>sqs</code> to select one or more services. The command prints a JSON report and exits unsuccessfully if a requested check fails or lacks a prerequisite.</p>
 <h2 id="distribute-a-provider" tabindex="-1"><a href="#distribute-a-provider">Distribute a provider</a></h2>
 <p>Use <code>package:index CATALOG -o DIRECTORY</code> to <a href="providers.html#publish-an-https-catalog">publish a static HTTPS catalog</a>. Search with <code>package:search URL --sha256 DIGEST</code>. Use <a href="providers.html#private-catalogs-and-offline-installs"><code>--token-env NAME</code> for private catalogs and <code>--cache DIR --offline</code></a> to reuse verified downloads. The <a href="registry.html">install walkthrough</a> covers selecting a provider, verifying its lock offline, testing imported Vela code and restoring a missing module. Use <code>package:update APP URL --sha256 DIGEST</code> to preview a new snapshot before applying it.</p>
 <p>To extend an existing catalog, run <code>./vela web package:publish CATALOG --registry DIRECTORY</code>. The <a href="registry.html#publish-a-registry">registry publisher</a> preserves published versions and writes a new pinned index for a static HTTPS server.</p>
@@ -221,6 +223,7 @@
 <aside><p>On this page</p><a href="#create-and-inspect">Create and inspect</a>
 <a href="#list-routes">List routes</a>
 <a href="#generate-an-api">Generate an API</a>
+<a href="#check-service-integrations">Check service integrations</a>
 <a href="#distribute-a-provider">Distribute a provider</a>
 <a href="#generate-a-typed-service">Generate a typed service</a>
 <a href="#generate-a-feature">Generate a feature</a>

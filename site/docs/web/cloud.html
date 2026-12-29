@@ -136,6 +136,26 @@
 </tr>
 </tbody></table></div>
 <p>Use the correct regional endpoint. Redirects and HTTP proxies are disabled. The adapter verifies the HTTPS peer and hostname, permits 1.5 seconds to connect and allows 4 seconds for an in-memory operation or 30 seconds for a streaming download or individual multipart operation. Only <code>VELA_ENV=testing</code> permits plain HTTP, restricted to an explicit <code>http://127.0.0.1:PORT</code> endpoint.</p>
+<h2 id="server-side-encryption" tabindex="-1"><a href="#server-side-encryption">Server-side encryption</a></h2>
+<p>Set <code>VELA_S3_SSE</code> to <code>AES256</code> for S3-managed encryption, <code>aws:kms</code> for KMS or <code>aws:kms:dsse</code> for dual-layer KMS on a compatible general-purpose bucket. With no encryption options set, the bucket policy and defaults apply.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Optional setting</th>
+<th scope="col">Use</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>VELA_S3_KMS_KEY_ID</code></td>
+<td>Key ID, ARN or alias for either KMS mode. Choose a key in the bucket’s region.</td>
+</tr>
+<tr>
+<td><code>VELA_S3_BUCKET_KEY_ENABLED</code></td>
+<td><code>true</code> or <code>false</code> for <code>aws:kms</code> only. Leave unset to follow the bucket configuration.</td>
+</tr>
+</tbody></table></div>
+<p>The client signs the destination headers on <a href="https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html">PutObject</a>, <a href="https://docs.aws.amazon.com/AmazonS3/latest/API/API_CopyObject.html">CopyObject</a> and <a href="https://docs.aws.amazon.com/AmazonS3/latest/API/API_CreateMultipartUpload.html">CreateMultipartUpload</a>. Parts inherit the settings chosen when the upload started. Reads and deletes omit the headers. An invalid combination fails locally before any transfer.</p>
+<p><a href="#metadata-and-temporary-urls">Temporary upload URLs</a> include the required encryption headers in the returned <code>headers</code> object. The uploader can see the configured KMS identifier. Send every returned header exactly as supplied and allow those headers in the bucket’s CORS policy. <a href="https://github.com/xcrap/vela-web/blob/main/test_cloud.py">Transfer tests</a> and <a href="https://github.com/xcrap/vela-web/blob/main/test_cloud_urls.py">URL tests</a> check these requests with local fixtures. Validate permissions and key availability on the target service before deployment.</p>
 <h2 id="application-code" tabindex="-1"><a href="#application-code">Application code</a></h2>
 <p>Choose the object key after checking authorization. A key may have up to 1,024 ASCII characters. Separate nonempty path segments with slashes. Use letters, digits, dot, underscore, hyphen or tilde. A segment cannot be <code>.</code> or <code>..</code>. Never use the original upload filename as the storage key. Saving to an existing key replaces its contents.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> cloud
@@ -265,11 +285,11 @@
 </tr>
 <tr>
 <td><code>temporaryUploadUrl(key, seconds)</code></td>
-<td>JSON containing a signed PUT <code>url</code> and an empty <code>headers</code> object</td>
+<td>JSON containing a signed PUT <code>url</code> and required <code>headers</code>, empty by default</td>
 </tr>
 <tr>
 <td><code>temporaryUploadUrlWithType(key, media, seconds)</code></td>
-<td>JSON containing a signed PUT <code>url</code> and the required <code>Content-Type</code> in <code>headers</code></td>
+<td>JSON containing a signed PUT <code>url</code> and required <code>headers</code> including <code>Content-Type</code></td>
 </tr>
 </tbody></table></div>
 <p>For uploads, send the file bytes as the PUT body with the returned headers. Configure bucket CORS for the browser origin. A media type constrains the signed header only. Validate the received object before trusting its contents. Use a fresh private key for each authorized upload to avoid overwriting an existing file.</p>
@@ -391,7 +411,8 @@
 <p>Run <code>python3 packages/vela-web/test_cloud_urls.py -v</code> for <a href="https://github.com/xcrap/vela-web/blob/main/test_cloud_urls.py">metadata and temporary link tests</a>. The tests recalculate GET and PUT signatures from the emitted URLs, check optional session credentials and request metadata for an object larger than 4 GiB.</p>
 
 <nav class="turn" aria-label="Adjacent guides"><a href="services.html">← Jobs and workflows</a><a href="utilities.html">Dates and strings →</a></nav></main>
-<aside><p>On this page</p><a href="#application-code">Application code</a>
+<aside><p>On this page</p><a href="#server-side-encryption">Server-side encryption</a>
+<a href="#application-code">Application code</a>
 <a href="#ranges-streaming-copies-and-listings">Ranges, streaming, copies and listings</a>
 <a href="#metadata-and-temporary-urls">Metadata and temporary URLs</a>
 <a href="#upload-a-large-object-in-parts">Upload a large object in parts</a>
