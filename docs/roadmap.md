@@ -45,7 +45,7 @@ The [HTTP package](https://github.com/xcrap/vela-http/blob/main/README.md) suppo
 
 ## Next language work
 
-Porting a larger program to Vela exposed these gaps. Work on them starts after the flat syntax tree is in place, in this order. Constants, enums, exhaustive `match` and source locations for runtime errors are already available.
+Porting a larger program to Vela exposed these gaps. With the shared syntax tree in place, we can address them in this order. Constants, enums, exhaustive `match` and source locations for runtime errors are already available.
 
 1. **Small additions.** Read and write binary files as `Blob` values. Add `break` and `continue`, constant tables of `u64` and `f64` values, and the shortest decimal text that reads back as the same `f64`. Today `text(2.9)` prints `2.8999999999999999`. Inline small functions that take or return `f64`, as the compiler already does for `u64`.
 2. **Data types.** Add `f64[]` buffers, records inside records and functions that can change a record passed with `mut`.

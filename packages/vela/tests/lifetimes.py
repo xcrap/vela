@@ -1,6 +1,6 @@
 """Run native Vela code with guarded, non-reusing allocations.
 
-Only the generated assembly's allocator references change. The linked C
+Only the test program and runtime allocator references change. The linked C
 harness keeps released pages inaccessible until process exit, so an access
 through any former owner fails even if the allocator would reuse the address.
 """
@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -178,7 +179,11 @@ HARNESS = r"""
 #include <sys/mman.h>
 #include <unistd.h>
 
+#ifdef __linux__
+extern void trial(uint64_t which) __asm__("vx_user.trial");
+#else
 extern void trial(uint64_t which);
+#endif
 
 struct Block {
     unsigned char *pages, *ptr;
@@ -253,6 +258,31 @@ int main(int argc, char **argv) {
 """
 
 
+def guarded_executable(base):
+    """Instrument the Darwin assembly or the ELF program and its separate runtime."""
+    (base / "harness.c").write_text(HARNESS, encoding="utf-8")
+    asm = subprocess.check_output([VELA, "asm", "trial.vel"], cwd=base, text=True, timeout=30)
+    symbols = ("malloc", "calloc", "free")
+    if sys.platform == "linux":
+        # Discard the runtime entry point. The harness owns main and calls trial.
+        runtime = ROOT / "packages/vela/src/core.c"
+        subprocess.run(["cc", "-O2", "-ffunction-sections", "-fdata-sections", "-Dmain=runtime_main",
+                        "-c", runtime, "-o", "core.o"], cwd=base, check=True, timeout=30)
+        flags = ["cc", "-O2", "core.o", "-Wl,--gc-sections"]
+        for name in symbols:
+            flags += [f"-Wl,--wrap={name}", f"-Dtrack_{name}=__wrap_{name}"]
+    else:
+        flags = ["/usr/bin/clang", "-O2"]
+        for name in symbols:
+            asm, count = re.subn(rf"\b_{name}\b", "_track_" + name, asm)
+            if not count:
+                raise AssertionError(f"unobserved allocator symbol {name}")
+    (base / "instrumented.s").write_text(asm, encoding="utf-8")
+    exe = base / "instrumented"
+    subprocess.run([*flags, "instrumented.s", "harness.c", "-o", exe], cwd=base, check=True, timeout=30)
+    return exe
+
+
 class Lifetimes(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -266,18 +296,7 @@ class Lifetimes(unittest.TestCase):
                 .replace("USES", lines("print(p{i}.right + p{i}.left)")))
         (base / "trial.vel").write_text(code, encoding="utf-8")
         (base / "helpers.vel").write_text(HELPERS, encoding="utf-8")
-        (base / "harness.c").write_text(HARNESS, encoding="utf-8")
-        asm = subprocess.check_output(
-            [VELA, "asm", "trial.vel"], cwd=base, text=True, timeout=30
-        )
-        for name in ("malloc", "calloc", "free"):
-            asm, count = re.subn(rf"\b_{name}\b", "_track_" + name, asm)
-            if not count:
-                raise AssertionError(f"unobserved allocator symbol {name}")
-        (base / "instrumented.s").write_text(asm, encoding="utf-8")
-        cls.exe = base / "instrumented"
-        subprocess.run(["/usr/bin/clang", "-O2", "instrumented.s", "harness.c",
-                        "-o", cls.exe], cwd=base, check=True, timeout=30)
+        cls.exe = guarded_executable(base)
 
     def invoke(self, case, fail=0):
         proc = subprocess.run([self.exe, str(case), str(fail)], capture_output=True,

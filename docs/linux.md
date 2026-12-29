@@ -29,7 +29,7 @@ The HTTP package implements its protocols in Vela, including TLS, HTTP/2 and HTT
 ./vela test
 ```
 
-The Linux test command runs socket, worker, reactor, job, HTTP and Web integration tests, including the native Web parser and one- and four-worker examples. Check the output for skips when optional test tools are unavailable. The complete macOS suite and CPU comparisons remain separate. The Linux `asm` command emits ELF assembly for inspection. Use `build` or `run` for the C runtime, entry wrapper and package link flags.
+The Linux test command checks guarded allocations and binary data, then runs socket, worker, reactor, job, HTTP and Web tests. The Web suite checks the native parser, worker reuse and isolation, and one- and four-worker examples. Check the output for skips when optional test tools are unavailable. The complete macOS suite and CPU comparisons remain separate. The Linux `asm` command emits ELF assembly for inspection. Use `build` or `run` for the C runtime, entry wrapper and package link flags.
 
 ## Static HTTP executables
 

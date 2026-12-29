@@ -1,13 +1,12 @@
 """Owned binary fields, checked snapshots and read-only buffer loans."""
 import json
 from pathlib import Path
-import re
 import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
 from native_case import NativeCase, VELA
-from lifetimes import HARNESS
+from lifetimes import guarded_executable
 
 
 class Blobs(NativeCase):
@@ -100,13 +99,7 @@ fn trial(n: u64) {
     }
 }
 """)
-        asm = self.run_cmd(VELA, "asm", "trial.vel").stdout
-        for name in ("malloc", "calloc", "free"):
-            asm = re.sub(rf"\b_{name}\b", "_track_" + name, asm)
-        (self.base / "trial.s").write_text(asm)
-        (self.base / "guard.c").write_text(HARNESS)
-        self.run_cmd("clang", "guard.c", "trial.s", "-o", "trial")
-        result = self.run_cmd("./trial", "120", "0")
+        result = self.run_cmd(guarded_executable(self.base), "120", "0")
         self.assertGreater(json.loads(result.stderr)["malloc"], 360)
 
     def test_diagnostics(self):
