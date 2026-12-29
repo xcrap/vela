@@ -97,7 +97,15 @@ publish_file() {
 }
 mode=--hosted
 case "$cmd" in check|asm) mode=--inspect ;; esac
-run_arm "$stage/vela-bundle" "$mode" "$root" "$input" >"$stage/program.vel"
+# Resolve the directory chosen by the caller once. Leave the entry leaf
+# and every import below this root to the loader's no-follow checks.
+entry=$input
+case "$input" in
+    */*)
+        directory=$(CDPATH= cd -P -- "${input%/*}/" && printf '%s/' "$PWD")
+        entry=$directory${input##*/} ;;
+esac
+run_arm "$stage/vela-bundle" "$mode" "$root" "$entry" >"$stage/program.vel"
 run_arm "$stage/vela-core" "$mode" "$stage/program.vel" >"$stage/program.s"
 # Type checking, ownership analysis and lowering run together. Buffer the
 # assembly so a failed check never prints a partial program.

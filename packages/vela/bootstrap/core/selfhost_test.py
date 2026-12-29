@@ -211,6 +211,20 @@ class Standalone(unittest.TestCase):
             packaged = output / "packaged"
             run("build", main, "-o", packaged)
             self.assertEqual(indirect.read_bytes(), packaged.read_bytes())
+            # A user-selected project directory can be a link. Both a
+            # sibling and the transitive package resolve under its target.
+            linked = root.parent / "project link"
+            linked.symlink_to(root, target_is_directory=True)
+            via_link = linked / main.name
+            self.assertEqual(run("check", via_link).stdout, f"OK  {via_link}\n".encode())
+            run("build", via_link, "-o", output / "linked")
+            self.assertEqual((output / "linked").read_bytes(), packaged.read_bytes())
+            service.symlink_to(package / service.name)
+            run("check", via_link, "--self-hosted", ok=False)
+            service.unlink()
+            entry_link = root / "entry-link.vel"
+            entry_link.symlink_to(main)
+            run("check", linked / entry_link.name, "--self-hosted", ok=False)
             self.assertEqual(run("run", main).stdout, b"PATCH\n")
             self.assertEqual(run("run", main, "--self-hosted").stdout, b"PATCH\n")
             self.assertFalse((build / "vela-linux").exists())
