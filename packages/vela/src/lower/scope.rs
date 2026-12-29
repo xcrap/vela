@@ -9,7 +9,7 @@ use std::collections::hash_map::Entry;
 #[derive(Default)]
 pub(super) struct Scope {
     slots: HashMap<String, (usize, Binding)>,
-    depth: usize,
+    pub(super) depth: usize,
     // Earlier contents of each changed slot. Only error recovery keeps them,
     // to undo a failed statement without copying every name for each one.
     log: Option<Vec<(String, Option<(usize, Binding)>)>>,
@@ -76,7 +76,7 @@ impl Scope {
         match self.slots.entry(name) {
             Entry::Vacant(slot) => {
                 #[cfg(vela_bootstrap)]
-                self.names.bind(slot.key(), &binding);
+                self.names.bind(slot.key(), &binding, self.depth);
                 slot.insert((self.depth, binding));
                 None
             }
@@ -107,7 +107,7 @@ impl Scope {
         self.depth = depth;
         for (name, slot) in self.log.iter_mut().flat_map(|log| log.drain(len..).rev()) {
             #[cfg(vela_bootstrap)]
-            self.names.restore(&name, slot.as_ref().map(|(_, binding)| binding));
+            self.names.restore(&name, slot.as_ref());
             match slot {
                 Some(slot) => self.slots.insert(name, slot),
                 None => self.slots.remove(&name),

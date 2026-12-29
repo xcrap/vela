@@ -1,22 +1,88 @@
-// Classify typed control flow in statement lowering. The host extracts facts
-// from its bindings and expressions and acts on the returned code.
-// 'A': assign to a name. a is its binding: 0 none, 1 writable scalar,
-//      2 writable word element, 3 writable byte element, 4 moved,
-//      5 loaned, 6 anything else. Result: N S W B, or M L R for an error.
+// Read the destination and current loans directly from the shared tree
+// and scope. The host still owns registers and emits bounds checks.
+import exprtypes
+import ownership
+import tree
+
+// Local entries use the expression lookup header, then one word with the
+// ownership tag, bit 8 for writes, bit 9 for byte storage and block depth
+// in the upper half. E is a loop element, X a scalar and T text or Blob.
+fn assignment(scope: u64[], at: u64) -> u64 {
+    if at == 0 { return 'N' }
+    bound = scope[at + 1]
+    if bound == 'm' { return 'M' }
+    if bound == 'l' { return 'L' }
+    place = scope[at + 4]
+    if place & 256 == 0 { return 'R' }
+    kind = place & 255
+    if kind == 'E' {
+        if place & 512 != 0 { return 'B' }
+        if bound == 'f' { return 'F' }
+        return 'W'
+    }
+    if kind == 'X' || kind == 'T' {
+        // Only Result<T> other than plain Result supplies a contextual
+        // payload type when the right-hand expression is lowered.
+        if bound & 256 != 0 && bound & 255 != 's' { return 'C' }
+        return 'S'
+    }
+    return 'R'
+}
+
+// A fixed buffer checks its index before evaluating the value. A vector
+// must reload its data and check bounds after both expressions, since the
+// value can resize it. Select the store and the specific read-only error.
+fn indexedWrite(scope: u64[], at: u64) -> u64 {
+    place = scope[at + 4]
+    kind = place & 255
+    write = place & 256 != 0
+    if kind == 'B' {
+        if !write { return 'b' }
+        if place & 512 != 0 { return 'B' }
+        if scope[at + 1] == 'g' { return 'F' }
+        return 'W'
+    }
+    if kind == 'V' || kind == 'S' {
+        if !write { return 'v' }
+        if place & 512 != 0 { return 'U' }
+        return kind
+    }
+    if kind == 'H' || kind == 'D' {
+        if !write { return 'd' }
+        return kind
+    }
+    if scope[at + 1] == 'B' { return 'i' }
+    return 'x'
+}
+
+// For moves and indexed writes the caller resolves an unavailable source
+// before requesting a plan. Rebinding an existing destination takes
+// precedence over the same-block rule for a move.
+fn vela_statement(
+    nodes: u64[], source: u8[], names: u8[], scope: u64[], id: u64, depth: u64
+) -> u64 {
+    kind = nodes[id * 5] & 255
+    target = exprtypes.exprLookup(source, nodes[id * 5 + 2], names, scope)
+    if kind == tree.kindAssign() { return assignment(scope, target) }
+    if kind == tree.kindMove() {
+        if target != 0 { return 'r' }
+        owner = exprtypes.exprLookup(source, nodes[id * 5 + 3], names, scope)
+        if owner == 0 { return ~0 }
+        place = scope[owner + 4]
+        if ownership.vela_can_move(place & 255, place & 256 != 0, place >> 32, depth) {
+            return 'M'
+        }
+        return 'o'
+    }
+    if kind == tree.kindSetIndex() && target != 0 { return indexedWrite(scope, target) }
+    return ~0
+}
+
 // 'E': expression statement. a is 0 buffer call, 1 call, 2 unary ?,
 //      3 other; b is 1 when a call yields a Result. Result: b r c q u.
 // 'R': return. a is 1 for a buffer return type, b is 1 for a move.
 //      Result: M (move), B (buffer), V (value).
 fn vela_flow(mode: u64, a: u64, b: u64) -> u64 {
-    if mode == 'A' {
-        if a == 0 { return 'N' }
-        if a == 1 { return 'S' }
-        if a == 2 { return 'W' }
-        if a == 3 { return 'B' }
-        if a == 4 { return 'M' }
-        if a == 5 { return 'L' }
-        return 'R'
-    }
     if mode == 'E' {
         if a == 0 { return 'b' }
         if a == 1 {

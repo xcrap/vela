@@ -147,11 +147,11 @@ fn main() {
         names.catalog = catalog.clone();
         for pair in scope {
             let (name, bound) = pair.split_once(':').unwrap();
-            names.bind(name, &binding(bound));
+            names.bind(name, &binding(bound), 1);
         }
         // Leaving a block must uncover the bindings it hid, and a loan ends.
         let count = names.len();
-        for pair in scope { names.bind(pair.split_once(':').unwrap().0, &Binding::Loaned); }
+        for pair in scope { names.bind(pair.split_once(':').unwrap().0, &Binding::Loaned, 2); }
         names.truncate(count);
         if let Some((name, bound)) = scope.last().and_then(|pair| pair.split_once(':')) {
             names.rebind(name, &Binding::Loaned);

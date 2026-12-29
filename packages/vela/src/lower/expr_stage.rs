@@ -57,7 +57,7 @@ extern "C" {
 
 const RESULT: u64 = 1 << 8;
 const CONSTANT: u64 = 1 << 9;
-const ENTRY: usize = 4;
+const ENTRY: usize = 5;
 
 // The words of a Scope, laid out as exprLookup in bootstrap/exprtypes.vel
 // reads them. A hash table comes first, then one entry per live name in order
@@ -77,15 +77,53 @@ fn hash(name: &str) -> u64 {
     (hash ^ hash >> 32) & u64::from(u32::MAX)
 }
 
+// The low byte identifies the storage for ownership and statement checks.
+// The expression type alone cannot distinguish a byte from a word store.
+pub(super) fn access(binding: &Binding) -> (u64, u64) {
+    use Binding::*;
+    let (kind, writable) = match *binding {
+        Buffer(.., w) => (b'B', w),
+        Vector(Ty::StringVector, _, w) => (b'S', w),
+        Vector(.., w) => (b'V', w),
+        Rows(.., w) => (b'R', w),
+        Dict(_, w) => (b'D', w),
+        WordMap(_, w) => (b'H', w),
+        Socket(_, w) => (b'N', w),
+        Reactor(_, w) => (b'A', w),
+        Scalar(Ty::Str | Ty::Blob, _, w) => (b'T', w),
+        Scalar(_, _, w) => (b'X', w),
+        Element(.., w) => (b'E', w),
+        Moved | Loaned | Unknown => (b'?', false),
+    };
+    (kind.into(), writable.into())
+}
+
+// Fifth scope word: storage, write access, byte width and declaring block.
+// A temporary loop loan never changes a name's declaration depth.
+fn place(binding: &Binding, depth: usize) -> u64 {
+    let (kind, writable) = access(binding);
+    let byte = matches!(
+        binding,
+        Binding::Buffer(Ty::Bytes, ..)
+            | Binding::Vector(Ty::ByteVector, ..)
+            | Binding::Element(Ty::Bytes, ..)
+    );
+    kind | writable << 8 | u64::from(byte) << 9 | (depth as u64) << 32
+}
+
 impl Names {
-    pub(super) fn bind(&mut self, name: &str, binding: &Binding) {
+    pub(super) fn words(&self) -> (&[u8], &[u64]) {
+        (self.text.as_bytes(), &self.scope)
+    }
+
+    pub(super) fn bind(&mut self, name: &str, binding: &Binding, depth: usize) {
         let [kind, length] = self.describe(binding);
         if self.len() == self.buckets() {
             self.grow();
         }
         let reference = Tree::span(self.text.len(), name.len());
         self.text.push_str(name);
-        self.scope.extend([reference, kind, length, hash(name) << 32]);
+        self.scope.extend([reference, kind, length, hash(name) << 32, place(binding, depth)]);
         self.link(self.scope.len() - ENTRY);
     }
 
@@ -94,6 +132,8 @@ impl Names {
         let bound = self.describe(binding);
         let at = self.find(name).expect("name in scope");
         self.scope[at + 1..at + 3].copy_from_slice(&bound);
+        let depth = (self.scope[at + 4] >> 32) as usize;
+        self.scope[at + 4] = place(binding, depth);
     }
 
     pub(super) fn len(&self) -> usize {
@@ -123,10 +163,10 @@ impl Names {
     }
 
     // Error recovery takes back the latest change to a name.
-    pub(super) fn restore(&mut self, name: &str, binding: Option<&Binding>) {
-        match binding {
-            Some(binding) if self.find(name).is_some() => self.rebind(name, binding),
-            Some(binding) => self.bind(name, binding),
+    pub(super) fn restore(&mut self, name: &str, slot: Option<&(usize, Binding)>) {
+        match slot {
+            Some((_, binding)) if self.find(name).is_some() => self.rebind(name, binding),
+            Some((level, binding)) => self.bind(name, binding, *level),
             None => {
                 debug_assert_eq!(self.newest(1).next(), Some(name));
                 self.truncate(self.len() - 1);

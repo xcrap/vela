@@ -26,33 +26,14 @@ extern "C" {
     ) -> usize;
 }
 
-// Encode the present binding, including any active loan. Elements,
-// ordinary scalars and unavailable names are never transferable.
-fn facts(binding: &Binding) -> (u64, u64) {
-    use Binding::*;
-    let (kind, writable) = match *binding {
-        Buffer(.., w) => (b'B', w),
-        Vector(Ty::StringVector, _, w) => (b'S', w),
-        Vector(.., w) => (b'V', w),
-        Rows(.., w) => (b'R', w),
-        Dict(_, w) => (b'D', w),
-        WordMap(_, w) => (b'H', w),
-        Socket(_, w) => (b'N', w),
-        Reactor(_, w) => (b'A', w),
-        Scalar(Ty::Str | Ty::Blob, ..) => (b'T', false),
-        Scalar(..) | Element(..) | Moved | Loaned | Unknown => (b'?', false),
-    };
-    (kind.into(), writable.into())
-}
-
 pub(in super::super) fn can_move(binding: &Binding, declared: usize, depth: usize) -> bool {
-    let (kind, writable) = facts(binding);
+    let (kind, writable) = expr_stage::access(binding);
     // The classification functions take scalar words only.
     unsafe { vela_can_move(kind, writable, declared, depth) == 1 }
 }
 
 pub(in super::super) fn iteration(binding: &Binding, write: bool) -> u8 {
-    let (kind, writable) = facts(binding);
+    let (kind, writable) = expr_stage::access(binding);
     let code = unsafe { vela_iteration(kind, writable, write.into()) };
     u8::try_from(code).expect("invalid Vela iteration decision")
 }
