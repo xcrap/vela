@@ -1,6 +1,6 @@
 # Building the Vela compiler with Vela
 
-The seed uses Rust and an assembly scanner. It compiles 41 Vela modules that handle work from scanning source text to writing ARM64 instructions. We link these modules with a Rust host to make **stage 1**. Stage 1 recompiles the same Vela sources for **stage 2**. Both stages use the same host library. This tests whether the Vela modules reproduce themselves while work continues on replacing the host.
+The seed uses Rust and an assembly scanner. It compiles 43 Vela modules that handle work from scanning source text to writing ARM64 instructions. We link these modules with a Rust host to make **stage 1**. Stage 1 recompiles the same Vela sources for **stage 2**. Both stages use the same host library. This tests whether the Vela modules reproduce themselves while work continues on replacing the host.
 
 ## Choose a compiler
 
@@ -35,7 +35,9 @@ A lock prevents a concurrent bootstrap from replacing the host during a rebuild.
 
 | Module | Responsibility |
 | --- | --- |
-| [Driver options](../packages/vela/bootstrap/driver.vel) | Parse options for `asm`, `build`, `run`, `check`, `map` and `explain`, preserving argument order. |
+| [Driver options](../packages/vela/bootstrap/driver.vel) | Parse options for `asm`, `build`, `run`, `check`, `map` and `explain`, preserving argument order. Choose the backend, entry-point requirement, native access, optimization and default output policy. |
+| [Reachability](../packages/vela/bootstrap/reachability.vel) | Choose entry points for standalone programs, native exports, portable JSON and WebAssembly. Retain the transitive closure of calls and callback addresses. |
+| [Managed runtime](../packages/vela/bootstrap/managed.vel) | Check whether a hosted ARM64 program can use the standalone text, buffer and file helpers. Unrecognized services require the ordinary runtime. |
 | [Scanner](../packages/vela/bootstrap/scanner.vel) | Scan a file into two words per token: its offset, its length and whether a line break precedes it. |
 | [Literals](../packages/vela/bootstrap/literals.vel) | Check digits, separators, overflow and escapes in a range of the source. Decode integers and bytes to a word and strings to a separate buffer. |
 | [Tree](../packages/vela/bootstrap/tree.vel) | Name the node kinds and write nodes into the flat syntax tree within its bounds. |
@@ -47,7 +49,7 @@ A lock prevents a concurrent bootstrap from replacing the host during a rebuild.
 | [Result types](../packages/vela/bootstrap/typecheck.vel) | Decide which payloads can be inferred or declared and check named records in signatures. |
 | [Result lowering](../packages/vela/bootstrap/result_lower.vel) | Plan payload copies, inactive reference defaults and the success and failure edges of `?`. |
 | [Control flow](../packages/vela/bootstrap/control.vel) | Check enum coverage, choose dispatch order and plan counted loops including jumps and bound evaluation. |
-| [Calls](../packages/vela/bootstrap/callcheck.vel) | Read argument nodes and live bindings to plan direct, external and callback calls. Check storage, overlapping loans and ABI width. For native calls, select the access mode of each argument and flag missing or extra mutation markers in argument order. |
+| [Calls](../packages/vela/bootstrap/callcheck.vel) | Read argument nodes and live bindings to plan direct, external and callback calls. Check storage, overlapping loans and ABI width. For native calls, select the access mode of each argument and flag missing or extra mutation markers in argument order. Select network handler signatures including providers and completions for typed jobs. |
 | [Callbacks](../packages/vela/bootstrap/callbackcheck.vel) | Check parameter types, reserved names, ABI word limits and return ownership in diagnostic order. |
 | [Buffers](../packages/vela/bootstrap/buffercheck.vel) | Check fresh bindings, fresh allocations, explicit moves and ownership of returned storage. |
 | [Byte views](../packages/vela/bootstrap/views.vel) | Check the argument list, mutability and shared owner of each view before the host emits its range checks. |
@@ -76,6 +78,14 @@ A lock prevents a concurrent bootstrap from replacing the host during a rebuild.
 | [Affine loops](../packages/vela/bootstrap/affine.vel) | Recognize affine operations and calculate the effect of 64 iterations on up to three state registers. |
 | [Periodic sums](../packages/vela/bootstrap/periodic.vel) | Trace index dependencies through a pure integer loop and compute the power-of-two period of a masked term. Reject a term that reads the running sum. |
 | [Loop scheduler](../packages/vela/bootstrap/schedule.vel) | Order register-resident floating-point operations by dependency rank. |
+
+### From a command to a standalone program
+
+The driver passes the argument bytes and host architecture to Vela. The resulting plan distinguishes a freestanding build from an assembly listing without the runtime. Only a freestanding build or an explicit native link permits external declarations. An explicit Linux target selects ARM64 even on an x86-64 host.
+
+After lowering, Rust resolves emitted symbol names and records the graph as offsets into two arrays of names and edges. Vela selects the roots and marks each function once as it enters a queue. Direct calls, calls with multiple return words and callback addresses all contribute edges. The host retains functions in declaration order. WebAssembly starts from every top-level export. A native adapter can also call functions outside the bundled HTTP module.
+
+The ARM64 managed runtime selector then reads function definitions, calls and buffer pushes. It requires both an HTTP definition and a managed operation. A call to an unsupported runtime service selects the ordinary runtime, even when it appears after a supported helper. The host still writes platform assembly and invokes the linker.
 
 ### Following a failed result
 
