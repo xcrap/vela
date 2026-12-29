@@ -6,7 +6,10 @@
 // result type, parameter count and block depth. The locals at 16 take
 // three words each, signatures at 512 take twelve. Kind 1 is u64, 2 is
 // string, 3 is bool, 4 is u64[], 5 is the result of a byte slice,
-// 6 marks a read-only array parameter, 7 is i64.
+// 6 marks a read-only word array parameter, 7 is i64, 8 and 9 are
+// writable and read-only byte buffers. Record kinds are offsets into
+// the record table at 3584. Slots from 4096 track active buffer loans.
+// The 128 loop index flags start at 4224.
 fn reject(p: u64[], why: string) {
     fail("bootstrap byte " + text(p[0]) + " " + why)
 }
@@ -30,6 +33,12 @@ fn tokenEnd(s: string, a: u64) -> u64 {
         while i < s.len && (letter(s[i]) || digit(s[i])) { i = i + 1 }
         return i
     }
+    if first == 39 {
+        if i >= s.len || s[i] < 32 || s[i] >= 127 || s[i] == 39 { fail("expected byte") }
+        if s[i] == 92 { i = i + 1 }
+        if i + 1 >= s.len || s[i + 1] != 39 { fail("expected closing quote") }
+        return i + 2
+    }
     if first == 34 {
         while i < s.len && s[i] != 34 {
             if s[i] < 32 || s[i] == 92 { fail("expected a plain string literal") }
@@ -41,7 +50,7 @@ fn tokenEnd(s: string, a: u64) -> u64 {
     if i < s.len {
         second = s[i]
         if (second == 61 && (first == 61 || first == 33 || first == 60 || first == 62)) ||
-           (first == 45 && second == 62) || (first == second && (first == 38 || first == 124 || first == 60 || first == 62)) {
+           (first == 45 && second == 62) || (first == second && (first == 38 || first == 46 || first == 124 || first == 60 || first == 62)) {
             return i + 1
         }
     }
@@ -93,6 +102,16 @@ fn kind(s: string, mut p: u64[]) -> u64 {
     if take(s, mut p, "string") { return 2 }
     if take(s, mut p, "bool") { return 3 }
     if take(s, mut p, "i64") { return 7 }
+    if take(s, mut p, "u8") {
+        need(s, mut p, "[")
+        need(s, mut p, "]")
+        return 8
+    }
+    record = find(s, p, word(s, p), 3584, p[11], 16)
+    if record != 0 {
+        advance(s, mut p)
+        return record
+    }
     need(s, mut p, "u64")
     if take(s, mut p, "[") {
         need(s, mut p, "]")
@@ -142,17 +161,42 @@ fn store(p: u64[], at: u64) {
 fn save() { print("str x0, [sp, #-16]!") }
 fn restore(index: u64) { print("ldr x" + text(index) + ", [sp], #16") }
 
-fn literal(value: string) {
+fn byteLiteral(value: string) -> u64 {
+    if value.len == 3 { return value[1] }
+    c = value[2]
+    if c == 110 { return 10 }
+    if c == 116 { return 9 }
+    if c == 114 { return 13 }
+    if c == 92 || c == 39 || c == 34 { return c }
+    fail("invalid byte escape")
+    return 0
+}
+
+fn integer(value: string) -> u64 {
+    if value[0] == 39 { return byteLiteral(value) }
     i = 0
     n = 0
+    base = 10
+    if value.len > 2 && value[0] == 48 && value[1] == 120 {
+        base = 16
+        i = 2
+    }
     while i < value.len {
         c = value[i]
-        if !digit(c) || n > 1844674407370955161 || (n == 1844674407370955161 && c > 53) {
+        d = c - 48
+        if !digit(c) { d = (c | 32) - 97 + 10 }
+        if d >= base || (!digit(c) && d < 10) || n > (~0 - d) / base {
             fail("invalid u64 literal")
         }
-        n = n * 10 + c - 48
+        n = n * base + d
         i = i + 1
     }
+    return n
+}
+
+fn literal(value: string) {
+    n = integer(value)
+    i = 0
     print("movz x0, #" + text(n % 65536))
     i = 16
     while i < 64 && (n >> i) != 0 {
@@ -207,6 +251,11 @@ fn builtin(s: string, mut p: u64[], callee: string) -> u64 {
         if callee == "i64" { return 7 }
         return 1
     }
+    if callee == "heap" || callee == "bytes" {
+        verify(p, t, 1)
+        print("bl vc_bytes")
+        return 8
+    }
     if callee == "array" {
         verify(p, t, 1)
         print("bl vc_array")
@@ -232,7 +281,55 @@ fn builtin(s: string, mut p: u64[], callee: string) -> u64 {
     return 0
 }
 
+fn construct(s: string, mut p: u64[], record: u64) -> u64 {
+    n = p[record + 1]
+    print("mov x0, #" + text(n))
+    print("bl vc_array")
+    i = 0
+    while i < n {
+        if i > 0 { need(s, mut p, ",") }
+        save()
+        actual = expr(s, mut p, 1)
+        verify(p, actual, p[record + 3 + i * 2])
+        restore(1)
+        print("str x0, [x1, #" + text(i * 8) + "]")
+        print("mov x0, x1")
+        i = i + 1
+    }
+    need(s, mut p, ")")
+    return record
+}
+
+fn isArray(t: u64) -> bool { return t == 4 || t == 8 }
+
+fn writable(p: u64[], at: u64) -> bool {
+    if at == 0 || !isArray(p[at + 1]) { return false }
+    slot = p[at + 2] / 8
+    return slot >= p[6] || (p[9] & (1 << slot)) != 0
+}
+
+// Array arguments must name their owner. Keep its slot borrowed across
+// later argument evaluations, including calls nested in those expressions.
+fn borrow(s: string, mut p: u64[], param: u64) {
+    if isArray(param) { need(s, mut p, "mut") }
+    key = name(s, mut p)
+    at = local(s, p, key)
+    if at == 0 || (isArray(param) && !writable(p, at)) { reject(p, "expected array owner") }
+    if param == 6 { verify(p, p[at + 1], 4) }
+    else if param == 9 { verify(p, p[at + 1], 8) }
+    else { verify(p, p[at + 1], param) }
+    slot = 4096 + p[at + 2] / 8
+    if p[slot] >= 256 || (isArray(param) && p[slot] != 0) { reject(p, "array already borrowed") }
+    if p[slot] == 0 {
+        p[slot] = p[8] + 1
+        if isArray(param) { p[slot] = p[slot] + 256 }
+    }
+    load(p, at)
+}
+
 fn call(s: string, mut p: u64[], callee: string) -> u64 {
+    record = find(s, p, callee, 3584, p[11], 16)
+    if record != 0 { return construct(s, mut p, record) }
     base = find(s, p, callee, 512, p[4], 12)
     if base == 0 { return builtin(s, mut p, callee) }
     if callee == "main" { reject(p, "cannot call main") }
@@ -240,16 +337,12 @@ fn call(s: string, mut p: u64[], callee: string) -> u64 {
     while n < p[base + 1] {
         if n != 0 { need(s, mut p, ",") }
         param = p[base + 3 + n]
-        if param == 4 {
-            need(s, mut p, "mut")
-            owner = local(s, p, word(s, p))
-            if owner == 0 || p[owner + 1] != 4 || (p[owner + 2] / 8 < p[6] && p[owner + 2] / 8 != p[9]) {
-                reject(p, "expected a writable array")
-            }
+        if isArray(param) || param == 6 || param == 9 {
+            borrow(s, mut p, param)
+        } else {
+            t = expr(s, mut p, 1)
+            verify(p, t, param)
         }
-        t = expr(s, mut p, 1)
-        if param == 6 { verify(p, t, 4) }
-        else { verify(p, t, param) }
         save()
         n = n + 1
     }
@@ -258,13 +351,18 @@ fn call(s: string, mut p: u64[], callee: string) -> u64 {
         n = n - 1
         restore(n)
     }
+    i = 0
+    while i < p[3] {
+        if (p[4096 + i] & 255) == p[8] + 1 { p[4096 + i] = 0 }
+        i = i + 1
+    }
     print("bl user_" + callee)
     return p[base + 2]
 }
 
 fn index(s: string, mut p: u64[], binding: u64) {
     t = p[binding + 1]
-    if t != 2 && t != 4 { reject(p, "expected indexed value") }
+    if t != 2 && !isArray(t) { reject(p, "expected indexed value") }
     indexType = expr(s, mut p, 1)
     verify(p, indexType, 1)
     need(s, mut p, "]")
@@ -298,7 +396,7 @@ fn atom(s: string, mut p: u64[]) -> u64 {
     key = word(s, p)
     if key.len == 0 { reject(p, "missing operand") }
     advance(s, mut p)
-    if digit(key[0]) {
+    if digit(key[0]) || key[0] == 39 {
         literal(key)
         return 1
     }
@@ -319,6 +417,7 @@ fn atom(s: string, mut p: u64[]) -> u64 {
     at = local(s, p, key)
     if at == 0 { reject(p, "unknown variable " + key) }
     t = p[at + 1]
+    if p[4096 + p[at + 2] / 8] >= 256 { reject(p, "array already borrowed") }
     if take(s, mut p, "[") {
         index(s, mut p, at)
         if t == 4 { print("ldr x0, [x0]") }
@@ -331,7 +430,14 @@ fn atom(s: string, mut p: u64[]) -> u64 {
             need(s, mut p, "value")
             return 2
         }
-        if t != 2 && t != 4 { reject(p, "expected string or array") }
+        if t >= 3584 {
+            keyName = name(s, mut p)
+            field = find(s, p, keyName, t + 2, p[t + 1], 2)
+            if field == 0 { reject(p, "unknown field") }
+            print("ldr x0, [x0, #" + text((field - t - 2) * 4) + "]")
+            return p[field + 1]
+        }
+        if t != 2 && !isArray(t) { reject(p, "expected string or array") }
         need(s, mut p, "len")
         print("ldur x0, [x0, #-8]")
         return 1
@@ -474,7 +580,7 @@ fn action(s: string, mut p: u64[]) {
     }
     binding = local(s, p, key)
     if take(s, mut p, "[") {
-        if binding == 0 || p[binding + 1] != 4 || p[binding + 2] / 8 < p[6] && p[binding + 2] / 8 != p[9] {
+        if !writable(p, binding) {
             reject(p, "array is not writable")
         }
         index(s, mut p, binding)
@@ -483,19 +589,63 @@ fn action(s: string, mut p: u64[]) {
         value = expr(s, mut p, 1)
         verify(p, value, 1)
         restore(1)
-        print("str x0, [x1]")
+        if p[binding + 1] == 8 {
+            print("cmp x0, #255")
+            print("b.hi vc_trap")
+            print("strb w0, [x1]")
+        }
+        else { print("str x0, [x1]") }
         return
     }
     need(s, mut p, "=")
-    makesArray = word(s, p) == "array"
+    first = word(s, p)
+    makesArray = (first == "array" || first == "heap" || first == "bytes") && local(s, p, first) == 0
     t = expr(s, mut p, 1)
-    if t == 0 || (t == 4 && !makesArray) { reject(p, "expected owned value") }
+    if t == 0 || (isArray(t) && !makesArray) { reject(p, "expected owned value") }
     if binding == 0 { binding = addLocal(mut p, start, t) }
     else {
-        if p[binding + 2] / 8 < p[6] || t == 4 { reject(p, "cannot reassign this binding") }
+        slot = p[binding + 2] / 8
+        if slot < p[6] || isArray(t) || p[4224 + slot] != 0 { reject(p, "cannot reassign this binding") }
         verify(p, t, p[binding + 1])
     }
     store(p, binding)
+}
+
+fn counted(s: string, mut p: u64[]) {
+    pos = p[0]
+    key = name(s, mut p)
+    if local(s, p, key) != 0 { reject(p, "loop variable already bound") }
+    need(s, mut p, "in")
+    first = expr(s, mut p, 1)
+    verify(p, first, 1)
+    save()
+    hidden = p[0]
+    need(s, mut p, "..")
+    limit = expr(s, mut p, 1)
+    verify(p, limit, 1)
+    base = p[3]
+    stop = addLocal(mut p, hidden, 1)
+    store(p, stop)
+    restore(0)
+    counter = addLocal(mut p, pos, 1)
+    store(p, counter)
+    p[4224 + base + 1] = 1
+    head = label(mut p)
+    done = label(mut p)
+    print(head + ":")
+    load(p, stop)
+    print("mov x1, x0")
+    load(p, counter)
+    print("cmp x0, x1")
+    print("b.hs " + done)
+    block(s, mut p)
+    load(p, counter)
+    print("add x0, x0, #1")
+    store(p, counter)
+    print("b " + head)
+    print(done + ":")
+    p[4224 + base + 1] = 0
+    p[3] = base
 }
 
 fn block(s: string, mut p: u64[]) -> bool {
@@ -508,6 +658,7 @@ fn block(s: string, mut p: u64[]) -> bool {
         if returned { reject(p, "unreachable code") }
         if take(s, mut p, "if") { flow(s, mut p, false) }
         else if take(s, mut p, "while") { flow(s, mut p, true) }
+        else if take(s, mut p, "for") { counted(s, mut p) }
         else if take(s, mut p, "return") {
             if p[5] != 0 {
                 t = expr(s, mut p, 1)
@@ -522,19 +673,54 @@ fn block(s: string, mut p: u64[]) -> bool {
     return returned
 }
 
+fn reserved(key: string) -> bool {
+    return key == "u64" || key == "i64" || key == "u8" || key == "print" ||
+           key == "readFile" || key == "text" || key == "fail" || key == "array" ||
+           key == "slice" || key == "bytes" || key == "heap" || key == "string" || key == "bool"
+}
+
+// Records are immutable and may contain only scalar values or strings.
+// A constructor allocates one word per field in the bounded arena.
+fn fields(s: string, mut p: u64[], emit: bool) {
+    start = p[0]
+    key = name(s, mut p)
+    if reserved(key) || key == "main" { reject(p, "reserved type name") }
+    if !emit && (p[11] >= 32 || find(s, p, key, 3584, p[11], 16) != 0 ||
+        find(s, p, key, 512, p[4], 12) != 0) { reject(p, "duplicate or excess record") }
+    need(s, mut p, "{")
+    base = 3584 + 16 * p[11]
+    if emit { base = find(s, p, key, 3584, p[11], 16) }
+    p[base] = start
+    n = 0
+    while !take(s, mut p, "}") {
+        if n == 7 { reject(p, "too many record fields") }
+        pos = p[0]
+        id = name(s, mut p)
+        if find(s, p, id, base + 2, n, 2) != 0 { reject(p, "duplicate field") }
+        need(s, mut p, ":")
+        t = kind(s, mut p)
+        if t != 1 && t != 2 && t != 3 && t != 7 { reject(p, "expected scalar field") }
+        p[base + 2 + n * 2] = pos
+        p[base + 3 + n * 2] = t
+        n = n + 1
+    }
+    if n == 0 { reject(p, "empty record") }
+    p[base + 1] = n
+    if !emit { p[11] = p[11] + 1 }
+}
+
 fn header(s: string, mut p: u64[], base: u64, emit: bool) {
     need(s, mut p, "fn")
     start = p[0]
     key = name(s, mut p)
     if !emit && find(s, p, key, 512, p[4], 12) != 0 { reject(p, "duplicate function") }
-    if key == "u64" || key == "i64" || key == "print" || key == "readFile" || key == "text" || key == "fail" || key == "array" || key == "slice" {
+    if reserved(key) || find(s, p, key, 3584, p[11], 16) != 0 {
         reject(p, "reserved function")
     }
     p[base] = start
     need(s, mut p, "(")
     p[3] = 0
-    p[9] = 128
-    buffer = false
+    p[9] = 0
     n = 0
     while !take(s, mut p, ")") {
         if n == 8 { reject(p, "eight parameters maximum") }
@@ -546,22 +732,20 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
         need(s, mut p, ":")
         t = kind(s, mut p)
         addLocal(mut p, pos, t)
-        if t == 4 {
-            if buffer { reject(p, "one array parameter per function") }
-            buffer = true
-        }
         if writable {
-            if t != 4 || p[9] != 128 { reject(p, "expected a single mutable array") }
-            p[9] = n
+            if !isArray(t) { reject(p, "expected mutable array") }
+            p[9] = p[9] | (1 << n)
+        } else {
+            if t == 4 { t = 6 }
+            if t == 8 { t = 9 }
         }
-        if !writable && t == 4 { t = 6 }
         p[base + 3 + n] = t
         n = n + 1
     }
     result = 0
     if take(s, mut p, "->") {
         result = kind(s, mut p)
-        if result == 4 { reject(p, "cannot return an array") }
+        if isArray(result) { reject(p, "cannot return an array") }
     }
     p[5] = result
     p[6] = n
@@ -600,20 +784,26 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
 
 fn main() {
     src = readFile(arg(1))?
-    p = array(4096)
+    p = array(4352)
     advance(src, mut p)
     while p[0] < src.len {
-        if p[4] >= 256 { reject(p, "too many functions") }
-        base = 512 + 12 * p[4]
-        header(src, mut p, base, false)
-        p[4] = p[4] + 1
+        if take(src, mut p, "struct") { fields(src, mut p, false) }
+        else {
+            if p[4] >= 256 { reject(p, "too many functions") }
+            base = 512 + 12 * p[4]
+            header(src, mut p, base, false)
+            p[4] = p[4] + 1
+        }
     }
     if find(src, p, "main", 512, p[4], 12) == 0 { fail("missing main") }
     p[1] = 0
     advance(src, mut p)
     i = 0
     while i < p[4] {
-        header(src, mut p, 512 + 12 * i, true)
-        i = i + 1
+        if take(src, mut p, "struct") { fields(src, mut p, true) }
+        else {
+            header(src, mut p, 512 + 12 * i, true)
+            i = i + 1
+        }
     }
 }

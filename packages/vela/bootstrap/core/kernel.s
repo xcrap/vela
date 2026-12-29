@@ -53,6 +53,7 @@ vc_trap:
 
 // Each aligned allocation owns a fresh zero-filled part of .bss. Check
 // both additions before committing the extent. Leave room for a final NUL.
+vc_bytes:
 .Kallocate:
     adds x9, x0, #16
     b.cs vc_trap

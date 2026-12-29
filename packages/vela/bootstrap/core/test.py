@@ -141,6 +141,57 @@ fn main() {
                     self.assertEqual(next(results), expected[op] & mask, (op, a, b))
         self.assertEqual(list(results), [7, 1])
 
+    def test_buffers_records_and_ranges(self):
+        path = self.work / "checked.vel"
+        path.write_text("""
+struct Reply {
+    name: string
+    length: u64
+}
+fn count(left: u8[], right: u8[]) -> u64 { return left.len + right.len }
+fn main() {
+    b = heap(2)
+    for i in 0..b.len { b[i] = 0xfe + i }
+    for i in 3..1 { fail("descending") }
+    for i in 1..1 { fail("empty") }
+    reply = Reply("bytes", count(b, b))
+    print(reply.name)
+    print(reply.length)
+    print(b[1])
+}
+""")
+        app = self.compile(self.core, path, "valid")
+        self.assertEqual(self.invoke(app), b"bytes\n4\n255\n")
+        for i, body in enumerate(("b = heap(1)\nb[0] = 256", "b = bytes(2)\nb[2] = 0",
+                                  "b = heap(18446744073709551615)\nprint(b.len)")):
+            with self.subTest(body=body):
+                path.write_text("fn main() {\n" + body + "\n}")
+                app = self.compile(self.core, path, "bounds" + str(i))
+                self.invoke(app, status=70)
+        for sample in (
+            "fn main() { for i in 0..2 { i = 9 } }",
+            "fn main() { for i in 0..2 {} print(i) }",
+            "fn main() { array = array(1)\nb = array }",
+            "fn main() { x = heap(1)\ny = x }",
+            "fn main() { print(0x10000000000000000) }",
+            "fn main() { print(0xq) }",
+            "fn main() { print('ab') }",
+            "fn main() { print(~true) }",
+            "fn main() { print(i64(false)) }",
+            "fn main() { print(1 >> i64(0)) }",
+            "fn bad(a: u8[]) { a[0] = 7 }\nfn main() {}",
+            "fn bad(mut a: u8[], b: u8[]) {}\nfn main() { x = heap(1)\nbad(mut x, x) }",
+            "fn bad(a: u8[], mut b: u8[]) {}\nfn main() { x = heap(1)\nbad(x, mut x) }",
+            "fn bad(mut a: u8[], n: u64) {}\nfn main() { x = heap(1)\nbad(mut x, x[0]) }",
+            "struct A { n: u64 n: u64 }\nfn main() {}",
+            "struct A { n: u8[] }\nfn main() {}",
+            "struct A { n: u64 }\nfn main() { a = A(false) }",
+            "struct A { n: u64 }\nfn main() { a = A(1)\nprint(a.x) }",
+        ):
+            with self.subTest(sample=sample):
+                path.write_text(sample)
+                self.invoke(self.core, path, status=1)
+
     def test_traps_and_source_errors(self):
         path = self.work / "example.vel"
         for i, body in enumerate(("data = array(1)\nprint(data[1])", "print(4 / 0)",
