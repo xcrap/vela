@@ -1,4 +1,4 @@
-"""Compare affine and memory loop planners and their scalar fallback boundaries."""
+"""Compare affine, periodic and memory loop planners and their scalar fallback boundaries."""
 from pathlib import Path
 import subprocess
 
@@ -13,7 +13,7 @@ def check(folder, objects):
 
     expected = evaluate("seed-affine")
     args = ["--cfg", "vela_bootstrap"]
-    for module in ("affine", "memory_loops"):
+    for module in ("affine", "memory_loops", "periodic"):
         obj = next(obj for obj in objects if obj.stem == module)
         args.extend(["-C", f"link-arg={obj}"])
     actual = evaluate("stage-affine", *args)
@@ -23,4 +23,4 @@ def check(folder, objects):
         if a != b:
             raise ValueError(f"loop IR changed in case {case}: "
                              f"seed {a[:160]!r}, stage {b[:160]!r}")
-    print(f"Affine and memory plans matched {len(expected):,} loop bodies and scalar checks")
+    print(f"Affine, periodic and memory plans matched {len(expected):,} loop bodies and scalar checks")

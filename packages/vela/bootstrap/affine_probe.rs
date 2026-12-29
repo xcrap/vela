@@ -26,7 +26,7 @@ fn run(code: &[Inst], words: &mut [u64]) -> bool {
     while let Some(ins) = code.get(pc) {
         pc += 1;
         steps += 1;
-        assert!(steps <= 4 * code.len());
+        assert!(steps <= 68 * code.len());
         let value = |x| match x {
             Imm(n) => n,
             Reg(r) => words[r],
@@ -37,6 +37,11 @@ fn run(code: &[Inst], words: &mut [u64]) -> bool {
             Bin(d, Sub, x, y) => words[d] = value(x).wrapping_sub(value(y)),
             Bin(d, Mul, x, y) => words[d] = value(x).wrapping_mul(value(y)),
             Madd(d, x, y, z) => words[d] = value(x).wrapping_mul(value(y)).wrapping_add(value(z)),
+            Bin(d, And, x, y) => words[d] = value(x) & value(y),
+            Bin(d, Or, x, y) => words[d] = value(x) | value(y),
+            Bin(d, Xor, x, y) => words[d] = value(x) ^ value(y),
+            Bin(d, Shr, x, y) => words[d] = value(x) >> value(y),
+            Select(d, Lt, x, y, a, b) => words[d] = value(if value(x) < value(y) { a } else { b }),
             Mark(_) => {}
             Branch(op, x, y, label) => {
                 let taken = match op {
@@ -228,7 +233,101 @@ fn check_memory() {
     }
 }
 
+fn check_cycle(body: &[Inst], bits: Option<u32>) {
+    let (mut regs, mut labels) = (FIRST_FREE, 1);
+    let mut code = vec![];
+    let rewrite = loops::sum_cycles(&mut code, body, COUNT, Reg(3), &mut regs, &mut labels, 0);
+    assert_eq!(rewrite, bits.is_some(), "{body:?}");
+    println!("{regs} {labels} {code:?}");
+    let Some(bits) = bits else {
+        assert_eq!((regs, labels), (FIRST_FREE, 1));
+        assert!(code.is_empty());
+        return;
+    };
+    assert!(matches!(code[1], Bin(_, Shr, Reg(3), Imm(k)) if k == bits as u64));
+    if bits > 5 {
+        return;
+    }
+    let period = 1u64 << bits;
+    for n in [0, 1, period - 1, period, period + 1, 3 * period + 2] {
+        let mut actual = vec![0; regs];
+        actual[..4].copy_from_slice(&[u64::MAX - 2, 5, 11, n]);
+        let mut expected = actual.clone();
+        run(&code, &mut actual);
+        for i in 0..n {
+            expected[COUNT] = i;
+            run(body, &mut expected);
+        }
+        assert_eq!(
+            &actual[..COUNT],
+            &expected[..COUNT],
+            "body={body:?} count={n}"
+        );
+    }
+}
+
+fn check_periodic() {
+    let add = Bin(0, Add, Reg(0), Reg(5));
+    let mask = Bin(5, And, Reg(COUNT), Imm(15));
+    check_cycle(&[], None);
+    check_cycle(&[add.clone()], None);
+    for width in 0..=64 {
+        let k = if width == 64 {
+            u64::MAX
+        } else {
+            (1u64 << width) - 1
+        };
+        let expected = (width <= 20).then_some(width);
+        let prep = Bin(5, And, Reg(6), Imm(k));
+        for op in [Add, Sub, Mul, And, Or, Xor] {
+            check_cycle(
+                &[Bin(6, op, Reg(COUNT), Reg(1)), prep.clone(), add.clone()],
+                expected,
+            );
+        }
+    }
+    check_cycle(
+        &[
+            Copy(6, Reg(COUNT)),
+            Bin(5, And, Reg(6), Imm(17)),
+            Bin(0, Add, Reg(5), Reg(0)),
+        ],
+        Some(5),
+    );
+    check_cycle(
+        &[
+            mask.clone(),
+            Bin(6, And, Reg(COUNT), Imm(3)),
+            Select(5, Lt, Reg(6), Imm(1), Reg(5), Reg(2)),
+            add.clone(),
+        ],
+        Some(4),
+    );
+    check_cycle(
+        &[mask.clone(), Bin(5, Shr, Reg(5), Imm(1)), add.clone()],
+        Some(4),
+    );
+    for effect in [
+        Copy(1, Reg(5)),
+        Copy(5, Reg(0)),
+        Copy(COUNT, Imm(4)),
+        Copy(5, Imm(0)),
+        Load(6, Reg(1), Reg(2)),
+        Store(Reg(2), Reg(1), Imm(0)),
+        Bin(6, Shr, Reg(COUNT), Imm(1)),
+        Bin(5, Add, Reg(5), Reg(COUNT)),
+        Select(5, Lt, Reg(5), Imm(2), Reg(1), Reg(0)),
+        Select(5, Lt, Reg(5), Imm(2), Reg(COUNT), Reg(1)),
+    ] {
+        check_cycle(&[mask.clone(), effect, add.clone()], None);
+    }
+    check_cycle(&[mask.clone(), Bin(0, Add, Reg(5), Reg(5))], None);
+    check_cycle(&[mask.clone(), Bin(0, Add, Reg(0), Imm(5))], None);
+    check_cycle(&[mask, Bin(5, Add, Reg(0), Reg(5))], None);
+}
+
 fn main() {
+    check_periodic();
     check_memory();
     check(&[], false);
     check(&[Copy(5, Reg(0))], false);
