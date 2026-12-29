@@ -5,14 +5,16 @@
 #include <random>
 #include <string>
 
-static void check_parse(const char *begin, const char *end) {
+static bool check_parse(const char *begin, const char *end) {
     double reference;
     auto read = std::from_chars(begin, end, reference);
     uint64_t bits;
     if (decimal::parse(begin, end, bits)) {
         assert(read.ec == std::errc{} && read.ptr == end);
         assert(bits == std::bit_cast<uint64_t>(reference));
+        return true;
     }
+    return false;
 }
 
 static void roundtrip(uint64_t bits) {
@@ -22,6 +24,24 @@ static void roundtrip(uint64_t bits) {
     buffer[64] = '#';
     size_t n = decimal::shortest(value, buffer, 64);
     assert(n > 0 && n <= 64 && buffer[64] == '#');
+#ifndef VELA_USE_FMT
+    // Keep every byte of the original C++20 formatter, including the
+    // existing small-integer choice and the spelling of signed zero.
+    char expected[64];
+    auto original = value >= -0x1p53 && value <= 0x1p53 && value != 0 &&
+                    std::trunc(value) == value
+        ? std::to_chars(expected, expected+64, int64_t(value))
+        : std::to_chars(expected, expected+64, value);
+    assert(original.ec == std::errc{} && original.ptr == expected+n);
+    assert(memcmp(expected, buffer, n) == 0);
+    if (n <= 21) {
+        size_t cap = n < 18 ? 18 : n;
+        char narrow[22];
+        narrow[cap] = '#';
+        assert(decimal::shortest(value, narrow, cap) == n);
+        assert(narrow[cap] == '#' && memcmp(narrow, expected, n) == 0);
+    }
+#endif
     double result;
     auto read = std::from_chars(buffer, buffer + n, result);
     assert(read.ptr == buffer+n && read.ec == std::errc{});
@@ -44,11 +64,50 @@ int main() {
                                     "9999999999999999999e38", "1e-39", "-1e39"}) {
         check_parse(input.data(), input.data()+input.size());
     }
+    for (const std::string input : {"3.14", "-0.00", "12.5e+02", "1.25E-03",
+                                    "1234567.890123456", "0.00123456789012345",
+                                    "1.2345678901234567e-08", "9876543210.125e+12"}) {
+        assert(check_parse(input.data(), input.data()+input.size()));
+        for (size_t i = 0; i < input.size(); ++i) {
+            std::string mutated = input;
+            for (int byte = 0; byte <= 255; ++byte) {
+                mutated[i] = char(byte);
+                check_parse(mutated.data(), mutated.data()+mutated.size());
+            }
+        }
+    }
+    for (const std::string input : {"1..0", ".e0", "-.e+3", "+1", "3.-0", "1.e",
+                                    "1.e+", ".1E-", "1.1 +0", "12e1.2", "--1"}) {
+        assert(!check_parse(input.data(), input.data()+input.size()));
+    }
+    // Stress decimal boundaries where neighboring binary64s would require
+    // more output digits. Include the last exactly representable integers.
+    for (uint64_t n = 1; n <= 1000000000000000000ULL; n *= 10) {
+        for (int i = -10; i <= 10; ++i) {
+            for (double scale : {1., 10., 100., 1000., 10000., 100000.}) {
+                double d = (double(n) + i) / scale;
+                for (auto v : {d, -d, std::nextafter(d, 0.), std::nextafter(d, 1e100)}) {
+                    roundtrip(std::bit_cast<uint64_t>(v));
+                }
+            }
+        }
+    }
+    std::mt19937_64 extra(319);
     for (int i=0; i<1000000; ++i) {
         roundtrip(random());
+        double scale = 1;
+        for (int k=0; k<=i%15; ++k) scale *= 10;
+        double fraction = double(extra() % (uint64_t(1) << 53)) / scale;
+        roundtrip(std::bit_cast<uint64_t>(fraction));
+        roundtrip(std::bit_cast<uint64_t>(double(extra())));
         std::string text = std::to_string(random() % 10000000000000000000ULL) +
                            "e" + std::to_string(int(random()%77)-38);
         check_parse(text.data(), text.data()+text.size());
+        std::string decimal = text;
+        decimal.insert(extra() % (decimal.find('e') + 1), 1, '.');
+        check_parse(decimal.data(), decimal.data()+decimal.size());
+        decimal[extra()%decimal.size()]=char(extra());
+        check_parse(decimal.data(), decimal.data()+decimal.size());
         text[random()%text.size()]=char(random());
         check_parse(text.data(), text.data()+text.size());
     }
