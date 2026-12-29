@@ -19,6 +19,7 @@ import callcheck_cases
 import flow_cases
 import control_cases
 import typecheck_cases
+import result_cases
 import data_cases
 import driver_cases
 import expressions
@@ -161,6 +162,7 @@ def verify(seed, rebuilt=None, linked=None):
         flow_cases.check(folder, seed, rebuilt)
         control_cases.check(folder, seed, rebuilt)
         typecheck_cases.check(folder, seed, rebuilt)
+        result_cases.check(folder, seed, rebuilt)
         recovery_cases.check(folder, seed, rebuilt)
         text_cases.check(folder, seed, rebuilt)
         walk_cases.check(folder, seed, rebuilt)

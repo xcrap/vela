@@ -88,7 +88,7 @@ pub(super) struct RecordInfo<'a> {
 #[repr(C)]
 pub(super) struct Layout {
     pub words: usize,
-    managed: u64,
+    pub(super) managed: u64,
 }
 
 impl Layout {
