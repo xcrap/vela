@@ -619,8 +619,14 @@ fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[]
             if alias == 0 { fail("module not imported " + key) }
             dependencyName = modules[alias]
             if dependencyName == "json" && member == "bootstrapFields" { fail("private JSON implementation") }
+            if dependencyName == "net" && member == "reactor" {
+                fail("net.reactor requires vx_net_reactor, unavailable in a Vela-only build")
+            }
             target = index[dependencyName + "." + member]
             if target == 0 { fail("unknown member " + key + "." + member) }
+            if dependencyName == "sqlite" {
+                fail("sqlite." + member + " requires vx_sql, unavailable in a Vela-only build")
+            }
             if meta[target+9] != 0 && owner != "http" && !privateModule(owner) {
                 fail("host-only kernel operation " + member)
             }

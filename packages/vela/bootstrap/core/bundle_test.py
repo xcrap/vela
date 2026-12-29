@@ -1,5 +1,6 @@
 """Exercise package selection and flattening with detached Vela tools."""
 import re
+import subprocess
 import unittest
 
 import test as core_test
@@ -236,6 +237,20 @@ fn main() {
         self.assertIn("return net_private_socketStart(mut s, handler, true)", flat)
         self.assertIn("extern fn linuxsys_workerTake(", flat)
         self.assertEqual(flat.count("extern fn linuxsys_osClose("), 1)
+
+    def test_unsupported_runtime_calls(self):
+        # Imports, unrelated fields and string literals alone are harmless.
+        prefix = "import net\nimport sqlite\n"
+        self.parse(self.combine(prefix + 'fn main() { print("sqlite.query net.reactor") }'))
+        entry = self.work / "native.vel"
+        for call, symbol in [('sqlite.query("x", "select 1")', b"vx_sql"),
+                             ('net.reactor()', b"vx_net_reactor")]:
+            entry.write_text(prefix + "fn main() { value = " + call + " }")
+            result = subprocess.run([*self.runner, self.bundle, ROOT, entry], env=self.env,
+                                    cwd=self.work, capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(symbol, result.stderr)
+            self.assertEqual(result.stdout, b"")
 
     def test_function_values(self):
         flat = self.combine("""
