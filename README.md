@@ -289,3 +289,7 @@ The [0.7 measurements](bench/results/v0.7-frontend/README.md) cover the 27-modul
 The [reference compiler](packages/vela/src/main.rs) uses Rust, an [assembly scanner](packages/vela/src/scan.s) and backends for [ARM64](packages/vela/src/arm.rs) and [Linux x86-64](packages/vela/src/x86.rs). The reference runtime combines [assembly](packages/vela/src/runtime.s) and [C](packages/vela/src/core.c). Collection element types are fixed. Scoped closures cannot escape their call. The event loop is cooperative, so a blocking callback delays other work. Foreign callers must supply valid pointers and lengths.
 
 See [AGENTS.md](AGENTS.md) for the code map and verification rules.
+
+## License
+
+Vela is available under the [MIT License](LICENSE). The [upstream benchmarks](bench/upstream/LICENSE) and [website fonts](site/assets/fonts/) retain their own copyright notices and license terms.
