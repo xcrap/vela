@@ -39,6 +39,39 @@ class Rebuild(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "entry.o"):
                 host.validate(folder, driver)
 
+    def test_install_waits_for_rebuild(self):
+        import fcntl
+        with tempfile.TemporaryDirectory() as name:
+            build = Path(name)
+            with host.lock(build):
+                with (build / "vela-host.lock").open("a") as stream:
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with (build / "vela-host.lock").open("a") as stream:
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_snapshot_precedes_runtime_compilation(self):
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            with patch.object(host, "sources", return_value={"core.c": "before"}):
+                host.snapshot(folder)
+            with patch.object(host, "sources", return_value={"core.c": "after"}):
+                with self.assertRaisesRegex(ValueError, "changed"):
+                    host.record(folder, folder / "driver", host.initial(folder))
+
+    def test_staging_through_directory_alias(self):
+        with tempfile.TemporaryDirectory() as name:
+            base = Path(name)
+            folder = base / "stage" / "host"
+            folder.mkdir(parents=True)
+            alias = base / "alias"
+            alias.symlink_to(folder.parent, target_is_directory=True)
+            for item in (*host.ARTIFACTS, "driver"):
+                (folder / item).touch()
+            (folder / "vela_host.d").write_text(str(alias / "core.s") + ":\n")
+            with patch.object(host, "sources", return_value={}):
+                host.record(alias / "host", folder / "driver", {})
+
     def test_no_rustc(self):
         with tempfile.TemporaryDirectory() as name:
             marker = Path(name) / "rust-invoked"

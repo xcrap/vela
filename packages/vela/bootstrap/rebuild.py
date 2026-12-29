@@ -11,7 +11,7 @@ def rebuild(seed, folder):
     # Match the basename too. Mach-O signing includes the executable name.
     first, second = folder / "one/vela", folder / "two/vela"
     original, regenerated = folder / "front", folder / "rebuilt"
-    inputs = host.sources()
+    inputs = host.initial(folder)
     archive = host.build(folder)
     # A Linux driver locates the hosted C runtime two levels above its
     # executable. Mirror that layout for the real argv test before install.
@@ -30,6 +30,7 @@ def rebuild(seed, folder):
         if check.compile_asm(first, modules.ROOT / name, folder / "actual.s") != expected:
             raise ValueError(f"stage 1 changed assembly for {name}")
     host.record(archive, second, inputs)
+    host.install(folder, first, second)
     print("Seed, stage 1 and stage 2 agree on Islands, Expenses, Tokens and the 41 workloads")
 
 

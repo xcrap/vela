@@ -1,5 +1,8 @@
 """Build the Rust host once and retain only the native inputs needed by cc."""
+from contextlib import contextmanager
+import fcntl
 from hashlib import sha256
+import os
 import json
 from pathlib import Path
 import subprocess
@@ -71,7 +74,7 @@ def record(cache, driver, initial):
         if line.startswith("#") or not line.endswith(":"):
             continue
         path = Path(line[:-1].replace("\\ ", " ")).resolve()
-        if path.is_relative_to(cache.parent):
+        if path.is_relative_to(cache.parent.resolve()):
             continue  # transient runtime objects from the build
         name = str(path.relative_to(ROOT))
         if name not in initial:
@@ -88,3 +91,44 @@ def validate(cache, driver):
     for name in ARTIFACTS:
         if data["files"][name] != digest(cache / name):
             raise ValueError(f"changed host component {name}")
+
+
+def snapshot(folder):
+    (folder / "host-inputs.json").write_text(json.dumps(sources()))
+
+
+def initial(folder):
+    # Darwin captured this before running Clang. Linux builds no runtime
+    # before the bootstrap, so it can snapshot the inputs here.
+    if sys.platform == "linux" and not (folder / "host-inputs.json").exists():
+        return sources()
+    return json.loads((folder / "host-inputs.json").read_text())
+
+
+@contextmanager
+def lock(build):
+    with (build / "vela-host.lock").open("a") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        yield
+
+
+def install(folder, first, second):
+    build = folder.parent
+    cache = build / "vela-host"
+    with lock(build):
+        validate(folder / "host", second)
+        # Keep the start stamp so edits during verification invalidate the
+        # stages on the next launcher invocation.
+        stamp = (folder / "started").stat().st_mtime_ns
+        for driver in (first, second):
+            os.utime(driver, ns=(stamp, stamp))
+        cache.mkdir(exist_ok=True)
+        for name in (*ARTIFACTS, "manifest.json"):
+            (folder / "host" / name).replace(cache / name)
+        first.replace(build / "vela-bootstrap")
+        second.replace(build / "vela-stage2")
+    print("Built .build/vela-bootstrap and .build/vela-stage2 with Vela compiler modules")
+
+
+if __name__ == "__main__":
+    snapshot(Path(sys.argv[1]))

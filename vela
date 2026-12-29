@@ -53,7 +53,10 @@ compile_driver() {
     trap 'rm -rf "$staging"; if [ -n "${lock:-}" ]; then rm -f "$lock"; fi' EXIT
     # Changes made during compilation must invalidate the next invocation.
     touch "$staging/started"
-    if [ "${1-}" != --bootstrap ]; then
+    if [ "${1-}" = --bootstrap ]; then
+        # Fingerprint source files before Clang embeds any of them.
+        python3 -B "$compiler/bootstrap/host.py" "$staging"
+    else
         /usr/bin/clang -arch arm64 -c "$source_dir/scan.s" -o "$staging/scan.o"
         set -- -C "link-arg=$staging/scan.o" "$@"
     fi
@@ -127,8 +130,6 @@ case "${1-}" in
     bootstrap)
         [ "$#" -eq 1 ] || { echo "usage: ./vela bootstrap" >&2; exit 1; }
         compile_driver --bootstrap
-        . "$compiler/bootstrap/install.sh"
-        install_stages "$staging"
         ;;
     test|verify)
         mode=$1

@@ -32,6 +32,13 @@ def build_again(cache, trusted, folder):
 
 
 def rebuild(build):
+    # The archive, entry point and verified driver must always come from
+    # one installation, even if a full bootstrap finishes during a cycle.
+    with host.lock(build):
+        rebuild_locked(build)
+
+
+def rebuild_locked(build):
     cache = build / "vela-host"
     trusted = build / "vela-stage2"
     host.validate(cache, trusted)

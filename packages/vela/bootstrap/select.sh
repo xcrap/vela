@@ -8,7 +8,9 @@ case "${VELA_STAGE:-0}" in
             stage_driver=$build/vela-bootstrap
             if [ "$VELA_STAGE" = 2 ]; then stage_driver=$build/vela-stage2; fi
             for input in "$driver" "$front"/*.vel "$front"/*.py "$front"/*.rs "$front"/*.sh \
-                         "$root"/packages/vela/src/parse/lexer/*.rs; do
+                         "$root"/packages/vela/src/parse/lexer/*.rs "$root/vela" \
+                         "$root"/packages/vela/src/*.[ch] "$root"/packages/vela/src/runtime/*.[ch] \
+                         "$root"/packages/vela-*/src/*.[ch]; do
                 if [ ! -x "$stage_driver" ] || [ "$input" -nt "$stage_driver" ]; then
                     VELA_STAGE=0 "$root/vela" bootstrap >&2
                     break
