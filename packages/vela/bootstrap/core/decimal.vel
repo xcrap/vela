@@ -1,0 +1,200 @@
+// Public: bits
+
+// Little-endian base 2^32 integers. Word zero holds the limb count.
+// factor and addend fit in one limb, so carry and product fit in u64.
+fn multiply(mut a: u64[], factor: u64, addend: u64) {
+    carry = addend
+    n = a[0]
+    for i in 1..n+1 {
+        v = a[i] * factor + carry
+        a[i] = v & 0xffffffff
+        carry = v >> 32
+    }
+    if carry != 0 {
+        a[n + 1] = carry
+        a[0] = n + 1
+    }
+}
+
+fn scale(mut a: u64[], power: u64) {
+    remaining = power
+    while remaining >= 9 {
+        multiply(mut a, 1000000000, 0)
+        remaining = remaining - 9
+    }
+    if remaining != 0 {
+        factor = 1
+        for i in 0..remaining { factor = factor * 10 }
+        multiply(mut a, factor, 0)
+    }
+}
+
+fn bitLength(a: u64[]) -> u64 {
+    high = a[a[0]]
+    n = (a[0] - 1) * 32
+    while high != 0 {
+        n = n + 1
+        high = high >> 1
+    }
+    return n
+}
+
+fn shift(mut a: u64[], power: u64) {
+    words = power / 32
+    if words != 0 {
+        i = a[0]
+        while i != 0 {
+            a[i + words] = a[i]
+            i = i - 1
+        }
+        for j in 1..words+1 { a[j] = 0 }
+        a[0] = a[0] + words
+    }
+    if power % 32 != 0 { multiply(mut a, 1 << (power % 32), 0) }
+}
+
+// Return 0 for less, 1 for equal, 2 for greater.
+fn compare(a: u64[], b: u64[]) -> u64 {
+    if a[0] < b[0] { return 0 }
+    if a[0] > b[0] { return 2 }
+    i = a[0]
+    while i != 0 {
+        if a[i] < b[i] { return 0 }
+        if a[i] > b[i] { return 2 }
+        i = i - 1
+    }
+    return 1
+}
+
+// Requires a >= b. A borrow wraps into the top half of the u64 range.
+fn subtract(mut a: u64[], b: u64[]) {
+    borrow = 0
+    n = a[0]
+    for i in 1..n+1 {
+        v = a[i] - borrow
+        if i <= b[0] { v = v - b[i] }
+        a[i] = v & 0xffffffff
+        borrow = v >> 63
+    }
+    while n > 1 && a[n] == 0 { n = n - 1 }
+    a[0] = n
+}
+
+// Normalize a / b to [1, 2), except subnormals, whose exponent stays
+// at the smallest normal exponent. Bit lengths can overestimate by one.
+fn rounded(mut a: u64[], mut b: u64[], sticky: bool) -> u64 {
+    left = 1023 + bitLength(a)
+    right = bitLength(b)
+    exponent = 1
+    if left > right + 1 { exponent = left - right }
+    if exponent > 1023 { shift(mut b, exponent - 1023) }
+    else { shift(mut a, 1023 - exponent) }
+    if exponent > 1 && compare(a, b) == 0 {
+        exponent = exponent - 1
+        multiply(mut a, 2, 0)
+    }
+    if exponent >= 2047 { return 0x7ff0000000000000 }
+
+    // Extract the 53-bit significand including its implicit bit. Adding
+    // to (exponent - 1) handles subnormals and a rounding carry alike.
+    base = (exponent - 1) << 52
+    q = 0
+    for i in 0..53 {
+        q = q << 1
+        if compare(a, b) != 0 {
+            q = q + 1
+            subtract(mut a, b)
+            if a[0] == 1 && a[1] == 0 { return base + (q << (52 - i)) }
+        }
+        multiply(mut a, 2, 0)
+    }
+    // a is twice the remainder. Break exact halfway ties to even.
+    side = compare(a, b)
+    if side == 2 || (side == 1 && (sticky || (q & 1) != 0)) { q = q + 1 }
+    return base + q
+}
+
+fn separator(value: string, i: u64) -> bool {
+    return value[i] == '_' && i != 0 && i + 1 < value.len &&
+        value[i - 1] - '0' <= 9 && value[i + 1] - '0' <= 9
+}
+
+// Unsigned decimal token. Return positive infinity for overflow, ~0 for
+// malformed input. No binary64 midpoint needs more than 768 significant
+// decimal digits: its odd coefficient is below 2^54 and its denominator
+// at most 2^1075. The decimal coefficient is then below 2^54 * 5^1075.
+// Positive binary powers need at most 309 digits. Thus a discarded tail
+// can only change rounding when the prefix is exactly on a midpoint.
+fn bits(value: string) -> u64 {
+    a = array(120)
+    a[0] = 1
+    i = 0
+    dot = false
+    digits = 0
+    fraction = 0
+    significant = 0
+    kept = 0
+    sticky = false
+    group = 0
+    factor = 1
+    while i < value.len {
+        ch = value[i]
+        if ch - '0' <= 9 {
+            digits = digits + 1
+            if dot { fraction = fraction + 1 }
+            if ch != '0' || significant != 0 {
+                significant = significant + 1
+                if kept < 768 {
+                    group = group * 10 + (ch - '0')
+                    factor = factor * 10
+                    kept = kept + 1
+                    if factor == 1000000000 {
+                        multiply(mut a, factor, group)
+                        group = 0
+                        factor = 1
+                    }
+                } else if ch != '0' { sticky = true }
+            }
+        } else if ch == '.' && !dot {
+            dot = true
+        } else if ch == 'e' || ch == 'E' { break }
+        else if !separator(value, i) { return ~0 }
+        i = i + 1
+    }
+    if digits == 0 { return ~0 }
+    if factor != 1 { multiply(mut a, factor, group) }
+
+    // Bias the decimal point by 324 to avoid signed arithmetic. Once
+    // an exponent exceeds the token length plus 324 no decimal point
+    // in the token can cancel it. Still validate the entire spelling.
+    point = significant + 324
+    if i < value.len {
+        i = i + 1
+        negative = i < value.len && value[i] == '-'
+        if negative || (i < value.len && value[i] == '+') { i = i + 1 }
+        if i == value.len { return ~0 }
+        power = 0
+        while i < value.len {
+            digit = value[i] - '0'
+            if digit <= 9 {
+                if power <= value.len + 324 { power = power * 10 + digit }
+            } else if !separator(value, i) { return ~0 }
+            i = i + 1
+        }
+        if negative { fraction = fraction + power }
+        else { point = point + power }
+    }
+    if significant == 0 || point <= fraction { return 0 }
+    point = point - fraction
+    if point > 324 + 309 { return 0x7ff0000000000000 }
+
+    // Exact prefix times 10^(point - 324 - kept). The largest denominator
+    // is 10^1091 (< 2^3625). Normalization and doubling a remainder need
+    // at most two more bits, safely within 119 limbs.
+    b = array(120)
+    b[0] = 1
+    b[1] = 1
+    if point > 324 + kept { scale(mut a, point - 324 - kept) }
+    else { scale(mut b, 324 + kept - point) }
+    return rounded(mut a, mut b, sticky)
+}
