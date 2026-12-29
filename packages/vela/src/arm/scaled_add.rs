@@ -2,7 +2,7 @@ use super::*;
 
 impl Asm<'_> {
     pub(super) fn scaled_add(&mut self, ops: &[Inst], refs: &[usize]) -> bool {
-        let Some(ScaledAdd { x, addend, dst, bits, low, width }) = ScaledAdd::from_pair(ops, refs)
+        let Some(ScaledAdd { x, addend, dst, bits, low, width, .. }) = ScaledAdd::from_pair(ops, refs)
         else {
             return false;
         };

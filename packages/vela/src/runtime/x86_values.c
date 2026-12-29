@@ -138,6 +138,40 @@ const char *vx_f64_text(uint64_t word) {
 
 // Native buffers may be unaligned. Preserve modulo-2^64 accumulation.
 uint64_t vx_sum_words(const uint8_t *p, size_t count, uint64_t total) {
+#if defined(__AVX2__)
+#ifdef __AVX512F__
+    typedef uint64_t Group __attribute__((vector_size(64)));
+#else
+    typedef uint64_t Group __attribute__((vector_size(32)));
+#endif
+    enum { lanes = sizeof(Group) / 8, block = 4 * lanes };
+    // Keep four independent unsigned sums. On long, word-aligned slices
+    // peel at most lanes-1 words to avoid splitting loads across cache
+    // lines. Even after peeling there is at least one complete block.
+    if (count >= 2 * block) {
+        if (((uintptr_t)p & 7) == 0) {
+            while ((uintptr_t)p & (sizeof(Group) - 1)) {
+                uint64_t word;
+                memcpy(&word, p, 8);
+                total += word;
+                p += 8;
+                --count;
+            }
+        }
+        Group sums[4] = {0};
+        do {
+            for (size_t j = 0; j < 4; ++j) {
+                Group words;
+                memcpy(&words, p + j * sizeof(Group), sizeof words);
+                sums[j] += words;
+            }
+            p += 8 * block;
+            count -= block;
+        } while (count >= block);
+        Group sum = (sums[0] + sums[1]) + (sums[2] + sums[3]);
+        for (size_t i = 0; i < lanes; ++i) total += sum[i];
+    }
+#endif
     for (size_t i = 0; i < count; ++i) {
         uint64_t word;
         memcpy(&word, p + 8*i, 8);

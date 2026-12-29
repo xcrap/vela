@@ -16,12 +16,12 @@ def check(folder, front):
 
     expected = evaluate("seed-scalar")
     objects = ("arithmetic", "floating", "conditions", "memory", "frames", "registers", "immediates",
-               "liveness", "integers", "data", "schedule")
+               "liveness", "integers", "data", "schedule", "peepholes")
     actual = evaluate("stage-scalar", "--cfg", "vela_bootstrap",
                       *(f"-Clink-arg={front / (name + '.o')}" for name in objects))
     for op in (b"msub ", b"umulh ", b"asr ", b"csinc ", b"madd ", b"cbnz ", b"b.lt ",
                b"fmov x", b"str x16, [sp", b"b Ltrap", b"b 1f", b"fcmp d", b", mi\n", b", ls\n",
-               b"fdiv d", b"fsqrt d", b"cnt v0", b"scvtf d", b"ucvtf d", b"fcvtzs x", b"fcvtzu x",
+               b"fmadd d", b"fdiv d", b"fsqrt d", b"cnt v0", b"scvtf d", b"ucvtf d", b"fcvtzs x", b"fcvtzu x",
                b"ldur q", b"stur q", b"dup v0.2d", b"fmul v", b"faddp d"):
         if op not in expected:
             raise ValueError(f"scalar probe missed {op!r}")

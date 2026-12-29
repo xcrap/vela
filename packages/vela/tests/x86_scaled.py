@@ -74,6 +74,45 @@ fn weighted(xs: f64[], initial: f64) -> u64 {
         body = assembly.split("vx_user.truncate:", 1)[1].split(".size", 1)[0]
         self.assertNotRegex(body, r"\bv?u?comisd\b")
 
+    def test_integer_difference(self):
+        src = self.base / "difference.vel"
+        src.write_text("""
+fn approach(a: u64, y: f64) -> f64 { return y + (f64(a) - y) * 0.125 }
+fn signedSample(a: i64, y: f64) -> f64 { return 0.5 * (f64(a) - y) + y }
+fn increasing(a: u64, y: f64) -> f64 { return y + (f64(a) - y) * 2.0 }
+""")
+        self.run_cmd(VELA, "asm", src, "-o", "difference.s")
+        self.run_cmd("cc", "-shared", "difference.s", "-o", "difference.so")
+        lib = c.CDLL(str(self.base / "difference.so"))
+        samples = [0, 1, 2, (1 << 53) - 1, 1 << 53, (1 << 63) - 1, 1 << 63, 2**64 - 1]
+        rng = random.Random(901)
+        for name, scale in (("approach", 0.125), ("signedSample", 0.5), ("increasing", 2.0)):
+            fn = getattr(lib, "vx_user." + name)
+            fn.argtypes, fn.restype = [c.c_uint64, c.c_uint64], c.c_uint64
+            for raw in samples:
+                x = float(c.c_int64(raw).value if name == "signedSample" else raw)
+                # A zero sample can put the product halfway between subnormals.
+                values = [0, 1, 3, 4, 5, 12, 1 << 52, bits(math.inf) - 1,
+                          bits(math.inf), 0x7ff8000012345678]
+                values += [v | (1 << 63) for v in values]
+                values += [bits(x), bits(math.nextafter(x, -math.inf)),
+                           bits(math.nextafter(x, math.inf))]
+                values += [rng.getrandbits(64) for _ in range(512)]
+                for v in values:
+                    y = number(v)
+                    expect = (x - y) * scale + y
+                    got = fn(raw, v)
+                    if math.isnan(expect):
+                        self.assertTrue(math.isnan(number(got)))
+                    else:
+                        self.assertEqual(got, bits(expect), (name, raw, hex(v)))
+        macros = self.run_cmd("cc", "-march=native", "-dM", "-E", "-x", "c", "/dev/null").stdout
+        if "__FMA__" in macros:
+            assembly = (self.base / "difference.s").read_text()
+            body = assembly.split("vx_user.approach:", 1)[1].split(".size", 1)[0]
+            self.assertRegex(body, r"\bvfmadd\d*sd\b")
+            self.assertNotRegex(body, r"\bshr[qxl]?\s+\$52")
+
     def test_scale_add(self):
         src = self.base / "scale.vel"
         src.write_text("""

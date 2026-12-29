@@ -59,6 +59,7 @@ fn run(first: &[Inst], second: &[Inst], eligible: bool) {
 
 fn main() {
     check_merges();
+    check_scales();
     let steps = [
         Copy(1, Reg(0)),
         Copy(0, Reg(3)),
@@ -214,4 +215,36 @@ fn check_merges() {
     }
     assert_eq!(accepted, 4 * (23 * 2 + 19) * 2);
     println!("Peephole plans matched {cases} pairs, counter updates and masked reductions");
+}
+
+// Derive the guard independently by counting the normal exponents that
+// remain normal after the multiplication, including the two endpoints.
+fn check_scales() {
+    let mut cases = 0;
+    for scale in 0u64..=2047 {
+        let shift = scale as i32 - 1023;
+        let mut valid = (1..=2046).filter(|e| (1..=2046).contains(&(e + shift)));
+        let first = valid.next().unwrap();
+        let width = 1 + valid.count();
+        for bits in [scale << 52, (scale << 52) | 1, (scale << 52) | (1 << 63)] {
+            for mentions in [1, 2, 3] {
+                for (left, right) in [(0, 1), (1, 0), (1, 2), (0, 0)] {
+                    for (a, b) in [(Reg(3), Imm(bits)), (Imm(bits), Reg(3))] {
+                        let ops = [FloatBin(0, Mul, a, b), FloatBin(4, Add, Reg(left), Reg(right))];
+                        let plan = ScaledAdd::from_pair(&ops, &[mentions, 0, 0, 0, 0]);
+                        let eligible = (1..2047).contains(&scale) && bits == scale << 52
+                            && mentions == 2 && left + right == 1;
+                        assert_eq!(plan.is_some(), eligible, "{ops:?}, {mentions} mentions");
+                        if let Some(p) = plan {
+                            assert_eq!((p.x, p.addend, p.dst, p.bits), (3, 1, 4, bits));
+                            assert_eq!((p.low, p.width), (first as u64, width as u64));
+                            assert_eq!(p.integer_difference, shift < 0 && shift - 53 >= -1022);
+                        }
+                        cases += 1;
+                    }
+                }
+            }
+        }
+    }
+    println!("Scale-add guards matched {cases} typed instruction pairs");
 }

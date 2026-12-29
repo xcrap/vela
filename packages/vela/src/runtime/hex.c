@@ -10,6 +10,9 @@ const char *vx_hex_encode(const uint8_t *src, size_t n) {
     uint8_t *out = (uint8_t *)vx_alloc(n * 2);
     uint8x16_t table = vld1q_u8(alphabet);
     size_t i = 0;
+#if defined(__linux__) && defined(__x86_64__) && defined(__AVX2__)
+    i = vx_hex_encode_blocks(src, out, n, alphabet);
+#endif
     for (; n - i >= 16; i += 16) {
         uint8x16_t bytes = vld1q_u8(src + i);
         uint8x16_t hi = vqtbl1q_u8(table, vshrq_n_u8(bytes, 4));

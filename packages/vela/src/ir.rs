@@ -285,10 +285,9 @@ pub enum Inst {
 }
 use Inst::*;
 
-// Multiplication by a positive binary power is exact when the input and
-// scaled result are normal. In that case the add is the only rounding.
-// Both backends guard this exponent range and keep the original pair for
-// zero, subnormal, overflow and non-finite cases.
+// A positive power-of-two product can feed a single addition without
+// a second rounding when the input and scaled result are normal.
+#[derive(Debug)]
 pub struct ScaledAdd {
     pub x: R,
     pub addend: R,
@@ -296,31 +295,52 @@ pub struct ScaledAdd {
     pub bits: u64,
     pub low: u64,
     pub width: u64,
+    pub integer_difference: bool,
 }
 
 impl ScaledAdd {
     pub fn from_pair(ops: &[Inst], refs: &[usize]) -> Option<Self> {
         use Val::*;
-        let [FloatBin(tmp, Mul, a, b), FloatBin(dst, Add, c, d), ..] = *ops else {
+        let [FloatBin(tmp, Mul, a, b), FloatBin(dst, Add, Reg(left), Reg(right)), ..] = *ops else {
             return None;
         };
         let (x, bits) = match (a, b) {
             (Reg(x), Imm(bits)) | (Imm(bits), Reg(x)) => (x, bits),
             _ => return None,
         };
-        let addend = match (c, d) {
-            (Reg(t), Reg(r)) | (Reg(r), Reg(t)) if t == tmp => r,
-            _ => return None,
-        };
+        let (addend, low, width, integer_difference) =
+            Self::plan(bits, refs[tmp], tmp, left, right)?;
+        Some(Self { x, addend, dst, bits, low, width, integer_difference })
+    }
+
+    #[cfg(not(vela_bootstrap))]
+    fn plan(bits: u64, mentions: usize, tmp: R, left: R, right: R) -> Option<(R, u64, u64, bool)> {
         let exponent = bits >> 52;
-        // Only the definition and this add may refer to the product.
-        if refs[tmp] != 2 || !(1..2047).contains(&exponent) || bits != exponent << 52 {
+        if mentions != 2 || !(1..2047).contains(&exponent) || bits != exponent << 52 {
             return None;
         }
+        let addend = match (left == tmp, right == tmp) {
+            (true, false) => right,
+            (false, true) => left,
+            _ => return None,
+        };
         // Intersect [1,2046] with the same range shifted by the scale.
         let low = 1 + 1023u64.saturating_sub(exponent);
         let width = 2046 - exponent.abs_diff(1023);
-        Some(Self { x, addend, dst, bits, low, width })
+        Some((addend, low, width, (54..1023).contains(&exponent)))
+    }
+
+    #[cfg(vela_bootstrap)]
+    fn plan(bits: u64, mentions: usize, tmp: R, left: R, right: R) -> Option<(R, u64, u64, bool)> {
+        extern "C" {
+            #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_scaled_add")]
+            fn vela_scaled_add(bits: u64, mentions: usize, tmp: R, left: R, right: R) -> u64;
+        }
+        // SAFETY: the planner accepts and returns only machine words.
+        let plan = unsafe { vela_scaled_add(bits, mentions, tmp, left, right) };
+        if plan == 0 { return None }
+        let addend = if plan & (1 << 32) != 0 { right } else { left };
+        Some((addend, plan & 0xffff, (plan >> 16) & 0xffff, plan & (1 << 33) != 0))
     }
 }
 

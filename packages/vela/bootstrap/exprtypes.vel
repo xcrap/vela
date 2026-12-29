@@ -347,6 +347,38 @@ fn exprCollection(
     return exprTyped('b')
 }
 
+// A native output is a loan, never a scalar read. The argument tags d
+// and w occur only in built-in signatures. Check the marker before the
+// name, then the required storage and element type before write access.
+fn exprOutput(
+    nodes: u64[], source: u8[], names: u8[], scope: u64[], arg: u64, want: u64
+) -> ExprType {
+    pos = nodes[arg * 5 + 1]
+    if nodes[arg * 5] & tree.mutMarker() == 0 { return exprFault('U', pos, arg, want) }
+    if nodes[arg * 5] & 255 != tree.kindVar() {
+        if want == 'd' { return exprFault('U', pos, arg, 'N') }
+        return exprFault('U', pos, arg, 'n')
+    }
+    reference = nodes[arg * 5 + 2]
+    if reference >> 63 != 0 { return exprUndecided(arg) }
+    at = exprLookup(source, reference, names, scope)
+    if at == 0 { return exprFault('n', pos, arg, 0) }
+    bound = scope[at + 1]
+    if bound == 0 { return exprUndecided(arg) }
+    if bound == 'm' || bound == 'l' { return exprFault(bound, pos, arg, 0) }
+    place = scope[at + 4]
+    if want == 'd' {
+        if place & 255 != 'D' { return exprFault('U', pos, arg, 'D') }
+        if place & 256 == 0 { return exprFault('U', pos, arg, 'R') }
+    } else {
+        if place & 255 != 'B' { return exprFault('U', pos, arg, 'W') }
+        if place & 512 != 0 { return exprFault('U', pos, arg, 'b') }
+        if bound == 'g' { return exprFault('U', pos, arg, 'f') }
+        if place & 256 == 0 { return exprFault('U', pos, arg, 'r') }
+    }
+    return exprTyped(want)
+}
+
 // The table has the same header as local names. Its payload is the
 // return type and argument count, then (type, parameter name) pairs.
 // Check the count first, then each marker immediately before its value.
@@ -401,6 +433,15 @@ fn exprDirect(
     }
     for i in 0..count {
         at = sig + 4 + 2 * i
+        if builtin && (calls[at] == 'd' || calls[at] == 'w') {
+            output = exprOutput(nodes, source, names, scope, arg, calls[at])
+            if output.ty == 0 {
+                if output.code == 0 { return exprUndecided(id) }
+                return output
+            }
+            arg = nodes[arg * 5 + 4]
+            continue
+        }
         if nodes[arg * 5] & tree.mutMarker() != 0 {
             if constructor { return exprFault('j', nodes[arg * 5 + 1], 0, 0) }
             if builtin { return exprFault('b', nodes[arg * 5 + 1], 0, 0) }
@@ -687,7 +728,13 @@ fn vela_expression_type(
     calls: u64[], side: u8[],
     id: u64, want: u64, propagates: u64, mut out: u64[]
 ) {
-    value = exprValue(nodes, source, names, scope, fields, labels, calls, side, id, want, propagates)
+    // Statement calls and partial walks can ask about one output directly.
+    value = exprUndecided(id)
+    if want == 'd' || want == 'w' {
+        value = exprOutput(nodes, source, names, scope, id, want)
+    } else {
+        value = exprValue(nodes, source, names, scope, fields, labels, calls, side, id, want, propagates)
+    }
     out[0] = value.ty
     out[1] = value.fixed
     out[2] = value.bits

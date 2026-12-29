@@ -127,7 +127,7 @@ A lock prevents a concurrent bootstrap from replacing the host during a rebuild.
 | [Byte views](../packages/vela/bootstrap/views.vel) | Check the argument list, mutability and shared owner of each view before the host emits its range checks. |
 | [Statement flow](../packages/vela/bootstrap/flow.vel) | Resolve record field names, types and destination offsets, including nested fields. Plan bindings, value and indexed assignments, moves, loop elements, collection updates and typed returns. Select which return words need a retain before scope cleanup. Check constructors for buffers, collections, sockets and reactors against the local scope and storage limit. |
 | [Reference transfers](../packages/vela/bootstrap/ownership.vel) | Plan assignment, temporary reuse, retains, releases, moves and iteration loans. Select cleanup calls, operands and vector strides on each exit. |
-| [Adjacent instructions](../packages/vela/bootstrap/peepholes.vel) | Plan multiply-adds, conditional increments, copies of selected values and masked arithmetic reductions. |
+| [Adjacent instructions](../packages/vela/bootstrap/peepholes.vel) | Plan integer multiply-adds, binary64 scale-add guards, conditional increments, copies of selected values and masked arithmetic reductions. |
 | [Branch selection](../packages/vela/bootstrap/branches.vel) | Plan conditional selects for short, side-effect-free branches while keeping the arms independent. |
 | [Integer folding](../packages/vela/bootstrap/integers.vel) | Evaluate 23 operations on constant words. Classify, reverse and invert comparisons. |
 | [JSON quoting](../packages/vela/bootstrap/quote.vel) | Escape strings in compiler diagnostics and symbol maps with bounded output writes. |
@@ -187,6 +187,8 @@ Before the host emits an expression, Vela walks it in evaluation order. It reads
 
 The expression walk and the emitter share a Vela plan for dictionary reads. The walk checks both argument markers and requires a named dictionary before looking up its storage. The plan selects a string key for `hasKey` on a `dict` and a numeric key on a `wordMap`. Only a `dict` supports `keyAt` and `valueAt`.
 
+Vela checks writable outputs for `internKey`, `jsonFields`, `jsonEvents`, `jsonRows` and `jsonNumericRows`. When each output is reached, it checks the `mut` marker, looks up the name and verifies the storage type and write access. For example, `jsonRows` needs a mutable `dict` followed by a mutable `u64[]`. The same check runs for standalone calls and calls within expressions. Rust passes the dictionary pointer or the buffer address and length to the runtime.
+
 The Vela checker also resolves `pop(mut items)` and `joinText(strings, separator)`. It checks for a named vector and the required argument markers before looking up the binding. For a pop it verifies write access, checks the argument count and chooses a byte, word or string result. A join borrows a string vector and checks the separator as a string. The host still emits the runtime calls and registers temporary strings for cleanup.
 
 For `push`, `clear` and `sort`, Vela checks the mutation marker, receiver and arity in diagnostic order. It selects byte, word or string handling. Rust reports failed lookups, checks the value being appended and emits the updates, including byte range checks.
@@ -202,6 +204,8 @@ In the general compiler, the Rust host opens files, loads link manifests and mod
 The source inliner reads the syntax tree to recognize pure expressions. For example, it rejects a branch that divides by a variable because evaluating both arms could trigger a trap. The later inliner passes one tag per instruction it can safely copy. Vela decides whether to inline the call and how much budget remains. Rust copies instructions and remaps registers and labels. Unsupported operations keep their ordinary calls.
 
 For a short conditional, the host describes the operations on each path. Vela resolves reads against earlier writes in the same arm and plans the selections before updating any destination. Checks, effects or more than 15 writes keep the original branches. A separate interpreter tests the plans against the original conditional.
+
+For adjacent floating-point multiplication and addition, Vela checks the product’s use count, selects the other operand and computes the exponent interval where scaling is exact. Both native backends use this plan. A [differential probe](../packages/vela/bootstrap/branches_probe.rs) checks every binary64 scale exponent, both operand orders, shared products and invalid scales.
 
 The [peephole planner](../packages/vela/bootstrap/peepholes.vel) also checks adjacent integer instructions. Combining a multiply with an add requires a single use of the product. A conditional increment followed by a conditional copy must preserve the comparison inputs and the copied value. When a branch guards a reduction, Vela checks temporary lifetimes and rejects a prefix that could trap before selecting the identity operands. The host applies the approved plan to typed instructions. The bootstrap compares these decisions with the seed on both accepted and rejected cases.
 

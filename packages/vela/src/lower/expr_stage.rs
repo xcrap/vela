@@ -274,6 +274,28 @@ pub(super) fn check(
         None => 0,
     };
     let catalog = &names.catalog;
+    let out = inspect(e, want, propagates, names);
+    match out {
+        Verdict { ty: 0, code: 0, left, .. } => Outcome::Open(left as Id),
+        Verdict { ty: 0, .. } => Outcome::Failed(diagnose(e.tree, &out, catalog)),
+        Verdict { ty, fixed: 0, .. } => Outcome::Type(catalog.ty(ty)),
+        Verdict { ty, bits, .. } => Outcome::Constant(catalog.ty(ty), bits),
+    }
+}
+
+// A call in statement position does not go through the expression walk.
+// Keep the original lookup path available for unresolved recovery bindings.
+pub(super) fn output(e: Expr, ty: &Ty, names: &Names) -> Result<bool, Error> {
+    let want = names.catalog.builtin_param(ty);
+    let out = inspect(e, want, false, names);
+    if out.code != 0 {
+        return Err(diagnose(e.tree, &out, &names.catalog));
+    }
+    Ok(out.ty == want)
+}
+
+fn inspect(e: Expr, want: u64, propagates: bool, names: &Names) -> Verdict {
+    let catalog = &names.catalog;
     let fields = catalog.fields.as_flattened();
     let mut out = Verdict::default();
     // SAFETY: Vela reads the eight live slices and writes the seven words of
@@ -303,12 +325,7 @@ pub(super) fn check(
             7,
         );
     }
-    match out {
-        Verdict { ty: 0, code: 0, left, .. } => Outcome::Open(left as Id),
-        Verdict { ty: 0, .. } => Outcome::Failed(diagnose(e.tree, &out, catalog)),
-        Verdict { ty, fixed: 0, .. } => Outcome::Type(catalog.ty(ty)),
-        Verdict { ty, bits, .. } => Outcome::Constant(catalog.ty(ty), bits),
-    }
+    out
 }
 
 #[cold]
@@ -352,6 +369,19 @@ fn diagnose(tree: &Tree, out: &Verdict, catalog: &Catalog) -> Error {
             ("arity", format!("{name} expects {} arguments", out.right))
         }
         b'b' => ("borrow_mode", "pass this argument by value".into()),
+        b'U' => match out.right as u8 {
+            b'd' => ("borrow_mode", "use mut for the dictionary".into()),
+            b'w' => ("borrow_mode", "use mut for the output buffer".into()),
+            b'N' => ("buffer_argument", "expected a named dictionary".into()),
+            b'n' => ("buffer_argument", "expected a named buffer".into()),
+            b'D' => ("type_mismatch", "expected a dictionary".into()),
+            b'W' => ("type_mismatch", "expected u64[]".into()),
+            b'b' => ("type_mismatch", "expected u64[], found u8[]".into()),
+            b'f' => ("type_mismatch", "expected u64[], found f64[]".into()),
+            b'R' => ("read_only", "dictionary mutation requires mut".into()),
+            b'r' => ("read_only", format!("'{}' is read-only here, a write requires mut", name())),
+            _ => unreachable!("invalid native output diagnostic"),
+        },
         b'z' => match out.right as u8 {
             b'N' => {
                 let E::Call(name, _) = tree.expr(out.left as Id).node() else { unreachable!() };

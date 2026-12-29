@@ -78,16 +78,24 @@ impl Catalog {
         self.calls.extend([reference, mode, count as u64, hash << 32 | prior]);
     }
 
-    // A built-in taking only values uses the same pairs, without parameter
-    // names. Its arity and marker diagnostics differ from ordinary calls.
+    // These built-ins use fixed signatures with value inputs and optional
+    // named outputs. Keep loan tags out of the ordinary value vocabulary.
+    pub(super) fn builtin_param(&self, ty: &Ty) -> u64 {
+        match ty {
+            Ty::Dict => b'd'.into(),
+            Ty::Words => b'w'.into(),
+            _ => self.word(ty),
+        }
+    }
+
     pub(in super::super) fn builtin(&mut self, name: &str, params: &[Ty], ret: &Ty) {
         let result = if *ret == Ty::Void { u64::from(b'v') } else { self.word(ret) };
-        if result == 0 || params.iter().any(|ty| self.word(ty) == 0) {
+        if result == 0 || params.iter().any(|ty| self.builtin_param(ty) == 0) {
             return;
         }
         self.header(name, result | BUILTIN, params.len());
         for ty in params {
-            self.calls.extend([self.word(ty), 0]);
+            self.calls.extend([self.builtin_param(ty), 0]);
         }
     }
 

@@ -96,7 +96,10 @@ fn binding(text: &str) -> Binding {
         "unknown" => Binding::Unknown,
         "element" => Binding::Element(Ty::Bytes, r, r, true),
         "buffer" => Binding::Buffer(Ty::Words, r, r, true),
-        "dict" => Binding::Dict(r, true),
+        "dict" => Binding::Dict(r, false),
+        "mutDict" => Binding::Dict(r, true),
+        "sharedWords" => Binding::Buffer(Ty::Words, r, r, false),
+        "floats" => Binding::Buffer(Ty::Floats, r, r, true),
         "wordMap" => Binding::WordMap(r, true),
         "vector" => Binding::Vector(Ty::Vector, r, false),
         "byteVector" => Binding::Vector(Ty::ByteVector, r, false),
@@ -149,6 +152,11 @@ fn main() {
     catalog.builtin("arg", &[Ty::U64], &Ty::Str);
     catalog.builtin("home", &[], &Ty::Str);
     catalog.builtin("fail", &[Ty::Str], &Ty::Void);
+    catalog.builtin("internKey", &[Ty::Dict, Ty::Str], &Ty::U64);
+    catalog.builtin("jsonFields", &[Ty::Str, Ty::U64, Ty::Bool, Ty::Bool, Ty::Dict], &Ty::U64);
+    catalog.builtin("jsonEvents", &[Ty::Str, Ty::Words], &Ty::U64);
+    catalog.builtin("jsonRows", &[Ty::Str, Ty::Str, Ty::Dict, Ty::Words], &Ty::U64);
+    catalog.builtin("jsonNumericRows", &[Ty::Str, Ty::Str, Ty::U64, Ty::Dict, Ty::Words], &Ty::U64);
     for (name, output) in [("text1", "Result"), ("word1", "Result<u64>"), ("item1", "Result<Item>")] {
         catalog.function(name, &[], &ty(output), false);
     }
@@ -270,11 +278,12 @@ NUM, FLOAT, BOOL, STR, VAR, ARRAY, CLOSURE, INDEX, LEN, FIELD, CALL, UNARY, BINA
 
 
 SQLITE = ("sqlite.exec", "sqlite.query", "sqlite.batch", "sqlite.scan")
+OUTPUTS = ("internKey", "jsonEvents", "jsonFields", "jsonRows", "jsonNumericRows")
 MAP_READS = ("hasKey", "keyAt", "valueAt")
 DIRECT = {"combine", "text1", "item1", "word1", "emitOne", "echoItem", "Item", "Other", "Details",
           "call", "lentCall", "mapped", "notify",
           "Outer", "Color", "Shade", "Tint", "success", "failure", "text", "contains",
-          "readBlob", "slice", "arg", "home", "fail", "files", *SQLITE, *MAP_READS, "pop", "joinText"}
+          "readBlob", "slice", "arg", "home", "fail", "files", *SQLITE, *MAP_READS, *OUTPUTS, "pop", "joinText"}
 
 
 class Node:
@@ -314,8 +323,9 @@ def name(text):
 
 
 def call(label, *args, mutable=False):
-    # One-based position of the argument marked mut, or zero for none.
-    return Node(CALL, label, int(mutable), args)
+    # One-based argument positions marked mut.
+    positions = mutable if isinstance(mutable, tuple) else (int(mutable),) if mutable else ()
+    return Node(CALL, label, positions, args)
 
 
 def index(label, key):
@@ -393,7 +403,7 @@ class Writer:
             for i, arg in enumerate(node.children):
                 if i:
                     self.put(", ")
-                if node.value == i + 1:
+                if i + 1 in node.value:
                     self.put("mut ")
                 self.node(arg)
             self.put(")")
@@ -422,8 +432,8 @@ class Writer:
         marked, links = set(), {}
         for node in nodes:
             if node.kind == CALL:
-                if node.value:
-                    marked.add(node.children[node.value - 1])
+                for pos in node.value:
+                    marked.add(node.children[pos - 1])
                 for a, b in zip(node.children, node.children[1:]):
                     links[a] = ids[id(b)]
         out = [0] * 5
@@ -479,6 +489,10 @@ class Case:
         if any(node.kind == CALL and node.text in ("pop", "joinText") for node in root.every()):
             self.head += "    v = vector()\n    bv = byteVector()\n    sv = stringVector()\n"
             self.scope += [("v", "mutVector"), ("bv", "mutBytes"), ("sv", "mutStrings")]
+        if any(node.kind == CALL and node.text in OUTPUTS for node in root.every()):
+            self.head += "    outMap = dict()\n    offsets = array(10)\n    costs = floats(3)\n"
+            self.scope += [("outMap", "mutDict"), ("offsets", "buffer"), ("costs", "floats"),
+                           ("words", "sharedWords")]
         if any(node.kind == CALL and node.text in SQLITE for node in root.every()):
             self.head = "import sqlite\n" + self.head
         writer = Writer(self.head + ("    return " if want else "    y = "), rng)
@@ -765,6 +779,27 @@ def dictionary_reads():
     yield Case(call("hasKey", name("counts"), name("s")), want="u64")
 
 
+def native_outputs():
+    """Mut markers, names, storage and write access follow evaluation order."""
+    for target in ("outMap", "counts", "ids", "missing", "gone", "lent", "u", "offsets"):
+        yield Case(call("internKey", name(target), name("s"), mutable=1))
+        yield Case(call("internKey", name(target), name("missing")))
+        yield Case(call("jsonFields", name("s"), name("u"), name("b"), name("b"), name(target), mutable=5))
+    for target in ("offsets", "words", "costs", "three", "outMap", "missing", "gone", "lent", "u"):
+        yield Case(call("jsonEvents", name("s"), name(target), mutable=2))
+        yield Case(call("jsonRows", name("s"), name("s"), name("outMap"), name(target), mutable=(3, 4)))
+    for marker in (0, 4, 5, (4, 5)):
+        yield Case(call("jsonNumericRows", name("s"), name("s"), name("u"), name("outMap"), name("offsets"),
+                        mutable=marker))
+    yield Case(call("internKey", num("0"), name("missing"), mutable=1))
+    yield Case(call("internKey", name("outMap"), name("missing"), mutable=(1, 2)))
+    yield Case(call("internKey", name("outMap"), name("s"), mutable=1), want="bool")
+    yield Case(call("jsonEvents", name("s"), num("1"), mutable=2))
+    yield Case(call("jsonEvents", name("missing"), name("offsets")))
+    yield Case(call("jsonFields", name("missing")))
+    yield Case(call("jsonRows", name("s"), name("s"), name("counts"), name("missing"), mutable=3))
+
+
 def text_calls():
     """Arity precedes every argument. Each marker precedes only its own value."""
     for label in ("files", *SQLITE):
@@ -961,7 +996,7 @@ def constants(folder, seed, cases):
 
 
 def check(folder, objects, seed):
-    cases = [*constructors(), *ordinary_calls(), *handler_calls(), *text_calls(), *dictionary_reads(), *vector_reads(),
+    cases = [*constructors(), *ordinary_calls(), *handler_calls(), *text_calls(), *dictionary_reads(), *vector_reads(), *native_outputs(),
              *conversions(), *accesses(), *matrix(), *mixtures(4000)]
     typed, rejected, undecided = [], [], 0
     run = probe(folder, objects)
@@ -985,6 +1020,10 @@ def check(folder, objects, seed):
     unknown = Case(call("hasKey", name("hidden"), name("missing")))
     if run([unknown]) != [f"open {unknown.id}"]:
         raise ValueError("the walk advanced past an unresolved dictionary")
+    for unknown in [Case(call("internKey", name("hidden"), name("missing"), mutable=1)),
+                    Case(call("jsonEvents", name("s"), name("hidden"), mutable=2))]:
+        if run([unknown]) != [f"open {unknown.id}"]:
+            raise ValueError("the walk advanced past an unresolved output")
     for unknown in [Case(call("pop", name("hidden"), mutable=True)),
                     Case(call("joinText", name("hidden"), name("missing")))]:
         if run([unknown]) != [f"open {unknown.id}"]:
@@ -1011,7 +1050,7 @@ def check(folder, objects, seed):
             raise ValueError(f"expression diagnostics differ in {case.expr!r}: "
                              f"seed {expected!r}, stage {actual!r}")
         kinds.add((actual[2], re.sub(r"'.*?'|(expected|found|convert|to) \S+", "", actual[3])))
-    if len(kinds) != 59 + len(NUMERIC):
+    if len(kinds) != 68 + len(NUMERIC):
         raise ValueError(f"lost expression diagnostics: {sorted(kinds)}")
     fixed, dynamic = constants(folder, seed, typed)
     print(f"Expression types matched {len(typed):,} accepted and {len(rejected):,} rejected trees "

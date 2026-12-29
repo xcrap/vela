@@ -270,6 +270,20 @@ impl Ctx<'_> {
                     words.push(ptr);
                     continue;
                 }
+                // The seed checks each output independently below. Recovery
+                // can still require the host when a binding has no known type.
+                #[cfg(vela_bootstrap)]
+                if (mode == b'D' || mode == b'B' && *ty == Ty::Words)
+                    && expr_stage::output(e, ty, &self.vars.names)?
+                {
+                    let E::Var(id) = e.node() else { unreachable!() };
+                    match self.lookup(e.pos(), id)? {
+                        Binding::Dict(ptr, true) if mode == b'D' => words.push(ptr),
+                        Binding::Buffer(Ty::Words, base, len, true) if mode == b'B' => words.extend([base, len]),
+                        _ => unreachable!("invalid Vela output loan"),
+                    }
+                    continue;
+                }
                 if mode == b'D' {
                     let E::Var(id) = e.node() else {
                         return err(e.pos(), "buffer_argument", "expected a named dictionary");
