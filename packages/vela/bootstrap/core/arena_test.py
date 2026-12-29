@@ -11,8 +11,7 @@ from values_test import HERE, BIN, RUN
 def kernel(capacity):
     # Exercise the actual kernel ABI with only the allocator substituted.
     source = (HERE / "kernel.s").read_text()
-    source = (source[:source.index("vc_bytes:")] + (HERE / "arena.s").read_text() +
-              source[source.index("vc_array:"):])
+    source += (HERE / "arena.s").read_text()
     profile = (HERE / "linker.s").read_text().replace(".skip 234881024", f".skip {capacity}")
     # Include the real managed cell adapters. The other Linux syscalls
     # are unrelated to memory ownership and require separate assembly.
@@ -257,7 +256,7 @@ vc_main:
         self.probe(f"""
     mov x0, #234881024
     sub x0, x0, #64
-    bl vc_bytes
+    bl .Kwords_allocate
     mov x0, #8
     bl vc_bytes
     mov x19, x0
@@ -266,11 +265,108 @@ vc_main:
     {clear(19)}
     mov x0, #234881024
     sub x0, x0, #64
-    bl vc_bytes
+    bl .Kwords_allocate
     ldr x9, [x19]
     cmp x9, #42
     b.ne vc_trap
 """, capacity=234881024)
+
+    def test_sparse_multiplex_buffers(self):
+        # Two buffers larger than the HTTP/2 and /3 multiplex windows.
+        # Keep the first through a tagged view and the second only via a
+        # raw interior address. Churn >4 GiB without touching entire maps.
+        self.probe(f"""
+    mov x0, #538968064
+    bl vc_bytes
+    mov x9, #538968064
+    ldur x10, [x0, #-8]
+    cmp x9, x10
+    b.ne vc_trap
+    ldrb w10, [x0, x9]
+    cbnz w10, vc_trap
+    sub x1, x9, #1
+    mov w10, #93
+    strb w10, [x0, x1]
+    mov x2, #1
+    bl vc_view
+    mov x19, x0
+    mov x0, #538968064
+    bl vc_bytes
+    mov x9, #538968064
+    sub x9, x9, #3
+    add x20, x0, x9
+    mov w10, #47
+    strb w10, [x20]
+    {clear(19, 20)}
+    mov x21, #300
+.churn:
+    mov x0, #16777216
+    bl vc_bytes
+    ldr x1, [x0]
+    cbnz x1, vc_trap
+    str x21, [x0]
+    subs x21, x21, #1
+    b.ne .churn
+    mov x0, x19
+    bl vc_byte_data
+    cmp x1, #1
+    b.ne vc_trap
+    ldrb w2, [x0]
+    cmp w2, #93
+    b.ne vc_trap
+    ldrb w2, [x20]
+    cmp w2, #47
+    b.ne vc_trap
+    adrp x9, .Amap_count
+    ldr x9, [x9, :lo12:.Amap_count]
+    cmp x9, #10
+    b.hi vc_trap
+    {clear()}
+    bl .pressure
+    adrp x9, .Amap_count
+    ldr x9, [x9, :lo12:.Amap_count]
+    cbnz x9, vc_trap
+    adrp x9, .Amap_total
+    ldr x9, [x9, :lo12:.Amap_total]
+    cbnz x9, vc_trap
+""")
+
+    def test_mapping_and_array_ownership(self):
+        # A >1 MiB word array must remain scannable. Its final element is
+        # the only reference to a mapped payload. A pointer-like word in
+        # that byte payload must not retain an unrelated arena object.
+        self.probe(f"""
+    mov x0, #131072
+    bl vc_array
+    mov x19, x0
+    mov x0, #1048576
+    bl vc_bytes
+    mov x1, #1048576
+    sub x1, x1, #8
+    str x0, [x19, x1]
+    mov x20, x0
+    mov x0, #1048576
+    sub x0, x0, #64
+    bl vc_bytes
+    str x0, [x20]
+    mov x1, #1234
+    str x1, [x20, #8]
+    {clear(19)}
+    mov x0, #1048576
+    sub x0, x0, #64
+    bl vc_bytes
+    mov x1, #1048576
+    sub x1, x1, #8
+    ldr x2, [x19, x1]
+    ldr x3, [x2, #8]
+    cmp x3, #1234
+    b.ne vc_trap
+""", capacity=2097152)
+
+    def test_mapping_limits(self):
+        self.probe("mov x0, #1073741824\nadd x0, x0, #1\nbl vc_bytes\n", status=70)
+        held = "".join(f"mov x0, #1073741824\nbl vc_bytes\nmov x{i}, x0\n" for i in range(19, 23))
+        self.probe(held, status=70)
 
     def test_traps(self):
         for request in ("mov x0, #-1", "mov x0, #4096",

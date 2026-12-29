@@ -1,5 +1,6 @@
-// Non-moving bootstrap arena. Replace the vc_bytes / .Kallocate block
-// in kernel.s. A block starts with a 32-bit physical size and flags, a
+// Non-moving bootstrap arena for kernel.s. Large pointer-free byte
+// buffers use separate anonymous mappings. A block inside the arena
+// starts with a 32-bit physical size and flags, a
 // 32-bit marking link, then the existing 64-bit length at payload - 8.
 // Physical extents are multiples of 16, including at least one spare
 // zero byte after the payload. Only the allocator writes the first word.
@@ -17,13 +18,33 @@
 .Aindex:
     .skip 7340032
 
+// Large byte buffers are pointer-free and may be sparsely touched, as
+// in HTTP/2 and HTTP/3 stream windows. Only the small descriptor table
+// is scanned. It holds up to 4096 sorted [payload, extent | mark] pairs.
+// The three words before the table are count, total virtual bytes, and
+// virtual bytes allocated since collection.
+.p2align 3
+.Amap_count:
+    .skip 8
+.Amap_total:
+    .skip 8
+.Amap_since:
+    .skip 8
+.Amaps:
+    .skip 65536
+
 .text
-vc_bytes:
+// Preserve the caller's full register state before using scratch. Word
+// arrays and records may contain pointers, so always keep them scannable.
 .Kwords_allocate:
-.Kallocate:
-    // The entire caller register state and active stack are roots. Do
-    // this before using any registers, including caller-saved scratch.
     stp x0, x1, [sp, #-256]!
+    mov x1, #0
+    b .Asave
+vc_bytes:
+.Kallocate:
+    stp x0, x1, [sp, #-256]!
+    mov x1, #1
+.Asave:
     stp x2, x3, [sp, #16]
     stp x4, x5, [sp, #32]
     stp x6, x7, [sp, #48]
@@ -50,13 +71,17 @@ vc_bytes:
     mov x9, #234881024
     cmp x22, x9
     b.hi vc_trap
-    cmp x20, x22
-    b.hi vc_trap
     adrp x23, .Karena
     add x23, x23, :lo12:.Karena
     adrp x27, .Abins
     add x27, x27, :lo12:.Abins
     mov x28, #0
+    cbz x1, .Asmall
+    cmp x0, #256, lsl #12
+    b.hs .Alarge
+.Asmall:
+    cmp x20, x22
+    b.hi vc_trap
 
 // Try matching holes before consuming the contiguous tail. Bins are
 // exact for sizes below 4 KiB to avoid repeatedly searching through
@@ -139,6 +164,7 @@ vc_bytes:
     subs x9, x9, #16
     b.ne .Azero
 
+.Arestore:
     ldr x1, [sp, #8]
     ldp x2, x3, [sp, #16]
     ldp x4, x5, [sp, #32]
@@ -170,6 +196,71 @@ vc_bytes:
     stp x12, x15, [x13]
     str x13, [x27, x14, lsl #3]
     ret
+
+// Bound any single byte payload to 1 GiB and aggregate mapped space
+// to 4 GiB. Round the header, payload and spare NUL up to a 64 KiB
+// extent, valid on 4, 16 and 64 KiB Linux kernels. x19 = 0 identifies a
+// mapping request when returning from the shared collector.
+.Alarge:
+    mov x19, #0
+    mov x9, #1073741824
+    cmp x0, x9
+    b.hi vc_trap
+    add x20, x0, #16, lsl #12
+    add x20, x20, #16
+    and x20, x20, #-65536
+.Amap_try:
+    adrp x16, .Amaps
+    add x16, x16, :lo12:.Amaps
+    ldur x17, [x16, #-24]
+    cmp x17, #4096
+    b.hs .Amap_full
+    ldur x9, [x16, #-16]
+    add x9, x9, x20
+    mov x10, #4294967296
+    cmp x9, x10
+    b.hi .Amap_full
+    // Recover discarded mappings even when the small arena is idle.
+    ldur x10, [x16, #-8]
+    mov x11, #134217728
+    cmp x10, x11
+    b.hs .Acollect
+.Amap_open:
+    mov x0, #0
+    mov x1, x20
+    mov x2, #3
+    mov x3, #34
+    mov x4, #-1
+    mov x5, #0
+    mov x8, #222
+    svc #0
+    cmn x0, #4
+    b.eq .Amap_open
+    tbnz x0, #63, .Amap_full
+    ldr x11, [sp]
+    stp x20, x11, [x0]
+    add x0, x0, #16
+    stur x9, [x16, #-16]
+    add x10, x10, x20
+    stur x10, [x16, #-8]
+    add x11, x16, x17, lsl #4
+.Amap_insert:
+    cmp x11, x16
+    b.eq .Amap_store
+    ldp x12, x13, [x11, #-16]
+    cmp x12, x0
+    b.lo .Amap_store
+    stp x12, x13, [x11]
+    sub x11, x11, #16
+    b .Amap_insert
+.Amap_store:
+    stp x0, x20, [x11]
+    add x17, x17, #1
+    stur x17, [x16, #-24]
+    b .Arestore
+.Amap_full:
+    cbnz x28, vc_trap
+    b .Acollect
 
 // Build the lookup index from trusted block boundaries, never from a
 // candidate pointer. A pointer may refer to a field or even to an
@@ -207,6 +298,17 @@ vc_bytes:
 // links occupy the reserved upper half of the physical size word. Cycles
 // cannot enqueue a block twice, and depth does not consume stack.
 .Aroots:
+    adrp x16, .Amaps
+    add x16, x16, :lo12:.Amaps
+    ldur x17, [x16, #-24]
+    cbz x17, .Astack
+    // Min and max mapped addresses reject most integer values cheaply.
+    ldr x12, [x16]
+    add x9, x16, x17, lsl #4
+    ldp x13, x14, [x9, #-16]
+    add x13, x13, x14
+    sub x13, x13, #16
+.Astack:
     mov x26, #0
     mov x0, sp
     adrp x1, .Kargs
@@ -218,7 +320,7 @@ vc_bytes:
     add x1, x1, :lo12:.Kblobs_end
     bl .Ascan
 .Apending:
-    cbz x26, .Asweep
+    cbz x26, .Amap_sweep
     add x0, x23, x26
     ldur w26, [x0, #-12]
     ldur w9, [x0, #-16]
@@ -237,9 +339,9 @@ vc_bytes:
     ldr x2, [x0], #8
     and x2, x2, #0x7fffffffffffffff
     cmp x2, x23
-    b.lo .Ascan
+    b.lo .Aoutside
     cmp x2, x24
-    b.hs .Ascan
+    b.hs .Aoutside
     sub x3, x2, x23
     lsr x4, x3, #7
     ldr w5, [x25, x4, lsl #2]
@@ -266,6 +368,68 @@ vc_bytes:
     b .Ascan
 .Ascanned:
     ret
+
+// Binary search the sorted descriptors. Mark only metadata, never a
+// pointer inferred from bytes. Interior addresses retain their mapping.
+.Aoutside:
+    cbz x17, .Ascan
+    cmp x2, x12
+    b.lo .Ascan
+    cmp x2, x13
+    b.hs .Ascan
+    mov x9, #0
+    mov x10, x17
+.Asearch:
+    cmp x9, x10
+    b.hs .Ascan
+    add x11, x9, x10
+    lsr x11, x11, #1
+    add x14, x16, x11, lsl #4
+    ldp x3, x4, [x14]
+    subs x5, x2, x3
+    b.lo .Aleft
+    and x6, x4, #-2
+    sub x6, x6, #16
+    cmp x5, x6
+    b.hs .Aright
+    orr x4, x4, #1
+    str x4, [x14, #8]
+    b .Ascan
+.Aleft:
+    mov x10, x11
+    b .Asearch
+.Aright:
+    add x9, x11, #1
+    b .Asearch
+
+// Compact the descriptor table, preserving address order. Live buffers
+// are never moved. Linux unmaps private storage independently after fork.
+.Amap_sweep:
+    mov x9, x16
+    mov x10, x16
+    mov x11, #0
+    add x12, x16, x17, lsl #4
+.Anext_map:
+    cmp x9, x12
+    b.eq .Amaps_done
+    ldp x0, x1, [x9], #16
+    tbz x1, #0, .Aunmap
+    sub x1, x1, #1
+    stp x0, x1, [x10], #16
+    add x11, x11, x1
+    b .Anext_map
+.Aunmap:
+    sub x0, x0, #16
+    mov x8, #215
+    svc #0
+    cbnz x0, vc_trap
+    b .Anext_map
+.Amaps_done:
+    sub x17, x10, x16
+    lsr x17, x17, #4
+    stur x17, [x16, #-24]
+    stur x11, [x16, #-16]
+    stur xzr, [x16, #-8]
 
 // Each gap between successive live blocks becomes one free extent.
 // A trailing gap goes back to the contiguous tail instead of a bin.
@@ -303,4 +467,5 @@ vc_bytes:
     // bins again. The hard physical bound is checked independently.
     add x9, x4, x22, lsr #5
     str x9, [x27, #2304]
+    cbz x19, .Amap_try
     b .Aholes
