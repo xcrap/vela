@@ -13,6 +13,10 @@ def rebuild(seed, folder):
     original, regenerated = folder / "front", folder / "rebuilt"
     inputs = host.sources()
     archive = host.build(folder)
+    # A Linux driver locates the hosted C runtime two levels above its
+    # executable. Mirror that layout for the real argv test before install.
+    if sys.platform == "linux":
+        (folder / "packages").symlink_to(modules.ROOT / "packages", target_is_directory=True)
     host.link(archive, modules.assemble(seed, original), first)
     # Reject any change in generated assembly *before* running its compiler.
     objects = modules.assemble(first, regenerated, reference=original)
