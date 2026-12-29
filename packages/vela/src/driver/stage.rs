@@ -34,7 +34,7 @@ pub fn parse<'a>(cmd: &str, args: &'a [String]) -> Result<Plan<'a>, String> {
         )
     };
     let [input, target, root, manifest, output, rest, bare, json] = plan;
-    let arg = |i| (i != 0).then(|| args[i].as_str());
+    let arg = |i: usize| (i != 0).then(|| args[i].as_str());
     // An explicitly selected manifest is loaded before checking the tail.
     let native = arg(manifest)
         .map(|name| link::Link::load(Path::new(name)))

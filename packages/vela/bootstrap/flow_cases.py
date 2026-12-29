@@ -118,7 +118,7 @@ fn main() {
 }
 """
 
-BAD = {
+BODIES = {
     "moved": ("a = heap(4); b = move a; a[0] = 1", "use_after_move"),
     "moved_name": ("a = heap(1); b = move a; a = 0", "use_after_move"),
     "rhs_first": ("a = heap(1); b = move a; a = missing", "unknown_name"),
@@ -142,6 +142,22 @@ BAD = {
 }
 
 
+CASES = {
+    "good": (GOOD, None),
+    "stores": (STORES, None),
+    "typed_result": ("fn r() -> Result<u64> { return success(1) }\nfn main() { r() }\n", "unused_result"),
+    "return": ("fn f() -> u64 { return }\nfn main() { f() }\n", "type_mismatch"),
+    "parameter": ("fn f(n: u64) { n = 2 }\nfn main() { f(1) }\n", "read_only"),
+}
+for name, (body, code) in BODIES.items():
+    CASES[name] = ("fn main() {\n" + body.replace("; ", "\n") + "\n}\n", code)
+for ty in ("u8[]", "u64[]", "f64[]", "vector", "byteVector", "stringVector", "wordMap", "dict"):
+    CASES["borrow_" + ty.replace("[]", "")] = (f"fn f(v: {ty}) {{ v[0] = 1 }}\nfn main() {{}}\n", "read_only")
+
+# tools/compare_compilers.py also consumes the complete programs by name.
+BAD = {name: source for name, (source, code) in CASES.items() if code}
+
+
 def check(folder, seed, rebuilt):
     count = plans(folder)
 
@@ -155,15 +171,7 @@ def check(folder, seed, rebuilt):
             out.append((done.returncode, done.stdout.replace(str(path), "F"), done.stderr.replace(str(path), "F"), asm))
         return out
 
-    cases = {"good": (GOOD, None), "stores": (STORES, None),
-             "typed_result": ("fn r() -> Result<u64> { return success(1) }\nfn main() { r() }\n", "unused_result"),
-             "return": ("fn f() -> u64 { return }\nfn main() { f() }\n", "type_mismatch"),
-             "parameter": ("fn f(n: u64) { n = 2 }\nfn main() { f(1) }\n", "read_only")}
-    for name, (body, code) in BAD.items():
-        cases[name] = ("fn main() {\n" + body.replace("; ", "\n") + "\n}\n", code)
-    for ty in ("u8[]", "u64[]", "f64[]", "vector", "byteVector", "stringVector", "wordMap", "dict"):
-        cases["borrow_" + ty.replace("[]", "")] = (f"fn f(v: {ty}) {{ v[0] = 1 }}\nfn main() {{}}\n", "read_only")
-    for name, (source, code) in cases.items():
+    for name, (source, code) in CASES.items():
         expected = run(seed, name, source)
         if expected != run(rebuilt, name, source):
             raise ValueError(f"statement flow changed output for {name}")
@@ -173,4 +181,4 @@ def check(folder, seed, rebuilt):
     driver = seed if sys.platform == "linux" else rebuilt
     if subprocess.check_output([driver, "run", folder / "flow_stores.vel"]) != b"retry\n260\n":
         raise ValueError("wrong values after indexed writes and moves")
-    print(f"Flow matched {count} statement plans and {len(cases)} programs including indexed writes and moves")
+    print(f"Flow matched {count} statement plans and {len(CASES)} programs including indexed writes and moves")
