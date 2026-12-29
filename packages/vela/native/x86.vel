@@ -43,18 +43,44 @@ fn store(mut out: u8[], at: u64, host: u64, guest: u64) -> u64 {
     return access(mut out, at, host, guest, 0x89)
 }
 
-// Keep flags across non-flag-setting instructions using the separate
-// native stack. Saved carry follows the source architecture convention.
-fn flags(mut out: u8[], at: u64) -> u64 {
-    return op(mut out, at, 0x41ffb7000200009d)
+// Preserve NZCV across unrelated instructions. Carry follows the source
+// convention. ADC and SBC only need CF, so restore just that bit.
+fn carry(mut out: u8[], at: u64) -> u64 {
+    pos = op(mut out, at, 0x410fbaa700020000)
+    return put(mut out, pos, 1, 0)
 }
 
 fn save(mut out: u8[], at: u64) -> u64 {
     return op(mut out, at, 0x9c418f8700020000)
 }
 
-// Conditions 8 and 9 require cmc after restoring the flags.
+// Evaluate the saved bits directly instead of restoring all of RFLAGS.
+// Only R10 and R11 are scratch here. A conditional select holds its two
+// operands in RAX and RCX. cc below maps the resulting ZF to a predicate.
+fn condition(mut out: u8[], at: u64, cond: u64) -> u64 {
+    if cond < 8 {
+        if cond >= 6 { return op(mut out, at, 0x41f6870102000008) } // OF
+        mask = 64 // ZF
+        if cond >= 2 { mask = 1 } // CF
+        if cond >= 4 { mask = 128 } // SF
+        return op(mut out, at, 0x41f6870002000000 | mask)
+    }
+    pos = op(mut out, at, 0x458b9f00020000)
+    if cond < 10 {
+        // HI requires C set and Z clear.
+        return op(mut out, pos, 0x4183e3414183fb01)
+    }
+    // GE requires N == V. Shift OF down to bit 7 and XOR with SF.
+    // GT additionally requires a clear Z bit in the original flags.
+    pos = op(mut out, pos, 0x4589da41c1ea04)
+    pos = op(mut out, pos, 0x4181e280000000)
+    pos = op(mut out, pos, 0x4531da)
+    if cond >= 12 { return op(mut out, pos, 0x41f6c2c0) }
+    return op(mut out, pos, 0x41f6c280)
+}
+
 fn cc(cond: u64) -> u64 {
     if cond >= 14 { fail("unexpected conditional code") }
-    return (0xefcd6710983254 >> (4 * cond)) & 15
+    if cond < 8 { return 5 ^ (cond & 1) }
+    return 4 ^ (cond & 1)
 }

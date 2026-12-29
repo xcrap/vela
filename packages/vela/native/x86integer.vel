@@ -116,7 +116,7 @@ fn arithmetic(w: u64, mut out: u8[], at: u64, wide: bool) -> u64 {
         op = 0x01c8
         if subtract { op = 0x29c8 }
         if carry {
-            pos = x86.flags(mut out, pos)
+            pos = x86.carry(mut out, pos)
             op = 0x11c8
             if subtract {
                 op = 0x19c8
@@ -246,8 +246,7 @@ fn select(w: u64, mut out: u8[], at: u64, wide: bool) -> u64 {
         }
     }
     // Keep Rn if the condition holds, otherwise select the modified Rm.
-    pos = x86.flags(mut out, pos)
-    if cond == 8 || cond == 9 { pos = x86.op(mut out, pos, 0xf5) }
+    pos = x86.condition(mut out, pos, cond)
     inverse = x86.cc(cond) ^ 1
     if set {
         pos = x86.op(mut out, pos, 0x0f90c0 | (inverse << 8))

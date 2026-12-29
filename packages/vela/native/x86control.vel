@@ -57,8 +57,7 @@ fn emit(word: u64, index: u64, offsets: u64[], data: u64, mut out: u8[], at: u64
         cond = word & 15
         if cond >= 14 { pos = x86.op(mut out, pos, 0xe9) }
         else {
-            pos = x86.flags(mut out, pos)
-            if cond == 8 || cond == 9 { pos = x86.op(mut out, pos, 0xf5) }
+            pos = x86.condition(mut out, pos, cond)
             pos = x86.op(mut out, pos, 0x0f80 | x86.cc(cond))
         }
         return rel(mut out, pos, dest)
