@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from values_test import HERE, BIN, RUN
+from values_test import HERE, BIN, LINKER, RUN
 
 
 def kernel(capacity):
@@ -65,7 +65,7 @@ vc_main:
     ldp x28, x30, [sp], #16
     ret
 """)
-            linked = subprocess.run([*RUN, BIN / "vela-link", src, "-o", exe, "--kernel", runtime],
+            linked = subprocess.run([*RUN, LINKER, src, "-o", exe, "--kernel", runtime],
                                     cwd=folder, capture_output=True, timeout=30)
             self.assertEqual(linked.returncode, 0, linked.stderr)
             exe.chmod(0o700)

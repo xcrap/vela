@@ -8,6 +8,9 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 BIN = HERE.parents[3] / ".build"
+# Use the linker rebuilt by the self-hosted suite, even in a checkout
+# that also has a reference bootstrap in .build.
+LINKER = BIN / "vela-core-link"
 RUN = [] if platform.machine() in ("aarch64", "arm64") else ["qemu-aarch64", "-L", "/"]
 INVALID_TEXT = b"expected NUL-free UTF-8 text"
 
@@ -65,7 +68,7 @@ vc_main:
     add sp, sp, #16
     b vc_print
 """)
-            linked = subprocess.run([*RUN, BIN / "vela-link", asm, "-o", exe, "--kernel", kernel],
+            linked = subprocess.run([*RUN, LINKER, asm, "-o", exe, "--kernel", kernel],
                                     cwd=cwd, capture_output=True, timeout=30)
             self.assertEqual(linked.returncode, 0, linked.stderr)
             exe.chmod(0o700)
