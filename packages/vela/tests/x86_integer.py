@@ -1,4 +1,4 @@
-"""Cross-check native signed decimal fast paths and the full runtime fallback."""
+"""Cross-check native integer reductions and signed decimal fast paths."""
 import ctypes as c
 from pathlib import Path
 import platform
@@ -11,6 +11,60 @@ from native_case import NativeCase, VELA
 
 @unittest.skipUnless(sys.platform == "linux" and platform.machine() == "x86_64", "Linux x86-64")
 class X86Integer(NativeCase):
+    def test_masked_fold(self):
+        src = self.base / "fold.vel"
+        src.write_text("""
+fn filterFold(xs: u64[], threshold: u64, salt: u64, scale: u64, seed: u64) -> u64 {
+    acc = seed
+    for x in xs {
+        if (x & 1023) >= threshold { acc = (acc ^ (x * 13 + salt)) * scale }
+    }
+    return acc
+}
+
+fn signedFold(xs: u64[], threshold: u64, salt: u64, scale: u64, seed: u64) -> u64 {
+    acc = seed
+    for x in xs {
+        if i64(x) < i64(threshold) { acc = (acc - (x ^ salt)) * scale }
+    }
+    return acc
+}
+""")
+        self.run_cmd(VELA, "asm", src, "-o", "fold.s")
+        self.run_cmd("cc", "-shared", "fold.s", "-o", "fold.so")
+        lib = c.CDLL(str(self.base / "fold.so"))
+        word = c.c_uint64
+        mask = 2**64 - 1
+        values = [0, 1, 1022, 1023, 1024, 1025, 2**63 - 1, 2**63, mask, mask - 1]
+        xs = (word * len(values))(*values)
+        seed, salt = mask - 5, 2**63 + 13
+        for name in ("filterFold", "signedFold"):
+            fold = getattr(lib, "vx_user." + name)
+            fold.argtypes, fold.restype = [c.POINTER(word)] + [word] * 5, word
+            for n in (0, 1, 7, len(values)):
+                for threshold in (0, 1, 511, 1023, 1024, 2**63, mask):
+                    # A zero multiplier must still act as one on skipped iterations.
+                    for scale in (0, 1, 2, 31, 2**63, mask):
+                        expected = seed
+                        for x in values[:n]:
+                            if name == "filterFold":
+                                if (x & 1023) >= threshold:
+                                    expected = ((expected ^ (x * 13 + salt)) * scale) & mask
+                            elif c.c_int64(x).value < c.c_int64(threshold).value:
+                                expected = ((expected - (x ^ salt)) * scale) & mask
+                        self.assertEqual(fold(xs, n, threshold, salt, scale, seed), expected,
+                                         (name, n, threshold, scale))
+
+        # On Sapphire Rapids, GCC 14 used to merge the two selects into
+        # a branch. Other targets can choose different branchless sequences.
+        # Allow either conditional moves or arithmetic predicate masks.
+        macros = self.run_cmd("cc", "-march=native", "-dM", "-E", "-x", "c", "/dev/null").stdout
+        if "#define __GNUC__ 14\n" in macros and "__tune_sapphirerapids__" in macros:
+            assembly = (self.base / "fold.s").read_text()
+            for name in ("filterFold", "signedFold"):
+                body = assembly.split("vx_user." + name + ":", 1)[1].split(".size", 1)[0]
+                self.assertRegex(body, r"\b(cmov|set|sbb)[a-z]+\b")
+
     def test_short_decimal_tokens(self):
         # The scalar runtime is covered by Scanning.test_integer_prefixes.
         # Link a sentinel stub to ensure common short tokens stay inline.

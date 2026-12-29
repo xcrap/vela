@@ -99,6 +99,20 @@ uint64_t vx_json_numeric_rows(const char *s, const char *key, uint64_t counters,
         for (size_t j = row; j < row + counters; ++j) {
             size_t i = out[j];
             if (!i || !json_digit(s[i])) goto invalid;
+            // The final projection is already valid JSON. For one to eight
+            // digits, a delimiter rules out fractions and exponents. The
+            // leading digit check guarantees the shift is at most 56 bits.
+            if (n - i > 8) {
+                uint64_t word;
+                memcpy(&word, s + i, 8);
+                unsigned digits = json_digit_span(word);
+                char tail = s[i + digits];
+                if (!json_digit(tail)) {
+                    if (tail == '.' || tail == 'e' || tail == 'E') goto invalid;
+                    out[j] = vx_eight_digits(word << (8 * (8 - digits)));
+                    continue;
+                }
+            }
             vx_integer hit = vx_scan_integer(s, i);
             if (hit.end != i) {
                 // A validated object always has a delimiter after its value.

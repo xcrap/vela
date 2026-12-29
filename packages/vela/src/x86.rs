@@ -194,6 +194,27 @@ impl Unit<'_> {
         }
     }
 
+    // A masked fold picks zero for the additive operand and one for the
+    // multiplier on a skipped iteration. GCC can merge two ternaries back
+    // into an unpredictable branch. Materialize the shared mask instead.
+    fn masked_inputs(&mut self, code: &[Inst]) -> bool {
+        let [Select(data, op, x, y, Imm(0), value), Select(scale, next, a, b, Imm(1), factor), ..] =
+            code
+        else {
+            return false;
+        };
+        // The second select must still observe the original comparison.
+        if (op, x, y) != (next, a, b) || [*x, *y].contains(&Reg(*data)) || !op.comparison() {
+            return false;
+        }
+        // The comparison yields 0 or 1. Unsigned subtraction makes active
+        // all ones or zero, including when the multiplier itself is zero.
+        line!(self, "{{W active=(W)({})-1UL;", binary(*op, *x, *y));
+        line!(self, "r{data}=active & {};", val(*value));
+        line!(self, "r{scale}=1UL+(active & ({}-1UL));}}", val(*factor));
+        true
+    }
+
     fn emit(&mut self, inst: &Inst) {
         match *inst {
             Arg(r,i) => line!(self,"r{r}=a{i};"),
@@ -386,8 +407,14 @@ fn source(funcs: &[Function], locate: &mut Locate) -> Result<String, String> {
             let ty = if unit.floats[r] { "double" } else { "W" };
             line!(unit, "{ty} r{r};");
         }
-        for op in &f.code {
-            unit.emit(op);
+        let mut code = f.code.as_slice();
+        while let [op, rest @ ..] = code {
+            if unit.masked_inputs(code) {
+                code = &code[2..];
+            } else {
+                unit.emit(op);
+                code = rest;
+            }
         }
         line!(unit, "}}");
     }
