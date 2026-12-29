@@ -124,6 +124,7 @@
 <p>Open the HTML file locally to search operations and expand request and response schemas. Generated clients use caller-supplied credentials. Keep internal endpoint descriptions private.</p>
 <h2 id="distribute-a-provider" tabindex="-1"><a href="#distribute-a-provider">Distribute a provider</a></h2>
 <p>Use <code>package:index CATALOG -o DIRECTORY</code> to <a href="providers.html#publish-an-https-catalog">publish a static HTTPS catalog</a>. Search with <code>package:search URL --sha256 DIGEST</code>. Use <a href="providers.html#private-catalogs-and-offline-installs"><code>--token-env NAME</code> for private catalogs and <code>--cache DIR --offline</code></a> to reuse verified downloads. The <a href="registry.html">install walkthrough</a> covers selecting a provider, verifying its lock offline, testing imported Vela code and restoring a missing module. Use <code>package:update APP URL --sha256 DIGEST</code> to preview a new snapshot before applying it.</p>
+<p>To extend an existing catalog, run <code>./vela web package:publish CATALOG --registry DIRECTORY</code>. The <a href="registry.html#publish-a-registry">registry publisher</a> preserves published versions and writes a new pinned index for a static HTTPS server.</p>
 <h2 id="generate-a-typed-service" tabindex="-1"><a href="#generate-a-typed-service">Generate a typed service</a></h2>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web package:new .build/catalog-providers/rates --service Rates --lifetime singleton
 ./vela web package:discover &quot;$app&quot; .build/catalog-providers</code></pre></div>
@@ -160,7 +161,7 @@
 </thead>
 <tbody><tr>
 <td>Application</td>
-<td><a href="development.html"><code>package:new</code>, <code>package:add</code>, <code>package:discover</code>, <code>package:list</code> and <code>call</code></a></td>
+<td><a href="development.html"><code>package:new</code>, <code>package:add</code>, <code>package:discover</code>, <code>package:list</code> and <code>call</code></a>, <a href="development.html#run-a-recurring-command"><code>tick:work</code></a></td>
 </tr>
 <tr>
 <td>Data</td>
@@ -171,12 +172,28 @@
 <td><a href="services.html#start-a-worker"><code>queue:push</code>, <code>queue:work</code>, <code>queue:cancel</code> and <code>queue:retry</code></a></td>
 </tr>
 <tr>
+<td>Batches</td>
+<td><a href="services.html#job-batches-and-chains"><code>batch:start</code>, <code>batch:add</code>, <code>batch:after</code>, <code>batch:status</code>, <code>batch:retry</code> and <code>batch:cancel</code></a></td>
+</tr>
+<tr>
+<td>Schedules</td>
+<td><a href="services.html#calendar-jobs"><code>schedule:add</code>, <code>schedule:at</code>, <code>schedule:list</code>, <code>schedule:run</code> and <code>schedule:work</code></a></td>
+</tr>
+<tr>
 <td>Workflows</td>
 <td><a href="services.html#durable-workflows"><code>workflow:start</code>, <code>workflow:resume</code> and <code>workflow:status</code></a></td>
 </tr>
 <tr>
 <td>Packages</td>
 <td><a href="providers.html"><code>package:verify</code>, <code>package:restore</code> and <code>package:update</code></a></td>
+</tr>
+<tr>
+<td>SQS</td>
+<td><a href="services.html#sending-several-sqs-jobs">Bulk submission</a> with <code>queue:push-many</code> and <a href="services.html#recovering-failed-sqs-jobs">dead-letter recovery</a> with <code>queue:redrive</code>, <code>queue:redrive-status</code> and <code>queue:redrive-cancel</code></td>
+</tr>
+<tr>
+<td>Traces</td>
+<td><a href="logging.html#durable-trace-outbox"><code>traces:status</code>, <code>traces:forward</code> and <code>traces:replay</code></a></td>
 </tr>
 <tr>
 <td>SQLite recovery</td>

@@ -136,7 +136,22 @@ JSON
 <p>If the installed module goes missing, recover the original bundle from the local cache using its locked digest. This command leaves modified files alone and refuses a different source URL.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web package:restore &quot;$app&quot; &quot;$index&quot; --provider reading --cache &quot;$app-packages&quot; --offline
 ./vela web package:verify &quot;$app&quot;</code></pre></div>
-<p>If the object is missing from the cache, remove <code>--offline</code> to fetch it again. See <a href="providers.html#private-catalogs-and-offline-installs">private catalogs and offline installs</a> for cache handling and <a href="providers.html#publish-an-https-catalog">publishing an HTTPS catalog</a> for the upload order, trusted origins, private certificate authorities and version updates.</p>
+<p>If the object is missing from the cache, remove <code>--offline</code> to fetch it again.</p>
+<h2 id="publish-a-registry" tabindex="-1"><a href="#publish-a-registry">Publish a registry</a></h2>
+<p><code>package:publish</code> creates or extends a local registry directory. Afterwards, copy the directory to any static HTTPS host.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web package:publish packages --registry .build/registry</code></pre></div>
+<p>The source is a single provider folder or a folder of provider folders, as with <code>package:index</code>. On each run the command adds only the versions that are new and prints the SHA-256 of the new <code>index.json</code>. The registry holds these files:</p>
+<ul>
+<li><code>&lt;sha256&gt;.json</code> holds one package archive, containing its manifest and text files.</li>
+<li><code>index-&lt;sha256&gt;.json</code> holds one release catalog. Pin its URL to keep an install on that exact release.</li>
+<li><code>index.json</code> is the newest catalog. <code>index.sha256</code> holds its digest in <code>shasum -c</code> format.</li>
+<li><code>releases.json</code> lists each release and the versions it added.</li>
+</ul>
+<p>Archives and release catalogs are written once and never replaced. If you publish a version again with the same content, nothing changes. If the content differs, the command stops without writing anything. Give the change a new version. Before writing, the command checks that each referenced archive still matches its digest. It also refuses to continue if <code>index.json</code> was changed by hand or is a link. The newest files move into place only after the archives they reference are complete. A lock prevents two publishes from running at once on the same directory. To add version history to a directory built by <code>package:index</code>, run <code>package:publish</code> on it.</p>
+<p>The <a href="providers.html#publish-an-https-catalog">catalog limits</a> apply across releases. Existing and new archives together may total up to 32 MiB. Publishing an unchanged version counts its archive once.</p>
+<p>If publication stops after replacing <code>index.json</code>, run <code>package:publish</code> again. The publisher checks the immutable catalogs and their recorded additions, then completes the interrupted release before appending any new versions. The initial <code>package:index</code> catalog also gets its own history entry when adopted. If an older catalog is missing or its bytes changed, restore it from a trusted copy before continuing.</p>
+<p>Upload new archives and release catalogs first, then <code>index.json</code>, <code>index.sha256</code> and <code>releases.json</code>. Never delete published files, because existing locks still refer to them.</p>
+<p>See <a href="providers.html#private-catalogs-and-offline-installs">private catalogs and offline installs</a> for cache handling and <a href="providers.html#publish-an-https-catalog">publishing an HTTPS catalog</a> for the upload order, trusted origins, private certificate authorities and version updates.</p>
 
 <nav class="turn" aria-label="Adjacent guides"><a href="providers.html">← Providers and services</a><a href="http.html">HTTP and views →</a></nav></main>
 <aside><p>On this page</p><a href="#check-the-catalog">Check the catalog</a>
@@ -144,6 +159,7 @@ JSON
 <a href="#use-the-module">Use the module</a>
 <a href="#exercise-the-new-route">Exercise the new route</a>
 <a href="#restore-a-missing-file">Restore a missing file</a>
+<a href="#publish-a-registry">Publish a registry</a>
 <a class="source" href="https://github.com/xcrap/vela-web/blob/main/docs/registry.md">View on GitHub ↗</a></aside>
 </div>
 </body></html>
