@@ -42,6 +42,16 @@ static inline W udiv(W a, W b) {
 static inline W urem(W a, W b) {
     return (a | b) <= UINT32_MAX ? (uint32_t)a % (uint32_t)b : a % b;
 }
+// Divide independently of the loop-carried numerator. For m = ceil(2^64/b)
+// and e = m*b - 2^64, we have 0 <= a*e < 2^64 when a and b fit 32 bits.
+// Multiplying the low word of a*m by b gives (a%b)*2^64 + a*e, so the
+// high word is the remainder. For b=1, m wraps to zero as required.
+// The ordinary guard for b=0 precedes this helper.
+static inline W fold_rem(W a, W b) {
+    if ((a | b) > UINT32_MAX) return a % b;
+    W m = UINT64_MAX / b + 1;
+    return (W)(((__uint128_t)(a*m) * b) >> 64);
+}
 static inline W choose(W test, W yes, W no) {
     return no ^ ((0 - test) & (yes ^ no));
 }

@@ -142,6 +142,43 @@ fn float_locals(f: &Function) -> Vec<bool> {
     floats
 }
 
+// In a counted reduction the divisor can depend on the cursor without
+// waiting for the previous remainder. Use this only as a scheduling hint:
+// the helper itself checks the operand widths and computes the exact result.
+fn remainder_fold(f: &Function, code: &[Inst]) -> Option<String> {
+    let [Bin(state, Rem, Reg(n), Reg(d)), Bin(index, Add, Reg(prev), Imm(_)),
+        Branch(_, _, _, back), ..] = code
+    else {
+        return None;
+    };
+    if prev != index || state == index {
+        return None;
+    }
+    let before = &f.code[..f.code.len() - code.len()];
+    let head = before.iter().rposition(|i| !matches!(i, Copy(..) | Bin(..) | Madd(..) | Guard(..)))?;
+    if !matches!(before[head], Mark(label) if label == *back) {
+        return None;
+    }
+    let mut deps = vec![0u8; f.regs];
+    deps[*state] = 1;
+    deps[*index] = 2;
+    for op in &before[head + 1..] {
+        let dst = match op {
+            Copy(r, _) | Bin(r, ..) | Madd(r, ..) => *r,
+            Guard(..) => continue,
+            _ => return None,
+        };
+        // Include prior dependencies when a register is reused.
+        let mut sources = 0;
+        op.visit(|r| sources |= deps[r]);
+        deps[dst] = sources;
+    }
+    if deps[*n] & 1 == 0 || deps[*d] != 2 {
+        return None;
+    }
+    Some(format!("r{state}=fold_rem(r{n},r{d});"))
+}
+
 struct Unit<'a> {
     floats: Vec<bool>,
     out: String,
@@ -441,7 +478,10 @@ fn source(funcs: &[Function], locate: &mut Locate) -> Result<String, String> {
         }
         let mut code = f.code.as_slice();
         while let [op, rest @ ..] = code {
-            if unit.shifted_fold(code) {
+            if let Some(rem) = remainder_fold(f, code) {
+                line!(unit, "{rem}");
+                code = rest;
+            } else if unit.shifted_fold(code) {
                 code = &code[3..];
             } else if unit.masked_inputs(code) {
                 code = &code[2..];
