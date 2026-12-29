@@ -219,8 +219,11 @@
 </tbody>
 </table></div>
 <p>Use trusted URLs. The client can reach local services. It checks local host entries first. DNS queries use IPv4 resolvers and try AAAA after an A response with no address. It rejects credentials in URLs and verifies HTTPS certificates and hostnames.</p>
+<p>Outbound HTTPS and WSS use TLS 1.3 with X25519. The client can answer
+a cookie-only HelloRetryRequest on TCP. It requires the requested HTTP
+version and reports a negotiation failure if the peer cannot provide it.</p>
 <p>HTTPS uses peer-supplied intermediates and a system CA bundle. Set <code>http.defaultTrust(path)?</code> or <code>http.trust(q.options, path)?</code> to use your own CA bundle or exact leaf. Call <code>http.defaultTrust("")?</code> to disable implicit trust and <code>http.systemTrust()?</code> to reload system roots.</p>
-<p>Vela reads regular files such as <code>/etc/ssl/certs/ca-certificates.crt</code> or <code>/etc/ssl/cert.pem</code>. Vela reads files on macOS and leaves the Keychain untouched. Vela verifies Ed25519, P-256, P-384 and 2048–4096-bit RSA keys. A chain may contain up to eight intermediate CAs. Vela applies DNS and IP name constraints along the path and rejects unsupported constraints or unknown critical extensions.</p>
+<p>Vela reads regular files such as <code>/etc/ssl/certs/ca-certificates.crt</code> or <code>/etc/ssl/cert.pem</code>. Vela reads files on macOS and leaves the Keychain untouched. Vela verifies Ed25519, P-256, P-384 and 2048–4096-bit RSA keys. A chain may contain up to eight intermediate CAs. Vela applies DNS, IP and URI host constraints along the path and rejects unsupported constraints or unknown critical extensions.</p>
 <p>With <code>kind = &quot;json&quot;</code>, Vela validates the complete document before sending it.</p>
 <p>Buffered requests and responses each allow 16 MiB. Text must be NUL-free UTF-8. Ordinary buffered responses support automatic gzip decompression. The original response headers describe the encoded transfer, so <code>Content-Length</code> can differ from the length of the decoded body.</p>
 <h2 id="certificate-status"><a href="#certificate-status">Certificate downloads and revocation</a></h2>
@@ -251,11 +254,14 @@ requires evidence only where the certificate advertises CRL or OCSP
 locations, or where you configured a CRL of the same issuer. Use <code>http.revocation("off", "")?</code> to disable checking.</p>
 <p>For offline validation use <code>http.revocation("required", "lists.pem")?</code>.
 The file can hold up to 32 PEM or concatenated DER CRLs in 1 MiB.
-Vela checks local lists first. Only direct, complete CRLs are supported,
-and the call fails for any other file. An expired list counts as missing
-evidence.
-OCSP requests use a SHA-256 CertID and HTTP POST. A response needs a
-current nextUpdate and a signature from the issuer or one authorized
+Vela checks local lists first. A direct CRL must cover all reasons. For a
+list scoped to a distribution point, its URI and certificate class must
+match the certificate. An expired list counts as missing evidence.
+OCSP requests start with a SHA-256 CertID over HTTP POST. If the
+responder returns <code>malformedRequest</code>, Vela can retry once with SHA-1
+for the identifier only, within the same budget. The signature checks
+stay the same. A response needs a current nextUpdate and a signature
+from the issuer or one authorized
 responder it certified directly. A delegated signer needs digitalSignature
 usage, the OCSP Signing purpose and the OCSP no-check extension. The
 client checks both signatures. HTTPS and LDAP fetches, delta CRLs and

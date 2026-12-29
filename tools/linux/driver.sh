@@ -44,11 +44,12 @@ case "${1-}" in
         # These wait for timeouts more than they compute, so run a few together.
         security="security_supervisor security_tls_protocol security_slow_clients security_certificates security_quic_admission security_rsa security_h2_server security_clients security_crypto"
         if python3 -c "import aioquic" >/dev/null 2>&1; then
-            python3 "$root/packages/vela-http/tests/h3_reuse.py"
-            python3 "$root/packages/vela-http/tests/quic_limits.py"
+            for suite in h3_reuse quic_limits quic_migration qpack_interop early_interop; do
+                python3 "$root/packages/vela-http/tests/$suite.py"
+            done
             security="$security hostile security_h3_streams security_quic_core"
         else
-            echo "skipped: h3_reuse, quic_limits, hostile, security_h3_streams, security_quic_core need aioquic"
+            echo "skipped: h3_reuse, quic_limits, quic_migration, qpack_interop, early_interop, hostile, security_h3_streams, security_quic_core need aioquic"
         fi
         printf '%s\n' $security | xargs -P 3 -I % python3 "$root/packages/vela-http/tests/%.py"
         python3 "$root/packages/vela-http/tests/static_api.py"
