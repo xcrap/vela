@@ -96,14 +96,22 @@ void vx_net_free(vx_socket *s) {
 vx_count vx_net_watch_fd(vx_socket *slot, int fd) {
     if (!slot) return vx_net_error("missing socket slot");
     if (slot->fd >= 0 || slot->worker || slot->cancelled) return vx_net_state(slot);
-    int flags = fcntl(fd, F_GETFL);
-    if (flags < 0) return vx_net_errno();
-    if (!(flags & O_NONBLOCK)) return vx_net_error("expected a nonblocking socket");
-    int kind;
-    socklen_t len = sizeof(kind);
-    if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &kind, &len)) return vx_net_errno();
+    // Validate the exact descriptor that will be installed. The driver owns
+    // the original and may recycle its descriptor after this call.
     int copy = fcntl(fd, F_DUPFD_CLOEXEC, 3);
     if (copy < 0) return vx_net_errno();
+    int flags = fcntl(copy, F_GETFL);
+    int kind;
+    socklen_t len = sizeof(kind);
+    if (flags < 0 || getsockopt(copy, SOL_SOCKET, SO_TYPE, &kind, &len)) {
+        vx_count error = vx_net_errno();
+        close(copy);
+        return error;
+    }
+    if (!(flags & O_NONBLOCK)) {
+        close(copy);
+        return vx_net_error("expected a nonblocking socket");
+    }
     slot->fd = copy;
     slot->kind = VX_WATCH;
     return vx_count_ok(0);

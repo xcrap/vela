@@ -15,6 +15,13 @@ vx_count vx_ext_watch(vx_socket *slot, uint64_t which) {
     if (pair[0] == -1 && socketpair(AF_UNIX, SOCK_STREAM, 0, pair)) abort();
     if (which == 9) return vx_net_watch_fd(slot, -1);
     if (which == 8) return vx_net_watch_fd(slot, pair[0]);
+    if (which == 7) {
+        int fd = open("/dev/null", O_RDONLY | O_NONBLOCK);
+        if (fd < 0) abort();
+        vx_count result = vx_net_watch_fd(slot, fd);
+        close(fd);
+        return result;
+    }
     if (fcntl(pair[0], F_SETFL, O_NONBLOCK)) abort();
     return vx_net_watch_fd(slot, pair[0]);
 }
@@ -71,6 +78,13 @@ fn main() {
     if missing.ok { fail("negative descriptor") }
     blocking = watch(mut s, 8)
     if blocking.ok { fail("blocking descriptor") }
+    watch(mut s, 1)?
+    net.cancel(mut s)
+    cancelled = watch(mut s, 1)
+    if cancelled.ok { fail("watch after cancel") }
+    net.close(mut s)
+    file = watch(mut s, 7)
+    if file.ok { fail("regular descriptor") }
     watch(mut s, 1)?
     busy = watch(mut s, 1)
     if busy.ok { fail("slot occupied") }

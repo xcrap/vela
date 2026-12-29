@@ -56,7 +56,7 @@ A hosted database or messaging driver can keep ownership of a nonblocking socket
 extern fn dbWatch(mut slot: Socket, id: u64) -> Result<u64>
 ```
 
-The header defines `VX_NET_WATCH_FD` as 1. Inside `vx_ext_dbWatch`, look up the connection by ID and return `vx_net_watch_fd(slot, fd)`. This function returns a `vx_count` with value zero on success. It requires an empty, uncancelled slot and a nonblocking socket. On error the slot and the original descriptor stay unchanged.
+The header defines `VX_NET_WATCH_FD` as 1. Inside `vx_ext_dbWatch`, look up the connection by ID and return `vx_net_watch_fd(slot, fd)`. This function returns a `vx_count` with value zero on success. It requires an empty, uncancelled slot and a nonblocking socket. Keep the original descriptor open and stable until registration returns. On error the slot and the original descriptor stay unchanged.
 
 ```vela
 slot = net.socket()
