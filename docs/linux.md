@@ -6,7 +6,7 @@ The instructions below cover hosted builds. See [Freestanding Linux ARM64](frees
 
 ## On a Linux host
 
-Start with a current Rust compiler, GCC (`cc`), glibc development headers and GNU binutils. The [Linux launcher](../tools/linux/driver.sh) builds the assembler scanner and Rust driver in `.build/vela-linux` on first use. Ordinary hosted HTTP programs using the managed runtime link directly with GNU binutils. The resulting ARM64 static PIE has no dynamic loader or linked C or Rust runtime. Startup, memory management and system calls use assembly. The compiler itself still uses Rust. Native links and services such as SQLite and the separate net runtime still use the C toolchain. Use Python 3.9 or later for Web, testing, [compiler bootstrap](bootstrap.md) and agent tools. The networking runtime uses system sockets directly.
+Start with a current Rust compiler, GCC (`cc`), glibc development headers and GNU binutils. The [Linux launcher](../tools/linux/driver.sh) builds the assembler scanner and Rust driver in `.build/vela-linux` on first use. Eligible executables use the standalone runtime by default, including ordinary hosted HTTP programs. The resulting ARM64 static PIE has no dynamic loader or linked C or Rust runtime. Startup, memory management and system calls use assembly. The compiler itself still uses Rust. SQLite, explicit native adapters, reusable job pools and reactors still use the C toolchain. Use Python 3.9 or later for Web, testing, [compiler bootstrap](bootstrap.md) and agent tools. The networking runtime uses system sockets directly.
 
 On x86-64 Debian install `binutils-aarch64-linux-gnu` for assembly and linking, and `qemu-user` for execution. The compiler emits ARM64 code. `./vela run` starts `qemu-aarch64` automatically. Programs that need the C runtime also require `gcc-aarch64-linux-gnu` and `libc6-dev-arm64-cross`. The stage 1 and 2 rebuilds require a native ARM64 host.
 
@@ -35,6 +35,23 @@ The HTTP package implements its protocols in Vela, including TLS, HTTP/2 and HTT
 
 On a native ARM64 host, the Linux test command checks guarded allocations and binary data, then runs socket, worker, reactor, job, HTTP and Web tests. The Web suite checks the native parser, worker reuse and isolation, and one- and four-worker examples. Check the output for skips when optional test tools are unavailable. The complete macOS suite and CPU comparisons remain separate. The Linux `asm` command emits ELF assembly for inspection. Use `build` or `run` for the selected runtime, entry wrapper and package link flags.
 
+## Assemble and link in Vela
+
+The Linux driver selects the standalone runtime from the operations reachable from `main`. This includes file discovery, home directory lookup, sorting, nested vectors, JSON, clocks and direct TCP and UDP sockets, and isolated process workers. The worker implementation retains the 16-child limit, isolated channels, accepted stream transfer, cancellation and parent-exit cleanup. The allocator keeps up to eight private mappings per power of two from 64 bytes through 64 KiB, clearing payloads before reuse. Larger mappings go straight back to the kernel.
+
+```sh
+./vela bootstrap-link
+./vela run examples/islands/main.vel --no-foreign
+./vela build packages/vela-http/examples/secure.vel --no-foreign -o .build/secure
+python3 -B packages/vela/tests/vela_link.py
+```
+
+Put `--no-foreign` immediately after the source for `build` or `run`. It refuses a stale compiler, `--sysroot`, `--native` and services requiring the C runtime. It does not certify the provenance of the compiler executable. The regular compiler is still built from Rust. For WebAssembly, Darwin or trusted foreign adapters use the corresponding ordinary build command.
+
+`bootstrap-link` uses the prepared compiler and the default GNU assembler and linker once, then checks two byte-identical rebuilds using the Vela linker. Set `VELA_LINKER` to an absolute path to a trusted existing copy to skip the initial GNU link. The Vela tool accepts the compiler's assembly dialect and produces a Linux ARM64 static PIE directly. It resolves all symbol references, keeps separate read-only, executable and writable segments and emits no dynamic section. It retains all supplied runtime sections. It does not accept object libraries or native manifests. The driver reports unsupported instructions and symbols instead of falling back. On x86-64, building with this tool also needs QEMU. Once installed, the Linux launcher automatically selects this tool for managed builds and runs. Set `VELA_LINKER=system` to request GNU binutils. The detached driver uses system tools unless you supply the absolute path explicitly. Run `./vela bootstrap-link` again after editing the assembler sources.
+
+The [small bootstrap compiler](bootstrap.md#rebuild-the-small-compiler) can also compile the linker and itself. To use its build of the linker, set `VELA_LINKER="$PWD/.build/vela-core-link"` after preparing that pair. The two builds share the same assembler and ELF writer. The bootstrap version uses a bounded arena and accepts assembly files up to 16 MiB. The ordinary driver still generates application code.
+
 ## Verify an ordinary hosted HTTP build
 
 After preparing the compiler, inspect the default build without a target override.
@@ -47,9 +64,9 @@ nm -u .build/early
 python3 -B packages/vela/tests/hosted_http.py
 ```
 
-Expect AArch64 type `DYN` with the PIE flag, separate read-execute and read-write segments, no interpreter, no `NEEDED` entries, no relocations and no undefined symbols. The dynamic section carries PIE flags. The linker takes one generated object and no libraries. The test also copies the compiler into a temporary directory away from the runtime sources and builds with only the target assembler and linker on `PATH`.
+With the Vela linker, expect no dynamic section or interpreter. With GNU binutils, expect AArch64 type `DYN` with the PIE flag, separate read-execute and read-write segments, no interpreter, no `NEEDED` entries, no relocations and no undefined symbols. The dynamic section carries PIE flags. The linker takes one generated object and no libraries. The test also copies the compiler into a temporary directory away from the runtime sources and builds with only the target assembler and linker on `PATH`.
 
-The Linux launcher rebuilds the seed when any embedded source changes. The seed includes a Rust host, and the [later bootstrap stages](bootstrap.md) still share that host. Copying an existing driver bypasses those freshness checks. Use the launcher for development. Explicit native links, directory discovery, the separate `net` API and other unsupported services can require the general C runtime. Check the resulting binary again after adding dependencies.
+The Linux launcher rebuilds the seed when any embedded source changes. The seed includes a Rust host, and the [later bootstrap stages](bootstrap.md) still share that host. Copying an existing driver bypasses those freshness checks. Use the launcher for development. Explicit native links, SQLite, job pools and reactors can require the general C runtime. Check the resulting binary again after adding dependencies.
 
 ## Static HTTP executables
 

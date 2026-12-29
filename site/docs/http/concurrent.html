@@ -174,15 +174,17 @@ both sockets. Allow UDP for HTTP/3.</p>
 A client that offers only other protocols is refused. Direct <code>http.accept</code>
 serves HTTP/1.1 and does not advertise an HTTP/3 port. Both TCP roles
 support X25519, P-256 and P-384 key exchange. A TLS 1.3 server may request
-a missing share for an advertised group. TLS 1.3 uses AES-128-GCM and
-SHA-256 with Ed25519, P-256, P-384 or RSA-PSS signatures. TLS 1.2 uses
+a missing share for an advertised group. TLS 1.3 over TCP prefers AES-128-GCM and also accepts ChaCha20-Poly1305. Both use SHA-256 with Ed25519, P-256, P-384 or RSA-PSS signatures. TLS 1.2 uses
 extended master secret with <code>ECDHE-ECDSA-AES128-GCM-SHA256</code> or <code>ECDHE-RSA-AES128-GCM-SHA256</code>.
-Both versions support mutual TLS. QUIC uses TLS 1.3
-with <code>h3</code>.</p>
+Both versions support mutual TLS. QUIC uses TLS 1.3 with AES-128-GCM and <code>h3</code>.</p>
 <p>When UDP is available, secure TCP replies advertise the HTTP/3 port through
 <code>Alt-Svc</code> if there is header space and the handler has not set the field.
 If a proxy changes the public port, supply the public endpoint or send
 <code>Alt-Svc: clear</code>.</p>
+<h2 id="tls-resumption"><a href="#tls-resumption">TLS 1.3 resumption over TCP</a></h2>
+<p>Opt in with <code>http.tlsResumption(server, true)?</code> before <code>http.run</code>. To enable the client side, call <code>http.tlsResumption(jar, true)?</code> on an idle HTTP session and set <code>q.session = jar</code>. Use <code>http.tlsResumed(jar)</code> to inspect the latest eligible handshake. An existing HTTP/1.1 or HTTP/2 channel takes priority. TCP never sends or accepts early request data.</p>
+<p>Each client session keeps one single-use ticket for its authenticated origin and protocol. A listener retains up to 64 tickets. A resumed connection uses a fresh ephemeral key share. The chain of resumptions ends within 60 seconds of full authentication. Renewing the listener identity, clearing session cookies or changing the opt-in setting discards the associated tickets.</p>
+<p>Client identities, mutual TLS listeners, configured certificate downloads or revocation checks, proxies and TLS 1.2 require full handshakes. QUIC has a separate resumption and early data policy.</p>
 <h2 id="quic-early-data"><a href="#quic-early-data">QUIC Retry, key updates and early data</a></h2>
 <p>With QUIC Retry, a client proves its address before the server allocates
 a connection. Retry starts by itself when four clients without a token
@@ -523,8 +525,8 @@ If an acknowledged handshake is followed by a stalled request, the client can
 try one new local socket with a spare connection ID when the peer permits
 migration. It retransmits pending stream bytes on the same connection.
 After confirmation, the hosted client can validate a preferred port on
-the same resolved IP address if at least 1.5 seconds remain. It keeps the
-original destination for other IPs or a failed probe. Each connection
+the same resolved IP address if at least 1.5 seconds remain. To allow one additional destination, configure an idle session with <code>http.quicPreferredAddress(jar, "https://example.org", "2001:db8::1", 443)?</code>. The peer must advertise that exact IP address and port for the approved HTTPS origin. A successful path challenge is required before moving application traffic. A failed probe falls back to the original socket. Revoke the additional endpoint with <code>http.quicPreferredAddress(jar, "", "", 0)?</code>. Changing the setting closes an idle multiplexed channel.</p>
+<p>Each connection
 allows up to eight active connection IDs, with 16 rotating local slots
 and up to 20 retained peer records.
 QUIC v1 sends datagrams of up to 1,200 bytes and accepts up to 1,350 bytes.
@@ -644,6 +646,7 @@ security audit.</p>
 <aside><p>On this page</p><a href="#run-four-handlers">Run four handlers</a>
 <a href="#choose-a-listener">Choose a listener</a>
 <a href="#serve-https-and-http3">Serve HTTPS and HTTP/3</a>
+<a href="#tls-resumption">TLS 1.3 resumption over TCP</a>
 <a href="#quic-early-data">QUIC Retry, key updates and early data</a>
 <a href="#client-certificates-and-renewal">Client certificates and renewal</a>
 <a href="#write-a-handler">Write a handler</a>

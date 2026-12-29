@@ -226,6 +226,7 @@ or both. TLS 1.2 requires extended master secret and secure negotiation.
 The client checks the certificate path, hostname and handshake signatures
 for both versions. It requires the requested HTTP
 version and reports a negotiation failure if the peer cannot provide it.</p>
+<p>TLS 1.3 over TCP supports AES-128-GCM and ChaCha20-Poly1305. A direct HTTPS session can opt in to <a href="./concurrent.html#tls-resumption">single-use ticket resumption</a>. Full authentication is required at least once every 60 seconds. TCP early data stays disabled.</p>
 <p>HTTPS uses peer-supplied intermediates and a system CA bundle. Set <code>http.defaultTrust(path)?</code> or <code>http.trust(q.options, path)?</code> to use your own CA bundle or exact leaf. Call <code>http.defaultTrust("")?</code> to disable implicit trust and <code>http.systemTrust()?</code> to reload system roots.</p>
 <p>Vela reads regular files such as <code>/etc/ssl/certs/ca-certificates.crt</code> or <code>/etc/ssl/cert.pem</code>. Vela reads files on macOS and leaves the Keychain untouched. Vela verifies Ed25519, P-256, P-384 and 2048–4096-bit RSA keys. A chain may contain up to eight intermediate CAs. Vela applies DNS, IP and URI host constraints along the path and rejects unsupported constraints or unknown critical extensions.</p>
 <p>With <code>kind = &quot;json&quot;</code>, Vela validates the complete document before sending it.</p>
