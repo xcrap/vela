@@ -42,7 +42,11 @@ On a native Apple Silicon Mac with all benchmark dependencies available, [`./too
 
 Run `caffeinate -i ./tools/verify-mac.sh` to keep the Mac awake. The runner checks the main dependencies and exercises the cross-target crash test before bootstrap. Each run saves its output in a fresh `.build/verify-mac.*/` directory with `verify.log`, `summary.txt` and a `reports/` directory for the raw measurements. A stopped run or a failed audit does not count as a performance verdict.
 
-To deliver results to a private Cloud checkout at `/workspace/vela`, first set up a trusted Codex SSH profile on the Mac. Replace `vela-cloud` with that profile name. The profile must work without interactive prompts.
+For a Codex Cloud checkout at `/workspace/vela` with SSH enabled and the `agent` account, you can use the [Mac launcher](../tools/mac-cloud.sh) directly. First update with `./tools/update-main.sh`. With a signed-in Codex CLI on the Mac, run `./tools/mac-cloud.sh ENVIRONMENT_ID ED25519_PUBLIC_KEY_BASE64` once. Use the case-sensitive Cloud environment ID and only the base64 field of that computer’s verified public SSH host key. Keep private keys out of this command.
+
+The launcher saves this pair locally in the ignored `.build/mac-cloud.target` and starts verification. On later runs, `./tools/mac-cloud.sh` updates a clean checkout and runs verification. Use `./tools/mac-cloud.sh --resend` to retry the latest saved summary without updating or measuring. The launcher checks the pinned host key using a temporary SSH config and leaves your SSH settings alone.
+
+Alternatively, to deliver results to a private Cloud checkout at `/workspace/vela`, first set up a trusted Codex SSH profile on the Mac. Replace `vela-cloud` with that profile name. The profile must work without interactive prompts.
 
 ```sh
 caffeinate -i ./tools/verify-mac.sh --cloud vela-cloud
