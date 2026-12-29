@@ -100,7 +100,7 @@
 <a href="../web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow"><a href="../../http/">Vela HTTP</a> / 0.7.0-dev</p><h1>Concurrent HTTP servers</h1>
+<main id="content"><p class="eyebrow"><a href="../../http/">Vela HTTP</a> / 0.7.0</p><h1>Concurrent HTTP servers</h1>
 <p>Use <code>http.run</code> to run each handler in a separate worker process. One handler can serve HTTP/1.1, HTTP/2 and HTTP/3. Start on loopback with plain TCP, then add TLS by changing the listener.</p>
 <h2 id="run-four-handlers"><a href="#run-four-handlers">Run four handlers</a></h2>
 <p>Save this program as <code>parallel.vel</code> in the Vela checkout. It answers <code>GET /</code> and <code>HEAD /</code>. The response body tells you which protocol reached the handler.</p>
@@ -153,7 +153,7 @@ curl -i --http2-prior-knowledge http://127.0.0.1:8080/</code></pre></div>
 </table></div>
 <p>An empty address or <code>&quot;localhost&quot;</code> selects <code>127.0.0.1</code>. Use a numeric IPv4 or IPv6 address to choose an interface. Port <code>0</code> selects an available port. Read its decimal text with <code>http.port(server)?</code> before starting the workers. Close an unused listener with <code>http.shutdown(server)?</code>.</p>
 <h2 id="serve-https-and-http3"><a href="#serve-https-and-http3">Serve HTTPS and HTTP/3</a></h2>
-<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/examples/secure.vel">secure example</a> uses the same handler. Its <code>main</code> opens <code>http.listenTls(&quot;&quot;, 18443, arg(1), arg(2))?</code>. Supply an Ed25519, P-256, P-384 or RSA leaf certificate for <code>localhost</code> and a matching unencrypted PKCS#8 private key. P-384 keys can also use SEC 1. RSA keys can also use PKCS#1. Keep the key outside the repository and restrict read access to the service account.</p>
+<p>The <a href="https://github.com/xcrap/vela-http/blob/main/examples/secure.vel">secure example</a> uses the same handler. Its <code>main</code> opens <code>http.listenTls(&quot;&quot;, 18443, arg(1), arg(2))?</code>. Supply an Ed25519, P-256, P-384 or RSA leaf certificate for <code>localhost</code> and a matching unencrypted PKCS#8 private key. P-384 keys can also use SEC 1. RSA keys can also use PKCS#1. Keep the key outside the repository and restrict read access to the service account.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela build packages/vela-http/examples/secure.vel -o .build/secure
 .build/secure /path/to/chain.pem /path/to/key.pem</code></pre></div>
 <p>Use the CA that issued the certificate. Check <code>curl --version</code> for HTTP/2 and HTTP/3 support. The printed greeting lets you verify the negotiated protocol even when curl permits fallback.</p>
@@ -214,7 +214,7 @@ one retry without early data, even when ordinary retries are disabled.</p>
 
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run packages/vela-http/examples/secure.vel -- /path/to/chain.pem /path/to/key.pem early</code></pre></div>
 
-<p>In another terminal, run the <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/examples/early.vel">two-request client</a>. Expect <code>1-RTT</code> and then <code>0-RTT</code>, each followed by <code>200</code>. Change the server argument to <code>retry</code> to exercise address validation instead.</p>
+<p>In another terminal, run the <a href="https://github.com/xcrap/vela-http/blob/main/examples/early.vel">two-request client</a>. Expect <code>1-RTT</code> and then <code>0-RTT</code>, each followed by <code>200</code>. Change the server argument to <code>retry</code> to exercise address validation instead.</p>
 
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run packages/vela-http/examples/early.vel -- https://localhost:18443/ /path/to/ca.pem</code></pre></div>
 <h2 id="client-certificates-and-renewal"><a href="#client-certificates-and-renewal">Client certificates and renewal</a></h2>
@@ -599,5 +599,5 @@ security audit.</p>
 <a href="#stop-accepting-requests">Stop accepting requests</a>
 <a href="#capacity-and-deadlines">Capacity and deadlines</a>
 <a href="#build-and-test">Build and test</a>
-<a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-http/CONCURRENT.md">View on GitHub ↗</a></aside>
+<a class="source" href="https://github.com/xcrap/vela-http/blob/main/CONCURRENT.md">View on GitHub ↗</a></aside>
 </div></body></html>

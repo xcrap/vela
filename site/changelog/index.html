@@ -62,12 +62,39 @@
           <output aria-live="polite"></output>
         </div>
       </div>
-      <section class="wrap build" id="v0.7.0-dev" aria-labelledby="heading-v0.7.0-dev">
-        <div class="version">
-          <h2 id="heading-v0.7.0-dev"><a href="#v0.7.0-dev">0.7.0-dev</a></h2>
+      <section class="wrap build" id="v0.7.0" aria-labelledby="heading-v0.7.0">
+        <div class="version" id="v0.7.0-dev">
+          <h2 id="heading-v0.7.0"><a href="#v0.7.0">0.7.0</a></h2>
           <time datetime="2026-12-29">29 December 2026</time>
         </div>
         <div class="changes">
+          <article data-area="language" id="change-6257ca5">
+            <div class="meta">
+              <span>Language</span>
+              <a class="hash" href="https://github.com/xcrap/vela/commit/6257ca53b2ebb5d39f4933691c14ea2fecebb67a" aria-label="View commit 6257ca5 on GitHub">6257ca5 <span aria-hidden="true">↗</span></a>
+            </div>
+            <h3><a href="#change-6257ca5">One checkout for fourteen independent repositories</a></h3>
+            <p>HTTP, Web, UI, SQLite and ten applications now have their own histories. A recursive clone fetches the exact versions used to test this compiler.</p>
+            <a class="detail" href="../docs/projects.html">Set up the workspace <span aria-hidden="true">→</span></a>
+          </article>
+          <article data-area="web" id="change-0c9085f">
+            <div class="meta">
+              <span>Web</span>
+              <a class="hash" href="https://github.com/xcrap/vela-web/commit/0c9085f899f2f61c7bc5a9397ae764ba55451f75" aria-label="View commit 0c9085f on GitHub">0c9085f <span aria-hidden="true">↗</span></a>
+            </div>
+            <h3><a href="#change-0c9085f">Reuse Web workers across connections</a></h3>
+            <p>A single broker owns the application workers. Requests use private reply channels, and a failed worker is replaced without repeating a dispatched request.</p>
+            <a class="detail" href="../docs/web/portable.html">Read about worker isolation <span aria-hidden="true">→</span></a>
+          </article>
+          <article data-area="language" id="change-19c281c">
+            <div class="meta">
+              <span>Language</span>
+              <a class="hash" href="https://github.com/xcrap/vela/commit/19c281cba296cb3ad8a06cb85f1a60af0ad66525" aria-label="View commit 19c281c on GitHub">19c281c <span aria-hidden="true">↗</span></a>
+            </div>
+            <h3><a href="#change-19c281c">Safer automatic fixes</a></h3>
+            <p>The compiler checks numeric types before removing an annotation. It leaves an inclusive range unchanged if the exclusive end could wrap around.</p>
+            <a class="detail" href="../docs/tooling.html">Use the compiler tools <span aria-hidden="true">→</span></a>
+          </article>
           <article data-area="language" id="change-c74a959">
             <div class="meta">
               <span>Language</span>

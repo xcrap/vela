@@ -100,8 +100,8 @@
 <a href="coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.7.0-dev</p><h1>Ordered HTTP tests</h1>
-<p>On Apple Silicon macOS or <a href="linux.html">Linux ARM64</a>, use a fresh directory in the Vela checkout to create a framework app and run its <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/tests.json">starter cases</a>.</p>
+<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.7.0</p><h1>Ordered HTTP tests</h1>
+<p>On Apple Silicon macOS or <a href="linux.html">Linux ARM64</a>, use a fresh directory in the Vela checkout to create a framework app and run its <a href="https://github.com/xcrap/vela-web/blob/main/starter/tests.json">starter cases</a>.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web new .build/check-book
 ./vela web test .build/check-book</code></pre></div>
 <p>The CLI compiles the app, migrates a temporary SQLite database and starts its native server on a private loopback port. The test process removes inherited <code>VELA_*</code> settings from the server environment and sets <code>VELA_ENV=testing</code>. The app&#39;s normal database and uploads stay separate. Each invocation starts a new cookie jar and an empty collection of saved values.</p>
@@ -253,8 +253,8 @@ cat &gt; &quot;$app/tests/list.json&quot; &lt;&lt;'JSON'
 ]
 JSON
 ./vela web suite &quot;$app&quot; --jobs 2 --coverage .build/coverage.json --min-coverage 10</code></pre></div>
-<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/suite.py">suite runner</a> compiles the app once. It starts a separate loopback server and a fresh migrated SQLite database per file. Cookies, uploaded files and saved variables are private to that file. Keep writes in the supplied storage directory because the app&#39;s source and views are shared. Use 1–8 concurrent files with <code>--jobs</code>. The default is one. A failed assertion stops its own file. Other files finish and results print in filename order after <code>tests.json</code>.</p>
-<p>Coverage measures the fraction of declared method and path pairs matched by the <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/router.vel">Vela router</a>. The denominator comes from the compiled <code>--routes</code> listing. For example, two different IDs count toward one <code>GET /notes/{id}</code> operation. A handler that returns 404 still counts. An unmatched path, a middleware rejection before dispatch, and the supervisor&#39;s <code>/up</code> endpoint contribute no hits. HEAD reaches the GET handler. Token requests and followed redirects contribute their own matches.</p>
+<p>The <a href="https://github.com/xcrap/vela-web/blob/main/suite.py">suite runner</a> compiles the app once. It starts a separate loopback server and a fresh migrated SQLite database per file. Cookies, uploaded files and saved variables are private to that file. Keep writes in the supplied storage directory because the app&#39;s source and views are shared. Use 1–8 concurrent files with <code>--jobs</code>. The default is one. A failed assertion stops its own file. Other files finish and results print in filename order after <code>tests.json</code>.</p>
+<p>Coverage measures the fraction of declared method and path pairs matched by the <a href="https://github.com/xcrap/vela-web/blob/main/starter/router.vel">Vela router</a>. The denominator comes from the compiled <code>--routes</code> listing. For example, two different IDs count toward one <code>GET /notes/{id}</code> operation. A handler that returns 404 still counts. An unmatched path, a middleware rejection before dispatch, and the supervisor&#39;s <code>/up</code> endpoint contribute no hits. HEAD reaches the GET handler. Token requests and followed redirects contribute their own matches.</p>
 <p>In testing mode the router reports the final matched pattern in <code>X-Vela-Test-Route</code>. Custom handlers can call <code>router.routeMatched(method, pattern)</code> after a match. Pass the effective method after any form override. The older <code>router.inspectRoute(pattern)</code> uses the incoming HTTP method. Earlier scaffolds need the current router hook. The report includes per-file status and match counts, total and covered operations, percentage, and each declared method and path with its hit count. It omits concrete request paths, inputs and cookies. Supply a new output file. The report is written even when the floor fails. <code>--min-coverage</code> accepts a percentage from 0 to 100 and checks the unrounded fraction. Route coverage does not measure source lines or branches.</p>
 <h2 id="source-coverage" tabindex="-1"><a href="#source-coverage">Source coverage</a></h2>
 <p>Use the full framework suite to measure Vela code across HTTP workers and isolated handlers. Select one or more imported modules by app-relative filename. Without a filter, the report includes all reachable app modules, including generated providers and installed packages. The standard library and native host are outside this report.</p>
@@ -268,9 +268,9 @@ JSON
 <li>A <code>match</code> adds no branches. Statements inside its arms count as lines, so an arm that never runs shows zero hits. An empty arm has nothing to count.</li>
 <li>The JSON report groups line counts and branch hits by filename. The LCOV report uses paths relative to the app directory. The inventory command never contributes hits.</li>
 </ul>
-<p>The suite reads the checked module graph, uses the matching Vela parser to locate statements and builds a temporary instrumented copy. Test processes update shared counters as they run. The counters include work completed before an unexpected exit. Source coverage requires Rust and the matching compiler sources in the checkout. The normal build and release commands leave probes out of the executable. See the <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_source_coverage.py">regression tests</a> and <a href="registry.html">package walkthrough</a>.</p>
+<p>The suite reads the checked module graph, uses the matching Vela parser to locate statements and builds a temporary instrumented copy. Test processes update shared counters as they run. The counters include work completed before an unexpected exit. Source coverage requires Rust and the matching compiler sources in the checkout. The normal build and release commands leave probes out of the executable. See the <a href="https://github.com/xcrap/vela-web/blob/main/test_source_coverage.py">regression tests</a> and <a href="registry.html">package walkthrough</a>.</p>
 <h2 id="browser-checks" tabindex="-1"><a href="#browser-checks">Browser checks</a></h2>
-<p>Use Node with Playwright and its Chromium executable already installed. Make the <code>playwright</code> package available in your application or through <code>NODE_PATH</code>. Set <code>VELA_TEST_CHROMIUM</code> to use a compatible local executable. Browser checks are opt-in. The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/suite_browser.cjs">browser runner</a> uses a fresh browser context with a 375 × 720 viewport, blocks cross-origin requests, disables service workers and closes WebSockets. Continue to use trusted application code and synthetic data.</p>
+<p>Use Node with Playwright and its Chromium executable already installed. Make the <code>playwright</code> package available in your application or through <code>NODE_PATH</code>. Set <code>VELA_TEST_CHROMIUM</code> to use a compatible local executable. Browser checks are opt-in. The <a href="https://github.com/xcrap/vela-web/blob/main/suite_browser.cjs">browser runner</a> uses a fresh browser context with a 375 × 720 viewport, blocks cross-origin requests, disables service workers and closes WebSockets. Continue to use trusted application code and synthetic data.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>mkdir -p &quot;$app/tests/browser&quot;
 cat &gt; &quot;$app/tests/browser/note.json&quot; &lt;&lt;'JSON'
 [
@@ -283,8 +283,8 @@ JSON
 ./vela web suite &quot;$app&quot; --browser --jobs 2</code></pre></div>
 <p>Each file in <code>tests/browser/*.json</code> has its own server, database and browser. Each step may visit a local path, fill one selector with a value, or click one selector. Use <code>status</code> with <code>visit</code> to change the expected final status from 200. Assert an exact local <code>path</code>, a <code>visible</code> selector or visible text using <code>contains</code>. A step can contain assertions alone. Uncaught page errors fail the test. Without browser fixtures <code>--browser</code> checks that <code>/</code> returns 200. The <a href="frontend.html#reproduce-the-browser-checks">frontend integration tests</a> separately cover Inertia, SSR and Pusher.</p>
 <h2 id="framework-ci" tabindex="-1"><a href="#framework-ci">Framework CI</a></h2>
-<p>From the checkout root run <code>python3 -B packages/vela-web/ci.py -v</code>. This is the package test command. Use <code>--list</code> to inspect the suites without running them. Both Apple Silicon macOS and GNU/Linux ARM64 run portable CLI, native parser, process pool, concurrent HTTP, handler isolation and deployment plan checks. Both also run <code>framework_tests.py</code> with the application and adapter suites when the full host is available. Linux checks for Clang and a modern <code>gnustep-config</code> on PATH. Use <code>--framework</code> to require the host or <code>--portable-only</code> to select the smaller subset. A strict integration run requires the full host unless the portable scope was selected explicitly. See <a href="../linux.html">Linux prerequisites</a> and <a href="../http/concurrent.html#build-and-test">the transport build</a>. The multiplexed HTTP/2 isolation test uses two streams on one loopback socket. It runs on both platforms with the Python standard library. The portable native tests require llhttp. The concurrent build needs the locked Cargo transport or a compatible configured Linux archive.</p>
-<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/ci.py">CI entry point</a> groups skipped checks by prerequisite. Any failed test exits nonzero. Add <code>--require NAME</code> repeatedly to fail on selected skips, or <code>--require-integrations</code> to fail on any skip in the platform&#39;s selected suites.</p>
+<p>From the checkout root run <code>python3 -B packages/vela-web/ci.py -v</code>. This is the package test command. Use <code>--list</code> to inspect the suites without running them. Both Apple Silicon macOS and GNU/Linux ARM64 run portable CLI, native parser, process pool, concurrent HTTP, handler isolation and deployment plan checks. Both also run <code>framework_tests.py</code> with the application and adapter suites when the full host is available. Linux checks for Clang and a modern <code>gnustep-config</code> on PATH. Use <code>--framework</code> to require the host or <code>--portable-only</code> to select the smaller subset. A strict integration run requires the full host unless the portable scope was selected explicitly. See <a href="../linux.html">Linux prerequisites</a> and <a href="../http/concurrent.html#build-and-test">the transport build</a>. The multiplexed HTTP/2 isolation test uses two streams on one loopback socket. It runs on both platforms with the Python standard library. The portable native tests require llhttp. The compiler embeds the pinned Vela HTTP sources.</p>
+<p>The <a href="https://github.com/xcrap/vela-web/blob/main/ci.py">CI entry point</a> groups skipped checks by prerequisite. Any failed test exits nonzero. Add <code>--require NAME</code> repeatedly to fail on selected skips, or <code>--require-integrations</code> to fail on any skip in the platform&#39;s selected suites.</p>
 <div class="table" tabindex="0"><table>
 <thead>
 <tr>
@@ -325,10 +325,10 @@ JSON
 <td>Homebrew libsodium or Debian <code>libsodium-dev</code> for encryption checks</td>
 </tr>
 </tbody></table></div>
-<p>For a Mac with a prepared GNU/Linux ARM64 sysroot and cached Cargo dependencies, use the following command. If the matching Rust target lives outside the default toolchain, point <code>CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS</code> at its Rust sysroot using <code>--sysroot=/path/to/rust</code>. This is separate from the C and system library sysroot.</p>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>VELA_LINUX_SYSROOT=/path/to/arm64-sysroot CARGO_NET_OFFLINE=true \
+<p>On Apple Silicon, install Zig and prepare a <a href="../linux.html#from-macos">GNU/Linux ARM64 sysroot</a> with the SQLite and llhttp headers and libraries. Pass the directory that contains <code>usr/</code> to exercise the concurrent starter’s deployment plan.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>VELA_LINUX_SYSROOT=/path/to/arm64-sysroot \
   python3 -B packages/vela-web/ci.py --portable-only --require deploy</code></pre></div>
-<p>A manually triggered GitHub Actions job can run both platforms on preconfigured, trusted ARM64 runners. The example uses cached dependencies. It runs no benchmark or deployment.</p>
+<p>A manually triggered GitHub Actions job can run both platforms on preconfigured, trusted ARM64 runners. Configure the integration fixtures on each runner and set <code>VELA_LINUX_SYSROOT</code> on macOS. The job runs no benchmark or deployment.</p>
 <div class="snippet"><div class="caption"><span>YAML</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="YAML example"><code>name: Vela Web checks
 on: workflow_dispatch
 permissions:
@@ -343,10 +343,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          submodules: recursive
           persist-credentials: false
-      - run: python3 -B packages/vela-web/ci.py --framework --require-integrations -v
-        env:
-          CARGO_NET_OFFLINE: &quot;true&quot;</code></pre></div>
+      - run: python3 -B packages/vela-web/ci.py --framework --require-integrations -v</code></pre></div>
 
 <nav class="turn" aria-label="Adjacent guides"><a href="utilities.html">← Dates and strings</a><a href="logging.html">Logging →</a></nav></main>
 <aside><p>On this page</p><a href="#requests-and-inline-assertions">Requests and inline assertions</a>
@@ -356,6 +355,6 @@ jobs:
 <a href="#source-coverage">Source coverage</a>
 <a href="#browser-checks">Browser checks</a>
 <a href="#framework-ci">Framework CI</a>
-<a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-web/docs/testing.md">View on GitHub ↗</a></aside>
+<a class="source" href="https://github.com/xcrap/vela-web/blob/main/docs/testing.md">View on GitHub ↗</a></aside>
 </div>
 </body></html>

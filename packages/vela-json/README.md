@@ -23,7 +23,7 @@ fn main() {
 
 ## Walk an array of objects
 
-`object(doc, start, mut fields)` reads a single object after optional whitespace. It replaces the dictionary with offsets of all direct members. `project(doc, start, mut fields)` reuses the existing keys and sets absent offsets to zero. Both return the byte after the closing brace, or zero on failure. A failed projection resets every offset. Neither operation checks bytes following the object. Validate the entire input once with `parse` or `index` before iterating. See the [token export reader](../../apps/vela-tokens/main.vel) for an example.
+`object(doc, start, mut fields)` reads a single object after optional whitespace. It replaces the dictionary with offsets of all direct members. `project(doc, start, mut fields)` reuses the existing keys and sets absent offsets to zero. Both return the byte after the closing brace, or zero on failure. A failed projection resets every offset. Neither operation checks bytes following the object. Validate the entire input once with `parse` or `index` before iterating. See the [token export reader](https://github.com/xcrap/vela-tokens/blob/main/main.vel) for an example.
 
 ## Single lookups
 
@@ -50,7 +50,7 @@ fn main() {
 }
 ```
 
-`rows` validates the complete top-level object. The last matching key must hold an array of objects. Select at least one field. The output contains one source byte offset per field in dictionary insertion order, row by row. A missing field has offset zero. The dictionary retains its keys and resets values to zero. A successful call returns the number of rows **plus one**, including one for an empty array. A malformed document, wrong shape or insufficient output space returns zero. This API lets [Tokens](../../apps/vela-tokens/main.vel) avoid reparsing the whole entries array.
+`rows` validates the complete top-level object. The last matching key must hold an array of objects. Select at least one field. The output contains one source byte offset per field in dictionary insertion order, row by row. A missing field has offset zero. The dictionary retains its keys and resets values to zero. A successful call returns the number of rows **plus one**, including one for an empty array. A malformed document, wrong shape or insufficient output space returns zero. This API lets [Tokens](https://github.com/xcrap/vela-tokens/blob/main/main.vel) avoid reparsing the whole entries array.
 
 The [row scanner](src/layout.h) compares the opening brace or preceding separator, whitespace, key and colon together against a previously checked spelling at the same column. A different layout goes through ordinary syntax checks. The scanner can find the end of one to seven decimal digits in a single bounded eight-byte read. It uses this path only for a nonzero first digit followed by digits and a comma or closing brace. Leading zeroes, fractions, exponents, short tails and other spellings go through the ordinary JSON validator.
 
@@ -58,7 +58,7 @@ The [row scanner](src/layout.h) compares the opening brace or preceding separato
 
 `json.numericRows(doc, key, count, mut fields, mut values)` uses the same row layout and return convention as `json.rows`. Put counters first in dictionary insertion order. Each of the first `count` fields must be present in every row and contain an unsigned integer from 0 through 18446744073709551615. A sign, fraction, exponent, nonnumeric value or overflow fails the projection. The remaining fields keep their original byte offsets so callers can handle decimals without rounding. A count of zero behaves like `json.rows`. A count greater than the number of selected fields fails.
 
-The scanner validates the entire document before decoding the counters, including ignored fields. If a key repeats, the last value wins. Failed counter conversion clears the projected output and returns zero. See the [token export reader](../../apps/vela-tokens/main.vel) for an example.
+The scanner validates the entire document before decoding the counters, including ignored fields. If a key repeats, the last value wins. Failed counter conversion clears the projected output and returns zero. See the [token export reader](https://github.com/xcrap/vela-tokens/blob/main/main.vel) for an example.
 
 ## Traverse a source-backed document
 

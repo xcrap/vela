@@ -100,7 +100,7 @@
 <a href="../web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow"><a href="../../http/">Vela HTTP</a> / 0.7.0-dev</p><h1>HTTP client</h1>
+<main id="content"><p class="eyebrow"><a href="../../http/">Vela HTTP</a> / 0.7.0</p><h1>HTTP client</h1>
 <p>Use <code>import http</code> to call an API, inspect an error response, or fetch several resources together. Vela implements the HTTP client on Apple Silicon and Linux ARM64. The examples below run from the Vela repository root.</p>
 <h2 id="send-a-json-request"><a href="#send-a-json-request">Send a JSON request</a></h2>
 <p>Save this client as <code>island.vel</code>. It quotes the name as a JSON string and reads the server's validation message if the name is missing.</p>
@@ -120,7 +120,7 @@
     <span class="keyword">if</span> reply.status != <span class="number">200</span> { fail(<span class="string">&quot;HTTP &quot;</span> + <span class="call">text</span>(reply.status)) }
     <span class="call">print</span>(json.getString(reply.body, <span class="string">&quot;message&quot;</span>)?)
 }</code></pre></div>
-<p>Start the <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/examples/server.vel">example server</a> in one terminal. It accepts a single PATCH request to <code>/island</code> and waits up to 30 seconds.</p>
+<p>Start the <a href="https://github.com/xcrap/vela-http/blob/main/examples/server.vel">example server</a> in one terminal. It accepts a single PATCH request to <code>/island</code> and waits up to 30 seconds.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run packages/vela-http/examples/server.vel</code></pre></div>
 <p>Run the client in a second terminal. It prints <code>Hello, São Miguel</code>.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run island.vel -- http://127.0.0.1:8080/island &quot;São Miguel&quot;</code></pre></div>
@@ -389,5 +389,5 @@ so do large or slow plaintext requests.</p>
 <a href="#set-deadlines-redirects-and-retries">Set deadlines, redirects, and retries</a>
 <a href="#run-requests-together">Run requests together</a>
 <a href="#read-a-response-incrementally">Read a response incrementally</a>
-<a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-http/README.md">View on GitHub ↗</a></aside>
+<a class="source" href="https://github.com/xcrap/vela-http/blob/main/README.md">View on GitHub ↗</a></aside>
 </div></body></html>

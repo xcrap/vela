@@ -51,7 +51,7 @@ fn main() {
 ```
 
 - `scan.integer(text, offset)` reads an optional sign followed by one or more ASCII decimal digits. The returned `scan.Integer` has an `i64` value and the byte offset `end` just after the digits. Check that `end` advanced before using the value. No digits, an invalid offset or overflow returns zero with `end` unchanged. The function consumes no whitespace. Check `end == text.len` as well when the number must fill the remaining text.
-- `scan.words(text)` counts runs separated by ASCII space or bytes 9–13. Non-ASCII whitespace stays inside a word. See [textstat](../../apps/vela-textstat/main.vel) and [ledger](../../apps/vela-ledger/main.vel).
+- `scan.words(text)` counts runs separated by ASCII space or bytes 9–13. Non-ASCII whitespace stays inside a word. See [textstat](https://github.com/xcrap/vela-textstat/blob/main/main.vel) and [ledger](https://github.com/xcrap/vela-ledger/blob/main/main.vel).
 - `scan.utf8(buffer, start, stop)` checks a borrowed `u8[]` range, excluding `stop`. It returns false for invalid UTF-8, reversed ranges and out-of-bounds endpoints. The empty range is valid. Raw UTF-8 allows U+0000. Vela strings still reject embedded NUL.
 
 [Native scans](src/runtime/scan.c) avoid allocating substrings. The [ARM64 emitter](src/arm/bytes.rs) counts matching bytes in eligible read-only loops using four 16-byte vectors at a time. Remaining vectors and individual bytes use shorter loops. Run `python3 packages/vela/tests/scanning.py` for overflow, UTF-8, borrow and vector boundary tests.

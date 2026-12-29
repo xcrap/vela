@@ -100,7 +100,7 @@
 <a href="coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.7.0-dev</p><h1>From a resource to a client</h1>
+<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.7.0</p><h1>From a resource to a client</h1>
 <p>These commands start from the workspace root on Apple Silicon or <a href="linux.html">Linux ARM64</a>. The API generators also work with <a href="portable.html">portable applications</a>. The resource generator uses the full framework.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>app=.build/catalog
 ./vela web new &quot;$app&quot; --typed
@@ -117,10 +117,10 @@
 <ul>
 <li><code>GET /api/books</code> lists up to 50 records. <code>POST /api/books</code> accepts a JSON string field named <code>title</code>. A valid title contains one nonempty line of up to 120 UTF-8 bytes.</li>
 <li><code>GET /api/books/{id}</code> returns one record. <code>PUT</code> and <code>PATCH</code> accept a new title. <code>DELETE</code> removes that record. Successful changes to an existing item return 204.</li>
-<li>Every endpoint requires <code>books.manage</code>. Grant the permission to a synthetic user as described in <a href="auth.html#protect-routes">Protect routes</a>, then sign in again. Include a CSRF token for session writes. A bearer token also needs the permission in its scope. Add record ownership constraints to <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/records.vel">the generated behavior</a> before storing private data.</li>
+<li>Every endpoint requires <code>books.manage</code>. Grant the permission to a synthetic user as described in <a href="auth.html#protect-routes">Protect routes</a>, then sign in again. Include a CSRF token for session writes. A bearer token also needs the permission in its scope. Add record ownership constraints to <a href="https://github.com/xcrap/vela-web/blob/main/starter/records.vel">the generated behavior</a> before storing private data.</li>
 </ul>
 <h3 id="checked-route-handlers" tabindex="-1"><a href="#checked-route-handlers">Checked route handlers</a></h3>
-<p>For an extra route, replace the last return in <code>dispatch</code> in <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/main.vel">main.vel</a> with this block. It uses a <a href="../callbacks.html#scoped-captures">scoped callback</a>.</p>
+<p>For an extra route, replace the last return in <code>dispatch</code> in <a href="https://github.com/xcrap/vela-web/blob/main/starter/main.vel">main.vel</a> with this block. It uses a <a href="../callbacks.html#scoped-captures">scoped callback</a>.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>group = routes.<span class="call">start</span>(request, r)
 prefix = <span class="string">&quot;Welcome, &quot;</span>
 group = routes.<span class="call">get</span>(group, <span class="string">&quot;/welcome/{name}&quot;</span>, <span class="keyword">fn</span>[prefix](action) {
@@ -128,7 +128,7 @@ group = routes.<span class="call">get</span>(group, <span class="string">&quot;/
     <span class="keyword">return</span> web.<span class="call">html</span>(<span class="number">200</span>, <span class="string">&quot;&lt;h1&gt;&quot;</span> + <span class="call">escapeHtml</span>(prefix + name) + <span class="string">&quot;&lt;/h1&gt;&quot;</span>)
 })
 <span class="keyword">return</span> routes.<span class="call">finish</span>(resources.<span class="call">register</span>(group))</code></pre></div>
-<p>Use <code>routes.get</code>, <code>post</code>, <code>put</code>, <code>patch</code>, <code>delete</code> or <code>options</code>. For an explicit method use <code>routes.bind(group, &quot;PATCH&quot;, path, handler)</code>. A named handler takes a <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/routes.vel">routes.Action</a> and returns <code>web.Response</code>. The action contains the method, decoded path, body, parameter object and configured ORM connection. It is constructed on a match. Inspection lists routes without running handlers. Explicit captures last through the synchronous call only.</p>
+<p>Use <code>routes.get</code>, <code>post</code>, <code>put</code>, <code>patch</code>, <code>delete</code> or <code>options</code>. For an explicit method use <code>routes.bind(group, &quot;PATCH&quot;, path, handler)</code>. A named handler takes a <a href="https://github.com/xcrap/vela-web/blob/main/starter/routes.vel">routes.Action</a> and returns <code>web.Response</code>. The action contains the method, decoded path, body, parameter object and configured ORM connection. It is constructed on a match. Inspection lists routes without running handlers. Explicit captures last through the synchronous call only.</p>
 <p>Use <code>routes.group(group, &quot;/teams/{team}&quot;, visitors)</code> to add a common prefix. Define <code>visitors</code> as a named function taking and returning <code>routes.Group</code>. It can register <code>routes.get(group, &quot;/visitors/{id}&quot;, show)</code> or more groups. The final path is <code>/teams/{team}/visitors/{id}</code> and the handler receives both parameters. The parent prefix is restored after the registration call. Keep GET and DELETE authorization checks in separate handlers when permissions differ.</p>
 <h2 id="generate-the-reference-and-clients" tabindex="-1"><a href="#generate-the-reference-and-clients">Generate the reference and clients</a></h2>
 <p>In a second terminal, set <code>app=.build/catalog</code>. Choose fresh output filenames.</p>
@@ -157,6 +157,6 @@ group = routes.<span class="call">get</span>(group, <span class="string">&quot;/
 <a href="#edit-a-resource">Edit a resource</a>
 <a href="#generate-the-reference-and-clients">Generate the reference and clients</a>
 <a href="#refresh-an-existing-application">Refresh an existing application</a>
-<a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-web/docs/tooling.md">View on GitHub ↗</a></aside>
+<a class="source" href="https://github.com/xcrap/vela-web/blob/main/docs/tooling.md">View on GitHub ↗</a></aside>
 </div>
 </body></html>

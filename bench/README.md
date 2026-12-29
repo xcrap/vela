@@ -54,9 +54,9 @@ python3 bench/suite.py .build/snapshot --repeat-apps --repeat-web --repeat-full
 
 The first two commands check answers without timing. The [suite runner](suite.py) runs the tests, measures the native kernels and three Blood workloads twice, and replays all 24 kernel rounds in C and PHP. The flags above repeat the applications, run the notebook twice each with one and four workers, and run all 41 Blood workloads twice. Every run writes its own JSON report.
 
-Install Python 3.9 or later, Xcode Command Line Tools, Rust with Cargo, Blood with its linker and 64-bit PHP CLI with GMP and OPcache tracing JIT. For the complete run, see the dependency lists for [CLI apps](../apps/README.md), [HTTP](../apps/vela-httpbench/README.md), the [notebook server](../packages/vela-web/native/README.md) and [full Blood suite](upstream/full/README.md). Populate the locked Cargo caches before running offline.
+Install Python 3.9 or later, Xcode Command Line Tools, Rust with Cargo, Blood with its linker and 64-bit PHP CLI with GMP and OPcache tracing JIT. For the complete run, see the dependency lists for [CLI apps](../apps/README.md), [HTTP](https://github.com/xcrap/vela-httpbench/blob/main/README.md), the [notebook server](https://github.com/xcrap/vela-web/blob/main/native/README.md) and [full Blood suite](upstream/full/README.md). Populate the locked Cargo caches before running offline.
 
-For two more complete passes, run the following commands in order. The auditor and [dashboard](../apps/vela-dashboard/README.md) keep the original pair and report the intersection across all four. Extra passes must use the same source, assembly and toolchains.
+For two more complete passes, run the following commands in order. The auditor and [dashboard](https://github.com/xcrap/vela-dashboard/blob/main/README.md) keep the original pair and report the intersection across all four. Extra passes must use the same source, assembly and toolchains.
 
 ```sh
 python3 bench/upstream/full/run.py --json .build/snapshot/full-3.json
@@ -78,7 +78,7 @@ If both checkouts support HTML expense reports, add `--expense-html` for 40 addi
 
 For a longer diagnostic on selected apps, add `--recheck manifest fanout` and choose a separate file such as `.build/stability.json`. This runs 160 new pairs per named app, using seed 938. The [stability check](results/v0.6-performance/README.md#rechecking-apparent-slowdowns) verifies that these two apps used the same binaries as the 40-pair comparison. Always keep the ten-app results alongside the diagnostic.
 
-The [paired notebook runner](web_versions.py) uses the same server and client counts, database fixture, warm-up, batch size and response checks as the [three-language comparison](../packages/vela-web/bench/README.md). Run `python3 bench/web_versions.py /path/to/previous-checkout --json .build/web-versions.json` on macOS with both checkouts available. It measures 40 pairs each with one and four workers. To repeat with 160 extra pairs per configuration and a different seed, add `--recheck` and change the output name to `web-recheck.json`. Keep both reports together so the audit can verify matching assembly and linked worker binaries. These diagnostics are separate from the strict three-language verdicts.
+The [paired notebook runner](web_versions.py) uses the same server and client counts, database fixture, warm-up, batch size and response checks as the [three-language comparison](https://github.com/xcrap/vela-web/blob/main/bench/README.md). Run `python3 bench/web_versions.py /path/to/previous-checkout --json .build/web-versions.json` on macOS with both checkouts available. It measures 40 pairs each with one and four workers. To repeat with 160 extra pairs per configuration and a different seed, add `--recheck` and change the output name to `web-recheck.json`. Keep both reports together so the audit can verify matching assembly and linked worker binaries. These diagnostics are separate from the strict three-language verdicts.
 
 The [paired results](results/v0.6-parser/README.md#paired-vela-builds) report CPU medians, faster pairs and whether the binaries were identical. To check for a change, use the same 3% margin and two-sided sign test with a threshold of 0.05 divided by ten apps. This comparison is separate from the repeated competition with Blood and Rust.
 
@@ -103,7 +103,7 @@ Each row uses 30 pairs with seed 606 and each build first 15 times. Each process
 
 ### Larger token exports
 
-The optional [30,000-row export](../apps/vela-tokens/BENCH.md) uses the same five programs, synthetic fields and pricing checks as the standard 1,009-row case. Run these commands separately from the other comparisons. Keep all three files together for replay. The standard ten-app score stays unchanged.
+The optional [30,000-row export](https://github.com/xcrap/vela-tokens/blob/main/BENCH.md) uses the same five programs, synthetic fields and pricing checks as the standard 1,009-row case. Run these commands separately from the other comparisons. Keep all three files together for replay. The standard ten-app score stays unchanged.
 
 ```sh
 python3 apps/bench.py --large-tokens --strict --json .build/snapshot/large-tokens.json
@@ -153,11 +153,11 @@ python3 bench/test_head_to_head.py
 | [13 kernels](run.py) | 63 length and seed pairs per kernel, 819 cases per language, plus every timed answer checked against [independent C code](driver.c) | Thread CPU per call, 24 balanced rounds |
 | [Three Blood workloads](upstream/README.md) | Vector sum, unsigned decimal formatting and indexed writes, including full-size checksums | Thread CPU per call, 24 rounds |
 | [Six command-line apps](../apps/README.md) | Text statistics, ledger, JSON manifest, SQLite balance, synthetic token export and expense import | Child process CPU including startup and exit, 30 rounds |
-| [HTTP GET and PATCH](../apps/vela-httpbench/README.md), [binary TCP](../apps/vela-netbench/README.md) and [four concurrent downloads](../apps/vela-fanout/README.md) | Local fixtures, checked output and error cases | Client process CPU across all threads, 30 rounds |
-| [Persistent notebook](../packages/vela-web/bench/README.md) | A SQLite notes route on a shared transport, 64 checked requests per round | Total server CPU per request, 24 rounds |
+| [HTTP GET and PATCH](https://github.com/xcrap/vela-httpbench/blob/main/README.md), [binary TCP](https://github.com/xcrap/vela-netbench/blob/main/README.md) and [four concurrent downloads](https://github.com/xcrap/vela-fanout/blob/main/README.md) | Local fixtures, checked output and error cases | Client process CPU across all threads, 30 rounds |
+| [Persistent notebook](https://github.com/xcrap/vela-web/blob/main/bench/README.md) | A SQLite notes route on a shared transport, 64 checked requests per round | Total server CPU per request, 24 rounds |
 | [All 41 Blood workloads](upstream/full/README.md) | Original Blood workloads and checked Vela and Rust ports, all six invocation orders | Median elapsed time across six process medians, five samples each |
 
-The HTTP GET clients share a native transport for Vela, Blood, Rust and C. The notebook uses Vela’s MVC router and dedicated endpoint handlers for Blood and Rust. Neither comparison ranks entire HTTP stacks or Web frameworks. The [structured PATCH comparison](../apps/vela-httpbench/README.md#structured-patch-comparison) measures JSON header and body handling as a separate workload.
+The HTTP GET clients share a native transport for Vela, Blood, Rust and C. The notebook uses Vela’s MVC router and dedicated endpoint handlers for Blood and Rust. Neither comparison ranks entire HTTP stacks or Web frameworks. The [structured PATCH comparison](https://github.com/xcrap/vela-httpbench/blob/main/README.md#structured-patch-comparison) measures JSON header and body handling as a separate workload.
 
 ## Read the results
 

@@ -100,7 +100,7 @@
 <a href="web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow">Vela / 0.7.0-dev</p><h1>Linux ARM64</h1>
+<main id="content"><p class="eyebrow">Vela / 0.7.0</p><h1>Linux ARM64</h1>
 <p>Vela can build and run on GNU/Linux AArch64. An Apple Silicon host can also cross-compile executables for the same target. This backend is experimental. Linux x86-64 and musl are outside its scope.</p>
 <h2 id="on-a-linux-host"><a href="#on-a-linux-host">On a Linux host</a></h2>
 <p>Start with a current Rust compiler, GCC (<code>cc</code>), glibc development headers and GNU binutils. The <a href="https://github.com/xcrap/vela/blob/main/tools/linux/driver.sh">Linux launcher</a> builds the assembler scanner and Rust driver in <code>.build/vela-linux</code> on first use. Hosted builds compile the language’s C runtime with each program. Use Python 3.9 or later for Web, testing, <a href="bootstrap.html">scanner bootstrap</a> and agent tools. The networking runtime uses system sockets directly.</p>
@@ -179,7 +179,7 @@ python3 -B packages/vela-http/tests/static_api.py --build-only .build/http-stati
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>sdk=/path/to/arm64-sysroot
 ./vela build packages/vela-web/example/main.vel --target aarch64-linux-gnu --sysroot &quot;$sdk&quot; -o .build/notes-linux
 ./vela web build packages/vela-web/example --target aarch64-linux-gnu --sysroot &quot;$sdk&quot; -o .build/server-linux</code></pre></div>
-<p>The first binary runs the application's command-line handler. The second runs the persistent <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/native/README.md">loopback listener</a>. Run it on Linux as <code>./server-linux 0 /path/to/migrated.sqlite3</code>. Port zero prints a dynamically assigned port. Use the same migrations as the application and keep shared libraries installed on the Linux host. The server executable contains no database or migration runner.</p>
+<p>The first binary runs the application's command-line handler. The second runs the persistent <a href="https://github.com/xcrap/vela-web/blob/main/native/README.md">loopback listener</a>. Run it on Linux as <code>./server-linux 0 /path/to/migrated.sqlite3</code>. Port zero prints a dynamically assigned port. Use the same migrations as the application and keep shared libraries installed on the Linux host. The server executable contains no database or migration runner.</p>
 <p>The HTTP server builds with the default Zig target. The concurrent Web starter also needs the Web libraries from the target sysroot.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela build packages/vela-http/examples/secure.vel --target aarch64-linux-gnu -o .build/tls-linux
 ./vela web build packages/vela-web/example --concurrent --target aarch64-linux-gnu --sysroot &quot;$sdk&quot; -o .build/notes-concurrent</code></pre></div>

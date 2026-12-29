@@ -100,7 +100,7 @@
 <a href="web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow">Vela / 0.7.0-dev</p><h1>Asynchronous socket and worker handlers</h1>
+<main id="content"><p class="eyebrow">Vela / 0.7.0</p><h1>Asynchronous socket and worker handlers</h1>
 <p><code>import net</code> gives a program a cooperative event loop. One thread can drive up to 256 registrations per reactor for sockets, timers and worker processes. At most 16 worker processes can be live or unjoined across the parent. A callback runs until it returns, so keep each invocation short. Put blocking work such as a database call in an <a href="network.html#bounded-concurrency">isolated worker</a>. The loop uses <code>poll</code> on macOS and Linux. When all registrations are batched TCP readers, macOS can also use <a href="network.html">kqueue read filters</a>. It does not create threads or preempt a callback.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela run examples/async/main.vel
 ./vela run examples/async/jobs.vel

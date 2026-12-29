@@ -100,7 +100,7 @@
 <a href="coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.7.0-dev</p><h1>Cross-origin API requests</h1>
+<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.7.0</p><h1>Cross-origin API requests</h1>
 <p>The full native listener rejects a foreign <code>Origin</code> by default. To let a separate HTTPS frontend read a specific API or submit authenticated JSON, create <code>config/cors.json</code> in the application. This example lets one site read notes and another submit them.</p>
 <div class="snippet"><div class="caption"><span>JSON</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="JSON example"><code>{
   &quot;GET /api/notes&quot;: {
@@ -112,7 +112,7 @@
     &quot;headers&quot;: [&quot;authorization&quot;, &quot;content-type&quot;]
   }
 }</code></pre></div>
-<p>Each key must also appear in <code>operations</code> in <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/config/openapi.json">config/openapi.json</a>. Use an uppercase method and one literal path under <code>/api/</code>. The request query does not participate in matching. GET, HEAD, POST, PUT, PATCH and DELETE are distinct. There is no wildcard, path parameter, prefix or subdomain matching. A route declaration alone grants no access.</p>
+<p>Each key must also appear in <code>operations</code> in <a href="https://github.com/xcrap/vela-web/blob/main/starter/config/openapi.json">config/openapi.json</a>. Use an uppercase method and one literal path under <code>/api/</code>. The request query does not participate in matching. GET, HEAD, POST, PUT, PATCH and DELETE are distinct. There is no wildcard, path parameter, prefix or subdomain matching. A route declaration alone grants no access.</p>
 <p>A HEAD request uses the GET handler and returns only the response headers. To document HEAD for an existing GET route, add <code>&quot;HEAD /api/notes&quot;: {&quot;operationId&quot;: &quot;notesHead&quot;}</code> under <code>operations</code> in <code>config/openapi.json</code>. This also generates a separate <code>call_notesHead</code> client function. To allow a monitoring site to send HEAD, add <code>&quot;HEAD /api/notes&quot;: {&quot;origins&quot;: [&quot;https://monitor.example.test&quot;], &quot;headers&quot;: []}</code> to <code>config/cors.json</code>. GET and HEAD grants remain independent, including during preflight.</p>
 <p>Origins must match exactly, with a lowercase HTTPS hostname, an optional port and no path or trailing slash. Invalid entries, duplicate JSON keys, missing declarations or an absent file disable the entire policy. The limit is 128 operations, each with 1–32 origins and up to 32 request header names. The policy is limited to 64 KiB and the OpenAPI configuration to 1 MiB. The listener reads both once on first API use. Restart the listener after edits. For deployments, build a fresh release to include both files in the integrity manifest.</p>
 <h2 id="browser-requests" tabindex="-1"><a href="#browser-requests">Browser requests</a></h2>
@@ -143,6 +143,6 @@
 
 <nav class="turn" aria-label="Adjacent guides"><a href="http.html">← HTTP and views</a><a href="database.html">Models and databases →</a></nav></main>
 <aside><p>On this page</p><a href="#browser-requests">Browser requests</a>
-<a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-web/docs/cors.md">View on GitHub ↗</a></aside>
+<a class="source" href="https://github.com/xcrap/vela-web/blob/main/docs/cors.md">View on GitHub ↗</a></aside>
 </div>
 </body></html>

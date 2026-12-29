@@ -100,11 +100,12 @@
 <a href="web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow">Vela / 0.7.0-dev</p><h1>Vela docs</h1>
+<main id="content"><p class="eyebrow">Vela / 0.7.0</p><h1>Vela docs</h1>
 <p>Run your first program, <a href="http/">send an HTTP request</a> or <a href="web/">build a web app</a>.</p>
 <h2 id="installation"><a href="#installation">Installation</a></h2>
 <p>On macOS, install Rust and the Xcode Command Line Tools. On <a href="linux.html">Linux ARM64</a>, install Rust, GCC, glibc development headers and GNU binutils. The launcher builds the compiler on first use.</p>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>git clone https://github.com/xcrap/vela.git
+<p>HTTP, Web, UI, SQLite and each app have <a href="https://github.com/xcrap/vela/blob/main/docs/workspace.md">independent repositories</a>. For an existing checkout, run <code>git submodule update --init --recursive</code> at the workspace root.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>git clone --recurse-submodules https://github.com/xcrap/vela.git
 cd vela
 ./vela run examples/hello.vel</code></pre></div>
 <p>The terminal prints <code>Hello, Vela!</code>. Open <a href="https://github.com/xcrap/vela/blob/main/examples/hello.vel">hello.vel</a> to see the entire program.</p>

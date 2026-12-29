@@ -100,24 +100,24 @@
 <a href="../web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow"><a href="../../http/">Vela HTTP</a> / 0.7.0-dev</p><h1>Get started</h1>
+<main id="content"><p class="eyebrow"><a href="../../http/">Vela HTTP</a> / 0.7.0</p><h1>Get started</h1>
 <p>Send a JSON request to a server on your own machine. Both programs use the hosted <code>import http</code> API and come with the Vela checkout. To build a static Linux ARM64 executable without linked C or Rust code, see <a href="#freestanding">Freestanding HTTP</a>.</p>
 <h2 id="set-up-vela"><a href="#set-up-vela">Set up Vela</a></h2>
 <p>On Apple Silicon, install Rust and the Xcode Command Line Tools. On GNU Linux ARM64, follow the <a href="../linux.html">Linux setup</a>. Run the commands below from the same checkout.</p>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">git clone https://github.com/xcrap/vela.git
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">git clone --recurse-submodules https://github.com/xcrap/vela.git
 cd vela
 ./vela --version</code></pre></div>
 <p>The launcher builds the compiler on first use. Vela includes HTTP in its standard library. Vela reads fragmented HTTP/1 requests, checks concurrent uploads and controls WebSocket framing and send queues. The client checks response headers and decides when to retry, redirect, resume or publish a download.</p>
 <p>Vela implements the client and <a href="./concurrent.html">concurrent server</a>, including TLS, HTTP/2, HTTP/3, QUIC, WebSockets and compression. Both ship with the compiler. There is no separate transport archive to build or link.</p>
 <p>The <a href="./concurrent.html#build-and-test">server guide</a> explains how to check interoperability on loopback. TLS and QUIC are experimental and have no independent security audit. HTTPS and WSS build certificate chains with peer-supplied intermediates and a local system CA bundle. Vela signs and verifies with Ed25519, P-256, P-384 and RSA keys. You can enable <a href="./client.html#certificate-status">issuer downloads and revocation checks</a> or configure <a href="./concurrent.html#quic-early-data">QUIC Retry and early data</a>. To use private roots or pin a leaf, call <code>http.defaultTrust(path)?</code> or provide a <a href="./transfers.html#select-a-protocol-proxy-and-tls-identity">request-specific trust file</a>.</p>
 <h2 id="run-the-server"><a href="#run-the-server">Run the server</a></h2>
-<p>In the first terminal, start <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/examples/server.vel">server.vel</a>. It listens on IPv4 loopback, prints its address and waits up to 30 seconds for a single request.</p>
+<p>In the first terminal, start <a href="https://github.com/xcrap/vela-http/blob/main/examples/server.vel">server.vel</a>. It listens on IPv4 loopback, prints its address and waits up to 30 seconds for a single request.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run packages/vela-http/examples/server.vel</code></pre></div>
 <div class="snippet"><div class="caption"><span>Output</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="text">http://127.0.0.1:8080/island</code></pre></div>
 <p>If port <code>8080</code> is in use, let the operating system choose a free port. Pass the server a file to write the URL to, then use that URL in both clients below. Each restart can select a new port.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run packages/vela-http/examples/server.vel -- .build/http-example.url</code></pre></div>
 <h2 id="send-the-request"><a href="#send-the-request">Send the request</a></h2>
-<p>In a second terminal at the repository root, run <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/examples/client.vel">client.vel</a> while the server is listening.</p>
+<p>In a second terminal at the repository root, run <a href="https://github.com/xcrap/vela-http/blob/main/examples/client.vel">client.vel</a> while the server is listening.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run packages/vela-http/examples/client.vel</code></pre></div>
 <div class="snippet"><div class="caption"><span>Output</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="text">Hello, São Miguel</code></pre></div>
 <p>For a system-assigned port, use <code>./vela run packages/vela-http/examples/client.vel -- &quot;$(cat .build/http-example.url)&quot;</code> instead.</p>
@@ -144,7 +144,7 @@ cd vela
 ./vela build packages/vela-http/examples/server.vel --target aarch64-linux-freestanding -o .build/http/server
 ./vela build packages/vela-http/examples/client.vel --target aarch64-linux-freestanding -o .build/http/client</code></pre></div>
 <p>On Linux ARM64, start the server and run the client in another terminal. It prints <code>Hello, São Miguel</code>. Run <code>python3 packages/vela-http/tests/static_api.py</code> on that platform to inspect all seven example binaries and exercise this loopback exchange. Add <code>--full</code> to run all 20 HTTP suites against static executables.</p>
-<p>The <a href="https://github.com/xcrap/vela/tree/main/packages/vela-http/pure">lower-level modules</a> also offer a caller-buffer API with its own examples, pin format and connection limits.</p>
+<p>The <a href="https://github.com/xcrap/vela-http/tree/main/pure">lower-level modules</a> also offer a caller-buffer API with its own examples, pin format and connection limits.</p>
 <p>Build the HTTPS and QUIC examples from the repository root. Run the resulting programs on Linux ARM64.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">mkdir -p .build/http
 ./vela build packages/vela-http/pure/identity_example.vel --target aarch64-linux-freestanding -o .build/http/identity
@@ -160,7 +160,7 @@ server=$!
 sleep 1
 .build/http/secure 8443 0 &lt; "$id_dir/pin.bin"
 wait "$server"</code></pre></div>
-<p>The experimental TLS and QUIC code has no independent security audit. The lower-level clients in these examples require a SHA-256 pin for the exact Ed25519 leaf, a matching DNS or IPv4 subject alternative name and a valid certificate date. They do not check a public CA chain. The HTTP/3 example handles one request per connection and supports dynamic QPACK and path migration. The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/FREESTANDING.md#encrypted-connections">freestanding guide</a> covers WSS, HTTP/2, HTTP/3, transport limits and interoperability tests.</p>
+<p>The experimental TLS and QUIC code has no independent security audit. The lower-level clients in these examples require a SHA-256 pin for the exact Ed25519 leaf, a matching DNS or IPv4 subject alternative name and a valid certificate date. They do not check a public CA chain. The HTTP/3 example handles one request per connection and supports dynamic QPACK and path migration. The <a href="https://github.com/xcrap/vela-http/blob/main/FREESTANDING.md#encrypted-connections">freestanding guide</a> covers WSS, HTTP/2, HTTP/3, transport limits and interoperability tests.</p>
 <h2 id="choose-a-guide"><a href="#choose-a-guide">Choose a guide</a></h2>
 <ul>
 <li><a href="./client.html">HTTP client</a> explains how to set headers, check responses and run several requests at once.</li>
@@ -170,7 +170,7 @@ wait "$server"</code></pre></div>
 <li><a href="./content.html">Content and logs</a> serves a file by byte range, compresses a reply and sends a browser event.</li>
 <li><a href="./websockets.html">WebSockets</a> negotiates a subprotocol and hands long-lived connections to a separate callback.</li>
 </ul>
-<p>See the <a href="https://github.com/xcrap/vela/tree/main/packages/vela-http">library source</a> for the examples, implementation and loopback tests.</p>
+<p>See the <a href="https://github.com/xcrap/vela-http/tree/main">library source</a> for the examples, implementation and loopback tests.</p>
 
 <nav class="turn" aria-label="Adjacent guides"><a href="../../http/">← HTTP home</a><a href="client.html">HTTP client →</a></nav></main>
 <aside><p>On this page</p><a href="#set-up-vela">Set up Vela</a>
@@ -179,5 +179,5 @@ wait "$server"</code></pre></div>
 <a href="#inspect-an-error">Inspect an error</a>
 <a href="#freestanding">Freestanding HTTP</a>
 <a href="#choose-a-guide">Choose a guide</a>
-<a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-http/README.md">View on GitHub ↗</a></aside>
+<a class="source" href="https://github.com/xcrap/vela-http/blob/main/README.md">View on GitHub ↗</a></aside>
 </div></body></html>

@@ -100,7 +100,7 @@
 <a href="coverage.html" aria-current="page">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.7.0-dev</p><h1>Platform support</h1>
+<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.7.0</p><h1>Platform support</h1>
 <p>The full framework runs on Apple Silicon and <a href="linux.html">Linux ARM64</a>. This comparison uses the <a href="https://laravel.com/rust/docs">Laravel Rust 0.x documentation</a> as a feature inventory. Vela Web has its own APIs. A passing test covers one specific behavior. It does not establish full framework equivalence, performance parity or readiness for an arbitrary production environment.</p>
 <div class="table" tabindex="0"><table>
 <thead>
@@ -183,83 +183,83 @@
 </thead>
 <tbody><tr>
 <td>Bind dependencies</td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/typed/pipeline.vel">Typed pipeline</a> and <a href="providers.html#typed-services">services</a></td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_application.py">Provider startup and discovery</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_container.py">dependency graphs and lifetimes</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/typed/pipeline.vel">Typed pipeline</a> and <a href="providers.html#typed-services">services</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/test_application.py">Provider startup and discovery</a>, <a href="https://github.com/xcrap/vela-web/blob/main/test_container.py">dependency graphs and lifetimes</a></td>
 </tr>
 <tr>
 <td>Install a package</td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/registry/reading/reading.vel">Reading time</a></td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_provider_remote.py">Private HTTPS, cache integrity, locking and offline restoration</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/registry/reading/reading.vel">Reading time</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/test_provider_remote.py">Private HTTPS, cache integrity, locking and offline restoration</a></td>
 </tr>
 <tr>
 <td>Count executed code</td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/coverage/vwcov.vel">Probe helper</a></td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_source_coverage.py">Source coverage and thresholds</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/coverage/vwcov.vel">Probe helper</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/test_source_coverage.py">Source coverage and thresholds</a></td>
 </tr>
 <tr>
 <td>Defer a response</td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/handlers.vel">Registered handlers</a></td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_async_handlers.py">Cancellation, disconnection and timeouts</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_futures.py">provider failures and deadlines</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/starter/handlers.vel">Registered handlers</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/test_async_handlers.py">Cancellation, disconnection and timeouts</a>, <a href="https://github.com/xcrap/vela-web/blob/main/test_futures.py">provider failures and deadlines</a></td>
 </tr>
 <tr>
 <td>Route an HTTP request</td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/routes.vel">Routes</a> and <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/url.vel">URLs</a></td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_routing.py">Parameter escaping, method overrides and signed link limits</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_route_paths.py">wildcards and resources</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/starter/routes.vel">Routes</a> and <a href="https://github.com/xcrap/vela-web/blob/main/starter/url.vel">URLs</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/test_routing.py">Parameter escaping, method overrides and signed link limits</a>, <a href="https://github.com/xcrap/vela-web/blob/main/test_route_paths.py">wildcards and resources</a></td>
 </tr>
 <tr>
 <td>Recover from a failed handler</td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/web.vel">Request and response</a></td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_isolation.py">Worker replacement and committed writes</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_stream.py">interrupted streams</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/starter/web.vel">Request and response</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/test_isolation.py">Worker replacement and committed writes</a>, <a href="https://github.com/xcrap/vela-web/blob/main/test_stream.py">interrupted streams</a></td>
 </tr>
 <tr>
 <td>Validate forms</td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/forms.vel">Nested rules</a></td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_forms.py">Wildcard arrays and invalid input</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/starter/forms.vel">Nested rules</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/test_forms.py">Wildcard arrays and invalid input</a></td>
 </tr>
 <tr>
 <td>Render the UI</td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/template.vel">Templates</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/i18n.vel">translations</a> and <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/inertia.vel">Inertia</a></td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_template.py">Conditional and nested views</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_browser.py">browser integration</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/starter/template.vel">Templates</a>, <a href="https://github.com/xcrap/vela-web/blob/main/starter/i18n.vel">translations</a> and <a href="https://github.com/xcrap/vela-web/blob/main/starter/inertia.vel">Inertia</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/test_template.py">Conditional and nested views</a>, <a href="https://github.com/xcrap/vela-web/blob/main/test_browser.py">browser integration</a></td>
 </tr>
 <tr>
 <td>Secure accounts</td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/authPolicy.vel">Account policies</a> and <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/authFactors.vel">second factors</a></td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_auth_rotate.py">Key rotation</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_auth_providers.py">provider sign-in</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_auth_vendors.py">vendor identities</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_auth_shared.py">shared sessions</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/starter/authPolicy.vel">Account policies</a> and <a href="https://github.com/xcrap/vela-web/blob/main/starter/authFactors.vel">second factors</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/test_auth_rotate.py">Key rotation</a>, <a href="https://github.com/xcrap/vela-web/blob/main/test_auth_providers.py">provider sign-in</a>, <a href="https://github.com/xcrap/vela-web/blob/main/test_auth_vendors.py">vendor identities</a>, <a href="https://github.com/xcrap/vela-web/blob/main/test_auth_shared.py">shared sessions</a></td>
 </tr>
 <tr>
 <td>Query models</td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/orm.vel">Queries</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/records.vel">records</a> and <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/ormfactory.vel">factories</a></td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_orm.py">Database drivers</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_orm_query.py">query filters and upserts</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_orm_graph.py">relationships</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_orm_search.py">search</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/starter/orm.vel">Queries</a>, <a href="https://github.com/xcrap/vela-web/blob/main/starter/records.vel">records</a> and <a href="https://github.com/xcrap/vela-web/blob/main/starter/ormfactory.vel">factories</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/test_orm.py">Database drivers</a>, <a href="https://github.com/xcrap/vela-web/blob/main/test_orm_query.py">query filters and upserts</a>, <a href="https://github.com/xcrap/vela-web/blob/main/test_orm_graph.py">relationships</a>, <a href="https://github.com/xcrap/vela-web/blob/main/test_orm_search.py">search</a></td>
 </tr>
 <tr>
 <td>Run a background task</td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/jobs.vel">Jobs</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/workflow.vel">workflows</a> and <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/events.vel">events</a></td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_services_distributed.py">Distributed leases and scheduling</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_redis_cluster.py">cluster routing</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_sqs.py">SQS</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/starter/jobs.vel">Jobs</a>, <a href="https://github.com/xcrap/vela-web/blob/main/starter/workflow.vel">workflows</a> and <a href="https://github.com/xcrap/vela-web/blob/main/starter/events.vel">events</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/test_services_distributed.py">Distributed leases and scheduling</a>, <a href="https://github.com/xcrap/vela-web/blob/main/test_redis_cluster.py">cluster routing</a>, <a href="https://github.com/xcrap/vela-web/blob/main/test_sqs.py">SQS</a></td>
 </tr>
 <tr>
 <td>Connect a service</td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/cloud.vel">Cloud storage</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/httpClient.vel">HTTP</a> and <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/aiTools.vel">model tools</a></td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_cloud.py">Object transfers</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_cloud_stream.py">private downloads</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_cloud_urls.py">signed URLs</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_pusher.py">channel events</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_services_http.py">provider requests</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_services_ai.py">model streams</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_ai_data.py">model data</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_services_media.py">media</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_mail_http.py">mail APIs</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_mail_messages.py">multipart mail</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/starter/cloud.vel">Cloud storage</a>, <a href="https://github.com/xcrap/vela-web/blob/main/starter/httpClient.vel">HTTP</a> and <a href="https://github.com/xcrap/vela-web/blob/main/starter/aiTools.vel">model tools</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/test_cloud.py">Object transfers</a>, <a href="https://github.com/xcrap/vela-web/blob/main/test_cloud_stream.py">private downloads</a>, <a href="https://github.com/xcrap/vela-web/blob/main/test_cloud_urls.py">signed URLs</a>, <a href="https://github.com/xcrap/vela-web/blob/main/test_pusher.py">channel events</a>, <a href="https://github.com/xcrap/vela-web/blob/main/test_services_http.py">provider requests</a>, <a href="https://github.com/xcrap/vela-web/blob/main/test_services_ai.py">model streams</a>, <a href="https://github.com/xcrap/vela-web/blob/main/test_ai_data.py">model data</a>, <a href="https://github.com/xcrap/vela-web/blob/main/test_services_media.py">media</a>, <a href="https://github.com/xcrap/vela-web/blob/main/test_mail_http.py">mail APIs</a>, <a href="https://github.com/xcrap/vela-web/blob/main/test_mail_messages.py">multipart mail</a></td>
 </tr>
 <tr>
 <td>Inspect a release</td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/logger.vel">Logging</a> and <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/context.vel">request context</a></td>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_release.py">Proxy, restart and rollback</a>, <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_tracing.py">trace export</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/starter/logger.vel">Logging</a> and <a href="https://github.com/xcrap/vela-web/blob/main/starter/context.vel">request context</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/test_release.py">Proxy, restart and rollback</a>, <a href="https://github.com/xcrap/vela-web/blob/main/test_tracing.py">trace export</a></td>
 </tr>
 </tbody></table></div>
 <h2 id="how-to-verify" tabindex="-1"><a href="#how-to-verify">How to verify</a></h2>
 <p>From the workspace root, run <code>python3 -B -W error packages/vela-web/ci.py --framework -v</code>. To exercise one notebook, run <code>./vela web test packages/vela-web/starter</code> on either supported host. The tests use temporary applications. Each optional integration advertises its prerequisite when skipped. Set up a <a href="testing.html">CI runner</a> with <code>--require-integrations</code> to reject skipped tests. Use <code>--portable-only</code> for the smaller portable and concurrent suites.</p>
 <ul>
-<li>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_isolation.py">isolation tests</a> exercise fatal exits, an unhandled result, a real bounds failure, a blocked handler, SIGKILL, simultaneous failures, worker recycling, no replay of a committed write and an open WebSocket. The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_stream.py">stream tests</a> exercise a fatal error after a response starts.</li>
-<li>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_release.py">release tests</a> use a private socket, check duplicate supervisors and restarts, verify release selection and rollback, exercise standalone commands, check service plans for both platforms and verify production cookies. With <code>VELA_TEST_CADDY</code> set to the absolute path of a Caddy executable, a temporary loopback proxy uses a short-lived test certificate. No system trust changes are needed.</li>
-<li>Set <code>VELA_WEB_TEST_SERVERS=1</code>, <code>VELA_TEST_PGBIN</code> and <code>VELA_TEST_MYSQL_HOME</code> as described in the <a href="database.html">database guide</a> for private database processes. The <a href="services.html">services tests</a> and <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_broker.py">broker tests</a> use <code>VELA_TEST_REDIS_SERVER</code> for a TLS-enabled Redis executable.</li>
-<li><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/test_application.py">Typed application tests</a> use the workspace compiler by default. The <a href="frontend.html">frontend guide</a> describes the optional browser and client interoperability checks.</li>
+<li>The <a href="https://github.com/xcrap/vela-web/blob/main/test_isolation.py">isolation tests</a> exercise fatal exits, an unhandled result, a real bounds failure, a blocked handler, SIGKILL, simultaneous failures, worker recycling, no replay of a committed write and an open WebSocket. The <a href="https://github.com/xcrap/vela-web/blob/main/test_stream.py">stream tests</a> exercise a fatal error after a response starts.</li>
+<li>The <a href="https://github.com/xcrap/vela-web/blob/main/test_release.py">release tests</a> use a private socket, check duplicate supervisors and restarts, verify release selection and rollback, exercise standalone commands, check service plans for both platforms and verify production cookies. With <code>VELA_TEST_CADDY</code> set to the absolute path of a Caddy executable, a temporary loopback proxy uses a short-lived test certificate. No system trust changes are needed.</li>
+<li>Set <code>VELA_WEB_TEST_SERVERS=1</code>, <code>VELA_TEST_PGBIN</code> and <code>VELA_TEST_MYSQL_HOME</code> as described in the <a href="database.html">database guide</a> for private database processes. The <a href="services.html">services tests</a> and <a href="https://github.com/xcrap/vela-web/blob/main/test_broker.py">broker tests</a> use <code>VELA_TEST_REDIS_SERVER</code> for a TLS-enabled Redis executable.</li>
+<li><a href="https://github.com/xcrap/vela-web/blob/main/test_application.py">Typed application tests</a> use the workspace compiler by default. The <a href="frontend.html">frontend guide</a> describes the optional browser and client interoperability checks.</li>
 <li>OAuth, mail, S3, SQS, search services, OTLP, Slack, SMS and model providers use isolated local fixtures. Their real accounts, quotas, vendor changes, production DNS and remote TLS policies need verification in the deployment environment.</li>
 </ul>
 
 <nav class="turn" aria-label="Adjacent guides"><a href="snapshots.html">← SQLite recovery</a><a href="../../web/">Vela Web →</a></nav></main>
 <aside><p>On this page</p><a href="#find-a-working-example">Find a working example</a>
 <a href="#how-to-verify">How to verify</a>
-<a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-web/docs/coverage.md">View on GitHub ↗</a></aside>
+<a class="source" href="https://github.com/xcrap/vela-web/blob/main/docs/coverage.md">View on GitHub ↗</a></aside>
 </div>
 </body></html>

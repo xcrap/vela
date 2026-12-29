@@ -1,6 +1,6 @@
 # Vela
 
-**Vela 0.7.0-dev** is a systems programming language for ARM64. It infers local types and checks ownership, bounds and fallible calls. The compiler emits assembly for Apple Silicon and has an experimental [Linux ARM64 backend](docs/linux.md).
+**Vela 0.7.0** is a systems programming language for ARM64. It infers local types and checks ownership, bounds and fallible calls. The compiler emits assembly for Apple Silicon and has an experimental [Linux ARM64 backend](docs/linux.md).
 
 [Language guide](#language-guide) · [Examples](examples/) · [Packages](packages/) · [Benchmarks](bench/results/v0.7-frontend/README.md) · [Roadmap](docs/roadmap.md) · [Bootstrap](docs/bootstrap.md)
 
@@ -9,7 +9,7 @@
 On Apple Silicon, install Rust and the Xcode command line tools. On Linux ARM64, follow the [native setup](docs/linux.md). The launcher builds the compiler into `.build/` the first time you use it. A basic program needs no package registry. The HTTP transport ships as Vela source.
 
 ```sh
-git clone https://github.com/xcrap/vela.git
+git clone --recurse-submodules https://github.com/xcrap/vela.git
 cd vela
 ./vela run examples/islands/main.vel
 ./vela check examples/islands/main.vel --json
@@ -18,6 +18,8 @@ cd vela
 ./vela build examples/islands/main.vel -o .build/islands
 .build/islands
 ```
+
+For an existing checkout, run `git submodule update --init --recursive`. The [workspace guide](docs/workspace.md) explains how to migrate local work and update one package at a time.
 
 Vela generates ARM64 assembly directly. The seed compiler uses Rust and an assembly scanner. Run `VELA_STAGE=1 ./vela run examples/islands/main.vel` to build and use the [second compiler](docs/bootstrap.md). Twenty-nine Vela modules handle the scanner, the grammar and the syntax tree, call names, the types of arithmetic and comparisons, result and callback types, call-site borrowing, owned buffer returns, statement flow, reference transfers, source positions, numeric rules, type layout, integer folding, JSON quoting, inlining decisions, local text storage, live intervals, register allocation, loop scheduling, affine loop analysis, stack frames and ARM64 immediate selection and emission of constants and literal data. Both compilers must emit identical assembly for the bootstrap sources and reference programs.
 
@@ -70,7 +72,7 @@ The executable runs independently of the compiler. Use `./vela --help` for the f
 
 ## Packages and apps
 
-The [compiler](packages/vela/), [HTTP](packages/vela-http/), [Web](packages/vela-web/), [JSON](packages/vela-json/), [SQLite](packages/vela-sqlite/) and [UI](packages/vela-ui/) packages share a workspace. Each has its own source and tests. The [applications](apps/README.md) include [Vela Tokens](apps/vela-tokens/README.md), a local usage and cost dashboard, and a [benchmark viewer](apps/vela-dashboard/).
+The [compiler](packages/vela/), [HTTP](https://github.com/xcrap/vela-http), [Web](https://github.com/xcrap/vela-web), [JSON](packages/vela-json/), [SQLite](https://github.com/xcrap/vela-sqlite) and [UI](https://github.com/xcrap/vela-ui) packages share a workspace. Each has its own source and tests. The [applications](apps/README.md) include [Vela Tokens](https://github.com/xcrap/vela-tokens/blob/main/README.md), a local usage and cost dashboard, and a [benchmark viewer](https://github.com/xcrap/vela-dashboard).
 
 On Apple Silicon, scaffold a Web project with routes, templates, SQLite and a supervised native HTTP server.
 
@@ -79,7 +81,7 @@ On Apple Silicon, scaffold a Web project with routes, templates, SQLite and a su
 ./vela web test .build/notes
 ```
 
-For the smaller notebook on either platform, use `./vela web --portable new .build/notebook`. For the concurrent notebook, use `./vela web new .build/concurrent --concurrent` and `./vela web test .build/concurrent --workers 4`. The full Web starter runs on Apple Silicon and [Linux ARM64 with GNUstep](packages/vela-web/LINUX.md). The [server benchmark](packages/vela-web/bench/) compares its one- and four-worker configurations against Blood and Rust using the same HTTP transport.
+For the smaller notebook on either platform, use `./vela web --portable new .build/notebook`. For the concurrent notebook, use `./vela web new .build/concurrent --concurrent` and `./vela web test .build/concurrent --workers 4`. The full Web starter runs on Apple Silicon and [Linux ARM64 with GNUstep](https://github.com/xcrap/vela-web/blob/main/LINUX.md). The [server benchmark](https://github.com/xcrap/vela-web/tree/main/bench) compares its one- and four-worker configurations against Blood and Rust using the same HTTP transport.
 
 ## Language guide
 
@@ -201,9 +203,9 @@ fn main() {
 - `readFile(path)?` and `writeFile(path, text)?` handle NUL-free UTF-8. Writing replaces existing contents. `slice(text, start, stop)?` checks byte offsets and UTF-8 boundaries and excludes `stop`.
 - `success(value)` and `failure(message)` construct a [typed result](docs/typed-results.md). Plain `Result` means `Result<string>`. Store it, then use `.ok`, `.value` and `.error`, or propagate with `?`. An error returns early from a `Result` function. In `main` it prints to standard error and exits with status 1. The checker rejects a standalone call that discards a result.
 - `import json` loads the [Vela parser](packages/vela-json/src/json.vel). `json.parse` validates a complete document. `get` reads a field, `getString` requires a string, `raw` preserves JSON encoding, `at` selects an array element and `quote` encodes a string. Single lookups validate the document on each call. Use `json.index(doc, mut fields)?` with a dictionary to validate once and store the byte offsets of its direct members. Use `json.stringAt(doc, fields["name"])?` on the same input. The nesting limit is 128. Unicode surrogate pairs work. Escaped NUL is unsupported.
-- `import sqlite` provides `sqlite.exec(path, sql, ...)` for a single statement without returned rows. `sqlite.query(path, sql, ...)` returns rows as a JSON array from a read-only connection. Use [`sqlite.scan`](packages/vela-sqlite/README.md#one-pass-reads) for a one-pass aggregate with a small page cache. Use `sqlite.batch` to execute several statements on one connection. Each call accepts up to four bound text values. Batches follow normal SQLite autocommit rules unless you include an explicit transaction. Use unique column names and JSON-compatible values. See [the expense model](apps/vela-expenses/).
-- [`import net`](docs/network.md) provides scoped sockets, readiness waits and process workers. The [pool example](examples/async/pool.vel) opts into [worker reuse](docs/jobs.md). The [binary TCP app](apps/vela-netbench/README.md) reads through EOF and sums every byte.
-- [`import http`](packages/vela-http/README.md) provides GET, POST and a preview server on both targets. Both targets support structured requests, streaming, WebSockets and an optional [concurrent transport](packages/vela-http/CONCURRENT.md) for TLS, HTTP/2 and HTTP/3. [`import ui`](apps/vela-dashboard/README.md) provides escaped text and HTML components. Built-in modules take precedence over sibling files. The index identifies their sources with `@std/`.
+- `import sqlite` provides `sqlite.exec(path, sql, ...)` for a single statement without returned rows. `sqlite.query(path, sql, ...)` returns rows as a JSON array from a read-only connection. Use [`sqlite.scan`](https://github.com/xcrap/vela-sqlite/blob/main/README.md#one-pass-reads) for a one-pass aggregate with a small page cache. Use `sqlite.batch` to execute several statements on one connection. Each call accepts up to four bound text values. Batches follow normal SQLite autocommit rules unless you include an explicit transaction. Use unique column names and JSON-compatible values. See [the expense model](https://github.com/xcrap/vela-expenses).
+- [`import net`](docs/network.md) provides scoped sockets, readiness waits and process workers. The [pool example](examples/async/pool.vel) opts into [worker reuse](docs/jobs.md). The [binary TCP app](https://github.com/xcrap/vela-netbench/blob/main/README.md) reads through EOF and sums every byte.
+- [`import http`](https://github.com/xcrap/vela-http/blob/main/README.md) provides GET, POST and a preview server on both targets. Both targets support structured requests, streaming, WebSockets and an optional [concurrent transport](https://github.com/xcrap/vela-http/blob/main/CONCURRENT.md) for TLS, HTTP/2 and HTTP/3. [`import ui`](https://github.com/xcrap/vela-dashboard/blob/main/README.md) provides escaped text and HTML components. Built-in modules take precedence over sibling files. The index identifies their sources with `@std/`.
 
 ### Modules, control flow and numbers
 

@@ -100,7 +100,7 @@
 <a href="../web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow"><a href="../../http/">Vela HTTP</a> / 0.7.0-dev</p><h1>Direct HTTP/1 server</h1>
+<main id="content"><p class="eyebrow"><a href="../../http/">Vela HTTP</a> / 0.7.0</p><h1>Direct HTTP/1 server</h1>
 <p>Use <code>http.listen</code> when your program should decide when to accept the next request. Vela reads several connections at once while your code handles replies synchronously. Choose a <a href="./concurrent.html">concurrent server</a> for parallel handlers, HTTPS, HTTP/2 or HTTP/3.</p>
 <h2 id="echo-a-post-body"><a href="#echo-a-post-body">Echo a POST body</a></h2>
 <p>Save this as <code>echo.vel</code> in the Vela checkout. It listens on IPv4 loopback and stops after 30 seconds without a complete request.</p>
@@ -139,7 +139,7 @@
 curl -i http://127.0.0.1:8080/echo
 curl -i http://127.0.0.1:8080/missing</code></pre></div>
 <p>The POST returns <code>200</code> and the original text. The GET returns <code>405</code> with <code>Allow: POST</code>. The last request returns <code>404</code>. Try <code>/echo?format=text</code> too. It returns <code>404</code> because the example compares the entire request target, including the query.</p>
-<p>The <code>?</code> operator propagates errors. The example checks <code>body.ok</code> explicitly so it can return a useful <code>400</code> to the client. For a JSON endpoint, see the <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/examples/server.vel">PATCH example</a>.</p>
+<p>The <code>?</code> operator propagates errors. The example checks <code>body.ok</code> explicitly so it can return a useful <code>400</code> to the client. For a JSON endpoint, see the <a href="https://github.com/xcrap/vela-http/blob/main/examples/server.vel">PATCH example</a>.</p>
 <h2 id="listen-and-accept"><a href="#listen-and-accept">Listen and accept</a></h2>
 <ul>
 <li><code>http.listen(address, port)?</code> returns an opaque listener ID. Both <code>&quot;&quot;</code> and <code>&quot;localhost&quot;</code> bind to <code>127.0.0.1</code>. Supply a numeric IPv4 or IPv6 address to choose an interface. IPv6 listeners accept IPv6 only.</li>
@@ -213,7 +213,7 @@ spent in the application. An invalid or late upload fails the read and
 closes the connection. A reply started before the end of the body also
 disables keep-alive. The handler may alternate body reads and response
 chunks before calling <code>finish</code>. Once the reply is complete the ID expires.</p>
-<p>Try the <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/examples/stream.vel">one-request counter</a> from the repository root.
+<p>Try the <a href="https://github.com/xcrap/vela-http/blob/main/examples/stream.vel">one-request counter</a> from the repository root.
 Start the server in one terminal and run curl in another.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run packages/vela-http/examples/stream.vel
 curl --data-binary @README.md http://127.0.0.1:18081/count</code></pre></div>
@@ -342,5 +342,5 @@ python3 packages/vela-http/tests/host_server.py</code></pre></div>
 <a href="#close-connections">Close connections</a>
 <a href="#protocol-rules-and-limits">Protocol rules and limits</a>
 <a href="#preview-a-single-html-page">Preview a single HTML page</a>
-<a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-http/SERVER.md">View on GitHub ↗</a></aside>
+<a class="source" href="https://github.com/xcrap/vela-http/blob/main/SERVER.md">View on GitHub ↗</a></aside>
 </div></body></html>

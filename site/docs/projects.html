@@ -100,10 +100,11 @@
 <a href="web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow">Vela / 0.7.0-dev</p><h1>Projects and packages</h1>
+<main id="content"><p class="eyebrow">Vela / 0.7.0</p><h1>Projects and packages</h1>
 <h2 id="run-a-project"><a href="#run-a-project">Run a project</a></h2>
-<p>On Apple Silicon, install Rust and the Xcode command line tools. On Linux ARM64, follow the <a href="linux.html">native setup</a>. The launcher builds the compiler into <code>.build/</code> the first time you use it. A basic program needs no package registry. The optional concurrent HTTP transport uses Cargo.</p>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>git clone https://github.com/xcrap/vela.git
+<p>On Apple Silicon, install Rust and the Xcode command line tools. On Linux ARM64, follow the <a href="linux.html">native setup</a>. The launcher builds the compiler into <code>.build/</code> the first time you use it. A basic program needs no package registry. The compiler builds the HTTP transport from Vela source.</p>
+<p>HTTP, Web, UI, SQLite and each app have <a href="https://github.com/xcrap/vela/blob/main/docs/workspace.md">independent repositories</a>. For an existing checkout, run <code>git submodule update --init --recursive</code> at the workspace root.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>git clone --recurse-submodules https://github.com/xcrap/vela.git
 cd vela
 ./vela run examples/islands/main.vel
 ./vela check examples/islands/main.vel --json
@@ -170,11 +171,11 @@ Distinct bytes: 14</code></pre></div>
 ./vela run examples/async/pool.vel
 ./vela run examples/native/main.vel --native examples/native/vela.link</code></pre></div>
 <h2 id="packages-and-apps"><a href="#packages-and-apps">Packages and apps</a></h2>
-<p>The <a href="https://github.com/xcrap/vela/tree/main/packages/vela">compiler</a>, <a href="../http/">HTTP</a>, <a href="../web/">Web</a>, <a href="https://github.com/xcrap/vela/tree/main/packages/vela-json">JSON</a>, <a href="https://github.com/xcrap/vela/tree/main/packages/vela-sqlite">SQLite</a> and <a href="https://github.com/xcrap/vela/tree/main/packages/vela-ui">UI</a> packages share a workspace. Each has its own source and tests. The <a href="https://github.com/xcrap/vela/blob/main/apps/README.md">applications</a> include <a href="https://github.com/xcrap/vela/blob/main/apps/vela-tokens/README.md">Vela Tokens</a>, a local usage and cost dashboard, and a <a href="https://github.com/xcrap/vela/tree/main/apps/vela-dashboard">benchmark viewer</a>.</p>
+<p>The <a href="https://github.com/xcrap/vela/tree/main/packages/vela">compiler</a>, <a href="../http/">HTTP</a>, <a href="../web/">Web</a>, <a href="https://github.com/xcrap/vela/tree/main/packages/vela-json">JSON</a>, <a href="https://github.com/xcrap/vela-sqlite/tree/main">SQLite</a> and <a href="https://github.com/xcrap/vela-ui/tree/main">UI</a> packages share a workspace. Each has its own source and tests. The <a href="https://github.com/xcrap/vela/blob/main/apps/README.md">applications</a> include <a href="https://github.com/xcrap/vela-tokens/blob/main/README.md">Vela Tokens</a>, a local usage and cost dashboard, and a <a href="https://github.com/xcrap/vela-dashboard/tree/main">benchmark viewer</a>.</p>
 <p>On Apple Silicon or <a href="web/linux.html">Linux ARM64 with the framework runtime</a>, <a href="web/">scaffold a Web project</a> with routes, templates, SQLite and a supervised native HTTP server.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela web --framework new .build/notes
 ./vela web test .build/notes</code></pre></div>
-<p>For the <a href="web/portable.html">smaller notebook</a> on either platform, use <code>./vela web --portable new .build/notebook</code>. For the concurrent notebook, use <code>./vela web new .build/concurrent --concurrent</code> and <code>./vela web test .build/concurrent --workers 4</code>. The <a href="https://github.com/xcrap/vela/tree/main/packages/vela-web/bench">server benchmark</a> compares its one- and four-worker configurations against Blood and Rust using the same HTTP transport.</p>
+<p>For the <a href="web/portable.html">smaller notebook</a> on either platform, use <code>./vela web --portable new .build/notebook</code>. For the concurrent notebook, use <code>./vela web new .build/concurrent --concurrent</code> and <code>./vela web test .build/concurrent --workers 4</code>. The <a href="https://github.com/xcrap/vela-web/tree/main/bench">server benchmark</a> compares its one- and four-worker configurations against Blood and Rust using the same HTTP transport.</p>
 
 <nav class="turn" aria-label="Adjacent guides"><a href="language.html">← Language guide</a><a href="bytes.html">Owned buffers →</a></nav></main>
 <aside><p>On this page</p><a href="#run-a-project">Run a project</a>

@@ -187,7 +187,7 @@ for(const btn of all('[data-os]'))btn.onclick=()=>{
 };
 for(const btn of all('[data-start]'))btn.onclick=()=>{
   const e=examples[btn.closest('.codepanel')?active:0];
-  one('#command').textContent='git clone https://github.com/xcrap/vela.git\ncd vela\n./vela run examples/'+e.file+'.vel'+(e.id==='bytes'?' -- Vela64':'');
+  one('#command').textContent='git clone --recurse-submodules https://github.com/xcrap/vela.git\ncd vela\n./vela run examples/'+e.file+'.vel'+(e.id==='bytes'?' -- Vela64':'');
   one('#expected').textContent=e.output;
   modal.showModal();
 };

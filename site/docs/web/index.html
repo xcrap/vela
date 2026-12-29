@@ -100,7 +100,7 @@
 <a href="coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.7.0-dev</p><h1>Get started</h1>
+<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.7.0</p><h1>Get started</h1>
 <p>Run a notebook, add your own route and test it over HTTP. Vela Web keeps the router, controllers, models and views in editable <code>.vel</code> files.</p>
 <h2 id="choose-a-starter" tabindex="-1"><a href="#choose-a-starter">Choose a starter</a></h2>
 <p>All three starters run on <strong>macOS on Apple Silicon</strong> and <strong><a href="linux.html">GNU/Linux ARM64</a></strong>. The <a href="portable.html">portable notebook</a> and <a href="portable.html#concurrent-starter">concurrent starter</a> use fewer native libraries.</p>
@@ -125,18 +125,18 @@
 <tr>
 <td>Concurrent</td>
 <td>Handling simultaneous requests</td>
-<td>Vela <code>http.run</code> dispatches to isolated application processes</td>
+<td><code>http.run</code> dispatches requests to a <a href="portable.html#concurrent-starter">pool of reusable application workers</a></td>
 </tr>
 </tbody></table></div>
 <h2 id="install-and-run" tabindex="-1"><a href="#install-and-run">Install and run</a></h2>
 <p>On Apple Silicon, install Rust, the Xcode Command Line Tools and Python 3.9 or later. On Linux, clone the repository first and follow the <a href="linux.html">native installation guide</a> before running the Web commands. The first run builds the compiler. This walkthrough uses the full framework and the system SQLite library.</p>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>git clone https://github.com/xcrap/vela.git
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>git clone --recurse-submodules https://github.com/xcrap/vela.git
 cd vela
 ./vela web --framework new notes
 ./vela web test notes
 ./vela web migrate notes
 ./vela web serve notes --port 8000</code></pre></div>
-<p>Already working in a Vela checkout? Start at <code>./vela web --framework new notes</code> with a fresh directory name. Run the remaining commands from the repository root.</p>
+<p>For an existing checkout, run <code>git submodule update --init --recursive</code> from the repository root. Start at <code>./vela web --framework new notes</code> with a fresh directory name.</p>
 <p>Open <code>http://127.0.0.1:8000/</code> in your browser. Add a note and open its title to see the permalink. Return to <strong>All notes</strong> and choose <strong>View JSON</strong>. On loopback, use synthetic accounts and files. Anyone with local access can read and add notes.</p>
 <h2 id="try-the-api" tabindex="-1"><a href="#try-the-api">Try the API</a></h2>
 <p>Keep the server running and open another terminal. Save a note and then search for its title.</p>
@@ -180,27 +180,27 @@ curl 'http://127.0.0.1:8000/api/notes?q=Capelinhos'</code></pre></div>
 </tr>
 </thead>
 <tbody><tr>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/main.vel">main.vel</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/starter/main.vel">main.vel</a></td>
 <td>Enter the application and dispatch a request</td>
 </tr>
 <tr>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/middleware.vel">middleware.vel</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/starter/middleware.vel">middleware.vel</a></td>
 <td>Check access before dispatch and add response headers</td>
 </tr>
 <tr>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/controller.vel">controller.vel</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/starter/controller.vel">controller.vel</a></td>
 <td>Validate input and choose a response</td>
 </tr>
 <tr>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/model.vel">model.vel</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/starter/model.vel">model.vel</a></td>
 <td>Read and write notes</td>
 </tr>
 <tr>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/view.vel">view.vel</a></td>
-<td>Prepare data for <a href="https://github.com/xcrap/vela/tree/main/packages/vela-web/starter/views">HTML templates</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/starter/view.vel">view.vel</a></td>
+<td>Prepare data for <a href="https://github.com/xcrap/vela-web/tree/main/starter/views">HTML templates</a></td>
 </tr>
 <tr>
-<td><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/tests.json">tests.json</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/starter/tests.json">tests.json</a></td>
 <td>Exercise the app through its HTTP interface</td>
 </tr>
 </tbody></table></div>
@@ -214,6 +214,6 @@ curl 'http://127.0.0.1:8000/api/notes?q=Capelinhos'</code></pre></div>
 <a href="#test-your-change">Test your change</a>
 <a href="#where-to-go-next">Where to go next</a>
 <a href="#find-the-code">Find the code</a>
-<a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-web/docs/start.md">View on GitHub ↗</a></aside>
+<a class="source" href="https://github.com/xcrap/vela-web/blob/main/docs/start.md">View on GitHub ↗</a></aside>
 </div>
 </body></html>

@@ -100,7 +100,7 @@
 <a href="coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.7.0-dev</p><h1>Teams starter</h1>
+<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.7.0</p><h1>Teams starter</h1>
 <p>Create a local team, invite another signed-in account and record invoices in euro cents. Owners manage access. Owners and admins can issue invoices and mark an open invoice paid or void. Members can read invoices. The ledger records a decision in SQLite. It has no payment processor and never transfers money.</p>
 <p>From the workspace root, choose a new app directory.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>app=.build/field-team
@@ -109,7 +109,7 @@
 ./vela web migrate &quot;$app&quot;
 ./vela web serve &quot;$app&quot;</code></pre></div>
 <p>Add <code>--typed</code> to <code>web new</code> to include the checked request pipeline and feed. These options use the full starter on Apple Silicon or <a href="linux.html">Linux ARM64</a>.</p>
-<p>For the <a href="testing.html#browser-checks">browser suite</a>, install Playwright and Chromium in your development environment. The scaffold includes <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/teams/browser.json">a synthetic owner workflow</a> at <code>tests/browser/teams.json</code>. Run <code>./vela web suite &quot;$app&quot; --jobs 2 --browser</code> to exercise account creation, team setup and recording an invoice payment in a fresh database. The regular <code>web test</code> command only runs HTTP fixtures.</p>
+<p>For the <a href="testing.html#browser-checks">browser suite</a>, install Playwright and Chromium in your development environment. The scaffold includes <a href="https://github.com/xcrap/vela-web/blob/main/teams/browser.json">a synthetic owner workflow</a> at <code>tests/browser/teams.json</code>. Run <code>./vela web suite &quot;$app&quot; --jobs 2 --browser</code> to exercise account creation, team setup and recording an invoice payment in a fresh database. The regular <code>web test</code> command only runs HTTP fixtures.</p>
 <h2 id="try-it-with-two-accounts" tabindex="-1"><a href="#try-it-with-two-accounts">Try it with two accounts</a></h2>
 <ol>
 <li>Open <code>/account/register</code> and register a synthetic owner. Follow <strong>Your teams</strong> from the account page and create a team.</li>
@@ -167,7 +167,7 @@
 </tr>
 </tbody></table></div>
 <h2 id="implementation-and-limits" tabindex="-1"><a href="#implementation-and-limits">Implementation and limits</a></h2>
-<p><a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/teams/teams.vel">teams.vel</a> validates sessions, roles and fields before dispatch. <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/teams/teamLedger.vel">teamLedger.vel</a> checks permissions again in the SQL write. <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/teams/migrations/007_teams.sql">The migration</a> enqueues <code>notify</code> jobs in the same SQLite transaction. If a queue insert fails, the corresponding change rolls back. Each delivery uses the <a href="https://github.com/xcrap/vela/blob/main/packages/vela-web/starter/jobs.vel">existing job handler</a> with the job ID as its operation key. Notifications contain record numbers and actions. They never include private files, invoice descriptions or amounts.</p>
+<p><a href="https://github.com/xcrap/vela-web/blob/main/teams/teams.vel">teams.vel</a> validates sessions, roles and fields before dispatch. <a href="https://github.com/xcrap/vela-web/blob/main/teams/teamLedger.vel">teamLedger.vel</a> checks permissions again in the SQL write. <a href="https://github.com/xcrap/vela-web/blob/main/teams/migrations/007_teams.sql">The migration</a> enqueues <code>notify</code> jobs in the same SQLite transaction. If a queue insert fails, the corresponding change rolls back. Each delivery uses the <a href="https://github.com/xcrap/vela-web/blob/main/starter/jobs.vel">existing job handler</a> with the job ID as its operation key. Notifications contain record numbers and actions. They never include private files, invoice descriptions or amounts.</p>
 <p>The team ledger and inbox use a single local SQLite volume. Leave <code>VELA_QUEUE_DRIVER</code> unset or set it to <code>sqlite</code>. The sample rejects mutations with a remote queue driver to avoid silently stranding jobs. Using <a href="auth.html#shared-authentication">shared authentication</a> shares identities only. Keep the same account store for the lifetime of a team&#39;s data because permissions and private uploads refer to account IDs. The examples display the newest 100 teams, invitations, invoices and inbox entries. Invoice totals cover all records.</p>
 <p>Run <code>python3 packages/vela-web/test_teams.py</code> for permission checks, invitation expiry, invoice bounds, queue rollback and delivery, cross-account file isolation, escaped HTML forms and the typed scaffold.</p>
 
@@ -175,6 +175,6 @@
 <aside><p>On this page</p><a href="#try-it-with-two-accounts">Try it with two accounts</a>
 <a href="#http-api">HTTP API</a>
 <a href="#implementation-and-limits">Implementation and limits</a>
-<a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-web/docs/teams.md">View on GitHub ↗</a></aside>
+<a class="source" href="https://github.com/xcrap/vela-web/blob/main/docs/teams.md">View on GitHub ↗</a></aside>
 </div>
 </body></html>

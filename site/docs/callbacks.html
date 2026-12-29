@@ -100,7 +100,7 @@
 <a href="web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow">Vela / 0.7.0-dev</p><h1>Checked callbacks</h1>
+<main id="content"><p class="eyebrow">Vela / 0.7.0</p><h1>Checked callbacks</h1>
 <p>A function parameter can declare the type of a handler. Pass the handler’s name or a directly imported name such as <code>pages.show</code>. Run <a href="https://github.com/xcrap/vela/blob/main/examples/handlers.vel">the example</a> with <code>./vela run examples/handlers.vel</code>.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">fn</span> dispatch(handler: <span class="keyword">fn</span>(<span class="call">string</span>) -&gt; <span class="call">Result</span>, request: <span class="call">string</span>) -&gt; <span class="call">Result</span> {
     <span class="keyword">return</span> handler(request)

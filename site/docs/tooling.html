@@ -100,7 +100,7 @@
 <a href="web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow">Vela / 0.7.0-dev</p><h1>Compiler tools</h1>
+<main id="content"><p class="eyebrow">Vela / 0.7.0</p><h1>Compiler tools</h1>
 <h2 id="coding-agents"><a href="#coding-agents">Coding agents</a></h2>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela primer
 ./vela brief examples/islands/places.vel
@@ -204,7 +204,7 @@ four.vel:11:11 [unknown_name] undefined name &#x27;totl&#x27;
 <div class="snippet"><div class="caption"><span>Output</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>runtime error: byte index out of bounds at crash.vel:2:16 (index 40, length 12)</code></pre></div>
 <p>The file is named as you gave it to the compiler, and imported files are relative to it. A sum over a byte range is checked once before the loop, so it shows only the place. Checks inside the runtime, such as a bad <code>keyAt</code> index, vector growth or a failed allocation, print their message without a place. So does <code>pop</code> in a loop that only adds up the popped values.</p>
 <h2 id="verification"><a href="#verification">Verification</a></h2>
-<p>On macOS, the tests use Python 3, Rust and Apple Clang. The advanced HTTP tests need the locked Cargo dependencies. Install llhttp to exercise the portable native Web server. The <a href="https://github.com/xcrap/vela/blob/main/bench/README.md">benchmark guide</a> lists the additional Blood, Rust, C and PHP requirements.</p>
+<p>On macOS, the tests use Python 3, Rust and Apple Clang. Install Python’s <code>aioquic</code> package for the optional HTTP/3 interoperability checks. Install llhttp to exercise the portable native Web server. The <a href="https://github.com/xcrap/vela/blob/main/bench/README.md">benchmark guide</a> lists the additional Blood, Rust, C and PHP requirements.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela test
 python3 packages/vela-web/framework_tests.py
 ./vela verify --json .build/candidate.json

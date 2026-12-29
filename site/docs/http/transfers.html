@@ -100,8 +100,8 @@
 <a href="../web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow"><a href="../../http/">Vela HTTP</a> / 0.7.0-dev</p><h1>Forms, bytes and files</h1>
-<p>Use the <a href="./client.html">HTTP client</a> to submit fields, upload files, or save a response directly to disk. In Vela 0.7.0-dev, <code>q.kind</code> selects what to send. Choose how to receive the response separately. For example, a PUT can upload one file and save the reply in another.</p>
+<main id="content"><p class="eyebrow"><a href="../../http/">Vela HTTP</a> / 0.7.0</p><h1>Forms, bytes and files</h1>
+<p>Use the <a href="./client.html">HTTP client</a> to submit fields, upload files, or save a response directly to disk. In Vela 0.7.0, <code>q.kind</code> selects what to send. Choose how to receive the response separately. For example, a PUT can upload one file and save the reply in another.</p>
 <h2 id="try-a-transfer-locally"><a href="#try-a-transfer-locally">Try a transfer locally</a></h2>
 <p>Save this <a href="./server.html">HTTP/1 server</a> as <code>receiver.vel</code>. It echoes the request body at <code>/echo</code>, returns four binary bytes at <code>/file</code>, and returns 404 for other paths. It listens only on IPv4 loopback and stores nothing on disk.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
@@ -311,7 +311,7 @@ wc -c &lt; &quot;$work/result.bin&quot;</code></pre></div>
 <p>Expect status <code>200</code> and a four-byte file. Try the same destination with <code>/missing</code> to get a 404. The program fails and the four bytes remain intact.</p>
 <p>The client writes a private temporary file in the destination directory. After a complete 2xx response, <code>http.wait</code> publishes it with an atomic rename. <code>http.send</code> performs this wait for you. Even an empty 2xx response replaces the destination with an empty file.</p>
 <p>HTTP errors, partial transfers, cancellation, and local write failures leave the previous file intact. Use <code>http.cancel(id)?</code> to discard pending output. A process killed during a transfer may leave a temporary file named <code>.vela-http-*</code>. File output is incompatible with HEAD, <code>http.stream</code>, and <code>http.sendBinary</code>.</p>
-<p>Run <code>python3 packages/vela-http/tests/transfer.py</code> from the repository root for the <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/tests/transfer.py">loopback transfer tests</a>.</p>
+<p>Run <code>python3 packages/vela-http/tests/transfer.py</code> from the repository root for the <a href="https://github.com/xcrap/vela-http/blob/main/tests/transfer.py">loopback transfer tests</a>.</p>
 <h2 id="resume-a-download-with-a-strong-etag"><a href="#resume-a-download-with-a-strong-etag">Resume a download with a strong ETag</a></h2>
 <p>Use <code>http.resume</code> only when you already have a trusted prefix of the same
 resource and its <strong>strong ETag</strong>, including the double quotes. For example,
@@ -390,7 +390,7 @@ response fields stay separate from the origin's headers. An empty proxy
 URL with <code>false</code> disables proxies for the request.</li>
 </ul>
 <h2 id="enable-http3-for-a-macos-client"><a href="#enable-http3-for-a-macos-client">Use HTTP/3</a></h2>
-<p>Run <a href="https://github.com/xcrap/vela/blob/main/packages/vela-http/examples/protocol.vel">protocol.vel</a> without arguments to check HTTP/3 support. To send a GET to the example server, supply its URL, the protocol and a trusted certificate file.</p>
+<p>Run <a href="https://github.com/xcrap/vela-http/blob/main/examples/protocol.vel">protocol.vel</a> without arguments to check HTTP/3 support. To send a GET to the example server, supply its URL, the protocol and a trusted certificate file.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run packages/vela-http/examples/protocol.vel
 ./vela run packages/vela-http/examples/protocol.vel -- https://localhost:18443/ HTTP/3 /path/to/ca.pem</code></pre></div>
 <p>The example prints the negotiated version, response status and text body. Run the transfer and worker tests from the repository root.</p>
@@ -424,5 +424,5 @@ The checks assert response contents and status codes without measuring speed.</p
 <a href="#select-a-protocol-proxy-and-tls-identity">Select a protocol, proxy and TLS identity</a>
 <a href="#enable-http3-for-a-macos-client">Use HTTP/3</a>
 <a href="#check-interoperability-under-concurrent-requests">Check interoperability under concurrent requests</a>
-<a class="source" href="https://github.com/xcrap/vela/blob/main/packages/vela-http/TRANSFERS.md">View on GitHub ↗</a></aside>
+<a class="source" href="https://github.com/xcrap/vela-http/blob/main/TRANSFERS.md">View on GitHub ↗</a></aside>
 </div></body></html>

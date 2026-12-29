@@ -12,8 +12,8 @@ For Debian 13 install the dependencies for the features you use.
 
 | Feature | Additional requirements |
 | --- | --- |
-| [Portable Web](../packages/vela-web/PORTABLE.md) with a native listener | `libsqlite3-dev` and `libllhttp-dev` |
-| [HTTP](../packages/vela-http/README.md) clients, direct and concurrent servers, WebSockets and compression | No extra libraries. For HTTPS and WSS clients, configure a supported certificate or CA bundle with `http.defaultTrust` or `http.trust`. |
+| [Portable Web](https://github.com/xcrap/vela-web/blob/main/PORTABLE.md) with a native listener | `libsqlite3-dev` and `libllhttp-dev` |
+| [HTTP](https://github.com/xcrap/vela-http/blob/main/README.md) clients, direct and concurrent servers, WebSockets and compression | No extra libraries. For HTTPS and WSS clients, configure a supported certificate or CA bundle with `http.defaultTrust` or `http.trust`. |
 | Concurrent Web starter | The same SQLite and llhttp development packages as the native Web listener |
 | TLS integration tests | A configured CA bundle such as `ca-certificates`, `openssl` and a `curl` CLI with HTTP/2 support, plus HTTP/3 support to exercise QUIC |
 
@@ -48,7 +48,7 @@ python3 -B packages/vela-http/tests/static_api.py --build-only .build/http-stati
 
 ## Concurrent Web starter
 
-Create a [portable notebook](../packages/vela-web/PORTABLE.md#concurrent-starter) with 1 to 32 isolated application processes. The HTTP process owns the loopback listener. Each application process handles one request at a time and uses SQLite. Run the server from the app directory so it can find its templates. The last two arguments select four workers and a 5,000 ms handler timeout.
+Create a [portable notebook](https://github.com/xcrap/vela-web/blob/main/PORTABLE.md#concurrent-starter) with 1 to 32 isolated application processes. The HTTP process owns the loopback listener. Each application process handles one request at a time and uses SQLite. Run the server from the app directory so it can find its templates. The last two arguments select four workers and a 5,000 ms handler timeout.
 
 ```sh
 ./vela web new .build/notes --concurrent
@@ -58,7 +58,7 @@ Create a [portable notebook](../packages/vela-web/PORTABLE.md#concurrent-starter
 (cd .build/notes && ../notes-server 0 "$PWD/storage/app.sqlite3" 4 5000)
 ```
 
-The same `web build` command works for existing portable apps on a Linux host. Without the concurrent marker or flag, it builds the single-process llhttp worker. For accounts, uploads and supervised releases, install the [full framework runtime](../packages/vela-web/LINUX.md) and run `./vela web --framework new APP` on the ARM64 host.
+The same `web build` command works for existing portable apps on a Linux host. Without the concurrent marker or flag, it builds the single-process llhttp worker. For accounts, uploads and supervised releases, install the [full framework runtime](https://github.com/xcrap/vela-web/blob/main/LINUX.md) and run `./vela web --framework new APP` on the ARM64 host.
 
 ## From macOS
 
@@ -78,7 +78,7 @@ sdk=/path/to/arm64-sysroot
 ./vela web build packages/vela-web/example --target aarch64-linux-gnu --sysroot "$sdk" -o .build/server-linux
 ```
 
-The first binary runs the application's command-line handler. The second runs the persistent [loopback listener](../packages/vela-web/native/README.md). Run it on Linux as `./server-linux 0 /path/to/migrated.sqlite3`. Port zero prints a dynamically assigned port. Use the same migrations as the application and keep shared libraries installed on the Linux host. The server executable contains no database or migration runner.
+The first binary runs the application's command-line handler. The second runs the persistent [loopback listener](https://github.com/xcrap/vela-web/blob/main/native/README.md). Run it on Linux as `./server-linux 0 /path/to/migrated.sqlite3`. Port zero prints a dynamically assigned port. Use the same migrations as the application and keep shared libraries installed on the Linux host. The server executable contains no database or migration runner.
 
 The HTTP server builds with the default Zig target. The concurrent Web starter also needs the Web libraries from the target sysroot.
 
