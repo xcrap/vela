@@ -34,7 +34,7 @@ fn emit(code: Vec<Inst>) {
         storage: 0,
         code,
     };
-    let text = arm::generate(&[f], false, &mut |_| None).unwrap();
+    let text = arm::generate(&[f], false, false, &mut |_| None).unwrap();
     print!("{text}");
 }
 

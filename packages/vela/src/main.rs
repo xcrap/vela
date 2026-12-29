@@ -45,7 +45,7 @@ const HELP: &str = "vela 0.8.0-dev · native compiler for ARM64
 
   vela run   FILE [--native FILE.link] [-- ARGS...]  Compile, link and run in a temporary directory
   vela build FILE [--native FILE.link] [-o EXE]     Build a standalone executable (default FILE without .vel)
-  vela build FILE --target aarch64-linux-gnu [--sysroot DIR] [--native FILE.link] -o EXE   Cross-build for Linux ARM64 with Zig (experimental)
+  vela build FILE --target aarch64-linux-gnu [--sysroot DIR] [--native FILE.link] -o EXE   Build for Linux ARM64 (experimental)
   vela build FILE --target aarch64-linux-freestanding -o EXE   Link a static Linux ARM64 executable without libc
   vela build FILE --target wasm32-unknown-unknown -o FILE.wasm   Export a standalone WebAssembly library (experimental)
   vela bootstrap             Build and verify both Vela stages (use VELA_STAGE=1 or 2)
@@ -175,13 +175,16 @@ fn driver() -> Result<u8, String> {
         if bare && cmd == "build" {
             freestanding::validate(&project.funcs)?;
         }
-        lower::lower(
+        let portable = needs_main && native.is_none()
+            && (bare || project.modules.iter().any(|m| m.path == "@std/http.vel"));
+        lower::with_runtime(
             &project.funcs,
             &project.records,
             &project.names,
             needs_main,
             native.is_some() || (bare && cmd == "build"),
             cmd != "check" && !wasm,
+            portable,
         )
     }) {
         Ok(x) => x,
@@ -285,7 +288,7 @@ fn driver() -> Result<u8, String> {
         // Copy only what either version can reach, not every bundled function.
         reachability::retain_used(&mut funcs, |name| name == "main" || name.starts_with("json.portable"));
         let mut portable = funcs.clone();
-        freestanding::portable_json(&mut portable);
+        managed::portable_json(&mut portable);
         reachability::retain_used(&mut portable, |name| name == "main");
         if managed::supported(&portable) {
             funcs = portable;
@@ -301,16 +304,23 @@ fn driver() -> Result<u8, String> {
     } else if bundled_http {
         reachability::retain_used(&mut funcs, |name| !name.starts_with("http."));
     }
-    let managed = !bare && executable && managed::supported(&funcs);
+    let managed = !bare && executable && bundled_http && managed::supported(&funcs);
+    let managed_linux = managed && linux;
+    let user_count = funcs.len();
+    if managed {
+        managed::prepare(&mut funcs);
+    }
     if managed || (bare && cmd == "build") {
-        freestanding::add_memory(&mut funcs, bare)?;
+        freestanding::add_memory(&mut funcs, bare, bare || managed_linux)?;
     }
     let mut origins = origins::Origins::new(&project);
     let mut assembly = if bare {
         arm::generate_freestanding(&funcs, &mut origins.locate())?
     } else {
-        let text = arm::generate(&funcs, linux, &mut origins.locate())?;
-        if linux { linux::assembly(&text, &funcs)? } else { text }
+        let text = arm::generate(&funcs, linux, managed, &mut origins.locate())?;
+        // Only user definitions need the hosted namespace. Runtime helpers
+        // injected by add_memory use their reserved ABI names.
+        if linux { linux::assembly(&text, &funcs[..user_count])? } else { text }
     };
     if managed || (!bare && funcs.iter().flat_map(|f| &f.code).any(|op| {
         matches!(op, ir::Inst::Call(_, name, _) | ir::Inst::Invoke(_, name, _)
@@ -345,8 +355,13 @@ fn driver() -> Result<u8, String> {
     fs::write(&source, &assembly).map_err(|e| e.to_string())?;
     let mut clang = if bare {
         freestanding::linker(&source, &dir.0)?
+    } else if managed_linux {
+        if let Some(path) = sysroot {
+            linux::sysroot_dir(path)?;
+        }
+        linux::linker(&[&source], true)?
     } else if linux {
-        linux::compiler(&source, &funcs, sysroot, managed)?
+        linux::compiler(&source, &funcs, sysroot)?
     } else {
         let mut cmd = Command::new("/usr/bin/clang");
         cmd.arg("-arch").arg("arm64").arg(&source);
@@ -377,8 +392,17 @@ fn driver() -> Result<u8, String> {
         println!("Built {}", inspect::text::clean(&dest.display().to_string(), usize::MAX));
         Ok(0)
     } else {
-        let status = Command::new(&exe)
-            .args(run_args)
+        let mut run = if linux && cfg!(all(target_os = "linux", not(target_arch = "aarch64"))) {
+            let mut runner = Command::new("qemu-aarch64");
+            if !managed_linux && env::var_os("QEMU_LD_PREFIX").is_none() {
+                runner.args(["-L", "/usr/aarch64-linux-gnu"]);
+            }
+            runner.arg(&exe);
+            runner
+        } else {
+            Command::new(&exe)
+        };
+        let status = run.args(run_args)
             .status()
             .map_err(|e| e.to_string())?;
         Ok(status.code().unwrap_or(1) as u8)

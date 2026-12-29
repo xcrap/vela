@@ -1,5 +1,5 @@
 // Reuse freestanding syscall adapters as complete assembly entries. The
-// hosted runtime owns process startup, argv, allocation and libc symbols.
+// hosted runtime supplies process startup, arguments and allocation.
 // Its option allowlist adds IPV6_V6ONLY alongside SO_REUSEADDR.
 fn linux_syscalls() -> String {
     let mut code = String::new();
@@ -7,7 +7,7 @@ fn linux_syscalls() -> String {
     for line in include_str!("freestanding.s").lines() {
         let directive = line.split("//").next().unwrap().trim();
         if let Some(entry) = directive.strip_prefix("entry ") {
-            if entry == "_calloc" {
+            if entry == "_vx_fail" {
                 break;
             }
             emit = !matches!(entry, "_start" | "_vx_ext_osArg" | "_vx_ext_osSetOption");

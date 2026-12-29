@@ -16,7 +16,10 @@ require_source() {
     fi
 }
 require_source packages/vela-http/src/http.vel
-require_source packages/vela-sqlite/src/sqlite.c
+host=$(uname -sm)
+# Only Darwin embeds the SQLite C adapter into the compiler. Linux reads
+# it when a build explicitly requests the database runtime.
+if [ "$host" = "Darwin arm64" ]; then require_source packages/vela-sqlite/src/sqlite.c; fi
 require_source packages/vela-ui/src/ui.vel
 case "${1-}" in
     web) require_source packages/vela-web/cli.py ;;
@@ -38,12 +41,11 @@ if [ "${1-}" = rebuild ]; then
     [ "$#" -eq 1 ] || { echo "usage: ./vela rebuild" >&2; exit 1; }
     exec python3 -B "$compiler/bootstrap/cycle.py"
 fi
-host=$(uname -sm)
-if [ "$host" = "Linux aarch64" ]; then
+if [ "$host" = "Linux aarch64" ] || [ "$host" = "Linux x86_64" ]; then
     exec sh "$root/tools/linux/driver.sh" "$root" "$@"
 fi
 if [ "$host" != "Darwin arm64" ]; then
-    echo "This prototype requires Apple Silicon or Linux ARM64." >&2
+    echo "This prototype requires Apple Silicon or a Linux ARM64 or x86-64 host." >&2
     exit 1
 fi
 
@@ -208,7 +210,7 @@ case "${1-}" in
         # These wait for timeouts more than they compute, so run a few together.
         security="security_supervisor security_tls_protocol security_slow_clients security_certificates security_quic_admission security_rsa security_h2_server security_clients security_crypto"
         if python3 -c "import aioquic" >/dev/null 2>&1; then
-            for suite in h3_reuse quic_limits quic_migration qpack_interop early_interop; do
+            for suite in h3_reuse quic_limits quic_recovery quic_migration qpack_interop early_interop; do
                 python3 "$packages/vela-http/tests/$suite.py"
             done
             security="$security hostile security_h3_streams security_quic_core"

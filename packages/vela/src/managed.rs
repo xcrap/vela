@@ -1,33 +1,58 @@
 // Hosted programs using only managed values and descriptor operations can
 // share the standalone ARM64 helpers. Leave other language services, native
 // links and separately callable assembly on their ordinary runtime path.
-use crate::ir::{Function, Inst};
+use crate::ir::{Function, Inst, Val};
+mod maps;
 
-pub fn supported(functions: &[Function]) -> bool {
-    let mut needs_values = false;
-    let mut http = false;
+// Remap the remaining JSON services only in a candidate that owns the
+// managed dictionary ABI. The public JSON wrappers may already be inlined.
+pub fn portable_json(functions: &mut [Function]) {
+    crate::freestanding::portable_json(functions);
     for f in functions {
-        let name = f.name.strip_prefix("vx_user.").unwrap_or(&f.name);
-        if name.starts_with("http.") {
-            http = true;
-            break;
+        let mut i = 0;
+        while i < f.code.len() {
+            let mut reset = None;
+            if let Inst::Call(_, name, args) = &mut f.code[i] {
+                let helper = match name.as_str() {
+                    "vx_json_fields" => {
+                        reset = Some(Inst::Call(None, "vx_dict_reset".into(), vec![args[4], args[3]]));
+                        Some("json.portableFields")
+                    }
+                    "vx_json_events" => Some("json.portableEvents"),
+                    "vx_json_rows" => Some("json.portableRows"),
+                    "vx_json_numeric_rows" => Some("json.portableNumericRows"),
+                    _ => None,
+                };
+                if let Some(helper) = helper {
+                    *name = crate::runtime::symbol(helper);
+                }
+            }
+            if let Some(reset) = reset {
+                f.code.insert(i, reset);
+                i += 1;
+            }
+            i += 1;
         }
     }
+}
+
+pub fn supported(functions: &[Function]) -> bool {
+    // Eligibility depends on reachable services. The driver has already
+    // resolved the bundled HTTP module, even when every call was inlined.
     for op in functions.iter().flat_map(|f| &f.code) {
-        if matches!(op, Inst::Push(..)) {
-            needs_values = true;
-        }
         let (Inst::Call(_, name, _) | Inst::Invoke(_, name, _)) = op else {
             continue;
         };
         match name.as_str() {
-            n if n.starts_with("vx_host_os") => needs_values = true,
+            n if n.starts_with("vx_host_os") => {}
             "vx_retain"
             | "vx_release"
             | "vx_contains"
             | "vx_equal"
             | "vx_concat"
             | "vx_text"
+            | "vx_i64_text"
+            | "vx_f64_text"
             | "vx_append_num"
             | "vx_format_into"
             | "vx_sum_words"
@@ -57,16 +82,53 @@ pub fn supported(functions: &[Function]) -> bool {
             | "vx_strings_free"
             | "vx_strings_clone"
             | "vx_strings_join"
-            | "vx_strings_join_into"
-            | "vx_hex_encode"
-            | "vx_hex_decode"
-            | "vx_scan_integer"
-            | "vx_scan_utf8" => needs_values = true,
+            | "vx_strings_join_into" => {}
+            n if crate::freestanding::helper(n).is_some() || maps::supported(n) => {}
             n if n.starts_with("vx_") && !n.starts_with("vx_user.") => return false,
             _ => {}
         }
     }
-    http && needs_values
+    true
+}
+
+// Expand the private map ABI and route both forms of numeric output
+// through the same formatter. Each temporary owns one reference.
+pub fn prepare(functions: &mut [Function]) {
+    for f in functions {
+        if !f.code.iter().any(|op| matches!(op, Inst::Print(_, false) | Inst::PrintNumber(..)
+            | Inst::Call(_, _, _))) {
+            continue;
+        }
+        let mut code = Vec::with_capacity(f.code.len());
+        for mut op in f.code.drain(..) {
+            let (value, formatter) = match op {
+                Inst::Call(dst, ref name, ref args) if maps::supported(name) => {
+                    maps::emit(&mut code, &mut f.regs, dst, name, args);
+                    continue;
+                }
+                Inst::Print(v, false) | Inst::PrintNumber(v, "%llu\n") => (v, "vx_text"),
+                Inst::PrintNumber(v, "%lld\n") => (v, "vx_managed_signed"),
+                Inst::PrintNumber(v, "%.17g\n") => (v, "vx_managed_float"),
+                _ => {
+                    if let Inst::Call(_, name, _) = &mut op {
+                        match name.as_str() {
+                            "vx_i64_text" => *name = "vx_managed_signed".into(),
+                            "vx_f64_text" => *name = "vx_managed_float".into(),
+                            _ => {}
+                        }
+                    }
+                    code.push(op);
+                    continue;
+                }
+            };
+            let text = f.regs;
+            f.regs += 1;
+            code.push(Inst::Call(Some(text), formatter.into(), vec![value]));
+            code.push(Inst::Call(None, "puts".into(), vec![Val::Reg(text)]));
+            code.push(Inst::Call(None, "vx_release".into(), vec![Val::Reg(text)]));
+        }
+        f.code = code;
+    }
 }
 
 const SHARED: &str = concat!(
@@ -78,13 +140,12 @@ const SHARED: &str = concat!(
 
 pub fn append(text: &mut String, linux: bool) -> Result<(), String> {
     if linux {
-        // This is the hosted ABI. Keep the system's startup, allocator and
-        // C library, but no C translation unit or HTTP-specific archive.
+        text.push_str(include_str!("managed_linux.s"));
         let code = format!(
             "{}\n{}\n{}",
-            include_str!("managed_linux.s"),
+            include_str!("freestanding/memory.s"),
             SHARED,
-            include_str!("freestanding/files.s").replace("entry _puts", "entry _vx_line")
+            include_str!("freestanding/files.s")
         );
         text.push_str(&crate::linux::assembly(&code, &[])?);
     } else {

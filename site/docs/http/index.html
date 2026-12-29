@@ -101,7 +101,7 @@
 </details>
 </nav>
 <main id="content"><p class="eyebrow"><a href="../../http/">Vela HTTP</a> / 0.8.0-dev</p><h1>Get started</h1>
-<p>Send a JSON request to a server on your own machine. Both programs use the hosted <code>import http</code> API and come with the Vela checkout. To build a static Linux ARM64 executable without linked C or Rust code, see <a href="#freestanding">Freestanding HTTP</a>.</p>
+<p>Send a JSON request to a server on your own machine. Both programs use the hosted <code>import http</code> API and come with the Vela checkout. On Linux the hosted examples link directly as ARM64 static PIE executables without libc or Rust libraries. The compiler seed still requires Rust. See the <a href="../linux.html">Linux guide</a> for tools and the <a href="#freestanding">freestanding target</a> for the standalone ABI.</p>
 <h2 id="set-up-vela"><a href="#set-up-vela">Set up Vela</a></h2>
 <p>On Apple Silicon, install Rust and the Xcode Command Line Tools. On GNU Linux ARM64, follow the <a href="../linux.html">Linux setup</a>. Run the commands below from the same checkout.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">git clone --recurse-submodules https://github.com/xcrap/vela.git
@@ -139,7 +139,7 @@ cd vela
 {&quot;error&quot;:&quot;Expected a name&quot;}</code></pre></div>
 <p>The server received valid JSON, but the object had no <code>name</code>. The response is still available to the client. If the server is offline, <code>http.send</code> returns a failed <code>Result</code> and <code>?</code> propagates the connection error.</p>
 <h2 id="freestanding"><a href="#freestanding">Freestanding HTTP</a></h2>
-<p>The regular <code>import http</code> API builds as a static Linux ARM64 executable. Use the same application source and select <code>aarch64-linux-freestanding</code>. The executable uses Vela and ARM64 startup, memory and system call adapters. It links no C or Rust libraries. The compiler itself uses Rust. Ordinary macOS and GNU/Linux programs still use system libraries.</p>
+<p>The regular <code>import http</code> API builds as a static Linux ARM64 executable. Use the same application source and select <code>aarch64-linux-freestanding</code>. The executable uses Vela and ARM64 startup, memory and system call adapters. It links no C or Rust libraries. The compiler itself uses Rust. macOS and Linux programs that use native services can also require system libraries.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">mkdir -p .build/http
 ./vela build packages/vela-http/examples/server.vel --target aarch64-linux-freestanding -o .build/http/server
 ./vela build packages/vela-http/examples/client.vel --target aarch64-linux-freestanding -o .build/http/client</code></pre></div>

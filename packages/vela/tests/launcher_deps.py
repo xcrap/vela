@@ -22,6 +22,11 @@ out = subprocess.run(["awk", "-f", str(awk)], input=sample, capture_output=True,
 want = "/a/my dir/x.vel\n/a/docs/primer.md\n/a/natives.txt\n"
 if out != want:
     sys.exit(f"depinfo mismatch: {out!r} != {want!r}")
+linux_out = subprocess.run(["awk", "-v", "all_inputs=1", "-f", str(awk)], input=sample,
+                           capture_output=True, text=True, check=True).stdout
+if linux_out.splitlines() != ["/a/main.rs", "/a/my dir/x.vel", "/a/y.c", "/a/docs/primer.md",
+                              "/a/natives.txt", "/tmp/build/core.o", "/tmp/build/symbols"]:
+    sys.exit(f"Linux depinfo mismatch: {linux_out!r}")
 launcher = awk.parents[3] / "vela"
 text = launcher.read_text()
 if "vela-*/src/*.vel" in text:
@@ -32,7 +37,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (root / "vela").write_text(text)
     for command, path in [
         ("--version", "packages/vela-http/src/http.vel"),
-        ("check", "packages/vela-sqlite/src/sqlite.c"),
+        *([("check", "packages/vela-sqlite/src/sqlite.c")] if sys.platform == "darwin" else []),
         ("check", "packages/vela-ui/src/ui.vel"),
         ("web", "packages/vela-web/cli.py"),
         ("tokens", "apps/vela-tokens/report.vel"),

@@ -8,6 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
 from native_case import NativeCase, VELA
+from hosted_http import audit
 
 TARGET = "aarch64-linux-gnu"
 ROOT = VELA.parent
@@ -15,8 +16,10 @@ ROOT = VELA.parent
 
 @unittest.skipUnless(sys.platform == "darwin", "Cross-link checks run on the macOS host")
 class Linux(NativeCase):
-    def cross(self, source, *extra):
-        if not shutil.which("zig"):
+    def cross(self, source, *extra, managed=False):
+        if managed and not all(shutil.which("aarch64-linux-gnu-" + tool) for tool in ("as", "ld")):
+            self.skipTest("Install AArch64 GNU binutils for hosted HTTP cross-link tests")
+        if not managed and not shutil.which("zig"):
             self.skipTest("Install Zig for Linux ARM64 cross-link tests")
         out = self.base / "program"
         self.run_cmd(VELA, "build", source, "--target", TARGET, *extra, "-o", out)
@@ -28,8 +31,11 @@ class Linux(NativeCase):
         self.assertGreater(entry, 0)
         stride, count = struct.unpack_from("<HH", data, 54)
         segments = [struct.unpack_from("<IIQQQQQQ", data, base + i * stride) for i in range(count)]
-        interp = next(p for p in segments if p[0] == 3)
-        self.assertEqual(data[interp[2]:interp[2] + interp[5]], b"/lib/ld-linux-aarch64.so.1\0")
+        if managed:
+            audit(self, out)
+        else:
+            interp = next(p for p in segments if p[0] == 3)
+            self.assertEqual(data[interp[2]:interp[2] + interp[5]], b"/lib/ld-linux-aarch64.so.1\0")
         self.assertTrue(any(p[0] == 1 and p[1] & 1 and p[3] <= entry < p[3] + p[6] for p in segments))
         self.assertFalse(any(p[0] == 0x6474e551 and p[1] & 1 for p in segments))
         return data
@@ -89,7 +95,7 @@ fn main() {
     def test_concurrent_server_without_http_sysroot(self):
         for example in ("secure.vel", "client.vel"):
             with self.subTest(example=example):
-                self.cross(ROOT / "packages/vela-http/examples" / example)
+                self.cross(ROOT / "packages/vela-http/examples" / example, managed=True)
                 binary = (self.base / "program").read_bytes()
                 for dep in (b"libcurl.so", b"libcrypto.so", b"libssl.so", b"libnghttp", b"vx_http_"):
                     self.assertNotIn(dep, binary)

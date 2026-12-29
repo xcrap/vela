@@ -8,7 +8,7 @@ This is the development branch. Try the [experimental WebAssembly library target
 
 ## Run a project
 
-On Apple Silicon, install Rust and the Xcode command line tools. On Linux ARM64, follow the [native setup](docs/linux.md). The launcher builds the compiler into `.build/` the first time you use it. A basic program needs no package registry. The HTTP transport ships as Vela source.
+On Apple Silicon, install Rust and the Xcode command line tools. On Linux ARM64 or an x86-64 Linux cross host, follow the [Linux setup](docs/linux.md). The launcher builds the compiler into `.build/` the first time you use it. A basic program needs no package registry. The HTTP transport ships as Vela source.
 
 ```sh
 git clone --branch dev/0.8 --recurse-submodules https://github.com/xcrap/vela.git
@@ -22,6 +22,8 @@ cd vela
 ```
 
 For an existing checkout, run `git submodule update --init --recursive`. The [workspace guide](docs/workspace.md) explains how to migrate local work and update one package at a time.
+
+The hosted `import http` examples now link directly with GNU binutils for Linux ARM64. A prepared compiler builds static position-independent programs with no C or Rust runtime, dynamic loader or target sysroot. The [Linux guide](docs/linux.md) explains the compiler prerequisites, native service dependencies and ARM64 execution under QEMU.
 
 Vela generates ARM64 assembly directly. The seed compiler uses Rust and an assembly scanner. Run `VELA_STAGE=2 ./vela run examples/islands/main.vel` to use the [rebuilt compiler](docs/bootstrap.md). The seed compiles 38 Vela modules for stage 1. Stage 1 rebuilds them for stage 2. They handle command options, parsing, parts of type and ownership checking, call and control flow planning, result propagation, optimization, register allocation and ARM64 emission. All three compilers must emit identical assembly for the modules and reference programs. The two rebuilt compilers still share a Rust host. After a successful bootstrap, `./vela rebuild` reuses that host to rebuild the Vela modules twice without calling `rustc`.
 

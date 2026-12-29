@@ -6,5 +6,7 @@ NR > 1 && !/^#/ && /:$/ {
     # Generated objects and symbols in the temporary staging directory
     # disappear after the build. Only embedded Vela inputs, the primer and
     # the signature list belong here.
-    if (line ~ /[.](vel|md|txt)$/) print line
+    # The Linux driver has no generated includes. It needs all inputs,
+    # including Rust sources and embedded assembly, for freshness checks.
+    if (all_inputs || line ~ /[.](vel|md|txt)$/) print line
 }

@@ -1,3 +1,35 @@
+// Anonymous private mappings provide zero-filled heap() and array() storage.
+// Store the original extent before a 16-byte aligned allocation, including
+// for a zero-length buffer. Return null on overflow or a failed mapping.
+entry _calloc
+    umulh x9, x0, x1
+    cbnz x9, 1f
+    mul x1, x0, x1
+    adds x1, x1, #16
+    b.cs 1f
+    tbnz x1, #63, 1f
+    mov x0, #0
+    mov x2, #3
+    mov x3, #34
+    mov x4, #-1
+    mov x5, #0
+    mov x8, #222
+    svc #0
+    cmn x0, #4095
+    b.cs 1f
+    str x1, [x0], #16
+    ret
+1:  mov x0, #0
+    ret
+
+entry _free
+    cbz x0, 1f
+    ldr x1, [x0, #-16]!
+    mov x8, #215
+    svc #0
+    cbnz x0, .Laborted
+1:  ret
+
 // libc-free support for runtime.s. Allocation and release use the same
 // mapping extent as heap(), even when the payload length is zero.
 entry _malloc

@@ -1,12 +1,16 @@
 # Linux ARM64
 
-Vela can build and run on GNU/Linux AArch64. An Apple Silicon host can also cross-compile executables for the same target. This backend is experimental. Linux x86-64 and musl are outside its scope.
+Vela can build and run on GNU/Linux AArch64. An Apple Silicon host can also cross-compile executables for the same target. This backend is experimental. Linux x86-64 is supported as a cross host. Native x86-64 output and musl are outside its scope.
 
-For a static executable without libc, see [Freestanding Linux ARM64](freestanding.md). The remaining instructions cover hosted builds.
+The instructions below cover hosted builds. See [Freestanding Linux ARM64](freestanding.md) for the standalone target and kernel API.
 
 ## On a Linux host
 
-Start with a current Rust compiler, GCC (`cc`), glibc development headers and GNU binutils. The [Linux launcher](../tools/linux/driver.sh) builds the assembler scanner and Rust driver in `.build/vela-linux` on first use. Hosted builds compile the language’s C runtime with each program. Use Python 3.9 or later for Web, testing, [compiler bootstrap](bootstrap.md) and agent tools. The networking runtime uses system sockets directly.
+Start with a current Rust compiler, GCC (`cc`), glibc development headers and GNU binutils. The [Linux launcher](../tools/linux/driver.sh) builds the assembler scanner and Rust driver in `.build/vela-linux` on first use. Ordinary hosted HTTP programs using the managed runtime link directly with GNU binutils. The resulting ARM64 static PIE has no dynamic loader or linked C or Rust runtime. Startup, memory management and system calls use assembly. The compiler itself still uses Rust. Native links and services such as SQLite and the separate net runtime still use the C toolchain. Use Python 3.9 or later for Web, testing, [compiler bootstrap](bootstrap.md) and agent tools. The networking runtime uses system sockets directly.
+
+On x86-64 Debian install `binutils-aarch64-linux-gnu` for assembly and linking, and `qemu-user` for execution. The compiler emits ARM64 code. `./vela run` starts `qemu-aarch64` automatically. Programs that need the C runtime also require `gcc-aarch64-linux-gnu` and `libc6-dev-arm64-cross`. The stage 1 and 2 rebuilds require a native ARM64 host.
+
+On this cross host, `./vela test` runs the hosted dependency checks, static and standalone ELF audits, and HTTP integration suites under QEMU. Install Python packages `h2`, `cryptography` and `aioquic` to include independent peers. The test scripts also use OpenSSL and curl. To exercise only the hosted build boundary run `python3 -B packages/vela/tests/hosted_http.py`. It prepares the seed, blocks C and Rust compiler commands, builds all seven examples and checks for a loader, required libraries, unresolved symbols, relocations and writable code.
 
 For Debian 13 install the dependencies for the features you use.
 
@@ -29,7 +33,23 @@ The HTTP package implements its protocols in Vela, including TLS, HTTP/2 and HTT
 ./vela test
 ```
 
-The Linux test command checks guarded allocations and binary data, then runs socket, worker, reactor, job, HTTP and Web tests. The Web suite checks the native parser, worker reuse and isolation, and one- and four-worker examples. Check the output for skips when optional test tools are unavailable. The complete macOS suite and CPU comparisons remain separate. The Linux `asm` command emits ELF assembly for inspection. Use `build` or `run` for the C runtime, entry wrapper and package link flags.
+On a native ARM64 host, the Linux test command checks guarded allocations and binary data, then runs socket, worker, reactor, job, HTTP and Web tests. The Web suite checks the native parser, worker reuse and isolation, and one- and four-worker examples. Check the output for skips when optional test tools are unavailable. The complete macOS suite and CPU comparisons remain separate. The Linux `asm` command emits ELF assembly for inspection. Use `build` or `run` for the selected runtime, entry wrapper and package link flags.
+
+## Verify an ordinary hosted HTTP build
+
+After preparing the compiler, inspect the default build without a target override.
+
+```sh
+./vela --version
+./vela build packages/vela-http/examples/early.vel -o .build/early
+readelf -hW -lW -dW -rW .build/early
+nm -u .build/early
+python3 -B packages/vela/tests/hosted_http.py
+```
+
+Expect AArch64 type `DYN` with the PIE flag, separate read-execute and read-write segments, no interpreter, no `NEEDED` entries, no relocations and no undefined symbols. The dynamic section carries PIE flags. The linker takes one generated object and no libraries. The test also copies the compiler into a temporary directory away from the runtime sources and builds with only the target assembler and linker on `PATH`.
+
+The Linux launcher rebuilds the seed when any embedded source changes. The seed includes a Rust host, and the [later bootstrap stages](bootstrap.md) still share that host. Copying an existing driver bypasses those freshness checks. Use the launcher for development. Explicit native links, directory discovery, the separate `net` API and other unsupported services can require the general C runtime. Check the resulting binary again after adding dependencies.
 
 ## Static HTTP executables
 
@@ -62,7 +82,7 @@ The same `web build` command works for existing portable apps on a Linux host. W
 
 ## From macOS
 
-Use Zig for hosted cross-builds. The default Zig glibc target handles core programs, networking, callbacks and trusted adapters.
+Install GNU AArch64 binutils for the hosted HTTP examples. Use Zig for cross-builds that require the C runtime. The default Zig glibc target handles core programs, networking, callbacks and trusted adapters.
 
 ```sh
 ./vela build examples/islands/main.vel --target aarch64-linux-gnu -o .build/islands-linux
@@ -80,7 +100,7 @@ sdk=/path/to/arm64-sysroot
 
 The first binary runs the application's command-line handler. The second runs the persistent [loopback listener](https://github.com/xcrap/vela-web/blob/main/native/README.md). Run it on Linux as `./server-linux 0 /path/to/migrated.sqlite3`. Port zero prints a dynamically assigned port. Use the same migrations as the application and keep shared libraries installed on the Linux host. The server executable contains no database or migration runner.
 
-The HTTP server builds with the default Zig target. The concurrent Web starter also needs the Web libraries from the target sysroot.
+The hosted HTTP server uses aarch64-linux-gnu-as and aarch64-linux-gnu-ld without a sysroot. The concurrent Web starter also needs the Web libraries from the target sysroot.
 
 ```sh
 ./vela build packages/vela-http/examples/secure.vel --target aarch64-linux-gnu -o .build/tls-linux

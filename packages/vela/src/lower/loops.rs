@@ -67,7 +67,7 @@ impl Ctx<'_> {
         if exit.used() {
             return self.plain_loop(p, name, ops, seen, index, start, stop, exit);
         }
-        if !exits {
+        if !exits && !self.portable {
             if let Some(op) = crate::opt::index_range(&ops, index, start, stop) {
                 self.code.push(op);
                 return Ok(());
@@ -88,7 +88,7 @@ impl Ctx<'_> {
                 self.code.push(sum);
                 return Ok(());
             }
-            if let Some(base) = writable_bytes {
+            if let Some(base) = writable_bytes.filter(|_| !self.portable) {
                 if let Some(op) = crate::opt::progression(&ops, index, base, stop) {
                     self.code.push(op);
                     return Ok(());
@@ -104,7 +104,7 @@ impl Ctx<'_> {
         let top = self.label();
         let end = self.label();
         self.code.push(Branch(Ge, start, stop, end));
-        if is_range && !exits {
+        if is_range && !exits && !self.portable {
             if let Some((repeat, bound, skip)) = self.repeat_push(body, &ops, index, stop) {
                 self.code.push(Copy(index, start));
                 self.code.push(Mark(top));
@@ -116,7 +116,7 @@ impl Ctx<'_> {
                 return Ok(());
             }
         }
-        if start == Imm(0) && !exits {
+        if start == Imm(0) && !exits && !self.portable {
             if let Some(path) = crate::opt::word_zip(&ops, index, stop, self.labels, end) {
                 self.labels += 1;
                 self.code.extend(path);
