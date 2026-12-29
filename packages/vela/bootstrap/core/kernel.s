@@ -6,10 +6,6 @@
     .skip 8
 .Kused:
     .skip 8
-.Karena:
-    .skip 67108864
-.Ksource:
-    .skip 1048577
 
 .section .rodata
 .Klf:
@@ -19,11 +15,6 @@
 .Kio:
     .ascii "cannot read input file"
 .Kio_end:
-.p2align 3
-    .quad .Klarge_end - .Klarge
-.Klarge:
-    .ascii "input exceeds 1 MiB"
-.Klarge_end:
 .p2align 3
     .quad .Ktext_end - .Ktext
 .Ktext:
@@ -58,7 +49,8 @@ vc_bytes:
     ldr x11, [x10, :lo12:.Kused]
     adds x9, x9, x11
     b.cs vc_trap
-    mov x12, #67108864
+    adrp x12, .Kcapacity
+    ldr x12, [x12, :lo12:.Kcapacity]
     cmp x9, x12
     b.hi vc_trap
     str x9, [x10, :lo12:.Kused]
@@ -105,26 +97,30 @@ vc_array:
 
 vc_slice:
     cmp x1, x2
-    b.hi vc_trap
+    b.hi .Kbad_slice
     ldur x9, [x0, #-8]
     cmp x2, x9
-    b.hi vc_trap
+    b.hi .Kbad_slice
     b.eq .Kslice_start
     ldrb w10, [x0, x2]
     lsr w10, w10, #6
     cmp w10, #2
-    b.eq vc_trap
+    b.eq .Kbad_slice
 .Kslice_start:
     cmp x1, x9
     b.eq .Kslice_copy
     ldrb w10, [x0, x1]
     lsr w10, w10, #6
     cmp w10, #2
-    b.eq vc_trap
+    b.eq .Kbad_slice
 .Kslice_copy:
     sub x2, x2, x1
     add x1, x0, x1
     b .Kstring
+
+.Kbad_slice:
+    mov x0, #0
+    ret
 
 vc_plus:
     stp x0, x1, [sp, #-32]!
@@ -272,7 +268,8 @@ vc_input:
     adrp x10, .Ksource
     add x10, x10, :lo12:.Ksource
     mov x11, #0
-    mov x12, #1048576
+    adrp x12, .Kinput_limit
+    ldr x12, [x12, :lo12:.Kinput_limit]
 .Kread:
     mov x0, x9
     add x1, x10, x11

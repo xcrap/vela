@@ -1,47 +1,64 @@
 #!/bin/sh
-# Build the small bootstrap compiler with the prepared seed, or rebuild
-# only with installed Vela executables. The latter never calls ./vela.
+# Establish the initial pair with a prepared driver, or use only installed
+# Vela executables to rebuild both the compiler and its assembler/linker.
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 root=$(CDPATH= cd -- "$here/../../../.." && pwd)
+native=$root/packages/vela/native
 bin=$root/.build
-link=$bin/vela-link
 core=$bin/vela-core
-test -x "$link" || { echo "Run ./vela bootstrap-link first." >&2; exit 1; }
+link=$bin/vela-core-link
 stage=$(mktemp -d "$bin/core.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 arch=$(uname -m)
+for profile in program linker; do
+    cat "$here/$profile.s" "$here/kernel.s" "$here/collections.s" "$here/io.s" >"$stage/$profile-runtime.s"
+done
 run_arm() {
     case "$arch" in
         aarch64|arm64) "$@" ;;
-        *) qemu-aarch64 "$@" ;;
+        # These are static executables. A cross libc prefix can redirect
+        # absolute paths used by the output directory walk.
+        *) qemu-aarch64 -L / "$@" ;;
     esac
 }
 compile_source() {
     compiler=$1
     source_path=$2
     output=$3
-    shift 3
+    profile=$4
+    shift 4
     run_arm "$compiler" "$source_path" "$@" >"$output.s"
-    run_arm "$link" "$output.s" -o "$output" --kernel "$here/kernel.s"
+    run_arm "$link" "$output.s" -o "$output" --kernel "$stage/$profile-runtime.s"
     chmod 700 "$output"
 }
-# Stage siblings for the full compiler's project loader. The standalone
-# compiler receives exactly the same files in an explicit order.
+# The regular compiler uses sibling files. The standalone compiler
+# receives the same files in an explicit order.
 front="scanner declarations types syntax literals tree position"
 build_compiler() {
-    set -- "$1" "$here/compiler.vel" "$2"
+    set -- "$1" "$here/compiler.vel" "$2" program
     for module in $front; do set -- "$@" "$here/../$module.vel"; done
+    compile_source "$@"
+}
+build_linker() {
+    set -- "$1" "$native/main.vel" "$2" linker
+    for module in elf layout encode expand a64args a64mem a64simd; do
+        set -- "$@" "$native/$module.vel"
+    done
     compile_source "$@"
 }
 case "$*" in
     seed)
+        link=$bin/vela-link
+        test -x "$link" || { echo "Run ./vela bootstrap-link first." >&2; exit 1; }
         cp "$here/compiler.vel" "$stage/"
         for module in $front; do cp "$here/../$module.vel" "$stage/"; done
         "$bin/vela-linux" check "$stage/compiler.vel" --json
         VELA_LINKER="$link" "$bin/vela-linux" build "$stage/compiler.vel" --no-foreign -o "$stage/start" ;;
     rebuild)
-        ln "$core" "$stage/start" ;;
+        ln "$core" "$stage/start"
+        ln "$link" "$stage/start-link"
+        link=$stage/start-link ;;
     *)
         if [ "$#" -lt 3 ] || [ "$2" != "-o" ] || [ -z "$3" ]; then
             echo "usage: build.sh seed | rebuild | FILE.vel -o NEW_EXE [MODULE.vel ...]" >&2
@@ -53,20 +70,25 @@ case "$*" in
         input=$1
         dest=$3
         shift 3
-        compile_source "$core" "$input" "$stage/program" "$@"
+        compile_source "$core" "$input" "$stage/program" program "$@"
         # Link only to a new name. Never truncate a source or a running tool.
         ln -T "$stage/program" "$dest"
         exit 0 ;;
 esac
 # A previous compiler can use a different code generator. Compile the
-# updated implementation once before checking its own fixed point.
-build_compiler "$stage/start" "$stage/updated"
-build_compiler "$stage/updated" "$stage/one"
-build_compiler "$stage/one" "$stage/two"
-build_compiler "$stage/two" "$stage/three"
-cmp "$stage/one.s" "$stage/two.s"
-cmp "$stage/two.s" "$stage/three.s"
-cmp "$stage/one" "$stage/two"
-cmp "$stage/two" "$stage/three"
+# updated pair once before checking its fixed point. Each generation
+# builds the next compiler AND linker from their actual Vela sources.
+previous=$stage/start
+for generation in updated one two three; do
+    build_compiler "$previous" "$stage/$generation"
+    build_linker "$previous" "$stage/$generation-link"
+    previous=$stage/$generation
+    link=$stage/$generation-link
+done
+for suffix in "" ".s" "-link" "-link.s"; do
+    cmp "$stage/one$suffix" "$stage/two$suffix"
+    cmp "$stage/two$suffix" "$stage/three$suffix"
+done
+mv "$stage/three-link" "$bin/vela-core-link"
 mv "$stage/three" "$core"
-echo "Verified three identical generations of $core"
+echo "Verified three identical generations of vela-core and vela-core-link"

@@ -1,0 +1,173 @@
+// Linux AArch64 bootstrap linker adapters. The pointer in each argument
+// follows an eight-byte length. Only the owned path copy is NUL-terminated.
+.section .rodata
+.p2align 3
+    .quad .Koutput_end - .Koutput
+.Koutput:
+    .ascii "cannot write output file"
+.Koutput_end:
+
+.text
+// contains(haystack, needle). x3 counts the remaining starts after the
+// current one. Never read a candidate that cannot fit the entire needle.
+vc_contains:
+    ldur x2, [x1, #-8]
+    cbz x2, .Kcontains_yes
+    ldur x3, [x0, #-8]
+    subs x3, x3, x2
+    b.lo .Kcontains_no
+    ldrb w4, [x1]
+.Kcandidate:
+    ldrb w5, [x0]
+    cmp w5, w4
+    b.ne .Kadvance
+    mov x6, #1
+.Kmatch:
+    cmp x6, x2
+    b.eq .Kcontains_yes
+    ldrb w5, [x0, x6]
+    ldrb w7, [x1, x6]
+    add x6, x6, #1
+    cmp w5, w7
+    b.eq .Kmatch
+.Kadvance:
+    add x0, x0, #1
+    subs x3, x3, #1
+    b.hs .Kcandidate
+.Kcontains_no:
+    mov x0, #0
+    ret
+.Kcontains_yes:
+    mov x0, #1
+    ret
+
+// writeBlob(path, freeze(data))? consumes neither input. Reject embedded
+// NULs and leave space for the terminator within Linux PATH_MAX.
+vc_write_blob:
+    ldur x2, [x0, #-8]
+    cbz x2, .Koutput_error
+    cmp x2, #4095
+    b.hi .Koutput_error
+    mov x3, #0
+.Kcheck_path:
+    ldrb w4, [x0, x3]
+    cbz w4, .Koutput_error
+    add x3, x3, #1
+    cmp x3, x2
+    b.lo .Kcheck_path
+    stp x1, x30, [sp, #-16]!
+    mov x1, x0
+    bl .Kstring
+    ldp x12, x30, [sp], #16
+    ldur x13, [x12, #-8]
+
+// Walk directory components one at a time with O_PATH, O_DIRECTORY,
+// O_NOFOLLOW and O_CLOEXEC. Keep the parent pinned through creation.
+// x9 is AT_FDCWD or the current directory fd. x10 starts a component.
+    mov x9, #-100
+    mov x10, x0
+    mov x11, x0
+// Keep leading slashes on the first absolute component.
+.Kleading:
+    ldrb w0, [x11]
+    cmp w0, #47
+    b.ne .Kscan_path
+    add x11, x11, #1
+    b .Kleading
+.Kscan_path:
+    ldrb w0, [x11]
+    cbz w0, .Kcreate
+    cmp w0, #47
+    b.eq .Kcomponent
+    add x11, x11, #1
+    b .Kscan_path
+.Kcomponent:
+    strb wzr, [x11]
+    mov x1, x10
+.Kopen_dir:
+    mov x0, x9
+    mov x2, #0xc000
+    movk x2, #40, lsl #16
+    mov x3, #0
+    mov x8, #56
+    svc #0
+    cmn x0, #4
+    b.eq .Kopen_dir
+    tbnz x0, #63, .Koutput_error
+    mov x14, x0
+    cmn x9, #100
+    b.eq .Knext_dir
+    mov x0, x9
+    mov x8, #57
+    svc #0
+.Knext_dir:
+    mov x9, x14
+.Kskip_slash:
+    add x11, x11, #1
+    ldrb w0, [x11]
+    cmp w0, #47
+    b.eq .Kskip_slash
+    cbz w0, .Koutput_error
+    mov x10, x11
+    b .Kscan_path
+
+// openat(O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600).
+// The flags use the AArch64 values. The caller grants execute permission
+// only after the linker returns successfully.
+.Kcreate:
+    mov x0, x9
+    mov x1, x10
+    mov x2, #0x80c1
+    movk x2, #8, lsl #16
+    mov x3, #384
+    mov x8, #56
+    svc #0
+    cmn x0, #4
+    b.eq .Kcreate
+    tbnz x0, #63, .Koutput_error
+    mov x14, x0
+    cbz x13, .Kfinish_blob
+.Kwrite_blob:
+    mov x0, x14
+    mov x1, x12
+    mov x2, x13
+    mov x8, #64
+    svc #0
+    cmn x0, #4
+    b.eq .Kwrite_blob
+    cbz x0, .Kabort_blob
+    cmp x0, x13
+    b.hi .Kabort_blob
+    add x12, x12, x0
+    subs x13, x13, x0
+    b.ne .Kwrite_blob
+.Kfinish_blob:
+    // Linux consumes the descriptor even on a delayed close error.
+    mov x0, x14
+    mov x8, #57
+    svc #0
+    cbnz x0, .Kremove_blob
+    cmn x9, #100
+    b.eq .Kblob_written
+    mov x0, x9
+    mov x8, #57
+    svc #0
+.Kblob_written:
+    mov x0, #0
+    ret
+.Kabort_blob:
+    mov x0, x14
+    mov x8, #57
+    svc #0
+.Kremove_blob:
+    // Only reached after our exclusive create. Discard an incomplete
+    // output via the same directory descriptor before exiting.
+    mov x0, x9
+    mov x1, x10
+    mov x2, #0
+    mov x8, #35
+    svc #0
+.Koutput_error:
+    adrp x0, .Koutput
+    add x0, x0, :lo12:.Koutput
+    b vc_fail

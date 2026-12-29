@@ -84,7 +84,7 @@ class Projects(core_test.Core):
         if seed:
             reference = self.work / (tag + "-reference")
             result = subprocess.run([seed, "build", source, "--no-foreign", "-o", reference],
-                                    cwd=self.work, env=dict(self.env, VELA_LINKER=str(self.link)),
+                                    cwd=self.work, env=dict(self.env, VELA_LINKER=str(core_test.ROOT / ".build/vela-link")),
                                     capture_output=True, timeout=60)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return binary, reference

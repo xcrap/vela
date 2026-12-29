@@ -23,13 +23,18 @@ class Core(unittest.TestCase):
         cls.core = cls.work / "core"
         cls.link = cls.work / "link"
         shutil.copy2(ROOT / ".build/vela-core", cls.core)
-        shutil.copy2(ROOT / ".build/vela-link", cls.link)
+        shutil.copy2(ROOT / ".build/vela-core-link", cls.link)
+        cls.kernel = cls.work / "kernel.s"
+        common = b"".join((HERE / f).read_bytes() for f in ("kernel.s", "collections.s", "io.s"))
+        cls.kernel.write_bytes((HERE / "program.s").read_bytes() + common)
+        cls.link_kernel = cls.work / "link-kernel.s"
+        cls.link_kernel.write_bytes((HERE / "linker.s").read_bytes() + common)
         empty = cls.work / "tools"
         empty.mkdir()
         cls.runner = []
         if platform.machine() != "aarch64":
             (empty / "qemu-aarch64").symlink_to(Path(shutil.which("qemu-aarch64")).resolve())
-            cls.runner = ["qemu-aarch64"]
+            cls.runner = ["qemu-aarch64", "-L", "/"]
         cls.env = dict(os.environ, PATH=str(empty))
 
     def invoke(self, *args, status=0):
@@ -38,11 +43,11 @@ class Core(unittest.TestCase):
         self.assertEqual(proc.returncode, status, proc.stderr)
         return proc.stdout
 
-    def compile(self, compiler, source, tag, *modules):
-        output = self.work / tag
+    def compile(self, compiler, source, tag, *modules, linker=False):
+        output = Path(tempfile.mkdtemp(dir=self.work)) / tag
         asm = output.with_suffix(".s")
         asm.write_bytes(self.invoke(compiler, source, *modules))
-        self.invoke(self.link, asm, "-o", output, "--kernel", HERE / "kernel.s")
+        self.invoke(self.link, asm, "-o", output, "--kernel", self.link_kernel if linker else self.kernel)
         output.chmod(0o700)
         data = output.read_bytes()
         self.assertEqual(struct.unpack_from("<HH", data, 16), (3, 183))
@@ -54,9 +59,15 @@ class Core(unittest.TestCase):
 
     def test_self_reproduction(self):
         compiler = self.core
+        src = ROOT / "packages/vela/native"
+        modules = [src / (m + ".vel") for m in "elf layout encode expand a64args a64mem a64simd".split()]
+        initial_linker = self.link.read_bytes()
         for n in range(3):
-            compiler = self.compile(compiler, HERE / "compiler.vel", "generation" + str(n), *FRONT)
+            previous = compiler
+            compiler = self.compile(previous, HERE / "compiler.vel", "generation" + str(n), *FRONT)
+            self.link = self.compile(previous, src / "main.vel", "assembler" + str(n), *modules, linker=True)
             self.assertEqual(compiler.read_bytes(), self.core.read_bytes())
+            self.assertEqual(self.link.read_bytes(), initial_linker)
 
     def test_changed_program(self):
         program = self.work / "test.vel"
@@ -159,6 +170,77 @@ fn main() {
         self.invoke(self.core, source, a, b, status=1)
         source.write_text("fn main() { print(1 }\n")
         self.invoke(self.core, "--syntax", source, status=1)
+
+    def test_collections_and_owned_bytes(self):
+        path = self.work / "map.vel"
+        path.write_text("""
+fn extend(mut v: vector) -> u64 {
+    for i in 0..64 { push(mut v, i) }
+    return 99
+}
+fn owned() -> u8[] {
+    data = heap(3)
+    data[1] = 255
+    return move data
+}
+fn main() {
+    d = dict()
+    words = stringVector()
+    v = vector()
+    for i in 0..8 { push(mut v, i) }
+    v[1] = extend(mut v)
+    print(v[1])
+    print(v.len)
+    for i in 0..2048 {
+        name = "key" + text(i)
+        d[name] = i
+        push(mut words, name)
+    }
+    for i in 0..2048 {
+        if keyAt(d, i) != words[i] || valueAt(d, i) != i || d[words[i]] != i { fail("order") }
+    }
+    if !hasKey(d, "key0") || hasKey(d, "absent") || d["absent"] != 0 { fail("presence") }
+    d["key0"] = 17
+    print(d.len)
+    print(d["key0"])
+    if !contains("São", "ão") || contains("abc", "bcx") || !contains("", "") { fail("search") }
+    bad = slice("São", 0, 2)
+    if bad.ok { fail("mid-scalar slice") }
+    payload = owned()
+    writeBlob(arg(1), freeze(payload))?
+}
+""")
+        app = self.compile(self.core, path, "map")
+        dest = self.work / "payload.bin"
+        self.assertEqual(self.invoke(app, dest), b"99\n72\n2048\n17\n")
+        self.assertEqual(dest.read_bytes(), b"\x00\xff\x00")
+        self.assertEqual(dest.stat().st_mode & 0o077, 0)
+        dest.write_text("unchanged")
+        self.invoke(app, dest, status=1)
+        self.assertEqual(dest.read_text(), "unchanged")
+        alias = self.work / "alias"
+        alias.symlink_to(self.work, target_is_directory=True)
+        self.invoke(app, alias / "new.bin", status=1)
+        self.assertFalse((self.work / "new.bin").exists())
+
+    def test_invalid_collections(self):
+        source = self.work / "invalid.vel"
+        for code in (
+            "fn main() { d = dict()\nd[1] = 2 }",
+            "fn main() { v = vector()\npush(mut v, false) }",
+            "fn main() { v = stringVector()\nu = v }",
+            "fn f(d: dict) { d[\"x\"] = 1 }\nfn main() {}",
+            "fn f(mut b: u8[]) -> u8[] { return move b }\nfn main() {}",
+            "fn f(mut v: vector, b: vector) {}\nfn main() { v = vector()\nf(mut v, v) }",
+        ):
+            with self.subTest(code=code):
+                source.write_text(code)
+                self.invoke(self.core, source, status=1)
+        for body in ("d = dict()\nprint(keyAt(d, 0))", "v = vector()\nprint(v[~0])"):
+            with self.subTest(body=body):
+                source.write_text("fn main() {\n" + body + "\n}")
+                app = self.compile(self.core, source, "trap")
+                self.invoke(app, status=70)
 
     def test_integer_folding(self):
         # Compile the production module intact. Use integer arithmetic for the
