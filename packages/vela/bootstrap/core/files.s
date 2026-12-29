@@ -2,11 +2,13 @@
 // fail-fast vc_input and the linker's exclusive vc_write_blob independent.
 .text
 vc_read_file:
+    mov x1, #0
+vc_write_file:
     stp x19, x20, [sp, #-64]!
     stp x21, x22, [sp, #16]
     stp x23, x30, [sp, #32]
     mov x19, x0
-    // Like readFile, accept streams and follow links (e.g. resolv.conf).
+    mov x21, x1                    // zero for reads, borrowed contents for writes
     // Reject embedded NULs before making a terminated copy of the path.
     ldur x2, [x19, #-8]
     mov x0, #-36
@@ -25,6 +27,8 @@ vc_read_file:
     mov x1, x19
     bl .Kstring
     mov x20, x0
+    cbnz x21, .Finspect
+    // Like readFile, accept streams and follow links (e.g. resolv.conf).
 .Fopen:
     mov x0, #-100
     mov x1, x20
@@ -69,22 +73,67 @@ vc_read_file:
     bl vc_as_text
     b .Freturn
 
-vc_write_file:
-    stp x19, x20, [sp, #-64]!
-    stp x21, x22, [sp, #16]
-    stp x23, x30, [sp, #32]
-    mov x19, x0
-    mov x21, x1
-    mov x22, #0
-    ldur x23, [x21, #-8]
+// writeFile can rendezvous with a reader on a named pipe. Keep the
+// descriptor API itself nonblocking and restricted to regular files.
+.Finspect:
+    sub sp, sp, #128
+.Fstat:
+    mov x0, #-100
+    mov x1, x20
+    mov x2, sp
+    mov x3, #256                   // AT_SYMLINK_NOFOLLOW
+    mov x8, #79                    // newfstatat
+    svc #0
+    cmn x0, #4
+    b.eq .Fstat
+    ldr w9, [sp, #16]
+    ldp x22, x23, [sp]
+    add sp, sp, #128
+    cbnz x0, .Fcreate
+    and w9, w9, #0xf000
+    cmp w9, #0x1000                // S_IFIFO
+    b.ne .Fcreate
+.Fpipe:
+    mov x0, #-100
+    mov x1, x20
+    mov x2, #0x8101                // WRONLY | NOCTTY | NOFOLLOW
+    movk x2, #8, lsl #16           // CLOEXEC, never create or truncate
+    mov x3, #0
+    mov x8, #56
+    svc #0
+    cmn x0, #4
+    b.eq .Fpipe
+    tbnz x0, #63, .Ferror
+    mov x20, x0
+    // A rename during open must not redirect a write to another object.
+    sub sp, sp, #128
+    mov x1, sp
+    mov x8, #80
+    svc #0
+    ldr w9, [sp, #16]
+    ldp x10, x11, [sp]
+    add sp, sp, #128
+    cbnz x0, .Fabort
+    mov x0, #-22
+    and w9, w9, #0xf000
+    cmp w9, #0x1000
+    b.ne .Fabort
+    cmp x10, x22                   // st_dev
+    b.ne .Fabort
+    cmp x11, x23                   // st_ino
+    b.ne .Fabort
+    b .Fbegin_write
 .Fcreate:
-    mov x0, x19
+    mov x0, x20
     mov x1, #1                     // no-follow, truncate only a regular file
-    bl vc_osOpen
+    bl .Ksys_osOpen                // already terminated and checked above
     cmn x0, #4
     b.eq .Fcreate
     tbnz x0, #63, .Ferror
     mov x20, x0
+.Fbegin_write:
+    mov x22, #0
+    ldur x23, [x21, #-8]
 .Fwrite:
     mov x0, x20
     mov x1, x21

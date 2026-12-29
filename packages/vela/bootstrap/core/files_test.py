@@ -1,4 +1,6 @@
 """Recoverable text I/O and the length-prefixed hosted path adapters."""
+import os
+import subprocess
 import unittest
 
 from linux_test import Boundary, call
@@ -70,6 +72,30 @@ vc_main:
         for data in (b"prefix\x00tail", b"\xc0\x80", b"\xed\xa0\x80", b"\xf4\x90\x80\x80", b"\xe2"):
             path.write_bytes(data)
             self.assertEqual(self.invoke(self.exe, path.name), b"\nexpected NUL-free UTF-8 text\n")
+
+    def test_fifo_rendezvous(self):
+        os.mkfifo(self.work / "gate", 0o600)
+        (self.work / "alias").symlink_to("gate")
+        self.assertEqual(self.invoke(self.exe, "alias", "write", "bad"),
+                         b"\nalias: Too many levels of symbolic links\n")
+        command = [*self.runner, self.work / self.exe, "gate"]
+        for writer_first in (True, False):
+            with self.subTest(writer_first=writer_first):
+                jobs = {}
+                try:
+                    for write in (writer_first, not writer_first):
+                        args = ["write", "release"] if write else []
+                        jobs[write] = subprocess.Popen([*command, *args], cwd=self.work, env=self.env,
+                                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                    for write, process in jobs.items():
+                        out, err = process.communicate(timeout=5)
+                        self.assertEqual((process.returncode, err), (0, b""))
+                        self.assertEqual(out, b"\n\n" if write else b"release\n\n")
+                finally:
+                    for process in jobs.values():
+                        if process.poll() is None:
+                            process.kill()
+                        process.communicate(timeout=5)
 
     def test_path_and_ranges(self):
         # Both path literals are immediately followed by nonzero bytes.
