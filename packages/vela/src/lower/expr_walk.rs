@@ -27,15 +27,16 @@ impl<'a> Sigs<'a> {
         names: &Names,
     ) -> Self {
         let enums = names.enums.iter().map(|(name, decl)| (name, decl.cases.len()));
-        // These built-ins use fixed value signatures. Vela handles the
-        // variable arity of files and SQLite directly from the call tree.
-        let values = [
+        // These built-ins have fixed value inputs and optional mutable
+        // outputs. Files and SQLite have variable arity.
+        let builtins = [
             "home", "arg", "readFile", "readBlob", "writeFile", "writeBlob", "failure",
             "fail", "slice", "escapeHtml", "jsonQuote", "jsonUnquote", "jsonScan",
             "scan.words", "scan.integer", "scan.asBytes",
+            "internKey", "jsonEvents", "jsonFields", "jsonRows", "jsonNumericRows",
         ];
-        let mut catalog = Catalog::new(records, enums, functions.len() + values.len());
-        for name in values {
+        let mut catalog = Catalog::new(records, enums, functions.len() + builtins.len());
+        for name in builtins {
             let (_, params, ret) = builtins::signature(name).unwrap();
             catalog.builtin(name, params, &ret);
         }
