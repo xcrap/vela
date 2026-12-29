@@ -5,6 +5,52 @@ import ownership
 import tree
 import layout
 
+// Each field occupies one word except nested records. The record layout
+// checker already proved that a nested record contains only plain words.
+fn fieldOffset(fields: u64[], slot: u64) -> u64 {
+    first = slot & ~15
+    offset = 0
+    for i in 0..(slot - first) / 2 {
+        ty = fields[first + 2 * i + 1]
+        if ty & 255 == '#' {
+            row = (ty >> 32) * 16
+            for j in 0..8 {
+                if fields[row + 2 * j] == 0 { break }
+                offset = offset + 1
+            }
+        } else {
+            offset = offset + 1
+        }
+    }
+    return offset
+}
+
+// An offset 0..7 selects the first register to update. The type word is
+// the expected operand type, or the record to name for a missing member.
+struct FieldWrite { action: u64, ty: u64 }
+
+fn vela_field_write(fields: u64[], labels: u8[], inner: u8[], member: u8[],
+                    bound: u64, writable: bool) -> FieldWrite {
+    record = bound
+    offset = 0
+    if inner.len != 0 {
+        if bound & 511 != '#' { return FieldWrite('H', 0) }
+        for ch in inner {
+            if ch == '.' { return FieldWrite('H', 0) }
+        }
+        outer = exprtypes.exprFieldSlot(inner, fields, labels, bound, inner.len << 32)
+        if outer == ~0 { return FieldWrite('G', bound) }
+        record = fields[outer + 1]
+        if record & 511 != '#' { return FieldWrite('H', 0) }
+        offset = fieldOffset(fields, outer)
+    } else if bound & 511 != '#' { return FieldWrite('N', 0) }
+    // A bad member precedes a read-only parameter, and both precede the RHS.
+    slot = exprtypes.exprFieldSlot(member, fields, labels, record, member.len << 32)
+    if slot == ~0 { return FieldWrite('F', record) }
+    if !writable { return FieldWrite('R', 0) }
+    return FieldWrite(offset + fieldOffset(fields, slot), fields[slot + 1])
+}
+
 // Local entries use the expression lookup header, then one word with the
 // ownership tag, bit 8 for writes, bit 9 for byte storage and block depth
 // in the upper half. E is a loop element, X a scalar and T text or Blob.

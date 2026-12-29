@@ -5,6 +5,56 @@ import subprocess
 import sys
 
 
+def field_plans(stage, linux):
+    """Every valid start and width for a nested record in an eight-word destination."""
+    word, size = c.c_uint64, c.c_size_t
+
+    class FieldWrite(c.Structure):
+        _fields_ = [("action", word), ("ty", word)]
+
+    decide = getattr(stage, "vx_user.vela_field_write" if linux else "vela_field_write")
+    decide.argtypes = [c.POINTER(word), size, *([c.c_char_p, size] * 3), word, word]
+    decide.restype = FieldWrite
+    outer = ord("#")
+    nested = outer | (1 << 32)
+    types = [ord("u"), ord("i"), ord("b"), ord("f"), ord("e") | (2 << 32)] * 2
+    count = 0
+
+    def probe(base, member, expected, ty=0, write=True, bound=outer):
+        nonlocal count
+        got = decide(fields, len(fields), labels, len(labels), base, len(base), member, len(member),
+                     bound, write)
+        want = ord(expected) if isinstance(expected, str) else expected
+        if (got.action, got.ty) != (want, ty):
+            raise ValueError(f"field write {start=} {width=} {base=} {member=} {write=} "
+                             f"got {(got.action, got.ty)} instead of {(want, ty)}")
+        count += 1
+
+    for start in range(8):
+        for width in range(1, 9 - start):
+            prefix = [(f"a{i}".encode(), ord("s")) for i in range(start)]
+            tail = [(f"b{i}".encode(), ord("B")) for i in range(8 - start - width)]
+            inner = [(f"m{i}".encode(), types[i]) for i in range(width)]
+            fields = (word * 32)()
+            labels = b""
+            for row, entries in enumerate((prefix + [(b"part", nested)] + tail, inner)):
+                for i, (name, ty) in enumerate(entries):
+                    at = 16 * row + 2 * i
+                    fields[at], fields[at + 1] = len(labels) | len(name) << 32, ty
+                    labels += name
+            probe(b"", b"part", start, nested)
+            for i, (name, ty) in enumerate(inner):
+                probe(b"part", name, start + i, ty)
+            for i, (name, ty) in enumerate(tail):
+                probe(b"", name, start + width + i, ty)
+            probe(b"part", b"m0", "R", write=False)
+            probe(b"part", b"m8", "F", nested, write=False)
+            probe(b"lost", b"m0", "G", outer, write=False)
+            probe(b"part", b"m0", "H", bound=outer | 256)
+            probe(b"", b"part", "N", bound=outer | 256)
+    return count
+
+
 def plans(folder):
     """Call the actual Vela decision with a tree and a one-entry scope."""
     linux = sys.platform == "linux"
@@ -21,7 +71,7 @@ def plans(folder):
     name = 1 << 32
     hashed = (1 ^ ord("x")) * 0x100000001b3
     link = ((hashed ^ (hashed >> 32)) & 0xffffffff) << 32
-    cases = 0
+    cases = field_plans(stage, linux)
 
     def test(node, want, tag, ty, writable=True, byte=False, level=1, depth=1, fresh=False):
         nonlocal cases
@@ -222,6 +272,12 @@ fn main() {
 """
 
 BODIES = {
+    "field_result": ('x = success(1); x.value = missing', "not_struct"),
+    "field_moved": ("a = heap(1); b = move a; a.key = missing", "use_after_move"),
+    "field_loan": ("a = [1]; for mut x in a { a.key = missing }", "borrow_conflict"),
+    "field_number": ("n = 0; n.key = missing", "not_struct"),
+    "field_nested_number": ("n = 0; n.key.id = missing", "nested_field"),
+    "field_unknown": ("n.key.id = missing", "unknown_name"),
     "allocations": ("a = bytes(16384); b = []; c = bytes(0)", None),
     "allocation_limit": ("a = bytes(16384); b = [0]", "buffer_limit"),
     "allocation_huge": ("a = bytes(0xffffffffffffffff)", "buffer_limit"),
@@ -271,6 +327,23 @@ BODIES = {
 
 
 CASES = {
+    "field_writes": ("""
+struct Point { x: i64, y: f64, z: bool }
+struct Row { head: string, a: Point, b: Point, tail: string }
+fn main() {
+    p = Point(-4, 1.0, true)
+    row = Row("h", p, p, "t")
+    row.b.x = 23
+    row.a = row.b
+    row.b.y = 5.0
+    row.b.z = false
+    row.tail = row.head + row.tail
+    print(row.a.x)
+    print(row.b.y)
+    print(row.b.z)
+    print(row.tail)
+}
+""", None),
     "good": (GOOD, None),
     "net": ("import net\nfn main() { a = net.socket()\nb = net.reactor() }", None),
     "net_arity": ("import net\nfn main() { a = 1\na = net.socket(1) }", "arity"),
@@ -321,6 +394,14 @@ fn main() {
     "return": ("fn f() -> u64 { return }\nfn main() { f() }\n", "type_mismatch"),
     "parameter": ("fn f(n: u64) { n = 2 }\nfn main() { f(1) }\n", "read_only"),
 }
+for path, code in (
+    ("pair.x", "read_only"), ("pair.y", "unknown_field"), ("other.x", "unknown_field"),
+    ("key.x", "nested_field"), ("other", "unknown_field"), ("key", "read_only"),
+):
+    CASES["field_param_" + path.replace(".", "_")] = (
+        "struct Pair { x: u64 }\nstruct Row { key: string, pair: Pair }\n"
+        f"fn f(r: Row) {{ r.{path} = missing }}\nfn main() {{}}\n", code,
+    )
 for name, (body, code) in BODIES.items():
     CASES[name] = ("fn main() {\n" + body.replace("; ", "\n") + "\n}\n", code)
 for ty in ("u8[]", "u64[]", "f64[]", "vector", "byteVector", "stringVector", "wordMap", "dict"):
@@ -351,10 +432,12 @@ def check(folder, seed, rebuilt):
         if found != code or any(bool(row[0]) != bool(code) for row in expected):
             raise ValueError(f"expected {code} for {name}, got {expected[0]}")
     driver = seed if sys.platform == "linux" else rebuilt
+    if subprocess.check_output([driver, "run", folder / "flow_field_writes.vel"]) != b"23\n5\nfalse\nht\n":
+        raise ValueError("wrong values after nested record writes")
     if subprocess.check_output([driver, "run", folder / "flow_stores.vel"]) != b"retry\n260\n":
         raise ValueError("wrong values after indexed writes and moves")
     if subprocess.check_output([driver, "run", folder / "flow_return_record.vel"]) != b"name3\n3\n":
         raise ValueError("returned fields did not survive cleanup")
     if subprocess.check_output([driver, "run", folder / "flow_updates.vel"]) != b"a\n97\n0\n9\n":
         raise ValueError("wrong values after vector updates and sorting")
-    print(f"Flow matched {count} statement plans and {len(CASES)} programs including indexed writes and moves")
+    print(f"Flow matched {count} statement plans and {len(CASES)} programs including field writes, indexing and moves")

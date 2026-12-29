@@ -66,6 +66,15 @@ mod flow_stage {
 use flow_stage as stage;
 
 impl Ctx<'_> {
+    #[cfg(not(vela_bootstrap))]
+    fn field_destination(&self, p: Pos, name: &str, field: &str) -> Res<(Ty, R)> {
+        let (ty, dst, write) = self.field(p, name, field)?;
+        if !write {
+            return err(p, "read_only", "struct parameters are read-only, assign a local copy first");
+        }
+        Ok((ty, dst))
+    }
+
     fn array(
         &mut self,
         name: &str,
@@ -97,14 +106,7 @@ impl Ctx<'_> {
         let p = s.pos();
         match s.node() {
             S::SetField(name, field, e) => {
-                let (ty, dst, write) = self.field(p, name, field)?;
-                if !write {
-                    return err(
-                        p,
-                        "read_only",
-                        "struct parameters are read-only, assign a local copy first",
-                    );
-                }
+                let (ty, dst) = self.field_destination(p, name, field)?;
                 let fresh = self.regs;
                 let v = self.value(e, ty.clone())?;
                 self.bind_value(&ty, dst, v, false, fresh);

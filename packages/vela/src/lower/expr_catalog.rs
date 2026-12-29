@@ -126,7 +126,11 @@ impl Catalog {
         tag.into()
     }
 
-    pub(super) fn ty(&self, word: u64) -> Ty {
+    pub(in super::super) fn field_table(&self) -> (&[u64], &[u8]) {
+        (self.fields.as_flattened(), self.labels.as_bytes())
+    }
+
+    pub(in super::super) fn ty(&self, word: u64) -> Ty {
         let value = match word as u8 {
             b'u' => Ty::U64,
             b'i' => Ty::I64,

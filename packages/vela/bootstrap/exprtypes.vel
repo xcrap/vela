@@ -78,7 +78,26 @@ fn exprSpells(source: u8[], reference: u64, word: string) -> bool {
 }
 
 // Fields are eight (name span, type) pairs per declaration number. Names
-// live in labels. A zero span ends a shorter record.
+// live in labels. Return the index of the name in fields, or ~0 if absent.
+// Both reads and writes resolve a member against the same declaration.
+fn exprFieldSlot(source: u8[], fields: u64[], labels: u8[], bound: u64, member: u64) -> u64 {
+    start = member & 0xffffffff
+    length = member >> 32
+    first = (bound >> 32) * 16
+    for i in 0..8 {
+        at = first + i * 2
+        span = fields[at]
+        if span == 0 { return ~0 }
+        if span >> 32 == length {
+            other = span & 0xffffffff
+            j = 0
+            while j < length && source[start + j] == labels[other + j] { j = j + 1 }
+            if j == length { return at }
+        }
+    }
+    return ~0
+}
+
 fn exprField(
     nodes: u64[], source: u8[], fields: u64[], labels: u8[], id: u64, bound: u64, member: u64
 ) -> ExprType {
@@ -90,20 +109,8 @@ fn exprField(
         return exprFault('R', pos, 0, 0)
     }
     if bound & 255 != '#' { return exprFault('N', pos, id, 0) }
-    start = member & 0xffffffff
-    length = member >> 32
-    first = (bound >> 32) * 16
-    for i in 0..8 {
-        at = first + i * 2
-        span = fields[at]
-        if span == 0 { return exprFault('F', pos, id, bound) }
-        if span >> 32 == length {
-            other = span & 0xffffffff
-            j = 0
-            while j < length && source[start + j] == labels[other + j] { j = j + 1 }
-            if j == length { return exprTyped(fields[at + 1]) }
-        }
-    }
+    slot = exprFieldSlot(source, fields, labels, bound, member)
+    if slot != ~0 { return exprTyped(fields[slot + 1]) }
     return exprFault('F', pos, id, bound)
 }
 
