@@ -1,0 +1,196 @@
+// Trusted Linux adapters borrow all parameters and return a descriptor,
+// byte count or zero on success, or a negative errno wrapped to u64.
+import scan
+
+extern fn directoryOpen(parent: u64, name: string, search: u64) -> u64
+extern fn directoryClose(fd: u64)
+extern fn directoryRead(fd: u64, mut data: u8[]) -> u64
+extern fn directoryStat(fd: u64, mut data: u8[]) -> u64
+extern fn directoryEntry(parent: u64, name: string, mut data: u8[]) -> u64
+extern fn directoryError(path: string, code: u64) -> Result
+extern fn monotonicClock(mut data: u8[]) -> u64
+
+fn clockMilliseconds() -> u64 {
+    clock = bytes(16)
+    if monotonicClock(mut clock) != 0 { fail("monotonic clock unavailable") }
+    return scan.little64(clock, 0) * 1000 + scan.little64(clock, 8) / 1000000
+}
+
+// Stable bottom-up merge. Never resize the input: the sort ABI lends only
+// its populated slots. Each temporary reference is owned by the scratch list.
+fn sortStrings(mut items: stringVector) {
+    if items.len < 2 { return }
+    scratch = stringVector(items.len)
+    width = 1
+    while width < items.len {
+        start = 0
+        while start < items.len {
+            mid = start + width
+            if mid > items.len { mid = items.len }
+            end = mid + width
+            if end > items.len { end = items.len }
+            left = start
+            right = mid
+            while left < mid || right < end {
+                if left == mid || (right < end && items[right] < items[left]) {
+                    push(mut scratch, items[right])
+                    right = right + 1
+                } else {
+                    push(mut scratch, items[left])
+                    left = left + 1
+                }
+            }
+            start = end
+        }
+        for i in 0..items.len { items[i] = scratch[i] }
+        clear(mut scratch)
+        width = width * 2
+    }
+}
+
+// Extract complete names from linux_dirent64 records. The trailing name
+// is NUL terminated, followed by padding to the next record boundary.
+fn directoryNames(fd: u64, mut buffer: u8[], mut names: stringVector) -> u64 {
+    while true {
+        size = directoryRead(fd, mut buffer)
+        if size == 0 || size > buffer.len { return size }
+        pos = 0
+        while pos < size {
+            if size - pos < 20 { return 0 - 5 }
+            width = buffer[pos + 16] | (buffer[pos + 17] << 8)
+            if width < 20 || width > size - pos { return 0 - 5 }
+            start = pos + 19
+            end = start
+            while end < pos + width && buffer[end] != 0 { end = end + 1 }
+            if end == start || end == pos + width { return 0 - 5 }
+            name = scan.asText(view(buffer, start, end - start))
+            if name.ok && name.value != "." && name.value != ".." {
+                push(mut names, name.value)
+            }
+            pos = pos + width
+        }
+    }
+    return 0
+}
+
+// The path is for display only. Every lookup is anchored to an open
+// directory. Sorting siblings first preserves depth-first output order.
+fn directoryVisit(fd: u64, path: string, mut above: vector, mut paths: stringVector, mut buffer: u8[]) -> u64 {
+    names = stringVector()
+    status = directoryNames(fd, mut buffer, mut names)
+    if status != 0 { return status }
+    sortStrings(mut names)
+    prefix = path
+    if path.len != 0 && path[path.len - 1] != '/' { prefix = path + "/" }
+    for name in names {
+        // Check search permission and type without following a link, even
+        // when the filesystem reported a type with the directory entry.
+        code = directoryEntry(fd, name, mut buffer)
+        if code != 0 { return code }
+        kind = buffer[17] & 240
+        if kind == 64 || kind == 128 {
+            if prefix.len + name.len >= 4096 { return 0 - 36 }
+            child = prefix + name
+            if kind == 64 {
+                error = directoryWalk(fd, name, child, mut above, mut paths, mut buffer)
+                if error != 0 { return error }
+            } else if !contains(child, "\n") {
+                push(mut paths, child)
+            }
+        }
+    }
+    return 0
+}
+
+fn directoryWalk(parent: u64, name: string, path: string, mut above: vector, mut paths: stringVector, mut buffer: u8[]) -> u64 {
+    fd = directoryOpen(parent, name, 0)
+    if fd > 0x7fffffff { return fd }
+    error = directoryStat(fd, mut buffer)
+    if error == 0 {
+        device = scan.little64(buffer, 0)
+        inode = scan.little64(buffer, 8)
+        cycle = false
+        for i in 0..above.len / 2 {
+            if above[i * 2] == device && above[i * 2 + 1] == inode { cycle = true }
+        }
+        if !cycle {
+            push(mut above, device)
+            push(mut above, inode)
+            error = directoryVisit(fd, path, mut above, mut paths, mut buffer)
+            pop(mut above)
+            pop(mut above)
+        }
+    }
+    directoryClose(fd)
+    return error
+}
+
+fn directoryAt(parent: u64, name: string, path: string, rejectLink: bool) -> Result {
+    buffer = heap(8192)
+    code = directoryEntry(parent, name, mut buffer)
+    if code != 0 { return directoryError(path, code) }
+    kind = buffer[17] & 240
+    if rejectLink && kind == 160 { return failure("refusing to follow a symbolic link") }
+    if path.len >= 4096 { return directoryError(path, 0 - 36) }
+    if kind == 128 && !contains(path, "\n") { return success(path) }
+    if kind != 64 { return success("") }
+    above = vector()
+    paths = stringVector()
+    error = directoryWalk(parent, name, path, mut above, mut paths, mut buffer)
+    if error != 0 { return directoryError(path, error) }
+    return success(joinText(paths, "\n"))
+}
+
+fn listFiles(path: string) -> Result {
+    return directoryAt(0 - 100, path, path, false)
+}
+
+// Pin each intermediate component with O_PATH and O_NOFOLLOW, releasing
+// the previous parent only when the next descriptor is established.
+fn listUnder(root: string, relative: string) -> Result {
+    if root.len == 0 || relative.len == 0 || root.len > 4096 || relative.len > 4096 ||
+        root.len + relative.len + 2 > 4096 { return failure("invalid discovery path") }
+    prefix = root
+    if root[root.len - 1] != '/' { prefix = root + "/" }
+    full = prefix + relative
+    parent = 0 - 100
+    start = 0
+    offset = 0
+    inaccessible = 0
+    info = bytes(128)
+    for i in 0..relative.len + 1 {
+        if i == relative.len || relative[i] == '/' {
+            part = slice(relative, start, i)
+            if part.value == "" || part.value == "." || part.value == ".." {
+                if parent != 0 - 100 { directoryClose(parent) }
+                return failure("expected a relative path without dot components")
+            }
+            path = slice(full, 0, prefix.len + i)
+            name = slice(full, offset, prefix.len + i)
+            if inaccessible != 0 {
+                if parent != 0 - 100 { directoryClose(parent) }
+                return directoryError(path.value, inaccessible)
+            }
+            if i == relative.len {
+                found = directoryAt(parent, name.value, full, true)
+                if parent != 0 - 100 { directoryClose(parent) }
+                return found
+            }
+            next = directoryOpen(parent, name.value, 1)
+            if next > 0x7fffffff {
+                status = directoryEntry(parent, name.value, mut info)
+                if parent != 0 - 100 { directoryClose(parent) }
+                if status != 0 { return directoryError(path.value, next) }
+                if (info[17] & 240) == 160 { return failure("refusing to follow a symbolic link") }
+                inaccessible = next
+                parent = 0 - 100
+            } else {
+                if parent != 0 - 100 { directoryClose(parent) }
+                parent = next
+            }
+            start = i + 1
+            offset = prefix.len + start
+        }
+    }
+    return failure("invalid discovery path")
+}

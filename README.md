@@ -8,7 +8,7 @@ Development happens on `main`. This checkout includes [0.8.0-rc.6](docs/0.8-rc6.
 
 ## Run a project
 
-On Apple Silicon, install Rust and the Xcode command line tools. On Linux, follow the [native setup](docs/linux.md). The launcher builds the compiler into `.build/` the first time you use it. A basic program needs no package registry. The HTTP transport ships as Vela source.
+On Apple Silicon, install Rust and the Xcode command line tools. On Linux, follow the [Linux setup](docs/linux.md). The launcher builds the compiler into `.build/` the first time you use it. A basic program needs no package registry. The HTTP transport ships as Vela source.
 
 ```sh
 git clone --recurse-submodules https://github.com/xcrap/vela.git
@@ -21,9 +21,17 @@ cd vela
 .build/islands
 ```
 
+The JSON check and symbol map use the reference compiler. For a self-hosted text check on Linux, run `./vela check examples/islands/main.vel --self-hosted`.
+
 To update a clean checkout on `main`, run `./tools/update-main.sh`. The [workspace guide](docs/workspace.md) explains how to migrate local work and update one package at a time.
 
-Vela generates ARM64 assembly directly. On Linux x86-64 it lowers checked instructions to C and uses GCC to emit native assembly. The seed compiler uses Rust and an assembly scanner. Run `VELA_STAGE=2 ./vela run examples/islands/main.vel` to use the [rebuilt compiler](docs/bootstrap.md). The seed compiles 45 Vela modules for stage 1. Stage 1 rebuilds them for stage 2. They handle command options, target selection, function reachability, runtime selection, parsing, parts of type and ownership checking, call and control flow planning, record assignments, result propagation, loop optimization, register allocation and ARM64 emission. All three compilers must emit identical assembly for the modules and reference programs. The two rebuilt compilers still share a Rust host. After a successful bootstrap, `./vela rebuild` reuses that host to rebuild the Vela modules twice without calling `rustc`.
+On Linux ARM64, plain `build`, `run`, `check` and `asm` use the [self-hosted Vela toolchain](docs/bootstrap.md#rebuild-the-small-compiler). It builds hosted ARM64 static PIE executables for applications including HTTP, sockets, reactors and job pools. It needs shell utilities and a pinned seed, with no C or Rust compiler, runtime libraries, dynamic loader or target sysroot.
+
+On Linux x86-64, ordinary projects use the native reference compiler. An entry file with a direct `import http` selects the self-hosted ARM64 tools and uses `qemu-aarch64` to run them and the application. For an indirect HTTP import, place `--self-hosted` after the source file to select this path explicitly.
+
+Run `./vela bootstrap-core` to reproduce the tools from a verified compiler and linker pair. Run `./vela test --self-hosted` to exercise this path. Set `VELA_DRIVER=self-hosted` on Linux to reject commands that require the reference compiler. The [Linux guide](docs/linux.md) explains the supported subset, the `VELA_DRIVER=reference` override, structured diagnostics, SQLite and explicit native links.
+
+The reference compiler generates ARM64 assembly directly. For native Linux x86-64 it lowers checked instructions to C and uses GCC to emit native assembly. The seed compiler uses Rust and an assembly scanner. Run `VELA_STAGE=2 ./vela run examples/islands/main.vel` to use the [rebuilt compiler](docs/bootstrap.md). The seed compiles 45 Vela modules for stage 1. Stage 1 rebuilds them for stage 2. They handle command options, target selection, function reachability, runtime selection, parsing, parts of type and ownership checking, call and control flow planning, record assignments, result propagation, loop optimization, register allocation and ARM64 emission. All three compilers must emit identical assembly for the modules and reference programs. The two rebuilt compilers still share a Rust host. After a successful bootstrap, `./vela rebuild` reuses that host to rebuild the Vela modules twice without calling `rustc`.
 
 [main.vel](examples/islands/main.vel) imports [places.vel](examples/islands/places.vel) from the same directory.
 
@@ -272,6 +280,6 @@ The [0.7 measurements](bench/results/v0.7-frontend/README.md) cover the 27-modul
 
 ## Implementation and limits
 
-The [seed compiler](packages/vela/src/main.rs) uses Rust, an [assembly scanner](packages/vela/src/scan.s) and backends for [ARM64](packages/vela/src/arm.rs) and [Linux x86-64](packages/vela/src/x86.rs). The runtime combines [assembly](packages/vela/src/runtime.s) and [C](packages/vela/src/core.c). Collection element types are fixed. Scoped closures cannot escape their call. The event loop is cooperative, so a blocking callback delays other work. Foreign callers must supply valid pointers and lengths.
+The [seed compiler](packages/vela/src/main.rs) uses Rust, an [assembly scanner](packages/vela/src/scan.s) and backends for [ARM64](packages/vela/src/arm.rs) and [Linux x86-64](packages/vela/src/x86.rs). The reference runtime combines [assembly](packages/vela/src/runtime.s) and [C](packages/vela/src/core.c). Collection element types are fixed. Scoped closures cannot escape their call. The event loop is cooperative, so a blocking callback delays other work. Foreign callers must supply valid pointers and lengths.
 
 See [AGENTS.md](AGENTS.md) for the code map and verification rules.

@@ -1,0 +1,39 @@
+// One pre-lowering syntax tree, little-endian u64 words. The 64-byte
+// header gives magic, version, sizes of three word streams (tokens,
+// declarations, nodes), sizes of two byte streams (source, decoded text)
+// and the last decimal literal ID. Streams follow in that order. Tokens
+// include EOF. Node zero is reserved. Decimal literals retain token IDs
+// and predecessor links until a later phase performs conversion.
+fn append(mut stream: vector, decl: u64[], count: u64, root: u64) {
+    // Each declaration is a word count and root ID followed by the raw
+    // declaration words from declarations.vel. Imports and signatures
+    // without bodies have root 0. Bit 63 marks a constant expression.
+    push(mut stream, count)
+    push(mut stream, root)
+    for i in 0..count { push(mut stream, decl[i]) }
+}
+
+fn word(mut out: u8[], index: u64, value: u64) {
+    for i in 0..8 { out[index*8+i] = (value >> (8*i)) & 255 }
+}
+
+fn save(path: string, tokens: u64[], decl: vector, nodes: u64[], source: u8[],
+        decoded: u8[], decimal: u64) {
+    size = 8 + tokens.len + decl.len + nodes.len
+    out = heap(8 * size + source.len + decoded.len)
+    word(mut out, 0, 0x45455254414c4556) // VELATREE
+    word(mut out, 1, 1)
+    word(mut out, 2, tokens.len)
+    word(mut out, 3, decl.len)
+    word(mut out, 4, nodes.len)
+    word(mut out, 5, source.len)
+    word(mut out, 6, decoded.len)
+    word(mut out, 7, decimal)
+    for i in 0..tokens.len { word(mut out, 8 + i, tokens[i]) }
+    for i in 0..decl.len { word(mut out, 8 + tokens.len + i, decl[i]) }
+    for i in 0..nodes.len { word(mut out, 8 + tokens.len + decl.len + i, nodes[i]) }
+    for i in 0..source.len { out[8*size+i] = source[i] }
+    for i in 0..decoded.len { out[8*size+source.len+i] = decoded[i] }
+    result = writeBlob(path, freeze(out))
+    if !result.ok { fail(result.error) }
+}

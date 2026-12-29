@@ -219,9 +219,14 @@
 </tbody>
 </table></div>
 <p>Use trusted URLs. The client can reach local services. It checks local host entries first. DNS queries use IPv4 resolvers and try AAAA after an A response with no address. It rejects credentials in URLs and verifies HTTPS certificates and hostnames.</p>
-<p>Outbound HTTPS and WSS use TLS 1.3 with X25519. The client can answer
-a cookie-only HelloRetryRequest on TCP. It requires the requested HTTP
+<p>Outbound HTTPS and WSS negotiate TLS 1.3 or 1.2 on the same TCP connection.
+The client offers X25519, P-256 and P-384. For TLS 1.3 it sends X25519 first
+and accepts one HelloRetryRequest for a cookie, a different offered group
+or both. TLS 1.2 requires extended master secret and secure negotiation.
+The client checks the certificate path, hostname and handshake signatures
+for both versions. It requires the requested HTTP
 version and reports a negotiation failure if the peer cannot provide it.</p>
+<p>TLS 1.3 over TCP supports AES-128-GCM and ChaCha20-Poly1305. A direct HTTPS session can opt in to <a href="./concurrent.html#tls-resumption">single-use ticket resumption</a>. Full authentication is required at least once every 60 seconds. TCP early data stays disabled.</p>
 <p>HTTPS uses peer-supplied intermediates and a system CA bundle. Set <code>http.defaultTrust(path)?</code> or <code>http.trust(q.options, path)?</code> to use your own CA bundle or exact leaf. Call <code>http.defaultTrust("")?</code> to disable implicit trust and <code>http.systemTrust()?</code> to reload system roots.</p>
 <p>Vela reads regular files such as <code>/etc/ssl/certs/ca-certificates.crt</code> or <code>/etc/ssl/cert.pem</code>. Vela reads files on macOS and leaves the Keychain untouched. Vela verifies Ed25519, P-256, P-384 and 2048–4096-bit RSA keys. A chain may contain up to eight intermediate CAs. Vela applies DNS, IP and URI host constraints along the path and rejects unsupported constraints or unknown critical extensions.</p>
 <p>With <code>kind = &quot;json&quot;</code>, Vela validates the complete document before sending it.</p>
@@ -295,7 +300,7 @@ queueing work. Each job retains its original settings.</p>
 <tr>
 <td><code>timeoutMs</code></td>
 <td>1–3,600,000 ms</td>
-<td>Total time from submission through all attempts, including delays between calls that advance the pool.</td>
+<td>Total time from submission through all attempts, including delays between calls that advance the pool. The next poll or wait expires overdue queued requests and unfinished downloads. A terminal upload failure releases open files and replay buffers. Consume the result or cancel the request to release its handle.</td>
 </tr>
 <tr>
 <td><code>redirects</code></td>

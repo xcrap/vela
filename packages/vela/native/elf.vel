@@ -1,0 +1,89 @@
+// AArch64 ELF64 static PIE. Page separation works for 4K, 16K and 64K
+// kernels. No dynamic linker, writable code, executable stack or fixups.
+import layout
+
+fn align(value: u64) -> u64 { return (value + 65535) & ~65535 }
+
+fn program(mut out: u8[], i: u64, kind: u64, flags: u64, addr: u64, size: u64, mem: u64, alignment: u64) {
+    p = 64 + i * 56
+    layout.put(mut out, p, 4, kind)
+    layout.put(mut out, p + 4, 4, flags)
+    layout.put(mut out, p + 8, 8, addr)
+    layout.put(mut out, p + 16, 8, addr)
+    layout.put(mut out, p + 24, 8, addr)
+    layout.put(mut out, p + 32, 8, size)
+    layout.put(mut out, p + 40, 8, mem)
+    layout.put(mut out, p + 48, 8, alignment)
+}
+
+fn section(mut out: u8[], p: u64, name: u64, kind: u64, flags: u64, at: u64, size: u64, alignment: u64) {
+    layout.put(mut out, p, 4, name)
+    layout.put(mut out, p + 4, 4, kind)
+    layout.put(mut out, p + 8, 8, flags)
+    if flags != 0 { layout.put(mut out, p + 16, 8, at) }
+    layout.put(mut out, p + 24, 8, at)
+    layout.put(mut out, p + 32, 8, size)
+    layout.put(mut out, p + 48, 8, alignment)
+}
+
+fn stringAt(mut out: u8[], pos: u64, value: string) -> u64 {
+    for i in 0..value.len { out[pos + i] = value[i] }
+    return pos + value.len + 1
+}
+
+fn allocate(symbols: dict, sizes: u64[], mut bases: u64[]) -> u8[] {
+    bases[1] = align(sizes[0])
+    bases[2] = align(bases[1] + sizes[1])
+    offset = bases[2] + 8 + 6 * 64
+    strings = offset + (symbols.len + 1) * 24
+    total = strings + 37
+    for i in 0..symbols.len {
+        name = keyAt(symbols, i)
+        total = total + name.len + 1
+    }
+    out = heap(total)
+    if !hasKey(symbols, "_start") || symbols["_start"] >= sizes[0] { fail("missing text entry _start") }
+    layout.put(mut out, 0, 8, 0x010102464c457f)
+    layout.put(mut out, 16, 2, 3)
+    layout.put(mut out, 18, 2, 183)
+    layout.put(mut out, 20, 4, 1)
+    layout.put(mut out, 24, 8, symbols["_start"])
+    layout.put(mut out, 32, 8, 64)
+    layout.put(mut out, 40, 8, bases[2] + 8)
+    layout.put(mut out, 52, 2, 64)
+    layout.put(mut out, 54, 2, 56)
+    layout.put(mut out, 56, 2, 4)
+    layout.put(mut out, 58, 2, 64)
+    layout.put(mut out, 60, 2, 6)
+    layout.put(mut out, 62, 2, 5)
+    program(mut out, 0, 1, 5, 0, sizes[0], sizes[0], 65536)
+    program(mut out, 1, 1, 4, bases[1], sizes[1], sizes[1], 65536)
+    program(mut out, 2, 1, 6, bases[2], 0, sizes[2], 65536)
+    program(mut out, 3, 0x6474e551, 6, 0, 0, 0, 16)
+    table = bases[2] + 8
+    pos = strings + 1
+    section(mut out, table + 64, pos - strings, 1, 6, 320, sizes[0] - 320, 64)
+    pos = stringAt(mut out, pos, ".text")
+    section(mut out, table + 128, pos - strings, 1, 2, bases[1], sizes[1], 8)
+    pos = stringAt(mut out, pos, ".rodata")
+    section(mut out, table + 192, pos - strings, 8, 3, bases[2], sizes[2], 8)
+    pos = stringAt(mut out, pos, ".bss")
+    section(mut out, table + 256, pos - strings, 2, 0, offset, strings - offset, 8)
+    layout.put(mut out, table + 296, 4, 5)
+    layout.put(mut out, table + 300, 4, 1)
+    layout.put(mut out, table + 312, 8, 24)
+    pos = stringAt(mut out, pos, ".symtab")
+    section(mut out, table + 320, pos - strings, 3, 0, strings, total - strings, 1)
+    pos = stringAt(mut out, pos, ".strtab")
+    for i in 0..symbols.len {
+        value = valueAt(symbols, i)
+        area = value >> 32
+        p = offset + (i + 1) * 24
+        layout.put(mut out, p, 4, pos - strings)
+        out[p + 4] = 16
+        out[p + 6] = area + 1
+        layout.put(mut out, p + 8, 8, bases[area] + (value & 0xffffffff))
+        pos = stringAt(mut out, pos, keyAt(symbols, i))
+    }
+    return move out
+}

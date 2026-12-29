@@ -1,34 +1,47 @@
 // Hosted programs using only managed values and descriptor operations can
 // share the standalone ARM64 helpers. Leave other language services, native
 // links and separately callable assembly on their ordinary runtime path.
-use crate::ir::{Function, Inst};
+use crate::ir::{Function, Inst, Val};
+mod maps;
+mod json;
+mod services;
+mod sockets;
 
-#[cfg(not(vela_bootstrap))]
-pub fn supported(functions: &[Function]) -> bool {
-    let mut needs_values = false;
-    let mut http = false;
-    for f in functions {
-        let name = f.name.strip_prefix("vx_user.").unwrap_or(&f.name);
-        if name.starts_with("http.") {
-            http = true;
-            break;
-        }
+// Prefer the already lowered standard module whenever it is imported.
+pub fn portable_json(functions: &mut [Function]) {
+    json::redirect(functions, |name| crate::runtime::symbol(&format!("json.{name}")));
+}
+
+pub fn supported(functions: &[Function], linux: bool) -> bool {
+    // The staged Vela planner recognizes the original HTTP subset.
+    // Additional hosted services need the target-specific check below.
+    #[cfg(vela_bootstrap)]
+    if http_subset(functions) {
+        return true;
     }
+    unsupported(functions, linux).is_none()
+}
+
+pub fn unsupported(functions: &[Function], linux: bool) -> Option<&str> {
+    // Eligibility depends on the reachable services and target ABI.
     for op in functions.iter().flat_map(|f| &f.code) {
-        if matches!(op, Inst::Push(..)) {
-            needs_values = true;
-        }
         let (Inst::Call(_, name, _) | Inst::Invoke(_, name, _)) = op else {
             continue;
         };
         match name.as_str() {
-            n if n.starts_with("vx_host_os") => needs_values = true,
+            n if linux && sockets::supported(n) => {}
+            "vx_home" | "vx_files" | "vx_files_under" | "vx_sort_strings" | "vx_net_now"
+            | "vx_net_worker_id"
+            | "vx_rows_new" | "vx_rows_swap" | "vx_rows_free" if linux => {}
+            n if n.starts_with("vx_host_os") => {}
             "vx_retain"
             | "vx_release"
             | "vx_contains"
             | "vx_equal"
             | "vx_concat"
             | "vx_text"
+            | "vx_i64_text"
+            | "vx_f64_text"
             | "vx_append_num"
             | "vx_format_into"
             | "vx_sum_words"
@@ -58,20 +71,61 @@ pub fn supported(functions: &[Function]) -> bool {
             | "vx_strings_free"
             | "vx_strings_clone"
             | "vx_strings_join"
-            | "vx_strings_join_into"
-            | "vx_hex_encode"
-            | "vx_hex_decode"
-            | "vx_scan_integer"
-            | "vx_scan_utf8" => needs_values = true,
-            n if n.starts_with("vx_") && !n.starts_with("vx_user.") => return false,
+            | "vx_strings_join_into" => {}
+            n if crate::freestanding::helper(n).is_some() || maps::supported(n) || json::helper(n).is_some() => {}
+            n if n.starts_with("vx_") && !n.starts_with("vx_user.") => return Some(n),
             _ => {}
         }
     }
-    http && needs_values
+    None
+}
+
+// Expand the private map ABI and route both forms of numeric output
+// through the same formatter. Each temporary owns one reference.
+pub fn prepare(functions: &mut Vec<Function>) -> Result<(), String> {
+    json::direct(functions)?;
+    sockets::add(functions)?;
+    services::add(functions)?;
+    for f in functions {
+        if !f.code.iter().any(|op| matches!(op, Inst::Print(_, false) | Inst::PrintNumber(..)
+            | Inst::Call(_, _, _))) {
+            continue;
+        }
+        let mut code = Vec::with_capacity(f.code.len());
+        for mut op in f.code.drain(..) {
+            let (value, formatter) = match op {
+                Inst::Call(dst, ref name, ref args) if maps::supported(name) => {
+                    maps::emit(&mut code, &mut f.regs, dst, name, args);
+                    continue;
+                }
+                Inst::Print(v, false) | Inst::PrintNumber(v, "%llu\n") => (v, "vx_text"),
+                Inst::PrintNumber(v, "%lld\n") => (v, "vx_managed_signed"),
+                Inst::PrintNumber(v, "%.17g\n") => (v, "vx_managed_float"),
+                _ => {
+                    if let Inst::Call(_, name, _) = &mut op {
+                        match name.as_str() {
+                            "vx_i64_text" => *name = "vx_managed_signed".into(),
+                            "vx_f64_text" => *name = "vx_managed_float".into(),
+                            _ => {}
+                        }
+                    }
+                    code.push(op);
+                    continue;
+                }
+            };
+            let text = f.regs;
+            f.regs += 1;
+            code.push(Inst::Call(Some(text), formatter.into(), vec![value]));
+            code.push(Inst::Call(None, "puts".into(), vec![Val::Reg(text)]));
+            code.push(Inst::Call(None, "vx_release".into(), vec![Val::Reg(text)]));
+        }
+        f.code = code;
+    }
+    Ok(())
 }
 
 #[cfg(vela_bootstrap)]
-pub fn supported(functions: &[Function]) -> bool {
+fn http_subset(functions: &[Function]) -> bool {
     fn observe(state: u64, event: u8, name: &str) -> u64 {
         extern "C" {
             #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_managed")]
@@ -108,13 +162,13 @@ const SHARED: &str = concat!(
 
 pub fn append(text: &mut String, linux: bool) -> Result<(), String> {
     if linux {
-        // This is the hosted ABI. Keep the system's startup, allocator and
-        // C library, but no C translation unit or HTTP-specific archive.
+        text.push_str(include_str!("managed_linux.s"));
+        text.push_str(include_str!("managed/sockets.s"));
         let code = format!(
             "{}\n{}\n{}",
-            include_str!("managed_linux.s"),
+            include_str!("freestanding/memory.s"),
             SHARED,
-            include_str!("freestanding/files.s").replace("entry _puts", "entry _vx_line")
+            include_str!("freestanding/files.s")
         );
         text.push_str(&crate::linux::assembly(&code, &[])?);
     } else {

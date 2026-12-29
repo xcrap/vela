@@ -74,6 +74,11 @@ impl Asm<'_> {
     // compare() reads a register operand first, into x0 when it has no
     // integer home, and the other one into x1. Neither is written again.
     pub(super) fn guard_site(&mut self, op: Op, a: Val, b: Val, fault: Fault) -> usize {
+        // A runtime helper has no source expression to describe. Preserve
+        // the short runtime diagnostic even for its internal index checks.
+        if fault.pos == Fault::NOWHERE {
+            return self.plain_site(fault);
+        }
         let form = form(op, fault.why);
         if form == Form::Plain {
             return self.faults.add(fault, form, [0; 2]);

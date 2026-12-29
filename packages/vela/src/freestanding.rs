@@ -3,6 +3,7 @@
 mod abi;
 mod runtime;
 mod managed;
+pub use managed::helper;
 
 use crate::ast::{self, Func, Ty};
 use crate::ir::{Function, Inst};
@@ -34,12 +35,12 @@ pub fn portable_json(functions: &mut [Function]) {
 
 // Lower only the helpers referenced by reachable code, in isolation from the
 // user's functions. A Vela slice is the (base, count) pair these calls expect.
-pub fn add_memory(functions: &mut Vec<Function>, standalone: bool) -> Result<(), String> {
+pub fn add_memory(functions: &mut Vec<Function>, standalone: bool, zero: bool) -> Result<(), String> {
     managed::add_managed(functions)?;
     let mut needed = std::collections::BTreeMap::new();
     for inst in functions.iter().flat_map(|f| &f.code) {
         match inst {
-            Inst::Zero(..) if standalone => {
+            Inst::Zero(..) if zero => {
                 needed.insert("zeroBytes", ("bzero", None));
             }
             Inst::Call(_, symbol, _) => {
@@ -105,36 +106,5 @@ pub fn add_memory(functions: &mut Vec<Function>, standalone: bool) -> Result<(),
 pub fn linker(source: &Path, dir: &Path) -> Result<Command, String> {
     let kernel = dir.join("entry.s");
     fs::write(&kernel, runtime::assembly()).map_err(|e| e.to_string())?;
-    let native = cfg!(all(target_os = "linux", target_arch = "aarch64"));
-    let mut link = Command::new(if native { "ld" } else { "ld.lld" });
-    link.args([
-        "-static",
-        "--no-undefined",
-        "--gc-sections",
-        "-z",
-        "noexecstack",
-        "-e",
-        "_start",
-    ]);
-    for input in [source, &kernel] {
-        let object = input.with_extension("o");
-        let mut assembler = if native {
-            Command::new("as")
-        } else {
-            let mut clang = Command::new("clang");
-            clang.args(["--target=aarch64-linux-gnu", "-c"]);
-            clang
-        };
-        let status = assembler
-            .arg(input)
-            .arg("-o")
-            .arg(&object)
-            .status()
-            .map_err(|e| format!("cannot run Linux ARM64 assembler: {e}"))?;
-        if !status.success() {
-            return Err(format!("cannot assemble {}", input.display()));
-        }
-        link.arg(object);
-    }
-    Ok(link)
+    crate::linux::linker(&[source, &kernel], false)
 }

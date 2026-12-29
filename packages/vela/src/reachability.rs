@@ -45,6 +45,23 @@ fn mark(functions: &[Function], ids: &HashMap<&str, usize>, roots: Roots) -> Vec
             pending.push(i);
         }
     }
+    walk(functions, ids, pending)
+}
+
+// Private runtime helpers are lowered in isolation. Their roots are the
+// service names used by this program, independent of the public policies
+// shared by the seed and the staged Vela planner.
+pub fn retain_services(functions: &mut Vec<Function>, root: impl Fn(&str) -> bool) {
+    let ids = functions.iter().enumerate().map(|(i, f)| (f.name.as_str(), i)).collect();
+    let pending = functions.iter().enumerate().filter_map(|(i, f)| {
+        let name = f.name.strip_prefix("vx_user.").unwrap_or(&f.name);
+        root(name).then_some(i)
+    }).collect();
+    let mut flags = walk(functions, &ids, pending).into_iter();
+    functions.retain(|_| flags.next().unwrap() != 0);
+}
+
+fn walk(functions: &[Function], ids: &HashMap<&str, usize>, mut pending: Vec<usize>) -> Vec<u8> {
     let mut keep = vec![0; functions.len()];
     while let Some(i) = pending.pop() {
         if keep[i] == 0 {

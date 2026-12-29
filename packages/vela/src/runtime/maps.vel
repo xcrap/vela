@@ -1,0 +1,82 @@
+// The compiler lends five distinct vector headers for the lifetime of a
+// single operation. Only one key vector is populated. Each occupied slot
+// stores one plus an insertion index, leaving zero available for misses.
+// The low byte selects get, has, set, add, intern or reset. Bit 8 selects wordMap.
+fn mapAction(mut names: stringVector, mut keys: vector, mut values: vector,
+             mut hashes: vector, mut slots: vector, name: string, key: u64,
+             change: u64, mode: u64) -> u64 {
+    words = mode >= 256
+    action = mode & 255
+    // JSON projections retain selected names. Full indexes release their
+    // keys even on a failed parse, without invalidating retained keyAt values.
+    if action == 'r' {
+        if key == 0 {
+            clear(mut names)
+            clear(mut hashes)
+            clear(mut slots)
+            clear(mut values)
+        } else {
+            for i in 0..values.len { values[i] = 0 }
+        }
+        return 0
+    }
+    hash = key
+    if !words {
+        hash = 0x9e3779b97f4a7c15 ^ name.len
+        for b in name {
+            hash = (hash ^ b) * 0xa0761d6478bd642f
+            hash = hash ^ (hash >> 29)
+        }
+    }
+    hash = (hash ^ (hash >> 31)) * 0xe7037ed1a0b428db
+    hash = hash ^ (hash >> 32)
+    if slots.len > 0 {
+        mask = slots.len - 1
+        at = hash & mask
+        while slots[at] != 0 {
+            index = slots[at] - 1
+            if hashes[index] == hash &&
+                ((words && keys[index] == key) || (!words && names[index] == name)) {
+                if action == 'h' { return 1 }
+                if action == 'i' { return index }
+                if action == 's' { values[index] = change }
+                if action == 'a' { values[index] = values[index] + change }
+                return values[index]
+            }
+            at = (at + 1) & mask
+        }
+    }
+    if action == 'g' || action == 'h' { return 0 }
+
+    // Keep at least one quarter of the probe table empty. Growing the
+    // table never changes a key's index or gives it a new owner.
+    if values.len >= slots.len - slots.len / 4 {
+        capacity = slots.len * 2
+        if capacity == 0 { capacity = 16 }
+        clear(mut slots)
+        for i in 0..capacity { push(mut slots, 0) }
+        mask = capacity - 1
+        for i in 0..hashes.len {
+            at = hashes[i] & mask
+            while slots[at] != 0 { at = (at + 1) & mask }
+            slots[at] = i + 1
+        }
+    }
+    mask = slots.len - 1
+    at = hash & mask
+    while slots[at] != 0 { at = (at + 1) & mask }
+    index = values.len
+    if words { push(mut keys, key) }
+    else {
+        // A formatted key can borrow a temporary stack slot. The slice
+        // copies even that case before this call returns to the owner.
+        owned = slice(name, 0, name.len)
+        if !owned.ok { fail(owned.error) }
+        push(mut names, owned.value)
+    }
+    push(mut hashes, hash)
+    push(mut values, change)
+    slots[at] = index + 1
+    if action == 'i' { return index }
+    return change
+}

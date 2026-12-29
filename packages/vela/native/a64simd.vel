@@ -1,0 +1,185 @@
+import a64args
+
+// AArch64 SIMD and floating point forms emitted by the optimizer and runtime.
+// A vector's kind carries the Q bit and the log2 of its element size.
+fn q(kind: u64) -> u64 { return (kind & 4) << 28 }
+fn size(kind: u64) -> u64 { return (kind & 3) << 22 }
+
+fn structure(op: string, line: string, first: u64) -> u64 {
+    if op.len != 3 || op[2] - '2' > 2 { return ~0 }
+    count = op[2] - '0'
+    bits = 0x4c000c00 | ((4 - count) << 14)
+    if op[0] == 'l' && op[1] == 'd' { bits = bits | 0x400000 }
+    else if op[0] != 's' || op[1] != 't' { return ~0 }
+    d = a64args.read(line, a64args.spaces(line, first + 1))
+    if d.kind != 0x107 { return ~0 }
+    pos = d.end
+    for i in 1..count {
+        v = a64args.after(line, pos)
+        if v.kind != d.kind || v.value != ((d.value + i) & 31) { return ~0 }
+        pos = v.end
+    }
+    end = a64args.spaces(line, pos)
+    if end >= line.len || line[end] != '}' { return ~0 }
+    mem = a64args.next(line, end + 1)
+    if mem >= line.len || line[mem] != '[' { return ~0 }
+    rn = a64args.read(line, mem + 1)
+    if !a64args.address(rn.kind) || rn.end >= line.len || line[rn.end] != ']' { return ~0 }
+    if rn.end + 1 != line.len {
+        post = a64args.after(line, rn.end + 1)
+        if post.kind != '#' || post.value != count * 16 || post.end != line.len { return ~0 }
+        bits = bits | 0x9f0000
+    }
+    return bits | (rn.value << 5) | d.value
+}
+
+fn table(line: string, d: a64args.Arg) -> u64 {
+    start = a64args.next(line, d.end)
+    if start >= line.len || line[start] != '{' || d.kind != 0x104 { return ~0 }
+    n = a64args.read(line, start + 1)
+    if n.kind != d.kind || n.end >= line.len || line[n.end] != '}' { return ~0 }
+    m = a64args.after(line, n.end + 1)
+    if m.kind != d.kind || m.end != line.len { return ~0 }
+    return 0x4e000000 | (m.value << 16) | (n.value << 5) | d.value
+}
+
+fn unary(op: string, d: a64args.Arg, n: a64args.Arg) -> u64 {
+    regs = (n.value << 5) | d.value
+    if op == "fmov" {
+        if d.kind == 'x' && n.kind == 'd' { return 0x9e660000 | regs }
+        if d.kind == 'd' && n.kind == 'x' { return 0x9e670000 | regs }
+        if d.kind == 'w' && n.kind == 's' { return 0x1e260000 | regs }
+        if d.kind == 'd' && n.kind == 'd' { return 0x1e604000 | regs }
+    }
+    if d.kind == 'x' && n.kind == 'd' {
+        if op == "fcvtzs" { return 0x9e780000 | regs }
+        if op == "fcvtzu" { return 0x9e790000 | regs }
+    }
+    if d.kind == 'd' && n.kind == 'x' {
+        if op == "scvtf" { return 0x9e620000 | regs }
+        if op == "ucvtf" { return 0x9e630000 | regs }
+    }
+    if d.kind == 'd' && n.kind == 'd' {
+        if op == "fsqrt" { return 0x1e61c000 | regs }
+        if op == "fcmp" { return 0x1e602000 | (n.value << 16) | (d.value << 5) }
+    }
+    if d.kind == 'd' && n.kind == 0x107 {
+        if op == "addp" { return 0x5ef1b800 | regs }
+        if op == "faddp" { return 0x7e70d800 | regs }
+    }
+    if op == "umov" || op == "mov" {
+        if n.kind >= 0x200 && n.kind < 0x208 {
+            lane = 1 + ((n.kind & 4) >> 1)
+            code = 0x0e003c00 | (lane << (16 + (n.kind & 3))) | regs
+            if (n.kind & 3) == 3 && d.kind == 'x' { return code | 0x40000000 }
+            if (n.kind & 3) != 3 && d.kind == 'w' { return code }
+        }
+        if d.kind == 0x104 && d.kind == n.kind { return 0x4ea01c00 | regs | (n.value << 16) }
+    }
+    if n.kind >= 0x100 && n.kind < 0x108 {
+        bits = q(n.kind) | size(n.kind) | regs
+        if op == "addv" { return 0x0e31b800 | bits }
+        if op == "umaxv" { return 0x2e30a800 | bits }
+        if op == "uminv" { return 0x2e31a800 | bits }
+        if op == "uaddlv" { return 0x2e303800 | bits }
+        if op == "uaddlp" { return 0x2e202800 | bits }
+        if op == "uadalp" { return 0x2e206800 | bits }
+    }
+    if d.kind < 0x100 || d.kind >= 0x108 { return ~0 }
+    bits = q(d.kind) | regs
+    element = d.kind & 3
+    if op == "dup" {
+        bits = bits | (1 << (16 + element))
+        if n.kind == 0x200 + element { return 0x0e000400 | bits }
+        if (element == 3 && n.kind == 'x') || (element < 3 && n.kind == 'w') { return 0x0e000c00 | bits }
+    }
+    if op == "movi" && n.kind == '#' && n.value < 256 {
+        code = 0x0f000400 | q(d.kind) | d.value | ((n.value & 31) << 5) | ((n.value & 224) << 11)
+        if element == 0 { return code | 0xe000 }
+        if element == 1 { return code | 0x8000 }
+        if element == 2 { return code }
+        if n.value == 0 { return code | 0x2000e000 }
+    }
+    if op == "xtn" && n.kind == d.kind + 5 { return 0x0e212800 | bits | size(d.kind) }
+    if n.kind != d.kind { return ~0 }
+    if op == "cnt" { return 0x0e205800 | bits }
+    if op == "not" { return 0x2e205800 | bits }
+    if op == "rev16" { return 0x0e201800 | bits }
+    if op == "abs" { return 0x0e20b800 | bits | size(d.kind) }
+    if op == "neg" { return 0x2e20b800 | bits | size(d.kind) }
+    if op == "fsqrt" { return 0x6ee1f800 | regs }
+    return ~0
+}
+
+fn compute(op: string, line: string, d: a64args.Arg, n: a64args.Arg) -> u64 {
+    if n.end == line.len { return unary(op, d, n) }
+    m = a64args.after(line, n.end)
+    if m.kind == 0 { return ~0 }
+    regs = d.value | (n.value << 5)
+    if m.kind == '#' {
+        if n.kind != d.kind || d.kind < 0x100 || d.kind >= 0x108 || m.end != line.len { return ~0 }
+        if op == "ushr" {
+            width = 8 << (d.kind & 3)
+            if m.value == 0 || m.value > width { return ~0 }
+            return 0x2f000400 | q(d.kind) | ((2 * width - m.value) << 16) | regs
+        }
+        if m.value != 0 { return ~0 }
+        if op == "cmlt" { return 0x0e20a800 | q(d.kind) | size(d.kind) | regs }
+        if op == "cmge" { return 0x2e208800 | q(d.kind) | size(d.kind) | regs }
+        return ~0
+    }
+    regs = regs | (m.value << 16)
+    if m.end != line.len {
+        a = a64args.after(line, m.end)
+        if a.end != line.len { return ~0 }
+        if op == "fmadd" && a.kind == 'd' && d.kind == 'd' && n.kind == 'd' && m.kind == 'd' {
+            return 0x1f400000 | regs | (a.value << 10)
+        }
+        if op == "ext" && a.kind == '#' && a.value < 16 && d.kind == 0x104 && d.kind == n.kind && d.kind == m.kind {
+            return 0x6e000000 | regs | (a.value << 11)
+        }
+        return ~0
+    }
+    if op == "umull" && n.kind == m.kind && d.kind == n.kind + 5 { return 0x2e20c000 | size(n.kind) | regs }
+    if d.kind != n.kind { return ~0 }
+    if op == "fmul" && (m.kind == 0x203 || m.kind == 0x207) {
+        regs = regs | ((m.kind & 4) << 9)
+        if d.kind == 'd' { return 0x5fc09000 | regs }
+        if d.kind == 0x107 { return 0x4fc09000 | regs }
+    }
+    if d.kind != m.kind { return ~0 }
+    if d.kind == 'd' {
+        if op == "fmul" { return 0x1e600800 | regs }
+        if op == "fadd" { return 0x1e602800 | regs }
+        if op == "fsub" { return 0x1e603800 | regs }
+        if op == "fdiv" { return 0x1e601800 | regs }
+        return ~0
+    }
+    if d.kind == 0x107 {
+        if op == "fmul" { return 0x6e60dc00 | regs }
+        if op == "fadd" { return 0x4e60d400 | regs }
+        if op == "fsub" { return 0x4ee0d400 | regs }
+        if op == "faddp" { return 0x6e60d400 | regs }
+        if op == "fdiv" { return 0x6e60fc00 | regs }
+    }
+    if d.kind < 0x100 || d.kind >= 0x108 { return ~0 }
+    bits = q(d.kind) | regs
+    if op == "and" { return 0x0e201c00 | bits }
+    if op == "orr" { return 0x0ea01c00 | bits }
+    if op == "eor" { return 0x2e201c00 | bits }
+    if op == "bit" { return 0x2ea01c00 | bits }
+    bits = bits | size(d.kind)
+    if op == "add" { return 0x0e208400 | bits }
+    if op == "sub" { return 0x2e208400 | bits }
+    if op == "mul" { return 0x0e209c00 | bits }
+    if op == "mla" { return 0x0e209400 | bits }
+    if op == "mls" { return 0x2e209400 | bits }
+    if op == "cmeq" { return 0x2e208c00 | bits }
+    if op == "cmhs" { return 0x2e203c00 | bits }
+    if op == "cmhi" { return 0x2e203400 | bits }
+    if op == "cmgt" { return 0x0e203400 | bits }
+    if op == "zip1" { return 0x0e003800 | bits }
+    if op == "umin" { return 0x2e206c00 | bits }
+    if op == "uqsub" { return 0x2e202c00 | bits }
+    return ~0
+}

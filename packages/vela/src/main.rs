@@ -47,9 +47,11 @@ const HELP: &str = "vela 0.8.0-rc.6 · native compiler for ARM64 and Linux x86-6
 
   vela run   FILE [--native FILE.link] [-- ARGS...]  Compile, link and run in a temporary directory
   vela build FILE [--native FILE.link] [-o EXE]     Build a standalone executable (default FILE without .vel)
-  vela build FILE --target aarch64-linux-gnu [--sysroot DIR] [--native FILE.link] -o EXE   Cross-build for Linux ARM64 with Zig (experimental)
+  vela build FILE --no-foreign [-o EXE]   Require the standalone Linux runtime, rejecting foreign services
+  vela build FILE --target aarch64-linux-gnu [--sysroot DIR] [--native FILE.link] -o EXE   Build for Linux ARM64 (experimental)
   vela build FILE --target aarch64-linux-freestanding -o EXE   Link a static Linux ARM64 executable without libc
   vela build FILE --target wasm32-unknown-unknown -o FILE.wasm   Export a standalone WebAssembly library (experimental)
+  vela bootstrap-link        Rebuild and compare the Vela Linux assembler/linker twice
   vela bootstrap             Build and verify both Vela stages (use VELA_STAGE=1 or 2)
   vela rebuild               Rebuild the modules against a verified host without rustc
   vela asm   FILE [-o FILE.s]  Write assembly (stdout by default)
@@ -143,7 +145,17 @@ fn publish(path: &Path, data: &[u8], executable: bool) -> Result<(), String> {
 }
 
 fn driver() -> Result<u8, String> {
-    let args: Vec<_> = env::args().skip(1).collect();
+    let mut args: Vec<_> = env::args().skip(1).collect();
+    // A build policy shared by the independent seed and stage parsers.
+    // Accept it only immediately after the source, never in program args.
+    let strict = matches!(args.first().map(String::as_str), Some("build" | "run"))
+        && args.get(2).is_some_and(|s| s == "--no-foreign");
+    if strict {
+        args.remove(2);
+        if args.iter().skip(2).take_while(|s| s.as_str() != "--").any(|s| s == "--native" || s == "--sysroot") {
+            return Err("--no-foreign excludes --native and --sysroot".into());
+        }
+    }
     let cmd = args.first().map(String::as_str).unwrap_or("--help");
     match cmd {
         "--help" | "-h" | "help" => {
@@ -171,6 +183,14 @@ fn driver() -> Result<u8, String> {
         file, target, mut output, json, run_args, sysroot, native, needs_main,
         trusted, optimize, standalone, default_output,
     } = driver::parse(cmd, &args)?;
+    // Strict builds use the standalone ABI even when the reference host
+    // normally emits native Linux x86-64 programs.
+    let target = if strict && target == Target::LinuxX86 { Target::LinuxArm } else { target };
+    let x86 = target == Target::LinuxX86;
+    let linux = matches!(target, Target::LinuxArm | Target::LinuxX86 | Target::Freestanding);
+    if strict && !matches!(target, Target::LinuxArm | Target::Freestanding) {
+        return Err("--no-foreign requires a Linux ARM64 executable".into());
+    }
     let bare = target == Target::Freestanding;
     let freestanding_build = bare && needs_main;
     if cmd == "explain" {
@@ -181,13 +201,16 @@ fn driver() -> Result<u8, String> {
         if freestanding_build {
             freestanding::validate(&project.funcs)?;
         }
-        lower::lower(
+        let portable = standalone && !x86
+            && (linux || project.modules.iter().any(|m| m.path == "@std/http.vel"));
+        lower::with_runtime(
             &project.funcs,
             &project.records,
             &project.names,
             needs_main,
             trusted,
             optimize,
+            portable,
         )
     }) {
         Ok(x) => x,
@@ -216,7 +239,6 @@ fn driver() -> Result<u8, String> {
         }
         return Ok(0);
     }
-    let linux = matches!(target, Target::LinuxArm | Target::LinuxX86 | Target::Freestanding);
     if default_output {
         let path = Path::new(file);
         output = Some(if path.extension().is_some() {
@@ -281,18 +303,18 @@ fn driver() -> Result<u8, String> {
         println!("Built {}", inspect::text::clean(&dest.display().to_string(), usize::MAX));
         return Ok(0);
     }
-    let x86 = target == Target::LinuxX86;
     let bundled_http = project.modules.iter().any(|m| m.path == "@std/http.vel");
     let bundled_json = project.modules.iter().any(|m| m.path == "@std/json.vel");
-    // A hosted HTTP program can do without the C runtime if JSON also stays in
-    // Vela. When another service links that runtime anyway, its scanner is faster.
-    if !x86 && standalone && !bare && bundled_http && bundled_json {
+    // Resolve the managed JSON implementations before reachability pruning.
+    // Keep the original calls if a native service needs the C ABI.
+    let candidate = standalone && !x86 && !bare && (linux || bundled_http);
+    if candidate && bundled_json {
         // Copy only what either version can reach, not every bundled function.
         reachability::retain_used(&mut funcs, Roots::PortableJson);
         let mut portable = funcs.clone();
-        freestanding::portable_json(&mut portable);
+        managed::portable_json(&mut portable);
         reachability::retain_used(&mut portable, Roots::Main);
-        if managed::supported(&portable) {
+        if managed::supported(&portable, linux) {
             funcs = portable;
         }
     } else if standalone && bare && bundled_json {
@@ -306,9 +328,18 @@ fn driver() -> Result<u8, String> {
     } else if bundled_http {
         reachability::retain_used(&mut funcs, Roots::OutsideHttp);
     }
-    let managed = !x86 && !bare && standalone && managed::supported(&funcs);
+    let managed = candidate && managed::supported(&funcs, linux);
+    if strict && !bare && !managed {
+        let service = managed::unsupported(&funcs, linux).unwrap_or("unknown");
+        return Err(format!("--no-foreign excludes native runtime service '{service}'"));
+    }
+    let managed_linux = managed && linux;
+    let user_count = funcs.len();
+    if managed {
+        managed::prepare(&mut funcs)?;
+    }
     if managed || freestanding_build {
-        freestanding::add_memory(&mut funcs, bare)?;
+        freestanding::add_memory(&mut funcs, bare, bare || managed_linux)?;
     }
     let mut origins = origins::Origins::new(&project);
     let mut assembly = if x86 {
@@ -316,8 +347,10 @@ fn driver() -> Result<u8, String> {
     } else if bare {
         arm::generate_freestanding(&funcs, &mut origins.locate())?
     } else {
-        let text = arm::generate(&funcs, linux, &mut origins.locate())?;
-        if linux { linux::assembly(&text, &funcs)? } else { text }
+        let text = arm::generate(&funcs, linux, managed, &mut origins.locate())?;
+        // Only user definitions need the hosted namespace. Runtime helpers
+        // injected by add_memory use their reserved ABI names.
+        if linux { linux::assembly(&text, &funcs[..user_count])? } else { text }
     };
     if managed || (!x86 && !bare && funcs.iter().flat_map(|f| &f.code).any(|op| {
         matches!(op, ir::Inst::Call(_, name, _) | ir::Inst::Invoke(_, name, _)
@@ -350,10 +383,30 @@ fn driver() -> Result<u8, String> {
     let source = dir.0.join("program.s");
     let exe = dir.0.join("program");
     fs::write(&source, &assembly).map_err(|e| e.to_string())?;
+    // Only the standalone Linux ABI can use the Vela assembler. An explicit
+    // request must never silently select cc or the platform assembler.
+    let vela_linker = match env::var_os("VELA_LINKER") {
+        Some(path) if path == "system" => None,
+        Some(_) if !managed_linux => {
+            return Err("VELA_LINKER requires the managed Linux runtime".into());
+        }
+        Some(path) => Some(path),
+        None if managed_linux => env::var_os("VELA_INSTALLED_LINKER"),
+        None => None,
+    };
     let mut clang = if bare {
         freestanding::linker(&source, &dir.0)?
+    } else if managed_linux {
+        if let Some(path) = sysroot {
+            linux::sysroot_dir(path)?;
+        }
+        if let Some(path) = &vela_linker {
+            linux::vela_linker(Path::new(path), &source)?
+        } else {
+            linux::linker(&[&source], true)?
+        }
     } else if linux {
-        linux::compiler(&source, &funcs, sysroot, managed, x86)?
+        linux::compiler(&source, &funcs, sysroot, x86)?
     } else {
         let mut cmd = Command::new("/usr/bin/clang");
         cmd.arg("-arch").arg("arm64").arg(&source);
@@ -380,13 +433,27 @@ fn driver() -> Result<u8, String> {
         }
         return Err("assembly or linking failed".into());
     }
+    if vela_linker.is_some() {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("cannot prepare Vela ELF: {e}"))?;
+    }
     if let Some(dest) = output {
         publish(&dest, &fs::read(&exe).map_err(|e| e.to_string())?, true)?;
         println!("Built {}", inspect::text::clean(&dest.display().to_string(), usize::MAX));
         Ok(0)
     } else {
-        let status = Command::new(&exe)
-            .args(run_args)
+        let mut run = if linux && !x86 && cfg!(all(target_os = "linux", not(target_arch = "aarch64"))) {
+            let mut runner = Command::new("qemu-aarch64");
+            if !managed_linux && env::var_os("QEMU_LD_PREFIX").is_none() {
+                runner.args(["-L", "/usr/aarch64-linux-gnu"]);
+            }
+            runner.arg(&exe);
+            runner
+        } else {
+            Command::new(&exe)
+        };
+        let status = run.args(run_args)
             .status()
             .map_err(|e| e.to_string())?;
         Ok(status.code().unwrap_or(1) as u8)

@@ -356,12 +356,20 @@ fn signatures<'a>(program: &'a [Func], declarations: &'a [Record], names: &Names
     Ok((sigs, records))
 }
 pub fn lower(program: &[Func], declarations: &[Record], names: &Names, executable: bool, trusted: bool, optimize: bool) -> Res<Vec<Function>> {
+    with_runtime(program, declarations, names, executable, trusted, optimize, false)
+}
+
+pub fn with_runtime(program: &[Func], declarations: &[Record], names: &Names, executable: bool, trusted: bool, optimize: bool, portable: bool) -> Res<Vec<Function>> {
     let (sigs, records) = signatures(program, declarations, names, executable, trusted)?;
     let mut closures = Vec::new();
     let mut functions = program
         .iter()
         .filter(|f| !f.external)
-        .map(|f| Ctx::new(&sigs, &records, names, f.ret.clone(), f.name == "main", optimize).function(f, &mut closures))
+        .map(|f| {
+            let mut ctx = Ctx::new(&sigs, &records, names, f.ret.clone(), f.name == "main", optimize);
+            ctx.portable = portable;
+            ctx.function(f, &mut closures)
+        })
         .collect::<Res<Vec<_>>>()?;
     functions.extend(closures);
     if optimize {
@@ -380,6 +388,8 @@ struct Ctx<'a> {
     ret: Ty,
     entry: bool,
     optimize: bool,
+    // Keep a checked Vela loop when its fast path would need a C helper.
+    portable: bool,
     prefix: String,
     imports: std::rc::Rc<[String]>,
     vars: Scope,
@@ -415,6 +425,7 @@ impl<'a> Ctx<'a> {
             ret,
             entry,
             optimize,
+            portable: false,
             prefix: String::new(),
             imports: Default::default(),
             vars,

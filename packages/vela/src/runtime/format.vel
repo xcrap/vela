@@ -1,0 +1,136 @@
+// The same decimal results for text() and print() without variadic calls.
+import scan
+
+fn signedText(value: i64) -> string {
+    if value < 0 { return "-" + text(0 - u64(value)) }
+    return text(u64(value))
+}
+
+// Match the hosted %.17g conversion, including round-to-nearest-even.
+// Represent the input exactly as an integer times a decimal power.
+fn floatText(value: f64) -> string {
+    bits = floatBits(value)
+    sign = ""
+    if bits >> 63 != 0 { sign = "-" }
+    exponent = (bits >> 52) & 2047
+    mantissa = bits & 0x000fffffffffffff
+    if exponent == 2047 {
+        if mantissa == 0 { return sign + "inf" }
+        return sign + "nan"
+    }
+    if exponent == 0 {
+        if mantissa == 0 { return sign + "0" }
+        exponent = 1
+    } else { mantissa = mantissa | (1 << 52) }
+
+    // At most (2^53 - 1) * 5^1074, under 10^768. Multiplying 12
+    // powers at a time keeps the carry smaller than the base, 10^9.
+    limbs = array(86)
+    limbs[0] = mantissa % 1_000_000_000
+    used = 1
+    if mantissa >= 1_000_000_000 {
+        limbs[1] = mantissa / 1_000_000_000
+        used = 2
+    }
+    scale = 0
+    factor = 2
+    remaining = exponent - 1075
+    if exponent < 1075 {
+        scale = 1075 - exponent
+        remaining = scale
+        factor = 5
+    }
+    while remaining != 0 {
+        power = 1
+        for i in 0..12 {
+            if remaining == 0 { break }
+            power = power * factor
+            remaining = remaining - 1
+        }
+        carry = 0
+        for i in 0..used {
+            product = limbs[i] * power + carry
+            limbs[i] = product % 1_000_000_000
+            carry = product / 1_000_000_000
+        }
+        if carry != 0 {
+            limbs[used] = carry
+            used = used + 1
+        }
+    }
+    // Most significant digit first. Keep 17 digits and one guard digit.
+    digits = bytes(18)
+    count = 0
+    sticky = false
+    while used > 0 {
+        used = used - 1
+        chunk = limbs[used]
+        divisor = 100_000_000
+        while divisor > 0 {
+            digit = chunk / divisor
+            if digit != 0 || count != 0 {
+                if count < digits.len { digits[count] = digit }
+                else if digit != 0 { sticky = true }
+                count = count + 1
+            }
+            chunk = chunk % divisor
+            divisor = divisor / 10
+        }
+    }
+    decimal = i64(count) - i64(scale) - 1
+    if digits[17] > 5 || (digits[17] == 5 && (sticky || digits[16] % 2 == 1)) {
+        pos = 17
+        while pos > 0 && digits[pos - 1] == 9 {
+            digits[pos - 1] = 0
+            pos = pos - 1
+        }
+        if pos == 0 {
+            digits[0] = 1
+            decimal = decimal + 1
+        } else { digits[pos - 1] = digits[pos - 1] + 1 }
+    }
+    n = 17
+    while n > 1 && digits[n - 1] == 0 { n = n - 1 }
+    // Select fixed or scientific notation after rounding.
+    suffix = ""
+    point = decimal + 1
+    if decimal < -4 || decimal >= 17 {
+        point = i64(1)
+        suffix = "e+"
+        magnitude = u64(decimal)
+        if decimal < 0 {
+            suffix = "e-"
+            magnitude = 0 - magnitude
+        }
+        if magnitude < 10 { suffix = suffix + "0" }
+        suffix = suffix + text(magnitude)
+    }
+    output = bytes(24)
+    at = 0
+    if point <= 0 {
+        output[0] = '0'
+        output[1] = '.'
+        at = 2
+        while point < 0 {
+            output[at] = '0'
+            at = at + 1
+            point = point + 1
+        }
+    }
+    for i in 0..n {
+        if i != 0 && i64(i) == point {
+            output[at] = '.'
+            at = at + 1
+        }
+        output[at] = '0' + digits[i]
+        at = at + 1
+    }
+    while i64(n) < point {
+        output[at] = '0'
+        at = at + 1
+        n = n + 1
+    }
+    result = scan.asText(view(output, 0, at))
+    if !result.ok { fail(result.error) }
+    return sign + result.value + suffix
+}

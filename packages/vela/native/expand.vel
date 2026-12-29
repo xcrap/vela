@@ -1,0 +1,158 @@
+// Read the subset of GNU assembly used by the Linux runtime. Expand the
+// runtime's positional macros before assigning addresses to local labels.
+fn part(s: string, a: u64, b: u64) -> string {
+    if a == 0 && b == s.len { return s }
+    item = slice(s, a, b)
+    if !item.ok { fail("invalid assembly text") }
+    return item.value
+}
+
+fn trim(s: string, a: u64, b: u64) -> string {
+    i = a
+    j = b
+    while i < j && s[i] <= 32 { i = i + 1 }
+    while j > i && s[j - 1] <= 32 { j = j - 1 }
+    return part(s, i, j)
+}
+
+fn token(s: string) -> u64 {
+    for i in 0..s.len {
+        if s[i] <= 32 { return i }
+    }
+    return s.len
+}
+
+fn starts(s: string, prefix: string) -> bool {
+    if s.len < prefix.len { return false }
+    for i in 0..prefix.len {
+        if s[i] != prefix[i] { return false }
+    }
+    return true
+}
+
+fn fields(s: string, mut values: stringVector) {
+    start = 0
+    quoted = false
+    for i in 0..s.len + 1 {
+        if i < s.len && s[i] == '"' { quoted = !quoted }
+        if i == s.len || (s[i] == ',' && !quoted) {
+            v = trim(s, start, i)
+            if v.len > 0 {
+                if v.len >= 2 && v[0] == '"' && v[v.len - 1] == '"' {
+                    v = part(v, 1, v.len - 1)
+                }
+                push(mut values, v)
+            }
+            start = i + 1
+        }
+    }
+}
+
+fn substitute(s: string, names: stringVector, values: stringVector) -> string {
+    result = ""
+    a = 0
+    for i in 0..s.len {
+        if s[i] != '\\' { continue }
+        end = i + 1
+        while end < s.len && s[end] >= 'a' && s[end] <= 'z' { end = end + 1 }
+        name = part(s, i + 1, end)
+        j = 0
+        while j < names.len && names[j] != name { j = j + 1 }
+        if j == names.len { fail("unknown macro argument " + name) }
+        result = result + part(s, a, i) + values[j]
+        a = end
+    }
+    if a == 0 { return s }
+    return result + part(s, a, s.len)
+}
+
+fn appendLine(line: string, macros: dict, body: stringVector, mut lines: stringVector, depth: u64) {
+    if depth > 8 || lines.len >= 4000000 { fail("assembly expansion limit") }
+    n = token(line)
+    if n == 0 { return }
+    if line[n - 1] == ':' {
+        push(mut lines, part(line, 0, n))
+        if n < line.len {
+            appendLine(trim(line, n, line.len), macros, body, mut lines, depth + 1)
+        }
+        return
+    }
+    if macros.len != 0 {
+        op = part(line, 0, n)
+        index = macros[op]
+        if index != 0 {
+            names = stringVector()
+            values = stringVector()
+            fields(body[index - 1], mut names)
+            fields(trim(line, n, line.len), mut values)
+            if names.len != values.len { fail("wrong macro arity " + line) }
+            for i in index..body.len {
+                if body[i] == ".endm" { return }
+                appendLine(substitute(body[i], names, values), macros, body, mut lines, depth + 1)
+            }
+            fail("unclosed assembly macro")
+        }
+    }
+    push(mut lines, line)
+}
+
+// Keep source offsets for unexpanded lines. A large HTTP build can have
+// hundreds of thousands of instructions, but only the small runtime tail
+// defines macros. Retain separate strings only for that tail.
+fn get(src: string, positions: vector, expanded: stringVector, index: u64) -> string {
+    if index >= positions.len { return expanded[index - positions.len] }
+    packed = positions[index]
+    return part(src, packed >> 32, packed & 0xffffffff)
+}
+
+fn read(src: string, mut positions: vector, mut lines: stringVector) {
+    if src.len > 0xffffffff { fail("assembly input too large") }
+    macros = dict()
+    body = stringVector()
+    defining = false
+    start = 0
+    while start < src.len {
+        i = start
+        quoted = false
+        while i < src.len && src[i] != '\n' {
+            if src[i] == '"' && (i == start || src[i - 1] != 92) { quoted = !quoted }
+            if !quoted && src[i] == '/' && i + 1 < src.len && src[i + 1] == '/' { break }
+            i = i + 1
+        }
+        a = start
+        b = i
+        while a < b && src[a] <= 32 { a = a + 1 }
+        while b > a && src[b - 1] <= 32 { b = b - 1 }
+        while i < src.len && src[i] != '\n' { i = i + 1 }
+        start = i + 1
+        if a == b { continue }
+        if macros.len == 0 && !(src[a] == '.' && b - a >= 7 && part(src, a, a + 7) == ".macro ") {
+            end = a
+            while end < b && src[end] > 32 { end = end + 1 }
+            if src[end - 1] == ':' && end < b {
+                push(mut positions, (a << 32) | end)
+                a = end
+                while a < b && src[a] <= 32 { a = a + 1 }
+            }
+            push(mut positions, (a << 32) | b)
+            if positions.len > 4000000 { fail("assembly line limit") }
+            continue
+        }
+        line = part(src, a, b)
+        if defining {
+            push(mut body, line)
+            if line == ".endm" { defining = false }
+        } else if starts(line, ".macro ") {
+            header = trim(line, 7, line.len)
+            n = token(header)
+            name = part(header, 0, n)
+            if macros[name] != 0 { fail("duplicate assembly macro " + name) }
+            push(mut body, trim(header, n, header.len))
+            macros[name] = body.len
+            defining = true
+        } else {
+            appendLine(line, macros, body, mut lines, 0)
+        }
+    }
+    if defining { fail("missing .endm") }
+}

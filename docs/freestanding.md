@@ -4,7 +4,7 @@ The experimental `aarch64-linux-freestanding` target builds a static ELF executa
 
 ## Build a program
 
-On Apple Silicon, put Clang and LLVM's `ld.lld` on PATH. The launcher also checks the Homebrew `lld@22` bin directory. On Linux ARM64 the target uses GNU `as` and `ld`. Neither build needs a Linux sysroot or Zig.
+On Apple Silicon, put Clang and LLVM's `ld.lld` on PATH. The launcher also checks the Homebrew `lld@22` bin directory. On Linux ARM64 the target uses GNU `as` and `ld`. On x86-64 Linux use the GNU AArch64 cross tools from `binutils-aarch64-linux-gnu`. These builds need no Linux sysroot or Zig. See [Linux ARM64](linux.md) for ordinary hosted HTTP builds and emulated execution.
 
 ```sh
 ./vela check examples/freestanding/main.vel --json

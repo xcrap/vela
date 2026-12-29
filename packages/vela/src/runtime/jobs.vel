@@ -1,0 +1,225 @@
+// One private process channel per running provider. The wire prefix is
+// a little-endian length shifted left one, with bit zero set for errors.
+// Typed successes always carry an eight-byte word, including zero bytes.
+import net
+import sockets
+import scan
+
+extern fn jobInput(q: u64[], slot: u64) -> string
+extern fn jobRun(q: u64[], slot: u64, input: string) -> Result
+extern fn jobRunWord(q: u64[], slot: u64, input: string) -> Result<u64>
+extern fn jobFinish(mut q: u64[], slot: u64, value: string, error: string)
+extern fn jobFinishWord(mut q: u64[], slot: u64, value: u64, error: string)
+extern fn poolTrim(id: u64, keep: u64)
+extern fn poolTake(q: u64[], slot: u64, mut s: u8[]) -> u64
+extern fn poolStore(q: u64[], slot: u64, mut s: u8[]) -> u64
+
+fn jobRunning(q: u64[]) -> u64 { return q[5] }
+
+fn jobLimit(mut q: u64[], count: u64) -> Result<u64> {
+    if count == 0 || count > 16 { return failure("expected 1..16 jobs") }
+    if count < q[5] { return failure("jobs already running") }
+    if q[7] != 0 { poolTrim(q[0], count - q[5]) }
+    q[6] = count
+    return success(count)
+}
+
+fn jobPool(mut q: u64[], count: u64) -> Result<u64> {
+    if net.workerId() != 0 { return failure("nested worker") }
+    if q[5] != 0 { return failure("jobs already running") }
+    if count > 16 { return failure("expected 0..16 workers") }
+    poolTrim(q[0], count)
+    q[7] = 0
+    if count != 0 {
+        q[7] = 1
+        q[6] = count
+    }
+    return success(count)
+}
+
+fn jobStore(mut bytesOut: u8[], at: u64, value: u64) {
+    for i in 0..8 { bytesOut[at + i] = (value >> (i * 8)) & 255 }
+}
+
+fn jobText(mut data: u8[], value: string, failed: bool) -> u64 {
+    message = value
+    flag = 0
+    if failed { flag = 1 }
+    if message.len > 65536 {
+        message = "job output exceeds 65536 bytes"
+        flag = 1
+    }
+    jobStore(mut data, 0, message.len * 2 + flag)
+    for i in 0..message.len { data[8 + i] = message[i] }
+    return message.len + 8
+}
+
+fn jobExecute(q: u64[], at: u64, input: string, mut data: u8[]) -> u64 {
+    if q[at + 7] == 2 {
+        word = jobRunWord(q, at, input)
+        if !word.ok { return jobText(mut data, word.error, true) }
+        jobStore(mut data, 0, 16)
+        jobStore(mut data, 8, word.value)
+        return 16
+    }
+    result = jobRun(q, at, input)
+    if result.ok { return jobText(mut data, result.value, false) }
+    return jobText(mut data, result.error, true)
+}
+
+// Only the provider process may block on its channel. A cancelled
+// parent closes the channel and synchronously reaps the worker.
+fn jobSend(mut s: u8[], data: u8[], size: u64) -> bool {
+    sent = 0
+    while sent < size {
+        n = sockets.socketSend(sockets.socketWord(s), data, sent, size - sent)
+        if n == 0 - 4 { continue }
+        if n == 0 - 11 {
+            ready = sockets.socketWait(mut s, true, ~0)
+            if !ready.ok { return false }
+            continue
+        }
+        if n == 0 || n > size - sent { return false }
+        sent = sent + n
+    }
+    return true
+}
+
+fn jobRead(mut s: u8[], mut data: u8[], size: u64) -> bool {
+    used = 0
+    while used < size {
+        n = sockets.osRead(sockets.socketWord(s), mut data, used, size - used)
+        if n == 0 - 4 { continue }
+        if n == 0 - 11 {
+            ready = sockets.socketWait(mut s, false, ~0)
+            if !ready.ok { return false }
+            continue
+        }
+        if n == 0 || n > size - used { return false }
+        used = used + n
+    }
+    return true
+}
+
+// The first job was inherited at fork. Later requests carry exactly one
+// length-prefixed UTF-8 input each, with no second outstanding request.
+fn jobServe(q: u64[], at: u64, mut s: u8[], mut data: u8[]) {
+    input = jobInput(q, at)
+    while true {
+        count = jobExecute(q, at, input, mut data)
+        if !jobSend(mut s, data, count) || q[7] == 0 { return }
+        if !jobRead(mut s, mut data, 8) { return }
+        n = scan.little64(data, 0)
+        if n > 65536 || !jobRead(mut s, mut data, n) { return }
+        decoded = scan.asText(view(data, 0, n))
+        if !decoded.ok { return }
+        input = decoded.value
+    }
+}
+
+// The parent must never wait for the worker. Keep the offset on a short
+// send, then reuse the same storage for its reply. Never replay a request
+// after any attempt to send it on an existing channel.
+fn jobWrite(s: u8[], data: u8[], mut state: u64[]) -> u64 {
+    size = 8 + scan.little64(data, 0)
+    while state[0] < size {
+        left = size - state[0]
+        n = sockets.socketSend(sockets.socketWord(s), data, state[0], left)
+        if n == 0 - 4 { continue }
+        if n == 0 - 11 { return net.writable() }
+        if n == 0 || n > left {
+            state[0] = 0
+            return net.failed()
+        }
+        state[0] = state[0] + n
+    }
+    state[0] = 0
+    return net.readable()
+}
+
+fn jobReceive(s: u8[], mut data: u8[], mut state: u64[]) -> u64 {
+    while state[0] < data.len {
+        used = state[0]
+        n = sockets.osRead(sockets.socketWord(s), mut data, used, data.len - used)
+        if n == 0 - 4 { continue }
+        if n == 0 - 11 { return 0 }
+        if n == 0 || n > data.len - used { break }
+        state[0] = used + n
+        if state[0] >= 8 && (scan.little64(data, 0) >> 1) <= state[0] - 8 { break }
+    }
+    return net.exited()
+}
+
+fn jobError(data: u8[], used: u64, event: u64, word: bool) -> string {
+    if event == net.expired() { return "timeout" }
+    if used < 8 { return "worker ended without a reply" }
+    header = scan.little64(data, 0)
+    if header >> 1 != used - 8 { return "incomplete worker reply" }
+    if (header & 1) != 0 {
+        message = scan.asText(view(data, 8, used - 8))
+        if !message.ok || message.value == "" { return "incomplete worker reply" }
+        return message.value
+    }
+    if event != net.exited() && event != 10 { return "worker ended without a reply" }
+    if word && used != 16 { return "incomplete worker reply" }
+    return ""
+}
+
+// The channel and the worker slot must both be released before user
+// completion. A callback can cancel a sibling or enqueue another provider.
+fn jobDispatch(mut q: u64[], mut s: u8[], mut data: u8[], mut state: u64[], at: u64, event: u64) -> u64 {
+    if event == 9 {
+        if q[7] != 0 {
+            if poolTake(q, at, mut s) != 0 {
+                q[5] = q[5] + 1
+                input = jobInput(q, at)
+                jobStore(mut data, 0, input.len)
+                for i in 0..input.len { data[8 + i] = input[i] }
+                return jobWrite(s, data, mut state)
+            }
+            poolTrim(q[0], q[6] - q[5] - 1)
+        }
+        owner = sockets.socketBegin(mut s, false)
+        if !owner.ok {
+            if owner.error == "worker limit" { return 9 }
+            state[0] = jobText(mut data, owner.error, true)
+            return net.failed()
+        }
+        if owner.value == 0 {
+            jobServe(q, at, mut s, mut data)
+            sockets.socketStop(mut s)
+            sockets.osExit(0)
+        }
+        q[5] = q[5] + 1
+        return net.readable()
+    }
+    if event == net.writable() { return jobWrite(s, data, mut state) }
+    if event == net.readable() {
+        next = jobReceive(s, mut data, mut state)
+        if next == net.exited() && q[7] != 0 {
+            if state[0] >= 8 && (scan.little64(data, 0) >> 1) == state[0] - 8 { return 10 }
+            return net.failed()
+        }
+        return next
+    }
+    word = q[at + 7] == 2
+    error = jobError(data, state[0], event, word)
+    if sockets.socketWorker(s) != 0 {
+        q[5] = q[5] - 1
+        if event != 10 || poolStore(q, at, mut s) == 0 { sockets.socketStop(mut s) }
+    }
+    if word {
+        value = 0
+        if error == "" { value = scan.little64(data, 8) }
+        jobFinishWord(mut q, at, value, error)
+    } else {
+        label = ""
+        if error == "" {
+            decoded = scan.asText(view(data, 8, state[0] - 8))
+            if decoded.ok { label = decoded.value }
+            else { error = decoded.error }
+        }
+        jobFinish(mut q, at, label, error)
+    }
+    return net.done()
+}

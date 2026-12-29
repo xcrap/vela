@@ -1,5 +1,5 @@
 // Experimental AArch64 ELF target. Translate the compiler's assembly and
-// hand-written helpers only. The C runtime is compiled for the target ABI.
+// hand-written helpers. Only native services need the system compiler.
 use crate::ir::{Function, Inst};
 use std::collections::HashSet;
 use std::path::Path;
@@ -75,12 +75,7 @@ fn packages(cmd: &mut Command, sql: bool, sysroot: Option<&Path>) -> Result<(), 
         }
         return Ok(());
     };
-    let root = path
-        .canonicalize()
-        .map_err(|e| format!("--sysroot {}: {e}", path.display()))?;
-    if !root.is_dir() {
-        return Err("--sysroot must be a target directory".into());
-    }
+    let root = sysroot_dir(path)?;
     let usr = root.join("usr");
     let headers = [usr.join("include").join(TARGET), usr.join("include")];
     let libraries = [
@@ -120,7 +115,6 @@ pub fn compiler(
     source: &Path,
     funcs: &[Function],
     sysroot: Option<&Path>,
-    managed: bool,
     x86: bool,
 ) -> Result<Command, String> {
     let compiler = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -129,28 +123,27 @@ pub fn compiler(
         .and_then(Path::parent)
         .ok_or("missing compiler checkout")?;
     let runtime = root.join("packages/vela/src/core.c");
-    if !managed && !runtime.is_file() {
+    if !runtime.is_file() {
         return Err("Linux builds require the Vela runtime sources beside the checkout".into());
     }
-    let mut cmd =
-        if (x86 || cfg!(all(target_os = "linux", target_arch = "aarch64"))) && sysroot.is_none() {
-            Command::new("cc")
-        } else {
-            let mut zig = Command::new("zig");
-            zig.args([
-                "cc",
-                "-target",
-                // Debian 13 packages reference glibc 2.38 (e.g. fmod). Keep
-                // the older Zig baseline for self-contained builds.
-                if sysroot.is_some() {
-                    "aarch64-linux-gnu.2.38"
-                } else {
-                    TARGET
-                },
-                "-Wno-unused-command-line-argument",
-            ]);
-            zig
-        };
+    let mut cmd = if cfg!(target_os = "linux") && sysroot.is_none() {
+        Command::new(if x86 || cfg!(target_arch = "aarch64") { "cc" } else { "aarch64-linux-gnu-gcc" })
+    } else {
+        let mut zig = Command::new("zig");
+        zig.args([
+            "cc",
+            "-target",
+            // Debian 13 packages reference glibc 2.38 (e.g. fmod). Keep
+            // the older Zig baseline for self-contained builds.
+            if sysroot.is_some() {
+                "aarch64-linux-gnu.2.38"
+            } else {
+                TARGET
+            },
+            "-Wno-unused-command-line-argument",
+        ]);
+        zig
+    };
     cmd.args([
         "-O3",
         "-fPIE",
@@ -170,10 +163,79 @@ pub fn compiler(
     let variant = if sql { "-DVX_dbserver" } else { "-DVX_server" };
     if x86 {
         cmd.arg(crate::x86::runtime::object(&runtime, source, variant)?);
-    } else if !managed {
+    } else {
         cmd.arg(runtime);
     }
     cmd.arg(variant);
     packages(&mut cmd, sql, sysroot)?;
+    Ok(cmd)
+}
+
+pub fn sysroot_dir(path: &Path) -> Result<std::path::PathBuf, String> {
+    let root = path
+        .canonicalize()
+        .map_err(|e| format!("--sysroot {}: {e}", path.display()))?;
+    if !root.is_dir() {
+        return Err("--sysroot must be a target directory".into());
+    }
+    Ok(root)
+}
+
+// Only compiler-generated assembly is accepted. Keep the hosted PIE and
+// non-executable stack, without a CRT, dynamic loader or archive search.
+pub fn linker(inputs: &[&Path], pie: bool) -> Result<Command, String> {
+    let linux = cfg!(target_os = "linux");
+    let native = linux && cfg!(target_arch = "aarch64");
+    // Keep the original Apple Silicon freestanding toolchain. The hosted
+    // target uses direct GNU binutils on both native and cross hosts.
+    let llvm = !linux && !pie;
+    let mut link = Command::new(if llvm {
+        "ld.lld"
+    } else if native {
+        "ld"
+    } else {
+        "aarch64-linux-gnu-ld"
+    });
+    link.args(["-static", "--no-undefined", "--gc-sections", "-z", "noexecstack", "-e", "_start"]);
+    if pie {
+        link.args(["-pie", "--no-dynamic-linker", "-z", "text", "-z", "relro", "-z", "now"]);
+    }
+    for input in inputs {
+        let object = input.with_extension("o");
+        let mut assembler = if !llvm {
+            Command::new(if native { "as" } else { "aarch64-linux-gnu-as" })
+        } else {
+            let mut clang = Command::new("clang");
+            clang.args(["--target=aarch64-linux-gnu", "-c"]);
+            clang
+        };
+        let status = assembler
+            .arg(input)
+            .arg("-o")
+            .arg(&object)
+            .status()
+            .map_err(|e| format!("cannot run Linux ARM64 assembler: {e}"))?;
+        if !status.success() {
+            return Err(format!("cannot assemble {}", input.display()));
+        }
+        link.arg(object);
+    }
+    Ok(link)
+}
+
+// Accept a deliberate executable path only. Never search the source tree,
+// current project or PATH for a program that can replace the linker.
+pub fn vela_linker(path: &Path, source: &Path) -> Result<Command, String> {
+    if !path.is_absolute() || !path.is_file() {
+        return Err("VELA_LINKER must name an absolute path to the Vela ELF linker".into());
+    }
+    let mut cmd = if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        Command::new(path)
+    } else {
+        let mut runner = Command::new("qemu-aarch64");
+        runner.arg(path);
+        runner
+    };
+    cmd.arg(source);
     Ok(cmd)
 }

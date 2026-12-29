@@ -1,0 +1,61 @@
+// Fixed architectural words, checked against GNU as and ld. No external
+// assembler or linker is used by this test.
+import encode
+
+fn check(line: string, target: u64, expected: u64) {
+    got = encode.instruction(line, 0x401000, target)
+    if got != expected { fail(line + " encoded as " + text(got) + " instead of " + text(expected)) }
+}
+
+fn main() {
+    check("b label", 0x401000 - 134217728, 0x16000000)
+    check("b label", 0x401000 + 134217724, 0x15ffffff)
+    check("b.lt label", 0x301000, 0x5480000b)
+    check("cbnz w3, label", 0x500ffc, 0x357fffe3)
+    check("tbz x17, #63, label", 0x3f9000, 0xb6fc0011)
+    check("adr x3, label", 0x301000, 0x10800003)
+    check("adrp x12, label", 0x400ff8, 0xf0ffffec)
+    check("add x12, x12, :lo12:label", 0x400ff8, 0x913fe18c)
+    check("ldr x22, [x12, :lo12:label]", 0x400ff8, 0xf947fd96)
+    check("stp x29, x30, [sp, #-512]!", 0, 0xa9a07bfd)
+    check("ldp x29, x30, [sp], #504", 0, 0xa8dffbfd)
+    check("ldur x9, [x0, #-256]", 0, 0xf8500009)
+    check("ldrb w2, [x12], #255", 0, 0x384ff582)
+    check("str q31, [x18, #65520]", 0, 0x3dbffe5f)
+    check("ldr x5, [sp, w7, uxtw #3]", 0, 0xf8675be5)
+    check("stlr wzr, [x9]", 0, 0x889ffd3f)
+    check("ldar w23, [x9]", 0, 0x88dffd37)
+    check("mov x3, #0x7fffffffffffffff", 0, 0x92f00003)
+    check("movn x9, #65535, lsl #48", 0, 0x92ffffe9)
+    check("cmp w9, #0x8000", 0, 0x7140213f)
+    check("and x11, x23, #0xc000000fc000000f", 0, 0x920216eb)
+    check("orr x13, x27, x15, lsr #63", 0, 0xaa4fff6d)
+    check("asr x15, x16, #63", 0, 0x937ffe0f)
+    check("ubfx x13, x11, #6, #6", 0, 0xd3462d6d)
+    check("fmadd d16, d19, d25, d24", 0, 0x1f596270)
+    check("fdiv v7.2d, v1.2d, v2.2d", 0, 0x6e62fc27)
+    check("ld4 { v0.2d, v1.2d, v2.2d, v3.2d }, [x9]", 0, 0x4c400d20)
+    check("tbl v7.16b, {v18.16b}, v7.16b", 0, 0x4e070247)
+    check("movi v4.8h, #246", 0, 0x4f0786c4)
+    check("umov w5, v24.b[0]", 0, 0x0e013f05)
+
+    check("b label", 0x401002, ~0)
+    check("bl label", 0x401000 + 134217728, ~0)
+    check("b.hs label", 0x501000, ~0)
+    check("cbz x4, label", 0x300ffc, ~0)
+    check("tbnz x0, #3, label", 0x409000, ~0)
+    check("adr x3, label", 0x501000, ~0)
+    check("adrp x3, label", 0x100401000, ~0)
+    check("ldr x22, [x12, :lo12:label]", 0x400ffc, ~0)
+    check("ldr x22, label", 0x400ff8, ~0)
+    check("ldp x0, x1, [x2, #512]", 0, ~0)
+    check("stur w4, [x6, #-257]", 0, ~0)
+    check("mov x0, #0x12345678", 0, ~0)
+    check("and x3, x1, #0", 0, ~0)
+    check("lsr w5, w8, #32", 0, ~0)
+    check("lsl x5, x8, #64", 0, ~0)
+    check("ubfx x0, x1, #63, #2", 0, ~0)
+    check("add x0, x1, #18446744073709551616", 0, ~0)
+    check("unsupported x0, x1", 0, ~0)
+    print("AArch64 encoding checks passed")
+}

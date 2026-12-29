@@ -16,7 +16,15 @@ pub enum Target {
 impl Target {
     fn host() -> Self {
         if cfg!(target_os = "linux") {
-            if cfg!(target_arch = "x86_64") { Self::LinuxX86 } else { Self::LinuxArm }
+            // The Linux reference compiler normally targets its host. The
+            // standalone ARM64 toolchain also runs on x86-64 under QEMU.
+            if cfg!(target_arch = "x86_64")
+                && std::env::var_os("VELA_REFERENCE_ARM64").as_deref() != Some(std::ffi::OsStr::new("1"))
+            {
+                Self::LinuxX86
+            } else {
+                Self::LinuxArm
+            }
         } else {
             Self::Darwin
         }

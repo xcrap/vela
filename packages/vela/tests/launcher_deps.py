@@ -22,6 +22,11 @@ out = subprocess.run(["awk", "-f", str(awk)], input=sample, capture_output=True,
 want = "/a/my dir/x.vel\n/a/docs/primer.md\n/a/natives.txt\n"
 if out != want:
     sys.exit(f"depinfo mismatch: {out!r} != {want!r}")
+linux_out = subprocess.run(["awk", "-v", "all_inputs=1", "-f", str(awk)], input=sample,
+                           capture_output=True, text=True, check=True).stdout
+if linux_out.splitlines() != ["/a/main.rs", "/a/my dir/x.vel", "/a/y.c", "/a/docs/primer.md",
+                              "/a/natives.txt", "/tmp/build/core.o", "/tmp/build/symbols"]:
+    sys.exit(f"Linux depinfo mismatch: {linux_out!r}")
 launcher = awk.parents[3] / "vela"
 text = launcher.read_text()
 if "vela-*/src/*.vel" in text:
@@ -30,9 +35,16 @@ if "vela-*/src/*.vel" in text:
 with tempfile.TemporaryDirectory() as tmp:
     root = pathlib.Path(tmp)
     (root / "vela").write_text(text)
+    if sys.platform == "linux":
+        linux = pathlib.Path("tools/linux/selfhost.sh")
+        (root / linux).parent.mkdir(parents=True)
+        (root / linux).write_text((launcher.parent / linux).read_text())
+        version = subprocess.run(["sh", "vela", "--version"], cwd=root,
+                                 env=dict(PATH=os.environ["PATH"]), capture_output=True, text=True, check=True)
+        assert version.stdout.startswith("vela ") and not (root / ".build").exists()
     for command, path in [
         ("--version", "packages/vela-http/src/http.vel"),
-        ("check", "packages/vela-sqlite/src/sqlite.c"),
+        *([("check", "packages/vela-sqlite/src/sqlite.c")] if sys.platform == "darwin" else []),
         ("check", "packages/vela-ui/src/ui.vel"),
         ("web", "packages/vela-web/cli.py"),
         ("tokens", "apps/vela-tokens/report.vel"),
@@ -41,7 +53,8 @@ with tempfile.TemporaryDirectory() as tmp:
         ("verify", "packages/vela-web/ci.py"),
         ("test", "apps/vela-balance/main.vel"),
     ]:
-        result = subprocess.run(["sh", "vela", command], cwd=root, capture_output=True, text=True)
+        result = subprocess.run(["sh", "vela", command], cwd=root, capture_output=True, text=True,
+                                env=dict(os.environ, VELA_DRIVER="reference"))
         if not result.returncode or path not in result.stderr or "git submodule update --init --recursive" not in result.stderr:
             sys.exit(f"missing submodule diagnostic for {path}: {result.stderr!r}")
         (root / path).parent.mkdir(parents=True, exist_ok=True)

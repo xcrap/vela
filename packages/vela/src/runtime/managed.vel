@@ -1,4 +1,4 @@
-// Standalone implementations of the scan and hex builtins. The compiler
+// Standalone implementations of the managed builtins. The compiler
 // selects only the requested functions and gives them private ABI names.
 import scan
 
@@ -84,4 +84,183 @@ fn scanUtf8(data: u8[], start: u64, stop: u64) -> bool {
         }
     }
     return true
+}
+
+struct DecimalSpan {
+    value: u64
+    ok: bool
+}
+
+fn scanUnsigned(data: u8[], start: u64, stop: u64) -> DecimalSpan {
+    miss = DecimalSpan(0, false)
+    if start >= stop || stop > data.len { return miss }
+    value = 0
+    for i in start..stop {
+        digit = data[i] - '0'
+        if digit > 9 || value > 1_844_674_407_370_955_161 ||
+            (value == 1_844_674_407_370_955_161 && digit > 5) { return miss }
+        value = value * 10 + digit
+    }
+    return DecimalSpan(value, true)
+}
+
+struct VarintSpan {
+    value: u64
+    end: u64
+}
+
+fn readVarint(data: u8[], start: u64, stop: u64) -> VarintSpan {
+    miss = VarintSpan(0, 0)
+    if start >= stop || stop > data.len { return miss }
+    value = 0
+    shift = 0
+    for i in start..stop {
+        b = data[i]
+        if shift == 63 && b > 1 { return miss }
+        value = value | ((b & 127) << shift)
+        if b < 128 { return VarintSpan(value, i + 1) }
+        shift = shift + 7
+    }
+    return miss
+}
+
+// Check the complete extent before touching even the first byte.
+fn writeVarint(mut data: u8[], start: u64, value: u64) -> u64 {
+    length = 1
+    rest = value
+    while rest >= 128 {
+        length = length + 1
+        rest = rest >> 7
+    }
+    if start > data.len || length > data.len - start { return 0 }
+    rest = value
+    for i in start..start + length - 1 {
+        data[i] = 128 | (rest & 127)
+        rest = rest >> 7
+    }
+    data[start + length - 1] = rest
+    return start + length
+}
+
+fn equalBytes(a: u8[], b: u8[]) -> bool {
+    if a.len != b.len { return false }
+    for i in 0..a.len { if a[i] != b[i] { return false } }
+    return true
+}
+
+fn findBytes(data: u8[], start: u64, needle: string) -> u64 {
+    if start > data.len || needle.len > data.len - start { return data.len }
+    if needle.len == 0 { return start }
+    // Knuth-Morris-Pratt bounds the work even for long repeated prefixes.
+    prefix = array(needle.len)
+    matched = 0
+    for i in 1..needle.len {
+        while matched != 0 && needle[i] != needle[matched] { matched = prefix[matched - 1] }
+        if needle[i] == needle[matched] { matched = matched + 1 }
+        prefix[i] = matched
+    }
+    matched = 0
+    for i in start..data.len {
+        while matched != 0 && data[i] != needle[matched] { matched = prefix[matched - 1] }
+        if data[i] == needle[matched] { matched = matched + 1 }
+        if matched == needle.len { return i + 1 - matched }
+    }
+    return data.len
+}
+
+fn wordCount(input: string) -> u64 {
+    separated = true
+    count = 0
+    for c in input {
+        space = c == ' ' || (c >= 9 && c <= 13)
+        if separated && !space { count = count + 1 }
+        separated = space
+    }
+    return count
+}
+
+fn lineLengths(data: u8[]) -> u64[] {
+    count = 0
+    for c in data { if c == 10 { count = count + 1 } }
+    if data.len != 0 && data[data.len - 1] != 10 { count = count + 1 }
+    lengths = array(count)
+    start = 0
+    next = 0
+    for i in 0..data.len {
+        if data[i] == 10 {
+            lengths[next] = i - start
+            start = i + 1
+            next = next + 1
+        }
+    }
+    if start < data.len { lengths[next] = data.len - start }
+    return move lengths
+}
+
+fn thawBlob(input: Blob) -> u8[] {
+    output = heap(input.len)
+    for i in 0..input.len { output[i] = input[i] }
+    return move output
+}
+
+fn encodeHtml(input: string) -> string {
+    if input.len > (0x7fffffffffffffff - 20) / 6 { fail("HTML input is too large") }
+    output = heap(input.len * 6)
+    next = 0
+    for c in input {
+        escaped = ""
+        if c == '&' { escaped = "&amp;" }
+        else if c == '<' { escaped = "&lt;" }
+        else if c == '>' { escaped = "&gt;" }
+        else if c == '"' { escaped = "&quot;" }
+        else if c == 39 { escaped = "&#39;" }
+        else {
+            output[next] = c
+            next = next + 1
+        }
+        for b in escaped {
+            output[next] = b
+            next = next + 1
+        }
+    }
+    result = scan.asText(view(output, 0, next))
+    if !result.ok { fail(result.error) }
+    return result.value
+}
+
+fn sortBytes(mut items: u8[]) {
+    if items.len < 2 { return }
+    counts = array(256)
+    for c in items { counts[c] = counts[c] + 1 }
+    next = 0
+    for value in 0..256 {
+        for i in next..next + counts[value] { items[i] = value }
+        next = next + counts[value]
+    }
+}
+
+fn sortWords(mut items: u64[]) {
+    if items.len < 2 { return }
+    // Sift down through a max heap, then move each largest word to the end.
+    start = items.len / 2
+    stop = items.len
+    while stop > 1 {
+        if start > 0 { start = start - 1 }
+        else {
+            stop = stop - 1
+            largest = items[0]
+            items[0] = items[stop]
+            items[stop] = largest
+        }
+        root = start
+        while root < stop / 2 {
+            child = root * 2 + 1
+            if child + 1 < stop && items[child + 1] > items[child] { child = child + 1 }
+            if items[root] >= items[child] { break }
+            old = items[root]
+            items[root] = items[child]
+            items[child] = old
+            root = child
+        }
+    }
 }

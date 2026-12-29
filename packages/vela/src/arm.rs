@@ -25,6 +25,7 @@ use registers::allocate;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Target {
     Darwin,
+    ManagedDarwin,
     Linux,
     Freestanding,
 }
@@ -376,7 +377,7 @@ impl Asm<'_> {
             }
             Print(v, false) | PrintNumber(v, _) => {
                 let x = self.read(v, 0);
-                if self.target != Target::Darwin {
+                if matches!(self.target, Target::Linux | Target::Freestanding) {
                     // AAPCS64 variadics consume GP and FP argument registers.
                     if matches!(inst, PrintNumber(_, "%.17g\n")) {
                         line!(self, "    fmov d0, x{x}")
@@ -480,8 +481,9 @@ impl Asm<'_> {
     }
 }
 
-pub fn generate(functions: &[Function], linux: bool, locate: &mut Locate) -> Result<String, String> {
-    generate_for(functions, if linux { Target::Linux } else { Target::Darwin }, locate)
+pub fn generate(functions: &[Function], linux: bool, managed: bool, locate: &mut Locate) -> Result<String, String> {
+    let target = if linux { Target::Linux } else if managed { Target::ManagedDarwin } else { Target::Darwin };
+    generate_for(functions, target, locate)
 }
 
 pub fn generate_freestanding(functions: &[Function], locate: &mut Locate) -> Result<String, String> {
@@ -497,7 +499,8 @@ fn generate_for(functions: &[Function], target: Target, locate: &mut Locate) -> 
 
 fn generate_with_branches(functions: &[Function], target: Target, long_branches: bool, locate: &mut Locate) -> Result<String, String> {
     let bare = target == Target::Freestanding;
-    let darwin_app = target == Target::Darwin && functions.iter().any(|f| f.name == "main");
+    let darwin_app = matches!(target, Target::Darwin | Target::ManagedDarwin)
+        && functions.iter().any(|f| f.name == "main");
     let instructions = functions.iter().map(|f| f.code.len()).sum::<usize>();
     let mut out = String::with_capacity(instructions.saturating_mul(48).min(1 << 24));
     out.push_str(".text\n");
@@ -525,7 +528,7 @@ fn generate_with_branches(functions: &[Function], target: Target, long_branches:
     }
     let far = long_branches || bare;
     let tables = faults.emit(&mut out, &mut data, target, far, &ends, locate);
-    if !bare && (target == Target::Linux || functions.iter().any(|f| {
+    if !bare && (target != Target::Darwin || functions.iter().any(|f| {
         f.code.iter().any(|i| {
             matches!(i, Push(..))
                 || matches!(i,Call(_,name,_) | Invoke(_,name,_) if name.starts_with("vx_"))

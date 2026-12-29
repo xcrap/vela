@@ -1,0 +1,102 @@
+// Trusted Linux ABI signatures for the bootstrap compiler. Each digit
+// is one core type tag. In particular 8 is mutable bytes, 9 is a read
+// borrow and B is an immutable Blob (14).
+fn signature(p: u64[], at: u64, result: u64, types: string) -> bool {
+    if at > p.len || p.len - at < 3 + types.len { return false }
+    if p[at + 1] != types.len || p[at + 2] != result { return false }
+    for i in 0..types.len {
+        kind = types[i] - '0'
+        if types[i] == 'B' { kind = 14 }
+        if p[at + 3 + i] != kind { return false }
+    }
+    return true
+}
+
+fn callbackRecord(p: u64[], cb: u64, count: u64, result: u64) -> bool {
+    return cb >= 230000 && cb < 230000 + 512 * 36 && (cb - 230000) % 36 == 0 &&
+           cb <= p.len && p.len - cb >= 36 && p[cb+35] == 0 &&
+           p[cb+1] == count && p[cb+2] == result
+}
+
+fn jobAdapter(p: u64[], at: u64, result: u64) -> bool {
+    if at > p.len || p.len - at < 9 || p[at+1] != 6 || p[at+2] != 0 ||
+       p[at+3] != 4 || p[at+4] != 1 || p[at+5] != 2 { return false }
+    work = p[at+6]
+    done = p[at+7]
+    dispatch = p[at+8]
+    return callbackRecord(p, work, 1, result) && p[work+3] == 2 &&
+           callbackRecord(p, done, 3, 0) && p[done+3] == 23 && p[done+4] == 1 && p[done+5] == result &&
+           callbackRecord(p, dispatch, 6, 1) && signature(p, dispatch, 1, "488411")
+}
+
+// Keep this list closed. A user function cannot become a kernel adapter
+// simply by spelling its unqualified name like a Linux operation.
+fn linuxExtern(name: string, p: u64[], at: u64) -> bool {
+    if name == "linuxsys_poolTrim" { return signature(p, at, 0, "11") }
+    if name == "linuxsys_poolTake" || name == "linuxsys_poolStore" { return signature(p, at, 1, "618") }
+    if name == "linuxsys_jobInstall" { return jobAdapter(p, at, 16777218) }
+    if name == "linuxsys_jobInstallWord" { return jobAdapter(p, at, 16777217) }
+    if name == "linuxsys_jobInput" { return signature(p, at, 2, "61") }
+    if name == "linuxsys_jobRun" { return signature(p, at, 16777218, "612") }
+    if name == "linuxsys_jobRunWord" { return signature(p, at, 16777217, "612") }
+    if name == "linuxsys_jobFinish" { return signature(p, at, 0, "4122") }
+    if name == "linuxsys_jobFinishWord" { return signature(p, at, 0, "4112") }
+    if name == "linuxsys_reactorWait" { return signature(p, at, 1, "1") }
+    if name == "linuxsys_reactorClear" { return signature(p, at, 0, "41") }
+    if name == "linuxsys_reactorInvoke" { return signature(p, at, 1, "411") }
+    if name == "linuxsys_reactorReply" { return signature(p, at, 0, "412") }
+    if name == "linuxsys_reactorInstall" {
+        // The last parameter is a stored, unscoped event handler taking
+        // mutable Reactor, Socket, bytes and words, then key and event.
+        if at > p.len || p.len - at < 7 || p[at+1] != 4 || p[at+2] != 0 ||
+           p[at+3] != 4 || p[at+4] != 1 || p[at+5] != 8 { return false }
+        cb = p[at+6]
+        return callbackRecord(p, cb, 6, 1) && p[cb+3] == 23 && p[cb+4] == 18 &&
+               p[cb+5] == 8 && p[cb+6] == 4 && p[cb+7] == 1 && p[cb+8] == 1
+    }
+    if name == "linuxsys_osExit" || name == "linuxsys_osClose" { return signature(p, at, 0, "1") }
+    if name == "linuxsys_osCellSet" { return signature(p, at, 0, "11") }
+    if name == "linuxsys_osCellStore" { return signature(p, at, 0, "1B") }
+    if name == "linuxsys_osCellBlob" { return signature(p, at, 14, "1") }
+    if name == "linuxsys_osFork" || name == "linuxsys_osPid" || name == "linuxsys_osParent" ||
+       name == "linuxsys_osDraining" { return signature(p, at, 1, "") }
+    if name == "linuxsys_osCellGet" || name == "linuxsys_osDrain" { return signature(p, at, 1, "1") }
+    if name == "linuxsys_osListen" || name == "linuxsys_osAccept" ||
+       name == "linuxsys_osShutdown" || name == "linuxsys_osKill" { return signature(p, at, 1, "11") }
+    if name == "linuxsys_osSocket" { return signature(p, at, 1, "111") }
+    if name == "linuxsys_osParentSignal" { return signature(p, at, 1, "11111") }
+    if name == "linuxsys_osTime" || name == "linuxsys_osRealtime" ||
+       name == "linuxsys_osSocketPair" || name == "linuxsys_osDatagramPair" {
+        return signature(p, at, 1, "8")
+    }
+    if name == "linuxsys_osArg" || name == "linuxsys_osError" || name == "linuxsys_osWait" ||
+       name == "linuxsys_osLocal" || name == "linuxsys_osPeer" || name == "linuxsys_osFileInfo" {
+        return signature(p, at, 1, "18")
+    }
+    if name == "linuxsys_osBind" || name == "linuxsys_osConnect" { return signature(p, at, 1, "19") }
+    if name == "linuxsys_osRead" { return signature(p, at, 1, "1811") }
+    if name == "linuxsys_osWrite" || name == "linuxsys_osFileWrite" { return signature(p, at, 1, "1911") }
+    if name == "linuxsys_osRandom" { return signature(p, at, 1, "81") }
+    if name == "linuxsys_osRecvFrom" { return signature(p, at, 1, "188") }
+    if name == "linuxsys_osSendTo" { return signature(p, at, 1, "1919") }
+    if name == "linuxsys_osSetOption" { return signature(p, at, 1, "1119") }
+    if name == "linuxsys_osPoll" { return signature(p, at, 1, "88") }
+    if name == "linuxsys_osPollMany" { return signature(p, at, 1, "818") }
+    if name == "linuxsys_osOpen" { return signature(p, at, 1, "21") }
+    if name == "linuxsys_osFileRead" { return signature(p, at, 1, "1181") }
+    if name == "linuxsys_osRename" { return signature(p, at, 1, "22") }
+    if name == "linuxsys_osUnlink" { return signature(p, at, 1, "2") }
+    if name == "linuxsys_directoryOpen" { return signature(p, at, 1, "121") }
+    if name == "linuxsys_directoryClose" || name == "linuxsys_workerStop" { return signature(p, at, 0, "1") }
+    if name == "linuxsys_directoryRead" || name == "linuxsys_directoryStat" ||
+       name == "linuxsys_workerPoll" { return signature(p, at, 1, "18") }
+    if name == "linuxsys_directoryEntry" { return signature(p, at, 1, "128") }
+    if name == "linuxsys_directoryError" { return signature(p, at, 16777218, "21") }
+    if name == "linuxsys_monotonicClock" { return signature(p, at, 1, "8") }
+    if name == "linuxsys_socketReceive" { return signature(p, at, 1, "18118") }
+    if name == "linuxsys_socketSend" { return signature(p, at, 1, "1911") }
+    if name == "linuxsys_socketThreshold" { return signature(p, at, 1, "111") }
+    if name == "linuxsys_workerCount" { return signature(p, at, 1, "") }
+    if name == "linuxsys_workerTake" { return signature(p, at, 0, "8") }
+    return false
+}

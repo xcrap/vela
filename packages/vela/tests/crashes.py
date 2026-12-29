@@ -359,7 +359,8 @@ fn main() {
                 asm = self.run_cmd(VELA, "asm", "example.vel").stdout
                 self.assertIn("\nLfaults:\n", asm)
                 stubs = asm.index("\nLtraps:\n")
-                moved += bool(re.search(r"^_step\d+:", asm[stubs:], re.M))
+                prefix = "vx_user." if LINUX else "_"
+                moved += bool(re.search(rf"^{re.escape(prefix)}step\d+:", asm[stubs:], re.M))
                 check = "b[(s ^ 0) & x]"
                 for size, start in ((1, source.index(check)), (2, source.rindex(check))):
                     at = start + check.index("&")

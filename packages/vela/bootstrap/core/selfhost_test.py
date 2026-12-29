@@ -1,0 +1,193 @@
+"""Start without a cached build, reference driver, C/Rust sources or SDK."""
+from pathlib import Path
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[4]
+PACKAGE = ROOT / "packages/vela-http"
+sys.path.insert(0, str(ROOT / "packages/vela/tests"))
+from hosted_http import audit
+sys.path.insert(0, str(PACKAGE / "tests"))
+from arm64 import executables
+from static_api import loopback
+
+
+class Standalone(unittest.TestCase):
+    def checkout(self, root):
+        for name in ("vela", "tools/linux/selfhost.sh"):
+            dest = root / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / name, dest)
+        for directory in ("vela/bootstrap", "vela/native", "vela/src", "vela-json/src",
+                          "vela-http/src", "vela-http/pure", "vela-http/examples"):
+            source = ROOT / "packages" / directory
+            for file in source.rglob("*"):
+                if not file.is_file():
+                    continue
+                if file.suffix not in (".s", ".vel", ".sh") and file.parent.name != "linux-arm64":
+                    continue
+                dest = root / file.relative_to(ROOT)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(file, dest)
+        for file in (ROOT / "examples").rglob("*.vel"):
+            dest = root / file.relative_to(ROOT)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(file, dest)
+        tools = root / "tools"
+        # This is the complete allowlist. Deliberately omit the reference
+        # driver, system assembler/linker, language runtimes and SDKs.
+        for tool in ("sh", "cat", "chmod", "cmp", "cp", "dirname", "flock", "grep",
+                     "head", "ln", "mkdir", "mktemp", "mv", "rm", "sha256sum",
+                     "touch", "uname"):
+            (tools / tool).symlink_to(Path(shutil.which(tool)).resolve())
+        if platform.machine() != "aarch64":
+            (tools / "qemu-aarch64").symlink_to(Path(shutil.which("qemu-aarch64")).resolve())
+        return dict(PATH=str(tools), HOME=str(root), QEMU_LD_PREFIX="/",
+                    LD_LIBRARY_PATH=os.environ.get("LD_LIBRARY_PATH", ""))
+
+    def test_from_seed(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work) / "clean checkout"
+            env = self.checkout(root)
+            output = root / "out"
+            output.mkdir()
+            seed = root / "packages/vela/bootstrap/seed/linux-arm64"
+            build = root / ".build"
+            cli = root / "vela"
+
+            def run(*args, ok=True):
+                result = subprocess.run([cli, *args], cwd=root, env=env, capture_output=True, timeout=180)
+                if ok:
+                    self.assertEqual(result.returncode, 0, (args, result.stderr))
+                else:
+                    self.assertNotEqual(result.returncode, 0, args)
+                return result
+
+            self.assertIn(b"Linux", run("--version").stdout)
+            self.assertFalse(build.exists())
+            # A corrupt initial binary must be rejected before execution.
+            linker = seed / "vela-core-link"
+            original = linker.read_bytes()
+            linker.write_bytes(original + b"bad")
+            run("bootstrap-core", ok=False)
+            self.assertFalse((build / "vela-core").exists())
+            linker.write_bytes(original)
+            examples = root / "packages/vela-http/examples"
+            self.assertEqual(len(list(examples.glob("*.vel"))), 7)
+            for source in sorted(examples.glob("*.vel")):
+                dest = output / source.stem
+                result = run("build", source, "-o", dest)
+                self.assertEqual(result.stdout, b"")
+                audit(self, dest)
+                self.assertIn(b"user_9600_http.", dest.read_bytes())
+            with executables(output, ["client", "server"]) as programs:
+                loopback(programs)
+            tools = [build / name for name in ("vela-core", "vela-core-link", "vela-bundle")]
+            first = [path.read_bytes() for path in tools]
+            for tool in tools:
+                audit(self, tool)
+            self.assertFalse((build / "vela-linux").exists())
+            run("bootstrap-core")
+            self.assertEqual([path.read_bytes() for path in tools], first)
+
+            # Require all ordinary commands to run without the reference
+            # commands, including programs with only sibling modules.
+            env["VELA_DRIVER"] = "self-hosted"
+            samples = root / "examples"
+            for source in sorted(samples.glob("*.vel")):
+                dest = output / ("example-" + source.stem)
+                run("build", source, "-o", dest)
+                audit(self, dest)
+            for name, expected in {
+                "hello.vel": "Hello, Vela!\n",
+                "closures.vel": "Pico updates\n42\nmissing route\n",
+                "enums.vel": "Pico ferry is boarding\n24\n2\n0\nunknown status 9\n",
+                "islands/main.vel": "Pico rises to 2351 m\nDistinct bytes: 14\n",
+                "async/main.vel": "served 2\nserved 1\n",
+            }.items():
+                with self.subTest(name=name):
+                    self.assertEqual(run("run", samples / name).stdout.decode(), expected)
+            for name in ("jobs", "pool"):
+                dest = output / ("example-" + name)
+                run("build", samples / "async" / (name + ".vel"), "-o", dest)
+                audit(self, dest)
+            library = samples / "islands/places.vel"
+            self.assertIn(b"OK", run("check", library).stdout)
+            self.assertIn(b"describe", run("asm", library).stdout)
+            run("build", library, "-o", output / "library", ok=False)
+            invalid_lib = root / "bad_library.vel"
+            invalid_lib.write_text("fn unused() -> u64 { return false }")
+            run("check", invalid_lib, ok=False)
+            run("asm", invalid_lib, ok=False)
+            listing = run("asm", samples / "hello.vel").stdout
+            self.assertIn(b"vc_main:", listing)
+            run("asm", samples / "hello.vel", "-o", output / "hello.s")
+            self.assertEqual((output / "hello.s").read_bytes(), listing)
+            self.assertIn(b"OK", run("check", samples / "closures.vel").stdout)
+            self.assertFalse((build / "vela-linux").exists())
+
+            del env["VELA_DRIVER"]
+            main = root / "app.vel"
+            (root / "helper.vel").write_text("fn score(x: u64) -> u64 { return x * 2 }")
+            main.write_text('import http\nimport helper\nfn main() { print(helper.score(21))\nprint(arg(1)) }')
+            self.assertEqual(run("run", main, "--", "São Miguel").stdout, "42\nSão Miguel\n".encode())
+            self.assertEqual(run("run", main, "--self-hosted", "--", "Pico").stdout, b"42\nPico\n")
+            run("build", main)
+            exe = main.with_suffix("")
+            before = exe.read_bytes()
+            targeted = output / "targeted"
+            run("build", main, "--target", "aarch64-linux-gnu", "-o", targeted)
+            self.assertEqual(targeted.read_bytes(), before)
+            self.assertEqual(run("check", main, "--self-hosted").stdout, f"OK  {main}\n".encode())
+            asm = run("asm", main, "--self-hosted").stdout
+            self.assertIn(b"vc_main:", asm)
+            self.assertIn(b"user_9600_helper_score", asm)
+            run("check", main, "--self-hosted", "--json", ok=False)
+            env["VELA_DRIVER"] = "self-hosted"
+            self.assertIn(b"OK", run("check", main).stdout)
+            for args in (("check", main, "--json"), ("map", main), ("build", main, "--native", "x.link")):
+                self.assertIn(b"VELA_DRIVER=self-hosted", run(*args, ok=False).stderr)
+            del env["VELA_DRIVER"]
+            run("asm", main, "--self-hosted", "-o", exe, ok=False)
+            valid = main.read_bytes()
+            main.write_text("import http\nfn main() { x = vector()\ny = move x\nprint(x.len) }")
+            for cmd in ("check", "asm"):
+                error = run(cmd, main, "--self-hosted", ok=False)
+                self.assertEqual(error.stdout, b"")
+                self.assertIn(b"use after move", error.stderr)
+            main.write_bytes(valid)
+            # Nothing should be published on failure, even with -o.
+            alias = output / "alias"
+            alias.symlink_to(main)
+            run("build", main, "-o", alias, ok=False)
+            run("build", main, "-o", main, ok=False)
+            run("build", main, "-o", tools[0], ok=False)
+            for invalid in (
+                "extern fn linuxsys_osClose(x: u64)\nfn main() {}",
+                "fn main() { b = [0]\ncopyBytes(mut b, 0, view(b, 0, 1), 0, 1) }",
+                "fn main() { print(http.missing(1)) }",
+                "fn main() { print(linuxsys_osPid()) }",
+                "fn main() { print(1 + true) }",
+                "fn main() { x = vector()\ny = move x\nprint(x.len) }",
+                "fn main() { x = net.socket()\nprint(x[0]) }",
+                "fn bad() -> Socket { a = net.socket()\nreturn a }\nfn main() {}",
+                "fn main() { data = heap(40)\nnet.close(mut data) }",
+                "fn bad(mut data: u8[]) {}\nfn main() { x = net.socket()\nnet.spawn(mut x, bad)? }",
+                "fn f(mut s: Socket, h: scoped fn(mut Socket)) { net.spawn(mut s, h)? }\nfn main() {}",
+                "fn main() { q = net.reactor()\nprint(q[0]) }",
+                "fn main() { q = array(32)\nprint(net.pending(q)) }",
+            ):
+                with self.subTest(invalid=invalid):
+                    main.write_text("import http\nimport net\n" + invalid)
+                    run("build", main, "-o", exe, ok=False)
+                    self.assertEqual(exe.read_bytes(), before)
+            self.assertEqual([path.read_bytes() for path in tools], first)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

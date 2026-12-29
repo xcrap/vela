@@ -12,6 +12,11 @@ case "${VELA_STAGE:-0}" in
                          "$root"/packages/vela/src/*.[ch] "$root"/packages/vela/src/runtime/*.[ch] \
                          "$root"/packages/vela-*/src/*.[ch]; do
                 if [ ! -x "$stage_driver" ] || [ "$input" -nt "$stage_driver" ]; then
+                    case "${1-}:${3-}" in
+                        build:--no-foreign|run:--no-foreign)
+                            echo "The requested bootstrap stage is stale. --no-foreign will not rebuild it." >&2
+                            exit 1 ;;
+                    esac
                     VELA_STAGE=0 "$root/vela" bootstrap >&2
                     break
                 fi
