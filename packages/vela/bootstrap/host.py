@@ -33,7 +33,9 @@ def link(cache, objects, dest):
         command.extend(["-Wl,--gc-sections,-z,noexecstack", "-lgcc_s", "-lutil", "-lrt",
                         "-lpthread", "-lm", "-ldl"])
     else:
-        command.extend(["-Wl,-dead_strip", "-lm"])
+        # Do not embed temporary paths to the Rust archive in the Mach-O
+        # debug map. The same inputs should relink identically from the cache.
+        command.extend(["-Wl,-dead_strip,-S", "-lm"])
     subprocess.run([*command, "-o", dest], check=True)
 
 

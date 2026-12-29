@@ -138,6 +138,7 @@ case "${1-}" in
         python3 -B "$compiler/bootstrap/check.py" "$build/vela"
         python3 "$compiler/tests/launcher_deps.py"
         python3 -B "$compiler/tests/bootstrap_stages.py"
+        if [ "${VELA_STAGE:-0}" = 2 ]; then python3 -B "$compiler/tests/rebuild.py"; fi
         python3 "$compiler/tests/language.py"
         python3 "$compiler/tests/optimizer.py"
         python3 "$compiler/tests/features.py"
