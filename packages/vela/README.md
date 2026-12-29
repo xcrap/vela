@@ -14,6 +14,8 @@ The loader embeds the JSON, UI and scan modules. [The runtime build](src/core.c)
 
 For macOS, the launcher embeds each runtime variant as both assembly and an assembled object. Ordinary `build` and `run` link the object separately, allowing the linker to discard unreachable C helpers. This costs an extra assembly step for each variant when rebuilding the compiler. The `asm` command and explicit `--native` builds keep the runtime in the same assembly unit so adapter authors can still link that output directly. Hosted Linux uses its target-specific runtime. The [freestanding target](../../docs/freestanding.md) links the Vela program directly with the [kernel entry and syscall adapters](src/freestanding.s). Use `asm --no-runtime FILE` for the application assembly alone.
 
+For a standalone [WebAssembly library](../../docs/wasm.md), the [Wasm backend](src/wasm.rs) emits a binary directly from checked scalar functions. Run `python3 -B packages/vela/tests/wasm.py` with Node.js installed to exercise the exported functions and traps.
+
 ## Bootstrap compiler
 
 Run `./vela bootstrap` to build and verify the [compiler modules written in Vela](bootstrap/). Use `VELA_STAGE=1 ./vela check examples/islands/main.vel --json` to select the second compiler. The [bootstrap guide](../../docs/bootstrap.md) maps each module and explains how to compare syntax trees, diagnostics, integer results and assembly with the seed.

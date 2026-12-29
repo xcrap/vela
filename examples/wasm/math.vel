@@ -1,0 +1,19 @@
+// Find the greatest common divisor with Euclid's algorithm.
+fn gcd(a: u64, b: u64) -> u64 {
+    x = a
+    y = b
+    while y != 0 {
+        remainder = x % y
+        x = y
+        y = remainder
+    }
+    return x
+}
+
+fn coprime(a: u64, b: u64) -> bool {
+    return gcd(a, b) == 1
+}
+
+fn ratio(a: u64, b: u64) -> f64 {
+    return f64(a) / f64(b)
+}
