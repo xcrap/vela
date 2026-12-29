@@ -181,13 +181,15 @@ fn main() {
 """, [128, 383, 255, 1 << 63, (1 << 64) - 128, 1 << 63, BAD, 12, 0, 90, 0])
 
     def test_numeric_errors(self):
+        # Standalone print rejects signed and floating point values on
+        # its own. Use assignments so only the expression can fail here.
         for body in (
-            "print(sqrt(4))", "print(sqrt(1.0, 2.0))", "print(popcount(-1))", "print(popcount(false))",
-            r"print('\x1')", r"print('\xGG')", r"print('\x123')", r"print('\00')", r'print("\0")',
-            "print(-(0x8000000000000001))", "print(0 > i64(1))", "print(i64(1) + (1 + 2))",
-            "print(i64(1) + (0x8000000000000000))", "print(i64(1) + u64(2))",
-            "n = 1\nprint(i64(1) + (n))", "n = [7]\nprint(-n[0])", "print(-popcount(1))",
-            "n = -1\nn = 1", "r = success(-1)\nr = success(1 + 2)", "print(-~0)",
+            "x = sqrt(4)", "x = sqrt(1.0, 2.0)", "x = popcount(-1)", "x = popcount(false)",
+            r"x = '\x1'", r"x = '\xGG'", r"x = '\x123'", r"x = '\00'", r'x = "\0"',
+            "x = -(0x8000000000000001)", "x = 0 > i64(1)", "x = i64(1) + (1 + 2)",
+            "x = i64(1) + (0x8000000000000000)", "x = i64(1) + u64(2)",
+            "n = 1\nx = i64(1) + (n)", "n = [7]\nx = -n[0]", "x = -popcount(1)",
+            "n = -1\nn = 1", "r = success(-1)\nr = success(1 + 2)", "x = -~0",
         ):
             with self.subTest(body=body):
                 source = self.work / "bad.vel"
