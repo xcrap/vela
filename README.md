@@ -27,7 +27,7 @@ To update a clean checkout on `main`, run `./tools/update-main.sh`. The [workspa
 
 On Linux ARM64, plain `build`, `run`, `check` and `asm` use the [self-hosted Vela toolchain](docs/bootstrap.md#rebuild-the-small-compiler). It builds hosted ARM64 static PIE executables for applications including HTTP, sockets, reactors and job pools. It needs shell utilities and a pinned seed, with no C or Rust compiler, runtime libraries, dynamic loader or target sysroot.
 
-On Linux x86-64, ordinary projects use the native reference compiler. An entry file with a direct `import http` selects the self-hosted ARM64 tools and uses `qemu-aarch64` to run them and the application. For an indirect HTTP import, place `--self-hosted` after the source file to select this path explicitly.
+On Linux x86-64, ordinary projects use the native reference compiler. An `import http` in the entry file or any sibling module it imports, even indirectly, selects the self-hosted ARM64 tools. These projects use `qemu-aarch64` to run the tools and the application. SQLite and project-local package directories still need the reference compiler.
 
 Run `./vela bootstrap-core` to reproduce the tools from a verified compiler and linker pair. Run `./vela test --self-hosted` to exercise this path. Set `VELA_DRIVER=self-hosted` on Linux to reject commands that require the reference compiler. The [Linux guide](docs/linux.md) explains the supported subset, the `VELA_DRIVER=reference` override, structured diagnostics, SQLite and explicit native links.
 

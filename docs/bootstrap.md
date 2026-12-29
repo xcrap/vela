@@ -2,7 +2,7 @@
 
 Linux has a [self-hosted compiler](../packages/vela/bootstrap/core/compiler.vel) for hosted ARM64 applications. Its package loader, parser, type and ownership checks, ARM64 code generator, assembler and ELF writer run in Vela. The runtime includes ARM64 assembly for startup, allocation, values and Linux system calls.
 
-On Linux ARM64 this is the default for plain `build`, `run`, `check` and `asm`. On Linux x86-64 the default is native compilation, except for entry files that directly import HTTP. Those use the ARM64 tools through `qemu-aarch64`. To select that path for another project, add `--self-hosted` immediately after its source file. See [Linux driver selection](linux.md#on-a-linux-host).
+On Linux ARM64 this is the default for plain `build`, `run`, `check` and `asm`. On Linux x86-64 the default is native compilation, except for HTTP projects that use built-in and sibling modules. The launcher follows sibling imports from the entry file to detect `import http` and runs the ARM64 tools through `qemu-aarch64`. To select that path for another project, add `--self-hosted` immediately after its source file. See [Linux driver selection](linux.md#on-a-linux-host).
 
 The general compiler follows a separate bootstrap path for full-language diagnostics, the optimizer and other targets. Its seed uses Rust and an assembly scanner. It compiles 45 Vela modules that handle work from scanning source text to writing ARM64 instructions. We link these modules with a Rust host to make **stage 1**. Stage 1 recompiles the same Vela sources for **stage 2**. Both stages use the same host library. This tests whether the Vela modules reproduce themselves while work continues on replacing the host.
 

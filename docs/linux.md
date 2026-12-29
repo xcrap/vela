@@ -6,7 +6,7 @@ The instructions below cover hosted builds. See [Freestanding Linux ARM64](frees
 
 ## On a Linux host
 
-The launcher selects the compiler from the host, command and entry file. On Linux ARM64, plain `build`, `run`, `check` and `asm` use the [self-hosted tools](bootstrap.md#rebuild-the-small-compiler). On Linux x86-64, a direct `import http` in the entry file selects those ARM64 tools. Other projects default to the [native x86-64 compiler](#native-x86-64). Use `--self-hosted` for an indirect HTTP import on x86-64.
+The launcher selects the compiler from the host, command and entry file. On Linux ARM64, plain `build`, `run`, `check` and `asm` use the [self-hosted tools](bootstrap.md#rebuild-the-small-compiler). On Linux x86-64, `import http` in the entry file or a sibling dependency selects those ARM64 tools. The launcher follows transitive imports, so you can keep HTTP calls in a helper module. An unrelated `.vel` file in the same directory has no effect. Other projects default to the [native x86-64 compiler](#native-x86-64).
 
 | To select | Command or setting |
 | --- | --- |
@@ -16,7 +16,7 @@ The launcher selects the compiler from the host, command and entry file. On Linu
 | Self-hosted commands only | Set `VELA_DRIVER=self-hosted` to reject commands that require the reference driver. |
 | The general compiler | Set `VELA_DRIVER=reference`. On x86-64 add `VELA_REFERENCE_ARM64=1` only for reference builds and runs targeting ARM64. |
 
-The self-hosted compiler has its own type and ownership checks. Unsupported operations fail without an automatic retry. An entry file that directly imports `sqlite` selects the reference compiler. For an indirect SQLite import, select it explicitly. Structured diagnostics (`check --json`), `brief`, `map`, other targets, explicit sysroots, native links, bootstrap stages and linker overrides also use the reference driver.
+The self-hosted compiler has its own type and ownership checks. Unsupported operations fail without an automatic retry. Imports of `sqlite` and project-local entries in `packages/NAME/NAME.vel` select the reference compiler, even through a sibling. A sibling `NAME.vel` takes precedence over that package entry. Structured diagnostics (`check --json`), `brief`, `map`, other targets, explicit sysroots, native links, bootstrap stages and linker overrides also use the reference driver.
 
 ### Self-hosted Linux ARM64
 

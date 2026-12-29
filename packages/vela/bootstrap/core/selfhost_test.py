@@ -50,6 +50,55 @@ class Standalone(unittest.TestCase):
         return dict(PATH=str(tools), HOME=str(root), QEMU_LD_PREFIX="/",
                     LD_LIBRARY_PATH=os.environ.get("LD_LIBRARY_PATH", ""))
 
+    def test_linux_selection(self):
+        # Exercise only dispatch. No native compiler or SQLite SDK is needed.
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work) / "with spaces"
+            folder.mkdir()
+            core = folder / "packages/vela/bootstrap/core"
+            core.mkdir(parents=True)
+            (core / "hosted.sh").write_text("echo hosted\n")
+            cli = folder / "vela"
+            cli.write_text('set -eu\nroot=$PWD\n. "$SELECTOR"\necho reference\n')
+            env = dict(PATH=os.environ["PATH"], SELECTOR=str(ROOT / "tools/linux/selfhost.sh"))
+            entry = folder / "main.vel"
+            other = folder / "other.vel"
+            service = folder / "service.vel"
+
+            def select(*extra, **settings):
+                return subprocess.check_output(
+                    ["sh", cli, "build", entry, *extra], cwd=folder,
+                    env=dict(env, **settings), text=True, timeout=5).strip()
+
+            regular = "reference" if platform.machine() == "x86_64" else "hosted"
+            entry.write_text('import other\nfn main() { print("import http") }\n')
+            other.write_text('import service\n')
+            service.write_text('// import http\nimport other\n')
+            (folder / "unused.vel").write_text("import http\n")
+            self.assertEqual(select(), regular)
+            service.write_bytes(b"// service\r\n\timport\thttp// transport\r\n")
+            self.assertEqual(select(), "hosted")
+            package = folder / "packages/service"
+            package.mkdir()
+            (package / "service.vel").write_text("import sqlite\n")
+            self.assertEqual(select(), "hosted")
+            service.unlink()
+            self.assertEqual(select(), "reference")
+            self.assertEqual(select("--self-hosted"), "hosted")
+            service.write_text("import http\n")
+            self.assertEqual(select(VELA_DRIVER="reference"), "reference")
+            self.assertEqual(select("--native", "test.link"), "reference")
+            self.assertEqual(select(VELA_STAGE="2"), "reference")
+            service.write_text("import sqlite")
+            entry.write_text("import http\nimport other\n")
+            self.assertEqual(select(), "reference")
+            self.assertEqual(select("--self-hosted"), "hosted")
+            self.assertEqual(select("--no-foreign"), "hosted")
+            service.unlink()
+            service.symlink_to(folder / "external.vel")
+            (folder / "external.vel").write_text("import sqlite\n")
+            self.assertEqual(select(), "hosted")
+
     def test_from_seed(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work) / "clean checkout"
@@ -133,6 +182,22 @@ class Standalone(unittest.TestCase):
 
             del env["VELA_DRIVER"]
             main = root / "app.vel"
+            # The ordinary launcher must also select the Vela tools when
+            # only a transitive sibling imports the HTTP package.
+            service = root / "service.vel"
+            service.write_text('import http\nfn method() -> string {\n'
+                               '    q = http.request("PATCH", "http://example.test/")\n'
+                               '    return q.method\n}\n')
+            helper = root / "helper.vel"
+            helper.write_text("import service\nfn answer() -> string { return service.method() }\n")
+            main.write_text("import helper\nfn main() { print(helper.answer()) }\n")
+            self.assertIn(b"OK", run("check", main).stdout)
+            self.assertIn(b"vc_main:", run("asm", main).stdout)
+            indirect = output / "indirect"
+            run("build", main, "-o", indirect)
+            audit(self, indirect)
+            self.assertEqual(run("run", main).stdout, b"PATCH\n")
+            self.assertFalse((build / "vela-linux").exists())
             (root / "helper.vel").write_text("fn score(x: u64) -> u64 { return x * 2 }")
             main.write_text('import http\nimport helper\nfn main() { print(helper.score(21))\nprint(arg(1)) }')
             self.assertEqual(run("run", main, "--", "São Miguel").stdout, "42\nSão Miguel\n".encode())

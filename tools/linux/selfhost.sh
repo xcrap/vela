@@ -53,18 +53,58 @@ case "$1" in
         esac ;;
 esac
 [ "$#" -ge 2 ] || return 0
-# Preserve native x86-64 builds for other projects. HTTP and explicit
-# ARM64 builds use the static toolchain, also available for any project
-# through --self-hosted or VELA_DRIVER=self-hosted.
-if [ "$(uname -m)" = x86_64 ] && [ "${VELA_DRIVER-default}" != self-hosted ] &&
-   [ "${VELA_REFERENCE_ARM64:-0}" != 1 ] && [ "${3-}" != --target ]; then
-    if [ ! -f "$2" ] || ! grep -Eq '^[[:space:]]*import[[:space:]]+http([^[:alnum:]_]|$)' -- "$2"; then
-        return 0
-    fi
-fi
-# A direct database import explicitly requests the SQLite adapter.
-# --self-hosted and --no-foreign above always refuse that adapter.
-if [ -f "$2" ] && grep -Eq '^[[:space:]]*import[[:space:]]+sqlite([^[:alnum:]_]|$)' -- "$2"; then
-    return 0
+# Follow only imports reachable from the entry. This is a driver hint,
+# not a resolver. The Vela loader still checks every module and import.
+# Never inspect a symlink, pipe or arbitrary filename from a source line.
+linux_imports() (
+    LC_ALL=C
+    export LC_ALL
+    set -f
+    case "$1" in */*) dir=${1%/*}/ ;; *) dir= ;; esac
+    kind=ordinary
+    seen=' '
+    count=1
+    while [ "$#" -gt 0 ]; do
+        file=$1
+        shift
+        [ ! -L "$file" ] && [ -f "$file" ] || continue
+        # The matches contain only the keyword, whitespace and an ASCII
+        # identifier. Match the loader's 128-module limit even on cycles.
+        imports=$(grep -aEo -m 128 '^[[:blank:]]*import[[:blank:]]+[a-zA-Z_][a-zA-Z_0-9]*' <"$file") || [ "$?" = 1 ] || exit 1
+        for name in $imports; do
+            case "$name" in
+                import|net|json|linuxsys|ui|scan|hex) continue ;;
+                sqlite) echo sqlite; exit 0 ;;
+                http) kind=http; continue ;;
+            esac
+            case "$seen" in *" $name "*) continue ;; esac
+            [ "$count" -lt 128 ] && [ "${#name}" -le 251 ] || continue
+            seen="$seen$name "
+            count=$((count + 1))
+            # Projects with package-directory imports still need the
+            # general resolver. An existing sibling always wins.
+            if [ ! -e "$dir$name.vel" ] && [ ! -L "$dir$name.vel" ] &&
+               [ -f "${dir}packages/$name/$name.vel" ]; then
+                echo package
+                exit 0
+            fi
+            set -- "$@" "$dir$name.vel"
+        done
+    done
+    echo "$kind"
+)
+
+# Explicit self-hosted commands skip detection. Only the default driver
+# may select the SQLite adapter or the native x86-64 backend.
+if [ "${VELA_DRIVER-default}" != self-hosted ]; then
+    imports=$(linux_imports "$2")
+    case "$imports" in
+        sqlite|package) return 0 ;;
+        ordinary)
+            if [ "$(uname -m)" = x86_64 ] && [ "${VELA_REFERENCE_ARM64:-0}" != 1 ] &&
+               [ "${3-}" != --target ]; then
+                return 0
+            fi ;;
+    esac
 fi
 exec sh "$core_dir/hosted.sh" "$@"
