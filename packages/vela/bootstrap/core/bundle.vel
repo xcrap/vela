@@ -1,7 +1,8 @@
-// Bundle a closed list of Vela sources, with the same standard packages as
-// the host compiler. Source files remain separate. Only reachable bodies
-// are rescanned for identifiers, and replacement spans refer back to the
-// original strings so literals and comments never undergo text substitution.
+// Bundle a Vela project with the same standard packages as the host
+// compiler. Read siblings beside the entry, or use a closed explicit list.
+// Keep every user declaration and only reachable standard declarations.
+// Replacement spans refer to the original strings. Literals and comments
+// inside declarations never undergo text substitution.
 fn part(s: string, a: u64, b: u64) -> string {
     value = slice(s, a, b)
     if !value.ok { fail("invalid source span") }
@@ -49,11 +50,16 @@ fn identifier(s: string, start: u64) -> string {
     return part(s, start, endOf(s, start))
 }
 
-fn moduleName(path: string) -> string {
+fn filenameStart(path: string) -> u64 {
     start = 0
     for i in 0..path.len {
         if path[i] == '/' { start = i + 1 }
     }
+    return start
+}
+
+fn moduleName(path: string) -> string {
+    start = filenameStart(path)
     name = identifier(path, start)
     if part(path, start + name.len, path.len) != ".vel" { fail("expected a .vel module") }
     return name
@@ -66,6 +72,10 @@ fn standard(name: string) -> bool {
 
 fn privateModule(name: string) -> bool {
     return name.len != 0 && name[0] == '@'
+}
+
+fn userModule(name: string) -> bool {
+    return !standard(name) && !privateModule(name) && name != "~managed" && name != "~format"
 }
 
 fn httpImports() -> string {
@@ -107,7 +117,10 @@ fn dependency(owner: string, name: string, mut modules: stringVector, mut index:
         name != "net" && name != "hex" && name != "linuxsys" {
         if !contains(privateFiles(), " " + name + " ") { fail("unknown HTTP dependency " + name) }
         target = "@" + name
-    } else if !standard(name) && !hasKey(index, "/" + name) { fail("missing module " + name) }
+    } else if !standard(name) {
+        if reserved(name) { fail("reserved module " + name) }
+        if !hasKey(index, "/" + name) && !hasKey(index, "*") { fail("missing module " + name) }
+    }
     id = intern(target, mut modules, mut index)
     index[alias] = id
     edges = "#" + owner + ":"
@@ -133,7 +146,16 @@ fn validate(id: u64, modules: stringVector, index: dict, mut heights: u64[]) -> 
     return height
 }
 
+// Preserve the dictionary clear/projection step before portableFields.
+// This private helper is appended only to the standard JSON module.
+fn jsonBridge() -> string {
+    return "\nfn bootstrapFields(doc: string, start: u64, complete: bool, projected: bool, mut fields: dict) -> u64 {\n" +
+           "    resetDict(mut fields, projected)\n" +
+           "    return portableFields(doc, start, complete, projected, mut fields)\n}\n"
+}
+
 fn jsonTarget(key: string) -> string {
+    if key == "jsonFields" { return "json.bootstrapFields" }
     if key == "jsonScan" || key == "jsonQuote" || key == "jsonUnquote" ||
         key == "jsonEvents" || key == "jsonRows" || key == "jsonNumericRows" {
         return "json.portable" + part(key, 4, key.len)
@@ -168,26 +190,74 @@ fn package(root: string, module: string, mut files: stringVector, mut modules: s
     } else if module == "json" {
         dependency(module, "scan", mut modules, mut index)
         filenames(root + "/packages/vela-json/src/", "json portable", mut files)
+    } else if module == "~managed" || module == "~format" {
+        push(mut files, runtime + part(module, 1, module.len) + ".vel")
     } else if module == "scan" || module == "net" {
         push(mut files, runtime + module + ".vel")
     } else if module == "ui" {
         push(mut files, root + "/packages/vela-ui/src/ui.vel")
     } else if module != "hex" && module != "sqlite" {
-        push(mut files, arg(index["/" + module]))
+        if hasKey(index, "/" + module) { push(mut files, arg(index["/" + module])) }
+        else {
+            // Derive only a single filename in the entry's directory. The
+            // import parser has already restricted it to one identifier.
+            entry = arg(index["/"])
+            dir = part(entry, 0, filenameStart(entry))
+            push(mut files, dir + module + ".vel")
+        }
     }
 }
 
+// Map the public API to the checked-in Vela implementations. Leave
+// byte/text conversion and little-endian loads to the core intrinsics.
+fn managedName(key: string) -> string {
+    if key == "wordCount" { return "scan.words" }
+    if key == "equalBytes" { return "scan.equal" }
+    if key == "findBytes" { return "scan.find" }
+    if key == "lineLengths" { return "scan.lineLengths" }
+    if key == "scanUtf8" { return "scan.utf8" }
+    if key == "scanInteger" { return "scan.integer" }
+    if key == "scanUnsigned" { return "scan.unsigned" }
+    if key == "readVarint" { return "scan.varint" }
+    if key == "writeVarint" { return "scan.putVarint" }
+    if key == "hexEncode" { return "hex.encode" }
+    if key == "hexDecode" { return "hex.decode" }
+    return ""
+}
+
 fn flatName(module: string, name: string) -> string {
+    // These private names are used by the hosted emitter for polymorphic
+    // print/text/sort. Do not expose them as scan module members.
+    if module == "~format" {
+        if name == "floatText" { return "scan_coreFloat" }
+        if name == "signedText" { return "scan_coreSigned" }
+        return "scan_format_" + name
+    }
+    if module == "~managed" {
+        if name == "encodeHtml" { return "scan_coreHtml" }
+        if name == "sortWords" || name == "sortBytes" { return "scan_" + name }
+        return "scan_private_" + name
+    }
     if module == "" { return name }
     if privateModule(module) { return "http_" + part(module, 1, module.len) + "_" + name }
     return module + "_" + name
 }
 
 fn reserved(name: string) -> bool {
+    if name == "resetDict" { return true }
     for i in 0..name.len {
         if name[i] == '_' { return standard(part(name, 0, i)) }
     }
     return false
+}
+
+// Qualifying a sibling declaration must not let it hide a language
+// builtin that the emitter would reject in the entry module.
+fn languageBuiltin(key: string) -> bool {
+    return contains(" u64 i64 f64 pop arg text push heap sqrt dict sort thaw home fail print bytes array slice clear keyAt files " +
+        "vector hasKey freeze floats success failure valueAt wordMap vectors swapRow contains joinText popcount fromBits " +
+        "snapshot readFile readBlob copyBytes floatBits internKey writeFile writeBlob byteVector escapeHtml byteVectors " +
+        "stringVector Blob Result u8 string bool view ", " " + key + " ")
 }
 
 // One ten-word declaration record starting at 10 * name index. The first
@@ -196,10 +266,22 @@ fn reserved(name: string) -> bool {
 fn define(module: string, key: string, kind: u64, mut meta: u64[], mut index: dict,
           mut names: stringVector) -> u64 {
     out = flatName(module, key)
-    if (module == "" && reserved(key)) || jsonTarget(key) != "" || key == "jsonFields" { fail("reserved identifier " + key) }
+    if userModule(module) && (reserved(key) || languageBuiltin(key) || jsonTarget(key) != "") {
+        fail("reserved identifier " + key)
+    }
+    alias = ""
+    if module == "~managed" {
+        alias = managedName(key)
+        if alias != "" {
+            cut = 0
+            while alias[cut] != '.' { cut = cut + 1 }
+            out = flatName(part(alias, 0, cut), part(alias, cut+1, alias.len))
+        }
+    }
     if hasKey(index, "=" + out) { fail("duplicate or colliding declaration " + out) }
     if names.len >= 6000 { fail("too many declarations") }
     id = names.len * 10
+    if alias != "" { index[alias] = id }
     index[module + "." + key] = id
     index["=" + out] = id
     push(mut names, out)
@@ -368,6 +450,11 @@ fn bindingStart(s: string, spans: u64[], start: u64, stop: u64) -> u64 {
         if c == '(' || c == '[' || c == '{' { level = level + 1 }
         if c == ')' || c == ']' || c == '}' { level = level - 1 }
         if level == 0 && i + 1 < stop {
+            // An operator at the end of a line continues the initializer.
+            tail = s[spans[i] >> 32]
+            if tail == '+' || tail == '-' || tail == '*' || tail == '/' || tail == '%' || tail == '~' ||
+               tail == '&' || tail == '|' || tail == '^' || tail == '!' || tail == '=' || tail == '<' ||
+               tail == '>' || tail == '.' { continue }
             a = spans[i] & 0xffffffff
             b = spans[i+1] >> 32
             for j in a..b {
@@ -382,16 +469,12 @@ fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[]
          mut edits: u64[], mut spans: u64[]) {
     meta[id+6] = meta[1]
     if meta[id+3] == 'b' {
-        // The result type may be implicit at every call site.
-        if index["scan.integer"] == id { enqueue(index["scan.Integer"], mut meta) }
-        if index["scan.unsigned"] == id { enqueue(index["scan.Unsigned"], mut meta) }
-        if index["scan.varint"] == id { enqueue(index["scan.Varint"], mut meta) }
         meta[id+7] = meta[1]
         return
     }
     if meta[id+3] == 'e' { fail("enum references require full module support") }
     owner = modules[meta[id+4]]
-    user = !standard(owner) && !privateModule(owner)
+    user = userModule(owner)
     n = tokenize(s, meta[id+1], meta[id+2], mut spans)
     locals = dict()
     callbacks = dict()
@@ -433,7 +516,7 @@ fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[]
         }
         scope = locals[key]
         local = block != 0 && i-1 >= (scope >> 32) && i-1 < (scope & 0xffffffff)
-        if block != 0 && loopName(s, spans, i-1) {
+        if block != 0 && key != "mut" && loopName(s, spans, i-1) {
             open = i
             while open < n && mark(s, spans[open]) != '{' { open = open + 1 }
             if open == n { fail("missing loop body") }
@@ -456,6 +539,7 @@ fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[]
             if !call && (local || alias == 0) { continue }
             if alias == 0 { fail("module not imported " + key) }
             dependencyName = modules[alias]
+            if dependencyName == "json" && member == "bootstrapFields" { fail("private JSON implementation") }
             target = index[dependencyName + "." + member]
             if target == 0 { fail("unknown member " + key + "." + member) }
             if meta[target+9] != 0 && owner != "http" && !privateModule(owner) {
@@ -467,10 +551,8 @@ fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[]
         }
         if local && (following != '(' || hasKey(callbacks, key)) { continue }
         target = index[owner + "." + key]
+        if following == '(' && key == "escapeHtml" { target = index["~managed.encodeHtml"] }
         if following == '(' && key.len > 4 && key[0] == 'j' {
-            // jsonFields requires a projected dictionary reset before the
-            // portable call. Reject until this sequence can be emitted.
-            if key == "jsonFields" { fail("unsupported jsonFields reset") }
             helper = jsonTarget(key)
             if helper != "" {
                 target = index[helper]
@@ -527,19 +609,29 @@ fn emitStatic(id: u64, depth: u64, inputs: stringVector, names: stringVector, mu
 }
 
 fn main() {
-    root = arg(1)
-    if root.len == 0 || root[0] != '/' || arg(2) == "" { fail("usage: vela-bundle ROOT ENTRY.vel [SIBLING.vel ...]") }
+    hosted = arg(1) == "--hosted"
+    entryArg = 2
+    if hosted { entryArg = 3 }
+    root = arg(entryArg - 1)
+    if root.len == 0 || root[0] != '/' || arg(entryArg) == "" {
+        fail("usage: vela-bundle [--hosted] ROOT ENTRY.vel [SIBLING.vel ...]")
+    }
     index = dict()
-    index["/"] = 2
-    argn = 3
+    index["/"] = entryArg
+    argn = entryArg + 1
     while arg(argn) != "" {
         key = moduleName(arg(argn))
         if standard(key) || reserved(key) || hasKey(index, "/" + key) { fail("duplicate or reserved module " + key) }
         index["/" + key] = argn
         argn = argn + 1
     }
+    if argn == entryArg + 1 { index["*"] = 1 }
     modules = stringVector()
     push(mut modules, "")
+    if hosted {
+        intern("~format", mut modules, mut index)
+        intern("~managed", mut modules, mut index)
+    }
     names = stringVector()
     push(mut names, "")
     files = stringVector()
@@ -553,14 +645,16 @@ fn main() {
         for i in start..files.len {
             file = files[i]
             value = readFile(file)?
+            if module == "json" && i == start + 1 { value = value + jsonBridge() }
             push(mut inputs, value)
             catalog(value, i, owner, module == "linuxsys" && i == start + 3,
                     mut modules, mut meta, mut index, mut names)
             // Direct JSON builtins are available even without import json.
             if contains(value, "json") { intern("json", mut modules, mut index) }
+            if contains(value, "escapeHtml") { intern("~managed", mut modules, mut index) }
         }
         if module == "scan" {
-            primitives(module, "asBytes asText equal find lineLengths words unsigned varint putVarint little64 utf8 integer", mut meta, mut index, mut names)
+            primitives(module, "asBytes asText little64", mut meta, mut index, mut names)
         }
         if module == "net" {
             primitives(module, "socket reactor id pending running workerId pool limit resume submit submitWord schedule at step abort now " +
@@ -568,19 +662,38 @@ fn main() {
                 mut meta, mut index, mut names)
         }
         if module == "sqlite" { primitives(module, "exec query batch scan", mut meta, mut index, mut names) }
-        if module == "hex" { primitives(module, "encode decode", mut meta, mut index, mut names) }
+        if module == "scan" || module == "hex" { intern("~managed", mut modules, mut index) }
         owner = owner + 1
+    }
+    if hasKey(index, "+~managed") {
+        // Use the canonical scan record for both explicit annotations and
+        // inferred results. The runtime's records carry the same fields.
+        index["~managed.DecimalPrefix"] = index["scan.Integer"]
+        index["~managed.DecimalSpan"] = index["scan.Unsigned"]
+        index["~managed.VarintSpan"] = index["scan.Varint"]
     }
     heights = array(128)
     for i in 0..modules.len { validate(i, modules, index, mut heights) }
-    for i in 3..argn {
+    for i in entryArg+1..argn {
         if !hasKey(index, "+" + moduleName(arg(i))) { fail("unreferenced module " + arg(i)) }
     }
     entry = index[".main"]
     if entry == 0 || meta[entry+3] != 'f' { fail("missing entry function") }
     edits = array(400000)
     spans = array(3 * limit)
-    enqueue(entry, mut meta)
+    // All user declarations must pass the core's parser and checks.
+    // Prune only the package sources and compiler-supplied primitives.
+    for i in 1..names.len {
+        id = i * 10
+        if meta[id+3] != 'b' && userModule(modules[meta[id+4]]) { enqueue(id, mut meta) }
+    }
+    if hosted {
+        enqueue(index["~format.floatText"], mut meta)
+        enqueue(index["~format.signedText"], mut meta)
+        enqueue(index["~managed.encodeHtml"], mut meta)
+        enqueue(index["~managed.sortWords"], mut meta)
+        enqueue(index["~managed.sortBytes"], mut meta)
+    }
     head = 0
     while head < meta[0] {
         id = meta[60000+head]

@@ -78,9 +78,107 @@ fn unused() -> u64 { return 1 }
         self.assertIn("return outer_Pair(inner_total(x) + offset)", flat)
         self.assertIn("print(a.total)", flat)
         self.assertIn("// inner.unused()", flat)
-        self.assertNotIn("_unused(", flat)
+        self.assertIn("fn outer_unused(", flat)
+        self.assertIn("fn inner_unused(", flat)
         app = self.compile(self.core, self.parse(flat), "app")
         self.assertEqual(self.invoke(app), '73\n25\n28\n// outer.total(9) " { São }\n'.encode())
+
+    def test_sibling_lookup(self):
+        nested = self.work / "project"
+        nested.mkdir()
+        entry = nested / "start.vel"
+        other = nested / "other.vel"
+        dep = nested / "dep.vel"
+        entry.write_text("import other\nfn main() { print(other.answer()) }\n")
+        other.write_text("import dep\nfn answer() -> u64 { return dep.one() + 41 }\n")
+        dep.write_text("fn one() -> u64 { return 1 }\n")
+        flat = self.invoke(self.bundle, ROOT, entry)
+        self.assertEqual(flat, self.invoke(self.bundle, ROOT, entry, other, dep))
+        self.invoke(self.bundle, ROOT, entry, other, status=1)
+        self.assertEqual(self.invoke(self.compile(self.core, self.parse(flat.decode()), "auto")), b"42\n")
+        for invalid in ("../dep", "dep.tool", "dep/other", "0invalid", "dep .. other"):
+            entry.write_text(f"import {invalid}\nfn main() {{}}\n")
+            self.invoke(self.bundle, ROOT, entry, status=1)
+
+        escaped = nested / "escaped.vel"
+        outside = self.work / "outside.vel"
+        outside.write_text("fn echo() { print(1) }")
+        escaped.symlink_to(outside)
+        entry.write_text("import escaped\nfn main() { escaped.echo() }")
+        self.invoke(self.bundle, ROOT, entry, status=1)
+
+    def test_hosted_runtime_helpers(self):
+        entry = self.work / "format.vel"
+        entry.write_text("""
+import http
+fn main() { print(escapeHtml(arg(1))) }
+""")
+        flat = self.invoke(self.bundle, "--hosted", ROOT, entry).decode()
+        self.parse(flat)
+        for symbol in ("coreFloat", "coreSigned", "coreHtml", "sortWords", "sortBytes"):
+            self.assertEqual(flat.count(f"fn scan_{symbol}("), 1)
+        self.assertIn("print(scan_coreHtml(arg(1)))", flat)
+        self.assertNotIn("fn http_send(", flat)
+
+    def test_dead_user_code_is_checked(self):
+        flat = self.combine("import a\nfn main() {}\n", a="fn dead() -> u64 { return false }")
+        self.assertIn("fn a_dead(", flat)
+        self.invoke(self.core, self.parse(flat), status=1)
+
+    def test_managed_sources(self):
+        flat = self.combine("""
+import scan
+import hex
+fn main() {
+    a = bytes(16)
+    a[0] = 'x'
+    b = bytes(16)
+    if scan.equal(a, b) { fail("equal") }
+    print(scan.find(a, 0, "x"))
+    print(scan.words(" a   b c "))
+    if !scan.utf8(a, 0, a.len) { fail("utf8") }
+    if !hex.decode("000102030405060708090a0b0c0d0e0f", mut b) { fail("decode") }
+    print(b[15])
+    n = scan.putVarint(mut a, 3, 300)
+    parsed = scan.varint(a, 3, n)
+    print(parsed.value)
+    b[1] = '2'
+    number = scan.unsigned(b, 1, 2)
+    if !number.ok { fail("unsigned") }
+    print(number.value)
+}
+""")
+        self.assertIn("fn scan_find(", flat)
+        self.assertIn("struct scan_Varint {", flat)
+        self.assertIn("struct scan_Unsigned {", flat)
+        self.assertNotIn("fn scan_lineLengths(", flat)
+        self.assertNotIn("fn hex_encode(", flat)
+        app = self.compile(self.core, self.parse(flat), "managed")
+        self.assertEqual(self.invoke(app), b"0\n3\n15\n300\n2\n")
+
+    def test_managed_bridges(self):
+        flat = self.combine("""
+import scan
+import hex
+import json
+fn main() {
+    fields = dict()
+    print(json.project("{}", 0, mut fields))
+    print(jsonQuote("item"))
+    data = bytes(1)
+    sizes = scan.lineLengths(data)
+    print(hex.encode(data))
+    value = scan.integer("21", 0)
+    print(value.end)
+}
+""")
+        self.parse(flat)
+        for signature in ("fn scan_lineLengths(", "fn hex_encode(", "fn scan_integer(",
+                          "struct scan_Integer {", "fn json_portableFields(", "fn json_portableQuote(",
+                          "fn json_bootstrapFields(", "resetDict(mut fields, projected)"):
+            self.assertIn(signature, flat)
+        self.assertLess(flat.index("resetDict(mut fields, projected)"),
+                        flat.index("return json_portableFields("))
 
     def test_function_values(self):
         flat = self.combine("""
@@ -150,6 +248,12 @@ fn main() {
             ("import linuxsys\nfn main() { linuxsys.osCellGet(1) }", {}),
             ("fn main() { linuxsys_osCellGet(1) }", {}),
             ("fn scan_asText() {}\nfn main() {}", {}),
+            ("import a\nfn main() {}", {"a": "fn scan_coreFloat() {}"}),
+            ("import a\nfn main() {}", {"a": "fn print() {}"}),
+            ("fn main() { scan_asText(0) }", {}),
+            ("fn main() { resetDict(0) }", {}),
+            ("import json\nfn main() { json.bootstrapFields(0) }", {}),
+            ("import scan\nfn main() { scan.coreFloat(0) }", {}),
             ("import a\nfn a_go() {}\nfn main() {}", {"a": "fn go() {}"}),
             ("import a\nfn go() {}\nfn main() { a.use() }", {"a": "fn use() { go() }"}),
             ("extern fn osRead()\nfn main() {}", {}),
