@@ -17,6 +17,8 @@ With no installed tools, the first build uses a [pinned pair of static ARM64 exe
 
 Subsequent builds start with the installed `.build/vela-core` and `.build/vela-core-link`. Each generation compiles the next compiler, the [package loader](../packages/vela/bootstrap/core/bundle.vel) and the [Vela assembler and linker](../packages/vela/native/main.vel). The script compares three successive generations of assembly and executable bytes for all three tools before installing them. Shell utilities manage files, locking and comparisons. No C or Rust compiler, reference driver, SDK, system assembler or external linker is needed. The low-level `build.sh seed` command deliberately uses the independent reference compiler for differential testing.
 
+Use `./vela check FILE.vel --self-hosted` for a text-only check with the same type, ownership and lowering rules as the build. Use `./vela asm FILE.vel --self-hosted` to print the checked application assembly. Both stop before linking. The separate runtime is supplied to the linker during a build. Plain `check` and `asm`, JSON diagnostics and `map` use the general compiler.
+
 The compiler uses seven production parser modules and a Linux adapter signature table. The hosted loader resolves sibling imports, retains user declarations and emits reachable standard-library functions, including callbacks. The compiler checks the flattened source, validates the names, arities, return types and mutability of kernel calls, and lowers typed results, error propagation, byte views, immutable Blobs, vectors, dictionaries and process-owned sockets. Self-hosted lowering currently reports byte offsets in the combined source. The direct compiler interface below accepts explicit inputs without package search.
 
 ```sh

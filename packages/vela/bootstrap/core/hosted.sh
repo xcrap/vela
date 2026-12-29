@@ -50,6 +50,8 @@ case "$cmd" in
                 exit 1
             fi
         fi ;;
+    check|asm)
+        if [ "$#" != 0 ]; then echo "usage: ./vela $cmd FILE --self-hosted" >&2; exit 1; fi ;;
     run)
         if [ "${1-}" = -- ]; then shift
         elif [ "$#" != 0 ]; then echo "usage: ./vela run FILE [--self-hosted] [-- ARGS...]" >&2; exit 1
@@ -74,6 +76,12 @@ run_arm() {
 }
 run_arm "$stage/vela-bundle" --hosted "$root" "$input" >"$stage/program.vel"
 run_arm "$stage/vela-core" --hosted "$stage/program.vel" >"$stage/program.s"
+# Type checking, ownership analysis and lowering run together. Buffer the
+# assembly so a failed check never prints a partial program.
+case "$cmd" in
+    check) printf 'OK  %s\n' "$input"; exit 0 ;;
+    asm) cat "$stage/program.s"; exit 0 ;;
+esac
 sh "$here/runtime.sh" >"$stage/kernel.s"
 run_arm "$stage/vela-core-link" "$stage/program.s" -o "$stage/program" --kernel "$stage/kernel.s"
 chmod 700 "$stage/program"

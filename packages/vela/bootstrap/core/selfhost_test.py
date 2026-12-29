@@ -97,6 +97,22 @@ class Standalone(unittest.TestCase):
             run("build", main)
             exe = main.with_suffix("")
             before = exe.read_bytes()
+            targeted = output / "targeted"
+            run("build", main, "--target", "aarch64-linux-gnu", "-o", targeted)
+            self.assertEqual(targeted.read_bytes(), before)
+            self.assertEqual(run("check", main, "--self-hosted").stdout, f"OK  {main}\n".encode())
+            asm = run("asm", main, "--self-hosted").stdout
+            self.assertIn(b"vc_main:", asm)
+            self.assertIn(b"user_9600_helper_score", asm)
+            run("check", main, "--self-hosted", "--json", ok=False)
+            run("asm", main, "--self-hosted", "-o", exe, ok=False)
+            valid = main.read_bytes()
+            main.write_text("import http\nfn main() { x = vector()\ny = move x\nprint(x.len) }")
+            for cmd in ("check", "asm"):
+                error = run(cmd, main, "--self-hosted", ok=False)
+                self.assertEqual(error.stdout, b"")
+                self.assertIn(b"use after move", error.stderr)
+            main.write_bytes(valid)
             # Nothing should be published on failure, even with -o.
             alias = output / "alias"
             alias.symlink_to(main)

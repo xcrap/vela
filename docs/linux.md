@@ -8,7 +8,7 @@ The instructions below cover hosted builds. See [Freestanding Linux ARM64](frees
 
 For an ordinary Linux `./vela build FILE.vel` or `./vela run FILE.vel` with a direct `import http`, the launcher uses the [self-hosted toolchain](bootstrap.md#rebuild-the-small-compiler). A fresh checkout contains a verified compiler and linker seed. You need Linux shell utilities, including `flock`, `sha256sum` and GNU coreutils, plus `qemu-aarch64` on x86-64. The Vela tools produce ARM64 static PIE executables using an assembly kernel interface. Application builds and rebuilding these tools require no C or Rust toolchain, linker libraries or Linux SDK.
 
-Put `--self-hosted` immediately after the source to require this path explicitly, including for a sibling that imports HTTP. It rejects unsupported features without falling back to the general compiler. Plain builds with an explicit target, stage or linker selection use the general driver. Use `--no-foreign` for standalone runtime selection, including service-only programs importing `net`. See the [limits and test commands](bootstrap.md#rebuild-the-small-compiler) before using other language features.
+Put `--self-hosted` immediately after the source to require this path explicitly, including for a sibling that imports HTTP. It rejects unsupported features without falling back to the general compiler. A direct HTTP build with `--target aarch64-linux-gnu` uses the same path. Other targets, explicit sysroots, native links, bootstrap stages and linker overrides use the general driver. Use `--no-foreign` for standalone runtime selection, including service-only programs importing `net`. See the [limits and test commands](bootstrap.md#rebuild-the-small-compiler) before using other language features.
 
 The general-purpose driver still uses Rust, GCC (`cc`), glibc development headers and GNU binutils. The [Linux launcher](../tools/linux/driver.sh) builds it in `.build/vela-linux` on first use. SQLite, explicit native adapters, reusable job pools and reactors still use the C toolchain. Python 3.9 or later runs the test and development tools.
 
@@ -58,10 +58,12 @@ The [self-hosted compiler](bootstrap.md#rebuild-the-small-compiler) builds this 
 
 ## Verify an ordinary hosted HTTP build
 
-From a checkout with the pinned HTTP package, inspect the default build without a target override.
+With the pinned HTTP package, you can check the same program, inspect the generated application assembly and build the executable. Use `--self-hosted` for text-only checks and assembly. Plain `check`, JSON diagnostics and `map` use the general compiler.
 
 ```sh
 ./vela bootstrap-core
+./vela check packages/vela-http/examples/early.vel --self-hosted
+./vela asm packages/vela-http/examples/early.vel --self-hosted > .build/early.s
 ./vela build packages/vela-http/examples/early.vel -o .build/early
 readelf -hW -lW -dW -rW .build/early
 nm -u .build/early
