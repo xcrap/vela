@@ -152,7 +152,7 @@ vc_slice_result:
 
 // Resolve a u8[] argument to x0 = raw address, x1 = logical length.
 // Preserve x2 through x17. Only read-only views have bit 63 set. Their
-// descriptor holds [length, address] with the pointer at the second word.
+// descriptor is [length, address, owner], addressed at the second word.
 // Strip the tag explicitly before dereferencing the descriptor.
 vc_byte_data:
     tbz x0, #63, .Vplain
@@ -166,8 +166,14 @@ vc_byte_data:
 
 // view(data, start, count) borrows bytes. Resolve the parent first to
 // flatten nested views and check the range against its logical extent.
+// Keep the original allocation rooted even for an empty view at its end.
 vc_view:
-    stp x29, x30, [sp, #-32]!
+    stp x29, x30, [sp, #-48]!
+    and x4, x0, #0x7fffffffffffffff
+    tbz x0, #63, .Vowner
+    ldr x4, [x4, #8]
+.Vowner:
+    str x4, [sp, #32]
     mov x3, x1
     bl vc_byte_data
     subs x1, x1, x3
@@ -176,13 +182,14 @@ vc_view:
     b.hi .Vview_error
     add x0, x0, x3
     stp x2, x0, [sp, #16]
-    mov x0, #8
+    mov x0, #16
     bl vc_bytes
     ldp x9, x10, [sp, #16]
+    ldr x11, [sp, #32]
     stur x9, [x0, #-8]
-    str x10, [x0]
+    stp x10, x11, [x0]
     orr x0, x0, #0x8000000000000000
-    ldp x29, x30, [sp], #32
+    ldp x29, x30, [sp], #48
     ret
 .Vview_error:
     adrp x1, .Vbad_view
