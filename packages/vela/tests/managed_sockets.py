@@ -1,5 +1,4 @@
 """Statically linked Linux TCP and UDP programs with independent loopback peers."""
-import platform
 import shutil
 import socket
 import subprocess
@@ -8,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from hosted_http import ROOT, VELA, audit
+from hosted_http import ROOT, VELA, audit_hosted as audit, hosted_runner
 
 PROGRAM = r"""
 import http
@@ -75,7 +74,7 @@ class ManagedSockets(unittest.TestCase):
         work = tempfile.TemporaryDirectory()
         cls.addClassCleanup(work.cleanup)
         cls.base = Path(work.name)
-        cls.runner = [] if platform.machine() == "aarch64" else ["qemu-aarch64"]
+        cls.runner = hosted_runner()
         if cls.runner and not shutil.which(cls.runner[0]):
             raise unittest.SkipTest("requires qemu-aarch64 on a cross host")
         probe = cls.base / "probe.vel"

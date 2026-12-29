@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
+from toolchain import MACHINE
 from values_test import HERE, BIN, LINKER, RUN
 
 
@@ -70,7 +71,7 @@ vc_main:
             self.assertEqual(linked.returncode, 0, linked.stderr)
             exe.chmod(0o700)
             elf = exe.read_bytes()
-            self.assertEqual(struct.unpack_from("<HH", elf, 16), (3, 183))
+            self.assertEqual(struct.unpack_from("<HH", elf, 16), (3, MACHINE))
             for i in range(struct.unpack_from("<H", elf, 56)[0]):
                 kind, flags = struct.unpack_from("<II", elf, 64 + i * 56)
                 self.assertNotIn(kind, (2, 3))

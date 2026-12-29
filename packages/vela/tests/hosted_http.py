@@ -155,11 +155,22 @@ fn main() {
 """
 
 
-def audit(test, binary):
-    """Require ARM64 PIE, static definitions and no loader or relocations."""
+NATIVE_X86 = platform.machine() == "x86_64" and os.environ.get("VELA_REFERENCE_ARM64") != "1"
+
+
+def hosted_runner():
+    return ["qemu-aarch64"] if platform.machine() == "x86_64" and not NATIVE_X86 else []
+
+
+def audit_hosted(test, binary):
+    audit(test, binary, 62 if NATIVE_X86 else 183)
+
+
+def audit(test, binary, machine=183):
+    """Require the selected ELF machine, static definitions and no loader or relocations."""
     data = binary.read_bytes()
     test.assertEqual(data[:6], b"\x7fELF\x02\x01")
-    test.assertEqual(struct.unpack_from("<HH", data, 16), (3, 183))
+    test.assertEqual(struct.unpack_from("<HH", data, 16), (3, machine))
     ph, sh = struct.unpack_from("<QQ", data, 32)
     ps, pn, ss, sn = struct.unpack_from("<HHHH", data, 54)
     for i in range(pn):
@@ -200,7 +211,7 @@ class HostedHTTP(unittest.TestCase):
             path = cls.work / tool
             path.write_text('#!/bin/sh\necho "unexpected compiler $0" >&2\nexit 1\n')
             path.chmod(0o700)
-        cls.runner = [] if platform.machine() == "aarch64" else ["qemu-aarch64"]
+        cls.runner = hosted_runner()
         cls.probe = cls.build(cls.source)
 
     @classmethod
@@ -233,7 +244,7 @@ class HostedHTTP(unittest.TestCase):
             self.assertIsNotNone(tool, name)
             (directory / name).symlink_to(Path(tool).resolve())
         shutil.copyfile(HTTP / "examples/early.vel", directory / "early.vel")
-        env = dict(os.environ, PATH=str(directory), HOME=str(directory))
+        env = dict(os.environ, PATH=str(directory), HOME=str(directory), VELA_REFERENCE_ARM64="1")
         result = subprocess.run([compiler, "build", "early.vel", "-o", "early"],
                                 cwd=directory, env=env, capture_output=True, text=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -242,13 +253,13 @@ class HostedHTTP(unittest.TestCase):
     def test_examples(self):
         for source in sorted((HTTP / "examples").glob("*.vel")):
             with self.subTest(source=source.name):
-                audit(self, self.build(source))
+                audit_hosted(self, self.build(source))
         unused = self.work / "unused.vel"
         unused.write_text('import http\nfn main() { print("ok") }')
         audit(self, self.build(unused, "--target", "aarch64-linux-gnu"))
 
     def test_operations(self):
-        audit(self, self.probe)
+        audit_hosted(self, self.probe)
         self.assertEqual(self.execute("São Miguel"), (
             "24\ntrue\nSão Miguel\n&lt;São&amp;&#39;&quot;&gt;\n"
             "-9223372036854775808\n-72\n18446744073709551615\n3\ntrue\n3\n7\n0\n1\n2\n0\n2016\n18\n"))

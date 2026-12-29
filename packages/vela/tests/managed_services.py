@@ -1,14 +1,13 @@
 """Linux managed services, exercised with and without a bundled HTTP import."""
 import os
 from pathlib import Path
-import platform
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 
-from hosted_http import VELA, audit
+from hosted_http import VELA, audit_hosted as audit, hosted_runner
 
 SOURCE = r"""
 import net
@@ -108,7 +107,7 @@ class ManagedServices(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         cls.addClassCleanup(directory.cleanup)
         cls.base = Path(directory.name)
-        cls.runner = [] if platform.machine() == "aarch64" else ["qemu-aarch64"]
+        cls.runner = hosted_runner()
         for name, prefix in [("plain", ""), ("web", "import http\n")]:
             source = cls.base / (name + ".vel")
             source.write_text(prefix + SOURCE)

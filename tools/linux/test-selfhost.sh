@@ -7,7 +7,12 @@ unset VELA_STAGE VELA_LINKER VELA_COMPARE_SEED
 export VELA_DRIVER=self-hosted
 export QEMU_LD_PREFIX=/
 core=packages/vela/bootstrap/core
-sh "$core/build.sh" snapshot
+if [ "$(uname -m)" = x86_64 ] && [ "${VELA_REFERENCE_ARM64:-0}" != 1 ]; then
+    sh "$core/build.sh" --x86-64 snapshot
+    python3 -B packages/vela/native/x86linux_test.py
+else
+    sh "$core/build.sh" snapshot
+fi
 python3 -B "$core/test.py"
 for suite in modules project decimal lowering values arena files linux services bundle protocol selfhost; do
     python3 -B "$core/${suite}_test.py"
@@ -28,8 +33,8 @@ if command -v openssl >/dev/null 2>&1; then
 else
     echo "skipped: tls_resumption and h3_trailers need OpenSSL"
 fi
-case "$(uname -m)" in
-    aarch64|arm64)
+case "$(uname -m):${VELA_REFERENCE_ARM64:-0}" in
+    aarch64:*|arm64:*|x86_64:0)
         for suite in "$@"; do python3 -B "$http/$suite.py" -v; done ;;
     *) python3 -B "$http/arm64.py" "$@" ;;
 esac

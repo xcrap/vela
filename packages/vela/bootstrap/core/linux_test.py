@@ -1,15 +1,15 @@
 """Verify the hosted bootstrap boundary with only the detached Vela tools."""
 import os
 from pathlib import Path
-import platform
 import re
 import shutil
 import subprocess
 import tempfile
 import unittest
 
+from toolchain import BIN, EMULATE
+
 HERE = Path(__file__).resolve().parent
-BIN = HERE.parents[3] / ".build"
 RUNTIME = HERE.parents[1] / "src/runtime"
 
 
@@ -31,7 +31,7 @@ class Boundary(unittest.TestCase):
         cls.work = Path(tmp.name)
         cls.env = dict(os.environ, PATH="")
         cls.runner = []
-        if platform.machine() not in ("aarch64", "arm64"):
+        if EMULATE:
             cls.runner = [shutil.which("qemu-aarch64"), "-L", "/"]
         for tool in ("vela-core", "vela-core-link"):
             shutil.copy2(BIN / tool, cls.work / tool)

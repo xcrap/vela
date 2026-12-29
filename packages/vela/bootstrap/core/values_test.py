@@ -1,17 +1,17 @@
 """Exercise the bootstrap value ABI independently of compiler lowering."""
 from pathlib import Path
-import platform
 import struct
 import subprocess
 import tempfile
 import unittest
 
+from toolchain import BIN, EMULATE, MACHINE
+
 HERE = Path(__file__).resolve().parent
-BIN = HERE.parents[3] / ".build"
 # Use the linker rebuilt by the self-hosted suite, even in a checkout
 # that also has a reference bootstrap in .build.
 LINKER = BIN / "vela-core-link"
-RUN = [] if platform.machine() in ("aarch64", "arm64") else ["qemu-aarch64", "-L", "/"]
+RUN = ["qemu-aarch64", "-L", "/"] if EMULATE else []
 INVALID_TEXT = b"expected NUL-free UTF-8 text"
 
 
@@ -73,7 +73,7 @@ vc_main:
             self.assertEqual(linked.returncode, 0, linked.stderr)
             exe.chmod(0o700)
             elf = exe.read_bytes()
-            self.assertEqual(struct.unpack_from("<HH", elf, 16), (3, 183))
+            self.assertEqual(struct.unpack_from("<HH", elf, 16), (3, MACHINE))
             for i in range(struct.unpack_from("<H", elf, 56)[0]):
                 kind, flags = struct.unpack_from("<II", elf, 64 + i * 56)
                 self.assertNotIn(kind, (2, 3))  # No PT_DYNAMIC or PT_INTERP.

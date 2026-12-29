@@ -8,7 +8,8 @@ import sys
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[4]
+from toolchain import EMULATE, MACHINE, ROOT, SEED, TARGET, X86
+
 PACKAGE = ROOT / "packages/vela-http"
 sys.path.insert(0, str(ROOT / "packages/vela/tests"))
 from hosted_http import audit
@@ -29,7 +30,7 @@ class Standalone(unittest.TestCase):
             for file in source.rglob("*"):
                 if not file.is_file():
                     continue
-                if file.suffix not in (".s", ".vel", ".sh") and file.parent.name != "linux-arm64":
+                if file.suffix not in (".s", ".vel", ".sh") and file.parent.name != SEED:
                     continue
                 dest = root / file.relative_to(ROOT)
                 dest.parent.mkdir(parents=True, exist_ok=True)
@@ -45,9 +46,10 @@ class Standalone(unittest.TestCase):
                      "head", "ln", "mkdir", "mktemp", "mv", "rm", "sha256sum",
                      "touch", "uname"):
             (tools / tool).symlink_to(Path(shutil.which(tool)).resolve())
-        if platform.machine() != "aarch64":
+        if EMULATE:
             (tools / "qemu-aarch64").symlink_to(Path(shutil.which("qemu-aarch64")).resolve())
         return dict(PATH=str(tools), HOME=str(root), QEMU_LD_PREFIX="/",
+                    VELA_REFERENCE_ARM64="1" if EMULATE else "0",
                     LD_LIBRARY_PATH=os.environ.get("LD_LIBRARY_PATH", ""))
 
     def test_linux_selection(self):
@@ -109,8 +111,8 @@ class Standalone(unittest.TestCase):
             env = self.checkout(root)
             output = root / "out"
             output.mkdir()
-            seed = root / "packages/vela/bootstrap/seed/linux-arm64"
-            build = root / ".build"
+            seed = root / "packages/vela/bootstrap/seed" / SEED
+            build = root / (".build/x86_64" if X86 else ".build")
             cli = root / "vela"
 
             def run(*args, ok=True):
@@ -136,15 +138,19 @@ class Standalone(unittest.TestCase):
                 dest = output / source.stem
                 result = run("build", source, "-o", dest)
                 self.assertEqual(result.stdout, b"")
-                audit(self, dest)
+                audit(self, dest, MACHINE)
                 self.assertIn(b"user_9600_http.", dest.read_bytes())
-            with executables(output, ["client", "server"]) as programs:
-                loopback(programs)
+            if X86:
+                self.assertFalse((root / "tools" / "qemu-aarch64").exists())
+                loopback(output)
+            else:
+                with executables(output, ["client", "server"]) as programs:
+                    loopback(programs)
             tools = [build / name for name in ("vela-core", "vela-core-link", "vela-bundle")]
             first = [path.read_bytes() for path in tools]
             for tool in tools:
-                audit(self, tool)
-            self.assertFalse((build / "vela-linux").exists())
+                audit(self, tool, MACHINE)
+            self.assertFalse((root / ".build/vela-linux").exists())
             run("bootstrap-core")
             self.assertEqual([path.read_bytes() for path in tools], first)
 
@@ -155,7 +161,7 @@ class Standalone(unittest.TestCase):
             for source in sorted(samples.glob("*.vel")):
                 dest = output / ("example-" + source.stem)
                 run("build", source, "-o", dest)
-                audit(self, dest)
+                audit(self, dest, MACHINE)
             for name, expected in {
                 "hello.vel": "Hello, Vela!\n",
                 "closures.vel": "Pico updates\n42\nmissing route\n",
@@ -168,7 +174,7 @@ class Standalone(unittest.TestCase):
             for name in ("jobs", "pool"):
                 dest = output / ("example-" + name)
                 run("build", samples / "async" / (name + ".vel"), "-o", dest)
-                audit(self, dest)
+                audit(self, dest, MACHINE)
             library = samples / "islands/places.vel"
             self.assertIn(b"OK", run("check", library).stdout)
             self.assertIn(b"describe", run("asm", library).stdout)
@@ -182,7 +188,7 @@ class Standalone(unittest.TestCase):
             run("asm", samples / "hello.vel", "-o", output / "hello.s")
             self.assertEqual((output / "hello.s").read_bytes(), listing)
             self.assertIn(b"OK", run("check", samples / "closures.vel").stdout)
-            self.assertFalse((build / "vela-linux").exists())
+            self.assertFalse((root / ".build/vela-linux").exists())
 
             del env["VELA_DRIVER"]
             main = root / "app.vel"
@@ -199,7 +205,7 @@ class Standalone(unittest.TestCase):
             self.assertIn(b"vc_main:", run("asm", main).stdout)
             indirect = output / "indirect"
             run("build", main, "-o", indirect)
-            audit(self, indirect)
+            audit(self, indirect, MACHINE)
             self.assertEqual(run("run", main).stdout, b"PATCH\n")
             # Move the same module to a project-local package. All four
             # commands must still work without a reference toolchain.
@@ -227,7 +233,7 @@ class Standalone(unittest.TestCase):
             run("check", linked / entry_link.name, "--self-hosted", ok=False)
             self.assertEqual(run("run", main).stdout, b"PATCH\n")
             self.assertEqual(run("run", main, "--self-hosted").stdout, b"PATCH\n")
-            self.assertFalse((build / "vela-linux").exists())
+            self.assertFalse((root / ".build/vela-linux").exists())
             (root / "helper.vel").write_text("fn score(x: u64) -> u64 { return x * 2 }")
             main.write_text('import http\nimport helper\nfn main() { print(helper.score(21))\nprint(arg(1)) }')
             self.assertEqual(run("run", main, "--", "São Miguel").stdout, "42\nSão Miguel\n".encode())
@@ -236,7 +242,7 @@ class Standalone(unittest.TestCase):
             exe = main.with_suffix("")
             before = exe.read_bytes()
             targeted = output / "targeted"
-            run("build", main, "--target", "aarch64-linux-gnu", "-o", targeted)
+            run("build", main, "--target", TARGET, "-o", targeted)
             self.assertEqual(targeted.read_bytes(), before)
             self.assertEqual(run("check", main, "--self-hosted").stdout, f"OK  {main}\n".encode())
             asm = run("asm", main, "--self-hosted").stdout

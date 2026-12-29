@@ -1,10 +1,13 @@
 #!/bin/sh
-# Closed, static Linux/ARM64 build. No path from here to the reference
+# Closed, static Linux build. No path from here to the reference
 # driver. All package resolution, lowering and linking run in Vela.
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 root=$(CDPATH= cd -- "$here/../../../.." && pwd)
-bin=$root/.build
+build=$root/.build
+arch=$(uname -m)
+target=aarch64-linux-gnu
+if [ "$arch" = x86_64 ] && [ "${VELA_REFERENCE_ARM64:-0}" != 1 ]; then target=x86_64-linux-gnu; fi
 cmd=$1
 input=$2
 shift 2
@@ -15,7 +18,17 @@ for option in "$@"; do
         --native|--sysroot) echo "The standalone compiler excludes --native and --sysroot" >&2; exit 1 ;;
     esac
 done
-if [ "${1-}" = --target ] && [ "${2-}" = aarch64-linux-gnu ]; then shift 2; fi
+if [ "${1-}" = --target ] && [ "$#" -ge 2 ]; then
+    target=$2
+    shift 2
+fi
+case "$target" in
+    x86_64-linux-gnu)
+        [ "$arch" = x86_64 ] || { echo "The x86-64 tools require a Linux x86-64 host." >&2; exit 1; }
+        bin=$build/x86_64 ;;
+    aarch64-linux-gnu) bin=$build ;;
+    *) echo "Unsupported self-hosted target $target" >&2; exit 1 ;;
+esac
 default=no
 check_output() {
     case "$output" in
@@ -26,7 +39,11 @@ check_output() {
         exit 1
     fi
     if [ -e "$output" ]; then
-        for protected in "$input" "$root/vela" "$bin/vela-core" "$bin/vela-core-link" "$bin/vela-bundle" "$bin/vela-linux" "$bin/vela-link" "$here/../seed/linux-arm64/vela-core" "$here/../seed/linux-arm64/vela-core-link"; do
+        for protected in "$input" "$root/vela" "$build/vela-linux" "$build/vela-link" \
+                "$build/vela-core" "$build/vela-core-link" "$build/vela-bundle" \
+                "$build/x86_64/vela-core" "$build/x86_64/vela-core-link" "$build/x86_64/vela-bundle" \
+                "$here/../seed/linux-arm64/vela-core" "$here/../seed/linux-arm64/vela-core-link" \
+                "$here/../seed/linux-x86_64/vela-core" "$here/../seed/linux-x86_64/vela-core-link"; do
             if [ "$output" -ef "$protected" ]; then
                 echo "output conflicts with the source or compiler" >&2
                 exit 1
@@ -71,7 +88,9 @@ case "$cmd" in
         fi ;;
     *) exit 1 ;;
 esac
-sh "$here/build.sh" refresh
+if [ "$target" = x86_64-linux-gnu ]; then sh "$here/build.sh" --x86-64 refresh
+else sh "$here/build.sh" refresh
+fi
 stage=$(mktemp -d "$bin/hosted.XXXXXXXX")
 publish=
 trap 'rm -rf "$stage"; if [ -n "$publish" ]; then rm -rf -- "$publish"; fi' EXIT
@@ -80,11 +99,10 @@ trap 'rm -rf "$stage"; if [ -n "$publish" ]; then rm -rf -- "$publish"; fi' EXIT
     flock -s 9
     for tool in vela-core vela-core-link vela-bundle; do ln "$bin/$tool" "$stage/$tool"; done
 ) 9<"$bin/vela-core.lock"
-arch=$(uname -m)
-run_arm() {
-    case "$arch" in
-        aarch64|arm64) "$@" ;;
-        *) qemu-aarch64 -L / "$@" ;;
+run_tool() {
+    case "$target:$arch" in
+        aarch64-linux-gnu:x86_64) qemu-aarch64 -L / "$@" ;;
+        *) "$@" ;;
     esac
 }
 # Publish in the requested filesystem even when .build lives on
@@ -105,8 +123,8 @@ case "$input" in
         directory=$(CDPATH= cd -P -- "${input%/*}/" && printf '%s/' "$PWD")
         entry=$directory${input##*/} ;;
 esac
-run_arm "$stage/vela-bundle" "$mode" "$root" "$entry" >"$stage/program.vel"
-run_arm "$stage/vela-core" "$mode" "$stage/program.vel" >"$stage/program.s"
+run_tool "$stage/vela-bundle" "$mode" "$root" "$entry" >"$stage/program.vel"
+run_tool "$stage/vela-core" "$mode" "$stage/program.vel" >"$stage/program.s"
 # Type checking, ownership analysis and lowering run together. Buffer the
 # assembly so a failed check never prints a partial program.
 case "$cmd" in
@@ -117,10 +135,10 @@ case "$cmd" in
         exit 0 ;;
 esac
 sh "$here/runtime.sh" >"$stage/kernel.s"
-run_arm "$stage/vela-core-link" "$stage/program.s" -o "$stage/program" --kernel "$stage/kernel.s"
+run_tool "$stage/vela-core-link" "$stage/program.s" -o "$stage/program" --kernel "$stage/kernel.s"
 chmod 700 "$stage/program"
 if [ "$cmd" = run ]; then
-    run_arm "$stage/program" "$@"
+    run_tool "$stage/program" "$@"
 else
     publish_file "$stage/program"
 fi

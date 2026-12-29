@@ -10,6 +10,9 @@ case "${1-}" in
         return 0 ;;
     bootstrap-core)
         [ "$#" = 1 ] || { echo "usage: ./vela bootstrap-core" >&2; exit 1; }
+        if [ "$(uname -m)" = x86_64 ] && [ "${VELA_REFERENCE_ARM64:-0}" != 1 ]; then
+            exec sh "$core_dir/build.sh" --x86-64 rebuild
+        fi
         exec sh "$core_dir/build.sh" rebuild ;;
     check|asm|build|run)
         if [ "${3-}" = --self-hosted ]; then
@@ -31,7 +34,7 @@ case "$1" in
     --version)
         [ "$#" = 1 ] || return 0
         arch=arm64
-        if [ "$(uname -m)" = x86_64 ] && [ "${VELA_DRIVER-default}" != self-hosted ] && [ "${VELA_REFERENCE_ARM64:-0}" != 1 ]; then arch=x86_64; fi
+        if [ "$(uname -m)" = x86_64 ] && [ "${VELA_REFERENCE_ARM64:-0}" != 1 ]; then arch=x86_64; fi
         printf 'vela 0.8.0-rc.6 (%s Linux)\n' "$arch"
         exit 0 ;;
     check|asm)
@@ -47,6 +50,8 @@ case "$1" in
             --target)
                 case "$1:${4-}:${5-}" in
                     build:aarch64-linux-gnu:|build:aarch64-linux-gnu:-o) ;;
+                    build:x86_64-linux-gnu:|build:x86_64-linux-gnu:-o|run:x86_64-linux-gnu:|run:x86_64-linux-gnu:--)
+                        exec sh "$core_dir/hosted.sh" "$@" ;;
                     *) return 0 ;;
                 esac ;;
             *) return 0 ;;

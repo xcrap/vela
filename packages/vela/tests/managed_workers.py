@@ -2,7 +2,6 @@
 import ctypes
 import os
 from pathlib import Path
-import platform
 import select
 import shutil
 import signal
@@ -12,7 +11,7 @@ import tempfile
 import time
 import unittest
 
-from hosted_http import ROOT, VELA, audit
+from hosted_http import ROOT, VELA, audit_hosted as audit, hosted_runner
 
 
 PROGRAM = r"""
@@ -208,7 +207,7 @@ class ManagedWorkers(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         cls.addClassCleanup(directory.cleanup)
         cls.work = Path(directory.name)
-        cls.runner = [] if platform.machine() == "aarch64" else ["qemu-aarch64"]
+        cls.runner = hosted_runner()
         probe = cls.work / "probe.vel"
         probe.write_text(PROGRAM)
         cls.probe = cls.build(probe)
