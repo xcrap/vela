@@ -112,13 +112,13 @@ python3 -B packages/vela/tests/bootstrap_programs.py</code></pre></div>
 <ul>
 <li>The frontend scans tokens, decodes literals, parses declarations, types, expressions and statements, and computes diagnostic locations and JSON escapes.</li>
 <li>Vela writes the syntax tree as plain words, five per node. The Rust seed writes the same layout, so both compilers read one kind of tree and nothing is converted.</li>
-<li>Vela resolves the module of every call. It checks the types of names, literals, operators and <code>?</code> from the tree, folds constants and picks the first error.</li>
+<li>Vela resolves the module of every call. It checks the types of names, literals, operators, indexed reads, record and result fields, numeric conversions and <code>?</code> from the tree, folds constants and picks the first error.</li>
 <li>Vela plans reference transfers for text, blobs, records and checked results. It acquires each new reference before releasing an old one, so two fields can safely exchange values.</li>
 <li>Vela checks numeric rules and record layouts, folds integers, selects small calls for inlining and plans temporary storage for local text.</li>
 <li>The affine loop planner calculates how 64 iterations update a small set of values. Unsupported loops retain the original checked operations.</li>
 <li>The backend computes live intervals, assigns registers, schedules floating-point operations and lays out stack frames. It writes function prologues and epilogues, integer constants and literal data.</li>
 </ul>
-<p>Rust still owns the intermediate representation, the types of calls, fields and indexes, borrow checks, most optimizations and much of the ARM64 emitter. Both compilers require Rust. The <a href="https://github.com/xcrap/vela/blob/main/docs/bootstrap.md">module guide</a> links each Vela source to its responsibility.</p>
+<p>Rust still owns the intermediate representation, general call checking, chained fields, borrow checks, most optimizations and much of the ARM64 emitter. Both compilers require Rust. The <a href="https://github.com/xcrap/vela/blob/main/docs/bootstrap.md">module guide</a> links each Vela source to its responsibility.</p>
 <p>The next milestone is a compiler that can compile its own source from a clean directory. The first compiler can serve as a seed. Later builds must work with Rust and C compilers absent. Removing native runtime dependencies from hosted applications is a separate goal.</p>
 <h2 id="verification">How the two builds agree</h2>
 <p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela/bootstrap/check.py">bootstrap checks</a> compare scanner boundaries, syntax trees, errors and generated code against the seed. Both compilers must produce identical assembly for every bootstrap module, Islands, Tokens and the 41-workload program. The launcher installs the new compiler only after the checks pass.</p>

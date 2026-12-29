@@ -4,7 +4,7 @@
 
 [Language guide](#language-guide) · [Examples](examples/) · [Packages](packages/) · [Benchmarks](bench/results/v0.7-frontend/README.md) · [Roadmap](docs/roadmap.md) · [Bootstrap](docs/bootstrap.md)
 
-This is the development branch. For the 0.7.0 release, use [main](https://github.com/xcrap/vela/tree/main).
+This is the development branch. Try the [experimental WebAssembly library target](docs/wasm.md) or run a [typed background job](docs/typed-jobs.md). For the 0.7.0 release, use [main](https://github.com/xcrap/vela/tree/main).
 
 ## Run a project
 
@@ -111,7 +111,7 @@ fn main() {
 
 A `string` can be a local, parameter, field or return value. Use `+` to concatenate, `text(n)` to format a `u64`, `==` and `!=` for content equality, and `contains(s, part)` for a substring test. Ordering operators compare UTF-8 bytes lexicographically. A string's `.len`, indexing and iteration operate on UTF-8 **bytes**. String literals support escaped quotes, backslashes, tabs, line feeds and carriage returns. Embedded NUL is unsupported.
 
-Construct a struct in field order. Assigning a struct copies its value, so changing a local field leaves the original intact. Parameters are read-only. Each struct can have one to eight number, `bool`, `string`, `Blob` or enum fields. The name `len` is reserved for lengths. Use named locals for field and index access. Struct nesting, methods and buffer fields are outside this version.
+Construct a struct in field order. Assigning a struct copies its value, so changing a local field leaves the original intact. Parameters are read-only. Each struct can have one to eight number, `bool`, `string`, `Blob` or enum fields. The name `len` is reserved for lengths. Use named locals for field and index access. A field can contain a record of numbers, booleans and enums. Read or update it with `box.point.x`. The flattened layout must fit in eight words. Deeper nesting and mutable buffer fields are unsupported. See [nested records](docs/nested-records.md).
 
 ### Constants, enums and match
 
@@ -167,7 +167,11 @@ fn main() {
 - `result = move buffer` transfers ownership without copying data. The old name becomes invalid. A move requires a fresh destination in the declaring block. Use `return move buffer` to return a heap allocation as `u8[]` or `u64[]`. Stack storage and borrowed parameters stay local. See [ownership.vel](examples/ownership.vel) for an intentional diagnostic.
 - String literals have static storage. Dynamic strings use automatic reference counting. The compiler can reuse stack storage when it proves a formatted string stays local. These checks cover the language features above. This prototype has no formal memory-safety proof or general lifetime system.
 
+Pass `view(data, start, count)` to a shared `u8[]` parameter to read a range of a byte buffer or Blob without copying. An empty view at the end is valid. An invalid range stops execution before the call. Use `snapshot` for an owned copy. See [byte views](docs/byte-views.md).
+
 ### Arrays and dictionaries
+
+Use `floats(n)` to allocate a zero-filled `f64[]`. Pass `mut` for writes, and use `return move data` to transfer the buffer. Values keep their exact bits, including signed zero. See [floating-point buffers](docs/float-buffers.md).
 
 ```vela
 fn main() {
@@ -214,7 +218,7 @@ fn main() {
 
 - Put `import places` on its own line before declarations. Vela looks for `places.vel` beside the entry file, then `packages/places/places.vel` below the same directory. Use `places.Island` for a type or constructor and `places.describe(...)` for a function. Imported modules must explicitly import their own dependencies. Cycles, duplicate imports and paths outside these locations are rejected.
 - Use `fn main()` as the entry point. `check`, `map` and `asm` also accept libraries. The first eight argument words use registers and additional words use the stack. A signature can use up to 2,048 words subject to the frame spill limit. A buffer uses two words, a struct uses one per field, and a string or enum uses one.
-- Use braces, one statement per line and `//` comments. First assignment declares a local with an inferred, fixed type. Names are case-sensitive. `if`, `else if` and `while` require a boolean. `&&` and `||` short-circuit. `for i in start..stop` evaluates its bounds once and excludes the upper bound.
+- Use braces, one statement per line and `//` comments. First assignment declares a local with an inferred, fixed type. Names are case-sensitive. `if`, `else if` and `while` require a boolean. `&&` and `||` short-circuit. `for i in start..stop` evaluates its bounds once and excludes the upper bound. Use `break` to leave the innermost loop and `continue` to start its next step. Both release temporaries in the scopes they leave. See [loop control](docs/loop-control.md).
 - `u64` wraps modulo 2⁶⁴. Use decimal or hexadecimal literals with optional underscores. Shifts use the low six bits of the count. Division and remainder by zero are errors. See [Fibonacci](examples/fibonacci.vel), [pixel inversion](examples/pixels.vel) and the [prime sieve](examples/sieve.vel).
 - `i64` uses wrapping two’s-complement arithmetic. Signed division truncates toward zero. `i64` right shifts extend the sign. Decimal fractions and exponent literals use `f64`. Division by either sign of zero fails. Use `i64(x)`, `u64(x)` or `f64(x)` to convert explicitly. Use `floatBits(x)` and `fromBits(n)` to preserve IEEE-754 bits. Integer-to-integer conversions preserve bits. Float-to-integer conversion truncates and saturates, mapping NaN to zero.
 - Single quotes denote a byte value of type `u64`. Write `'A'`, `'\n'` or `'\xFF'`. See [byte iteration](examples/bytes.vel).

@@ -154,6 +154,8 @@
     <span class="call">print</span>(data.len)
 }</code></pre></div>
 <p>The <a href="https://github.com/xcrap/vela/blob/main/examples/blob_copy.vel">copy example</a> prints the number of bytes written. Run <code>./vela run examples/blob_copy.vel -- input.bin output.bin</code>. It holds the whole file in memory. Both calls also work on <a href="https://github.com/xcrap/vela/blob/main/docs/freestanding.md">freestanding Linux ARM64</a>.</p>
+<h2 id="byte-views"><a href="#byte-views">Borrow a byte range</a></h2>
+<p>Pass <code>view(data, start, count)</code> to a shared <code>u8[]</code> parameter to read a range of a byte buffer or Blob without copying. An empty view at the end is valid. An invalid range stops execution before the call. Use <code>snapshot</code> for an owned copy.</p>
 <h2 id="byte-operations"><a href="#byte-operations">Byte operations</a></h2>
 <div class="table" tabindex="0"><table><thead>
 <tr>
