@@ -3,6 +3,7 @@ from contextlib import redirect_stdout
 import io
 import json
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -13,6 +14,25 @@ import suite
 
 
 class Suite(unittest.TestCase):
+    def test_display_network_and_three_way_reports(self):
+        with patch.object(sys, "path", sys.path.copy()):
+            apps = runpy.run_path(str(suite.ROOT / "apps/bench.py"))
+        for name in ("http", "http-patch", "tcp", "fanout", "ledger"):
+            with self.subTest(name=name):
+                langs = apps["THREE_WAY"] if name == "ledger" else apps["LANGS"]
+                case = {"builds": {lang: {"build_wall_ns": 10, "executable_bytes": 100}
+                                   for lang in langs}, "vs": {"blood": {"verdict": "loss"}}}
+                for metric in ("cpu_ns", "wall_ns", "peak_rss_bytes"):
+                    case[metric] = {lang: {"median": 1000} for lang in langs}
+                report = {"cases": {name: case}, "strict_pass": False}
+                if name == "ledger":
+                    report["languages"] = langs
+                with redirect_stdout(io.StringIO()) as output:
+                    apps["display"](report)
+                lines = output.getvalue().splitlines()
+                self.assertEqual([line.split()[1] for line in lines if line.startswith(name)], list(langs))
+                self.assertTrue(lines[-1].endswith("FAIL"))
+
     def test_repeats_keep_worker_counts_and_report_a_miss(self):
         names = []
 

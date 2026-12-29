@@ -366,7 +366,8 @@ def display(report):
     print("All app results matched the reference. CPU and elapsed times are medians per process.")
     print("App        Language     CPU ms   Wall ms   RSS MiB  Build ms     Bytes  Vela verdict")
     for name, case in report["cases"].items():
-        for lang in report["languages"]:
+        # HTTP and TCP reports always run the full set and omit languages.
+        for lang in report.get("languages", LANGS):
             cpu = case["cpu_ns"][lang]["median"] / 1e6
             wall = case["wall_ns"][lang]["median"] / 1e6
             rss = case["peak_rss_bytes"][lang]["median"] / 2**20
