@@ -34,7 +34,21 @@ python3 -B bench/upstream/run.py --native-only --strict --json .build/linux-upst
 
 The 13 kernels use 24 rounds of thread CPU time. The apps use 30 rounds of child CPU time, including startup, cycling through all six orders five times. The three-language app run retains the five-language correction of 0.05 divided by 24. Both CPU comparisons retain the 3% margin. The 41-row elapsed results are descriptive. A single run cannot establish a repeat win.
 
-Use `python3 -B bench/replay_native.py .build/linux-13.json` to check a report. The same command accepts the apps or the 41-row report. Pass a second file from the same suite and build to check repeated leads or wins over both rivals. The [three upstream CPU rows](upstream/README.md) run all four compiled implementations without PHP when you pass `--native-only`. On a native Apple Silicon Mac with all benchmark dependencies available, [`./tools/verify-mac.sh`](../tools/verify-mac.sh) bootstraps the compiler, runs the complete [five-language suite](suite.py) with repeated full, application and notebook comparisons, and audits the results under `.build/`. This includes the macOS HTTP, TCP and fanout comparisons. A strict miss exits with status 2 after the audit.
+Use `python3 -B bench/replay_native.py .build/linux-13.json` to check a report. The same command accepts the apps or the 41-row report. Pass a second file from the same suite and build to check repeated leads or wins over both rivals. The [three upstream CPU rows](upstream/README.md) run all four compiled implementations without PHP when you pass `--native-only`.
+
+## Apple Silicon verification
+
+On a native Apple Silicon Mac with all benchmark dependencies available, [`./tools/verify-mac.sh`](../tools/verify-mac.sh) bootstraps the compiler, runs the complete [five-language suite](suite.py) with repeated full, application and notebook comparisons, and audits the results under `.build/`. This includes the macOS HTTP, TCP and fanout comparisons. A strict miss exits with status 2 after the audit.
+
+Run `caffeinate -i ./tools/verify-mac.sh` to keep the Mac awake. The runner checks the main dependencies and exercises the cross-target crash test before bootstrap. Each run saves its output in a fresh `.build/verify-mac.*/` directory with `verify.log`, `summary.txt` and a `reports/` directory for the raw measurements. A stopped run or a failed audit does not count as a performance verdict.
+
+To deliver results to a private Cloud checkout at `/workspace/vela`, first set up a trusted Codex SSH profile on the Mac. Replace `vela-cloud` with that profile name. The profile must work without interactive prompts.
+
+```sh
+caffeinate -i ./tools/verify-mac.sh --cloud vela-cloud
+```
+
+With `--cloud`, SSH writes a start notice and replaces it at the end with the revision, exit status and a short audit or failure excerpt in `.build/mac-inbox/<run-name>.txt`. The complete log and raw reports stay on the Mac. The runner never reads the clipboard. If delivery fails, verification continues locally. Use `./tools/verify-mac.sh --cloud vela-cloud --resend` to send the most recent saved summary without rebuilding or measuring again. A dedicated OpenSSH config can be selected with `--ssh-config FILE`.
 
 ## Current compiler measurements
 

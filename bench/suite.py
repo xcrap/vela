@@ -71,6 +71,7 @@ def main():
         # Its exit status still enforces every checksum in all three workers.
         names = ["full", "full-repeat"] if args.repeat_full else ["full"]
         for name in names:
+            print(f"\n--- {name} ---", flush=True)
             output = folder / (name + ".json")
             subprocess.run([py, "bench/upstream/full/run.py", "--json", output], check=True, cwd=ROOT)
             if len(json.loads(output.read_text())["cases"]) != 41:
