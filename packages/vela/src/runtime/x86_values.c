@@ -29,21 +29,68 @@ const char *vx_concat(const char *a, const char *b) {
     return result;
 }
 
-// Fill pairs backwards in a bounded scratch buffer. The compiler reserves
-// a slot for prefix + 20 digits + terminator only for nonescaping values.
-const char *vx_format_into(const char *prefix, uint64_t value, uint64_t *slot) {
-    static const char digits[] =
-        "0001020304050607080910111213141516171819202122232425262728293031323334353637383940414243444546474849"
-        "5051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899";
+#include <emmintrin.h>
+
+static const char vx_digit_pairs[] =
+    "0001020304050607080910111213141516171819202122232425262728293031323334353637383940414243444546474849"
+    "5051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899";
+
+// Four independent decimal quotients avoid a chain of divisions. Each
+// adjacent difference fits in 14 bits, so low 32-bit products suffice
+// even when a quotient itself wraps modulo 2^32.
+static inline __m128i vx_decimal_suffix(uint64_t value, uint32_t head) {
+    uint32_t a = value / UINT64_C(1000000000000);
+    uint32_t b = value / UINT64_C(100000000);
+    uint32_t c = value / 10000;
+    __m128i groups = _mm_setr_epi16(a - head * 10000u, b - a * 10000u,
+                                    c - b * 10000u, (uint32_t)value - c * 10000u,
+                                    0, 0, 0, 0);
+
+    // Split each group into two pairs. floor(x * 5243 / 2^19) = x / 100
+    // for x <= 9999 because 12*x < 2^19. Likewise 6554*10 - 2^16 = 4,
+    // so the high half of pair*6554 gives its tens digit for 0..99.
+    __m128i high = _mm_srli_epi16(_mm_mulhi_epu16(groups, _mm_set1_epi16(5243)), 3);
+    __m128i low = _mm_sub_epi16(groups, _mm_mullo_epi16(high, _mm_set1_epi16(100)));
+    __m128i pairs = _mm_unpacklo_epi16(high, low);
+    __m128i tens = _mm_mulhi_epu16(pairs, _mm_set1_epi16(6554));
+    // Little-endian byte order: tens + 256 * (pair - 10 * tens).
+    __m128i packed = _mm_add_epi16(_mm_slli_epi16(pairs, 8),
+                                   _mm_mullo_epi16(tens, _mm_set1_epi16(1 - 256 * 10)));
+    return _mm_add_epi8(packed, _mm_set1_epi8('0'));
+}
+
+// A local text(value) slot has a 16-byte header, 20 digits and a NUL.
+// Keep this path separate from allocation and prefix handling.
+static inline const char *vx_decimal_local(uint64_t value, uint64_t *slot) {
+    uint32_t head = value / UINT64_C(10000000000000000); // 1..1844
+    __m128i suffix = vx_decimal_suffix(value, head);
+    uint16_t left, right;
+    memcpy(&left, vx_digit_pairs + 2 * (head / 100), 2);
+    memcpy(&right, vx_digit_pairs + 2 * (head % 100), 2);
+    unsigned skip = (head < 1000) + (head < 100) + (head < 10);
+    uint32_t top = (left | (uint32_t)right << 16) >> (8 * skip);
+    unsigned length = 20 - skip;
+    slot[0] = 0;
+    slot[1] = length;
+    char *result = (char *)(slot + 2);
+    memcpy(result, &top, 4);
+    // The full suffix overlaps only unused bytes of the head store.
+    memcpy(result + length - 16, &suffix, 16);
+    result[length] = 0;
+    return result;
+}
+
+// Prefixes, smaller integers and owned strings use the general path.
+static __attribute__((noinline)) const char *vx_decimal_general(const char *prefix, uint64_t value, uint64_t *slot) {
     char buf[20], *end = buf + sizeof buf, *p = end;
     while (value >= 100) {
         p -= 2;
-        memcpy(p, digits + 2 * (value % 100), 2);
+        memcpy(p, vx_digit_pairs + 2 * (value % 100), 2);
         value /= 100;
     }
     if (value >= 10) {
         p -= 2;
-        memcpy(p, digits + 2 * value, 2);
+        memcpy(p, vx_digit_pairs + 2 * value, 2);
     } else {
         *--p = '0' + value;
     }
@@ -59,6 +106,12 @@ const char *vx_format_into(const char *prefix, uint64_t value, uint64_t *slot) {
     if (width) memcpy(result, prefix, width);
     memcpy(result + width, p, end - p);
     return result;
+}
+
+const char *vx_format_into(const char *prefix, uint64_t value, uint64_t *slot) {
+    if (!prefix && slot && value >= UINT64_C(10000000000000000))
+        return vx_decimal_local(value, slot);
+    return vx_decimal_general(prefix, value, slot);
 }
 
 const char *vx_append_num(const char *prefix, uint64_t value) {

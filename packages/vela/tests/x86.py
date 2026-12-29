@@ -157,6 +157,11 @@ fn copied(x: f64, n: u64) -> u64 {
                 self.assertEqual(acc(raw, n), bits(local * 0.5), (raw, n))
                 self.assertEqual(copied(raw, n), bits(other) if n else raw, (raw, n))
 
+    def test_byte_scans(self):
+        source = Path(__file__).with_name("byte_scans.c")
+        self.run_cmd("cc", "-O3", "-march=native", "-fno-strict-aliasing", source, "-o", "scans")
+        self.run_cmd("./scans")
+
     def test_hosted_runtime(self):
         source = Path(__file__).with_name("x86_runtime.c")
         self.run_cmd("cc", "-O3", "-march=native", "-fno-strict-aliasing", source, "-o", "runtime")

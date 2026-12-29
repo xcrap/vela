@@ -5,7 +5,42 @@
 #include <assert.h>
 #include <inttypes.h>
 
+static void check_decimal_slot(uint64_t word) {
+    char reference[32];
+    int n = snprintf(reference, sizeof reference, "%" PRIu64, word);
+    assert(n > 0 && n <= 20);
+    uint64_t storage[7], *slot = storage + 1;
+    memset(storage, 0xa5, sizeof storage);
+    const char *result = vx_format_into(NULL, word, slot);
+    assert(result == (const char *)(slot + 2));
+    assert(slot[0] == 0 && slot[1] == (uint64_t)n);
+    assert(!memcmp(result, reference, n + 1));
+    assert(storage[0] == UINT64_C(0xa5a5a5a5a5a5a5a5));
+    for (size_t i = 3 * sizeof(uint64_t) + n + 1; i < sizeof storage; ++i)
+        assert(((const unsigned char *)storage)[i] == 0xa5);
+}
+
+static void check_decimal_slots(void) {
+    const uint64_t scale = UINT64_C(10000000000000000);
+    // Exercise every possible head and the carry out of all four groups.
+    for (uint64_t head = 1; head <= UINT64_MAX / scale; ++head) {
+        check_decimal_slot(head * scale - 1);
+        check_decimal_slot(head * scale);
+        check_decimal_slot(head * scale + 1);
+    }
+    // Every four-digit group at each position, including leading zeroes.
+    for (uint64_t place = 1; place < scale; place *= 10000)
+        for (uint64_t group = 0; group < 10000; ++group)
+            check_decimal_slot(scale + group * place);
+    uint64_t word = 1;
+    for (size_t i = 0; i < 10000; ++i) {
+        word = word * UINT64_C(6364136223846793005) + 1;
+        check_decimal_slot(word);
+    }
+}
+
 static void check_numbers(uint64_t word) {
+    check_decimal_slot(word);
     char reference[32];
     snprintf(reference, sizeof reference, "%" PRIu64, word);
     const char *decimal = vx_text(word);
@@ -131,6 +166,7 @@ static void check_descriptors(void) {
 
 int main(void) {
     check_text();
+    check_decimal_slots();
     check_reductions();
     check_files();
     check_descriptors();

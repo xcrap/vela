@@ -29,6 +29,8 @@ The backend can keep floating-point temporaries in floating-point registers unti
 
 For repeated updates of independent rows, the [row emitter](../packages/vela/src/x86/rows.rs) can process four rows together with AVX2 or eight with AVX-512. It keeps each group in registers across iterations and applies conditional updates per lane. Partial groups, short buffers and unsupported operations use the checked loop. UTF-8 validation carries the preceding three bytes across vector boundaries and pads the ends in private storage. When SSSE3 is available, `scan.integer` can parse a short decimal token in place when eight bytes are readable and a delimiter is present. The general parser handles long numbers, incomplete reads and overflow.
 
+Byte search tests two positions at each possible start with SSE2, AVX2 or AVX-512BW, then checks candidates in order. Byte equality uses the system `memcmp` after length and identity checks. For a local `text(value)` result of 17 to 20 decimal digits, the runtime formats the final 16 digits together using SSE2. Smaller integers, prefixes and owned strings use the general conversion routine.
+
 The x86-64 test set covers the native ABI, wrapping arithmetic, runtime checks, buffers, reference lifetimes, closures, records, typed results, socket operations, workers, jobs and WebAssembly. The [Linux benchmark guide](../bench/README.md#native-linux-x86-64) separates CPU comparisons from elapsed medians. Package-specific HTTP and Web integration remains separate from this test set.
 
 The explicit `aarch64-linux-gnu` and `aarch64-linux-freestanding` targets and `asm --no-runtime` still produce ARM64 code. Cross-linking a static ARM64 program requires Clang and LLD. Execute it on ARM64.
