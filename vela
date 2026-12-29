@@ -54,6 +54,11 @@ compile_driver() {
     # Changes made during compilation must invalidate the next invocation.
     touch "$staging/started"
     if [ "${1-}" = --bootstrap ]; then
+        # Pin the selected inode before another client can replace the seed
+        # for a different Darwin deployment target. Probes run after unlock.
+        ln "$build/vela" "$staging/seed"
+        rm -f "$lock"
+        unset lock
         # Fingerprint source files before Clang embeds any of them.
         python3 -B "$compiler/bootstrap/host.py" "$staging"
     else
@@ -80,7 +85,7 @@ compile_driver() {
     LC_ALL=C awk -F '[^a-zA-Z0-9_]+' '{for (i=1;i<=NF;i++) if ($i ~ /^_./) print substr($i,2)}' \
         "$staging"/*.s | LC_ALL=C sort -u > "$staging/symbols"
     if [ "${1-}" = --bootstrap ]; then
-        python3 -B "$compiler/bootstrap/rebuild.py" "$build/vela" "$staging"
+        python3 -B "$compiler/bootstrap/rebuild.py" "$staging/seed" "$staging"
         return
     fi
     # The dep-info lists every file rustc read, including embedded package sources.
@@ -111,7 +116,7 @@ compiler_stale() {
     } < "$build/vela.deps"
     return 1
 }
-if compiler_stale; then
+if [ "${1-}" = bootstrap ] || compiler_stale; then
     mkdir -p "$build"
     if [ "${1-}" = tokens ] && [ -t 0 ] && [ -t 1 ]; then
         printf 'Preparing the Vela compiler…\n' >&2
@@ -129,6 +134,11 @@ if compiler_stale; then
         mv -f "$staging/driver" "$build/vela"
         rm -rf "$staging"
     fi
+    if [ "${1-}" = bootstrap ]; then
+        [ "$#" -eq 1 ] || { echo "usage: ./vela bootstrap" >&2; exit 1; }
+        compile_driver --bootstrap
+        exit 0
+    fi
     rm -f "$lock"
     unset lock
     trap - EXIT
@@ -136,10 +146,6 @@ fi
 driver=$build/vela
 . "$root/packages/vela/bootstrap/select.sh"
 case "${1-}" in
-    bootstrap)
-        [ "$#" -eq 1 ] || { echo "usage: ./vela bootstrap" >&2; exit 1; }
-        compile_driver --bootstrap
-        ;;
     test|verify)
         mode=$1
         shift

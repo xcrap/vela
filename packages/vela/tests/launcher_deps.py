@@ -75,4 +75,22 @@ chmod +x "$VX_RUNTIME/driver"
             if f"macos, {target[:2]}, 0" not in out or count != builds:
                 sys.exit(f"stale target for macOS {target}, {count} builds, got {out!r}")
 
+        # Simulate another client atomically replacing the shared driver as
+        # soon as the bootstrap releases the build lock. Its later probes
+        # must still compare the original seed with the original runtime.
+        (pkg / "bootstrap/host.py").write_text("""
+from pathlib import Path
+build = Path(".build")
+assert not (build / "compiler.lock").exists()
+replacement = build / "replacement"
+replacement.write_text("other target")
+replacement.replace(build / "vela")
+""")
+        (pkg / "bootstrap/rebuild.py").write_text("""
+import sys
+from pathlib import Path
+assert "macos, 13, 0" in Path(sys.argv[1]).read_text(), "bootstrap lost its seed"
+""")
+        subprocess.run(["sh", "vela", "bootstrap"], cwd=root, env=env, check=True)
+
 print("launcher dependency tests passed")
