@@ -1,6 +1,6 @@
 # Compiler and runtime
 
-Run all commands from the workspace root. The [launcher](../../vela) compiles [the Rust driver](src/main.rs), the ARM64 scanner and runtime assembly, then assembles and links the generated program using Apple Clang.
+Run all commands from the workspace root. The [launcher](../../vela) builds [the Rust driver](src/main.rs) and the target scanner. Apple Silicon uses Apple Clang to assemble and link the program. The [Linux launcher](../../tools/linux/driver.sh) uses GCC on ARM64 and x86-64.
 
 ```sh
 ./vela check examples/islands/main.vel --json
@@ -8,7 +8,7 @@ Run all commands from the workspace root. The [launcher](../../vela) compiles [t
 python3 packages/vela/tests/containers.py
 ```
 
-[Parsing](src/parse/) and [module resolution](src/project.rs) produce the checked [representation](src/ir.rs) through [type and ownership checking](src/lower/). The [optimizer](src/opt/) and [code generator](src/arm/) emit assembly. [Native helpers](src/runtime/) share a private [string and result layout](src/vela.h).
+[Parsing](src/parse/) and [module resolution](src/project.rs) produce the checked [representation](src/ir.rs) through [type and ownership checking](src/lower/). After [optimization](src/opt/), the [ARM64 backend](src/arm/) emits assembly directly and the [Linux x86-64 backend](src/x86.rs) passes generated GNU C to GCC. [Native helpers](src/runtime/) share a private [string and result layout](src/vela.h).
 
 The loader embeds the JSON, UI and scan modules. [The runtime build](src/core.c) includes HTTP and SQLite helpers in the relevant variants. Changes in those packages rebuild the compiler. See [the workspace map](../README.md) for their entry points. The compiler does not import applications.
 
