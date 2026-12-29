@@ -649,8 +649,8 @@ deadline the supervisor terminates remaining workers and returns an error.
 Use timeouts on external operations and keep application writes safe if a
 worker exits early.</p>
 <h2 id="build-and-test"><a href="#build-and-test">Build and test</a></h2>
-<p>On native Linux ARM64, <code>python3 -B packages/vela-http/tests/endurance.py</code> checks 512 requests by default. It requires procfs and checks that descriptor and worker counts return to their initial values after each batch of 64 requests.</p>
-<p>On Linux x86-64 with QEMU run <code>VELA_HTTP_ENDURANCE=2048 python3 -B packages/vela-http/tests/arm64.py endurance</code> for a longer run. The test mixes fresh HTTP/1.1 connections and groups of four HTTP/2 streams.</p>
+<p>On Linux ARM64 and x86-64, <code>python3 -B packages/vela-http/tests/endurance.py</code> mixes fresh HTTP/1.1 connections and groups of four HTTP/2 streams. It runs 512 requests by default. Set <code>VELA_HTTP_ENDURANCE=2048</code> for a longer run. The test uses procfs to check descriptor and worker counts after each batch of 64 requests.</p>
+<p>Run <code>python3 -B packages/vela-http/tests/h3_endurance.py</code> with OpenSSL, aioquic and pylsqpack to test HTTP/3. It sends 256 streaming POSTs by default, four at a time. The client waits for every response head in the group before finishing any upload. It checks binary bodies, trailers, metrics and worker cleanup. Set <code>VELA_HTTP3_ENDURANCE=2048</code> to run more requests.</p>
 <p>The compiler includes the Vela HTTP, TLS and QUIC modules with the
 program. No separate transport archive or package manager is required.
 For local interoperability checks, use OpenSSL to generate temporary
