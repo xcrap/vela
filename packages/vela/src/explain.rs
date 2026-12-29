@@ -390,7 +390,7 @@ pub fn report(project: &Project, functions: &[Function], file: &str, json: bool)
     // no calls left, yet its loops still run inside its callers.
     let mut used: Vec<_> = entries.iter().map(|e| copy(&e.body)).collect();
     if used.iter().any(|f| f.name == runtime::symbol("main")) {
-        reachability::retain_used(&mut used, |name| name == "main");
+        reachability::retain_used(&mut used, reachability::Roots::Main);
     }
     let used: BTreeSet<_> = used.into_iter().map(|f| f.name).collect();
     let bodies: BTreeMap<_, _> = entries.iter().map(|e| (e.body.name.as_str(), &e.body)).collect();

@@ -71,11 +71,20 @@ pub fn parse<'a>(cmd: &str, args: &'a [String]) -> Result<Plan<'a>, String> {
     }
     Ok(Plan {
         file,
-        bare,
+        target: match explicit_target {
+            _ if bare => Target::Freestanding,
+            Some(wasm::TARGET) => Target::Wasm,
+            Some(linux::TARGET) => Target::LinuxArm,
+            _ => Target::host(),
+        },
+        needs_main: matches!(cmd, "run" | "build") && !wasm,
+        trusted: native.is_some() || (bare && cmd == "build"),
+        optimize: cmd != "check" && !wasm,
+        standalone: matches!(cmd, "run" | "build") && !wasm && native.is_none(),
+        default_output: cmd == "build" && output.is_none(),
         output,
         json,
         run_args,
-        explicit_target,
         sysroot,
         native,
     })

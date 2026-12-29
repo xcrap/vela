@@ -16,6 +16,7 @@ mod parse;
 mod position;
 mod project;
 mod reachability;
+use reachability::Roots;
 mod wasm;
 mod recover;
 mod report;
@@ -42,7 +43,7 @@ use std::{
     process::{Command, ExitCode},
 };
 
-const HELP: &str = "vela 0.8.0-rc.3 · native compiler for ARM64 and Linux x86-64
+const HELP: &str = "vela 0.8.0-rc.4 · native compiler for ARM64 and Linux x86-64
 
   vela run   FILE [--native FILE.link] [-- ARGS...]  Compile, link and run in a temporary directory
   vela build FILE [--native FILE.link] [-o EXE]     Build a standalone executable (default FILE without .vel)
@@ -152,7 +153,7 @@ fn driver() -> Result<u8, String> {
         "--version" | "-V" => {
             let os = if cfg!(target_os = "linux") { "Linux" } else { "macOS" };
             let arch = if cfg!(target_arch = "x86_64") { "x86_64" } else { "arm64" };
-            println!("vela 0.8.0-rc.3 ({arch} {os})");
+            println!("vela 0.8.0-rc.4 ({arch} {os})");
             return Ok(0);
         }
         "fix" => return fix::run(&args[1..]),
@@ -165,16 +166,19 @@ fn driver() -> Result<u8, String> {
         "run" | "check" | "build" | "asm" | "map" | "explain" => {}
         _ => return Err(format!("unknown command '{cmd}'. See --help")),
     }
-    let driver::Plan { file, bare, mut output, json, run_args, explicit_target, sysroot, native } =
-        driver::parse(cmd, &args)?;
-    let wasm = explicit_target == Some(wasm::TARGET);
+    use driver::Target;
+    let driver::Plan {
+        file, target, mut output, json, run_args, sysroot, native, needs_main,
+        trusted, optimize, standalone, default_output,
+    } = driver::parse(cmd, &args)?;
+    let bare = target == Target::Freestanding;
+    let freestanding_build = bare && needs_main;
     if cmd == "explain" {
         explain::start();
     }
-    let needs_main = matches!(cmd, "run" | "build") && !wasm;
     let mut project = project::Project::new();
     let mut funcs = match project.load(file).and_then(|_| {
-        if bare && cmd == "build" {
+        if freestanding_build {
             freestanding::validate(&project.funcs)?;
         }
         lower::lower(
@@ -182,15 +186,15 @@ fn driver() -> Result<u8, String> {
             &project.records,
             &project.names,
             needs_main,
-            native.is_some() || (bare && cmd == "build"),
-            cmd != "check" && !wasm,
+            trusted,
+            optimize,
         )
     }) {
         Ok(x) => x,
         Err(e) => {
             let options = recover::Options {
                 executable: needs_main,
-                trusted: native.is_some() || (bare && cmd == "build"),
+                trusted,
             };
             report::failure(&project, file, e, options, json);
             return Ok(1);
@@ -212,8 +216,7 @@ fn driver() -> Result<u8, String> {
         }
         return Ok(0);
     }
-    let linux = bare || explicit_target == Some(linux::TARGET) || cfg!(target_os = "linux");
-    let default_output = cmd == "build" && output.is_none();
+    let linux = matches!(target, Target::LinuxArm | Target::LinuxX86 | Target::Freestanding);
     if default_output {
         let path = Path::new(file);
         output = Some(if path.extension().is_some() {
@@ -265,7 +268,7 @@ fn driver() -> Result<u8, String> {
             }
         }
     }
-    if wasm {
+    if target == Target::Wasm {
         let bytes = match wasm::generate(&project.funcs, funcs) {
             Ok(bytes) => bytes,
             Err(error) => {
@@ -278,35 +281,33 @@ fn driver() -> Result<u8, String> {
         println!("Built {}", inspect::text::clean(&dest.display().to_string(), usize::MAX));
         return Ok(0);
     }
-    let x86 = cfg!(all(target_os = "linux", target_arch = "x86_64"))
-        && !bare && explicit_target.is_none();
-    let executable = cmd != "asm" && native.is_none();
+    let x86 = target == Target::LinuxX86;
     let bundled_http = project.modules.iter().any(|m| m.path == "@std/http.vel");
     let bundled_json = project.modules.iter().any(|m| m.path == "@std/json.vel");
     // A hosted HTTP program can do without the C runtime if JSON also stays in
     // Vela. When another service links that runtime anyway, its scanner is faster.
-    if !x86 && executable && !bare && bundled_http && bundled_json {
+    if !x86 && standalone && !bare && bundled_http && bundled_json {
         // Copy only what either version can reach, not every bundled function.
-        reachability::retain_used(&mut funcs, |name| name == "main" || name.starts_with("json.portable"));
+        reachability::retain_used(&mut funcs, Roots::PortableJson);
         let mut portable = funcs.clone();
         freestanding::portable_json(&mut portable);
-        reachability::retain_used(&mut portable, |name| name == "main");
+        reachability::retain_used(&mut portable, Roots::Main);
         if managed::supported(&portable) {
             funcs = portable;
         }
-    } else if executable && bare && bundled_json {
+    } else if standalone && bare && bundled_json {
         freestanding::portable_json(&mut funcs);
     }
     // A standalone program has only one entry point. Keep any transitive
     // calls and function addresses as well, including checked callbacks.
     // Assembly and native adapters can have external callers.
-    if executable {
-        reachability::retain_used(&mut funcs, |name| name == "main");
+    if standalone {
+        reachability::retain_used(&mut funcs, Roots::Main);
     } else if bundled_http {
-        reachability::retain_used(&mut funcs, |name| !name.starts_with("http."));
+        reachability::retain_used(&mut funcs, Roots::OutsideHttp);
     }
-    let managed = !x86 && !bare && executable && managed::supported(&funcs);
-    if managed || (bare && cmd == "build") {
+    let managed = !x86 && !bare && standalone && managed::supported(&funcs);
+    if managed || freestanding_build {
         freestanding::add_memory(&mut funcs, bare)?;
     }
     let mut origins = origins::Origins::new(&project);

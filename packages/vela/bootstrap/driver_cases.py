@@ -46,3 +46,61 @@ def check(folder, seed, stage):
         if actual != expected:
             raise ValueError(f"compiler driver mismatch {args!r}: {expected!r} vs {actual!r}")
     print(f"Driver matched {n} command lines, including native manifest error order")
+
+
+def plans(folder, assembly):
+    """Simulate each supported host. The target is independent of the test machine."""
+    import ctypes as c
+    import sys
+
+    linux = sys.platform == "linux"
+    lib = folder / "driver-plans.dylib"
+    flags = ["-shared", "-Wl,-z,noexecstack"] if linux else ["-dynamiclib"]
+    subprocess.run(["cc", *flags, assembly, "-o", lib], check=True)
+    name = "vx_user.vela_driver" if linux else "vela_driver"
+    parse = getattr(c.CDLL(str(lib)), name)
+    word = c.c_uint64
+    parse.argtypes = [c.c_void_p, word] * 3 + [word]
+    parse.restype = word
+    invalid = 2**64 - 1
+
+    def invoke(host, command, capacity=13):
+        data = bytearray()
+        offsets = [0]
+        for arg in command.split():
+            data.extend(arg.encode())
+            offsets.append(len(data))
+        plan = (word * 15)(*([invalid] * 15))
+        status = parse(bytes(data), len(data), (word * len(offsets))(*offsets), len(offsets),
+                       c.byref(plan, 8), capacity, ord(host))
+        if plan[0] != invalid or any(n != invalid for n in plan[capacity+1:]):
+            raise ValueError("driver changed bytes outside its output")
+        return status, plan[1:-1]
+
+    # Output policy = main, trusted, optimized, standalone, default path.
+    commands = [
+        ("run in.vel -- -o file", None, (1, 0, 1, 1, 0)),
+        ("run in.vel --native app.link", None, (1, 1, 1, 0, 0)),
+        ("build in.vel", None, (1, 0, 1, 1, 1)),
+        ("build in.vel --native app.link", None, (1, 1, 1, 0, 1)),
+        ("build in.vel -o out", None, (1, 0, 1, 1, 0)),
+        ("build in.vel --target aarch64-linux-gnu -o out", "L", (1, 0, 1, 1, 0)),
+        ("build in.vel --target aarch64-linux-gnu --sysroot root --native app.link -o out",
+         "L", (1, 1, 1, 0, 0)),
+        ("build in.vel --target aarch64-linux-freestanding -o out", "F", (1, 1, 1, 1, 0)),
+        ("build in.vel --target wasm32-unknown-unknown -o out", "W", (0, 0, 0, 0, 0)),
+        ("asm in.vel", None, (0, 0, 1, 0, 0)),
+        ("asm --no-runtime in.vel", "F", (0, 0, 1, 0, 0)),
+        ("asm in.vel --no-runtime -o out", "F", (0, 0, 1, 0, 0)),
+        ("check in.vel --json", None, (0, 0, 0, 0, 0)),
+        ("map in.vel", None, (0, 0, 1, 0, 0)),
+        ("explain in.vel --json", None, (0, 0, 1, 0, 0)),
+    ]
+    for host, (command, target, flags) in product("DLX", commands):
+        status, plan = invoke(host, command)
+        if status != 0 or plan[6] != ord(target or host) or tuple(plan[8:]) != flags:
+            raise ValueError(f"{host} {command} has wrong build policy: {plan}")
+    for host, capacity in [("X", 0), ("D", 12), ("?", 13)]:
+        if invoke(host, "build f.vel", capacity)[0] != invalid:
+            raise ValueError("accepted unknown host or short driver plan")
+    print(f"Driver matched {3*len(commands)} target plans and rejected three malformed requests")

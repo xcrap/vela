@@ -9,6 +9,7 @@ extern "C" {
         count: usize,
         plan: *mut usize,
         capacity: usize,
+        host: u64,
     ) -> usize;
 }
 
@@ -20,7 +21,7 @@ pub fn parse<'a>(cmd: &str, args: &'a [String]) -> Result<Plan<'a>, String> {
         data.extend_from_slice(arg.as_bytes());
         offsets.push(data.len());
     }
-    let mut plan = [0; 8];
+    let mut plan = [0; 13];
     // SAFETY: two immutable buffers with explicit bounds, disjoint from the
     // stack result. No pointer outlives this call. Both hosts use 64-bit words.
     let status = unsafe {
@@ -31,9 +32,11 @@ pub fn parse<'a>(cmd: &str, args: &'a [String]) -> Result<Plan<'a>, String> {
             offsets.len(),
             plan.as_mut_ptr(),
             plan.len(),
+            Target::host() as u64,
         )
     };
-    let [input, target, root, manifest, output, rest, bare, json] = plan;
+    let [input, target, root, manifest, output, rest, backend, json,
+         needs_main, trusted, optimize, standalone, default_output] = plan;
     let arg = |i: usize| (i != 0).then(|| args[i].as_str());
     // An explicitly selected manifest is loaded before checking the tail.
     let native = arg(manifest)
@@ -42,11 +45,22 @@ pub fn parse<'a>(cmd: &str, args: &'a [String]) -> Result<Plan<'a>, String> {
     match u8::try_from(status).ok() {
         Some(0) => Ok(Plan {
             file: &args[input],
-            bare: bare != 0,
+            target: match u8::try_from(backend).ok() {
+                Some(b'D') => Target::Darwin,
+                Some(b'L') => Target::LinuxArm,
+                Some(b'X') => Target::LinuxX86,
+                Some(b'F') => Target::Freestanding,
+                Some(b'W') => Target::Wasm,
+                _ => return Err("invalid compiler target plan".into()),
+            },
+            needs_main: needs_main != 0,
+            trusted: trusted != 0,
+            optimize: optimize != 0,
+            standalone: standalone != 0,
+            default_output: default_output != 0,
             output: arg(output).map(PathBuf::from),
             json: json != 0,
             run_args: if rest == 0 { &[] } else { &args[rest..] },
-            explicit_target: arg(target),
             sysroot: arg(root).map(Path::new),
             native,
         }),

@@ -14,7 +14,7 @@ fn option(data: u8[], offsets: u64[], pos: u64, flag: string) -> bool {
 // Slots hold input, target, sysroot, native manifest, output, first user
 // argument, bare mode and JSON. Keep a parsed manifest even on a later
 // error so the host can report its load error in the original order.
-fn vela_driver(data: u8[], offsets: u64[], mut plan: u64[]) -> u64 {
+fn driverOptions(data: u8[], offsets: u64[], mut plan: u64[]) -> u64 {
     if plan.len < 8 || offsets.len < 2 { return ~0 }
     for i in 0..8 { plan[i] = 0 }
     n = offsets.len - 1
@@ -80,4 +80,33 @@ fn vela_driver(data: u8[], offsets: u64[], mut plan: u64[]) -> u64 {
         return 0
     }
     return 'o'
+}
+
+// Host targets are Darwin ARM64 (D), Linux ARM64 (L) and Linux x86-64 (X).
+// An explicit Linux or freestanding target always emits ARM64, even on X.
+// F also denotes assembly without the runtime. Only a freestanding build
+// can use its special helpers and opt into external declarations.
+fn vela_driver(data: u8[], offsets: u64[], mut plan: u64[], host: u64) -> u64 {
+    if plan.len < 13 || (host != 'D' && host != 'L' && host != 'X') { return ~0 }
+    status = driverOptions(data, offsets, mut plan)
+    if status != 0 { return status }
+    build = option(data, offsets, 0, "build")
+    run = option(data, offsets, 0, "run")
+    target = host
+    if plan[6] != 0 { target = 'F' }
+    else if plan[1] != 0 {
+        target = 'L'
+        if option(data, offsets, plan[1], "wasm32-unknown-unknown") { target = 'W' }
+    }
+    plan[6] = target
+    // Entry point, trusted calls, optimization, closed program, default path.
+    for i in 8..13 { plan[i] = 0 }
+    if (build || run) && target != 'W' {
+        plan[8] = 1
+        if plan[3] == 0 { plan[11] = 1 }
+    }
+    if plan[3] != 0 || (build && target == 'F') { plan[9] = 1 }
+    if target != 'W' && !option(data, offsets, 0, "check") { plan[10] = 1 }
+    if build && plan[4] == 0 { plan[12] = 1 }
+    return 0
 }

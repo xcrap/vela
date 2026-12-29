@@ -34,6 +34,7 @@ import immediate_cases
 import namecheck_cases
 import literal_cases
 import memory_cases
+import managed_cases
 import names_cases
 import number_cases
 import ownership_cases
@@ -46,6 +47,7 @@ import recovery_cases
 import span_cases
 import syntax_cases
 import quote_cases
+import reachability_cases
 import walk_cases
 
 HERE = Path(__file__).resolve().parent
@@ -142,6 +144,9 @@ def verify(seed, rebuilt=None, linked=None):
         inline_cases.check(folder, objects)
         integer_cases.check(folder, folder / "front/integers.s", seed, rebuilt)
         quote_cases.check(folder, folder / "front/quote.s", seed, rebuilt)
+        reachability_cases.check(folder, front / "reachability.s")
+        driver_cases.plans(folder, front / "driver.s")
+        managed_cases.check(folder, front / "managed.s")
         register_cases.check(folder, folder / "front/registers.o")
         schedule_cases.check(folder, folder / "front/schedule.o")
         project_cases.check(folder, seed, rebuilt)

@@ -92,9 +92,7 @@ pub fn generate(declarations: &[Func], mut functions: Vec<Function>) -> Res<Vec<
         .iter()
         .map(|f| (crate::runtime::symbol(&f.name), f))
         .collect();
-    crate::reachability::retain_used(&mut functions, |name| {
-        exported(name.strip_prefix("vx_user.").unwrap_or(name))
-    });
+    crate::reachability::retain_used(&mut functions, crate::reachability::Roots::WasmExports);
     let mut symbols = Symbols::new();
     let mut types = Vec::new();
     let mut ids = Vec::new();

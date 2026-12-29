@@ -3,13 +3,37 @@
 use crate::{freestanding, link, linux, wasm};
 use std::path::{Path, PathBuf};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Target {
+    Darwin = b'D',
+    LinuxArm = b'L',
+    LinuxX86 = b'X',
+    Freestanding = b'F',
+    Wasm = b'W',
+}
+
+impl Target {
+    fn host() -> Self {
+        if cfg!(target_os = "linux") {
+            if cfg!(target_arch = "x86_64") { Self::LinuxX86 } else { Self::LinuxArm }
+        } else {
+            Self::Darwin
+        }
+    }
+}
+
 pub struct Plan<'a> {
     pub file: &'a String,
-    pub bare: bool,
+    pub target: Target,
+    pub needs_main: bool,
+    pub trusted: bool,
+    pub optimize: bool,
+    pub standalone: bool,
+    pub default_output: bool,
     pub output: Option<PathBuf>,
     pub json: bool,
     pub run_args: &'a [String],
-    pub explicit_target: Option<&'a str>,
     pub sysroot: Option<&'a Path>,
     pub native: Option<link::Link>,
 }

@@ -16,6 +16,31 @@ class X86Callbacks(NativeCase):
         self.run_cmd(VELA, "check", path, "--json")
         return path
 
+    def test_retained_callback_and_library_exports(self):
+        # The only reference to pipe is its address. Resolve the name even
+        # when it collides with libc, then follow a recursive helper.
+        path = self.checked("""
+fn descend(n: u64) -> u64 {
+    if n == 0 { return 7 }
+    return 2 + descend(n - 1)
+}
+fn pipe(n: u64) -> u64 { return descend(n) }
+fn dispatch(f: fn(u64) -> u64, n: u64) -> u64 { return f(n) }
+fn unused() { print("unreachable-callback-marker") }
+fn main() {
+    input = arg(1)
+    print(dispatch(pipe, input.len))
+}
+""")
+        self.run_cmd(VELA, "asm", path, "-o", "symbols.s")
+        asm = (self.base / "symbols.s").read_text()
+        self.assertIn("vx_user.pipe:", asm)
+        self.assertIn("vx_user.unused:", asm)
+        self.run_cmd(VELA, "build", path, "-o", "program")
+        program = self.base / "program"
+        self.assertEqual(self.run_cmd(program, "abc").stdout, "13\n")
+        self.assertNotIn(b"unreachable-callback-marker", program.read_bytes())
+
     def test_native_callbacks_across_result_boundary(self):
         path = self.checked("""
 struct Pair { low: u64, high: u64 }
