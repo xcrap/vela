@@ -1,0 +1,98 @@
+import json
+import scan
+
+fn number(s: string, start: u64) -> u64 {
+    v = scan.integer(s, start)
+    if v.end <= start || v.value < 0 { fail("bad integer") }
+    return u64(v.value)
+}
+
+fn column(s: string) -> Result<u64> {
+    data = scan.asBytes(s)?
+    lengths = scan.lineLengths(data)
+    row = 0
+    sum = 0
+    for length in lengths {
+        stop = row + length
+        first = scan.find(data, row, "\t")
+        second = scan.find(data, first + 1, "\t")
+        if second >= stop { return failure("short row") }
+        sum = sum + number(s, second + 1)
+        row = stop + 1
+    }
+    return success(sum)
+}
+
+fn selectRows(s: string, limit: u64) {
+    fields = dict()
+    fields["id"] = 0
+    fields["status"] = 0
+    // numericRows selects an array by key. Each object containing both
+    // required integer fields occupies at least 19 bytes, even without spaces.
+    doc = "{\"rows\":" + s + "}"
+    output = array(2 * (s.len / 19 + 1))
+    after = json.numericRows(doc, "rows", 2, mut fields, mut output)
+    if after == 0 { fail("bad rows") }
+    for i in 0..after - 1 {
+        if output[2 * i + 1] >= limit { print(output[2 * i]) }
+    }
+}
+
+// Skip the rest of each matching line so repeated matches count once.
+fn countLines(data: u8[], needle: string) -> u64 {
+    hits = 0
+    at = scan.find(data, 0, needle)
+    while at < data.len {
+        hits = hits + 1
+        end = scan.find(data, at, "\n")
+        at = scan.find(data, end + 1, needle)
+    }
+    return hits
+}
+
+fn printLines(path: string, src: string, needle: string) -> Result {
+    data = scan.asBytes(src)?
+    at = scan.find(data, 0, needle)
+    if at == src.len { return success("") }
+    lengths = scan.lineLengths(data)
+    start = 0
+    line = 0
+    while at < src.len {
+        while start + lengths[line] < at {
+            start = start + lengths[line] + 1
+            line = line + 1
+        }
+        stop = start + lengths[line]
+        print(path + ":" + text(line + 1) + ":" + slice(src, start, stop)?)
+        start = stop + 1
+        line = line + 1
+        at = scan.find(data, start, needle)
+    }
+    return success("")
+}
+
+fn search(root: string, needle: string, counts: bool) -> Result {
+    if needle == "" || contains(needle, "\n") { return failure("expected a single-line literal") }
+    names = files(root)?
+    paths = scan.asBytes(names)?
+    i = 0
+    while i < names.len {
+        end = scan.find(paths, i, "\n")
+        path = slice(names, i, end)?
+        if counts {
+            data = readBlob(path)?
+            n = countLines(data, needle)
+            if n != 0 { print(path + ":" + text(n)) }
+        } else { printLines(path, readFile(path)?, needle)? }
+        i = end + 1
+    }
+    return success("")
+}
+
+fn main() {
+    mode = arg(1)
+    if mode == "filter" { selectRows(readFile(arg(2))?, number(arg(3), 0)) }
+    else if mode == "sum" { print(column(readFile(arg(2))?)?) }
+    else if mode == "words" || mode == "count" { search(arg(2), arg(3), mode == "count")? }
+    else { fail("expected filter, sum, words or count") }
+}
