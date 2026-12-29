@@ -23,6 +23,10 @@ vx_result vx_blob_from_text(const char *text) {
     vx_retain(text);
     return (vx_result){text, VX_EMPTY};
 }
+vx_result vx_blob_share_text(const char *blob, size_t length) {
+    if (!vx_utf8(blob, length)) return vx_error("expected NUL-free UTF-8 text");
+    return vx_success(blob);
+}
 vx_result vx_blob_to_text(const uint8_t *input, size_t length) {
     return vx_ok(length ? (const char *)input : "", length);
 }

@@ -43,6 +43,7 @@ pub fn supported(functions: &[Function]) -> bool {
             | "vx_slice"
             | "vx_blob_from_text"
             | "vx_blob_to_text"
+            | "vx_blob_share_text"
             | "vx_snapshot"
             | "vx_freeze"
             | "vx_text_less"

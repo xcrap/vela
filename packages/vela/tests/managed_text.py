@@ -14,6 +14,7 @@ SOURCE = Path(__file__).resolve().parents[1] / "src/freestanding/text.s"
 # would put this program on the C runtime instead. Check both Result words.
 PROGRAM = """
 import http
+import scan
 fn main() {
     input = readBlob(arg(1))?
     at = 0
@@ -22,6 +23,10 @@ fn main() {
         valid = input[at + 2] == 1
         at = at + 3
         r = http.bytesText(view(input, at, size))
+        owner = snapshot(input, at, size)?
+        shared = scan.asText(owner)
+        owner = snapshot(input, 0, 0)?
+        if shared.value != r.value || shared.error != r.error { fail("wrong shared text") }
         s = r.value
         if r.ok != valid { fail("wrong verdict at byte " + text(at)) }
         if valid {
@@ -104,6 +109,7 @@ class ManagedText(NativeCase):
         exe = self.build(PROGRAM)
         symbols = {row.split()[-1].lstrip("_") for row in self.run_cmd("nm", exe).stdout.splitlines() if row.strip()}
         self.assertIn("vx_blob_to_text", symbols)
+        self.assertIn("vx_blob_share_text", symbols)
         self.assertIn("vx_new", symbols)  # managed allocation entry
         self.assertNotIn("vx_utf8", symbols)  # no C validator
         self.assertEqual(self.run_cmd(exe, path).stdout, f"{len(data)}\n")
@@ -121,6 +127,8 @@ class ManagedText(NativeCase):
 .p2align 2
 _vx_freeze:
     ret
+_vx_blob_from_text:
+    brk #0  // A borrowed range must always take the copying path.
 .globl _vx_blob_to_text
 _vx_blob_to_text:
 """ + body)

@@ -167,7 +167,7 @@ impl Ctx<'_> {
                 _ => 0,
             }));
             ("vx_sql", Ty::Result)
-        } else if let Some((symbol, params, out)) = spec {
+        } else if let Some((mut symbol, params, out)) = spec {
             if args.len() != params.len() {
                 return err(
                     p,
@@ -249,6 +249,11 @@ impl Ctx<'_> {
                         );
                     }
                     if *ty == Ty::Bytes && self.blob_loan(e, write, &mut words)? {
+                        // Only a whole immutable Blob has a managed header.
+                        // Views and ordinary buffers still need a validated copy.
+                        if name == "scan.asText" {
+                            symbol = "vx_blob_share_text";
+                        }
                         continue;
                     }
                     if *ty == Ty::Bytes {

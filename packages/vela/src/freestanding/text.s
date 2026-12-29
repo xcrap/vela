@@ -119,7 +119,15 @@ entry _vx_read_file
 1:  ldp x19, x30, [sp], #32
     ret
 
+// Both entries take a base and length. Only the complete immutable Blob
+// can share its owner after validation. The validator leaves x6 intact.
+entry _vx_blob_share_text
+    mov x6, #1
+    b .LvalidateText
+
 entry _vx_blob_to_text
+    mov x6, #0
+.LvalidateText:
     // Reject NUL, overlong encodings, surrogates and non-scalar values.
     mov x2, #0
     cmp x1, #64
@@ -201,8 +209,10 @@ entry _vx_blob_to_text
     b.ne 1f
     cbnz x2, .LtextTail
 1:  cmp x2, x1
-    b.hs .LcopyResult
-    ldrb w3, [x0, x2]
+    b.lo 6f
+    cbnz x6, _vx_blob_from_text
+    b .LcopyResult
+6:  ldrb w3, [x0, x2]
     cbz w3, 9f
     add x2, x2, #1
     cmp w3, #128
