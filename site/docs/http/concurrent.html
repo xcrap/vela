@@ -249,6 +249,7 @@ additional processes when sizing a service. Set <code>limit</code> to 0 for an
 unlimited run. A positive limit starts draining after that many admissions.
 TCP and QUIC share this count. Calling <code>http.shutdown(req)?</code> from a handler starts draining the server. Finish the
 current response and return. Protect any endpoint that initiates shutdown.</p>
+<p>At the connection limit, the listener processes ready worker reports and closing sockets before rejecting a waiting client. It can defer acceptance for at most two polling turns per slot. Idle connections still count toward the limit.</p>
 <ul>
 <li>Pass a named Vela function of type <code>fn handle(req: string) -&gt; Result</code>.
 A sibling function such as <code>routes.handle</code> also works. The compiler checks
