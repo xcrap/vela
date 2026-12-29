@@ -3,6 +3,10 @@
 // complete match needs no test of its own.
 use super::*;
 
+#[cfg(vela_bootstrap)]
+#[path = "match_stage.rs"]
+mod stage;
+
 impl Ctx<'_> {
     pub(super) fn convert_enum(&mut self, p: Pos, name: &str, args: Args<'_>) -> Res<(Ty, Val)> {
         let Some([(false, arg)]) = args.exact() else {
@@ -26,26 +30,42 @@ impl Ctx<'_> {
             };
             return err(subject.pos(), "match_type", format!("match needs an enum, found {ty}{hint}"));
         };
-        let numbers = self.coverage(p, &name, arms)?;
+        #[cfg(not(vela_bootstrap))]
+        let plan = self.coverage(p, &name, arms)?;
+        #[cfg(vela_bootstrap)]
+        let plan = stage::coverage(self.names, p, &name, subject)?;
+
         arms.note_enum(&name);
-        self.arms(value, arms, &numbers)
+        self.arms(value, arms, &plan)
     }
 
-    // The numbers of each arm, in source order. An else arm has none.
-    fn coverage(&self, p: Pos, name: &str, arms: Arms<'_>) -> Res<Vec<Vec<u64>>> {
+    // Independent seed version of control.vel. Write one dispatch per
+    // tested arm, then a zero for the final unconditional body.
+    #[cfg(not(vela_bootstrap))]
+    fn coverage(&self, p: Pos, name: &str, arms: Arms<'_>) -> Res<Vec<u64>> {
         let cases = &self.names.enums[name].cases;
         let mut covered = vec![false; cases.len()];
-        let mut numbers = Vec::with_capacity(arms.len());
-        for arm in arms.iter() {
-            let mut own = Vec::new();
+        let mut plan = Vec::new();
+        let mut left = arms;
+        while let Some((arm, rest)) = left.split_first() {
+            let at = plan.len();
+            plan.push(0);
             for (pos, case) in arm.cases() {
                 let n = self.names.case(pos, name, case)?;
                 if std::mem::replace(&mut covered[n as usize], true) {
                     return err(pos, "duplicate_case", format!("duplicate case '{case}'"));
                 }
-                own.push(n);
+                if rest.len() != 0 {
+                    plan.push(n);
+                    plan[at] += 1;
+                }
             }
-            numbers.push(own);
+            if matches!(rest.split_first(), Some((only, last))
+                if last.len() == 0 && only.body().is_empty())
+            {
+                plan[at] |= 1 << 32;
+            }
+            left = rest;
         }
         let missing: Vec<_> = cases.iter().zip(&covered)
             .filter(|(_, covered)| !**covered)
@@ -63,19 +83,23 @@ impl Ctx<'_> {
                 return err(p, "missing_case", format!("match on {name} must also handle {missing}"));
             }
         }
-        Ok(numbers)
+        Ok(plan)
     }
 
     // The same branches and reductions as an else-if chain that compares the
     // numbers, so naming the cases costs nothing. Keep in step with S::If.
-    fn arms(&mut self, value: Val, arms: Arms<'_>, numbers: &[Vec<u64>]) -> Res<bool> {
+    fn arms(&mut self, value: Val, arms: Arms<'_>, plan: &[u64]) -> Res<bool> {
         let (arm, rest) = arms.split_first().expect("a complete match has an arm");
-        if rest.len() == 0 {
+        debug_assert_eq!(rest.len() == 0, plan[0] == 0);
+        debug_assert!(!arm.is_else() || plan[0] == 0);
+        if plan[0] == 0 {
             return self.block(arm.body());
         }
         let alt = self.label();
         let end = self.label();
-        let (last, others) = numbers[0].split_last().expect("else is the last arm");
+        let bare = plan[0] >> 32 != 0;
+        let (numbers, tail) = plan[1..].split_at(plan[0] as u32 as usize);
+        let (last, others) = numbers.split_last().expect("else is the last arm");
         if !others.is_empty() {
             let body = self.label();
             for n in others {
@@ -89,13 +113,12 @@ impl Ctx<'_> {
         let branch = self.code.len() - 1;
         let limit = self.regs;
         let a = self.block(arm.body())?;
-        let bare = matches!(rest.split_first(), Some((only, last)) if last.len() == 0 && only.body().is_empty());
         if !a && !bare {
             self.code.push(Jump(end))
         }
         let split = self.code.len();
         self.code.push(Mark(alt));
-        let b = self.arms(value, rest, &numbers[1..])?;
+        let b = self.arms(value, rest, tail)?;
         let simple = others.is_empty();
         if !a && bare {
             if simple {

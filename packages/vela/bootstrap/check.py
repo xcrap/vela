@@ -17,6 +17,7 @@ import buffercheck_cases
 import callbackcheck_cases
 import callcheck_cases
 import flow_cases
+import control_cases
 import typecheck_cases
 import data_cases
 import driver_cases
@@ -158,6 +159,7 @@ def verify(seed, rebuilt=None, linked=None):
         callbackcheck_cases.check(folder, seed, rebuilt)
         callcheck_cases.check(folder, seed, rebuilt)
         flow_cases.check(folder, seed, rebuilt)
+        control_cases.check(folder, seed, rebuilt)
         typecheck_cases.check(folder, seed, rebuilt)
         recovery_cases.check(folder, seed, rebuilt)
         text_cases.check(folder, seed, rebuilt)

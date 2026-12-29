@@ -1,0 +1,115 @@
+// Enum dispatch and counted-loop control flow. Every buffer is loaned for
+// one plan. The host owns the IR and all source locations.
+import tree
+
+// Case labels are bare identifiers in the source, even for an imported enum.
+// The declaration may be in another file. Its names occupy labels in order,
+// delimited by the n + 1 offsets in starts.
+fn variant(source: u8[], name: u64, labels: u8[], starts: u64[]) -> u64 {
+    start = name & 0xffffffff
+    size = name >> 32
+    for i in 0..starts.len - 1 {
+        a = starts[i]
+        if starts[i + 1] - a == size {
+            j = 0
+            while j < size && source[start + j] == labels[a + j] { j = j + 1 }
+            if j == size { return i }
+        }
+    }
+    return ~0
+}
+
+// Follow the subject's sibling links. Check all labels before lowering any
+// body, including the final arm, whose tests are redundant. Each dispatch
+// starts with the number of cases followed by their comparison immediates.
+// Bit 32 permits fallthrough to a final empty body. Zero ends the dispatch.
+// Errors return their tag and the offending syntax node, if any.
+fn vela_match_plan(nodes: u64[], source: u8[], subject: u64, labels: u8[],
+                   starts: u64[], mut seen: u8[], mut plan: u64[]) -> u64 {
+    n = seen.len
+    if n == 0 || n > 256 || starts.len != n + 1 || plan.len < 2 * n + 1 { return ~0 }
+    remaining = n
+    arm = nodes[subject * 5 + 4]
+    out = 0
+    while arm != 0 {
+        a = arm * 5
+        if nodes[a] & 255 != tree.kindArm() { return ~0 }
+        after = nodes[a + 4]
+        count = nodes[a] >> 32
+        if count == 0 {
+            if remaining == 0 { return (arm << 32) | 'E' }
+            remaining = 0
+        }
+        id = nodes[a + 2]
+        for i in 0..count {
+            number = variant(source, nodes[id * 5 + 2], labels, starts)
+            if number == ~0 { return (id << 32) | 'U' }
+            if seen[number] != 0 { return (id << 32) | 'D' }
+            seen[number] = 1
+            remaining = remaining - 1
+            if after != 0 { plan[out + i + 1] = number }
+            id = nodes[id * 5 + 4]
+        }
+        if after != 0 {
+            plan[out] = count
+            if nodes[after * 5 + 4] == 0 {
+                block = nodes[after * 5 + 3]
+                if nodes[block * 5] >> 32 == 0 { plan[out] = count | (1 << 32) }
+            }
+            out = out + count + 1
+        }
+        arm = after
+    }
+    if remaining != 0 { return 'M' }
+    plan[out] = 0
+    return 0
+}
+
+// Emit in execution order. Uppercase actions insert the body (B), labels
+// (T, N), bound snapshot (S), initial index (I) or trip count (C, D).
+// Lowercase actions attempt a guarded specialization in the host. A failed
+// guard leaves the ordinary loop intact. +< and -! encode the back edges.
+fn emit(mut actions: u8[], at: u64, op: u64) -> u64 {
+    actions[at] = op
+    return at + 1
+}
+
+fn vela_loop_plan(zero: u64, dynamic: u64, indexed: u64, terminal: u64,
+                  flush: u64, jumps: u64, mut actions: u8[]) -> u64 {
+    if actions.len < 10 { return 0 }
+    n = 0
+    if jumps == 0 && indexed == 0 && terminal == 0 {
+        // A countdown needs no second register to preserve a mutable bound.
+        if zero != 0 {
+            if flush == 0 { n = emit(mut actions, n, 'r') }
+            n = emit(mut actions, n, 'w')
+            n = emit(mut actions, n, 'C')
+        } else {
+            n = emit(mut actions, n, 'D')
+        }
+        n = emit(mut actions, n, 'a')
+        n = emit(mut actions, n, 'u')
+        n = emit(mut actions, n, 'T')
+        n = emit(mut actions, n, 'B')
+        n = emit(mut actions, n, '-')
+        return emit(mut actions, n, '!')
+    }
+
+    // Break and continue require one ordered visit per index. A continue
+    // can reach the increment even when the body has no fallthrough.
+    if dynamic != 0 { n = emit(mut actions, n, 'S') }
+    if jumps == 0 {
+        if zero != 0 && terminal == 0 { n = emit(mut actions, n, 'y') }
+        n = emit(mut actions, n, 'p')
+    }
+    n = emit(mut actions, n, 'I')
+    if jumps == 0 && terminal == 0 && flush == 0 { n = emit(mut actions, n, 'v') }
+    n = emit(mut actions, n, 'T')
+    n = emit(mut actions, n, 'B')
+    if jumps != 0 { n = emit(mut actions, n, 'N') }
+    if jumps != 0 || terminal == 0 {
+        n = emit(mut actions, n, '+')
+        n = emit(mut actions, n, '<')
+    }
+    return n
+}
