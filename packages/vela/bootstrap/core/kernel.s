@@ -219,7 +219,11 @@ vc_arg:
     b .Karg_length
 .Karg_end:
     mov x2, x11
-    b .Kvalidate
+    stp x29, x30, [sp, #-16]!
+    bl .Kvalidate
+    ldp x29, x30, [sp], #16
+    cbz x0, .Kinput_text
+    ret
 .Kno_arg:
     mov x2, #0
     b .Kstring
@@ -245,6 +249,18 @@ vc_input:
     cmn x0, #4
     b.eq .Kopen
     tbnz x0, #63, .Kinput_error
+    stp x29, x30, [sp, #-16]!
+    bl .Ksource_read
+    ldp x29, x30, [sp], #16
+    cmn x0, #27
+    b.eq .Kinput_large
+    tbnz x0, #63, .Kinput_error
+    cbz x0, .Kinput_text
+    ret
+
+// Consume the descriptor. Return a string, zero for malformed text,
+// or a negative errno. The pinned seed still calls vc_input above.
+.Ksource_read:
     mov x9, x0
     adrp x10, .Ksource
     add x10, x10, :lo12:.Ksource
@@ -270,9 +286,12 @@ vc_input:
     mov x0, x9
     mov x8, #57
     svc #0
-    tbnz x13, #63, .Kinput_error
+    cbnz x0, .Kread_error
+    mov x0, x13
+    tbnz x0, #63, .Kread_error
+    mov x0, #-27
     cmp x11, x12
-    b.hi .Kinput_large
+    b.hi .Kread_error
     mov x1, x10
     mov x2, x11
 
@@ -282,51 +301,55 @@ vc_input:
     cbz x11, .Kstring
     ldrb w12, [x10], #1
     sub x11, x11, #1
-    cbz w12, .Kinput_text
+    cbz w12, .Kbad_utf8
     cmp w12, #128
     b.lo .Kvalidate
     cmp w12, #194
-    b.lo .Kinput_text
+    b.lo .Kbad_utf8
     cmp w12, #244
-    b.hi .Kinput_text
+    b.hi .Kbad_utf8
     mov x13, #1
     cmp w12, #224
     b.lo .Kcheck_count
-    cbz x11, .Kinput_text
+    cbz x11, .Kbad_utf8
     ldrb w14, [x10]
     mov x13, #2
     cmp w12, #224
     b.ne .Kcheck_ed
     cmp w14, #160
-    b.lo .Kinput_text
+    b.lo .Kbad_utf8
 .Kcheck_ed:
     cmp w12, #237
     b.ne .Kcheck_f0
     cmp w14, #160
-    b.hs .Kinput_text
+    b.hs .Kbad_utf8
 .Kcheck_f0:
     cmp w12, #240
     b.lo .Kcheck_count
     mov x13, #3
     b.ne .Kcheck_f4
     cmp w14, #144
-    b.lo .Kinput_text
+    b.lo .Kbad_utf8
 .Kcheck_f4:
     cmp w12, #244
     b.ne .Kcheck_count
     cmp w14, #144
-    b.hs .Kinput_text
+    b.hs .Kbad_utf8
 .Kcheck_count:
     subs x11, x11, x13
-    b.lo .Kinput_text
+    b.lo .Kbad_utf8
 .Kcontinuation:
     ldrb w14, [x10], #1
     sub w14, w14, #128
     cmp w14, #64
-    b.hs .Kinput_text
+    b.hs .Kbad_utf8
     subs x13, x13, #1
     b.ne .Kcontinuation
     b .Kvalidate
+.Kbad_utf8:
+    mov x0, #0
+.Kread_error:
+    ret
 .Kinput_error:
     adrp x0, .Kio
     add x0, x0, :lo12:.Kio

@@ -118,7 +118,11 @@ previous=$stage/start
 for generation in updated one two three; do
     build_compiler "$previous" "$stage/$generation"
     build_linker "$previous" "$stage/$generation-link"
-    compile_source "$previous" "$here/bundle.vel" "$stage/$generation-bundle" compiler
+    # The pinned seed predates recoverable source reads in the loader.
+    # Only the compiler and linker are used to start the next generation.
+    if [ "$generation" != updated ]; then
+        compile_source "$previous" "$here/bundle.vel" "$stage/$generation-bundle" compiler
+    fi
     previous=$stage/$generation
     link=$stage/$generation-link
 done

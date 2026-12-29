@@ -829,9 +829,12 @@ fn builtin(s: string, mut p: u64[], callee: string) -> u64 {
             print("bl vc_read_file")
             return 16777218
         }
-        need(s, mut p, "?")
-        print("bl vc_input")
-        return 2
+        if take(s, mut p, "?") {
+            print("bl vc_input")
+            return 2
+        }
+        print("bl vc_read_source")
+        return 16777218
     }
     if callee == "arg" {
         verify(p, t, 1)
