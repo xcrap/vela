@@ -1,0 +1,126 @@
+"""Start without a cached build, reference driver, C/Rust sources or SDK."""
+from pathlib import Path
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[4]
+PACKAGE = ROOT / "packages/vela-http"
+sys.path.insert(0, str(ROOT / "packages/vela/tests"))
+from hosted_http import audit
+sys.path.insert(0, str(PACKAGE / "tests"))
+from arm64 import executables
+from static_api import loopback
+
+
+class Standalone(unittest.TestCase):
+    def checkout(self, root):
+        for name in ("vela", "tools/linux/selfhost.sh"):
+            dest = root / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / name, dest)
+        for directory in ("vela/bootstrap", "vela/native", "vela/src", "vela-json/src",
+                          "vela-http/src", "vela-http/pure", "vela-http/examples"):
+            source = ROOT / "packages" / directory
+            for file in source.rglob("*"):
+                if not file.is_file():
+                    continue
+                if file.suffix not in (".s", ".vel", ".sh") and file.parent.name != "linux-arm64":
+                    continue
+                dest = root / file.relative_to(ROOT)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(file, dest)
+        tools = root / "tools"
+        # This is the complete allowlist. Deliberately omit the reference
+        # driver, system assembler/linker, language runtimes and SDKs.
+        for tool in ("sh", "cat", "chmod", "cmp", "cp", "dirname", "flock", "grep",
+                     "head", "ln", "mkdir", "mktemp", "mv", "rm", "sha256sum",
+                     "touch", "uname"):
+            (tools / tool).symlink_to(Path(shutil.which(tool)).resolve())
+        if platform.machine() != "aarch64":
+            (tools / "qemu-aarch64").symlink_to(Path(shutil.which("qemu-aarch64")).resolve())
+        return dict(PATH=str(tools), HOME=str(root), QEMU_LD_PREFIX="/",
+                    LD_LIBRARY_PATH=os.environ.get("LD_LIBRARY_PATH", ""))
+
+    def test_from_seed(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work) / "clean checkout"
+            env = self.checkout(root)
+            output = root / "out"
+            output.mkdir()
+            seed = root / "packages/vela/bootstrap/seed/linux-arm64"
+            build = root / ".build"
+            cli = root / "vela"
+
+            def run(*args, ok=True):
+                result = subprocess.run([cli, *args], cwd=root, env=env, capture_output=True, timeout=180)
+                if ok:
+                    self.assertEqual(result.returncode, 0, (args, result.stderr))
+                else:
+                    self.assertNotEqual(result.returncode, 0, args)
+                return result
+
+            # A corrupt initial binary must be rejected before execution.
+            linker = seed / "vela-core-link"
+            original = linker.read_bytes()
+            linker.write_bytes(original + b"bad")
+            run("bootstrap-core", ok=False)
+            self.assertFalse((build / "vela-core").exists())
+            linker.write_bytes(original)
+            examples = root / "packages/vela-http/examples"
+            self.assertEqual(len(list(examples.glob("*.vel"))), 7)
+            for source in sorted(examples.glob("*.vel")):
+                dest = output / source.stem
+                result = run("build", source, "-o", dest)
+                self.assertEqual(result.stdout, b"")
+                audit(self, dest)
+                self.assertIn(b"user_9600_http_", dest.read_bytes())
+            with executables(output, ["client", "server"]) as programs:
+                loopback(programs)
+            tools = [build / name for name in ("vela-core", "vela-core-link", "vela-bundle")]
+            first = [path.read_bytes() for path in tools]
+            for tool in tools:
+                audit(self, tool)
+            self.assertFalse((build / "vela-linux").exists())
+            run("bootstrap-core")
+            self.assertEqual([path.read_bytes() for path in tools], first)
+
+            main = root / "app.vel"
+            (root / "helper.vel").write_text("fn score(x: u64) -> u64 { return x * 2 }")
+            main.write_text('import http\nimport helper\nfn main() { print(helper.score(21))\nprint(arg(1)) }')
+            self.assertEqual(run("run", main, "--", "São Miguel").stdout, "42\nSão Miguel\n".encode())
+            self.assertEqual(run("run", main, "--self-hosted", "--", "Pico").stdout, b"42\nPico\n")
+            run("build", main)
+            exe = main.with_suffix("")
+            before = exe.read_bytes()
+            # Nothing should be published on failure, even with -o.
+            alias = output / "alias"
+            alias.symlink_to(main)
+            run("build", main, "-o", alias, ok=False)
+            run("build", main, "-o", main, ok=False)
+            run("build", main, "-o", tools[0], ok=False)
+            for invalid in (
+                "extern fn linuxsys_osClose(x: u64)\nfn main() {}",
+                "fn main() { b = [0]\ncopyBytes(mut b, 0, view(b, 0, 1), 0, 1) }",
+                "fn main() { print(http.missing(1)) }",
+                "fn main() { print(linuxsys_osPid()) }",
+                "fn main() { print(1 + true) }",
+                "fn main() { x = vector()\ny = move x\nprint(x.len) }",
+                "fn main() { x = net.socket()\nprint(x[0]) }",
+                "fn bad() -> Socket { a = net.socket()\nreturn a }\nfn main() {}",
+                "fn main() { data = heap(40)\nnet.close(mut data) }",
+                "fn bad(mut data: u8[]) {}\nfn main() { x = net.socket()\nnet.spawn(mut x, bad)? }",
+            ):
+                with self.subTest(invalid=invalid):
+                    main.write_text("import http\nimport net\n" + invalid)
+                    run("build", main, "-o", exe, ok=False)
+                    self.assertEqual(exe.read_bytes(), before)
+            self.assertEqual([path.read_bytes() for path in tools], first)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

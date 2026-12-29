@@ -117,21 +117,22 @@ fn main() {
         source = self.work / "bad.vel"
         for body in [
             "fn main() { x = 1? }",
-            "fn main() { a = vector() b = move a print(a.len) }",
-            "fn main() { a = dict() if true { b = move a } }",
-            "fn main() { a = [0] for mut n in a { a[0] = n } }",
-            'fn bad() -> Result<u64> { return success("1") } fn main() {}',
-            'fn bad() -> string { return slice("a",0,1)? } fn main() {}',
-            'fn a(s: string) {} fn b(f: fn(u64)) {} fn main() { b(a) }',
-            'fn inc(mut a: u8[]) {} fn b(f: fn(u8[])) {} fn main() { b(inc) }',
-            "fn main() { a = heap(1) b = view(a, 0, 1) }",
-            "fn main() { a = heap(1) copyBytes(mut a, 0, view(a, 0, 1), 0, 1) }",
-            "fn x(a: u8[], mut b: u8[]) {} fn main() { a = heap(1) x(view(a,0,1), mut a) }",
-            "fn x(mut a: u8[], b: u8[]) {} fn main() { a = heap(1) x(mut a, view(a,0,1)) }",
-            "extern fn linuxsys_osClose(fd: u64) fn main() {}",
+            "fn main() { a = vector()\nb = move a\nprint(a.len) }",
+            "fn main() { a = dict()\nif true { b = move a } }",
+            "fn main() { a = [0]\nfor mut n in a { a[0] = n } }",
+            'fn bad() -> Result<u64> { return success("1") }\nfn main() {}',
+            'fn bad() -> string { return slice("a",0,1)? }\nfn main() {}',
+            'fn a(s: string) {}\nfn b(f: fn(u64)) {}\nfn main() { b(a) }',
+            'fn inc(mut a: u8[]) {}\nfn b(f: fn(u8[])) {}\nfn main() { b(inc) }',
+            "fn main() { a = heap(1)\nb = view(a, 0, 1) }",
+            "fn main() { a = heap(1)\ncopyBytes(mut a, 0, view(a, 0, 1), 0, 1) }",
+            "fn x(a: u8[], mut b: u8[]) {}\nfn main() { a = heap(1)\nx(view(a,0,1), mut a) }",
+            "fn x(mut a: u8[], b: u8[]) {}\nfn main() { a = heap(1)\nx(mut a, view(a,0,1)) }",
+            "extern fn linuxsys_osClose(fd: u64)\nfn main() {}",
         ]:
             with self.subTest(body=body):
                 source.write_text(body)
+                self.invoke(self.core, "--syntax", source)
                 self.invoke(self.core, source, status=1)
         for decl in ["extern fn linuxsys_osClose(fd: string)", "extern fn other()"]:
             source.write_text(decl + "\nfn main() {}")

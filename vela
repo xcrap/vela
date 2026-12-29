@@ -7,6 +7,9 @@ compiler="$packages/vela"
 source_dir="$compiler/src"
 tokens="$root/apps/vela-tokens"
 web="$packages/vela-web"
+case "$(uname -s)" in
+    Linux) . "$root/tools/linux/selfhost.sh" ;;
+esac
 export PATH="$PATH:$HOME/.cargo/bin:$HOME/Library/Developer/Blood/bin:/opt/homebrew/opt/lld@22/bin"
 # These sources are compiled into the driver, including for a standalone file.
 require_source() {
