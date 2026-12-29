@@ -1,0 +1,587 @@
+// A deliberately small closed bootstrap language. This compiler must
+// accept its own source. It emits only the Linux AArch64 assembly subset
+// understood by vela-link. No foreign calls or user-supplied assembly.
+//
+// State: cursor, token end, label counter, local count, function count,
+// result type, parameter count and block depth. The locals at 16 take
+// three words each, signatures at 512 take twelve. Kind 1 is u64, 2 is
+// string, 3 is bool, 4 is mutable u64[], 5 is the result of a byte slice.
+fn reject(p: u64[], why: string) {
+    fail("bootstrap byte " + text(p[0]) + " " + why)
+}
+
+fn letter(c: u64) -> bool {
+    return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
+}
+
+fn digit(c: u64) -> bool { return c >= 48 && c <= 57 }
+
+fn piece(s: string, a: u64, b: u64) -> string {
+    value = slice(s, a, b)
+    return value.value
+}
+
+fn tokenEnd(s: string, a: u64) -> u64 {
+    if a >= s.len { return a }
+    first = s[a]
+    i = a + 1
+    if letter(first) || digit(first) {
+        while i < s.len && (letter(s[i]) || digit(s[i])) { i = i + 1 }
+        return i
+    }
+    if first == 34 {
+        while i < s.len && s[i] != 34 {
+            if s[i] < 32 || s[i] == 92 { fail("expected a plain string literal") }
+            i = i + 1
+        }
+        if i >= s.len { fail("unterminated string") }
+        return i + 1
+    }
+    if i < s.len {
+        second = s[i]
+        if (second == 61 && (first == 61 || first == 33 || first == 60 || first == 62)) ||
+           (first == 45 && second == 62) || (first == second && (first == 38 || first == 124 || first == 60 || first == 62)) {
+            return i + 1
+        }
+    }
+    return i
+}
+
+fn advance(s: string, mut p: u64[]) {
+    i = p[1]
+    while i < s.len {
+        if s[i] > 32 {
+            if s[i] != 47 || i + 1 == s.len || s[i + 1] != 47 {
+                p[0] = i
+                p[1] = tokenEnd(s, i)
+                return
+            }
+            while i < s.len && s[i] != 10 { i = i + 1 }
+        }
+        if i < s.len { i = i + 1 }
+    }
+    p[0] = i
+    p[1] = i
+}
+
+fn word(s: string, p: u64[]) -> string { return piece(s, p[0], p[1]) }
+
+fn take(s: string, mut p: u64[], expected: string) -> bool {
+    if word(s, p) != expected { return false }
+    advance(s, mut p)
+    return true
+}
+
+fn need(s: string, mut p: u64[], expected: string) {
+    if !take(s, mut p, expected) { reject(p, "expected " + expected) }
+}
+
+fn name(s: string, mut p: u64[]) -> string {
+    if p[0] >= s.len || !letter(s[p[0]]) { reject(p, "expected identifier") }
+    value = word(s, p)
+    advance(s, mut p)
+    return value
+}
+
+fn label(mut p: u64[]) -> string {
+    p[2] = p[2] + 1
+    return ".Lcore" + text(p[2])
+}
+
+fn kind(s: string, mut p: u64[]) -> u64 {
+    if take(s, mut p, "string") { return 2 }
+    if take(s, mut p, "bool") { return 3 }
+    need(s, mut p, "u64")
+    if take(s, mut p, "[") {
+        need(s, mut p, "]")
+        return 4
+    }
+    return 1
+}
+
+fn verify(p: u64[], actual: u64, expected: u64) {
+    if actual != expected { reject(p, "type mismatch") }
+}
+
+fn find(s: string, p: u64[], key: string, base: u64, count: u64, width: u64) -> u64 {
+    i = 0
+    while i < count {
+        at = base + width * i
+        start = p[at]
+        if piece(s, start, tokenEnd(s, start)) == key { return at }
+        i = i + 1
+    }
+    return 0
+}
+
+fn local(s: string, p: u64[], key: string) -> u64 {
+    return find(s, p, key, 16, p[3], 3)
+}
+
+fn addLocal(mut p: u64[], start: u64, t: u64) -> u64 {
+    if p[3] >= 128 { reject(p, "too many locals") }
+    at = 16 + 3 * p[3]
+    p[at] = start
+    p[at + 1] = t
+    p[at + 2] = p[3] * 8
+    p[3] = p[3] + 1
+    return at
+}
+
+fn load(p: u64[], at: u64) {
+    if at == 0 { reject(p, "unknown binding") }
+    print("ldr x0, [x29, #" + text(p[at + 2]) + "]")
+}
+
+fn store(p: u64[], at: u64) {
+    print("str x0, [x29, #" + text(p[at + 2]) + "]")
+}
+
+fn save() { print("str x0, [sp, #-16]!") }
+fn restore(index: u64) { print("ldr x" + text(index) + ", [sp], #16") }
+
+fn literal(value: string) {
+    i = 0
+    n = 0
+    while i < value.len {
+        c = value[i]
+        if !digit(c) || n > 1844674407370955161 || (n == 1844674407370955161 && c > 53) {
+            fail("invalid u64 literal")
+        }
+        n = n * 10 + c - 48
+        i = i + 1
+    }
+    print("movz x0, #" + text(n % 65536))
+    i = 16
+    while i < 64 && (n >> i) != 0 {
+        print("movk x0, #" + text((n >> i) % 65536) + ", lsl #" + text(i))
+        i = i + 16
+    }
+}
+
+fn stringLiteral(value: string, symbol: string) {
+    print(".section .rodata")
+    print(".p2align 3")
+    print(".quad " + text(value.len - 2))
+    print(symbol + ":")
+    print(".ascii " + value)
+    print(".text")
+    print("adrp x0, " + symbol)
+    print("add x0, x0, :lo12:" + symbol)
+}
+
+fn builtin(s: string, mut p: u64[], callee: string) -> u64 {
+    if callee == "readFile" {
+        need(s, mut p, "arg")
+        need(s, mut p, "(")
+        need(s, mut p, "1")
+        need(s, mut p, ")")
+        need(s, mut p, ")")
+        need(s, mut p, "?")
+        print("bl vc_input")
+        return 2
+    }
+    t = expr(s, mut p, 1)
+    if callee == "slice" {
+        verify(p, t, 2)
+        save()
+        need(s, mut p, ",")
+        first = expr(s, mut p, 1)
+        verify(p, first, 1)
+        save()
+        need(s, mut p, ",")
+        last = expr(s, mut p, 1)
+        verify(p, last, 1)
+        need(s, mut p, ")")
+        print("mov x2, x0")
+        restore(1)
+        restore(0)
+        print("bl vc_slice")
+        return 5
+    }
+    need(s, mut p, ")")
+    if callee == "array" {
+        verify(p, t, 1)
+        print("bl vc_array")
+        return 4
+    }
+    if callee == "text" {
+        verify(p, t, 1)
+        print("bl vc_number")
+        return 2
+    }
+    if callee == "fail" {
+        verify(p, t, 2)
+        print("b vc_fail")
+        return 0
+    }
+    if callee == "print" {
+        if t == 1 { print("bl vc_number") }
+        else { verify(p, t, 2) }
+        print("bl vc_print")
+        return 0
+    }
+    reject(p, "unknown function " + callee)
+    return 0
+}
+
+fn call(s: string, mut p: u64[], callee: string) -> u64 {
+    base = find(s, p, callee, 512, p[4], 12)
+    if base == 0 { return builtin(s, mut p, callee) }
+    if callee == "main" { reject(p, "cannot call main") }
+    n = 0
+    while n < p[base + 1] {
+        if n != 0 { need(s, mut p, ",") }
+        param = p[base + 3 + n]
+        if param == 4 {
+            need(s, mut p, "mut")
+            owner = local(s, p, word(s, p))
+            if owner == 0 || p[owner + 1] != 4 || (p[owner + 2] / 8 < p[6] && p[owner + 2] / 8 != p[9]) {
+                reject(p, "expected a writable array")
+            }
+        }
+        t = expr(s, mut p, 1)
+        if param == 6 { verify(p, t, 4) }
+        else { verify(p, t, param) }
+        save()
+        n = n + 1
+    }
+    need(s, mut p, ")")
+    while n > 0 {
+        n = n - 1
+        restore(n)
+    }
+    print("bl user_" + callee)
+    return p[base + 2]
+}
+
+fn index(s: string, mut p: u64[], binding: u64) {
+    t = p[binding + 1]
+    if t != 2 && t != 4 { reject(p, "expected indexed value") }
+    indexType = expr(s, mut p, 1)
+    verify(p, indexType, 1)
+    need(s, mut p, "]")
+    print("mov x1, x0")
+    load(p, binding)
+    print("ldur x2, [x0, #-8]")
+    print("cmp x1, x2")
+    print("b.hs vc_trap")
+    if t == 4 { print("add x0, x0, x1, lsl #3") }
+    else { print("add x0, x0, x1") }
+}
+
+fn atom(s: string, mut p: u64[]) -> u64 {
+    if take(s, mut p, "(") {
+        inner = expr(s, mut p, 1)
+        need(s, mut p, ")")
+        return inner
+    }
+    if take(s, mut p, "!") {
+        inner = expr(s, mut p, 7)
+        verify(p, inner, 3)
+        print("eor x0, x0, #1")
+        return 3
+    }
+    key = word(s, p)
+    if key.len == 0 { reject(p, "missing operand") }
+    advance(s, mut p)
+    if digit(key[0]) {
+        literal(key)
+        return 1
+    }
+    if key[0] == 34 {
+        symbol = label(mut p)
+        stringLiteral(key, symbol)
+        return 2
+    }
+    if key == "true" {
+        print("mov x0, #1")
+        return 3
+    }
+    if key == "false" {
+        print("mov x0, #0")
+        return 3
+    }
+    if take(s, mut p, "(") { return call(s, mut p, key) }
+    at = local(s, p, key)
+    if at == 0 { reject(p, "unknown variable " + key) }
+    t = p[at + 1]
+    if take(s, mut p, "[") {
+        index(s, mut p, at)
+        if t == 4 { print("ldr x0, [x0]") }
+        else { print("ldrb w0, [x0]") }
+        return 1
+    }
+    load(p, at)
+    if take(s, mut p, ".") {
+        if t == 5 {
+            need(s, mut p, "value")
+            return 2
+        }
+        if t != 2 && t != 4 { reject(p, "expected string or array") }
+        need(s, mut p, "len")
+        print("ldur x0, [x0, #-8]")
+        return 1
+    }
+    return t
+}
+
+fn prec(op: string) -> u64 {
+    if op == "||" { return 1 }
+    if op == "&&" { return 2 }
+    if op == "==" || op == "!=" || op == "<" || op == ">" || op == "<=" || op == ">=" { return 3 }
+    if op == "<<" || op == ">>" { return 4 }
+    if op == "+" || op == "-" { return 5 }
+    if op == "*" || op == "/" || op == "%" { return 6 }
+    return 0
+}
+
+fn binary(p: u64[], t: u64, op: string) -> u64 {
+    if op == "==" || op == "!=" {
+        if t == 2 { print("bl vc_equal") }
+        else {
+            if t != 1 && t != 3 { reject(p, "expected comparable values") }
+            print("cmp x0, x1")
+            print("cset x0, eq")
+        }
+        if op == "!=" { print("eor x0, x0, #1") }
+        return 3
+    }
+    if op == "+" && t == 2 {
+        print("bl vc_plus")
+        return 2
+    }
+    verify(p, t, 1)
+    if prec(op) == 3 {
+        print("cmp x0, x1")
+        if op == "<" { print("cset x0, lo") }
+        if op == ">" { print("cset x0, hi") }
+        if op == "<=" { print("cset x0, ls") }
+        if op == ">=" { print("cset x0, hs") }
+        return 3
+    }
+    if op == "+" { print("add x0, x0, x1") }
+    if op == "-" { print("sub x0, x0, x1") }
+    if op == "*" { print("mul x0, x0, x1") }
+    if op == "<<" { print("lsl x0, x0, x1") }
+    if op == ">>" { print("lsr x0, x0, x1") }
+    if op == "/" || op == "%" {
+        print("cbz x1, vc_trap")
+        print("udiv x2, x0, x1")
+        if op == "%" { print("msub x0, x2, x1, x0") }
+        else { print("mov x0, x2") }
+    }
+    return 1
+}
+
+fn expr(s: string, mut p: u64[], least: u64) -> u64 {
+    p[8] = p[8] + 1
+    if p[8] > 128 { reject(p, "expression nesting limit") }
+    t = atom(s, mut p)
+    op = word(s, p)
+    priority = prec(op)
+    while priority >= least {
+        advance(s, mut p)
+        if priority < 3 {
+            verify(p, t, 3)
+            done = label(mut p)
+            if priority == 1 { print("cbnz x0, " + done) }
+            else { print("cbz x0, " + done) }
+            right = expr(s, mut p, priority + 1)
+            verify(p, right, 3)
+            print(done + ":")
+        } else {
+            save()
+            right = expr(s, mut p, priority + 1)
+            verify(p, right, t)
+            print("mov x1, x0")
+            restore(0)
+            t = binary(p, t, op)
+        }
+        op = word(s, p)
+        priority = prec(op)
+    }
+    p[8] = p[8] - 1
+    return t
+}
+
+fn finish() {
+    print("add sp, sp, #1024")
+    print("ldp x29, x30, [sp], #16")
+    print("ret")
+}
+
+fn flow(s: string, mut p: u64[], loop: bool) {
+    p[10] = p[10] + 1
+    if p[10] > 64 { reject(p, "control flow nesting limit") }
+    head = label(mut p)
+    tail = label(mut p)
+    print(head + ":")
+    t = expr(s, mut p, 1)
+    verify(p, t, 3)
+    print("cbz x0, " + tail)
+    block(s, mut p)
+    if loop { print("b " + head) }
+    if !loop && take(s, mut p, "else") {
+        done = label(mut p)
+        print("b " + done)
+        print(tail + ":")
+        if take(s, mut p, "if") { flow(s, mut p, false) }
+        else { block(s, mut p) }
+        print(done + ":")
+    } else { print(tail + ":") }
+    p[10] = p[10] - 1
+}
+
+fn action(s: string, mut p: u64[]) {
+    start = p[0]
+    key = name(s, mut p)
+    if take(s, mut p, "(") {
+        call(s, mut p, key)
+        return
+    }
+    binding = local(s, p, key)
+    if take(s, mut p, "[") {
+        if binding == 0 || p[binding + 1] != 4 || p[binding + 2] / 8 < p[6] && p[binding + 2] / 8 != p[9] {
+            reject(p, "array is not writable")
+        }
+        index(s, mut p, binding)
+        save()
+        need(s, mut p, "=")
+        value = expr(s, mut p, 1)
+        verify(p, value, 1)
+        restore(1)
+        print("str x0, [x1]")
+        return
+    }
+    need(s, mut p, "=")
+    makesArray = word(s, p) == "array"
+    t = expr(s, mut p, 1)
+    if t == 0 || (t == 4 && !makesArray) { reject(p, "expected owned value") }
+    if binding == 0 { binding = addLocal(mut p, start, t) }
+    else {
+        if p[binding + 2] / 8 < p[6] || t == 4 { reject(p, "cannot reassign this binding") }
+        verify(p, t, p[binding + 1])
+    }
+    store(p, binding)
+}
+
+fn block(s: string, mut p: u64[]) -> bool {
+    need(s, mut p, "{")
+    p[7] = p[7] + 1
+    if p[7] > 64 { reject(p, "block nesting limit") }
+    base = p[3]
+    returned = false
+    while !take(s, mut p, "}") {
+        if returned { reject(p, "unreachable code") }
+        if take(s, mut p, "if") { flow(s, mut p, false) }
+        else if take(s, mut p, "while") { flow(s, mut p, true) }
+        else if take(s, mut p, "return") {
+            if p[5] != 0 {
+                t = expr(s, mut p, 1)
+                verify(p, t, p[5])
+            }
+            finish()
+            returned = true
+        } else { action(s, mut p) }
+    }
+    p[3] = base
+    p[7] = p[7] - 1
+    return returned
+}
+
+fn header(s: string, mut p: u64[], base: u64, emit: bool) {
+    need(s, mut p, "fn")
+    start = p[0]
+    key = name(s, mut p)
+    if !emit && find(s, p, key, 512, p[4], 12) != 0 { reject(p, "duplicate function") }
+    if key == "print" || key == "readFile" || key == "text" || key == "fail" || key == "array" || key == "slice" {
+        reject(p, "reserved function")
+    }
+    p[base] = start
+    need(s, mut p, "(")
+    p[3] = 0
+    p[9] = 128
+    buffer = false
+    n = 0
+    while !take(s, mut p, ")") {
+        if n == 8 { reject(p, "eight parameters maximum") }
+        if n != 0 { need(s, mut p, ",") }
+        writable = take(s, mut p, "mut")
+        pos = p[0]
+        id = name(s, mut p)
+        if local(s, p, id) != 0 { reject(p, "duplicate parameter") }
+        need(s, mut p, ":")
+        t = kind(s, mut p)
+        addLocal(mut p, pos, t)
+        if t == 4 {
+            if buffer { reject(p, "one array parameter per function") }
+            buffer = true
+        }
+        if writable {
+            if t != 4 || p[9] != 128 { reject(p, "expected a single mutable array") }
+            p[9] = n
+        }
+        if !writable && t == 4 { t = 6 }
+        p[base + 3 + n] = t
+        n = n + 1
+    }
+    result = 0
+    if take(s, mut p, "->") {
+        result = kind(s, mut p)
+        if result == 4 { reject(p, "cannot return an array") }
+    }
+    p[5] = result
+    p[6] = n
+    p[base + 1] = n
+    p[base + 2] = result
+    if key == "main" && (n != 0 || result != 0) { reject(p, "invalid main signature") }
+    if !emit {
+        need(s, mut p, "{")
+        depth = 1
+        while depth > 0 {
+            if p[0] == s.len { reject(p, "unterminated function") }
+            token = word(s, p)
+            if token == "{" { depth = depth + 1 }
+            if token == "}" { depth = depth - 1 }
+            advance(s, mut p)
+        }
+        return
+    }
+    print(".text")
+    if key == "main" { print("vc_main:") }
+    else { print("user_" + key + ":") }
+    print("stp x29, x30, [sp, #-16]!")
+    print("sub sp, sp, #1024")
+    print("mov x29, sp")
+    i = 0
+    while i < n {
+        print("str x" + text(i) + ", [x29, #" + text(i * 8) + "]")
+        i = i + 1
+    }
+    ended = block(s, mut p)
+    if !ended {
+        if result != 0 { reject(p, "expected a final return") }
+        finish()
+    }
+}
+
+fn main() {
+    src = readFile(arg(1))?
+    p = array(4096)
+    advance(src, mut p)
+    while p[0] < src.len {
+        if p[4] >= 256 { reject(p, "too many functions") }
+        base = 512 + 12 * p[4]
+        header(src, mut p, base, false)
+        p[4] = p[4] + 1
+    }
+    if find(src, p, "main", 512, p[4], 12) == 0 { fail("missing main") }
+    p[1] = 0
+    advance(src, mut p)
+    i = 0
+    while i < p[4] {
+        header(src, mut p, 512 + 12 * i, true)
+        i = i + 1
+    }
+}
