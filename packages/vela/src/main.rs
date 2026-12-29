@@ -1,4 +1,5 @@
 mod arm;
+mod driver;
 mod ast;
 mod explain;
 mod fix;
@@ -48,6 +49,7 @@ const HELP: &str = "vela 0.8.0-dev · native compiler for ARM64
   vela build FILE --target aarch64-linux-freestanding -o EXE   Link a static Linux ARM64 executable without libc
   vela build FILE --target wasm32-unknown-unknown -o FILE.wasm   Export a standalone WebAssembly library (experimental)
   vela bootstrap             Build and verify both Vela stages (use VELA_STAGE=1 or 2)
+  vela rebuild               Rebuild the modules against a verified host without rustc
   vela asm   FILE [-o FILE.s]  Write assembly (stdout by default)
   vela asm   FILE --no-runtime [-o FILE.s]  Emit Linux ARM64 functions, traps and literals only
   vela check FILE [--json]     Validate a program or library and list every independent error
@@ -161,69 +163,9 @@ fn driver() -> Result<u8, String> {
         "run" | "check" | "build" | "asm" | "map" | "explain" => {}
         _ => return Err(format!("unknown command '{cmd}'. See --help")),
     }
-    let mut bare = cmd == "asm" && args.get(1).is_some_and(|s| s == "--no-runtime");
-    let input = if bare { 2 } else { 1 };
-    let file = args.get(input).ok_or("expected an input path")?;
-    let mut output = None;
-    let mut json = false;
-    let mut run_args: &[String] = &[];
-    let mut options = &args[input + 1..];
-    if cmd == "asm" && !bare && options.first().is_some_and(|s| s == "--no-runtime") {
-        bare = true;
-        options = &options[1..];
-    }
-    let mut explicit_target = None;
-    if let [flag, target, rest @ ..] = options {
-        if cmd == "build" && flag == "--target" {
-            bare = target == freestanding::TARGET;
-            if !bare && target != linux::TARGET && target != wasm::TARGET {
-                return Err(format!("unsupported target '{target}'. Try {}, {} or {}", linux::TARGET, freestanding::TARGET, wasm::TARGET));
-            }
-            explicit_target = Some(target.as_str());
-            options = rest;
-        }
-    }
+    let driver::Plan { file, bare, mut output, json, run_args, explicit_target, sysroot, native } =
+        driver::parse(cmd, &args)?;
     let wasm = explicit_target == Some(wasm::TARGET);
-    let mut sysroot = None;
-    if let [flag, path, rest @ ..] = options {
-        if flag == "--sysroot" {
-            if explicit_target != Some(linux::TARGET) {
-                return Err("--sysroot requires --target aarch64-linux-gnu".into());
-            }
-            sysroot = Some(Path::new(path));
-            options = rest;
-        }
-    }
-    let mut native = None;
-    if matches!(cmd, "run" | "build") {
-        if let [flag, file, rest @ ..] = options {
-            if flag == "--native" {
-                if wasm {
-                    return Err("--native cannot be used with a WebAssembly library".into());
-                }
-                if bare {
-                    return Err("--native cannot be used with a freestanding build".into());
-                }
-                native = Some(link::Link::load(Path::new(file))?);
-                options = rest;
-            }
-        }
-    }
-    if explicit_target.is_some() && !matches!(options, [flag, _] if flag == "-o") {
-        if wasm {
-            return Err("WebAssembly builds require an explicit -o FILE.wasm destination".into());
-        }
-        return Err("Linux builds require an explicit -o EXE destination".into());
-    }
-    match options {
-        [flag, rest @ ..] if cmd == "run" && flag == "--" => run_args = rest,
-        [] => {}
-        [flag] if flag == "--json" && matches!(cmd, "check" | "map" | "explain") => json = true,
-        [flag, path] if flag == "-o" && matches!(cmd, "asm" | "build") => {
-            output = Some(PathBuf::from(path))
-        }
-        _ => return Err(format!("invalid options for '{cmd}'. See --help")),
-    }
     if cmd == "explain" {
         explain::start();
     }
@@ -269,7 +211,8 @@ fn driver() -> Result<u8, String> {
         return Ok(0);
     }
     let linux = bare || explicit_target == Some(linux::TARGET) || cfg!(target_os = "linux");
-    if cmd == "build" && output.is_none() {
+    let default_output = cmd == "build" && output.is_none();
+    if default_output {
         let path = Path::new(file);
         output = Some(if path.extension().is_some() {
             path.with_extension("")
@@ -305,7 +248,7 @@ fn driver() -> Result<u8, String> {
                     }
                 }
             }
-            if cmd == "build" && options.is_empty() {
+            if default_output {
                 let mut magic = [0u8; 4];
                 use std::io::Read;
                 if fs::File::open(out)
