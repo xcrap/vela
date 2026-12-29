@@ -62,8 +62,11 @@ fn main() {
             check(vec![f], &["read"], usize::from(size <= 72 && regs <= 128));
         }
     }
+    // The diagnostic should agree with both implementations of the policy.
     let mut f = helper("read", 4);
+    assert!(matches!(small_calls::refusal(&f), Some(small_calls::Refusal::Budget)));
     f.storage = 1;
+    assert!(small_calls::refusal(&f).is_none());
     check(vec![f], &["read"], 0);
 
     // Non-byte leaves, effects and indirect calls must stay out of line.
@@ -74,6 +77,7 @@ fn main() {
         let mut f = helper("step", 4);
         f.code[2] = inst;
         f.code[3] = Return(Some(Reg(0)));
+        assert_eq!(matches!(small_calls::refusal(&f), Some(small_calls::Refusal::Arithmetic)), !allowed);
         check(vec![f], &["step"], usize::from(allowed));
     }
     for (op, allowed) in [

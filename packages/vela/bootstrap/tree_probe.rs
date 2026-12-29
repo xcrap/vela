@@ -51,6 +51,14 @@ fn chain(tree: &Tree, mut id: Id, out: &mut impl Write) -> io::Result<usize> {
 }
 
 fn main() -> io::Result<()> {
+    // Recovery reads the same token positions and literals with either parser.
+    let tokens = parse::tokens("0x1e2\n1e2 'x'").unwrap();
+    assert_eq!(tokens, [(0, "0x1e2", false), (6, "1e2", true), (10, "'x'", false), (13, "", false)]);
+    assert_eq!(parse::numeric_literal(tokens[0].1), Some((ast::Ty::U64, 482)));
+    assert_eq!(parse::numeric_literal(tokens[1].1), Some((ast::Ty::F64, 100f64.to_bits())));
+    assert_eq!(parse::numeric_literal(tokens[2].1), Some((ast::Ty::U64, b'x' as u64)));
+    assert!(parse::numeric_literal("1e+").is_none());
+
     let mut input = Vec::new();
     io::stdin().read_to_end(&mut input)?;
     let mut out = BufWriter::new(io::stdout().lock());
