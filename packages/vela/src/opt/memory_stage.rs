@@ -24,7 +24,7 @@ extern "C" {
 
 // Only serialize the instruction subset shared with memory_loops.vel.
 // Unused operands are zero, with their immediate flags unset.
-fn encode(body: &[Inst], buffer: &mut [[u64; 5]]) -> Option<usize> {
+pub(crate) fn encode(body: &[Inst], buffer: &mut [[u64; 5]]) -> Option<usize> {
     let rows = buffer.get_mut(..body.len())?;
     for (row, inst) in rows.iter_mut().zip(body) {
         let (mut tag, dst, x, y, z) = match *inst {
@@ -35,6 +35,7 @@ fn encode(body: &[Inst], buffer: &mut [[u64; 5]]) -> Option<usize> {
             StoreWord(x, y, z) => (35, 0, x, y, z),
             Copy(d, x) => (36, d, x, Reg(0), Reg(0)),
             Guard(_, x, y, _) => (37, 0, x, y, Reg(0)),
+            Popcount(d, x) => (39, d, x, Reg(0), Reg(0)),
             Mark(label) => (38, label, Reg(0), Reg(0), Reg(0)),
             Branch(op, x, y, label) => (64 + op.bootstrap_tag(), label, x, y, Reg(0)),
             _ => return None,

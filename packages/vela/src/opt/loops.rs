@@ -12,6 +12,8 @@ mod periodic;
 #[cfg_attr(not(vela_bootstrap), path = "memory_seed.rs")]
 mod memory;
 pub use memory::byte_count;
+#[cfg(vela_bootstrap)]
+pub(super) use memory::encode;
 
 struct Induction {
     state: R,

@@ -39,6 +39,7 @@ pub(super) fn increments(code: &mut Vec<Inst>, uses: &[usize]) -> bool {
 
 // Only full, read-only reductions over a proven extent can replace their
 // per-element guards. For narrower/wider ranges preserve the checked loop.
+#[cfg(not(vela_bootstrap))]
 pub fn buffer_sum(ops: &[Inst], index: R, stop: Val, iter: Option<Val>) -> Option<Inst> {
     let body = match ops {
         [Guard(Ge, Reg(i), length, _), rest @ ..] if *i == index && *length == stop => rest,
@@ -82,6 +83,7 @@ pub fn buffer_sum(ops: &[Inst], index: R, stop: Val, iter: Option<Val>) -> Optio
 // Every skipped store has a later store to the same location. No iteration
 // reads memory or changes any other live state. Retain the checked loop for
 // all other cases, including masks that could reach outside the allocation.
+#[cfg(not(vela_bootstrap))]
 pub fn overwrite_period(ops: &[Inst], index: R, sizes: &HashMap<R, (R, u64)>) -> Option<u64> {
     let (store, body) = ops.split_last()?;
     let (base, slot) = match store {
@@ -113,4 +115,35 @@ pub fn overwrite_period(ops: &[Inst], index: R, sizes: &HashMap<R, (R, u64)>) ->
         }
     }
     1u64.checked_shl(64 - mask?.leading_zeros())
+}
+
+#[cfg(vela_bootstrap)]
+pub fn overwrite_period(ops: &[Inst], index: R, sizes: &HashMap<R, (R, u64)>) -> Option<u64> {
+    extern "C" {
+        #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_overwrite_period")]
+        fn vela_overwrite_period(ops: *const u64, words: usize, index: R, base: R, slot: R) -> u64;
+    }
+
+    let (store, body) = ops.split_last()?;
+    let (base, slot) = match *store {
+        Store(Reg(base), Reg(slot), _) | StoreWord(Reg(base), Reg(slot), _) => (base, slot),
+        _ => return None,
+    };
+    let mut rows = vec![[0; 5]; body.len()];
+    let words = loops::encode(body, &mut rows)?;
+    // The encoder omits guard predicates. Only an unsigned bounds check
+    // against a known allocation can be represented in this plan.
+    for (inst, row) in body.iter().zip(&mut rows) {
+        if let Guard(op, _, len, _) = *inst {
+            let (Ge, Reg(length)) = (op, len) else {
+                return None;
+            };
+            let &(ptr, n) = sizes.get(&length)?;
+            row[1] = ptr as u64;
+            row[3] = n;
+        }
+    }
+    // SAFETY: the initialized five-word rows stay live and read-only during this call.
+    let period = unsafe { vela_overwrite_period(rows.as_ptr().cast(), words, index, base, slot) };
+    (period != 0).then_some(period)
 }

@@ -66,3 +66,47 @@ fn vela_periodic(ops: u64[], index: u64, mut locals: u8[]) -> u64 {
     if value == 0 || value > 21 { return ~0 }
     return value - 1
 }
+
+// Shorten a pure overwrite loop to its final address cycle. Use the same
+// five-word rows as memory_loops.vel. In a guard the host supplies the
+// allocation's base and size in place of the destination and length register.
+// A zero return keeps the checked loop, including for a period of 2^64.
+fn vela_overwrite_period(ops: u64[], index: u64, base: u64, slot: u64) -> u64 {
+    if base >= index || slot <= index || ops.len % 5 != 0 { return 0 }
+    // A missing mask and a mask of all ones both prevent shortening.
+    mask = ~0
+    at = 0
+    while at < ops.len {
+        tag = ops[at]
+        op = tag & 255
+        dest = ops[at + 1]
+        if tag == 37 {
+            if dest != base || ops[at + 2] != slot || mask >= ops[at + 3] { return 0 }
+        } else {
+            // No writes to live state and only operations preserving the
+            // low bits of the induction variable. A new slot definition
+            // replaces any earlier proof, even when it removes the mask.
+            if dest <= index { return 0 }
+            if op == 36 {
+                if dest == slot { return 0 }
+            } else {
+                if op > 2 && (op < 10 || op > 12) { return 0 }
+                if dest == slot {
+                    mask = ~0
+                    if op == 10 {
+                        if tag & 512 != 0 { mask = ops[at + 3] }
+                        else if tag & 256 != 0 { mask = ops[at + 2] }
+                    }
+                }
+            }
+        }
+        at = at + 5
+    }
+    if mask >> 63 != 0 { return 0 }
+    period = 1
+    while mask != 0 {
+        period = period << 1
+        mask = mask >> 1
+    }
+    return period
+}

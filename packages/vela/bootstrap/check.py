@@ -29,6 +29,7 @@ import inline_cases
 import integer_cases
 import modules
 import position_cases
+import period_cases
 import layout_cases
 import immediate_cases
 import namecheck_cases
@@ -134,6 +135,7 @@ def verify(seed, rebuilt=None, linked=None):
             names_cases.check(folder, objects)
             typed.result()
         affine_cases.check(folder, objects)
+        period_cases.check(folder, front / "periodic.s")
         branches_cases.check(folder, objects)
         data_cases.check(folder, front / "data.s")
         frame_cases.check(folder, front / "frames.o", seed, rebuilt)

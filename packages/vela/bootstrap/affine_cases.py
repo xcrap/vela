@@ -13,7 +13,7 @@ def check(folder, objects):
 
     expected = evaluate("seed-affine")
     args = ["--cfg", "vela_bootstrap"]
-    for module in ("affine", "memory_loops", "periodic"):
+    for module in ("affine", "memory_loops", "periodic", "bulk_loops"):
         obj = next(obj for obj in objects if obj.stem == module)
         args.extend(["-C", f"link-arg={obj}"])
     actual = evaluate("stage-affine", *args)
@@ -23,4 +23,4 @@ def check(folder, objects):
         if a != b:
             raise ValueError(f"loop IR changed in case {case}: "
                              f"seed {a[:160]!r}, stage {b[:160]!r}")
-    print(f"Affine, periodic and memory plans matched {len(expected):,} loop bodies and scalar checks")
+    print(f"Affine, periodic, bulk and memory plans matched {len(expected):,} loop bodies and scalar checks")

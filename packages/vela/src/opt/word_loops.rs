@@ -1,8 +1,7 @@
 use super::*;
 
-// A pure pairwise operation writes exactly out[0..stop]. Preserve the checked
-// loop on short input, including its partial writes and original trap order.
-pub fn word_zip(ops: &[Inst], index: R, stop: Val, slow: Label, end: Label) -> Option<Vec<Inst>> {
+#[cfg(not(vela_bootstrap))]
+fn zip_helper(ops: &[Inst], index: R) -> Option<&'static str> {
     let [Guard(Ge, i, out_len, _), Guard(Ge, j, a_len, _), LoadWord(x, a, k), Guard(Ge, l, b_len, _), LoadWord(y, b, m), Bin(t, op, Reg(u), Reg(v)), StoreWord(out, n, Reg(w))] =
         *ops
     else {
@@ -19,13 +18,25 @@ pub fn word_zip(ops: &[Inst], index: R, stop: Val, slow: Label, end: Label) -> O
     {
         return None;
     }
-    let symbol = match op {
+    Some(match op {
         And => "vx_words_and",
         Or => "vx_words_or",
         Xor => "vx_words_xor",
         Add => "vx_words_add",
         Sub => "vx_words_sub",
         _ => return None,
+    })
+}
+
+#[cfg(vela_bootstrap)]
+use super::bulk_stage::zip_helper;
+
+// A pure pairwise operation writes exactly out[0..stop]. Preserve the checked
+// loop on short input, including its partial writes and original trap order.
+pub fn word_zip(ops: &[Inst], index: R, stop: Val, slow: Label, end: Label) -> Option<Vec<Inst>> {
+    let symbol = zip_helper(ops, index)?;
+    let [Guard(_, _, out_len, _), Guard(_, _, a_len, _), LoadWord(_, a, _), Guard(_, _, b_len, _), LoadWord(_, b, _), _, StoreWord(out, _, _)] = *ops else {
+        unreachable!("invalid pairwise operation")
     };
     Some(vec![
         Branch(Gt, stop, out_len, slow),

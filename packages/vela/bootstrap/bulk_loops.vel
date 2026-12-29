@@ -1,0 +1,85 @@
+// The same five-word rows as memory_loops.vel: tag, destination, x, y, z.
+// Tags 32/33 load a byte/word, 34/35 store one, 37 checks an unsigned
+// index against its length, 39 counts bits. The host rejects other guards.
+// Bits 8..10 distinguish literals from registers, even for equal numbers.
+fn accumulates(ops: u64[], at: u64, index: u64, value: u64) -> bool {
+    if ops[at] != 0 || ops[at + 1] >= index || value <= index { return false }
+    acc = ops[at + 1]
+    x = ops[at + 2]
+    y = ops[at + 3]
+    return (x == acc && y == value) || (x == value && y == acc)
+}
+
+// A range needs a guard matching its full extent. An iterator already
+// covers the extent, but must read the same base that supplied the count.
+// Kinds are 0 for an absent iterator, 1 for a register and 2 for a literal.
+fn vela_buffer_sum(ops: u64[], index: u64, stop: u64, literal: u64, base: u64, kind: u64) -> u64 {
+    if ops.len < 10 || ops.len > 20 || ops.len % 5 != 0 || literal > 1 || kind > 2 { return 0 }
+    at = 0
+    if ops[0] == 37 + 512 * literal && ops[2] == index && ops[3] == stop {
+        at = 5
+    } else if kind == 0 { return 0 }
+    if ops.len < at + 10 { return 0 }
+    load = ops[at]
+    if load != 32 && load != 33 && load != 288 && load != 289 { return 0 }
+    if ops[at + 3] != index { return 0 }
+    if kind != 0 && (kind != 1 + (load >> 8) || base != ops[at + 2]) { return 0 }
+    value = ops[at + 1]
+    if value <= index { return 0 }
+    helper = 'B'
+    if load & 255 == 33 { helper = 'W' }
+    at = at + 5
+    if ops.len == at + 10 {
+        if helper != 'W' || ops[at] != 39 || ops[at + 2] != value { return 0 }
+        helper = 'P'
+        value = ops[at + 1]
+        at = at + 5
+    }
+    if ops.len != at + 5 || !accumulates(ops, at, index, value) { return 0 }
+    return helper
+}
+
+// A byte range can also sum a subspan after one check on the nonempty
+// path. Neither bound nor the checked address may change in the loop.
+// A literal start or stop has no register, represented by ~0.
+fn vela_byte_span(ops: u64[], index: u64, start: u64, stop: u64) -> bool {
+    if ops.len != 15 || (ops[0] != 37 && ops[0] != 37 + 512) { return false }
+    if ops[5] != 32 && ops[5] != 32 + 256 { return false }
+    if ops[2] != index || ops[8] != index || !accumulates(ops, 10, index, ops[6]) { return false }
+    acc = ops[11]
+    return acc != start && acc != stop && (ops[0] != 37 || acc != ops[3]) &&
+        (ops[5] != 32 || acc != ops[7])
+}
+
+// A mutable byte iterator writes (state >> shift) & mask after each
+// multiply and add. Only the state escapes. No other effects are allowed.
+fn vela_progression(ops: u64[], index: u64, base: u64, literal: u64) -> bool {
+    if ops.len != 25 || literal > 1 { return false }
+    if ops[0] != 512 + 2 || ops[5] != 512 || ops[10] != 512 + 8 || ops[15] != 512 + 10 { return false }
+    if ops[20] != 34 + 256 * literal || ops[22] != base || ops[23] != index { return false }
+    state = ops[6]
+    if state >= index || ops[2] != state || ops[12] != state { return false }
+    if ops[1] <= index || ops[11] <= index || ops[16] <= index { return false }
+    return ops[7] == ops[1] && ops[17] == ops[11] && ops[24] == ops[16] &&
+        ops[13] <= 24 && ops[18] <= 255
+}
+
+// Two reads and one store at the same index. The host emits all three
+// length checks and keeps the original scalar path for short buffers.
+fn vela_word_zip(ops: u64[], index: u64) -> u64 {
+    if ops.len != 35 || ops[0] != 37 || ops[5] != 37 || ops[15] != 37 { return 0 }
+    if ops[10] != 33 || ops[20] != 33 || ops[30] != 35 { return 0 }
+    if ops[2] != index || ops[7] != index || ops[13] != index ||
+        ops[17] != index || ops[23] != index || ops[33] != index { return 0 }
+    if ops[3] >= index || ops[8] >= index || ops[18] >= index ||
+        ops[12] >= index || ops[22] >= index || ops[32] >= index { return 0 }
+    if ops[11] <= index || ops[21] <= index || ops[26] <= index { return 0 }
+    if ops[11] != ops[27] || ops[21] != ops[28] || ops[26] != ops[34] { return 0 }
+    op = ops[25]
+    if op == 0 { return '+' }
+    if op == 1 { return '-' }
+    if op == 10 { return '&' }
+    if op == 11 { return '|' }
+    if op == 12 { return '^' }
+    return 0
+}

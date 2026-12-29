@@ -326,7 +326,10 @@ fn check_periodic() {
     check_cycle(&[mask, Bin(5, Add, Reg(0), Reg(5))], None);
 }
 
+mod bulk_probe;
+
 fn main() {
+    bulk_probe::run();
     check_periodic();
     check_memory();
     check(&[], false);

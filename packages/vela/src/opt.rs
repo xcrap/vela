@@ -2,7 +2,12 @@
 use crate::ir::{Inst::*, Op::*, Val::*, *};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[cfg(not(vela_bootstrap))]
 mod bytes;
+#[cfg(vela_bootstrap)]
+mod bulk_stage;
+#[cfg(vela_bootstrap)]
+pub use bulk_stage::{buffer_sum, byte_span, progression};
 mod small_calls;
 mod shallow;
 pub use small_calls::{refusal, small_calls, Refusal};
@@ -12,13 +17,16 @@ pub use fixed::{fixed_rows, repeat_fixed};
 mod bitsets;
 pub use bitsets::fuse as fuse_bitsets;
 mod word_loops;
+#[cfg(not(vela_bootstrap))]
 pub use bytes::{byte_span, progression};
 pub use word_loops::{rows, sweep, word_zip};
 mod collections;
 mod dictionaries;
 pub use dictionaries::{index_range, word_sum};
 mod vectors;
-pub use collections::{buffer_sum, overwrite_period};
+#[cfg(not(vela_bootstrap))]
+pub use collections::buffer_sum;
+pub use collections::overwrite_period;
 pub use vectors::{cache_append, reserve_append, vector_range};
 mod loops;
 pub use loops::{batch_affine, byte_count, sum_cycles, unroll_induction};
