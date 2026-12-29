@@ -76,23 +76,54 @@ fn vela_iteration(kind: u64, writable: bool, write: bool) -> u64 {
     return 'S'
 }
 
-// Each window of the cleanup stack holds at most 256 entries. A heap
-// buffer has a nonzero register ID. All other entries use zero and must
-// always run. Return the indices to release on this edge, newest first.
-// A return transfers only its own buffer, leaving the stack intact for
-// other branches. Entries before the boundary outlive this scope.
-fn vela_cleanup(handles: u64[], boundary: u64, transfer: u64, mut plan: u8[]) -> u64 {
-    if handles.len > 256 || boundary > handles.len || plan.len < handles.len - boundary {
+// The host supplies pairs of resource kind and heap handle. Each output
+// record occupies 24 bytes: input slot, optional stride, name length and
+// runtime symbol. The host resolves the slot to its original IR operand.
+// Newest owners leave first. Only the returned heap buffer escapes.
+fn vela_cleanup_calls(owners: u64[], boundary: u64, transfer: u64, mut plan: u8[]) -> u64 {
+    n = owners.len / 2
+    if owners.len % 2 != 0 || n > 256 || boundary > n || plan.len < (n - boundary) * 24 {
         return ~0
     }
-    used = 0
-    i = handles.len
+    count = 0
+    i = n
     while i > boundary {
         i = i - 1
-        if transfer == 0 || handles[i] != transfer {
-            plan[used] = i
-            used = used + 1
+        kind = owners[2 * i]
+        if kind == 'F' && transfer != 0 && owners[2 * i + 1] == transfer { continue }
+        at = 24 * count
+        if kind == 'F' {
+            cleanupCall(mut plan, at, i, 0, "free")
+        } else if kind == 'T' {
+            cleanupCall(mut plan, at, i, 0, "vx_release")
+        } else if kind == 'D' {
+            cleanupCall(mut plan, at, i, 0, "vx_dict_free")
+        } else if kind == 'H' {
+            cleanupCall(mut plan, at, i, 0, "vx_word_free")
+        } else if kind == 'S' {
+            cleanupCall(mut plan, at, i, 0, "vx_strings_free")
+        } else if kind == 'U' {
+            cleanupCall(mut plan, at, i, 1, "vx_vector_drop")
+        } else if kind == 'V' {
+            cleanupCall(mut plan, at, i, 8, "vx_vector_drop")
+        } else if kind == 'R' {
+            cleanupCall(mut plan, at, i, 0, "vx_rows_free")
+        } else if kind == 'N' {
+            cleanupCall(mut plan, at, i, 0, "vx_net_free")
+        } else if kind == 'A' {
+            cleanupCall(mut plan, at, i, 0, "vx_net_reactor_free")
+        } else {
+            // The caller discards the entire plan on an unknown kind.
+            return ~0
         }
+        count = count + 1
     }
-    return used
+    return count
+}
+
+fn cleanupCall(mut plan: u8[], at: u64, slot: u64, stride: u64, name: string) {
+    plan[at] = slot
+    plan[at + 1] = stride
+    plan[at + 2] = name.len
+    for i in 0..name.len { plan[at + 3 + i] = name[i] }
 }

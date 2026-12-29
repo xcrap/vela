@@ -56,6 +56,7 @@ impl Ctx<'_> {
             self.code.push(Call(None, "vx_retain".into(), vec![v]))
         }
     }
+    #[cfg(not(vela_bootstrap))]
     pub(super) fn finish(&mut self, mark: usize) {
         while self.temps.len() > mark {
             let v = self.temps.pop().unwrap();
@@ -75,6 +76,7 @@ impl Ctx<'_> {
         }
     }
 
+    #[cfg(not(vela_bootstrap))]
     fn emit_drop(&mut self, drop: DropAction) {
         match drop {
             DropAction::Rows(ptr) => {

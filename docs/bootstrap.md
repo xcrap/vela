@@ -52,7 +52,7 @@ A lock prevents a concurrent bootstrap from replacing the host during a rebuild.
 | [Buffers](../packages/vela/bootstrap/buffercheck.vel) | Check fresh bindings, fresh allocations, explicit moves and ownership of returned storage. |
 | [Byte views](../packages/vela/bootstrap/views.vel) | Check the argument list, mutability and shared owner of each view before the host emits its range checks. |
 | [Statement flow](../packages/vela/bootstrap/flow.vel) | Plan bindings, value and indexed assignments, moves, loop elements, collection updates and typed returns. Select which return words need a retain before scope cleanup. Check constructors for buffers, collections, sockets and reactors against the local scope and storage limit. |
-| [Reference transfers](../packages/vela/bootstrap/ownership.vel) | Plan assignment, temporary reuse, retains, releases, move and iteration loan checks and reverse-order cleanup on scope exits. |
+| [Reference transfers](../packages/vela/bootstrap/ownership.vel) | Plan assignment, temporary reuse, retains, releases, moves and iteration loans. Select cleanup calls, operands and vector strides on each exit. |
 | [Adjacent instructions](../packages/vela/bootstrap/peepholes.vel) | Plan multiply-adds, conditional increments, copies of selected values and masked arithmetic reductions. |
 | [Branch selection](../packages/vela/bootstrap/branches.vel) | Plan conditional selects for short, side-effect-free branches while keeping the arms independent. |
 | [Integer folding](../packages/vela/bootstrap/integers.vel) | Evaluate 23 operations on constant words. Classify, reverse and invert comparisons. |
@@ -102,7 +102,7 @@ The expression walk and the emitter use the same Vela function to choose the one
 
 The host mirrors the names in scope as words. Each live name has one entry, which a move or a loan updates in place. A hash table in front of the entries leads to a name directly, so reading a name takes the same time however many others are alive.
 
-The Rust host opens files, loads link manifests and modules, owns the buffers and diagnostic messages and builds the intermediate representation. Vela checks moves within a block and loans for iteration, then selects the live owners to release in reverse order when a scope ends. Rust still maintains the live bindings, emits cleanup instructions and handles most rewrites and much of ARM64 emission. Building a fresh host still requires Rust. Native services use C and assembly.
+The Rust host opens files, loads link manifests and modules, owns the buffers and diagnostic messages and builds the intermediate representation. Vela checks moves and iteration loans. For each scope exit and temporary cleanup, it chooses the runtime call, source slot and optional vector stride for each live owner in reverse order. Only a transferred heap buffer skips its matching free. An error propagated by `?` releases temporaries without changing the state of the success path. Rust maintains live bindings, translates each call record into an instruction and handles most rewrites and much of ARM64 emission. Building a fresh host still requires Rust. Native services use C and assembly.
 
 ## How the back end works
 
@@ -157,7 +157,7 @@ The runtime has its own test. Inspect the objects and imports of an ordinary hos
 | --- | --- | --- |
 | [Expression types](../packages/vela/src/lower/expr_walk.rs) | Move the remaining overloaded native calls and callback expression handling into the expression walk. | Keep the first error in evaluation order and the seed's messages. |
 | [Statements](../packages/vela/src/lower/statements.rs) | Move operand lowering and remaining assignment diagnostics into Vela. | Compare every diagnostic with the Rust seed. |
-| [Lowering](../packages/vela/src/lower/) | Track borrows and moves across control-flow joins and move cleanup instruction emission into Vela. | Retain move, borrow and cleanup checks on each exit. |
+| [Lowering](../packages/vela/src/lower/) | Track borrows and moves across control-flow joins and construct the final cleanup instructions in Vela. | Retain move, borrow and cleanup checks on each exit. |
 | [Optimization](../packages/vela/src/opt/) | Move another bounded loop transformation into Vela, keeping a scalar fallback. | Compare against the unoptimized program and the C reference. |
 | [JSON](../packages/vela-json/) | Move decoded string escape handling into a checked byte writer. | Compare valid UTF-8, surrogate pairs, invalid input and short output buffers. |
 

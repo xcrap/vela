@@ -25,25 +25,48 @@ def lifetimes(module, prefix):
         if loan(ord(kind), writable, write) != ord(expected):
             raise ValueError(f"loop loan changed {kind=} {writable=} {write=}")
 
-    cleanup = getattr(module, prefix + "vela_cleanup")
+    cleanup = getattr(module, prefix + "vela_cleanup_calls")
     cleanup.argtypes = c.POINTER(word), word, word, word, c.c_void_p, word
     cleanup.restype = word
-    # Use large IDs to catch a host or bootstrap narrowing a register.
-    handles = (word * 257)(*(0 if i % 3 == 0 else (1 << 36) + i for i in range(257)))
-    guard = b"\x9b" * 264
+    calls = {
+        "T": (0, b"vx_release"), "F": (0, b"free"), "D": (0, b"vx_dict_free"),
+        "N": (0, b"vx_net_free"), "A": (0, b"vx_net_reactor_free"),
+        "H": (0, b"vx_word_free"), "U": (1, b"vx_vector_drop"),
+        "V": (8, b"vx_vector_drop"), "S": (0, b"vx_strings_free"), "R": (0, b"vx_rows_free")
+    }
+    # Keep a non-buffer and a heap register on the same handle. Only
+    # the heap may escape. Also test IDs with the same low 32 bits.
+    kinds = list(calls) * 26
+    handles = [(1 << 36) + i // 2 for i in range(len(kinds))]
+    owners = (word * (2 * len(kinds)))(*(v for k, h in zip(kinds, handles) for v in (ord(k), h)))
+    width = 24
+    guard = b"\x9b" * (width * 256 + 8)
     out = c.create_string_buffer(guard, len(guard))
     plan = c.byref(out, 4)
-    for n, boundary, capacity in ((257, 1, 256), (4, 5, 4), (32, 1, 30)):
-        used = cleanup(handles, n, boundary, 0, plan, capacity)
+    for words, boundary, capacity in ((514, 1, 256*width), (8, 5, 4*width),
+                                      (64, 1, 31*width - 1), (7, 0, 4*width)):
+        used = cleanup(owners, words, boundary, 0, plan, capacity)
         if used != (1 << 64) - 1 or out.raw != guard:
-            raise ValueError(f"invalid cleanup accepted {n=} {boundary=} {capacity=}")
+            raise ValueError(f"invalid cleanup accepted {words=} {boundary=} {capacity=}")
     for n in (0, 1, 31, 32, 33, 255, 256):
-        for boundary, transfer in product(range(n + 1), (0, handles[1], handles[31], handles[254], 2)):
+        for boundary, transfer in product(range(n + 1), (0, handles[1], handles[31], handles[251], 15)):
             out.raw = guard
-            expected = bytes(i for i in reversed(range(boundary, n)) if not transfer or handles[i] != transfer)
-            used = cleanup(handles, n, boundary, transfer, plan, n - boundary)
-            if used != len(expected) or out.raw != guard[:4] + expected + guard[4 + used:]:
-                raise ValueError(f"wrong cleanup order or overwrite {n=} {boundary=} {transfer=}")
+            expected = bytearray(guard)
+            count = 0
+            for i in reversed(range(boundary, n)):
+                if kinds[i] == "F" and handles[i] == transfer:
+                    continue
+                stride, symbol = calls[kinds[i]]
+                at = 4 + width * count
+                expected[at:at+3] = bytes([i, stride, len(symbol)])
+                expected[at+3:at+3+len(symbol)] = symbol
+                count += 1
+            used = cleanup(owners, 2*n, boundary, transfer, plan, width*(n - boundary))
+            if used != count or out.raw != expected:
+                raise ValueError(f"wrong cleanup call or overwrite {n=} {boundary=} {transfer=}")
+    owners[0] = ord("?")
+    if cleanup(owners, 4, 0, 0, plan, 2*width) != (1 << 64) - 1:
+        raise ValueError("unrecognized cleanup kind accepted")
 
 
 def plans(folder):
@@ -128,7 +151,61 @@ fn main() {
 """
 
 
+# Release every kind of resource on both paths through '?'. The prefix
+# contains more than a window of dynamic text temporaries on the error edge.
+MIXED = """
+import net
+fn read(n: u64) -> Result {
+    if n == 0 { return failure("bad" + text(n)) }
+    return success("ok" + text(n))
+}
+fn trial(n: u64) -> Result {
+    raw = heap(2)
+    raw[0] = n
+    row = vectors(2)
+    numbers = vector()
+    push(mut numbers, n)
+    swapRow(mut row[1], mut numbers)
+    data = byteVector()
+    push(mut data, raw[0])
+    names = stringVector()
+    push(mut names, "name" + text(n))
+    ids = dict()
+    ids[names[0]] = n
+    words = wordMap()
+    words[n] = data[0]
+    listener = net.socket()
+    queue = net.reactor()
+    title = names[0] + text(words[n])
+    result = """ + 'text(n) + ' * 20 + """read(n)?
+    if title != "" && contains("ok" + text(n), text(n)) {
+        return success(result + title)
+    }
+    return failure("unexpected")
+}
+fn main() {
+    a = trial(0)
+    print(a.error)
+    print(trial(1)?)
+}
+"""
+
+
+def check_mixed(folder, seed, rebuilt):
+    path = folder / "mixed.vel"
+    path.write_text(MIXED)
+    outputs = [subprocess.check_output([driver, "asm", path]) for driver in (seed, rebuilt)]
+    if outputs[0] != outputs[1]:
+        raise ValueError("propagation cleanup changed generated assembly")
+    driver = seed if sys.platform == "linux" else rebuilt
+    expected = b"bad0\n" + b"1" * 20 + b"ok1name11\n"
+    if subprocess.check_output([driver, "run", path]) != expected:
+        raise ValueError("wrong values across propagation cleanup")
+    print("Cleanup matched all owner kinds on both propagation edges")
+
+
 def check(folder, seed, rebuilt):
+    check_mixed(folder, seed, rebuilt)
     check_scopes(folder, seed, rebuilt)
     check_views(folder, seed, rebuilt)
     count = plans(folder)
@@ -193,6 +270,8 @@ BAD = [
     ("", "a = vector()\nb = move a\nc = move a", "use_after_move"),
     ("", "a = vector()\nfor x in a { for mut y in a {} }", "read_only"),
     ("", "a = 3\nfor x in a {}", "not_buffer"),
+    ("", "a = heap(3)\nb = move a\nprint(a.len)", "use_after_move"),
+    ("", "a = vectors(2)\nif true { b = move a }", "move_scope"),
     ("", 'a = "x"\nfor mut x in a {}', "read_only"),
     ("", "a = stringVector()\nfor mut x in a {}", "read_only"),
     ("a: stringVector", "for mut x in a {}", "read_only"),

@@ -15,9 +15,9 @@ extern "C" {
     fn vela_can_move(kind: u64, writable: u64, declared: usize, depth: usize) -> u64;
     #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_iteration")]
     fn vela_iteration(kind: u64, writable: u64, write: u64) -> u64;
-    #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_cleanup")]
-    fn vela_cleanup(
-        handles: *const u64,
+    #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_cleanup_calls")]
+    fn vela_cleanup_calls(
+        owners: *const u64,
         len: usize,
         boundary: usize,
         transfer: u64,
@@ -38,50 +38,96 @@ pub(in super::super) fn iteration(binding: &Binding, write: bool) -> u8 {
     u8::try_from(code).expect("invalid Vela iteration decision")
 }
 
+// The symbol and optional stride in each record come from Vela. The
+// register or immediate itself stays in the host, keyed by its input slot.
+fn cleanup_calls(
+    code: &mut Vec<Inst>,
+    mut end: usize,
+    mark: usize,
+    transfer: Option<Val>,
+    owner: impl Fn(usize) -> DropAction,
+) {
+    if end <= mark {
+        return;
+    }
+    const WIDTH: usize = 32;
+    const RECORD: usize = 24;
+    let transfer = match transfer {
+        None => 0,
+        Some(Reg(r)) => r as u64 + 1,
+        Some(Imm(_)) => unreachable!("heap return without a register"),
+    };
+    let mut owners = [[0u64; 2]; WIDTH];
+    let mut operands = [Imm(0); WIDTH];
+    let mut plan = [[0u8; RECORD]; WIDTH];
+    while end > mark {
+        let start = end.saturating_sub(WIDTH);
+        let boundary = mark.saturating_sub(start);
+        let len = end - start;
+        for i in boundary..len {
+            let (kind, ptr) = match owner(start + i) {
+                DropAction::Release(p) => (b'T', p),
+                DropAction::Free(p) => (b'F', p),
+                DropAction::Dict(p) => (b'D', p),
+                DropAction::WordMap(p) => (b'H', p),
+                DropAction::Strings(p) => (b'S', p),
+                DropAction::Vector(p, 1) => (b'U', p),
+                DropAction::Vector(p, 8) => (b'V', p),
+                DropAction::Vector(..) => unreachable!("unknown vector stride"),
+                DropAction::Rows(p) => (b'R', p),
+                DropAction::Socket(p) => (b'N', p),
+                DropAction::Reactor(p) => (b'A', p),
+            };
+            let handle = if let Reg(r) = ptr { r as u64 + 1 } else { 0 };
+            owners[i] = [kind.into(), handle];
+            operands[i] = ptr;
+        }
+        // SAFETY: disjoint stack slices borrowed for one call. The input
+        // length is in words and the output capacity is in bytes.
+        let used = unsafe {
+            vela_cleanup_calls(
+                owners.as_ptr().cast(),
+                2 * len,
+                boundary,
+                transfer,
+                plan.as_mut_ptr().cast(),
+                WIDTH * RECORD,
+            )
+        };
+        assert!(used <= len - boundary, "invalid Vela cleanup length");
+        for call in &plan[..used] {
+            let slot = usize::from(call[0]);
+            assert!((boundary..len).contains(&slot), "invalid Vela cleanup slot");
+            let name = std::str::from_utf8(&call[3..3 + usize::from(call[2])])
+                .expect("invalid Vela cleanup symbol");
+            let ptr = operands[slot];
+            let args = match call[1] {
+                0 => vec![ptr],
+                stride @ (1 | 8) => vec![ptr, Imm(stride.into())],
+                _ => unreachable!("invalid Vela cleanup stride"),
+            };
+            code.push(Call(None, name.into(), args));
+        }
+        end = start;
+    }
+}
+
 impl Ctx<'_> {
     pub(in super::super) fn cleanup_except(&mut self, mark: usize, transfer: Option<Val>) {
-        // Work backwards in small stack windows, even for thousands of
-        // live bindings. A heap buffer always lives in a register.
-        const WIDTH: usize = 32;
-        let transfer = match transfer {
-            None => 0,
-            Some(Reg(r)) => r as u64 + 1,
-            Some(Imm(_)) => unreachable!("heap return without a register"),
-        };
-        let mut handles = [0u64; WIDTH];
-        let mut plan = [0u8; WIDTH];
-        let mut end = self.drops.len();
-        while end > mark {
-            let start = end.saturating_sub(WIDTH);
-            let boundary = mark.saturating_sub(start);
-            let len = end - start;
-            if transfer != 0 {
-                for (i, drop) in self.drops[start..end].iter().enumerate().skip(boundary) {
-                    handles[i] = match drop {
-                        DropAction::Free(Reg(r)) => *r as u64 + 1,
-                        _ => 0,
-                    };
-                }
-            }
-            // Vela borrows two disjoint stack slices for this call only.
-            let used = unsafe {
-                vela_cleanup(
-                    handles.as_ptr(),
-                    len,
-                    boundary,
-                    transfer,
-                    plan.as_mut_ptr(),
-                    plan.len(),
-                )
-            };
-            assert!(used <= len - boundary, "invalid Vela cleanup length");
-            for &slot in &plan[..used] {
-                let i = usize::from(slot);
-                assert!((boundary..len).contains(&i), "invalid Vela cleanup index");
-                self.emit_drop(self.drops[start + i]);
-            }
-            end = start;
-        }
+        cleanup_calls(&mut self.code, self.drops.len(), mark, transfer, |i| {
+            self.drops[i]
+        });
+    }
+
+    pub(in super::super) fn release_temps(&mut self, mark: usize) {
+        cleanup_calls(&mut self.code, self.temps.len(), mark, None, |i| {
+            DropAction::Release(self.temps[i])
+        });
+    }
+
+    pub(in super::super) fn finish(&mut self, mark: usize) {
+        self.release_temps(mark);
+        self.temps.truncate(mark);
     }
 
     pub(in super::super) fn keep(&mut self, v: Val) {

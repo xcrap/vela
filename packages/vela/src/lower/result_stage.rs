@@ -44,9 +44,7 @@ impl Ctx<'_> {
                 b'+' => self.code.push(Call(None, "vx_retain".into(), vec![input])),
                 b'-' => {
                     // The success path still owns this list.
-                    for i in (0..self.temps.len()).rev() {
-                        self.release(self.temps[i]);
-                    }
+                    self.release_temps(0);
                 }
                 b'C' => {
                     self.cleanup(0);
