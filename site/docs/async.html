@@ -2,9 +2,9 @@
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Asynchronous socket and worker handlers — Vela documentation</title>
-<meta name="description" content="Learn Vela with examples from the ARM64 compiler and standard library."><meta name="theme-color" content="#ff581d">
+<meta name="description" content="Learn Vela with examples from the native compiler and standard library."><meta name="theme-color" content="#ff581d">
 <link rel="canonical" href="https://xcrap.github.io/vela/docs/async.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/async.html">
-<meta property="og:title" content="Asynchronous socket and worker handlers — Vela documentation"><meta property="og:description" content="Learn Vela with examples from the ARM64 compiler and standard library.">
+<meta property="og:title" content="Asynchronous socket and worker handlers — Vela documentation"><meta property="og:description" content="Learn Vela with examples from the native compiler and standard library.">
 <meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/vela-card.png">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/vela-card.png">
 <link rel="icon" href="../assets/flame.svg">
@@ -51,7 +51,7 @@
 <a href="async.html" aria-current="page">Async I/O</a>
 <a href="jobs.html">Background jobs</a>
 <a href="native.html">Native adapters</a>
-<a href="linux.html">Linux ARM64</a>
+<a href="linux.html">Linux</a>
 <p>Project</p>
 <a href="tooling.html">Compiler tools</a>
 <a href="bootstrap.html">Bootstrap</a>
@@ -100,7 +100,7 @@
 <a href="web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow">Vela / 0.7.0</p><h1>Asynchronous socket and worker handlers</h1>
+<main id="content"><p class="eyebrow">Vela / 0.8.0-rc.6</p><h1>Asynchronous socket and worker handlers</h1>
 <p><code>import net</code> gives a program a cooperative event loop. One thread can drive up to 256 registrations per reactor for sockets, timers and worker processes. At most 16 worker processes can be live or unjoined across the parent. A callback runs until it returns, so keep each invocation short. Put blocking work such as a database call in an <a href="network.html#bounded-concurrency">isolated worker</a>. The loop uses <code>poll</code> on macOS and Linux. When all registrations are batched TCP readers, macOS can also use <a href="network.html">kqueue read filters</a>. It does not create threads or preempt a callback.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela run examples/async/main.vel
 ./vela run examples/async/jobs.vel
@@ -127,6 +127,10 @@ net.schedule(<span class="keyword">mut</span> q, <span class="keyword">mut</span
 <tr>
 <td><code>net.at(mut q, key, deadline, handler)?</code></td>
 <td>Register a one-shot timer. Its callback gets an empty socket, zero bytes and eight state words.</td>
+</tr>
+<tr>
+<td><code>net.id(q)</code></td>
+<td>Get a nonzero process-local identity. It survives moves and stays the same in callbacks. When tracking a registration, save both the identity and the key. Check the identity before cancelling because another reactor can reuse the same key.</td>
 </tr>
 <tr>
 <td><code>net.pending(q)</code></td>

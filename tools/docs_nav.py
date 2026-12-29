@@ -26,7 +26,7 @@ SECTIONS = (
             ("async", "Async I/O"),
             ("jobs", "Background jobs"),
             ("native", "Native adapters"),
-            ("linux", "Linux ARM64"),
+            ("linux", "Linux"),
         )),
         ("Project", (
             ("tooling", "Compiler tools"),

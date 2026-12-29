@@ -13,10 +13,19 @@ git submodule status
 
 If you cloned without submodules, run `git submodule update --init --recursive` at the root. The compiler embeds HTTP and UI sources and builds SQLite support. Use a recursive clone for development and CI. A source archive of the parent alone omits those repositories.
 
-For an older checkout that predates the split, first check `git status --short`, including new files. Keep any local work in that checkout and use a separate recursive clone to bring it over to a package branch. For a clean checkout, update the parent and then the pinned packages.
+For an older checkout that predates the split, first check `git status --short`, including new files. Keep any local work in that checkout and use a separate recursive clone to bring it over to a package branch. Use `main` for current Vela development on each machine. Run the following in a clean checkout to pick up the compiler and its matching packages together.
 
 ```sh
-git pull --ff-only
+./tools/update-main.sh
+```
+
+The command fetches `origin/main`, accepts only a fast-forward and checks out the pinned submodules. It stops on local changes or divergence. It never pushes work. Commit and push your work on one machine before updating the other. When changing a package, publish it on its own `main`, test the new revision in Vela and publish the parent pin too.
+
+If the command is missing in an older clean checkout, switch to `main` first and update it manually.
+
+```sh
+git switch main
+git pull --ff-only origin main
 git submodule update --init --recursive
 ```
 

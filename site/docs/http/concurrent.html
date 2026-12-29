@@ -51,7 +51,7 @@
 <a href="../async.html">Async I/O</a>
 <a href="../jobs.html">Background jobs</a>
 <a href="../native.html">Native adapters</a>
-<a href="../linux.html">Linux ARM64</a>
+<a href="../linux.html">Linux</a>
 <p>Project</p>
 <a href="../tooling.html">Compiler tools</a>
 <a href="../bootstrap.html">Bootstrap</a>
@@ -100,7 +100,7 @@
 <a href="../web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow"><a href="../../http/">Vela HTTP</a> / 0.7.0</p><h1>Concurrent HTTP servers</h1>
+<main id="content"><p class="eyebrow"><a href="../../http/">Vela HTTP</a> / 0.8.0-rc.6</p><h1>Concurrent HTTP servers</h1>
 <p>Use <code>http.run</code> to run each handler in a separate worker process. One handler can serve HTTP/1.1, HTTP/2 and HTTP/3. Start on loopback with plain TCP, then add TLS by changing the listener.</p>
 <h2 id="run-four-handlers"><a href="#run-four-handlers">Run four handlers</a></h2>
 <p>Save this program as <code>parallel.vel</code> in the Vela checkout. It answers <code>GET /</code> and <code>HEAD /</code>. The response body tells you which protocol reached the handler.</p>
@@ -259,6 +259,7 @@ additional processes when sizing a service. Set <code>limit</code> to 0 for an
 unlimited run. A positive limit starts draining after that many admissions.
 TCP and QUIC share this count. Calling <code>http.shutdown(req)?</code> from a handler starts draining the server. Finish the
 current response and return. Protect any endpoint that initiates shutdown.</p>
+<p>At the connection limit, the listener processes ready worker reports and closing sockets before rejecting a waiting client. It can defer acceptance for at most two polling turns per slot. Idle connections still count toward the limit.</p>
 <ul>
 <li>Pass a named Vela function of type <code>fn handle(req: string) -&gt; Result</code>.
 A sibling function such as <code>routes.handle</code> also works. The compiler checks

@@ -1,12 +1,14 @@
 # Vela
 
-**Vela 0.7.0** is a systems programming language for ARM64. It infers local types and checks ownership, bounds and fallible calls. The compiler emits assembly for Apple Silicon and has an experimental [Linux ARM64 backend](docs/linux.md).
+**Vela 0.8.0-rc.6** is a systems programming language for Apple Silicon and experimental [GNU/Linux ARM64 and x86-64](docs/linux.md) targets. It infers local types and checks ownership, bounds and fallible calls.
 
-[Language guide](#language-guide) · [Examples](examples/) · [Packages](packages/) · [Benchmarks](bench/results/v0.7-frontend/README.md) · [Roadmap](docs/roadmap.md) · [Bootstrap](docs/bootstrap.md)
+[Language guide](#language-guide) · [Examples](examples/) · [Packages](packages/) · [Benchmarks](bench/README.md#native-linux-x86-64) · [Roadmap](docs/roadmap.md) · [Bootstrap](docs/bootstrap.md) · [Count Vela source](tools/source_stats/guide.md)
+
+Development happens on `main`. This checkout includes **0.8.0-rc.6**, the [experimental WebAssembly library target](docs/wasm.md) and [typed background jobs](docs/typed-jobs.md). The parent pins matching versions of HTTP, Web and the other packages so every recursive checkout gets the same code.
 
 ## Run a project
 
-On Apple Silicon, install Rust and the Xcode command line tools. On Linux ARM64, follow the [native setup](docs/linux.md). The launcher builds the compiler into `.build/` the first time you use it. A basic program needs no package registry. The HTTP transport ships as Vela source.
+On Apple Silicon, install Rust and the Xcode command line tools. On Linux, follow the [native setup](docs/linux.md). The launcher builds the compiler into `.build/` the first time you use it. A basic program needs no package registry. The HTTP transport ships as Vela source.
 
 ```sh
 git clone --recurse-submodules https://github.com/xcrap/vela.git
@@ -19,9 +21,9 @@ cd vela
 .build/islands
 ```
 
-For an existing checkout, run `git submodule update --init --recursive`. The [workspace guide](docs/workspace.md) explains how to migrate local work and update one package at a time.
+To update a clean checkout on `main`, run `./tools/update-main.sh`. The [workspace guide](docs/workspace.md) explains how to migrate local work and update one package at a time.
 
-Vela generates ARM64 assembly directly. The seed compiler uses Rust and an assembly scanner. Run `VELA_STAGE=1 ./vela run examples/islands/main.vel` to build and use the [second compiler](docs/bootstrap.md). Twenty-nine Vela modules handle the scanner, the grammar and the syntax tree, call names, the types of arithmetic and comparisons, result and callback types, call-site borrowing, owned buffer returns, statement flow, reference transfers, source positions, numeric rules, type layout, integer folding, JSON quoting, inlining decisions, local text storage, live intervals, register allocation, loop scheduling, affine loop analysis, stack frames and ARM64 immediate selection and emission of constants and literal data. Both compilers must emit identical assembly for the bootstrap sources and reference programs.
+Vela generates ARM64 assembly directly. On Linux x86-64 it lowers checked instructions to C and uses GCC to emit native assembly. The seed compiler uses Rust and an assembly scanner. Run `VELA_STAGE=2 ./vela run examples/islands/main.vel` to use the [rebuilt compiler](docs/bootstrap.md). The seed compiles 45 Vela modules for stage 1. Stage 1 rebuilds them for stage 2. They handle command options, target selection, function reachability, runtime selection, parsing, parts of type and ownership checking, call and control flow planning, record assignments, result propagation, loop optimization, register allocation and ARM64 emission. All three compilers must emit identical assembly for the modules and reference programs. The two rebuilt compilers still share a Rust host. After a successful bootstrap, `./vela rebuild` reuses that host to rebuild the Vela modules twice without calling `rustc`.
 
 [main.vel](examples/islands/main.vel) imports [places.vel](examples/islands/places.vel) from the same directory.
 
@@ -109,7 +111,7 @@ fn main() {
 
 A `string` can be a local, parameter, field or return value. Use `+` to concatenate, `text(n)` to format a `u64`, `==` and `!=` for content equality, and `contains(s, part)` for a substring test. Ordering operators compare UTF-8 bytes lexicographically. A string's `.len`, indexing and iteration operate on UTF-8 **bytes**. String literals support escaped quotes, backslashes, tabs, line feeds and carriage returns. Embedded NUL is unsupported.
 
-Construct a struct in field order. Assigning a struct copies its value, so changing a local field leaves the original intact. Parameters are read-only. Each struct can have one to eight number, `bool`, `string`, `Blob` or enum fields. The name `len` is reserved for lengths. Use named locals for field and index access. Struct nesting, methods and buffer fields are outside this version.
+Construct a struct in field order. Assigning a struct copies its value, so changing a local field leaves the original intact. Parameters are read-only. Each struct can have one to eight number, `bool`, `string`, `Blob` or enum fields. The name `len` is reserved for lengths. Use named locals for field and index access. A field can contain a record of numbers, booleans and enums. Read or update it with `box.point.x`. The flattened layout must fit in eight words. Deeper nesting and mutable buffer fields are unsupported. See [nested records](docs/nested-records.md).
 
 ### Constants, enums and match
 
@@ -165,7 +167,11 @@ fn main() {
 - `result = move buffer` transfers ownership without copying data. The old name becomes invalid. A move requires a fresh destination in the declaring block. Use `return move buffer` to return a heap allocation as `u8[]` or `u64[]`. Stack storage and borrowed parameters stay local. See [ownership.vel](examples/ownership.vel) for an intentional diagnostic.
 - String literals have static storage. Dynamic strings use automatic reference counting. The compiler can reuse stack storage when it proves a formatted string stays local. These checks cover the language features above. This prototype has no formal memory-safety proof or general lifetime system.
 
+Pass `view(data, start, count)` to a shared `u8[]` parameter to read a range of a byte buffer or Blob without copying. An empty view at the end is valid. An invalid range stops execution before the call. Use `snapshot` for an owned copy. See [byte views](docs/byte-views.md).
+
 ### Arrays and dictionaries
+
+Use `floats(n)` to allocate a zero-filled `f64[]`. Pass `mut` for writes, and use `return move data` to transfer the buffer. Values keep their exact bits, including signed zero. See [floating-point buffers](docs/float-buffers.md).
 
 ```vela
 fn main() {
@@ -201,6 +207,7 @@ fn main() {
 
 - `arg(1)` is the first argument after `--`. An absent argument gives an empty string. `home()` reads `HOME`. `files(directory)?` lists regular files recursively in sorted traversal order, separated by newlines. `files(root, relative)?` also rejects links and dot components in the supplied relative path. The walk skips symlinks and filenames it cannot represent.
 - `readFile(path)?` and `writeFile(path, text)?` handle NUL-free UTF-8. Writing replaces existing contents. `slice(text, start, stop)?` checks byte offsets and UTF-8 boundaries and excludes `stop`.
+- [Binary files](docs/bytes.md#binary-files) use `readBlob(path)?` and `writeBlob(path, data)?`. They preserve every byte, including NUL. Try the [binary copy example](examples/blob_copy.vel).
 - `success(value)` and `failure(message)` construct a [typed result](docs/typed-results.md). Plain `Result` means `Result<string>`. Store it, then use `.ok`, `.value` and `.error`, or propagate with `?`. An error returns early from a `Result` function. In `main` it prints to standard error and exits with status 1. The checker rejects a standalone call that discards a result.
 - `import json` loads the [Vela parser](packages/vela-json/src/json.vel). `json.parse` validates a complete document. `get` reads a field, `getString` requires a string, `raw` preserves JSON encoding, `at` selects an array element and `quote` encodes a string. Single lookups validate the document on each call. Use `json.index(doc, mut fields)?` with a dictionary to validate once and store the byte offsets of its direct members. Use `json.stringAt(doc, fields["name"])?` on the same input. The nesting limit is 128. Unicode surrogate pairs work. Escaped NUL is unsupported.
 - `import sqlite` provides `sqlite.exec(path, sql, ...)` for a single statement without returned rows. `sqlite.query(path, sql, ...)` returns rows as a JSON array from a read-only connection. Use [`sqlite.scan`](https://github.com/xcrap/vela-sqlite/blob/main/README.md#one-pass-reads) for a one-pass aggregate with a small page cache. Use `sqlite.batch` to execute several statements on one connection. Each call accepts up to four bound text values. Batches follow normal SQLite autocommit rules unless you include an explicit transaction. Use unique column names and JSON-compatible values. See [the expense model](https://github.com/xcrap/vela-expenses).
@@ -211,7 +218,7 @@ fn main() {
 
 - Put `import places` on its own line before declarations. Vela looks for `places.vel` beside the entry file, then `packages/places/places.vel` below the same directory. Use `places.Island` for a type or constructor and `places.describe(...)` for a function. Imported modules must explicitly import their own dependencies. Cycles, duplicate imports and paths outside these locations are rejected.
 - Use `fn main()` as the entry point. `check`, `map` and `asm` also accept libraries. The first eight argument words use registers and additional words use the stack. A signature can use up to 2,048 words subject to the frame spill limit. A buffer uses two words, a struct uses one per field, and a string or enum uses one.
-- Use braces, one statement per line and `//` comments. First assignment declares a local with an inferred, fixed type. Names are case-sensitive. `if`, `else if` and `while` require a boolean. `&&` and `||` short-circuit. `for i in start..stop` evaluates its bounds once and excludes the upper bound.
+- Use braces, one statement per line and `//` comments. First assignment declares a local with an inferred, fixed type. Names are case-sensitive. `if`, `else if` and `while` require a boolean. `&&` and `||` short-circuit. `for i in start..stop` evaluates its bounds once and excludes the upper bound. Use `break` to leave the innermost loop and `continue` to start its next step. Both release temporaries in the scopes they leave. See [loop control](docs/loop-control.md).
 - `u64` wraps modulo 2⁶⁴. Use decimal or hexadecimal literals with optional underscores. Shifts use the low six bits of the count. Division and remainder by zero are errors. See [Fibonacci](examples/fibonacci.vel), [pixel inversion](examples/pixels.vel) and the [prime sieve](examples/sieve.vel).
 - `i64` uses wrapping two’s-complement arithmetic. Signed division truncates toward zero. `i64` right shifts extend the sign. Decimal fractions and exponent literals use `f64`. Division by either sign of zero fails. Use `i64(x)`, `u64(x)` or `f64(x)` to convert explicitly. Use `floatBits(x)` and `fromBits(n)` to preserve IEEE-754 bits. Integer-to-integer conversions preserve bits. Float-to-integer conversion truncates and saturates, mapping NaN to zero.
 - Single quotes denote a byte value of type `u64`. Write `'A'`, `'\n'` or `'\xFF'`. See [byte iteration](examples/bytes.vel).
@@ -246,7 +253,7 @@ See the [client configuration and examples](tools/README.md) and [project intent
 
 ## Verification
 
-On macOS, the tests use Python 3, Rust and Apple Clang. HTTP interoperability tests use OpenSSL and curl with HTTP/2 and HTTP/3 support. Install llhttp to exercise the portable native Web server. The [benchmark guide](bench/README.md) lists the additional Blood, Rust, C and PHP requirements.
+For Linux x86-64 use the [three-language checks and comparisons](bench/README.md#native-linux-x86-64). On macOS, the tests use Python 3, Rust and Apple Clang. HTTP interoperability tests use OpenSSL and curl with HTTP/2 and HTTP/3 support. Install llhttp to exercise the portable native Web server. The [benchmark guide](bench/README.md) lists the additional Blood, Rust, C and PHP requirements.
 
 ```sh
 ./vela test
@@ -255,10 +262,16 @@ python3 packages/vela-web/framework_tests.py
 python3 bench/suite.py .build/snapshot --repeat-full --repeat-web --repeat-apps
 ```
 
+The [0.8.0-rc.5 Linux results](bench/results/v0.8-linux-rc5/README.md) include all six native runs with the 44-module compiler.
+
+The [0.8.0-rc.4 Linux results](bench/results/v0.8-linux-rc4/README.md) compare the 43-module compiler with optimized Blood and Rust on 13 kernels, six applications and 41 pinned workloads.
+
+The [0.8.0-rc.3 Linux results](bench/results/v0.8-linux-rc3/README.md) include all six native runs with the 41-module compiler. The [0.8.0-rc.2 Linux results](bench/results/v0.8-linux-rc2/README.md) include all six comparison runs and the alternating Tokens and Expenses comparisons with [RC1](bench/results/v0.8-linux-rc1/README.md).
+
 The [0.7 measurements](bench/results/v0.7-frontend/README.md) cover the 27-module compiler, both service-dispatch experiments and two runs of the 41 workloads. The [shared syntax tree](bench/results/v0.7-tree/README.md) lowered the cost of checking and compiling large programs. The [21-module follow-up](bench/results/v0.6-trees/README.md) covers the operator tree and reference-transfer changes. The [performance dashboard](site/benchmarks/) presents the [20-module compiler report](bench/results/v0.6-bootstrap/README.md). It compares stage 1 with the previous build and the Rust seed and includes two application passes and four passes over all 41 Blood workloads. The [compiler and worker report](bench/results/v0.6-compiler/README.md) covers the 13-module bootstrap, paired server builds, application CPU and all 41 Blood workloads. The [earlier 0.6 performance update](bench/results/v0.6-parser/README.md) lists wins, losses and inconclusive comparisons and includes a paired comparison with the [previous 0.6 build](bench/results/v0.6-throughput/README.md). See the direct comparisons with [Blood](bench/results/v0.6-bootstrap/blood.md) and [Rust](bench/results/v0.6-bootstrap/rust.md) for individual CPU and elapsed-time results. A strict win requires a statistically significant reduction of at least 3% in median CPU time. The [41 Blood workloads](bench/upstream/full/README.md) use a separate elapsed-time measurement and check the published answers.
 
 ## Implementation and limits
 
-The [seed compiler](packages/vela/src/main.rs) uses Rust, an [assembly scanner](packages/vela/src/scan.s) and a [direct ARM64 backend](packages/vela/src/arm.rs). The runtime combines [assembly](packages/vela/src/runtime.s) and [C](packages/vela/src/core.c). Collection element types are fixed. Scoped closures cannot escape their call. The event loop is cooperative, so a blocking callback delays other work. Foreign callers must supply valid pointers and lengths.
+The [seed compiler](packages/vela/src/main.rs) uses Rust, an [assembly scanner](packages/vela/src/scan.s) and backends for [ARM64](packages/vela/src/arm.rs) and [Linux x86-64](packages/vela/src/x86.rs). The runtime combines [assembly](packages/vela/src/runtime.s) and [C](packages/vela/src/core.c). Collection element types are fixed. Scoped closures cannot escape their call. The event loop is cooperative, so a blocking callback delays other work. Foreign callers must supply valid pointers and lengths.
 
 See [AGENTS.md](AGENTS.md) for the code map and verification rules.

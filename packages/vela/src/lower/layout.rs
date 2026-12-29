@@ -32,7 +32,7 @@ mod policy {
             }
             Ty::Str | Ty::Blob => (1, 1),
             Ty::Result => (2, 3),
-            Ty::Bytes | Ty::Words | Ty::Scoped(..) => (2, 0),
+            Ty::Bytes | Ty::Words | Ty::Floats | Ty::Scoped(..) => (2, 0),
             Ty::Void => (0, 0),
             _ => (1, 0),
         };
@@ -46,7 +46,7 @@ mod policy {
                 Ty::Void | Ty::U64 | Ty::I64 | Ty::Str | Ty::Result | Ty::Bytes
             ) || matches!(ty, Ty::Checked(t) if **t == Ty::U64)
         } else {
-            matches!(ty, Ty::U64 | Ty::I64 | Ty::Str | Ty::Bytes | Ty::Words)
+            matches!(ty, Ty::U64 | Ty::I64 | Ty::Str | Ty::Bytes | Ty::Words | Ty::Socket)
         }
     }
 
@@ -57,6 +57,7 @@ mod policy {
                 | Ty::Socket
                 | Ty::Bytes
                 | Ty::Words
+                | Ty::Floats
                 | Ty::Dict
                 | Ty::WordMap
                 | Ty::Vector
@@ -67,6 +68,8 @@ mod policy {
         )
     }
 }
+#[cfg(vela_bootstrap)]
+pub(super) use policy::{nested, tag};
 pub(super) use policy::{native, of, record};
 
 impl Ty {
@@ -85,7 +88,7 @@ pub(super) struct RecordInfo<'a> {
 #[repr(C)]
 pub(super) struct Layout {
     pub words: usize,
-    managed: u64,
+    pub(super) managed: u64,
 }
 
 impl Layout {

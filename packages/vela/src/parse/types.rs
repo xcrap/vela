@@ -23,6 +23,7 @@ impl Parser<'_> {
             6 => Ty::Blob,
             7 => Ty::Struct(self.record_name(word)),
             8 => Ty::Words,
+            23 => Ty::Floats,
             9 => Ty::Bytes,
             10 => Ty::Dict,
             11 => Ty::Vector,

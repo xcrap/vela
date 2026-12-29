@@ -12,12 +12,16 @@ import tempfile
 import affine_cases
 import alu_cases
 import atom_cases
+import branches_cases
 import buffercheck_cases
 import callbackcheck_cases
 import callcheck_cases
 import flow_cases
+import control_cases
 import typecheck_cases
+import result_cases
 import data_cases
+import driver_cases
 import expressions
 import exprtypes_cases
 import frame_cases
@@ -25,10 +29,13 @@ import inline_cases
 import integer_cases
 import modules
 import position_cases
+import period_cases
 import layout_cases
 import immediate_cases
 import namecheck_cases
 import literal_cases
+import memory_cases
+import managed_cases
 import names_cases
 import number_cases
 import ownership_cases
@@ -41,10 +48,13 @@ import recovery_cases
 import span_cases
 import syntax_cases
 import quote_cases
+import reachability_cases
 import walk_cases
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
+REFERENCES = ("examples/islands/main.vel", "apps/vela-expenses/main.vel",
+              "apps/vela-tokens/main.vel", "bench/upstream/full/vela/main.vel")
 
 
 class Trivia(c.Structure):
@@ -125,14 +135,20 @@ def verify(seed, rebuilt=None, linked=None):
             names_cases.check(folder, objects)
             typed.result()
         affine_cases.check(folder, objects)
+        period_cases.check(folder, front / "periodic.s")
+        branches_cases.check(folder, objects)
         data_cases.check(folder, front / "data.s")
         frame_cases.check(folder, front / "frames.o", seed, rebuilt)
         alu_cases.check(folder, front / "alu.s")
         immediate_cases.check(folder, folder / "front/immediates.s")
+        memory_cases.check(folder, front / "memory.s")
         position_cases.check(folder, folder / "front/position.o", seed, rebuilt)
         inline_cases.check(folder, objects)
         integer_cases.check(folder, folder / "front/integers.s", seed, rebuilt)
         quote_cases.check(folder, folder / "front/quote.s", seed, rebuilt)
+        reachability_cases.check(folder, front / "reachability.s")
+        driver_cases.plans(folder, front / "driver.s")
+        managed_cases.check(folder, front / "managed.s")
         register_cases.check(folder, folder / "front/registers.o")
         schedule_cases.check(folder, folder / "front/schedule.o")
         project_cases.check(folder, seed, rebuilt)
@@ -141,6 +157,7 @@ def verify(seed, rebuilt=None, linked=None):
             count = ownership_cases.plans(folder)
             print(f"Ownership matched {count:,} plans and four rejected inputs")
             return
+        driver_cases.check(folder, seed, rebuilt)
         layout_cases.check(folder, seed, rebuilt)
         ownership_cases.check(folder, seed, rebuilt)
         number_cases.check(folder, seed, rebuilt)
@@ -150,7 +167,9 @@ def verify(seed, rebuilt=None, linked=None):
         callbackcheck_cases.check(folder, seed, rebuilt)
         callcheck_cases.check(folder, seed, rebuilt)
         flow_cases.check(folder, seed, rebuilt)
+        control_cases.check(folder, seed, rebuilt)
         typecheck_cases.check(folder, seed, rebuilt)
+        result_cases.check(folder, seed, rebuilt)
         recovery_cases.check(folder, seed, rebuilt)
         text_cases.check(folder, seed, rebuilt)
         walk_cases.check(folder, seed, rebuilt)
@@ -158,13 +177,12 @@ def verify(seed, rebuilt=None, linked=None):
             expected = (folder / "front" / (source.stem + ".s")).read_bytes()
             if expected != compile_asm(rebuilt, source, folder / "second.s"):
                 raise ValueError(f"rebuilding {source.name} changed its assembly")
-        for name in ("examples/islands/main.vel", "apps/vela-tokens/main.vel",
-                     "bench/upstream/full/vela/main.vel"):
+        for name in REFERENCES:
             a = compile_asm(seed, ROOT / name, folder / "seed.s")
             b = compile_asm(rebuilt, ROOT / name, folder / "rebuilt.s")
             if a != b:
                 raise ValueError(f"different assembly for {name}")
-        print(f"{len(modules.SOURCES)} Vela modules, Islands, Tokens and the 41-workload program reproduced byte for byte")
+        print(f"{len(modules.SOURCES)} Vela modules, Islands, Expenses, Tokens and the 41-workload program reproduced byte for byte")
 
 
 if __name__ == "__main__":

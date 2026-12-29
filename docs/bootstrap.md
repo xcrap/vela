@@ -1,26 +1,43 @@
 # Building the Vela compiler with Vela
 
-The seed compiler can build a clean checkout with Rust and an assembly scanner. **Stage 1** links 29 modules written in Vela into a second compiler. They process real source files and compiler data. The seed remains available as an independent reference.
+The seed uses Rust and an assembly scanner. It compiles 45 Vela modules that handle work from scanning source text to writing ARM64 instructions. We link these modules with a Rust host to make **stage 1**. Stage 1 recompiles the same Vela sources for **stage 2**. Both stages use the same host library. This tests whether the Vela modules reproduce themselves while work continues on replacing the host.
 
-## Use stage 1
+## Choose a compiler
 
-Install the [host dependencies](../README.md#run-a-project) and Python 3.9 or later on Apple Silicon or native [GNU/Linux ARM64](linux.md). Linux also needs GNU binutils.
+Install the [host dependencies](../README.md#run-a-project) and Python 3.9 or later on Apple Silicon or native [GNU/Linux ARM64 or x86-64](linux.md). Linux also needs GNU binutils. On x86-64 all stages use the same host C compiler to produce assembly. The ARM64 instruction writers are still built and tested against the seed.
 
 ```sh
-VELA_STAGE=1 ./vela run examples/islands/main.vel
+./vela bootstrap
+VELA_STAGE=2 ./vela run examples/islands/main.vel
 VELA_STAGE=1 ./vela check examples/closures.vel --json
-VELA_STAGE=1 ./vela map examples/islands/main.vel --json
-VELA_STAGE=1 ./vela build examples/islands/main.vel -o .build/islands
+VELA_STAGE=2 ./vela map examples/islands/main.vel --json
+VELA_STAGE=2 ./vela build examples/islands/main.vel -o .build/islands
 ```
 
-The [launcher](../packages/vela/bootstrap/select.sh) builds and verifies stage 1 on first use and refreshes it when the seed or bootstrap inputs change. Progress goes to standard error. A failed rebuild stops the command before running the requested program. Omit the variable or set `VELA_STAGE=0` for the seed.
+The [launcher](../packages/vela/bootstrap/select.sh) builds and verifies both stages on first use and refreshes them when the seed or bootstrap inputs change. Progress goes to standard error. A failed rebuild stops the command before running the requested program. Select the first build with `VELA_STAGE=1`, the rebuilt modules with `VELA_STAGE=2` or the seed by omitting the variable or setting it to `0`.
 
-Run `./vela bootstrap` to force a rebuild. The launcher replaces `.build/vela-bootstrap` only after all comparisons pass. Calling this executable directly skips freshness checks. Tools that invoke the seed executable by its path keep using that compiler.
+Run `./vela bootstrap` to force a rebuild. The launcher installs `.build/vela-bootstrap` and `.build/vela-stage2` only after all comparisons pass. Calling an executable directly skips freshness checks. Initialize the submodules first with `git submodule update --init --recursive` so the reference programs are available.
+
+## Rebuild with the cached host
+
+After a successful bootstrap you can edit the bodies of the Vela compiler modules and rebuild them without running `rustc`. On x86-64 the compiler still invokes GCC for each generated C translation unit.
+
+```sh
+./vela rebuild
+.build/vela-rebuilt check examples/islands/main.vel --json
+```
+
+The [rebuild script](../packages/vela/bootstrap/cycle.py) starts from the verified stage 2 and links the new objects with the cached Rust host. That compiler rebuilds the modules again. All three compilers must agree on the assembly for every module and the reference programs. Only then does the script replace `.build/vela-rebuilt`. It leaves the seed and both installed stages alone.
+
+A lock prevents a concurrent bootstrap from replacing the host during a rebuild. The script checks hashes of the starting compiler, host objects and host inputs before and after the cycle. Run `./vela bootstrap` again if the cache is missing or stale, or to check a change against the independent seed. The cycle still uses Python, the platform assembler and linker through `cc`, and GNU binutils on Linux. A clean checkout still needs Rust.
 
 ## What runs in Vela
 
 | Module | Responsibility |
 | --- | --- |
+| [Driver options](../packages/vela/bootstrap/driver.vel) | Parse options for `asm`, `build`, `run`, `check`, `map` and `explain`, preserving argument order. Choose the backend, entry-point requirement, native access, optimization and default output policy. |
+| [Reachability](../packages/vela/bootstrap/reachability.vel) | Choose entry points for standalone programs, native exports, portable JSON and WebAssembly. Retain the transitive closure of calls and callback addresses. |
+| [Managed runtime](../packages/vela/bootstrap/managed.vel) | Check whether a hosted ARM64 program can use the standalone text, buffer and file helpers. Unrecognized services require the ordinary runtime. |
 | [Scanner](../packages/vela/bootstrap/scanner.vel) | Scan a file into two words per token: its offset, its length and whether a line break precedes it. |
 | [Literals](../packages/vela/bootstrap/literals.vel) | Check digits, separators, overflow and escapes in a range of the source. Decode integers and bytes to a word and strings to a separate buffer. |
 | [Tree](../packages/vela/bootstrap/tree.vel) | Name the node kinds and write nodes into the flat syntax tree within its bounds. |
@@ -28,28 +45,59 @@ Run `./vela bootstrap` to force a rebuild. The launcher replaces `.build/vela-bo
 | [Declarations](../packages/vela/bootstrap/declarations.vel) | Check imports and declaration order. Describe each function signature, record, enum, constant and external function in words. |
 | [Syntax](../packages/vela/bootstrap/syntax.vel) | Parse a whole function body or the value of a constant in one call: expressions, closures, blocks, `match` arms and every other statement form. Write the nodes directly and stop at the first error. |
 | [Call names](../packages/vela/bootstrap/names.vel) | Give every call in a file its project-wide name and find the first module that is not imported. Check that a tree is sound, which the tests use on both parsers. |
-| [Expression types](../packages/vela/bootstrap/exprtypes.vel) | Type literals, names, lengths, operators and `?` from the tree, fold constants and choose the first diagnostic. |
+| [Expression types](../packages/vela/bootstrap/exprtypes.vel) | Type literals, names, lengths, operators, indexed reads, ordinary calls, local and scoped callback calls with value arguments, record and enum constructors, nested scalar fields and result fields, numeric conversions and `?` from the tree. Resolve dictionary reads, vector reads, `files` and SQLite overloads, fold constants and choose the first diagnostic. |
 | [Result types](../packages/vela/bootstrap/typecheck.vel) | Decide which payloads can be inferred or declared and check named records in signatures. |
-| [Calls](../packages/vela/bootstrap/callcheck.vel) | Check argument counts, mutation markers, buffer shape and overlapping loans. |
+| [Result lowering](../packages/vela/bootstrap/result_lower.vel) | Plan payload copies, inactive reference defaults and the success and failure edges of `?`. |
+| [Control flow](../packages/vela/bootstrap/control.vel) | Check enum coverage, choose dispatch order and plan counted loops including jumps and bound evaluation. |
+| [Calls](../packages/vela/bootstrap/callcheck.vel) | Read argument nodes and live bindings to plan direct, external and callback calls. Check storage, overlapping loans and ABI width. For native calls, select the access mode of each argument and flag missing or extra mutation markers in argument order. Select network handler signatures including providers and completions for typed jobs. |
 | [Callbacks](../packages/vela/bootstrap/callbackcheck.vel) | Check parameter types, reserved names, ABI word limits and return ownership in diagnostic order. |
 | [Buffers](../packages/vela/bootstrap/buffercheck.vel) | Check fresh bindings, fresh allocations, explicit moves and ownership of returned storage. |
-| [Statement flow](../packages/vela/bootstrap/flow.vel) | Classify assignments, standalone expressions, unused results and buffer returns. |
-| [Reference transfers](../packages/vela/bootstrap/ownership.vel) | Plan assignment, temporary reuse, retains, releases and scope cleanup registration for managed values, including nine-word checked results. |
+| [Byte views](../packages/vela/bootstrap/views.vel) | Check the argument list, mutability and shared owner of each view before the host emits its range checks. |
+| [Statement flow](../packages/vela/bootstrap/flow.vel) | Resolve record field names, types and destination offsets, including nested fields. Plan bindings, value and indexed assignments, moves, loop elements, collection updates and typed returns. Select which return words need a retain before scope cleanup. Check constructors for buffers, collections, sockets and reactors against the local scope and storage limit. |
+| [Reference transfers](../packages/vela/bootstrap/ownership.vel) | Plan assignment, temporary reuse, retains, releases, moves and iteration loans. Select cleanup calls, operands and vector strides on each exit. |
+| [Adjacent instructions](../packages/vela/bootstrap/peepholes.vel) | Plan multiply-adds, conditional increments, copies of selected values and masked arithmetic reductions. |
+| [Branch selection](../packages/vela/bootstrap/branches.vel) | Plan conditional selects for short, side-effect-free branches while keeping the arms independent. |
 | [Integer folding](../packages/vela/bootstrap/integers.vel) | Evaluate 23 operations on constant words. Classify, reverse and invert comparisons. |
 | [JSON quoting](../packages/vela/bootstrap/quote.vel) | Escape strings in compiler diagnostics and symbol maps with bounded output writes. |
 | [Source positions](../packages/vela/bootstrap/position.vel) | Compute one-based lines and Unicode scalar columns for diagnostics and symbol maps. |
 | [Numeric rules](../packages/vela/bootstrap/numbers.vel) | Check signed literal ranges, casts, unary and binary operator rules and division guards. |
-| [Small calls](../packages/vela/bootstrap/inline.vel) | Decide which byte helpers and recursive calls can be inlined and account for their instruction cost. |
-| [Layout](../packages/vela/bootstrap/layout.vel) | Check record fields and native parameters, compute ABI widths and identify which words need reference management. |
+| [Small calls](../packages/vela/bootstrap/inline.vel) | Inspect source expressions for pure arithmetic and guarded returns, preserve short-circuit semantics and report why a call stays. Decide when to inline byte helpers and recursive calls within the instruction budget. |
+| [Layout](../packages/vela/bootstrap/layout.vel) | Check flat and nested record fields and native parameters, compute ABI widths and identify which words need reference management. |
 | [Temporary text](../packages/vela/bootstrap/text_slots.vel) | Check uses and escapes, assign bounded stack storage and decide when a release can be removed. |
 | [Live intervals](../packages/vela/bootstrap/liveness.vel) | Resolve branch targets as labels appear, extend live intervals at loop back edges and order intervals by start position. |
 | [Arithmetic forms](../packages/vela/bootstrap/alu.vel) | Select ARM64 shifts, masks, powers of two, signed division bias and immediate forms with a register fallback. |
+| [Floating-point instructions](../packages/vela/bootstrap/floating.vel) | Emit scalar and paired floating-point math, comparisons, conversions, square root and population count. |
+| [Integer instructions](../packages/vela/bootstrap/arithmetic.vel) | Emit scalar copies, integer arithmetic and multiply-add instructions. |
+| [Conditions](../packages/vela/bootstrap/conditions.vel) | Emit comparisons, conditional selects, branches and guards. |
+| [Memory operations](../packages/vela/bootstrap/memory.vel) | Choose ARM64 addresses and write scalar loads, stores, spills and buffer clears. |
 | [Immediate emission](../packages/vela/bootstrap/immediates.vel) | Write ARM64 integer constants as bounded sequences of mov, movn, movz and movk instructions. |
 | [Registers](../packages/vela/bootstrap/registers.vel) | Assign integer and floating-point registers and reuse spill slots across live intervals. |
 | [Stack frames](../packages/vela/bootstrap/frames.vel) | Lay out spills and local storage, locate stack arguments and write ARM64 function prologues and epilogues. |
 | [Literal data](../packages/vela/bootstrap/data.vel) | Write assembly byte directives for string literals and diagnostics in batches of up to 192 bytes. |
+| [Collection loops](../packages/vela/bootstrap/collection_loops.vel) | Recognize vector fills, drains and bounded byte appends, dictionary copies and indexed word sums. Leave the loop intact when a bound changes or a byte could overflow. |
+| [Bulk loops](../packages/vela/bootstrap/bulk_loops.vel) | Select whole-buffer reductions, byte subrange sums, byte generators and pairwise word operations. Check which registers can change and match index guards to the original loads and stores. |
+| [Memory loops](../packages/vela/bootstrap/memory_loops.vel) | Recognize conditional byte counts and calculate two or four steps of a wrapping multiply-add recurrence with ordered memory effects. |
 | [Affine loops](../packages/vela/bootstrap/affine.vel) | Recognize affine operations and calculate the effect of 64 iterations on up to three state registers. |
+| [Periodic loops](../packages/vela/bootstrap/periodic.vel) | Trace index dependencies through a pure integer loop and compute the power-of-two period of a masked term. Reject a term that reads the running sum. Check whether a pure write loop can skip stores that a later iteration overwrites. |
 | [Loop scheduler](../packages/vela/bootstrap/schedule.vel) | Order register-resident floating-point operations by dependency rank. |
+
+### From a command to a standalone program
+
+The driver passes the argument bytes and host architecture to Vela. The resulting plan distinguishes a freestanding build from an assembly listing without the runtime. Only a freestanding build or an explicit native link permits external declarations. An explicit Linux target selects ARM64 even on an x86-64 host.
+
+After lowering, Rust resolves emitted symbol names and records the graph as offsets into two arrays of names and edges. Vela selects the roots and marks each function once as it enters a queue. Direct calls, calls with multiple return words and callback addresses all contribute edges. The host retains functions in declaration order. WebAssembly starts from every top-level export. A native adapter can also call functions outside the bundled HTTP module.
+
+The ARM64 managed runtime selector then reads function definitions, calls and buffer pushes. It requires both an HTTP definition and a managed operation. A call to an unsupported runtime service selects the ordinary runtime, even when it appears after a supported helper. The host still writes platform assembly and invokes the linker.
+
+### Checking loops before replacing them
+
+The Rust host encodes each operation as five words, including flags to distinguish registers from literals. Vela checks every dependency that permits a replacement. A word reduction may include a population count. A byte subrange sum requires a separate bound check on the nonempty path. Its accumulator cannot be the address or either of the bounds. A pairwise word operation checks all three buffer lengths and keeps the original scalar loop for short buffers. That path preserves any stores before a fault.
+
+For a loop that repeatedly writes through a masked index, Vela checks that the mask fits the allocation and that the body has no intervening reads or extra observable effects. The span of low bits selected by the mask determines a repeating address sequence. Only its last full period needs to run. The original loop remains when the period cannot be represented or any proof fails.
+
+### Following a failed result
+
+A `?` can read a number from one function and return a failed record from another. The Vela planner tests the input error before any cleanup. On failure it retains the error, releases temporary values and requests scope cleanup. It fills the destination record with zeros and empty managed values, then returns the saved error. In `main` the same path reports the error and exits. The Rust host allocates registers and emits those instructions. The bootstrap test compares all 510 valid field masks across widths one through eight, including short output buffers.
 
 ### The shared syntax tree
 
@@ -61,17 +109,31 @@ A length takes 31 bits and an offset 32. The loader therefore refuses a source f
 
 ### What Vela decides about an expression
 
-Before the host emits an expression, Vela walks it in evaluation order. If it finds an error or a constant, that is the result. If it accepts the whole expression, the host emits the code without asking again. Calls, indexes, fields, arrays and closures are not covered yet. The walk stops at the first of them and names the node. The host continues from there and starts another walk for each argument or index, so the cost stays linear. The host still derives the types it needs while emitting code and stops with an internal error if the two sides disagree. It also stops if it finds an error in a name or a literal by itself, because Vela should have read that operand first.
+Before the host emits an expression, Vela walks it in evaluation order. It reads ordinary function signatures from a shared table, checks arguments in order and follows chains of record fields to a scalar. It also checks indexed reads, result fields, numeric conversions, bit casts, `sqrt` and `popcount`. It returns an error, a folded constant, a type or the first node that needs the host. The Vela call planner checks each argument against the live scope, including buffer loans and callback parameters. Rust evaluates the argument expressions in source order, emits calls and checks that emitted types agree with Vela.
+
+The expression walk and the emitter share a Vela plan for dictionary reads. The walk checks both argument markers and requires a named dictionary before looking up its storage. The plan selects a string key for `hasKey` on a `dict` and a numeric key on a `wordMap`. Only a `dict` supports `keyAt` and `valueAt`.
+
+The Vela checker also resolves `pop(mut items)` and `joinText(strings, separator)`. It checks for a named vector and the required argument markers before looking up the binding. For a pop it verifies write access, checks the argument count and chooses a byte, word or string result. A join borrows a string vector and checks the separator as a string. The host still emits the runtime calls and registers temporary strings for cleanup.
+
+For `push`, `clear` and `sort`, Vela checks the mutation marker, receiver and arity in diagnostic order. It selects byte, word or string handling. Rust reports failed lookups, checks the value being appended and emits the updates, including byte range checks.
+
+The expression walk and the emitter use the same Vela function to choose the one- or two-path form of `files` and the operation for `sqlite.exec`, `sqlite.query`, `sqlite.batch` and `sqlite.scan`. The walk checks the argument count first, then each `mut` marker immediately before its string argument. Rust still pads unused SQLite bindings, emits the selected native call and resolves other overloads. The seed makes the same choices independently in Rust.
 
 The host mirrors the names in scope as words. Each live name has one entry, which a move or a loan updates in place. A hash table in front of the entries leads to a name directly, so reading a name takes the same time however many others are alive.
 
-The Rust host loads modules, owns the buffers and the diagnostic messages and builds the intermediate representation. It still types the remaining expressions, tracks live bindings and loans, emits cleanup and handles most IR rewrites and ARM64 emission. Both builds require Rust. Native services still use C and assembly.
+The Rust host opens files, loads link manifests and modules, owns the buffers and diagnostic messages and builds the intermediate representation. Vela checks moves and iteration loans. For each scope exit and temporary cleanup, it chooses the runtime call, source slot and optional vector stride for each live owner in reverse order. Only a transferred heap buffer skips its matching free. An error propagated by `?` releases temporaries without changing the state of the success path. Rust maintains live bindings, translates each call record into an instruction and handles most rewrites and much of ARM64 emission. Building a fresh host still requires Rust. Native services use C and assembly.
 
 ## How the back end works
 
-The host sends small, typed inputs to Vela. The inliner passes one tag per instruction it can safely copy. Vela decides whether to inline the call and how much budget remains. Rust copies instructions and remaps registers and labels. Unsupported operations keep their ordinary calls.
+The source inliner reads the syntax tree to recognize pure expressions. For example, it rejects a branch that divides by a variable because evaluating both arms could trigger a trap. The later inliner passes one tag per instruction it can safely copy. Vela decides whether to inline the call and how much budget remains. Rust copies instructions and remaps registers and labels. Unsupported operations keep their ordinary calls.
+
+For a short conditional, the host describes the operations on each path. Vela resolves reads against earlier writes in the same arm and plans the selections before updating any destination. Checks, effects or more than 15 writes keep the original branches. A separate interpreter tests the plans against the original conditional.
+
+The [peephole planner](../packages/vela/bootstrap/peepholes.vel) also checks adjacent integer instructions. Combining a multiply with an add requires a single use of the product. A conditional increment followed by a conditional copy must preserve the comparison inputs and the copied value. When a branch guards a reduction, Vela checks temporary lifetimes and rejects a prefix that could trap before selecting the identity operands. The host applies the approved plan to typed instructions. The bootstrap compares these decisions with the seed on both accepted and rejected cases.
 
 For a loop to qualify for batching, its body must contain at most 20 instructions using only copies, addition, subtraction and multiplication by a constant. The Vela planner composes those operations by squaring a small matrix six times. Arithmetic wraps at 64 bits. The host emits the 64-step loop and retains the original operations for the tail. A rejected plan leaves the scalar loop intact.
+
+The [memory loop planner](../packages/vela/bootstrap/memory_loops.vel) checks whether an induction variable can advance several times from the same starting value. It rejects a body that uses the intermediate product again or writes to the state or index. Rust emits every guard, read and write in the original order and retains the scalar tail. A second plan recognizes a checked byte traversal with a conditional increment. It requires a separate counter and byte-sized constants, and reverses the branch condition because a taken branch skips the increment.
 
 The host packs each instruction’s register operands and effects into a word stream. Vela extends live ranges across loop branches, groups them by start position with stable register order, and checks for calls in each range. It then assigns registers and reusable spill slots while respecting registers reserved for vector pairs. Vela computes the frame size and the host rejects oversized frames. The assembly checks exercise leaf and non-leaf functions with up to 2,048 argument words. The scheduler uses three loop trips to rank dependencies. It emits one permutation of the original operations, retaining register hazards and divisor checks. The host rejects malformed permutations and keeps the original order.
 
@@ -83,7 +145,7 @@ The main compiler still performs the full checking pass for `check`, including c
 
 Each project load remembers completed imports from its own root. Unfinished imports still go through canonical path resolution for cycle and alias diagnostics. Nested blocks keep one binding table and discard only names declared inside the block. The ownership checks still reject moving an outer buffer from a nested block.
 
-The bootstrap assembles independent modules in groups of up to four and verifies the same files that were linked. On macOS, the seven C runtime variants build in separate processes. The launcher waits for every variant before linking and publishes a driver only on success.
+The bootstrap assembles independent modules in groups of up to four and verifies the same files that were linked. On macOS, the four C runtime variants build in separate processes. The launcher waits for every variant before linking and publishes a driver only on success.
 
 ## How to change the parser
 
@@ -93,12 +155,12 @@ The Vela modules borrow slices for one synchronous call and keep nothing afterwa
 
 1. Add valid and malformed cases to the relevant `*_cases.py` file in [bootstrap](../packages/vela/bootstrap/). Include a boundary case and check the failing position.
 2. Run `./vela bootstrap`. The two parser hosts compare unreduced syntax trees, every node word and diagnostic codes, text and byte offsets. A tree with an unreachable or shared node fails. Separate checks cover scanner lengths, parser buffers, call names, expression types, integer operations, JSON output capacity and command-line diagnostics. Small projects with imports have a written expectation each, since both hosts share the loader. The last check compiles programs of two sizes and fails if the time grows much faster than the program.
-3. Stage 1 must regenerate every bootstrap module, Islands, Tokens and the 41-workload program with assembly identical to the seed. [Module assembly](../packages/vela/bootstrap/modules.py) keeps ELF runtime helpers private to each object on Linux.
-4. Run `VELA_STAGE=1 ./vela test`. On macOS, use `VELA_STAGE=1 ./vela verify --json .build/stage1.json` for the strict CPU comparison. Choose a fresh report path each time.
+3. The [builder](../packages/vela/bootstrap/rebuild.py) compares stage 1 output for every module with the seed before linking stage 2. Stage 2 must regenerate the same assembly again. All three compilers must agree on Islands, Expenses, Tokens and the 41-workload program. [Module assembly](../packages/vela/bootstrap/modules.py) keeps ELF runtime helpers private to each object on Linux.
+4. Run `VELA_STAGE=2 ./vela test`. On macOS or native Linux x86-64, use `VELA_STAGE=2 ./vela verify --json .build/stage2.json` for the strict CPU comparison. Choose a fresh report path each time.
 
 Runtime comparisons measure the generated programs. They say nothing about how quickly the compiler itself parses a project.
 
-To compare any two compilers, run [`tools/compare_compilers.py`](../tools/compare_compilers.py) with both executables. It takes the exit status, output and errors of `check --json`, `map --json`, `asm`, `explain --json` and `fix` from every program in the checkout and about 26,000 generated or malformed ones. Use it with a copy of the previous compiler after changing the parser or lowering. For only the programs in the checkout, run `python3 packages/vela/tests/bootstrap_programs.py`. Some HTTP and Web files depend on generated context and fail when compiled alone. The comparison checks the rejection, including its source location.
+To compare any two compilers, run [`tools/compare_compilers.py`](../tools/compare_compilers.py) with both executables. It takes the exit status, output and errors of `check --json`, `map --json`, `asm`, `explain --json` and `fix` from every program in the checkout and about 26,000 generated or malformed ones. Use it with a copy of the previous compiler after changing the parser or lowering. For only the programs in the checkout, run `VELA_STAGE=2 python3 -B packages/vela/tests/bootstrap_programs.py`. Some HTTP and Web files depend on generated context and fail when compiled alone. The comparison checks the rejection, including its source location.
 
 The [shared tree measurements](../bench/results/v0.7-tree/README.md) show what both compilers cost before and after the change. The [compiler comparison](../bench/results/v0.6-bootstrap/README.md) includes assembly hashes, both strict CPU comparisons and the elapsed results for all 41 workloads.
 
@@ -112,9 +174,9 @@ The runtime has its own test. Inspect the objects and imports of an ordinary hos
 
 | Area | Next independent change | Reference to keep |
 | --- | --- | --- |
-| [Expression types](../packages/vela/src/lower/expr_walk.rs) | Read fields, indexes and numeric conversions in the walk, then calls with their arguments. | Keep the first error in evaluation order and the seed's messages. |
-| [Statements](../packages/vela/src/lower/statements.rs) | Choose bindings, moves and buffer writes from the tree in Vela. | Compare every diagnostic with the Rust seed. |
-| [Lowering](../packages/vela/src/lower/) | Track borrows and moves across control-flow joins and scope exits in Vela. | Retain move, borrow and cleanup checks on each exit. |
+| [Expression types](../packages/vela/src/lower/expr_walk.rs) | Move the remaining overloaded native calls and callback expression handling into the expression walk. | Keep the first error in evaluation order and the seed's messages. |
+| [Statements](../packages/vela/src/lower/statements.rs) | Move operand lowering and remaining assignment diagnostics into Vela. | Compare every diagnostic with the Rust seed. |
+| [Lowering](../packages/vela/src/lower/) | Track borrows and moves across control-flow joins and construct the final cleanup instructions in Vela. | Retain move, borrow and cleanup checks on each exit. |
 | [Optimization](../packages/vela/src/opt/) | Move another bounded loop transformation into Vela, keeping a scalar fallback. | Compare against the unoptimized program and the C reference. |
 | [JSON](../packages/vela-json/) | Move decoded string escape handling into a checked byte writer. | Compare valid UTF-8, surrogate pairs, invalid input and short output buffers. |
 

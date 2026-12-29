@@ -1,0 +1,6 @@
+fn main() {
+    if arg(1) == "" || arg(2) == "" { fail("expected input and output paths") }
+    data = readBlob(arg(1))?
+    writeBlob(arg(2), data)?
+    print(data.len)
+}

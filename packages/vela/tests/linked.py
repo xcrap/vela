@@ -6,6 +6,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
 from native_case import NativeCase, VELA
+from adapter_watch import AdapterWatch
 
 
 class Link(NativeCase):

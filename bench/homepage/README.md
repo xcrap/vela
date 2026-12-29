@@ -1,0 +1,66 @@
+# Blood homepage command-line tasks
+
+This harness checks four file-processing tasks with independent Python answers. It runs Vela and Rust programs written for these tasks. Supply Blood's own command-line tools to check all three implementations. The default run is offline and records no timings.
+
+Run from the [Vela workspace root](../../README.md) with Python 3, Vela's build dependencies and Rust.
+
+```sh
+python3 -B bench/homepage/test_run.py
+python3 -B bench/homepage/test_search.py
+python3 -B bench/homepage/run.py
+python3 -B bench/homepage/run.py filter column
+```
+
+The small fixtures cover reordered JSON keys, escaped strings, nested names, values on the filter boundary, empty files, unterminated final lines and repeated matches on one line. The third TSV column includes zero and 4,294,967,295. For the larger inputs use `--scale full`.
+
+## Build the pinned tools
+
+Use Blood 0.0.24 with its linker on your path. The setup script accepts the [pinned source archive](https://github.com/anomalyco/blood/tree/41b020de0f8213cccfbd1d538d937ca0eb4b9c1a), checks its SHA-256 and requires a fresh destination directory. Download the archive once. The harness never fetches code.
+
+```sh
+mkdir -p .build
+pin=41b020de0f8213cccfbd1d538d937ca0eb4b9c1a
+curl --fail --location "https://codeload.github.com/anomalyco/blood/tar.gz/$pin" -o .build/blood.tar.gz
+sh bench/homepage/build_blood.sh .build/blood.tar.gz .build/homepage-blood
+export BLOOD_HOMEPAGE_BIN="$PWD/.build/homepage-blood/bin"
+python3 -B bench/homepage/run.py --scale full --json .build/homepage-check.json
+```
+
+The [build script](build_blood.sh) creates an isolated workspace for the unmodified `bjq`, `bawk2`, `bgrep`, `regex` and `walk` packages. It creates a local Git boundary so the Blood store can sit beside the sources. It uses `BLOOD_CPU=native blood build NAME.main --release --opt 3`. The binaries, compiler tree and private compiler cache stay in the destination directory.
+
+Pass `--blood-bin DIR` to override the environment variable. If neither is supplied, correctness checks mark Blood as blocked. A missing executable in a supplied directory, a failed build or a different answer makes the run fail. The default work directory is `.build/homepage-run`. The runner replaces its marked fixture directory on the next run. Use `--out DIR` for a separate workspace and fresh paths for reports.
+
+## What runs
+
+| Task | Vela and Rust arguments | Blood tool and options | Small input | Full input |
+| --- | --- | --- | --- | --- |
+| Filter | `filter data/array.json 500` | `bjq -r '.[] \| select(.status >= 500) \| .id'` | 3,000 objects | 100,000 events |
+| Column | `sum data/rows.tsv` | `bawk2 -F '\t' '{s+=$3} END{printf "%.0f\n", s}'` | 5,000 rows | 500,000 rows |
+| Source | `words data/source 'pub fn'` | `bgrep -j1 -n 'pub fn'` | 42 files | 2,315 generated files or a supplied directory |
+| Folder | `count data/tree NEEDLE_A` | `bgrep -j1 -c NEEDLE_A` | 62 files | 10,000 files |
+
+The [full generator](full.py) follows Blood's [CLI corpus generator](https://github.com/anomalyco/blood/blob/41b020de0f8213cccfbd1d538d937ca0eb4b9c1a/apps/bdev/bench/cli/corpus.blood), covered by the [MIT license](../upstream/LICENSE), copyright 2026 Anomaly. It checks the generated JSON and TSV hashes before running the programs. The folder has 100 files per directory and a match in every 37th file.
+
+The source fixture is synthetic by default. To use the actual Blood 0.0.24 compiler, add `--source-dir .build/homepage-blood/compiler`. The runner copies this UTF-8 tree into the work directory before checking any command. The source directory must be free of symbolic links. Record which source tree was used when sharing results. The historical homepage chart used an earlier compiler tree. Both search tasks here use a single worker, including the folder count.
+
+The [Vela program](cli.vel) wraps the input array in an object for `json.numericRows`, then filters the two numeric columns. The column scan combines `scan.lineLengths` and `scan.find`. Source search uses `scan.find` to locate literal matches. It counts line breaks only in gaps between matching lines and decodes each matching line once from a checked byte view. It needs no per-file line index. The count task reads binary files and skips to the end of each matching line. The [Rust program](cli.rs) uses a task-specific JSON scanner, a column scan, first-byte search, recursive traversal and buffered output. It builds with `rustc --edition=2021 -C panic=abort -C opt-level=3 -C target-cpu=native`. These programs cover the specified fixture formats. Blood's tools also parse a general query, program or pattern.
+
+Python computes all four expected outputs from the input files. Filter and column outputs must match exactly. Searches can traverse files in different orders, so the checker sorts lines and removes a leading `./`. It also removes zero-count folder entries. A line containing the needle twice counts once. Reports include executable and fixture hashes, counts and toolchain details.
+
+## Descriptive wall times
+
+Run serially on an idle host with all three implementations. The command below uses the real pinned compiler tree.
+
+```sh
+python3 -B bench/homepage/run.py --scale full \
+    --blood-bin .build/homepage-blood/bin --source-dir .build/homepage-blood/compiler \
+    --repeat 12 --wall .build/homepage-wall.json
+```
+
+The runner checks every requested task before starting a clock. It cycles through all six command orders, checking exit status and output again after every sample. `--repeat` and `--rounds` name the same option. The default 12 rounds run each permutation twice. Each implementation runs four times in each position. Use a multiple of six for a complete cycle.
+
+The report includes the commands, execution order, raw seconds and median for every implementation. Samples include process startup, file access and capturing stdout. Fixture generation, compilation and comparing answers happen outside each sample. These elapsed-time results describe whole applications and stay separate from the [strict CPU comparisons](../README.md).
+
+## Scope
+
+Seven other homepage rows remain outside this harness. The regular-expression row needs a matching engine, the GSoC row needs its external JSON input and stream driver, and the decimal row needs its input and float parser. Compression and decompression need a codec and the Silesia corpus. JPEG and WebP need their respective decoders and image fixtures. The report lists each as blocked.

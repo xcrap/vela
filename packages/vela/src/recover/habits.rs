@@ -730,8 +730,6 @@ pub fn absent(name: &str) -> Option<&'static str> {
         "null" | "nil" | "None" | "NULL" | "undefined" | "nullptr" => {
             "Vela has no null. Return a Result, or use an empty string, zero or a separate bool"
         }
-        "break" => "Put the condition in 'while', or return from a helper function",
-        "continue" => "Put the rest of the loop body in an 'if'",
         "pass" => "Vela needs no pass. An empty block is valid",
         "self" | "this" => "Vela has no methods. Pass the value as a parameter",
         _ => return None,

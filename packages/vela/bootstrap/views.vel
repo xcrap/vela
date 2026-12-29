@@ -1,0 +1,37 @@
+// Plan a read-only loan from the call tree and the same scope as the
+// expression checker. Syntax errors precede all source and range checks.
+import exprtypes
+import tree
+
+fn vela_view(nodes: u64[], source: u8[], names: u8[], scope: u64[],
+             id: u64, write: u64) -> u64 {
+    if write != 0 { return 'R' }
+    if nodes[id * 5] >> 32 != 3 { return 'A' }
+    base = nodes[id * 5 + 3]
+    arg = base
+    for i in 0..3 {
+        if nodes[arg * 5] & tree.mutMarker() != 0 { return 'A' }
+        arg = nodes[arg * 5 + 4]
+    }
+    kind = nodes[base * 5] & 255
+    if kind == tree.kindField() { return 'F' }
+    if kind != tree.kindVar() { return 'X' }
+    at = exprtypes.exprLookup(source, nodes[base * 5 + 2], names, scope)
+    if at == 0 { return 'L' }
+    bound = scope[at + 1]
+    if bound == 0 || bound == 'm' || bound == 'l' { return 'L' }
+    place = scope[at + 4]
+    if place & 255 == 'B' {
+        if place & 512 == 0 { return 'T' }
+        return 'B'
+    }
+    if place & 255 == 'T' && bound == 'B' { return 'S' }
+    return 'N'
+}
+
+// A field expression must resolve before its type can be tested. Its
+// enclosing record owns a Blob for the duration of this argument.
+fn vela_view_field(ty: u64) -> u64 {
+    if ty == 'B' { return 'S' }
+    return 'X'
+}

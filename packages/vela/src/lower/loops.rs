@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "loop_plan.rs"]
+mod loop_plan;
+
 impl Ctx<'_> {
     pub(super) fn lower_loop(
         &mut self,
@@ -43,21 +46,27 @@ impl Ctx<'_> {
             }
             Some((ty, base, false)) => {
                 let r = self.reg();
-                self.code.push(if ty == Ty::Words {
+                self.code.push(if matches!(ty, Ty::Words | Ty::Floats) {
                     LoadWord(r, base, Reg(index))
                 } else {
                     Load(r, base, Reg(index))
                 });
-                Binding::Scalar(Ty::U64, r, false)
+                Binding::Scalar(if ty == Ty::Floats { Ty::F64 } else { Ty::U64 }, r, false)
             }
             Some((ty, base, write)) => Binding::Element(ty, base, Reg(index), write),
             None => Binding::Scalar(Ty::U64, index, false),
         };
         self.vars.insert(name.to_string(), bind);
-        let exits = self.block(body)?;
+        self.enter_exit(None);
+        let exits = self.block(body);
+        let exit = self.leave_exit();
+        let exits = exits?;
         self.vars.remove(name);
         let mut ops = self.code.split_off(before);
         let seen = self.notes.is_some().then(|| ops.clone());
+        if exit.used() {
+            return self.plain_loop(p, name, ops, seen, index, start, stop, exit);
+        }
         if !exits {
             if let Some(op) = crate::opt::index_range(&ops, index, start, stop) {
                 self.code.push(op);
@@ -153,100 +162,9 @@ impl Ctx<'_> {
             crate::opt::reserve_append(&mut self.code, &mut ops, index, stop, &mut self.regs);
         }
         let flush = crate::opt::cache_append(&mut self.code, &mut ops, index, &mut self.regs);
-        let mut uses_index = false;
-        for op in &ops {
-            op.visit(|r| uses_index |= r == index)
-        }
-        if !uses_index && !exits {
-            if start == Imm(0) {
-                if flush.is_none() {
-                    if let Some(path) = crate::opt::repeat_fixed(&ops, first_local, stop, end) {
-                        self.code.push(path);
-                    }
-                }
-                if let Some(sweep) = crate::opt::sweep(&ops, index, stop, end) {
-                    self.code.push(sweep);
-                }
-            }
-            let count = index;
-            if start == Imm(0) {
-                self.code.push(Copy(count, stop))
-            } else {
-                self.code.push(Bin(count, Sub, stop, start))
-            }
-            crate::opt::batch_affine(
-                &mut self.code,
-                &ops,
-                first_local,
-                count,
-                &mut self.regs,
-                &mut self.labels,
-                end,
-            );
-            crate::opt::unroll_induction(
-                &mut self.code,
-                &ops,
-                count,
-                None,
-                first_local,
-                &mut self.regs,
-                &mut self.labels,
-                end,
-            );
-            self.code.push(Mark(top));
-            self.code.extend(ops);
-            self.code.push(Bin(count, Sub, Reg(count), Imm(1)));
-            self.code.push(Branch(Ne, Reg(count), Imm(0), top));
-        } else {
-            // Snapshot both bounds even when the body reassigns the original variables.
-            let bound = if let Reg(_) = stop {
-                let r = self.reg();
-                self.code.push(Copy(r, stop));
-                Reg(r)
-            } else {
-                stop
-            };
-            if start == Imm(0)
-                && !exits
-                && crate::opt::sum_cycles(
-                    &mut self.code,
-                    &ops,
-                    index,
-                    bound,
-                    &mut self.regs,
-                    &mut self.labels,
-                    end,
-                )
-            {
-                self.code.push(Mark(end));
-                return Ok(());
-            }
-            if let Some(period) = crate::opt::overwrite_period(&ops, index, &self.static_lengths) {
-                let count = self.binary(Sub, bound, start);
-                let last = self.binary(Sub, bound, Imm(period));
-                self.code
-                    .push(Select(index, Gt, count, Imm(period), last, start));
-            } else {
-                self.code.push(Copy(index, start));
-                if !exits && flush.is_none() {
-                    crate::opt::unroll_induction(
-                        &mut self.code,
-                        &ops,
-                        index,
-                        Some(bound),
-                        first_local,
-                        &mut self.regs,
-                        &mut self.labels,
-                        end,
-                    );
-                }
-            }
-            self.code.push(Mark(top));
-            self.code.extend(ops);
-            if !exits {
-                self.code.push(Bin(index, Add, Reg(index), Imm(1)));
-                self.code.push(Branch(Lt, Reg(index), bound, top));
-            }
+        if !self.emit_loop(ops, first_local, index, start, stop, top, end, exits, flush.is_some(), None) {
+            self.code.push(Mark(end));
+            return Ok(());
         }
         if let Some(inst) = flush {
             self.code.push(inst);
@@ -254,6 +172,32 @@ impl Ctx<'_> {
         self.code.push(Mark(end));
         if let Some(seen) = seen {
             self.explain_loop(p, name, seen, before, index, start, stop, exits);
+        }
+        Ok(())
+    }
+    // A body with break or continue keeps every step in order: no rewrite
+    // may duplicate, reorder or summarize jumps that leave the body.
+    #[allow(clippy::too_many_arguments)]
+    fn plain_loop(
+        &mut self,
+        p: Pos,
+        name: &str,
+        ops: Vec<Inst>,
+        seen: Option<Vec<Inst>>,
+        index: R,
+        start: Val,
+        stop: Val,
+        exit: super::jumps::Exit,
+    ) -> Res<()> {
+        let top = self.label();
+        let end = exit.out.unwrap_or_else(|| self.label());
+        let from = self.code.len();
+        self.code.push(Branch(Ge, start, stop, end));
+        self.emit_loop(ops, self.regs, index, start, stop, top, end, false, false, Some(&exit));
+        self.code.push(Mark(end));
+        if let Some(seen) = seen {
+            // Counted-loop advice assumes every step runs to its end.
+            self.explain_loop(p, name, seen, from, index, start, stop, true);
         }
         Ok(())
     }

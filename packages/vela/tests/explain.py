@@ -24,7 +24,7 @@ import explain_apply
 
 # The launcher looks for changed sources on every call. Thousands of calls in
 # `Suggestions` go to the compiler that it has just built or selected.
-BUILT = VELA.parent / ".build" / ("vela-bootstrap" if os.environ.get("VELA_STAGE") == "1" else "vela")
+BUILT = VELA.parent / ".build" / {"1": "vela-bootstrap", "2": "vela-stage2"}.get(os.environ.get("VELA_STAGE"), "vela")
 
 # Empty, single and odd sizes, and both sides of the 64-step batches.
 SIZES = [0, 1, 2, 7, 8, 9, 63, 64, 65, 129]

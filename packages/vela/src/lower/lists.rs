@@ -23,44 +23,13 @@ impl Ctx<'_> {
         Ok(self.new_text("vx_concat", vec![x, y]))
     }
 
-    pub(super) fn sort_list(&mut self, p: Pos, id: &str, args: Args) -> Res<()> {
-        if args.len() != 1 {
-            return err(p, "arity", "use sort(mut items)");
-        }
-        let (ty, base, len) = match self.lookup(p, id)? {
-            Binding::Vector(ty, ptr, true) => {
-                (ty, self.vector_slot(ptr, 0), self.vector_slot(ptr, 1))
-            }
-            Binding::Buffer(ty, base, len, true) => (ty, base, len),
-            Binding::Buffer(..) | Binding::Vector(..) => {
-                return err(p, "read_only", "sorting requires a mutable borrow")
-            }
-            _ => return err(p, "type_mismatch", "sort expects a vector or buffer"),
-        };
-        let symbol = match ty {
-            Ty::StringVector => "vx_sort_strings",
-            Ty::Vector | Ty::Words => "vx_sort_words",
-            Ty::ByteVector | Ty::Bytes => "vx_sort_bytes",
-            _ => unreachable!(),
+    pub(super) fn sort_list(&mut self, binding: Binding, symbol: &str) {
+        let (base, len) = match binding {
+            Binding::Vector(_, ptr, true) => (self.vector_slot(ptr, 0), self.vector_slot(ptr, 1)),
+            Binding::Buffer(_, base, len, true) => (base, len),
+            _ => unreachable!("invalid sort receiver"),
         };
         self.code.push(Call(None, symbol.into(), vec![base, len]));
-        Ok(())
-    }
-
-    pub(super) fn join_text(&mut self, p: Pos, args: Args) -> Res<(Ty, Val)> {
-        let usage = || err(p, "arity", "use joinText(strings, separator)");
-        let Some([(false, strings), (false, sep)]) = args.exact() else {
-            return usage();
-        };
-        let E::Var(id) = strings.node() else {
-            return usage();
-        };
-        let pos = strings.pos();
-        let Binding::Vector(Ty::StringVector, ptr, _) = self.lookup(pos, id)? else {
-            return err(pos, "type_mismatch", "joinText expects a stringVector");
-        };
-        let sep = self.value(sep, Ty::Str)?;
-        Ok(self.new_text("vx_strings_join", vec![ptr, sep]))
     }
 
     // Capacity and length form a checked extent. A full literal machine word

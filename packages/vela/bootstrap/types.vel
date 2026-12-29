@@ -46,12 +46,13 @@ fn nameAllowed(source: u8[], at: u64, size: u64) -> bool {
             || tokenText(source, at, "void"))
     }
     if size == 5 {
-        return !(tokenText(source, at, "while") || tokenText(source, at, "false"))
+        return !(tokenText(source, at, "while") || tokenText(source, at, "false") || tokenText(source, at, "break"))
     }
     if size == 6 {
         return !(tokenText(source, at, "extern") || tokenText(source, at, "struct") || tokenText(source, at, "import")
             || tokenText(source, at, "string") || tokenText(source, at, "return") || tokenText(source, at, "Result"))
     }
+    if size == 8 { return !tokenText(source, at, "continue") }
     return true
 }
 
@@ -65,7 +66,7 @@ struct Reader {
 }
 
 // A type is one word with its kind in the low byte. Besides the kinds below
-// there are 7 for a record, 8 for u64[], 19 for a plain Result, 20 for void
+// there are 7 for a record, 8 for u64[], 23 for f64[], 19 for a plain Result, 20 for void
 // and 21 and 22 for a plain and a scoped callback. Only kinds up to 7 can be
 // the payload of a Result. Bit 8 wraps the type in Result<>, bit 9 says that
 // a dot and a second name follow and bit 10 marks a mut input. The upper half
@@ -125,11 +126,12 @@ fn readType(source: u8[], tokens: u64[], start: u64, marks: u64, mut out: u64[],
             word = word | 512
             index = index + 2
         }
-    } else if kind == 9 || (kind == 1 && tokenMark(source, tokens, index) == '[') {
+    } else if kind == 9 || ((kind == 1 || kind == 3) && tokenMark(source, tokens, index) == '[') {
         // A plain u64 is a number, but u8 exists only as a buffer.
         if tokenMark(source, tokens, index) != '[' { return Reader(index, used, '[') }
         if tokenMark(source, tokens, index + 1) != ']' { return Reader(index + 1, used, ']') }
         if kind == 1 { kind = 8 }
+        if kind == 3 { kind = 23 }
         index = index + 2
     }
     if wrapped {

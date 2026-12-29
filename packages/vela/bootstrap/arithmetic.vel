@@ -1,0 +1,247 @@
+// Emit one integer operation from its physical homes. Op tags 0..12 match
+// ir.rs. 'M' takes a third input for multiply-add, 'C' copies the first.
+// Three literals cost at most 360 bytes. The longest remainder additionally
+// needs four instructions and spill space, all within 512 bytes.
+import alu
+import memory
+import immediates
+
+fn vela_arm_arithmetic(op: u64, kinds: u64, a: u64, b: u64, c: u64, dest: u64, mut out: u8[]) -> u64 {
+    if out.len < 512 || kinds >> 32 != 0 { return ~0 }
+    left = memory.Operand(kinds & 255, a)
+    right = memory.Operand((kinds >> 8) & 255, b)
+    extra = memory.Operand((kinds >> 16) & 255, c)
+    data = memory.Operand(kinds >> 24, dest)
+    if !memory.validOperand(left) || !memory.validOperand(right) || !memory.validOperand(extra) { return ~0 }
+    if !memory.validOperand(data) || data.kind == '#' { return ~0 }
+    d = memory.destination(data)
+    at = 0
+    if op == 'M' {
+        at = multiplyAdd(mut out, d, left, right, extra)
+    } else if op == 'C' {
+        src = memory.loadRegister(mut out, 0, left, d)
+        at = src.end
+        if d != src.id {
+            at = memory.put(mut out, at, "    mov ")
+            at = pair(mut out, at, d, src.id)
+            at = memory.put(mut out, at, "\n")
+        }
+    } else {
+        if op > 12 || (op == 4 && right.kind == '#' && b == 0) { return ~0 }
+        if left.kind == '#' && (op == 0 || op == 2 || op >= 10) {
+            left = right
+            right = memory.Operand('#', a)
+        }
+        at = integer(mut out, d, op, left, right)
+    }
+    return memory.writeBack(mut out, at, data)
+}
+
+fn next(mut out: u8[], start: u64, reg: u64) -> u64 {
+    at = memory.put(mut out, start, ", ")
+    return memory.operand(mut out, at, 'x', reg)
+}
+
+fn pair(mut out: u8[], start: u64, d: u64, x: u64) -> u64 {
+    at = memory.operand(mut out, start, 'x', d)
+    return next(mut out, at, x)
+}
+
+// Logical immediates can occupy the full word. All other fields fit the
+// smaller decimal writer used for registers and literal fragments.
+fn number(mut out: u8[], start: u64, value: u64) -> u64 {
+    if value <= 65535 { return memory.operand(mut out, start, '#', value) }
+    at = memory.put(mut out, start, "#")
+    n = value
+    while n != 0 {
+        q = n / 10
+        out[at] = '0' + n - q * 10
+        at = at + 1
+        n = q
+    }
+    lo = start + 1
+    hi = at - 1
+    while lo < hi {
+        tmp = out[lo]
+        out[lo] = out[hi]
+        out[hi] = tmp
+        lo = lo + 1
+        hi = hi - 1
+    }
+    return at
+}
+
+fn mnemonic(mut out: u8[], at: u64, op: u64) -> u64 {
+    if op == 0 { return memory.put(mut out, at, "    add ") }
+    if op == 1 { return memory.put(mut out, at, "    sub ") }
+    if op == 2 { return memory.put(mut out, at, "    mul ") }
+    if op == 3 { return memory.put(mut out, at, "    udiv ") }
+    if op == 5 { return memory.put(mut out, at, "    sdiv ") }
+    if op == 7 { return memory.put(mut out, at, "    lsl ") }
+    if op == 8 { return memory.put(mut out, at, "    lsr ") }
+    if op == 9 { return memory.put(mut out, at, "    asr ") }
+    if op == 10 { return memory.put(mut out, at, "    and ") }
+    if op == 11 { return memory.put(mut out, at, "    orr ") }
+    return memory.put(mut out, at, "    eor ")
+}
+
+fn integer(mut out: u8[], d: u64, op: u64, a: memory.Operand, b: memory.Operand) -> u64 {
+    if op == 1 && a.kind == '#' && a.value == 0 {
+        y = memory.loadRegister(mut out, 0, b, 1)
+        at = memory.put(mut out, y.end, "    neg ")
+        at = pair(mut out, at, d, y.id)
+        return memory.put(mut out, at, "\n")
+    }
+    x = memory.loadRegister(mut out, 0, a, 0)
+    if b.kind == '#' {
+        plan = alu.immediate(op, b.value)
+        if plan.kind != 0 { return immediate(mut out, x.end, d, x.id, op, plan) }
+    }
+    y = memory.loadRegister(mut out, x.end, b, 1)
+    if op == 4 { return remainder(mut out, y.end, d, x.id, y.id, b) }
+    if op == 6 {
+        at = memory.put(mut out, y.end, "    sdiv x2, ")
+        at = pair(mut out, at, x.id, y.id)
+        at = memory.put(mut out, at, "\n    msub ")
+        at = pair(mut out, at, d, 2)
+        at = next(mut out, at, y.id)
+        at = next(mut out, at, x.id)
+        return memory.put(mut out, at, "\n")
+    }
+    at = mnemonic(mut out, y.end, op)
+    at = pair(mut out, at, d, x.id)
+    at = next(mut out, at, y.id)
+    return memory.put(mut out, at, "\n")
+}
+
+fn immediate(mut out: u8[], start: u64, d: u64, x: u64, op: u64, plan: alu.Form) -> u64 {
+    kind = plan.kind
+    if kind == 11 { return signedPower(mut out, start, d, x, op, plan) }
+    if kind == 4 {
+        at = memory.put(mut out, start, "    mov ")
+        at = memory.operand(mut out, at, 'x', d)
+        return memory.put(mut out, at, ", #0\n")
+    }
+    code = op
+    if kind == 5 { code = 10 }
+    if kind == 6 { code = 8 }
+    if kind == 7 { code = 7 }
+    if kind == 8 { code = 0 }
+    if kind == 9 {
+        at = memory.put(mut out, start, "    mvn ")
+        at = pair(mut out, at, d, x)
+        return memory.put(mut out, at, "\n")
+    }
+    at = mnemonic(mut out, start, code)
+    at = pair(mut out, at, d, x)
+    if kind == 8 {
+        at = next(mut out, at, x)
+        at = memory.put(mut out, at, ", lsl ")
+    } else {
+        at = memory.put(mut out, at, ", ")
+    }
+    at = number(mut out, at, plan.operand)
+    if kind == 2 { at = memory.put(mut out, at, ", lsl #12") }
+    return memory.put(mut out, at, "\n")
+}
+
+// Round negative dividends toward zero, including i64::MIN.
+fn signedPower(mut out: u8[], start: u64, d: u64, x: u64, op: u64, plan: alu.Form) -> u64 {
+    at = start
+    if plan.bias != 0 {
+        at = memory.put(mut out, at, "    cmp ")
+        at = memory.operand(mut out, at, 'x', x)
+        at = memory.put(mut out, at, ", #0\n    add x2, ")
+        at = memory.operand(mut out, at, 'x', x)
+        at = memory.put(mut out, at, ", ")
+        at = number(mut out, at, plan.bias)
+        at = memory.put(mut out, at, "\n    csel x2, ")
+        at = memory.operand(mut out, at, 'x', x)
+        at = memory.put(mut out, at, ", x2, ge\n")
+    } else {
+        at = memory.put(mut out, at, "    asr x2, ")
+        at = memory.operand(mut out, at, 'x', x)
+        at = memory.put(mut out, at, ", #63\n    add x2, ")
+        at = memory.operand(mut out, at, 'x', x)
+        at = memory.put(mut out, at, ", x2, lsr ")
+        at = number(mut out, at, 64 - plan.operand)
+        at = memory.put(mut out, at, "\n")
+    }
+    q = d
+    if op == 6 { q = 2 }
+    at = memory.put(mut out, at, "    asr ")
+    at = pair(mut out, at, q, 2)
+    at = memory.put(mut out, at, ", ")
+    at = number(mut out, at, plan.operand)
+    if op == 6 {
+        at = memory.put(mut out, at, "\n    sub ")
+        at = pair(mut out, at, d, x)
+        at = memory.put(mut out, at, ", x2, lsl ")
+        at = number(mut out, at, plan.operand)
+    }
+    return memory.put(mut out, at, "\n")
+}
+
+// The high product with floor((2^64-1)/y) can underestimate x/y by
+// at most one. A final subtraction and selection correct that case.
+fn remainder(mut out: u8[], start: u64, d: u64, x: u64, y: u64, divisor: memory.Operand) -> u64 {
+    at = start
+    if divisor.kind == '#' {
+        at = immediates.literalAt(mut out, at, 3, ~0 / divisor.value)
+    } else {
+        at = memory.put(mut out, at, "    movn x2, #0\n    udiv x3, x2, ")
+        at = memory.operand(mut out, at, 'x', y)
+        at = memory.put(mut out, at, "\n")
+    }
+    at = memory.put(mut out, at, "    umulh x4, ")
+    at = memory.operand(mut out, at, 'x', x)
+    at = memory.put(mut out, at, ", x3\n    msub x5, x4, ")
+    at = pair(mut out, at, y, x)
+    at = memory.put(mut out, at, "\n    subs x6, x5, ")
+    at = memory.operand(mut out, at, 'x', y)
+    at = memory.put(mut out, at, "\n    csel ")
+    at = memory.operand(mut out, at, 'x', d)
+    return memory.put(mut out, at, ", x6, x5, hs\n")
+}
+
+fn multiplyAdd(mut out: u8[], d: u64, a: memory.Operand, b: memory.Operand, c: memory.Operand) -> u64 {
+    input = a
+    scale = b
+    if a.kind == '#' && b.kind != '#' {
+        input = b
+        scale = a
+    }
+    k = scale.value
+    if input.kind != '#' && scale.kind == '#' && k != 0 && (k & (k - 1)) == 0 {
+        x = memory.loadRegister(mut out, 0, input, 0)
+        shift = alu.trailingZeros(k)
+        if c.kind == '#' && c.value <= 4095 {
+            at = memory.put(mut out, x.end, "    lsl ")
+            at = pair(mut out, at, d, x.id)
+            at = memory.put(mut out, at, ", ")
+            at = number(mut out, at, shift)
+            if c.value != 0 {
+                at = memory.put(mut out, at, "\n    add ")
+                at = pair(mut out, at, d, d)
+                at = memory.put(mut out, at, ", ")
+                at = number(mut out, at, c.value)
+            }
+            return memory.put(mut out, at, "\n")
+        }
+        z = memory.loadRegister(mut out, x.end, c, 2)
+        at = memory.put(mut out, z.end, "    add ")
+        at = pair(mut out, at, d, z.id)
+        at = next(mut out, at, x.id)
+        at = memory.put(mut out, at, ", lsl ")
+        at = number(mut out, at, shift)
+        return memory.put(mut out, at, "\n")
+    }
+    x = memory.loadRegister(mut out, 0, a, 0)
+    y = memory.loadRegister(mut out, x.end, b, 1)
+    z = memory.loadRegister(mut out, y.end, c, 2)
+    at = memory.put(mut out, z.end, "    madd ")
+    at = pair(mut out, at, d, x.id)
+    at = next(mut out, at, y.id)
+    at = next(mut out, at, z.id)
+    return memory.put(mut out, at, "\n")
+}

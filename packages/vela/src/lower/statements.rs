@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "construction.rs"]
+mod construction;
+
 #[cfg(vela_bootstrap)]
 #[path = "flow_stage.rs"]
 mod flow_stage;
@@ -7,15 +10,48 @@ mod flow_stage;
 // Seed fallback with the same classification as bootstrap/flow.vel.
 #[cfg(not(vela_bootstrap))]
 mod flow_stage {
+    use super::*;
+
+    pub(super) fn target(s: Stmt<'_>, vars: &Scope) -> u8 {
+        use Binding::*;
+        match s.node() {
+            S::Move(target, source) => {
+                if vars.contains_key(target) { b'r' }
+                else if !vars.can_move(source) { b'o' }
+                else { b'M' }
+            }
+            S::Assign(name, _) => match vars.get(name) {
+                None => b'N',
+                Some(Scalar(Ty::Checked(_), _, true)) => b'C',
+                Some(Scalar(_, _, true)) => b'S',
+                Some(Element(Ty::Words, _, _, true)) => b'W',
+                Some(Element(Ty::Floats, _, _, true)) => b'F',
+                Some(Element(_, _, _, true)) => b'B',
+                Some(Moved) => b'M',
+                Some(Loaned) => b'L',
+                Some(_) => b'R',
+            },
+            S::SetIndex(name, ..) => match vars.get(name).expect("indexed target") {
+                Buffer(.., false) => b'b',
+                Buffer(Ty::Words, ..) => b'W',
+                Buffer(Ty::Floats, ..) => b'F',
+                Buffer(..) => b'B',
+                Vector(.., false) => b'v',
+                Vector(Ty::StringVector, ..) => b'S',
+                Vector(Ty::ByteVector, ..) => b'U',
+                Vector(..) => b'V',
+                Dict(_, false) | WordMap(_, false) => b'd',
+                Dict(..) => b'D',
+                WordMap(..) => b'H',
+                Scalar(Ty::Blob, ..) => b'i',
+                _ => b'x',
+            },
+            _ => unreachable!("invalid statement target"),
+        }
+    }
+
     pub(super) fn flow(mode: u8, a: u64, b: u64) -> u8 {
         match (mode, a, b) {
-            (b'A', 0, _) => b'N',
-            (b'A', 1, _) => b'S',
-            (b'A', 2, _) => b'W',
-            (b'A', 3, _) => b'B',
-            (b'A', 4, _) => b'M',
-            (b'A', 5, _) => b'L',
-            (b'A', _, _) => b'R',
             (b'E', 0, _) => b'b',
             (b'E', 1, 0) => b'c',
             (b'E', 1, _) => b'r',
@@ -30,23 +66,22 @@ mod flow_stage {
 use flow_stage as stage;
 
 impl Ctx<'_> {
-    pub(super) fn array(
+    #[cfg(not(vela_bootstrap))]
+    fn field_destination(&self, p: Pos, name: &str, field: &str) -> Res<(Ty, R)> {
+        let (ty, dst, write) = self.field(p, name, field)?;
+        if !write {
+            return err(p, "read_only", "struct parameters are read-only, assign a local copy first");
+        }
+        Ok((ty, dst))
+    }
+
+    fn array(
         &mut self,
-        p: Pos,
         name: &str,
         n: usize,
         values: Option<Args<'_>>,
     ) -> Res<()> {
-        if self.vars.contains_key(name) {
-            return err(p, "buffer_rebind", "use a fresh name for a new buffer");
-        }
-        if n > 16384 - self.storage {
-            return err(
-                p,
-                "buffer_limit",
-                "local byte storage exceeds 16384 bytes per function",
-            );
-        }
+        debug_assert!(n <= 16384 - self.storage);
         let r = self.reg();
         let base = Reg(r);
         self.code.push(Address(r, self.storage));
@@ -60,7 +95,6 @@ impl Ctx<'_> {
         } else if n > 0 {
             self.code.push(Zero(base, n))
         }
-        self.owners.insert(name.to_string());
         self.vars.insert(
             name.to_string(),
             Binding::Buffer(Ty::Bytes, base, Imm(n as u64), true),
@@ -72,143 +106,42 @@ impl Ctx<'_> {
         let p = s.pos();
         match s.node() {
             S::SetField(name, field, e) => {
-                let (ty, dst, write) = self.field(p, name, field)?;
-                if !write {
-                    return err(
-                        p,
-                        "read_only",
-                        "struct parameters are read-only, assign a local copy first",
-                    );
-                }
+                let (ty, dst) = self.field_destination(p, name, field)?;
                 let fresh = self.regs;
                 let v = self.value(e, ty.clone())?;
                 self.bind_value(&ty, dst, v, false, fresh);
             }
             S::Move(target, source) => {
                 let owner = self.lookup(p, source)?;
-                if self.vars.contains_key(target) {
-                    return err(p, "buffer_rebind", "use a fresh name for the new owner");
-                }
-                if !self.owners.remove(source) {
-                    return err(
-                        p,
-                        "move_scope",
-                        "move requires a buffer owned by this block",
-                    );
+                match stage::target(s, &self.vars) {
+                    b'M' => {}
+                    b'r' => return err(p, "buffer_rebind", "use a fresh name for the new owner"),
+                    b'o' => return err(p, "move_scope", "move requires a buffer owned by this block"),
+                    _ => unreachable!("invalid Vela move plan"),
                 }
                 self.vars.insert(source.to_string(), Moved);
                 self.vars.insert(target.to_string(), owner);
-                self.owners.insert(target.to_string());
             }
             S::Assign(name, e) => {
-                let node = e.node();
-                if let E::Array(items) = node {
-                    self.array(p, name, items.len(), Some(items))?;
+                if matches!(e.node(), E::Array(_) | E::Call(..)) && self.construct(s, name, e)? {
                     return Ok(false);
                 }
-                if let E::Call(f, args) = node {
-                    if matches!(f, "net.socket" | "net.reactor") {
-                        if !args.is_empty() {
-                            return err(e.pos(), "arity", format!("{f} takes no arguments"));
-                        }
-                        if self.vars.contains_key(name) {
-                            return err(p, "buffer_rebind", format!("use a fresh name for {f}()"));
-                        }
-                        if f == "net.socket" {
-                            let ptr = self.native("vx_net_new", vec![]);
-                            self.vars.insert(name.to_string(), Socket(ptr, true));
-                            self.drops.push(DropAction::Socket(ptr));
-                        } else {
-                            let ptr = self.native("vx_net_reactor", vec![]);
-                            self.vars.insert(name.to_string(), Reactor(ptr, true));
-                            self.drops.push(DropAction::Reactor(ptr));
-                        }
-                        self.owners.insert(name.to_string());
-                        return Ok(false);
-                    }
-                    if matches!(f, "vectors" | "byteVectors") {
-                        self.new_rows(p, name, f, args)?;
-                        return Ok(false);
-                    }
-                    if matches!(f, "vector" | "byteVector" | "stringVector") {
-                        self.new_vector(p, name, f, args)?;
-                        return Ok(false);
-                    }
-                    if matches!(f, "dict" | "wordMap") {
-                        if self.vars.contains_key(name) {
-                            return err(p, "buffer_rebind", "use a fresh name for a dictionary");
-                        }
-                        let capacity = if args.is_empty() {
-                            Imm(0)
-                        } else if let Some([(false, count)]) = args.exact() {
-                            self.value(count, Ty::U64)?
-                        } else {
-                            return err(
-                                e.pos(),
-                                "arity",
-                                format!("{f} accepts an optional initial capacity"),
-                            );
-                        };
-                        if f == "wordMap" {
-                            let ptr = self.native("vx_word_new", vec![capacity]);
-                            self.vars.insert(name.to_string(), WordMap(ptr, true));
-                            self.drops.push(DropAction::WordMap(ptr));
-                        } else {
-                            let ptr = if capacity == Imm(0) {
-                                self.native("vx_dict_new", vec![])
-                            } else {
-                                self.native("vx_dict_reserved", vec![capacity])
-                            };
-                            self.vars.insert(name.to_string(), Dict(ptr, true));
-                            self.drops.push(DropAction::Dict(ptr));
-                        }
-                        self.owners.insert(name.to_string());
-                        return Ok(false);
-                    }
-                    if self.produces_buffer(f) {
-                        self.bind_buffer(p, name, e, f, args)?;
-                        return Ok(false);
-                    }
-                    if f == "bytes" {
-                        if let Some([(false, length)]) = args.exact() {
-                            if let E::Num(n) = length.node() {
-                                self.array(p, name, n as usize, None)?;
-                                return Ok(false);
-                            }
-                        }
-                        return err(
-                            e.pos(),
-                            "buffer_length",
-                            "bytes requires one constant length, e.g. bytes(256)",
-                        );
-                    }
-                }
                 let fresh = self.regs;
-                let (ty, v) = match self.vars.get(name).cloned() {
-                    Some(Scalar(t @ Ty::Checked(_), _, true)) => {
-                        let value = self.value(e, t.clone())?;
-                        (t, value)
-                    }
+                let plan = stage::target(s, &self.vars);
+                let current = self.vars.get(name).cloned();
+                // Even a forbidden reassignment checks its right side first.
+                let (ty, v) = match (plan, &current) {
+                    (b'C', Some(Scalar(t, ..))) => (t.clone(), self.value(e, t.clone())?),
                     _ => self.expr(e)?,
                 };
-                let current = self.vars.get(name).cloned();
-                let kind = match &current {
-                    None => 0,
-                    Some(Scalar(_, _, true)) => 1,
-                    Some(Element(Ty::Words, _, _, true)) => 2,
-                    Some(Element(_, _, _, true)) => 3,
-                    Some(Moved) => 4,
-                    Some(Loaned) => 5,
-                    Some(_) => 6,
-                };
-                match (stage::flow(b'A', kind, 0), current) {
-                    (b'S', Some(Scalar(t, r, _))) => {
+                match (plan, current) {
+                    (b'S' | b'C', Some(Scalar(t, r, _))) => {
                         expect(p, t.clone(), ty)?;
                         self.note_text(p, name, r, v);
                         self.bind_value(&t, r, v, false, fresh)
                     }
-                    (b'W', Some(Element(_, base, i, _))) => {
-                        expect(p, Ty::U64, ty)?;
+                    (b'W' | b'F', Some(Element(_, base, i, _))) => {
+                        expect(p, if plan == b'F' { Ty::F64 } else { Ty::U64 }, ty)?;
                         self.code.push(StoreWord(base, i, v));
                     }
                     (b'B', Some(Element(_, base, i, _))) => {
@@ -237,65 +170,61 @@ impl Ctx<'_> {
                 }
             }
             S::SetIndex(name, index, e) => {
-                match self.lookup(p, name)? {
-                    Vector(ty, ptr, write) => {
-                        if !write {
-                            return err(p, "read_only", "vector mutation requires mut");
-                        }
+                let binding = self.lookup(p, name)?;
+                let plan = stage::target(s, &self.vars);
+                match (plan, binding) {
+                    (b'S' | b'U' | b'V', Vector(_, ptr, _)) => {
                         let i = self.value(index, Ty::U64)?;
-                        if ty == Ty::StringVector {
-                            let value = self.value(e, Ty::Str)?;
-                            let base = self.vector_data(index.pos(), ptr, i)?;
+                        let value = self.value(e, if plan == b'S' { Ty::Str } else { Ty::U64 })?;
+                        // Evaluating either expression can resize this vector.
+                        let base = self.vector_data(index.pos(), ptr, i)?;
+                        if plan == b'S' {
                             self.keep(value);
                             let old = self.reg();
                             self.code.push(LoadWord(old, base, i));
                             self.code.push(StoreWord(base, i, value));
                             self.release(Reg(old));
-                            return Ok(false);
-                        }
-                        let v = self.value(e, Ty::U64)?;
-                        // Evaluating either expression can resize this vector.
-                        let base = self.vector_data(index.pos(), ptr, i)?;
-                        if ty == Ty::ByteVector {
-                            self.guard(e.pos(), Gt, v, Imm(255), "byte exceeds 255")?;
-                            self.code.push(Store(base, i, v));
+                        } else if plan == b'U' {
+                            self.guard(e.pos(), Gt, value, Imm(255), "byte exceeds 255")?;
+                            self.code.push(Store(base, i, value));
                         } else {
-                            self.code.push(StoreWord(base, i, v));
+                            self.code.push(StoreWord(base, i, value));
                         }
-                        return Ok(false);
                     }
-                    WordMap(ptr, true) => {
-                        let key = self.value(index, Ty::U64)?;
+                    (b'H', WordMap(ptr, _)) | (b'D', Dict(ptr, _)) => {
+                        let (key_type, call) = if plan == b'H' {
+                            (Ty::U64, "vx_word_set")
+                        } else {
+                            (Ty::Str, "vx_dict_set")
+                        };
+                        let key = self.value(index, key_type)?;
                         let v = self.value(e, Ty::U64)?;
-                        self.code
-                            .push(Call(None, "vx_word_set".into(), vec![ptr, key, v]));
-                        return Ok(false);
+                        self.code.push(Call(None, call.into(), vec![ptr, key, v]));
                     }
-                    Dict(ptr, true) => {
-                        let key = self.value(index, Ty::Str)?;
-                        let v = self.value(e, Ty::U64)?;
-                        self.code
-                            .push(Call(None, "vx_dict_set".into(), vec![ptr, key, v]));
-                        return Ok(false);
-                    }
-                    WordMap(_, false) | Dict(_, false) => {
-                        return err(p, "read_only", "dictionary mutation requires mut")
-                    }
-                    Buffer(Ty::Words, base, len, true) => {
+                    (b'W' | b'F', Buffer(_, base, len, _)) => {
                         let i = self.value(index, Ty::U64)?;
                         self.guard(index.pos(), Ge, i, len, "array index out of bounds")?;
-                        let v = self.value(e, Ty::U64)?;
+                        let v = self.value(e, if plan == b'F' { Ty::F64 } else { Ty::U64 })?;
                         self.code.push(StoreWord(base, i, v));
-                        return Ok(false);
                     }
-                    _ => {}
+                    (b'B', Buffer(_, base, len, _)) => {
+                        let i = self.value(index, Ty::U64)?;
+                        self.guard(index.pos(), Ge, i, len, "byte index out of bounds")?;
+                        let v = self.value(e, Ty::U64)?;
+                        self.guard(e.pos(), Gt, v, Imm(255), "byte exceeds 255")?;
+                        self.code.push(Store(base, i, v));
+                    }
+                    (b'd', _) => return err(p, "read_only", "dictionary mutation requires mut"),
+                    (b'v', _) => return err(p, "read_only", "vector mutation requires mut"),
+                    (b'b', _) => return err(
+                        p, "read_only", format!("'{name}' is read-only here, a write requires mut"),
+                    ),
+                    (b'i', _) => return err(
+                        p, "read_only", "a Blob is immutable, use thaw to make a writable copy",
+                    ),
+                    (b'x', _) => return err(p, "not_buffer", format!("'{name}' must be a u8[]")),
+                    _ => unreachable!("invalid Vela indexed write"),
                 }
-                let (base, len) = self.buffer(p, name, true)?;
-                let i = self.value(index, Ty::U64)?;
-                self.guard(index.pos(), Ge, i, len, "byte index out of bounds")?;
-                let v = self.value(e, Ty::U64)?;
-                self.guard(e.pos(), Gt, v, Imm(255), "byte exceeds 255")?;
-                self.code.push(Store(base, i, v));
             }
             S::Eval(e) => match e.node() {
                 E::Call(name, _) if stage::flow(b'E', !self.produces_buffer(name) as u64, 0) == b'b' => {
@@ -316,14 +245,22 @@ impl Ctx<'_> {
                 }
                 _ => return err(p, "unused", "expected an assignment or function call"),
             },
+            #[cfg(vela_bootstrap)]
+            S::Return(_) | S::ReturnMove(_) => {
+                self.typed_return(s)?;
+                return Ok(true);
+            }
+            #[cfg(not(vela_bootstrap))]
             S::ReturnMove(name) => {
                 self.return_buffer(p, None, Some(name))?;
                 return Ok(true);
             }
-            S::Return(e) if stage::flow(b'R', matches!(self.ret, Ty::Bytes | Ty::Words) as u64, 0) == b'B' => {
+            #[cfg(not(vela_bootstrap))]
+            S::Return(e) if stage::flow(b'R', matches!(self.ret, Ty::Bytes | Ty::Words | Ty::Floats) as u64, 0) == b'B' => {
                 self.return_buffer(p, e, None)?;
                 return Ok(true);
             }
+            #[cfg(not(vela_bootstrap))]
             S::Return(e) => {
                 let mut words = vec![];
                 if let Some(e) = e {
@@ -377,6 +314,8 @@ impl Ctx<'_> {
                 return Ok(a && b);
             }
             S::Match(subject, arms) => return self.match_enum(p, subject, arms),
+            S::Break => return self.jump(p, true),
+            S::Continue => return self.jump(p, false),
             S::Constant(name, text) => {
                 let r = self.reg();
                 self.code.push(Literal(r, text.to_string()));
@@ -389,7 +328,11 @@ impl Ctx<'_> {
                 self.enter_loop(p, None);
                 self.code.push(Mark(top));
                 self.branch_false(e, end)?;
-                if !self.block(body)? {
+                // continue tests the condition again.
+                self.enter_exit(Some((end, top)));
+                let exits = self.block(body);
+                self.leave_exit();
+                if !exits? {
                     self.code.push(Jump(top))
                 }
                 self.code.push(Mark(end));
@@ -402,81 +345,7 @@ impl Ctx<'_> {
                 self.finish(0);
                 self.loop_body(p, name, start, stop, None, body)?;
             }
-            S::Each(name, write, source, body) => {
-                let original = self.lookup(p, source)?;
-                if let Vector(ty, ptr, writable) = original {
-                    if write && !writable {
-                        return err(p, "read_only", "vector mutation requires mut");
-                    }
-                    // No resizing through the original name while an element is live.
-                    let loan = if write {
-                        Loaned
-                    } else {
-                        Vector(ty.clone(), ptr, false)
-                    };
-                    let old = self.vars.insert(source.to_string(), loan).unwrap();
-                    let kind = if ty == Ty::StringVector {
-                        if write {
-                            return err(p, "read_only", "replace a string by index outside iteration");
-                        }
-                        Ty::Str
-                    } else if ty == Ty::Vector {
-                        Ty::Words
-                    } else {
-                        Ty::Bytes
-                    };
-                    let base = self.vector_slot(ptr, 0);
-                    let len = self.vector_slot(ptr, 1);
-                    self.loop_body(p, name, Imm(0), len, Some((kind, base, write)), body)?;
-                    self.vars.insert(source.to_string(), old);
-                    return Ok(false);
-                }
-                let immutable = matches!(original, Scalar(Ty::Str | Ty::Blob, ..));
-                let kind = if matches!(original, Buffer(Ty::Words, ..)) {
-                    Ty::Words
-                } else {
-                    Ty::Bytes
-                };
-                if immutable && write {
-                    return err(p, "read_only", "strings and Blobs are immutable");
-                }
-                let (base, len) = self.read_bytes(p, source)?;
-                if write {
-                    self.buffer(p, source, true)?;
-                }
-                if immutable {
-                    let old = self
-                        .vars
-                        .insert(
-                            source.to_string(),
-                            Scalar(
-                                if matches!(original, Scalar(Ty::Blob, ..)) { Ty::Blob } else { Ty::Str },
-                                match base {
-                                    Reg(r) => r,
-                                    _ => unreachable!(),
-                                },
-                                false,
-                            ),
-                        )
-                        .unwrap();
-                    self.loop_body(p, name, Imm(0), len, Some((Ty::Bytes, base, false)), body)?;
-                    self.vars.insert(source.to_string(), old);
-                    return Ok(false);
-                }
-                let old = self
-                    .vars
-                    .insert(
-                        source.to_string(),
-                        if write {
-                            Loaned
-                        } else {
-                            Buffer(kind.clone(), base, len, false)
-                        },
-                    )
-                    .unwrap();
-                self.loop_body(p, name, Imm(0), len, Some((kind, base, write)), body)?;
-                self.vars.insert(source.to_string(), old);
-            }
+            S::Each(name, write, source, body) => self.each(p, name, write, source, body)?,
         }
         Ok(false)
     }

@@ -2,6 +2,10 @@
 // describes the names in scope as words and keeps the text of diagnostics.
 use super::*;
 
+#[path = "expr_catalog.rs"]
+mod catalog;
+pub(super) use catalog::Catalog;
+
 // What Vela found in one expression.
 pub(super) enum Outcome {
     Type(Ty),
@@ -35,6 +39,14 @@ extern "C" {
         names_len: usize,
         scope: *const u64,
         scope_len: usize,
+        fields: *const u64,
+        fields_len: usize,
+        labels: *const u8,
+        labels_len: usize,
+        calls: *const u64,
+        calls_len: usize,
+        side: *const u8,
+        side_len: usize,
         id: u64,
         want: u64,
         propagates: u64,
@@ -45,7 +57,7 @@ extern "C" {
 
 const RESULT: u64 = 1 << 8;
 const CONSTANT: u64 = 1 << 9;
-const ENTRY: usize = 4;
+const ENTRY: usize = 5;
 
 // The words of a Scope, laid out as exprLookup in bootstrap/exprtypes.vel
 // reads them. A hash table comes first, then one entry per live name in order
@@ -54,9 +66,7 @@ const ENTRY: usize = 4;
 pub(super) struct Names {
     text: String,
     scope: Vec<u64>,
-    // Structs and enums, and the type word of each.
-    declared: Vec<Ty>,
-    numbered: HashMap<String, u64>,
+    pub(super) catalog: std::rc::Rc<Catalog>,
 }
 
 // Keep in step with exprLookup. The result has 32 bits.
@@ -67,15 +77,54 @@ fn hash(name: &str) -> u64 {
     (hash ^ hash >> 32) & u64::from(u32::MAX)
 }
 
+// The low byte identifies the storage for ownership and statement checks.
+// The expression type alone cannot distinguish a byte from a word store.
+pub(super) fn access(binding: &Binding) -> (u64, u64) {
+    use Binding::*;
+    let (kind, writable) = match *binding {
+        Buffer(.., w) => (b'B', w),
+        Vector(Ty::StringVector, _, w) => (b'S', w),
+        Vector(.., w) => (b'V', w),
+        Rows(.., w) => (b'R', w),
+        Dict(_, w) => (b'D', w),
+        WordMap(_, w) => (b'H', w),
+        Socket(_, w) => (b'N', w),
+        Reactor(_, w) => (b'A', w),
+        Scalar(Ty::Str | Ty::Blob, _, w) => (b'T', w),
+        Scalar(_, _, w) => (b'X', w),
+        Element(.., w) => (b'E', w),
+        Moved | Loaned | Unknown => (b'?', false),
+    };
+    (kind.into(), writable.into())
+}
+
+// Fifth scope word: storage, write access, byte width and declaring block.
+// A temporary loop loan never changes a name's declaration depth.
+pub(super) fn place(binding: &Binding, depth: usize) -> u64 {
+    let (kind, writable) = access(binding);
+    let byte = matches!(
+        binding,
+        Binding::Buffer(Ty::Bytes, ..)
+            | Binding::Vector(Ty::ByteVector, ..)
+            | Binding::Rows(Ty::ByteVectors, ..)
+            | Binding::Element(Ty::Bytes, ..)
+    );
+    kind | writable << 8 | u64::from(byte) << 9 | (depth as u64) << 32
+}
+
 impl Names {
-    pub(super) fn bind(&mut self, name: &str, binding: &Binding) {
+    pub(super) fn words(&self) -> (&[u8], &[u64]) {
+        (self.text.as_bytes(), &self.scope)
+    }
+
+    pub(super) fn bind(&mut self, name: &str, binding: &Binding, depth: usize) {
         let [kind, length] = self.describe(binding);
         if self.len() == self.buckets() {
             self.grow();
         }
         let reference = Tree::span(self.text.len(), name.len());
         self.text.push_str(name);
-        self.scope.extend([reference, kind, length, hash(name) << 32]);
+        self.scope.extend([reference, kind, length, hash(name) << 32, place(binding, depth)]);
         self.link(self.scope.len() - ENTRY);
     }
 
@@ -84,6 +133,8 @@ impl Names {
         let bound = self.describe(binding);
         let at = self.find(name).expect("name in scope");
         self.scope[at + 1..at + 3].copy_from_slice(&bound);
+        let depth = (self.scope[at + 4] >> 32) as usize;
+        self.scope[at + 4] = place(binding, depth);
     }
 
     pub(super) fn len(&self) -> usize {
@@ -113,10 +164,10 @@ impl Names {
     }
 
     // Error recovery takes back the latest change to a name.
-    pub(super) fn restore(&mut self, name: &str, binding: Option<&Binding>) {
-        match binding {
-            Some(binding) if self.find(name).is_some() => self.rebind(name, binding),
-            Some(binding) => self.bind(name, binding),
+    pub(super) fn restore(&mut self, name: &str, slot: Option<&(usize, Binding)>) {
+        match slot {
+            Some((_, binding)) if self.find(name).is_some() => self.rebind(name, binding),
+            Some((level, binding)) => self.bind(name, binding, *level),
             None => {
                 debug_assert_eq!(self.newest(1).next(), Some(name));
                 self.truncate(self.len() - 1);
@@ -170,17 +221,20 @@ impl Names {
 
     fn describe(&mut self, binding: &Binding) -> [u64; 2] {
         let (kind, length) = match binding {
-            Binding::Scalar(Ty::Callback(..) | Ty::Scoped(..), ..) => (b'C'.into(), 0),
+            Binding::Scalar(ty @ (Ty::Callback(..) | Ty::Scoped(..)), ..) => {
+                (b'C'.into(), self.catalog.handler(ty))
+            }
             Binding::Scalar(ty, ..) => (self.word(ty), 0),
             // Reading an element loads a byte or a word.
+            Binding::Element(Ty::Floats, ..) => (b'f'.into(), 0),
             Binding::Element(..) => (b'u'.into(), 0),
             // A local array has a constant length, which can be a zero divisor.
+            Binding::Buffer(Ty::Floats, ..) => (b'g'.into(), 0),
             Binding::Buffer(_, _, Imm(n), _) => (u64::from(b'a') | CONSTANT, *n),
-            Binding::Buffer(..)
-            | Binding::Dict(..)
-            | Binding::WordMap(..)
-            | Binding::Vector(..)
-            | Binding::Rows(..) => (b'a'.into(), 0),
+            Binding::Dict(..) => (b'd'.into(), 0),
+            Binding::Vector(Ty::StringVector, ..) => (b't'.into(), 0),
+            Binding::Rows(..) => (b'r'.into(), 0),
+            Binding::Buffer(..) | Binding::WordMap(..) | Binding::Vector(..) => (b'a'.into(), 0),
             Binding::Socket(..) | Binding::Reactor(..) => (b'S'.into(), 0),
             Binding::Moved => (b'm'.into(), 0),
             Binding::Loaned => (b'l'.into(), 0),
@@ -189,49 +243,8 @@ impl Names {
         [kind, length]
     }
 
-    // Zero for a type that no expression in the subset can have.
-    pub(super) fn word(&mut self, ty: &Ty) -> u64 {
-        let tag = match ty {
-            Ty::U64 => b'u',
-            Ty::I64 => b'i',
-            Ty::F64 => b'f',
-            Ty::Bool => b'b',
-            Ty::Str => b's',
-            Ty::Blob => b'B',
-            // The two cannot share a name.
-            Ty::Struct(name) | Ty::Enum(name) => {
-                if let Some(&word) = self.numbered.get(name) {
-                    return word;
-                }
-                let tag = if matches!(ty, Ty::Enum(_)) { b'e' } else { b'#' };
-                let word = u64::from(tag) | (self.declared.len() as u64) << 32;
-                self.declared.push(ty.clone());
-                self.numbered.insert(name.clone(), word);
-                return word;
-            }
-            Ty::Result => return RESULT | u64::from(b's'),
-            Ty::Checked(value) => return RESULT | self.word(value),
-            _ => return 0,
-        };
-        tag.into()
-    }
-
-    fn ty(&self, word: u64) -> Ty {
-        let value = match word as u8 {
-            b'u' => Ty::U64,
-            b'i' => Ty::I64,
-            b'f' => Ty::F64,
-            b'b' => Ty::Bool,
-            b's' => Ty::Str,
-            b'B' => Ty::Blob,
-            b'#' | b'e' => self.declared[(word >> 32) as usize].clone(),
-            _ => unreachable!("invalid Vela expression type"),
-        };
-        match (word & RESULT != 0, value) {
-            (false, value) => value,
-            (true, Ty::Str) => Ty::Result,
-            (true, value) => Ty::Checked(Box::new(value)),
-        }
+    pub(super) fn word(&self, ty: &Ty) -> u64 {
+        self.catalog.word(ty)
     }
 }
 
@@ -242,7 +255,7 @@ pub(super) fn check(
     e: Expr,
     want: Option<&Ty>,
     propagates: bool,
-    names: &mut Names,
+    names: &Names,
 ) -> Outcome {
     let want = match want {
         Some(ty) => match names.word(ty) {
@@ -251,8 +264,10 @@ pub(super) fn check(
         },
         None => 0,
     };
+    let catalog = &names.catalog;
+    let fields = catalog.fields.as_flattened();
     let mut out = Verdict::default();
-    // SAFETY: Vela reads the four live slices and writes the seven words of
+    // SAFETY: Vela reads the eight live slices and writes the seven words of
     // out during this call only.
     unsafe {
         vela_expression_type(
@@ -264,6 +279,14 @@ pub(super) fn check(
             names.text.len(),
             names.scope.as_ptr(),
             names.scope.len(),
+            fields.as_ptr(),
+            fields.len(),
+            catalog.labels.as_ptr(),
+            catalog.labels.len(),
+            catalog.calls.as_ptr(),
+            catalog.calls.len(),
+            e.tree.text.as_ptr(),
+            e.tree.text.len(),
             e.id.into(),
             want,
             propagates.into(),
@@ -273,16 +296,16 @@ pub(super) fn check(
     }
     match out {
         Verdict { ty: 0, code: 0, left, .. } => Outcome::Open(left as Id),
-        Verdict { ty: 0, .. } => Outcome::Failed(diagnose(e.tree, &out, names)),
-        Verdict { ty, fixed: 0, .. } => Outcome::Type(names.ty(ty)),
-        Verdict { ty, bits, .. } => Outcome::Constant(names.ty(ty), bits),
+        Verdict { ty: 0, .. } => Outcome::Failed(diagnose(e.tree, &out, catalog)),
+        Verdict { ty, fixed: 0, .. } => Outcome::Type(catalog.ty(ty)),
+        Verdict { ty, bits, .. } => Outcome::Constant(catalog.ty(ty), bits),
     }
 }
 
 #[cold]
-fn diagnose(tree: &Tree, out: &Verdict, names: &Names) -> Error {
+fn diagnose(tree: &Tree, out: &Verdict, catalog: &Catalog) -> Error {
     let name = || match tree.expr(out.left as Id).node() {
-        E::Var(name) | E::Len(name) => name,
+        E::Var(name) | E::Len(name) | E::Index(name, _) | E::Field(name, _) => name,
         _ => unreachable!("invalid Vela name diagnostic"),
     };
     let (code, message) = match u8::try_from(out.code).expect("invalid Vela type diagnostic") {
@@ -296,6 +319,94 @@ fn diagnose(tree: &Tree, out: &Verdict, names: &Names) -> Error {
             format!("'{}' is exclusively borrowed by this loop", name()),
         ),
         b'a' => ("not_buffer", format!("'{}' must be a u8[]", name())),
+        b'D' => {
+            let E::Call(name, args) = tree.expr(out.left as Id).node() else { unreachable!() };
+            ("arity", format!("'{name}' expects {} arguments, got {}", out.right, args.len()))
+        }
+        b'J' => {
+            let E::Call(name, _) = tree.expr(out.left as Id).node() else { unreachable!() };
+            ("arity", format!("'{name}' needs {} fields", out.right))
+        }
+        b'j' => ("borrow_mode", "struct fields take values".into()),
+        b'E' => {
+            let E::Call(name, _) = tree.expr(out.left as Id).node() else { unreachable!() };
+            ("arity", format!("{name} takes one number"))
+        }
+        b'e' => ("invalid_constant", "number is not a case of this enum".into()),
+        b'S' => ("arity", "success takes one value".into()),
+        b's' => (
+            "result_type",
+            "a Result can carry text, a Blob, a number, a bool, an enum or a struct".into(),
+        ),
+        b'B' => {
+            let E::Call(name, _) = tree.expr(out.left as Id).node() else { unreachable!() };
+            ("arity", format!("{name} expects {} arguments", out.right))
+        }
+        b'b' => ("borrow_mode", "pass this argument by value".into()),
+        b'z' => match out.right as u8 {
+            b'N' => {
+                let E::Call(name, _) = tree.expr(out.left as Id).node() else { unreachable!() };
+                ("buffer_argument", format!("{name} needs a named vector"))
+            }
+            b'M' => ("borrow_mode", format!("add mut before '{}' for pop", name())),
+            b'J' => ("arity", "use joinText(strings, separator)".into()),
+            b'S' => ("type_mismatch", "joinText expects a stringVector".into()),
+            b'V' => ("type_mismatch", "pop expects a vector".into()),
+            b'R' => ("read_only", "vector mutation requires mut".into()),
+            b'P' => ("arity", "use pop(mut items)".into()),
+            _ => unreachable!("invalid vector diagnostic"),
+        },
+        b'd' | b'k' => {
+            let E::Call(name, _) = tree.expr(out.left as Id).node() else { unreachable!() };
+            if out.code == u64::from(b'd') {
+                ("arity", format!("use {name}(dictionary, keyOrIndex)"))
+            } else if out.right == u64::from(b's') {
+                ("type_mismatch", format!("{name} expects a string dictionary"))
+            } else {
+                ("type_mismatch", format!("{name} expects a dictionary"))
+            }
+        }
+        b'Q' => ("arity", "expected a database path, SQL and up to four text bindings".into()),
+        b'q' => ("borrow_mode", "pass text parameters by value".into()),
+        b'T' => ("arity", "text takes a number".into()),
+        b'p' => ("type_mismatch", format!("text requires a number, found {}", catalog.ty(out.left))),
+        b'h' => ("arity", "contains takes two strings".into()),
+        b'M' => {
+            let param = catalog.label(out.left);
+            ("borrow_mode", format!("remove mut for parameter '{param}'"))
+        }
+        b'V' => ("void_value", "a void function has no value".into()),
+        b'P' => {
+            let E::Call(name, _) = tree.expr(out.left as Id).node() else { unreachable!() };
+            let message = match name {
+                "i64" | "u64" | "f64" => format!("{name} requires one numeric value"),
+                _ => format!("{name} expects one argument"),
+            };
+            ("arity", message)
+        }
+        b'K' => (
+            "type_mismatch",
+            format!("Cannot convert {} to {}", catalog.ty(out.left), catalog.ty(out.right)),
+        ),
+        b'N' => ("not_struct", format!("'{}' is not a struct", name())),
+        b'R' => ("unknown_field", "a Result has ok, value and error fields".into()),
+        b'G' | b'H' => {
+            let E::Field(base, field) = tree.expr(out.left as Id).node() else { unreachable!() };
+            if out.code == u64::from(b'H') {
+                ("nested_field", format!("assign '{base}' to a local before using its '{field}'"))
+            } else {
+                let (_, inner) = base.split_once('.').unwrap();
+                ("unknown_field", format!("'{}' has no field '{inner}'", catalog.ty(out.right)))
+            }
+        }
+        b'F' => {
+            let E::Field(_, field) = tree.expr(out.left as Id).node() else { unreachable!() };
+            ("unknown_field", format!("'{}' has no field '{field}'", catalog.ty(out.right)))
+        }
+        b'W' => ("buffer_copy", "pass the row to a vector parameter or use swapRow".into()),
+        b'I' => ("invalid_constant", "byte index out of bounds".into()),
+        b'A' => ("array_context", "assign the buffer to a local name first".into()),
+        b'L' => ("closure_context", "pass the closure directly to a scoped fn parameter".into()),
         b'C' => (
             "callback_value",
             "call the handler or forward it as a callback argument".into(),
@@ -306,15 +417,15 @@ fn diagnose(tree: &Tree, out: &Verdict, names: &Names) -> Error {
         ),
         b't' => (
             "type_mismatch",
-            format!("expected {}, found {}", names.ty(out.left), names.ty(out.right)),
+            format!("expected {}, found {}", catalog.ty(out.left), catalog.ty(out.right)),
         ),
         b'r' => (
             "type_mismatch",
-            format!("expected Result, found {}", names.ty(out.right)),
+            format!("expected Result, found {}", catalog.ty(out.right)),
         ),
         b'o' => {
             let op = Operator((out.left as u16).to_le_bytes());
-            let ty = names.ty(out.right);
+            let ty = catalog.ty(out.right);
             ("type_mismatch", format!("Cannot apply '{}' to {ty}", op.as_str()))
         }
         b'-' => (

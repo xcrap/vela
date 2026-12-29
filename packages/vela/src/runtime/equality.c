@@ -1,3 +1,10 @@
+#if defined(__linux__) && defined(__x86_64__)
+// Let libc select the host's wide compare loop. A zero-length byte view
+// can have a null pointer, so handle it before calling memcmp.
+uint64_t vx_scan_equal(const uint8_t *a, uint64_t n, const uint8_t *b, uint64_t m) {
+    return n == m && (!n || a == b || !memcmp(a, b, n));
+}
+#else
 static inline int vx_different64(const uint8_t *a, const uint8_t *b) {
     uint8x16_t d0 = veorq_u8(vld1q_u8(a), vld1q_u8(b));
     uint8x16_t d1 = veorq_u8(vld1q_u8(a + 16), vld1q_u8(b + 16));
@@ -49,3 +56,4 @@ uint64_t vx_scan_equal(const uint8_t *a, uint64_t n, const uint8_t *b, uint64_t 
     }
     return !n || !memcmp(a, b, n);
 }
+#endif

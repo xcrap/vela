@@ -42,7 +42,7 @@ pub(super) fn validate(
         }
     }
     valid_type(p.pos, output, records)?;
-    if output.collection() && !matches!(output, Ty::Bytes | Ty::Words) {
+    if output.collection() && !matches!(output, Ty::Bytes | Ty::Words | Ty::Floats) {
         return err(
             p.pos,
             "buffer_escape",

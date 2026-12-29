@@ -3,27 +3,14 @@ use super::*;
 impl Ctx<'_> {
     pub(super) fn new_rows(
         &mut self,
-        p: Pos,
         name: &str,
-        f: &str,
-        args: Args,
+        ty: Ty,
+        count: Expr,
     ) -> Res<()> {
-        if self.vars.contains_key(name) {
-            return err(p, "buffer_rebind", "use a fresh name for a row table");
-        }
-        let Some([(false, count)]) = args.exact() else {
-            return err(p, "arity", format!("{f} expects a row count"));
-        };
-        let ty = if f == "vectors" {
-            Ty::Vectors
-        } else {
-            Ty::ByteVectors
-        };
         let n = self.value(count, Ty::U64)?;
         let ptr = self.native("vx_rows_new", vec![n]);
         self.vars
             .insert(name.to_owned(), Binding::Rows(ty, ptr, true));
-        self.owners.insert(name.to_owned());
         self.drops.push(DropAction::Rows(ptr));
         Ok(())
     }

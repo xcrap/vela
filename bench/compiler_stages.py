@@ -51,7 +51,7 @@ def measure(mode, source, output, rng):
     # Warm up both executables and establish the exact expected bytes.
     keys = list(DRIVERS)
     expected, _ = invoke(DRIVERS[keys[0]], mode, source, output)
-    other, _ = invoke(DRIVERS["stage1"], mode, source, output)
+    other, _ = invoke(DRIVERS[keys[1]], mode, source, output)
     if other != expected:
         raise ValueError(f"warmup disagreement on {source}")
     orders = [keys, keys[::-1]] * (ROUNDS // 2)
@@ -74,18 +74,24 @@ def drivers():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", type=Path, required=True)
+    parser.add_argument("--stage", choices=("1", "2"), default="1",
+                        help="select the rebuilt driver (default 1)")
     parser.add_argument("--previous-stage", type=Path,
-                        help="compare two prebuilt stage 1 executables on these same sources")
+                        help="compare two prebuilt executables on these same sources")
     args = parser.parse_args()
     if args.json.exists() or not args.json.parent.is_dir():
         parser.error("choose a new report file in an existing directory")
+    name = "stage" + args.stage
+    if args.stage == "2":
+        del DRIVERS["stage1"]
+        DRIVERS[name] = ROOT / ".build/vela-stage2"
     if args.previous_stage:
         previous = args.previous_stage.resolve(strict=True)
-        if previous.samefile(DRIVERS["stage1"]):
-            parser.error("choose a separate previous stage 1 executable")
-        current = DRIVERS["stage1"]
+        if previous.samefile(DRIVERS[name]):
+            parser.error("choose a separate previous compiler executable")
+        current = DRIVERS[name]
         DRIVERS.clear()
-        DRIVERS.update(previous=previous, stage1=current)
+        DRIVERS.update({"previous": previous, name: current})
     else:
         subprocess.run([ROOT / "vela", "bootstrap"], cwd=ROOT, check=True)
     hashes = drivers()

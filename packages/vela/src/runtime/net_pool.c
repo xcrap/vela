@@ -106,7 +106,7 @@ static bool vx_pool_read(int fd, void *bytes, size_t n) {
     return true;
 }
 
-static void vx_pool_serve(vx_socket *s, vx_job_fn run) {
+static void vx_pool_serve(vx_socket *s, vx_job_fn run, bool typed) {
     // The parent's endpoint remains nonblocking. Nothing else in the
     // worker borrows this private channel.
     int flags = fcntl(s->fd, F_GETFL);
@@ -114,7 +114,7 @@ static void vx_pool_serve(vx_socket *s, vx_job_fn run) {
     uint64_t n;
     while (vx_pool_read(s->fd, &n, sizeof(n)) && n <= VX_JOB_BYTES) {
         char *input = vx_alloc(n);
-        bool sent = vx_pool_read(s->fd, input, n) && vx_job_run(s, run, input);
+        bool sent = vx_pool_read(s->fd, input, n) && vx_job_run(s, run, typed, input);
         vx_release(input);
         if (!sent) return;
     }

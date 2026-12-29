@@ -1,6 +1,5 @@
-// Linux AArch64 argument, text file and line output adapters. All input
-// strings are borrowed. File contents and arguments go through the same
-// NUL-free UTF-8 conversion as bytesText before becoming managed strings.
+// Linux AArch64 argument, binary file and line output adapters. All input
+// values are borrowed. Only arguments and text reads require UTF-8.
 
 entry _vx_arg
     adrp x9, .Linitial_stack
@@ -113,7 +112,7 @@ entry _vx_write_file
     ldp x29, x30, [sp], #48
     ret
 
-entry _vx_read_file
+entry _vx_read_blob
     stp x29, x30, [sp, #-192]!
     mov x29, sp
     stp x19, x20, [sp, #16]
@@ -151,8 +150,7 @@ entry _vx_read_file
     adds x10, x22, #17
     b.vs .Lfile_too_large
 2:  mov x0, x22
-    bl _malloc
-    cbz x0, .Laborted
+    bl _vx_new
     mov x21, x0
 .Lfile_read_again:
     mov x0, x20
@@ -177,29 +175,25 @@ entry _vx_read_file
     adds x9, x22, #17
     b.vs .Lfile_too_large
     mov x0, x22
-    bl _malloc
-    cbz x0, .Laborted
+    bl _vx_new
     mov x24, x0
     mov x1, x21
     mov x2, x23
     bl _memcpy
     mov x0, x21
-    bl _free
+    bl _vx_release
     mov x21, x24
     b .Lfile_read_again
 .Lfile_finish_read:
     mov x0, x20
     mov x8, #57
     svc #0
+    // Transfer the allocation directly, exposing only the bytes read.
+    stur x23, [x21, #-8]
+    strb wzr, [x21, x23]
     mov x0, x21
-    mov x1, x23
-    bl _vx_blob_to_text
-    mov x19, x0
-    mov x20, x1
-    mov x0, x21
-    bl _free
-    mov x0, x19
-    mov x1, x20
+    adrp x1, .Lempty
+    add x1, x1, :lo12:.Lempty
     b .Lfile_read_return
 .Lfile_too_large:
     mov x0, #-27                    // EFBIG
@@ -208,8 +202,10 @@ entry _vx_read_file
     mov x0, x20
     mov x8, #57
     svc #0
+    cbz x21, 1f
     mov x0, x21
-    bl _free
+    bl _vx_release
+1:
     mov x0, x24
 .Lfile_open_failed:
     mov x1, x0

@@ -3,6 +3,7 @@ use super::*;
 // Replace only complete ranges without intervening calls, traps or extra
 // writes. The runtime snapshots both bounds and checks the combined extent
 // before touching storage. Every appended value is still materialized.
+#[cfg(not(vela_bootstrap))]
 pub fn vector_range(ops: &[Inst], index: R, start: Val, stop: Val) -> Option<Inst> {
     let (ptr, stride, mask) = match *ops {
         [Push(ptr, Reg(i), 8)] if i == index => (ptr, 8, u64::MAX),
@@ -144,6 +145,37 @@ pub fn cache_append(
 // A pure zero-based range can reserve a contiguous suffix once. Do not
 // speculate calls, loads, fallible operations or writes to outside locals.
 // The sole accepted byte guard follows an independently bounded mask + bias.
+#[cfg(not(vela_bootstrap))]
+fn reserve_prefix(ops: &[Inst], index: R) -> Option<usize> {
+    let &Push(_, value, stride) = ops.last()? else { return None };
+    let body = &ops[..ops.len() - 1];
+    let pure = match body {
+        [rest @ .., Guard(Gt, v, Imm(255), _)] if stride == 1 && *v == value => {
+            let [.., Bin(a, And, _, Imm(mask)), Bin(b, Add, lhs, rhs)] = rest else {
+                return None;
+            };
+            let bias = match (*lhs, *rhs) {
+                (Imm(k), Reg(r)) | (Reg(r), Imm(k)) if r == *a => k,
+                _ => return None,
+            };
+            if Reg(*b) != value || *mask > 255 || bias > 255 - *mask {
+                return None;
+            }
+            rest
+        }
+        _ => body,
+    };
+    if !pure.iter().all(
+        |op| matches!(op, Bin(r, Add | Sub | Mul | And | Or | Xor | Shl | Shr, ..) if *r > index),
+    ) {
+        return None;
+    }
+    Some(pure.len())
+}
+
+#[cfg(vela_bootstrap)]
+use super::collection_stage::reserve_prefix;
+
 pub fn reserve_append(
     out: &mut Vec<Inst>,
     ops: &mut Vec<Inst>,
@@ -154,35 +186,14 @@ pub fn reserve_append(
     let Some(&Push(ptr, value, stride)) = ops.last() else {
         return;
     };
-    let body = &ops[..ops.len() - 1];
-    let pure = match body {
-        [rest @ .., Guard(Gt, v, Imm(255), _)] if stride == 1 && *v == value => {
-            let [.., Bin(a, And, _, Imm(mask)), Bin(b, Add, lhs, rhs)] = rest else {
-                return;
-            };
-            let bias = match (*lhs, *rhs) {
-                (Imm(k), Reg(r)) | (Reg(r), Imm(k)) if r == *a => k,
-                _ => return,
-            };
-            if Reg(*b) != value || *mask > 255 || bias > 255 - *mask {
-                return;
-            }
-            rest
-        }
-        _ => body,
-    };
-    if !pure.iter().all(
-        |op| matches!(op, Bin(r, Add | Sub | Mul | And | Or | Xor | Shl | Shr, ..) if *r > index),
-    ) {
-        return;
-    }
+    let Some(keep) = reserve_prefix(ops, index) else { return; };
     let base = fresh(regs);
     out.push(Call(
         Some(base),
         "vx_vector_extend".into(),
         vec![ptr, Imm(stride), count],
     ));
-    ops.truncate(pure.len());
+    ops.truncate(keep);
     ops.push(if stride == 1 {
         Store(Reg(base), Reg(index), value)
     } else {

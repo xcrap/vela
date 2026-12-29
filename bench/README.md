@@ -1,8 +1,38 @@
 # Benchmarking Vela
 
-The [Vela 0.6 development results](results/v0.6-parser/README.md) compare optimized Vela, Blood and Rust. C and PHP provide additional context. All timed comparisons use Apple Silicon macOS. [Linux ARM64](../docs/linux.md) has separate execution tests.
+The [Vela 0.6 development results](results/v0.6-parser/README.md) compare optimized Vela, Blood and Rust on Apple Silicon macOS. C and PHP provide additional context. Keep [Linux](../docs/linux.md) results separate from the Mac archives.
 
 The [agent benchmark](agents/README.md) measures something else: how many model turns and tokens a coding agent needs in each language until a program is correct.
+
+## Native Linux x86-64
+
+The [0.8.0-rc.5 results](results/v0.8-linux-rc5/README.md) cover two native runs of all 13 kernels, six apps and 41 pinned workloads with the 44-module compiler. Each report includes raw samples and replay commands. Earlier reports cover [RC4](results/v0.8-linux-rc4/README.md), [RC3](results/v0.8-linux-rc3/README.md), [RC2](results/v0.8-linux-rc2/README.md), [RC1](results/v0.8-linux-rc1/README.md), [39 modules](results/v0.8-linux-optimizer/README.md) and [38 modules](results/v0.8-linux-x86_64/README.md).
+
+Use a GNU/Linux x86-64 host with the native Vela build dependencies, a C++20 compiler, pkg-config, OpenSSL and Zstandard development files, SQLite development files, Rust with Cargo, [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24), Clang 16 or newer and LLD. Put the compilers and linker on `PATH`. Initialize the pinned submodules. Populate the locked Cargo cache once from the checkout root.
+
+```sh
+for project in bench/upstream/full/rust apps/vela-manifest apps/vela-tokens apps/vela-expenses; do
+    cargo fetch --locked --manifest-path "$project/Cargo.toml"
+done
+./vela bench --check
+python3 -B apps/bench.py --three-way --check
+python3 -B bench/upstream/full/run.py --check
+```
+
+The 13 kernels use the independent C oracle. The six command-line apps run the same edge cases and full fixtures in Vela, Blood and Rust. Tokens uses synthetic exports only. The runner sets the SQLite link platform in **temporary** copies of the Balance and Expenses Blood package files. It checks the imported expense rows after each successful run. The [full suite](upstream/full/README.md) verifies all 41 original checksums.
+
+Run each measurement serially with an idle host. Use a fresh path for each report. A strict CPU miss still writes its report and exits 2. A correctness or build failure stops the comparison.
+
+```sh
+mkdir -p .build
+./vela verify --json .build/linux-13.json
+python3 -B apps/bench.py --three-way --strict --json .build/linux-apps.json
+python3 -B bench/upstream/full/run.py --json .build/linux-41.json
+```
+
+The 13 kernels use 24 rounds of thread CPU time. The apps use 30 rounds of child CPU time, including startup, cycling through all six orders five times. The three-language app run retains the five-language correction of 0.05 divided by 24. Both CPU comparisons retain the 3% margin. The 41-row elapsed results are descriptive. A single run cannot establish a repeat win.
+
+Use `python3 -B bench/replay_native.py .build/linux-13.json` to check a report. The same command accepts the apps or the 41-row report. Pass a second file from the same suite and build to check repeated leads or wins over both rivals. The [five-language suite](suite.py), including its HTTP, TCP and notebook comparisons, still requires macOS.
 
 ## Current compiler measurements
 
@@ -24,12 +54,12 @@ The [17-module report](results/v0.6-native/README.md) includes the previous stag
 python3 -B bench/check_stage.py --compiler-update bench/results/v0.6-native
 ```
 
-For a new paired comparison, build both stage 1 drivers first. Set `PREVIOUS` to a separate trusted checkout. Both prebuilt drivers must generate identical bytes from the current input. The focused run builds both Vela workers and rotates all 24 orders against Rust and Blood. It verifies the pinned upstream inputs in both checkouts. Run each command separately on an idle Apple Silicon machine.
+For a new paired comparison, build both drivers first. The example compares stage 2 against a previous stage 1. Use `--stage 1` for two stage 1 drivers. Set `PREVIOUS` to a separate trusted checkout. Both prebuilt drivers must generate identical bytes from the current input. The focused run builds both Vela workers and rotates all 24 orders against Rust and Blood. It verifies the pinned upstream inputs in both checkouts. Run each command separately on an idle Apple Silicon machine.
 
 ```sh
 ./vela bootstrap
 (cd "$PREVIOUS" && ./vela bootstrap)
-python3 -B bench/compiler_stages.py --previous-stage "$PREVIOUS/.build/vela-bootstrap" --json .build/previous.json
+python3 -B bench/compiler_stages.py --stage 2 --previous-stage "$PREVIOUS/.build/vela-bootstrap" --json .build/previous.json
 VELA_STAGE=1 python3 -B bench/upstream/full/focus.py --previous "$PREVIOUS" arena_alloc_20k zstd_decompress blake3_16mb --json .build/focus.json
 ```
 

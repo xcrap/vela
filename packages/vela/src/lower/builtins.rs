@@ -2,6 +2,9 @@
 // as two owned strings in x0 and x1. Both can safely be retained independently.
 use super::*;
 
+#[path = "native_args.rs"]
+mod native_args;
+
 pub(crate) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)> {
     if name.starts_with("net.") {
         return network::signature(name);
@@ -16,7 +19,10 @@ pub(crate) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)>
         "files" => ("vx_files", &[Str], Result),
         "arg" => ("vx_arg", &[U64], Str),
         "readFile" => ("vx_read_file", &[Str], Result),
+        "readBlob" => ("vx_read_blob", &[Str], Checked(Box::new(Blob))),
+        // Both immutable payloads carry their byte length in the same header.
         "writeFile" => ("vx_write_file", &[Str, Str], Result),
+        "writeBlob" => ("vx_write_file", &[Str, Blob], Result),
         "failure" => ("vx_failure_result", &[Str], Result),
         "fail" => ("vx_fail", &[Str], Void),
         "slice" => ("vx_slice", &[Str, U64, U64], Result),
@@ -57,6 +63,87 @@ pub(crate) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)>
     })
 }
 
+// The overload determines both the native entry point and the trailing
+// SQLite mode word. The seed decides independently of the Vela stages.
+enum TextCall {
+    Files(&'static str),
+    Sql(u64),
+}
+
+const FILES_ARITY: &str = "files expects 1 arguments";
+const SQL_ARITY: &str = "expected a database path, SQL and up to four text bindings";
+
+#[cfg(not(vela_bootstrap))]
+fn text_call(p: Pos, name: &str, count: usize) -> Res<Option<TextCall>> {
+    let mode = match name {
+        "files" => return match count {
+            1 => Ok(Some(TextCall::Files("vx_files"))),
+            2 => Ok(Some(TextCall::Files("vx_files_under"))),
+            _ => err(p, "arity", FILES_ARITY),
+        },
+        "sqlite.exec" => 0,
+        "sqlite.query" => 1,
+        "sqlite.batch" => 2,
+        "sqlite.scan" => 3,
+        _ => return Ok(None),
+    };
+    if !(2..=6).contains(&count) {
+        return err(p, "arity", SQL_ARITY);
+    }
+    Ok(Some(TextCall::Sql(mode)))
+}
+
+#[cfg(vela_bootstrap)]
+fn text_call(p: Pos, name: &str, count: usize) -> Res<Option<TextCall>> {
+    if name != "files" && !name.starts_with("sqlite.") {
+        return Ok(None);
+    }
+    extern "C" {
+        #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_text_call")]
+        fn vela_text_call(source: *const u8, len: usize, reference: u64, count: usize) -> u64;
+    }
+    let span = Tree::span(0, name.len());
+    // SAFETY: the name and its span are valid for this synchronous call.
+    let action = unsafe { vela_text_call(name.as_ptr(), name.len(), span, count) };
+    if (256..=259).contains(&action) {
+        return Ok(Some(TextCall::Sql(action - 256)));
+    }
+    match u8::try_from(action).expect("invalid text call action") {
+        0 => Ok(None),
+        b'F' => Ok(Some(TextCall::Files("vx_files"))),
+        b'U' => Ok(Some(TextCall::Files("vx_files_under"))),
+        b'B' => err(p, "arity", FILES_ARITY),
+        b'Q' => err(p, "arity", SQL_ARITY),
+        _ => unreachable!("invalid text call action"),
+    }
+}
+
+// The seed resolves dictionary reads independently of the expression walk.
+#[cfg(not(vela_bootstrap))]
+fn dictionary_read(name: &str, binding: &Binding) -> u8 {
+    match (binding, name) {
+        (Binding::WordMap(..), "hasKey") => b'w',
+        (Binding::WordMap(..), _) => b's',
+        (Binding::Dict(..), "hasKey") => b'h',
+        (Binding::Dict(..), "keyAt") => b'k',
+        (Binding::Dict(..), "valueAt") => b'v',
+        _ => b'd',
+    }
+}
+
+#[cfg(vela_bootstrap)]
+fn dictionary_read(name: &str, binding: &Binding) -> u8 {
+    extern "C" {
+        #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_dictionary_read")]
+        fn vela_dictionary_read(source: *const u8, len: usize, reference: u64, storage: u64) -> u64;
+    }
+    let span = Tree::span(0, name.len());
+    let storage = expr_stage::access(binding).0;
+    // SAFETY: the name and its span are valid for this synchronous call.
+    let action = unsafe { vela_dictionary_read(name.as_ptr(), name.len(), span, storage) };
+    u8::try_from(action).expect("invalid dictionary read action")
+}
+
 impl Ctx<'_> {
     // The outer Option distinguishes unknown names from void functions.
     pub(super) fn builtin(
@@ -81,7 +168,7 @@ impl Ctx<'_> {
             self.swap_row(p, args)?;
             return Ok(Some(None));
         }
-        if matches!(name, "vectors" | "byteVectors" | "dict" | "wordMap" | "array" | "vector" | "byteVector" | "stringVector") {
+        if matches!(name, "vectors" | "byteVectors" | "dict" | "wordMap" | "array" | "floats" | "vector" | "byteVector" | "stringVector") {
             return err(
                 p,
                 "array_context",
@@ -98,74 +185,53 @@ impl Ctx<'_> {
             };
             let pos = dictionary.pos();
             let binding = self.lookup(pos, id)?;
-            if let Binding::WordMap(ptr, _) = binding {
-                if name != "hasKey" {
-                    return err(
-                        pos,
-                        "type_mismatch",
-                        format!("{name} expects a string dictionary"),
-                    );
-                }
-                let key = self.value(k, Ty::U64)?;
-                return Ok(Some(Some((
-                    Ty::Bool,
-                    self.native("vx_word_has", vec![ptr, key]),
-                ))));
-            }
-            let Binding::Dict(ptr, _) = binding else {
-                return err(
-                    pos,
-                    "type_mismatch",
-                    format!("{name} expects a dictionary"),
-                );
+            let action = dictionary_read(name, &binding);
+            let ptr = match (action, binding) {
+                (b's', _) => return err(pos, "type_mismatch", format!("{name} expects a string dictionary")),
+                (b'd', _) => return err(pos, "type_mismatch", format!("{name} expects a dictionary")),
+                (b'w', Binding::WordMap(ptr, _)) | (b'h' | b'k' | b'v', Binding::Dict(ptr, _)) => ptr,
+                _ => unreachable!("invalid dictionary read action"),
             };
-            if matches!(name, "keyAt" | "valueAt") {
-                let i = self.value(k, Ty::U64)?;
-                // Both helpers perform the bounds check before touching storage.
-                if name == "valueAt" {
-                    return Ok(Some(Some((
-                        Ty::U64,
-                        self.native("vx_dict_value", vec![ptr, i]),
-                    ))));
-                }
-                return Ok(Some(Some(self.new_text("vx_dict_key", vec![ptr, i]))));
-            }
-            let key = self.value(k, Ty::Str)?;
-            return Ok(Some(Some((
-                Ty::Bool,
-                self.native("vx_dict_has", vec![ptr, key]),
-            ))));
+            let key = self.value(k, if action == b'h' { Ty::Str } else { Ty::U64 })?;
+            // Both positional helpers check bounds before touching storage.
+            return Ok(Some(Some(match action {
+                b'w' => (Ty::Bool, self.native("vx_word_has", vec![ptr, key])),
+                b'h' => (Ty::Bool, self.native("vx_dict_has", vec![ptr, key])),
+                b'k' => self.new_text("vx_dict_key", vec![ptr, key]),
+                b'v' => (Ty::U64, self.native("vx_dict_value", vec![ptr, key])),
+                _ => unreachable!(),
+            })));
         }
-        let spec = if name == "files" && args.len() == 2 {
-            Some(("vx_files_under", &[Ty::Str, Ty::Str][..], Ty::Result))
-        } else {
-            signature(name)
-        };
         let mut words = vec![];
-        let (symbol, out) = if matches!(name, "sqlite.exec" | "sqlite.query" | "sqlite.batch" | "sqlite.scan") {
-            if !(2..=6).contains(&args.len()) {
-                return err(
-                    p,
-                    "arity",
-                    "expected a database path, SQL and up to four text bindings",
-                );
-            }
+        let (symbol, out) = if let Some(plan) = text_call(p, name, args.len())? {
             for (marker, arg) in args.iter() {
                 if marker {
-                    return err(arg.pos(), "borrow_mode", "pass text parameters by value");
+                    let why = match plan {
+                        TextCall::Files(_) => "pass this argument by value",
+                        TextCall::Sql(_) => "pass text parameters by value",
+                    };
+                    return err(arg.pos(), "borrow_mode", why);
                 }
                 words.push(self.value(arg, Ty::Str)?);
             }
-            words.resize(6, Imm(0));
-            words.push(Imm(match name {
-                "sqlite.query" => 1,
-                "sqlite.batch" => 2,
-                "sqlite.scan" => 3,
-                _ => 0,
-            }));
-            ("vx_sql", Ty::Result)
-        } else if let Some((symbol, params, out)) = spec {
-            if args.len() != params.len() {
+            match plan {
+                TextCall::Files(symbol) => (symbol, Ty::Result),
+                TextCall::Sql(mode) => {
+                    words.resize(6, Imm(0));
+                    words.push(Imm(mode));
+                    ("vx_sql", Ty::Result)
+                }
+            }
+        } else if let Some((mut symbol, params, out)) = signature(name) {
+            let mut local = [0; 8];
+            let mut spill;
+            let plan = if params.len() <= local.len() {
+                &mut local[..params.len()]
+            } else {
+                spill = vec![0; params.len()];
+                spill.as_mut_slice()
+            };
+            if !native_args::plan(name, params, args, plan) {
                 return err(
                     p,
                     "arity",
@@ -173,23 +239,21 @@ impl Ctx<'_> {
                 );
             }
             let mut socket = None;
-            for (index, ((marker, e), ty)) in args.iter().zip(params).enumerate() {
-                if *ty == Ty::Void && name.starts_with("net.") {
-                    if marker {
-                        return err(e.pos(), "borrow_mode", "pass the handler by name");
-                    }
+            for (index, ((_, e), ty)) in args.iter().zip(params).enumerate() {
+                let mode = plan[index];
+                if mode & 128 != 0 {
+                    return err(e.pos(), "borrow_mode", native_args::marker_error(mode));
+                }
+                if mode == b'H' {
                     words.push(self.net_handler(name, index, e)?);
                     continue;
                 }
-                if *ty == Ty::Reactor {
-                    words.push(self.reactor_argument(e, marker, !matches!(name, "net.pending" | "net.running"))?);
+                if matches!(mode, b'R' | b'r') {
+                    words.push(self.reactor_argument(e, mode == b'R')?);
                     continue;
                 }
-                if *ty == Ty::Socket {
-                    let write = !matches!(name, "net.port" | "net.peerHost" | "net.peerPort");
-                    if marker != write {
-                        return err(e.pos(), "borrow_mode", if write { "use mut for the socket" } else { "remove mut for a shared socket" });
-                    }
+                if matches!(mode, b'S' | b's') {
+                    let write = mode == b'S';
                     let E::Var(id) = e.node() else {
                         return err(e.pos(), "buffer_argument", "expected a named socket");
                     };
@@ -206,11 +270,7 @@ impl Ctx<'_> {
                     words.push(ptr);
                     continue;
                 }
-                // Dictionary outputs always require exclusive access.
-                if *ty == Ty::Dict {
-                    if !marker {
-                        return err(e.pos(), "borrow_mode", "use mut for the dictionary");
-                    }
+                if mode == b'D' {
                     let E::Var(id) = e.node() else {
                         return err(e.pos(), "buffer_argument", "expected a named dictionary");
                     };
@@ -223,30 +283,24 @@ impl Ctx<'_> {
                     words.push(ptr);
                     continue;
                 }
-                if matches!(ty, Ty::Bytes | Ty::Words) {
-                    let write = match name {
-                        "copyBytes" => index == 0,
-                        "net.read"
-                        | "hex.decode"
-                        | "jsonEvents"
-                        | "jsonNumericRows"
-                        | "jsonRows"
-                        | "scan.putVarint" => true,
-                        _ => false,
-                    };
-                    if marker != write {
-                        return err(
-                            e.pos(),
-                            "borrow_mode",
-                            if write {
-                                "use mut for the output buffer"
-                            } else {
-                                "remove mut for a shared buffer"
-                            },
-                        );
-                    }
+                if matches!(mode, b'B' | b'b') {
+                    let write = mode == b'B';
                     if *ty == Ty::Bytes && self.blob_loan(e, write, &mut words)? {
+                        // Only a whole immutable Blob has a managed header.
+                        // Views and ordinary buffers still need a validated copy.
+                        if name == "scan.asText" {
+                            symbol = "vx_blob_share_text";
+                        }
                         continue;
+                    }
+                    if *ty == Ty::Bytes {
+                        if let Some(source) = self.byte_view(e, write, &mut words)? {
+                            let first = args.iter().next().map(|(_, d)| d.node());
+                            if name == "copyBytes" && matches!((first, source), (Some(E::Var(d)), Some(v)) if d == v) {
+                                return err(e.pos(), "borrow_conflict", "copyBytes needs two distinct buffers");
+                            }
+                            continue;
+                        }
                     }
                     let E::Var(id) = e.node() else {
                         return err(e.pos(), "buffer_argument", "expected a named buffer");
@@ -262,9 +316,7 @@ impl Ctx<'_> {
                     words.extend([base, len]);
                     continue;
                 }
-                if marker {
-                    return err(e.pos(), "borrow_mode", "pass this argument by value");
-                }
+                assert_eq!(mode, b'V', "invalid native argument mode");
                 words.push(self.value(e, ty.clone())?);
             }
             if name == "scan.little64" {

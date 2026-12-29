@@ -1,5 +1,6 @@
 """Native integration tests for Packages."""
 import json
+import os
 from pathlib import Path
 import sys
 import unittest
@@ -80,6 +81,46 @@ fn main() {
         self.run_cmd("/usr/bin/clang", "example.s", "-Wl,-dead_strip", "-o", exe)
         self.assertEqual(self.run_cmd(exe).stdout, expected)
 
+    @unittest.skipUnless(sys.platform == "darwin", "Mach-O native linkage")
+    def test_application_names_do_not_replace_native_functions(self):
+        # Web uses the assembly path and calls pipe() in its native listener.
+        # Also collide with an unrelated adapter function unknown to the compiler.
+        (self.base / "main.vel").write_text("""
+extern fn probe() -> u64
+fn pipe(n: u64) -> u64 { return n | 1 }
+fn custom(n: u64) -> u64 { return n + 4 }
+fn apply(f: fn(u64) -> u64, n: u64) -> u64 { return f(n) }
+fn main() {
+    print(apply(pipe, 6))
+    print(custom(8))
+    print(probe())
+}
+""")
+        (self.base / "probe.c").write_text("""
+#include <stdint.h>
+#include <unistd.h>
+uint64_t custom(uint64_t n) { return n + 10; }
+uint64_t vx_ext_probe(void) {
+    int pair[2];
+    if (pipe(pair) != 0) return 0;
+    close(pair[0]);
+    close(pair[1]);
+    return custom(9);
+}
+""")
+        (self.base / "vela.link").write_text("input probe.c\n")
+        self.run_cmd(VELA, "asm", "main.vel", "-o", "main.s")
+        self.run_cmd("/usr/bin/clang", "main.s", "probe.c", "-o", "app")
+        self.assertEqual(self.run_cmd("./app").stdout, "7\n12\n19\n")
+        self.assertEqual(self.run_cmd(VELA, "run", "main.vel", "--native", "vela.link").stdout,
+                         "7\n12\n19\n")
+        symbols = self.run_cmd("/usr/bin/nm", "-gU", "app").stdout
+        self.assertIn(" _vx_user.pipe\n", symbols)
+        self.assertNotIn(" _pipe\n", symbols)
+        # Library-only units deliberately export their ordinary entry points.
+        (self.base / "lib.vel").write_text("fn custom(n: u64) -> u64 { return n + 4 }")
+        self.assertIn(".globl _custom\n", self.run_cmd(VELA, "asm", "lib.vel").stdout)
+
     def test_native_http_dependencies(self):
         for db in (False, True):
             for client in (False, True):
@@ -142,6 +183,41 @@ fn main() {
         self.assertEqual(self.run_cmd(exe, ".", "logs").stdout, "./logs/a\n./logs/b\n")
         for path in ["", "logs/.", "logs/..", "/logs", "logs/child", "logs//a", "missing"]:
             self.run_cmd(exe, ".", path, status=1)
+
+    def test_discovery_order_and_file_types(self):
+        exe = self.build("""
+fn main() {
+    if arg(2) == "" { print(files(arg(1))?) }
+    else { print(files(arg(1), arg(2))?) }
+}
+""")
+        tree = self.base / "tree"
+        (tree / "a" / "sub").mkdir(parents=True)
+        for name in ("z", "a.txt", "a/y", "a/sub/one", "a/sub/two", ".hidden", "bad\nname"):
+            (tree / name).touch()
+        (tree / "alias").symlink_to(tree / "a")
+        (tree / "loop").symlink_to(tree)
+        (tree / "file-link").symlink_to(tree / "z")
+        (tree / "broken").symlink_to(tree / "absent")
+        os.mkfifo(tree / "pipe")
+        if sys.platform == "linux":
+            (tree / os.fsdecode(b"invalid-\xff")).touch()
+        # Sort sibling names before visiting a subtree. A global sort would
+        # put a.txt before a/sub/one. A file root is also a valid discovery.
+        expected = "tree/.hidden\ntree/a/sub/one\ntree/a/sub/two\ntree/a/y\ntree/a.txt\ntree/z\n"
+        self.assertEqual(self.run_cmd(exe, "tree/").stdout, expected)
+        self.assertEqual(self.run_cmd(exe, "tree", "a/sub/one").stdout, "tree/a/sub/one\n")
+        self.assertEqual(self.run_cmd(exe, "tree/file-link").stdout, "\n")
+        for path in ("alias/sub", "file-link", "broken", "loop/z"):
+            self.assertIn("symbolic link", self.run_cmd(exe, "tree", path, status=1).stderr)
+        invalid = self.run_cmd(exe, "tree", "z/missing", status=1)
+        self.assertIn("tree/z/missing", invalid.stderr)
+        if os.geteuid() != 0:
+            (tree / "a").chmod(0o400)
+            try:
+                self.run_cmd(exe, "tree", status=1)
+            finally:
+                (tree / "a").chmod(0o700)
 
     def test_utf8_block_boundaries(self):
         exe = self.build('fn main() { print(readFile(arg(1))?) }')

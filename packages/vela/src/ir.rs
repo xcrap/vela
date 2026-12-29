@@ -107,8 +107,6 @@ extern "C" {
     fn vela_op_comparison(op: u64) -> u64;
     #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_op_invert")]
     fn vela_op_invert(op: u64) -> u64;
-    #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_op_reverse")]
-    fn vela_op_reverse(op: u64) -> u64;
     #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_fold_integer")]
     fn vela_fold_integer(op: u64, a: u64, b: u64) -> u64;
 }
@@ -169,7 +167,14 @@ impl Op {
         Self::from_bootstrap_tag(tag)
     }
 
+    // The integer probe checks this ABI directly. The rebuilt compiler
+    // calls integers.vela_op_reverse from conditions.vel.
+    #[allow(dead_code)]
     pub fn reverse(self) -> Self {
+        extern "C" {
+            #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_op_reverse")]
+            fn vela_op_reverse(op: u64) -> u64;
+        }
         // SAFETY: the linked Vela helper only accepts and returns a word.
         Self::from_bootstrap_tag(unsafe { vela_op_reverse(self.bootstrap_tag()) })
     }
@@ -229,7 +234,9 @@ pub enum Inst {
     // A record takes up to eight words. Internal Result<Record> returns
     // append an error string in a ninth word. This is independent of stack arguments.
     FunctionAddress(R, String),
-    Indirect(Vec<R>, Val, Vec<Val>),
+    // Scoped calls carry a trailing environment. Zero denotes a
+    // plain function or an empty closure with no hidden parameter.
+    Indirect(Vec<R>, Val, Vec<Val>, bool),
     Invoke(Vec<R>, String, Vec<Val>),
     Yield(Vec<Val>),
     Copy(R, Val),
@@ -277,6 +284,46 @@ pub enum Inst {
     Zero(Val, usize),
 }
 use Inst::*;
+
+// Multiplication by a positive binary power is exact when the input and
+// scaled result are normal. In that case the add is the only rounding.
+// Both backends guard this exponent range and keep the original pair for
+// zero, subnormal, overflow and non-finite cases.
+pub struct ScaledAdd {
+    pub x: R,
+    pub addend: R,
+    pub dst: R,
+    pub bits: u64,
+    pub low: u64,
+    pub width: u64,
+}
+
+impl ScaledAdd {
+    pub fn from_pair(ops: &[Inst], refs: &[usize]) -> Option<Self> {
+        use Val::*;
+        let [FloatBin(tmp, Mul, a, b), FloatBin(dst, Add, c, d), ..] = *ops else {
+            return None;
+        };
+        let (x, bits) = match (a, b) {
+            (Reg(x), Imm(bits)) | (Imm(bits), Reg(x)) => (x, bits),
+            _ => return None,
+        };
+        let addend = match (c, d) {
+            (Reg(t), Reg(r)) | (Reg(r), Reg(t)) if t == tmp => r,
+            _ => return None,
+        };
+        let exponent = bits >> 52;
+        // Only the definition and this add may refer to the product.
+        if refs[tmp] != 2 || !(1..2047).contains(&exponent) || bits != exponent << 52 {
+            return None;
+        }
+        // Intersect [1,2046] with the same range shifted by the scale.
+        let low = 1 + 1023u64.saturating_sub(exponent);
+        let width = 2046 - exponent.abs_diff(1023);
+        Some(Self { x, addend, dst, bits, low, width })
+    }
+}
+
 impl Inst {
     pub fn visit(&self, mut f: impl FnMut(R)) {
         let v = |a: &Val, f: &mut dyn FnMut(R)| {
@@ -287,8 +334,8 @@ impl Inst {
         match self {
             Arg(r, _) | Address(r, _) | Literal(r, _) => f(*r),
             FunctionAddress(r, _) => f(*r),
-            Invoke(dest, _, args) | Indirect(dest, _, args) => {
-                if let Indirect(_, target, _) = self {
+            Invoke(dest, _, args) | Indirect(dest, _, args, ..) => {
+                if let Indirect(_, target, _, ..) = self {
                     v(target, &mut f);
                 }
                 for &r in dest {
@@ -385,6 +432,14 @@ pub struct Function {
 }
 
 impl Function {
+    pub fn reference_counts(&self) -> Vec<usize> {
+        let mut refs = vec![0; self.regs];
+        for op in &self.code {
+            op.visit(|r| refs[r] += 1);
+        }
+        refs
+    }
+
     // Offsets into embedded helper sources mean nothing in the user's files.
     pub fn forget_sources(&mut self) {
         for op in &mut self.code {

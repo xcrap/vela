@@ -28,6 +28,7 @@ Create a local `Reactor` with `net.reactor()`. Pass a shared or exclusive loan, 
 | --- | --- |
 | `net.schedule(mut q, mut s, key, writing, deadline, bytes, handler)?` | Transfer the live descriptor and any worker to the reactor. Leave `s` empty and reusable. On error the caller keeps the original resources. Set `writing` to true for nonblocking connect or output, false for input or listeners. A dispatched worker without a channel waits for exit. |
 | `net.at(mut q, key, deadline, handler)?` | Register a one-shot timer. Its callback gets an empty socket, zero bytes and eight state words. |
+| `net.id(q)` | Get a nonzero process-local identity. It survives moves and stays the same in callbacks. When tracking a registration, save both the identity and the key. Check the identity before cancelling because another reactor can reuse the same key. |
 | `net.pending(q)` | Get a plain count, including any running callback. |
 | `net.step(mut q, until)?` | Wait until one callback can run and return its key. Ready registrations rotate in round-robin order. The step reports `"empty reactor"` with no work or `"timeout"` if no task is ready by `until`. A step timeout preserves registrations. |
 | `net.abort(mut q, key)?` | Synchronously remove a pending registration, close its socket and terminate and reap any live worker. Cancellation skips its callback. An unknown key reports `"unknown task"`. |

@@ -29,7 +29,7 @@ PROBE = """fn probe(a: u64, b: u64, c: u64, d: u64, e: u64, s: string, view: u8[
 fn main() { print(1) }
 """
 # Operands with a period are replaced one or two at a time. Each expression
-# mixes them with calls, indexes and fields, which only the host can type.
+# mixes typed indexes and fields with calls where the host continues the walk.
 MIXED = (
     "x = id(.a + 1) + view[.b ^ 1] * tiny(.c - 1, item.n + .d) - (.e << id(3)) / (.a | 1)",
     'x = "x" + text(.a * 2) + show("y" + text(.b), .c + id(.d)) + text(.e) + s',
@@ -58,6 +58,11 @@ SCOPES = {
                             'for j in 0..2 { print("j" + text(j)) }', None),
     "left a loop": ('for i in 0..3 { print(i + 1) }\nprint(i + "a")', "unknown_name"),
     "left two loops": ("for i in 0..3 { for j in 0..3 { k = i + j; print(k) }; print(1 + k) }", "unknown_name"),
+    "float elements": ("a = floats(3); for mut x in a { x = x + 1.0; if x == 1.0 { continue }; break }; "
+                       "print(a[a.len - 1] + 1.0)", None),
+    "float index mismatch": ("a = floats(2); print(a[0] + 1)", "type_mismatch"),
+    "float loan": ("a = floats(2); for mut x in a { if x == 0.0 { print(a[0]) } }", "borrow_conflict"),
+    "moved float": ("a = floats(2); b = move a; print(b[1] + a[0])", "use_after_move"),
     "loan ends": ("n = heap(3)\nfor mut i in n { i = 1 }\nprint(n.len + n[0])", None),
     "loan holds": ("n = heap(3)\nfor mut i in n { if i == 0 { print(1 + n.len) } }", "borrow_conflict"),
     "nested loan": ("n = heap(3)\nm = heap(2)\nfor mut i in n { for mut j in m { j = i }; i = m.len + 1 }\n"
@@ -76,6 +81,40 @@ SCOPES = {
     "variable divisor": ("zero = 0\nprint(1 / zero)", None),
     "assigned constant": ("x = 1\nx = 2 * 3 - 4\nx = x + (7 & 3)\nprint(x)\ny = -3\ny = -5\nprint(y)", None),
     "byte range": ("x = [1 + 2, 255 + 1]", "invalid_constant"),
+    "moved base first": ("a = [1]; b = move a; print(a[missing] + b[0])", "use_after_move"),
+    "loan before index": ("a = [1]; for mut n in a { print(a[id(1, 2)]) }", "borrow_conflict"),
+    "bounds after move": ("a = [1]; b = move a; print(b[b.len] + missing)", "invalid_constant"),
+    "bounds after loan": ("a = [1]; for mut n in a { n = 0 }; print(a[0 - 1])", "invalid_constant"),
+    "index call first": ("a = [1]; print(a[id(1, 2)] + a[1])", "arity"),
+    "nested field": ('p = Item("key", 2); print(p.name.len + missing)', "nested_field"),
+    "held record": ('if true { p = Pair(2); print(p.n) }; p = Item("text", 7); print(p.name)', None),
+    "field before call": ('p = Pair(2); a = [0]; print(a[p.other + id(1, 2)])', "unknown_field"),
+    "result member": ('r = word(1); print(r.ok && r.other == 1)', "unknown_field"),
+    "dynamic key": ('d = dict(); a = stringVector(); push(mut a, "k" + arg(1)); d[a[0]] = 2; '
+                    'p = Pair(0); print(d[a[p.n]] + word(d[a[id(0)]])?)', None),
+    "vector values": ('v = vector(); b = byteVector(); push(mut v, 3); push(mut b, 5); '
+                      'print(pop(mut v) + pop(mut b))', None),
+    "string pop in join": ('v = stringVector(); push(mut v, arg(1)); push(mut v, ","); '
+                           'print(joinText(v, pop(mut v)))', None),
+    "join shape before name": ('print(joinText(missing, mut later))', "arity"),
+    "join type before separator": ('v = vector(); print(joinText(v, missing))', "type_mismatch"),
+    "pop marker before name": ('print(pop(missing))', "borrow_mode"),
+    "pop moved before arity": ('v = vector(); owner = move v; print(pop(mut v, missing))', "use_after_move"),
+    "vector statements": ('v = stringVector(); push(mut v, "a"); joinText(v, ""); pop(mut v)', None),
+    "dictionary reads": ('d = dict(); d["a"] = 2; print(hasKey(d, keyAt(d, 0))); '
+                         'w = wordMap(); print(hasKey(w, valueAt(d, word(0)?)))', None),
+    "dictionary marker before name": ('print(keyAt(missing, mut other))', "arity"),
+    "dictionary before key": ('w = wordMap(); print(valueAt(w, missing))', "type_mismatch"),
+    "moved dictionary": ('d = dict(); owner = move d; print(hasKey(d, missing))', "use_after_move"),
+    "dictionary open key": ('w = wordMap(); v = vector(); push(mut v, 1); print(hasKey(w, pop(mut v)))', None),
+    "dictionary open key first": ('d = dict(); print(valueAt(d, pop(mut missing)) + later)', "unknown_name"),
+    "dictionary statement": ('d = dict(); keyAt(d, "bad")', "type_mismatch"),
+    "conversion before bounds": ('a = [1]; print(a[u64(-1)] + missing)', "invalid_constant"),
+    "conversion type first": ('print(i64("⚓") + id(1, 2))', "type_mismatch"),
+    "arity before operand": ('print(floatBits(mut missing))', "arity"),
+    "nested conversions": ('p = Pair(2); print(u64(i64(f64(p.n + id(4)))) + popcount(p.n))', None),
+    "preserve NaN bits": ('print(floatBits(fromBits(0x7ff8000000000042)))', None),
+    "emit square root": ('print(1.0 / sqrt(0.0))', None),
     "records": ('p = Pair(1)\ni = Item("a", 2)\nprint(p.n + i.n)\ni = p', "type_mismatch"),
     "record operand": ('i = Item("a", 2)\nprint(1 + (i == i))', "type_mismatch"),
     "inlined names": ('s = "s"\nn = 1.5\nprint(tiny(2, 3) + 1)\nprint(s + text(n + 1.0))', None),
@@ -92,9 +131,35 @@ FUNCTIONS = {
     "propagation of a name": ("fn f() -> u64 { x = word(1); return x? + missing }\nfn main() {}\n", "propagation"),
     "propagation later": ("fn f() -> u64 { return missing + word(1)? }\nfn main() {}\n", "unknown_name"),
     # A Result keeps the number of its struct, also when that is not the first.
+    "nested value": ("struct Point { x: f64, y: f64 }\nstruct Box { point: Point, id: u64 }\n"
+                     "fn main() { box = Box(Point(1.0, 2.0), 9); box.point.y = box.point.x; "
+                     "print(f64(box.id) + box.point.y) }", None),
     "propagated record": ("fn pair() -> Result<Pair> { return success(Pair(1)) }\n"
                           "fn f(item: Item) -> Result<u64> { held = pair(); both = held?; return success(both.n + item.n) }\n"
                           'fn main() { print(f(Item("a", 2))?) }\n', None),
+    "bad first member": ("struct Point { x: u64 }\nstruct Box { point: Point }\n"
+                         "fn main() { b = Box(Point(1)); print(b.missing.x + other) }", "unknown_field"),
+    "bad final member": ("struct Point { x: u64 }\nstruct Box { point: Point }\n"
+                         "fn main() { b = Box(Point(1)); print(b.point.missing + other) }", "unknown_field"),
+    "nested typed argument": ("struct Point { x: f64 }\nstruct Box { point: Point }\n"
+                              "fn main() { b = Box(Point(1.0)); print(show(\"x\", b.point.x) + other) }",
+                              "type_mismatch"),
+    "qualified result and user type": ("fn take(n: i64, v: Result<u64>, item: Item) -> i64 { return n }\n"
+                                       "fn main() { print(take(1, word(3), Item(\"a\", 2)) + 1) }", None),
+    "shadowed by callback": ("fn id2(v: u64) -> u64 { return v }\n"
+                             "fn f(word: fn(u64) -> u64) -> u64 { return word(1) + 1 }\n"
+                             "fn main() { print(f(id2)) }", None),
+    "call arity first": ("fn main() { print(show(missing) + other) }", "arity"),
+    "call marker first": ("fn main() { print(show(\"a\", mut missing) + other) }", "borrow_mode"),
+    "call first argument first": ("fn main() { print(show(1, mut missing) + other) }", "type_mismatch"),
+    "call void before later operand": ("fn sink(n: u64) { print(n) }\n"
+                                       "fn main() { print(sink(5) + missing) }", "void_value"),
+    "call void checks arguments": ("fn sink(n: u64) { print(n) }\n"
+                                  "fn main() { print(sink(false) + missing) }", "type_mismatch"),
+    "inline constant first": ("fn zero() -> u64 { return 0 }\nfn main() { print(1 / zero() + missing) }",
+                              "unknown_name"),
+    "inline body first": ("fn main() { print(bad(3) + missing) }\n"
+                          "fn bad(n: u64) -> u64 { return false + n }", "type_mismatch"),
     "inlined error": ("fn main() { print(leaf(1)) }\nfn leaf(n: u64) -> u64 { return n + m }\n", "unknown_name"),
     "inlined shadow": ("fn main() { m = 2; print(leaf(1) + m) }\nfn leaf(n: u64) -> u64 { return n + m }\n",
                        "unknown_name"),
@@ -112,6 +177,20 @@ FUNCTIONS = {
 
 def programs():
     """Yield a name, a program and the code of its first error, None or ... for either."""
+    for label in ("files", "sqlite.exec", "sqlite.query", "sqlite.batch", "sqlite.scan"):
+        imports = "" if label == "files" else "import sqlite\n"
+        low, high = (1, 2) if label == "files" else (2, 6)
+        # Compare actual instructions as well as types. The overload changes
+        # either the native symbol or the mode after the padded SQL bindings.
+        for count in range(low, high + 1):
+            args = ", ".join(f'arg({i})' for i in range(count))
+            yield f"{label} {count}", imports + f"fn main() {{ print({label}({args})?) }}\n", None
+        for args, code in (("", "arity"), ("1, mut missing", "type_mismatch"),
+                           ('"São", mut missing', "borrow_mode"),
+                           ('"a", text(pop(mut missing))', "unknown_name")):
+            yield f"{label} {args}", imports + f"fn main() {{ print({label}({args})? + later) }}\n", code
+        # A standalone statement goes straight to the emitter without a walk.
+        yield f"{label} statement", imports + f"fn main() {{ {label}() }}\n", "arity"
     for name, (body, code) in SCOPES.items():
         yield name, f"{HEAD}fn main() {{\n{body}\n}}\n".replace(";", "\n"), code
     for name, (source, code) in FUNCTIONS.items():
@@ -144,12 +223,16 @@ def check(folder, seed, rebuilt):
         rows = [[subprocess.run([driver, *command], capture_output=True, text=True) for command in
                  (["check", path, "--json"], ["asm", path])] for driver in (seed, rebuilt)]
         expected, actual = ([(done.returncode, done.stdout, done.stderr) for done in row] for row in rows)
-        if expected != actual:
-            raise ValueError(f"typing part of an expression changed {name}: {expected[0]!r}, {actual[0]!r}\n{source}")
+        for command, before, after in zip(("check", "asm"), expected, actual):
+            if before != after:
+                raise ValueError(f"typing part of an expression changed {name} ({command}): "
+                                 f"{before!r}, {after!r}\n{source}")
         found = re.search(r'"code":"(\w+)"', expected[0][1])
         found = found and found[1]
         if code is not ... and found != code:
             raise ValueError(f"wrong outcome for {name}: {found} instead of {code}\n{source}")
+        if found is None and (expected[0][0] or expected[1][0] or not expected[1][1]):
+            raise ValueError(f"no assembly for accepted {name}: {expected[0][2]}{expected[1][2]}\n{source}")
         return found is None
 
     with ThreadPoolExecutor(4) as pool:

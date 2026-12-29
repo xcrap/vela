@@ -7,24 +7,24 @@ typedef struct {
     vx_entry *field;
 } json_column;
 
-// A short unsigned integer in an object often ends at the next
-// delimiter. Find the first non-digit with a bounded load. Any other
-// spelling uses the regular parser, including leading zeroes and exponents.
+// Count the leading digits in one little-endian word. Carries past
+// the first non-digit cannot change its position.
+static inline unsigned json_digit_span(uint64_t word) {
+    uint64_t stop = ((word - UINT64_C(0x3030303030303030)) |
+                     (word + UINT64_C(0x4646464646464646))) &
+                     UINT64_C(0x8080808080808080);
+    return stop ? __builtin_ctzll(stop) / 8 : 8;
+}
+
+// Ordinary validation handles leading zeroes, fractions and exponents.
 static inline size_t json_column_end(const char *s, size_t i, size_t n) {
     if (i >= n) return 0;
     if (s[i] == '"') return json_string(s, i + 1, n, NULL);
-    if (n - i >= 8 && s[i] != '0') {
+    if (n - i > 8 && s[i] != '0') {
         uint64_t word;
         memcpy(&word, s + i, 8);
-        uint64_t stop = ((word - UINT64_C(0x3030303030303030)) |
-                         (word + UINT64_C(0x4646464646464646))) &
-                         UINT64_C(0x8080808080808080);
-        // The first set high bit is exact even when a carry propagates
-        // after the delimiter. A mismatch in byte zero means no digits.
-        if (stop && !(stop & 128)) {
-            size_t end = i + __builtin_ctzll(stop) / 8;
-            if (s[end] == ',' || s[end] == '}') return end;
-        }
+        size_t end = i + json_digit_span(word);
+        if (end != i && (s[end] == ',' || s[end] == '}')) return end;
     }
     return json_value(s, i, n, 3, NULL);
 }

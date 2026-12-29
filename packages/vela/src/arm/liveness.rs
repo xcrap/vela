@@ -90,7 +90,7 @@ fn events(f: &Function) -> (Vec<usize>, usize) {
                 (slot << 3) | if matches!(inst, Mark(_)) { 2 } else { 3 }
             }
             Call(None, ref name, _) if matches!(name.as_str(), "vx_fail" | "vx_fail_owned") => 5,
-            Call(_, _, ref args) | Invoke(_, _, ref args) | Indirect(_, _, ref args) => {
+            Call(_, _, ref args) | Invoke(_, _, ref args) | Indirect(_, _, ref args, ..) => {
                 (args.len() << 3) | 4
             }
             Print(..) | PrintNumber(..) | Text(_) | Push(..) => 4,

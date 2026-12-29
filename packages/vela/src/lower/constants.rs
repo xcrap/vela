@@ -21,7 +21,16 @@ impl Ctx<'_> {
             None => (base, None),
         };
         if self.vars.contains_key(outer) {
-            if nested.is_some() {
+            if let Some(inner) = nested {
+                // A struct field of a struct local: `box.point.x`.
+                if let Binding::Scalar(Ty::Struct(_), ..) = self.lookup(p, outer)? {
+                    if !inner.contains('.') {
+                        let (ty, r, write) = self.field(p, outer, inner)?;
+                        if let Ty::Struct(_) = ty {
+                            return Ok(Binding::Scalar(ty, r, write));
+                        }
+                    }
+                }
                 return err(p, "nested_field", format!("assign '{base}' to a local before using its '{member}'"));
             }
             return self.lookup(p, base);

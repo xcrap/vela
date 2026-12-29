@@ -1,0 +1,371 @@
+#!/usr/bin/env python3
+"""Offline correctness harness for the Blood homepage tasks.
+
+Generates deterministic fixtures, computes expected outputs in Python,
+builds the Vela and Rust ports and runs them, plus Blood's own tools when a
+directory containing them is given. The default mode reads no clocks.
+`--wall PATH` adds descriptive elapsed times, which are never a verdict.
+"""
+import argparse
+import hashlib
+import itertools
+import json
+import os
+import platform
+import shutil
+import statistics
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import full
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+RUST_FLAGS = ["--edition=2021", "-C", "panic=abort", "-C", "opt-level=3", "-C", "target-cpu=native"]
+ROWS = ("filter", "column", "source", "folder")
+NEEDLE_SOURCE = "pub fn"
+NEEDLE_FOLDER = "NEEDLE_A"
+LIMIT = 500
+# Homepage rows that cannot be matched offline here. See README.md.
+BLOCKED = {
+    "regex": "needs a matching regular-expression implementation",
+    "gsoc": "needs the GSoC 2018 JSON document and stream driver",
+    "compression": "needs zlib/libdeflate native adapter and the Silesia corpus",
+    "decompression": "needs zlib/libdeflate native adapter and the Silesia corpus",
+    "decimal": "needs a C++ float parser adapter and the canada.json data set",
+    "jpeg": "needs libjpeg-turbo native adapter and generated images",
+    "webp": "needs libwebp native adapter and generated images",
+}
+
+
+class Rng:
+    """64-bit LCG so fixtures do not depend on Python's random module."""
+    def __init__(self, seed):
+        self.x = seed & 0xFFFFFFFFFFFFFFFF
+
+    def next(self, n):
+        self.x = (self.x * 6364136223846793005 + 1442695040888963407) & 0xFFFFFFFFFFFFFFFF
+        return (self.x >> 33) % n
+
+
+def fixture_filter(path, count):
+    rng = Rng(1)
+    rows = []
+    for i in range(count):
+        ident = i + 1
+        # Boundary statuses around LIMIT appear often.
+        status = [499, 500, 501, 200, 404, 503, 599, 100][rng.next(8)]
+        name = "user\\\"%d" % rng.next(1000) if rng.next(5) == 0 else "u%d" % i
+        meta = '{"status": 999, "tags": ["a", {"id": 7}], "ok": true, "x": null, "f": -1.5e3}'
+        parts = ['"id": %d' % ident, '"status": %d' % status, '"name": "%s"' % name, '"meta": %s' % meta]
+        if rng.next(2):
+            parts.reverse()
+        sep = [",", ", ", " ,\n  "][rng.next(3)]
+        rows.append("{" + sep.join(parts) + "}")
+    path.write_text("[\n" + ",\n".join(rows) + "\n]\n")
+
+
+def fixture_column(path, count):
+    rng = Rng(2)
+    out = []
+    for i in range(count):
+        value = rng.next(1 << 31) if i % 97 else [0, 9, 10, 4294967295][i % 4]
+        out.append("k%d\tname %d\t%d\textra\n" % (i, rng.next(50), value))
+    path.write_text("".join(out))
+
+
+def fixture_tree(root, files, needle, seed, word):
+    rng = Rng(seed)
+    for i in range(files):
+        sub = root / ("d%d" % (i % 5)) / ("e%d" % (i % 3))
+        sub.mkdir(parents=True, exist_ok=True)
+        lines = []
+        for j in range(rng.next(60)):
+            pick = rng.next(9)
+            if pick == 0:
+                lines.append("%s %s_%d() {}" % (needle, word, j))
+            elif pick == 1:
+                lines.append("x %s y %s twice" % (needle, needle))
+            elif pick == 2:
+                lines.append("")
+            else:
+                lines.append("let v%d = %d; // %s" % (j, rng.next(10000), word))
+        body = "\n".join(lines)
+        if rng.next(2):
+            body += "\n"
+        (sub / ("f%03d.txt" % i)).write_text(body)
+    (root / "empty.txt").write_text("")
+    (root / "tail.txt").write_text("no newline " + needle)
+
+
+def generate(data, scale="smoke", source=None):
+    if source and (not source.is_dir() or source == data or source in data.parents or data in source.parents):
+        raise ValueError("use a separate source directory outside generated data")
+    marker = data / ".vela-homepage"
+    if data.exists():
+        if not marker.is_file() or data.is_symlink():
+            raise ValueError(f"{data} is not a harness fixture, choose a fresh --out")
+        shutil.rmtree(data)
+    data.mkdir(parents=True)
+    marker.touch()
+    if scale == "full":
+        full.generate(data, source is None)
+    else:
+        fixture_filter(data / "array.json", 3000)
+        fixture_column(data / "rows.tsv", 5000)
+        fixture_tree(data / "tree", 60, NEEDLE_FOLDER, 4, "leaf")
+        if source is None:
+            fixture_tree(data / "source", 40, NEEDLE_SOURCE, 3, "item")
+    if source:
+        if any(p.is_symlink() for p in source.rglob("*")):
+            raise ValueError("expected a source tree without symbolic links")
+        shutil.copytree(source, data / "source")
+
+
+def fixtures(data):
+    # Include file names as well as contents in each directory digest.
+    hashes = {}
+    for path in sorted(data.iterdir()):
+        if path.name.startswith("."):
+            continue
+        if path.is_file():
+            hashes[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+        else:
+            h = hashlib.sha256()
+            count = 0
+            for f in sorted(path.rglob("*")):
+                if f.is_file():
+                    h.update(f.relative_to(path).as_posix().encode() + b"\0")
+                    h.update(hashlib.sha256(f.read_bytes()).digest())
+                    count += 1
+            hashes[path.name] = {"files": count, "sha256": h.hexdigest()}
+    return hashes
+
+
+def tree_files(root):
+    for dirpath, dirs, names in os.walk(root):
+        dirs.sort()
+        for name in sorted(names):
+            yield os.path.join(dirpath, name)
+
+
+def expected(data, rel):
+    """Independent answers, using Python's json and line splitting."""
+    out = {}
+    doc = json.loads((data / "array.json").read_text())
+    out["filter"] = "".join("%d\n" % o["id"] for o in doc if o["status"] >= LIMIT)
+    total = sum(int(line.split("\t")[2]) for line in (data / "rows.tsv").read_text().splitlines())
+    out["column"] = "%d\n" % (total % (1 << 64))
+    words, counts = [], []
+    for path in tree_files(rel("source")):
+        for n, line in enumerate(Path(path).read_text().split("\n"), 1):
+            if NEEDLE_SOURCE in line:
+                words.append("%s:%d:%s\n" % (path, n, line))
+    for path in tree_files(rel("tree")):
+        hits = sum(NEEDLE_FOLDER in line for line in Path(path).read_text().split("\n"))
+        if hits:
+            counts.append("%s:%d\n" % (path, hits))
+    out["source"] = "".join(words)
+    out["folder"] = "".join(counts)
+    return out
+
+
+def commands(row, exe, rel):
+    return {
+        "filter": [exe, "filter", rel("array.json"), str(LIMIT)],
+        "column": [exe, "sum", rel("rows.tsv")],
+        "source": [exe, "words", rel("source"), NEEDLE_SOURCE],
+        "folder": [exe, "count", rel("tree"), NEEDLE_FOLDER],
+    }[row]
+
+
+def blood_commands(row, bin_dir, rel):
+    tool = lambda name: str(Path(bin_dir) / name)
+    return {
+        "filter": [tool("bjq"), "-r", ".[] | select(.status >= %d) | .id" % LIMIT, rel("array.json")],
+        "column": [tool("bawk2"), "-F", "\\t", '{s+=$3} END{printf "%.0f\\n", s}', rel("rows.tsv")],
+        "source": [tool("bgrep"), "-j1", "-n", NEEDLE_SOURCE, rel("source")],
+        "folder": [tool("bgrep"), "-j1", "-c", NEEDLE_FOLDER, rel("tree")],
+    }[row]
+
+
+def normalize(row, text):
+    """Search tools may walk in any order; grep -c style tools may list zero counts."""
+    lines = text.splitlines()
+    if row == "folder":
+        lines = [l for l in lines if not l.endswith(":0")]
+    if row in ("source", "folder"):
+        lines = sorted(l[2:] if l.startswith("./") else l for l in lines)
+    return lines
+
+
+def build(out):
+    exe = {}
+    log = {}
+    vela = out / "vela-cli"
+    check = subprocess.run([str(ROOT / "vela"), "check", str(HERE / "cli.vel"), "--json"],
+                           capture_output=True, text=True)
+    if check.returncode or not json.loads(check.stdout).get("ok"):
+        log["vela"] = check.stdout + check.stderr
+    else:
+        r = subprocess.run([str(ROOT / "vela"), "build", str(HERE / "cli.vel"), "-o", str(vela)],
+                           capture_output=True, text=True)
+        if r.returncode == 0:
+            exe["vela"] = str(vela)
+        else:
+            log["vela"] = r.stdout + r.stderr
+    rust = out / "rust-cli"
+    rustc = shutil.which("rustc") or shutil.which("rustc", path=str(Path.home() / ".cargo/bin"))
+    if rustc:
+        r = subprocess.run([rustc, *RUST_FLAGS, str(HERE / "cli.rs"), "-o", str(rust)],
+                           capture_output=True, text=True)
+        if r.returncode == 0:
+            exe["rust"] = str(rust)
+        else:
+            log["rust"] = r.stdout + r.stderr
+    else:
+        log["rust"] = "rustc not found"
+    versions = {"rustc": subprocess.check_output([rustc, "-V"], text=True).strip() if rustc else None,
+                "rust_flags": RUST_FLAGS, "platform": platform.platform(),
+                "vela": subprocess.check_output([ROOT / "vela", "--version"], text=True).strip()}
+    return exe, log, versions
+
+
+def run_cmd(cmd, cwd):
+    return subprocess.run(cmd, cwd=cwd, capture_output=True, timeout=60)
+
+
+def matches(row, got, want):
+    if row in ("source", "folder"):
+        return normalize(row, got) == normalize(row, want)
+    return got == want
+
+
+def measure(row, cmds, cwd, want, rounds):
+    samples = {name: [] for name in cmds}
+    # All six orders give each implementation the same number of first,
+    # middle and last positions, and balance which one ran immediately before it.
+    orders = list(itertools.permutations(cmds))
+    order = []
+    for r in range(rounds):
+        turn = orders[r % len(orders)]
+        order.append(turn)
+        for name in turn:
+            start = time.perf_counter_ns()
+            result = run_cmd(cmds[name], cwd)
+            elapsed = time.perf_counter_ns() - start
+            if result.returncode or not matches(row, result.stdout.decode(), want):
+                raise ValueError(f"{name} {row} failed in round {r + 1}, "
+                                 f"exit {result.returncode} {result.stderr[-400:]!r}")
+            samples[name].append(elapsed / 1e9)
+    return {"commands": {name: [Path(cmd[0]).name, *cmd[1:]] for name, cmd in cmds.items()},
+            "order": order, "seconds": samples,
+            "median": {name: statistics.median(values) for name, values in samples.items()}}
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--out", default=".build/homepage-run", help="fresh work directory, relative to the Vela root")
+    ap.add_argument("--blood-bin", default=os.environ.get("BLOOD_HOMEPAGE_BIN", ""),
+                    help="directory with Blood's bjq, bawk2 and bgrep builds")
+    ap.add_argument("--json", help="write the correctness report here")
+    ap.add_argument("--wall", help="also write descriptive elapsed times here (not a verdict)")
+    ap.add_argument("--rounds", "--repeat", type=int, default=12)
+    ap.add_argument("--scale", choices=["smoke", "full"], default="smoke")
+    ap.add_argument("--source-dir", type=Path, help="copy this source tree instead of generating one")
+    ap.add_argument("rows", nargs="*", help="subset of " + ", ".join(ROWS))
+    args = ap.parse_args()
+    rows = args.rows or list(ROWS)
+    if any(r not in ROWS for r in rows):
+        ap.error("rows must be among " + ", ".join(ROWS))
+    if args.rounds < 1:
+        ap.error("rounds must be positive")
+    if len(set(rows)) != len(rows):
+        ap.error("select each task once")
+    outputs = [Path(path).resolve() for path in (args.wall, args.json) if path]
+    if len(set(outputs)) != len(outputs) or any(p.exists() for p in outputs):
+        ap.error("use distinct new report paths")
+    if args.wall and not args.blood_bin:
+        ap.error("--wall requires all three implementations, specify --blood-bin")
+    out = (ROOT / args.out).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    data = out / "data"
+    if any(data in path.parents for path in outputs):
+        ap.error("keep reports outside the regenerated data directory")
+    for path in outputs:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        generate(data, args.scale, args.source_dir.resolve() if args.source_dir else None)
+    except ValueError as error:
+        ap.error(str(error))
+    # Run with cwd=out and relative paths so outputs contain no absolute paths.
+    rel = lambda name: os.path.join("data", name)
+    cwd = str(out)
+    prev = os.getcwd()
+    os.chdir(cwd)
+    try:
+        want = expected(data, rel)
+    finally:
+        os.chdir(prev)
+
+    exe, log, versions = build(out)
+    impls = {name: (lambda row, e=e: commands(row, e, rel)) for name, e in exe.items()}
+    blood_dir = Path(args.blood_bin).resolve() if args.blood_bin else None
+    if blood_dir:
+        impls["blood"] = lambda row: blood_commands(row, blood_dir, rel)
+        manifest = blood_dir / "build.txt"
+        versions["blood"] = manifest.read_text().splitlines() if manifest.is_file() else ["caller-supplied binaries"]
+
+    report = {"rows": {}, "blocked": BLOCKED, "build_errors": log, "toolchains": versions,
+              "scale": args.scale, "source": "supplied" if args.source_dir else "generated",
+              "fixtures": fixtures(data), "binaries_sha256": {}}
+    checked = {}
+    failed = bool(log)
+    for row in rows:
+        entry = {"expected_lines": len(want[row].splitlines()),
+                 "expected_sha256": hashlib.sha256(want[row].encode()).hexdigest()}
+        checked[row] = {}
+        for name, make in impls.items():
+            cmd = make(row)
+            path = Path(cmd[0])
+            if not path.is_file() or not os.access(path, os.X_OK):
+                entry[name] = f"blocked: {path.name} missing or not executable"
+                failed = True
+                continue
+            report["binaries_sha256"][path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+            result = run_cmd(cmd, cwd)
+            got = result.stdout.decode()
+            ok = result.returncode == 0 and matches(row, got, want[row])
+            if ok:
+                entry[name] = "ok" if got == want[row] else "ok (normalized order)"
+                checked[row][name] = cmd
+            else:
+                entry[name] = f"FAIL status={result.returncode} {result.stderr[-400:]!r}"
+                failed = True
+        if "blood" not in impls:
+            entry["blood"] = "blocked: no --blood-bin or BLOOD_HOMEPAGE_BIN"
+        report["rows"][row] = entry
+        print(row, " ".join("%s=%s" % (k, v) for k, v in entry.items() if not k.startswith("expected")), flush=True)
+    for row, why in BLOCKED.items():
+        print(row, "blocked:", why)
+    for language, reason in log.items():
+        print(f"{language} build failed: {reason}", file=sys.stderr)
+    if args.wall and not failed:
+        wall = {"descriptive_wall_includes_process_start": True, "rounds": args.rounds,
+                "checks": report, "rows": {}}
+        for row in rows:
+            wall["rows"][row] = measure(row, checked[row], cwd, want[row], args.rounds)
+        with Path(args.wall).open("x") as output:
+            json.dump(wall, output, indent=1)
+            output.write("\n")
+    if args.json:
+        with Path(args.json).open("x") as output:
+            json.dump(report, output, indent=1)
+            output.write("\n")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

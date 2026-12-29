@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Checks the launcher's rustc dep-info parser (spaces, comments, target line)."""
+import os
 import pathlib
 import subprocess
 import sys
@@ -35,6 +36,8 @@ with tempfile.TemporaryDirectory() as tmp:
         ("check", "packages/vela-ui/src/ui.vel"),
         ("web", "packages/vela-web/cli.py"),
         ("tokens", "apps/vela-tokens/report.vel"),
+        ("bootstrap", "apps/vela-expenses/main.vel"),
+        ("bootstrap", "apps/vela-tokens/main.vel"),
         ("verify", "packages/vela-web/ci.py"),
         ("test", "apps/vela-balance/main.vel"),
     ]:
@@ -43,4 +46,51 @@ with tempfile.TemporaryDirectory() as tmp:
             sys.exit(f"missing submodule diagnostic for {path}: {result.stderr!r}")
         (root / path).parent.mkdir(parents=True, exist_ok=True)
         (root / path).touch()
+
+    # Exercise the Darwin launcher with real Clang runtime assembly. A tiny
+    # stand-in for rustc reports the embedded target and records seed builds.
+    if sys.platform == "darwin" and os.uname().machine == "arm64":
+        pkg = root / "packages/vela"
+        (pkg / "src").mkdir(parents=True)
+        (pkg / "src/core.c").write_text("int value;\n")
+        (pkg / "src/scan.s").touch()
+        (pkg / "bootstrap").mkdir()
+        (pkg / "bootstrap/depinfo.awk").write_text(awk.read_text())
+        (pkg / "bootstrap/select.sh").touch()
+        stub = root / "rustc"
+        stub.write_text("""#!/bin/sh
+set -eu
+echo build >> builds
+printf 'driver: main.rs\\n%s:\\n' "$PWD/packages/vela-ui/src/ui.vel" > "$VX_RUNTIME/driver.d"
+echo '#!/bin/sh' > "$VX_RUNTIME/driver"
+grep build_version "$VX_RUNTIME/core.s" | sed 's/^/echo /' >> "$VX_RUNTIME/driver"
+chmod +x "$VX_RUNTIME/driver"
+""")
+        stub.chmod(0o755)
+        env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"])
+        for target, builds in [("13.0", 1), ("13.0", 1), ("14.0", 2), ("13.0", 3)]:
+            env["MACOSX_DEPLOYMENT_TARGET"] = target
+            out = subprocess.check_output(["sh", "vela", "--version"], cwd=root, env=env, text=True)
+            count = len((root / "builds").read_text().splitlines())
+            if f"macos, {target[:2]}, 0" not in out or count != builds:
+                sys.exit(f"stale target for macOS {target}, {count} builds, got {out!r}")
+
+        # Simulate another client atomically replacing the shared driver as
+        # soon as the bootstrap releases the build lock. Its later probes
+        # must still compare the original seed with the original runtime.
+        (pkg / "bootstrap/host.py").write_text("""
+from pathlib import Path
+build = Path(".build")
+assert not (build / "compiler.lock").exists()
+replacement = build / "replacement"
+replacement.write_text("other target")
+replacement.replace(build / "vela")
+""")
+        (pkg / "bootstrap/rebuild.py").write_text("""
+import sys
+from pathlib import Path
+assert "macos, 13, 0" in Path(sys.argv[1]).read_text(), "bootstrap lost its seed"
+""")
+        subprocess.run(["sh", "vela", "bootstrap"], cwd=root, env=env, check=True)
+
 print("launcher dependency tests passed")

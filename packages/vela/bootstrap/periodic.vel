@@ -1,0 +1,112 @@
+// Each instruction is six words: operation, destination and four operands.
+// Bits 8..11 mark immediate operands. The host supplies a zeroed byte for
+// each local register above the index. Zero means invariant, 1..65 mean
+// dependence on the low 0..64 bits, and 66 means the full unmasked index.
+fn periodInput(value: u64, literal: bool, index: u64, sum: u64, locals: u8[]) -> u64 {
+    if literal { return 0 }
+    if value == sum { return ~0 }
+    if value == index { return 66 }
+    if value < index || value - index - 1 >= locals.len { return 0 }
+    return locals[value - index - 1]
+}
+
+// Return the exponent of the period or reject the rewrite. The scalar tail
+// always uses the original body. Only the final addition may access the sum.
+fn vela_periodic(ops: u64[], index: u64, mut locals: u8[]) -> u64 {
+    if ops.len < 12 || ops.len % 6 != 0 { return ~0 }
+    last = ops.len - 6
+    sum = ops[last + 1]
+    if ops[last] != 0 || sum >= index { return ~0 }
+    term = ops[last + 2]
+    if term == sum {
+        term = ops[last + 3]
+    } else if ops[last + 3] != sum {
+        return ~0
+    }
+
+    at = 0
+    while at < last {
+        tag = ops[at]
+        op = tag & 255
+        dest = ops[at + 1]
+        if dest <= index || dest - index - 1 >= locals.len { return ~0 }
+        // A copy (36) has one operand and a selection (37) has four.
+        // All ordinary integer operations use two operands.
+        count = 2
+        if op == 36 { count = 1 }
+        else if op == 37 { count = 4 }
+        else if op > 22 { return ~0 }
+        dep = 0
+        for i in 0..count {
+            next = periodInput(ops[at + 2 + i], tag & (256 << i) != 0, index, sum, locals)
+            if next == ~0 { return ~0 }
+            // A bounded operand could have moved higher bits down. A later
+            // mask cannot remove that dependence after mixing with the index.
+            if (dep == 66 && next > 0 && next < 66) || (next == 66 && dep > 0 && dep < 66) {
+                return ~0
+            }
+            if next > dep { dep = next }
+        }
+        if dep == 66 && op != 36 {
+            // Wrapping +, -, *, &, | and ^ preserve low-bit congruence.
+            if op > 2 && (op < 10 || op > 12) { return ~0 }
+            if op == 10 && tag & 512 != 0 {
+                mask = ops[at + 3]
+                dep = 1
+                while mask != 0 {
+                    dep = dep + 1
+                    mask = mask >> 1
+                }
+            }
+        }
+        locals[dest - index - 1] = dep
+        at = at + 6
+    }
+    value = periodInput(term, false, index, sum, locals)
+    if value == 0 || value > 21 { return ~0 }
+    return value - 1
+}
+
+// Shorten a pure overwrite loop to its final address cycle. Use the same
+// five-word rows as memory_loops.vel. In a guard the host supplies the
+// allocation's base and size in place of the destination and length register.
+// A zero return keeps the checked loop, including for a period of 2^64.
+fn vela_overwrite_period(ops: u64[], index: u64, base: u64, slot: u64) -> u64 {
+    if base >= index || slot <= index || ops.len % 5 != 0 { return 0 }
+    // A missing mask and a mask of all ones both prevent shortening.
+    mask = ~0
+    at = 0
+    while at < ops.len {
+        tag = ops[at]
+        op = tag & 255
+        dest = ops[at + 1]
+        if tag == 37 {
+            if dest != base || ops[at + 2] != slot || mask >= ops[at + 3] { return 0 }
+        } else {
+            // No writes to live state and only operations preserving the
+            // low bits of the induction variable. A new slot definition
+            // replaces any earlier proof, even when it removes the mask.
+            if dest <= index { return 0 }
+            if op == 36 {
+                if dest == slot { return 0 }
+            } else {
+                if op > 2 && (op < 10 || op > 12) { return 0 }
+                if dest == slot {
+                    mask = ~0
+                    if op == 10 {
+                        if tag & 512 != 0 { mask = ops[at + 3] }
+                        else if tag & 256 != 0 { mask = ops[at + 2] }
+                    }
+                }
+            }
+        }
+        at = at + 5
+    }
+    if mask >> 63 != 0 { return 0 }
+    period = 1
+    while mask != 0 {
+        period = period << 1
+        mask = mask >> 1
+    }
+    return period
+}

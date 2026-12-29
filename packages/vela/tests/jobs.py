@@ -5,12 +5,13 @@ import sys
 import unittest
 
 from job_pool import PoolCases
+from typed_jobs import TypedJobCases
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
 from native_case import NativeCase, VELA
 
 
-class Jobs(PoolCases, NativeCase):
+class Jobs(PoolCases, TypedJobCases, NativeCase):
     def program(self, job, complete, main, extra=""):
         src = f"""import net
 {extra}

@@ -26,11 +26,14 @@ def paired(case, metric="cpu_ns"):
 
 def replay_compiler(report, programs, baseline="seed"):
     rng = random.Random(ORDER_SEED)
-    drivers = [baseline, "stage1"]
+    hashes = report["driver_sha256"]
+    stages = set(hashes) - {baseline}
+    check(baseline in hashes and stages in ({"stage1"}, {"stage2"}), "compiler stage")
+    stage = stages.pop()
+    drivers = [baseline, stage]
     check(report["rounds"] == ROUNDS and report["order_seed"] == ORDER_SEED,
           "compiler comparison plan")
-    check(set(report["driver_sha256"]) == set(drivers) and
-          len(set(report["driver_sha256"].values())) == 2, "distinct compiler builds")
+    check(hashes[baseline] != hashes[stage], "distinct compiler builds")
     check([(case["source"], case["mode"]) for case in report["cases"]] ==
           [(source, mode) for source in SOURCES for mode in ("check", "asm")],
           "compiler workloads")
@@ -42,23 +45,32 @@ def replay_compiler(report, programs, baseline="seed"):
         rng.shuffle(orders)
         check([s["order"] for s in case["samples"]] == orders, "compiler order")
         for sample in case["samples"]:
+            check(sample["results"].keys() == hashes.keys(), "compiler sample drivers")
             check(all(sample["results"][driver][clock] > 0
                       for driver in drivers for clock in ("cpu_ns", "wall_ns")), "compiler times")
+    return stage
 
 
-def replay_updates(load):
+def replay_compiler_runs(load):
     data = load("compiler")
+    programs = load("programs")
+    stage = replay_compiler(data, programs)
     first = load("previous")
     again = load("previous-repeat")
     for test in (first, again):
-        replay_compiler(test, load("programs"), "previous")
+        check(replay_compiler(test, programs, "previous") == stage, "same compiler stage")
         check([c["output_sha256"] for c in test["cases"]] ==
               [c["output_sha256"] for c in data["cases"]], "same compiler inputs and outputs")
     check(first["time_utc"] != again["time_utc"], "distinct compiler runs")
     check(first["driver_sha256"]["previous"] == again["driver_sha256"]["previous"],
           "same previous compiler")
-    check(data["driver_sha256"]["stage1"] == again["driver_sha256"]["stage1"],
-          "same rebuilt stage 1")
+    # The candidate was rebuilt between the two historical comparisons.
+    check(data["driver_sha256"][stage] == again["driver_sha256"][stage],
+          "same rebuilt compiler")
+
+
+def replay_updates(load):
+    replay_compiler_runs(load)
     full, focus = load("full"), load("focus")
     extra = load("full-extra")
     check(full["environment"] == extra["environment"], "extra build")
@@ -123,9 +135,10 @@ def audit(folder, *, compiler_update=False):
     def load(name):
         return json.loads((folder / (name + ".json")).read_bytes())
 
-    replay_compiler(load("compiler"), load("programs"))
     if compiler_update:
         replay_updates(load)
+    else:
+        replay_compiler(load("compiler"), load("programs"))
     baselines = () if compiler_update else BASELINES
     previous = {}
     leads = []
@@ -169,7 +182,7 @@ def audit(folder, *, compiler_update=False):
               "distinct worker baselines")
     source = "bench/upstream/full/vela/main.vel"
     check(load("programs")["assembly"][source] == previous["full"]["environment"]["assembly_sha256"],
-          "stage 1 full-suite assembly")
+          "rebuilt compiler full-suite assembly")
     print("Original provider leads in both passes" if compiler_update else "First in both passes",
           len(set.intersection(*leads)), "of 41")
 

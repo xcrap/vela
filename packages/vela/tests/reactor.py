@@ -18,6 +18,32 @@ class Reactor(NativeCase):
         src = f"import net\n{extra}\n{HANDLER} {{\n{body}\n}}\nfn main() {{\n{main}\n}}\n"
         return self.run_cmd(self.build(src)).stdout
 
+    def test_identity_is_stable_across_moves_and_callbacks(self):
+        out = self.program("""
+            print(net.id(q) == key)
+            return net.done()
+        """, """
+            a = net.reactor()
+            b = net.reactor()
+            first = identify(a)
+            if first == 0 || first == net.id(b) { fail("reactor collision") }
+            net.at(mut a, first, net.now(), handle)?
+            net.at(mut b, first, net.now(), handle)?
+            q = move a
+            if net.id(q) != first { fail("identity lost on move") }
+            net.abort(mut b, first)?
+            print(net.pending(q))
+            net.step(mut q, net.now() + 100)?
+            previous = net.id(b)
+            for i in 0..2048 {
+                fresh = net.reactor()
+                current = net.id(fresh)
+                if current == previous || current == first { fail("reused reactor identity") }
+                previous = current
+            }
+        """, "fn identify(q: Reactor) -> u64 { return net.id(q) }")
+        self.assertEqual(out, "1\ntrue\n")
+
     def test_fragmented_http(self):
         src = VELA.parent / "examples/async/main.vel"
         self.assertEqual(self.run_cmd(VELA, "run", src).stdout, "served 2\nserved 1\n")

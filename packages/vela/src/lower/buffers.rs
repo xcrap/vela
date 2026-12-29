@@ -6,8 +6,8 @@ use super::*;
 #[path = "buffer_stage.rs"]
 mod stage;
 
-// Verdicts: 0 accept, 1 rebind, 2 not an unborrowed owner, 3 no heap cleanup,
-// 4 not a fresh allocation. The Rust seed and the Vela rule must agree.
+// Verdicts: 0 accept, 1 rebind, 2 not an unborrowed owner, 3 no heap cleanup.
+// The Rust seed and the Vela rule must agree.
 #[cfg(vela_bootstrap)]
 fn verdict(facts: &[u8]) -> usize {
     stage::verdict(facts)
@@ -17,12 +17,53 @@ fn verdict(facts: &[u8]) -> usize {
 fn verdict(facts: &[u8]) -> usize {
     match facts {
         [b'B', n] => usize::from(*n),
-        [b'F', p] => if *p == 1 { 0 } else { 4 },
         [b'M', s, _] if *s != 2 => 2,
         [b'M', _, d] => if *d == 0 { 3 } else { 0 },
         _ => unreachable!("invalid buffer request"),
     }
 }
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Origin {
+    action: u64,
+    limit: u64,
+}
+
+impl Origin {
+    fn kind(self) -> u8 { self.action as u8 }
+    fn stride(self) -> u64 { self.action >> 8 }
+}
+
+// Independent seed policy for allocations and calls returning owned storage.
+#[cfg(not(vela_bootstrap))]
+fn origin(name: &str, callback: Option<&Ty>, direct: Option<&Func>, args: Option<Args>) -> Origin {
+    let owned = |ty: &Ty| matches!(ty, Ty::Bytes | Ty::Words | Ty::Floats);
+    let absent = Origin { action: 0, limit: 0 };
+    if let Some(ret) = callback {
+        if !owned(ret) { return absent }
+    } else if matches!(name, "heap" | "array" | "floats") {
+        if args.is_some_and(|args| !matches!(args.exact(), Some([(false, _)]))) {
+            return Origin { action: b'!' as u64, limit: 0 };
+        }
+        let (tag, stride) = match name {
+            "array" => (b'w', 8),
+            "floats" => (b'F', 8),
+            _ => (b'a', 1),
+        };
+        return Origin { action: u64::from(tag) | stride << 8, limit: isize::MAX as u64 / stride };
+    } else if !matches!(name, "thaw" | "scan.lineLengths") && !direct.is_some_and(|f| owned(&f.ret)) {
+        return absent;
+    }
+    if direct.is_some_and(|f| f.external) {
+        Origin { action: b'X' as u64, limit: isize::MAX as u64 }
+    } else {
+        Origin { action: b'C' as u64, limit: 0 }
+    }
+}
+
+#[cfg(vela_bootstrap)]
+use stage::origin;
 
 impl Ctx<'_> {
     // An immutable binary snapshot can lend its bytes throughout a call.
@@ -49,35 +90,39 @@ impl Ctx<'_> {
         Ok(true)
     }
 
-    pub(super) fn produces_buffer(&self, name: &str) -> bool {
-        if let Some(local) = name.strip_prefix(&self.prefix) {
-            if let Some(Binding::Scalar(Ty::Callback(_, ret) | Ty::Scoped(_, ret), ..)) = self.vars.get(local) {
-                return matches!(**ret, Ty::Bytes | Ty::Words);
-            }
-        }
-        matches!(name, "heap" | "array" | "thaw" | "scan.lineLengths")
-            || self
-                .sigs
-                .get(name)
-                .is_some_and(|f| matches!(f.ret, Ty::Bytes | Ty::Words))
+    fn buffer_origin(&self, name: &str, args: Option<Args>) -> Origin {
+        let local = name.strip_prefix(&self.prefix).and_then(|id| self.vars.get(id));
+        let callback = match local {
+            Some(Binding::Scalar(Ty::Callback(_, ret) | Ty::Scoped(_, ret), ..)) => Some(ret.as_ref()),
+            _ => None,
+        };
+        origin(name, callback, self.sigs.get(name).copied(), args)
     }
 
-    fn new_buffer(&mut self, p: Pos, name: &str, args: Args) -> Res<(Ty, Val, Val)> {
-        if matches!(name, "heap" | "array") {
-            let (ty, stride) = if name == "array" {
-                (Ty::Words, 8)
-            } else {
-                (Ty::Bytes, 1)
+    pub(super) fn produces_buffer(&self, name: &str) -> bool {
+        self.buffer_origin(name, None).kind() != 0
+    }
+
+    fn new_buffer(&mut self, p: Pos, name: &str, args: Args, plan: Origin) -> Res<(Ty, Val, Val)> {
+        if plan.kind() == b'!' {
+            return err(p, "arity", format!("{name} requires an element count"));
+        }
+        let stride = plan.stride();
+        if stride != 0 {
+            // calloc zeroes every word, and the all-zero bits are +0.0.
+            let ty = match plan.kind() {
+                b'w' => Ty::Words,
+                b'F' => Ty::Floats,
+                b'a' => Ty::Bytes,
+                _ => unreachable!("invalid allocator plan"),
             };
-            let Some([(false, length)]) = args.exact() else {
-                return err(p, "arity", format!("{name} requires an element count"));
-            };
+            let (_, length) = args.first().expect("checked element count");
             let n = self.value(length, Ty::U64)?;
             self.guard(
                 length.pos(),
                 Gt,
                 n,
-                Imm(isize::MAX as u64 / stride),
+                Imm(plan.limit),
                 "buffer is too large",
             )?;
             let len = self.reg();
@@ -91,17 +136,17 @@ impl Ctx<'_> {
             }
             return Ok((ty, base, Reg(len)));
         }
-        let Some((ty @ (Ty::Bytes | Ty::Words), Reg(r))) = self.call(p, name, args)? else {
+        let Some((ty @ (Ty::Bytes | Ty::Words | Ty::Floats), Reg(r))) = self.call(p, name, args)? else {
             return err(p, "buffer_type", "expected an owned buffer");
         };
         let (base, len) = (Reg(r), Reg(r + 1));
-        if self.sigs.get(name).is_some_and(|f| f.external) {
+        if plan.kind() == b'X' {
             self.guard(p, Eq, base, Imm(0), "native buffer allocation failed")?;
             self.guard(
                 p,
                 Gt,
                 len,
-                Imm(isize::MAX as u64),
+                Imm(plan.limit),
                 "native buffer is too large",
             )?;
         }
@@ -119,13 +164,13 @@ impl Ctx<'_> {
         if verdict(&[b'B', u8::from(self.vars.contains_key(dst))]) == 1 {
             return err(p, "buffer_rebind", "use a fresh name for a new buffer");
         }
-        let (ty, base, len) = self.new_buffer(e.pos(), name, args)?;
-        if matches!(name, "heap" | "array") {
+        let plan = self.buffer_origin(name, Some(args));
+        let (ty, base, len) = self.new_buffer(e.pos(), name, args, plan)?;
+        if plan.stride() != 0 {
             self.note_allocation(p, dst, "buffer", base, len);
         }
         self.vars
             .insert(dst.into(), Binding::Buffer(ty, base, len, true));
-        self.owners.insert(dst.into());
         self.drops.push(DropAction::Free(base));
         Ok(())
     }
@@ -165,20 +210,20 @@ impl Ctx<'_> {
             (ty, base, len)
         } else {
             let fresh = match e.map(|e| (e.pos(), e.node())) {
-                Some((pos, E::Call(name, args))) if self.produces_buffer(name) => {
-                    Some((pos, name, args))
+                Some((pos, E::Call(name, args))) => {
+                    let plan = self.buffer_origin(name, Some(args));
+                    (plan.kind() != 0).then_some((pos, name, args, plan))
                 }
                 _ => None,
             };
-            if verdict(&[b'F', u8::from(fresh.is_some())]) != 0 {
+            let Some((pos, name, args, plan)) = fresh else {
                 return err(
                     p,
                     "buffer_escape",
                     "return a fresh allocation or use 'return move name' on a heap owner",
                 );
-            }
-            let (pos, name, args) = fresh.unwrap();
-            self.new_buffer(pos, name, args)?
+            };
+            self.new_buffer(pos, name, args, plan)?
         };
         expect(p, self.ret.clone(), ty)?;
         self.finish(0);

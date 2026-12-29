@@ -69,8 +69,13 @@ mod data;
 mod faults;
 mod frames;
 mod guards;
+mod memory;
 pub use faults::{Locate, Origin};
 mod arithmetic;
+#[cfg(vela_bootstrap)]
+mod scalar;
+#[cfg(vela_bootstrap)]
+mod floating;
 mod scaled_add;
 mod rounded;
 mod store_pair;
@@ -167,6 +172,7 @@ impl Asm<'_> {
             _ => {}
         }
     }
+    #[cfg(not(vela_bootstrap))]
     fn compare(&mut self, mut op: Op, mut a: Val, mut b: Val) -> &'static str {
         if matches!(a, Imm(_)) && matches!(b, Reg(_)) {
             op = op.reverse();
@@ -185,6 +191,7 @@ impl Asm<'_> {
         }
         cond(op)
     }
+    #[cfg(not(vela_bootstrap))]
     fn branch(&mut self, op: Op, a: Val, b: Val, label: &str, far: bool) {
         if far {
             self.branch_near(op.invert(), a, b, "1f");
@@ -193,6 +200,7 @@ impl Asm<'_> {
             self.branch_near(op, a, b, label)
         }
     }
+    #[cfg(not(vela_bootstrap))]
     fn branch_near(&mut self, op: Op, a: Val, b: Val, label: &str) {
         if let (Imm(x), Imm(y)) = (a, b) {
             if op.fold(x, y) != 0 {
@@ -221,23 +229,17 @@ impl Asm<'_> {
                 self.data(d, s);
                 self.write(r, d)
             }
-            Length(r, a) => {
-                let x = self.read(a, 0);
-                let d = self.dst(r);
-                line!(self, "    ldur x{d}, [x{x}, #-8]");
-                self.write(r, d)
-            }
             FunctionAddress(r, ref name) => {
                 let d = self.dst(r);
                 let symbol = crate::runtime::symbol(name);
                 self.target.address(self.out, d, format_args!("_{}", self.target.symbol(&symbol)));
                 self.write(r, d);
             }
-            Invoke(ref dest, _, ref args) | Indirect(ref dest, _, ref args) => {
+            Invoke(ref dest, _, ref args) | Indirect(ref dest, _, ref args, ..) => {
                 self.arguments(args);
                 match inst {
                     Invoke(_, name, _) => line!(self, "    bl _{}", self.target.symbol(name)),
-                    Indirect(_, target, _) => {
+                    Indirect(_, target, _, ..) => {
                         let x = self.read(*target, 16);
                         line!(self, "    blr x{x}");
                     }
@@ -262,15 +264,25 @@ impl Asm<'_> {
                     line!(self, "    b Lret{id}")
                 }
             }
+            #[cfg(vela_bootstrap)]
+            Copy(..) | Bin(..) | Madd(..) | Select(..) | SelectInc(..) => self.scalar(inst),
+            #[cfg(not(vela_bootstrap))]
             Copy(r, v) => {
                 let d = self.dst(r);
                 self.mov(d, v);
                 self.write(r, d)
             }
+            #[cfg(not(vela_bootstrap))]
             Bin(r, op, a, b) => self.alu(r, op, a, b),
+            #[cfg(vela_bootstrap)]
+            FloatPair(..) | FloatBin(..) | Convert(..) | Sqrt(..) | Popcount(..) => self.floating(inst),
+            #[cfg(not(vela_bootstrap))]
             FloatPair(op) => self.float_pair(op),
+            #[cfg(not(vela_bootstrap))]
             FloatBin(r, op, a, b) => self.float_alu(r, op, a, b),
+            #[cfg(not(vela_bootstrap))]
             Sqrt(r, value) => self.sqrt(r, value),
+            #[cfg(not(vela_bootstrap))]
             Popcount(r, value) => self.popcount(r, value),
             FloatRepeat { local, steps, len, words, ref body, end, .. } => {
                 self.float_repeat(local, steps, len, words, body, end);
@@ -284,8 +296,10 @@ impl Asm<'_> {
             CountBytes(r, base, len, mask, target, equal) => {
                 self.count_bytes(r, base, len, mask, target, equal)
             }
+            #[cfg(not(vela_bootstrap))]
             Convert(r, op, a) => self.convert(r, op, a),
             // An index scaled by 2^k needs no multiply or materialized scale.
+            #[cfg(not(vela_bootstrap))]
             Madd(r, a @ Reg(_), Imm(scale), c) | Madd(r, Imm(scale), a @ Reg(_), c)
                 if scale.is_power_of_two() =>
             {
@@ -303,6 +317,7 @@ impl Asm<'_> {
                 }
                 self.write(r, d)
             }
+            #[cfg(not(vela_bootstrap))]
             Madd(r, a, b, c) => {
                 let d = self.dst(r);
                 let x = self.read(a, 0);
@@ -311,6 +326,7 @@ impl Asm<'_> {
                 line!(self, "    madd x{d}, x{x}, x{y}, x{z}");
                 self.write(r, d)
             }
+            #[cfg(not(vela_bootstrap))]
             Select(r, op, a, b, t, f) | SelectInc(r, op, a, b, t, f) => {
                 let d = self.dst(r);
                 let cc = self.compare(op, a, b);
@@ -333,82 +349,8 @@ impl Asm<'_> {
             }
             Push(ptr, value, stride) => self.vector_push(ptr, value, stride),
             Pop(r, ptr, stride, fault) => self.vector_pop(r, ptr, stride, fault),
-            Address(r, n) => {
-                let d = self.dst(r);
-                let offset = self.frame.base + n;
-                if offset <= 4095 {
-                    line!(self, "    add x{d}, sp, #{offset}")
-                } else {
-                    self.literal(0, offset as u64);
-                    line!(self, "    add x{d}, sp, x0")
-                }
-                self.write(r, d)
-            }
-            Load(r, base, i) | LoadWord(r, base, i) => {
-                let d = self.dst(r);
-                let x = self.read(base, 0);
-                if let (LoadWord(..), Imm(k @ 0..=4095)) = (inst, i) {
-                    if let Home::Fpu(fp) = self.frame.homes[r] {
-                        line!(self, "    ldr d{fp}, [x{x}, #{}]", k * 8);
-                    } else {
-                        line!(self, "    ldr x{d}, [x{x}, #{}]", k * 8);
-                        self.write(r, d);
-                    }
-                    return;
-                }
-                let y = self.read(i, 1);
-                if matches!(inst, LoadWord(..)) {
-                    if let Home::Fpu(fp) = self.frame.homes[r] {
-                        line!(self, "    ldr d{fp}, [x{x}, x{y}, lsl #3]");
-                        return;
-                    }
-                    line!(self, "    ldr x{d}, [x{x}, x{y}, lsl #3]");
-                } else {
-                    line!(self, "    ldrb w{d}, [x{x}, x{y}]");
-                }
-                self.write(r, d)
-            }
-            Store(base, i, v) | StoreWord(base, i, v) => {
-                let x = self.read(base, 0);
-                if let (StoreWord(..), Imm(k @ 0..=4095)) = (inst, i) {
-                    if let Reg(r) = v {
-                        if let Home::Fpu(fp) = self.frame.homes[r] {
-                            line!(self, "    str d{fp}, [x{x}, #{}]", k * 8);
-                            return;
-                        }
-                    }
-                    let z = self.read(v, 2);
-                    line!(self, "    str x{z}, [x{x}, #{}]", k * 8);
-                    return;
-                }
-                let y = self.read(i, 1);
-                if let StoreWord(_, _, Reg(r)) = *inst {
-                    if let Home::Fpu(fp) = self.frame.homes[r] {
-                        line!(self, "    str d{fp}, [x{x}, x{y}, lsl #3]");
-                        return;
-                    }
-                }
-                let z = self.read(v, 2);
-                if matches!(inst, StoreWord(..)) {
-                    line!(self, "    str x{z}, [x{x}, x{y}, lsl #3]")
-                } else {
-                    line!(self, "    strb w{z}, [x{x}, x{y}]")
-                }
-            }
-            Zero(base, n) if n <= 64 && n % 8 == 0 => {
-                let x = self.read(base, 0);
-                for i in 0..n / 16 {
-                    line!(self, "    stp xzr, xzr, [x{x}, #{}]", i * 16);
-                }
-                if n % 16 != 0 {
-                    line!(self, "    str xzr, [x{x}, #{}]", n - 8);
-                }
-            }
-            Zero(base, n) => {
-                self.mov(0, base);
-                self.literal(1, n as u64);
-                line!(self, "    bl _bzero")
-            }
+            Length(..) | Address(..) | Load(..) | LoadWord(..) | Store(..) | StoreWord(..)
+            | Zero(..) => self.memory(inst),
             Call(dst, ref name, ref args) => {
                 self.arguments(args);
                 line!(self, "    bl _{}", self.target.symbol(name));
@@ -462,19 +404,25 @@ impl Asm<'_> {
             }
         }
     }
-    fn function(&mut self, f: &Function, export: bool) {
+    fn function(&mut self, f: &Function, darwin_app: bool) {
         let id = self.id;
         let name = self.target.symbol(&f.name);
         if self.target == Target::Freestanding {
             line!(self, ".section .text._{name},\"ax\",@progbits");
         }
-        if export { line!(self, "\n.globl _{name}"); }
-        line!(self, "\n.p2align 4\n_{name}:");
-        self.frame.prologue(self.out);
-        let mut refs = vec![0; f.regs];
-        for op in &f.code {
-            op.visit(|r| refs[r] += 1);
+        // An adapter can refer to any system function, including ones absent
+        // from the bundled runtime's symbol table. Keep the short label local
+        // for exact same-object calls and callbacks. The external alias shares
+        // its address. Library-only units retain their original native ABI.
+        if darwin_app && name != "main" && !name.contains('.') && !name.starts_with("vx_") {
+            line!(self, "\n.globl _vx_user.{name}");
+            line!(self, "\n.p2align 4\n_vx_user.{name}:\n_{name}:");
+        } else {
+            line!(self, "\n.globl _{name}");
+            line!(self, "\n.p2align 4\n_{name}:");
         }
+        self.frame.prologue(self.out);
+        let refs = f.reference_counts();
         let mut i = 0;
         while i < f.code.len() {
             if self.masked_guard(&f.code[i..], &refs) || self.shifted_alu(&f.code[i..], &refs) {
@@ -493,11 +441,16 @@ impl Asm<'_> {
             if let [SelectInc(r, _, Reg(x), Reg(y), ..), Select(dst, op, Reg(a), Reg(b), t, fallback), ..] = &f.code[i..] {
                 if r != x && r != y && x == a && y == b {
                     self.emit(&f.code[i], false);
-                    let d = self.dst(*dst);
-                    let yes = self.read(*t, 2);
-                    let no = self.read(*fallback, 3);
-                    line!(self, "    csel x{d}, x{yes}, x{no}, {}", cond(*op));
-                    self.write(*dst, d);
+                    #[cfg(vela_bootstrap)]
+                    self.select(b'R', *op, *dst, [Reg(*a), Reg(*b), *t, *fallback]);
+                    #[cfg(not(vela_bootstrap))]
+                    {
+                        let d = self.dst(*dst);
+                        let yes = self.read(*t, 2);
+                        let no = self.read(*fallback, 3);
+                        line!(self, "    csel x{d}, x{yes}, x{no}, {}", cond(*op));
+                        self.write(*dst, d);
+                    }
                     i += 2;
                     continue;
                 }
@@ -544,6 +497,7 @@ fn generate_for(functions: &[Function], target: Target, locate: &mut Locate) -> 
 
 fn generate_with_branches(functions: &[Function], target: Target, long_branches: bool, locate: &mut Locate) -> Result<String, String> {
     let bare = target == Target::Freestanding;
+    let darwin_app = target == Target::Darwin && functions.iter().any(|f| f.name == "main");
     let instructions = functions.iter().map(|f| f.code.len()).sum::<usize>();
     let mut out = String::with_capacity(instructions.saturating_mul(48).min(1 << 24));
     out.push_str(".text\n");
@@ -560,7 +514,7 @@ fn generate_with_branches(functions: &[Function], target: Target, long_branches:
             data: &mut data,
             faults: &mut faults,
         }
-        .function(f, true);
+        .function(f, darwin_app);
         ends.push(out.len());
     }
     // Each line emits at most one word, except .p2align 4 before each

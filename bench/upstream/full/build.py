@@ -3,8 +3,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import shutil
 import subprocess
+import sys
 
 if __package__:
     from . import blake3_build
@@ -15,8 +17,11 @@ else:
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
+sys.path.insert(0, str(ROOT / "bench"))
+from native_host import CPU, LINUX_X86, LINK, RUNTIME_FLAGS, cpu_name, runtime_object
+sys.path.pop(0)
+
 MANIFEST = HERE / "rust/Cargo.toml"
-CPU = ["-O3", "-mcpu=native"]
 BLOOD = ["--release", "--opt", "3"]
 CARGO = ["--release", "--locked", "--offline"]
 REV = "41b020de0f8213cccfbd1d538d937ca0eb4b9c1a"
@@ -66,30 +71,56 @@ def decimal_backend():
     return [], "std::to_chars"
 
 
+def blake3_sources(b3):
+    lib = [b3 / f"blake3{suffix}.c" for suffix in ("", "_dispatch", "_portable")]
+    if LINUX_X86:
+        lib.extend(b3 / f"blake3_{isa}_x86-64_unix.S" for isa in ("sse2", "sse41", "avx2", "avx512"))
+    else:
+        lib.append(b3 / "blake3_neon.c")
+    return lib
+
+
 def build_vela(folder):
     # Build both native providers from locked offline sources in private folders.
     metadata = json.loads(read("cargo", "metadata", "--locked", "--offline", "--format-version", "1",
                                "--manifest-path", MANIFEST))
     crate = next(p for p in metadata["packages"] if p["name"] == "blake3")
     b3, b3label = blake3_build.prepare(crate, folder)
-    zstd = Path("/opt/homebrew/opt/zstd")
-    zinclude, zargs, zlabel = prepare_zstd(metadata, folder, zstd, CPU)
-    includes = ["-I", ROOT / "packages/vela/src", "-I", b3, "-I", zinclude]
+    includes = ["-I", ROOT / "packages/vela/src", "-I", b3]
     assembly = folder / "program.s"
     subprocess.run([ROOT / "vela", "asm", HERE / "vela/main.vel", "-o", assembly], check=True)
-    lib = [b3 / f"blake3{suffix}.c" for suffix in ("", "_dispatch", "_portable", "_neon")]
+    lib = blake3_sources(b3)
     native = HERE / "native"
     objects = []
+    system = Path("/usr" if LINUX_X86 else "/opt/homebrew/opt/zstd")
+    zinclude, link, zlabel = prepare_zstd(metadata, folder, system, CPU)
+    if LINUX_X86:
+        cc, cxx = "cc", "c++"
+        objects.append(runtime_object(folder))
+        if "-lzstd" in link:
+            zlabel = "system libzstd " + read("pkg-config", "--modversion", "libzstd")
+            link = ["-lzstd"]
+        else:
+            includes.extend(["-I", zinclude])
+        link.extend(["-lcrypto", *LINK])
+        info = {"runtime_flags": RUNTIME_FLAGS, "cc_flags": CPU,
+                "cc": read(cc, "--version").splitlines()[0],
+                "cxx": read(cxx, "--version").splitlines()[0],
+                "sha256_provider": "OpenSSL " + read("pkg-config", "--modversion", "libcrypto")}
+    else:
+        cc, cxx = "clang", "clang++"
+        includes.extend(["-I", zinclude])
+        info = {"clang_flags": CPU}
     for path in [*sorted(native.glob("*.c")), *lib]:
         obj = folder / (path.stem + ".o")
-        subprocess.run(["clang", *CPU, *includes, "-c", path, "-o", obj], check=True)
+        subprocess.run([cc, *CPU, *includes, "-c", path, "-o", obj], check=True)
         objects.append(obj)
     decimal_flags, formatter = decimal_backend()
-    subprocess.run(["clang++", *CPU, "-std=c++20", *decimal_flags, *includes, *sorted(native.glob("*.cpp")),
-                    assembly, *objects, *zargs, "-o", folder / "vx"], check=True)
+    subprocess.run([cxx, *CPU, "-std=c++20", *decimal_flags, *includes, *sorted(native.glob("*.cpp")),
+                    assembly, *objects, *link, "-o", folder / "vx"], check=True)
     return {"assembly_sha256": sha(assembly), "formatter": formatter, "blake3_c": crate["version"],
             "blake3_provider": b3label,
-            "zstd": zlabel, "clang_flags": CPU}
+            "zstd": zlabel, **info}
 
 
 def build(folder):
@@ -104,9 +135,14 @@ def build(folder):
     subprocess.run(["cargo", "build", *CARGO, "--manifest-path", MANIFEST, "--target-dir", target],
                    check=True)
     shutil.copy2(target / "release/bvr-rust", folder / "rs")
+    if LINUX_X86:
+        sources["../../native_host.py"] = sha(ROOT / "bench/native_host.py")
+        env.update(os=platform.platform(), architecture=platform.machine(),
+                   binary_sha256={k: sha(folder / k) for k in ("vx", "rs", "bvr")})
+    else:
+        env["macos"] = read("sw_vers", "-productVersion")
     env.update(source_sha256=sources, vela=read(ROOT / "vela", "--version"),
                rust=read("rustc", "--version"), rustflags=os.environ["RUSTFLAGS"], cargo_flags=CARGO,
                blood=read("blood", "--version"), blood_flags=BLOOD, blood_cpu=os.environ["BLOOD_CPU"],
-               clang=read("clang", "--version").splitlines()[0], macos=read("sw_vers", "-productVersion"),
-               hardware=read("sysctl", "-n", "machdep.cpu.brand_string"))
+               clang=read("clang", "--version").splitlines()[0], hardware=cpu_name())
     return env

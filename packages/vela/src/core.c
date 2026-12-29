@@ -1,5 +1,8 @@
 // One translation unit lets Clang inline shared routines and generate assembly
 // with unique local labels. Only the requested system packages are linked.
+#if defined(__linux__) && defined(__x86_64__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 #include "vela.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,6 +12,7 @@
 #include "runtime/text.c"
 #include "runtime/blob.c"
 #include "runtime/files.c"
+#include "runtime/discovery.c"
 #include "runtime/dict.c"
 #include "runtime/vectors.c"
 #include "runtime/lists.c"
@@ -30,4 +34,9 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include "runtime/net.c"
+#endif
+#if defined(__linux__) && defined(__x86_64__)
+#include "runtime/x86_values.c"
+#include "runtime/x86_host.c"
+#include "runtime/x86_sockets.c"
 #endif

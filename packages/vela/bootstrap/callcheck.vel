@@ -1,38 +1,205 @@
-// Decide a call-site rule from scalar facts; the host formats the message.
-// lower/calls.rs passes the same numbers and reads the verdict's number.
-enum Rule { Unused, Arity, Mutation, Shape, Loans }
-enum Verdict { Accepted, WrongCount, AddMut, RemoveMut, NeedsName, Conflict }
-enum Form { Name, VectorRow, OtherRow, Other }
-enum Loan { None, Shared, Mutable }
+// Plan a direct, external or callback invocation against its checked signature.
+// Read the same syntax and scope as exprtypes. The host evaluates the plans
+// left to right, so a bad earlier expression wins over later argument errors.
+import tree
+import exprtypes
+import layout
 
-const accepted = u64(Verdict.Accepted)
-// An unknown rule or fact gets a number that the host rejects.
-const invalid = ~0
+// The last two thirds of plan form a zeroed open-addressed table. Each
+// argument reserves at most one name, so there is always an empty slot.
+// The key is a scope entry, not an expression id. Every row of a table
+// reserves the table itself and every view reserves its underlying buffer.
+fn conflict(mut plan: u64[], at: u64, write: u64) -> bool {
+    if at == 0 { return false }
+    start = plan.len / 3
+    slot = start + at % (plan.len - start)
+    while plan[slot] != 0 {
+        if plan[slot] >> 1 == at { return write != 0 || plan[slot] & 1 != 0 }
+        slot = slot + 1
+        if slot == plan.len { slot = start }
+    }
+    plan[slot] = (at << 1) | write
+    return false
+}
 
-// Arity compares a parameters with b arguments. Mutation compares the mut
-// markers of parameter a and argument b. Shape takes the argument's Form.
-// Loans takes the prior Loan of the same buffer and whether b wants mut.
-fn vela_callcheck(rule: u64, a: u64, b: u64) -> u64 {
-    if rule == u64(Rule.Arity) {
-        if a != b { return u64(Verdict.WrongCount) }
-        return accepted
+// Storage, width and binding type are separate. A byte vector, word vector
+// and byte buffer can all have the same expression tag.
+fn storage(place: u64, bound: u64) -> u64 {
+    kind = place & 255
+    if kind == 'B' {
+        if place & 512 != 0 { return 'a' }
+        if bound == 'g' { return 'F' }
+        return 'w'
     }
-    if rule == u64(Rule.Mutation) {
-        if a > 1 || b > 1 { return invalid }
-        if a == b { return accepted }
-        if a == 1 { return u64(Verdict.AddMut) }
-        return u64(Verdict.RemoveMut)
+    if kind == 'V' {
+        if place & 512 != 0 { return 'V' }
+        return 'v'
     }
-    if rule == u64(Rule.Shape) {
-        if a > u64(Form.Other) { return invalid }
-        if a > u64(Form.VectorRow) { return u64(Verdict.NeedsName) }
-        return accepted
+    if kind == 'R' {
+        if place & 512 != 0 { return 'X' }
+        return 'r'
     }
-    if rule == u64(Rule.Loans) {
-        if a > u64(Loan.Mutable) || b > 1 { return invalid }
-        if a == u64(Loan.Mutable) { return u64(Verdict.Conflict) }
-        if a == u64(Loan.Shared) && b == 1 { return u64(Verdict.Conflict) }
-        return accepted
+    if kind == 'S' { return 't' }
+    if kind == 'D' { return 'd' }
+    if kind == 'H' { return 'm' }
+    if kind == 'N' { return 'S' }
+    if kind == 'A' { return 'E' }
+    return 0
+}
+
+fn argument(nodes: u64[], source: u8[], names: u8[], scope: u64[],
+            node: u64, param: u64, mut plan: u64[]) -> u64 {
+    write = (param >> 8) & 1
+    if nodes[node] & tree.mutMarker() != 0 {
+        if write == 0 { return '-' }
+    } else if write != 0 { return '+' }
+    tag = param & 255
+    if tag == 'C' || tag == 'c' { return tag }
+    if layout.vela_collection(tag) == 0 { return 'V' }
+
+    kind = nodes[node] & 255
+    if tag == 'a' && kind == tree.kindField() { return 'L' }
+    if tag == 'a' && kind == tree.kindCall() {
+        // A possible view must first pass name resolution, its arity check
+        // and both bound expressions before reporting a conflicting loan.
+        first = nodes[node + 3] * 5
+        if first != 0 && nodes[first] & 255 == tree.kindVar() {
+            base = exprtypes.exprLookup(source, nodes[first + 2], names, scope)
+            if conflict(mut plan, base, 0) { return 'w' }
+        }
+        return 'W'
     }
-    return invalid
+    row = kind == tree.kindIndex() && (tag == 'v' || tag == 'V')
+    if kind != tree.kindVar() && !row { return 's' }
+    at = exprtypes.exprLookup(source, nodes[node + 2], names, scope)
+    if at == 0 {
+        if row { return 'R' }
+        return 'n'
+    }
+    place = scope[at + 4]
+    bound = scope[at + 1]
+    if !row && tag == 'a' && place & 255 == 'T' && bound == 'B' { return 'L' }
+    if conflict(mut plan, at, write) { return 'x' }
+    if row { return 'R' }
+
+    actual = storage(place, bound)
+    if actual != tag {
+        kindOf = place & 255
+        if kindOf == 'B' || kindOf == 'V' || kindOf == 'R' || kindOf == 'S' { return 't' }
+        return 'n'
+    }
+    if write != 0 && place & 256 == 0 { return 'r' }
+    if place & 255 == 'B' { return 'B' }
+    return 'H'
+}
+
+// The first third starts as parameter descriptors: layout tag, mut at bit
+// eight, and the resolved ABI width for named records and checked results.
+// Replace each descriptor with one lowering instruction and return the
+// total number of argument words, or ~0 if the arity is wrong.
+fn vela_arguments(nodes: u64[], source: u8[], names: u8[], scope: u64[],
+                  first: u64, supplied: u64, mut plan: u64[]) -> u64 {
+    if supplied != plan.len / 3 { return ~0 }
+    node = first * 5
+    words = 0
+    for i in 0..supplied {
+        param = plan[i]
+        shape = layout.vela_type_layout(param & 255, 0, 0)
+        if param >> 16 != 0 {
+            words = words + (param >> 16)
+        } else {
+            words = words + shape.words
+        }
+        code = argument(nodes, source, names, scope, node, param, mut plan)
+        plan[i] = code
+        node = nodes[node + 4] * 5
+    }
+    return words
+}
+
+// Native signatures describe the argument types but leave access modes
+// to the operation. Uppercase buffer, socket and reactor modes write.
+// A dictionary always writes. A handler and an ordinary value never do.
+fn nativeMode(name: u8[], i: u64, tag: u64) -> u64 {
+    span = name.len << 32
+    if tag == 'a' || tag == 'w' {
+        if (i == 0 && exprtypes.exprSpells(name, span, "copyBytes")) ||
+            exprtypes.exprSpells(name, span, "net.read") ||
+            exprtypes.exprSpells(name, span, "hex.decode") ||
+            exprtypes.exprSpells(name, span, "jsonEvents") ||
+            exprtypes.exprSpells(name, span, "jsonNumericRows") ||
+            exprtypes.exprSpells(name, span, "jsonRows") ||
+            exprtypes.exprSpells(name, span, "scan.putVarint") { return 'B' }
+        return 'b'
+    }
+    if tag == 'S' {
+        if exprtypes.exprSpells(name, span, "net.port") ||
+            exprtypes.exprSpells(name, span, "net.peerHost") ||
+            exprtypes.exprSpells(name, span, "net.peerPort") { return 's' }
+        return 'S'
+    }
+    if tag == 'E' {
+        if exprtypes.exprSpells(name, span, "net.id") ||
+            exprtypes.exprSpells(name, span, "net.pending") ||
+            exprtypes.exprSpells(name, span, "net.running") { return 'r' }
+        return 'R'
+    }
+    if tag == 'd' { return 'D' }
+    // Only network calls use a void slot for a named handler.
+    if tag == '0' && name.len >= 4 && name[0] == 'n' && name[1] == 'e' &&
+        name[2] == 't' && name[3] == '.' { return 'H' }
+    return 'V'
+}
+
+// Replace each layout tag with its mode, setting bit 7 for a wrong marker.
+// Arity is checked first. The host consumes the instructions in source
+// order so errors evaluating earlier arguments take precedence.
+fn vela_native_arguments(name: u8[], nodes: u64[], first: u64,
+                         supplied: u64, mut plan: u8[]) -> u64 {
+    if supplied != plan.len { return 0 }
+    node = first * 5
+    for i in 0..supplied {
+        mode = nativeMode(name, i, plan[i])
+        write = mode == 'B' || mode == 'S' || mode == 'R' || mode == 'D'
+        marker = nodes[node] & tree.mutMarker() != 0
+        if marker != write { mode = mode | 128 }
+        plan[i] = mode
+        node = nodes[node + 4] * 5
+    }
+    return 1
+}
+
+// A handler has one result tag followed by at most six parameter tags.
+// The first writable inputs carry their mut marker in bit 7. A checked
+// job result ('?') always carries a u64, while 'R' carries a string.
+fn handlerSignature(output: u64, inputs: string, writable: u64) -> u64 {
+    plan = output
+    for i in 0..inputs.len {
+        tag = inputs[i]
+        if i < writable { tag = tag | 128 }
+        plan = plan | (tag << (8 * (i + 1)))
+    }
+    return plan
+}
+
+// Slots are zero-based. Reject non-handler positions even on a known call.
+fn vela_native_handler(name: u8[], slot: u64) -> u64 {
+    span = name.len << 32
+    if slot == 1 && (exprtypes.exprSpells(name, span, "net.spawn") ||
+                     exprtypes.exprSpells(name, span, "net.dispatch")) {
+        return handlerSignature('0', "S", 1)
+    }
+    if (slot == 6 && exprtypes.exprSpells(name, span, "net.schedule")) ||
+       (slot == 3 && exprtypes.exprSpells(name, span, "net.at")) {
+        return handlerSignature('u', "ESawuu", 4)
+    }
+    if exprtypes.exprSpells(name, span, "net.submit") {
+        if slot == 4 { return handlerSignature('R', "s", 0) }
+        if slot == 5 { return handlerSignature('0', "EuR", 1) }
+    }
+    if exprtypes.exprSpells(name, span, "net.submitWord") {
+        if slot == 4 { return handlerSignature('?', "s", 0) }
+        if slot == 5 { return handlerSignature('0', "Eu?", 1) }
+    }
+    return 0
 }

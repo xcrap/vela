@@ -1,3 +1,6 @@
+#if defined(__x86_64__)
+#include "x86/scan.s"
+#else
 // Vela's scanner for Darwin arm64. Both leaf functions take a byte pointer
 // in x0 and its remaining length in x1. The source has no NUL sentinel.
 // Only caller-saved registers are used. Every load is strictly in bounds.
@@ -75,3 +78,4 @@ Lspace_end:
     mov     x0, x2
     mov     x1, x3
     ret
+#endif

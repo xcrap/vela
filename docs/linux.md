@@ -1,12 +1,55 @@
-# Linux ARM64
+# GNU/Linux
 
-Vela can build and run on GNU/Linux AArch64. An Apple Silicon host can also cross-compile executables for the same target. This backend is experimental. Linux x86-64 and musl are outside its scope.
+Vela can build and run natively on ARM64 and x86-64 with glibc. Both Linux backends are experimental. Apple Silicon can cross-compile for Linux ARM64. The x86-64 backend requires a native host. Neither backend targets musl.
 
 For a static executable without libc, see [Freestanding Linux ARM64](freestanding.md). The remaining instructions cover hosted builds.
 
 ## On a Linux host
 
-Start with a current Rust compiler, GCC (`cc`), glibc development headers and GNU binutils. The [Linux launcher](../tools/linux/driver.sh) builds the assembler scanner and Rust driver in `.build/vela-linux` on first use. Hosted builds compile the language’s C runtime with each program. Use Python 3.9 or later for Web, testing, [scanner bootstrap](bootstrap.md) and agent tools. The networking runtime uses system sockets directly.
+Start with a current Rust compiler, GCC (`cc`), glibc development headers and GNU binutils. The [Linux launcher](../tools/linux/driver.sh) builds the assembler scanner and Rust driver in `.build/vela-linux` on first use. Hosted builds link the language’s C runtime. Use Python 3.9 or later for Web, testing, [compiler bootstrap](bootstrap.md) and agent tools. The networking runtime uses system sockets directly.
+
+### Native x86-64
+
+Install the [SIMDe](https://github.com/simd-everywhere/simde) headers for the vectorized byte and text routines. Debian's package is `libsimde-dev`. Use `libsqlite3-dev` for SQLite programs. This port was tested with GCC 14, SIMDe 0.8.2 and SQLite 3.46.1. On a user-local install set `CPATH` and `LIBRARY_PATH` to the include and library directories before running the launcher.
+
+```sh
+./vela --version
+./vela run examples/islands/main.vel
+./vela run examples/native/main.vel --native examples/native/vela.link
+./vela bootstrap
+VELA_STAGE=2 ./vela run examples/closures.vel
+./vela test
+```
+
+The [x86-64 backend](../packages/vela/src/x86.rs) lowers checked Vela instructions to a private GNU C translation unit. GCC produces System V assembly with `-O3 -march=native` and floating-point contraction disabled. Build on a machine with the CPU features you intend to use. The compiler caches the hosted runtime object in `.build/` using the preprocessed source and compiler settings. An ordinary program runs as an ELF executable without a Vela interpreter.
+
+`./vela asm` exports user functions as `vx_user.NAME` and the program entry as `vx_linux_entry`. A buffer uses two words. Each scalar, including a binary64 bit pattern, uses one integer word. Multiple results use a struct of words, so System V returns one or two words in registers and larger results in caller-provided memory. Use `build` or `run` for the runtime, process arguments and native adapters.
+
+The backend can keep floating-point temporaries in floating-point registers until a use requires their raw bits. It narrows unsigned division and remainder only when both inputs fit in 32 bits. The source-level zero check still runs first. For a conditional reduction, the backend can use one shared mask for a zero addend and a unit multiplier when the two selections test the same unchanged predicate. This preserves wrapping arithmetic and avoids a data-dependent branch in the tested GCC build.
+
+The x86-64 backend uses byte and word adds when a single-use sum immediately wraps at 8 or 16 bits. A parity test can also reuse the carry from a one-bit right shift when the even branch needs that same shift. Shared intermediates and other masks retain the original arithmetic.
+
+Both native backends recognize multiplication by a positive power of two followed by addition. On x86-64 with FMA, a runtime exponent check allows a fused instruction only when the multiplication is exact and the input and product are normal. A shared product, a scale outside this rule or an exceptional exponent retains the two original operations.
+
+On x86-64 with AVX-512 VPOPCNTDQ, bitset reductions count bits in eight words at a time after a pairwise AND, OR or XOR. Unaligned loads read complete groups only. A scalar tail handles fewer than eight words. Other machines keep the earlier vector implementation.
+
+In an unsigned remainder loop, the divisor can depend on the loop cursor independently of the preceding result. When both operands fit in 32 bits, the backend can divide to obtain a reciprocal while waiting for the numerator. The high word of a second multiplication gives the exact remainder. The original zero guard stays in place. Larger operands use ordinary unsigned remainder.
+
+When a word loop combines a loaded value, the current state and a shift from the previous iteration with XOR, the backend can group the first two operands. This lets that work start before the shift finishes. The grouping preserves every load, shift and bounds check.
+
+For repeated updates of independent rows, the [row emitter](../packages/vela/src/x86/rows.rs) can process four rows together with AVX2 or eight with AVX-512. It keeps each group in registers across iterations and applies conditional updates per lane. Partial groups, short buffers and unsupported operations use the checked loop. UTF-8 validation carries the preceding three bytes across vector boundaries and pads the ends in private storage. When SSSE3 is available, `scan.integer` can parse a short decimal token in place when eight bytes are readable and a delimiter is present. The general parser handles long numbers, incomplete reads and overflow.
+
+The JSON reader uses SSE2 to find string delimiters and control bytes. When reading validated numeric rows it can convert up to eight unsigned digits from one word. Fractions, exponents and out-of-range values retain their validation rules.
+
+Byte search tests two positions at each possible start with SSE2, AVX2 or AVX-512BW, then checks candidates in order. Byte equality uses the system `memcmp` after length and identity checks. For a local `text(value)` result of 17 to 20 decimal digits, the runtime formats the final 16 digits together using SSE2. Smaller integers, prefixes and owned strings use the general conversion routine.
+
+Byte sums use sums of absolute differences against zero to widen groups of eight bytes. Hexadecimal decoding validates and packs full blocks with SSSE3, AVX2 or AVX-512BW where available. Overlapping writes into upcoming input keep the original read order. Incomplete blocks use the common decoder. An invalid digit clears the entire matching-length destination.
+
+The x86-64 test set covers the native ABI, wrapping arithmetic, runtime checks, buffers, reference lifetimes, closures, records, typed results, socket operations, workers, jobs and WebAssembly. The [Linux benchmark guide](../bench/README.md#native-linux-x86-64) separates CPU comparisons from elapsed medians. Package-specific HTTP and Web integration remains separate from this test set.
+
+The explicit `aarch64-linux-gnu` and `aarch64-linux-freestanding` targets and `asm --no-runtime` still produce ARM64 code. Cross-linking a static ARM64 program requires Clang and LLD. Execute it on ARM64.
+
+### Native ARM64
 
 For Debian 13 install the dependencies for the features you use.
 
@@ -29,7 +72,7 @@ The HTTP package implements its protocols in Vela, including TLS, HTTP/2 and HTT
 ./vela test
 ```
 
-The Linux test command checks guarded allocations and binary data, then runs socket, worker, reactor, job, HTTP and Web tests. The Web suite checks the native parser, worker reuse and isolation, and one- and four-worker examples. Check the output for skips when optional test tools are unavailable. The complete macOS suite and CPU comparisons remain separate. The Linux `asm` command emits ELF assembly for inspection. Use `build` or `run` for the C runtime, entry wrapper and package link flags.
+The ARM64 Linux test command checks guarded allocations and binary data, then runs socket, worker, reactor, job, HTTP and Web tests. The Web suite checks the native parser, worker reuse and isolation, and one- and four-worker examples. Check the output for skips when optional test tools are unavailable. The complete macOS suite and CPU comparisons remain separate. The Linux `asm` command emits ELF assembly for inspection. Use `build` or `run` for the C runtime, entry wrapper and package link flags.
 
 ## Static HTTP executables
 
@@ -104,4 +147,4 @@ Verified in an isolated Debian 13 ARM64 virtual machine with kernel 6.12.117, Ru
 
 The HTTP/2 test opens two streams with a Python client. The HTTP/3 test checks curl’s transfer and connection IDs. Both use a pair of handlers that must run together to complete a request. Another test delivers an HTTP/3 request before the client’s SETTINGS frame.
 
-The cross-build tests used Zig 0.17.1. These were execution checks. The benchmark reports measure macOS.
+The cross-build tests used Zig 0.17.1. These were execution checks. See the individual benchmark reports for the host and toolchains used.

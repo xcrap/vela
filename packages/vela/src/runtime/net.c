@@ -12,8 +12,8 @@
 #include <signal.h>
 #include <netinet/in.h>
 
-enum vx_net_kind { VX_UNUSED, VX_LISTENER, VX_CONNECTING, VX_STREAM, VX_UDP };
-typedef struct vx_socket {
+enum vx_net_kind { VX_UNUSED, VX_LISTENER, VX_CONNECTING, VX_STREAM, VX_UDP, VX_WATCH };
+struct vx_socket {
     int fd;
     enum vx_net_kind kind;
     bool cancelled;
@@ -24,7 +24,7 @@ typedef struct vx_socket {
     pid_t worker;
     struct sockaddr_storage peer;
     struct vx_socket *prev, *next;
-} vx_socket;
+};
 
 static _Thread_local vx_socket *vx_open_sockets;
 static _Thread_local unsigned vx_workers;
@@ -90,6 +90,33 @@ void vx_net_free(vx_socket *s) {
     free(s);
 }
 
+// Watch readiness without altering the native driver's descriptor flags.
+// A duplicate follows the underlying socket even if the original number is
+// subsequently recycled. It cannot be used for stream or datagram I/O.
+vx_count vx_net_watch_fd(vx_socket *slot, int fd) {
+    if (!slot) return vx_net_error("missing socket slot");
+    if (slot->fd >= 0 || slot->worker || slot->cancelled) return vx_net_state(slot);
+    // Validate the exact descriptor that will be installed. The driver owns
+    // the original and may recycle its descriptor after this call.
+    int copy = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+    if (copy < 0) return vx_net_errno();
+    int flags = fcntl(copy, F_GETFL);
+    int kind;
+    socklen_t len = sizeof(kind);
+    if (flags < 0 || getsockopt(copy, SOL_SOCKET, SO_TYPE, &kind, &len)) {
+        vx_count error = vx_net_errno();
+        close(copy);
+        return error;
+    }
+    if (!(flags & O_NONBLOCK)) {
+        close(copy);
+        return vx_net_error("expected a nonblocking socket");
+    }
+    slot->fd = copy;
+    slot->kind = VX_WATCH;
+    return vx_count_ok(0);
+}
+
 static bool vx_net_config(int fd) {
     int flags = fcntl(fd, F_GETFL);
     if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0 ||
@@ -138,7 +165,7 @@ static vx_count vx_net_number(struct sockaddr_storage *a) {
 }
 
 vx_count vx_net_port(vx_socket *s) {
-    if (s->fd < 0) return vx_net_state(s);
+    if (s->fd < 0 || s->kind == VX_WATCH) return vx_net_state(s);
     struct sockaddr_storage a;
     socklen_t len = sizeof(a);
     if (getsockname(s->fd, (struct sockaddr *)&a, &len)) return vx_net_errno();

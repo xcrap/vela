@@ -13,7 +13,7 @@ else:
     import build
     import zstd_build
 
-SYSTEM = Path("/opt/homebrew/opt/zstd")
+SYSTEM = Path("/usr" if build.LINUX_X86 else "/opt/homebrew/opt/zstd")
 PTR, SIZE = c.c_void_p, c.c_size_t
 
 
@@ -50,12 +50,13 @@ class Provider(unittest.TestCase):
         with tempfile.TemporaryDirectory() as name:
             folder = Path(name)
             _, objects, label = zstd_build.prepare(metadata, folder, SYSTEM, build.CPU)
-            if label != zstd_build.LABEL:
+            if label != (zstd_build.X86_LABEL if build.LINUX_X86 else zstd_build.LABEL):
                 self.skipTest("system Zstd selected")
             dylib = folder / "test.dylib"
-            subprocess.run(["clang", "-dynamiclib", *objects, "-o", dylib], check=True)
+            linker = ["cc", "-shared", "-Wl,-z,defs"] if build.LINUX_X86 else ["clang", "-dynamiclib"]
+            subprocess.run([*linker, *objects, "-o", dylib], check=True)
             self.candidate = lib(dylib)
-            self.reference = lib(SYSTEM / "lib/libzstd.dylib")
+            self.reference = lib("libzstd.so.1" if build.LINUX_X86 else SYSTEM / "lib/libzstd.dylib")
             self.reference.ZSTD_compressBound.argtypes = [SIZE]
             self.reference.ZSTD_compressBound.restype = SIZE
             self.reference.ZSTD_compress.argtypes = [PTR, SIZE, PTR, SIZE, c.c_int]
@@ -75,15 +76,23 @@ class Provider(unittest.TestCase):
         subprocess.run([build.ROOT / "vela", "asm", build.HERE / "vela/binary.vel",
                         "-o", asm], check=True)
         objects = []
-        for source in [native / "timer.c", *(b3 / f"blake3{suffix}.c"
-                         for suffix in ("", "_dispatch", "_portable", "_neon"))]:
+        sources = [native / "timer.c", *build.blake3_sources(b3)]
+        if build.LINUX_X86:
+            runtime = folder / "runtime.o"
+            subprocess.run(["cc", *build.CPU, *build.RUNTIME_FLAGS, "-DVX_NO_MAIN", "-fPIC", "-c",
+                            build.ROOT / "packages/vela/src/core.c", "-o", runtime], check=True)
+            objects.append(runtime)
+            cc, linker, extra = "cc", ["c++", "-shared", "-Wl,-z,defs", "-fPIC"], ["-lcrypto"]
+        else:
+            cc, linker, extra = "clang", ["clang++", "-dynamiclib"], []
+        for source in sources:
             obj = folder / (source.stem + ".o")
-            subprocess.run(["clang", *build.CPU, "-c", source, "-o", obj], check=True)
+            subprocess.run([cc, *build.CPU, "-fPIC", "-c", source, "-o", obj], check=True)
             objects.append(obj)
-        subprocess.run(["clang++", *build.CPU, "-dynamiclib", "-std=c++20", "-I", b3,
+        subprocess.run([*linker, *build.CPU, "-std=c++20", "-I", b3,
                         "-I", folder / "zstd-provider", native / "binary.cpp", asm,
-                        *objects, folder / "test.dylib", "-o", library], check=True)
-        unpack = c.CDLL(str(library)).unpack
+                        *objects, folder / "test.dylib", *extra, "-o", library], check=True)
+        unpack = getattr(c.CDLL(str(library)), "vx_user.unpack" if build.LINUX_X86 else "unpack")
         unpack.argtypes = [PTR, SIZE, SIZE, SIZE]
         unpack.restype = c.c_uint64
         rng = random.Random(463)

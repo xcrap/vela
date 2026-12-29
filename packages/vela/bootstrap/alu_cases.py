@@ -4,8 +4,10 @@ import random
 import subprocess
 import sys
 
+import scalar_cases
+
 MASK = (1 << 64) - 1
-ADD, SUB, MUL, UDIV, SDIV, UREM, SREM, SHL, SHR, ASHR, AND, OR, XOR = range(1, 14)
+ADD, SUB, MUL, UDIV, UREM, SDIV, SREM, SHL, SHR, ASHR, AND, OR, XOR = range(13)
 
 
 def pow2(k):
@@ -70,18 +72,16 @@ def check(folder, assembly):
     if plan(MUL, 8, c.byref(guard, 8), 1) or guard[1] != 0:
         raise ValueError("short output accepted")
     count = 0
-    for op in range(1, 14):
+    for op in range(13):
         for k in values():
             guard[1] = guard[2] = 0x5555
             kind = plan(op, k, c.byref(guard, 8), 2)
             got = (kind, guard[1], guard[2])
             want = seed(op, k)
-            if kind == 0:
-                want = (0, 0, 0) if want[0] == 0 else want
-                guard[1] = guard[2] = 0
-            if got != want and not (kind == 0 and want[0] == 0):
+            if got != want:
                 raise ValueError(f"op {op} k {k:#x}: Vela {got}, seed {want}")
             if guard[0] != 0xfeed or guard[3] != 0xbeef:
                 raise ValueError("ALU plan wrote outside its buffer")
             count += 1
     print(f"ARM64 immediate form selection matched the seed in {count:,} cases")
+    scalar_cases.check(folder, assembly.parent)

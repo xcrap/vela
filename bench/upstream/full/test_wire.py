@@ -1,12 +1,14 @@
 """Check the real port byte-for-byte, including bytes outside the checksum."""
 import ctypes as c
-from pathlib import Path
 import random
-import subprocess
 import tempfile
 import unittest
 
-HERE = Path(__file__).resolve().parent
+if __package__:
+    from .port_library import load_port
+else:
+    from port_library import load_port
+
 WORD = c.c_uint64
 PTR = c.c_void_p
 MASK = (1 << 64) - 1
@@ -26,12 +28,7 @@ def fold(h, x):
 class Wire(unittest.TestCase):
     def test_records(self):
         with tempfile.TemporaryDirectory() as tmp:
-            asm, path = Path(tmp) / "wire.s", Path(tmp) / "wire.dylib"
-            subprocess.run([HERE.parents[2] / "vela", "asm", HERE / "vela/wire.vel",
-                            "-o", asm], check=True)
-            subprocess.run(["clang", "-dynamiclib", asm, HERE / "native/timer.c",
-                            "-o", path], check=True)
-            lib = c.CDLL(str(path))
+            lib = load_port(tmp, "wire", "encode", "decode")
             lib.encode.argtypes = [PTR, WORD, PTR, WORD, PTR, WORD]
             lib.decode.argtypes = [PTR, WORD, WORD, WORD]
             lib.encode.restype = lib.decode.restype = WORD

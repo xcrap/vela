@@ -1,3 +1,7 @@
+#if defined(__linux__) && defined(__x86_64__)
+#include <emmintrin.h>
+#endif
+
 // Inputs are already valid NUL-free UTF-8. Offsets point into that immutable
 // input, never a padded copy. Zero denotes a failed or incomplete token.
 static inline size_t json_space(const char *s, size_t i, size_t n) {
@@ -32,6 +36,18 @@ static inline __attribute__((always_inline))
 size_t json_string(const char *s, size_t i, size_t n, int *escaped) {
     while (i < n) {
         if (n - i >= 16) {
+#if defined(__linux__) && defined(__x86_64__)
+            // A movemask gives one bit per byte, so count directly to
+            // the first quote, backslash or unescaped control character.
+            __m128i block = _mm_loadu_si128((const __m128i_u *)(s + i));
+            __m128i control = _mm_cmpeq_epi8(_mm_subs_epu8(block, _mm_set1_epi8(31)),
+                                             _mm_setzero_si128());
+            __m128i syntax = _mm_or_si128(_mm_cmpeq_epi8(block, _mm_set1_epi8('"')),
+                                          _mm_cmpeq_epi8(block, _mm_set1_epi8('\\')));
+            unsigned bits = _mm_movemask_epi8(_mm_or_si128(control, syntax));
+            if (!bits) { i += 16; continue; }
+            i += __builtin_ctz(bits);
+#else
             uint8x16_t block = vld1q_u8((const uint8_t *)s + i);
             uint8x16_t stop = vorrq_u8(vcltq_u8(block, vdupq_n_u8(32)),
                 vorrq_u8(vceqq_u8(block, vdupq_n_u8('"')), vceqq_u8(block, vdupq_n_u8('\\'))));
@@ -39,6 +55,7 @@ size_t json_string(const char *s, size_t i, size_t n, int *escaped) {
                 vshrn_n_u16(vreinterpretq_u16_u8(stop), 4)), 0);
             if (!bits) { i += 16; continue; }
             i += __builtin_ctzll(bits) / 4;
+#endif
         }
         unsigned char c = s[i++];
         if (c == '"') return i;

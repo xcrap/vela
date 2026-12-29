@@ -16,6 +16,11 @@ import subprocess
 import sys
 import tempfile
 
+if __package__:
+    from .native_host import CPU, LINUX_X86, LINK, RUNTIME_FLAGS, cpu_name, runtime_object
+else:
+    from native_host import CPU, LINUX_X86, LINK, RUNTIME_FLAGS, cpu_name, runtime_object
+
 BENCH = Path(__file__).resolve().parent
 ROOT = BENCH.parent
 LANGS = ("vela", "blood", "rust")
@@ -46,8 +51,9 @@ def build(tmp):
     run("rustc", *RUST_FLAGS, "bench/kernels.rs", "-o", tmp / "librust.a")
     run("blood", "build", "races", *BLOOD_FLAGS, "-o", tmp / "libblood.a",
         "--emit-header", tmp / "blood.h", cwd=package, BLOOD_CPU="native")
-    run("clang", "-O3", "-mcpu=native", "-std=c11", "-I", tmp, "bench/driver.c",
-        tmp / "vela.s", tmp / "librust.a", tmp / "libblood.a", "-o", tmp / "race")
+    host = [runtime_object(tmp, library=True), *LINK, "-ldl", "-pthread"] if LINUX_X86 else []
+    run("cc" if LINUX_X86 else "clang", *CPU, "-std=c11", "-I", tmp, "bench/driver.c",
+        tmp / "vela.s", tmp / "librust.a", tmp / "libblood.a", *host, "-o", tmp / "race")
 
 
 def environment(tmp):
@@ -55,12 +61,19 @@ def environment(tmp):
     sources = [BENCH / name for name in (
         "driver.c", "run.py", "kernels.vel", "rates.vel", "kernels.rs", "rates.rs"
     )] + sorted((BENCH / "blood").glob("*.blood"))
+    host = {}
+    if LINUX_X86:
+        sources.append(BENCH / "native_host.py")
+        host.update(cc=run("cc", "--version", capture=True).splitlines()[0],
+                    cc_flags=CPU, runtime_flags=[*RUNTIME_FLAGS, "-DVX_NO_MAIN"],
+                    binary_sha256=hashlib.sha256((tmp / "race").read_bytes()).hexdigest())
     return {
+        **host,
         "source_sha256": {str(src.relative_to(BENCH)): hashlib.sha256(src.read_bytes()).hexdigest()
                           for src in sources},
-        "os": "macOS " + run("sw_vers", "-productVersion", capture=True),
+        "os": platform.platform() if LINUX_X86 else "macOS " + run("sw_vers", "-productVersion", capture=True),
         "architecture": platform.machine(),
-        "cpu": run("sysctl", "-n", "machdep.cpu.brand_string", capture=True),
+        "cpu": cpu_name(),
         "vela": run("./vela", "--version", capture=True),
         "vela_assembly_sha256": hashlib.sha256((tmp / "vela.s").read_bytes()).hexdigest(),
         "rust": run("rustc", "--version", capture=True),
@@ -155,6 +168,8 @@ def main():
     args = parser.parse_args()
     if args.check and (args.json or args.strict):
         parser.error("--check cannot be combined with --json or --strict")
+    if args.json and args.json.exists():
+        parser.error("Use a fresh output path")
     os.environ["PATH"] += os.pathsep + os.pathsep.join([
         os.path.expanduser("~/.cargo/bin"), os.path.expanduser("~/Library/Developer/Blood/bin"),
         "/opt/homebrew/opt/lld@22/bin",
@@ -178,7 +193,8 @@ def main():
     }
     display(report)
     if args.json:
-        args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        with args.json.open("x", encoding="utf-8") as file:
+            file.write(json.dumps(report, indent=2) + "\n")
     return 2 if args.strict and not passed else 0
 
 

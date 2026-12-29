@@ -69,10 +69,11 @@ pub(super) const SILENT: &str = "";
 const EFFORT: usize = 400_000;
 
 const BUILTINS: &[&str] = &[
-    "print", "text", "heap", "array", "bytes", "dict", "wordMap", "vector", "byteVector", "stringVector",
+    "print", "text", "heap", "array", "floats", "bytes", "dict", "wordMap", "vector", "byteVector", "stringVector",
     "vectors", "byteVectors", "swapRow", "sort", "clear", "joinText", "push", "pop", "hasKey", "keyAt",
-    "valueAt", "contains", "slice", "success", "failure", "fail", "readFile", "writeFile", "files", "home",
-    "arg", "freeze", "thaw", "snapshot", "internKey", "copyBytes", "sqrt", "popcount", "floatBits",
+    "valueAt", "contains", "slice", "success", "failure", "fail", "readFile", "writeFile",
+    "readBlob", "writeBlob", "files", "home",
+    "arg", "freeze", "thaw", "snapshot", "view", "internKey", "copyBytes", "sqrt", "popcount", "floatBits",
     "fromBits", "escapeHtml", "jsonQuote",
 ];
 
@@ -157,7 +158,7 @@ fn mentions(stmt: Stmt, name: &str) -> bool {
         S::SetIndex(n, i, e) => n == name || expr(i, name) || expr(e, name),
         S::SetField(n, _, e) => n == name || expr(e, name),
         S::Eval(e) | S::Return(Some(e)) => expr(e, name),
-        S::Return(None) | S::Constant(..) => false,
+        S::Return(None) | S::Constant(..) | S::Break | S::Continue => false,
         S::ReturnMove(n) => n == name,
         S::Match(e, arms) => expr(e, name) || arms.iter().any(|arm| block(arm.body(), name)),
         S::If(e, a, b) => expr(e, name) || block(a, name) || block(b, name),
@@ -305,7 +306,7 @@ fn walk(stmts: Block, see: &mut dyn FnMut(Node)) {
                 see(Node::Write(name));
                 expr(e, see);
             }
-            S::Move(..) | S::Return(None) | S::ReturnMove(_) | S::Constant(..) => {}
+            S::Move(..) | S::Return(None) | S::ReturnMove(_) | S::Constant(..) | S::Break | S::Continue => {}
             S::Match(e, arms) => {
                 expr(e, see);
                 arms.iter().for_each(|arm| walk(arm.body(), see));
@@ -341,6 +342,7 @@ impl Ctx<'_> {
         shared.borrow_mut().visited.insert(stmts.key());
         let mut done = false;
         let mut reported = false;
+        let mut exit = "return";
         let tail = shared.borrow().tails.contains(&stmts.key());
         let end = stmts.iter().last();
         let mut remaining = stmts;
@@ -360,8 +362,16 @@ impl Ctx<'_> {
                 if shared.borrow().notes.quiet.contains(&function) {
                     continue; // A misplaced brace can move a return.
                 }
-                let error = Error { pos: p, code: "unreachable", message: "unreachable statement after return".into() };
+                let message = format!("unreachable statement after {exit}");
+                let error = Error { pos: p, code: "unreachable", message };
                 shared.borrow_mut().found.push(Found::plain(error));
+            }
+            if !done {
+                exit = match s {
+                    S::Break => "break",
+                    S::Continue => "continue",
+                    _ => "return",
+                };
             }
             if let S::Assign(name, e) = s {
                 if matches!(self.vars.get(name), Some(Binding::Unknown)) {
@@ -369,7 +379,7 @@ impl Ctx<'_> {
                     continue;
                 }
             }
-            let (vars, owners) = (self.vars.mark(), self.owners.mark());
+            let vars = self.vars.mark();
             let (code, drops) = (self.code.len(), self.drops.len());
             match self.stmt(stmt) {
                 Ok(returns) => {
@@ -380,7 +390,6 @@ impl Ctx<'_> {
                     let more = self.other_cases(&e, s);
                     let rest = after.split_first().map(|(next, _)| next).zip(end);
                     self.vars.undo(vars);
-                    self.owners.undo(owners);
                     self.code.truncate(code);
                     self.drops.truncate(drops);
                     self.temps.clear();
@@ -433,7 +442,7 @@ impl Ctx<'_> {
                 }
                 return true;
             }
-            S::ReturnMove(_) => return true,
+            S::ReturnMove(_) | S::Break | S::Continue => return true,
             S::If(e, yes, no) => {
                 self.sweep(e);
                 let a = self.unvisited(yes, None);
@@ -448,18 +457,25 @@ impl Ctx<'_> {
             S::Constant(..) => {}
             S::While(e, body) => {
                 self.sweep(e);
-                self.unvisited(body, None);
+                self.unvisited_loop(body, None);
             }
             S::Range(name, a, b, body) => {
                 self.sweep(a);
                 self.sweep(b);
-                self.unvisited(body, Some(name));
+                self.unvisited_loop(body, Some(name));
             }
             S::Each(name, _, _, body) => {
-                self.unvisited(body, Some(name));
+                self.unvisited_loop(body, Some(name));
             }
         }
         false
+    }
+
+    // A loop body may still break or continue.
+    fn unvisited_loop(&mut self, body: Block, variable: Option<&str>) {
+        self.enter_exit(None);
+        self.unvisited(body, variable);
+        self.leave_exit();
     }
 
     fn unvisited(&mut self, body: Block, variable: Option<&str>) -> bool {
@@ -621,7 +637,7 @@ impl Ctx<'_> {
             "read_only" => return self.writable(state, e, name, s, t),
             "buffer_copy" if t > 1 && words.text(t - 1) == "(" && words.is_name(t - 2) => {
                 let maker = words.text(t - 2);
-                if matches!(maker, "vector" | "byteVector" | "array" | "bytes" | "heap") {
+                if matches!(maker, "vector" | "byteVector" | "array" | "floats" | "bytes" | "heap") {
                     return Advice::hint(format!("{maker}(n) takes a length. Copy the elements in a loop"));
                 }
             }
@@ -632,7 +648,7 @@ impl Ctx<'_> {
             "buffer_copy" => {
                 let S::Assign(_, value) = s else { return Advice::default() };
                 if let E::Var(source) = value.node() {
-                    if value.pos() == e.pos && self.owners.contains(source) {
+                    if value.pos() == e.pos && self.vars.can_move(source) {
                         if !state.mentions(rest, source) {
                             return insert(e.pos, "move ");
                         }
@@ -688,9 +704,6 @@ impl Ctx<'_> {
             }
             "unused" => {
                 if let Some(text) = habits::absent(words.text(t)) {
-                    if matches!(words.text(t), "break" | "continue") {
-                        e.message = format!("Vela has no {}", words.text(t));
-                    }
                     return Advice::hint(text.into());
                 }
                 // x-- also reads as a subtraction from the next line.

@@ -1,6 +1,6 @@
 # Compiler and runtime
 
-Run all commands from the workspace root. The [launcher](../../vela) compiles [the Rust driver](src/main.rs), the ARM64 scanner and runtime assembly, then assembles and links the generated program using Apple Clang.
+Run all commands from the workspace root. The [launcher](../../vela) builds [the Rust driver](src/main.rs) and the target scanner. Apple Silicon uses Apple Clang to assemble and link the program. The [Linux launcher](../../tools/linux/driver.sh) uses GCC on ARM64 and x86-64.
 
 ```sh
 ./vela check examples/islands/main.vel --json
@@ -8,15 +8,17 @@ Run all commands from the workspace root. The [launcher](../../vela) compiles [t
 python3 packages/vela/tests/containers.py
 ```
 
-[Parsing](src/parse/) and [module resolution](src/project.rs) produce the checked [representation](src/ir.rs) through [type and ownership checking](src/lower/). The [optimizer](src/opt/) and [code generator](src/arm/) emit assembly. [Native helpers](src/runtime/) share a private [string and result layout](src/vela.h).
+[Parsing](src/parse/) and [module resolution](src/project.rs) produce the checked [representation](src/ir.rs) through [type and ownership checking](src/lower/). After [optimization](src/opt/), the [ARM64 backend](src/arm/) emits assembly directly and the [Linux x86-64 backend](src/x86.rs) passes generated GNU C to GCC. [Native helpers](src/runtime/) share a private [string and result layout](src/vela.h).
 
 The loader embeds the JSON, UI and scan modules. [The runtime build](src/core.c) includes HTTP and SQLite helpers in the relevant variants. Changes in those packages rebuild the compiler. See [the workspace map](../README.md) for their entry points. The compiler does not import applications.
 
 For macOS, the launcher embeds each runtime variant as both assembly and an assembled object. Ordinary `build` and `run` link the object separately, allowing the linker to discard unreachable C helpers. This costs an extra assembly step for each variant when rebuilding the compiler. The `asm` command and explicit `--native` builds keep the runtime in the same assembly unit so adapter authors can still link that output directly. Hosted Linux uses its target-specific runtime. The [freestanding target](../../docs/freestanding.md) links the Vela program directly with the [kernel entry and syscall adapters](src/freestanding.s). Use `asm --no-runtime FILE` for the application assembly alone.
 
+For a standalone [WebAssembly library](../../docs/wasm.md), the [Wasm backend](src/wasm.rs) emits a binary directly from checked scalar functions. Run `python3 -B packages/vela/tests/wasm.py` with Node.js installed to exercise the exported functions and traps.
+
 ## Bootstrap compiler
 
-Run `./vela bootstrap` to build and verify the [compiler modules written in Vela](bootstrap/). Use `VELA_STAGE=1 ./vela check examples/islands/main.vel --json` to select the second compiler. The [bootstrap guide](../../docs/bootstrap.md) maps each module and explains how to compare syntax trees, diagnostics, integer results and assembly with the seed.
+Run `./vela bootstrap` to build and verify the [compiler modules written in Vela](bootstrap/). Use `VELA_STAGE=2 ./vela check examples/islands/main.vel --json` to select the compiler whose Vela modules were rebuilt by stage 1. Both stages link the same Rust host. After the initial bootstrap, `./vela rebuild` can reuse the checked host and stage 2 to build `.build/vela-rebuilt` without invoking `rustc`. The [bootstrap guide](../../docs/bootstrap.md) maps each module and explains how to compare syntax trees, diagnostics, integer results and assembly with the seed.
 
 ## Async handlers
 
@@ -24,13 +26,15 @@ The [reactor](../../docs/async.md) drives named callbacks for sockets, worker ch
 
 ## Validating UTF-8
 
-The [validator](src/runtime/utf8.c) uses NEON lookup tables. It checks pending continuations when switching to ASCII and uses a separate 4 KiB loop for dense raw data. Text strings also reject NUL. The [independent scalar decoder](tests/utf8_reference.c) checks both modes on all strings through three bytes, four-byte lead and continuation combinations, protected page boundaries, and mutations of mixed text up to 16 KiB.
+The [validator](src/runtime/utf8.c) uses shared lookup tables to classify adjacent bytes. ARM64 uses NEON. On [Linux x86-64](src/runtime/x86_utf8.c), native AVX2 and AVX-512BW builds process 32 and 64 bytes at a time respectively. Short inputs take a scalar path on those builds. Older x86-64 CPUs use the original 16-byte logic through SIMDe. All paths check pending continuations when switching to ASCII. Text rejects NUL while raw UTF-8 permits it.
 
-Run this additional check from the workspace root on ARM64. Repeat with `-march=armv8-a` in place of `-mcpu=native` to exercise the baseline instructions.
+The [independent scalar decoder](tests/utf8_reference.c) checks both modes on all strings through three bytes, four-byte lead and continuation combinations, protected page boundaries, transitions across vector groups and mutations of mixed text up to 16 KiB.
+
+Run this additional check from the workspace root. On ARM64 use `-mcpu=native` in place of `-march=native`. To check the baseline instructions, use `-march=armv8-a` on ARM64 or `-march=x86-64` on Linux x86-64.
 
 ```sh
 mkdir -p .build
-clang -std=c11 -O3 -mcpu=native packages/vela/tests/utf8_reference.c -o .build/utf8-reference
+cc -std=c11 -O3 -march=native packages/vela/tests/utf8_reference.c -o .build/utf8-reference
 .build/utf8-reference
 ```
 

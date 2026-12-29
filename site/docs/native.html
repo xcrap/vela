@@ -2,9 +2,9 @@
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Calling native adapters — Vela documentation</title>
-<meta name="description" content="Learn Vela with examples from the ARM64 compiler and standard library."><meta name="theme-color" content="#ff581d">
+<meta name="description" content="Learn Vela with examples from the native compiler and standard library."><meta name="theme-color" content="#ff581d">
 <link rel="canonical" href="https://xcrap.github.io/vela/docs/native.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/native.html">
-<meta property="og:title" content="Calling native adapters — Vela documentation"><meta property="og:description" content="Learn Vela with examples from the ARM64 compiler and standard library.">
+<meta property="og:title" content="Calling native adapters — Vela documentation"><meta property="og:description" content="Learn Vela with examples from the native compiler and standard library.">
 <meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/vela-card.png">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/vela-card.png">
 <link rel="icon" href="../assets/flame.svg">
@@ -51,7 +51,7 @@
 <a href="async.html">Async I/O</a>
 <a href="jobs.html">Background jobs</a>
 <a href="native.html" aria-current="page">Native adapters</a>
-<a href="linux.html">Linux ARM64</a>
+<a href="linux.html">Linux</a>
 <p>Project</p>
 <a href="tooling.html">Compiler tools</a>
 <a href="bootstrap.html">Bootstrap</a>
@@ -100,7 +100,7 @@
 <a href="web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow">Vela / 0.7.0</p><h1>Calling native adapters</h1>
+<main id="content"><p class="eyebrow">Vela / 0.8.0-rc.6</p><h1>Calling native adapters</h1>
 <p>Use an external declaration when Vela needs a trusted C implementation. The <a href="https://github.com/xcrap/vela/blob/main/examples/native/main.vel">decoder</a> passes a byte buffer to a <a href="https://github.com/xcrap/vela/blob/main/examples/native/decode.c">C function</a> that validates UTF-8 and returns an owned string.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>extern <span class="keyword">fn</span> decode(data: <span class="call">u8</span>[]) -&gt; <span class="call">Result</span>
 
@@ -140,6 +140,7 @@
 clang -Ipackages/vela/src .build/adapter.s examples/native/decode.c -o .build/adapter
 .build/adapter</code></pre></div>
 <h2 id="arm64-calling-convention"><a href="#arm64-calling-convention">ARM64 calling convention</a></h2>
+<p>On macOS, when a Vela file defines <code>main</code>, the compiler exports other top-level functions under <code>vx_user.</code>. A function named <code>pipe</code> therefore leaves the native <code>pipe()</code> available to adapters. A native caller previously calling the Vela helper by its bare name must use the Mach-O symbol <code>_vx_user.pipe</code> or link a library unit without <code>main</code>. The app entry point remains <code>_main</code>. Module-qualified functions and explicit adapters keep their names.</p>
 <p>The declaration <code>extern fn decode</code> requires the C symbol <code>vx_ext_decode</code>, including when imported through a module. Use C linkage for C++. Each external symbol must be unique. The first eight argument words use registers <code>x0</code> through <code>x7</code>. Remaining words occupy consecutive eight-byte slots beginning at the caller’s 16-byte-aligned stack pointer. The compiler accepts up to 2,048 words subject to the frame size limit.</p>
 <ul>
 <li><code>u64</code> and <code>i64</code> use one word each. Use <code>floatBits</code> and <code>fromBits</code> to exchange the exact bits of a floating-point number as an unsigned word.</li>
@@ -147,6 +148,14 @@ clang -Ipackages/vela/src .build/adapter.s examples/native/decode.c -o .build/ad
 <li>A <code>u8[]</code> or <code>u64[]</code> argument supplies two C parameters, a pointer followed by the element count. A zero count permits no access. Only a <code>mut</code> loan permits writes. Never free or retain a borrowed pointer.</li>
 <li>An enum cannot appear in an external declaration. Pass <code>u64(loan)</code> as a word. Compare a returned number with <code>Loan.len</code> before converting it with <code>Loan(n)</code>.</li>
 </ul>
+<h2 id="driver-readiness"><a href="#driver-readiness">Watching a native driver socket</a></h2>
+<p>A hosted driver can keep ownership of a nonblocking socket while the <a href="async.html">reactor</a> waits for readiness. Use a trusted native adapter and an exclusive socket loan.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>extern fn dbWatch(mut slot: Socket, id: u64) -&gt; Result&lt;u64&gt;</code></pre></div>
+<p>The header defines <code>VX_NET_WATCH_FD</code> as 1. Inside <code>vx_ext_dbWatch</code>, look up the driver socket and return <code>vx_net_watch_fd(slot, fd)</code>. The <code>vx_socket *</code> loan ends when the call returns. Never store or free it. The helper requires an empty, uncancelled slot and a nonblocking socket. Keep the original descriptor open and stable until registration returns. It returns a <code>vx_count</code> with value zero on success. Failure leaves the slot and the original descriptor unchanged.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>slot = net.socket()
+dbWatch(mut slot, id)?
+net.schedule(mut q, mut slot, id, writing, deadline, 0, onReady)?</code></pre></div>
+<p>The reactor owns a close-on-exec duplicate. In the named callback, advance the driver when ready and return the next interest or <code>net.done()</code>. Only the adapter may read and write bytes. Replace the watch if the driver changes sockets. Expiry, <code>net.abort(mut q, id)</code> and cleanup close only the duplicate. The adapter still owns cancellation of the query and release of its connection. Open connections after starting workers or arrange for the driver to dispose of inherited connections in each child.</p>
 <h2 id="return-values"><a href="#return-values">Return values</a></h2>
 <div class="table" tabindex="0"><table><thead>
 <tr>
@@ -184,6 +193,7 @@ clang -Ipackages/vela/src .build/adapter.s examples/native/decode.c -o .build/ad
 <nav class="turn" aria-label="Adjacent guides"><a href="jobs.html">← Background jobs</a><a href="linux.html">Linux ARM64 →</a></nav></main>
 <aside><p>On this page</p><a href="#explicit-linking">Explicit linking</a>
 <a href="#arm64-calling-convention">ARM64 calling convention</a>
+<a href="#driver-readiness">Watching a native driver socket</a>
 <a href="#return-values">Return values</a>
 <a href="#owned-bytes-in-05">Owned bytes</a>
 <a class="source" href="https://github.com/xcrap/vela/blob/main/docs/native.md">View on GitHub ↗</a></aside>

@@ -1,14 +1,15 @@
 """Scalar references for the data-oriented Vela ports, including unsorted words."""
 import ctypes as c
-from pathlib import Path
 import random
 import struct
-import subprocess
 import tempfile
 import unittest
 
-HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
+if __package__:
+    from .port_library import load_port
+else:
+    from port_library import load_port
+
 WORD = c.c_uint64
 MASK = (1 << 64) - 1
 
@@ -32,14 +33,10 @@ class DataPorts(unittest.TestCase):
     def setUpClass(cls):
         temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
-        for name in ("compute", "vectors", "control", "maps"):
-            base = Path(temp.name) / name
-            asm, path = base.with_suffix(".s"), base.with_suffix(".dylib")
-            subprocess.run([ROOT / "vela", "asm", HERE / "vela" / (name + ".vel"), "-o", asm],
-                           check=True)
-            subprocess.run(["clang", "-dynamiclib", asm, HERE / "native/timer.c", "-o", path],
-                           check=True)
-            setattr(cls, name, c.CDLL(str(path)))
+        cls.compute = load_port(temp.name, "compute", "hashmap", "particles")
+        cls.vectors = load_port(temp.name, "vectors", "sortDigest", "arena")
+        cls.control = load_port(temp.name, "control", "score")
+        cls.maps = load_port(temp.name, "maps", "foldEntries", "insertStrings")
         cls.vectors.sortDigest.argtypes = [c.POINTER(Vector)]
         cls.vectors.arena.argtypes = cls.compute.hashmap.argtypes = [WORD]
         cls.vectors.sortDigest.restype = cls.vectors.arena.restype = cls.compute.hashmap.restype = WORD
@@ -76,6 +73,43 @@ class DataPorts(unittest.TestCase):
                     self.assertEqual(maps.insertStrings(entries), h, i)
                 else:
                     self.assertEqual(maps.foldEntries(entries, MASK), h, i)
+
+    def test_particles(self):
+        # Exercise the actual port across scalar and SIMD tile boundaries.
+        # Keep the reference in signed coordinates, including reflections.
+        move = self.compute.particles
+        move.argtypes = [WORD, WORD]
+        move.restype = WORD
+        for n in (0, 1, 3, 4, 7, 8, 9, 15, 16, 17, 64):
+            state = 1
+            rows = []
+            for _ in range(n):
+                row = []
+                for field in range(4):
+                    state = (state * 6364136223846793005 + 1442695040888963407) & MASK
+                    v = state >> 33
+                    row.append(v % 1048576 if field < 2 else v % 2001 - 1000)
+                rows.append(row)
+            previous = 0
+            for steps in (0, 1, 17, 1024, 4097):
+                for _ in range(previous, steps):
+                    for row in rows:
+                        row[3] += 1
+                        for axis in (0, 1):
+                            pos = row[axis] + row[axis + 2]
+                            if pos < 0:
+                                pos = -pos
+                                row[axis + 2] *= -1
+                            if pos >= 1048576:
+                                pos = 2097150 - pos
+                                row[axis + 2] *= -1
+                            row[axis] = pos
+                previous = steps
+                digest = 0
+                for row in rows:
+                    for value in row:
+                        digest = (digest * 1000003 + value) & MASK
+                self.assertEqual(move(n, steps), digest, (n, steps))
 
     def test_services(self):
         score = self.control.score

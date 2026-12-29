@@ -1,0 +1,66 @@
+// The native host lends one emitted symbol at a time. Calls use exact
+// runtime names except for the vx_host_os family. User symbols are
+// distinct from services that need the full runtime.
+fn begins(name: u8[], prefix: string) -> bool {
+    if name.len < prefix.len { return false }
+    for i in 0..prefix.len {
+        if name[i] != prefix[i] { return false }
+    }
+    return true
+}
+
+fn matchesHelper(name: u8[], helper: string) -> bool {
+    return name.len == helper.len && begins(name, helper)
+}
+
+fn managedHelper(name: u8[]) -> bool {
+    if name.len <= 10 {
+        return matchesHelper(name, "vx_arg") || matchesHelper(name, "vx_fail") ||
+            matchesHelper(name, "vx_text") || matchesHelper(name, "vx_equal") ||
+            matchesHelper(name, "vx_slice") || matchesHelper(name, "vx_concat") ||
+            matchesHelper(name, "vx_freeze") || matchesHelper(name, "vx_retain") ||
+            matchesHelper(name, "vx_release")
+    }
+    if name.len <= 12 {
+        return matchesHelper(name, "vx_contains") || matchesHelper(name, "vx_snapshot") ||
+            matchesHelper(name, "vx_sum_bits") || matchesHelper(name, "vx_byte_copy") ||
+            matchesHelper(name, "vx_read_blob") || matchesHelper(name, "vx_read_file") ||
+            matchesHelper(name, "vx_scan_utf8") || matchesHelper(name, "vx_sum_bytes") ||
+            matchesHelper(name, "vx_sum_words") || matchesHelper(name, "vx_text_less")
+    }
+    if name.len <= 14 {
+        return matchesHelper(name, "vx_append_num") || matchesHelper(name, "vx_fail_owned") ||
+            matchesHelper(name, "vx_hex_decode") || matchesHelper(name, "vx_hex_encode") ||
+            matchesHelper(name, "vx_write_file") || matchesHelper(name, "vx_concat_many") ||
+            matchesHelper(name, "vx_format_into") || matchesHelper(name, "vx_vector_drop")
+    }
+    if name.len <= 16 {
+        return matchesHelper(name, "vx_append_bytes") || matchesHelper(name, "vx_blob_to_text") ||
+            matchesHelper(name, "vx_scan_integer") || matchesHelper(name, "vx_strings_free") ||
+            matchesHelper(name, "vx_strings_join") || matchesHelper(name, "vx_strings_clear") ||
+            matchesHelper(name, "vx_strings_clone") || matchesHelper(name, "vx_vector_extend")
+    }
+    return matchesHelper(name, "vx_blob_from_text") || matchesHelper(name, "vx_failure_result") ||
+        matchesHelper(name, "vx_vector_reserve") || matchesHelper(name, "vx_blob_share_text") ||
+        matchesHelper(name, "vx_strings_join_into")
+}
+
+// Bit 0 records an HTTP definition, bit 1 a managed operation. The end
+// event returns a verdict. Unsupported calls or malformed events always
+// select the ordinary runtime and cannot be undone by later definitions.
+fn vela_managed(state: u64, event: u64, name: u8[]) -> u64 {
+    if event == 'E' {
+        if name.len == 0 && state == 3 { return 1 }
+        return 0
+    }
+    if state > 3 { return ~0 }
+    if event == 'F' {
+        if begins(name, "http.") || begins(name, "vx_user.http.") { return state | 1 }
+        return state
+    }
+    if event == 'P' && name.len == 0 { return state | 2 }
+    if event != 'C' { return ~0 }
+    if !begins(name, "vx_") || begins(name, "vx_user.") { return state }
+    if begins(name, "vx_host_os") || managedHelper(name) { return state | 2 }
+    return ~0
+}

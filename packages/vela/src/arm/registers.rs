@@ -80,7 +80,7 @@ pub(super) fn allocate(f: &Function) -> Result<Frame, String> {
             Zero(_, n) if n <= 64 && n % 8 == 0 => {}
             Print(..) | PrintNumber(..) | Text(_) | Call(..) | Invoke(..) | Indirect(..)
             | Zero(..) | Push(..) => {
-                if let Call(_, _, args) | Invoke(_, _, args) | Indirect(_, _, args) = inst {
+                if let Call(_, _, args) | Invoke(_, _, args) | Indirect(_, _, args, ..) = inst {
                     outgoing = outgoing.max(8 * args.len().saturating_sub(ARG_REGS));
                 }
                 calls = true;

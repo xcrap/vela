@@ -1,8 +1,16 @@
+#if defined(__linux__) && defined(__x86_64__)
+#if defined(__AVX2__)
+#include <immintrin.h>
+#else
+#include <emmintrin.h>
+#endif
+#else
 // Darwin ARM64 uses little-endian lanes. Compact 16 match bytes into one
 // 64-bit mask, with four consecutive bits for each matching position.
 static inline uint64_t vx_match_mask(uint8x16_t bytes) {
     return vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(bytes), 4)), 0);
 }
+#endif
 
 // Short candidates can be checked with two bounded, overlapping loads.
 // memcpy also permits unaligned needles and source offsets.
@@ -34,8 +42,39 @@ uint64_t vx_scan_find(const uint8_t *p, size_t n, size_t pos, const char *needle
     // A word ending can be common across many unrelated tokens. Prefer
     // the penultimate byte when it gives us two distinct filter bytes.
     size_t probe = k > 3 && needle[0] != needle[k-2] ? k-2 : k-1;
-    uint8x16_t first = vdupq_n_u8(needle[0]), other = vdupq_n_u8(needle[probe]);
     size_t limit = n - k + 1;
+#if defined(__linux__) && defined(__x86_64__)
+    // One bit per possible start, low to high. Since probe < k, both
+    // loads fit whenever a whole vector of complete candidates remains.
+#if defined(__AVX512BW__)
+    __m512i first = _mm512_set1_epi8(needle[0]), other = _mm512_set1_epi8(needle[probe]);
+#elif defined(__AVX2__)
+    __m256i first = _mm256_set1_epi8(needle[0]), other = _mm256_set1_epi8(needle[probe]);
+#else
+    __m128i first = _mm_set1_epi8(needle[0]), other = _mm_set1_epi8(needle[probe]);
+#endif
+    for (; limit - pos >= sizeof(first); pos += sizeof(first)) {
+        const uint8_t *a = p + pos, *b = a + probe;
+#if defined(__AVX512BW__)
+        uint64_t mask = _mm512_cmpeq_epi8_mask(_mm512_loadu_si512(a), first)
+                      & _mm512_cmpeq_epi8_mask(_mm512_loadu_si512(b), other);
+#elif defined(__AVX2__)
+        __m256i x = _mm256_cmpeq_epi8(_mm256_loadu_si256((const __m256i_u *)a), first);
+        __m256i y = _mm256_cmpeq_epi8(_mm256_loadu_si256((const __m256i_u *)b), other);
+        uint32_t mask = (uint32_t)_mm256_movemask_epi8(_mm256_and_si256(x, y));
+#else
+        __m128i x = _mm_cmpeq_epi8(_mm_loadu_si128((const __m128i_u *)a), first);
+        __m128i y = _mm_cmpeq_epi8(_mm_loadu_si128((const __m128i_u *)b), other);
+        uint32_t mask = _mm_movemask_epi8(_mm_and_si128(x, y));
+#endif
+        while (mask) {
+            size_t start = pos + __builtin_ctzll(mask);
+            if (vx_match_at(p + start, needle, k)) return start;
+            mask &= mask - 1;
+        }
+    }
+#else
+    uint8x16_t first = vdupq_n_u8(needle[0]), other = vdupq_n_u8(needle[probe]);
     // Most groups contain no possible start. Reject four groups at once
     // before extracting a scalar mask. Visit candidates in original order.
     for (; limit - pos >= 64; pos += 64) {
@@ -67,6 +106,7 @@ uint64_t vx_scan_find(const uint8_t *p, size_t n, size_t pos, const char *needle
             mask &= mask - 1;
         }
     }
+#endif
     for (; pos < limit; pos++) {
         if (p[pos] == (uint8_t)needle[0] && vx_match_at(p + pos, needle, k)) return pos;
     }

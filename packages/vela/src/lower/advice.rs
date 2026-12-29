@@ -514,6 +514,7 @@ impl Ctx<'_> {
         }
         let kind = match source.ty {
             Ty::Vector | Ty::Words => Ty::Words,
+            Ty::Floats => Ty::Floats,
             Ty::StringVector => Ty::Str,
             _ => Ty::Bytes,
         };
@@ -709,7 +710,7 @@ impl Ctx<'_> {
         ops.iter().all(|op| match op {
             Store(base, ..) | StoreWord(base, ..) => !data.contains(base),
             Push(ptr, ..) | Pop(_, ptr, ..) => !data.contains(ptr),
-            Call(_, _, args) | Invoke(_, _, args) | Indirect(_, _, args) => {
+            Call(_, _, args) | Invoke(_, _, args) | Indirect(_, _, args, ..) => {
                 matches!(source.ty, Ty::Str | Ty::Blob) || !args.iter().any(|a| data.contains(a))
             }
             PackedRows(..) | SweepRows { .. } | FloatRepeat { .. } | FloatPair(_) => false,

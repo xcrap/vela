@@ -18,6 +18,7 @@ fn shape(id: u64) -> &'static [u8; 2] {
         CLOSURE | BINARY | ARM => b"ll",
         INDEX | CALL | ASSIGN | SET_INDEX | SET_FIELD | RANGE | EACH => b"tl",
         ARRAY | UNARY | EVAL | RETURN | IF | WHILE | MATCH | BLOCK => b".l",
+        BREAK | CONTINUE => b"..",
         _ => panic!("unknown node kind {id}"),
     }
 }

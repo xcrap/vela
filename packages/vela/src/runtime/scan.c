@@ -91,9 +91,21 @@ vx_integer vx_scan_integer(const char *text, uint64_t start) {
     return (vx_integer){ negative ? -(int64_t)value : (int64_t)value, i };
 }
 
-// Sum only a proven read-only range. Pairwise widening prevents byte-lane
-// overflow. Reduce the 16-bit accumulators at most every 128 blocks.
+#if defined(__linux__) && defined(__x86_64__)
+#include "x86_bytes.h"
+#endif
+
+// Sum only a proven read-only range.
 uint64_t vx_sum_bytes(const uint8_t *p, size_t n, uint64_t total) {
+#if defined(__linux__) && defined(__x86_64__)
+    if (n >= sizeof(vx_byte_block)) {
+        total += vx_byte_sum_blocks(p, n);
+        size_t tail = n % sizeof(vx_byte_block);
+        p += n - tail;
+        n = tail;
+    }
+#else
+    // Reduce 16-bit accumulators at most every 128 blocks.
     while (n >= 64) {
         size_t blocks = n / 64;
         if (blocks > 128) blocks = 128;
@@ -113,6 +125,7 @@ uint64_t vx_sum_bytes(const uint8_t *p, size_t n, uint64_t total) {
         p += 16;
         n -= 16;
     }
+#endif
     while (n--) total += *p++;
     return total;
 }

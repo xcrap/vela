@@ -105,7 +105,7 @@ pub fn add_memory(functions: &mut Vec<Function>, standalone: bool) -> Result<(),
 pub fn linker(source: &Path, dir: &Path) -> Result<Command, String> {
     let kernel = dir.join("entry.s");
     fs::write(&kernel, runtime::assembly()).map_err(|e| e.to_string())?;
-    let native = cfg!(target_os = "linux");
+    let native = cfg!(all(target_os = "linux", target_arch = "aarch64"));
     let mut link = Command::new(if native { "ld" } else { "ld.lld" });
     link.args([
         "-static",

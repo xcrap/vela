@@ -140,7 +140,7 @@ hos_entry _vx_write_file
     ldp x29, x30, [sp], #48
     ret
 
-hos_entry _vx_read_file
+hos_entry _vx_read_blob
     stp x29, x30, [sp, #-208]!
     mov x29, sp
     stp x19, x20, [sp, #16]
@@ -171,8 +171,7 @@ hos_entry _vx_read_file
     adds x10, x22, #17
     b.vs Lmanaged_too_large
 1:  mov x0, x22
-    bl _malloc
-    cbz x0, Lvx_failure
+    bl _vx_new
     mov x21, x0
 Lmanaged_read_again:
     mov x0, x20
@@ -194,24 +193,21 @@ Lmanaged_read_again:
     b.vs Lmanaged_too_large
     adds x9, x22, #17
     b.vs Lmanaged_too_large
-    mov x0, x21
-    mov x1, x22
+    sub x0, x21, #16                // Keep the managed header and terminator.
+    mov x1, x9                      // capacity + 17, checked above
     bl _realloc
     cbz x0, Lvx_failure
-    mov x21, x0
+    add x21, x0, #16
     b Lmanaged_read_again
 Lmanaged_read_complete:
     mov x0, x20
     hos_sys 6
+    // Transfer the allocation directly, exposing only the bytes read.
+    stur x23, [x21, #-8]
+    strb wzr, [x21, x23]
     mov x0, x21
-    mov x1, x23
-    bl _vx_blob_to_text
-    mov x19, x0
-    mov x20, x1
-    mov x0, x21
-    bl _free
-    mov x0, x19
-    mov x1, x20
+    adrp x1, Lmanaged_empty@PAGE
+    add x1, x1, Lmanaged_empty@PAGEOFF
     b Lmanaged_read_return
 Lmanaged_too_large:
     mov x0, #27                      // EFBIG
@@ -219,8 +215,10 @@ Lmanaged_read_failed:
     mov x24, x0
     mov x0, x20
     hos_sys 6
+    cbz x21, 1f
     mov x0, x21
-    bl _free
+    bl _vx_release
+1:
     mov x1, x24
     b Lmanaged_read_error
 Lmanaged_open_failed:

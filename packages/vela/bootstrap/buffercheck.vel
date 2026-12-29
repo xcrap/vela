@@ -3,9 +3,8 @@
 //   B n     bind a fresh name, n is 1 when the name is already a local
 //   M s d   return move, s is 0 for a non-buffer, 1 for a borrowed buffer
 //           and 2 for an owner, d is 1 when a scope-exit free is registered
-//   F p     return a fresh call, p is 1 when the callee produces a buffer
 // The verdict is 0 to accept, 1 rebind, 2 not an unborrowed owner,
-// 3 no heap cleanup to hand over, 4 not a fresh allocation. ~0 is invalid.
+// 3 no heap cleanup to hand over. ~0 is invalid.
 fn vela_buffer(facts: u8[]) -> u64 {
     if facts.len < 2 || facts.len > 3 { return ~0 }
     kind = facts[0]
@@ -13,14 +12,50 @@ fn vela_buffer(facts: u8[]) -> u64 {
         if facts.len != 2 || facts[1] > 1 { return ~0 }
         return facts[1]
     }
-    if kind == 'F' {
-        if facts.len != 2 || facts[1] > 1 { return ~0 }
-        if facts[1] == 1 { return 0 }
-        return 4
-    }
     if kind != 'M' || facts.len != 3 || facts[1] > 2 || facts[2] > 1 { return ~0 }
     // A borrowed or non-buffer name can never give up its cleanup.
     if facts[1] != 2 { return 2 }
     if facts[2] == 0 { return 3 }
     return 0
+}
+
+// A fresh buffer comes from an allocator, another Vela function or a
+// native adapter. Only the last needs null and size checks after the call.
+// kind 0 rejects non-producers; ! rejects a malformed allocator invocation.
+// Bits 8..15 hold the allocator stride. The pair fits two ABI registers.
+struct Origin { action: u64, limit: u64 }
+
+fn bufferType(tag: u64) -> bool {
+    return tag == 'a' || tag == 'w' || tag == 'F'
+}
+
+fn spells(name: u8[], textValue: string) -> bool {
+    if name.len != textValue.len { return false }
+    for i in 0..name.len {
+        if name[i] != textValue[i] { return false }
+    }
+    return true
+}
+
+fn vela_buffer_origin(name: u8[], callback: u64, declared: u64, native: u64,
+                      count: u64, marker: u64, maximum: u64) -> Origin {
+    // A parameter may shadow a function with a different return type.
+    if callback != 0 {
+        if !bufferType(callback) { return Origin(0, 0) }
+    } else {
+        tag = 0
+        if spells(name, "heap") { tag = 'a' }
+        if spells(name, "array") { tag = 'w' }
+        if spells(name, "floats") { tag = 'F' }
+        if tag != 0 {
+            if count != 1 || marker != 0 { return Origin('!', 0) }
+            if tag == 'a' { return Origin(tag | (1 << 8), maximum) }
+            return Origin(tag | (8 << 8), maximum / 8)
+        }
+        if !bufferType(declared) && !spells(name, "thaw") && !spells(name, "scan.lineLengths") {
+            return Origin(0, 0)
+        }
+    }
+    if native != 0 { return Origin('X', maximum) }
+    return Origin('C', 0)
 }

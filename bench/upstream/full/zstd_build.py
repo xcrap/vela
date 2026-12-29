@@ -1,4 +1,4 @@
-"""Build the single-threaded ARM64 Zstandard variant described in zstd.md."""
+"""Build the single-threaded Zstandard providers described in zstd.md."""
 from hashlib import sha256
 from pathlib import Path
 import platform
@@ -6,13 +6,17 @@ import subprocess
 
 VERSION = "2.2.1+zstd.1.6.0"
 DIGEST = "b4a3b8e53860f4b1da2752f7cc4dc6fb84ed681b38d7cebbe1b4149a2c4ed200"
-FLAGS = ["-DNDEBUG", "-DZSTD_DISABLE_ASM", "-DZSTD_LEGACY_SUPPORT=0", "-DXXH_NAMESPACE=ZSTD_"]
+X86_DIGEST = "efb535431c893ec38a2ba3d5f014202d3bf25f03b810aa0e7a91d492492f1141"
+X86_LABEL = "1.6.0 (zstd-sys, stock x86-64 decoder with assembly)"
+FLAGS = ["-DNDEBUG", "-DZSTD_LEGACY_SUPPORT=0", "-DXXH_NAMESPACE=ZSTD_"]
 LABEL = "1.6.0 (zstd-sys, Vela ARM64 packed sequences, 32-byte literals)"
 
 
-def inputs(root):
+def inputs(root, x86=False):
     paths = [*root.glob("*.h"), *(root / "common").glob("*.[ch]"),
              *(root / "decompress").glob("*.[ch]")]
+    if x86:
+        paths.extend((root / "decompress").glob("*.S"))
     return {p.relative_to(root): p.read_bytes() for p in sorted(paths)}
 
 
@@ -105,15 +109,16 @@ def tune(body):
 def prepare(metadata, folder, zstd, cpu):
     """Return include directory, linker inputs and provider identity."""
     system = zstd / "include", ["-L", zstd / "lib", "-lzstd"], zstd.resolve().name
-    if platform.system() != "Darwin" or platform.machine() != "arm64":
+    x86 = platform.system() == "Linux" and platform.machine() == "x86_64"
+    if not x86 and (platform.system() != "Darwin" or platform.machine() != "arm64"):
         return system
     crate = next((p for p in metadata["packages"]
                   if p["name"] == "zstd-sys" and p["version"] == VERSION), None)
     if crate is None:
         return system
     root = Path(crate["manifest_path"]).parent / "zstd" / "lib"
-    files = inputs(root)
-    if digest(files) != DIGEST:
+    files = inputs(root, x86)
+    if digest(files) != (X86_DIGEST if x86 else DIGEST):
         return system
 
     local = folder / "zstd-provider"
@@ -122,16 +127,20 @@ def prepare(metadata, folder, zstd, cpu):
     for path, data in files.items():
         target = local / path
         target.parent.mkdir(exist_ok=True)
-        if path.name == "zstd_decompress_block.c":
+        if not x86 and path.name == "zstd_decompress_block.c":
             data = tune(data.decode()).encode()
         target.write_bytes(data)
+    # The Linux worker uses the unchanged decoder and Huffman assembly
+    # from the locked crate. Keep the sequence edits specific to ARM64.
+    compiler = "cc" if x86 else "clang"
+    flags = [*FLAGS, "-fPIC" if x86 else "-DZSTD_DISABLE_ASM"]
     for path in files:
-        if path.suffix == ".c":
+        if path.suffix in (".c", ".S"):
             obj = folder / ("provider_" + path.stem + ".o")
             # Keep hot sequence loop boundaries stable when the other
             # linked objects change size.
-            align = ["-falign-loops=32"] if path.name == "zstd_decompress_block.c" else []
-            subprocess.run(["clang", *cpu, *FLAGS, *align, "-I", local / "common",
+            align = ["-falign-loops=32"] if not x86 and path.name == "zstd_decompress_block.c" else []
+            subprocess.run([compiler, *cpu, *flags, *align, "-I", local / "common",
                             "-c", local / path, "-o", obj], check=True)
             objects.append(obj)
-    return local, objects, LABEL
+    return local, objects, X86_LABEL if x86 else LABEL

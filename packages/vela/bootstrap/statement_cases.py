@@ -15,7 +15,11 @@ def sources():
                  "for i in 0..3 { a[i] = i }", "for mut v in items { v = 1 }",
                  "for x in [] {}", "for x in y + z {}", "for x 0..3 {}", "for x in {}",
                  "x = move y", "x\n= 2", "x =\n 2", "a[1] = x", "a.field = f(x)",
-                 "a + b = 1", "f() = 0", "x y", "fn[](x) { return x }"):
+                 "a + b = 1", "f() = 0", "x y", "fn[](x) { return x }",
+                 "while x { break }", "while x { continue }", "for i in 0..3 { if i { break } continue }",
+                 "break", "continue", "break x", "continue // café\n", "break = 1", "continue()",
+                 "break\ncontinue", "for v in items { while x { break } continue }",
+                 "breaker = 1", "continued = 2", "f(break)"):
         yield 'fn f() { label = "São"\n' + text + " }"
     for text in ("fn f()", "fn f() x", "fn f() {", "fn f() { x", "fn f() { return",
                  "fn f() { // EOF", "fn f() { if x { return 1 }", "fn f() { }}"):

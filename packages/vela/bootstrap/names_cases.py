@@ -32,7 +32,7 @@ WORDS = {"NUM": "..", "FLOAT": "..", "BOOL": "..", "STR": "t.", "VAR": "t.", "AR
          "BINARY": "ll", "BINDING": "t.", "ASSIGN": "tl", "MOVE": "tt", "SET_INDEX": "tl",
          "SET_FIELD": "tl", "EVAL": ".l", "RETURN": ".l", "RETURN_MOVE": "t.", "IF": ".l",
          "WHILE": ".l", "RANGE": "tl", "EACH": "tl", "BLOCK": ".l", "FIELD_NAME": "t.",
-         "SOURCE_NAME": "t.", "CASE": "t.", "MATCH": ".l", "CONSTANT": "tt", "ARM": "ll", "CASE_NAME": "t."}
+         "SOURCE_NAME": "t.", "CASE": "t.", "MATCH": ".l", "CONSTANT": "tt", "BREAK": "..", "CONTINUE": "..", "ARM": "ll", "CASE_NAME": "t."}
 # The chain under b. A star repeats a letter as often as the node counts, ? is
 # optional.
 CHILDREN = {"ARRAY": "E*", "CALL": "E*", "BLOCK": "S*", "INDEX": "E", "UNARY": "E", "BINARY": "E",
@@ -424,7 +424,7 @@ def damage():
         return f"word {word} of {base.kind(node)} set to {value:#x}, bodies {tree.bodies}", tree, want
 
     yield "sound", base, (0, body)
-    for kind in (0, 16, 31, 45, 47, 53, 255):
+    for kind in (0, 16, 31, 47, 53, 255):
         yield change(spare, 0, kind, (UNKNOWN, spare))
     for operator in (b"\0\0", b"+\0", b"!=", b"\0-", b"--"):
         yield change(minus, 0, KIND["UNARY"] | int.from_bytes(operator, "little") << 8, (UNKNOWN, minus))

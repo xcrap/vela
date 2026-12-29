@@ -51,7 +51,7 @@
 <a href="../async.html">Async I/O</a>
 <a href="../jobs.html">Background jobs</a>
 <a href="../native.html">Native adapters</a>
-<a href="../linux.html">Linux ARM64</a>
+<a href="../linux.html">Linux</a>
 <p>Project</p>
 <a href="../tooling.html">Compiler tools</a>
 <a href="../bootstrap.html">Bootstrap</a>
@@ -100,7 +100,7 @@
 <a href="coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.7.0</p><h1>Dates, lotteries, strings and fixtures</h1>
+<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.8.0-rc.6</p><h1>Dates, lotteries, strings and fixtures</h1>
 <p>The scaffold includes <a href="https://github.com/xcrap/vela-web/blob/main/starter/dates.vel">dates.vel</a>, <a href="https://github.com/xcrap/vela-web/blob/main/starter/strings.vel">strings.vel</a> and the <a href="#synthetic-fixtures">synthetic fixture</a> modules. Import any of them from a Vela Web handler, job or command. Operations that parse, allocate variable output or reject invalid arguments return a <code>Result</code>. Propagate failures with <code>?</code> or inspect <code>.ok</code> before using <code>.value</code>.</p>
 <h2 id="dates" tabindex="-1"><a href="#dates">Dates</a></h2>
 <p>Use Unix seconds in UTC for stored instants. <code>dates.now()</code> returns seconds, <code>dates.nowMs()</code> returns milliseconds, and <code>dates.iso(timestamp)</code> produces UTC text. <code>dates.parse</code> returns the whole-second timestamp as decimal text. Apply <code>dates.seconds</code> to a successful result to get a <code>u64</code>. This conversion expects checked decimal text and stops execution on malformed input. Use <code>parse</code> to check external dates first.</p>

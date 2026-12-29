@@ -456,7 +456,7 @@ impl<'a> Source<'a> {
         let call = self.word(at + 2);
         if self.word(at) != name || self.word(at + 1) != "=" || self.word(at + 3) != "(" || self.pairs[at + 3] + 1 != end
             || vector != call.to_ascii_lowercase().ends_with("vector")
-            || !vector && !matches!(call, "heap" | "array")
+            || !vector && !matches!(call, "heap" | "array" | "floats")
         {
             return None;
         }

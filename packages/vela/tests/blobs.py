@@ -77,8 +77,38 @@ fn main() {
 """)
         self.assertEqual(self.run_cmd(exe).stdout, "invalid byte range\n\n00fe\nfalse\nfalse\nfalse\n0\n")
 
-    def test_guarded_lifetimes(self):
+    def test_text_shares_only_a_whole_immutable_blob(self):
         (self.base / "trial.vel").write_text("""
+import scan
+struct Payload { body: Blob }
+fn checked(row: Payload) -> Result {
+    return scan.asText(row.body)
+}
+
+fn trial(n: u64) {
+    for i in 0..n {
+        data = [80, 105, 99, 111]
+        row = Payload(freeze(data))
+        held = checked(row)
+        alias = row.body
+        second = scan.asText(alias)
+        row.body = freeze(data)
+        alias = row.body
+        viewText = scan.asText(view(alias, 1, 2))
+        copied = scan.asText(data)
+        data[0] = 0
+        if !held.ok || held.value != "Pico" || !second.ok || second.value != held.value ||
+            copied.value != held.value || viewText.value != "ic" { fail("lost text owner") }
+    }
+}
+""")
+        result = self.run_cmd(guarded_executable(self.base), "100", "0")
+        # Two freezes, a view and a mutable source. Both whole Blob
+        # conversions must validate and retain without allocating.
+        self.assertEqual(json.loads(result.stderr)["malloc"], 400)
+
+    def test_guarded_lifetimes(self):
+        self.guarded_trial("""
 struct Response { body: Blob, tag: string }
 fn buildReply(data: u8[], n: u64) -> Result<Response> {
     payload = snapshot(data, 0, n)?
@@ -99,6 +129,34 @@ fn trial(n: u64) {
     }
 }
 """)
+
+    def test_guarded_file_lifetimes(self):
+        self.guarded_trial("""
+fn copy(path: string) -> Result {
+    body = readBlob("data.bin")?
+    writeBlob(path, body)?
+    return success("")
+}
+
+fn trial(n: u64) {
+    input = [255, 0, 42]
+    wrote = writeBlob("data.bin", freeze(input))
+    if !wrote.ok { fail(wrote.error) }
+    for i in 0..n {
+        loaded = readBlob("data.bin")
+        keep = loaded.value
+        loaded = readBlob("missing.bin")
+        if loaded.ok || keep != freeze(input) { fail("lost file data") }
+        text = readFile("data.bin")
+        if text.ok { fail("invalid text") }
+        failure = copy(".")
+        if failure.ok || failure.error == "" { fail("expected write error") }
+    }
+}
+""")
+
+    def guarded_trial(self, source):
+        (self.base / "trial.vel").write_text(source)
         result = self.run_cmd(guarded_executable(self.base), "120", "0")
         self.assertGreater(json.loads(result.stderr)["malloc"], 360)
 

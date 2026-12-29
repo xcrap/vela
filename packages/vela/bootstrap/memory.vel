@@ -1,0 +1,196 @@
+// Select and emit one scalar memory operation from the allocator's homes.
+// The three low bytes of kinds describe the base, index and value in order.
+// A load's value is a destination. The host checks bounds separately in IR.
+import immediates
+
+struct Operand {
+    kind: u64
+    value: u64
+}
+
+struct Register {
+    id: u64
+    end: u64
+}
+
+fn validOperand(arg: Operand) -> bool {
+    if arg.kind == '#' { return true }
+    n = arg.value
+    if arg.kind == 'x' { return (n >= 8 && n <= 15) || (n >= 19 && n <= 28) }
+    if arg.kind == 'd' { return n >= 16 && n <= 31 }
+    return arg.kind == 's' && n <= 32760 && (n & 7) == 0
+}
+
+// Three materialized constants require at most 360 bytes. The longest
+// access fits in the remaining 40. An output spill replaces one constant.
+// A zero-length clear may emit nothing, so ~0 indicates invalid input.
+fn vela_arm_memory(op: u64, kinds: u64, base: u64, index: u64, value: u64, mut out: u8[]) -> u64 {
+    if out.len < 400 || kinds >> 24 != 0 { return ~0 }
+    addr = Operand(kinds & 255, base)
+    pos = Operand((kinds >> 8) & 255, index)
+    data = Operand(kinds >> 16, value)
+    if !validOperand(addr) || !validOperand(pos) || !validOperand(data) { return ~0 }
+    if op == 'Z' {
+        if pos.kind != '#' || data.kind != '#' || value != 0 { return ~0 }
+        return clearMemory(mut out, addr, index)
+    }
+    storing = op == 'W' || op == 'B'
+    if !storing && data.kind == '#' { return ~0 }
+    if op == 'A' || op == 'L' {
+        if pos.kind != '#' || index != 0 { return ~0 }
+        if op == 'L' { return lengthWord(mut out, addr, data) }
+        if addr.kind != '#' { return ~0 }
+        return stackAddress(mut out, base, data)
+    }
+    if !storing && op != 'b' && op != 'w' { return ~0 }
+    return access(mut out, op == 'w' || op == 'W', storing, addr, pos, data)
+}
+
+fn put(mut out: u8[], start: u64, s: string) -> u64 {
+    at = start
+    for ch in s {
+        out[at] = ch
+        at = at + 1
+    }
+    return at
+}
+
+fn operand(mut out: u8[], at: u64, prefix: u64, number: u64) -> u64 {
+    out[at] = prefix
+    return immediates.digits16(mut out, at + 1, number)
+}
+
+// x0, x1 and x2 are reserved for the base, index and stored value.
+fn loadRegister(mut out: u8[], start: u64, arg: Operand, scratch: u64) -> Register {
+    if arg.kind == 'x' { return Register(arg.value, start) }
+    if arg.kind == '#' {
+        return Register(scratch, immediates.literalAt(mut out, start, scratch, arg.value))
+    }
+    at = start
+    if arg.kind == 'd' {
+        at = put(mut out, at, "    fmov ")
+        at = operand(mut out, at, 'x', scratch)
+        at = put(mut out, at, ", ")
+        at = operand(mut out, at, 'd', arg.value)
+        return Register(scratch, put(mut out, at, "\n"))
+    }
+    at = put(mut out, at, "    ldr ")
+    at = operand(mut out, at, 'x', scratch)
+    at = put(mut out, at, ", [sp, ")
+    at = operand(mut out, at, '#', arg.value)
+    return Register(scratch, put(mut out, at, "]\n"))
+}
+
+fn destination(data: Operand) -> u64 {
+    if data.kind == 'x' { return data.value }
+    return 16
+}
+
+fn writeBack(mut out: u8[], start: u64, data: Operand) -> u64 {
+    if data.kind == 'x' { return start }
+    if data.kind == 'd' {
+        at = put(mut out, start, "    fmov ")
+        at = operand(mut out, at, 'd', data.value)
+        return put(mut out, at, ", x16\n")
+    }
+    at = put(mut out, start, "    str x16, [sp, ")
+    at = operand(mut out, at, '#', data.value)
+    return put(mut out, at, "]\n")
+}
+
+fn access(mut out: u8[], word: bool, storing: bool, addr: Operand, pos: Operand, data: Operand) -> u64 {
+    base = loadRegister(mut out, 0, addr, 0)
+    // Only a word access can fold a constant offset. The scaled ARM64
+    // immediate counts elements, but the assembler expects a byte offset.
+    direct = word && pos.kind == '#' && pos.value <= 4095
+    index = Register(0, base.end)
+    if !direct { index = loadRegister(mut out, base.end, pos, 1) }
+
+    floating = word && data.kind == 'd'
+    reg = Register(destination(data), index.end)
+    if floating {
+        reg = Register(data.value, index.end)
+    } else if storing {
+        reg = loadRegister(mut out, index.end, data, 2)
+    }
+    at = reg.end
+    if storing {
+        at = put(mut out, at, "    str")
+    } else {
+        at = put(mut out, at, "    ldr")
+    }
+    if !word {
+        at = put(mut out, at, "b ")
+        at = operand(mut out, at, 'w', reg.id)
+    } else {
+        at = put(mut out, at, " ")
+        kind = 'x'
+        if floating { kind = 'd' }
+        at = operand(mut out, at, kind, reg.id)
+    }
+    at = put(mut out, at, ", [")
+    at = operand(mut out, at, 'x', base.id)
+    at = put(mut out, at, ", ")
+    if direct {
+        at = operand(mut out, at, '#', pos.value * 8)
+    } else {
+        at = operand(mut out, at, 'x', index.id)
+        if word { at = put(mut out, at, ", lsl #3") }
+    }
+    at = put(mut out, at, "]\n")
+    if storing || floating { return at }
+    return writeBack(mut out, at, data)
+}
+
+fn lengthWord(mut out: u8[], addr: Operand, data: Operand) -> u64 {
+    base = loadRegister(mut out, 0, addr, 0)
+    at = put(mut out, base.end, "    ldur ")
+    at = operand(mut out, at, 'x', destination(data))
+    at = put(mut out, at, ", [")
+    at = operand(mut out, at, 'x', base.id)
+    at = put(mut out, at, ", #-8]\n")
+    return writeBack(mut out, at, data)
+}
+
+fn stackAddress(mut out: u8[], offset: u64, data: Operand) -> u64 {
+    at = 0
+    if offset > 4095 { at = immediates.literalAt(mut out, at, 0, offset) }
+    at = put(mut out, at, "    add ")
+    at = operand(mut out, at, 'x', destination(data))
+    at = put(mut out, at, ", sp, ")
+    if offset > 4095 {
+        at = put(mut out, at, "x0\n")
+    } else {
+        at = operand(mut out, at, '#', offset)
+        at = put(mut out, at, "\n")
+    }
+    return writeBack(mut out, at, data)
+}
+
+fn clearMemory(mut out: u8[], addr: Operand, size: u64) -> u64 {
+    base = loadRegister(mut out, 0, addr, 0)
+    at = base.end
+    if size > 64 || size % 8 != 0 {
+        if base.id != 0 {
+            at = put(mut out, at, "    mov x0, ")
+            at = operand(mut out, at, 'x', base.id)
+            at = put(mut out, at, "\n")
+        }
+        at = immediates.literalAt(mut out, at, 1, size)
+        return put(mut out, at, "    bl _bzero\n")
+    }
+    offset = 0
+    while offset < size {
+        if size - offset == 8 {
+            at = put(mut out, at, "    str xzr, [")
+        } else {
+            at = put(mut out, at, "    stp xzr, xzr, [")
+        }
+        at = operand(mut out, at, 'x', base.id)
+        at = put(mut out, at, ", ")
+        at = operand(mut out, at, '#', offset)
+        at = put(mut out, at, "]\n")
+        offset = offset + 16
+    }
+    return at
+}

@@ -278,7 +278,7 @@ impl<'a> Walker<'a> {
                 }
                 Ok(())
             }
-            S::Return(None) | S::Constant(..) => Ok(()),
+            S::Return(None) | S::Constant(..) | S::Break | S::Continue => Ok(()),
         }
     }
 

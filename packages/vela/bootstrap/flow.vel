@@ -1,22 +1,167 @@
-// Classify typed control flow in statement lowering. The host extracts facts
-// from its bindings and expressions and acts on the returned code.
-// 'A': assign to a name. a is its binding: 0 none, 1 writable scalar,
-//      2 writable word element, 3 writable byte element, 4 moved,
-//      5 loaned, 6 anything else. Result: N S W B, or M L R for an error.
+// Read the destination and current loans directly from the shared tree
+// and scope. The host still owns registers and emits bounds checks.
+import exprtypes
+import ownership
+import tree
+import layout
+
+// Each field occupies one word except nested records. The record layout
+// checker already proved that a nested record contains only plain words.
+fn fieldOffset(fields: u64[], slot: u64) -> u64 {
+    first = slot & ~15
+    offset = 0
+    for i in 0..(slot - first) / 2 {
+        ty = fields[first + 2 * i + 1]
+        if ty & 255 == '#' {
+            row = (ty >> 32) * 16
+            for j in 0..8 {
+                if fields[row + 2 * j] == 0 { break }
+                offset = offset + 1
+            }
+        } else {
+            offset = offset + 1
+        }
+    }
+    return offset
+}
+
+// An offset 0..7 selects the first register to update. The type word is
+// the expected operand type, or the record to name for a missing member.
+struct FieldWrite { action: u64, ty: u64 }
+
+fn vela_field_write(fields: u64[], labels: u8[], inner: u8[], member: u8[],
+                    bound: u64, writable: bool) -> FieldWrite {
+    record = bound
+    offset = 0
+    if inner.len != 0 {
+        if bound & 511 != '#' { return FieldWrite('H', 0) }
+        for ch in inner {
+            if ch == '.' { return FieldWrite('H', 0) }
+        }
+        outer = exprtypes.exprFieldSlot(inner, fields, labels, bound, inner.len << 32)
+        if outer == ~0 { return FieldWrite('G', bound) }
+        record = fields[outer + 1]
+        if record & 511 != '#' { return FieldWrite('H', 0) }
+        offset = fieldOffset(fields, outer)
+    } else if bound & 511 != '#' { return FieldWrite('N', 0) }
+    // A bad member precedes a read-only parameter, and both precede the RHS.
+    slot = exprtypes.exprFieldSlot(member, fields, labels, record, member.len << 32)
+    if slot == ~0 { return FieldWrite('F', record) }
+    if !writable { return FieldWrite('R', 0) }
+    return FieldWrite(offset + fieldOffset(fields, slot), fields[slot + 1])
+}
+
+// Local entries use the expression lookup header, then one word with the
+// ownership tag, bit 8 for writes, bit 9 for byte storage and block depth
+// in the upper half. E is a loop element, X a scalar and T text or Blob.
+fn assignment(scope: u64[], at: u64) -> u64 {
+    if at == 0 { return 'N' }
+    bound = scope[at + 1]
+    if bound == 'm' { return 'M' }
+    if bound == 'l' { return 'L' }
+    place = scope[at + 4]
+    if place & 256 == 0 { return 'R' }
+    kind = place & 255
+    if kind == 'E' {
+        if place & 512 != 0 { return 'B' }
+        if bound == 'f' { return 'F' }
+        return 'W'
+    }
+    if kind == 'X' || kind == 'T' {
+        // Only Result<T> other than plain Result supplies a contextual
+        // payload type when the right-hand expression is lowered.
+        if bound & 256 != 0 && bound & 255 != 's' { return 'C' }
+        return 'S'
+    }
+    return 'R'
+}
+
+// A fixed buffer checks its index before evaluating the value. A vector
+// must reload its data and check bounds after both expressions, since the
+// value can resize it. Select the store and the specific read-only error.
+fn indexedWrite(scope: u64[], at: u64) -> u64 {
+    place = scope[at + 4]
+    kind = place & 255
+    write = place & 256 != 0
+    if kind == 'B' {
+        if !write { return 'b' }
+        if place & 512 != 0 { return 'B' }
+        if scope[at + 1] == 'g' { return 'F' }
+        return 'W'
+    }
+    if kind == 'V' || kind == 'S' {
+        if !write { return 'v' }
+        if place & 512 != 0 { return 'U' }
+        return kind
+    }
+    if kind == 'H' || kind == 'D' {
+        if !write { return 'd' }
+        return kind
+    }
+    if scope[at + 1] == 'B' { return 'i' }
+    return 'x'
+}
+
+// For moves and indexed writes the caller resolves an unavailable source
+// before requesting a plan. Rebinding an existing destination takes
+// precedence over the same-block rule for a move.
+fn vela_statement(
+    nodes: u64[], source: u8[], names: u8[], scope: u64[], id: u64, depth: u64
+) -> u64 {
+    kind = nodes[id * 5] & 255
+    target = exprtypes.exprLookup(source, nodes[id * 5 + 2], names, scope)
+    if kind == tree.kindAssign() { return assignment(scope, target) }
+    if kind == tree.kindMove() {
+        if target != 0 { return 'r' }
+        owner = exprtypes.exprLookup(source, nodes[id * 5 + 3], names, scope)
+        if owner == 0 { return ~0 }
+        place = scope[owner + 4]
+        if ownership.vela_can_move(place & 255, place & 256 != 0, place >> 32, depth) {
+            return 'M'
+        }
+        return 'o'
+    }
+    if kind == tree.kindSetIndex() && target != 0 { return indexedWrite(scope, target) }
+    return ~0
+}
+
+// The common collection entry point has already required a named receiver.
+// Sort checks arity before lookup. Push and clear report a bad receiver
+// first. A '?' leaves the binding diagnostic to the host's ordinary lookup.
+fn vela_vector_update(
+    nodes: u64[], receiver: u8[], names: u8[], scope: u64[], first: u64, count: u64, op: u64
+) -> u64 {
+    arg = first * 5
+    if nodes[arg] & tree.mutMarker() == 0 { return 'M' }
+    if op == 's' && count != 1 { return 'A' }
+    at = exprtypes.exprLookup(receiver, receiver.len << 32, names, scope)
+    if at == 0 { return '?' }
+    place = scope[at + 4]
+    kind = place & 255
+    if kind == '?' { return '?' }
+    vectorKind = kind == 'V' || kind == 'S'
+    if !vectorKind && !(op == 's' && kind == 'B') { return 'T' }
+    if place & 256 == 0 { return 'R' }
+    if op == 's' {
+        if scope[at + 1] == 'g' { return 'F' }
+        if kind == 'S' { return 's' }
+        if place & 512 != 0 { return 'b' }
+        return 'w'
+    }
+    if op == 'c' {
+        if count != 1 { return 'A' }
+        if kind == 'S' { return 'C' }
+        return 'Z'
+    }
+    if count != 2 || nodes[nodes[arg + 4] * 5] & tree.mutMarker() != 0 { return 'A' }
+    if kind == 'S' { return 'S' }
+    if place & 512 != 0 { return 'B' }
+    return 'W'
+}
+
 // 'E': expression statement. a is 0 buffer call, 1 call, 2 unary ?,
 //      3 other; b is 1 when a call yields a Result. Result: b r c q u.
-// 'R': return. a is 1 for a buffer return type, b is 1 for a move.
-//      Result: M (move), B (buffer), V (value).
 fn vela_flow(mode: u64, a: u64, b: u64) -> u64 {
-    if mode == 'A' {
-        if a == 0 { return 'N' }
-        if a == 1 { return 'S' }
-        if a == 2 { return 'W' }
-        if a == 3 { return 'B' }
-        if a == 4 { return 'M' }
-        if a == 5 { return 'L' }
-        return 'R'
-    }
     if mode == 'E' {
         if a == 0 { return 'b' }
         if a == 1 {
@@ -27,10 +172,101 @@ fn vela_flow(mode: u64, a: u64, b: u64) -> u64 {
         if a == 3 { return 'u' }
         return ~0
     }
-    if mode == 'R' {
-        if b != 0 { return 'M' }
-        if a != 0 { return 'B' }
-        return 'V'
-    }
     return ~0
+}
+
+// Allocation plans are separate from reassignments. A zero result leaves
+// ordinary calls (including functions returning owned buffers) to the host.
+// Call names can point into source or into the loader's qualified names.
+fn constructor(text: u8[], reference: u64) -> u64 {
+    if exprtypes.exprSpells(text, reference, "bytes") { return 'Z' }
+    if exprtypes.exprSpells(text, reference, "vector") { return 'V' }
+    if exprtypes.exprSpells(text, reference, "byteVector") { return 'U' }
+    if exprtypes.exprSpells(text, reference, "stringVector") { return 'S' }
+    if exprtypes.exprSpells(text, reference, "vectors") { return 'R' }
+    if exprtypes.exprSpells(text, reference, "byteVectors") { return 'P' }
+    if exprtypes.exprSpells(text, reference, "dict") { return 'D' }
+    if exprtypes.exprSpells(text, reference, "wordMap") { return 'H' }
+    if exprtypes.exprSpells(text, reference, "net.socket") { return 'N' }
+    if exprtypes.exprSpells(text, reference, "net.reactor") { return 'E' }
+    return 0
+}
+
+fn vela_construct(
+    nodes: u64[], source: u8[], names: u8[], scope: u64[], side: u8[], id: u64, used: u64
+) -> u64 {
+    value = nodes[id * 5 + 3] * 5
+    kind = nodes[value] & 255
+    plan = 'A'
+    if kind == tree.kindCall() {
+        ref = nodes[value + 2]
+        if ref >> 63 != 0 {
+            plan = constructor(side, ref ^ (1 << 63))
+        } else {
+            plan = constructor(source, ref)
+        }
+        if plan == 0 { return 0 }
+    } else if kind != tree.kindArray() { return 0 }
+
+    busy = exprtypes.exprLookup(source, nodes[id * 5 + 2], names, scope) != 0
+    count = nodes[value] >> 32
+    first = nodes[value + 3] * 5
+    single = count == 1 && nodes[first] & tree.mutMarker() == 0
+    // A bad literal and a socket arity error precede a destination error.
+    // Other collections always require a fresh name before inspecting args.
+    if plan == 'Z' || plan == 'A' {
+        n = count
+        if plan == 'Z' {
+            if !single || nodes[first] & 255 != tree.kindNum() { return 'l' }
+            n = nodes[first + 2]
+        }
+        if busy { return 'r' }
+        if used > 16384 || n > 16384 - used { return '!' }
+    } else if plan == 'N' || plan == 'E' {
+        if count != 0 { return 'n' }
+        if busy { return 's' }
+    } else if plan == 'R' || plan == 'P' {
+        if busy { return 't' }
+        if !single { return 'a' }
+    } else if plan == 'H' || plan == 'D' {
+        if busy { return 'm' }
+        if count != 0 && !single { return 'd' }
+    } else {
+        if busy { return 'w' }
+        if count != 0 && !single { return 'v' }
+        if plan == 'S' && single && nodes[first] & 255 == tree.kindVar() {
+            at = exprtypes.exprLookup(source, nodes[first + 2], names, scope)
+            if at != 0 && scope[at + 4] & 255 == 'S' { return 'C' }
+        }
+    }
+    return plan
+}
+
+// A return instruction and the set of fields retained before local cleanup.
+// The high bytes of action give the number of consecutive result registers.
+struct ReturnPlan { action: u64, keep: u64 }
+
+fn vela_return_plan(nodes: u64[], id: u64, tag: u64, payload: u64,
+                    recordWords: u64, recordMask: u64) -> ReturnPlan {
+    node = 5 * id
+    kind = nodes[node] & 255
+    if kind == tree.kindReturnMove() { return ReturnPlan('M', 0) }
+    if kind != tree.kindReturn() { return ReturnPlan(~0, 0) }
+    // Buffer returns have their own escape diagnostics even for a bare return.
+    if tag == 'a' || tag == 'w' || tag == 'F' { return ReturnPlan('B', 0) }
+    if nodes[node + 3] == 0 {
+        if tag != '0' { return ReturnPlan('!', 0) }
+        return ReturnPlan('N', 0)
+    }
+    // Even in a void function check the expression first. It may itself
+    // be invalid and that error takes priority over a value type mismatch.
+    shape = layout.vela_type_layout(tag, 0, 0)
+    if tag == '#' { shape = layout.TypeLayout(recordWords, recordMask) }
+    if tag == '?' {
+        inner = layout.vela_type_layout(payload, 0, 0)
+        if payload == '#' { inner = layout.TypeLayout(recordWords, recordMask) }
+        shape = layout.vela_type_layout(tag, inner.words, inner.managed)
+    }
+    if shape.words > 1 { return ReturnPlan('Y' | (shape.words << 8), shape.managed) }
+    return ReturnPlan('R' | (shape.words << 8), shape.managed)
 }

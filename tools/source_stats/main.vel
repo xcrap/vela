@@ -1,0 +1,74 @@
+import scan
+
+// Keep the source list explicit. No generated-file or vendor heuristics.
+fn language(ext: string) -> string {
+    if ext == ".vel" { return "Vela" }
+    if ext == ".rs" { return "Rust" }
+    if ext == ".py" { return "Python" }
+    if ext == ".html" { return "HTML" }
+    if ext == ".css" { return "CSS" }
+    if ext == ".blood" { return "Blood" }
+    if ext == ".s" || ext == ".S" { return "Assembly" }
+    if ext == ".js" { return "JavaScript" }
+    if ext == ".ts" { return "TypeScript" }
+    if ext == ".php" { return "PHP" }
+    if ext == ".c" || ext == ".h" { return "C" }
+    if ext == ".cpp" || ext == ".hpp" { return "C++" }
+    if ext == ".m" { return "Objective-C" }
+    if ext == ".sh" { return "Shell" }
+    if ext == ".awk" { return "AWK" }
+    return ""
+}
+
+// git ls-tree -rlz separates metadata from a raw path with the first tab.
+// The object ID and the padding before the decimal size vary in width.
+fn record(row: u8[], mut counts: dict, mut sizes: dict) -> Result {
+    tab = scan.find(row, 0, "\t")
+    if tab < 15 || tab + 1 >= row.len { return failure("expected git ls-tree -rlz input") }
+    mode = scan.asText(view(row, 0, 6))?
+    if mode == "160000" || mode == "120000" || mode == "040000" { return success("") }
+    if (mode != "100644" && mode != "100755") || scan.asText(view(row, 6, 6))? != " blob " {
+        return failure("expected a regular Git blob")
+    }
+    space = scan.find(row, 12, " ")
+    start = space
+    while start < tab && row[start] == ' ' { start = start + 1 }
+    size = scan.unsigned(row, start, tab)
+    if space == 12 || !size.ok { return failure("invalid Git object size") }
+
+    // Only the suffix needs to decode. A filename can contain arbitrary bytes.
+    dot = row.len
+    while dot > tab + 1 && row[dot - 1] != '.' && row[dot - 1] != '/' { dot = dot - 1 }
+    if dot <= tab + 2 || row[dot - 1] != '.' || row[dot - 2] == '/' { return success("") }
+    suffix = scan.asText(view(row, dot - 1, row.len - dot + 1))
+    if !suffix.ok || language(suffix.value) == "" { return success("") }
+    key = suffix.value
+    if sizes[key] > ~0 - size.value { return failure("source byte total overflow") }
+    counts[key] = counts[key] + 1
+    sizes[key] = sizes[key] + size.value
+    return success("")
+}
+
+fn main() {
+    input = arg(1)
+    if arg(2) != "" { fail("usage: source-stats [TREE]") }
+    if input == "" { input = "/dev/stdin" }
+    data = readBlob(input)?
+    counts = dict()
+    sizes = dict()
+    start = 0
+    for i in 0..data.len {
+        if data[i] == 0 {
+            record(view(data, start, i - start), mut counts, mut sizes)?
+            start = i + 1
+        }
+    }
+    if start != data.len { fail("missing NUL terminator, use git ls-tree -rlz") }
+    keys = stringVector()
+    for i in 0..counts.len { push(mut keys, keyAt(counts, i)) }
+    sort(mut keys)
+    print("language\textension\tfiles\tbytes")
+    for key in keys {
+        print(language(key) + "\t" + key + "\t" + text(counts[key]) + "\t" + text(sizes[key]))
+    }
+}

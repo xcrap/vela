@@ -4,9 +4,11 @@ The Vela port measures decoding the [shared frame](fixtures/zstd_frame.bin) and 
 
 ## Source and build
 
-The Apple Silicon build uses the Zstandard 1.6.0 C library in `zstd-sys 2.2.1+zstd.1.6.0`, pinned by the [Rust manifest lock](rust/Cargo.lock). The [build helper](zstd_build.py) reads the headers, common C sources and decoder from Cargo's offline cache. A SHA-256 digest covers the sorted relative names and individual file digests. Only the exact source revision qualifies for the ARM64 changes. Other versions, unrecognized sources and unsupported hosts select the original Homebrew libzstd path. The full harness still requires macOS and the toolchain listed in the [suite guide](README.md).
+The Apple Silicon and Linux x86-64 builds use the Zstandard 1.6.0 C library in `zstd-sys 2.2.1+zstd.1.6.0`, pinned by the [Rust manifest lock](rust/Cargo.lock). The [build helper](zstd_build.py) reads the headers, common C sources and decoder from Cargo's offline cache. A SHA-256 digest covers the sorted relative names and individual file digests. Other versions and unrecognized sources fall back to the system libzstd. The [suite guide](README.md) lists the toolchains.
 
-The build uses Apple Clang with the suite's native optimization flags, disables debug assertions, legacy formats and optional assembly, and uses the Zstandard namespace for xxHash symbols. It requests 32-byte loop alignment in the block decoder and links the decoder objects directly. All edits happen in a temporary private source copy. Rust uses its own unchanged Cargo build. Blood uses its standard library. The chosen Vela provider appears in the report's `environment.zstd`.
+On native Linux x86-64 the digest also covers the upstream Huffman assembly. GCC builds the unmodified decoder and that assembly with `-O3 -march=native -fPIC`, debug assertions and legacy formats disabled. This uses the same source revision as the Rust worker. The previous Linux snapshot used system libzstd 1.5.7. Comparing those snapshots therefore includes a library change.
+
+On Apple Silicon the build uses Apple Clang with the suite's native optimization flags, disables debug assertions, legacy formats and optional assembly, and uses the Zstandard namespace for xxHash symbols. It requests 32-byte loop alignment in the block decoder and links the decoder objects directly. All edits happen in a temporary private source copy. Rust uses its own unchanged Cargo build. Blood uses its standard library. The chosen Vela provider appears in the report's `environment.zstd`.
 
 ## ARM64 changes
 
@@ -25,7 +27,7 @@ The C changes affect the cost of the native provider. The frame, decoded output,
 
 ## Verification
 
-Run `python3 -B bench/upstream/full/test_zstd.py -v` from the repository root. The [differential tests](test_zstd.py) compare bytes and rejection behavior with Homebrew libzstd. Coverage includes overlapping in-place decoding, dictionary references, all short word and byte tails in the Vela checksum, unaligned buffers, overlapping matches, output canaries, undersized destinations, generated and concatenated frames, the full fixture, truncation, invalid headers and checksums, and 120 deterministic payload mutations mixing short and extended lengths. The fallback test checks library selection when the pinned sources are missing.
+Run `python3 -B bench/upstream/full/test_zstd.py -v` from the repository root. The [differential tests](test_zstd.py) compare bytes and rejection behavior with the platform libzstd. On Linux they also link the Vela checksum loop against the x86-64 runtime and the native adapter. Coverage includes overlapping in-place decoding, dictionary references, all short word and byte tails in the Vela checksum, unaligned buffers, overlapping matches, output canaries, undersized destinations, generated and concatenated frames, the full fixture, truncation, invalid headers and checksums, and 120 deterministic payload mutations mixing short and extended lengths. The fallback test checks library selection when the pinned sources are missing.
 
 ## License
 

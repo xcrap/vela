@@ -8,6 +8,7 @@ pub(super) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)>
     Some(match name {
         "net.socket" => ("vx_net_new", &[], Socket),
         "net.reactor" => ("vx_net_reactor", &[], Reactor),
+        "net.id" => ("vx_net_reactor_id", &[Reactor], U64),
         "net.pending" => ("vx_net_pending", &[Reactor], U64),
         "net.running" => ("vx_net_running", &[Reactor], U64),
         "net.workerId" => ("vx_net_worker_id", &[], U64),
@@ -16,6 +17,11 @@ pub(super) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)>
         "net.resume" => ("vx_net_resume", &[Reactor, U64, Str], checked()),
         "net.submit" => (
             "vx_net_submit",
+            &[Reactor, U64, Str, U64, Void, Void],
+            checked(),
+        ),
+        "net.submitWord" => (
+            "vx_net_submit_word",
             &[Reactor, U64, Str, U64, Void, Void],
             checked(),
         ),
@@ -56,14 +62,14 @@ pub(super) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)>
 }
 
 impl Ctx<'_> {
+    #[cfg(not(vela_bootstrap))]
     pub(super) fn net_handler(&mut self, name: &str, index: usize, e: Expr) -> Res<Val> {
         use Ty::*;
+        if let Some(reply) = super::typed_jobs::reply(name) {
+            return self.job_callback(reply, index, e);
+        }
         match name {
             "net.spawn" | "net.dispatch" => self.function_ref(e, &[(true, Socket)], &Void),
-            "net.submit" if index == 4 => self.function_ref(e, &[(false, Str)], &Result),
-            "net.submit" => {
-                self.function_ref(e, &[(true, Reactor), (false, U64), (false, Result)], &Void)
-            }
             "net.schedule" | "net.at" => self.function_ref(
                 e,
                 &[
@@ -80,15 +86,42 @@ impl Ctx<'_> {
         }
     }
 
-    pub(super) fn reactor_argument(&self, e: Expr, marker: bool, write: bool) -> Res<Val> {
-        if marker != write {
-            let why = if write {
-                "use mut for the reactor"
-            } else {
-                "remove mut for a shared reactor"
-            };
-            return err(e.pos(), "borrow_mode", why);
+    #[cfg(vela_bootstrap)]
+    pub(super) fn net_handler(&mut self, name: &str, index: usize, e: Expr) -> Res<Val> {
+        extern "C" {
+            #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_native_handler")]
+            fn vela_native_handler(name: *const u8, len: usize, slot: usize) -> u64;
         }
+
+        // Decode the layout tags. The only checked payload in a network
+        // handler is a word. The Vela planner selects each signature.
+        fn ty(tag: u8) -> Ty {
+            match tag {
+                b'0' => Ty::Void,
+                b'u' => Ty::U64,
+                b's' => Ty::Str,
+                b'S' => Ty::Socket,
+                b'E' => Ty::Reactor,
+                b'a' => Ty::Bytes,
+                b'w' => Ty::Words,
+                b'R' => Ty::Result,
+                b'?' => Ty::Checked(Box::new(Ty::U64)),
+                _ => unreachable!("invalid Vela handler tag"),
+            }
+        }
+
+        // SAFETY: the callee reads the borrowed name only during this call.
+        let plan = unsafe { vela_native_handler(name.as_ptr(), name.len(), index) };
+        let [result, tags @ ..] = plan.to_le_bytes();
+        let mut inputs = [const { (false, Ty::Void) }; 7];
+        let count = tags.iter().position(|&t| t == 0).unwrap_or(tags.len());
+        for (input, tag) in inputs.iter_mut().zip(&tags[..count]) {
+            *input = (tag & 128 != 0, ty(tag & 127));
+        }
+        self.function_ref(e, &inputs[..count], &ty(result))
+    }
+
+    pub(super) fn reactor_argument(&self, e: Expr, write: bool) -> Res<Val> {
         let E::Var(id) = e.node() else {
             return err(e.pos(), "buffer_argument", "expected a named reactor");
         };

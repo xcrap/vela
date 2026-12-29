@@ -1,0 +1,72 @@
+// The host resolves direct calls, invocations and callback addresses to
+// function numbers. Each adjacent pair of rows delimits one name and the
+// outgoing edges of one function. Edges to external symbols are omitted.
+fn startsSymbol(text: u8[], start: u64, end: u64, prefix: string) -> bool {
+    if end - start < prefix.len { return false }
+    for i in 0..prefix.len {
+        if text[start + i] != prefix[i] { return false }
+    }
+    return true
+}
+
+fn rootSymbol(text: u8[], first: u64, end: u64, policy: u64, linux: bool) -> bool {
+    start = first
+    if linux && startsSymbol(text, start, end, "vx_user.") { start = start + 8 }
+    // Assembly and native adapters may call anything outside bundled HTTP.
+    if policy == 'A' { return !startsSymbol(text, start, end, "http.") }
+    // WebAssembly exports top-level declarations. The host may have escaped
+    // a name to keep it distinct from a native runtime symbol.
+    if policy == 'W' {
+        if startsSymbol(text, start, end, "vx_user.") { start = start + 8 }
+        for i in start..end {
+            if text[i] == '.' { return false }
+        }
+        return true
+    }
+    if policy == 'J' && startsSymbol(text, start, end, "json.portable") { return true }
+    return end - start == 4 && startsSymbol(text, start, end, "main")
+}
+
+// Mark on enqueue so even cyclic graphs and repeated edges need at most
+// one queue slot per function. A malformed graph returns ~0, never a count.
+fn vela_reachable(names: u8[], rows: u64[], edges: u64[], mut keep: u8[], mut queue: u64[],
+                  policy: u64, linux: bool) -> u64 {
+    if policy != 'M' && policy != 'J' && policy != 'A' && policy != 'W' { return ~0 }
+    if rows.len < 2 || rows.len % 2 != 0 { return ~0 }
+    count = rows.len / 2 - 1
+    if keep.len < count || queue.len < count { return ~0 }
+    if rows[0] != 0 || rows[1] != 0 { return ~0 }
+    if rows[2 * count] != names.len || rows[2 * count + 1] != edges.len { return ~0 }
+    // Reject invalid references even in an unused component.
+    for target in edges {
+        if target >= count { return ~0 }
+    }
+    tail = 0
+    for i in 0..count {
+        at = 2 * i
+        first = rows[at]
+        end = rows[at + 2]
+        if first >= end || end > names.len { return ~0 }
+        if rows[at + 1] > rows[at + 3] || rows[at + 3] > edges.len { return ~0 }
+        keep[i] = 0
+        if rootSymbol(names, first, end, policy, linux) {
+            keep[i] = 1
+            queue[tail] = i
+            tail = tail + 1
+        }
+    }
+    head = 0
+    while head < tail {
+        at = 2 * queue[head]
+        head = head + 1
+        for edge in rows[at + 1]..rows[at + 3] {
+            target = edges[edge]
+            if keep[target] == 0 {
+                keep[target] = 1
+                queue[tail] = target
+                tail = tail + 1
+            }
+        }
+    }
+    return tail
+}

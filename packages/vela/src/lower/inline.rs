@@ -1,11 +1,18 @@
 use super::*;
 use crate::explain::Stays;
 
+#[cfg(vela_bootstrap)]
+#[path = "inline_stage.rs"]
+mod stage;
+#[cfg(vela_bootstrap)]
+use stage::{leaf, plain};
+
 // Inline arithmetic leaves across module boundaries. Only speculate pure,
 // non-trapping operations. The rule is identical for local and imported calls.
+#[cfg(not(vela_bootstrap))]
 fn plain(e: Expr) -> bool {
     match e.node() {
-        E::Num(_) | E::Bool(_) | E::Var(_) | E::Case(..) => true,
+        E::Num(_) | E::Float(_) | E::Bool(_) | E::Var(_) | E::Case(..) => true,
         E::Unary(_, a) => plain(a),
         E::Binary(op, a, b) => {
             !matches!(op.as_str(), "&&" | "||")
@@ -20,6 +27,7 @@ fn plain(e: Expr) -> bool {
 // Match "return yes", or "if test { return yes }" followed by "return no".
 // Otherwise say what keeps it from being a leaf. An operator is the reason
 // only if nothing else is.
+#[cfg(not(vela_bootstrap))]
 fn leaf(body: Block<'_>, reused: bool) -> Result<(Expr<'_>, Option<(Expr<'_>, Expr<'_>)>), Stays> {
     if let Some([only]) = body.exact() {
         let S::Return(value) = only.node() else { return Err(Stays::Shape) };
@@ -51,6 +59,24 @@ fn leaf(body: Block<'_>, reused: bool) -> Result<(Expr<'_>, Option<(Expr<'_>, Ex
     }
 }
 
+// This eligibility gate is also used when exposing a call signature to the
+// stage-1 walk. Inlining can reveal a constant or an error inside a callee.
+fn scalar_signature(f: &Func) -> bool {
+    let scalar = |ty: &Ty| matches!(ty, Ty::Bool | Ty::U64 | Ty::F64 | Ty::Enum(_));
+    scalar(&f.ret) && f.params.iter().all(|p| scalar(&p.ty))
+}
+
+#[cfg(vela_bootstrap)]
+pub(super) fn may_inline(f: &Func) -> bool {
+    if !scalar_signature(f) || f.external { return false; }
+    let mut body = f.body();
+    while let Some((stmt, rest)) = body.split_first() {
+        if !matches!(stmt.node(), S::Assign(..)) { break; }
+        body = rest;
+    }
+    leaf(body, false).is_ok()
+}
+
 impl Ctx<'_> {
     // Refuse a leaf. Only `vela explain` keeps the reason.
     fn stays(&mut self, why: Stays) -> Res<Option<Val>> {
@@ -61,9 +87,9 @@ impl Ctx<'_> {
     }
 
     pub(super) fn inline_leaf(&mut self, f: &Func, args: &[Val]) -> Res<Option<Val>> {
-        if !matches!(f.ret, Ty::Bool | Ty::U64 | Ty::Enum(_))
-            || f.params.iter().any(|a| !matches!(a.ty, Ty::U64 | Ty::Bool | Ty::Enum(_)))
-        {
+        // An f64 crosses the call boundary as one word. Emit the original
+        // float operations in order, and keep variable divisors in the callee.
+        if !scalar_signature(f) {
             return Ok(None);
         }
         // Pure local bindings can stay in virtual registers. Require fresh
@@ -94,6 +120,11 @@ impl Ctx<'_> {
             return self.stays(Stays::Reused);
         }
         let outer = std::mem::take(&mut self.vars);
+        #[cfg(vela_bootstrap)]
+        let caller = {
+            self.vars.names.catalog = outer.names.catalog.clone();
+            std::mem::take(&mut self.walk)
+        };
         for (p, &a) in f.params.iter().zip(args) {
             let r = match a {
                 Reg(r) => r,
@@ -130,6 +161,8 @@ impl Ctx<'_> {
             self.value(yes, f.ret.clone())?
         };
         self.vars = outer;
+        #[cfg(vela_bootstrap)]
+        { self.walk = caller; }
         Ok(Some(v))
     }
 }

@@ -4,6 +4,7 @@ import argparse
 import datetime
 from decimal import Decimal, ROUND_HALF_UP
 import hashlib
+from itertools import permutations
 import json
 import os
 from pathlib import Path
@@ -42,11 +43,13 @@ sys.path.insert(0, str(app_dir("expenses")))
 sys.path.insert(0, str(ROOT / "bench"))
 import workload as expenses  # noqa: E402
 from run import MARGIN, compare, stats  # noqa: E402
+from native_host import LINUX_X86, cpu_name  # noqa: E402
 
 NAMES = ("textstat", "ledger", "manifest", "balance", "tokens", "expenses")
 CARGO_APPS = ("manifest", "tokens", "expenses")
 LANGS = ("vela", "blood", "rust", "c", "php")
 STRICT = ("blood", "rust")
+THREE_WAY = ("vela", *STRICT)
 ALPHA = 0.05 / (len(NAMES) * (len(LANGS) - 1))
 # Balanced Williams design. Every language occupies each position equally often
 # and immediately precedes each of the others the same number of times.
@@ -64,7 +67,7 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def environment():
+def environment(langs=LANGS):
     def version(*args):
         return subprocess.check_output(args, cwd=ROOT, text=True).splitlines()[0]
 
@@ -74,16 +77,29 @@ def environment():
     for name in NAMES:
         for pattern in ("main.*", "*.vel", "Cargo.*", "blood/*.blood"):
             sources.extend(app_dir(name).glob(pattern))
+    if LINUX_X86:
+        sources.append(ROOT / "bench/native_host.py")
+    extra = {}
+    if langs == LANGS:
+        extra = {
+            "php": version("php", "-v"), "php_sqlite": version("php", "-r", 'echo SQLite3::version()["versionString"];'),
+            "php_cli_opcache": version("php", "-r", 'echo (int)ini_get("opcache.enable_cli");'),
+            "system_sqlite": version("/usr/bin/sqlite3", "--version"),
+            "c_libraries": {name: str((BREW / name).resolve()) for name in ("json-c", "simdutf")},
+            "c_flags": C_FLAGS,
+        }
+    if LINUX_X86:
+        extra.update(cc=version("cc", "--version"),
+                     vela_cc_flags=["-O3", "-march=native", "-ffp-contract=off", "-fno-strict-aliasing"])
+        sources.extend([ROOT / "packages/vela/src/x86.rs",
+                        ROOT / "packages/vela/src/x86/prelude.h",
+                        ROOT / "packages/vela/src/x86/runtime.rs"])
     return {
+        **extra,
         "os": platform.platform(), "architecture": platform.machine(),
-        "cpu": version("sysctl", "-n", "machdep.cpu.brand_string"),
+        "cpu": cpu_name(),
         "vela": version("./vela", "--version"),
         "blood": version("blood", "--version"), "rust": version("rustc", "--version"),
-        "php": version("php", "-v"), "php_sqlite": version("php", "-r", 'echo SQLite3::version()["versionString"];'),
-        "php_cli_opcache": version("php", "-r", 'echo (int)ini_get("opcache.enable_cli");'),
-        "system_sqlite": version("/usr/bin/sqlite3", "--version"),
-        "c_libraries": {name: str((BREW / name).resolve()) for name in ("json-c", "simdutf")},
-        "c_flags": C_FLAGS,
         "clang": version("clang", "--version"), "cargo": version("cargo", "--version"),
         "python": platform.python_version(), "sqlite_fixture_version": sqlite3.sqlite_version,
         "rust_flags": RUST_FLAGS, "blood_flags": BLOOD_FLAGS, "BLOOD_CPU": "native",
@@ -92,7 +108,7 @@ def environment():
     }
 
 
-def build(name, language, work):
+def build(name, language, work, *, check=False):
     src = work / name if name == "expenses" and language != "vela" else app_dir(name)
     exe = work / language
     cwd = ROOT
@@ -105,6 +121,15 @@ def build(name, language, work):
         cwd.mkdir()
         for source in (src / "blood").glob("*.blood"):
             shutil.copyfile(source, cwd / source.name)
+        if LINUX_X86 and name in ("balance", "expenses"):
+            # Only change the platform key in the temporary package. The
+            # exported functions, native SQLite library and SQL stay identical.
+            package = cwd / "package.blood"
+            original = package.read_text()
+            declaration = 'macos: Link { libs: ["sqlite3"] }'
+            if original.count(declaration) != 1 or "linux:" in original:
+                raise ValueError(f"{name} needs review of its Blood SQLite link settings")
+            package.write_text(original.replace(declaration, 'linux: Link { libs: ["sqlite3"] }'))
         env["BLOOD_CPU"] = "native"
         cmd = ["blood", "build", name + ".main", *BLOOD_FLAGS, "-o", exe]
     elif language == "php":
@@ -128,10 +153,10 @@ def build(name, language, work):
         exe = work / "target" / "release" / name
     else:
         cmd = ["rustc", *RUST_FLAGS, src / "main.rs", "-o", exe]
-    start = time.perf_counter_ns()
+    start = None if check else time.perf_counter_ns()
     subprocess.run(cmd, check=True, cwd=cwd, env=env, stdout=subprocess.DEVNULL)
-    elapsed = time.perf_counter_ns() - start
-    return exe, {"build_wall_ns": elapsed, "executable_bytes": exe.stat().st_size}
+    elapsed = None if check else time.perf_counter_ns() - start
+    return exe, {"build_wall_ns": elapsed, "executable_bytes": exe.stat().st_size, "sha256": sha(exe)}
 
 
 def database(path, values):
@@ -275,9 +300,12 @@ def measure(exe, path, expected):
             raise ValueError(f"{exe} failed timed output check, stderr {err.read()!r}")
     cpu_ns = round((usage.ru_utime + usage.ru_stime) * 1e9)
     if min(cpu_ns, wall_ns, usage.ru_maxrss) <= 0:
-        raise ValueError("invalid wait4 resource measurement")
-    # Darwin reports ru_maxrss in bytes.
-    return {"cpu_ns": cpu_ns, "wall_ns": wall_ns, "peak_rss_bytes": usage.ru_maxrss}
+        raise ValueError(f"{exe} invalid wait4 resource measurement "
+                         f"(user={usage.ru_utime}, system={usage.ru_stime}, "
+                         f"wall_ns={wall_ns}, maxrss={usage.ru_maxrss})")
+    # Linux reports KiB, Darwin reports bytes.
+    peak = usage.ru_maxrss * (1024 if sys.platform == "linux" else 1)
+    return {"cpu_ns": cpu_ns, "wall_ns": wall_ns, "peak_rss_bytes": peak}
 
 
 def benchmark(name, work, langs, check, *, token_rows=1009):
@@ -287,7 +315,7 @@ def benchmark(name, work, langs, check, *, token_rows=1009):
     if name == "expenses" and any(lang != "vela" for lang in langs):
         expenses.prepare(work)
     for language in langs:
-        exe, builds[language] = build(name, language, work)
+        exe, builds[language] = build(name, language, work, check=check)
         binaries[language] = (*command(exe), "import", db) if name == "expenses" else exe
 
     def check_database(records):
@@ -313,8 +341,11 @@ def benchmark(name, work, langs, check, *, token_rows=1009):
         return
     case = {"builds": builds, "preflight_cases": count + 1, "input_bytes": path.stat().st_size,
             "input_sha256": sha(path), "output": answer.decode(), "samples": []}
+    # For three languages use all six orders five times. Keep the original
+    # correction for 24 comparisons even when C and PHP are not requested.
+    orders = list(permutations(THREE_WAY)) if langs == THREE_WAY else ORDERS
     for i in range(ROUNDS):
-        order = ORDERS[i % len(ORDERS)]
+        order = orders[i % len(orders)]
         sample = {}
         for lang in order:
             sample[lang] = measure(binaries[lang], path, answer)
@@ -335,7 +366,7 @@ def display(report):
     print("All app results matched the reference. CPU and elapsed times are medians per process.")
     print("App        Language     CPU ms   Wall ms   RSS MiB  Build ms     Bytes  Vela verdict")
     for name, case in report["cases"].items():
-        for lang in LANGS:
+        for lang in report["languages"]:
             cpu = case["cpu_ns"][lang]["median"] / 1e6
             wall = case["wall_ns"][lang]["median"] / 1e6
             rss = case["peak_rss_bytes"][lang]["median"] / 2**20
@@ -352,21 +383,29 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="check outputs without benchmarking")
     parser.add_argument("--vela-only", action="store_true", help="only with --check")
+    parser.add_argument("--three-way", action="store_true",
+                        help="Vela, Blood and Rust only, keeping the five-language correction")
     parser.add_argument("--large-tokens", action="store_true",
                         help="separate 30,000-entry Tokens export comparison, at the same thresholds")
     parser.add_argument("--strict", action="store_true", help="exit 2 unless all Rust and Blood comparisons win")
     parser.add_argument("--json", type=Path, help="write the full report including raw samples")
     args = parser.parse_args()
+    if args.three_way and args.vela_only:
+        parser.error("--three-way cannot be combined with --vela-only")
+    if LINUX_X86 and not (args.three_way or args.vela_only):
+        parser.error("Linux x86-64 supports --three-way or --check --vela-only")
     if args.vela_only and not args.check:
         parser.error("--vela-only requires --check")
     if args.check and (args.json or args.strict):
         parser.error("--check cannot be combined with --json or --strict")
+    if args.json and args.json.exists():
+        parser.error("Use a fresh output path")
     os.environ["PATH"] += os.pathsep + os.pathsep.join([
         os.path.expanduser("~/.cargo/bin"), os.path.expanduser("~/Library/Developer/Blood/bin"),
         "/opt/homebrew/opt/lld@22/bin",
     ])
-    langs = ("vela",) if args.vela_only else LANGS
-    env = None if args.check else environment()
+    langs = ("vela",) if args.vela_only else THREE_WAY if args.three_way else LANGS
+    env = None if args.check else environment(langs)
     with tempfile.TemporaryDirectory(prefix="vela-apps-") as directory:
         if args.large_tokens:
             cases = {"tokens-large": benchmark("tokens", Path(directory) / "tokens", langs,
@@ -376,13 +415,14 @@ def main():
     if args.check:
         return 0
     passed = all(case["vs"][lang]["verdict"] == "win" for case in cases.values() for lang in STRICT)
-    report = {"time_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    report = {"time_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(), "languages": langs,
               "strict_languages": STRICT, "environment": env, "rounds": ROUNDS, "primary_clock": "child_user_plus_system_cpu_ns",
               "minimum_fraction": MARGIN, "per_comparison_alpha": ALPHA, "strict_pass": passed,
               "cases": cases}
     display(report)
     if args.json:
-        args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        with args.json.open("x", encoding="utf-8") as file:
+            file.write(json.dumps(report, indent=2) + "\n")
     return 2 if args.strict and not passed else 0
 
 

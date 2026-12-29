@@ -53,12 +53,23 @@ end 2,1
 - A local ends with the block that first assigned it. A loop variable is read-only and needs an unused name.
 - Write one statement per line without semicolons. Comments use `//`. Conditions must be `bool`. `&&` and `||` short-circuit, and `!` negates.
 - `for i in a..b` counts up and excludes `b`. `for x in v` takes the name of a string, vector or buffer.
-- There is no `break`, `continue`, ternary, tuple, method, generic, null or global variable. Put the exit test in `while` or return early, also from inside a loop. Return several values in a struct. Name a fixed value at the top of a file: `const limit = 10`.
+- `break` exits the nearest loop. `continue` skips to its next step. Return several values in a struct. Define file constants with `const limit = 10`.
 
-```vela error=unused
+```vela error=outside_loop
+break
+```
+
+```vela
 for i in 0..10 {
+    if i == 1 { continue }
     if i == 3 { break }
+    print(i)
 }
+```
+
+```text
+0
+2
 ```
 
 ```vela error=unknown_name
@@ -79,7 +90,7 @@ print(label + " " + slice(size, 0, at)?)
 none 1280
 ```
 
-`.field`, `.len` and `[i]` attach only to a plain name. `f().x`, `v[0].len` and `f()?.len` each give a `syntax_error`, and `p.name.len` a `nested_field` error. Bind the value to a local first.
+Use `.len` and `[i]` on a plain name. `f().x`, `v[0].len` and `f()?.len` each give a `syntax_error`, and `p.name.len` a `nested_field` error. Bind the value to a local first.
 
 ```vela error=syntax_error
 print(arg(1).len)
@@ -115,7 +126,7 @@ if s[0] == 'v' { print("n = " + text(3)) }
 
 ## Structs and enums
 
-Fields can be `u64`, `i64`, `f64`, `bool`, `string`, `Blob` or an enum, one to eight per struct. Construct by position: `Point(1, -2)`. Assignment copies. Structs cannot nest, hold a collection, go into one, or be compared or printed whole. For a list of records, keep one vector per field. To find a record by name, store its position first: `rows[name] = v.len`, then `push`. To update a struct in a function, return a new one.
+Fields can be `u64`, `i64`, `f64`, `bool`, `string`, `Blob` or an enum, up to eight fields and eight words per struct. Construct by position: `Point(1, -2)`. Assignment copies. A field may hold a struct of numbers, bools and enums: `box.point.x = 2`. Structs cannot nest deeper, hold a collection, go into one, or be compared or printed whole. For a list of records, keep one vector per field. To find a record by name, store its position first: `rows[name] = v.len`, then `push`. To update a struct in a function, return a new one.
 
 An enum has plain cases without data. Write a case as `Tone.Low`, compare with `==`, and get its number with `u64(tone)`. `Tone(n)` stops the program if `n` is not below `Tone.len`. `match` is a statement that must cover every case. Arms use bare names, and a comma lets cases share one.
 
@@ -147,11 +158,12 @@ not low
 ## Collections and ownership
 
 - `vector` holds `u64`, `stringVector` strings and `byteVector` bytes. `dict` maps strings to `u64` and `wordMap` maps `u64` to `u64`. Read and write all of them, and buffers, with `x[i]` and `x[i] = y`. A missing key reads as zero. Keys cannot be removed.
-- `[1, 2, 3]` is a fixed `u8[]` of bytes and rejects 300. For a list, use `vector()` and `push`. Store an `i64` with `u64(x)` and an `f64` with `floatBits(x)`.
+- `[1, 2, 3]` is a fixed `u8[]` of bytes and rejects 300. For a list, use `vector()` and `push`. Store an `i64` with `u64(x)`. Keep `f64` values in `floats(n)`, or in a vector with `floatBits(x)`.
 - Assign a new collection to a fresh name before you use or pass it. You cannot reassign that name or copy with `b = a`.
 - A function that changes a collection declares `mut`, and the call repeats it. Reading needs no marker. Never write `mut` on a number, string or struct.
 - `b = move a` transfers a collection in the block that created it and invalidates `a`.
-- Return a `heap` or `array` buffer with `return move data`. Other collections cannot be returned, so the caller passes one to fill.
+- Return a `heap`, `array` or `floats` buffer with `return move data`. Other collections cannot be returned, so the caller passes one to fill.
+- `f(view(data, start, count))` lends part of a `u8[]` or `Blob` to a shared `u8[]` parameter without copying. A bad range traps. Use only in calls.
 
 ```vela error=borrow_mode
 v = vector()
@@ -193,6 +205,8 @@ fail(message: string)  // stops the program
 arg(n: u64) -> string  // arg(1) is the first, "" if absent
 readFile(path: string) -> Result  // "/dev/stdin" works
 writeFile(path: string, body: string) -> Result
+readBlob(path: string) -> Result<Blob>  // arbitrary bytes
+writeBlob(path: string, body: Blob) -> Result
 files(directory: string) -> Result  // one path per line
 contains(s: string, part: string) -> bool
 slice(s: string, start: u64, stop: u64) -> Result  // byte offsets
@@ -205,6 +219,7 @@ fromBits(n: u64) -> f64
 heap(n: u64) -> u8[]  // zeroed
 bytes(n: constant) -> u8[]
 array(n: u64) -> u64[]  // zeroed
+floats(n: u64) -> f64[]  // 0.0, see docs/float-buffers.md
 vector() -> vector
 byteVector() -> byteVector
 stringVector() -> stringVector

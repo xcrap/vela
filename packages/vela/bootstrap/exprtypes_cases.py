@@ -31,6 +31,13 @@ use expr_stage::Outcome;
 use ir::{Val::{self, *}, R};
 use std::{collections::HashMap, fmt, io::{self, Read}};
 
+struct RecordInfo<'a> {
+    fields: &'a [Param],
+}
+type Records<'a> = HashMap<&'a str, RecordInfo<'a>>;
+// This fixture declares no records with built-in names.
+fn is_builtin(_: &str) -> bool { false }
+
 enum Binding {
     Scalar(Ty, R, bool),
     Buffer(Ty, Val, Val, bool),
@@ -70,8 +77,19 @@ fn ty(text: &str) -> Ty {
         .map_or_else(|| declared(text.into()), |(_, ty)| ty)
 }
 
+fn handler(text: &str) -> Ty {
+    match text {
+        "fn" => Ty::Callback(vec![(false, Ty::U64)], Box::new(Ty::U64)),
+        "scoped" => Ty::Scoped(vec![(false, Ty::U64)], Box::new(Ty::U64)),
+        "mapped" => Ty::Scoped(vec![(false, Ty::I64), (false, ty("Item"))], Box::new(ty("Result<Item>"))),
+        "notify" => Ty::Callback(vec![], Box::new(Ty::Void)),
+        "borrowed" => Ty::Callback(vec![(true, Ty::Bytes)], Box::new(Ty::U64)),
+        _ => unreachable!(),
+    }
+}
+
 fn binding(text: &str) -> Binding {
-    let (r, handler) = (Reg(0), || Box::new(Ty::U64));
+    let r = Reg(0);
     match text {
         "moved" => Binding::Moved,
         "loaned" => Binding::Loaned,
@@ -80,12 +98,16 @@ fn binding(text: &str) -> Binding {
         "buffer" => Binding::Buffer(Ty::Words, r, r, true),
         "dict" => Binding::Dict(r, true),
         "wordMap" => Binding::WordMap(r, true),
-        "vector" => Binding::Vector(Ty::Vector, r, true),
+        "vector" => Binding::Vector(Ty::Vector, r, false),
+        "byteVector" => Binding::Vector(Ty::ByteVector, r, false),
+        "stringVector" => Binding::Vector(Ty::StringVector, r, false),
+        "mutVector" => Binding::Vector(Ty::Vector, r, true),
+        "mutBytes" => Binding::Vector(Ty::ByteVector, r, true),
+        "mutStrings" => Binding::Vector(Ty::StringVector, r, true),
         "vectors" => Binding::Rows(Ty::Vectors, r, true),
         "Socket" => Binding::Socket(r, true),
         "Reactor" => Binding::Reactor(r, true),
-        "fn" => Binding::Scalar(Ty::Callback(vec![], handler()), 0, false),
-        "scoped" => Binding::Scalar(Ty::Scoped(vec![], handler()), 0, false),
+        "fn" | "scoped" | "mapped" | "notify" | "borrowed" => Binding::Scalar(handler(text), 0, false),
         _ => match text.strip_prefix('#') {
             Some(n) => Binding::Buffer(Ty::Bytes, r, Imm(n.parse().unwrap()), true),
             None => Binding::Scalar(ty(text), 0, false),
@@ -104,19 +126,58 @@ fn main() {
         rest = tail;
         Some(std::str::from_utf8(text).unwrap())
     };
+    let param = |name: &str, ty| Param { name: name.into(), ty, pos: 0, mutable: false };
+    let item = [param("name", Ty::Str), param("n", Ty::U64)];
+    let other = [param("n", Ty::U64)];
+    let outer = [param("inner", ty("Other")), param("label", Ty::U64)];
+    let details = [
+        param("n", Ty::U64), param("delta", Ty::I64), param("cost", Ty::F64), param("ready", Ty::Bool),
+        param("name", Ty::Str), param("data", Ty::Blob), param("next", Ty::U64), param("tint", Ty::Enum("Tint".into())),
+    ];
+    let records = Records::from([
+        ("Item", RecordInfo { fields: &item }),
+        ("Other", RecordInfo { fields: &other }),
+        ("Details", RecordInfo { fields: &details }),
+        ("Outer", RecordInfo { fields: &outer }),
+    ]);
+    let enums = ["Color".to_string(), "Shade".to_string(), "Tint".to_string()];
+    let counts = enums.iter().zip([2, 1, 1]);
+    let mut catalog = expr_stage::Catalog::new(&records, counts, 9);
+    catalog.builtin("failure", &[Ty::Str], &Ty::Result);
+    catalog.builtin("readBlob", &[Ty::Str], &ty("Result<Blob>"));
+    catalog.builtin("slice", &[Ty::Str, Ty::U64, Ty::U64], &Ty::Result);
+    catalog.builtin("arg", &[Ty::U64], &Ty::Str);
+    catalog.builtin("home", &[], &Ty::Str);
+    catalog.builtin("fail", &[Ty::Str], &Ty::Void);
+    for (name, output) in [("text1", "Result"), ("word1", "Result<u64>"), ("item1", "Result<Item>")] {
+        catalog.function(name, &[], &ty(output), false);
+    }
+    catalog.function("combine", &[param("a", Ty::I64), param("b", ty("Item")), param("c", Ty::Bool)], &Ty::I64, false);
+    catalog.function("emitOne", &[param("n", Ty::U64)], &Ty::Void, false);
+    catalog.function("echoItem", &[param("item", ty("Item"))], &ty("Result<Item>"), false);
+    catalog.function("lib.take", &[param("x", Ty::I64)], &Ty::I64, false);
+    catalog.function("lib.call", &[], &Ty::Str, false);
+    // Shadowed by a local callback in the full scope.
+    catalog.function("call", &[], &Ty::Str, false);
+    catalog.function("borrowed", &[], &Ty::Str, false);
+    let handlers = ["fn", "scoped", "mapped", "notify", "borrowed"].map(|kind| param(kind, handler(kind)));
+    catalog.function("probe", &handlers, &Ty::Result, false);
+    let catalog = std::rc::Rc::new(catalog);
     while let Some(head) = frame() {
         let rows: Vec<Vec<&str>> = head.lines().map(|row| row.split(' ').collect()).collect();
         let [setup, words, scope] = rows.as_slice() else { panic!("bad case") };
         let mut tree = Tree::new(frame().unwrap().into());
+        tree.text = frame().unwrap().into();
         tree.words = words.iter().map(|word| word.parse().unwrap()).collect();
         let mut names = expr_stage::Names::default();
+        names.catalog = catalog.clone();
         for pair in scope {
             let (name, bound) = pair.split_once(':').unwrap();
-            names.bind(name, &binding(bound));
+            names.bind(name, &binding(bound), 1);
         }
         // Leaving a block must uncover the bindings it hid, and a loan ends.
         let count = names.len();
-        for pair in scope { names.bind(pair.split_once(':').unwrap().0, &Binding::Loaned); }
+        for pair in scope { names.bind(pair.split_once(':').unwrap().0, &Binding::Loaned, 2); }
         names.truncate(count);
         if let Some((name, bound)) = scope.last().and_then(|pair| pair.split_once(':')) {
             names.rebind(name, &Binding::Loaned);
@@ -124,7 +185,7 @@ fn main() {
         }
         let want = (setup[1] != "-").then(|| ty(setup[1]));
         let root = tree.expr(setup[2].parse().unwrap());
-        match expr_stage::check(root, want.as_ref(), setup[0] == "1", &mut names) {
+        match expr_stage::check(root, want.as_ref(), setup[0] == "1", &names) {
             Outcome::Open(id) => println!("open {id}"),
             Outcome::Constant(ty, bits) => println!("ok {ty} {bits}"),
             Outcome::Type(ty) => println!("ok {ty} -"),
@@ -136,18 +197,26 @@ fn main() {
 
 HEAD = """struct Item { name: string, n: u64 }
 struct Other { n: u64 }
+struct Outer { inner: Other, label: u64 }
 enum Color { Red, Green }
 enum Shade { Dark }
+enum Tint { Blue }
+struct Details { n: u64, delta: i64, cost: f64, ready: bool, name: string, data: Blob, next: u64, tint: Tint }
+fn call() -> string { return "global" }
+fn borrowed() -> string { return "global" }
 fn text1() -> Result { return success("a") }
 fn word1() -> Result<u64> { return success(0) }
 fn item1() -> Result<Item> { return success(Item("a", 1)) }
+fn combine(a: i64, b: Item, c: bool) -> i64 { return a }
+fn emitOne(n: u64) { print(n) }
+fn echoItem(item: Item) -> Result<Item> { return success(item) }
 """
 PARAMS = """u: u64, i: i64, x: f64, b: bool, s: string, raw: Blob, item: Item, other: Other, color: Color, shade: Shade,
     resColor: Result<Color>,
     res: Result, resU: Result<u64>, resI: Result<i64>, resF: Result<f64>, resB: Result<bool>,
     resRaw: Result<Blob>, resItem: Result<Item>, resOther: Result<Other>, call: fn(u64) -> u64, lentCall: scoped fn(u64) -> u64,
     view: u8[], words: u64[], list: vector, small: byteVector, strings: stringVector,
-    rows: vectors, byteRows: byteVectors, counts: dict, ids: wordMap, sock: Socket, loop1: Reactor"""
+    rows: vectors, byteRows: byteVectors, counts: dict, ids: wordMap, sock: Socket, loop1: Reactor, details: Details, outer: Outer"""
 LOCALS = """    three = [1, 2, 3]
     none = []
     empty = bytes(0)
@@ -167,16 +236,16 @@ FULL = [*SCALARS.items(), ("color", "Color"), ("shade", "Shade"), ("resColor", "
         ("raw", "Blob"), ("other", "Other"), ("resI", "Result<i64>"),
         ("resF", "Result<f64>"), ("resB", "Result<bool>"), ("resRaw", "Result<Blob>"),
         ("resOther", "Result<Other>"), ("call", "fn"), ("lentCall", "scoped"), ("view", "buffer"), ("words", "buffer"),
-        ("list", "vector"), ("small", "vector"), ("strings", "vector"), ("rows", "vectors"),
+        ("list", "vector"), ("small", "byteVector"), ("strings", "stringVector"), ("rows", "vectors"),
         ("byteRows", "vectors"), ("counts", "dict"), ("ids", "wordMap"), ("sock", "Socket"),
         ("loop1", "Reactor"), ("three", "#3"), ("none", "#0"), ("empty", "#0"), ("kept", "#0"),
         ("empty", "moved"), ("page", "#16"), ("heap1", "buffer"), ("lent", "buffer"),
         ("gone", "buffer"), ("owner", "buffer"), ("gone", "moved"), ("zero", "u64"), ("k", "u64"),
         ("lent", "loaned"), ("e", "element"), ("c", "u64"), ("n", "u64"),
-        ("hidden", "unknown")]
+        ("details", "Details"), ("hidden", "unknown")]
 TYPES = ("u64", "i64", "f64", "bool", "string", "Blob", "Item", "Other", "Color", "Shade", "Result",
          "Result<u64>", "Result<Color>", "Result<i64>", "Result<f64>", "Result<bool>", "Result<Blob>", "Result<Item>",
-         "Result<Other>")
+         "Result<Other>", "Details", "Tint", "Outer")
 # A parameter of each type ends a function whose other returns are nested.
 RETURNS = {bound: label for label, bound in reversed(FULL) if bound in TYPES}
 # A local initialized with a constant is still a variable, so 1 / u is legal.
@@ -194,8 +263,17 @@ ENTRY = """fn main() {
 OPS = {"||": 1, "&&": 2, "==": 3, "!=": 3, "<": 4, ">": 4, "<=": 4, ">=": 4, "|": 5, "^": 6,
        "&": 7, "<<": 8, ">>": 8, "+": 9, "-": 9, "*": 10, "/": 10, "%": 10}
 ORDER = ("==", "!=", "<", "<=", ">", ">=")
-NUM, FLOAT, BOOL, STR, VAR, ARRAY, INDEX, LEN, FIELD, CALL, UNARY, BINARY, CASE = (
-    1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 15)
+NUMERIC = ("u64", "i64", "f64", "floatBits", "fromBits", "sqrt", "popcount")
+NUM, FLOAT, BOOL, STR, VAR, ARRAY, CLOSURE, INDEX, LEN, FIELD, CALL, UNARY, BINARY, CASE = (
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15)
+
+
+SQLITE = ("sqlite.exec", "sqlite.query", "sqlite.batch", "sqlite.scan")
+MAP_READS = ("hasKey", "keyAt", "valueAt")
+DIRECT = {"combine", "text1", "item1", "word1", "emitOne", "echoItem", "Item", "Other", "Details",
+          "call", "lentCall", "mapped", "notify",
+          "Outer", "Color", "Shade", "Tint", "success", "failure", "text", "contains",
+          "readBlob", "slice", "arg", "home", "fail", "files", *SQLITE, *MAP_READS, "pop", "joinText"}
 
 
 class Node:
@@ -210,7 +288,11 @@ class Node:
     def unread(self):
         """The first node in evaluation order that Vela leaves to the host."""
         # An earlier error can hide the type of a name.
-        if self.kind in (ARRAY, INDEX, FIELD, CALL, CASE) or self.text in ("hidden", "hidden.len"):
+        if self.kind == CALL and self.text not in NUMERIC and self.text not in DIRECT:
+            return self
+        if self.text.split(".")[0] == "hidden":
+            return self
+        if self.kind == FIELD and self.text.startswith("missing."):
             return self
         return next(filter(None, (child.unread() for child in self.children)), None)
 
@@ -230,6 +312,19 @@ def name(text):
     return Node(LEN if text.endswith(".len") else VAR, text)
 
 
+def call(label, *args, mutable=False):
+    # One-based position of the argument marked mut, or zero for none.
+    return Node(CALL, label, int(mutable), args)
+
+
+def index(label, key):
+    return Node(INDEX, label, children=(key,))
+
+
+def field(label, member):
+    return Node(FIELD, label + "." + member)
+
+
 def unary(op, x):
     return Node(UNARY, op, children=(x,))
 
@@ -244,9 +339,10 @@ NUMBERS.append(num("'a'", 97))
 REALS = [real(t) for t in ("0.0", "1.5", "2.0", "0.1", "1.0e300", "5.0e-324")]
 BOOLS = [Node(BOOL, "true", 1), Node(BOOL, "false", 0)]
 TEXTS = [Node(STR, t) for t in ('"a"', '""', '"São ⚓"')]
-# Legal expressions the checker does not read. It must never guess at them.
-FOREIGN = [Node(CALL, "word1()"), Node(CALL, "u64(1)"), Node(CALL, 'text(7)'),
-           Node(FIELD, "item.n"), Node(FIELD, "res.ok"), Node(CASE, "Color.Red"), Node(INDEX, "s[0]"), Node(ARRAY, "[1]")]
+# Mix reads with calls, enum literals and invalid array contexts.
+READS = [call("word1"), call("u64", num("1")), call("text", num("7")),
+         field("item", "n"), field("res", "ok"), Node(CASE, "Color.Red"), index("s", num("0")),
+         binary("+", num("1"), Node(ARRAY, "[1]"))]
 
 
 class Writer:
@@ -254,6 +350,14 @@ class Writer:
 
     def __init__(self, before, rng=None):
         self.text, self.size, self.rng = [before], len(before.encode()), rng
+        self.side = ""
+
+    def reference(self, start, word):
+        if "." not in word:
+            return start | len(word) << 32
+        offset = len(self.side)
+        self.side += word
+        return offset | len(word) << 32 | 1 << 63
 
     def put(self, text):
         self.text.append(text)
@@ -282,6 +386,21 @@ class Writer:
             node.pos = self.size
             self.put(node.text + " ")
             self.child(right, right.kind == BINARY and OPS[right.text] <= level)
+        elif node.kind == CALL:
+            node.pos = self.size
+            self.put(node.text + "(")
+            for i, arg in enumerate(node.children):
+                if i:
+                    self.put(", ")
+                if node.value == i + 1:
+                    self.put("mut ")
+                self.node(arg)
+            self.put(")")
+        elif node.kind == INDEX:
+            node.pos = self.size
+            self.put(node.text + "[")
+            self.node(node.children[0])
+            self.put("]")
         elif node.kind == UNARY and node.text == "?":
             self.child(node.children[0], node.children[0].kind in (UNARY, BINARY))
             node.pos = self.size
@@ -299,18 +418,41 @@ class Writer:
             self.rng.shuffle(nodes)
         ids = {id(node): i for i, node in enumerate(nodes, 1)}
         self.open = ids.get(id(root.unread()))
+        marked, links = set(), {}
+        for node in nodes:
+            if node.kind == CALL:
+                if node.value:
+                    marked.add(node.children[node.value - 1])
+                for a, b in zip(node.children, node.children[1:]):
+                    links[a] = ids[id(b)]
         out = [0] * 5
         for node in nodes:
-            op = int.from_bytes(node.text.encode(), "little") if node.children else 0
+            op = int.from_bytes(node.text.encode(), "little") if node.kind in (UNARY, BINARY) else 0
             a, b = node.value, 0
             if node.kind in (VAR, LEN):
                 a = node.pos | len(node.text.removesuffix(".len")) << 32
+            elif node.kind == CASE:
+                enum, _ = node.text.rsplit(".", 1)
+                a, b = self.reference(node.pos, enum), node.value
+            elif node.kind == FIELD:
+                base, member = node.text.rsplit(".", 1)
+                a = self.reference(node.pos, base)
+                b = (node.pos + len(base) + 1) | len(member) << 32
+            elif node.kind == CALL:
+                a = self.reference(node.pos, node.text)
+                b = ids[id(node.children[0])] if node.children else 0
+            elif node.kind == INDEX:
+                a = node.pos | len(node.text) << 32
+                b = ids[id(node.children[0])]
             elif node.children:
                 a = ids[id(node.children[0])] if node.kind == BINARY else 0
                 b = ids[id(node.children[-1])]
             # The root can be an argument. Its marker and sibling mean nothing here.
             mark, after = (1 << 24, 1) if node is root and self.maybe(0.3) else (0, 0)
-            out += [node.kind | op << 8 | mark, node.pos + BASE, a, b, after]
+            if node in marked:
+                mark = 1 << 24
+            count = len(node.children) if node.kind == CALL else 0
+            out += [node.kind | op << 8 | mark | count << 32, node.pos + BASE, a, b, links.get(node, after)]
         return ids[id(root)], out
 
 
@@ -320,19 +462,28 @@ class Case:
     def __init__(self, root, context="Result", want=None, rng=None):
         # Leaves are shared constants. Positions belong to this printing only.
         self.root = root = clone(root)
-        self.context, self.want, self.scope = context, want, FULL
+        self.context, self.want, self.scope = context, want, [*FULL, ("outer", "Outer")]
         self.propagates = context == "main" or (want or context).startswith("Result")
         if context == "main":
             self.head, self.tail = HEAD + ENTRY, "}\n"
             self.scope = list(SCALARS.items())
         else:
-            self.head = f"{HEAD}fn probe({PARAMS}) -> {want or context} {{\n{LOCALS}"
+            params = PARAMS
+            if any(node.text in ("mapped", "notify", "borrowed") for node in root.every()):
+                params += ", mapped: scoped fn(i64, Item) -> Result<Item>, notify: fn(), borrowed: fn(mut u8[]) -> u64"
+                self.scope += [(kind, kind) for kind in ("mapped", "notify", "borrowed")]
+            self.head = f"{HEAD}fn probe({params}) -> {want or context} {{\n{LOCALS}"
             self.tail = f"    }}}}}}\n    return {RETURNS[want or context]}\n}}\n"
+        if any(node.kind == CALL and node.text in ("pop", "joinText") for node in root.every()):
+            self.head += "    v = vector()\n    bv = byteVector()\n    sv = stringVector()\n"
+            self.scope += [("v", "mutVector"), ("bv", "mutBytes"), ("sv", "mutStrings")]
+        if any(node.kind == CALL and node.text in SQLITE for node in root.every()):
+            self.head = "import sqlite\n" + self.head
         writer = Writer(self.head + ("    return " if want else "    y = "), rng)
         begin = len(writer.text)
         writer.node(root)
         self.id, self.words = writer.words(root)
-        self.open = writer.open
+        self.open, self.side = writer.open, writer.side
         self.expr = "".join(writer.text[begin:])
         writer.put("\n" + self.tail)
         self.program = "".join(writer.text)
@@ -341,7 +492,7 @@ class Case:
         head = "\n".join((f"{self.propagates:d} {self.want or '-'} {self.id}",
                           " ".join(map(str, self.words)),
                           " ".join(f"{name}:{bound}" for name, bound in self.scope)))
-        for text in (head, self.program):
+        for text in (head, self.program, self.side):
             data = text.encode()
             yield len(data).to_bytes(4, "little") + data
 
@@ -399,7 +550,7 @@ class Generator:
         if roll < self.noise:
             return rng.choice(self.any + NUMBERS + REALS + BOOLS + TEXTS)
         if roll < self.noise + self.foreign:
-            return rng.choice(FOREIGN)
+            return rng.choice(READS)
         if depth == 0 or rng.random() < 0.15 or ty.startswith("Result"):
             return self.leaf(ty, right)
         down = depth - 1
@@ -442,7 +593,7 @@ def matrix():
         for left in values + broken:
             for right in values + broken if op in ("&&", "==", "<<", "+", "/") else few:
                 yield Case(binary(op, left, right))
-        for left in FOREIGN:
+        for left in READS:
             yield Case(binary(op, left, name("missing")))
     # Only an overflow makes a constant that is not a number. It is unequal to
     # everything and neither below nor above it.
@@ -476,6 +627,229 @@ def matrix():
         for _ in range(60):
             tree = unary(op, tree)
         yield Case(tree)
+
+
+def accesses():
+    """Exercise reads in evaluation order, including their surrounding expressions."""
+    for label in [*dict(FULL), "missing"]:
+        for key in (num("0"), name("s"), name("missing"), call("word1")):
+            yield Case(index(label, key))
+        for member in ("value", "name", "ok", "error", "other"):
+            yield Case(field(label, member))
+    # The eighth field introduces an enum not previously seen in this scope.
+    for member in ("n", "delta", "cost", "ready", "name", "data", "next", "tint", "time"):
+        yield Case(field("details", member))
+    yield Case(binary("==", field("details", "tint"), name("color")))
+    for path in ("outer.inner", "outer.missing", "outer.label"):
+        yield Case(field(path, "n"))
+    yield Case(field("outer.inner", "missing"))
+    yield Case(binary("+", field("outer.inner", "n"), field("outer.inner", "n")))
+    for label in ("three", "kept", "page", "none", "view", "heap1", "raw", "words"):
+        for key in (num("2"), num("3"), num("18446744073709551615"), name("three.len"),
+                    binary("-", name("page.len"), num("1")), binary("+", num("18446744073709551615"), num("1")),
+                    binary("/", num("1"), name("none.len")), field("item", "n")):
+            yield Case(index(label, key))
+    for expr in (field("item", "n"), field("other", "n"), field("resColor", "value"),
+                 index("strings", index("counts", field("item", "name"))),
+                 index("three", index("words", field("resU", "value"))),
+                 index("counts", binary("+", field("res", "error"), index("strings", num("1")))),
+                 binary("==", field("resItem", "value"), field("resOther", "value")),
+                 binary("+", index("three", num("3")), name("missing")),
+                 binary("+", index("three", call("word1")), name("missing")),
+                 binary("+", index("strings", name("lent")), field("other", "missing")),
+                 binary("&&", field("resU", "ok"), field("resItem", "ok")),
+                 binary("+", Node(ARRAY, "[1]"), name("missing")),
+                 index("strings", Node(CLOSURE, "fn[](){}"))):
+        yield Case(expr)
+        yield Case(expr, want="string")
+    nested = name("k")
+    for _ in range(60):
+        nested = index("three", nested)
+    yield Case(nested)
+
+
+def constructors():
+    item = call("Item", name("s"), num("1"))
+    yield Case(item)
+    yield Case(call("Outer", call("Other", name("u")), num("2")))
+    yield Case(call("Outer", item, name("missing")))
+    yield Case(call("Item", name("missing")))
+    yield Case(call("Item", name("missing"), num("2"), mutable=True))
+    yield Case(call("Item", name("s"), name("i")))
+    fields = [num("0"), num("1"), name("x"), name("b"), name("s"), name("raw"), num("2")]
+    yield Case(call("Details", *fields, Node(CASE, "Tint.Blue")))
+    yield Case(call("Details", *fields, name("color")))
+    fields[1] = num("9223372036854775808")
+    yield Case(call("Details", *fields, name("missing")))
+    yield Case(call("Color", name("u")))
+    yield Case(call("Color", num("1")))
+    yield Case(call("Color", num("2")))
+    yield Case(call("Color", name("missing"), mutable=True))
+    yield Case(call("Color", name("i")))
+    yield Case(binary("/", num("1"), call("u64", Node(CASE, "Color.Red"))))
+    yield Case(call("u64", Node(CASE, "Color.Green", 1)))
+    yield Case(binary("==", call("Color", num("1")), name("shade")))
+    yield Case(binary("==", call("Color", num("1")), Node(CASE, "Color.Green", 1)))
+    yield Case(call("success", name("s")))
+    yield Case(call("success", num("1")), want="Result<i64>")
+    yield Case(call("success", num("9223372036854775808")), want="Result<i64>")
+    yield Case(call("success", num("1")), want="Result")
+    yield Case(call("success", item), want="Result<Item>")
+    yield Case(call("success", item), want="Result<Other>")
+    yield Case(call("success", name("raw")), want="Result<Blob>")
+    yield Case(call("success", call("Color", num("1"))), want="Result<Color>")
+    yield Case(call("success", call("success", name("u"))))
+    yield Case(call("success", name("missing"), mutable=True))
+    yield Case(call("failure", name("s")), want="Result<Item>")
+    yield Case(call("failure", name("s")), want="Result")
+    yield Case(call("failure", name("u")), want="Result<u64>")
+    yield Case(call("failure", name("missing"), mutable=True))
+    yield Case(call("failure"))
+    yield Case(call("readBlob", call("home")), want="Result<Blob>")
+    yield Case(unary("?", call("slice", call("arg", num("0")), num("0"), num("1"))))
+    yield Case(call("slice", name("s"), num("0"), name("i")))
+    yield Case(call("fail", name("s")))
+    yield Case(call("text", name("b")))
+    yield Case(call("text"))
+    yield Case(call("contains", name("s"), call("text", name("i"))))
+    yield Case(call("contains", name("s"), name("b")))
+    yield Case(call("contains", name("missing"), name("missing"), mutable=True))
+
+
+def vector_reads():
+    """Shape and marker order differ for pop and joinText."""
+    for label in ("pop", "joinText"):
+        yield Case(call(label))
+        yield Case(call(label, num("0"), name("missing")))
+    for base in ("missing", "gone", "lent", "s", "words", "counts", "ids", "list",
+                 "small", "strings", "v", "bv", "sv"):
+        yield Case(call("pop", name(base)))
+        yield Case(call("pop", name(base), mutable=True))
+        yield Case(call("pop", name(base), name("missing"), mutable=True))
+        yield Case(call("joinText", name(base), name("missing")))
+        yield Case(call("joinText", name(base), name("s")))
+    for marker in (1, 2):
+        yield Case(call("joinText", name("missing"), name("missing"), mutable=marker))
+    yield Case(call("joinText", name("strings")))
+    yield Case(call("joinText", name("strings"), name("u")))
+    yield Case(call("joinText", name("sv"), call("pop", name("sv"), mutable=True)))
+    yield Case(call("joinText", name("strings"), unary("?", call("text1"))), want="string")
+    yield Case(call("joinText", name("strings"), call("call", name("u"))))
+    yield Case(binary("+", call("pop", name("bv"), mutable=True), name("u")))
+    yield Case(binary("+", call("pop", name("v"), mutable=True), name("s")))
+    yield Case(binary("+", call("pop", name("sv"), mutable=True), name("s")))
+
+
+def dictionary_reads():
+    """Shape, binding, then key. A wordMap is not an ordinary numeric buffer."""
+    for label in MAP_READS:
+        yield Case(call(label))
+        yield Case(call(label, name("missing")))
+        yield Case(call(label, name("missing"), name("u"), name("s")))
+        yield Case(call(label, num("0"), name("missing")))
+        for marker in (1, 2):
+            yield Case(call(label, name("missing"), name("missing"), mutable=marker))
+        for base in ("missing", "gone", "lent", "s", "view", "words", "list", "strings", "sock"):
+            yield Case(call(label, name(base), name("missing")))
+        for base in ("counts", "ids"):
+            for key in (name("s"), name("u"), name("i"), name("missing"), call("call", name("u"))):
+                yield Case(call(label, name(base), key))
+    key = call("keyAt", name("counts"), num("0"))
+    value = call("valueAt", name("counts"), unary("?", call("word1")))
+    yield Case(call("hasKey", name("counts"), key), want="bool")
+    yield Case(call("hasKey", name("ids"), value))
+    yield Case(binary("+", key, name("s")))
+    yield Case(binary("+", value, name("u")))
+    yield Case(call("hasKey", name("counts"), name("s")), want="u64")
+
+
+def text_calls():
+    """Arity precedes every argument. Each marker precedes only its own value."""
+    for label in ("files", *SQLITE):
+        low, high = (1, 2) if label == "files" else (2, 6)
+        for count in range(high + 2):
+            args = [name("s")] * count
+            yield Case(call(label, *args))
+            if count > 0:
+                yield Case(call(label, *args[:-1], name("missing"), mutable=count))
+            if low <= count <= high:
+                yield Case(call(label, *args[:-1], name("u")))
+                yield Case(unary("?", call(label, *args)))
+                yield Case(call(label, *args), want="Result<u64>")
+        yield Case(call(label, name("u"), name("missing"), mutable=2))
+        yield Case(call(label, name("missing"), *([name("s")] * high)))
+        yield Case(call(label, name("s"), call("call", name("u"))))
+    yield Case(call("sqlite.scan", unary("?", call("files", call("home"))), TEXTS[2]), want="Result")
+    yield Case(unary("?", call("files", name("s"), name("s"))), context="u64")
+    yield Case(call("sqlite.other", name("missing")))
+
+
+def handler_calls():
+    """Local signatures hide global functions and preserve argument order."""
+    yield Case(call("call"), context="main")
+    yield Case(call("call", name("u")), context="main")
+    for label in ("call", "lentCall"):
+        yield Case(call(label, num("3")))
+        yield Case(call(label))
+        yield Case(call(label, name("missing"), name("u")))
+        yield Case(call(label, name("missing"), mutable=True))
+        yield Case(call(label, name("i")))
+        yield Case(call(label, name("gone")))
+        yield Case(call(label, name("hidden")))
+        yield Case(call(label, binary("/", name("u"), num("0"))))
+        yield Case(binary("+", call(label, name("u")), name("missing")))
+    yield Case(call("lentCall", call("call", name("u"))), want="u64")
+    yield Case(call("notify"))
+    yield Case(call("notify", name("missing")))
+    yield Case(call("mapped", num("2"), name("item")), want="Result<Item>")
+    yield Case(unary("?", call("mapped", name("i"), name("item"))))
+    yield Case(call("mapped", name("i"), name("other")))
+    yield Case(call("mapped", name("i"), name("missing"), mutable=2))
+    yield Case(call("mapped", name("u"), name("missing"), mutable=2))
+    # Collection loans are still checked by the host, before reading any argument.
+    yield Case(call("borrowed", name("missing")))
+
+
+def ordinary_calls():
+    """Probe the real Vela walk, not just the host's fallback diagnostics."""
+    first = call("combine", num("7"), name("item"), name("b"))
+    yield Case(first)
+    yield Case(binary("+", first, num("3")))
+    yield Case(call("combine", first, unary("?", call("item1")), name("b")))
+    yield Case(call("combine", name("missing")))
+    yield Case(call("combine", name("missing"), name("item"), name("b"), mutable=True))
+    yield Case(call("combine", num("1"), name("other"), name("missing")))
+    yield Case(call("combine", num("9223372036854775808"), name("missing"), name("b")))
+    yield Case(call("combine", name("i"), name("item"), name("u")))
+    yield Case(call("echoItem", name("item")), want="Result<Item>")
+    yield Case(call("echoItem", name("item")), want="Result<Other>")
+    yield Case(unary("?", call("echoItem", name("item"))))
+    yield Case(call("emitOne", num("1")))
+    yield Case(call("emitOne", name("b")))
+    yield Case(call("call", name("u")))
+    yield Case(call("combine", call("text", name("u")), name("item"), name("b")))
+
+
+def conversions():
+    """Check arity and markers before walking arguments, then exact type and bits."""
+    values = [name(label) for label, _ in FULL[:19]] + NUMBERS + REALS + [
+        name("missing"), name("gone"), name("lent"), name("view"), name("hidden"), call("word1"),
+        field("details", "tint"), field("resColor", "value"), index("strings", num("0")),
+        unary("-", num("9223372036854775808")), unary("-", real("0.0")),
+        call("fromBits", num("0x7ff8000000000001")), call("fromBits", num("0xfff0000000000000"))]
+    for label in NUMERIC:
+        yield Case(call(label))
+        yield Case(call(label, name("missing"), name("gone")))
+        yield Case(call(label, name("missing"), mutable=True))
+        for value in values:
+            yield Case(call(label, value))
+    for value in (num("18446744073709551615"), num("0x7ff8000000000042"), num("0x8000000000000000")):
+        yield Case(call("floatBits", call("fromBits", value)))
+        yield Case(call("u64", call("f64", call("i64", value))))
+    yield Case(binary("/", num("1"), call("u64", real("0.1"))))
+    yield Case(index("three", call("u64", unary("-", num("1")))))
+    yield Case(binary("/", num("1"), call("popcount", num("0"))))
+    yield Case(binary("/", real("1.5"), call("sqrt", real("0.0"))))
 
 
 def mixtures(count):
@@ -536,7 +910,7 @@ def accepted(folder, seed, cases):
     """
     groups = {}
     for case, expr, ty in cases:
-        groups.setdefault((case.context, case.want), []).append((case, expr, ty))
+        groups.setdefault((case.head, case.want), []).append((case, expr, ty))
     sink = lambda ty: "take" + re.sub(r"\W", "", ty)
     sinks = "".join(f"fn {sink(ty)}(value: {ty}) {{ }}\n" for ty in TYPES)
     programs = []
@@ -544,7 +918,7 @@ def accepted(folder, seed, cases):
         lines = [f"    if b {{ return {expr} }}\n" if case.want else
                  f"    y{i} = {expr}\n    {sink(ty)}(y{i})\n" for i, (case, expr, ty) in enumerate(rows)]
         case = rows[0][0]
-        programs.append(sinks + case.head + "".join(lines) + case.tail)
+        programs.append(case.head + "".join(lines) + case.tail + sinks)
     for program, error in zip(programs, diagnostics(folder, seed, programs)):
         if error:
             line = program.splitlines()[error[0] - 1]
@@ -576,7 +950,7 @@ def constants(folder, seed, cases):
     outputs = []
     for side in (closed.keys(), closed.values()):
         source = folder / "exprtypes_bool.vel"
-        source.write_text("\n".join(f"fn same{i}() -> bool {{ return {text} }}" for i, text in enumerate(side)))
+        source.write_text("enum Color { Red, Green }\n" + "\n".join(f"fn same{i}() -> bool {{ return {text} }}" for i, text in enumerate(side)))
         subprocess.run([seed, "asm", source, "-o", source.with_suffix(".s")], check=True)
         outputs.append(source.with_suffix(".s").read_bytes())
     if not closed or outputs[0] != outputs[1]:
@@ -585,15 +959,32 @@ def constants(folder, seed, cases):
 
 
 def check(folder, objects, seed):
-    cases = list(matrix()) + list(mixtures(4000))
+    cases = [*constructors(), *ordinary_calls(), *handler_calls(), *text_calls(), *dictionary_reads(), *vector_reads(),
+             *conversions(), *accesses(), *matrix(), *mixtures(4000)]
     typed, rejected, undecided = [], [], 0
-    for case, row in zip(cases, probe(folder, objects)(cases)):
+    run = probe(folder, objects)
+    # Qualified names interned by the module loader. A callback can hide
+    # a function of its own module even after the name has been qualified.
+    hidden = Case(call("lib.call", name("u")))
+    qualified = run([Case(call("lib.take", num("2"))), hidden])
+    if qualified != ["ok i64 -", f"open {hidden.id}"]:
+        raise ValueError(f"qualified calls: {qualified}")
+    # The emitter looks up a dictionary by name, without evaluating it
+    # as a scalar. An unresolved binding gives the entire call back.
+    unknown = Case(call("hasKey", name("hidden"), name("missing")))
+    if run([unknown]) != [f"open {unknown.id}"]:
+        raise ValueError("the walk advanced past an unresolved dictionary")
+    for unknown in [Case(call("pop", name("hidden"), mutable=True)),
+                    Case(call("joinText", name("hidden"), name("missing")))]:
+        if run([unknown]) != [f"open {unknown.id}"]:
+            raise ValueError("the walk advanced past an unresolved vector")
+    for case, row in zip(cases, run(cases)):
         # The host resumes at the node named here, so it must be the first one.
         if row.startswith("err "):
             rejected.append((case, row))
-        elif (row == f"open {case.open}") != (case.open is not None):
-            raise ValueError(f"expression decided wrongly as {row!r}: {case.expr!r}")
-        elif case.open is not None:
+        elif row.startswith("open ") or case.open is not None:
+            if row != f"open {case.open}":
+                raise ValueError(f"expression decided wrongly as {row!r}: {case.expr!r}")
             undecided += 1
         else:
             typed.append((case, *row.split(" ")[1:]))
@@ -608,8 +999,8 @@ def check(folder, objects, seed):
         if expected != actual:
             raise ValueError(f"expression diagnostics differ in {case.expr!r}: "
                              f"seed {expected!r}, stage {actual!r}")
-        kinds.add((actual[2], re.sub(r"'.*?'|(expected|found|to) \S+", "", actual[3])))
-    if len(kinds) != 14:
+        kinds.add((actual[2], re.sub(r"'.*?'|(expected|found|convert|to) \S+", "", actual[3])))
+    if len(kinds) != 59 + len(NUMERIC):
         raise ValueError(f"lost expression diagnostics: {sorted(kinds)}")
     fixed, dynamic = constants(folder, seed, typed)
     print(f"Expression types matched {len(typed):,} accepted and {len(rejected):,} rejected trees "

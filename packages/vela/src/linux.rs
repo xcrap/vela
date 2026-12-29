@@ -61,11 +61,7 @@ pub fn assembly(darwin: &str, funcs: &[Function]) -> Result<String, String> {
 
 // Keep Zig's target libc and compiler headers. Add only explicitly supplied
 // target dependencies, never the build host's package directories.
-fn packages(cmd: &mut Command, funcs: &[Function], sysroot: Option<&Path>) -> Result<(), String> {
-    let sql = funcs.iter().flat_map(|f| &f.code).any(|i| {
-        matches!(i, Inst::Call(_, name, _) | Inst::Invoke(_, name, _) if name == "vx_sql")
-    });
-    cmd.arg(if sql { "-DVX_dbserver" } else { "-DVX_server" });
+fn packages(cmd: &mut Command, sql: bool, sysroot: Option<&Path>) -> Result<(), String> {
     let deps = [(sql, "SQLite", "sqlite3.h", "sqlite3")];
     let Some(path) = sysroot else {
         for (used, package, _, lib) in deps {
@@ -125,6 +121,7 @@ pub fn compiler(
     funcs: &[Function],
     sysroot: Option<&Path>,
     managed: bool,
+    x86: bool,
 ) -> Result<Command, String> {
     let compiler = std::env::current_exe().map_err(|e| e.to_string())?;
     let root = compiler
@@ -135,24 +132,25 @@ pub fn compiler(
     if !managed && !runtime.is_file() {
         return Err("Linux builds require the Vela runtime sources beside the checkout".into());
     }
-    let mut cmd = if cfg!(target_os = "linux") && sysroot.is_none() {
-        Command::new("cc")
-    } else {
-        let mut zig = Command::new("zig");
-        zig.args([
-            "cc",
-            "-target",
-            // Debian 13 packages reference glibc 2.38 (e.g. fmod). Keep
-            // the older Zig baseline for self-contained builds.
-            if sysroot.is_some() {
-                "aarch64-linux-gnu.2.38"
-            } else {
-                TARGET
-            },
-            "-Wno-unused-command-line-argument",
-        ]);
-        zig
-    };
+    let mut cmd =
+        if (x86 || cfg!(all(target_os = "linux", target_arch = "aarch64"))) && sysroot.is_none() {
+            Command::new("cc")
+        } else {
+            let mut zig = Command::new("zig");
+            zig.args([
+                "cc",
+                "-target",
+                // Debian 13 packages reference glibc 2.38 (e.g. fmod). Keep
+                // the older Zig baseline for self-contained builds.
+                if sysroot.is_some() {
+                    "aarch64-linux-gnu.2.38"
+                } else {
+                    TARGET
+                },
+                "-Wno-unused-command-line-argument",
+            ]);
+            zig
+        };
     cmd.args([
         "-O3",
         "-fPIE",
@@ -163,7 +161,19 @@ pub fn compiler(
         "-g0",
     ])
     .arg(source);
-    if !managed { cmd.arg(runtime); }
-    packages(&mut cmd, funcs, sysroot)?;
+    if x86 {
+        cmd.args(["-fno-strict-aliasing", "-march=native", "-ffp-contract=off"]);
+    }
+    let sql = funcs.iter().flat_map(|f| &f.code).any(
+        |i| matches!(i, Inst::Call(_, name, _) | Inst::Invoke(_, name, _) if name == "vx_sql"),
+    );
+    let variant = if sql { "-DVX_dbserver" } else { "-DVX_server" };
+    if x86 {
+        cmd.arg(crate::x86::runtime::object(&runtime, source, variant)?);
+    } else if !managed {
+        cmd.arg(runtime);
+    }
+    cmd.arg(variant);
+    packages(&mut cmd, sql, sysroot)?;
     Ok(cmd)
 }

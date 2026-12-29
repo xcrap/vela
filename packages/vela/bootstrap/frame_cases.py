@@ -1,5 +1,7 @@
 """Compare complete ARM64 frame code and incoming argument addresses."""
 from pathlib import Path
+import platform
+import re
 import subprocess
 import sys
 
@@ -43,7 +45,12 @@ def wide_calls(folder, seed, rebuilt):
     path = folder / "wide_calls.vel"
     path.write_text("\n".join(lines) + "\n")
     expected = subprocess.check_output([seed, "asm", path])
-    if not all(token in expected for token in (b"[sp, #32760]", b"[sp, x17]", b"[x29, #16]")):
+    if platform.machine() == "x86_64":
+        # Six integer arguments in registers, the other 2,042 on the stack.
+        slots = re.findall(rb"(\d+)\(%r(?:sp|bp)\)", expected)
+        if not slots or max(map(int, slots)) < (len(words) - 6) * 8:
+            raise ValueError("wide call did not load the last SysV stack arguments")
+    elif not all(token in expected for token in (b"[sp, #32760]", b"[sp, x17]", b"[x29, #16]")):
         raise ValueError("wide call did not exercise both stack bases and indexed addressing")
     if expected != subprocess.check_output([rebuilt, "asm", path]):
         raise ValueError("wide call assembly changed")

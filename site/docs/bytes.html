@@ -2,9 +2,9 @@
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Owned buffers and binary data — Vela documentation</title>
-<meta name="description" content="Learn Vela with examples from the ARM64 compiler and standard library."><meta name="theme-color" content="#ff581d">
+<meta name="description" content="Learn Vela with examples from the native compiler and standard library."><meta name="theme-color" content="#ff581d">
 <link rel="canonical" href="https://xcrap.github.io/vela/docs/bytes.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/bytes.html">
-<meta property="og:title" content="Owned buffers and binary data — Vela documentation"><meta property="og:description" content="Learn Vela with examples from the ARM64 compiler and standard library.">
+<meta property="og:title" content="Owned buffers and binary data — Vela documentation"><meta property="og:description" content="Learn Vela with examples from the native compiler and standard library.">
 <meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/vela-card.png">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/vela-card.png">
 <link rel="icon" href="../assets/flame.svg">
@@ -51,7 +51,7 @@
 <a href="async.html">Async I/O</a>
 <a href="jobs.html">Background jobs</a>
 <a href="native.html">Native adapters</a>
-<a href="linux.html">Linux ARM64</a>
+<a href="linux.html">Linux</a>
 <p>Project</p>
 <a href="tooling.html">Compiler tools</a>
 <a href="bootstrap.html">Bootstrap</a>
@@ -100,7 +100,7 @@
 <a href="web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow">Vela / 0.7.0</p><h1>Owned buffers and binary data</h1>
+<main id="content"><p class="eyebrow">Vela / 0.8.0-rc.6</p><h1>Owned buffers and binary data</h1>
 <p>A byte buffer can contain zeroes and arbitrary bytes. A string holds UTF-8 text without embedded NUL. Keep binary data in a buffer until you need a text representation.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">import</span> hex
 <span class="keyword">import</span> scan
@@ -142,8 +142,21 @@
 <li><code>snapshot(data, start, count)</code> returns <code>Result&lt;Blob&gt;</code>. It copies only the requested bytes. An empty range at the end is valid. An invalid range returns an error before copying any bytes.</li>
 <li>Assigning, passing or returning a Blob shares its storage by reference count. It can be a field or the payload of a checked result. A failed result carries an empty Blob and an error string.</li>
 <li>Read a local with <code>.len</code>, indexing or iteration. Equality compares every byte, including embedded zeroes. A named Blob or a field can be passed directly as a shared <code>u8[]</code> argument, including to <code>net.write</code> and <code>hex.encode</code>.</li>
+<li><code>scan.asText(packet.body)</code> validates NUL-free UTF-8. On success a whole immutable Blob can share storage with the returned text. The text remains valid after the Blob goes out of scope. Mutable buffers and borrowed byte views still copy.</li>
 <li><code>copy = thaw(packet.body)</code> allocates an independent mutable heap buffer. Vela rejects attempts to write through an immutable Blob. Mutable <code>u8[]</code> still uses the two-word buffer ABI. It cannot itself be a field or result payload.</li>
 </ul>
+<h2 id="binary-files"><a href="#binary-files">Binary files</a></h2>
+<p><code>readBlob(path: string) -&gt; Result&lt;Blob&gt;</code> reads through EOF into an immutable value. An empty file gives a successful result with length zero. NUL and invalid UTF-8 bytes pass through unchanged. Use <code>readFile</code> when you need validated text.</p>
+<p><code>writeBlob(path: string, body: Blob) -&gt; Result</code> creates a file or truncates an existing one and writes the entire Blob. Success carries an empty string. A failed write can leave a partial file. To write a mutable buffer, use <code>writeBlob(path, freeze(data))?</code>.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">fn</span> main() {
+    <span class="keyword">if</span> <span class="call">arg</span>(<span class="number">1</span>) == <span class="string">&quot;&quot;</span> || <span class="call">arg</span>(<span class="number">2</span>) == <span class="string">&quot;&quot;</span> { <span class="call">fail</span>(<span class="string">&quot;expected input and output paths&quot;</span>) }
+    data = readBlob(<span class="call">arg</span>(<span class="number">1</span>))?
+    writeBlob(<span class="call">arg</span>(<span class="number">2</span>), data)?
+    <span class="call">print</span>(data.len)
+}</code></pre></div>
+<p>The <a href="https://github.com/xcrap/vela/blob/main/examples/blob_copy.vel">copy example</a> prints the number of bytes written. Run <code>./vela run examples/blob_copy.vel -- input.bin output.bin</code>. It holds the whole file in memory. Both calls also work on <a href="https://github.com/xcrap/vela/blob/main/docs/freestanding.md">freestanding Linux ARM64</a>.</p>
+<h2 id="byte-views"><a href="#byte-views">Borrow a byte range</a></h2>
+<p>Pass <code>view(data, start, count)</code> to a shared <code>u8[]</code> parameter to read a range of a byte buffer or Blob without copying. An empty view at the end is valid. An invalid range stops execution before the call. Use <code>snapshot</code> for an owned copy.</p>
 <h2 id="byte-operations"><a href="#byte-operations">Byte operations</a></h2>
 <div class="table" tabindex="0"><table><thead>
 <tr>
@@ -207,6 +220,7 @@
 <nav class="turn" aria-label="Adjacent guides"><a href="projects.html">← Projects and packages</a><a href="vectors.html">Vectors →</a></nav></main>
 <aside><p>On this page</p><a href="#transfer-ownership">Transfer ownership</a>
 <a href="#owned-binary-fields">Owned binary fields</a>
+<a href="#binary-files">Binary files</a>
 <a href="#byte-operations">Byte operations</a>
 <a href="#unsigned-variable-length-integers">Unsigned variable-length integers</a>
 <a class="source" href="https://github.com/xcrap/vela/blob/main/docs/bytes.md">View on GitHub ↗</a></aside>

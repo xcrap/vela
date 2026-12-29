@@ -46,3 +46,84 @@ fn vela_ownership(fields: u8[], mode: u64, mut plan: u8[]) -> u64 {
     }
     return at
 }
+
+// A function argument lives at depth zero, even when borrowed with mut.
+// Only the declaring block can transfer writable resources. R is a row
+// table, D a dict, H a word map, N a socket and A a reactor.
+// An outer owner therefore survives every arm and every iteration.
+fn vela_can_move(kind: u64, writable: bool, declared: u64, depth: u64) -> bool {
+    if !writable || declared == 0 || declared != depth { return false }
+    return kind == 'B' || kind == 'V' || kind == 'S' || kind == 'R' ||
+        kind == 'D' || kind == 'H' || kind == 'N' || kind == 'A'
+}
+
+// B is a fixed buffer, V a numeric vector, S a string vector and T text
+// or Blob. Return a shared or exclusive loan, or the first rejected rule.
+fn vela_iteration(kind: u64, writable: bool, write: bool) -> u64 {
+    if kind == 'T' {
+        if write { return 't' }
+        return 'S'
+    }
+    if kind == 'B' {
+        if write && !writable { return 'b' }
+    } else if kind == 'V' || kind == 'S' {
+        if write && !writable { return 'v' }
+        if write && kind == 'S' { return 's' }
+    } else {
+        return 'x'
+    }
+    if write { return 'X' }
+    return 'S'
+}
+
+// The host supplies pairs of resource kind and heap handle. Each output
+// record occupies 24 bytes: input slot, optional stride, name length and
+// runtime symbol. The host resolves the slot to its original IR operand.
+// Newest owners leave first. Only the returned heap buffer escapes.
+fn vela_cleanup_calls(owners: u64[], boundary: u64, transfer: u64, mut plan: u8[]) -> u64 {
+    n = owners.len / 2
+    if owners.len % 2 != 0 || n > 256 || boundary > n || plan.len < (n - boundary) * 24 {
+        return ~0
+    }
+    count = 0
+    i = n
+    while i > boundary {
+        i = i - 1
+        kind = owners[2 * i]
+        if kind == 'F' && transfer != 0 && owners[2 * i + 1] == transfer { continue }
+        at = 24 * count
+        if kind == 'F' {
+            cleanupCall(mut plan, at, i, 0, "free")
+        } else if kind == 'T' {
+            cleanupCall(mut plan, at, i, 0, "vx_release")
+        } else if kind == 'D' {
+            cleanupCall(mut plan, at, i, 0, "vx_dict_free")
+        } else if kind == 'H' {
+            cleanupCall(mut plan, at, i, 0, "vx_word_free")
+        } else if kind == 'S' {
+            cleanupCall(mut plan, at, i, 0, "vx_strings_free")
+        } else if kind == 'U' {
+            cleanupCall(mut plan, at, i, 1, "vx_vector_drop")
+        } else if kind == 'V' {
+            cleanupCall(mut plan, at, i, 8, "vx_vector_drop")
+        } else if kind == 'R' {
+            cleanupCall(mut plan, at, i, 0, "vx_rows_free")
+        } else if kind == 'N' {
+            cleanupCall(mut plan, at, i, 0, "vx_net_free")
+        } else if kind == 'A' {
+            cleanupCall(mut plan, at, i, 0, "vx_net_reactor_free")
+        } else {
+            // The caller discards the entire plan on an unknown kind.
+            return ~0
+        }
+        count = count + 1
+    }
+    return count
+}
+
+fn cleanupCall(mut plan: u8[], at: u64, slot: u64, stride: u64, name: string) {
+    plan[at] = slot
+    plan[at + 1] = stride
+    plan[at + 2] = name.len
+    for i in 0..name.len { plan[at + 3 + i] = name[i] }
+}

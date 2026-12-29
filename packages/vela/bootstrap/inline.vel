@@ -1,3 +1,5 @@
+import tree
+
 // The host supplies one byte per IR instruction it can safely remap.
 // A byte helper may contain guards and a failure path. Only one recursive
 // record call can be exposed, and only inside that same function.
@@ -29,4 +31,70 @@ fn vela_inline_budget() -> u64 {
 fn vela_inline_reserve(left: u64, cost: u64, recursive: u64, same: u64) -> u64 {
     if cost > left || (recursive != 0 && same == 0) { return ~0 }
     return left - cost
+}
+
+// Inspect the actual expression tree before substituting a helper into its
+// caller. Both arms of a select run, so a hidden trap or a call disqualifies it.
+fn vela_plain(nodes: u64[], id: u64) -> bool {
+    at = id * 5
+    kind = nodes[at] & 255
+    if kind == tree.kindUnary() { return vela_plain(nodes, nodes[at + 3]) }
+    if kind != tree.kindBinary() {
+        return kind == tree.kindNum() || kind == tree.kindFloat() ||
+               kind == tree.kindBool() || kind == tree.kindVar() || kind == tree.kindCase()
+    }
+    op = (nodes[at] >> 8) & 0xffff
+    if op == 0x2626 || op == 0x7c7c { return false }
+    right = nodes[at + 3]
+    if op == '/' || op == '%' {
+        if nodes[right * 5] & 255 != tree.kindNum() || nodes[right * 5 + 2] == 0 {
+            return false
+        }
+    }
+    return vela_plain(nodes, nodes[at + 2]) && vela_plain(nodes, right)
+}
+
+// The caller has consumed leading local assignments. Accept a lone return
+// or a single returning arm with a final return. Preserve the most specific
+// reason for leaving the call intact for the explain command.
+fn vela_leaf(nodes: u64[], first: u64, reused: bool, mut out: u64[]) -> u64 {
+    if out.len < 3 || first == 0 { return 'S' }
+    at = first * 5
+    kind = nodes[at] & 255
+    last = nodes[at + 4]
+    value = nodes[at + 3]
+    if last == 0 {
+        if kind != tree.kindReturn() { return 'S' }
+        if value == 0 { return 'E' }
+        if vela_plain(nodes, value) {
+            out[0] = value
+            out[1] = 0
+            out[2] = 0
+            return 0
+        }
+        if !reused && nodes[value * 5] & 255 == tree.kindBinary() {
+            op = (nodes[value * 5] >> 8) & 0xffff
+            if (op == 0x2626 || op == 0x7c7c) && vela_plain(nodes, nodes[value * 5 + 2]) &&
+                    vela_plain(nodes, nodes[value * 5 + 3]) {
+                if op == 0x2626 { return '&' }
+                return '|'
+            }
+        }
+        return 'E'
+    }
+    if kind != tree.kindIf() || nodes[last * 5] & 255 != tree.kindReturn() ||
+            nodes[last * 5 + 4] != 0 { return 'S' }
+    no = nodes[last * 5 + 3]
+    arm = nodes[value * 5 + 4]
+    rest = nodes[arm * 5 + 4]
+    if no == 0 || nodes[rest * 5] >> 32 != 0 || nodes[arm * 5] >> 32 != 1 ||
+            !vela_plain(nodes, value) || !vela_plain(nodes, no) { return 'S' }
+    only = nodes[arm * 5 + 3]
+    yes = nodes[only * 5 + 3]
+    if nodes[only * 5] & 255 != tree.kindReturn() || yes == 0 { return 'S' }
+    if !vela_plain(nodes, yes) { return 'E' }
+    out[0] = yes
+    out[1] = value
+    out[2] = no
+    return 0
 }

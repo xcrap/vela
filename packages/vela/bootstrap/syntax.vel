@@ -477,6 +477,12 @@ fn statement(
         }
         return tree.addNode(mut nodes, mut state, tree.kindIf(), pos, 0, test)
     }
+    if takeWord(source, tokens, mut state, "break") {
+        return tree.addNode(mut nodes, mut state, tree.kindBreak(), pos, 0, 0)
+    }
+    if takeWord(source, tokens, mut state, "continue") {
+        return tree.addNode(mut nodes, mut state, tree.kindContinue(), pos, 0, 0)
+    }
     if takeWord(source, tokens, mut state, "while") {
         test = freshExpression(source, tokens, mut nodes, mut text, mut state)
         if test == 0 { return 0 }

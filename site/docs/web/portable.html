@@ -51,7 +51,7 @@
 <a href="../async.html">Async I/O</a>
 <a href="../jobs.html">Background jobs</a>
 <a href="../native.html">Native adapters</a>
-<a href="../linux.html">Linux ARM64</a>
+<a href="../linux.html">Linux</a>
 <p>Project</p>
 <a href="../tooling.html">Compiler tools</a>
 <a href="../bootstrap.html">Bootstrap</a>
@@ -100,7 +100,7 @@
 <a href="coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.7.0</p><h1>Portable Vela Web</h1>
+<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.8.0-rc.6</p><h1>Portable Vela Web</h1>
 <p>Use this application on Linux ARM64 or Apple Silicon. See the <a href="./">framework guide</a> for the starter with account management and release bundles on both platforms.</p>
 <p>Build a local MVC app with native Vela routes, controllers, views and SQLite queries. The <a href="https://github.com/xcrap/vela-web/tree/main/example">example</a> is a working notebook. Add notes in a browser, follow a note&#39;s permalink, or use the JSON API.</p>
 <h2 id="start-a-project" tabindex="-1"><a href="#start-a-project">Start a project</a></h2>
@@ -184,6 +184,7 @@ curl http://127.0.0.1:8000/api/notes</code></pre></div>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>(cd .build/parallel-notes &amp;&amp; ../parallel-server 0 &quot;$PWD/storage/app.sqlite3&quot; 4 5000)</code></pre></div>
 <p>The HTTP process owns the listener and manages HTTP/1 and HTTP/2 connections. The <a href="https://github.com/xcrap/vela-web/blob/main/concurrent/broker.c">broker</a> starts the application workers before the server announces its address. The default is four workers. Set <code>--workers</code> to a value from 1 to 32 to change the pool size.</p>
 <p><code>http.run</code> forks a callback for each request. Once the <a href="https://github.com/xcrap/vela-web/blob/main/concurrent/server.vel">Vela wrapper</a> validates the request, the broker assigns it to an available worker. The <a href="https://github.com/xcrap/vela-web/blob/main/concurrent/handlers.c">callback</a> and <a href="https://github.com/xcrap/vela-web/blob/main/concurrent/channel.c">worker</a> exchange the request and response over a private socket. Each worker calls <code>main.dispatch</code> once per request and returns to the pool after cleanup.</p>
+<p>The broker queue has room for a full wave of 32 callbacks, even when the broker has not started reading their handoffs. If another writer briefly holds the submission socket, the callback can retry an undelivered handoff within the original deadline. Once the handoff succeeds, each callback uses a private reply socket. The server never replays a request.</p>
 <p>The <a href="https://github.com/xcrap/vela-web/blob/main/concurrent/bridge.c">bridge</a> checks Host, Origin, method, content, form and JSON input. Request bodies are limited to 16 KiB, with a 64 KiB transport buffering ceiling. Responses are buffered up to 16 MiB.</p>
 <div class="table" tabindex="0"><table>
 <thead>
