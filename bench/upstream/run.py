@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Check or time three native ports of Blood's BVR rows on Apple Silicon."""
+"""Check or time three native ports of Blood's BVR rows on Apple Silicon or Linux x86-64."""
 import argparse
 from array import array
+from contextlib import ExitStack
 import datetime
 import hashlib
 from itertools import permutations
@@ -19,39 +20,53 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parent))
 from run import BLOOD_FLAGS, LANGS, MARGIN, ROOT, ROUNDS, RUST_FLAGS, compare, run, stats
 from extra import C_FLAGS, PHP_FLAGS
+from native_host import CPU, LINK, RUNTIME_FLAGS, LINUX_X86, cpu_name, runtime_object
 
 REV = "41b020de0f8213cccfbd1d538d937ca0eb4b9c1a"
 ROWS = ("vec_sum_i64", "u64_to_str", "vec_index_write")
-ALL = LANGS + ("c", "php")
+NATIVE = LANGS + ("c",)
+ALL = NATIVE + ("php",)
 ALPHA = 0.05 / (2 * len(ROWS))
 N = 4_000_000
 MASK = (1 << 64) - 1
 PHP = ["php", *PHP_FLAGS, "-d", "memory_limit=512M"]
 
 
-def build(tmp):
+def build(tmp, native_only=False):
     shutil.copytree(HERE / "blood", tmp / "blood")
     run("./vela", "asm", HERE / "kernels.vel", "-o", tmp / "vela.s")
     run("rustc", *RUST_FLAGS, HERE / "kernels.rs", "-o", tmp / "librust.a")
     run("blood", "build", "bvr", *BLOOD_FLAGS, "-o", tmp / "libblood.a", "--emit-header",
         tmp / "blood.h", cwd=tmp / "blood", BLOOD_CPU="native")
-    run("clang", *C_FLAGS, "-I", tmp, HERE / "driver.c", HERE / "kernels.c", tmp / "vela.s",
-        tmp / "librust.a", tmp / "libblood.a", "-o", tmp / "native")
-    php = json.loads(run(*PHP, "-r", 'echo json_encode([PHP_VERSION, PHP_INT_SIZE, '
-                         'opcache_get_status(false)["jit"]["on"]]);', capture=True))
-    if php[1:] != [8, True]:
-        raise ValueError("64-bit PHP with OPcache tracing JIT required")
+    host = [runtime_object(tmp, library=True), *LINK, "-ldl", "-pthread"] if LINUX_X86 else []
+    flags = [*CPU, "-std=c11"] if LINUX_X86 else C_FLAGS
+    run("cc" if LINUX_X86 else "clang", *flags, "-I", tmp, HERE / "driver.c", HERE / "kernels.c",
+        tmp / "vela.s", tmp / "librust.a", tmp / "libblood.a", *host, "-o", tmp / "native")
+    env = {}
+    if not native_only:
+        php = json.loads(run(*PHP, "-r", 'echo json_encode([PHP_VERSION, PHP_INT_SIZE, '
+                             'opcache_get_status(false)["jit"]["on"]]);', capture=True))
+        if php[1:] != [8, True]:
+            raise ValueError("64-bit PHP with OPcache tracing JIT required")
+        env.update(php=php[0], php_flags=PHP[1:], php_jit_active=php[2])
     files = ["run.py", "../run.py", "../extra.py", "sums.tsv", "driver.c", "kernels.vel",
              "kernels.rs", "kernels.php", "kernels.c", "blood/main.blood", "blood/package.blood"]
+    if LINUX_X86:
+        files.append("../native_host.py")
+        env.update(cc=run("cc", "--version", capture=True).splitlines()[0], cc_flags=flags,
+                   runtime_flags=[*RUNTIME_FLAGS, "-DVX_NO_MAIN"],
+                   binary_sha256=hashlib.sha256((tmp / "native").read_bytes()).hexdigest())
+    else:
+        env.update(clang_flags=flags)
     return {
-        "os": "macOS " + run("sw_vers", "-productVersion", capture=True),
-        "architecture": platform.machine(), "cpu": run("sysctl", "-n", "machdep.cpu.brand_string", capture=True),
+        **env,
+        "os": platform.platform() if LINUX_X86 else "macOS " + run("sw_vers", "-productVersion", capture=True),
+        "architecture": platform.machine(), "cpu": cpu_name(),
         "vela": run("./vela", "--version", capture=True),
         "vela_assembly_sha256": hashlib.sha256((tmp / "vela.s").read_bytes()).hexdigest(),
         "blood": run("blood", "--version", capture=True), "blood_flags": BLOOD_FLAGS, "BLOOD_CPU": "native",
         "rust": run("rustc", "--version", capture=True), "rust_flags": RUST_FLAGS,
-        "clang": run("clang", "--version", capture=True).splitlines()[0], "clang_flags": C_FLAGS,
-        "php": php[0], "php_flags": PHP[1:], "php_jit_active": php[2],
+        "clang": run("clang", "--version", capture=True).splitlines()[0],
         "source_sha256": {p: hashlib.sha256((HERE / p).read_bytes()).hexdigest() for p in files},
     }
 
@@ -109,13 +124,13 @@ def request(worker, name, lang, offset, n, answer, calls=0):
 
 
 def measure(workers, golden):
-    orders = list(permutations(ALL[:-1]))
+    orders = list(permutations(NATIVE))
     if ROUNDS != len(orders):
         raise ValueError("Expected 24 rounds for balanced native order")
     cases = {}
     for name in ROWS:
         case = cases[name] = {"steps": N, "result_u64": str(golden[name]), "calls": {}, "samples": []}
-        for lang in ALL:
+        for lang in workers:
             cpu, _ = request(workers[lang], name, lang, 0, N, golden[name], 1)
             case["calls"][lang] = min(65536, (10_000_000 + cpu - 1) // cpu)
     for r in range(ROUNDS):
@@ -124,7 +139,8 @@ def measure(workers, golden):
             name = ROWS[idx]
             case = cases[name]
             order = orders[(7 * r + idx) % ROUNDS]
-            order = ("php",) + order if (r + idx) % 2 else order + ("php",)
+            if "php" in workers:
+                order = ("php",) + order if (r + idx) % 2 else order + ("php",)
             sample = {"round": r, "order": order, "cpu_ns": {}, "wall_ns": {}}
             for lang in order:
                 cpu, wall = request(workers[lang], name, lang, 0, N, golden[name], case["calls"][lang])
@@ -133,16 +149,17 @@ def measure(workers, golden):
     return cases
 
 
-def summarize(cases):
-    print("Median CPU ms per call (PHP process CPU, others thread CPU). Verdicts for Vela.")
-    print(f"{'Row':<17}" + "".join(f"{k:>10}" for k in ALL) + "   vs Blood       vs Rust")
+def summarize(cases, langs=ALL):
+    clocks = "PHP process CPU, others thread CPU" if "php" in langs else "thread CPU"
+    print(f"Median CPU ms per call ({clocks}). Verdicts for Vela.")
+    print(f"{'Row':<17}" + "".join(f"{k:>10}" for k in langs) + "   vs Blood       vs Rust")
     for name, case in cases.items():
         for clock in ("cpu_ns", "wall_ns"):
-            times = {k: [s[clock][k] / case["calls"][k] for s in case["samples"]] for k in ALL}
-            case[clock] = {k: stats(times[k]) for k in ALL}
+            times = {k: [s[clock][k] / case["calls"][k] for s in case["samples"]] for k in langs}
+            case[clock] = {k: stats(times[k]) for k in langs}
             if clock == "cpu_ns":
                 case["vs"] = {k: compare(times["vela"], times[k], ALPHA) for k in LANGS[1:]}
-        print(f"{name:<17}" + "".join(f"{case['cpu_ns'][k]['median'] / 1e6:10.3f}" for k in ALL)
+        print(f"{name:<17}" + "".join(f"{case['cpu_ns'][k]['median'] / 1e6:10.3f}" for k in langs)
               + "   " + "".join(f"{v['verdict']:<15}" for v in case["vs"].values()))
     return all(v["verdict"] == "win" for case in cases.values() for v in case["vs"].values())
 
@@ -150,10 +167,12 @@ def summarize(cases):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", type=Path, help="write a new report")
+    parser.add_argument("--native-only", action="store_true", help="run Vela, Blood, Rust and C without PHP")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="only check correctness, with no timing")
     mode.add_argument("--strict", action="store_true", help="exit 2 unless all six comparisons win")
     args = parser.parse_args()
+    langs = NATIVE if args.native_only else ALL
     if args.json and args.json.exists():
         parser.error("Use a new report path to preserve prior results")
     os.environ["PATH"] += os.pathsep + os.pathsep.join([
@@ -164,25 +183,27 @@ def main():
     scratch.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=scratch, prefix="bvr-") as directory:
         tmp = Path(directory)
-        env = build(tmp)
+        env = build(tmp, args.native_only)
         path = tmp / "words.bin"
         tests = fixtures(path)
         golden = tests[-1][2]
         pipes = dict(stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-        with subprocess.Popen([tmp / "native", path], **pipes) as native, \
-             subprocess.Popen([*PHP, HERE / "kernels.php", path], **pipes) as php:
-            workers = {k: php if k == "php" else native for k in ALL}
+        with ExitStack() as stack:
+            native = stack.enter_context(subprocess.Popen([tmp / "native", path], **pipes))
+            workers = dict.fromkeys(NATIVE, native)
+            if "php" in langs:
+                workers["php"] = stack.enter_context(subprocess.Popen([*PHP, HERE / "kernels.php", path], **pipes))
             for offset, n, answers in tests:
                 for name in ROWS:
-                    for lang in ALL:
+                    for lang in langs:
                         request(workers[lang], name, lang, offset, n, answers[name])
-            print(f"All {len(tests) * len(ROWS)} cases matched in all five languages, including BVR checksums.", flush=True)
+            print(f"All {len(tests) * len(ROWS)} cases matched in all {len(langs)} languages, including BVR checksums.", flush=True)
             cases = {} if args.check else measure(workers, golden)
-            for worker in (native, php):
+            for worker in dict.fromkeys(workers.values()):
                 worker.stdin.close()
                 if worker.wait():
                     raise ValueError(f"Worker failed: {worker.args[0]}")
-    passed = None if args.check else summarize(cases)
+    passed = None if args.check else summarize(cases, langs)
     if not args.check:
         print("Strict performance gate", "PASS" if passed else "FAIL")
     if args.json:
@@ -193,6 +214,8 @@ def main():
             "clocks": {"native": "thread CPU", "php": "process CPU via getrusage"},
             "minimum_fraction": MARGIN, "per_comparison_alpha": ALPHA, "strict_pass": passed, "cases": cases,
         }
+        if args.native_only:
+            del report["clocks"]["php"]
         with args.json.open("x") as fd:
             json.dump(report, fd, indent=2)
             fd.write("\n")
