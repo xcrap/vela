@@ -4,16 +4,52 @@ from pathlib import Path
 import unittest
 
 from audit import replay_web_versions
-from check_stage import paired, replay_compiler
+from check_stage import paired, replay_compiler, replay_compiler_runs
 
 SNAPSHOT = Path(__file__).parent / "results/v0.6-compiler"
 
 
-def load(name):
-    return json.loads((SNAPSHOT / (name + ".json")).read_bytes())
+def load(name, folder=SNAPSHOT, stage="stage1"):
+    # Relabel only the driver keys and order entries in memory. All historical
+    # inputs, outputs and measurements stay unchanged.
+    text = (folder / (name + ".json")).read_text()
+    return json.loads(text.replace('"stage1"', f'"{stage}"'))
 
 
 class Stage(unittest.TestCase):
+    def test_stage2_and_invalid_drivers(self):
+        programs = load("programs")
+        data = load("compiler", stage="stage2")
+        replay_compiler(data, programs)
+        for stage in ("stage3", "current"):
+            with self.subTest(stage=stage), self.assertRaises(ValueError):
+                replay_compiler(load("compiler", stage=stage), programs)
+        data["driver_sha256"]["stage1"] = "0" * 64
+        with self.assertRaises(ValueError):
+            replay_compiler(data, programs)
+
+    def test_stage2_sample_identity(self):
+        data = load("compiler", stage="stage2")
+        sample = data["cases"][0]["samples"][0]
+        sample["results"]["stage1"] = sample["results"].pop("stage2")
+        with self.assertRaisesRegex(ValueError, "compiler sample"):
+            replay_compiler(data, load("programs"))
+
+    def test_stage2_rebuilds(self):
+        folder = SNAPSHOT.with_name("v0.6-native")
+        reports = {key: load(key, folder, "stage2")
+                   for key in ("compiler", "previous", "previous-repeat", "programs")}
+
+        replay_compiler_runs(reports.__getitem__)
+        for key in ("previous", "previous-repeat"):
+            reports[key] = load(key, folder)
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "compiler stage"):
+                replay_compiler_runs(reports.__getitem__)
+            reports[key] = load(key, folder, "stage2")
+        reports["previous-repeat"]["driver_sha256"]["stage2"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "same rebuilt"):
+            replay_compiler_runs(reports.__getitem__)
+
     def test_build_identity(self):
         data = load("compiler")
         programs = load("programs")
