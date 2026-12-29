@@ -23,7 +23,6 @@ impl Ctx<'_> {
         let ptr = self.native("vx_rows_new", vec![n]);
         self.vars
             .insert(name.to_owned(), Binding::Rows(ty, ptr, true));
-        self.owners.insert(name.to_owned());
         self.drops.push(DropAction::Rows(ptr));
         Ok(())
     }

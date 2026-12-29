@@ -2,7 +2,7 @@ use super::*;
 
 #[cfg(vela_bootstrap)]
 #[path = "ownership_stage.rs"]
-mod stage;
+pub(super) mod stage;
 
 // Structs are consecutive virtual registers. Passing a value copies its
 // fields, so no reference into the callee's stack can escape on return.
@@ -65,36 +65,44 @@ impl Ctx<'_> {
     pub(super) fn cleanup(&mut self, mark: usize) {
         self.cleanup_except(mark, None)
     }
+    #[cfg(not(vela_bootstrap))]
     pub(super) fn cleanup_except(&mut self, mark: usize, transfer: Option<Val>) {
         for i in (mark..self.drops.len()).rev() {
-            match self.drops[i] {
-                DropAction::Rows(ptr) => {
-                    self.code.push(Call(None, "vx_rows_free".into(), vec![ptr]))
-                }
-                DropAction::Strings(ptr) => {
-                    self.code.push(Call(None, "vx_strings_free".into(), vec![ptr]))
-                }
-                DropAction::Vector(ptr, stride) => {
-                    self.code.push(Call(None, "vx_vector_drop".into(), vec![ptr, Imm(stride)]))
-                }
-                DropAction::Reactor(ptr) => {
-                    self.code.push(Call(None, "vx_net_reactor_free".into(), vec![ptr]))
-                }
-                DropAction::Socket(ptr) => {
-                    self.code.push(Call(None, "vx_net_free".into(), vec![ptr]))
-                }
-                DropAction::WordMap(ptr) => {
-                    self.code.push(Call(None, "vx_word_free".into(), vec![ptr]))
-                }
-                DropAction::Dict(ptr) => {
-                    self.code.push(Call(None, "vx_dict_free".into(), vec![ptr]))
-                }
-                DropAction::Free(ptr) if transfer == Some(ptr) => {}
-                DropAction::Free(ptr) => self.code.push(Call(None, "free".into(), vec![ptr])),
-                DropAction::Release(ptr) => self.release(ptr),
+            let drop = self.drops[i];
+            if !matches!(drop, DropAction::Free(ptr) if transfer == Some(ptr)) {
+                self.emit_drop(drop);
             }
         }
     }
+
+    fn emit_drop(&mut self, drop: DropAction) {
+        match drop {
+            DropAction::Rows(ptr) => {
+                self.code.push(Call(None, "vx_rows_free".into(), vec![ptr]))
+            }
+            DropAction::Strings(ptr) => {
+                self.code.push(Call(None, "vx_strings_free".into(), vec![ptr]))
+            }
+            DropAction::Vector(ptr, stride) => {
+                self.code.push(Call(None, "vx_vector_drop".into(), vec![ptr, Imm(stride)]))
+            }
+            DropAction::Reactor(ptr) => {
+                self.code.push(Call(None, "vx_net_reactor_free".into(), vec![ptr]))
+            }
+            DropAction::Socket(ptr) => {
+                self.code.push(Call(None, "vx_net_free".into(), vec![ptr]))
+            }
+            DropAction::WordMap(ptr) => {
+                self.code.push(Call(None, "vx_word_free".into(), vec![ptr]))
+            }
+            DropAction::Dict(ptr) => {
+                self.code.push(Call(None, "vx_dict_free".into(), vec![ptr]))
+            }
+            DropAction::Free(ptr) => self.code.push(Call(None, "free".into(), vec![ptr])),
+            DropAction::Release(ptr) => self.release(ptr),
+        }
+    }
+
     pub(super) fn bind_value(&mut self, ty: &Ty, dst: R, v: Val, new: bool, fresh: R) {
         if !matches!(ty, Ty::Struct(_) | Ty::Result | Ty::Checked(_) | Ty::Str | Ty::Blob) {
             self.assign(dst, v, fresh);

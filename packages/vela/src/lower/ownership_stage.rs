@@ -11,9 +11,98 @@ extern "C" {
         plan: *mut u8,
         capacity: usize,
     ) -> usize;
+    #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_can_move")]
+    fn vela_can_move(kind: u64, writable: u64, declared: usize, depth: usize) -> u64;
+    #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_iteration")]
+    fn vela_iteration(kind: u64, writable: u64, write: u64) -> u64;
+    #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_cleanup")]
+    fn vela_cleanup(
+        handles: *const u64,
+        len: usize,
+        boundary: usize,
+        transfer: u64,
+        plan: *mut u8,
+        capacity: usize,
+    ) -> usize;
+}
+
+// Encode the present binding, including any active loan. Elements,
+// ordinary scalars and unavailable names are never transferable.
+fn facts(binding: &Binding) -> (u64, u64) {
+    use Binding::*;
+    let (kind, writable) = match *binding {
+        Buffer(.., w) => (b'B', w),
+        Vector(Ty::StringVector, _, w) => (b'S', w),
+        Vector(.., w) => (b'V', w),
+        Rows(.., w) => (b'R', w),
+        Dict(_, w) => (b'D', w),
+        WordMap(_, w) => (b'H', w),
+        Socket(_, w) => (b'N', w),
+        Reactor(_, w) => (b'A', w),
+        Scalar(Ty::Str | Ty::Blob, ..) => (b'T', false),
+        Scalar(..) | Element(..) | Moved | Loaned | Unknown => (b'?', false),
+    };
+    (kind.into(), writable.into())
+}
+
+pub(in super::super) fn can_move(binding: &Binding, declared: usize, depth: usize) -> bool {
+    let (kind, writable) = facts(binding);
+    // The classification functions take scalar words only.
+    unsafe { vela_can_move(kind, writable, declared, depth) == 1 }
+}
+
+pub(in super::super) fn iteration(binding: &Binding, write: bool) -> u8 {
+    let (kind, writable) = facts(binding);
+    let code = unsafe { vela_iteration(kind, writable, write.into()) };
+    u8::try_from(code).expect("invalid Vela iteration decision")
 }
 
 impl Ctx<'_> {
+    pub(in super::super) fn cleanup_except(&mut self, mark: usize, transfer: Option<Val>) {
+        // Work backwards in small stack windows, even for thousands of
+        // live bindings. A heap buffer always lives in a register.
+        const WIDTH: usize = 32;
+        let transfer = match transfer {
+            None => 0,
+            Some(Reg(r)) => r as u64 + 1,
+            Some(Imm(_)) => unreachable!("heap return without a register"),
+        };
+        let mut handles = [0u64; WIDTH];
+        let mut plan = [0u8; WIDTH];
+        let mut end = self.drops.len();
+        while end > mark {
+            let start = end.saturating_sub(WIDTH);
+            let boundary = mark.saturating_sub(start);
+            let len = end - start;
+            if transfer != 0 {
+                for (i, drop) in self.drops[start..end].iter().enumerate().skip(boundary) {
+                    handles[i] = match drop {
+                        DropAction::Free(Reg(r)) => *r as u64 + 1,
+                        _ => 0,
+                    };
+                }
+            }
+            // Vela borrows two disjoint stack slices for this call only.
+            let used = unsafe {
+                vela_cleanup(
+                    handles.as_ptr(),
+                    len,
+                    boundary,
+                    transfer,
+                    plan.as_mut_ptr(),
+                    plan.len(),
+                )
+            };
+            assert!(used <= len - boundary, "invalid Vela cleanup length");
+            for &slot in &plan[..used] {
+                let i = usize::from(slot);
+                assert!((boundary..len).contains(&i), "invalid Vela cleanup index");
+                self.emit_drop(self.drops[start + i]);
+            }
+            end = start;
+        }
+    }
+
     pub(in super::super) fn keep(&mut self, v: Val) {
         self.plan_ownership(std::iter::once((v, true)), 0, b'K');
     }

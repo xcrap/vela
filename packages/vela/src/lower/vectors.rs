@@ -88,7 +88,6 @@ impl Ctx<'_> {
         }
         self.vars
             .insert(name.to_owned(), Binding::Vector(ty, ptr, true));
-        self.owners.insert(name.to_owned());
         self.drops.push(drop);
         Ok(())
     }

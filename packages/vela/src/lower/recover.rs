@@ -379,7 +379,7 @@ impl Ctx<'_> {
                     continue;
                 }
             }
-            let (vars, owners) = (self.vars.mark(), self.owners.mark());
+            let vars = self.vars.mark();
             let (code, drops) = (self.code.len(), self.drops.len());
             match self.stmt(stmt) {
                 Ok(returns) => {
@@ -390,7 +390,6 @@ impl Ctx<'_> {
                     let more = self.other_cases(&e, s);
                     let rest = after.split_first().map(|(next, _)| next).zip(end);
                     self.vars.undo(vars);
-                    self.owners.undo(owners);
                     self.code.truncate(code);
                     self.drops.truncate(drops);
                     self.temps.clear();
@@ -649,7 +648,7 @@ impl Ctx<'_> {
             "buffer_copy" => {
                 let S::Assign(_, value) = s else { return Advice::default() };
                 if let E::Var(source) = value.node() {
-                    if value.pos() == e.pos && self.owners.contains(source) {
+                    if value.pos() == e.pos && self.vars.can_move(source) {
                         if !state.mentions(rest, source) {
                             return insert(e.pos, "move ");
                         }

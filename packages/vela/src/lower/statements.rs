@@ -60,7 +60,6 @@ impl Ctx<'_> {
         } else if n > 0 {
             self.code.push(Zero(base, n))
         }
-        self.owners.insert(name.to_string());
         self.vars.insert(
             name.to_string(),
             Binding::Buffer(Ty::Bytes, base, Imm(n as u64), true),
@@ -89,7 +88,7 @@ impl Ctx<'_> {
                 if self.vars.contains_key(target) {
                     return err(p, "buffer_rebind", "use a fresh name for the new owner");
                 }
-                if !self.owners.remove(source) {
+                if !self.vars.can_move(source) {
                     return err(
                         p,
                         "move_scope",
@@ -98,7 +97,6 @@ impl Ctx<'_> {
                 }
                 self.vars.insert(source.to_string(), Moved);
                 self.vars.insert(target.to_string(), owner);
-                self.owners.insert(target.to_string());
             }
             S::Assign(name, e) => {
                 let node = e.node();
@@ -123,7 +121,6 @@ impl Ctx<'_> {
                             self.vars.insert(name.to_string(), Reactor(ptr, true));
                             self.drops.push(DropAction::Reactor(ptr));
                         }
-                        self.owners.insert(name.to_string());
                         return Ok(false);
                     }
                     if matches!(f, "vectors" | "byteVectors") {
@@ -162,7 +159,6 @@ impl Ctx<'_> {
                             self.vars.insert(name.to_string(), Dict(ptr, true));
                             self.drops.push(DropAction::Dict(ptr));
                         }
-                        self.owners.insert(name.to_string());
                         return Ok(false);
                     }
                     if self.produces_buffer(f) {
@@ -408,81 +404,7 @@ impl Ctx<'_> {
                 self.finish(0);
                 self.loop_body(p, name, start, stop, None, body)?;
             }
-            S::Each(name, write, source, body) => {
-                let original = self.lookup(p, source)?;
-                if let Vector(ty, ptr, writable) = original {
-                    if write && !writable {
-                        return err(p, "read_only", "vector mutation requires mut");
-                    }
-                    // No resizing through the original name while an element is live.
-                    let loan = if write {
-                        Loaned
-                    } else {
-                        Vector(ty.clone(), ptr, false)
-                    };
-                    let old = self.vars.insert(source.to_string(), loan).unwrap();
-                    let kind = if ty == Ty::StringVector {
-                        if write {
-                            return err(p, "read_only", "replace a string by index outside iteration");
-                        }
-                        Ty::Str
-                    } else if ty == Ty::Vector {
-                        Ty::Words
-                    } else {
-                        Ty::Bytes
-                    };
-                    let base = self.vector_slot(ptr, 0);
-                    let len = self.vector_slot(ptr, 1);
-                    self.loop_body(p, name, Imm(0), len, Some((kind, base, write)), body)?;
-                    self.vars.insert(source.to_string(), old);
-                    return Ok(false);
-                }
-                let immutable = matches!(original, Scalar(Ty::Str | Ty::Blob, ..));
-                let kind = if let Buffer(ty @ (Ty::Words | Ty::Floats), ..) = &original {
-                    ty.clone()
-                } else {
-                    Ty::Bytes
-                };
-                if immutable && write {
-                    return err(p, "read_only", "strings and Blobs are immutable");
-                }
-                let (base, len) = self.read_bytes(p, source)?;
-                if write {
-                    self.buffer(p, source, true)?;
-                }
-                if immutable {
-                    let old = self
-                        .vars
-                        .insert(
-                            source.to_string(),
-                            Scalar(
-                                if matches!(original, Scalar(Ty::Blob, ..)) { Ty::Blob } else { Ty::Str },
-                                match base {
-                                    Reg(r) => r,
-                                    _ => unreachable!(),
-                                },
-                                false,
-                            ),
-                        )
-                        .unwrap();
-                    self.loop_body(p, name, Imm(0), len, Some((Ty::Bytes, base, false)), body)?;
-                    self.vars.insert(source.to_string(), old);
-                    return Ok(false);
-                }
-                let old = self
-                    .vars
-                    .insert(
-                        source.to_string(),
-                        if write {
-                            Loaned
-                        } else {
-                            Buffer(kind.clone(), base, len, false)
-                        },
-                    )
-                    .unwrap();
-                self.loop_body(p, name, Imm(0), len, Some((kind, base, write)), body)?;
-                self.vars.insert(source.to_string(), old);
-            }
+            S::Each(name, write, source, body) => self.each(p, name, write, source, body)?,
         }
         Ok(false)
     }

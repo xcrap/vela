@@ -28,6 +28,7 @@ mod results;
 mod statements;
 mod vectors;
 mod lists;
+mod loans;
 mod network;
 mod typed_jobs;
 mod rows;
@@ -106,7 +107,7 @@ enum Binding {
     Unknown,
 }
 mod scope;
-use scope::{Owners, Scope};
+use scope::Scope;
 
 fn expect(p: Pos, want: Ty, got: Ty) -> Res<()> {
     if want == got {
@@ -376,7 +377,6 @@ struct Ctx<'a> {
     vars: Scope,
     #[cfg(vela_bootstrap)]
     walk: expr_walk::Walk,
-    owners: Owners,
     static_lengths: HashMap<R, (R, u64)>,
     regs: usize,
     labels: usize,
@@ -405,7 +405,6 @@ impl<'a> Ctx<'a> {
             vars: Scope::default(),
             #[cfg(vela_bootstrap)]
             walk: Default::default(),
-            owners: Owners::default(),
             static_lengths: HashMap::new(),
             regs: 0,
             labels: 0,
@@ -540,9 +539,6 @@ impl<'a> Ctx<'a> {
             return Ok(false);
         }
         let outer = self.vars.enter();
-        // Keep ownership transfers local to the declaring block. This lets
-        // nested control flow borrow an outer buffer without consuming it.
-        let owners = self.owners.enter();
         let mark = self.drops.len();
         let mut done = self.salvage(stmts);
         // Recovery has checked them all, one at a time.
@@ -565,7 +561,6 @@ impl<'a> Ctx<'a> {
         }
         self.drops.truncate(mark);
         self.vars.leave(outer);
-        self.owners = owners;
         Ok(done)
     }
     fn guard(&mut self, p: Pos, op: Op, a: Val, b: Val, why: &'static str) -> Res<()> {

@@ -46,3 +46,53 @@ fn vela_ownership(fields: u8[], mode: u64, mut plan: u8[]) -> u64 {
     }
     return at
 }
+
+// A function argument lives at depth zero, even when borrowed with mut.
+// Only the declaring block can transfer writable resources. R is a row
+// table, D a dict, H a word map, N a socket and A a reactor.
+// An outer owner therefore survives every arm and every iteration.
+fn vela_can_move(kind: u64, writable: bool, declared: u64, depth: u64) -> bool {
+    if !writable || declared == 0 || declared != depth { return false }
+    return kind == 'B' || kind == 'V' || kind == 'S' || kind == 'R' ||
+        kind == 'D' || kind == 'H' || kind == 'N' || kind == 'A'
+}
+
+// B is a fixed buffer, V a numeric vector, S a string vector and T text
+// or Blob. Return a shared or exclusive loan, or the first rejected rule.
+fn vela_iteration(kind: u64, writable: bool, write: bool) -> u64 {
+    if kind == 'T' {
+        if write { return 't' }
+        return 'S'
+    }
+    if kind == 'B' {
+        if write && !writable { return 'b' }
+    } else if kind == 'V' || kind == 'S' {
+        if write && !writable { return 'v' }
+        if write && kind == 'S' { return 's' }
+    } else {
+        return 'x'
+    }
+    if write { return 'X' }
+    return 'S'
+}
+
+// Each window of the cleanup stack holds at most 256 entries. A heap
+// buffer has a nonzero register ID. All other entries use zero and must
+// always run. Return the indices to release on this edge, newest first.
+// A return transfers only its own buffer, leaving the stack intact for
+// other branches. Entries before the boundary outlive this scope.
+fn vela_cleanup(handles: u64[], boundary: u64, transfer: u64, mut plan: u8[]) -> u64 {
+    if handles.len > 256 || boundary > handles.len || plan.len < handles.len - boundary {
+        return ~0
+    }
+    used = 0
+    i = handles.len
+    while i > boundary {
+        i = i - 1
+        if transfer == 0 || handles[i] != transfer {
+            plan[used] = i
+            used = used + 1
+        }
+    }
+    return used
+}

@@ -3,7 +3,7 @@
 // only its binding and is restored by the loop before leaving the block.
 #[cfg(vela_bootstrap)]
 use super::expr_stage::Names;
-use super::{Binding, HashMap, HashSet};
+use super::{loans, Binding, HashMap};
 use std::collections::hash_map::Entry;
 
 #[derive(Default)]
@@ -57,6 +57,14 @@ impl Scope {
         self.slots.get(name).map(|(_, binding)| binding)
     }
 
+    // The slot already records the declaring block and current loan.
+    // Undoing a statement restores both without a second owner table.
+    pub(super) fn can_move(&self, name: &str) -> bool {
+        self.slots.get(name).is_some_and(|(level, binding)| {
+            loans::can_move(binding, *level, self.depth)
+        })
+    }
+
     pub(super) fn bindings(&self) -> impl Iterator<Item = (&str, &Binding)> {
         self.slots.iter().map(|(name, (_, binding))| (name.as_str(), binding))
     }
@@ -108,83 +116,41 @@ impl Scope {
     }
 }
 
-// Buffers that the current block owns and may transfer.
-#[derive(Default)]
-pub(super) struct Owners {
-    names: HashSet<String>,
-    log: Option<Vec<(String, bool)>>,
-}
-
-impl Owners {
-    // A nested block starts with none of them.
-    pub(super) fn enter(&mut self) -> Self {
-        let log = self.log.as_ref().map(|_| Vec::new());
-        std::mem::replace(self, Self { names: HashSet::new(), log })
-    }
-
-    pub(super) fn contains(&self, name: &str) -> bool {
-        self.names.contains(name)
-    }
-
-    pub(super) fn insert(&mut self, name: String) {
-        if let Some(log) = &mut self.log {
-            log.push((name.clone(), self.names.contains(&name)));
-        }
-        self.names.insert(name);
-    }
-
-    pub(super) fn remove(&mut self, name: &str) -> bool {
-        let owned = self.names.remove(name);
-        if let Some(log) = self.log.as_mut().filter(|_| owned) {
-            log.push((name.into(), true));
-        }
-        owned
-    }
-
-    pub(super) fn mark(&mut self) -> usize {
-        self.log.get_or_insert_default().len()
-    }
-
-    pub(super) fn undo(&mut self, len: usize) {
-        for (name, owned) in self.log.iter_mut().flat_map(|log| log.drain(len..).rev()) {
-            if owned {
-                self.names.insert(name);
-            } else {
-                self.names.remove(&name);
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::{Reg, Ty};
 
     #[test]
     fn a_failed_statement_leaves_no_trace() {
-        let (mut vars, mut owners) = (Scope::default(), Owners::default());
-        vars.insert("a".into(), Binding::Unknown);
-        owners.insert("a".into());
-        let (names, owned) = (vars.mark(), owners.mark());
-        assert!(owners.remove("a"));
+        let mut vars = Scope::default();
+        let data = Binding::Buffer(Ty::Bytes, Reg(0), Reg(1), true);
+        vars.insert("arg".into(), data.clone());
+        assert!(!vars.can_move("arg"));
+        let outer = vars.enter();
+        vars.insert("a".into(), data.clone());
+        assert!(vars.can_move("a") && !vars.can_move("arg"));
+        let names = vars.mark();
         vars.insert("a".into(), Binding::Moved);
-        vars.insert("b".into(), Binding::Unknown);
-        owners.insert("b".into());
+        vars.insert("b".into(), data);
+        assert!(vars.can_move("b") && !vars.can_move("a"));
         // The error leaves two blocks open, after one that ended.
         for name in ["c", "d"] {
             let outer = vars.enter();
+            assert!(!vars.can_move("b"));
             vars.insert(name.into(), Binding::Unknown);
             if name == "c" {
                 vars.leave(outer);
+                assert!(vars.can_move("b"));
             }
         }
         vars.enter();
         vars.insert("e".into(), Binding::Unknown);
         vars.remove("e");
         vars.undo(names);
-        owners.undo(owned);
-        assert!(matches!(vars.get("a"), Some(Binding::Unknown)));
-        assert_eq!((vars.names().count(), vars.depth), (1, 0));
-        assert!(owners.contains("a") && !owners.contains("b"));
+        assert_eq!((vars.names().count(), vars.depth), (2, 1));
+        assert!(vars.can_move("a") && !vars.contains_key("b"));
+        vars.leave(outer);
+        assert!(!vars.can_move("a") && !vars.can_move("arg"));
     }
 }

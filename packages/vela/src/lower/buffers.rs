@@ -126,7 +126,6 @@ impl Ctx<'_> {
         }
         self.vars
             .insert(dst.into(), Binding::Buffer(ty, base, len, true));
-        self.owners.insert(dst.into());
         self.drops.push(DropAction::Free(base));
         Ok(())
     }
