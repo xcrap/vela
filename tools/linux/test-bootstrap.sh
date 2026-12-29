@@ -32,7 +32,7 @@ python3 -B "$bootstrap/core/test.py"
 VELA_COMPARE_SEED="$root/.build/vela-linux" python3 -B "$bootstrap/core/modules_test.py"
 VELA_COMPARE_SEED="$root/.build/vela-linux" python3 -B "$bootstrap/core/project_test.py"
 python3 -B "$bootstrap/core/protocol_test.py"
-for suite in decimal lowering values arena files linux services bundle selfhost; do
+for suite in decimal lowering values arena files linux services bundle diagnostic symbols selfhost; do
     python3 -B "$bootstrap/core/${suite}_test.py"
 done
 echo "Linux ARM64 bootstrap checks passed"

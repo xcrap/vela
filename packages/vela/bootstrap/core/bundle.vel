@@ -1,3 +1,6 @@
+import diagnostic
+import symbols
+
 // Bundle a Vela project with the same standard packages as the host
 // compiler. Read siblings and project packages, or use a closed explicit list.
 // Keep every user declaration and only reachable standard declarations.
@@ -213,14 +216,18 @@ fn package(root: string, module: string, mut files: stringVector, mut modules: s
 
 // Only ENOENT on the sibling permits a project package search. Keep
 // explicit input lists closed and never search relative to the importer.
-fn projectSource(path: string, module: string) -> string {
+fn projectSource(path: string, module: string, mut origins: stringVector) -> string {
     sibling = readFile(path)
-    if sibling.ok { return sibling.value }
+    if sibling.ok {
+        push(mut origins, path)
+        return sibling.value
+    }
     if sibling.error != path + ": No such file or directory" { fail("cannot read " + path) }
     dir = part(path, 0, filenameStart(path))
     entry = dir + "packages/" + module + "/" + module + ".vel"
     packaged = readFile(entry)
     if !packaged.ok { fail("cannot load module " + module + " from " + path + " or " + entry) }
+    push(mut origins, entry)
     return packaged.value
 }
 
@@ -374,7 +381,12 @@ fn define(module: string, key: string, kind: u64, mut meta: u64[], mut index: di
         fail("reserved identifier " + key)
     }
     alias = ""
-    if kind == 'x' { out = "linuxsys_" + key }
+    if kind == 'x' {
+        out = "linuxsys_" + key
+        // Diagnostic mode can check references to rejected externs. They
+        // must never name an eligible kernel adapter, even by collision.
+        if userModule(module) { out = "unavailable_extern_" + out }
+    }
     if module == "~managed" { alias = managedName(key) }
     if module == "~services" && key == "clockMilliseconds" { alias = "net.now" }
     if module == "~sockets" { alias = socketAlias(key) }
@@ -446,14 +458,15 @@ fn catalog(s: string, file: u64, owner: u64, hosted: bool, mut modules: stringVe
         else if head == "enum" { kind = 'e' }
         else if head == "extern" {
             if (module != "linuxsys" && module != "~services" && module != "~sockets" &&
-                module != "~reactor" && module != "~jobs") ||
+                module != "~reactor" && module != "~jobs" &&
+                !(meta[8] != 0 && userModule(module))) ||
                identifier(s, begin) != "fn" { fail("unsupported external declaration") }
             kind = 'x'
             begin = skip(s, begin + 2)
         } else if head != "fn" { fail("unsupported declaration " + head) }
         key = identifier(s, begin)
         end = declarationEnd(s, begin + key.len, kind)
-        if kind == 'x' && !adapter(module, key) {
+        if kind == 'x' && !userModule(module) && !adapter(module, key) {
             if module == "~services" || module == "~jobs" || key.len < 3 || key[0] != 'o' || key[1] != 's' {
                 fail("unsupported external declaration")
             }
@@ -640,7 +653,7 @@ fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[]
         }
         if !letter(s[start]) { continue }
         if start == meta[id+8] {
-            if owner != "" { edit(span, id, mut meta, mut edits) }
+            if owner != "" || meta[id+3] == 'x' { edit(span, id, mut meta, mut edits) }
             continue
         }
         if start < meta[id+8] || mark(s, spans[i-2]) == '.' { continue }
@@ -767,6 +780,8 @@ fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[]
         if target != 0 {
             enqueue(target, mut meta)
             edit(span, target, mut meta, mut edits)
+        } else if meta[7] != 0 && following == '(' && languageBuiltin(key) {
+            edit(span, 0, mut meta, mut edits)
         } else if hasKey(index, "=" + key) {
             fail("unqualified reference crosses a module boundary " + key)
         }
@@ -774,7 +789,7 @@ fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[]
     meta[id+7] = meta[1]
 }
 
-fn emit(id: u64, s: string, names: stringVector, meta: u64[], edits: u64[]) {
+fn emit(id: u64, s: string, names: stringVector, mut meta: u64[], edits: u64[]) {
     pos = meta[id+1]
     stop = meta[id+2]
     j = meta[id+6]
@@ -782,12 +797,25 @@ fn emit(id: u64, s: string, names: stringVector, meta: u64[], edits: u64[]) {
         end = lineEnd(s, pos)
         if end > stop { end = stop }
         line = ""
+        first = j
+        start = pos
         while j < meta[id+7] && (edits[j] >> 32) < end {
             line = line + part(s, pos, edits[j] >> 32) + names[edits[j+1] / 10]
             pos = edits[j] & 0xffffffff
             j = j + 2
         }
-        print(line + part(s, pos, end))
+        line = line + part(s, pos, end)
+        // When looking up a compiler error replay the same deterministic
+        // emission order. Only the matching line needs its edits reversed.
+        if meta[2] == 0 { print(line) }
+        else {
+            offset = meta[2] - 1 - meta[3]
+            if offset <= line.len {
+                meta[4] = meta[id] + 1
+                meta[5] = diagnostic.original(start, offset, names, edits, first, j)
+            }
+            meta[3] = meta[3] + line.len + 1
+        }
         pos = end + 1
         if end < stop && s[end] == 13 && pos < stop && s[pos] == 10 { pos = pos + 1 }
     }
@@ -809,15 +837,24 @@ fn emitStatic(id: u64, depth: u64, inputs: stringVector, names: stringVector, mu
         i = i + 2
     }
     source = inputs[meta[id]]
-    emit(id, source, names, meta, edits)
+    emit(id, source, names, mut meta, edits)
     meta[id+5] = 3
 }
 
 fn main() {
-    inspect = arg(1) == "--inspect"
+    mode = arg(1)
+    if mode == "--problem" {
+        error = readFile(arg(3))?
+        diagnostic.report(arg(2), "", 0, error)
+        return
+    }
+    mapping = mode == "--map" || mode == "--symbol"
+    checking = mode == "--inspect-json" || mode == "--diagnose"
+    inspect = mode == "--inspect" || checking || mapping
     hosted = arg(1) == "--hosted" || inspect
     entryArg = 2
     if hosted { entryArg = 3 }
+    if mode == "--diagnose" || mode == "--symbol" { entryArg = 4 }
     root = arg(entryArg - 1)
     if root.len == 0 || root[0] != '/' || arg(entryArg) == "" {
         fail("usage: vela-bundle [--hosted] ROOT ENTRY.vel [SIBLING.vel ...]")
@@ -825,7 +862,7 @@ fn main() {
     index = dict()
     index["/"] = entryArg
     argn = entryArg + 1
-    while arg(argn) != "" {
+    while !mapping && arg(argn) != "" {
         key = moduleName(arg(argn))
         if standard(key) || reserved(key) || hasKey(index, "/" + key) { fail("duplicate or reserved module " + key) }
         index["/" + key] = argn
@@ -842,18 +879,32 @@ fn main() {
     push(mut names, "")
     files = stringVector()
     inputs = stringVector()
+    origins = stringVector()
     meta = array(66000)
+    problem = ""
+    if mode == "--diagnose" {
+        problem = readFile(arg(2))?
+        meta[2] = diagnostic.offset(problem)
+        if meta[2] == 0 {
+            diagnostic.report(arg(entryArg), "", 0, problem)
+            return
+        }
+    }
+    if mapping { meta[7] = 1 }
+    if checking { meta[8] = 1 }
     owner = 0
     while owner < modules.len {
         module = modules[owner]
         start = files.len
+        if mapping { index["%" + module] = start }
         package(root, module, mut files, mut modules, mut index)
         for i in start..files.len {
             file = files[i]
             value = ""
             if userModule(module) && !hasKey(index, "/" + module) {
-                value = projectSource(file, module)
+                value = projectSource(file, module, mut origins)
             } else {
+                push(mut origins, file)
                 value = readFile(file)?
             }
             if module == "json" && i == start + 1 { value = value + jsonBridge() }
@@ -903,7 +954,7 @@ fn main() {
     // Prune only the package sources and compiler-supplied primitives.
     for i in 1..names.len {
         id = i * 10
-        if meta[id+3] != 'b' && userModule(modules[meta[id+4]]) { enqueue(id, mut meta) }
+        if meta[id+3] != 'b' && (mapping || userModule(modules[meta[id+4]])) { enqueue(id, mut meta) }
     }
     if hosted {
         enqueue(index["~format.floatText"], mut meta)
@@ -919,6 +970,13 @@ fn main() {
         visit(id, source, modules, index, mut meta, mut edits, mut spans)
         head = head + 1
     }
+    if mapping {
+        imports = httpImports()
+        meta[2] = 1
+        for c in imports { if c == 32 { meta[2] = meta[2] + 1 } }
+        if !symbols.report(origins, inputs, modules, names, meta, edits, index) { fail("unknown symbol") }
+        return
+    }
     for pass in 0..3 {
         for i in 1..names.len {
             id = i * 10
@@ -930,8 +988,15 @@ fn main() {
             if pass == 0 { emitStatic(id, 0, inputs, names, mut meta, edits) }
             else {
                 source = inputs[meta[id]]
-                emit(id, source, names, meta, edits)
+                emit(id, source, names, mut meta, edits)
             }
+        }
+    }
+    if mode == "--diagnose" {
+        if meta[4] == 0 { diagnostic.report(arg(entryArg), "", 0, problem) }
+        else {
+            file = meta[4] - 1
+            diagnostic.report(origins[file], inputs[file], meta[5], problem)
         }
     }
 }

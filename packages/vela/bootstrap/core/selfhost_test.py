@@ -1,5 +1,6 @@
 """Start without a cached build, reference driver, C/Rust sources or SDK."""
 from pathlib import Path
+import json
 import os
 import platform
 import shutil
@@ -44,7 +45,7 @@ class Standalone(unittest.TestCase):
         # driver, system assembler/linker, language runtimes and SDKs.
         for tool in ("sh", "cat", "chmod", "cmp", "cp", "dirname", "flock", "grep",
                      "head", "ln", "mkdir", "mktemp", "mv", "rm", "sha256sum",
-                     "touch", "uname"):
+                     "tail", "touch", "uname"):
             (tools / tool).symlink_to(Path(shutil.which(tool)).resolve())
         if EMULATE:
             (tools / "qemu-aarch64").symlink_to(Path(shutil.which("qemu-aarch64")).resolve())
@@ -248,10 +249,16 @@ class Standalone(unittest.TestCase):
             asm = run("asm", main, "--self-hosted").stdout
             self.assertIn(b"vc_main:", asm)
             self.assertIn(b"user_9600_helper_score", asm)
-            run("check", main, "--self-hosted", "--json", ok=False)
+            checked = json.loads(run("check", main, "--self-hosted", "--json").stdout)
+            self.assertTrue(checked["ok"])
+            self.assertGreater(checked["functions"], 1)
             env["VELA_DRIVER"] = "self-hosted"
             self.assertIn(b"OK", run("check", main).stdout)
-            for args in (("check", main, "--json"), ("map", main), ("build", main, "--native", "x.link")):
+            self.assertEqual(json.loads(run("check", main, "--json").stdout), checked)
+            hit = json.loads(run("map", main, "--symbol", "helper.score", "--limit", "60000", "--json").stdout)
+            self.assertEqual(hit["symbol"]["callers"], ["main"])
+            self.assertEqual(hit["impact"], ["main"])
+            for args in (("map", main), ("build", main, "--native", "x.link")):
                 self.assertIn(b"VELA_DRIVER=self-hosted", run(*args, ok=False).stderr)
             del env["VELA_DRIVER"]
             run("asm", main, "--self-hosted", "-o", exe, ok=False)
@@ -261,6 +268,15 @@ class Standalone(unittest.TestCase):
                 error = run(cmd, main, "--self-hosted", ok=False)
                 self.assertEqual(error.stdout, b"")
                 self.assertIn(b"use after move", error.stderr)
+            issue = json.loads(run("check", main, "--self-hosted", "--json", ok=False).stdout)
+            self.assertEqual(issue["code"], "use_after_move")
+            self.assertEqual(Path(issue["file"]), main)
+            self.assertEqual(issue["line"], 4)
+            marked = root / 'invalid "São".vel'
+            marked.write_text("import ghost\nfn main() {}")
+            issue = json.loads(run("check", marked, "--self-hosted", "--json", ok=False).stdout)
+            self.assertFalse(issue["ok"])
+            self.assertEqual(Path(issue["file"]), marked)
             main.write_bytes(valid)
             # Nothing should be published on failure, even with -o.
             alias = output / "alias"

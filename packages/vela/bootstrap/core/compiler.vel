@@ -26,8 +26,24 @@ import decimal
 // module and loop tables. Kind 14 is Blob, 15 a transient view and
 // 16 a byte vector. Results add 2^24 to their payload kind. Callback
 // signatures live above 230000, separate from record types.
-fn reject(p: u64[], why: string) {
+//
+// --inspect-json checks one combined source. The token cursor includes
+// its internal module name and separating newline. Report byte offsets
+// in the input itself for the loader to map back to source locations.
+fn rejectAt(p: u64[], offset: u64, code: string, why: string) {
+    if p[8179] != 0 {
+        first = p[p[14] + 1]
+        end = p[p[14] + 2] - 1
+        pos = offset
+        if pos < first { pos = first }
+        if pos > end { pos = end }
+        fail("issue " + text(pos - first) + " " + code + " " + why)
+    }
     fail("bootstrap byte " + text(p[0]) + " " + why)
+}
+
+fn reject(p: u64[], why: string) {
+    rejectAt(p, p[0], "check", why)
 }
 
 fn letter(c: u64) -> bool {
@@ -133,7 +149,10 @@ fn take(s: string, mut p: u64[], expected: string) -> bool {
 }
 
 fn need(s: string, mut p: u64[], expected: string) {
-    if !take(s, mut p, expected) { reject(p, "expected " + expected) }
+    if !take(s, mut p, expected) {
+        if expected == "mut" && p[8179] != 0 { rejectAt(p, p[0], "borrow_mode", "add mut before this argument") }
+        reject(p, "expected " + expected)
+    }
 }
 
 fn name(s: string, mut p: u64[]) -> string {
@@ -279,8 +298,67 @@ fn parseKind(s: string, mut p: u64[]) -> u64 {
     return record
 }
 
+// Render diagnostic types from the same tags used by kind and paramKind.
+// A Result with a string payload uses its short spelling.
+fn typeName(s: string, p: u64[], t: u64) -> string {
+    if resultType(t) {
+        if t == 16777218 { return "Result" }
+        return "Result<" + typeName(s, p, t - 16777216) + ">"
+    }
+    if recordType(t) || enumType(t) { return piece(s, p[t], tokenEnd(s, p[t])) }
+    if callable(t) { return callbackName(s, p, t, false) }
+    if t == 1 { return "u64" }
+    if t == 2 { return "string" }
+    if t == 3 { return "bool" }
+    if t == 4 { return "u64[]" }
+    if t == 7 { return "i64" }
+    if t == 8 { return "u8[]" }
+    if t == 10 { return "f64" }
+    if t == 11 { return "vector" }
+    if t == 12 { return "stringVector" }
+    if t == 13 { return "dict" }
+    if t == 14 { return "Blob" }
+    if t == 15 { return "byte view" }
+    if t == 16 { return "byteVector" }
+    if t == 17 { return "wordMap" }
+    if t == 18 { return "Socket" }
+    if t == 20 { return "vectors" }
+    if t == 21 { return "byteVectors" }
+    if t == 22 { return "stringVectors" }
+    if t == 23 { return "Reactor" }
+    if t == 25 { return "f64[]" }
+    return "no value"
+}
+
+fn callbackName(s: string, p: u64[], formal: u64, worker: bool) -> string {
+    if worker { return "fn(mut Socket)" }
+    result = "fn("
+    if scopedType(p, formal) { result = "scoped fn(" }
+    for i in 0..p[formal + 1] {
+        if i > 0 { result = result + ", " }
+        param = p[formal + 3 + i]
+        if exclusive(param) { result = result + "mut " }
+        result = result + typeName(s, p, localKind(param))
+    }
+    result = result + ")"
+    if p[formal + 2] != 0 { result = result + " -> " + typeName(s, p, p[formal + 2]) }
+    return result
+}
+
 fn verify(p: u64[], actual: u64, expected: u64) {
-    if actual != expected { reject(p, "type mismatch " + text(actual) + " vs " + text(expected)) }
+    if actual != expected {
+        rejectAt(p, p[0], "type_mismatch", "type mismatch " + text(actual) + " vs " + text(expected))
+    }
+}
+
+fn verifyAt(s: string, p: u64[], start: u64, actual: u64, expected: u64) {
+    if actual != expected {
+        if p[8179] != 0 {
+            rejectAt(p, start, "type_mismatch", "expected " + typeName(s, p, expected) +
+                     ", found " + typeName(s, p, actual))
+        }
+        verify(p, actual, expected)
+    }
 }
 
 fn find(s: string, p: u64[], key: string, base: u64, count: u64, width: u64) -> u64 {
@@ -343,10 +421,14 @@ fn symbol(p: u64[], owner: u64, key: string) -> string {
     return prefix + key
 }
 
-fn local(s: string, p: u64[], key: string) -> u64 {
+fn localAt(s: string, p: u64[], key: string, offset: u64) -> u64 {
     at = find(s, p, key, 16, p[3], 3)
-    if at != 0 && p[at + 1] == 0 { reject(p, "use after move " + key) }
+    if at != 0 && p[at + 1] == 0 { rejectAt(p, offset, "use_after_move", "use after move " + key) }
     return at
+}
+
+fn local(s: string, p: u64[], key: string) -> u64 {
+    return localAt(s, p, key, p[0])
 }
 
 fn addLocal(mut p: u64[], start: u64, t: u64) -> u64 {
@@ -555,9 +637,10 @@ fn containers(s: string, mut p: u64[], callee: string) -> u64 {
     }
     if callee == "push" || callee == "pop" || callee == "clear" || callee == "sort" ||
        callee == "internKey" || callee == "resetDict" { need(s, mut p, "mut") }
+    start = p[0]
     key = name(s, mut p)
-    at = local(s, p, key)
-    if at == 0 { reject(p, "unknown collection") }
+    at = localAt(s, p, key, start)
+    if at == 0 { rejectAt(p, start, "unknown_name", "unknown collection") }
     t = p[at + 1]
     if callee == "sort" || callee == "pop" || callee == "clear" {
         if !writable(p, at) { reject(p, "expected mutable collection") }
@@ -682,20 +765,22 @@ fn failureValue(p: u64[], t: u64) {
 fn commaArg(s: string, mut p: u64[], expected: u64) {
     save()
     need(s, mut p, ",")
+    start = p[0]
     actual = expr(s, mut p, 1)
-    verify(p, actual, expected)
+    verifyAt(s, p, start, actual, expected)
 }
 
-fn byteKind(p: u64[], t: u64) {
-    if t != 8 && t != 14 && t != 15 { reject(p, "expected byte buffer or Blob") }
+fn byteKind(p: u64[], start: u64, t: u64) {
+    if t != 8 && t != 14 && t != 15 { rejectAt(p, start, "type_mismatch", "expected byte buffer or Blob") }
 }
 
 // Views are transient shared loans. Preserve their original owner through
 // nested offset calculations, including a view of another view.
 fn readLoan(s: string, mut p: u64[]) -> u64 {
+    start = p[0]
     source = local(s, p, word(s, p))
     t = expr(s, mut p, 1)
-    byteKind(p, t)
+    byteKind(p, start, t)
     if t == 15 { return p[8188] }
     if t == 14 { return 0 }
     if source == 0 || p[source + 1] != 8 { reject(p, "expected named byte buffer") }
@@ -704,15 +789,22 @@ fn readLoan(s: string, mut p: u64[]) -> u64 {
 
 fn copyCall(s: string, mut p: u64[]) -> u64 {
     need(s, mut p, "mut")
+    start = p[0]
     key = name(s, mut p)
-    dest = local(s, p, key)
-    if !writable(p, dest) || p[dest + 1] != 8 { reject(p, "expected mutable bytes") }
+    dest = localAt(s, p, key, start)
+    if !writable(p, dest) || p[dest + 1] != 8 {
+        if dest != 0 && (p[dest + 1] == 8 || p[dest + 1] == 14) {
+            rejectAt(p, start, "read_only", "expected mutable bytes")
+        }
+        rejectAt(p, start, "type_mismatch", "expected mutable bytes")
+    }
     load(p, dest)
     commaArg(s, mut p, 1)
     save()
     need(s, mut p, ",")
+    read = p[0]
     source = readLoan(s, mut p)
-    if source == dest { reject(p, "array already borrowed") }
+    if source == dest { rejectAt(p, read, "borrow_conflict", "array already borrowed") }
     commaArg(s, mut p, 1)
     commaArg(s, mut p, 1)
     need(s, mut p, ")")
@@ -725,7 +817,7 @@ fn copyCall(s: string, mut p: u64[]) -> u64 {
     return 3
 }
 
-fn builtin(s: string, mut p: u64[], callee: string) -> u64 {
+fn builtin(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
     if p[8189] != 0 {
         if callee == "net_reactor" {
             need(s, mut p, ")")
@@ -766,9 +858,13 @@ fn builtin(s: string, mut p: u64[], callee: string) -> u64 {
         print("bl vc_snapshot")
         return 16777230
     }
+    start = p[0]
+    if p[8179] != 0 && word(s, p) == ")" && !reserved(callee) {
+        rejectAt(p, position, "unknown_function", "undefined function '" + callee + "'")
+    }
     t = expr(s, mut p, 1)
     if callee == "scan_little64" {
-        byteKind(p, t)
+        byteKind(p, start, t)
         commaArg(s, mut p, 1)
         need(s, mut p, ")")
         print("mov x1, x0")
@@ -777,7 +873,7 @@ fn builtin(s: string, mut p: u64[], callee: string) -> u64 {
         return 1
     }
     if (callee == "writeFile" || callee == "writeBlob") && p[8189] != 0 {
-        verify(p, t, 2)
+        verifyAt(s, p, start, t, 2)
         if callee == "writeBlob" { commaArg(s, mut p, 14) }
         else { commaArg(s, mut p, 2) }
         need(s, mut p, ")")
@@ -787,7 +883,7 @@ fn builtin(s: string, mut p: u64[], callee: string) -> u64 {
         return 16777218
     }
     if callee == "contains" {
-        verify(p, t, 2)
+        verifyAt(s, p, start, t, 2)
         save()
         need(s, mut p, ",")
         needle = expr(s, mut p, 1)
@@ -799,7 +895,7 @@ fn builtin(s: string, mut p: u64[], callee: string) -> u64 {
         return 3
     }
     if callee == "writeBlob" {
-        verify(p, t, 2)
+        verifyAt(s, p, start, t, 2)
         save()
         need(s, mut p, ",")
         need(s, mut p, "freeze")
@@ -817,13 +913,13 @@ fn builtin(s: string, mut p: u64[], callee: string) -> u64 {
         return 0
     }
     if callee == "readBlob" && p[8189] != 0 {
-        verify(p, t, 2)
+        verifyAt(s, p, start, t, 2)
         need(s, mut p, ")")
         print("bl vc_read_blob")
         return 16777230
     }
     if callee == "readFile" {
-        verify(p, t, 2)
+        verifyAt(s, p, start, t, 2)
         need(s, mut p, ")")
         if p[8189] != 0 {
             print("bl vc_read_file")
@@ -837,13 +933,13 @@ fn builtin(s: string, mut p: u64[], callee: string) -> u64 {
         return 16777218
     }
     if callee == "arg" {
-        verify(p, t, 1)
+        verifyAt(s, p, start, t, 1)
         need(s, mut p, ")")
         print("bl vc_arg")
         return 2
     }
     if callee == "slice" {
-        verify(p, t, 2)
+        verifyAt(s, p, start, t, 2)
         save()
         need(s, mut p, ",")
         first = expr(s, mut p, 1)
@@ -866,49 +962,49 @@ fn builtin(s: string, mut p: u64[], callee: string) -> u64 {
         return 16777216 + t
     }
     if callee == "failure" {
-        verify(p, t, 2)
+        verifyAt(s, p, start, t, 2)
         // A fresh local has no expected payload. Its type is Result,
         // independent of the enclosing function's return type.
         print("bl vc_failure")
         return 16777218
     }
     if callee == "scan_asText" {
-        byteKind(p, t)
+        byteKind(p, start, t)
         print("bl vc_as_text")
         return 16777218
     }
     if callee == "scan_asBytes" {
-        verify(p, t, 2)
+        verifyAt(s, p, start, t, 2)
         print("bl vc_as_bytes")
         return 16777230
     }
     if callee == "thaw" {
-        verify(p, t, 14)
+        verifyAt(s, p, start, t, 14)
         print("bl vc_thaw")
         return 8
     }
     if callee == "freeze" {
-        byteKind(p, t)
+        byteKind(p, start, t)
         print("bl vc_freeze")
         return 14
     }
     if callee == "fromBits" {
-        verify(p, t, 1)
+        verifyAt(s, p, start, t, 1)
         return 10
     }
     if callee == "floatBits" {
-        verify(p, t, 10)
+        verifyAt(s, p, start, t, 10)
         return 1
     }
     if callee == "sqrt" {
-        verify(p, t, 10)
+        verifyAt(s, p, start, t, 10)
         print("fmov d0, x0")
         print("fsqrt d0, d0")
         print("fmov x0, d0")
         return 10
     }
     if callee == "popcount" {
-        verify(p, t, 1)
+        verifyAt(s, p, start, t, 1)
         print("fmov d0, x0")
         print("cnt v0.8b, v0.8b")
         print("addv b0, v0.8b")
@@ -934,17 +1030,17 @@ fn builtin(s: string, mut p: u64[], callee: string) -> u64 {
         return 1
     }
     if callee == "heap" || callee == "bytes" {
-        verify(p, t, 1)
+        verifyAt(s, p, start, t, 1)
         print("bl vc_bytes")
         return 8
     }
     if callee == "floats" {
-        verify(p, t, 1)
+        verifyAt(s, p, start, t, 1)
         print("bl vc_array")
         return 25
     }
     if callee == "array" {
-        verify(p, t, 1)
+        verifyAt(s, p, start, t, 1)
         print("bl vc_array")
         return 4
     }
@@ -961,10 +1057,11 @@ fn builtin(s: string, mut p: u64[], callee: string) -> u64 {
         return 0
     }
     if callee == "fail" {
-        verify(p, t, 2)
+        verifyAt(s, p, start, t, 2)
         print("b vc_fail")
         return 0
     }
+    if p[8179] != 0 { rejectAt(p, position, "unknown_function", "undefined function '" + callee + "'") }
     reject(p, "unknown function " + callee)
     return 0
 }
@@ -972,9 +1069,10 @@ fn builtin(s: string, mut p: u64[], callee: string) -> u64 {
 // Only an integer literal can adapt to i64. Its magnitude survives
 // parentheses and named constants, never calls or computed values.
 fn checkedValue(s: string, mut p: u64[], expected: u64) {
+    start = p[0]
     actual = typedExpr(s, mut p, 1, expected)
     if expected == 7 && actual == 1 && p[8186] < (1 << 63) { return }
-    verify(p, actual, expected)
+    verifyAt(s, p, start, actual, expected)
 }
 
 fn construct(s: string, mut p: u64[], record: u64) -> u64 {
@@ -1050,31 +1148,34 @@ fn borrow(s: string, mut p: u64[], base: u64, n: u64, callee: string) {
         if n == 1 && callee == "net_schedule" && param == 8 { param = 18 }
     }
     if exclusive(param) { need(s, mut p, "mut") }
+    start = p[0]
     at = 0
     if param == 9 { at = readLoan(s, mut p) }
     else {
         key = name(s, mut p)
-        at = local(s, p, key)
-        if at == 0 || (exclusive(param) && !writable(p, at)) { reject(p, "expected array owner") }
-        expected = param
-        if param == 6 { expected = 4 }
-        if param == 19 { expected = 18 }
-        if param == 24 { expected = 23 }
-        if param == 26 { expected = 25 }
-        if param >= 27 { expected = param - 16 }
+        at = localAt(s, p, key, start)
+        if at == 0 { rejectAt(p, start, "buffer_argument", "expected array owner") }
+        expected = localKind(param)
+        if exclusive(param) && !writable(p, at) {
+            if p[8179] != 0 {
+                if p[at + 1] != 14 && !table(p[at + 1]) { verifyAt(s, p, start, p[at + 1], expected) }
+                rejectAt(p, start, "read_only", "'" + key + "' is read-only here")
+            }
+            reject(p, "expected array owner")
+        }
         if table(p[at + 1]) && take(s, mut p, "[") {
-            verify(p, rowKind(p[at + 1]), expected)
+            verifyAt(s, p, start, rowKind(p[at + 1]), expected)
             index(s, mut p, at)
             print("ldr x0, [x0]")
         } else {
-            verify(p, p[at + 1], expected)
+            verifyAt(s, p, start, p[at + 1], expected)
             load(p, at)
         }
     }
     slot = 12000 + 32 * p[8]
     for i in 0..n {
         if at != 0 && p[slot + i] == at && (exclusive(param) || exclusive(p[base + 3 + i])) {
-            reject(p, "array already borrowed")
+            rejectAt(p, start, "borrow_conflict", "array already borrowed")
         }
     }
     p[slot + n] = at
@@ -1212,17 +1313,38 @@ fn closure(s: string, mut p: u64[], formal: u64) {
     print("add x0, x29, #" + text(offset))
 }
 
+fn callbackMismatch(s: string, p: u64[], start: u64, key: string, param: u64, actual: u64, worker: bool) {
+    if p[8179] != 0 {
+        if actual == 0 { rejectAt(p, start, "unknown_function", "undefined function '" + key + "'") }
+        if !callable(actual) && (key == "main" || (p[actual + 35] & 1) != 0) {
+            rejectAt(p, start, "callback_target", "pass a Vela function other than main")
+        }
+        rejectAt(p, start, "type_mismatch", "expected " + callbackName(s, p, param, worker) +
+                 ", found " + callbackName(s, p, actual, false))
+    }
+    reject(p, "callback signature mismatch " + key)
+}
+
 fn passCallback(s: string, mut p: u64[], param: u64, worker: bool) {
+    start = p[0]
     if take(s, mut p, "fn") {
         closure(s, mut p, param)
         return
     }
+    if p[8179] != 0 && (start == p[1] || !letter(s[start])) {
+        rejectAt(p, start, "callback_type", "pass a named " + callbackName(s, p, param, worker) + " function")
+    }
     key = name(s, mut p)
-    ref = local(s, p, key)
+    ref = localAt(s, p, key, start)
+    if p[8179] != 0 && ((ref != 0 && !callable(p[ref + 1])) || word(s, p) == "(") {
+        rejectAt(p, start, "callback_type", "expected " + callbackName(s, p, param, worker))
+    }
     if ref != 0 && callable(p[ref + 1]) {
         actual = p[ref + 1]
         if scopedType(p, actual) && !scopedType(p, param) { reject(p, "scoped callback cannot escape") }
-        if !callbackMatches(p, actual, param, worker) { reject(p, "callback signature mismatch " + key) }
+        if !callbackMatches(p, actual, param, worker) {
+            callbackMismatch(s, p, start, key, param, actual, worker)
+        }
         load(p, ref)
         if scopedType(p, actual) { return }
     } else {
@@ -1236,7 +1358,7 @@ fn passCallback(s: string, mut p: u64[], param: u64, worker: bool) {
         }
         fnAt = member(s, p, module, key, false)
         if fnAt == 0 || key == "main" || (p[fnAt + 35] & 1) != 0 || !callbackMatches(p, fnAt, param, worker) {
-            reject(p, "callback signature mismatch " + key)
+            callbackMismatch(s, p, start, key, param, fnAt, worker)
         }
         target = symbol(p, module, key)
         print("adrp x0, " + target)
@@ -1245,7 +1367,7 @@ fn passCallback(s: string, mut p: u64[], param: u64, worker: bool) {
     if scopedType(p, param) { descriptor(mut p) }
 }
 
-fn call(s: string, mut p: u64[], owner: u64, callee: string) -> u64 {
+fn call(s: string, mut p: u64[], owner: u64, callee: string, position: u64) -> u64 {
     record = member(s, p, owner, callee, true)
     if enumType(record) {
         value = expr(s, mut p, 1)
@@ -1260,13 +1382,13 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string) -> u64 {
     }
     if record != 0 { return construct(s, mut p, record) }
     base = member(s, p, owner, callee, false)
-    binding = local(s, p, callee)
+    binding = localAt(s, p, callee, position)
     if binding != 0 && owner == p[14] && callable(p[binding + 1]) {
         base = p[binding + 1]
     }
     if base == 0 {
         if owner != p[14] { reject(p, "unknown module function " + callee) }
-        return builtin(s, mut p, callee)
+        return builtin(s, mut p, callee, position)
     }
     if callee == "main" { reject(p, "cannot call main") }
     locals = p[3]
@@ -1274,6 +1396,9 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string) -> u64 {
     while n < p[base + 1] {
         if n != 0 { need(s, mut p, ",") }
         param = p[base + 3 + n]
+        if p[8179] != 0 && !exclusive(param) && take(s, mut p, "mut") {
+            rejectAt(p, p[0], "borrow_mode", "remove mut for this argument")
+        }
         if exclusive(param) || collection(param) || param == 6 || param == 9 || param == 19 || param == 24 || param == 26 {
             borrow(s, mut p, base, n, callee)
         } else if callable(param) {
@@ -1302,8 +1427,11 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string) -> u64 {
         } else { print("ldr x16, [x29, #" + text(p[binding + 2]) + "]") }
         print("blr x16")
     } else if (p[base + 35] & 1) != 0 {
-        if same(callee, 0, "linuxsys_os") { print("bl vx_host_" + piece(callee, 9, callee.len)) }
-        else { print("bl vc_" + piece(callee, 9, callee.len)) }
+        // Never lower an unapproved adapter, including during inspection.
+        if p[8178] == 0 || linux.linuxExtern(callee, p, base) {
+            if same(callee, 0, "linuxsys_os") { print("bl vx_host_" + piece(callee, 9, callee.len)) }
+            else { print("bl vc_" + piece(callee, 9, callee.len)) }
+        }
     } else { print("bl " + symbol(p, owner, callee)) }
     if n > 12 { print("add sp, sp, #" + text(n * 16)) }
     p[3] = locals
@@ -1313,13 +1441,14 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string) -> u64 {
 fn index(s: string, mut p: u64[], binding: u64) {
     t = p[binding + 1]
     if t == 18 || t == 23 || (t != 2 && t != 14 && !ownerType(t)) { reject(p, "expected indexed value") }
+    start = p[0]
     indexType = simpleOperand(s, mut p, 0)
     if indexType == 0 {
         indexType = expr(s, mut p, 1)
         print("mov x1, x0")
     }
-    if t == 13 { verify(p, indexType, 2) }
-    else { verify(p, indexType, 1) }
+    if t == 13 { verifyAt(s, p, start, indexType, 2) }
+    else { verifyAt(s, p, start, indexType, 1) }
     need(s, mut p, "]")
     load(p, binding)
     if t == 13 || t == 17 { return }
@@ -1403,6 +1532,7 @@ fn atom(s: string, mut p: u64[], expected: u64) -> u64 {
         print("eor x0, x0, #1")
         return 3
     }
+    start = p[0]
     key = word(s, p)
     if key.len == 0 { reject(p, "missing operand") }
     advance(s, mut p)
@@ -1437,11 +1567,11 @@ fn atom(s: string, mut p: u64[], expected: u64) -> u64 {
             need(s, mut p, ")")
             return expected
         }
-        called = call(s, mut p, owner, key)
+        called = call(s, mut p, owner, key, start)
         p[8186] = ~0
         return called
     }
-    at = local(s, p, key)
+    at = localAt(s, p, key, start)
     if at == 0 && take(s, mut p, ".") {
         ownType = member(s, p, owner, key, true)
         if enumType(ownType) { return caseValue(s, mut p, ownType) }
@@ -1450,13 +1580,13 @@ fn atom(s: string, mut p: u64[], expected: u64) -> u64 {
         depType = member(s, p, dependency, callee, true)
         if enumType(depType) && take(s, mut p, ".") { return caseValue(s, mut p, depType) }
         need(s, mut p, "(")
-        called = call(s, mut p, dependency, callee)
+        called = call(s, mut p, dependency, callee, start)
         p[8186] = ~0
         return called
     }
     if at == 0 {
         entry = constant(s, p, owner, key)
-        if entry == 0 { reject(p, "unknown variable " + key) }
+        if entry == 0 { rejectAt(p, start, "unknown_name", "unknown variable " + key) }
         p[8186] = p[entry + 2]
         loadNumber(p[entry + 2], "x0")
         return p[16400 + (entry - 11598) / 3]
@@ -1687,13 +1817,14 @@ fn typedExpr(s: string, mut p: u64[], least: u64, expected: u64) -> u64 {
     priority = prec(op)
     while priority >= least {
         advance(s, mut p)
+        rightStart = p[0]
         if priority < 3 {
             verify(p, t, 3)
             done = label(mut p)
             if priority == 1 { print("cbnz x0, " + done) }
             else { print("cbz x0, " + done) }
             right = expr(s, mut p, priority + 1)
-            verify(p, right, 3)
+            verifyAt(s, p, rightStart, right, 3)
             print(done + ":")
         } else {
             right = simpleOperand(s, mut p, priority)
@@ -1706,8 +1837,8 @@ fn typedExpr(s: string, mut p: u64[], least: u64, expected: u64) -> u64 {
             if t == 7 && right == 1 && op != "<<" && op != ">>" && p[8186] < (1 << 63) {
                 right = 7
             }
-            if op == "<<" || op == ">>" { verify(p, right, 1) }
-            else { verify(p, right, t) }
+            if op == "<<" || op == ">>" { verifyAt(s, p, rightStart, right, 1) }
+            else { verifyAt(s, p, rightStart, right, t) }
             t = binary(p, t, op)
         }
         p[8186] = ~0
@@ -1833,7 +1964,7 @@ fn action(s: string, mut p: u64[]) {
         owner = imported(s, p, key)
         key = name(s, mut p)
         need(s, mut p, "(")
-        called = call(s, mut p, owner, key)
+        called = call(s, mut p, owner, key, start)
         if called == 18 { reject(p, "bind the socket owner") }
         if called == 23 { reject(p, "bind the reactor owner") }
         if isArray(called) { reject(p, "bind the owned buffer") }
@@ -1841,17 +1972,17 @@ fn action(s: string, mut p: u64[]) {
         return
     }
     if take(s, mut p, "(") {
-        called = call(s, mut p, owner, key)
+        called = call(s, mut p, owner, key, start)
         if called == 18 { reject(p, "bind the socket owner") }
         if called == 23 { reject(p, "bind the reactor owner") }
         if isArray(called) { reject(p, "bind the owned buffer") }
         postfix(s, mut p, called)
         return
     }
-    binding = local(s, p, key)
+    binding = localAt(s, p, key, start)
     if take(s, mut p, "[") {
         if !writable(p, binding) {
-            reject(p, "array is not writable")
+            rejectAt(p, start, "read_only", "array is not writable")
         }
         if table(p[binding + 1]) { reject(p, "use swapRow for table elements") }
         index(s, mut p, binding)
@@ -1872,10 +2003,11 @@ fn action(s: string, mut p: u64[]) {
         if collection(p[binding + 1]) { print("mov x0, x1") }
         save()
         need(s, mut p, "=")
+        right = p[0]
         value = expr(s, mut p, 1)
-        if p[binding + 1] == 12 { verify(p, value, 2) }
-        else if p[binding + 1] == 25 { verify(p, value, 10) }
-        else { verify(p, value, 1) }
+        if p[binding + 1] == 12 { verifyAt(s, p, right, value, 2) }
+        else if p[binding + 1] == 25 { verifyAt(s, p, right, value, 10) }
+        else { verifyAt(s, p, right, value, 1) }
         restore(1)
         if collection(p[binding + 1]) {
             save()
@@ -1894,8 +2026,9 @@ fn action(s: string, mut p: u64[]) {
     }
     need(s, mut p, "=")
     if take(s, mut p, "move") {
+        sourceStart = p[0]
         id = name(s, mut p)
-        from = local(s, p, id)
+        from = localAt(s, p, id, sourceStart)
         if binding != 0 || !writable(p, from) || p[from + 2] / 8 < p[6] ||
            p[512 + p[from + 2] / 8] != p[7] { reject(p, "expected a local owner in this block") }
         load(p, from)
@@ -1905,6 +2038,7 @@ fn action(s: string, mut p: u64[]) {
         p[from + 1] = 0
         return
     }
+    right = p[0]
     first = word(s, p)
     // A collection or buffer can only come from a constructor or an
     // owned return. Bare names and parenthesized aliases never move it.
@@ -1920,7 +2054,7 @@ fn action(s: string, mut p: u64[]) {
     else {
         slot = p[binding + 2] / 8
         if slot < p[6] || ownerType(t) || p[9216 + slot] != 0 { reject(p, "cannot reassign this binding") }
-        verify(p, t, p[binding + 1])
+        verifyAt(s, p, right, t, p[binding + 1])
     }
     store(p, binding)
     if t == 8 && (first == "[" || first == "bytes") { p[1100 + p[binding + 2] / 8] = 1 }
@@ -2194,8 +2328,9 @@ fn block(s: string, mut p: u64[]) -> bool {
         }
         else if take(s, mut p, "return") {
             if isArray(p[5]) && take(s, mut p, "move") {
+                sourceStart = p[0]
                 key = name(s, mut p)
-                at = local(s, p, key)
+                at = localAt(s, p, key, sourceStart)
                 if !writable(p, at) || p[at + 2] / 8 < p[6] || p[1100 + p[at + 2] / 8] != 0 {
                     reject(p, "expected owned buffer")
                 }
@@ -2335,7 +2470,13 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
     if result == 23 { reject(p, "reactor cannot escape its scope") }
     if key == "main" && (n != 0 || result != 0) { reject(p, "invalid main signature") }
     if external {
-        if p[8189] != 1 || !linux.linuxExtern(key, p, base) { reject(p, "invalid Linux adapter") }
+        if p[8189] != 1 || !linux.linuxExtern(key, p, base) {
+            if p[8179] == 0 { reject(p, "invalid Linux adapter") }
+            // Inspection can point to an invalid callback argument more
+            // precisely than to its declaration. Keep the first forbidden
+            // signature so even an unused declaration fails before success.
+            if p[8178] == 0 { p[8178] = base }
+        }
         p[base + 35] = p[base + 35] | 1
         return
     }
@@ -2474,6 +2615,7 @@ fn visit(s: string, mut p: u64[], owner: u64) {
 // before the smaller emitter's type and ownership checks. In --syntax
 // mode this also works on programs outside the emission subset.
 fn issue(path: string, data: u8[], offset: u64, message: string) {
+    if arg(1) == "--inspect-json" { fail("issue " + text(offset) + " syntax_error " + message) }
     pos = position.vela_position(data, 0, offset, 1, 1)
     fail(path + ":" + text(pos.line) + ":" + text(pos.column) + " " + message)
 }
@@ -2518,7 +2660,8 @@ fn main() {
     onlySyntax = arg(1) == "--syntax"
     first = 1
     if onlySyntax { first = 2 }
-    inspect = arg(1) == "--inspect"
+    if arg(1) == "--inspect-json" { p[8179] = 1 }
+    inspect = arg(1) == "--inspect" || p[8179] != 0
     if arg(1) == "--hosted" || inspect {
         first = 2
         p[8189] = 1
@@ -2558,4 +2701,10 @@ fn main() {
         if p[owner + 6] != 2 { fail("unreferenced module") }
         definitions(src, mut p, owner, true)
     }
+    if p[8178] != 0 {
+        external = p[8178]
+        p[14] = p[external + 35] >> 1
+        rejectAt(p, p[external], "check", "unsupported external declaration")
+    }
+    if p[8179] != 0 { print("{\"ok\":true,\"functions\":" + text(p[4]) + "}") }
 }

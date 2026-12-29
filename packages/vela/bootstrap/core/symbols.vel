@@ -1,0 +1,583 @@
+// Public report: a declaration and reference index for the standalone loader.
+// Names and edges come from the original spans resolved by bundle.visit.
+// Private runtime replacements are not source declarations. A call to a
+// runtime primitive keeps the public spelling that appeared in the source.
+import diagnostic
+
+fn skip(s: string, start: u64) -> u64 {
+    i = start
+    while i < s.len {
+        if s[i] <= 32 { i = i + 1 }
+        else if s[i] == '/' && i+1 < s.len && s[i+1] == '/' {
+            while i < s.len && s[i] != 10 && s[i] != 13 { i = i + 1 }
+        } else { break }
+    }
+    return i
+}
+
+fn word(s: string, start: u64) -> string {
+    end = start
+    while end < s.len {
+        c = s[end]
+        if (c | 32) - 'a' >= 26 && c != '_' && c - '0' >= 10 { break }
+        end = end + 1
+    }
+    if end == start { fail("missing name in declaration") }
+    return diagnostic.part(s, start, end)
+}
+
+fn qualified(s: string, start: u64) -> string {
+    first = word(s, start)
+    dot = skip(s, start + first.len)
+    if dot < s.len && s[dot] == '.' { return first + "." + word(s, skip(s, dot + 1)) }
+    return first
+}
+
+fn prefix(module: string, http: bool) -> string {
+    if module == "" { return "" }
+    if module[0] == '@' { return "http." + diagnostic.part(module, 1, module.len) + "." }
+    if module == "linuxsys" && http { return "http.linuxsys." }
+    return module + "."
+}
+
+fn path(module: string, file: string, http: bool) -> string {
+    if module == "" { return file }
+    if module[0] == '@' { return "@std/http/" + diagnostic.part(module, 1, module.len) + ".vel" }
+    if module == "linuxsys" && http { return "@std/http/linuxsys.vel" }
+    if module == "http" || module == "linuxsys" || module == "scan" || module == "net" ||
+       module == "json" || module == "ui" || module == "hex" || module == "sqlite" { return "@std/" + module + ".vel" }
+    return file
+}
+
+// Six adjacency lists per declaration. Zero is the empty list. Allocate
+// only one node per distinct relation and keep byte order for JSON output.
+fn add(slot: u64, name: string, mut links: u64[], mut values: stringVector) {
+    i = slot
+    while links[i] != 0 {
+        item = values[links[i]]
+        if item == name { return }
+        if item > name { break }
+        i = links[i]
+    }
+    next = values.len
+    links[next] = links[i]
+    links[i] = next
+    push(mut values, name)
+}
+
+fn relation(slot: u64, links: u64[], values: stringVector, capped: bool) -> string {
+    i = links[slot]
+    if i == 0 { return "[]" }
+    items = stringVector()
+    while i != 0 && (!capped || items.len < 400) {
+        push(mut items, diagnostic.quote(values[i]))
+        i = links[i]
+    }
+    return "[" + joinText(items, ",") + "]"
+}
+
+// Public scanner operations have an implicit record return. These are
+// type references even when no record name was written at the call site.
+fn builtinType(key: string) -> string {
+    if key == "scan.integer" { return "scan.Integer" }
+    if key == "scan.unsigned" { return "scan.Unsigned" }
+    if key == "scan.varint" { return "scan.Varint" }
+    return ""
+}
+
+fn graph(inputs: stringVector, labels: stringVector, meta: u64[], edits: u64[], index: dict,
+         mut links: u64[], mut values: stringVector) {
+    for i in 1..labels.len {
+        if labels[i] == "" { continue }
+        id = i * 10
+        s = inputs[meta[id]]
+        j = meta[id+6]
+        while j < meta[id+7] {
+            at = edits[j] >> 32
+            end = edits[j] & 0xffffffff
+            target = edits[j+1]
+            j = j + 2
+            // A qualified reference split by comments/newlines has two
+            // additional delete edits. Skip both before collecting builtins.
+            if target != 0 && j + 3 < meta[id+7] && edits[j+1] == 0 && s[edits[j] >> 32] == '.' {
+                end = edits[j+2] & 0xffffffff
+                j = j + 4
+            }
+            if at == meta[id+8] { continue }
+            to = target / 10
+            name = labels[to]
+            // The loader may lower a language intrinsic to a separate
+            // module's Vela implementation. Unlike an ordinary import,
+            // that direct call has no module qualifier in its source.
+            alias = false
+            if name != "" && meta[target+3] == 'f' {
+                key = word(s, at)
+                if at + key.len == end { alias = key != word(inputs[meta[target]], meta[target+8]) }
+            }
+            if name == "" || alias {
+                key = qualified(s, at)
+                if key == "view" {
+                    // The reference front end keeps the owner on a view
+                    // expression, which looks like a call in the graph.
+                    base = labels[i]
+                    cut = base.len
+                    while cut != 0 && base[cut-1] != '.' { cut = cut - 1 }
+                    key = diagnostic.part(base, 0, cut) + key
+                }
+                add(i*6+2, key, mut links, mut values)
+                ty = builtinType(key)
+                if ty != "" {
+                    record = index[ty] / 10
+                    add(i*6+3, ty, mut links, mut values)
+                    add(record*6+5, labels[i], mut links, mut values)
+                }
+                continue
+            }
+            kind = meta[target+3]
+            after = skip(s, end)
+            // Constructing a record is a call. A record in a signature
+            // is a type use. Named functions include callback references.
+            if kind == 'c' || ((kind == 's' || kind == 'e') && (after == s.len || s[after] != '(')) {
+                slot = i*6+3
+                if kind == 'c' { slot = i*6+4 }
+                add(slot, name, mut links, mut values)
+                add(to*6+5, labels[i], mut links, mut values)
+            } else {
+                add(i*6, name, mut links, mut values)
+                add(to*6+1, labels[i], mut links, mut values)
+            }
+        }
+    }
+}
+
+fn accept(s: string, mut p: u64[], c: u64) -> bool {
+    if p[0] >= s.len || s[p[0]] != c { return false }
+    p[0] = skip(s, p[0] + 1)
+    return true
+}
+
+fn expect(s: string, mut p: u64[], c: u64) {
+    if !accept(s, mut p, c) { fail("invalid declaration header") }
+}
+
+fn takeWord(s: string, mut p: u64[]) -> string {
+    name = word(s, p[0])
+    p[0] = skip(s, p[0] + name.len)
+    return name
+}
+
+// Parse only declaration headers. Qualify their types with the same
+// resolved edits as the body; never infer names from flattened spelling.
+fn readType(s: string, mut p: u64[], labels: stringVector, edits: u64[], depth: u64) -> string {
+    if depth > 32 { fail("type nesting limit") }
+    start = p[0]
+    name = takeWord(s, mut p)
+    if name == "scoped" { return "scoped " + readType(s, mut p, labels, edits, depth + 1) }
+    if name == "fn" {
+        expect(s, mut p, '(')
+        args = stringVector()
+        while !accept(s, mut p, ')') {
+            if args.len != 0 { expect(s, mut p, ',') }
+            push(mut args, readType(s, mut p, labels, edits, depth + 1))
+        }
+        name = "fn(" + joinText(args, ", ") + ")"
+        if accept(s, mut p, '-') {
+            expect(s, mut p, '>')
+            name = name + " -> " + readType(s, mut p, labels, edits, depth + 1)
+        }
+        return name
+    }
+    if name == "mut" { return "mut " + readType(s, mut p, labels, edits, depth + 1) }
+    if name == "Result" && accept(s, mut p, '<') {
+        name = "Result<" + readType(s, mut p, labels, edits, depth + 1) + ">"
+        expect(s, mut p, '>')
+        return name
+    }
+    if accept(s, mut p, '.') { name = name + "." + takeWord(s, mut p) }
+    while p[1] < p[2] && (edits[p[1]] >> 32) < start { p[1] = p[1] + 2 }
+    if p[1] < p[2] && (edits[p[1]] >> 32) == start {
+        target = labels[edits[p[1]+1] / 10]
+        if target != "" { name = target }
+    }
+    if accept(s, mut p, '[') {
+        expect(s, mut p, ']')
+        name = name + "[]"
+    }
+    return name
+}
+
+fn constant(s: string, start: u64, stop: u64, name: string) -> string {
+    begin = skip(s, start)
+    if begin >= stop || s[begin] != '=' { fail("missing constant value") }
+    i = skip(s, begin + 1)
+    begin = i
+    while i < stop {
+        if i+1 < stop && s[i] == '/' && s[i+1] == '/' { break }
+        if s[i] == 34 || s[i] == 39 {
+            end = s[i]
+            i = i + 1
+            while i < stop && s[i] != end {
+                if s[i] == 92 { i = i + 1 }
+                i = i + 1
+            }
+        }
+        i = i + 1
+    }
+    while i > begin && s[i-1] <= 32 { i = i - 1 }
+    raw = diagnostic.part(s, begin, i)
+    ty = ""
+    if raw.len != 0 {
+        if raw[0] == 34 { ty = "string" }
+        else if raw == "true" || raw == "false" { ty = "bool" }
+        else if raw[0] - '0' <= 9 || raw[0] == '-' {
+            ty = "u64"
+            if raw[0] == '-' { ty = "i64" }
+            if contains(raw, ".") { ty = "f64" }
+            if contains(raw, "_") {
+                parts = stringVector()
+                from = 0
+                for j in 0..raw.len {
+                    if raw[j] == '_' {
+                        push(mut parts, diagnostic.part(raw, from, j))
+                        from = j + 1
+                    }
+                }
+                push(mut parts, diagnostic.part(raw, from, raw.len))
+                raw = joinText(parts, "")
+            }
+        }
+    }
+    note = ""
+    if ty != "" { note = ",\"type\":" + diagnostic.quote(ty) }
+    return "\"kind\":\"const\",\"signature\":" + diagnostic.quote("const " + name + " = " + raw) +
+        note + ",\"value\":" + diagnostic.quote(raw)
+}
+
+fn header(id: u64, s: string, labels: stringVector, meta: u64[], edits: u64[]) -> string {
+    kind = meta[id+3]
+    name = labels[id/10]
+    baseName = word(s, meta[id+8])
+    end = meta[id+8] + baseName.len
+    if kind == 'c' { return constant(s, end, meta[id+2], name) }
+    p = array(3)
+    p[0] = skip(s, end)
+    p[1] = meta[id+6]
+    p[2] = meta[id+7]
+    isFn = kind == 'f' || kind == 'x'
+    tag = "struct"
+    members = "fields"
+    closing = '}'
+    if isFn {
+        expect(s, mut p, '(')
+        closing = ')'
+        tag = "function"
+        members = "parameters"
+    } else {
+        expect(s, mut p, '{')
+        if kind == 'e' {
+            tag = "enum"
+            members = "cases"
+        }
+    }
+    signature = stringVector()
+    items = stringVector()
+    while !accept(s, mut p, closing) {
+        key = takeWord(s, mut p)
+        if kind == 'e' {
+            push(mut signature, key)
+            push(mut items, diagnostic.quote(key))
+        } else {
+            mode = ""
+            if key == "mut" && isFn {
+                mode = "mut "
+                key = takeWord(s, mut p)
+            }
+            expect(s, mut p, ':')
+            ty = readType(s, mut p, labels, edits, 0)
+            item = "{\"name\":" + diagnostic.quote(key) + ",\"type\":" + diagnostic.quote(ty)
+            if isFn {
+                flag = "false"
+                if mode != "" { flag = "true" }
+                item = item + ",\"mutable\":" + flag
+            }
+            push(mut items, item + "}")
+            push(mut signature, mode + key + ": " + ty)
+        }
+        accept(s, mut p, ',')
+    }
+    body = joinText(signature, ", ")
+    title = tag + " " + name + " { " + body + " }"
+    result = ""
+    if isFn {
+        title = "fn " + name + "(" + body + ")"
+        if kind == 'x' { title = "extern " + title }
+        ret = "void"
+        if accept(s, mut p, '-') {
+            expect(s, mut p, '>')
+            ret = readType(s, mut p, labels, edits, 0)
+            title = title + " -> " + ret
+        }
+        result = ",\"returns\":" + diagnostic.quote(ret)
+    }
+    return "\"kind\":\"" + tag + "\",\"signature\":" + diagnostic.quote(title) +
+        ",\"" + members + "\":[" + joinText(items, ",") + "]" + result
+}
+
+// The work list contains each symbol once, even for recursive callbacks.
+// List zero is reserved for the sorted reverse transitive closure.
+fn impact(selected: u64, labels: stringVector, mut links: u64[], mut values: stringVector) -> u64 {
+    ids = dict()
+    for i in 1..labels.len { if labels[i] != "" { ids[labels[i]] = i } }
+    seen = array(labels.len)
+    seen[selected] = 1
+    queue = vector()
+    push(mut queue, selected)
+    head = 0
+    while head < queue.len {
+        id = queue[head]
+        head = head + 1
+        for edge in 0..2 {
+            j = links[id*6 + 1 + edge*4]
+            while j != 0 {
+                name = values[j]
+                i = ids[name]
+                if seen[i] == 0 {
+                    seen[i] = 1
+                    push(mut queue, i)
+                    add(0, name, mut links, mut values)
+                }
+                j = links[j]
+            }
+        }
+    }
+    return queue.len - 1
+}
+
+fn edges(i: u64, links: u64[], values: stringVector, capped: bool) -> string {
+    keys = stringVector()
+    push(mut keys, "calls")
+    push(mut keys, "callers")
+    push(mut keys, "builtins")
+    push(mut keys, "types")
+    push(mut keys, "constants")
+    push(mut keys, "used_by")
+    fields = stringVector()
+    sizes = stringVector()
+    for j in 0..keys.len {
+        slot = i*6 + j
+        key = "\"" + keys[j] + "\":"
+        push(mut fields, key + relation(slot, links, values, capped))
+        if capped {
+            n = 0
+            k = links[slot]
+            while k != 0 {
+                n = n + 1
+                k = links[k]
+            }
+            if n > 400 { push(mut sizes, key + text(n)) }
+        }
+    }
+    if sizes.len != 0 { push(mut fields, "\"totals\":{" + joinText(sizes, ",") + "}") }
+    return joinText(fields, ",")
+}
+
+// Follow source imports from the entry. Services pulled in by the
+// runtime also import public modules; those imports stay out of the map.
+fn visible(owner: u64, modules: stringVector, index: dict, mut seen: u64[], mut order: vector) {
+    if seen[owner] != 0 { return }
+    seen[owner] = 1
+    push(mut order, owner)
+    key = "#" + modules[owner] + ":"
+    for i in 0..index[key] { visible(index[key + text(i)], modules, index, mut seen, mut order) }
+}
+
+fn baseName(file: string) -> string {
+    start = 0
+    stop = file.len
+    for i in 0..file.len {
+        if file[i] == '/' {
+            start = i + 1
+            stop = file.len
+        }
+        if file[i] == '.' && i > start { stop = i }
+    }
+    return diagnostic.part(file, start, stop)
+}
+
+fn moduleName(module: string, entry: string, http: bool) -> string {
+    if module == "" { return baseName(entry) }
+    key = prefix(module, http)
+    return diagnostic.part(key, 0, key.len-1)
+}
+
+fn imports(module: string, modules: stringVector, index: dict) -> string {
+    list = stringVector()
+    key = "#" + module + ":"
+    for i in 0..index[key] {
+        name = modules[index[key + text(i)]]
+        if name[0] == '@' { name = diagnostic.part(name, 1, name.len) }
+        push(mut list, diagnostic.quote(name))
+    }
+    return "[" + joinText(list, ",") + "]"
+}
+
+fn byteLimit(s: string) -> u64 {
+    if s == "" { return ~0 }
+    limit = 0
+    for c in s {
+        d = c - '0'
+        if d > 9 || limit > (~0 - d) / 10 { fail("invalid byte limit") }
+        limit = limit * 10 + d
+    }
+    return limit
+}
+
+// An unlimited map uses import preorder. A byte-limited map prioritizes
+// the entry, local files and direct dependencies. Only whole modules fit.
+// The limit covers module and symbol items, excluding the envelope.
+fn page(files: stringVector, modules: stringVector, index: dict, http: bool, order: vector,
+        items: stringVector, ranges: u64[], out: string) {
+    limit = byteLimit(arg(4))
+    listed = stringVector()
+    omitted = stringVector()
+    included = stringVector()
+    for pass in 0..5 {
+        for j in 0..order.len {
+            i = order[j]
+            module = modules[i]
+            first = index["%" + module]
+            source = ""
+            if first < files.len { source = files[first] }
+            file = path(module, source, http)
+            priority = 0
+            if arg(4) != "" && i != 0 {
+                priority = 1
+                if file.len >= 5 && diagnostic.part(file, 0, 5) == "@std/" { priority = 3 }
+                if !hasKey(index, ":" + module) { priority = priority + 1 }
+            }
+            if priority != pass { continue }
+            key = diagnostic.quote(moduleName(module, files[0], http))
+            desc = "{\"name\":" + key + ",\"file\":" + diagnostic.quote(file) +
+                ",\"imports\":" + imports(module, modules, index) + "}"
+            size = desc.len + 1
+            count = 0
+            for k in ranges[i*2]..ranges[i*2+1] {
+                item = items[k]
+                if item != "" {
+                    count = count + 1
+                    size = size + item.len + 1
+                }
+            }
+            if omitted.len != 0 || size > limit {
+                push(mut omitted, "{\"module\":" + key + ",\"symbols\":" + text(count) + "}")
+                continue
+            }
+            limit = limit - size
+            push(mut listed, desc)
+            for k in ranges[i*2]..ranges[i*2+1] { if items[k] != "" { push(mut included, items[k]) } }
+        }
+    }
+    print(out + "\"modules\":[" + joinText(listed, ",") + "],\"symbols\":[")
+    for i in 0..included.len {
+        if i == 0 { print(included[i]) }
+        else { print("," + included[i]) }
+    }
+    if omitted.len != 0 { print("],\"omitted\":[" + joinText(omitted, ",")) }
+    print("]}")
+}
+
+// A file may be one piece of a concatenated embedded module. The loader
+// supplies the number of implicit HTTP import lines. Each additional file
+// has one separating newline. Visit declarations in source order so the
+// position cursor only moves forward in each file.
+fn report(files: stringVector, inputs: stringVector, modules: stringVector,
+          names: stringVector, meta: u64[], edits: u64[], index: dict) -> bool {
+    seen = array(modules.len)
+    order = vector()
+    visible(0, modules, index, mut seen, mut order)
+    http = hasKey(index, "+http") && seen[index["+http"]] != 0
+    single = arg(1) == "--symbol"
+    capped = single && arg(5) != ""
+    wanted = arg(2)
+    found = 0
+    labels = stringVector()
+    push(mut labels, "")
+    for i in 1..names.len {
+        id = i * 10
+        module = modules[meta[id+4]]
+        name = ""
+        if meta[id+3] != 'b' && seen[meta[id+4]] != 0 && (http || meta[id+9] == 0) {
+            s = inputs[meta[id]]
+            name = prefix(module, http) + word(s, meta[id+8])
+            if name == "json.bootstrapFields" { name = "" }
+        }
+        push(mut labels, name)
+        if name != "" && name == wanted { found = i }
+    }
+    if single && found == 0 {
+        print("{\"ok\":false,\"code\":\"unknown_symbol\",\"message\":" +
+              diagnostic.quote("no symbol '" + wanted + "' in this program") + ",\"suggestions\":[]}")
+        return false
+    }
+    links = array(7 * names.len + 2 * meta[1])
+    values = stringVector()
+    for i in 0..6*names.len { push(mut values, "") }
+    graph(inputs, labels, meta, edits, index, mut links, mut values)
+    line = 1
+    column = 1
+    offset = 0
+    file = ~0
+    owner = ~0
+    items = stringVector()
+    ranges = array(2 * modules.len)
+    push(mut items, "")
+    out = "{\"ok\":true,\"subset\":\"declarations-and-references\","
+    for i in 1..labels.len {
+        if labels[i] == "" {
+            push(mut items, "")
+            continue
+        }
+        id = i * 10
+        module = modules[meta[id+4]]
+        if owner != meta[id+4] {
+            owner = meta[id+4]
+            ranges[owner*2] = i
+            line = 1
+            if module == "http" { line = line + meta[2] }
+            if module == "json" { line = line + 1 }
+        } else if file != meta[id] {
+            previous = inputs[file]
+            for j in offset..previous.len { if previous[j] == 10 { line = line + 1 } }
+            line = line + 1
+        }
+        if file != meta[id] {
+            file = meta[id]
+            offset = 0
+            column = 1
+        }
+        s = inputs[file]
+        for j in offset..meta[id+8] {
+            if s[j] == 10 {
+                line = line + 1
+                column = 1
+            } else if (s[j] & 192) != 128 { column = column + 1 }
+        }
+        offset = meta[id+8]
+        ranges[owner*2+1] = i+1
+        if single && i != found { continue }
+        item = "{\"name\":" + diagnostic.quote(labels[i]) + ",\"file\":" +
+            diagnostic.quote(path(module, files[file], http)) + ",\"line\":" + text(line) +
+            ",\"column\":" + text(column) + "," + header(id, s, labels, meta, edits) + "," +
+            edges(i, links, values, capped) + "}"
+        if single {
+            n = impact(i, labels, mut links, mut values)
+            more = ""
+            if capped && n > 400 { more = ",\"impact_total\":" + text(n) }
+            print(out + "\"symbol\":" + item + ",\"impact\":" + relation(0, links, values, capped) + more + "}")
+            return true
+        }
+        push(mut items, item)
+    }
+    page(files, modules, index, http, order, items, ranges, out)
+    return true
+}

@@ -14,7 +14,13 @@ case "${1-}" in
             exec sh "$core_dir/build.sh" --x86-64 rebuild
         fi
         exec sh "$core_dir/build.sh" rebuild ;;
-    check|asm|build|run)
+    agent)
+        if [ "${VELA_DRIVER-}" = self-hosted ]; then
+            shift
+            exec python3 "$root/tools/agent.py" "$@"
+        fi
+        return 0 ;;
+    check|map|asm|build|run)
         if [ "${3-}" = --self-hosted ]; then
             exec sh "$core_dir/hosted.sh" "$@"
         fi ;;
@@ -37,9 +43,14 @@ case "$1" in
         if [ "$(uname -m)" = x86_64 ] && [ "${VELA_REFERENCE_ARM64:-0}" != 1 ]; then arch=x86_64; fi
         printf 'vela 0.8.0-rc.6 (%s Linux)\n' "$arch"
         exit 0 ;;
+    map)
+        [ "${VELA_DRIVER-default}" = self-hosted ] && [ "$#" -ge 3 ] || return 0
+        exec sh "$core_dir/hosted.sh" "$@" ;;
     check|asm)
-        # Structured diagnostics and other inspection modes still need
-        # the reference driver.
+        if [ "${VELA_DRIVER-default}:$1:${3-}" = self-hosted:check:--json ]; then
+            exec sh "$core_dir/hosted.sh" "$@"
+        fi
+        # The default inspection commands keep the full reference API.
         if [ "$#" != 2 ]; then
             [ "$1" = asm ] && [ "${3-}" = -o ] || return 0
         fi ;;
@@ -100,7 +111,7 @@ linux_imports() (
 )
 
 # Explicit self-hosted commands skip detection. Only the default driver
-# may select the SQLite adapter or the native x86-64 backend.
+# may select the SQLite adapter or the general reference compiler.
 if [ "${VELA_DRIVER-default}" != self-hosted ]; then
     imports=$(linux_imports "$2")
     case "$imports" in

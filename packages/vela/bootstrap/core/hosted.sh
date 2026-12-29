@@ -30,6 +30,9 @@ case "$target" in
     *) echo "Unsupported self-hosted target $target" >&2; exit 1 ;;
 esac
 default=no
+json=no
+symbol=
+limit=
 check_output() {
     case "$output" in
         *.[Vv][Ee][Ll]) echo "output cannot be a .vel source file" >&2; exit 1 ;;
@@ -81,7 +84,31 @@ case "$cmd" in
             exit 1
         fi ;;
     check)
-        if [ "$#" != 0 ]; then echo "usage: ./vela $cmd FILE --self-hosted" >&2; exit 1; fi ;;
+        if [ "$#" = 1 ] && [ "$1" = --json ]; then json=yes
+        elif [ "$#" != 0 ]; then echo "usage: ./vela check FILE --self-hosted [--json]" >&2; exit 1
+        fi ;;
+    map)
+        usage() {
+            echo "usage: ./vela map FILE --self-hosted [--symbol NAME] [--limit N] --json" >&2
+            exit 1
+        }
+        while [ "$#" -gt 0 ]; do
+            case "$1" in
+                --json) [ "$json" = no ] || usage; json=yes ;;
+                --symbol)
+                    [ -z "$symbol" ] && [ -n "${2-}" ] || usage
+                    symbol=$2
+                    shift ;;
+                --limit)
+                    [ -z "$limit" ] || usage
+                    case "${2-}" in ''|*[!0-9]*) usage ;; esac
+                    limit=$2
+                    shift ;;
+                *) usage ;;
+            esac
+            shift
+        done
+        [ "$json" = yes ] || usage ;;
     run)
         if [ "${1-}" = -- ]; then shift
         elif [ "$#" != 0 ]; then echo "usage: ./vela run FILE [--self-hosted] [-- ARGS...]" >&2; exit 1
@@ -123,6 +150,27 @@ case "$input" in
         directory=$(CDPATH= cd -P -- "${input%/*}/" && printf '%s/' "$PWD")
         entry=$directory${input##*/} ;;
 esac
+if [ "$json" = yes ]; then
+    # Keep compiler output private until a complete check succeeds. On
+    # failure replay the loader to translate the token into source space.
+    if ! run_tool "$stage/vela-bundle" --inspect-json "$root" "$entry" >"$stage/program.vel" 2>"$stage/error"; then
+        run_tool "$stage/vela-bundle" --problem "$entry" "$stage/error"
+        exit 1
+    fi
+    if ! run_tool "$stage/vela-core" --inspect-json "$stage/program.vel" >"$stage/program.s" 2>"$stage/error"; then
+        run_tool "$stage/vela-bundle" --diagnose "$stage/error" "$root" "$entry" ||
+            run_tool "$stage/vela-bundle" --problem "$entry" "$stage/error"
+        exit 1
+    fi
+    if [ "$cmd" = check ]; then
+        tail -n 1 "$stage/program.s"
+    elif [ -n "$symbol" ]; then
+        run_tool "$stage/vela-bundle" --symbol "$symbol" "$root" "$entry" "$limit"
+    else
+        run_tool "$stage/vela-bundle" --map "$root" "$entry" "$limit"
+    fi
+    exit 0
+fi
 run_tool "$stage/vela-bundle" "$mode" "$root" "$entry" >"$stage/program.vel"
 run_tool "$stage/vela-core" "$mode" "$stage/program.vel" >"$stage/program.s"
 # Type checking, ownership analysis and lowering run together. Buffer the

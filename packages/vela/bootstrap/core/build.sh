@@ -155,7 +155,7 @@ for generation in updated one two three; do
     # The pinned ARM64 seed predates recoverable source reads in the loader.
     # Only the compiler and linker are used to start the next generation.
     if [ "$generation" != updated ]; then
-        compile_source "$previous" "$here/bundle.vel" "$stage/$generation-bundle" compiler
+        compile_source "$previous" "$here/bundle.vel" "$stage/$generation-bundle" compiler "$here/diagnostic.vel" "$here/symbols.vel"
     fi
     previous=$stage/$generation
     link=$stage/$generation-link
