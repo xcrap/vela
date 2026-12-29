@@ -66,7 +66,7 @@ case "${1-}" in
         exec sh "$root/packages/vela/bootstrap/linux.sh" "$root"
         ;;
     test)
-        http="http client client_ops transfer server direct_ops content websocket ws_ops modern concurrent_ops interop host_client host_server https_proxy certificate_paths p384_sign cert_fetch ocsp early_data session_reuse h1_increment h2_increment h3_increment"
+        http="http client client_ops transfer server direct_ops content websocket ws_ops modern concurrent_ops interop host_client host_server https_proxy certificate_paths p384_sign cert_fetch ocsp early_data tls_resumption session_reuse h1_increment h2_increment h3_increment"
         quic="h3_reuse quic_limits quic_recovery quic_migration qpack_interop early_interop"
         if [ "$machine" = x86_64 ]; then
             echo "Linux x86-64 cross-host tests (ARM64 HTTP under qemu-aarch64)"
