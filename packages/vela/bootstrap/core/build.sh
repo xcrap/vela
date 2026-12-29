@@ -1,6 +1,6 @@
 #!/bin/sh
-# Establish the initial pair with a prepared driver, or use only installed
-# Vela executables to rebuild both the compiler and its assembler/linker.
+# The default bootstrap starts from verified Vela executables. The optional
+# seed command uses the independent reference compiler for comparison.
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 root=$(CDPATH= cd -- "$here/../../../.." && pwd)
@@ -8,12 +8,36 @@ native=$root/packages/vela/native
 bin=$root/.build
 core=$bin/vela-core
 link=$bin/vela-core-link
+mkdir -p "$bin"
+case "$*" in
+    rebuild|snapshot|seed|refresh)
+        exec 9>"$bin/vela-core.lock"
+        flock 9 ;;
+esac
+# Readers share the lock only while pinning their tools. Check freshness
+# again after obtaining it, since another process may have just rebuilt.
+if [ "$*" = refresh ]; then
+    fresh=yes
+    for tool in "$core" "$link" "$bin/vela-bundle" "$bin/vela-core.ready"; do
+        if [ ! -f "$tool" ]; then fresh=no; fi
+    done
+    for input in "$here"/*.vel "$here"/*.s "$here/build.sh" "$here"/../*.vel "$native"/*.vel; do
+        if [ "$input" -nt "$bin/vela-core.ready" ]; then fresh=no; break; fi
+    done
+    if [ "$fresh" = yes ]; then exit 0; fi
+    set -- rebuild
+fi
 stage=$(mktemp -d "$bin/core.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
+touch "$stage/started"
 arch=$(uname -m)
 for profile in program linker compiler; do
     cat "$here/$profile.s" "$here/kernel.s" "$here/collections.s" "$here/io.s" \
         "$here/values.s" "$here/checks.s" >"$stage/$profile-runtime.s"
+    if [ "$profile" != program ]; then
+        printf '\n.bss\n.p2align 3\n.Kblobs:\n.Kblobs_end:\n' >>"$stage/$profile-runtime.s"
+        cat "$here/arena.s" >>"$stage/$profile-runtime.s"
+    fi
 done
 run_arm() {
     case "$arch" in
@@ -56,13 +80,24 @@ case "$*" in
         for module in $front; do cp "$here/../$module.vel" "$stage/"; done
         "$bin/vela-linux" check "$stage/compiler.vel" --json
         VELA_LINKER="$link" "$bin/vela-linux" build "$stage/compiler.vel" --no-foreign -o "$stage/start" ;;
-    rebuild)
-        ln "$core" "$stage/start"
-        ln "$link" "$stage/start-link"
+    rebuild|snapshot)
+        if [ "$1" = rebuild ] && [ -x "$core" ] && [ -x "$link" ]; then
+            ln "$core" "$stage/start"
+            ln "$link" "$stage/start-link"
+        else
+            # Copy into the private staging directory before verifying.
+            # Nothing from an unverified snapshot is executed.
+            seed="$here/../seed/linux-arm64"
+            cp "$seed/vela-core" "$seed/vela-core-link" "$stage/"
+            (cd "$stage" && sha256sum --status -c "$seed/SHA256SUMS")
+            mv "$stage/vela-core" "$stage/start"
+            mv "$stage/vela-core-link" "$stage/start-link"
+            chmod 700 "$stage/start" "$stage/start-link"
+        fi
         link=$stage/start-link ;;
     *)
         if [ "$#" -lt 3 ] || [ "$2" != "-o" ] || [ -z "$3" ]; then
-            echo "usage: build.sh seed | rebuild | FILE.vel -o NEW_EXE [MODULE.vel ...]" >&2
+            echo "usage: build.sh rebuild | snapshot | seed | FILE.vel -o NEW_EXE [MODULE.vel ...]" >&2
             exit 1
         fi
         case "$3" in
@@ -83,13 +118,16 @@ previous=$stage/start
 for generation in updated one two three; do
     build_compiler "$previous" "$stage/$generation"
     build_linker "$previous" "$stage/$generation-link"
+    compile_source "$previous" "$here/bundle.vel" "$stage/$generation-bundle" compiler
     previous=$stage/$generation
     link=$stage/$generation-link
 done
-for suffix in "" ".s" "-link" "-link.s"; do
+for suffix in "" ".s" "-link" "-link.s" "-bundle" "-bundle.s"; do
     cmp "$stage/one$suffix" "$stage/two$suffix"
     cmp "$stage/two$suffix" "$stage/three$suffix"
 done
+mv "$stage/three-bundle" "$bin/vela-bundle"
 mv "$stage/three-link" "$bin/vela-core-link"
 mv "$stage/three" "$core"
-echo "Verified three identical generations of vela-core and vela-core-link"
+mv "$stage/started" "$bin/vela-core.ready"
+echo "Verified three identical generations of vela-core, vela-bundle and vela-core-link" >&2

@@ -85,10 +85,41 @@ fn apply(f: fn(u64) -> u64) -> u64 {{ return wide({args}, f) }}
 fn main() {{ print(100 + apply(increase)) }}
 """), b"173\n")
 
+    def test_ownership_iteration_and_maps(self):
+        output = self.run_body("""
+fn main() {
+    a = [1, 2, 3]
+    for mut n in a {
+        n = n + 4
+        if n == 5 { continue }
+        break
+    }
+    print(a[0] + a[1] + a[2])
+    names = stringVector()
+    push(mut names, "retained")
+    copied = stringVector(names)
+    clear(mut names)
+    for name in copied { print(name) }
+    table = wordMap(2)
+    table[~0] = 9
+    table[0] = 4
+    moved = move table
+    print(moved[~0] + moved[0])
+    records = dict()
+    print(internKey(mut records, "a"))
+    records["a"] = 6
+    print(internKey(mut records, "a") + records["a"])
+}
+""")
+        self.assertEqual(output, b"14\nretained\n13\n0\n6\n")
+
     def test_invalid_programs(self):
         source = self.work / "bad.vel"
         for body in [
             "fn main() { x = 1? }",
+            "fn main() { a = vector() b = move a print(a.len) }",
+            "fn main() { a = dict() if true { b = move a } }",
+            "fn main() { a = [0] for mut n in a { a[0] = n } }",
             'fn bad() -> Result<u64> { return success("1") } fn main() {}',
             'fn bad() -> string { return slice("a",0,1)? } fn main() {}',
             'fn a(s: string) {} fn b(f: fn(u64)) {} fn main() { b(a) }',

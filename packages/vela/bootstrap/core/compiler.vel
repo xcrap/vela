@@ -77,6 +77,7 @@ fn tokenEnd(s: string, a: u64) -> u64 {
 
 fn advance(s: string, mut p: u64[]) {
     i = p[1]
+    p[8186] = p[0]
     stop = p[p[14] + 2]
     while i < stop {
         if s[i] > 32 {
@@ -143,6 +144,7 @@ fn paramKind(p: u64[], t: u64, writable: bool) -> u64 {
         if !ownerType(t) { reject(p, "expected mutable array") }
         if collection(t) { return t + 16 }
     } else {
+        if t == 18 { return 19 }
         if t == 4 { return 6 }
         if t == 8 { return 9 }
     }
@@ -208,11 +210,16 @@ fn parseKind(s: string, mut p: u64[]) -> u64 {
         if !plain(t) && !recordType(t) { reject(p, "invalid result payload") }
         return 16777216 + t
     }
+    if p[8189] != 0 && take(s, mut p, "Socket") { return 18 }
+    if take(s, mut p, "vectors") { return 20 }
+    if take(s, mut p, "byteVectors") { return 21 }
+    if take(s, mut p, "stringVectors") { return 22 }
     if take(s, mut p, "Blob") { return 14 }
     if take(s, mut p, "byteVector") { return 16 }
     if take(s, mut p, "vector") { return 11 }
     if take(s, mut p, "stringVector") { return 12 }
     if take(s, mut p, "dict") { return 13 }
+    if take(s, mut p, "wordMap") { return 17 }
     if take(s, mut p, "string") { return 2 }
     if take(s, mut p, "bool") { return 3 }
     if take(s, mut p, "i64") { return 7 }
@@ -293,7 +300,9 @@ fn symbol(owner: u64, key: string) -> string {
 }
 
 fn local(s: string, p: u64[], key: string) -> u64 {
-    return find(s, p, key, 16, p[3], 3)
+    at = find(s, p, key, 16, p[3], 3)
+    if at != 0 && p[at + 1] == 0 { reject(p, "use after move " + key) }
+    return at
 }
 
 fn addLocal(mut p: u64[], start: u64, t: u64) -> u64 {
@@ -302,6 +311,7 @@ fn addLocal(mut p: u64[], start: u64, t: u64) -> u64 {
     p[at] = start
     p[at + 1] = t
     p[at + 2] = p[3] * 8
+    p[512 + p[3]] = p[7]
     p[3] = p[3] + 1
     return at
 }
@@ -357,13 +367,13 @@ fn integer(value: string) -> u64 {
     return n
 }
 
-fn literal(value: string) {
-    n = integer(value)
-    i = 0
-    print("movz x0, #" + text(n % 65536))
+fn literal(value: string) { loadNumber(integer(value), "x0") }
+
+fn loadNumber(n: u64, register: string) {
+    print("movz " + register + ", #" + text(n % 65536))
     i = 16
     while i < 64 && (n >> i) != 0 {
-        print("movk x0, #" + text((n >> i) % 65536) + ", lsl #" + text(i))
+        print("movk " + register + ", #" + text((n >> i) % 65536) + ", lsl #" + text(i))
         i = i + 16
     }
 }
@@ -399,6 +409,50 @@ fn stringLiteral(value: string, symbol: string) {
 }
 
 fn containers(s: string, mut p: u64[], callee: string) -> u64 {
+    if callee == "vectors" || callee == "byteVectors" || callee == "stringVectors" {
+        count = expr(s, mut p, 1)
+        verify(p, count, 1)
+        need(s, mut p, ")")
+        print("bl vc_rows")
+        if callee == "vectors" { return 20 }
+        if callee == "byteVectors" { return 21 }
+        return 22
+    }
+    if callee == "swapRow" {
+        need(s, mut p, "mut")
+        id = name(s, mut p)
+        group = local(s, p, id)
+        if !writable(p, group) || !table(p[group + 1]) { reject(p, "expected mutable vector table") }
+        need(s, mut p, "[")
+        index(s, mut p, group)
+        save()
+        need(s, mut p, ",")
+        need(s, mut p, "mut")
+        other = name(s, mut p)
+        row = local(s, p, other)
+        if !writable(p, row) { reject(p, "expected mutable row") }
+        verify(p, p[row + 1], rowKind(p[group + 1]))
+        need(s, mut p, ")")
+        load(p, row)
+        restore(1)
+        print("ldr x1, [x1]")
+        print("bl vc_swap_row")
+        return 0
+    }
+    if callee == "dict" || callee == "wordMap" {
+        if take(s, mut p, ")") { print("mov x0, #0") }
+        else {
+            capacity = expr(s, mut p, 1)
+            verify(p, capacity, 1)
+            need(s, mut p, ")")
+        }
+        if callee == "dict" {
+            print("bl vc_dict_capacity")
+            return 13
+        }
+        print("bl vc_word_map")
+        return 17
+    }
     if callee == "byteVector" {
         if take(s, mut p, ")") { print("mov x0, #0") }
         else {
@@ -409,21 +463,61 @@ fn containers(s: string, mut p: u64[], callee: string) -> u64 {
         print("bl vc_byte_vector")
         return 16
     }
-    if callee == "vector" || callee == "stringVector" || callee == "dict" {
-        need(s, mut p, ")")
-        if callee == "dict" {
-            print("bl vc_dict")
-            return 13
+    if callee == "vector" || callee == "stringVector" {
+        result = 11
+        if callee == "stringVector" { result = 12 }
+        if take(s, mut p, ")") { print("bl vc_vector") }
+        else {
+            capacity = expr(s, mut p, 1)
+            need(s, mut p, ")")
+            if capacity == result { print("bl vc_vector_clone") }
+            else {
+                verify(p, capacity, 1)
+                print("bl vc_vector_capacity")
+            }
         }
-        print("bl vc_vector")
-        if callee == "vector" { return 11 }
-        return 12
+        return result
     }
-    if callee == "push" { need(s, mut p, "mut") }
+    if callee == "push" || callee == "pop" || callee == "clear" || callee == "sort" ||
+       callee == "internKey" || callee == "resetDict" { need(s, mut p, "mut") }
     key = name(s, mut p)
     at = local(s, p, key)
     if at == 0 { reject(p, "unknown collection") }
     t = p[at + 1]
+    if callee == "sort" || callee == "pop" || callee == "clear" {
+        if !writable(p, at) { reject(p, "expected mutable collection") }
+        need(s, mut p, ")")
+        load(p, at)
+        if callee == "sort" {
+            if p[8189] == 0 { reject(p, "sort needs the hosted library") }
+            if t == 4 { print("bl user_9600_scan_sortWords") }
+            else if t == 8 { print("bl user_9600_scan_sortBytes") }
+            else if t == 12 { print("bl user_9600_net_sortStrings") }
+            else if t == 11 || t == 16 {
+                print("ldr x1, [x0]")
+                done = label(mut p)
+                print("cbz x1, " + done)
+                print("ldr x0, [x0, #16]")
+                print("stur x1, [x0, #-8]")
+                if t == 11 { print("bl user_9600_scan_sortWords") }
+                else { print("bl user_9600_scan_sortBytes") }
+                load(p, at)
+                print("ldp x1, x2, [x0, #8]")
+                print("stur x1, [x2, #-8]")
+                print(done + ":")
+            } else { reject(p, "expected sortable array or vector") }
+            return 0
+        }
+        if t != 11 && t != 12 && t != 16 { reject(p, "expected vector") }
+        if callee == "clear" {
+            print("str xzr, [x0]")
+            return 0
+        }
+        if t == 16 { print("bl vc_pop_byte") }
+        else { print("bl vc_pop") }
+        if t == 12 { return 2 }
+        return 1
+    }
     need(s, mut p, ",")
     actual = expr(s, mut p, 1)
     need(s, mut p, ")")
@@ -437,8 +531,9 @@ fn containers(s: string, mut p: u64[], callee: string) -> u64 {
     }
     if callee == "push" {
         if t == 16 && writable(p, at) {
-            verify(p, actual, 1)
-            print("bl vc_push_byte")
+            if actual == 1 { print("bl vc_push_byte") }
+            else if actual == 2 { print("bl vc_push_text") }
+            else { reject(p, "expected byte or string") }
             return 0
         }
         if (t != 11 && t != 12) || !writable(p, at) { reject(p, "expected mutable vector") }
@@ -447,15 +542,28 @@ fn containers(s: string, mut p: u64[], callee: string) -> u64 {
         print("bl vc_push")
         return 0
     }
-    verify(p, t, 13)
-    if callee == "hasKey" {
-        verify(p, actual, 2)
+    if t != 13 && t != 17 { reject(p, "expected dictionary") }
+    if callee == "resetDict" {
+        if !writable(p, at) || t != 13 { reject(p, "expected mutable dictionary") }
+        verify(p, actual, 3)
+        print("bl vc_reset_dict")
+        return 0
+    }
+    if callee == "hasKey" || callee == "internKey" {
+        if t == 13 { verify(p, actual, 2) }
+        else { verify(p, actual, 1) }
+        if callee == "internKey" {
+            if !writable(p, at) { reject(p, "expected mutable dictionary") }
+            print("bl vc_intern")
+            return 1
+        }
         print("bl vc_has")
         return 3
     }
     verify(p, actual, 1)
     if callee == "keyAt" {
         print("bl vc_key_at")
+        if t == 17 { return 1 }
         return 2
     }
     print("bl vc_value_at")
@@ -531,6 +639,23 @@ fn copyCall(s: string, mut p: u64[]) -> u64 {
 }
 
 fn builtin(s: string, mut p: u64[], callee: string) -> u64 {
+    if p[8189] != 0 {
+        if callee == "net_socket" {
+            need(s, mut p, ")")
+            print("bl vc_socket_new")
+            return 18
+        }
+        if callee == "net_workerId" {
+            need(s, mut p, ")")
+            print("bl vc_worker_id")
+            return 1
+        }
+        if callee == "home" {
+            need(s, mut p, ")")
+            print("bl vc_home")
+            return 2
+        }
+    }
     if collectionName(callee) { return containers(s, mut p, callee) }
     if callee == "copyBytes" { return copyCall(s, mut p) }
     if callee == "view" || callee == "snapshot" {
@@ -559,9 +684,10 @@ fn builtin(s: string, mut p: u64[], callee: string) -> u64 {
         print("bl vc_little64")
         return 1
     }
-    if callee == "writeFile" && p[8189] != 0 {
+    if (callee == "writeFile" || callee == "writeBlob") && p[8189] != 0 {
         verify(p, t, 2)
-        commaArg(s, mut p, 2)
+        if callee == "writeBlob" { commaArg(s, mut p, 14) }
+        else { commaArg(s, mut p, 2) }
         need(s, mut p, ")")
         print("mov x1, x0")
         restore(0)
@@ -597,6 +723,12 @@ fn builtin(s: string, mut p: u64[], callee: string) -> u64 {
         restore(0)
         print("bl vc_write_blob")
         return 0
+    }
+    if callee == "readBlob" && p[8189] != 0 {
+        verify(p, t, 2)
+        need(s, mut p, ")")
+        print("bl vc_read_blob")
+        return 16777230
     }
     if callee == "readFile" {
         verify(p, t, 2)
@@ -700,24 +832,21 @@ fn builtin(s: string, mut p: u64[], callee: string) -> u64 {
         print("bl vc_array")
         return 4
     }
-    if callee == "text" {
-        verify(p, t, 1)
-        print("bl vc_number")
-        return 2
+    if callee == "text" || callee == "print" {
+        if t == 1 { print("bl vc_number") }
+        else if t == 7 && p[8189] != 0 { print("bl user_9600_scan_coreSigned") }
+        else if t == 10 && p[8189] != 0 { print("bl user_9600_scan_coreFloat") }
+        else if t == 3 && callee == "print" {
+            print("bl vc_print_bool")
+            return 0
+        } else if t != 2 || callee != "print" { reject(p, "unsupported conversion to text") }
+        if callee == "text" { return 2 }
+        print("bl vc_print")
+        return 0
     }
     if callee == "fail" {
         verify(p, t, 2)
         print("b vc_fail")
-        return 0
-    }
-    if callee == "print" {
-        if t == 3 {
-            print("bl vc_print_bool")
-            return 0
-        }
-        if t == 1 { print("bl vc_number") }
-        else { verify(p, t, 2) }
-        print("bl vc_print")
         return 0
     }
     reject(p, "unknown function " + callee)
@@ -745,9 +874,21 @@ fn construct(s: string, mut p: u64[], record: u64) -> u64 {
 
 fn isArray(t: u64) -> bool { return t == 4 || t == 8 }
 
-fn collection(t: u64) -> bool { return (t >= 11 && t <= 13) || t == 16 }
-fn exclusive(t: u64) -> bool { return isArray(t) || t == 32 || (t >= 27 && t <= 29) }
-fn ownerType(t: u64) -> bool { return isArray(t) || collection(t) }
+fn table(t: u64) -> bool { return t >= 20 && t <= 22 }
+
+fn rowKind(t: u64) -> u64 {
+    if t == 20 { return 11 }
+    if t == 21 { return 16 }
+    return 12
+}
+
+fn collection(t: u64) -> bool {
+    return (t >= 11 && t <= 13) || t == 16 || t == 17 || table(t)
+}
+fn exclusive(t: u64) -> bool {
+    return isArray(t) || t == 18 || (t >= 27 && t <= 29) || t == 32 || t == 33 || (t >= 36 && t <= 38)
+}
+fn ownerType(t: u64) -> bool { return isArray(t) || collection(t) || t == 18 }
 
 fn writable(p: u64[], at: u64) -> bool {
     if at == 0 || !ownerType(p[at + 1]) { return false }
@@ -758,8 +899,23 @@ fn writable(p: u64[], at: u64) -> bool {
 // Each argument expression completes before the call lends its buffers.
 // Nested calls therefore use separate argument lists. At the same level
 // no two arguments may name one buffer if either needs exclusive access.
-fn borrow(s: string, mut p: u64[], base: u64, n: u64) {
+fn socketCall(key: string) -> bool {
+    return key == "net_read" || key == "net_write" || key == "net_wait" || key == "net_peerHost" ||
+           key == "net_accept" || key == "net_port" || key == "net_peerPort" || key == "net_bind" ||
+           key == "net_listen" || key == "net_listenReusable" || key == "net_connect" ||
+           key == "net_cancel" || key == "net_close" || key == "net_sendTo" || key == "net_join" ||
+           key == "net_dispatch" || key == "net_spawn" || key == "net_readBatch"
+}
+
+fn borrow(s: string, mut p: u64[], base: u64, n: u64, callee: string) {
     param = p[base + 3 + n]
+    // Only the trusted socket library can view the opaque owner as bytes.
+    // User calls at its public boundary require an actual Socket.
+    if p[8189] != 0 && p[8185] == 0 && (n == 0 || (n == 1 && callee == "net_accept")) &&
+       socketCall(callee) {
+        if param == 8 { param = 18 }
+        if param == 9 { param = 19 }
+    }
     if exclusive(param) { need(s, mut p, "mut") }
     at = 0
     if param == 9 { at = readLoan(s, mut p) }
@@ -767,10 +923,18 @@ fn borrow(s: string, mut p: u64[], base: u64, n: u64) {
         key = name(s, mut p)
         at = local(s, p, key)
         if at == 0 || (exclusive(param) && !writable(p, at)) { reject(p, "expected array owner") }
-        if param == 6 { verify(p, p[at + 1], 4) }
-        else if param >= 27 { verify(p, p[at + 1], param - 16) }
-        else { verify(p, p[at + 1], param) }
-        load(p, at)
+        expected = param
+        if param == 6 { expected = 4 }
+        if param == 19 { expected = 18 }
+        if param >= 27 { expected = param - 16 }
+        if table(p[at + 1]) && take(s, mut p, "[") {
+            verify(p, rowKind(p[at + 1]), expected)
+            index(s, mut p, at)
+            print("ldr x0, [x0]")
+        } else {
+            verify(p, p[at + 1], expected)
+            load(p, at)
+        }
     }
     slot = 12000 + 32 * p[8]
     for i in 0..n {
@@ -779,6 +943,13 @@ fn borrow(s: string, mut p: u64[], base: u64, n: u64) {
         }
     }
     p[slot + n] = at
+}
+
+// The socket library privately represents the channel as mutable bytes.
+// Its public handler must take the opaque socket type, with no result.
+fn callbackMatches(p: u64[], actual: u64, formal: u64, worker: bool) -> bool {
+    if worker { return p[actual + 1] == 1 && p[actual + 2] == 0 && p[actual + 3] == 18 }
+    return compatible(p, formal, actual)
 }
 
 fn call(s: string, mut p: u64[], owner: u64, callee: string) -> u64 {
@@ -798,14 +969,16 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string) -> u64 {
     while n < p[base + 1] {
         if n != 0 { need(s, mut p, ",") }
         param = p[base + 3 + n]
-        if exclusive(param) || collection(param) || param == 6 || param == 9 {
-            borrow(s, mut p, base, n)
+        if exclusive(param) || collection(param) || param == 6 || param == 9 || param == 19 {
+            borrow(s, mut p, base, n, callee)
         } else if callable(param) {
             p[12000 + 32 * p[8] + n] = 0
             key = name(s, mut p)
             ref = local(s, p, key)
+            worker = p[8189] != 0 && p[8185] == 0 && n == 1 &&
+                     (callee == "net_spawn" || callee == "net_dispatch")
             if ref != 0 && callable(p[ref + 1]) {
-                verify(p, p[ref + 1], param)
+                if !callbackMatches(p, p[ref + 1], param, worker) { reject(p, "callback signature mismatch " + key) }
                 load(p, ref)
             } else {
                 module = p[14]
@@ -814,7 +987,7 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string) -> u64 {
                     key = name(s, mut p)
                 }
                 fnAt = member(s, p, module, key, false)
-                if fnAt == 0 || key == "main" || (p[fnAt + 35] & 1) != 0 || !compatible(p, param, fnAt) {
+                if fnAt == 0 || key == "main" || (p[fnAt + 35] & 1) != 0 || !callbackMatches(p, fnAt, param, worker) {
                     reject(p, "callback signature mismatch " + key)
                 }
                 target = symbol(module, key)
@@ -848,14 +1021,17 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string) -> u64 {
 
 fn index(s: string, mut p: u64[], binding: u64) {
     t = p[binding + 1]
-    if t != 2 && t != 14 && !ownerType(t) { reject(p, "expected indexed value") }
-    indexType = expr(s, mut p, 1)
+    if t == 18 || (t != 2 && t != 14 && !ownerType(t)) { reject(p, "expected indexed value") }
+    indexType = simpleOperand(s, mut p, 0)
+    if indexType == 0 {
+        indexType = expr(s, mut p, 1)
+        print("mov x1, x0")
+    }
     if t == 13 { verify(p, indexType, 2) }
     else { verify(p, indexType, 1) }
     need(s, mut p, "]")
-    print("mov x1, x0")
     load(p, binding)
-    if t == 13 { return }
+    if t == 13 || t == 17 { return }
     if collection(t) {
         print("str x1, [sp, #-16]!")
         if t == 16 { print("bl vc_byte_slot") }
@@ -863,8 +1039,17 @@ fn index(s: string, mut p: u64[], binding: u64) {
         restore(1)
         return
     }
-    if t == 4 { print("bl vc_word_at") }
-    else { print("bl vc_byte_at") }
+    if t == 8 && p[binding + 2] / 8 < p[6] && !writable(p, binding) {
+        // Read-only parameters can be tagged, unaligned subspans.
+        print("bl vc_byte_at")
+    } else {
+        print("ldur x2, [x0, #-8]")
+        print("cmp x1, x2")
+        print("b.hs .Lbounds" + text(p[8183]))
+        p[8182] = 1
+        if t == 4 { print("add x0, x0, x1, lsl #3") }
+        else { print("add x0, x0, x1") }
+    }
 }
 
 // Evaluate elements left-to-right, retaining one aligned stack slot per
@@ -903,6 +1088,19 @@ fn atom(s: string, mut p: u64[]) -> u64 {
         inner = expr(s, mut p, 1)
         need(s, mut p, ")")
         return inner
+    }
+    if take(s, mut p, "-") {
+        value = word(s, p)
+        if value.len > 0 && digit(value[0]) {
+            if integer(value) > (1 << 63) { reject(p, "signed integer out of range") }
+            literal(value)
+            advance(s, mut p)
+        } else {
+            actual = expr(s, mut p, 11)
+            verify(p, actual, 7)
+        }
+        print("neg x0, x0")
+        return 7
     }
     if take(s, mut p, "~") {
         inner = expr(s, mut p, 11)
@@ -954,10 +1152,11 @@ fn atom(s: string, mut p: u64[]) -> u64 {
     t = p[at + 1]
     if take(s, mut p, "[") {
         index(s, mut p, at)
-        if t == 13 { print("bl vc_get") }
+        if t == 13 || t == 17 { print("bl vc_get") }
         else if t == 4 || (collection(t) && t != 16) { print("ldr x0, [x0]") }
         else { print("ldrb w0, [x0]") }
         if t == 12 { return 2 }
+        if table(t) { return rowKind(t) }
         return 1
     }
     load(p, at)
@@ -980,6 +1179,7 @@ fn postfix(s: string, mut p: u64[], original: u64) -> u64 {
                 if !resultType(p[5]) { reject(p, "cannot propagate an error here") }
                 print("mov sp, x29")
                 failureValue(p, p[5] - 16777216)
+                release(p, p[6])
                 finish()
             }
             print(done + ":")
@@ -1125,6 +1325,36 @@ fn binary(p: u64[], t: u64, op: string) -> u64 {
     return t
 }
 
+// A single local or integer can be loaded straight into x1 while the
+// left operand remains in x0. Leave compound operands to expr, including
+// calls, postfix checks and operators that bind more tightly.
+fn simpleOperand(s: string, mut p: u64[], priority: u64) -> u64 {
+    start = p[0]
+    stop = p[1]
+    if start == stop { return 0 }
+    c = s[start]
+    if !letter(c) && !digit(c) && c != 39 { return 0 }
+    key = word(s, p)
+    at = 0
+    if letter(c) {
+        at = local(s, p, key)
+        if at == 0 { return 0 }
+    }
+    advance(s, mut p)
+    next = word(s, p)
+    if next == "." || next == "?" || next == "(" || next == "[" || prec(next) > priority {
+        p[0] = start
+        p[1] = stop
+        return 0
+    }
+    if at != 0 {
+        print("ldr x1, [x29, #" + text(p[at + 2]) + "]")
+        return p[at + 1]
+    }
+    loadNumber(integer(key), "x1")
+    return 1
+}
+
 fn expr(s: string, mut p: u64[], least: u64) -> u64 {
     p[8] = p[8] + 1
     if p[8] > 128 { reject(p, "expression nesting limit") }
@@ -1143,12 +1373,21 @@ fn expr(s: string, mut p: u64[], least: u64) -> u64 {
             verify(p, right, 3)
             print(done + ":")
         } else {
-            save()
-            right = expr(s, mut p, priority + 1)
+            start = p[0]
+            stop = p[1]
+            right = simpleOperand(s, mut p, priority)
+            if right == 0 {
+                save()
+                right = expr(s, mut p, priority + 1)
+                print("mov x1, x0")
+                restore(0)
+            }
+            if t == 7 && right == 1 && op != "<<" && op != ">>" &&
+               p[8186] == start && digit(s[start]) && integer(piece(s, start, stop)) < (1 << 63) {
+                right = 7
+            }
             if op == "<<" || op == ">>" { verify(p, right, 1) }
             else { verify(p, right, t) }
-            print("mov x1, x0")
-            restore(0)
             t = binary(p, t, op)
         }
         op = word(s, p)
@@ -1156,6 +1395,22 @@ fn expr(s: string, mut p: u64[], least: u64) -> u64 {
     }
     p[8] = p[8] - 1
     return t
+}
+
+// Socket owners have deterministic scope cleanup even when a nested
+// argument propagates an error or control leaves the innermost loop.
+fn release(p: u64[], base: u64) {
+    i = p[3]
+    while i > base && i > p[6] {
+        i = i - 1
+        at = 16 + 3 * i
+        if p[at + 1] == 18 {
+            save()
+            load(p, at)
+            print("bl vc_socket_drop")
+            restore(0)
+        }
+    }
 }
 
 fn finish() {
@@ -1177,7 +1432,10 @@ fn flow(s: string, mut p: u64[], loop: bool) {
     t = expr(s, mut p, 1)
     verify(p, t, 3)
     print("cbz x0, " + tail)
+    outer = p[8184]
+    if loop { p[8184] = p[3] }
     block(s, mut p)
+    p[8184] = outer
     if loop { print("b " + head) }
     if !loop && take(s, mut p, "else") {
         done = label(mut p)
@@ -1232,11 +1490,13 @@ fn action(s: string, mut p: u64[]) {
         key = name(s, mut p)
         need(s, mut p, "(")
         called = call(s, mut p, owner, key)
+        if called == 18 { reject(p, "bind the socket owner") }
         postfix(s, mut p, called)
         return
     }
     if take(s, mut p, "(") {
         called = call(s, mut p, owner, key)
+        if called == 18 { reject(p, "bind the socket owner") }
         postfix(s, mut p, called)
         return
     }
@@ -1245,8 +1505,9 @@ fn action(s: string, mut p: u64[]) {
         if !writable(p, binding) {
             reject(p, "array is not writable")
         }
+        if table(p[binding + 1]) { reject(p, "use swapRow for table elements") }
         index(s, mut p, binding)
-        if p[binding + 1] == 13 {
+        if p[binding + 1] == 13 || p[binding + 1] == 17 {
             print("mov x0, x1")
             save()
             need(s, mut p, "=")
@@ -1276,7 +1537,6 @@ fn action(s: string, mut p: u64[]) {
             restore(0)
         }
         if p[binding + 1] == 8 || p[binding + 1] == 16 {
-            print("cmp x0, #255")
             print("bl vc_check_byte")
             print("strb w0, [x1]")
         }
@@ -1284,6 +1544,17 @@ fn action(s: string, mut p: u64[]) {
         return
     }
     need(s, mut p, "=")
+    if take(s, mut p, "move") {
+        id = name(s, mut p)
+        from = local(s, p, id)
+        if binding != 0 || !writable(p, from) || p[from + 2] / 8 < p[6] ||
+           p[512 + p[from + 2] / 8] != p[7] { reject(p, "expected a local owner in this block") }
+        load(p, from)
+        dest = addLocal(mut p, start, p[from + 1])
+        store(p, dest)
+        p[from + 1] = 0
+        return
+    }
     first = word(s, p)
     // A collection or buffer can only come from a constructor or an
     // owned return. Bare names and parenthesized aliases never move it.
@@ -1297,9 +1568,25 @@ fn action(s: string, mut p: u64[]) {
         verify(p, t, p[binding + 1])
     }
     store(p, binding)
+    // An assignment to a mutable element takes effect before any
+    // continue, break or return. The backing buffer cannot be resized.
+    slot = p[binding + 2] / 8
+    source = p[700 + slot]
+    if source != 0 {
+        byte = p[source + 1] == 8 || p[source + 1] == 16
+        if byte { print("bl vc_check_byte") }
+        print("mov x2, x0")
+        load(p, p[900 + slot])
+        print("mov x1, x0")
+        load(p, source)
+        if collection(p[source + 1]) { print("ldr x0, [x0, #16]") }
+        if byte { print("strb w2, [x0, x1]") }
+        else { print("str x2, [x0, x1, lsl #3]") }
+    }
 }
 
 fn counted(s: string, mut p: u64[]) {
+    changing = take(s, mut p, "mut")
     pos = p[0]
     key = name(s, mut p)
     if local(s, p, key) != 0 { reject(p, "loop variable already bound") }
@@ -1317,6 +1604,12 @@ fn counted(s: string, mut p: u64[]) {
             p[1] = end
         }
     }
+    sequence = 0
+    if source != 0 { sequence = p[source + 1] }
+    packed = sequence == 11 || sequence == 12 || sequence == 16
+    if changing && (!writable(p, source) || (!isArray(sequence) && !packed)) {
+        reject(p, "expected mutable array for iteration")
+    }
     hidden = p[0]
     if source == 0 {
         first = expr(s, mut p, 1)
@@ -1327,14 +1620,15 @@ fn counted(s: string, mut p: u64[]) {
         limit = expr(s, mut p, 1)
         verify(p, limit, 1)
     } else {
-        if !isArray(p[source + 1]) && p[source + 1] != 14 && p[source + 1] != 2 { reject(p, "expected sequence") }
+        if !packed && !isArray(sequence) && sequence != 14 && sequence != 2 { reject(p, "expected sequence") }
         entry = 9376 + p[source + 2] / 8
         p[entry] = p[entry] + 1
         print("mov x0, #0")
         save()
         load(p, source)
-        if p[source + 1] == 8 { print("and x0, x0, #0x7fffffffffffffff") }
-        print("ldur x0, [x0, #-8]")
+        if sequence == 8 { print("and x0, x0, #0x7fffffffffffffff") }
+        if packed { print("ldr x0, [x0]") }
+        else { print("ldur x0, [x0, #-8]") }
     }
     base = p[3]
     stop = addLocal(mut p, hidden, 1)
@@ -1345,8 +1639,12 @@ fn counted(s: string, mut p: u64[]) {
     counter = addLocal(mut p, counterName, 1)
     store(p, counter)
     current = counter
-    if source != 0 { current = addLocal(mut p, pos, 1) }
-    p[9216 + p[current + 2] / 8] = 1
+    if sequence == 12 { current = addLocal(mut p, pos, 2) }
+    else if source != 0 { current = addLocal(mut p, pos, 1) }
+    if changing {
+        p[700 + p[current + 2] / 8] = source
+        p[900 + p[current + 2] / 8] = counter
+    } else { p[9216 + p[current + 2] / 8] = 1 }
     previousEnd = p[12]
     previousNext = p[13]
     head = label(mut p)
@@ -1363,7 +1661,11 @@ fn counted(s: string, mut p: u64[]) {
     if source != 0 {
         print("mov x1, x0")
         load(p, source)
-        if p[source + 1] == 4 {
+        if packed {
+            print("ldr x0, [x0, #16]")
+            if sequence == 16 { print("ldrb w0, [x0, x1]") }
+            else { print("ldr x0, [x0, x1, lsl #3]") }
+        } else if sequence == 4 {
             print("add x0, x0, x1, lsl #3")
             print("ldr x0, [x0]")
         } else {
@@ -1372,7 +1674,10 @@ fn counted(s: string, mut p: u64[]) {
         }
         store(p, current)
     }
+    outer = p[8184]
+    p[8184] = p[3]
     block(s, mut p)
+    p[8184] = outer
     print(step + ":")
     load(p, counter)
     print("add x0, x0, #1")
@@ -1382,6 +1687,7 @@ fn counted(s: string, mut p: u64[]) {
     p[12] = previousEnd
     p[13] = previousNext
     p[9216 + p[current + 2] / 8] = 0
+    p[700 + p[current + 2] / 8] = 0
     if source != 0 {
         entry = 9376 + p[source + 2] / 8
         p[entry] = p[entry] - 1
@@ -1402,10 +1708,12 @@ fn block(s: string, mut p: u64[]) -> bool {
         else if take(s, mut p, "for") { counted(s, mut p) }
         else if take(s, mut p, "break") {
             if p[12] == 0 { reject(p, "break outside loop") }
+            release(p, p[8184])
             print("b .Lcore" + text(p[12]))
         }
         else if take(s, mut p, "continue") {
             if p[13] == 0 { reject(p, "continue outside loop") }
+            release(p, p[8184])
             print("b .Lcore" + text(p[13]))
         }
         else if take(s, mut p, "return") {
@@ -1420,23 +1728,27 @@ fn block(s: string, mut p: u64[]) -> bool {
                 t = expr(s, mut p, 1)
                 verify(p, t, p[5])
             }
+            release(p, p[6])
             finish()
             returned = true
         } else { action(s, mut p) }
     }
+    if !returned { release(p, base) }
     p[3] = base
     p[7] = p[7] - 1
     return returned
 }
 
 fn collectionName(key: string) -> bool {
-    return key == "byteVector" || key == "joinText" || key == "dict" || key == "stringVector" || key == "vector" || key == "push" ||
+    return key == "vectors" || key == "byteVectors" || key == "stringVectors" || key == "swapRow" ||
+           key == "wordMap" || key == "internKey" || key == "resetDict" ||
+           key == "pop" || key == "clear" || key == "sort" || key == "byteVector" || key == "joinText" || key == "dict" || key == "stringVector" || key == "vector" || key == "push" ||
            key == "valueAt" || key == "keyAt" || key == "hasKey"
 }
 
 fn reserved(key: string) -> bool {
     return collectionName(key) || key == "Blob" || key == "Result" || key == "success" ||
-           key == "failure" || key == "writeFile" || key == "snapshot" || key == "thaw" ||
+           key == "failure" || key == "writeFile" || key == "readBlob" || key == "snapshot" || key == "thaw" ||
            key == "copyBytes" || key == "contains" || key == "writeBlob" || key == "freeze" ||
            key == "u64" || key == "i64" || key == "u8" || key == "print" ||
            key == "readFile" || key == "arg" || key == "text" || key == "fail" || key == "array" ||
@@ -1523,6 +1835,7 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
     p[6] = n
     p[base + 1] = n
     p[base + 2] = result
+    if result == 18 { reject(p, "socket cannot escape its scope") }
     if key == "main" && (n != 0 || result != 0) { reject(p, "invalid main signature") }
     if external {
         if p[8189] != 1 || !linux.linuxExtern(key, p, base) { reject(p, "invalid Linux adapter") }
@@ -1541,6 +1854,10 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
         return
     }
     print(".text")
+    p[8183] = base
+    p[8182] = 0
+    p[8185] = 0
+    if same(key, 0, "net_") { p[8185] = 1 }
     p[8187] = 0
     if key == "main" {
         p[8187] = 1
@@ -1562,6 +1879,11 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
     if !ended {
         if result != 0 { reject(p, "expected a final return") }
         finish()
+    }
+    if p[8182] != 0 {
+        // Only the unconditional branch must span the whole text segment.
+        print(".Lbounds" + text(base) + ":")
+        print("b .Kbad_index")
     }
 }
 

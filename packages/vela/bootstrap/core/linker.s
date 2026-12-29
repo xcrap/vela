@@ -19,3 +19,7 @@
 .Klarge:
     .ascii "input exceeds 16 MiB"
 .Klarge_end:
+
+.text
+.Kexit:
+    b .Kterminate

@@ -27,6 +27,7 @@ class Core(unittest.TestCase):
         cls.kernel = cls.work / "kernel.s"
         common = b"".join((HERE / f).read_bytes() for f in ("kernel.s", "collections.s", "io.s", "values.s", "checks.s"))
         cls.kernel.write_bytes((HERE / "program.s").read_bytes() + common)
+        common += b"\n.bss\n.p2align 3\n.Kblobs:\n.Kblobs_end:\n" + (HERE / "arena.s").read_bytes()
         cls.compiler_kernel = cls.work / "compiler-kernel.s"
         cls.compiler_kernel.write_bytes((HERE / "compiler.s").read_bytes() + common)
         cls.link_kernel = cls.work / "link-kernel.s"

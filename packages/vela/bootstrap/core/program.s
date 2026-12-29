@@ -19,3 +19,33 @@
 .Klarge:
     .ascii "input exceeds 1 MiB"
 .Klarge_end:
+
+.text
+// Each aligned allocation owns a fresh zero-filled part of .bss. Check
+// both additions before committing the extent. Leave room for a final NUL.
+vc_bytes:
+.Kwords_allocate:
+.Kallocate:
+    adds x9, x0, #16
+    b.cs vc_trap
+    and x9, x9, #-8
+    adrp x10, .Kused
+    ldr x11, [x10, :lo12:.Kused]
+    adds x9, x9, x11
+    b.cs vc_trap
+    adrp x12, .Kcapacity
+    ldr x12, [x12, :lo12:.Kcapacity]
+    cmp x9, x12
+    b.hi vc_trap
+    str x9, [x10, :lo12:.Kused]
+    adrp x12, .Karena
+    add x12, x12, :lo12:.Karena
+    add x12, x12, x11
+    str x0, [x12]
+    add x0, x12, #8
+    ret
+
+
+.text
+.Kexit:
+    b .Kterminate

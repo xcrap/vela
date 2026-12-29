@@ -19,3 +19,7 @@
 .Klarge:
     .ascii "input exceeds 2 MiB"
 .Klarge_end:
+
+.text
+.Kexit:
+    b .Kterminate
