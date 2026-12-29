@@ -222,6 +222,14 @@ The strict CPU rule requires Vela to beat both rivals on every workload by at le
 
 [Earlier optimizations](../v0.8-linux-rc5/README.md#implementation-and-verification) remain active. Recurrence rewrites can combine steps and remove overwritten stores. Only the last 4,096 of four million writes affect `vec_index_write`. Timings include the effects of those rewrites.
 
+## HTTP integration check
+
+After the two complete runs, [the HTTP integration](https://github.com/xcrap/vela/commit/d8059d85320903ae68faaa77b9ccc2bb5e76c223) updated the package and freestanding runtime. Its additional stage 2 verification finished with 164 tests passing and two Darwin-only skips. The [extra kernel run](kernels-http.json) reproduced the Vela assembly hash and all 26 verdicts from A. Hailstone was inconclusive against Blood and all other comparisons were wins. The strict command returned 2. This check is separate from runs A and B.
+
+```sh
+python3 -B bench/replay_native.py bench/results/v0.8-linux-rc6/kernels-http.json
+```
+
 ## Host and replay
 
 These runs used a native Intel Xeon Platinum 8573C with a four-CPU quota. Stage 2 generated GNU C and GCC 14.2 produced x86-64 code with `-O3 -march=native -ffp-contract=off`. Rust 1.101.0 used optimized builds with `target-cpu=native`. Blood 0.0.24 used `--release --opt 3` and `BLOOD_CPU=native`. The applications linked SQLite 3.46.1. Python used SQLite 3.53.1 for fixture creation and verification.
