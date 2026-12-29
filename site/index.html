@@ -48,7 +48,7 @@
     <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
   </g>
 </svg></a>
-  <a class="version mono" href="changelog/">0.8 PREVIEW</a>
+  <a class="version mono" href="changelog/#v0.8.0">0.8.0 STABLE</a>
   <nav id="nav" aria-label="Main"><a href="#benchmarks">Benchmarks</a><a href="#language">Language</a><a href="#compiler">Compiler</a><a href="#ecosystem">Ecosystem</a><a href="changelog/">Changelog</a><a href="docs/">Docs <svg><use href="#out"/></svg></a></nav>
   <a class="repo" href="https://github.com/xcrap/vela"><svg class="icon gh" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path stroke="none" fill="currentColor" d="M12 .8a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2.23c-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.72.08-.7.08-.7 1.16.08 1.76 1.19 1.76 1.19 1.02 1.76 2.69 1.25 3.34.95.1-.74.4-1.25.73-1.54-2.56-.29-5.25-1.28-5.25-5.69 0-1.26.45-2.29 1.19-3.1-.12-.3-.52-1.48.11-3.06 0 0 .97-.31 3.16 1.18a11 11 0 0 1 5.78 0c2.19-1.49 3.16-1.18 3.16-1.18.63 1.58.23 2.76.11 3.06.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.15v3.23c0 .31.21.67.79.56A11.5 11.5 0 0 0 12 .8Z"/></svg> GitHub <svg><use href="#out"/></svg></a>
   <button class="menu" aria-label="Toggle menu" aria-controls="nav" aria-expanded="false"><svg><use href="#hamburger"/></svg></button>
@@ -151,10 +151,10 @@ fn main() {
 </section>
 </div>
 <section class="wrap" id="compiler">
- <div class="sectionline mono"><span>03 &nbsp; / &nbsp; Compiler</span><span>0.8.0-rc.6 &nbsp; · &nbsp; Stage 2</span></div>
- <div class="title"><h2>Inside the compiler.</h2><a class="under" href="https://github.com/xcrap/vela/tree/main/packages/vela/bootstrap">Explore source <svg><use href="#out"/></svg></a></div>
+ <div class="sectionline mono"><span>03 &nbsp; / &nbsp; Compiler</span><span>0.8.0 &nbsp; · &nbsp; Stage 2</span></div>
+ <div class="title"><h2>Inside the compiler.</h2><a class="under" href="https://github.com/xcrap/vela/tree/v0.8.0/packages/vela/bootstrap">Explore source <svg><use href="#out"/></svg></a></div>
  <div class="pipeline">
-  <div><div class="big">45<span>.vel</span></div><p>Vela compiles 45 of its own modules. A fresh build still needs the Rust seed and host.</p></div>
+  <div><div class="big">45<span>.vel</span></div><p>Vela compiles 45 of its own modules. A fresh build of the reference compiler still needs the Rust seed and host.</p></div>
   <div class="modules"><div id="map"></div>
     <div class="moduleInfo" aria-live="polite"><h3 id="moduleName"></h3><p id="moduleText"></p></div>
   </div>
@@ -173,10 +173,10 @@ fn main() {
  <div id="updates" class="journal">
  <div class="archiveRule">
   <div class="tabs areas" role="group" aria-label="Filter changes">
-   <button data-filter="all" aria-pressed="true">All <small>35</small></button>
-<button data-filter="language" aria-pressed="false">Language <small>28</small></button>
-<button data-filter="http" aria-pressed="false">HTTP <small>4</small></button>
-<button data-filter="web" aria-pressed="false">Web <small>3</small></button>
+   <button data-filter="all" aria-pressed="true">All <small>38</small></button>
+<button data-filter="language" aria-pressed="false">Language <small>29</small></button>
+<button data-filter="http" aria-pressed="false">HTTP <small>5</small></button>
+<button data-filter="web" aria-pressed="false">Web <small>4</small></button>
   </div>
   <label class="findNote">
    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
@@ -187,8 +187,11 @@ fn main() {
   <aside class="versions">
    <div class="sub mono"><span>Versions</span><output id="found" aria-live="polite"></output></div>
    <div class="timeline" role="group" aria-label="Select a version">
+    <a href="#v0.8.0">
+        <span>0.8.0</span><small>Latest</small>
+       </a>
     <a href="#v0.8.0-rc.6">
-        <span>0.8.0-rc.6</span><small>Latest</small>
+        <span>0.8.0-rc.6</span><small>Preview</small>
        </a>
     <a href="#v0.8.0-rc.5">
         <span>0.8.0-rc.5</span><small>Preview</small>
@@ -217,10 +220,32 @@ fn main() {
    </div>
   </aside>
   <div class="releases">
+   <section class="release" id="v0.8.0" aria-labelledby="heading-v0.8.0">
+       <div class="releaseHead">
+        <h3 id="heading-v0.8.0"><a href="#v0.8.0">0.8.0</a></h3>
+        <a class="status mono" href="https://github.com/xcrap/vela/tree/v0.8.0" aria-label="View stable 0.8.0 source">Stable ↗</a>
+        <time datetime="2026-12-29" class="mono">29 Dec 2026</time>
+       </div>
+    <article id="change-0.8.0-compiler" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/tree/v0.8.0">v0.8.0 ↗</a></div>
+     <h4><a href="#change-0.8.0-compiler">Build HTTP programs with Vela on Linux</a></h4>
+     <p>On experimental Linux x86-64 and ARM64 targets, the self-hosted compiler builds ordinary <code>import http</code> projects natively. The reference compiler rebuilds 45 modules in Vela and still uses a Rust host.</p><a href="https://github.com/xcrap/vela/blob/v0.8.0/docs/0.8.md" class="under">Read the 0.8.0 release notes <svg><use href="#out"/></svg></a>
+    </article>
+    <article id="change-45a795b" data-area="http">
+     <div class="sub mono"><span>HTTP</span><a class="hash" href="https://github.com/xcrap/vela-http/commit/45a795b09ecab5e1b88d53e0e5ae6c7ad5aa130e">45a795b ↗</a></div>
+     <h4><a href="#change-45a795b">Stream requests and responses over HTTP/3</a></h4>
+     <p>HTTP/3 handlers can read request trailers. A new endurance test sends concurrent streaming requests and checks the responses as connections change.</p><a href="docs/http/concurrent.html" class="under">Run the endurance tests <svg><use href="#out"/></svg></a>
+    </article>
+    <article id="change-c339af3" data-area="web">
+     <div class="sub mono"><span>Web</span><a class="hash" href="https://github.com/xcrap/vela-web/commit/c339af3831b0d2fc6c68264ec31d3fd8024326f7">c339af3 ↗</a></div>
+     <h4><a href="#change-c339af3">Keep search in sync across related models</a></h4>
+     <p>When a child record changes, Web can refresh its parent’s search entry. Imports and joined updates can also queue changes to the index.</p><a href="docs/web/database.html#refresh-search-after-child-writes" class="under">Configure parent updates <svg><use href="#out"/></svg></a>
+    </article>
+   </section>
    <section class="release" id="v0.8.0-rc.6" aria-labelledby="heading-v0.8.0-rc.6">
        <div class="releaseHead">
         <h3 id="heading-v0.8.0-rc.6"><a href="#v0.8.0-rc.6">0.8.0-rc.6</a></h3>
-        <span class="status mono">Latest preview</span>
+        <span class="status mono">Preview</span>
         <time datetime="2026-12-29" class="mono">29 Dec 2026</time>
        </div>
     <article id="change-f6f6808" data-area="language">
@@ -464,14 +489,15 @@ fn main() {
 <footer class="apricot" id="get">
  <div class="wrap">
   <h2 id="build">Run your first program.</h2>
-  <p>Get the latest 0.8 preview from <a href="https://github.com/xcrap/vela/tree/main">main</a>. A first build needs Rust. Check the <a id="setup" href="https://github.com/xcrap/vela/blob/main/README.md#run-a-project">setup for Apple Silicon, Linux ARM64 and Linux x86-64</a>.</p>
-  <div class="terminal"><pre id="commands">git clone --branch main --recurse-submodules https://github.com/xcrap/vela.git
+  <p>Get <a href="https://github.com/xcrap/vela/tree/v0.8.0">Vela 0.8.0</a> with all 14 pinned repositories. Check the <a id="setup" href="https://github.com/xcrap/vela/blob/v0.8.0/README.md#run-a-project">setup for Apple Silicon and experimental Linux ARM64 and x86-64 targets</a>. The reference compiler needs Rust.</p>
+  <div class="terminal"><pre id="commands">git clone --branch v0.8.0 --recurse-submodules https://github.com/xcrap/vela.git
 cd vela
 ./vela run examples/islands/main.vel</pre><button data-copy="commands" aria-label="Copy clone commands"><svg><use href="#copy"/></svg> Copy</button></div>
   <details class="refresh">
-   <summary>Update an existing checkout</summary>
-   <p>Start in the project root on <code>main</code>. Save local work in the parent and each package first. Both machines will use the same <a href="https://github.com/xcrap/vela/blob/main/docs/workspace.md">14 package revisions</a>.</p>
-   <div class="terminal"><pre id="refreshCommands">git pull --ff-only --recurse-submodules &amp;&amp;
+   <summary>Switch an existing checkout to 0.8.0</summary>
+   <p>Save local work in the parent and each package first. These commands check out the release tag and its <a href="https://github.com/xcrap/vela/blob/v0.8.0/docs/workspace.md">14 pinned revisions</a>. Development continues on <code>main</code>.</p>
+   <div class="terminal"><pre id="refreshCommands">git fetch origin tag v0.8.0 &amp;&amp;
+git switch --detach v0.8.0 &amp;&amp;
 git submodule update --init --recursive</pre><button data-copy="refreshCommands" aria-label="Copy update commands"><svg><use href="#copy"/></svg> Copy</button></div>
   </details>
   <div class="end"><a class="brand" href="#top" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >

@@ -100,8 +100,8 @@
 <a href="../web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow"><a href="../../http/">Vela HTTP</a> / 0.8.0-rc.6</p><h1>WebSockets</h1>
-<p>Vela 0.8.0-rc.6 can send text and binary messages over the same WebSocket. Build a local echo server and client with <code>import http</code>, then reuse the handler for secure WebSockets. Both sides use the <a href="https://www.rfc-editor.org/rfc/rfc6455.html">RFC 6455</a> version 13 handshake over HTTP/1.1.</p>
+<main id="content"><p class="eyebrow"><a href="../../http/">Vela HTTP</a> / 0.8.0</p><h1>WebSockets</h1>
+<p>Vela 0.8.0 can send text and binary messages over the same WebSocket. Build a local echo server and client with <code>import http</code>, then reuse the handler for secure WebSockets. Both sides use the <a href="https://www.rfc-editor.org/rfc/rfc6455.html">RFC 6455</a> version 13 handshake over HTTP/1.1.</p>
 <h2 id="start-a-local-echo-server"><a href="#start-a-local-echo-server">Start a local echo server</a></h2>
 <p>Save this program as <code>echo.vel</code> in the repository root. It accepts one connection on IPv4 loopback, echoes two messages and closes. This local example rejects requests with an Origin header and provides no authentication.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http

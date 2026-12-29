@@ -100,7 +100,7 @@
 <a href="coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.8.0-rc.6</p><h1>Running a release</h1>
+<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.8.0</p><h1>Running a release</h1>
 <p>The full starter’s reference deployment uses <strong>one ARM64 host, one application account and one trusted HTTPS proxy</strong>. For the portable or concurrent Linux ARM64 server see <a href="portable.html#gnulinux-arm64-deployment-plan">Linux deployment plans</a>. The proxy and app share a private Unix socket. Run the proxy under the same application account so it can reach the 0600 socket inside the 0700 directory. The public listener belongs to the proxy. The HTTP supervisor and application workers are native ARM64 executables. The release includes the Python management commands for migrations, scheduling and queues. Build and deploy on the same platform. Use macOS on Apple Silicon or <a href="linux.html">GNU/Linux ARM64</a> with <code>/usr/bin/python3</code> (3.9 or newer) available. Install the same optional database client libraries on build and target machines.</p>
 <h2 id="prepare-a-directory" tabindex="-1"><a href="#prepare-a-directory">Prepare a directory</a></h2>
 <p>Start in the repository root with the <code>notes</code> project from <a href="./">Get started</a> or set <code>app</code> to your own trusted source app. Keep the release, private state and key outside the web root. The following example creates a disposable layout inside the build directory. Use durable storage for a real deployment.</p>

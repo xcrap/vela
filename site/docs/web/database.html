@@ -100,7 +100,7 @@
 <a href="coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.8.0-rc.6</p><h1>Models and databases</h1>
+<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.8.0</p><h1>Models and databases</h1>
 <p><a href="https://github.com/xcrap/vela-web/blob/main/starter/orm.vel">orm.vel</a> exposes a value-type <code>orm.Query</code>. The builder returns a copy at each step. <a href="https://github.com/xcrap/vela-web/blob/main/starter/model.vel">model.vel</a> uses it to read and create notes. Run the web CLI to link the native database adapters. Ordinary <code>vela check</code> and <code>vela map</code> still work for inspection.</p>
 <h2 id="choose-a-connection" tabindex="-1"><a href="#choose-a-connection">Choose a connection</a></h2>
 <p>The starter uses the SQLite file supplied by the host. Its model calls <code>orm.connection(database)</code>, which reads <code>VELA_DATABASE_URL</code> when set and otherwise returns that file path. Pass a path or URL directly to <code>orm.table</code> to choose a different connection. Keep credentials in the process environment and application configuration. Never derive connection strings from request fields.</p>

@@ -41,7 +41,7 @@ case "$1" in
         [ "$#" = 1 ] || return 0
         arch=arm64
         if [ "$(uname -m)" = x86_64 ] && [ "${VELA_REFERENCE_ARM64:-0}" != 1 ]; then arch=x86_64; fi
-        printf 'vela 0.8.0-rc.6 (%s Linux)\n' "$arch"
+        printf 'vela 0.8.0 (%s Linux)\n' "$arch"
         exit 0 ;;
     map)
         [ "${VELA_DRIVER-default}" = self-hosted ] && [ "$#" -ge 3 ] || return 0

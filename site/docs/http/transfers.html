@@ -100,8 +100,8 @@
 <a href="../web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow"><a href="../../http/">Vela HTTP</a> / 0.8.0-rc.6</p><h1>Forms, bytes and files</h1>
-<p>Use the <a href="./client.html">HTTP client</a> to submit fields, upload files, or save a response directly to disk. In Vela 0.8.0-rc.6, <code>q.kind</code> selects what to send. Choose how to receive the response separately. For example, a PUT can upload one file and save the reply in another.</p>
+<main id="content"><p class="eyebrow"><a href="../../http/">Vela HTTP</a> / 0.8.0</p><h1>Forms, bytes and files</h1>
+<p>Use the <a href="./client.html">HTTP client</a> to submit fields, upload files, or save a response directly to disk. In Vela 0.8.0, <code>q.kind</code> selects what to send. Choose how to receive the response separately. For example, a PUT can upload one file and save the reply in another.</p>
 <h2 id="try-a-transfer-locally"><a href="#try-a-transfer-locally">Try a transfer locally</a></h2>
 <p>Save this <a href="./server.html">HTTP/1 server</a> as <code>receiver.vel</code>. It echoes the request body at <code>/echo</code>, returns four binary bytes at <code>/file</code>, and returns 404 for other paths. It listens only on IPv4 loopback and stores nothing on disk.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http

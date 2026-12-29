@@ -100,7 +100,7 @@
 <a href="web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow">Vela / 0.8.0-rc.6</p><h1>Linux</h1>
+<main id="content"><p class="eyebrow">Vela / 0.8.0</p><h1>Linux</h1>
 <p>Vela builds and runs natively on Linux ARM64 and x86-64. Both targets are experimental. The self-hosted compiler and linker produce static executables for the host. Apple Silicon can cross-compile for Linux ARM64.</p>
 <h2 id="on-a-linux-host"><a href="#on-a-linux-host">On a Linux host</a></h2>
 <p>On Linux ARM64, plain <code>build</code>, <code>run</code>, <code>check</code> and <code>asm</code> use the <a href="bootstrap.html#linux-core">self-hosted Vela tools</a>. On Linux x86-64, an <code>import http</code> in the entry file, a sibling module or a project-local package selects the native x86-64 Vela tools. The launcher follows transitive imports. Other projects default to the general x86-64 compiler.</p>

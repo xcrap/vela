@@ -1,10 +1,10 @@
 # Vela
 
-**Vela 0.8.0-rc.6** is a systems programming language for Apple Silicon and experimental [GNU/Linux ARM64 and x86-64](docs/linux.md) targets. It infers local types and checks ownership, bounds and fallible calls.
+**Vela 0.8.0** is a systems programming language for Apple Silicon and experimental [GNU/Linux ARM64 and x86-64](docs/linux.md) targets. It infers local types and checks ownership, bounds and fallible calls.
 
 [Language guide](#language-guide) · [Examples](examples/) · [Packages](packages/) · [Benchmarks](bench/README.md#native-linux-x86-64) · [Roadmap](docs/roadmap.md) · [Bootstrap](docs/bootstrap.md) · [Count Vela source](tools/source_stats/guide.md)
 
-Development happens on `main`. This checkout includes [0.8.0-rc.6](docs/0.8-rc6.md), the [experimental WebAssembly library target](docs/wasm.md) and [typed background jobs](docs/typed-jobs.md). The parent pins matching versions of HTTP, Web and the other packages so every recursive checkout gets the same code.
+[Vela 0.8.0](docs/0.8.md) is the stable release. It includes [typed background jobs](docs/typed-jobs.md) and an [experimental WebAssembly library target](docs/wasm.md). Development continues on `main`. Each recursive checkout uses the HTTP, Web and other package revisions recorded by the parent.
 
 ## Run a project
 
@@ -22,6 +22,8 @@ cd vela
 ```
 
 The JSON check and symbol map above use the reference compiler. On Linux, add `--self-hosted` immediately after the source to request the smaller compiler's [first-error check or declaration and reference map](docs/linux.md#self-hosted-tools).
+
+To reproduce the stable release, add `--branch v0.8.0` to the clone command. This checks out the [release tag](https://github.com/xcrap/vela/tree/v0.8.0) with all 14 pinned repositories.
 
 To update a clean checkout on `main`, run `./tools/update-main.sh`. The [workspace guide](docs/workspace.md) explains how to migrate local work and update one package at a time.
 
@@ -269,6 +271,8 @@ python3 packages/vela-web/framework_tests.py
 ./vela verify --json .build/candidate.json
 python3 bench/suite.py .build/snapshot --repeat-full --repeat-web --repeat-apps
 ```
+
+See the [0.8.0 verification summary](docs/0.8.md#verification) for the audited Mac and Linux comparisons and remaining gaps.
 
 The [0.8.0-rc.6 Linux results](bench/results/v0.8-linux-rc6/README.md) include all eight native runs with the 45-module compiler.
 
