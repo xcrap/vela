@@ -8,6 +8,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
 from native_case import NativeCase, VELA
 
 
+def vector_call(operation):
+    prefix = "" if sys.platform == "linux" else "_"
+    return f"    bl {prefix}vx_vector_{operation}\n"
+
+
 class Vectors(NativeCase):
     def invoke(self, source, cmd, status=0):
         path = self.base / "case.vel"
@@ -57,7 +62,7 @@ fn main() {
                 h = (h * 257 + b) & ((1 << 64) - 1)
             expected.extend([len(data), len(data), h])
         self.assertEqual(list(map(int, self.run_cmd(self.build(src)).stdout.split())), expected)
-        self.assertIn("bl _vx_vector_reserve", self.invoke(src, "asm"))
+        self.assertIn(vector_call("reserve"), self.invoke(src, "asm"))
 
     def test_loans_moves_and_iteration(self):
         src = """
@@ -138,8 +143,8 @@ fn main() {
             expected.extend([digest, (sum(seq) - 1) & mask, sum(i & 127 for i in seq), 17, 7])
         self.assertEqual(list(map(int, self.run_cmd(self.build(src)).stdout.split())), expected)
         asm = self.invoke(src, "asm")
-        self.assertEqual(asm.count("    bl _vx_vector_append_range\n"), 2)
-        self.assertEqual(asm.count("    bl _vx_vector_drain_sum\n"), 2)
+        self.assertEqual(asm.count(vector_call("append_range")), 2)
+        self.assertEqual(asm.count(vector_call("drain_sum")), 2)
 
     def test_side_effects_and_resize_during_assignment(self):
         src = """
@@ -164,8 +169,8 @@ fn main() {
 """
         self.assertEqual(self.run_cmd(self.build(src)).stdout, "99\n10001\n10000\n9999\n9998\n30003\n3\n")
         asm = self.invoke(src, "asm")
-        self.assertNotIn("    bl _vx_vector_append_range\n", asm)
-        self.assertNotIn("    bl _vx_vector_drain_sum\n", asm)
+        self.assertNotIn(vector_call("append_range"), asm)
+        self.assertNotIn(vector_call("drain_sum"), asm)
 
     def test_runtime_checks(self):
         for body, why in [

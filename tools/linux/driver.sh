@@ -32,7 +32,7 @@ case "${1-}" in
         ;;
     test)
         echo "Linux ARM64 integration tests"
-        for test in freestanding lifetimes managed_text blobs blob_files crashes network workers reactor jobs float_buffers byte_views nested_records loop_control wasm; do
+        for test in freestanding lifetimes owned_buffers vectors managed_text blobs blob_files crashes network workers reactor jobs float_buffers byte_views nested_records loop_control wasm; do
             path=$root/packages/vela/tests/$test.py
             if [ -f "$path" ]; then python3 "$path"; fi
         done

@@ -1,13 +1,12 @@
 """Ownership transfer at Vela and native function return boundaries."""
 import json
 from pathlib import Path
-import re
 import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
 from native_case import NativeCase, VELA
-from lifetimes import HARNESS
+from lifetimes import guarded_executable
 
 
 class OwnedBuffers(NativeCase):
@@ -44,13 +43,7 @@ fn trial(n: u64) {
     print(words[n - 1])
 }
 """)
-        asm = self.run_cmd(VELA, "asm", "trial.vel").stdout
-        for allocator in ("calloc", "free", "malloc"):
-            asm = re.sub(rf"\b_{allocator}\b", "_track_" + allocator, asm)
-        (self.base / "alloc.c").write_text(HARNESS)
-        (self.base / "trial.s").write_text(asm)
-        self.run_cmd("clang", "trial.s", "alloc.c", "-o", "trial")
-        p = self.run_cmd("./trial", "8", "0")
+        p = self.run_cmd(guarded_executable(self.base), "8", "0")
         self.assertEqual(p.stdout, "5\n" * 6 + "18446744073709551615\n")
         self.assertEqual(json.loads(p.stderr)["calloc"], 8 + 10 + 7 + 1 + 1)
         symbols = json.loads(self.run_cmd(VELA, "map", "trial.vel", "--json").stdout)["symbols"]
@@ -129,7 +122,11 @@ fn main() {
 }
 """)
         self.run_cmd(VELA, "asm", "main.vel", "-o", "main.s")
-        self.run_cmd("clang", "-I", VELA.parent / "packages/vela/src", "main.s", "host.c", "-o", "app")
+        src = VELA.parent / "packages/vela/src"
+        # On Linux the generated function is vx_linux_entry. The hosted
+        # runtime supplies main, argv and the release path for returned data.
+        runtime = [src / "core.c", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections"] if sys.platform == "linux" else []
+        self.run_cmd("cc", "-I", src, "main.s", "host.c", *runtime, "-o", "app")
         self.assertEqual(self.run_cmd("./app", "xyz").stdout, "0\n255\n77\n")
         self.assertIn("native buffer allocation failed", self.run_cmd("./app", status=70).stderr)
 
