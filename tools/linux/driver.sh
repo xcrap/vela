@@ -33,7 +33,7 @@ case "${1-}" in
     test)
         if [ "$(uname -m)" = x86_64 ]; then
             echo "Linux x86-64 integration tests"
-            for test in x86 x86_callbacks x86_integer x86_rows scanning lifetimes owned_buffers vectors blobs blob_files float_buffers byte_views nested_records loop_control callbacks closures typed_results network workers reactor jobs wasm; do
+            for test in x86 x86_callbacks x86_integer x86_folds x86_rows scanning lifetimes owned_buffers vectors blobs blob_files float_buffers byte_views nested_records loop_control callbacks closures typed_results network workers reactor jobs wasm; do
                 python3 -B "$root/packages/vela/tests/$test.py"
             done
             exit 0

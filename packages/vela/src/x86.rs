@@ -194,6 +194,38 @@ impl Unit<'_> {
         }
     }
 
+    // In a word fold of the form (state ^ load) ^ carry, the previous
+    // iteration may have just shifted state to produce carry. Keep the
+    // first XOR independent of that shift instead of reassociating it
+    // to (state ^ carry) ^ load. Only the grouping is a scheduling hint.
+    fn shifted_fold(&mut self, code: &[Inst]) -> bool {
+        let [Mark(head), LoadWord(word, ..), Bin(part, Xor, Reg(state), Reg(input)),
+            Bin(_, Xor, Reg(lhs), Reg(carry)), tail @ ..] = code
+        else {
+            return false;
+        };
+        if word != input || part != lhs || state == carry {
+            return false;
+        }
+        let mut shifted = false;
+        for inst in tail {
+            match inst {
+                Bin(dst, op, src, _) if dst == carry => {
+                    shifted = matches!(op, Shl | Shr | AShr) && *src == Reg(*state);
+                }
+                Bin(..) => {}
+                Branch(_, _, _, label) if label == head && shifted => {
+                    self.emit(&code[0]);
+                    self.emit(&code[1]);
+                    line!(self, "r{part}=group_xor(r{state} ^ r{word});");
+                    return true;
+                }
+                _ => break,
+            }
+        }
+        false
+    }
+
     // A masked fold picks zero for the additive operand and one for the
     // multiplier on a skipped iteration. GCC can merge two ternaries back
     // into an unpredictable branch. Materialize the shared mask instead.
@@ -409,7 +441,9 @@ fn source(funcs: &[Function], locate: &mut Locate) -> Result<String, String> {
         }
         let mut code = f.code.as_slice();
         while let [op, rest @ ..] = code {
-            if unit.masked_inputs(code) {
+            if unit.shifted_fold(code) {
+                code = &code[3..];
+            } else if unit.masked_inputs(code) {
                 code = &code[2..];
             } else {
                 unit.emit(op);

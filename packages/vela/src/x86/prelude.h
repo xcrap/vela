@@ -10,6 +10,17 @@ typedef uint64_t W;
 typedef int64_t S;
 typedef double Pair __attribute__((vector_size(16)));
 
+// Keep a loaded XOR independent of a loop-carried shift.
+// Hosts without the hint still evaluate the same unsigned expression.
+#ifdef __has_builtin
+#if __has_builtin(__builtin_assoc_barrier)
+#define group_xor(x) __builtin_assoc_barrier(x)
+#endif
+#endif
+#ifndef group_xor
+#define group_xor(x) (x)
+#endif
+
 static inline double fp(W v) { double f; memcpy(&f, &v, 8); return f; }
 static inline W bits(double f) { W v; memcpy(&v, &f, 8); return v; }
 static inline W to_signed(double f) {
