@@ -75,7 +75,7 @@ fn privateModule(name: string) -> bool {
 }
 
 fn userModule(name: string) -> bool {
-    return !standard(name) && !privateModule(name) && name != "~managed" && name != "~format"
+    return !standard(name) && !privateModule(name) && (name.len == 0 || name[0] != '~')
 }
 
 fn httpImports() -> string {
@@ -190,7 +190,7 @@ fn package(root: string, module: string, mut files: stringVector, mut modules: s
     } else if module == "json" {
         dependency(module, "scan", mut modules, mut index)
         filenames(root + "/packages/vela-json/src/", "json portable", mut files)
-    } else if module == "~managed" || module == "~format" {
+    } else if module == "~managed" || module == "~format" || module == "~services" || module == "~sockets" {
         push(mut files, runtime + part(module, 1, module.len) + ".vel")
     } else if module == "scan" || module == "net" {
         push(mut files, runtime + module + ".vel")
@@ -225,7 +225,50 @@ fn managedName(key: string) -> string {
     return ""
 }
 
+// Only these entry points are visible via net. All the socket state
+// helpers and kernel adapters stay private to their source module.
+fn socketAlias(name: string) -> string {
+    if name == "socketStop" { return "net.close" }
+    if name == "socketCancel" { return "net.cancel" }
+    if name == "socketListen" { return "net.listen" }
+    if name == "socketListenReusable" { return "net.listenReusable" }
+    if name == "socketConnect" { return "net.connect" }
+    if name == "socketBind" { return "net.bind" }
+    if name == "socketPort" { return "net.port" }
+    if name == "socketPeerPort" { return "net.peerPort" }
+    if name == "socketPeerHost" { return "net.peerHost" }
+    if name == "socketAccept" { return "net.accept" }
+    if name == "socketWait" { return "net.wait" }
+    if name == "socketRead" { return "net.read" }
+    if name == "socketReadBatch" { return "net.readBatch" }
+    if name == "socketWrite" { return "net.write" }
+    if name == "socketSendTo" { return "net.sendTo" }
+    if name == "socketSpawn" { return "net.spawn" }
+    if name == "socketDispatch" { return "net.dispatch" }
+    if name == "socketJoin" { return "net.join" }
+    return ""
+}
+
+fn socketBridges() -> string {
+    return "\nfn socketSpawn(mut s: u8[], handler: fn(mut u8[])) -> Result<u64> {\n" +
+           "    return socketStart(mut s, handler, false)\n}\n" +
+           "fn socketDispatch(mut s: u8[], handler: fn(mut u8[])) -> Result<u64> {\n" +
+           "    return socketStart(mut s, handler, true)\n}\n"
+}
+
+fn adapter(module: string, key: string) -> bool {
+    if module == "~sockets" {
+        return contains(" socketReceive socketSend socketThreshold workerCount workerTake workerPoll workerStop ", " " + key + " ")
+    }
+    if module == "~services" {
+        return contains(" directoryOpen directoryClose directoryRead directoryStat directoryEntry directoryError monotonicClock ", " " + key + " ")
+    }
+    return false
+}
+
 fn flatName(module: string, name: string) -> string {
+    if module == "~services" { return "net_" + name }
+    if module == "~sockets" { return "net_private_" + name }
     // These private names are used by the hosted emitter for polymorphic
     // print/text/sort. Do not expose them as scan module members.
     if module == "~format" {
@@ -257,7 +300,7 @@ fn languageBuiltin(key: string) -> bool {
     return contains(" u64 i64 f64 pop arg text push heap sqrt dict sort thaw home fail print bytes array slice clear keyAt files " +
         "vector hasKey freeze floats success failure valueAt wordMap vectors swapRow contains joinText popcount fromBits " +
         "snapshot readFile readBlob copyBytes floatBits internKey writeFile writeBlob byteVector escapeHtml byteVectors " +
-        "stringVector Blob Result u8 string bool view ", " " + key + " ")
+        "stringVector Blob Result Socket Reactor u8 string bool view ", " " + key + " ")
 }
 
 // One ten-word declaration record starting at 10 * name index. The first
@@ -270,13 +313,15 @@ fn define(module: string, key: string, kind: u64, mut meta: u64[], mut index: di
         fail("reserved identifier " + key)
     }
     alias = ""
-    if module == "~managed" {
-        alias = managedName(key)
-        if alias != "" {
-            cut = 0
-            while alias[cut] != '.' { cut = cut + 1 }
-            out = flatName(part(alias, 0, cut), part(alias, cut+1, alias.len))
-        }
+    if kind == 'x' { out = "linuxsys_" + key }
+    if module == "~managed" { alias = managedName(key) }
+    if module == "~services" && key == "clockMilliseconds" { alias = "net.now" }
+    if module == "~sockets" { alias = socketAlias(key) }
+    if alias != "" {
+        if hasKey(index, alias) { fail("duplicate public alias " + alias) }
+        cut = 0
+        while alias[cut] != '.' { cut = cut + 1 }
+        out = flatName(part(alias, 0, cut), part(alias, cut+1, alias.len))
     }
     if hasKey(index, "=" + out) { fail("duplicate or colliding declaration " + out) }
     if names.len >= 6000 { fail("too many declarations") }
@@ -335,16 +380,27 @@ fn catalog(s: string, file: u64, owner: u64, hosted: bool, mut modules: stringVe
         else if head == "struct" { kind = 's' }
         else if head == "enum" { kind = 'e' }
         else if head == "extern" {
-            if module != "linuxsys" || identifier(s, begin) != "fn" { fail("unsupported external declaration") }
+            if (module != "linuxsys" && module != "~services" && module != "~sockets") ||
+               identifier(s, begin) != "fn" { fail("unsupported external declaration") }
             kind = 'x'
             begin = skip(s, begin + 2)
         } else if head != "fn" { fail("unsupported declaration " + head) }
         key = identifier(s, begin)
-        if kind == 'x' && (key.len < 3 || key[0] != 'o' || key[1] != 's') {
-            fail("unsupported external declaration")
+        end = declarationEnd(s, begin + key.len, kind)
+        if kind == 'x' && !adapter(module, key) {
+            if module == "~services" || key.len < 3 || key[0] != 'o' || key[1] != 's' {
+                fail("unsupported external declaration")
+            }
+            if module == "~sockets" {
+                // Both services use the exact same kernel declarations.
+                original = index["linuxsys." + key]
+                if original == 0 || meta[original+3] != 'x' { fail("missing kernel operation " + key) }
+                index[module + "." + key] = original
+                i = skip(s, end)
+                continue
+            }
         }
         id = define(module, key, kind, mut meta, mut index, mut names)
-        end = declarationEnd(s, begin + key.len, kind)
         meta[id] = file
         meta[id+1] = i
         meta[id+2] = end
@@ -465,10 +521,33 @@ fn bindingStart(s: string, spans: u64[], start: u64, stop: u64) -> u64 {
     return stop
 }
 
+// files(path) and files(root, relative) have distinct policies. Ignore
+// commas in nested expressions, index operations and byte literals.
+fn fileTarget(s: string, spans: u64[], i: u64, n: u64, index: dict) -> u64 {
+    level = 0
+    commas = 0
+    for j in i..n {
+        c = mark(s, spans[j])
+        if c == '(' || c == '[' { level = level + 1 }
+        if c == ',' && level == 1 { commas = commas + 1 }
+        if c == ')' || c == ']' {
+            level = level - 1
+            if level == 0 {
+                if c != ')' || commas > 1 { fail("invalid files arguments") }
+                if commas == 1 { return index["~services.listUnder"] }
+                return index["~services.listFiles"]
+            }
+        }
+    }
+    fail("unterminated files invocation")
+    return 0
+}
+
 fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[],
          mut edits: u64[], mut spans: u64[]) {
     meta[id+6] = meta[1]
     if meta[id+3] == 'b' {
+        if id == index["net.socket"] { enqueue(index["net.close"], mut meta) }
         meta[id+7] = meta[1]
         return
     }
@@ -551,6 +630,8 @@ fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[]
         }
         if local && (following != '(' || hasKey(callbacks, key)) { continue }
         target = index[owner + "." + key]
+        if following == '(' && key == "sort" { enqueue(index["~services.sortStrings"], mut meta) }
+        if following == '(' && key == "files" { target = fileTarget(s, spans, i, n, index) }
         if following == '(' && key == "escapeHtml" { target = index["~managed.encodeHtml"] }
         if following == '(' && key.len > 4 && key[0] == 'j' {
             helper = jsonTarget(key)
@@ -646,20 +727,23 @@ fn main() {
             file = files[i]
             value = readFile(file)?
             if module == "json" && i == start + 1 { value = value + jsonBridge() }
+            if module == "~sockets" { value = value + socketBridges() }
             push(mut inputs, value)
             catalog(value, i, owner, module == "linuxsys" && i == start + 3,
                     mut modules, mut meta, mut index, mut names)
             // Direct JSON builtins are available even without import json.
             if contains(value, "json") { intern("json", mut modules, mut index) }
             if contains(value, "escapeHtml") { intern("~managed", mut modules, mut index) }
+            if contains(value, "files") || contains(value, "sort") { intern("~services", mut modules, mut index) }
         }
         if module == "scan" {
             primitives(module, "asBytes asText little64", mut meta, mut index, mut names)
         }
         if module == "net" {
-            primitives(module, "socket reactor id pending running workerId pool limit resume submit submitWord schedule at step abort now " +
-                "listenReusable listen connect bind accept wait readBatch read write sendTo port peerHost peerPort join spawn dispatch cancel close",
-                mut meta, mut index, mut names)
+            primitives(module, "socket workerId", mut meta, mut index, mut names)
+            intern("linuxsys", mut modules, mut index)
+            intern("~services", mut modules, mut index)
+            intern("~sockets", mut modules, mut index)
         }
         if module == "sqlite" { primitives(module, "exec query batch scan", mut meta, mut index, mut names) }
         if module == "scan" || module == "hex" { intern("~managed", mut modules, mut index) }

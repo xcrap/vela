@@ -180,6 +180,63 @@ fn main() {
         self.assertLess(flat.index("resetDict(mut fields, projected)"),
                         flat.index("return json_portableFields("))
 
+    def test_network_services(self):
+        flat = self.combine("""
+import net
+import http
+fn socketOpen() -> u64 { return 7 }
+fn sortStrings() -> u64 { return 12 }
+fn main() {
+    sock = net.socket()
+    net.listen(mut sock, "127.0.0.1", 0)?
+    print(net.port(sock)?)
+    print(net.now())
+    print(net.workerId())
+    print(home())
+    print(files(slice(arg(1), 0, 3)?)?)
+    print(files(arg(1), "dir,sub")?)
+    print(socketOpen() + sortStrings())
+}
+""")
+        self.parse(flat)
+        for signature in ("fn net_close(", "fn net_listen(", "fn net_port(", "fn net_now(",
+                          "fn net_private_socketOpen(", "fn net_sortStrings(", "fn net_directoryWalk(",
+                          "extern fn linuxsys_directoryOpen(", "extern fn linuxsys_monotonicClock(",
+                          "extern fn linuxsys_osClose(", "extern fn linuxsys_workerStop("):
+            self.assertEqual(flat.count(signature), 1, signature)
+        self.assertIn("print(net_listFiles(slice(arg(1), 0, 3)?)?)", flat)
+        self.assertIn('print(net_listUnder(arg(1), "dir,sub")?)', flat)
+        self.assertIn("print(socketOpen() + sortStrings())", flat)
+        self.assertNotIn("fn net_connect(", flat)
+        self.assertNotIn("fn net_private_socketStart(", flat)
+        flat = self.combine("fn main() { print(files(arg(1))?) }")
+        self.assertIn("fn net_listFiles(", flat)
+        self.assertNotIn("fn net_listUnder(", flat)
+
+    def test_socket_api(self):
+        flat = self.invoke(self.bundle, "--hosted", ROOT, ROOT / "examples/net/main.vel").decode()
+        self.parse(flat)
+        self.assertIn("fn echo(mut peer: Socket)", flat)
+        self.assertIn("fn net_close(", flat)
+        self.assertIn("fn net_accept(", flat)
+        self.assertIn("extern fn linuxsys_socketSend(", flat)
+        self.assertIn("extern fn linuxsys_socketReceive(", flat)
+        self.assertNotIn("net_sortStrings", flat)
+        flat = self.combine("""
+import net
+fn worker(mut channel: Socket) { net.close(mut channel) }
+fn main() {
+    s = net.socket()
+    net.spawn(mut s, worker)?
+    net.dispatch(mut s, worker)?
+}
+""")
+        self.parse(flat)
+        self.assertIn("return net_private_socketStart(mut s, handler, false)", flat)
+        self.assertIn("return net_private_socketStart(mut s, handler, true)", flat)
+        self.assertIn("extern fn linuxsys_workerTake(", flat)
+        self.assertEqual(flat.count("extern fn linuxsys_osClose("), 1)
+
     def test_function_values(self):
         flat = self.combine("""
 import jobs
@@ -254,6 +311,12 @@ fn main() {
             ("fn main() { resetDict(0) }", {}),
             ("import json\nfn main() { json.bootstrapFields(0) }", {}),
             ("import scan\nfn main() { scan.coreFloat(0) }", {}),
+            ("import net\nfn main() { net.socketOpen() }", {}),
+            ("import net\nfn main() { net.directoryOpen() }", {}),
+            ("import net\nfn main() { net.listFiles() }", {}),
+            ("import net\nfn main() { net_private_socketOpen() }", {}),
+            ("import net\nimport linuxsys\nfn main() { linuxsys.workerTake() }", {}),
+            ("fn main() { files(1, 2, 3) }", {}),
             ("import a\nfn a_go() {}\nfn main() {}", {"a": "fn go() {}"}),
             ("import a\nfn go() {}\nfn main() { a.use() }", {"a": "fn use() { go() }"}),
             ("extern fn osRead()\nfn main() {}", {}),
