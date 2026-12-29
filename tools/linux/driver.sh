@@ -76,7 +76,7 @@ case "${1-}" in
         ;;
     test)
         http="http client client_ops transfer server direct_ops content websocket ws_ops modern concurrent_ops interop host_client host_server endurance https_proxy certificate_paths p384_sign cert_fetch ocsp early_data tls_resumption session_reuse h1_increment h2_increment h3_increment"
-        quic="h3_reuse quic_limits quic_recovery quic_migration qpack_interop early_interop"
+        quic="h3_reuse h3_trailers quic_limits quic_recovery quic_migration qpack_interop early_interop"
         if [ "$machine" = x86_64 ]; then
             if [ "$#" = 1 ]; then
                 export VELA_DRIVER=reference
@@ -126,7 +126,7 @@ case "${1-}" in
             done
             security="$security hostile security_h3_streams security_quic_core"
         else
-            echo "skipped: h3_reuse, quic_limits, quic_recovery, quic_migration, qpack_interop, early_interop, hostile, security_h3_streams, security_quic_core need aioquic"
+            echo "skipped: h3_reuse, h3_trailers, quic_limits, quic_recovery, quic_migration, qpack_interop, early_interop, hostile, security_h3_streams, security_quic_core need aioquic"
         fi
         printf '%s\n' $security | xargs -P 3 -I % python3 "$root/packages/vela-http/tests/%.py"
         python3 "$root/packages/vela-http/tests/static_api.py"

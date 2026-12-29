@@ -17,6 +17,17 @@ for suite in managed_services managed_sockets managed_workers; do
 done
 http=packages/vela-http/tests
 set -- http host_server concurrent_ops host_client endurance
+# OpenSSL and aioquic are independent loopback peers only.
+if command -v openssl >/dev/null 2>&1; then
+    set -- "$@" tls_resumption
+    if python3 -B -c "import aioquic, pylsqpack" >/dev/null 2>&1; then
+        set -- "$@" h3_trailers
+    else
+        echo "skipped: h3_trailers needs aioquic and pylsqpack"
+    fi
+else
+    echo "skipped: tls_resumption and h3_trailers need OpenSSL"
+fi
 case "$(uname -m)" in
     aarch64|arm64)
         for suite in "$@"; do python3 -B "$http/$suite.py" -v; done ;;

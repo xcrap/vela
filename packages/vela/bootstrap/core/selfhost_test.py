@@ -85,6 +85,10 @@ class Standalone(unittest.TestCase):
             service.unlink()
             self.assertEqual(select(), "reference")
             self.assertEqual(select("--self-hosted"), "hosted")
+            (package / "service.vel").write_text("import http\n")
+            self.assertEqual(select(), "hosted")
+            (package / "service.vel").write_text("import net\n")
+            self.assertEqual(select(), regular)
             service.write_text("import http\n")
             self.assertEqual(select(VELA_DRIVER="reference"), "reference")
             self.assertEqual(select("--native", "test.link"), "reference")
@@ -197,6 +201,18 @@ class Standalone(unittest.TestCase):
             run("build", main, "-o", indirect)
             audit(self, indirect)
             self.assertEqual(run("run", main).stdout, b"PATCH\n")
+            # Move the same module to a project-local package. All four
+            # commands must still work without a reference toolchain.
+            package = root / "packages/service"
+            package.mkdir()
+            service.rename(package / service.name)
+            self.assertIn(b"OK", run("check", main).stdout)
+            self.assertIn(b"vc_main:", run("asm", main).stdout)
+            packaged = output / "packaged"
+            run("build", main, "-o", packaged)
+            self.assertEqual(indirect.read_bytes(), packaged.read_bytes())
+            self.assertEqual(run("run", main).stdout, b"PATCH\n")
+            self.assertEqual(run("run", main, "--self-hosted").stdout, b"PATCH\n")
             self.assertFalse((build / "vela-linux").exists())
             (root / "helper.vel").write_text("fn score(x: u64) -> u64 { return x * 2 }")
             main.write_text('import http\nimport helper\nfn main() { print(helper.score(21))\nprint(arg(1)) }')

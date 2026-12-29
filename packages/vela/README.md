@@ -1,6 +1,6 @@
 # Compiler and runtime
 
-Run all commands from the workspace root. The [launcher](../../vela) selects the self-hosted tools for ordinary Linux ARM64 programs and HTTP imports in the entry file or its sibling dependencies on Linux x86-64. The latter runs ARM64 executables under `qemu-aarch64`. See [Linux driver selection](../../docs/linux.md#on-a-linux-host) for explicit targets and overrides.
+Run all commands from the workspace root. The [launcher](../../vela) selects the self-hosted tools for ordinary Linux ARM64 programs and HTTP imports in the entry file, sibling modules or project-local packages on Linux x86-64. The latter runs ARM64 executables under `qemu-aarch64`. See [Linux driver selection](../../docs/linux.md#on-a-linux-host) for explicit targets and overrides.
 
 The reference path builds [the Rust driver](src/main.rs) and the target scanner. Apple Silicon uses Apple Clang to assemble and link the program. The [Linux reference launcher](../../tools/linux/driver.sh) uses GCC on ARM64 and x86-64. This is the default path for native x86-64 programs.
 

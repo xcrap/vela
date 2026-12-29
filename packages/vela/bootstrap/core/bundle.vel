@@ -1,5 +1,5 @@
 // Bundle a Vela project with the same standard packages as the host
-// compiler. Read siblings beside the entry, or use a closed explicit list.
+// compiler. Read siblings and project packages, or use a closed explicit list.
 // Keep every user declaration and only reachable standard declarations.
 // Replacement spans refer to the original strings. Literals and comments
 // inside declarations never undergo text substitution.
@@ -202,13 +202,26 @@ fn package(root: string, module: string, mut files: stringVector, mut modules: s
     } else if module != "hex" && module != "sqlite" {
         if hasKey(index, "/" + module) { push(mut files, arg(index["/" + module])) }
         else {
-            // Derive only a single filename in the entry's directory. The
-            // import parser has already restricted it to one identifier.
+            // Look beside the entry even when a package imports a sibling.
+            // The import parser has restricted the name to one identifier.
             entry = arg(index["/"])
             dir = part(entry, 0, filenameStart(entry))
             push(mut files, dir + module + ".vel")
         }
     }
+}
+
+// Only ENOENT on the sibling permits a project package search. Keep
+// explicit input lists closed and never search relative to the importer.
+fn projectSource(path: string, module: string) -> string {
+    sibling = readFile(path)
+    if sibling.ok { return sibling.value }
+    if sibling.error != path + ": No such file or directory" { fail("cannot read " + path) }
+    dir = part(path, 0, filenameStart(path))
+    entry = dir + "packages/" + module + "/" + module + ".vel"
+    packaged = readFile(entry)
+    if !packaged.ok { fail("cannot load module " + module + " from " + path + " or " + entry) }
+    return packaged.value
 }
 
 // Map the public API to the checked-in Vela implementations. Leave
@@ -837,7 +850,12 @@ fn main() {
         package(root, module, mut files, mut modules, mut index)
         for i in start..files.len {
             file = files[i]
-            value = readFile(file)?
+            value = ""
+            if userModule(module) && !hasKey(index, "/" + module) {
+                value = projectSource(file, module)
+            } else {
+                value = readFile(file)?
+            }
             if module == "json" && i == start + 1 { value = value + jsonBridge() }
             if module == "~sockets" { value = value + socketBridges() }
             if module == "~reactor" {

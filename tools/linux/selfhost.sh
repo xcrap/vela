@@ -81,14 +81,14 @@ linux_imports() (
             [ "$count" -lt 128 ] && [ "${#name}" -le 251 ] || continue
             seen="$seen$name "
             count=$((count + 1))
-            # Projects with package-directory imports still need the
-            # general resolver. An existing sibling always wins.
-            if [ ! -e "$dir$name.vel" ] && [ ! -L "$dir$name.vel" ] &&
-               [ -f "${dir}packages/$name/$name.vel" ]; then
-                echo package
-                exit 0
+            # Match the loader's entry-root search. Never substitute a
+            # package for a dangling or inaccessible sibling.
+            candidate="$dir$name.vel"
+            if [ ! -e "$candidate" ] && [ ! -L "$candidate" ] &&
+               [ ! -L "${dir}packages" ] && [ ! -L "${dir}packages/$name" ]; then
+                candidate="${dir}packages/$name/$name.vel"
             fi
-            set -- "$@" "$dir$name.vel"
+            set -- "$@" "$candidate"
         done
     done
     echo "$kind"
@@ -99,7 +99,7 @@ linux_imports() (
 if [ "${VELA_DRIVER-default}" != self-hosted ]; then
     imports=$(linux_imports "$2")
     case "$imports" in
-        sqlite|package) return 0 ;;
+        sqlite) return 0 ;;
         ordinary)
             if [ "$(uname -m)" = x86_64 ] && [ "${VELA_REFERENCE_ARM64:-0}" != 1 ] &&
                [ "${3-}" != --target ]; then

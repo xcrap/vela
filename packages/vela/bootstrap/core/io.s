@@ -6,6 +6,11 @@
 .Koutput:
     .ascii "cannot write output file"
 .Koutput_end:
+.p2align 3
+    .quad .Kmissing_source_text_end - .Kmissing_source_text
+.Kmissing_source_text:
+    .ascii ": No such file or directory"
+.Kmissing_source_text_end:
 
 .text
 // contains(haystack, needle). x3 counts the remaining starts after the
@@ -41,25 +46,98 @@ vc_contains:
     mov x0, #1
     ret
 
-// writeBlob(path, freeze(data))? consumes neither input. Reject embedded
-// NULs and leave space for the terminator within Linux PATH_MAX.
+// A bootstrap readFile result can distinguish an absent sibling from
+// an invalid input. Pin the parent through openat and reject links,
+// nonregular files and invalid UTF-8 before the loader sees the source.
+vc_read_source:
+    stp x0, x30, [sp, #-16]!
+    bl .Kparent
+    tbnz x0, #63, .Ksource_error
+.Ksource_open:
+    mov x0, x9
+    mov x1, x10
+    mov x2, #0x8900                // O_NOFOLLOW | O_NONBLOCK | O_NOCTTY
+    movk x2, #8, lsl #16           // O_CLOEXEC
+    mov x3, #0
+    mov x8, #56
+    svc #0
+    cmn x0, #4
+    b.eq .Ksource_open
+    mov x14, x0
+    cmn x9, #100
+    b.eq .Ksource_child
+    mov x0, x9
+    mov x8, #57
+    svc #0
+.Ksource_child:
+    cmn x14, #2                    // ENOENT on the final component only
+    b.eq .Ksource_missing
+    tbnz x14, #63, .Ksource_error
+    sub sp, sp, #128
+.Ksource_stat:
+    mov x0, x14
+    mov x1, sp
+    mov x8, #80
+    svc #0
+    cmn x0, #4
+    b.eq .Ksource_stat
+    ldr w9, [sp, #16]
+    add sp, sp, #128
+    cbnz x0, .Ksource_abort
+    and w9, w9, #0xf000
+    cmp w9, #0x8000                // S_IFREG
+    b.ne .Ksource_abort
+    mov x0, x14
+    bl .Ksource_read
+    cbz x0, .Ksource_error
+    tbnz x0, #63, .Ksource_error
+    ldp x9, x30, [sp], #16
+    b vc_success
+.Ksource_abort:
+    mov x0, x14
+    mov x8, #57
+    svc #0
+.Ksource_error:
+    adrp x0, .Kio
+    add x0, x0, :lo12:.Kio
+    ldp x9, x30, [sp], #16
+    b vc_failure
+.Ksource_missing:
+    ldr x0, [sp]
+    adrp x1, .Kmissing_source_text
+    add x1, x1, :lo12:.Kmissing_source_text
+    bl vc_plus
+    ldp x9, x30, [sp], #16
+    b vc_failure
+
+// writeBlob(path, freeze(data))? publishes only an exclusive new file.
 vc_write_blob:
+    stp x1, x30, [sp, #-16]!
+    bl .Kparent
+    ldp x12, x30, [sp], #16
+    tbnz x0, #63, .Koutput_error
+    ldur x13, [x12, #-8]
+    b .Kcreate
+
+// Keep the checked directory descriptor in x9 and the basename in x10.
+// Used by both the linker and the standalone source loader. On failure
+// x0 holds a negative errno and no descriptor remains open.
+.Kparent:
     ldur x2, [x0, #-8]
-    cbz x2, .Koutput_error
+    cbz x2, .Kbad_path
     cmp x2, #4095
-    b.hi .Koutput_error
+    b.hi .Kbad_path
     mov x3, #0
 .Kcheck_path:
     ldrb w4, [x0, x3]
-    cbz w4, .Koutput_error
+    cbz w4, .Kbad_path
     add x3, x3, #1
     cmp x3, x2
     b.lo .Kcheck_path
-    stp x1, x30, [sp, #-16]!
+    stp x29, x30, [sp, #-16]!
     mov x1, x0
     bl .Kstring
-    ldp x12, x30, [sp], #16
-    ldur x13, [x12, #-8]
+    ldp x29, x30, [sp], #16
 
 // Walk directory components one at a time with O_PATH, O_DIRECTORY,
 // O_NOFOLLOW and O_CLOEXEC. Keep the parent pinned through creation.
@@ -76,7 +154,7 @@ vc_write_blob:
     b .Kleading
 .Kscan_path:
     ldrb w0, [x11]
-    cbz w0, .Kcreate
+    cbz w0, .Kparent_done
     cmp w0, #47
     b.eq .Kcomponent
     add x11, x11, #1
@@ -93,7 +171,7 @@ vc_write_blob:
     svc #0
     cmn x0, #4
     b.eq .Kopen_dir
-    tbnz x0, #63, .Koutput_error
+    tbnz x0, #63, .Kparent_error
     mov x14, x0
     cmn x9, #100
     b.eq .Knext_dir
@@ -107,9 +185,28 @@ vc_write_blob:
     ldrb w0, [x11]
     cmp w0, #47
     b.eq .Kskip_slash
-    cbz w0, .Koutput_error
+    cbz w0, .Kempty_name
     mov x10, x11
     b .Kscan_path
+
+.Kparent_done:
+    mov x0, #0
+    ret
+.Kempty_name:
+    mov x0, #-22
+.Kparent_error:
+    cmn x9, #100
+    b.eq .Kparent_return
+    mov x14, x0
+    mov x0, x9
+    mov x8, #57
+    svc #0
+    mov x0, x14
+.Kparent_return:
+    ret
+.Kbad_path:
+    mov x0, #-22
+    ret
 
 // openat(O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600).
 // The flags use the AArch64 values. The caller grants execute permission

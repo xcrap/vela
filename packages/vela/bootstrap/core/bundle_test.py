@@ -108,6 +108,57 @@ fn unused() -> u64 { return 1 }
         entry.write_text("import escaped\nfn main() { escaped.echo() }")
         self.invoke(self.bundle, ROOT, entry, status=1)
 
+    def test_project_packages(self):
+        project = self.work / "local project"
+        project.mkdir()
+        entry = project / "main.vel"
+        entry.write_text("import left\nimport right\nfn main() { print(left.get() + right.get()) }")
+        left = project / "left.vel"
+        left.write_text("import leaf\nfn get() -> u64 { return leaf.value() }")
+        packages = project / "packages"
+        for name in ("right", "leaf"):
+            (packages / name).mkdir(parents=True)
+        right = packages / "right/right.vel"
+        right.write_text(left.read_text())
+        leaf = packages / "leaf/leaf.vel"
+        leaf.write_text("fn value() -> u64 { return 3 }")
+        # A package imports from the entry's root, never its own directory.
+        (right.parent / "leaf.vel").write_text("fn value() -> u64 { return 100 }")
+
+        def load():
+            flat = self.invoke(self.bundle, ROOT, entry)
+            app = self.compile(self.core, self.parse(flat.decode()), "local")
+            return self.invoke(app)
+
+        self.assertEqual(load(), b"6\n")
+        self.invoke(self.bundle, ROOT, entry, left, right, status=1)
+        sibling = project / "leaf.vel"
+        sibling.write_text("fn value() -> u64 { return 9 }")
+        self.assertEqual(load(), b"18\n")
+        # An inaccessible or malformed sibling cannot be replaced with
+        # the entry under packages/. Missing is the only fallback case.
+        for value in (b"\x00", b"\xff", b"invalid", b" " * (1024 * 1024 + 1)):
+            sibling.write_bytes(value)
+            self.invoke(self.bundle, ROOT, entry, status=1)
+        sibling.unlink()
+        sibling.symlink_to(project / "missing.vel")
+        self.invoke(self.bundle, ROOT, entry, status=1)
+        sibling.unlink()
+        sibling.mkdir()
+        self.invoke(self.bundle, ROOT, entry, status=1)
+        sibling.rmdir()
+        leaf.write_text("import right\nfn value() -> u64 { return 1 }")
+        self.invoke(self.bundle, ROOT, entry, status=1)
+        leaf.write_text("fn value() -> u64 { return 3 }")
+        for target in (leaf, leaf.parent, packages):
+            hidden = project / "elsewhere"
+            target.rename(hidden)
+            target.symlink_to(hidden)
+            self.invoke(self.bundle, ROOT, entry, status=1)
+            target.unlink()
+            hidden.rename(target)
+        self.assertEqual(load(), b"6\n")
+
     def test_hosted_runtime_helpers(self):
         entry = self.work / "format.vel"
         entry.write_text("""
