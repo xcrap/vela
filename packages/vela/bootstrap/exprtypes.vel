@@ -266,15 +266,37 @@ fn vela_dictionary_read(source: u8[], reference: u64, storage: u64) -> u64 {
     return exprDictionaryPlan(exprDictionaryOp(source, reference), storage)
 }
 
-fn exprDictionary(
+// Bit 8 grants write access. Bit 9 distinguishes byte and word vectors.
+// The emitter uses this same plan for calls outside expression walks.
+fn vela_vector_read(join: u64, place: u64, count: u64) -> u64 {
+    storage = place & 255
+    if join != 0 {
+        if storage != 'S' { return 'S' }
+        return 'j'
+    }
+    if storage != 'V' && storage != 'S' { return 'V' }
+    if place & 256 == 0 { return 'R' }
+    if count != 1 { return 'P' }
+    if storage == 'S' { return 's' }
+    if place & 512 != 0 { return 'b' }
+    return 'u'
+}
+
+fn exprCollection(
     nodes: u64[], source: u8[], names: u8[], scope: u64[], fields: u64[], labels: u8[],
     calls: u64[], side: u8[], id: u64, propagates: u64, op: u64
 ) -> ExprType {
-    // Both markers and the first operand's shape precede any name lookup.
     arg = nodes[id * 5 + 3]
-    if nodes[id * 5] >> 32 != 2 || nodes[arg * 5] & 255 != tree.kindVar() ||
-        nodes[arg * 5] & tree.mutMarker() != 0 ||
+    count = nodes[id * 5] >> 32
+    named = count != 0 && nodes[arg * 5] & 255 == tree.kindVar()
+    // Vector operations require a name even before the arity check.
+    // pop checks the binding and write permission before extra arguments.
+    if (op == 'p' || op == 'j') && !named { return exprFault('z', nodes[id * 5 + 1], id, 'N') }
+    if op == 'p' {
+        if nodes[arg * 5] & tree.mutMarker() == 0 { return exprFault('z', nodes[arg * 5 + 1], arg, 'M') }
+    } else if count != 2 || !named || nodes[arg * 5] & tree.mutMarker() != 0 ||
         nodes[nodes[arg * 5 + 4] * 5] & tree.mutMarker() != 0 {
+        if op == 'j' { return exprFault('z', nodes[id * 5 + 1], id, 'J') }
         return exprFault('d', nodes[id * 5 + 1], id, 0)
     }
     reference = nodes[arg * 5 + 2]
@@ -286,6 +308,17 @@ fn exprDictionary(
     if bound == 0 { return exprUndecided(id) }
     if bound == 'm' || bound == 'l' { return exprFault(bound, pos, arg, 0) }
 
+    if op == 'p' || op == 'j' {
+        join = 0
+        if op == 'j' { join = 1 }
+        action = vela_vector_read(join, scope[at + 4], count)
+        if action == 'u' || action == 'b' { return exprTyped('u') }
+        if action == 's' { return exprTyped('s') }
+        if action == 'P' { return exprFault('z', nodes[id * 5 + 1], id, action) }
+        if action != 'j' { return exprFault('z', pos, id, action) }
+        separator = nodes[arg * 5 + 4]
+        return exprValue(nodes, source, names, scope, fields, labels, calls, side, separator, 's', propagates)
+    }
     plan = exprDictionaryPlan(op, scope[at + 4] & 255)
     if plan == 'd' || plan == 's' { return exprFault('k', pos, id, plan) }
     want = 'u'
@@ -315,8 +348,10 @@ fn exprDirect(
     if sig == 0 {
         if reference >> 63 == 0 && nodes[id * 5] & 255 == tree.kindCall() {
             op = exprDictionaryOp(source, reference)
+            if exprSpells(source, reference, "pop") { op = 'p' }
+            else if exprSpells(source, reference, "joinText") { op = 'j' }
             if op != 0 {
-                return exprDictionary(nodes, source, names, scope, fields, labels, calls, side, id, propagates, op)
+                return exprCollection(nodes, source, names, scope, fields, labels, calls, side, id, propagates, op)
             }
         }
         return exprTextCall(nodes, source, names, scope, fields, labels, calls, side, id, propagates)

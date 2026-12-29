@@ -87,8 +87,12 @@ fn binding(text: &str) -> Binding {
         "buffer" => Binding::Buffer(Ty::Words, r, r, true),
         "dict" => Binding::Dict(r, true),
         "wordMap" => Binding::WordMap(r, true),
-        "vector" => Binding::Vector(Ty::Vector, r, true),
-        "stringVector" => Binding::Vector(Ty::StringVector, r, true),
+        "vector" => Binding::Vector(Ty::Vector, r, false),
+        "byteVector" => Binding::Vector(Ty::ByteVector, r, false),
+        "stringVector" => Binding::Vector(Ty::StringVector, r, false),
+        "mutVector" => Binding::Vector(Ty::Vector, r, true),
+        "mutBytes" => Binding::Vector(Ty::ByteVector, r, true),
+        "mutStrings" => Binding::Vector(Ty::StringVector, r, true),
         "vectors" => Binding::Rows(Ty::Vectors, r, true),
         "Socket" => Binding::Socket(r, true),
         "Reactor" => Binding::Reactor(r, true),
@@ -217,7 +221,7 @@ FULL = [*SCALARS.items(), ("color", "Color"), ("shade", "Shade"), ("resColor", "
         ("raw", "Blob"), ("other", "Other"), ("resI", "Result<i64>"),
         ("resF", "Result<f64>"), ("resB", "Result<bool>"), ("resRaw", "Result<Blob>"),
         ("resOther", "Result<Other>"), ("call", "fn"), ("lentCall", "scoped"), ("view", "buffer"), ("words", "buffer"),
-        ("list", "vector"), ("small", "vector"), ("strings", "stringVector"), ("rows", "vectors"),
+        ("list", "vector"), ("small", "byteVector"), ("strings", "stringVector"), ("rows", "vectors"),
         ("byteRows", "vectors"), ("counts", "dict"), ("ids", "wordMap"), ("sock", "Socket"),
         ("loop1", "Reactor"), ("three", "#3"), ("none", "#0"), ("empty", "#0"), ("kept", "#0"),
         ("empty", "moved"), ("page", "#16"), ("heap1", "buffer"), ("lent", "buffer"),
@@ -253,7 +257,7 @@ SQLITE = ("sqlite.exec", "sqlite.query", "sqlite.batch", "sqlite.scan")
 MAP_READS = ("hasKey", "keyAt", "valueAt")
 DIRECT = {"combine", "text1", "item1", "word1", "emitOne", "echoItem", "Item", "Other", "Details",
           "Outer", "Color", "Shade", "Tint", "success", "failure", "text", "contains",
-          "readBlob", "slice", "arg", "home", "fail", "files", *SQLITE, *MAP_READS}
+          "readBlob", "slice", "arg", "home", "fail", "files", *SQLITE, *MAP_READS, "pop", "joinText"}
 
 
 class Node:
@@ -450,6 +454,9 @@ class Case:
         else:
             self.head = f"{HEAD}fn probe({PARAMS}) -> {want or context} {{\n{LOCALS}"
             self.tail = f"    }}}}}}\n    return {RETURNS[want or context]}\n}}\n"
+        if any(node.kind == CALL and node.text in ("pop", "joinText") for node in root.every()):
+            self.head += "    v = vector()\n    bv = byteVector()\n    sv = stringVector()\n"
+            self.scope += [("v", "mutVector"), ("bv", "mutBytes"), ("sv", "mutStrings")]
         if any(node.kind == CALL and node.text in SQLITE for node in root.every()):
             self.head = "import sqlite\n" + self.head
         writer = Writer(self.head + ("    return " if want else "    y = "), rng)
@@ -689,6 +696,30 @@ def constructors():
     yield Case(call("contains", name("missing"), name("missing"), mutable=True))
 
 
+def vector_reads():
+    """Shape and marker order differ for pop and joinText."""
+    for label in ("pop", "joinText"):
+        yield Case(call(label))
+        yield Case(call(label, num("0"), name("missing")))
+    for base in ("missing", "gone", "lent", "s", "words", "counts", "ids", "list",
+                 "small", "strings", "v", "bv", "sv"):
+        yield Case(call("pop", name(base)))
+        yield Case(call("pop", name(base), mutable=True))
+        yield Case(call("pop", name(base), name("missing"), mutable=True))
+        yield Case(call("joinText", name(base), name("missing")))
+        yield Case(call("joinText", name(base), name("s")))
+    for marker in (1, 2):
+        yield Case(call("joinText", name("missing"), name("missing"), mutable=marker))
+    yield Case(call("joinText", name("strings")))
+    yield Case(call("joinText", name("strings"), name("u")))
+    yield Case(call("joinText", name("sv"), call("pop", name("sv"), mutable=True)))
+    yield Case(call("joinText", name("strings"), unary("?", call("text1"))), want="string")
+    yield Case(call("joinText", name("strings"), call("call", name("u"))))
+    yield Case(binary("+", call("pop", name("bv"), mutable=True), name("u")))
+    yield Case(binary("+", call("pop", name("v"), mutable=True), name("s")))
+    yield Case(binary("+", call("pop", name("sv"), mutable=True), name("s")))
+
+
 def dictionary_reads():
     """Shape, binding, then key. A wordMap is not an ordinary numeric buffer."""
     for label in MAP_READS:
@@ -882,7 +913,7 @@ def constants(folder, seed, cases):
 
 
 def check(folder, objects, seed):
-    cases = [*constructors(), *ordinary_calls(), *text_calls(), *dictionary_reads(),
+    cases = [*constructors(), *ordinary_calls(), *text_calls(), *dictionary_reads(), *vector_reads(),
              *conversions(), *accesses(), *matrix(), *mixtures(4000)]
     typed, rejected, undecided = [], [], 0
     run = probe(folder, objects)
@@ -897,6 +928,10 @@ def check(folder, objects, seed):
     unknown = Case(call("hasKey", name("hidden"), name("missing")))
     if run([unknown]) != [f"open {unknown.id}"]:
         raise ValueError("the walk advanced past an unresolved dictionary")
+    for unknown in [Case(call("pop", name("hidden"), mutable=True)),
+                    Case(call("joinText", name("hidden"), name("missing")))]:
+        if run([unknown]) != [f"open {unknown.id}"]:
+            raise ValueError("the walk advanced past an unresolved vector")
     for case, row in zip(cases, run(cases)):
         # The host resumes at the node named here, so it must be the first one.
         if row.startswith("err "):
@@ -919,7 +954,7 @@ def check(folder, objects, seed):
             raise ValueError(f"expression diagnostics differ in {case.expr!r}: "
                              f"seed {expected!r}, stage {actual!r}")
         kinds.add((actual[2], re.sub(r"'.*?'|(expected|found|convert|to) \S+", "", actual[3])))
-    if len(kinds) != 48 + len(NUMERIC):
+    if len(kinds) != 56 + len(NUMERIC):
         raise ValueError(f"lost expression diagnostics: {sorted(kinds)}")
     fixed, dynamic = constants(folder, seed, typed)
     print(f"Expression types matched {len(typed):,} accepted and {len(rejected):,} rejected trees "

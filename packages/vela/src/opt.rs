@@ -29,22 +29,21 @@ fn fresh(next: &mut usize) -> usize {
     x
 }
 
-// For a masked arithmetic reduction, feed the two identity values to
-// the accumulator on skipped iterations. Both selections can be made
-// independently of the previous result. Keep effectful or trapping arms.
+#[cfg_attr(vela_bootstrap, path = "opt/peepholes_stage.rs")]
+#[cfg_attr(not(vela_bootstrap), path = "opt/peepholes_seed.rs")]
+mod peepholes;
+
+// Feed the two identities to a masked reduction on skipped iterations.
+// Keep effectful or trapping arms in the original branch.
 pub fn masked_fold(code: &mut Vec<Inst>, branch: usize, limit: R, regs: &mut usize) {
-    let [Branch(op, x, y, skip), prefix @ .., Bin(tmp, reduce, Reg(acc), data), Bin(dest, Mul, Reg(input), factor), Mark(end)] =
-        &code[branch..]
-    else {
-        return;
-    };
-    if skip != end || acc != dest || input != tmp || *tmp < limit || *acc >= limit
-        || !matches!(reduce, Add | Xor | Or | Sub) || *factor == Reg(*tmp)
-        || prefix.len() > 3 || !prefix.iter().all(|i| {
-            matches!(i, Bin(r, op, _, _) if *r >= limit && !matches!(op, Div | Rem | SDiv | SRem))
-        }) {
+    if !peepholes::masked(&code[branch..], limit) {
         return;
     }
+    let [Branch(op, x, y, _), .., Bin(tmp, reduce, Reg(acc), data), Bin(dest, Mul, _, factor), Mark(_)] =
+        &code[branch..]
+    else {
+        unreachable!("invalid masked reduction plan");
+    };
     let left = fresh(regs);
     let right = fresh(regs);
     let tail = [
@@ -96,62 +95,45 @@ pub fn combine(code: &mut Vec<Inst>, regs: usize) {
     }
     let mut out = Vec::with_capacity(code.len());
     for inst in code.drain(..) {
-        // A conditional replacement and independent increment can both
-        // select on the original comparison. Increment first only if it
-        // cannot change the comparison or the copied value.
-        if let ([.., Branch(c, x, y, skip), Copy(d, v), Bin(n, Add, Reg(old), Imm(1))], Mark(end)) =
-            (out.as_slice(), &inst)
-        {
-            if skip == end && n == old && n != d && ![*x, *y, *v].contains(&Reg(*n)) {
-                let inc = SelectInc(*n, *c, *x, *y, Reg(*n), Reg(*n));
-                let choose = Select(*d, *c, *x, *y, Reg(*d), *v);
-                out.truncate(out.len() - 3);
-                out.extend([inc, choose]);
+        if let Mark(end) = &inst {
+            // Keep the label for other incoming branches. Both selects
+            // still see the original comparison when a copy is present.
+            match (peepholes::counter(&out, *end), out.as_slice()) {
+                (2, [.., Branch(c, x, y, _), Copy(d, v), Bin(n, ..)]) => {
+                    let inc = SelectInc(*n, *c, *x, *y, Reg(*n), Reg(*n));
+                    let choose = Select(*d, *c, *x, *y, Reg(*d), *v);
+                    out.truncate(out.len() - 3);
+                    out.extend([inc, choose]);
+                }
+                (1, [.., Branch(op, x, y, _), Bin(r, ..)]) => {
+                    let update = SelectInc(*r, *op, *x, *y, Reg(*r), Reg(*r));
+                    out.truncate(out.len() - 2);
+                    out.push(update);
+                }
+                (0, _) => {}
+                _ => unreachable!("invalid counter update plan"),
             }
         }
-        // A branch over one wrapping counter increment has no observable
-        // effects besides the updated counter. Keep the label intact for
-        // other predecessors. Checked loads or extra updates never match.
-        if let ([.., Branch(op, x, y, skip), Bin(r, Add, Reg(old), Imm(1))], Mark(end)) =
-            (out.as_slice(), &inst)
-        {
-            if skip == end && r == old {
-                let update = SelectInc(*r, *op, *x, *y, Reg(*r), Reg(*r));
-                out.truncate(out.len() - 2);
-                out.push(update);
+        let merged = out.last().and_then(|prev| {
+            match (peepholes::pair(prev, &inst, &count), prev, &inst) {
+                (b'F', Bin(_, Add, a, _), Select(d, op, x, y, t, _)) => {
+                    Some(SelectInc(*d, *op, *x, *y, *t, *a))
+                }
+                (b'T', Bin(_, Add, a, _), Select(d, op, x, y, _, f)) => {
+                    Some(SelectInc(*d, op.invert(), *x, *y, *f, *a))
+                }
+                (b'L', Bin(_, Mul, a, b), Bin(d, Add, _, e))
+                | (b'R', Bin(_, Mul, a, b), Bin(d, Add, e, _)) => Some(Madd(*d, *a, *b, *e)),
+                (b'C', SelectInc(_, o, x, y, t, f), Copy(d, _)) => {
+                    Some(SelectInc(*d, *o, *x, *y, *t, *f))
+                }
+                (b'C', Select(_, o, x, y, t, f), Copy(d, _)) => {
+                    Some(Select(*d, *o, *x, *y, *t, *f))
+                }
+                (0, _, _) => None,
+                _ => unreachable!("invalid instruction merge plan"),
             }
-        }
-        let merged = match (out.last(), &inst) {
-            (Some(Bin(r, Add, a, Imm(1))), Select(d, op, x, y, t, f))
-                if count[*r] == 2 && *f == Reg(*r) =>
-            {
-                Some(SelectInc(*d, *op, *x, *y, *t, *a))
-            }
-            (Some(Bin(r, Add, a, Imm(1))), Select(d, op, x, y, t, f))
-                if count[*r] == 2 && *t == Reg(*r) =>
-            {
-                Some(SelectInc(*d, op.invert(), *x, *y, *f, *a))
-            }
-            // Preserve a shifted add for a following conditional increment.
-            (Some(Bin(_, Mul, _, Imm(k))), Bin(_, Add, _, Imm(1)))
-                if *k >= 3 && (k - 1).is_power_of_two() =>
-            {
-                None
-            }
-            (Some(Bin(r, Mul, a, b)), Bin(d, Add, c, e)) if count[*r] == 2 && *c == Reg(*r) => {
-                Some(Madd(*d, *a, *b, *e))
-            }
-            (Some(Bin(r, Mul, a, b)), Bin(d, Add, c, e)) if count[*r] == 2 && *e == Reg(*r) => {
-                Some(Madd(*d, *a, *b, *c))
-            }
-            (Some(SelectInc(r, o, x, y, t, f)), Copy(d, Reg(s))) if r == s && count[*r] == 2 => {
-                Some(SelectInc(*d, *o, *x, *y, *t, *f))
-            }
-            (Some(Select(r, o, x, y, t, f)), Copy(d, Reg(s))) if r == s && count[*r] == 2 => {
-                Some(Select(*d, *o, *x, *y, *t, *f))
-            }
-            _ => None,
-        };
+        });
         if let Some(new) = merged {
             out.pop();
             out.push(new)

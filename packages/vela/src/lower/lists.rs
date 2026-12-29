@@ -50,22 +50,6 @@ impl Ctx<'_> {
         Ok(())
     }
 
-    pub(super) fn join_text(&mut self, p: Pos, args: Args) -> Res<(Ty, Val)> {
-        let usage = || err(p, "arity", "use joinText(strings, separator)");
-        let Some([(false, strings), (false, sep)]) = args.exact() else {
-            return usage();
-        };
-        let E::Var(id) = strings.node() else {
-            return usage();
-        };
-        let pos = strings.pos();
-        let Binding::Vector(Ty::StringVector, ptr, _) = self.lookup(pos, id)? else {
-            return err(pos, "type_mismatch", "joinText expects a stringVector");
-        };
-        let sep = self.value(sep, Ty::Str)?;
-        Ok(self.new_text("vx_strings_join", vec![ptr, sep]))
-    }
-
     // Capacity and length form a checked extent. A full literal machine word
     // can go straight into an unaligned ARM64 store after a single growth test.
     pub(super) fn append_bytes(&mut self, ptr: Val, item: Expr, value: Val) {

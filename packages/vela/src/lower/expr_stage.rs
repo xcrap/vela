@@ -100,7 +100,7 @@ pub(super) fn access(binding: &Binding) -> (u64, u64) {
 
 // Fifth scope word: storage, write access, byte width and declaring block.
 // A temporary loop loan never changes a name's declaration depth.
-fn place(binding: &Binding, depth: usize) -> u64 {
+pub(super) fn place(binding: &Binding, depth: usize) -> u64 {
     let (kind, writable) = access(binding);
     let byte = matches!(
         binding,
@@ -341,6 +341,19 @@ fn diagnose(tree: &Tree, out: &Verdict, catalog: &Catalog) -> Error {
             ("arity", format!("{name} expects {} arguments", out.right))
         }
         b'b' => ("borrow_mode", "pass this argument by value".into()),
+        b'z' => match out.right as u8 {
+            b'N' => {
+                let E::Call(name, _) = tree.expr(out.left as Id).node() else { unreachable!() };
+                ("buffer_argument", format!("{name} needs a named vector"))
+            }
+            b'M' => ("borrow_mode", format!("add mut before '{}' for pop", name())),
+            b'J' => ("arity", "use joinText(strings, separator)".into()),
+            b'S' => ("type_mismatch", "joinText expects a stringVector".into()),
+            b'V' => ("type_mismatch", "pop expects a vector".into()),
+            b'R' => ("read_only", "vector mutation requires mut".into()),
+            b'P' => ("arity", "use pop(mut items)".into()),
+            _ => unreachable!("invalid vector diagnostic"),
+        },
         b'd' | b'k' => {
             let E::Call(name, _) = tree.expr(out.left as Id).node() else { unreachable!() };
             if out.code == u64::from(b'd') {

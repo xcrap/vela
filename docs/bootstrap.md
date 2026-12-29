@@ -1,6 +1,6 @@
 # Building the Vela compiler with Vela
 
-The seed uses Rust and an assembly scanner. It compiles 38 Vela modules that handle work from scanning source text to writing ARM64 instructions. We link these modules with a Rust host to make **stage 1**. Stage 1 recompiles the same Vela sources for **stage 2**. Both stages use the same host library. This tests whether the Vela modules reproduce themselves while work continues on replacing the host.
+The seed uses Rust and an assembly scanner. It compiles 39 Vela modules that handle work from scanning source text to writing ARM64 instructions. We link these modules with a Rust host to make **stage 1**. Stage 1 recompiles the same Vela sources for **stage 2**. Both stages use the same host library. This tests whether the Vela modules reproduce themselves while work continues on replacing the host.
 
 ## Choose a compiler
 
@@ -43,7 +43,7 @@ A lock prevents a concurrent bootstrap from replacing the host during a rebuild.
 | [Declarations](../packages/vela/bootstrap/declarations.vel) | Check imports and declaration order. Describe each function signature, record, enum, constant and external function in words. |
 | [Syntax](../packages/vela/bootstrap/syntax.vel) | Parse a whole function body or the value of a constant in one call: expressions, closures, blocks, `match` arms and every other statement form. Write the nodes directly and stop at the first error. |
 | [Call names](../packages/vela/bootstrap/names.vel) | Give every call in a file its project-wide name and find the first module that is not imported. Check that a tree is sound, which the tests use on both parsers. |
-| [Expression types](../packages/vela/bootstrap/exprtypes.vel) | Type literals, names, lengths, operators, indexed reads, ordinary calls, record and enum constructors, nested scalar fields and result fields, numeric conversions and `?` from the tree. Resolve dictionary reads, `files` and SQLite overloads, fold constants and choose the first diagnostic. |
+| [Expression types](../packages/vela/bootstrap/exprtypes.vel) | Type literals, names, lengths, operators, indexed reads, ordinary calls, record and enum constructors, nested scalar fields and result fields, numeric conversions and `?` from the tree. Resolve dictionary reads, vector reads, `files` and SQLite overloads, fold constants and choose the first diagnostic. |
 | [Result types](../packages/vela/bootstrap/typecheck.vel) | Decide which payloads can be inferred or declared and check named records in signatures. |
 | [Result lowering](../packages/vela/bootstrap/result_lower.vel) | Plan payload copies, inactive reference defaults and the success and failure edges of `?`. |
 | [Control flow](../packages/vela/bootstrap/control.vel) | Check enum coverage, choose dispatch order and plan counted loops including jumps and bound evaluation. |
@@ -53,6 +53,7 @@ A lock prevents a concurrent bootstrap from replacing the host during a rebuild.
 | [Byte views](../packages/vela/bootstrap/views.vel) | Check the argument list, mutability and shared owner of each view before the host emits its range checks. |
 | [Statement flow](../packages/vela/bootstrap/flow.vel) | Plan bindings, value and indexed assignments, moves, loop elements and typed returns. Select which return words need a retain before scope cleanup. Check constructors for buffers, collections, sockets and reactors against the local scope and storage limit. |
 | [Reference transfers](../packages/vela/bootstrap/ownership.vel) | Plan assignment, temporary reuse, retains, releases, move and iteration loan checks and reverse-order cleanup on scope exits. |
+| [Adjacent instructions](../packages/vela/bootstrap/peepholes.vel) | Plan multiply-adds, conditional increments, copies of selected values and masked arithmetic reductions. |
 | [Branch selection](../packages/vela/bootstrap/branches.vel) | Plan conditional selects for short, side-effect-free branches while keeping the arms independent. |
 | [Integer folding](../packages/vela/bootstrap/integers.vel) | Evaluate 23 operations on constant words. Classify, reverse and invert comparisons. |
 | [JSON quoting](../packages/vela/bootstrap/quote.vel) | Escape strings in compiler diagnostics and symbol maps with bounded output writes. |
@@ -92,6 +93,8 @@ Before the host emits an expression, Vela walks it in evaluation order. It reads
 
 The expression walk and the emitter share a Vela plan for dictionary reads. The walk checks both argument markers and requires a named dictionary before looking up its storage. The plan selects a string key for `hasKey` on a `dict` and a numeric key on a `wordMap`. Only a `dict` supports `keyAt` and `valueAt`.
 
+The Vela checker also resolves `pop(mut items)` and `joinText(strings, separator)`. It checks for a named vector and the required argument markers before looking up the binding. For a pop it verifies write access, checks the argument count and chooses a byte, word or string result. A join borrows a string vector and checks the separator as a string. The host still emits the runtime calls and registers temporary strings for cleanup.
+
 The expression walk and the emitter use the same Vela function to choose the one- or two-path form of `files` and the operation for `sqlite.exec`, `sqlite.query`, `sqlite.batch` and `sqlite.scan`. The walk checks the argument count first, then each `mut` marker immediately before its string argument. Rust still pads unused SQLite bindings, emits the selected native call and resolves other overloads. The seed makes the same choices independently in Rust.
 
 The host mirrors the names in scope as words. Each live name has one entry, which a move or a loan updates in place. A hash table in front of the entries leads to a name directly, so reading a name takes the same time however many others are alive.
@@ -103,6 +106,8 @@ The Rust host opens files, loads link manifests and modules, owns the buffers an
 The source inliner reads the syntax tree to recognize pure expressions. For example, it rejects a branch that divides by a variable because evaluating both arms could trigger a trap. The later inliner passes one tag per instruction it can safely copy. Vela decides whether to inline the call and how much budget remains. Rust copies instructions and remaps registers and labels. Unsupported operations keep their ordinary calls.
 
 For a short conditional, the host describes the operations on each path. Vela resolves reads against earlier writes in the same arm and plans the selections before updating any destination. Checks, effects or more than 15 writes keep the original branches. A separate interpreter tests the plans against the original conditional.
+
+The [peephole planner](../packages/vela/bootstrap/peepholes.vel) also checks adjacent integer instructions. Combining a multiply with an add requires a single use of the product. A conditional increment followed by a conditional copy must preserve the comparison inputs and the copied value. When a branch guards a reduction, Vela checks temporary lifetimes and rejects a prefix that could trap before selecting the identity operands. The host applies the approved plan to typed instructions. The bootstrap compares these decisions with the seed on both accepted and rejected cases.
 
 For a loop to qualify for batching, its body must contain at most 20 instructions using only copies, addition, subtraction and multiplication by a constant. The Vela planner composes those operations by squaring a small matrix six times. Arithmetic wraps at 64 bits. The host emits the 64-step loop and retains the original operations for the tail. A rejected plan leaves the scalar loop intact.
 

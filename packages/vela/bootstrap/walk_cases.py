@@ -92,6 +92,15 @@ SCOPES = {
     "result member": ('r = word(1); print(r.ok && r.other == 1)', "unknown_field"),
     "dynamic key": ('d = dict(); a = stringVector(); push(mut a, "k" + arg(1)); d[a[0]] = 2; '
                     'p = Pair(0); print(d[a[p.n]] + word(d[a[id(0)]])?)', None),
+    "vector values": ('v = vector(); b = byteVector(); push(mut v, 3); push(mut b, 5); '
+                      'print(pop(mut v) + pop(mut b))', None),
+    "string pop in join": ('v = stringVector(); push(mut v, arg(1)); push(mut v, ","); '
+                           'print(joinText(v, pop(mut v)))', None),
+    "join shape before name": ('print(joinText(missing, mut later))', "arity"),
+    "join type before separator": ('v = vector(); print(joinText(v, missing))', "type_mismatch"),
+    "pop marker before name": ('print(pop(missing))', "borrow_mode"),
+    "pop moved before arity": ('v = vector(); owner = move v; print(pop(mut v, missing))', "use_after_move"),
+    "vector statements": ('v = stringVector(); push(mut v, "a"); joinText(v, ""); pop(mut v)', None),
     "dictionary reads": ('d = dict(); d["a"] = 2; print(hasKey(d, keyAt(d, 0))); '
                          'w = wordMap(); print(hasKey(w, valueAt(d, word(0)?)))', None),
     "dictionary marker before name": ('print(keyAt(missing, mut other))', "arity"),

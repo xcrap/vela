@@ -1,0 +1,60 @@
+// Plan adjacent integer operations. The host retains the typed operands.
+// Register indices never occupy all 64 bits. An immediate in a register
+// field is ~0, and a register in a literal field is 0. Only nonzero
+// literals affect the rules below.
+
+// A live result must have exactly two mentions, its definition and its
+// only use. An unsupported pair returns zero and stays in the IR.
+fn vela_merge_pair(
+    first: u64, dest: u64, mentions: u64, literal: u64,
+    second: u64, left: u64, right: u64, addend: u64
+) -> u64 {
+    if mentions != 2 || dest == ~0 { return 0 }
+    // A select supplies its true and false values in left and right.
+    if first == '+' && literal == 1 && second == '?' {
+        if right == dest { return 'F' }
+        if left == dest { return 'T' }
+    }
+    if first == '*' && second == '+' {
+        // Preserve a shifted add for a following conditional increment.
+        if addend == 1 && literal >= 3 && (literal - 1) & (literal - 2) == 0 { return 0 }
+        if left == dest { return 'L' }
+        if right == dest { return 'R' }
+    }
+    if (first == '?' || first == 'I') && second == 'C' && left == dest { return 'C' }
+    return 0
+}
+
+// A branch skips an increment and possibly a copy. Both replacements
+// read the old condition. Incrementing first must leave the comparison
+// and copied value intact. Return the number of skipped instructions.
+fn vela_counter_update(
+    skip: u64, end: u64, dest: u64, old: u64, step: u64,
+    x: u64, y: u64, target: u64, value: u64
+) -> u64 {
+    if skip != end || dest != old || step != 1 || dest == ~0 { return 0 }
+    if target == ~0 { return 1 }
+    if dest == target || dest == x || dest == y || dest == value { return 0 }
+    return 2
+}
+
+// An optional prefix computes temporary values before the reduction.
+// Each prefix pair is an integer operation tag from ir.rs and a destination.
+// Speculation must never execute a division or write a live register.
+fn vela_masked_fold(
+    prefix: u64[], limit: u64, skip: u64, end: u64,
+    temp: u64, reduce: u64, acc: u64, dest: u64, input: u64, factor: u64
+) -> u64 {
+    if prefix.len > 6 || prefix.len & 1 != 0 { return 0 }
+    if skip != end || acc != dest || input != temp || temp < limit || acc >= limit || factor == temp {
+        return 0
+    }
+    // Addition, subtraction, inclusive OR and exclusive OR have an
+    // identity right operand of zero. Multiplication then uses one.
+    if reduce != 0 && reduce != 1 && reduce != 11 && reduce != 12 { return 0 }
+    for i in 0..(prefix.len / 2) {
+        op = prefix[2 * i]
+        if op > 22 || (op >= 3 && op <= 6) || prefix[2 * i + 1] < limit { return 0 }
+    }
+    return 1
+}

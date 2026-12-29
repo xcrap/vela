@@ -58,6 +58,7 @@ fn run(first: &[Inst], second: &[Inst], eligible: bool) {
 }
 
 fn main() {
+    check_merges();
     let steps = [
         Copy(1, Reg(0)),
         Copy(0, Reg(3)),
@@ -98,4 +99,119 @@ fn main() {
         "Branch selection matched {} rewrites and fallbacks",
         tested + 1
     );
+}
+
+// Compare the decisions before the shared IR emitter sees either plan.
+// Cover registers that alias operands, arbitrary literal bits, effects,
+// extra uses, live writes and mismatched branch destinations.
+#[path = "../src/opt/peepholes_seed.rs"]
+mod seed_merges;
+#[path = "../src/opt/peepholes_stage.rs"]
+mod stage_merges;
+
+fn check_merges() {
+    let values = [
+        Reg(0),
+        Reg(1),
+        Reg(2),
+        Imm(0),
+        Imm(1),
+        Imm(2),
+        Imm(3),
+        Imm(4),
+        Imm(5),
+        Imm(1 << 63),
+        Imm((1 << 63) + 1),
+        Imm(u64::MAX),
+    ];
+    let mut cases = 0;
+    let mut merged = BTreeSet::new();
+    for x in values {
+        for y in values {
+            for z in values {
+                for first in [
+                    Bin(1, Mul, x, z),
+                    Bin(1, Add, x, z),
+                    Bin(1, Sub, x, z),
+                    Select(1, Lt, x, y, z, x),
+                    SelectInc(1, Ne, x, y, x, z),
+                    LoadWord(1, x, z),
+                ] {
+                    for second in [
+                        Bin(0, Add, x, y),
+                        Select(0, Ge, z, x, x, y),
+                        Copy(0, y),
+                        Store(x, y, z),
+                    ] {
+                        for mentions in [2, 3] {
+                            let counts = [0, mentions, 0];
+                            let action = seed_merges::pair(&first, &second, &counts);
+                            assert_eq!(
+                                action,
+                                stage_merges::pair(&first, &second, &counts),
+                                "{first:?} then {second:?} ({mentions} mentions)"
+                            );
+                            merged.insert(action);
+                            cases += 1;
+                        }
+                    }
+                }
+                for inc in [
+                    Bin(1, Add, Reg(1), Imm(1)),
+                    Bin(1, Add, x, z),
+                    Bin(1, Sub, x, z),
+                ] {
+                    for copy in [
+                        None,
+                        Some(Copy(2, z)),
+                        Some(Copy(1, z)),
+                        Some(Store(x, y, z)),
+                    ] {
+                        let mut code = vec![Branch(Ne, x, y, 4)];
+                        code.extend(copy);
+                        code.push(inc.clone());
+                        for end in [4, 5] {
+                            assert_eq!(
+                                seed_merges::counter(&code, end),
+                                stage_merges::counter(&code, end),
+                                "{code:?} ending at {end}"
+                            );
+                            cases += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(merged, BTreeSet::from([0, b'C', b'F', b'L', b'R', b'T']));
+    let mut accepted = 0;
+    for tag in 0..=22 {
+        for inner in 0..=22 {
+            for prefix in [
+                vec![],
+                vec![Bin(4, Op::from_bootstrap_tag(inner), Reg(0), Imm(7))],
+                vec![Bin(1, Or, Reg(2), Reg(3))],
+                vec![Load(4, Reg(0), Reg(1))],
+                vec![Bin(4, Add, Reg(0), Reg(1)); 3],
+                vec![Bin(4, Add, Reg(0), Reg(1)); 4],
+            ] {
+                for factor in [Reg(0), Reg(5), Imm(u64::MAX)] {
+                    let mut code = vec![Branch(Eq, Reg(2), Imm(0), 9)];
+                    code.extend_from_slice(&prefix);
+                    code.push(Bin(5, Op::from_bootstrap_tag(tag), Reg(1), Reg(4)));
+                    code.push(Bin(1, Mul, Reg(5), factor));
+                    for end in [9, 10] {
+                        code.push(Mark(end));
+                        let expected = seed_merges::masked(&code, 4);
+                        assert_eq!(expected, stage_merges::masked(&code, 4), "{code:?}");
+                        accepted += usize::from(expected);
+                        code.pop();
+                        cases += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(accepted, 4 * (23 * 2 + 19) * 2);
+    println!("Peephole plans matched {cases} pairs, counter updates and masked reductions");
 }
