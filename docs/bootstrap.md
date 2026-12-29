@@ -1,6 +1,6 @@
 # Building the Vela compiler with Vela
 
-The seed uses Rust and an assembly scanner. It compiles 43 Vela modules that handle work from scanning source text to writing ARM64 instructions. We link these modules with a Rust host to make **stage 1**. Stage 1 recompiles the same Vela sources for **stage 2**. Both stages use the same host library. This tests whether the Vela modules reproduce themselves while work continues on replacing the host.
+The seed uses Rust and an assembly scanner. It compiles 44 Vela modules that handle work from scanning source text to writing ARM64 instructions. We link these modules with a Rust host to make **stage 1**. Stage 1 recompiles the same Vela sources for **stage 2**. Both stages use the same host library. This tests whether the Vela modules reproduce themselves while work continues on replacing the host.
 
 ## Choose a compiler
 
@@ -53,7 +53,7 @@ A lock prevents a concurrent bootstrap from replacing the host during a rebuild.
 | [Callbacks](../packages/vela/bootstrap/callbackcheck.vel) | Check parameter types, reserved names, ABI word limits and return ownership in diagnostic order. |
 | [Buffers](../packages/vela/bootstrap/buffercheck.vel) | Check fresh bindings, fresh allocations, explicit moves and ownership of returned storage. |
 | [Byte views](../packages/vela/bootstrap/views.vel) | Check the argument list, mutability and shared owner of each view before the host emits its range checks. |
-| [Statement flow](../packages/vela/bootstrap/flow.vel) | Plan bindings, value and indexed assignments, moves, loop elements, collection updates and typed returns. Select which return words need a retain before scope cleanup. Check constructors for buffers, collections, sockets and reactors against the local scope and storage limit. |
+| [Statement flow](../packages/vela/bootstrap/flow.vel) | Resolve record field names, types and destination offsets, including nested fields. Plan bindings, value and indexed assignments, moves, loop elements, collection updates and typed returns. Select which return words need a retain before scope cleanup. Check constructors for buffers, collections, sockets and reactors against the local scope and storage limit. |
 | [Reference transfers](../packages/vela/bootstrap/ownership.vel) | Plan assignment, temporary reuse, retains, releases, moves and iteration loans. Select cleanup calls, operands and vector strides on each exit. |
 | [Adjacent instructions](../packages/vela/bootstrap/peepholes.vel) | Plan multiply-adds, conditional increments, copies of selected values and masked arithmetic reductions. |
 | [Branch selection](../packages/vela/bootstrap/branches.vel) | Plan conditional selects for short, side-effect-free branches while keeping the arms independent. |
@@ -74,9 +74,10 @@ A lock prevents a concurrent bootstrap from replacing the host during a rebuild.
 | [Registers](../packages/vela/bootstrap/registers.vel) | Assign integer and floating-point registers and reuse spill slots across live intervals. |
 | [Stack frames](../packages/vela/bootstrap/frames.vel) | Lay out spills and local storage, locate stack arguments and write ARM64 function prologues and epilogues. |
 | [Literal data](../packages/vela/bootstrap/data.vel) | Write assembly byte directives for string literals and diagnostics in batches of up to 192 bytes. |
+| [Bulk loops](../packages/vela/bootstrap/bulk_loops.vel) | Select whole-buffer reductions, byte subrange sums, byte generators and pairwise word operations. Check which registers can change and match index guards to the original loads and stores. |
 | [Memory loops](../packages/vela/bootstrap/memory_loops.vel) | Recognize conditional byte counts and calculate two or four steps of a wrapping multiply-add recurrence with ordered memory effects. |
 | [Affine loops](../packages/vela/bootstrap/affine.vel) | Recognize affine operations and calculate the effect of 64 iterations on up to three state registers. |
-| [Periodic sums](../packages/vela/bootstrap/periodic.vel) | Trace index dependencies through a pure integer loop and compute the power-of-two period of a masked term. Reject a term that reads the running sum. |
+| [Periodic loops](../packages/vela/bootstrap/periodic.vel) | Trace index dependencies through a pure integer loop and compute the power-of-two period of a masked term. Reject a term that reads the running sum. Check whether a pure write loop can skip stores that a later iteration overwrites. |
 | [Loop scheduler](../packages/vela/bootstrap/schedule.vel) | Order register-resident floating-point operations by dependency rank. |
 
 ### From a command to a standalone program
@@ -86,6 +87,12 @@ The driver passes the argument bytes and host architecture to Vela. The resultin
 After lowering, Rust resolves emitted symbol names and records the graph as offsets into two arrays of names and edges. Vela selects the roots and marks each function once as it enters a queue. Direct calls, calls with multiple return words and callback addresses all contribute edges. The host retains functions in declaration order. WebAssembly starts from every top-level export. A native adapter can also call functions outside the bundled HTTP module.
 
 The ARM64 managed runtime selector then reads function definitions, calls and buffer pushes. It requires both an HTTP definition and a managed operation. A call to an unsupported runtime service selects the ordinary runtime, even when it appears after a supported helper. The host still writes platform assembly and invokes the linker.
+
+### Checking loops before replacing them
+
+The Rust host encodes each operation as five words, including flags to distinguish registers from literals. Vela checks every dependency that permits a replacement. A word reduction may include a population count. A byte subrange sum requires a separate bound check on the nonempty path. Its accumulator cannot be the address or either of the bounds. A pairwise word operation checks all three buffer lengths and keeps the original scalar loop for short buffers. That path preserves any stores before a fault.
+
+For a loop that repeatedly writes through a masked index, Vela checks that the mask fits the allocation and that the body has no intervening reads or extra observable effects. The span of low bits selected by the mask determines a repeating address sequence. Only its last full period needs to run. The original loop remains when the period cannot be represented or any proof fails.
 
 ### Following a failed result
 

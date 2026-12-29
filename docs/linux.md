@@ -27,6 +27,10 @@ The [x86-64 backend](../packages/vela/src/x86.rs) lowers checked Vela instructio
 
 The backend can keep floating-point temporaries in floating-point registers until a use requires their raw bits. It narrows unsigned division and remainder only when both inputs fit in 32 bits. The source-level zero check still runs first. For a conditional reduction, the backend can use one shared mask for a zero addend and a unit multiplier when the two selections test the same unchanged predicate. This preserves wrapping arithmetic and avoids a data-dependent branch in the tested GCC build.
 
+Both native backends recognize multiplication by a positive power of two followed by addition. On x86-64 with FMA, a runtime exponent check allows a fused instruction only when the multiplication is exact and the input and product are normal. A shared product, a scale outside this rule or an exceptional exponent retains the two original operations.
+
+On x86-64 with AVX-512 VPOPCNTDQ, bitset reductions count bits in eight words at a time after a pairwise AND, OR or XOR. Unaligned loads read complete groups only. A scalar tail handles fewer than eight words. Other machines keep the earlier vector implementation.
+
 In an unsigned remainder loop, the divisor can depend on the loop cursor independently of the preceding result. When both operands fit in 32 bits, the backend can divide to obtain a reciprocal while waiting for the numerator. The high word of a second multiplication gives the exact remainder. The original zero guard stays in place. Larger operands use ordinary unsigned remainder.
 
 When a word loop combines a loaded value, the current state and a shift from the previous iteration with XOR, the backend can group the first two operands. This lets that work start before the shift finishes. The grouping preserves every load, shift and bounds check.
