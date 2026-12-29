@@ -71,6 +71,15 @@ def decimal_backend():
     return [], "std::to_chars"
 
 
+def blake3_sources(b3):
+    lib = [b3 / f"blake3{suffix}.c" for suffix in ("", "_dispatch", "_portable")]
+    if LINUX_X86:
+        lib.extend(b3 / f"blake3_{isa}_x86-64_unix.S" for isa in ("sse2", "sse41", "avx2", "avx512"))
+    else:
+        lib.append(b3 / "blake3_neon.c")
+    return lib
+
+
 def build_vela(folder):
     # Build both native providers from locked offline sources in private folders.
     metadata = json.loads(read("cargo", "metadata", "--locked", "--offline", "--format-version", "1",
@@ -80,25 +89,27 @@ def build_vela(folder):
     includes = ["-I", ROOT / "packages/vela/src", "-I", b3]
     assembly = folder / "program.s"
     subprocess.run([ROOT / "vela", "asm", HERE / "vela/main.vel", "-o", assembly], check=True)
-    lib = [b3 / f"blake3{suffix}.c" for suffix in ("", "_dispatch", "_portable")]
+    lib = blake3_sources(b3)
     native = HERE / "native"
     objects = []
+    system = Path("/usr" if LINUX_X86 else "/opt/homebrew/opt/zstd")
+    zinclude, link, zlabel = prepare_zstd(metadata, folder, system, CPU)
     if LINUX_X86:
         cc, cxx = "cc", "c++"
-        # Match the stock x86 runtime dispatcher from the same locked crate.
-        lib.extend(b3 / f"blake3_{isa}_x86-64_unix.S" for isa in ("sse2", "sse41", "avx2", "avx512"))
         objects.append(runtime_object(folder))
-        zlabel = "system libzstd " + read("pkg-config", "--modversion", "libzstd")
-        link = ["-lzstd", "-lcrypto", *LINK]
+        if "-lzstd" in link:
+            zlabel = "system libzstd " + read("pkg-config", "--modversion", "libzstd")
+            link = ["-lzstd"]
+        else:
+            includes.extend(["-I", zinclude])
+        link.extend(["-lcrypto", *LINK])
         info = {"runtime_flags": RUNTIME_FLAGS, "cc_flags": CPU,
                 "cc": read(cc, "--version").splitlines()[0],
                 "cxx": read(cxx, "--version").splitlines()[0],
                 "sha256_provider": "OpenSSL " + read("pkg-config", "--modversion", "libcrypto")}
     else:
         cc, cxx = "clang", "clang++"
-        zinclude, link, zlabel = prepare_zstd(metadata, folder, Path("/opt/homebrew/opt/zstd"), CPU)
         includes.extend(["-I", zinclude])
-        lib.append(b3 / "blake3_neon.c")
         info = {"clang_flags": CPU}
     for path in [*sorted(native.glob("*.c")), *lib]:
         obj = folder / (path.stem + ".o")

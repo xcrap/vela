@@ -4,7 +4,7 @@ These are the [Blood v0.0.24 sources](https://github.com/anomalyco/blood/tree/41
 
 ## Reproduce
 
-For [native Linux x86-64](../../README.md#native-linux-x86-64), the Vela adapter uses the locked BLAKE3 crate's stock x86-64 dispatcher, system libzstd, OpenSSL SHA-256 and the C++20 standard formatter. The compiler lowers checked Vela IR through the host C compiler. Linux measurements belong in their own reports.
+For [native Linux x86-64](../../README.md#native-linux-x86-64), the Vela adapter uses the locked BLAKE3 crate's stock x86-64 dispatcher, the [locked Zstandard decoder](zstd.md) with a system libzstd fallback, OpenSSL SHA-256 and the C++20 standard formatter. The compiler lowers checked Vela IR through the host C compiler. Linux measurements belong in their own reports.
 
 On Apple Silicon use the [root toolchain](../../../README.md), Cargo, Apple Clang with C++20 and Homebrew zstd under `/opt/homebrew/opt/zstd`. For the optional Dragonbox formatter, install fmt 12 with Homebrew. The build looks under `/opt/homebrew/opt/fmt` and records which formatter it used. From the Vela root populate Cargo's cache once if needed, then run offline.
 
