@@ -996,6 +996,59 @@ mail.<span class="call">queue</span>(database, message)?</code></pre></div>
 <p>Register each job in <code>jobs.run</code>. Decode its payload using <code>slackControls.fromJob(scope, payload)?</code>. This checks the installation and parses the usual eight-field <a href="services.html#slack-interactions">action payload</a>. A <code>Selection</code> holds the registered <code>name</code>, <code>record</code> key, acting <code>user</code>, control <code>kind</code> and submitted <code>value</code>. Check the expected action and kind in each job, reload the record, verify the actor's current permissions and validate the selected value before applying an idempotent change.</p>
 <p>For a single action with an immediate or <a href="services.html#reply-from-a-queued-slack-job">delayed reply</a>, keep using <code>slack.interaction()</code>. Call <code>slackControls.selection(scope, action)?</code> to read its binding before authorizing that reply. The multi-action dispatcher never grants a shared response URL to the jobs.</p>
 <p>The <a href="https://github.com/xcrap/vela-web/blob/main/test_slack_controls.py">tests</a> use synthetic signed requests, local databases and a private Redis TLS server. Set <code>VELA_TEST_REDIS_SERVER</code> to enable the Redis case.</p>
+<h2 id="embedding-providers" tabindex="-1"><a href="#embedding-providers">Embedding providers</a></h2>
+<p>Use <code>embeddings.Encoder(deployment, model, dimensions)</code> with a synchronous application callback for local inference or an explicitly configured compatible service. The deployment name is a cache label. It never selects a URL, provider or key. Keep all three settings in application configuration.</p>
+<h3 id="local-encoders" tabindex="-1"><a href="#local-encoders">Local encoders</a></h3>
+<p>The callback receives the model name, a read-only list of inputs and an empty destination. Append one JSON vector per input in order and return the count. This synthetic encoder can run offline.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> embeddings
+
+<span class="keyword">fn</span> <span class="call">fixture</span>(model: string, inputs: stringVector, mut rows: stringVector) -&gt; Result&lt;u64&gt; {
+    <span class="keyword">if</span> model != <span class="string">&quot;demo&quot;</span> { <span class="keyword">return</span> <span class="call">failure</span>(<span class="string">&quot;unknown model&quot;</span>) }
+    for input in inputs {
+        <span class="keyword">if</span> input == <span class="string">&quot;Pico&quot;</span> { <span class="call">push</span>(mut rows, <span class="string">&quot;[0,1]&quot;</span>) } <span class="keyword">else</span> { <span class="call">push</span>(mut rows, <span class="string">&quot;[1,0]&quot;</span>) }
+    }
+    <span class="keyword">return</span> <span class="call">success</span>(rows.len)
+}
+
+<span class="keyword">fn</span> <span class="call">main</span>() {
+    encoder = embeddings.<span class="call">Encoder</span>(<span class="string">&quot;fixture-v1&quot;</span>, <span class="string">&quot;demo&quot;</span>, <span class="number">2</span>)
+    <span class="call">print</span>(embeddings.<span class="call">encodeWith</span>(encoder, <span class="string">&quot;Pico&quot;</span>, fixture)?)
+    islands = <span class="call">stringVector</span>()
+    <span class="call">push</span>(mut islands, <span class="string">&quot;Pico&quot;</span>)
+    <span class="call">push</span>(mut islands, <span class="string">&quot;São Jorge&quot;</span>)
+    vectors = <span class="call">stringVector</span>()
+    embeddings.<span class="call">batchWith</span>(encoder, islands, mut vectors, fixture)?
+    <span class="call">print</span>(<span class="call">joinText</span>(vectors, <span class="string">&quot;,&quot;</span>))
+}</code></pre></div>
+<p><code>batchWith</code> invokes the callback once for 1–32 nonempty strings totaling at most 128 KiB. Each vector must contain exactly the configured number of finite numbers (1–4096), with at least one nonzero value. A vector may occupy up to 128 KiB. A callback failure, including cancellation, or any invalid row leaves the caller's destination unchanged. <code>encodeWith</code> uses the same contract with one input.</p>
+<h3 id="compatible-deployments" tabindex="-1"><a href="#compatible-deployments">Compatible deployments</a></h3>
+<p>Pass <code>embeddings.compatible</code> explicitly to use the existing OpenAI-compatible profile. The operator must configure <code>VELA_AI_BASE</code> as the trusted HTTPS API base, <code>VELA_AI_KEY</code> as that deployment's bearer credential and, for a private CA, <code>VELA_AI_CA</code> as the absolute path to the CA bundle. This profile is shared with other <code>openai</code> operations in the process. Changing its base redirects all of those operations.</p>
+<p>Use a Mistral or Ollama deployment only if it supports these exact settings and the OpenAI-compatible contract. Web sends <code>POST /embeddings</code> relative to the configured base, with <code>model</code> and an array of strings in <code>input</code>. Every response row in <code>data</code> must include a unique zero-based integer <code>index</code> and a numeric <code>embedding</code> array. The adapter restores input order. Check the deployment's model identifier and dimension before use.</p>
+<p>The named <code>mistral</code> and <code>ollama</code> chat profiles remain separate. The adapter never reads their keys or bases. Web does not call Ollama's native <code>/api/embed</code> route or connect to a local daemon automatically. Existing <code>ai.embedWith</code> and <code>ormSearchProfile.refresh</code> calls continue to accept only <code>openai</code> and <code>gemini</code>.</p>
+<h3 id="cache-and-semantic-search" tabindex="-1"><a href="#cache-and-semantic-search">Cache and semantic search</a></h3>
+<p>Use <code>cachedWith</code> with a prepared SQLite services database. The example uses a compatible deployment with 1,024-dimensional vectors. Calling these functions on a cache miss or during semantic indexing may send text to the configured service.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> embeddings
+<span class="keyword">import</span> orm
+<span class="keyword">import</span> ormSemantic
+<span class="keyword">import</span> ormVector
+
+<span class="keyword">fn</span> <span class="call">encoder</span>() -&gt; embeddings.Encoder {
+    <span class="keyword">return</span> embeddings.<span class="call">Encoder</span>(<span class="string">&quot;books-v1&quot;</span>, <span class="string">&quot;mistral-embed&quot;</span>, <span class="number">1024</span>)
+}
+
+<span class="keyword">fn</span> <span class="call">cachedQuery</span>(database: string, tenant: string, words: string) -&gt; Result {
+    <span class="keyword">return</span> embeddings.<span class="call">cachedWith</span>(database, tenant, <span class="call">encoder</span>(), words, <span class="number">3600</span>, embeddings.compatible)
+}
+
+<span class="keyword">fn</span> <span class="call">encode</span>(content: string) -&gt; Result {
+    <span class="keyword">return</span> embeddings.<span class="call">encodeWith</span>(<span class="call">encoder</span>(), content, embeddings.compatible)
+}
+
+<span class="keyword">fn</span> <span class="call">search</span>(visible: orm.Query, index: ormSemantic.Index, terms: string) -&gt; Result {
+    <span class="keyword">return</span> ormSemantic.<span class="call">nearest</span>(visible, index, terms, <span class="string">&quot;id, title&quot;</span>, ormVector.<span class="call">Options</span>(<span class="number">5</span>, <span class="number">100</span>, <span class="number">0</span>.<span class="number">4</span>), encode)
+}</code></pre></div>
+<p>The cache key hashes tenant, deployment, model, dimensions and input. Tenant, deployment and model must each contain 1–128 bytes. Set a TTL of 1–31,536,000 seconds. The cache stores only successfully validated results, checks existing values on read and honors a concurrent writer. Vectors remain readable in SQLite, so apply the same access and retention controls as for source text. Rotate the deployment label when the encoder or its preprocessing changes.</p>
+<p>Pass the same <code>encode</code> function to <code>ormSemantic.drain(visible, index, limit, encode)</code> in a worker. Keep the visibility query and dimensions consistent. When changing models, use a fresh semantic index name and vector column and rebuild the index. See <a href="database.html#searchable-models">search profiles</a> for recording changes on commit.</p>
 <h2 id="outgoing-https-and-ai" tabindex="-1"><a href="#outgoing-https-and-ai">Outgoing HTTPS and AI</a></h2>
 <p>The <a href="https://github.com/xcrap/vela-web/blob/main/starter/httpClient.vel">HTTP client</a> uses an operator-configured HTTPS origin in <code>VELA_HTTP_BASE</code>, optionally including a path prefix. Set <code>VELA_HTTP_TOKEN</code> to add bearer authentication. Pass paths starting with one slash. The transport uses NSURLSession on macOS and libcurl on Linux. Both verify TLS, refuse redirects and keep cookies isolated. <code>VELA_HTTP_CA</code> can select one private PEM root. Never pass an untrusted path to a privileged API.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>response = httpClient.<span class="call">get</span>(<span class="string">&quot;/reports/42&quot;</span>)?
@@ -1122,6 +1175,7 @@ vector = ai.<span class="call">embedWith</span>(<span class="string">&quot;gemin
 }</code></pre></div>
 <p><code>nearest</code> returns a JSON array with <code>key</code> and cosine <code>score</code> for the best 1–100 matches. Ties keep their input order. Supply up to 4,096 candidates with nonzero vectors of the same dimension, each containing 1–4,096 finite numbers. The example returns <code>north</code>.</p>
 <ul>
+<li><a href="services.html#embedding-providers">Application encoders</a> support checked local callbacks and the explicitly configured OpenAI-compatible profile with tenant-aware caching.</li>
 <li><code>embeddings.batch(provider, model, inputs, mut output)?</code> submits 1–32 nonempty strings totaling at most 128 KiB to <code>openai</code> or <code>gemini</code>. Results are appended in input order after validation.</li>
 <li><code>embeddings.cached(database, tenant, provider, model, input, ttl)?</code> caches a single vector. The key hashes the tenant, provider, model and input. The vector itself is stored in plain form in the local cache. Apply the same retention and access controls as for the original data.</li>
 </ul>
@@ -1315,6 +1369,7 @@ answer = ai.<span class="call">prompt</span>(<span class="string">&quot;demo&quo
 <a href="#inbox-and-delivery">Inbox and delivery</a>
 <a href="#slack-workspace-installations">Slack workspace installations</a>
 <a href="#route-slack-controls-to-jobs">Route Slack controls to jobs</a>
+<a href="#embedding-providers">Embedding providers</a>
 <a href="#outgoing-https-and-ai">Outgoing HTTPS and AI</a>
 <a href="#ai-tools">AI tools</a>
 <a href="#test-doubles">Test doubles</a>

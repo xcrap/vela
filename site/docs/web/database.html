@@ -270,7 +270,7 @@ export VELA_DATABASE_URL='postgresql://dev@127.0.0.1:5432/notebook'
 </tr>
 <tr>
 <td><code>insert</code>, <code>insertMany</code>, <code>upsert</code>, <code>update</code>, <code>updateFrom</code>, <code>increment</code>, <code>delete</code> and related inserts</td>
-<td>One statement per ticket. Observe a model before submission and drain its events after completion.</td>
+<td>One operation per ticket. <a href="database.html#synchronize-search-from-model-futures">Search capture</a> can add statements in the same transaction. Observe a model before submission and drain its events after completion.</td>
 </tr>
 <tr>
 <td><code>firstOrCreate</code>, <code>updateOrCreate</code>, pivot operations and transaction batches</td>
@@ -530,7 +530,7 @@ export VELA_DATABASE_URL='postgresql://dev@127.0.0.1:5432/notebook'
 </tr>
 <tr>
 <td><code>insertMany(db, table, rows)</code></td>
-<td>One statement for a JSON array of records with identical field names. Statements accept up to 128 bindings.</td>
+<td>Insert a JSON array of records with identical field names. <a href="database.html#synchronize-bulk-model-writes">Search capture</a> can require additional statements. Statements accept up to 128 bindings.</td>
 </tr>
 <tr>
 <td><code>increment(q, key, delta)</code></td>
@@ -661,7 +661,7 @@ export VELA_DATABASE_URL='postgresql://dev@127.0.0.1:5432/notebook'
     <span class="keyword">return</span> orm.<span class="call">updateFromLatest</span>(cards, live, keys, <span class="string">&quot;price AS cost, title AS label&quot;</span>)
 }</code></pre></div>
 <p>For a per-target total, call <code>orm.updateFromSum(products, returns, link, &quot;stock&quot;, &quot;+&quot;, &quot;quantity&quot;)?</code>. Use <code>+</code> to add the sum, <code>-</code> to subtract it or <code>=</code> to replace the target value. A target with no non-null source amounts is left alone. Applying a delta twice changes the value twice. Track which batch you applied in the same transaction.</p>
-<p>These updates require distinct tables in one database, an explicit target filter, and no ordering or pagination on either query. Use model tables with a non-null primary key named <code>id</code>. The mapping cannot overwrite that ID. Each operation runs as one statement, returns the affected count and emits one event for an observed table if any rows matched. SQLite and the MySQL drivers bind source filters twice within the 128-value statement limit. See the <a href="https://github.com/xcrap/vela-web/blob/main/test_orm_joins.py">cross-driver cases</a> for nulls, rollback, event counts and rejected inputs.</p>
+<p>These updates require distinct tables in one database, an explicit target filter, and no ordering or pagination on either query. Use model tables with a non-null primary key named <code>id</code>. The mapping cannot overwrite that ID. Each operation uses one mutation statement, returns the affected count and emits one event for an observed table if any rows matched. <a href="database.html#synchronize-joined-updates">Joined search capture</a> adds locking reads and outbox writes. SQLite and the MySQL drivers bind source filters twice within the 128-value statement limit. See the <a href="https://github.com/xcrap/vela-web/blob/main/test_orm_joins.py">cross-driver cases</a> for nulls, rollback, event counts and rejected inputs.</p>
 <h3 id="find-or-write-one-record" tabindex="-1"><a href="#find-or-write-one-record">Find or write one record</a></h3>
 <p>Use a database <strong>unique constraint</strong> on the lookup column. Pass an object containing the other fields. Both helpers return the stored row with its generated ID and defaults.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> orm
@@ -721,7 +721,7 @@ export VELA_DATABASE_URL='postgresql://dev@127.0.0.1:5432/notebook'
 <p>The helpers return the affected count as text. Missing and out-of-scope records skip the hook and contribute zero. Updates cannot change the primary key. Deletion by ID list loads scoped matches in ID order with one locking read. Each update or delete reapplies the scope. A veto or failed write rolls back the whole call, including hook writes on the same connection. Inside an ORM transaction the helper uses a savepoint. Leave transaction control to the helper and defer external effects until commit.</p>
 <p>Hooks apply only to calls through this module. Direct ORM calls and asynchronous batches keep their existing behavior. Each successful model write participates in <a href="#model-events">observation</a> and <a href="#synchronize-models-after-commit">active search transactions</a>. To stage removals atomically, call <code>remove</code> inside <a href="#durable-search-outbox"><code>ormsearch.durable</code></a> on the same database and model. Keep the search transaction's ID and write limits in mind. The <a href="https://github.com/xcrap/vela-web/blob/main/test_orm_destroy.py">hook tests</a> cover vetoes, scoped deletion, rollback and outbox capture.</p>
 <h3 id="atomic-upserts" tabindex="-1"><a href="#atomic-upserts">Atomic upserts</a></h3>
-<p>Use <code>orm.upsert(db, table, rows, identity, changes)</code> for a single bound statement that inserts missing rows and updates only the listed columns on a matching identity. The example requires a composite unique index on <code>(area, code)</code>.</p>
+<p>Use <code>orm.upsert(db, table, rows, identity, changes)</code> for a single bound statement that inserts missing rows and updates only the listed columns on a matching identity. The example requires a composite unique index on <code>(area, code)</code>. Enable <a href="database.html#synchronize-bulk-model-writes">bulk capture</a> to queue the stored IDs for search.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> orm
 
 <span class="keyword">fn</span> <span class="call">setRates</span>(db: string) -&gt; Result {
@@ -826,7 +826,7 @@ export VELA_DATABASE_URL='postgresql://dev@127.0.0.1:5432/notebook'
 <p>Derive the scope from the authorized request. Keep it unordered and unpaged. Call outside a transaction. The last two arguments are the provider offset and limit. For a nonempty page, one bound SQL query checks the IDs and loads the requested columns. Deleted and out-of-scope rows disappear. The result is a ranked JSON array with current SQL values. It can be shorter than the provider page or empty. No hit metadata or provider total is returned.</p>
 <p>Use <code>ormsearch.keys(visible, "public_essays", words, 0, 20)?</code> for current IDs alone, or <code>ormsearch.first(visible, "public_essays", "id, title", words, 20)?</code> for the first visible model among the first 20 hits. A window with no visible match returns JSON <code>null</code> from <code>first</code>. Duplicate or malformed hit IDs and failed reads return errors. The lower-level <code>search</code> and <code>page</code> calls still return provider data directly. Keep separate indexes where even ranking or gaps between results could reveal sensitive information.</p>
 <h3 id="filter-sort-and-load-related-search-results" tabindex="-1"><a href="#filter-sort-and-load-related-search-results">Filter, sort and load related search results</a></h3>
-<p>Use <a href="https://github.com/xcrap/vela-web/blob/main/starter/ormSearchQuery.vel">ormSearchQuery.vel</a> for filters and sorting before pagination on Meilisearch, <a href="database.html#filter-and-sort-algolia-results">Algolia</a>, Typesense and Turbopuffer. To query SQL directly, use <a href="database.html#search-without-an-external-index">local search</a>. Review <a href="database.html#filter-and-order-across-engines">engine limits</a> before selecting fields. Configure the index's filterable and sortable attributes first. Pass the corresponding comma-separated public field lists to <code>options</code> in application code. The primary key <code>id</code> is always allowed as a filter by the helper. Meilisearch still needs that attribute configured for filtering when you use it.</p>
+<p>Use <a href="https://github.com/xcrap/vela-web/blob/main/starter/ormSearchQuery.vel">ormSearchQuery.vel</a> for filters and sorting before pagination on Meilisearch, <a href="database.html#filter-and-sort-algolia-results">Algolia</a>, Typesense and Turbopuffer. For literal prefix matching or full-text ranking, use <a href="database.html#search-without-an-external-index">local search</a>. See <a href="database.html#provision-hosted-search-indexes">hosted index setup</a> for Algolia and Typesense. Review <a href="database.html#filter-and-order-across-engines">engine limits</a> before selecting fields. Configure the index's filterable and sortable attributes first. Pass the corresponding comma-separated public field lists to <code>options</code> in application code. The primary key <code>id</code> is always allowed as a filter by the helper. Meilisearch still needs that attribute configured for filtering when you use it.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> orm
 <span class="keyword">import</span> ormSearchQuery
 
@@ -845,7 +845,7 @@ export VELA_DATABASE_URL='postgresql://dev@127.0.0.1:5432/notebook'
 <p>For just the parent records call <code>ormSearchQuery.models(visible, "public_essays", "id, title", words, options, offset, 20)</code>. Both calls request only IDs from the search engine, then load current SQL values in rank order using the caller's visibility scope. Keep every authorization condition in that scope. The helper applies relation conditions separately. Here the approved notes for all visible essays take one additional query. Include any local foreign key required by an owner relation in the parent projection.</p>
 <p>Combine up to 16 filters with AND and up to eight distinct sort fields in priority order. Typesense limits sorting to three fields and excludes <code>id</code>. Algolia requires a configured replica for the requested order. Pass <code>true</code> to <code>orderBy</code> for descending order. Use <code>whereText</code> and <code>whereBoolean</code> with <code>=</code> or <code>!=</code>. Signed <code>whereInteger</code> also accepts <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code> and <code>&gt;=</code>. Use <code>whereIn</code> or <code>whereNotIn</code> with a JSON array of 1–100 strings or signed integers. Text literals accept 1–512 bytes and exclude quotes, backslashes and control characters. Keep the encoded clauses within 64 KiB. Invalid options and other providers fail before a request. See the <a href="https://github.com/xcrap/vela-web/blob/main/test_orm_search_query.py">loopback tests</a> for the request body and query counts.</p>
 <h3 id="synchronize-models-after-commit" tabindex="-1"><a href="#synchronize-models-after-commit">Synchronize models after commit</a></h3>
-<p>To capture ordinary writes without wrapping each operation, <a href="database.html#searchable-models">register a search profile</a>. The same registration covers <a href="database.html#synchronize-search-from-model-futures">model futures and batches</a>. To capture a filtered update, increment or delete without listing IDs, enable <a href="database.html#synchronize-bulk-model-writes">bulk capture</a>.</p>
+<p>To capture ordinary writes without wrapping each operation, <a href="database.html#searchable-models">register a search profile</a>. The same registration covers <a href="database.html#synchronize-search-from-model-futures">model futures and batches</a>. Enable <a href="database.html#synchronize-bulk-model-writes">bulk capture</a> for imports, upserts, joined updates and filtered mutations. Use <a href="database.html#refresh-search-after-child-writes">child writes</a> to refresh a parent or <a href="database.html#soft-deletes-and-restoration">soft deletes</a> to restore a hidden row.</p>
 <p>Use <code>ormsearch.transaction</code> around a write to one searchable model. Give it an unordered, unpaged query describing which rows may be public, an application-owned index and a list of public columns including <code>id</code>. Authorize the write separately. The visibility query controls what reaches search.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> orm
 <span class="keyword">import</span> ormsearch
@@ -1178,6 +1178,55 @@ export VELA_TURBOPUFFER_INDEX_PREFIX=public_</code></pre></div>
 </ul>
 <p>Keep authorization and field selection in application code. A draft validates column names, scalar types and nullability before calling the hooks. The database enforces constraints and defaults. Keep untrusted JSON out of draft constructors.</p>
 <p>Without <code>--writes</code> new records retain the original read API. Add writes to an existing, unedited record with <code>./vela web db:model APP books --refresh --writes</code>. Later <code>--refresh</code> calls preserve this choice, and <code>./vela web db:check APP</code> checks both modes. See the <a href="https://github.com/xcrap/vela-web/blob/main/test_typed_writes.py">generator tests</a>.</p>
+<h2 id="soft-deletes-and-restoration" tabindex="-1"><a href="#soft-deletes-and-restoration">Soft deletes and restoration</a></h2>
+<p>Use <a href="https://github.com/xcrap/vela-web/blob/main/starter/ormSoftDeletes.vel">ormSoftDeletes</a> to keep a deleted record until an authorized caller restores it or removes it permanently. Add a nullable <code>deleted_at</code> timestamp to the table with a <a href="database.html#reversible-schema-definitions">migration</a>. Use a unique primary key named <code>id</code>. Set the database session to UTC. The <a href="database.html#model-writes">model timestamp policy</a> also requires <code>updated_at</code> unless the application disables timestamps for that table.</p>
+<p>Build an authorized scope first. Pass the original scope to each write so it can add its own state check. Apply <code>active</code> to everyday reads and <code>trashed</code> to a recovery screen.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> orm
+<span class="keyword">import</span> ormSoftDeletes
+
+<span class="keyword">fn</span> <span class="call">books</span>(database: string, tenant: string) -&gt; orm.Query {
+    <span class="keyword">return</span> orm.<span class="call">where</span>(orm.<span class="call">table</span>(database, <span class="string">&quot;books&quot;</span>), <span class="string">&quot;tenant&quot;</span>, tenant)
+}
+
+<span class="keyword">fn</span> <span class="call">listBooks</span>(database: string, tenant: string) -&gt; Result {
+    <span class="keyword">return</span> orm.<span class="call">select</span>(ormSoftDeletes.<span class="call">active</span>(<span class="call">books</span>(database, tenant)), <span class="string">&quot;id, title&quot;</span>)
+}
+
+<span class="keyword">fn</span> <span class="call">archiveBook</span>(database: string, tenant: string, id: string) -&gt; Result {
+    <span class="keyword">return</span> ormSoftDeletes.<span class="call">delete</span>(<span class="call">books</span>(database, tenant), id)
+}
+
+<span class="keyword">fn</span> <span class="call">restoreBook</span>(database: string, tenant: string, id: string) -&gt; Result {
+    <span class="keyword">return</span> ormSoftDeletes.<span class="call">restore</span>(<span class="call">books</span>(database, tenant), id)
+}</code></pre></div>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr class="header">
+<th scope="col">Call</th>
+<th scope="col">Required state</th>
+<th scope="col">Effect and application hooks</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>delete(scope, id)</code></td>
+<td>Active</td>
+<td>Calls <code>deleting</code>, then <code>updating</code>. Sets <code>deleted_at</code> to the current UTC time. Observers receive <code>updated</code>.</td>
+</tr>
+<tr class="even">
+<td><code>restore(scope, id)</code></td>
+<td>Trashed</td>
+<td>Calls <code>updating</code> and clears <code>deleted_at</code> to SQL NULL. Observers receive <code>updated</code>.</td>
+</tr>
+<tr class="odd">
+<td><code>forceDelete(scope, id)</code></td>
+<td>Trashed</td>
+<td>Calls <code>deleting</code> and physically removes the row. Observers receive <code>deleted</code>. Authorize this irreversible operation separately.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Each write locks a scoped row by its canonical ID. Supply an unordered, unpaged query. A successful transition returns <code>"1"</code>. A missing, hidden or already transitioned record returns <code>"0"</code> without calling hooks or recording an event. A hook can veto the change or add scalar fields. It must preserve the proposed deletion time or NULL and cannot replace the model ID. Hook writes, events and search updates share the transaction. An outer rollback discards all of them.</p>
+<p>The scopes are explicit. An ordinary query can see both states, and <code>ormModel.delete</code> still deletes permanently. For a <a href="database.html#searchable-models">search profile</a>, register and drain with the same <code>active</code> query. The worker then removes hidden records and publishes restored records after commit. See the <a href="https://github.com/xcrap/vela-web/blob/main/test_soft_deletes.py">SQLite tests</a> for policy vetoes, frozen timestamps and rollback after an outbox failure.</p>
 <h2 id="transactions-and-workers" tabindex="-1"><a href="#transactions-and-workers">Transactions and workers</a></h2>
 <p>By default each worker reuses one ORM connection. Switching databases closes the previous session unless <a href="#session-pools-and-read-replicas">pooling</a> is enabled. Switching is disallowed during a transaction or while committed model events are waiting. The first call of the next request checks a reused server connection. Writes are never automatically replayed. A failed commit may leave the result unknown, so reconcile the data before retrying.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> orm
@@ -1486,9 +1535,9 @@ export VELA_TURBOPUFFER_INDEX_PREFIX=public_</code></pre></div>
 <p>Use <code>watch(visible(database), books())</code> for keywords alone or <code>watchEmbeddings(visible(database), bookVectors())</code> for embeddings alone. Register before opening a transaction. The visibility query controls delivery. Authorize the write separately. Use the same database string and model name everywhere. A request can register up to 64 models with one profile per database and table. Repeating an identical registration succeeds. To switch profiles, call <code>ormSearchProfile.forget(database, "books")?</code> outside a transaction. This preserves existing outbox entries.</p>
 <h3 id="write-and-roll-back" tabindex="-1"><a href="#write-and-roll-back">Write and roll back</a></h3>
 <p>Automatic capture covers inserts, single related inserts, updates, increments and deletes, including <a href="database.html#synchronize-search-from-model-futures">model futures</a>. Changes to existing rows need a top-level <code>id</code> equality filter with the canonical key unless you enable <a href="database.html#synchronize-bulk-model-writes">bulk capture</a> for up to 100 rows per statement. Generated IDs use the same <a href="database.html#synchronize-models-after-commit">driver rules</a> as explicit synchronization. A registered write opens a transaction or a savepoint. Failure to queue either destination rolls back that write. An outer rollback discards its model changes and outbox records together. Do not mix explicit search transactions with registered writes.</p>
-<p>With an unfiltered query, updates schedule only the destinations whose fields appear in the write. A visibility filter can depend on additional columns, so a scoped profile schedules every update. A write to the embedding column alone never enqueues itself. Keep that column out of visibility predicates. Use <a href="database.html#repair-and-backfill-the-search-index">explicit repair</a> for untracked bulk changes, joined updates, raw SQL, triggers and changes to related tables. Save IDs before deleting rows.</p>
+<p>With an unfiltered query, updates schedule only the destinations whose fields appear in the write. A visibility filter can depend on additional columns, so a scoped profile schedules every update. A write to the embedding column alone never enqueues itself. Keep that column out of visibility predicates. Use <a href="database.html#synchronize-bulk-model-writes">bulk capture</a> for imports, upserts and <a href="database.html#synchronize-joined-updates">joined updates</a>. Use <a href="database.html#refresh-search-after-child-writes">child write helpers</a> for parent visibility or <a href="database.html#soft-deletes-and-restoration">soft deletes</a> for reversible removal. Use <a href="database.html#repair-and-backfill-the-search-index">explicit repair</a> for untracked changes, raw SQL and triggers. Save IDs before deleting rows.</p>
 <h3 id="deploy-settings-and-run-workers" tabindex="-1"><a href="#deploy-settings-and-run-workers">Deploy settings and run workers</a></h3>
-<p>For Meilisearch, call <code>ormSearchProfile.configure(books())?</code> from a deployment command with an index-scoped settings key in <code>VELA_MEILI_API_KEY</code>. It submits a PATCH for searchable, filterable and sortable attributes and adds <code>id</code> to the filters. Check the returned task with <code>ormsearch.task</code> before using the new settings. Use <code>ormSearchProfile.options(books())</code> to build <a href="database.html#filter-sort-and-load-related-search-results">typed searches</a>. Other keyword providers use their existing index configuration.</p>
+<p>For Meilisearch, call <code>ormSearchProfile.configure(books())?</code> from a deployment command with an index-scoped settings key in <code>VELA_MEILI_API_KEY</code>. It submits a PATCH for searchable, filterable and sortable attributes and adds <code>id</code> to the filters. Check the returned task with <code>ormsearch.task</code> before using the new settings. Use <code>ormSearchProfile.options(books())</code> to build <a href="database.html#filter-sort-and-load-related-search-results">typed searches</a>. To configure Algolia or create a Typesense collection, see <a href="database.html#provision-hosted-search-indexes">hosted index setup</a>.</p>
 <p>Run both deliveries from a recurring worker. Keep the provider, database, visibility query, column lists and index names identical to the writers. Use the primary database for delivery and for any visibility check that must reflect the latest writes. If read replicas are configured, call <code>ormConnections.useWriter(database)?</code> first. The following worker body uses the definitions above and imports <code>ormsearch</code> as well.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>profile = <span class="call">books</span>()
 words = ormsearch.<span class="call">drain</span>(<span class="call">visible</span>(database), profile.index, profile.columns, <span class="number">20</span>)?
@@ -1537,7 +1586,7 @@ vectorsDone = ormSearchProfile.<span class="call">refresh</span>(<span class="ca
 </table></div>
 <p>Algolia, Typesense and Turbopuffer require a separate search key. Each request asks for IDs only. Unsupported clauses fail without sending a provider request. The <a href="https://github.com/xcrap/vela-web/blob/main/test_orm_search_query.py">TLS tests</a> check the outgoing JSON, credential selection, visibility and result ordering with synthetic records.</p>
 <h2 id="synchronize-bulk-model-writes" tabindex="-1"><a href="#synchronize-bulk-model-writes">Synchronize bulk model writes</a></h2>
-<p>Use <code>ormSearchProfile.watchBulk(database, model)</code> to capture a filtered update, increment or delete affecting up to <strong>100 rows per statement</strong>. Register the <a href="database.html#searchable-models">search profile</a> first, outside any transaction. Supply the same trusted database string and table name to both calls. The opt-in lasts until <code>forget</code> or the end of the request or command. Registering the same profile again preserves the opt-in.</p>
+<p>Use <code>ormSearchProfile.watchBulk(database, model)</code> to capture a bulk insert, upsert, <a href="database.html#synchronize-joined-updates">joined update</a>, filtered update, increment or delete affecting up to <strong>100 rows per statement</strong>. Register the <a href="database.html#searchable-models">search profile</a> first, outside any transaction. Supply the same trusted database string and table name to both calls. The opt-in lasts until <code>forget</code> or the end of the request or command. Registering the same profile again preserves the opt-in.</p>
 <p>The following example assumes a transactional <code>books</code> table with a unique primary key named <code>id</code>, a <code>tenant</code>, a <code>title</code> and an integer <code>visible</code> flag. Run <code>ormsearch.install(database)?</code> once during setup. Authorize the tenant separately.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> orm
 <span class="keyword">import</span> ormSearchProfile
@@ -1551,8 +1600,17 @@ vectorsDone = ormSearchProfile.<span class="call">refresh</span>(<span class="ca
     selected = orm.<span class="call">where</span>(visible, <span class="string">&quot;tenant&quot;</span>, tenant)
     <span class="keyword">return</span> orm.<span class="call">update</span>(selected, <span class="string">&quot;{\&quot;visible\&quot;:0}&quot;</span>)
 }</code></pre></div>
-<p>The visibility query decides what the delivery worker may publish. Every write needs its own filters. The worker rechecks the registered visibility query after commit, so this example removes the newly hidden books from search. The same opt-in works with <code>watchEmbeddings</code> and <code>watchBoth</code>. Unfiltered profiles refresh only destinations whose input fields were written. A write to the embedding column alone cannot queue another refresh.</p>
-<h3 id="how-the-transaction-works" tabindex="-1"><a href="#how-the-transaction-works">How the transaction works</a></h3>
+<p>The visibility query decides what the delivery worker may publish. Authorize the rows separately and supply filters for updates and deletes. The worker rechecks the registered visibility query after commit, so this example removes the newly hidden books from search. The same opt-in works with <code>watchEmbeddings</code> and <code>watchBoth</code>. Unfiltered profiles refresh only destinations whose input fields were written. A write to the embedding column alone cannot queue another refresh.</p>
+<h3 id="insert-and-upsert-documents" tabindex="-1"><a href="#insert-and-upsert-documents">Insert and upsert documents</a></h3>
+<p>Call <code>watchBulk</code> after registering the profile. For example, with a unique index on <code>(tenant, code)</code>, import a JSON array with those fields and <code>title</code> using <code>orm.upsert(database, "books", rows, "tenant, code", "title")</code>. When a row already exists, the worker receives its stored ID even if the input specified another ID. The same registration covers <code>insertMany</code> and multi-row <code>createRelated</code> calls.</p>
+<p>Supply up to 100 rows with identical columns, with at most 128 bound values in total. Keep primary keys immutable, including in triggers. Upserts require a unique, non-null conflict tuple and cannot update the ID. Each row must resolve to a distinct document. The writer verifies the saved keys before committing. A missing key, duplicate key or outbox failure rolls back the entire operation.</p>
+<ul>
+<li>SQLite and PostgreSQL use <code>RETURNING id</code>. Use SQLite 3.35 or later for this feature.</li>
+<li>MySQL and MariaDB use a single insert for explicit keys. For generated keys use an <code>AUTO_INCREMENT</code> primary key. The writer inserts each row in the same transaction and reads each generated ID on that connection. Upserts use a single mutation followed by a locking lookup per conflict tuple.</li>
+</ul>
+<p>All destinations receive the saved IDs, including on conflict. Each successful import generates one observer event for an observed model. Use the same delivery workers as for individual writes.</p>
+<span id="how-the-transaction-works"></span>
+<h3 id="how-filtered-writes-work" tabindex="-1"><a href="#how-filtered-writes-work">How filtered writes work</a></h3>
 <ol type="1">
 <li>The ORM opens a transaction or nested savepoint on the writer. It reads only the matching IDs in primary key order. PostgreSQL and MySQL use <code>FOR UPDATE</code>. SQLite uses the surrounding immediate transaction.</li>
 <li>The ORM reads one extra ID to detect overflow. If more than 100 rows match, the whole statement fails before changing data. It also rejects invalid or duplicate document IDs. An explicit <code>id</code> equality must use the canonical stored spelling.</li>
@@ -1560,9 +1618,52 @@ vectorsDone = ormSearchProfile.<span class="call">refresh</span>(<span class="ca
 <li>The ORM stores the keys for each affected destination in the <a href="database.html#durable-search-outbox">durable outbox</a>. Repeated writes to the same destination and key replace the pending revision. An outer rollback discards those revisions together with the model changes. Run the normal delivery workers after commit.</li>
 </ol>
 <h3 id="limits" tabindex="-1"><a href="#limits">Limits</a></h3>
-<p>Use an unordered, unpaged query with at least one filter. The extra ID filter counts toward the 64-predicate limit, and each target ID consumes one of the 128 statement bindings alongside the original filters and updated values. A query can exhaust that budget before reaching 100 rows. Split larger operations into smaller, disjoint ranges using <code>orm.whereBetween</code>.</p>
-<p>Use nonnegative integer primary keys of at most 16 digits or text keys of 1–128 ASCII letters, digits, underscores or hyphens. Model observers receive one event with the affected count per successful bulk statement. Individual model hooks run only on the corresponding single-record APIs. For joined updates, bulk inserts, upserts, raw SQL or changes made by a trigger to other rows, use <a href="database.html#repair-and-backfill-the-search-index">explicit repair</a>. Save affected IDs before deletion.</p>
-<p>The <a href="https://github.com/xcrap/vela-web/blob/main/test_search_bulk.py">SQLite regression tests</a> cover savepoints, binding limits, a partial outbox failure, invalid IDs and the 100-row boundary.</p>
+<p>For updates, increments and deletes, use an unordered, unpaged query with at least one filter. The extra ID filter counts toward the 64-predicate limit, and each target ID consumes one of the 128 statement bindings alongside the original filters and updated values. A query can exhaust that budget before reaching 100 rows. Split larger operations into smaller, disjoint ranges using <code>orm.whereBetween</code>.</p>
+<p>Use nonnegative integer primary keys of at most 16 digits or text keys of 1–128 ASCII letters, digits, underscores or hyphens. Model observers receive one event with the affected count per successful bulk statement. Individual model hooks run only on the corresponding single-record APIs. For raw SQL or changes made by a trigger to other rows, use <a href="database.html#repair-and-backfill-the-search-index">explicit repair</a>. Save affected IDs before deletion.</p>
+<p>The <a href="https://github.com/xcrap/vela-web/blob/main/test_search_bulk.py">SQLite regression tests</a> cover savepoints, binding limits, a partial outbox failure, invalid IDs and the 100-row boundary. The <a href="https://github.com/xcrap/vela-web/blob/main/test_orm.py">driver tests</a> exercise generated IDs and composite conflict keys.</p>
+<h2 id="synchronize-joined-updates" tabindex="-1"><a href="#synchronize-joined-updates">Synchronize joined updates</a></h2>
+<p>Enable <a href="database.html#synchronize-bulk-model-writes">bulk capture</a> on the <strong>target table</strong> before a <a href="database.html#update-from-another-table">joined update</a>. Each matched target contributes one ID per affected search destination. The source can contain many rows for that ID. A target with no qualifying source stays out of the outbox.</p>
+<p>Install the <a href="database.html#durable-search-outbox">search outbox</a> during setup. In this example both tables have an integer primary key named <code>id</code>, a tenant and a SKU. The caller has permission to edit the given tenant's stock cards. The worker publishes only visible cards.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> orm
+<span class="keyword">import</span> ormSearchProfile
+
+<span class="keyword">fn</span> <span class="call">refreshPrices</span>(database: string, tenant: string) -&gt; Result {
+    cards = orm.<span class="call">table</span>(database, <span class="string">&quot;stock_cards&quot;</span>)
+    visible = orm.<span class="call">where</span>(cards, <span class="string">&quot;visible&quot;</span>, <span class="string">&quot;1&quot;</span>)
+    profile = ormSearchProfile.<span class="call">Profile</span>(<span class="string">&quot;cards&quot;</span>, <span class="string">&quot;id, label, cost&quot;</span>, <span class="string">&quot;label&quot;</span>, <span class="string">&quot;cost&quot;</span>, <span class="string">&quot;cost&quot;</span>)
+    ormSearchProfile.<span class="call">watch</span>(visible, profile)?
+    ormSearchProfile.<span class="call">watchBulk</span>(database, <span class="string">&quot;stock_cards&quot;</span>)?
+    targets = orm.<span class="call">where</span>(cards, <span class="string">&quot;tenant&quot;</span>, tenant)
+    source = orm.<span class="call">where</span>(orm.<span class="call">table</span>(database, <span class="string">&quot;price_events&quot;</span>), <span class="string">&quot;state&quot;</span>, <span class="string">&quot;live&quot;</span>)
+    match = orm.<span class="call">andOn</span>(orm.<span class="call">on</span>(<span class="string">&quot;tenant&quot;</span>, <span class="string">&quot;=&quot;</span>, <span class="string">&quot;tenant&quot;</span>), orm.<span class="call">on</span>(<span class="string">&quot;sku&quot;</span>, <span class="string">&quot;=&quot;</span>, <span class="string">&quot;sku&quot;</span>))
+    <span class="keyword">return</span> orm.<span class="call">updateFromLatest</span>(targets, source, match, <span class="string">&quot;price AS cost, title AS label&quot;</span>)
+}</code></pre></div>
+<p><code>updateFrom</code> copies the lowest-ID source row and <code>updateFromLatest</code> copies the highest. For <code>updateFromSum</code>, a target qualifies only if at least one matching source amount is non-null. For example, <code>orm.updateFromSum(targets, source, match, "cost", "=", "price")</code> stores the total of the matching prices.</p>
+<p>The writer locks up to 100 matching target IDs in primary key order and rejects larger sets. The mutation checks the original filters and join again and is limited to the captured IDs. If a target no longer qualifies, the affected count changes, a target ID changes or an outbox write fails, the transaction rolls back. Source rows can still change between selection and mutation. Use a stable source batch when the exact values matter. The same rules apply to <a href="database.html#synchronize-search-from-model-futures">model futures</a>.</p>
+<p>An unfiltered <a href="database.html#searchable-models">search profile</a> uses the <strong>destination columns</strong> in the mapping to decide which indexes need work. A profile with a visibility filter refreshes every destination, except when the only change is to the stored embedding. Updating a source table independently does not run the join again.</p>
+<p>The <a href="https://github.com/xcrap/vela-web/blob/main/test_search_joined.py">joined update tests</a> use synthetic rows to exercise duplicate matches, null values, tenant isolation, rollback, identity changes and the 100-row limit.</p>
+<h2 id="refresh-search-after-child-writes" tabindex="-1"><a href="#refresh-search-after-child-writes">Refresh search after child writes</a></h2>
+<p>A book may be searchable only while it has a note. Moving the last note can change the visibility of two books without writing either book. Use <a href="https://github.com/xcrap/vela-web/blob/main/starter/ormSearchRelations.vel">ormSearchRelations</a> for the child write so the <a href="database.html#durable-search-outbox">durable outbox</a> records both parent IDs in the same transaction.</p>
+<p>Install the outbox with <code>ormsearch.install(database)?</code> during setup. In this example, both tables use an immutable primary key named <code>id</code>. The child column <code>notes.book_id</code> references <code>books.id</code>. The caller must authorize the child and the destination book within the tenant before moving the note.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> orm
+<span class="keyword">import</span> ormSearchProfile
+<span class="keyword">import</span> ormSearchRelations
+
+<span class="keyword">fn</span> <span class="call">moveNote</span>(database: string, tenant: string, id: string) -&gt; Result {
+    books = orm.<span class="call">whereHas</span>(orm.<span class="call">table</span>(database, <span class="string">&quot;books&quot;</span>), orm.<span class="call">children</span>(<span class="string">&quot;notes&quot;</span>, <span class="string">&quot;book_id&quot;</span>))
+    profile = ormSearchProfile.<span class="call">Profile</span>(<span class="string">&quot;books&quot;</span>, <span class="string">&quot;id, title&quot;</span>, <span class="string">&quot;title&quot;</span>, <span class="string">&quot;&quot;</span>, <span class="string">&quot;&quot;</span>)
+    owner = ormSearchRelations.<span class="call">keywords</span>(books, <span class="string">&quot;book_id&quot;</span>, profile)?
+    notes = orm.<span class="call">where</span>(orm.<span class="call">table</span>(database, <span class="string">&quot;notes&quot;</span>), <span class="string">&quot;tenant&quot;</span>, tenant)
+    <span class="keyword">return</span> ormSearchRelations.<span class="call">update</span>(owner, notes, id, <span class="string">&quot;{\&quot;book_id\&quot;:2}&quot;</span>)
+}</code></pre></div>
+<p>Build the parent query and foreign key from trusted application code. Use <code>keywords</code> for one search profile, <code>embeddings(parents, key, index)</code> for a semantic index or <code>both(parents, key, profile, index)</code> for both. Run the existing <a href="database.html#deploy-settings-and-run-workers">delivery workers</a> with the same parent query and destinations. The worker rechecks parent visibility after commit. A parent document contains only its configured columns.</p>
+<ul>
+<li><code>create(owner, "notes", fields)</code> uses the creating hook and timestamp policy. Include the foreign key in the prepared fields. The writer verifies it against the saved child.</li>
+<li><code>update(owner, notes, id, fields)</code> locks a child within the supplied scope and records the old and new parent once each. An unchanged child or one outside the scope returns zero.</li>
+<li><code>delete(owner, notes, id)</code> records the former parent after a successful scoped delete.</li>
+</ul>
+<p>Use transactional tables in one database. Match the <a href="database.html#model-writes">model timestamp policy</a> and enforce foreign keys in the schema. A null foreign key contributes no parent. Each non-null key must match the canonical spelling of an existing parent ID. For example, a text value of <code>02</code> cannot stand for integer ID <code>2</code>. A failed hook, missing parent, failed outbox write or outer rollback discards the change and its observer event.</p>
+<p>Use these helpers for individual child mutations. For cascades, pivot edits, raw SQL and other untracked changes, save the affected parent IDs and <a href="database.html#repair-and-backfill-the-search-index">repair the index</a>. The <a href="https://github.com/xcrap/vela-web/blob/main/test_search_relations.py">relationship tests</a> cover reassignment, deletion, null owners and transaction failures.</p>
 <h2 id="synchronize-search-from-model-futures" tabindex="-1"><a href="#synchronize-search-from-model-futures">Synchronize search from model futures</a></h2>
 <p>A write submitted with <a href="https://github.com/xcrap/vela-web/blob/main/starter/ormAsync.vel">ormAsync</a> captures any <a href="database.html#searchable-models">search profile</a> registered for that database and model at submission time. The worker commits the model and its pending search updates in one database transaction. It contacts no search or embedding service. A successful ticket confirms the database commit. A separate <a href="database.html#durable-search-outbox">outbox worker</a> delivers the latest visible row.</p>
 <p>Run <code>ormsearch.install(database)?</code> once during setup. In this example the caller may edit only their own books. The search worker sees only published books.</p>
@@ -1582,7 +1683,7 @@ vectorsDone = ormSearchProfile.<span class="call">refresh</span>(<span class="ca
     <span class="keyword">return</span> db.<span class="call">await</span>(ticket)
 }</code></pre></div>
 <p>The worker receives the destination fingerprints, field names and capture rules. Calling <code>forget</code> after submission affects subsequent tickets. Registration in a different request or process has no effect on a running ticket. Use the same profile and visibility query when delivering updates.</p>
-<p>Single inserts, related inserts, updates, increments and deletes use the same capture rules as synchronous writes. For <code>firstOrCreate</code> and <code>updateOrCreate</code>, only writes queue work. Use an explicit <code>id</code> equality on updates and deletes, or enable <a href="database.html#synchronize-bulk-model-writes">bulk capture</a> before submitting the ticket. Bulk capture locks up to 100 matching rows per statement. Joined updates, <code>insertMany</code>, upserts, pivot edits and raw SQL still need <a href="database.html#repair-and-backfill-the-search-index">explicit repairs</a>.</p>
+<p>Single inserts, related inserts, updates, increments and deletes use the same capture rules as synchronous writes. For <code>firstOrCreate</code> and <code>updateOrCreate</code>, only writes queue work. Use an explicit <code>id</code> equality on updates and deletes, or enable <a href="database.html#synchronize-bulk-model-writes">bulk capture</a> before submitting the ticket. Bulk capture covers up to 100 rows per statement, including <a href="database.html#synchronize-joined-updates">joined updates</a>, <code>insertMany</code>, related inserts and upserts. Pivot edits and raw SQL still need <a href="database.html#repair-and-backfill-the-search-index">explicit repairs</a>.</p>
 <h3 id="submit-several-changes-together" tabindex="-1"><a href="#submit-several-changes-together">Submit several changes together</a></h3>
 <p>Build an <a href="database.html#atomic-model-batches">atomic model batch</a> when the writes depend on one another. Each supported step uses the registration in effect when you call <code>ormAsync.transaction</code>. A failed step or a failed outbox write rolls back the batch. Observers receive events only after a successful response.</p>
 <p>Each ticket has an independent session. A transaction open in the caller cannot roll back a worker's commit. Cancellation or an expired deadline can race with a commit. Check the stored row and pending work before retrying. Unregistered single writes retain the usual driver path.</p>
@@ -1614,7 +1715,47 @@ vectorsDone = ormSearchProfile.<span class="call">refresh</span>(<span class="ca
     query = ormLocalSearch.<span class="call">databaseQuery</span>(visible, profile, words, <span class="number">1</span>, <span class="number">20</span>)?
     <span class="keyword">return</span> ormAsync.<span class="call">select</span>(query, profile.columns, <span class="number">5000</span>)
 }</code></pre></div>
-<p><a href="https://github.com/xcrap/vela-web/blob/main/test_local_search.py">SQLite tests</a> cover visibility, projections, literal matches, paging, current data and discarded reads.</p>
+<h3 id="match-a-prefix-or-rank-full-text-results" tabindex="-1"><a href="#match-a-prefix-or-rank-full-text-results">Match a prefix or rank full-text results</a></h3>
+<p><code>ormLocalSearch.prefix</code> uses the same visibility, projection, order and page controls as <code>database</code>. It matches the literal beginning of any searchable field. For example, <code>Red</code> matches <code>Red Island</code> and skips <code>The Red Island</code>. Use <code>prefixQuery</code> in place of <code>databaseQuery</code> to prepare an asynchronous read.</p>
+<p>For relevance ordering, create a <code>fulltext</code> index on one searchable column using a <a href="database.html">schema migration</a>. An existing <code>books</code> table with a text <code>title</code> column can use this migration.</p>
+<pre class="json"><code>{&quot;schema&quot;:[{&quot;alter&quot;:&quot;books&quot;,&quot;fulltext&quot;:[&quot;title&quot;]}]}</code></pre>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> orm
+<span class="keyword">import</span> ormLocalSearch
+<span class="keyword">import</span> ormSearchProfile
+
+<span class="keyword">fn</span> <span class="call">bookMatches</span>(database: string, tenant: string, words: string, ranked: bool) -&gt; Result {
+    visible = orm.<span class="call">where</span>(orm.<span class="call">table</span>(database, <span class="string">&quot;books&quot;</span>), <span class="string">&quot;tenant&quot;</span>, tenant)
+    profile = ormSearchProfile.<span class="call">Profile</span>(<span class="string">&quot;books&quot;</span>, <span class="string">&quot;id, title, summary&quot;</span>, <span class="string">&quot;title, summary&quot;</span>, <span class="string">&quot;&quot;</span>, <span class="string">&quot;title&quot;</span>)
+    <span class="keyword">if</span> ranked {
+        <span class="keyword">return</span> ormLocalSearch.<span class="call">fullText</span>(visible, profile, <span class="string">&quot;title&quot;</span>, words, <span class="number">1</span>, <span class="number">20</span>)
+    }
+    <span class="keyword">return</span> ormLocalSearch.<span class="call">prefix</span>(visible, profile, words, <span class="number">1</span>, <span class="number">20</span>)
+}</code></pre></div>
+<p><code>fullText</code> runs one synchronous statement. Supply an unordered, unpaged scope, an indexed field declared searchable, and 1–512 bytes of nonblank plain text. The database applies visibility and matching before pagination. It returns projected rows in relevance order with ascending ID as the tie-breaker. Scores stay in the database. Some engines calculate relevance using statistics for the entire index.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr class="header">
+<th scope="col">Driver</th>
+<th scope="col">Matching and ordering</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>SQLite</td>
+<td>FTS5 joins the migration's <code>books_title_search</code> index by row ID to the integer primary key <code>books.id</code>. Whitespace-separated terms are quoted and joined with <code>AND</code>. Smaller <code>bm25</code> values rank first. Migration triggers maintain the index.</td>
+</tr>
+<tr class="even">
+<td>PostgreSQL</td>
+<td>The GIN index uses <code>to_tsvector('simple', coalesce(title, ''))</code>. The query binds terms through <code>plainto_tsquery</code> with the simple dictionary. Larger <code>ts_rank</code> values rank first.</td>
+</tr>
+<tr class="odd">
+<td>MySQL and MariaDB</td>
+<td>A single-column FULLTEXT index supports <code>MATCH(title) AGAINST (? IN NATURAL LANGUAGE MODE)</code>. Larger scores rank first. Minimum token lengths and stop words depend on server settings.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Term parsing and scoring vary across engines. Use the literal readers for punctuation-sensitive matches. Use <code>orm.fullText</code> with the ordinary query builder to control order independently of relevance.</p>
+<p><a href="https://github.com/xcrap/vela-web/blob/main/test_local_search.py">SQLite tests</a> cover visibility, projections, literal matches, prefixes, ranking, paging, index maintenance and discarded reads.</p>
 <h2 id="filter-and-sort-algolia-results" tabindex="-1"><a href="#filter-and-sort-algolia-results">Filter and sort Algolia results</a></h2>
 <p>Use <a href="https://github.com/xcrap/vela-web/blob/main/starter/ormSearchQuery.vel">typed search queries</a> with the <a href="database.html#algolia-and-typesense-indexes">Algolia connection</a>. The provider filters and ranks before pagination. Vela checks each hit's <code>objectID</code> against its stored <code>id</code>, loads authorized rows from SQL and preserves their rank. Hidden or deleted records leave a shorter page. Keep all access controls in the SQL query.</p>
 <h3 id="filter-the-primary-index" tabindex="-1"><a href="#filter-the-primary-index">Filter the primary index</a></h3>
@@ -1643,6 +1784,55 @@ export VELA_ALGOLIA_REPLICAS=&#39;[[&quot;books&quot;,[[&quot;price&quot;,&quot;
 <p>Each entry contains the logical primary name, the complete list of field and direction pairs, and the logical replica name. The prefix applies once to either destination. The example uses <code>production_books</code> for relevance and <code>production_books_cheapest</code> for the requested sort. Deploy the replica and verify its ranking in Algolia before registering it. Web never creates or modifies replica settings.</p>
 <p>Allow at most 64 mappings in 64 KiB, with up to eight distinct sort fields per mapping. A replica can occur only once and cannot also be a primary. An unknown order, missing mapping or invalid configuration rejects a sorted query before connecting. Queries without an order and all writes continue to use their original index.</p>
 <p><a href="https://github.com/xcrap/vela-web/blob/main/test_orm_search_query.py">Loopback tests</a> check TLS, search credentials, exact replica selection, filter grouping, malformed responses and SQL visibility with synthetic records.</p>
+<h2 id="provision-hosted-search-indexes" tabindex="-1"><a href="#provision-hosted-search-indexes">Provision hosted search indexes</a></h2>
+<p>Use <a href="https://github.com/xcrap/vela-web/blob/main/starter/ormSearchSetup.vel">ormSearchSetup</a> in a deployment command to apply Algolia settings or create a Typesense collection from a trusted <a href="database.html#searchable-models">search profile</a>. Registration and model writes never run setup. The host rejects setup during an HTTP request.</p>
+<h3 id="configure-a-deployment-key" tabindex="-1"><a href="#configure-a-deployment-key">Configure a deployment key</a></h3>
+<p>Use the <a href="database.html#algolia-and-typesense-indexes">provider connection</a> for the target environment. The configured index prefix applies once. Grant a separate key the minimum permissions for the intended physical index or collection. Set it only for the deployment command. Never give it to a web process or a queue worker.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr class="header">
+<th scope="col">Provider</th>
+<th scope="col">Deployment key</th>
+<th scope="col">Operation</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>algolia</code></td>
+<td><code>VELA_ALGOLIA_SETUP_KEY</code></td>
+<td><a href="https://www.algolia.com/doc/rest-api/search/set-settings">Set settings</a> on the prefixed index</td>
+</tr>
+<tr class="even">
+<td><code>typesense</code></td>
+<td><code>VELA_TYPESENSE_SETUP_KEY</code></td>
+<td><a href="https://typesense.org/docs/latest/api/collections.html">Create a collection</a> with the prefixed name</td>
+</tr>
+</tbody>
+</table></div>
+<p>Setup requires verified HTTPS. It rejects a deployment key that matches the provider's search or write key. The deployment process can omit both runtime keys.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> ormSearchProfile
+<span class="keyword">import</span> ormSearchSetup
+<span class="keyword">import</span> ormsearch
+
+<span class="keyword">fn</span> <span class="call">provisionBooks</span>() -&gt; Result {
+    books = ormSearchProfile.<span class="call">Profile</span>(<span class="string">&quot;books&quot;</span>, <span class="string">&quot;id, title, summary, price, printed&quot;</span>,
+        <span class="string">&quot;summary, title&quot;</span>, <span class="string">&quot;printed, price&quot;</span>, <span class="string">&quot;price, title&quot;</span>)
+    provider = ormsearch.<span class="call">provider</span>()?
+    <span class="keyword">if</span> provider == <span class="string">&quot;algolia&quot;</span> { <span class="keyword">return</span> ormSearchSetup.<span class="call">algolia</span>(books) }
+    <span class="keyword">if</span> provider == <span class="string">&quot;typesense&quot;</span> {
+        <span class="keyword">return</span> ormSearchSetup.<span class="call">createTypesense</span>(books, <span class="string">&quot;price&quot;</span>, <span class="string">&quot;printed&quot;</span>)
+    }
+    <span class="keyword">return</span> <span class="call">failure</span>(<span class="string">&quot;Choose Algolia or Typesense for this command&quot;</span>)
+}</code></pre></div>
+<p>All names come from application code. The projected columns must include <code>id</code>. Choose a new index name when switching an existing search deployment to an incompatible schema. <a href="database.html#repair-and-backfill-the-search-index">Backfill existing rows</a> after provisioning.</p>
+<h3 id="apply-algolia-settings" tabindex="-1"><a href="#apply-algolia-settings">Apply Algolia settings</a></h3>
+<p><code>algolia(profile)</code> replaces the searchable attributes in the given order and sets the faceting list to <code>filterOnly(...)</code> for the filterable fields. An empty filter list clears the previous facet settings. ID filters use Algolia's built-in <code>objectID</code>. Keep that reserved field out of the projection. Check any existing facets before applying changes. Ranking, <a href="database.html#filter-and-sort-algolia-results">sort replicas</a> and their settings remain under operator control.</p>
+<p>A successful submission returns a receipt with <code>status</code> set to <code>enqueued</code>, the logical <code>indexUid</code> and a numeric <code>taskUid</code>. In a process with the write key, call <code>ormsearch.task("books", uid)</code> with the decimal task ID as text. Wait for <code>succeeded</code> before using the settings.</p>
+<h3 id="create-a-typesense-collection" tabindex="-1"><a href="#create-a-typesense-collection">Create a Typesense collection</a></h3>
+<p><code>createTypesense(profile, integers, flags)</code> accepts two comma-separated column lists. The first selects <code>int64</code> fields and the second selects <code>bool</code> fields. Supply an empty string for an unused list. Each column can occur in only one list. Other projected columns use <code>string</code>. Typesense supplies its own text <code>id</code>. Omit it from both lists, the searchable fields and the sortable fields.</p>
+<p>The schema marks all declared fields optional. Searchable text, filterable fields and sortable fields are indexed. Filterable fields enable faceting and sortable fields enable sorting. Set <code>VELA_TYPESENSE_QUERY_BY=summary,title</code> for searches with the example. Choose 1–16 searchable text fields.</p>
+<p>The command checks the returned collection name, field names and types before returning a <code>succeeded</code> receipt. An existing collection causes a conflict. After a timeout, check the collection before retrying. This helper never drops or replaces a collection.</p>
+<p>The <a href="https://github.com/xcrap/vela-web/blob/main/test_search_setup.py">setup tests</a> use local TLS, synthetic credentials and a disposable web worker.</p>
 <h2 id="rank-stored-embeddings" tabindex="-1"><a href="#rank-stored-embeddings">Rank stored embeddings</a></h2>
 <p>Store each embedding as a JSON array in a text column. Use the same model for documents and queries. Apply tenant and visibility filters before calling <a href="https://github.com/xcrap/vela-web/blob/main/starter/ormVector.vel"><code>ormVector.nearest</code></a>. If you already have the target vector, pass it directly and skip the provider call.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> ai
@@ -1712,6 +1902,7 @@ export VELA_ALGOLIA_REPLICAS=&#39;[[&quot;books&quot;,[[&quot;price&quot;,&quot;
 <a href="#migrations-and-seeds">Migrations and seeds</a>
 <a href="#read-and-write">Read and write</a>
 <a href="#model-writes">Model writes</a>
+<a href="#soft-deletes-and-restoration">Soft deletes and restoration</a>
 <a href="#transactions-and-workers">Transactions and workers</a>
 <a href="#typed-records">Typed records</a>
 <a href="#relationships">Relationships</a>
@@ -1720,9 +1911,12 @@ export VELA_ALGOLIA_REPLICAS=&#39;[[&quot;books&quot;,[[&quot;price&quot;,&quot;
 <a href="#driver-checks">Driver checks</a>
 <a href="#searchable-models">Searchable models</a>
 <a href="#synchronize-bulk-model-writes">Synchronize bulk model writes</a>
+<a href="#synchronize-joined-updates">Synchronize joined updates</a>
+<a href="#refresh-search-after-child-writes">Refresh search after child writes</a>
 <a href="#synchronize-search-from-model-futures">Synchronize search from model futures</a>
 <a href="#search-without-an-external-index">Search without an external index</a>
 <a href="#filter-and-sort-algolia-results">Filter and sort Algolia results</a>
+<a href="#provision-hosted-search-indexes">Provision hosted search indexes</a>
 <a href="#rank-stored-embeddings">Rank stored embeddings</a>
 <a class="source" href="https://github.com/xcrap/vela-web/blob/main/docs/database.md">View on GitHub ↗</a></aside>
 </div>
