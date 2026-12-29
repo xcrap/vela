@@ -1,6 +1,7 @@
 // Native Linux x86-64. Lower the checked word IR to a private GNU C
 // translation unit, then let cc allocate registers and implement SysV.
 // Link adapters and the runtime separately so only ABI words cross the boundary.
+mod rows;
 pub mod runtime;
 
 use crate::arm::{Locate, Origin};
@@ -43,6 +44,12 @@ fn operator(op: Op) -> &'static str {
 }
 
 fn binary(op: Op, a: Val, b: Val) -> String {
+    // Let GCC strength-reduce literal divisors. For a changing divisor
+    // use the cheaper 32-bit instruction only if both operands fit.
+    if let (Div | Rem, Reg(_)) = (op, b) {
+        let fun = if op == Div { "udiv" } else { "urem" };
+        return format!("{fun}({},{})", val(a), val(b));
+    }
     let (a, b) = (val(a), val(b));
     match op {
         SDiv => format!("sdiv({a},{b})"),
@@ -106,7 +113,37 @@ fn signature(f: &Function) -> (usize, usize) {
     (inputs, outputs)
 }
 
+// A loop-carried double kept as a word may cross from XMM to an
+// integer register and back on every iteration. Keep arithmetic-only
+// temporaries in their natural class. A word use anywhere in the function
+// (including a call, raw bit access or return) keeps the ordinary ABI.
+fn float_locals(f: &Function) -> Vec<bool> {
+    let mut floats = vec![false; f.regs];
+    for op in &f.code {
+        if let FloatBin(r, kind, ..) = op {
+            if !kind.comparison() {
+                floats[*r] = true;
+            }
+        }
+    }
+    if floats.contains(&true) {
+        for op in &f.code {
+            match op {
+                FloatBin(r, kind, ..) => {
+                    if kind.comparison() {
+                        floats[*r] = false;
+                    }
+                }
+                Copy(_, Imm(_)) => {}
+                _ => op.visit(|r| floats[r] = false),
+            }
+        }
+    }
+    floats
+}
+
 struct Unit<'a> {
+    floats: Vec<bool>,
     out: String,
     names: BTreeMap<&'a str, usize>,
     locations: BTreeMap<usize, Option<Origin>>,
@@ -150,6 +187,13 @@ impl Unit<'_> {
         }
     }
 
+    fn floating(&self, value: Val) -> String {
+        match value {
+            Reg(r) if self.floats[r] => val(value),
+            _ => format!("fp({})", val(value)),
+        }
+    }
+
     fn emit(&mut self, inst: &Inst) {
         match *inst {
             Arg(r,i) => line!(self,"r{r}=a{i};"),
@@ -183,11 +227,12 @@ impl Unit<'_> {
                 line!(self,"return ({}){{{{{}}}}};",result(values.len()),args(values)),
             Yield(ref values) => line!(self,"return {};",val(values.first().copied().unwrap_or(Imm(0)))),
             Return(v) => line!(self,"return {};",val(v.unwrap_or(Imm(0)))),
+            Copy(r, Imm(k)) if self.floats[r] => line!(self, "r{r}=fp({k}UL);"),
             Copy(r,v) => line!(self,"r{r}={};",val(v)),
             Bin(r,op,a,b) => line!(self,"r{r}={};",binary(op,a,b)),
             FloatBin(r,op,a,b) => {
-                let expr = format!("fp({}) {} fp({})",val(a),operator(op),val(b));
-                if op.comparison() { line!(self,"r{r}={expr};"); }
+                let expr = format!("{} {} {}", self.floating(a), operator(op), self.floating(b));
+                if op.comparison() || self.floats[r] { line!(self,"r{r}={expr};"); }
                 else { line!(self,"r{r}=bits({expr});"); }
             }
             FloatPair(pair) => match pair {
@@ -198,9 +243,9 @@ impl Unit<'_> {
                 Pair::Scale(d,a,s,false) => line!(self,"q{d}=q{a}*fp({});",val(s)),
                 Pair::Sum(d,a) => line!(self,"r{d}=bits(q{a}[0]+q{a}[1]);"),
             },
-            // Hints only. The checked loop immediately following each hint
-            // also works for short inputs and preserves every exit edge.
-            PackedRows(..) | FloatRepeat{..} | SweepRows{..} => {}
+            // The checked loops following these hints remain the fallback.
+            SweepRows { .. } => { rows::sweep(&mut self.out, inst); }
+            PackedRows(..) | FloatRepeat{..} => {}
             Sqrt(r,a) => line!(self,"r{r}=bits(sqrt(fp({})));",val(a)),
             Popcount(r,a) => line!(self,"r{r}=__builtin_popcountll({});",val(a)),
             Convert(r,how,a) => {
@@ -215,8 +260,14 @@ impl Unit<'_> {
             }
             Madd(r,a,b,c) => line!(self,"r{r}={}*{}+{};",val(a),val(b),val(c)),
             Select(r,op,a,b,t,f) | SelectInc(r,op,a,b,t,f) => {
-                let inc=if matches!(inst,SelectInc(..)) {"+1"} else {""};
-                line!(self,"r{r}=({}) ? {} : {}{inc};",binary(op,a,b),val(t),val(f));
+                let test = binary(op, a, b);
+                if matches!(inst, SelectInc(..)) {
+                    // Both operands have already been evaluated. The mask
+                    // keeps a pure update branchless even in nested loops.
+                    line!(self, "r{r}=choose({test},{},{}+1UL);", val(t), val(f));
+                } else {
+                    line!(self, "r{r}=({test}) ? {} : {};", val(t), val(f));
+                }
             }
             Mark(l) => line!(self,"L{l}:;"),
             Jump(l) => line!(self,"goto L{l};"),
@@ -274,9 +325,13 @@ fn source(funcs: &[Function], locate: &mut Locate) -> Result<String, String> {
     }
     let mut unit = Unit {
         out: include_str!("x86/prelude.h").to_owned(),
+        floats: Vec::new(),
         names: BTreeMap::new(),
         locations,
     };
+    if funcs.iter().any(|f| f.code.iter().any(|op| matches!(op, SweepRows { .. }))) {
+        rows::declarations(&mut unit.out);
+    }
     for n in 2..=9 {
         line!(unit, "typedef struct {{W w[{n}];}} Words{n};");
     }
@@ -293,10 +348,22 @@ fn source(funcs: &[Function], locate: &mut Locate) -> Result<String, String> {
         {
             return Err(format!("invalid native symbol {symbol}"));
         }
+        if symbol == "vx_scan_integer" && (n, m) == (2, 2) {
+            unit.out.push_str(include_str!("x86/integer.h"));
+            line!(unit, "#define f{id} scan_integer");
+            continue;
+        }
+        // These runtime exits cannot return to a caller. Matching text.c
+        // avoids keeping the live state of a loop across an error exit.
+        let ret = if matches!(symbol, "vx_fail" | "vx_fail_owned") {
+            "_Noreturn void".to_owned()
+        } else {
+            result(m)
+        };
         line!(
             unit,
             "extern {} f{id}({}) __asm__(\"{symbol}\");",
-            result(m),
+            ret,
             params(n)
         );
     }
@@ -314,8 +381,10 @@ fn source(funcs: &[Function], locate: &mut Locate) -> Result<String, String> {
                 line!(unit, "Pair q{i};");
             }
         }
+        unit.floats = float_locals(f);
         for r in 0..f.regs {
-            line!(unit, "W r{r};");
+            let ty = if unit.floats[r] { "double" } else { "W" };
+            line!(unit, "{ty} r{r};");
         }
         for op in &f.code {
             unit.emit(op);

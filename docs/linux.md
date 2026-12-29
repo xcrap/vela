@@ -25,6 +25,10 @@ The [x86-64 backend](../packages/vela/src/x86.rs) lowers checked Vela instructio
 
 `./vela asm` exports user functions as `vx_user.NAME` and the program entry as `vx_linux_entry`. A buffer uses two words. Each scalar, including a binary64 bit pattern, uses one integer word. Multiple results use a struct of words, so System V returns one or two words in registers and larger results in caller-provided memory. Use `build` or `run` for the runtime, process arguments and native adapters.
 
+The backend can keep floating-point temporaries in floating-point registers until a use requires their raw bits. It narrows unsigned division and remainder only when both inputs fit in 32 bits. The source-level zero check still runs first.
+
+For repeated updates of independent rows, the [row emitter](../packages/vela/src/x86/rows.rs) can process four rows together with AVX2 or eight with AVX-512. It keeps each group in registers across iterations and applies conditional updates per lane. Partial groups, short buffers and unsupported operations use the checked loop. UTF-8 validation carries the preceding three bytes across vector boundaries and pads the ends in private storage. When SSSE3 is available, `scan.integer` can parse a short decimal token in place when eight bytes are readable and a delimiter is present. The general parser handles long numbers, incomplete reads and overflow.
+
 The x86-64 test set covers the native ABI, wrapping arithmetic, runtime checks, buffers, reference lifetimes, closures, records, typed results, socket operations, workers, jobs and WebAssembly. The [Linux benchmark guide](../bench/README.md#native-linux-x86-64) separates CPU comparisons from elapsed medians. Package-specific HTTP and Web integration remains separate from this test set.
 
 The explicit `aarch64-linux-gnu` and `aarch64-linux-freestanding` targets and `asm --no-runtime` still produce ARM64 code. Cross-linking a static ARM64 program requires Clang and LLD. Execute it on ARM64.

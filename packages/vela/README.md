@@ -26,13 +26,15 @@ The [reactor](../../docs/async.md) drives named callbacks for sockets, worker ch
 
 ## Validating UTF-8
 
-The [validator](src/runtime/utf8.c) uses NEON lookup tables. It checks pending continuations when switching to ASCII and uses a separate 4 KiB loop for dense raw data. Text strings also reject NUL. The [independent scalar decoder](tests/utf8_reference.c) checks both modes on all strings through three bytes, four-byte lead and continuation combinations, protected page boundaries, and mutations of mixed text up to 16 KiB.
+The [validator](src/runtime/utf8.c) uses shared lookup tables to classify adjacent bytes. ARM64 uses NEON. On [Linux x86-64](src/runtime/x86_utf8.c), native AVX2 and AVX-512BW builds process 32 and 64 bytes at a time respectively. Short inputs take a scalar path on those builds. Older x86-64 CPUs use the original 16-byte logic through SIMDe. All paths check pending continuations when switching to ASCII. Text rejects NUL while raw UTF-8 permits it.
 
-Run this additional check from the workspace root on ARM64. Repeat with `-march=armv8-a` in place of `-mcpu=native` to exercise the baseline instructions.
+The [independent scalar decoder](tests/utf8_reference.c) checks both modes on all strings through three bytes, four-byte lead and continuation combinations, protected page boundaries, transitions across vector groups and mutations of mixed text up to 16 KiB.
+
+Run this additional check from the workspace root. On ARM64 use `-mcpu=native` in place of `-march=native`. To check the baseline instructions, use `-march=armv8-a` on ARM64 or `-march=x86-64` on Linux x86-64.
 
 ```sh
 mkdir -p .build
-clang -std=c11 -O3 -mcpu=native packages/vela/tests/utf8_reference.c -o .build/utf8-reference
+cc -std=c11 -O3 -march=native packages/vela/tests/utf8_reference.c -o .build/utf8-reference
 .build/utf8-reference
 ```
 

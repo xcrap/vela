@@ -190,9 +190,46 @@ static void packed_columns(void) {
         for (size_t n = 1036; n <= 1044; ++n) check(buf, n);
     }
 }
+// Exercise transitions from a vector group into an all-ASCII group,
+// especially pending two-, three- and four-byte sequences at the boundary.
+// Rotate every starting alignment and every possible short tail.
+static void wide_transitions(void) {
+    const uint8_t samples[][5] = {
+        {2, 0xc2, 0xa2}, {3, 0xe0, 0xa0, 0x80}, {3, 0xed, 0x9f, 0xbf},
+        {4, 0xf0, 0x90, 0x80, 0x80}, {4, 0xf4, 0x8f, 0xbf, 0xbf}
+    };
+    uint8_t bytes[64 + 10 * 64];
+    for (size_t w = 32; w <= 64; w *= 2) {
+        size_t edge = 5 * w;
+        for (size_t offset = 0; offset < w; ++offset) {
+            uint8_t *p = bytes + offset;
+            size_t n = 9 * w + offset;
+            memset(p, 'A', n);
+            check(p, n);
+            for (size_t i = 0; i < sizeof samples / sizeof *samples; ++i) {
+                size_t width = samples[i][0];
+                for (size_t split = 1; split <= width; ++split) {
+                    memcpy(p + edge - split, samples[i] + 1, split);
+                    check(p, n);
+                    check(p, edge);
+                    memcpy(p + edge - split, samples[i] + 1, width);
+                    check(p, n);
+                    memset(p + edge - split, 'A', width);
+                }
+            }
+            for (size_t i = offset; i < n; i += w) {
+                p[i] = 0;
+                check(p, n);
+                p[i] = 'A';
+            }
+        }
+    }
+}
+
 int main(void) {
     exhaustive();
     guarded();
+    wide_transitions();
     packed_columns();
     mixed();
     printf("PASS %llu validation calls against scalar reference\n", cases);

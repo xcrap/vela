@@ -5,25 +5,39 @@
 // Three four-bit table lookups classify every adjacent byte pair. A set
 // bit survives only if all three nibbles satisfy the corresponding rule.
 // Consecutive continuation bytes (PAIR) must be covered by an earlier lead.
+typedef struct {
+    uint8_t high[16], low[16], next[16];
+} vx_utf8_tables;
+
+static inline const vx_utf8_tables *vx_utf8_lookup(void) {
+    enum { EXTRA=1, SHORT=2, C0_C1=4, E0=8, F0=16, ED=32, F4=64, PAIR=128 };
+    enum { ANY=EXTRA|SHORT|PAIR, BIG=ANY|F0|F4, CONT=EXTRA|PAIR|C0_C1 };
+    static const vx_utf8_tables tables = {
+        .high = {
+            EXTRA, EXTRA, EXTRA, EXTRA, EXTRA, EXTRA, EXTRA, EXTRA,
+            PAIR, PAIR, PAIR, PAIR, SHORT|C0_C1, SHORT, SHORT|E0|ED, SHORT|F0|F4
+        },
+        // A lead F5..FF fails for *every* continuation: combine the F0
+        // restriction on 80..8F with the F4 restriction on 90..BF.
+        .low = {
+            ANY|C0_C1|E0|F0, ANY|C0_C1, ANY, ANY, ANY|F4, BIG, BIG, BIG,
+            BIG, BIG, BIG, BIG, BIG, BIG|ED, BIG, BIG
+        },
+        .next = {
+            SHORT, SHORT, SHORT, SHORT, SHORT, SHORT, SHORT, SHORT,
+            CONT|E0|F0, CONT|E0|F4, CONT|ED|F4, CONT|ED|F4, SHORT, SHORT, SHORT, SHORT
+        },
+    };
+    return &tables;
+}
+
+#if defined(__linux__) && defined(__x86_64__) && defined(__AVX2__)
+#include "x86_utf8.c"
+#else
 static inline uint8x16_t vx_utf8_rules(uint8x16_t first, uint8x16_t second,
                                         uint8x16_t third, uint8x16_t c) {
-    enum { EXTRA=1, SHORT=2, C0_C1=4, E0=8, F0=16, ED=32, F4=64, PAIR=128 };
-    const uint8x16_t high = {
-        EXTRA, EXTRA, EXTRA, EXTRA, EXTRA, EXTRA, EXTRA, EXTRA,
-        PAIR, PAIR, PAIR, PAIR, SHORT|C0_C1, SHORT, SHORT|E0|ED, SHORT|F0|F4
-    };
-    // A lead F5..FF fails for *every* continuation: combine the F0
-    // restriction on 80..8F with the F4 restriction on 90..BF.
-    enum { ANY=EXTRA|SHORT|PAIR, BIG=ANY|F0|F4 };
-    const uint8x16_t low = {
-        ANY|C0_C1|E0|F0, ANY|C0_C1, ANY, ANY, ANY|F4, BIG, BIG, BIG,
-        BIG, BIG, BIG, BIG, BIG, BIG|ED, BIG, BIG
-    };
-    enum { CONT=EXTRA|PAIR|C0_C1 };
-    const uint8x16_t next = {
-        SHORT, SHORT, SHORT, SHORT, SHORT, SHORT, SHORT, SHORT,
-        CONT|E0|F0, CONT|E0|F4, CONT|ED|F4, CONT|ED|F4, SHORT, SHORT, SHORT, SHORT
-    };
+    const vx_utf8_tables *t = vx_utf8_lookup();
+    uint8x16_t high = vld1q_u8(t->high), low = vld1q_u8(t->low), next = vld1q_u8(t->next);
     uint8x16_t lead = vandq_u8(vqtbl1q_u8(high, vshrq_n_u8(first, 4)),
                                vqtbl1q_u8(low, vandq_u8(first, vdupq_n_u8(15))));
     uint8x16_t flags = vandq_u8(lead, vqtbl1q_u8(next, vshrq_n_u8(c, 4)));
@@ -33,7 +47,7 @@ static inline uint8x16_t vx_utf8_rules(uint8x16_t first, uint8x16_t second,
 #if defined(__ARM_FEATURE_SHA3)
     return vbcaxq_u8(flags, covered, vdupq_n_u8(127));
 #else
-    return veorq_u8(flags, vandq_u8(covered, vdupq_n_u8(PAIR)));
+    return veorq_u8(flags, vandq_u8(covered, vdupq_n_u8(128)));
 #endif
 }
 
@@ -146,3 +160,4 @@ int vx_validate_utf8(const uint8_t *p, size_t length, int reject_nul) {
     uint8x16_t last = vld1q_u8(tail);
     return !vmaxvq_u8(vx_utf8_chunk(prev, last)) && (!reject_nul || vminvq_u8(last));
 }
+#endif

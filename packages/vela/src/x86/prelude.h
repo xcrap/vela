@@ -23,6 +23,18 @@ static inline W to_unsigned(double f) {
     return f >= 0x1p64 ? UINT64_MAX : (W)f;
 }
 
+// Preserve the full-width path for either high word. The IR guard
+// against zero remains at the source position before both paths.
+static inline W udiv(W a, W b) {
+    return (a | b) <= UINT32_MAX ? (uint32_t)a / (uint32_t)b : a / b;
+}
+static inline W urem(W a, W b) {
+    return (a | b) <= UINT32_MAX ? (uint32_t)a % (uint32_t)b : a % b;
+}
+static inline W choose(W test, W yes, W no) {
+    return no ^ ((0 - test) & (yes ^ no));
+}
+
 // Vela guards the zero divisor. Avoid the x86 IDIV overflow trap for MIN/-1.
 static inline W sdiv(W a, W b) { return b == UINT64_MAX ? 0-a : (W)((S)a / (S)b); }
 static inline W srem(W a, W b) { return b == UINT64_MAX ? 0 : (W)((S)a % (S)b); }
