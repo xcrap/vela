@@ -23,7 +23,7 @@ cd vela
 
 For an existing checkout, run `git submodule update --init --recursive`. The [workspace guide](docs/workspace.md) explains how to migrate local work and update one package at a time.
 
-Vela generates ARM64 assembly directly. The seed compiler uses Rust and an assembly scanner. Run `VELA_STAGE=1 ./vela run examples/islands/main.vel` to build and use the [second compiler](docs/bootstrap.md). Twenty-nine Vela modules handle the scanner, the grammar and the syntax tree, call names, the types of arithmetic and comparisons, result and callback types, call-site borrowing, owned buffer returns, statement flow, reference transfers, source positions, numeric rules, type layout, integer folding, JSON quoting, inlining decisions, local text storage, live intervals, register allocation, loop scheduling, affine loop analysis, stack frames and ARM64 immediate selection and emission of constants and literal data. Both compilers must emit identical assembly for the bootstrap sources and reference programs.
+Vela generates ARM64 assembly directly. The seed compiler uses Rust and an assembly scanner. Run `VELA_STAGE=2 ./vela run examples/islands/main.vel` to use the [rebuilt compiler](docs/bootstrap.md). The seed compiles 31 Vela modules for stage 1. Stage 1 rebuilds them for stage 2. They handle parsing, parts of type and ownership checking, optimization, register allocation and ARM64 emission. All three compilers must emit identical assembly for the modules and reference programs. The two rebuilt compilers still share a Rust host.
 
 [main.vel](examples/islands/main.vel) imports [places.vel](examples/islands/places.vel) from the same directory.
 

@@ -24,12 +24,12 @@ The [17-module report](results/v0.6-native/README.md) includes the previous stag
 python3 -B bench/check_stage.py --compiler-update bench/results/v0.6-native
 ```
 
-For a new paired comparison, build both stage 1 drivers first. Set `PREVIOUS` to a separate trusted checkout. Both prebuilt drivers must generate identical bytes from the current input. The focused run builds both Vela workers and rotates all 24 orders against Rust and Blood. It verifies the pinned upstream inputs in both checkouts. Run each command separately on an idle Apple Silicon machine.
+For a new paired comparison, build both drivers first. The example compares stage 2 against a previous stage 1. Use `--stage 1` for two stage 1 drivers. Set `PREVIOUS` to a separate trusted checkout. Both prebuilt drivers must generate identical bytes from the current input. The focused run builds both Vela workers and rotates all 24 orders against Rust and Blood. It verifies the pinned upstream inputs in both checkouts. Run each command separately on an idle Apple Silicon machine.
 
 ```sh
 ./vela bootstrap
 (cd "$PREVIOUS" && ./vela bootstrap)
-python3 -B bench/compiler_stages.py --previous-stage "$PREVIOUS/.build/vela-bootstrap" --json .build/previous.json
+python3 -B bench/compiler_stages.py --stage 2 --previous-stage "$PREVIOUS/.build/vela-bootstrap" --json .build/previous.json
 VELA_STAGE=1 python3 -B bench/upstream/full/focus.py --previous "$PREVIOUS" arena_alloc_20k zstd_decompress blake3_16mb --json .build/focus.json
 ```
 

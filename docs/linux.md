@@ -6,7 +6,7 @@ For a static executable without libc, see [Freestanding Linux ARM64](freestandin
 
 ## On a Linux host
 
-Start with a current Rust compiler, GCC (`cc`), glibc development headers and GNU binutils. The [Linux launcher](../tools/linux/driver.sh) builds the assembler scanner and Rust driver in `.build/vela-linux` on first use. Hosted builds compile the language’s C runtime with each program. Use Python 3.9 or later for Web, testing, [scanner bootstrap](bootstrap.md) and agent tools. The networking runtime uses system sockets directly.
+Start with a current Rust compiler, GCC (`cc`), glibc development headers and GNU binutils. The [Linux launcher](../tools/linux/driver.sh) builds the assembler scanner and Rust driver in `.build/vela-linux` on first use. Hosted builds compile the language’s C runtime with each program. Use Python 3.9 or later for Web, testing, [compiler bootstrap](bootstrap.md) and agent tools. The networking runtime uses system sockets directly.
 
 For Debian 13 install the dependencies for the features you use.
 

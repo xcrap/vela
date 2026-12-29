@@ -101,27 +101,28 @@
 </details>
 </nav>
 <main id="content"><p class="eyebrow">Vela / 0.8.0-dev</p><h1>Building part of Vela with Vela</h1>
-<p>The seed compiler uses Rust and an assembly scanner. It builds a second compiler called stage 1. Twenty-nine Vela modules in stage 1 now compile real programs, from scanning source text to writing ARM64 instructions.</p>
+<p>The seed compiler uses Rust and an assembly scanner. It compiles 31 Vela modules for stage 1. Stage 1 recompiles those modules for stage 2. The modules handle real programs, from scanning source text to writing ARM64 instructions.</p>
 <p>On Apple Silicon or native GNU/Linux ARM64, install the <a href="projects.html#run-a-project">build dependencies</a> and Python 3.9 or later. Run these commands from the repository root.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela bootstrap
 VELA_STAGE=1 ./vela check examples/islands/main.vel --json
-VELA_STAGE=1 ./vela run examples/islands/main.vel
-python3 -B packages/vela/tests/bootstrap_programs.py</code></pre></div>
-<p>The launcher checks for changes before running stage 1. Omit <code>VELA_STAGE=1</code> to use the independent seed. Running <code>./vela bootstrap</code> forces a rebuild.</p>
+VELA_STAGE=2 ./vela run examples/islands/main.vel
+VELA_STAGE=2 python3 -B packages/vela/tests/bootstrap_programs.py</code></pre></div>
+<p>The launcher checks for changes before running either stage. Set <code>VELA_STAGE=1</code> for the first build or <code>VELA_STAGE=2</code> for the rebuild. The default is the independent seed. Running <code>./vela bootstrap</code> forces a rebuild.</p>
 <h2 id="modules">Which parts run in Vela?</h2>
 <ul>
 <li>The frontend scans tokens, decodes literals, parses declarations, types, expressions and statements, and computes diagnostic locations and JSON escapes.</li>
 <li>Vela writes the syntax tree as plain words, five per node. The Rust seed writes the same layout, so both compilers read one kind of tree and nothing is converted.</li>
-<li>Vela resolves the module of every call. It checks the types of names, literals, operators, indexed reads, record and result fields, numeric conversions and <code>?</code> from the tree, folds constants and picks the first error.</li>
+<li>Vela resolves the module of every call. It checks the types of names, literals, operators, indexed reads, ordinary call arguments, nested scalar fields and result fields, numeric conversions and <code>?</code> from the tree, folds constants and picks the first error.</li>
 <li>Vela plans reference transfers for text, blobs, records and checked results. It acquires each new reference before releasing an old one, so two fields can safely exchange values.</li>
+<li>Vela checks local moves and iteration loans and chooses which owners to release when leaving a scope.</li>
 <li>Vela checks numeric rules and record layouts, folds integers, selects small calls for inlining and plans temporary storage for local text.</li>
-<li>The affine loop planner calculates how 64 iterations update a small set of values. Unsupported loops retain the original checked operations.</li>
-<li>The backend computes live intervals, assigns registers, schedules floating-point operations and lays out stack frames. It writes function prologues and epilogues, integer constants and literal data.</li>
+<li>The branch planner replaces short, side-effect-free conditionals with selects when safe. The affine loop planner calculates how 64 iterations update a small set of values. Unsupported loops retain the original checked operations.</li>
+<li>The backend computes live intervals, assigns registers, schedules floating-point operations and lays out stack frames. It writes function prologues and epilogues, integer constants, scalar loads and stores, buffer clears and literal data.</li>
 </ul>
-<p>Rust still owns the intermediate representation, general call checking, chained fields, borrow checks, most optimizations and much of the ARM64 emitter. Both compilers require Rust. The <a href="https://github.com/xcrap/vela/blob/main/docs/bootstrap.md">module guide</a> links each Vela source to its responsibility.</p>
+<p>Both stages still link the same Rust host. It loads modules, checks mutable calls, callbacks and native adapters, builds the intermediate representation, emits cleanup and handles much of ARM64 code generation. The <a href="https://github.com/xcrap/vela/blob/main/docs/bootstrap.md">module guide</a> links each Vela source to its responsibility.</p>
 <p>The next milestone is a compiler that can compile its own source from a clean directory. The first compiler can serve as a seed. Later builds must work with Rust and C compilers absent. Removing native runtime dependencies from hosted applications is a separate goal.</p>
-<h2 id="verification">How the two builds agree</h2>
-<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela/bootstrap/check.py">bootstrap checks</a> compare scanner boundaries, syntax trees, errors and generated code against the seed. Both compilers must produce identical assembly for every bootstrap module, Islands, Tokens and the 41-workload program. The launcher installs the new compiler only after the checks pass.</p>
+<h2 id="verification">How the three builds agree</h2>
+<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela/bootstrap/check.py">bootstrap checks</a> compare scanner boundaries, syntax trees, errors and generated code against the seed. The builder checks every module against the seed before linking stage 2. Stage 2 must reproduce that assembly again. All three compilers must agree on Islands, Expenses, Tokens and the 41-workload program. The launcher installs the new compiler only after the checks pass.</p>
 <p>The final command compares checks, symbol maps, assembly and expected errors across repository programs. The <a href="measurements.html">runtime measurements</a> cover the generated executables. Compiler speed is measured separately.</p>
 
 <p>The <a href="../benchmarks/">performance dashboard</a> keeps earlier compiler CPU measurements separate from the runtime of the generated programs.</p>
