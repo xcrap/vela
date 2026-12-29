@@ -404,14 +404,23 @@ impl Asm<'_> {
             }
         }
     }
-    fn function(&mut self, f: &Function, export: bool) {
+    fn function(&mut self, f: &Function, darwin_app: bool) {
         let id = self.id;
         let name = self.target.symbol(&f.name);
         if self.target == Target::Freestanding {
             line!(self, ".section .text._{name},\"ax\",@progbits");
         }
-        if export { line!(self, "\n.globl _{name}"); }
-        line!(self, "\n.p2align 4\n_{name}:");
+        // An adapter can refer to any system function, including ones absent
+        // from the bundled runtime's symbol table. Keep the short label local
+        // for exact same-object calls and callbacks. The external alias shares
+        // its address. Library-only units retain their original native ABI.
+        if darwin_app && name != "main" && !name.contains('.') && !name.starts_with("vx_") {
+            line!(self, "\n.globl _vx_user.{name}");
+            line!(self, "\n.p2align 4\n_vx_user.{name}:\n_{name}:");
+        } else {
+            line!(self, "\n.globl _{name}");
+            line!(self, "\n.p2align 4\n_{name}:");
+        }
         self.frame.prologue(self.out);
         let mut refs = vec![0; f.regs];
         for op in &f.code {
@@ -491,6 +500,7 @@ fn generate_for(functions: &[Function], target: Target, locate: &mut Locate) -> 
 
 fn generate_with_branches(functions: &[Function], target: Target, long_branches: bool, locate: &mut Locate) -> Result<String, String> {
     let bare = target == Target::Freestanding;
+    let darwin_app = target == Target::Darwin && functions.iter().any(|f| f.name == "main");
     let instructions = functions.iter().map(|f| f.code.len()).sum::<usize>();
     let mut out = String::with_capacity(instructions.saturating_mul(48).min(1 << 24));
     out.push_str(".text\n");
@@ -507,7 +517,7 @@ fn generate_with_branches(functions: &[Function], target: Target, long_branches:
             data: &mut data,
             faults: &mut faults,
         }
-        .function(f, true);
+        .function(f, darwin_app);
         ends.push(out.len());
     }
     // Each line emits at most one word, except .p2align 4 before each

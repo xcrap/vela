@@ -140,6 +140,7 @@
 clang -Ipackages/vela/src .build/adapter.s examples/native/decode.c -o .build/adapter
 .build/adapter</code></pre></div>
 <h2 id="arm64-calling-convention"><a href="#arm64-calling-convention">ARM64 calling convention</a></h2>
+<p>On macOS, when a Vela file defines <code>main</code>, the compiler exports other top-level functions under <code>vx_user.</code>. A function named <code>pipe</code> therefore leaves the native <code>pipe()</code> available to adapters. A native caller previously calling the Vela helper by its bare name must use the Mach-O symbol <code>_vx_user.pipe</code> or link a library unit without <code>main</code>. The app entry point remains <code>_main</code>. Module-qualified functions and explicit adapters keep their names.</p>
 <p>The declaration <code>extern fn decode</code> requires the C symbol <code>vx_ext_decode</code>, including when imported through a module. Use C linkage for C++. Each external symbol must be unique. The first eight argument words use registers <code>x0</code> through <code>x7</code>. Remaining words occupy consecutive eight-byte slots beginning at the caller’s 16-byte-aligned stack pointer. The compiler accepts up to 2,048 words subject to the frame size limit.</p>
 <ul>
 <li><code>u64</code> and <code>i64</code> use one word each. Use <code>floatBits</code> and <code>fromBits</code> to exchange the exact bits of a floating-point number as an unsigned word.</li>

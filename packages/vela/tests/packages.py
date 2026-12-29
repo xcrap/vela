@@ -81,6 +81,46 @@ fn main() {
         self.run_cmd("/usr/bin/clang", "example.s", "-Wl,-dead_strip", "-o", exe)
         self.assertEqual(self.run_cmd(exe).stdout, expected)
 
+    @unittest.skipUnless(sys.platform == "darwin", "Mach-O native linkage")
+    def test_application_names_do_not_replace_native_functions(self):
+        # Web uses the assembly path and calls pipe() in its native listener.
+        # Also collide with an unrelated adapter function unknown to the compiler.
+        (self.base / "main.vel").write_text("""
+extern fn probe() -> u64
+fn pipe(n: u64) -> u64 { return n | 1 }
+fn custom(n: u64) -> u64 { return n + 4 }
+fn apply(f: fn(u64) -> u64, n: u64) -> u64 { return f(n) }
+fn main() {
+    print(apply(pipe, 6))
+    print(custom(8))
+    print(probe())
+}
+""")
+        (self.base / "probe.c").write_text("""
+#include <stdint.h>
+#include <unistd.h>
+uint64_t custom(uint64_t n) { return n + 10; }
+uint64_t vx_ext_probe(void) {
+    int pair[2];
+    if (pipe(pair) != 0) return 0;
+    close(pair[0]);
+    close(pair[1]);
+    return custom(9);
+}
+""")
+        (self.base / "vela.link").write_text("input probe.c\n")
+        self.run_cmd(VELA, "asm", "main.vel", "-o", "main.s")
+        self.run_cmd("/usr/bin/clang", "main.s", "probe.c", "-o", "app")
+        self.assertEqual(self.run_cmd("./app").stdout, "7\n12\n19\n")
+        self.assertEqual(self.run_cmd(VELA, "run", "main.vel", "--native", "vela.link").stdout,
+                         "7\n12\n19\n")
+        symbols = self.run_cmd("/usr/bin/nm", "-gU", "app").stdout
+        self.assertIn(" _vx_user.pipe\n", symbols)
+        self.assertNotIn(" _pipe\n", symbols)
+        # Library-only units deliberately export their ordinary entry points.
+        (self.base / "lib.vel").write_text("fn custom(n: u64) -> u64 { return n + 4 }")
+        self.assertIn(".globl _custom\n", self.run_cmd(VELA, "asm", "lib.vel").stdout)
+
     def test_native_http_dependencies(self):
         for db in (False, True):
             for client in (False, True):
