@@ -141,6 +141,28 @@ static inline int vx_decimal_block(uint64_t bytes) {
 vx_unsigned vx_scan_unsigned(const uint8_t *p, size_t n, size_t start, size_t end) {
     const vx_unsigned invalid = {0, 0};
     if (start >= end || end > n) return invalid;
+#if defined(__linux__) && defined(__x86_64__) && defined(__AVX512VBMI2__) && defined(__AVX512VL__) && defined(__AVX512BW__)
+    if (end - start <= 19) {
+        // Expand reads exactly the selected byte count, even at a page
+        // boundary. Right-align with ASCII zeroes so every lane is checked.
+        __mmask32 mask = UINT32_MAX << (32 - (end - start));
+        __m256i zero = _mm256_set1_epi8('0');
+        __m256i ascii = _mm256_mask_expandloadu_epi8(zero, mask, p + start);
+        __m256i digits = _mm256_sub_epi8(ascii, zero);
+        if (_mm256_cmpgt_epu8_mask(digits, _mm256_set1_epi8(9))) return invalid;
+        // Reduce pairs, then groups of four (at most 9999, fitting i16).
+        // Nineteen digits fit u64 and occupy the last three eight-digit groups.
+        __m256i pairs = _mm256_maddubs_epi16(digits, _mm256_set1_epi16((1 << 8) | 10));
+        __m256i groups = _mm256_madd_epi16(pairs, _mm256_set1_epi32((1 << 16) | 100));
+        __m128i four = _mm_packus_epi32(_mm256_castsi256_si128(groups),
+                                        _mm256_extracti128_si256(groups, 1));
+        __m128i eight = _mm_madd_epi16(four, _mm_set1_epi32((1 << 16) | 10000));
+        uint64_t head = _mm_extract_epi32(eight, 1);
+        uint64_t middle = _mm_extract_epi32(eight, 2);
+        uint64_t low = _mm_extract_epi32(eight, 3);
+        return (vx_unsigned){head * UINT64_C(10000000000000000) + middle * 100000000 + low, 1};
+    }
+#else
     // With 20 readable bytes, right-align up to 19 digits into three
     // independent groups. A table index outside 0..15 selects zero. Each
     // group is fully validated after subtracting ASCII zero, so bytes
@@ -163,6 +185,7 @@ vx_unsigned vx_scan_unsigned(const uint8_t *p, size_t n, size_t start, size_t en
         uint64_t prefix = vx_eight_digits(a) * 100000000 + vx_eight_digits(b);
         return (vx_unsigned){prefix * 10000 + vx_eight_digits((uint64_t)four << 32), 1};
     }
+#endif
     while (end - start > 20 && p[start] == '0') ++start;
     if (end - start > 20) return invalid;
     uint64_t v = 0;

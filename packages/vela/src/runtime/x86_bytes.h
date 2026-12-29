@@ -1,4 +1,4 @@
-// Linux x86-64 byte reductions and hex decoding. Both consume complete
+// Linux x86-64 byte reductions and hex codecs. They consume complete
 // words with unaligned loads, leaving tails to the common runtime paths.
 #ifndef VX_X86_BYTES_H
 #define VX_X86_BYTES_H
@@ -50,6 +50,35 @@ static inline vx_byte_block vx_hex_table(__m128i tile) {
     return tile;
 #endif
 }
+
+#if defined(__AVX2__)
+static inline size_t vx_hex_encode_blocks(const uint8_t *src, uint8_t *out, size_t n,
+                                         const uint8_t *alphabet) {
+    enum { W = sizeof(vx_byte_block) };
+    __m128i tile;
+    memcpy(&tile, alphabet, sizeof tile);
+    vx_byte_block table = vx_hex_table(tile);
+    vx_byte_block mask = VX_BYTES(set1_epi8)(15);
+    size_t i = 0;
+    for (; n - i >= W; i += W) {
+        vx_byte_block bytes = vx_byte_load(src + i);
+        // Unpack operates within 128-bit lanes. Interleave 8-byte chunks
+        // from the two input halves so each store has consecutive digits.
+#if defined(__AVX512BW__)
+        bytes = _mm512_permutexvar_epi64(_mm512_setr_epi64(0,4,1,5,2,6,3,7), bytes);
+#else
+        bytes = _mm256_permute4x64_epi64(bytes, _MM_SHUFFLE(3,1,2,0));
+#endif
+        vx_byte_block hi = VX_BYTES(shuffle_epi8)(table, VX_BYTES(srli_epi16)(bytes, 4) & mask);
+        vx_byte_block lo = VX_BYTES(shuffle_epi8)(table, bytes & mask);
+        vx_byte_block first = VX_BYTES(unpacklo_epi8)(hi, lo);
+        vx_byte_block second = VX_BYTES(unpackhi_epi8)(hi, lo);
+        memcpy(out + 2*i, &first, W);
+        memcpy(out + 2*i + W, &second, W);
+    }
+    return i;
+}
+#endif
 
 static inline vx_byte_block vx_hex_pairs(const uint8_t *src, vx_byte_block *bad) {
     // Use the high nibble to map '0'..'9' to 0..9 and both letter

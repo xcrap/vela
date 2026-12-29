@@ -4,6 +4,7 @@
 #include "../src/core.c"
 #include <assert.h>
 #include <inttypes.h>
+#include <sys/mman.h>
 
 static void check_decimal_slot(uint64_t word) {
     char reference[32];
@@ -97,7 +98,34 @@ static void check_text(void) {
     assert(vx_host_osCellGet(262143) == UINT64_MAX && !vx_host_osCellGet(262144));
 }
 
+static void check_word_sums(void) {
+    // Vary the starting alignment, the number of full blocks and every
+    // tail. With no padding, even a one-byte over-read faults.
+    size_t page = sysconf(_SC_PAGESIZE);
+    uint8_t *buf = mmap(NULL, page*3, PROT_NONE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0);
+    assert(buf != MAP_FAILED);
+    uint8_t *start = buf + page;
+    assert(!mprotect(start, page, PROT_READ|PROT_WRITE));
+    for (size_t i = 0; i < page; ++i) start[i] = (uint8_t)(i*127 + i/7);
+    assert(vx_sum_words(NULL, 0, UINT64_MAX) == UINT64_MAX);
+    for (size_t gap = 0; gap < 64; ++gap) {
+        const uint8_t *end = start + page - gap;
+        uint64_t seed = UINT64_MAX - gap, expected = seed;
+        for (size_t n = 0; n <= (page - gap) / 8; ++n) {
+            const uint8_t *p = end - 8*n;
+            if (n) {
+                uint64_t word;
+                memcpy(&word, p, 8);
+                expected += word;
+            }
+            assert(vx_sum_words(p, n, seed) == expected);
+        }
+    }
+    assert(!munmap(buf, page*3));
+}
+
 static void check_reductions(void) {
+    check_word_sums();
     uint8_t bytes[1 + 8 * 129];
     uint64_t total = UINT64_MAX, bits = UINT64_MAX;
     for (size_t n = 0; n <= 129; ++n) {

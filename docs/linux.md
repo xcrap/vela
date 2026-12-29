@@ -51,7 +51,9 @@ The backend can keep floating-point temporaries in floating-point registers unti
 
 The x86-64 backend uses byte and word adds when a single-use sum immediately wraps at 8 or 16 bits. A parity test can also reuse the carry from a one-bit right shift when the even branch needs that same shift. Shared intermediates and other masks retain the original arithmetic.
 
-Both native backends recognize multiplication by a positive power of two followed by addition. On x86-64 with FMA, a runtime exponent check allows a fused instruction only when the multiplication is exact and the input and product are normal. A shared product, a scale outside this rule or an exceptional exponent retains the two original operations.
+Both native backends recognize multiplication by a positive power of two followed by addition. A runtime exponent check normally limits fusion to exact products with normal inputs and outputs. The x86-64 backend can instead check the original integer in an expression such as `(f64(sample) - level) * 0.125 + level`. A nonzero converted integer has no distinct binary64 neighbor closer than 2⁻⁵³. Scaling the difference by a binary power between 2⁻⁹⁶⁹ and ½ therefore preserves every finite product exactly. Zero samples take the separate operations to preserve subnormal rounding. Shared products also keep both operations.
+
+On x86-64, word sums use independent vector accumulators when AVX2 or AVX-512 is available. Hex encoding processes complete 32- or 64-byte blocks before the tail. CPUs with AVX-512 VBMI2, VL and BW can validate and parse up to 19 decimal digits in packed groups. Longer inputs retain the overflow checks and leading-zero rules of the portable parser.
 
 On x86-64 with AVX-512 VPOPCNTDQ, bitset reductions count bits in eight words at a time after a pairwise AND, OR or XOR. Unaligned loads read complete groups only. A scalar tail handles fewer than eight words. Other machines keep the earlier vector implementation.
 

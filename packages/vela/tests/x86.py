@@ -162,10 +162,22 @@ fn copied(x: f64, n: u64) -> u64 {
         self.run_cmd("cc", "-O3", "-march=native", "-fno-strict-aliasing", source, "-o", "json_bounds")
         self.run_cmd("./json_bounds")
 
+    def runtime_targets(self):
+        macros = self.run_cmd("cc", "-march=native", "-dM", "-E", "-x", "c", "/dev/null").stdout
+        targets = [("-march=native",)]
+        if "__AVX512F__" in macros:
+            targets.append(("-march=native", "-mno-avx512f"))
+        if "__AVX2__" in macros:
+            targets.append(("-march=x86-64",))
+        return macros, targets
+
     def test_hex_and_byte_sum(self):
         source = Path(__file__).with_name("x86_hex.c")
-        self.run_cmd("cc", "-O3", "-march=native", "-fno-strict-aliasing", source, "-o", "hex")
-        self.run_cmd("./hex")
+        _, targets = self.runtime_targets()
+        for flags in targets:
+            with self.subTest(flags=flags):
+                self.run_cmd("cc", "-O3", *flags, "-fno-strict-aliasing", source, "-o", "hex")
+                self.run_cmd("./hex")
 
     def test_byte_scans(self):
         source = Path(__file__).with_name("byte_scans.c")
@@ -174,8 +186,16 @@ fn copied(x: f64, n: u64) -> u64 {
 
     def test_hosted_runtime(self):
         source = Path(__file__).with_name("x86_runtime.c")
-        self.run_cmd("cc", "-O3", "-march=native", "-fno-strict-aliasing", source, "-o", "runtime")
-        self.run_cmd("./runtime")
+        macros, targets = self.runtime_targets()
+        for flags in targets:
+            with self.subTest(flags=flags):
+                self.run_cmd("cc", "-O3", *flags, "-fno-strict-aliasing", "-S", source, "-o", "runtime.s")
+                self.run_cmd("cc", "runtime.s", "-o", "runtime")
+                self.run_cmd("./runtime")
+                if flags == ("-march=native",) and "__AVX512F__" in macros:
+                    assembly = (self.base / "runtime.s").read_text()
+                    body = assembly.split("vx_sum_words:", 1)[1].split(".size", 1)[0]
+                    self.assertRegex(body, r"\bvpaddq\b.*%zmm")
 
 
 def load_tests(loader, tests, pattern):

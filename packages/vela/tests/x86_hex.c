@@ -1,4 +1,4 @@
-// Scalar oracles for the hosted hex decoder and read-only byte reduction.
+// Scalar oracles for the hosted hex, decimal and read-only byte operations.
 #define _GNU_SOURCE
 #include "../src/vela.h"
 #include <assert.h>
@@ -132,6 +132,52 @@ static void guard(uint8_t *end, uint8_t *limit) {
     }
 }
 
+static void encode(uint8_t *end) {
+    const char digits[] = "0123456789abcdef";
+    for (size_t n = 0; n <= 511; ++n) {
+        uint8_t *p = end - n;
+        for (size_t j = 0; j < n; ++j) p[j] = (uint8_t)(j*131 + n);
+        const char *s = vx_hex_encode(p, n);
+        for (size_t j = 0; j < n; ++j) {
+            assert(s[2*j] == digits[p[j] >> 4]);
+            assert(s[2*j+1] == digits[p[j] & 15]);
+        }
+        free((void *)s);
+    }
+}
+
+static void decimals(uint8_t *end) {
+    assert(!vx_scan_unsigned(NULL, 0, 0, 0).ok);
+    // Each span ends at a guard page or is surrounded by invalid bytes.
+    // Probe every byte in each digit position and every group boundary.
+    for (size_t n = 1; n <= 19; ++n) {
+        for (unsigned padding = 0; padding <= 32; padding += 32) {
+            uint8_t *p = end - padding - n;
+            memset(p - 1, 0xff, 1 + n + padding);
+            for (size_t i = 0; i < n; ++i) p[i] = '0' + (i*7 + n) % 10;
+            for (size_t pos = 0; pos < n; ++pos) {
+                uint8_t old = p[pos];
+                for (int c = 0; c <= 255; ++c) {
+                    p[pos] = c;
+                    int valid = '0' <= c && c <= '9';
+                    uint64_t expected = 0;
+                    if (valid) for (size_t j = 0; j < n; ++j)
+                        expected = 10*expected + (p[j] - '0');
+                    vx_unsigned got = vx_scan_unsigned(p - 1, 1 + n + padding, 1, 1 + n);
+                    assert(got.ok == (unsigned)valid && got.value == expected);
+                }
+                p[pos] = old;
+            }
+        }
+    }
+    memcpy(end - 21, "018446744073709551615", 21);
+    vx_unsigned max = vx_scan_unsigned(end - 21, 21, 0, 21);
+    assert(max.ok && max.value == UINT64_MAX);
+    end[-1] = '6';
+    assert(!vx_scan_unsigned(end - 21, 21, 1, 21).ok);
+    assert(!vx_scan_unsigned(end - 21, 21, 0, 22).ok);
+}
+
 static void sums(uint8_t *end) {
     assert(vx_sum_bytes(NULL, 0, 19) == 19);
     for (size_t n = 0; n <= 16641; n += n < 257 ? 1 : 61) {
@@ -158,6 +204,8 @@ int main(void) {
     exhaustive();
     alias();
     guard(end, end + span);
+    encode(end);
+    decimals(end);
     sums(end);
     assert(!munmap(buf, 2*span));
 }
