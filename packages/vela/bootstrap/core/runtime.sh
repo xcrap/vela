@@ -6,4 +6,4 @@ case "$0" in */*) here=${0%/*} ;; *) here=. ;; esac
 cat "$here/hosted.s" "$here/kernel.s" "$here/arena.s" "$here/collections.s" "$here/io.s" \
     "$here/values.s" "$here/checks.s" "$here/files.s"
 sh "$here/linux.sh"
-cat "$here/services.s" "$here/reactor.s" "$here/jobs.s"
+cat "$here/services.s" "$here/reactor.s" "$here/jobs.s" "$here/pool.s"

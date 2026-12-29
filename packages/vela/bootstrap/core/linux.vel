@@ -32,6 +32,8 @@ fn jobAdapter(p: u64[], at: u64, result: u64) -> bool {
 // Keep this list closed. A user function cannot become a kernel adapter
 // simply by spelling its unqualified name like a Linux operation.
 fn linuxExtern(name: string, p: u64[], at: u64) -> bool {
+    if name == "linuxsys_poolTrim" { return signature(p, at, 0, "11") }
+    if name == "linuxsys_poolTake" || name == "linuxsys_poolStore" { return signature(p, at, 1, "618") }
     if name == "linuxsys_jobInstall" { return jobAdapter(p, at, 16777218) }
     if name == "linuxsys_jobInstallWord" { return jobAdapter(p, at, 16777217) }
     if name == "linuxsys_jobInput" { return signature(p, at, 2, "61") }

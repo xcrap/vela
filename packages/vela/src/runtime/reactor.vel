@@ -3,7 +3,7 @@
 // Each stable 16-word slot stores queue links, key, interest, deadline,
 // capacity and a one-use read hint. The adapter owns the socket snapshot
 // and references in words 8..15. Slot zero is the null link.
-// Header words 5..6 count running jobs and their limit. Slot word 7
+// Header words 5..7 hold running jobs, limit and pool mode. Slot word 7
 // distinguishes ordinary tasks (0), text jobs (1) and word jobs (2).
 import jobs
 import net
@@ -90,9 +90,9 @@ fn reactorStart(mut q: u64[]) {
     for i in 0..q[1] {
         if jobs.jobRunning(q) >= q[6] { break }
         if q[at + 3] == 9 && q[at + 4] > net.now() {
-            if sockets.workerCount() >= 16 { break }
             interest = reactorInvoke(mut q, at, 9)
             q[at + 3] = interest
+            if interest == 9 { break }
         }
         at = q[at]
     }
@@ -231,7 +231,9 @@ fn reactorStep(mut q: u64[], deadline: u64) -> Result<u64> {
                 // progress and other ready registrations still get a turn.
                 if (fds[i * 8 + 6] & 32) != 0 { return reactorRun(mut q, at, net.failed()) }
                 ready = reactorInvoke(mut q, at, interest)
-                if ready == net.exited() {
+                if ready == net.failed() || ready == 10 { return reactorRun(mut q, at, ready) }
+                if ready == net.readable() || ready == net.writable() { q[at + 3] = ready }
+                else if ready == net.exited() {
                     q[at + 3] = ready
                     ended = reactorWait(q[at + 9])
                     if ended != 0 { return reactorRun(mut q, at, ended) }

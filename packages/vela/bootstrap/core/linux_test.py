@@ -39,7 +39,7 @@ class Boundary(unittest.TestCase):
             ["/bin/sh", HERE / "linux.sh"], cwd=cls.work, env=cls.env)
         cls.kernel = cls.work / "kernel.s"
         common = ("program.s", "kernel.s", "collections.s", "io.s", "checks.s", "values.s", "files.s")
-        cls.adapters += b"".join((HERE / f).read_bytes() for f in ("services.s", "reactor.s", "jobs.s"))
+        cls.adapters += b"".join((HERE / f).read_bytes() for f in ("services.s", "reactor.s", "jobs.s", "pool.s"))
         cls.kernel.write_bytes(b"".join((HERE / f).read_bytes() for f in common) + cls.adapters)
 
     def invoke(self, exe, *args, status=0):
@@ -90,7 +90,7 @@ class Linux(Boundary):
                 checks.append(f'check("linuxsys_{name}", {tag}, "{types}")')
         # The bundle supplies the callback bridge after parsing modules.
         names.update(("reactorInstall", "jobInstall", "jobInstallWord"))
-        public = r"^vc_((?:os|directory|monotonic|socket|worker|reactor|job)[A-Z]\w+):"
+        public = r"^vc_((?:os|directory|monotonic|socket|worker|reactor|job|pool)[A-Z]\w+):"
         self.assertCountEqual(names, re.findall(public, self.adapters.decode(), re.M))
         for suffix, result in [("", 16777218), ("Word", 16777217)]:
             name = f"linuxsys_jobInstall{suffix}"

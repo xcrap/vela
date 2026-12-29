@@ -155,6 +155,10 @@ vc_socketThreshold:
     .skip 8
 .Sworker:
     .skip 8
+// Entries are (reactor ID, provider address, registered Socket). These
+// never reference the tracing heap. A zero ID marks an unused entry.
+.Sidle:
+    .skip 384
 .text
 vc_socket_new:
     adrp x9, .Sowners
@@ -237,13 +241,42 @@ vc_workerCount:
     ldr x9, [x9, :lo12:.Sowners]
     mov x0, #0
 .Scount:
-    cbz x9, .Sdone
+    cbz x9, .Sadmit
     ldr w10, [x9, #36]
     cbz w10, .Snext
     add x0, x0, #1
 .Snext:
     ldr x9, [x9, #48]
     b .Scount
+
+// workerCount is the private admission query before creating a new
+// process. Reclaim one idle worker only when all 16 slots are occupied.
+.Sadmit:
+    cmp x0, #16
+    b.lo .Sdone
+    adrp x9, .Sidle
+    add x9, x9, :lo12:.Sidle
+    mov x10, #16
+.Sroom:
+    ldr x11, [x9]
+    cbnz x11, .Sevict
+    add x9, x9, #24
+    subs x10, x10, #1
+    b.ne .Sroom
+    ret
+.Sevict:
+    stp x0, x30, [sp, #-16]!
+    mov x0, x9
+    bl .Sdrop_idle
+    ldp x0, x30, [sp], #16
+    sub x0, x0, #1
+    ret
+.Sdrop_idle:
+    ldr x9, [x0, #16]
+    stp xzr, xzr, [x0]
+    str xzr, [x0, #16]
+    mov x0, x9
+    b vc_socket_drop
 
 // A child retains only its handler's Socket. Check membership before
 // inspecting links outside the 40-byte loan.
@@ -280,6 +313,13 @@ vc_workerTake:
     b .Sclose
 .Sretain:
     stp x11, xzr, [x10, #40]
+    adrp x9, .Sidle
+    add x9, x9, :lo12:.Sidle
+    mov x10, #16
+.Sforget:
+    str xzr, [x9], #24
+    subs x10, x10, #1
+    b.ne .Sforget
     mov x0, #1
     adrp x9, .Sworker
     str x0, [x9, :lo12:.Sworker]

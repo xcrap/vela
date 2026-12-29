@@ -265,6 +265,46 @@ fn main() {
                                  text=True, capture_output=True, timeout=30)
             self.assertNotEqual(run.returncode, 0, invalid)
 
+    def test_pool_ownership(self):
+        source = self.base / "pool.vel"
+        source.write_text("""
+import net
+import http
+fn identify(s: string) -> Result<u64> {
+    if s != "São" { fail("lost input") }
+    return success(net.workerId())
+}
+fn finish(mut q: Reactor, key: u64, reply: Result<u64>) {
+    if !reply.ok || reply.value == 0 || net.running(q) != 0 { fail("bad worker") }
+    print(reply.value)
+}
+fn submit(mut q: Reactor) -> Result<u64> {
+    end = net.now() + 5000
+    net.submitWord(mut q, 1, "São", end, identify, finish)?
+    return net.step(mut q, end)
+}
+fn main() {
+    first = net.reactor()
+    second = net.reactor()
+    net.pool(mut first, 1)?
+    net.pool(mut second, 1)?
+    submit(mut first)?
+    submit(mut second)?
+    submit(mut first)?
+    net.pool(mut first, 0)?
+    submit(mut first)?
+    submit(mut second)?
+}
+""")
+        program = self.base / "pool"
+        subprocess.run([VELA, "build", source, "--no-foreign", "-o", program], check=True, timeout=120)
+        audit(self, program)
+        run = subprocess.run([*self.runner, program], text=True, capture_output=True, timeout=10)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        one, two, again, single, other = run.stdout.splitlines()
+        self.assertEqual((one, two), (again, other))
+        self.assertEqual(len({one, two, single}), 3)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

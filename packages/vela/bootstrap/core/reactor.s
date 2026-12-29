@@ -63,6 +63,13 @@ vc_reactorInstall:
     b.hi vc_trap
     bl .Rallocate
     ldr x2, [sp, #16]
+    bl .Rtransfer
+    mov x9, x19
+    ldp x19, x30, [sp], #32
+    b .Rsnapshot
+
+// Move just the Socket value, keeping both private list links intact.
+.Rtransfer:
     ldp x10, x11, [x2]
     ldp x12, x13, [x2, #16]
     ldr x14, [x2, #32]
@@ -72,9 +79,7 @@ vc_reactorInstall:
     stp xzr, xzr, [x2]
     stp xzr, xzr, [x2, #16]
     str xzr, [x2, #32]
-    mov x9, x19
-    ldp x19, x30, [sp], #32
-    b .Rsnapshot
+    ret
 
 .Rallocate:
     stp x29, x30, [sp, #-16]!
@@ -155,6 +160,12 @@ vc_reactor_drop:
     stp x19, x20, [sp, #-32]!
     str x30, [sp, #16]
     add x19, x0, #64
+    ldr x9, [x0, #56]
+    cbz x9, .Rtasks
+    ldr x0, [x0]
+    mov x1, #0
+    bl vc_poolTrim
+.Rtasks:
     mov x20, #256
 .Rdrop:
     ldr x10, [x19, #80]
