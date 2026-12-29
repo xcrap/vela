@@ -69,6 +69,7 @@ mod data;
 mod faults;
 mod frames;
 mod guards;
+mod memory;
 pub use faults::{Locate, Origin};
 mod arithmetic;
 mod scaled_add;
@@ -221,12 +222,6 @@ impl Asm<'_> {
                 self.data(d, s);
                 self.write(r, d)
             }
-            Length(r, a) => {
-                let x = self.read(a, 0);
-                let d = self.dst(r);
-                line!(self, "    ldur x{d}, [x{x}, #-8]");
-                self.write(r, d)
-            }
             FunctionAddress(r, ref name) => {
                 let d = self.dst(r);
                 let symbol = crate::runtime::symbol(name);
@@ -333,82 +328,8 @@ impl Asm<'_> {
             }
             Push(ptr, value, stride) => self.vector_push(ptr, value, stride),
             Pop(r, ptr, stride, fault) => self.vector_pop(r, ptr, stride, fault),
-            Address(r, n) => {
-                let d = self.dst(r);
-                let offset = self.frame.base + n;
-                if offset <= 4095 {
-                    line!(self, "    add x{d}, sp, #{offset}")
-                } else {
-                    self.literal(0, offset as u64);
-                    line!(self, "    add x{d}, sp, x0")
-                }
-                self.write(r, d)
-            }
-            Load(r, base, i) | LoadWord(r, base, i) => {
-                let d = self.dst(r);
-                let x = self.read(base, 0);
-                if let (LoadWord(..), Imm(k @ 0..=4095)) = (inst, i) {
-                    if let Home::Fpu(fp) = self.frame.homes[r] {
-                        line!(self, "    ldr d{fp}, [x{x}, #{}]", k * 8);
-                    } else {
-                        line!(self, "    ldr x{d}, [x{x}, #{}]", k * 8);
-                        self.write(r, d);
-                    }
-                    return;
-                }
-                let y = self.read(i, 1);
-                if matches!(inst, LoadWord(..)) {
-                    if let Home::Fpu(fp) = self.frame.homes[r] {
-                        line!(self, "    ldr d{fp}, [x{x}, x{y}, lsl #3]");
-                        return;
-                    }
-                    line!(self, "    ldr x{d}, [x{x}, x{y}, lsl #3]");
-                } else {
-                    line!(self, "    ldrb w{d}, [x{x}, x{y}]");
-                }
-                self.write(r, d)
-            }
-            Store(base, i, v) | StoreWord(base, i, v) => {
-                let x = self.read(base, 0);
-                if let (StoreWord(..), Imm(k @ 0..=4095)) = (inst, i) {
-                    if let Reg(r) = v {
-                        if let Home::Fpu(fp) = self.frame.homes[r] {
-                            line!(self, "    str d{fp}, [x{x}, #{}]", k * 8);
-                            return;
-                        }
-                    }
-                    let z = self.read(v, 2);
-                    line!(self, "    str x{z}, [x{x}, #{}]", k * 8);
-                    return;
-                }
-                let y = self.read(i, 1);
-                if let StoreWord(_, _, Reg(r)) = *inst {
-                    if let Home::Fpu(fp) = self.frame.homes[r] {
-                        line!(self, "    str d{fp}, [x{x}, x{y}, lsl #3]");
-                        return;
-                    }
-                }
-                let z = self.read(v, 2);
-                if matches!(inst, StoreWord(..)) {
-                    line!(self, "    str x{z}, [x{x}, x{y}, lsl #3]")
-                } else {
-                    line!(self, "    strb w{z}, [x{x}, x{y}]")
-                }
-            }
-            Zero(base, n) if n <= 64 && n % 8 == 0 => {
-                let x = self.read(base, 0);
-                for i in 0..n / 16 {
-                    line!(self, "    stp xzr, xzr, [x{x}, #{}]", i * 16);
-                }
-                if n % 16 != 0 {
-                    line!(self, "    str xzr, [x{x}, #{}]", n - 8);
-                }
-            }
-            Zero(base, n) => {
-                self.mov(0, base);
-                self.literal(1, n as u64);
-                line!(self, "    bl _bzero")
-            }
+            Length(..) | Address(..) | Load(..) | LoadWord(..) | Store(..) | StoreWord(..)
+            | Zero(..) => self.memory(inst),
             Call(dst, ref name, ref args) => {
                 self.arguments(args);
                 line!(self, "    bl _{}", self.target.symbol(name));

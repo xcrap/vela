@@ -30,6 +30,7 @@ import layout_cases
 import immediate_cases
 import namecheck_cases
 import literal_cases
+import memory_cases
 import names_cases
 import number_cases
 import ownership_cases
@@ -133,6 +134,7 @@ def verify(seed, rebuilt=None, linked=None):
         frame_cases.check(folder, front / "frames.o", seed, rebuilt)
         alu_cases.check(folder, front / "alu.s")
         immediate_cases.check(folder, folder / "front/immediates.s")
+        memory_cases.check(folder, front / "memory.s")
         position_cases.check(folder, folder / "front/position.o", seed, rebuilt)
         inline_cases.check(folder, objects)
         integer_cases.check(folder, folder / "front/integers.s", seed, rebuilt)
