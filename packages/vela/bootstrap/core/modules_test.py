@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import struct
 import subprocess
 import unittest
 
@@ -10,6 +11,14 @@ import test as core_test
 
 BOOT = core_test.HERE.parent
 MASK = (1 << 64) - 1
+# Keep the independent translation units explicit. Having an import would
+# require the project loader, which is not part of this bootstrap subset.
+STANDALONE = (
+    "affine", "alu", "branches", "buffercheck", "callbackcheck", "data",
+    "driver", "frames", "immediates", "integers", "layout", "literals",
+    "liveness", "numbers", "ownership", "position", "quote", "registers",
+    "result_lower", "scanner", "schedule", "text_slots", "tree", "typecheck", "types",
+)
 # Byte offsets in these patterns are independent of Python's Unicode indexing.
 TRIVIA = re.compile(rb"(?:[ \t\r\n]+|//[^\r\n]*)*")
 TOKEN = re.compile(
@@ -63,6 +72,155 @@ class Modules(core_test.Core):
             args.append(path)
         return list(map(int, self.invoke(app, *args).splitlines()))
 
+    def test_standalone_modules(self):
+        for module in STANDALONE:
+            with self.subTest(module=module):
+                app = self.probe(module, 'fn main() { print("' + module + '") }\n')
+                self.assertEqual(self.invoke(app), (module + "\n").encode())
+
+    def test_immediates(self):
+        # Validate the emitted assembly byte for byte, including sparse
+        # halfwords, a destination with two digits, and the short buffer.
+        cases = [(0, 0), (9, 65535), (10, 65536), (30, MASK), (13, MASK - 65535),
+                 (17, 0x1234000000009abc), (28, 0xffffabcd12340001), (31, 1)]
+        calls = "".join(f"emit({reg}, {value})\n" for reg, value in cases)
+        app = self.probe("immediates", """
+fn emit(reg: u64, value: u64) {
+    buf = bytes(120)
+    count = vela_arm_literal(reg, value, mut buf)
+    print(count)
+    for i in 0..count { print(buf[i]) }
+}
+fn main() {
+""" + calls + """
+    short = bytes(119)
+    short[0] = 77
+    print(vela_arm_literal(2, 0, mut short))
+    print(short[0])
+}
+""")
+        expected = []
+        for reg, value in cases:
+            if reg > 30:
+                code = ""
+            elif value <= 65535:
+                code = f"    mov x{reg}, #{value}\n"
+            elif MASK - value <= 65535:
+                code = f"    movn x{reg}, #{MASK - value}\n"
+            else:
+                code = ""
+                for lane, piece in enumerate(struct.unpack("<4H", struct.pack("<Q", value))):
+                    if piece:
+                        op = "movk" if code else "movz"
+                        code += f"    {op} x{reg}, #{piece}, lsl #{16 * lane}\n"
+            expected.extend([len(code), *code.encode()])
+        self.assertEqual(self.numbers(app), expected + [0, 77])
+
+    def test_numeric_conversions(self):
+        def bits(value):
+            return struct.unpack("<Q", struct.pack("<d", value))[0]
+
+        # Integers at the first inexact binary64 significands distinguish
+        # round-to-nearest-even from truncation. FP conversion back to an
+        # integer truncates toward zero and clamps to the representable range.
+        cases = []
+        for value in (0, 1, (1 << 53) + 1, (1 << 53) + 3, 1 << 63, MASK - 1, MASK):
+            signed = value if value < 1 << 63 else value - (1 << 64)
+            cases.extend([("i", "u", value, "=", value), ("u", "i", value, "=", value),
+                          ("i", "f", value, "I", bits(signed)), ("u", "f", value, "U", bits(value))])
+        for number in (-1e30, -132.875, -0.0, 0.125, 3.75, 1e15, 1e30):
+            signed = min(max(int(number), -(1 << 63)), (1 << 63) - 1)
+            unsigned = min(max(int(number), 0), MASK)
+            cases.extend([("f", "i", bits(number), "i", signed & MASK),
+                          ("f", "u", bits(number), "u", unsigned),
+                          ("f", "f", bits(number), "=", bits(number))])
+        calls = "".join(f"convert('{src}', '{dst}', {value})\n" for src, dst, value, *_ in cases)
+        app = self.probe("numbers", """
+fn convert(src: u64, dst: u64, value: u64) {
+    plan = vela_number_cast(src, dst, value)
+    print(plan.action)
+    print(plan.operand)
+}
+fn main() {
+""" + calls + "}\n")
+        self.assertEqual(self.numbers(app), [n for *_, op, out in cases for n in (ord(op), out)])
+
+    def test_branch_selection(self):
+        # Each arm starts from a separate register map. Reassignment must
+        # affect following uses in that arm only. The opaque value is not a
+        # register, and a scratch destination above the live limit is omitted.
+        steps = [("C", 2, 1, 0), ("B", 2, 2, 3), ("B", 4, 2, MASK),
+                 ("C", 8, 4, 0), ("B", 1, 2, 1), ("C", 4, 1, 0)]
+        init = "".join(f"steps[{4*i+j}] = {value}\n"
+                       for i, (op, *args) in enumerate(steps)
+                       for j, value in enumerate([ord(op), *args]))
+        app = self.probe("branches", """
+fn main() {
+    steps = array(24)
+    plan = array(42)
+""" + init + """
+    count = vela_select_arms(steps, 4, 6, 9, mut plan)
+    print(count)
+    for i in 0..18 + 4 * count { print(plan[i]) }
+    print(vela_select_arms(steps, 7, 6, 9, mut plan))
+}
+""")
+        arms = [dict(), dict()]
+        fresh = 9
+        expected = []
+        for i, (op, dst, left, right) in enumerate(steps):
+            arm = arms[int(i >= 4)]
+            a, b = arm.get(left, left), arm.get(right, right)
+            if op == "C":
+                arm[dst] = a
+                expected.extend([a, 0, 0])
+            else:
+                arm[dst] = fresh
+                expected.extend([fresh, a, b])
+                fresh += 1
+        outputs = sorted(reg for reg in arms[0].keys() | arms[1].keys() if reg < 6)
+        for reg in outputs:
+            expected.extend([reg, fresh, arms[0].get(reg, reg), arms[1].get(reg, reg)])
+            fresh += 1
+        self.assertEqual(self.numbers(app), [len(outputs), *expected, MASK])
+
+    def test_text_slots(self):
+        # A local read and exactly one assignment permit stack storage.
+        # An escaping alias, unknown prefix or overflow keeps storage on heap.
+        app = self.probe("text_slots", """
+fn inspect(start: u64, kind: u64, prefix: u64, extra: u64) {
+    uses = array(4 + extra)
+    uses[0] = 0
+    uses[1] = 1
+    uses[2] = 2
+    uses[3] = 3
+    if extra != 0 { uses[4] = 2 }
+    facts = array(12)
+    facts[10] = prefix
+    sites = array(6)
+    sites[2] = 1
+    sites[3] = kind
+    sites[4] = 2
+    sites[5] = ~0
+    print(vela_text_slots(uses, mut facts, mut sites, start, 32))
+    print(sites[5])
+    print(facts[7])
+}
+fn main() {
+    inspect(3, 0, 0, 0)
+    inspect(3, 1, 0, 0)
+    inspect(3, 2, 6, 0)
+    inspect(3, 2, 0, 0)
+    inspect(3, 0, 0, 1)
+    inspect(16344, 0, 0, 0)
+    inspect(16345, 0, 0, 0)
+}
+""")
+        # Header 16, payload 20/32/25 and one NUL, aligned to eight bytes.
+        self.assertEqual(self.numbers(app), [45, 8, 1, 57, 8, 0, 50, 8, 1,
+                                             3, MASK, 0, 3, MASK, 0,
+                                             16381, 16344, 1, 16345, MASK, 0])
+
     def test_scanner(self):
         app = self.probe("scanner", READ_BYTES + """
     tokens = array(2 * data.len + 2)
@@ -74,7 +232,7 @@ class Modules(core_test.Core):
 """)
         samples = [b"", b"// comment\r\n\t", b"0..4 123.5e-2 // end\n_foo >= 0x8f",
                    b'"a\\"b" + \'\\n\' != 42', b"valid @ bad", b'"unterminated']
-        for name in ("scanner", "position", "registers", "typecheck", "driver", "alu"):
+        for name in STANDALONE:
             samples.append((BOOT / (name + ".vel")).read_bytes())
         samples.append((core_test.HERE / "compiler.vel").read_bytes())
         for data in samples:

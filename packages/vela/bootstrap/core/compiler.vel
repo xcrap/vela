@@ -9,7 +9,9 @@
 // 6 marks a read-only word array parameter, 7 is i64, 8 and 9 are
 // writable and read-only byte buffers. Record kinds are offsets into
 // the record table at 3584. Slots from 4096 track active buffer loans.
-// The 128 loop index flags start at 4224.
+// The 128 loop index flags start at 4224, iteration counts at 4352.
+// Slots 12 and 13 are the innermost loop's break and continue labels.
+// Kind 10 holds an f64 bit pattern for conversion operations only.
 fn reject(p: u64[], why: string) {
     fail("bootstrap byte " + text(p[0]) + " " + why)
 }
@@ -41,7 +43,12 @@ fn tokenEnd(s: string, a: u64) -> u64 {
     }
     if first == 34 {
         while i < s.len && s[i] != 34 {
-            if s[i] < 32 || s[i] == 92 { fail("expected a plain string literal") }
+            if s[i] < 32 { fail("unexpected control byte") }
+            if s[i] == 92 {
+                i = i + 1
+                if i == s.len { fail("unterminated escape") }
+                escapeByte(s[i])
+            }
             i = i + 1
         }
         if i >= s.len { fail("unterminated string") }
@@ -102,6 +109,7 @@ fn kind(s: string, mut p: u64[]) -> u64 {
     if take(s, mut p, "string") { return 2 }
     if take(s, mut p, "bool") { return 3 }
     if take(s, mut p, "i64") { return 7 }
+    if take(s, mut p, "f64") { return 10 }
     if take(s, mut p, "u8") {
         need(s, mut p, "[")
         need(s, mut p, "]")
@@ -161,9 +169,7 @@ fn store(p: u64[], at: u64) {
 fn save() { print("str x0, [sp, #-16]!") }
 fn restore(index: u64) { print("ldr x" + text(index) + ", [sp], #16") }
 
-fn byteLiteral(value: string) -> u64 {
-    if value.len == 3 { return value[1] }
-    c = value[2]
+fn escapeByte(c: u64) -> u64 {
     if c == 110 { return 10 }
     if c == 116 { return 9 }
     if c == 114 { return 13 }
@@ -173,7 +179,10 @@ fn byteLiteral(value: string) -> u64 {
 }
 
 fn integer(value: string) -> u64 {
-    if value[0] == 39 { return byteLiteral(value) }
+    if value[0] == 39 {
+        if value.len == 3 { return value[1] }
+        return escapeByte(value[2])
+    }
     i = 0
     n = 0
     base = 10
@@ -208,9 +217,28 @@ fn literal(value: string) {
 fn stringLiteral(value: string, symbol: string) {
     print(".section .rodata")
     print(".p2align 3")
-    print(".quad " + text(value.len - 2))
+    i = 1
+    n = 0
+    while i < value.len - 1 {
+        if value[i] == 92 { i = i + 1 }
+        i = i + 1
+        n = n + 1
+    }
+    print(".quad " + text(n))
     print(symbol + ":")
-    print(".ascii " + value)
+    if n == value.len - 2 { print(".ascii " + value) }
+    else {
+        i = 1
+        while i < value.len - 1 {
+            c = value[i]
+            if c == 92 {
+                i = i + 1
+                c = escapeByte(value[i])
+            }
+            print(".byte " + text(c))
+            i = i + 1
+        }
+    }
     print(".text")
     print("adrp x0, " + symbol)
     print("add x0, x0, :lo12:" + symbol)
@@ -246,8 +274,28 @@ fn builtin(s: string, mut p: u64[], callee: string) -> u64 {
         return 5
     }
     need(s, mut p, ")")
+    if callee == "fromBits" {
+        verify(p, t, 1)
+        return 10
+    }
+    if callee == "floatBits" {
+        verify(p, t, 10)
+        return 1
+    }
+    if callee == "f64" {
+        if t == 10 { return t }
+        if t == 1 { print("ucvtf d0, x0") }
+        else if t == 7 { print("scvtf d0, x0") }
+        else { reject(p, "expected number") }
+        print("fmov x0, d0")
+        return 10
+    }
     if callee == "u64" || callee == "i64" {
-        if t != 1 && t != 7 { reject(p, "expected integer") }
+        if t == 10 {
+            print("fmov d0, x0")
+            if callee == "u64" { print("fcvtzu x0, d0") }
+            else { print("fcvtzs x0, d0") }
+        } else if t != 1 && t != 7 { reject(p, "expected number") }
         if callee == "i64" { return 7 }
         return 1
     }
@@ -305,7 +353,7 @@ fn isArray(t: u64) -> bool { return t == 4 || t == 8 }
 fn writable(p: u64[], at: u64) -> bool {
     if at == 0 || !isArray(p[at + 1]) { return false }
     slot = p[at + 2] / 8
-    return slot >= p[6] || (p[9] & (1 << slot)) != 0
+    return p[4352 + slot] == 0 && (slot >= p[6] || (p[9] & (1 << slot)) != 0)
 }
 
 // Array arguments must name their owner. Keep its slot borrowed across
@@ -553,7 +601,11 @@ fn flow(s: string, mut p: u64[], loop: bool) {
     p[10] = p[10] + 1
     if p[10] > 64 { reject(p, "control flow nesting limit") }
     head = label(mut p)
+    previousEnd = p[12]
+    previousNext = p[13]
+    if loop { p[13] = p[2] }
     tail = label(mut p)
+    if loop { p[12] = p[2] }
     print(head + ":")
     t = expr(s, mut p, 1)
     verify(p, t, 3)
@@ -568,6 +620,8 @@ fn flow(s: string, mut p: u64[], loop: bool) {
         else { block(s, mut p) }
         print(done + ":")
     } else { print(tail + ":") }
+    p[12] = previousEnd
+    p[13] = previousNext
     p[10] = p[10] - 1
 }
 
@@ -616,35 +670,87 @@ fn counted(s: string, mut p: u64[]) {
     key = name(s, mut p)
     if local(s, p, key) != 0 { reject(p, "loop variable already bound") }
     need(s, mut p, "in")
-    first = expr(s, mut p, 1)
-    verify(p, first, 1)
-    save()
+    // A named sequence is evaluated once. An argument like data[i]..end
+    // starts a range, so require a brace after the sequence name.
+    start = p[0]
+    end = p[1]
+    source = local(s, p, word(s, p))
+    if source != 0 {
+        advance(s, mut p)
+        if word(s, p) != "{" {
+            source = 0
+            p[0] = start
+            p[1] = end
+        }
+    }
     hidden = p[0]
-    need(s, mut p, "..")
-    limit = expr(s, mut p, 1)
-    verify(p, limit, 1)
+    if source == 0 {
+        first = expr(s, mut p, 1)
+        verify(p, first, 1)
+        save()
+        hidden = p[0]
+        need(s, mut p, "..")
+        limit = expr(s, mut p, 1)
+        verify(p, limit, 1)
+    } else {
+        if !isArray(p[source + 1]) && p[source + 1] != 2 { reject(p, "expected sequence") }
+        entry = 4352 + p[source + 2] / 8
+        p[entry] = p[entry] + 1
+        print("mov x0, #0")
+        save()
+        load(p, source)
+        print("ldur x0, [x0, #-8]")
+    }
     base = p[3]
     stop = addLocal(mut p, hidden, 1)
     store(p, stop)
     restore(0)
-    counter = addLocal(mut p, pos, 1)
+    counterName = pos
+    if source != 0 { counterName = hidden }
+    counter = addLocal(mut p, counterName, 1)
     store(p, counter)
-    p[4224 + base + 1] = 1
+    current = counter
+    if source != 0 { current = addLocal(mut p, pos, 1) }
+    p[4224 + p[current + 2] / 8] = 1
+    previousEnd = p[12]
+    previousNext = p[13]
     head = label(mut p)
     done = label(mut p)
+    p[12] = p[2]
+    step = label(mut p)
+    p[13] = p[2]
     print(head + ":")
     load(p, stop)
     print("mov x1, x0")
     load(p, counter)
     print("cmp x0, x1")
     print("b.hs " + done)
+    if source != 0 {
+        print("mov x1, x0")
+        load(p, source)
+        if p[source + 1] == 4 {
+            print("add x0, x0, x1, lsl #3")
+            print("ldr x0, [x0]")
+        } else {
+            print("add x0, x0, x1")
+            print("ldrb w0, [x0]")
+        }
+        store(p, current)
+    }
     block(s, mut p)
+    print(step + ":")
     load(p, counter)
     print("add x0, x0, #1")
     store(p, counter)
     print("b " + head)
     print(done + ":")
-    p[4224 + base + 1] = 0
+    p[12] = previousEnd
+    p[13] = previousNext
+    p[4224 + p[current + 2] / 8] = 0
+    if source != 0 {
+        entry = 4352 + p[source + 2] / 8
+        p[entry] = p[entry] - 1
+    }
     p[3] = base
 }
 
@@ -659,6 +765,14 @@ fn block(s: string, mut p: u64[]) -> bool {
         if take(s, mut p, "if") { flow(s, mut p, false) }
         else if take(s, mut p, "while") { flow(s, mut p, true) }
         else if take(s, mut p, "for") { counted(s, mut p) }
+        else if take(s, mut p, "break") {
+            if p[12] == 0 { reject(p, "break outside loop") }
+            print("b .Lcore" + text(p[12]))
+        }
+        else if take(s, mut p, "continue") {
+            if p[13] == 0 { reject(p, "continue outside loop") }
+            print("b .Lcore" + text(p[13]))
+        }
         else if take(s, mut p, "return") {
             if p[5] != 0 {
                 t = expr(s, mut p, 1)
@@ -676,6 +790,7 @@ fn block(s: string, mut p: u64[]) -> bool {
 fn reserved(key: string) -> bool {
     return key == "u64" || key == "i64" || key == "u8" || key == "print" ||
            key == "readFile" || key == "text" || key == "fail" || key == "array" ||
+           key == "f64" || key == "fromBits" || key == "floatBits" ||
            key == "slice" || key == "bytes" || key == "heap" || key == "string" || key == "bool"
 }
 
@@ -703,6 +818,7 @@ fn fields(s: string, mut p: u64[], emit: bool) {
         p[base + 2 + n * 2] = pos
         p[base + 3 + n * 2] = t
         n = n + 1
+        take(s, mut p, ",")
     }
     if n == 0 { reject(p, "empty record") }
     p[base + 1] = n
@@ -784,7 +900,7 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
 
 fn main() {
     src = readFile(arg(1))?
-    p = array(4352)
+    p = array(4480)
     advance(src, mut p)
     while p[0] < src.len {
         if take(src, mut p, "struct") { fields(src, mut p, false) }
