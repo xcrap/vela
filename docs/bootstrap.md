@@ -1,6 +1,6 @@
 # Building the Vela compiler with Vela
 
-The seed uses Rust and an assembly scanner. It compiles 37 Vela modules that handle work from scanning source text to writing ARM64 instructions. We link these modules with a Rust host to make **stage 1**. Stage 1 recompiles the same Vela sources for **stage 2**. Both stages use the same host library. This tests whether the Vela modules reproduce themselves while work continues on replacing the host.
+The seed uses Rust and an assembly scanner. It compiles 38 Vela modules that handle work from scanning source text to writing ARM64 instructions. We link these modules with a Rust host to make **stage 1**. Stage 1 recompiles the same Vela sources for **stage 2**. Both stages use the same host library. This tests whether the Vela modules reproduce themselves while work continues on replacing the host.
 
 ## Choose a compiler
 
@@ -50,15 +50,16 @@ A lock prevents a concurrent bootstrap from replacing the host during a rebuild.
 | [Calls](../packages/vela/bootstrap/callcheck.vel) | Read argument nodes and live bindings to plan direct, external and callback calls. Check mutation markers, storage, overlapping loans and ABI width. |
 | [Callbacks](../packages/vela/bootstrap/callbackcheck.vel) | Check parameter types, reserved names, ABI word limits and return ownership in diagnostic order. |
 | [Buffers](../packages/vela/bootstrap/buffercheck.vel) | Check fresh bindings, fresh allocations, explicit moves and ownership of returned storage. |
-| [Statement flow](../packages/vela/bootstrap/flow.vel) | Plan bindings, value and indexed assignments, moves, loop elements and result handling. Check constructors for buffers, collections, sockets and reactors against the local scope and storage limit. |
+| [Byte views](../packages/vela/bootstrap/views.vel) | Check the argument list, mutability and shared owner of each view before the host emits its range checks. |
+| [Statement flow](../packages/vela/bootstrap/flow.vel) | Plan bindings, value and indexed assignments, moves, loop elements and typed returns. Select which return words need a retain before scope cleanup. Check constructors for buffers, collections, sockets and reactors against the local scope and storage limit. |
 | [Reference transfers](../packages/vela/bootstrap/ownership.vel) | Plan assignment, temporary reuse, retains, releases, move and iteration loan checks and reverse-order cleanup on scope exits. |
 | [Branch selection](../packages/vela/bootstrap/branches.vel) | Plan conditional selects for short, side-effect-free branches while keeping the arms independent. |
 | [Integer folding](../packages/vela/bootstrap/integers.vel) | Evaluate 23 operations on constant words. Classify, reverse and invert comparisons. |
 | [JSON quoting](../packages/vela/bootstrap/quote.vel) | Escape strings in compiler diagnostics and symbol maps with bounded output writes. |
 | [Source positions](../packages/vela/bootstrap/position.vel) | Compute one-based lines and Unicode scalar columns for diagnostics and symbol maps. |
 | [Numeric rules](../packages/vela/bootstrap/numbers.vel) | Check signed literal ranges, casts, unary and binary operator rules and division guards. |
-| [Small calls](../packages/vela/bootstrap/inline.vel) | Decide which byte helpers and recursive calls can be inlined and account for their instruction cost. |
-| [Layout](../packages/vela/bootstrap/layout.vel) | Check record fields and native parameters, compute ABI widths and identify which words need reference management. |
+| [Small calls](../packages/vela/bootstrap/inline.vel) | Inspect source expressions for pure arithmetic and guarded returns, preserve short-circuit semantics and report why a call stays. Decide when to inline byte helpers and recursive calls within the instruction budget. |
+| [Layout](../packages/vela/bootstrap/layout.vel) | Check flat and nested record fields and native parameters, compute ABI widths and identify which words need reference management. |
 | [Temporary text](../packages/vela/bootstrap/text_slots.vel) | Check uses and escapes, assign bounded stack storage and decide when a release can be removed. |
 | [Live intervals](../packages/vela/bootstrap/liveness.vel) | Resolve branch targets as labels appear, extend live intervals at loop back edges and order intervals by start position. |
 | [Arithmetic forms](../packages/vela/bootstrap/alu.vel) | Select ARM64 shifts, masks, powers of two, signed division bias and immediate forms with a register fallback. |
@@ -95,7 +96,7 @@ The Rust host opens files, loads link manifests and modules, owns the buffers an
 
 ## How the back end works
 
-The host sends small, typed inputs to Vela. The inliner passes one tag per instruction it can safely copy. Vela decides whether to inline the call and how much budget remains. Rust copies instructions and remaps registers and labels. Unsupported operations keep their ordinary calls.
+The source inliner reads the syntax tree to recognize pure expressions. For example, it rejects a branch that divides by a variable because evaluating both arms could trigger a trap. The later inliner passes one tag per instruction it can safely copy. Vela decides whether to inline the call and how much budget remains. Rust copies instructions and remaps registers and labels. Unsupported operations keep their ordinary calls.
 
 For a short conditional, the host describes the operations on each path. Vela resolves reads against earlier writes in the same arm and plans the selections before updating any destination. Checks, effects or more than 15 writes keep the original branches. A separate interpreter tests the plans against the original conditional.
 
