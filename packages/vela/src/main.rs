@@ -47,7 +47,7 @@ const HELP: &str = "vela 0.8.0-dev · native compiler for ARM64
   vela build FILE --target aarch64-linux-gnu [--sysroot DIR] [--native FILE.link] -o EXE   Cross-build for Linux ARM64 with Zig (experimental)
   vela build FILE --target aarch64-linux-freestanding -o EXE   Link a static Linux ARM64 executable without libc
   vela build FILE --target wasm32-unknown-unknown -o FILE.wasm   Export a standalone WebAssembly library (experimental)
-  vela bootstrap             Build and verify Vela modules (use with VELA_STAGE=1)
+  vela bootstrap             Build and verify both Vela stages (use VELA_STAGE=1 or 2)
   vela asm   FILE [-o FILE.s]  Write assembly (stdout by default)
   vela asm   FILE --no-runtime [-o FILE.s]  Emit Linux ARM64 functions, traps and literals only
   vela check FILE [--json]     Validate a program or library and list every independent error
@@ -441,7 +441,7 @@ fn driver() -> Result<u8, String> {
         Ok(status.code().unwrap_or(1) as u8)
     }
 }
-fn main() -> ExitCode {
+pub fn main() -> ExitCode {
     match driver() {
         Ok(n) => ExitCode::from(n),
         Err(e) => {

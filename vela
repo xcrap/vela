@@ -43,14 +43,7 @@ compile_driver() {
     trap 'rm -rf "$staging"; if [ -n "${lock:-}" ]; then rm -f "$lock"; fi' EXIT
     # Changes made during compilation must invalidate the next invocation.
     touch "$staging/started"
-    if [ "${1-}" = --bootstrap ]; then
-        shift
-        python3 -B "$compiler/bootstrap/modules.py" "$build/vela" "$staging/front"
-        set -- --cfg vela_bootstrap "$@"
-        for object in "$staging/front/"*.o; do
-            set -- -C "link-arg=$object" "$@"
-        done
-    else
+    if [ "${1-}" != --bootstrap ]; then
         /usr/bin/clang -arch arm64 -c "$source_dir/scan.s" -o "$staging/scan.o"
         set -- -C "link-arg=$staging/scan.o" "$@"
     fi
@@ -73,6 +66,10 @@ compile_driver() {
     # Collect C helper and library symbols once, outside the compiler hot path.
     LC_ALL=C awk -F '[^a-zA-Z0-9_]+' '{for (i=1;i<=NF;i++) if ($i ~ /^_./) print substr($i,2)}' \
         "$staging"/*.s | LC_ALL=C sort -u > "$staging/symbols"
+    if [ "${1-}" = --bootstrap ]; then
+        python3 -B "$compiler/bootstrap/rebuild.py" "$build/vela" "$staging"
+        return
+    fi
     # The dep-info lists every file rustc read, including embedded package sources.
     rustc --edition 2021 -O "$source_dir/main.rs" "$@" \
         --emit "dep-info=$staging/driver.d,link=$staging/driver"
@@ -120,10 +117,8 @@ case "${1-}" in
     bootstrap)
         [ "$#" -eq 1 ] || { echo "usage: ./vela bootstrap" >&2; exit 1; }
         compile_driver --bootstrap
-        python3 -B "$compiler/bootstrap/check.py" "$build/vela" "$staging/driver" "$staging/front"
-        touch -r "$staging/started" "$staging/driver"
-        mv -f "$staging/driver" "$build/vela-bootstrap"
-        echo "Built .build/vela-bootstrap with Vela compiler modules"
+        . "$compiler/bootstrap/install.sh"
+        install_stages "$staging"
         ;;
     test|verify)
         mode=$1
@@ -132,6 +127,7 @@ case "${1-}" in
         "$staging/driver"
         python3 -B "$compiler/bootstrap/check.py" "$build/vela"
         python3 "$compiler/tests/launcher_deps.py"
+        python3 -B "$compiler/tests/bootstrap_stages.py"
         python3 "$compiler/tests/language.py"
         python3 "$compiler/tests/optimizer.py"
         python3 "$compiler/tests/features.py"
@@ -220,7 +216,7 @@ case "${1-}" in
     tokens)
         shift
         exe="$build/vela-tokens"
-        if [ "$driver" = "$build/vela-bootstrap" ]; then exe="$exe-stage1"; fi
+        if [ "${VELA_STAGE:-0}" != 0 ]; then exe="$exe-stage$VELA_STAGE"; fi
         for source in "$driver" "$tokens"/*.vel "$tokens"/local/*.c "$tokens/local/build.sh"; do
             if [ ! -x "$exe" ] || [ "$source" -nt "$exe" ]; then
                 if [ -t 1 ] && [ -t 0 ]; then printf 'Building Vela Tokens…\n' >&2; fi

@@ -2,10 +2,11 @@
 # bootstrap always uses the seed, including during automatic refresh.
 case "${VELA_STAGE:-0}" in
     0) ;;
-    1)
+    1|2)
         if [ "${1-}" != bootstrap ]; then
             front=$root/packages/vela/bootstrap
             stage_driver=$build/vela-bootstrap
+            if [ "$VELA_STAGE" = 2 ]; then stage_driver=$build/vela-stage2; fi
             for input in "$driver" "$front"/*.vel "$front"/*.py "$front"/*.rs "$front"/*.sh \
                          "$root"/packages/vela/src/parse/lexer/*.rs; do
                 if [ ! -x "$stage_driver" ] || [ "$input" -nt "$stage_driver" ]; then
@@ -16,5 +17,5 @@ case "${VELA_STAGE:-0}" in
             driver=$stage_driver
         fi
         ;;
-    *) echo "Use VELA_STAGE=0 for the seed or VELA_STAGE=1 for the Vela modules." >&2; exit 1 ;;
+    *) echo "Use VELA_STAGE=0 for the seed or VELA_STAGE=1 or 2 for the Vela modules." >&2; exit 1 ;;
 esac

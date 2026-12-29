@@ -16,7 +16,7 @@ def compile(driver, module, out):
                    cwd=ROOT, check=True)
 
 
-def assemble(driver, folder):
+def assemble(driver, folder, *, reference=None):
     folder.mkdir(exist_ok=True)
 
     # A module that imports another carries its own copy of the functions, so
@@ -26,6 +26,8 @@ def assemble(driver, folder):
         source = folder / (module.stem + ".s")
         obj = source.with_suffix(".o")
         compile(driver, module, source)
+        if reference is not None and source.read_bytes() != (reference / source.name).read_bytes():
+            raise ValueError(f"stage 1 changed assembly for {module.name}")
         if sys.platform == "linux":
             # ELF units also repeat the runtime helpers.
             subprocess.run(["cc", "-c", source, "-o", obj], check=True)

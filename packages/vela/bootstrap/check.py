@@ -46,6 +46,8 @@ import walk_cases
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
+REFERENCES = ("examples/islands/main.vel", "apps/vela-expenses/main.vel",
+              "apps/vela-tokens/main.vel", "bench/upstream/full/vela/main.vel")
 
 
 class Trivia(c.Structure):
@@ -160,13 +162,12 @@ def verify(seed, rebuilt=None, linked=None):
             expected = (folder / "front" / (source.stem + ".s")).read_bytes()
             if expected != compile_asm(rebuilt, source, folder / "second.s"):
                 raise ValueError(f"rebuilding {source.name} changed its assembly")
-        for name in ("examples/islands/main.vel", "apps/vela-tokens/main.vel",
-                     "bench/upstream/full/vela/main.vel"):
+        for name in REFERENCES:
             a = compile_asm(seed, ROOT / name, folder / "seed.s")
             b = compile_asm(rebuilt, ROOT / name, folder / "rebuilt.s")
             if a != b:
                 raise ValueError(f"different assembly for {name}")
-        print(f"{len(modules.SOURCES)} Vela modules, Islands, Tokens and the 41-workload program reproduced byte for byte")
+        print(f"{len(modules.SOURCES)} Vela modules, Islands, Expenses, Tokens and the 41-workload program reproduced byte for byte")
 
 
 if __name__ == "__main__":
