@@ -2,7 +2,7 @@
 
 **Vela 0.8.0-dev** is a systems programming language for ARM64. It infers local types and checks ownership, bounds and fallible calls. The compiler emits assembly for Apple Silicon and has an experimental [Linux ARM64 backend](docs/linux.md).
 
-[Language guide](#language-guide) · [Examples](examples/) · [Packages](packages/) · [Benchmarks](bench/results/v0.7-frontend/README.md) · [Roadmap](docs/roadmap.md) · [Bootstrap](docs/bootstrap.md)
+[Language guide](#language-guide) · [Examples](examples/) · [Packages](packages/) · [Benchmarks](bench/results/v0.7-frontend/README.md) · [Roadmap](docs/roadmap.md) · [Bootstrap](docs/bootstrap.md) · [Count Vela source](tools/source_stats/guide.md)
 
 This is the development branch. Try the [experimental WebAssembly library target](docs/wasm.md) or run a [typed background job](docs/typed-jobs.md). For the 0.7.0 release, use [main](https://github.com/xcrap/vela/tree/main).
 
@@ -23,7 +23,7 @@ cd vela
 
 For an existing checkout, run `git submodule update --init --recursive`. The [workspace guide](docs/workspace.md) explains how to migrate local work and update one package at a time.
 
-Vela generates ARM64 assembly directly. The seed compiler uses Rust and an assembly scanner. Run `VELA_STAGE=2 ./vela run examples/islands/main.vel` to use the [rebuilt compiler](docs/bootstrap.md). The seed compiles 34 Vela modules for stage 1. Stage 1 rebuilds them for stage 2. They handle command options, parsing, parts of type and ownership checking, optimization, register allocation and ARM64 emission. All three compilers must emit identical assembly for the modules and reference programs. The two rebuilt compilers still share a Rust host. After a successful bootstrap, `./vela rebuild` reuses that host to rebuild the Vela modules twice without calling `rustc`.
+Vela generates ARM64 assembly directly. The seed compiler uses Rust and an assembly scanner. Run `VELA_STAGE=2 ./vela run examples/islands/main.vel` to use the [rebuilt compiler](docs/bootstrap.md). The seed compiles 35 Vela modules for stage 1. Stage 1 rebuilds them for stage 2. They handle command options, parsing, parts of type and ownership checking, optimization, register allocation and ARM64 emission. All three compilers must emit identical assembly for the modules and reference programs. The two rebuilt compilers still share a Rust host. After a successful bootstrap, `./vela rebuild` reuses that host to rebuild the Vela modules twice without calling `rustc`.
 
 [main.vel](examples/islands/main.vel) imports [places.vel](examples/islands/places.vel) from the same directory.
 

@@ -1,6 +1,6 @@
 # Building the Vela compiler with Vela
 
-The seed uses Rust and an assembly scanner. It compiles 34 Vela modules that handle work from scanning source text to writing ARM64 instructions. We link these modules with a Rust host to make **stage 1**. Stage 1 recompiles the same Vela sources for **stage 2**. Both stages use the same host library. This tests whether the Vela modules reproduce themselves while work continues on replacing the host.
+The seed uses Rust and an assembly scanner. It compiles 35 Vela modules that handle work from scanning source text to writing ARM64 instructions. We link these modules with a Rust host to make **stage 1**. Stage 1 recompiles the same Vela sources for **stage 2**. Both stages use the same host library. This tests whether the Vela modules reproduce themselves while work continues on replacing the host.
 
 ## Choose a compiler
 
@@ -48,7 +48,7 @@ A lock prevents a concurrent bootstrap from replacing the host during a rebuild.
 | [Calls](../packages/vela/bootstrap/callcheck.vel) | Check argument counts, mutation markers, buffer shape and overlapping loans. |
 | [Callbacks](../packages/vela/bootstrap/callbackcheck.vel) | Check parameter types, reserved names, ABI word limits and return ownership in diagnostic order. |
 | [Buffers](../packages/vela/bootstrap/buffercheck.vel) | Check fresh bindings, fresh allocations, explicit moves and ownership of returned storage. |
-| [Statement flow](../packages/vela/bootstrap/flow.vel) | Plan bindings, value and indexed assignments, moves, loop elements and result handling from the syntax tree. |
+| [Statement flow](../packages/vela/bootstrap/flow.vel) | Plan bindings, value and indexed assignments, moves, loop elements and result handling. Check constructors for buffers, collections, sockets and reactors against the local scope and storage limit. |
 | [Reference transfers](../packages/vela/bootstrap/ownership.vel) | Plan assignment, temporary reuse, retains, releases, move and iteration loan checks and reverse-order cleanup on scope exits. |
 | [Branch selection](../packages/vela/bootstrap/branches.vel) | Plan conditional selects for short, side-effect-free branches while keeping the arms independent. |
 | [Integer folding](../packages/vela/bootstrap/integers.vel) | Evaluate 23 operations on constant words. Classify, reverse and invert comparisons. |
@@ -60,6 +60,7 @@ A lock prevents a concurrent bootstrap from replacing the host during a rebuild.
 | [Temporary text](../packages/vela/bootstrap/text_slots.vel) | Check uses and escapes, assign bounded stack storage and decide when a release can be removed. |
 | [Live intervals](../packages/vela/bootstrap/liveness.vel) | Resolve branch targets as labels appear, extend live intervals at loop back edges and order intervals by start position. |
 | [Arithmetic forms](../packages/vela/bootstrap/alu.vel) | Select ARM64 shifts, masks, powers of two, signed division bias and immediate forms with a register fallback. |
+| [Floating-point instructions](../packages/vela/bootstrap/floating.vel) | Emit scalar and paired floating-point math, comparisons, conversions, square root and population count. |
 | [Integer instructions](../packages/vela/bootstrap/arithmetic.vel) | Emit scalar copies, integer arithmetic and multiply-add instructions. |
 | [Conditions](../packages/vela/bootstrap/conditions.vel) | Emit comparisons, conditional selects, branches and guards. |
 | [Memory operations](../packages/vela/bootstrap/memory.vel) | Choose ARM64 addresses and write scalar loads, stores, spills and buffer clears. |
@@ -134,7 +135,7 @@ The runtime has its own test. Inspect the objects and imports of an ordinary hos
 | Area | Next independent change | Reference to keep |
 | --- | --- | --- |
 | [Expression types](../packages/vela/src/lower/expr_walk.rs) | Extend checked calls to callback arguments, mutable buffers and native adapters. | Keep the first error in evaluation order and the seed's messages. |
-| [Statements](../packages/vela/src/lower/statements.rs) | Move allocation constructors and remaining assignment diagnostics into Vela. | Compare every diagnostic with the Rust seed. |
+| [Statements](../packages/vela/src/lower/statements.rs) | Move operand lowering and remaining assignment diagnostics into Vela. | Compare every diagnostic with the Rust seed. |
 | [Lowering](../packages/vela/src/lower/) | Track borrows and moves across control-flow joins and move cleanup instruction emission into Vela. | Retain move, borrow and cleanup checks on each exit. |
 | [Optimization](../packages/vela/src/opt/) | Move another bounded loop transformation into Vela, keeping a scalar fallback. | Compare against the unoptimized program and the C reference. |
 | [JSON](../packages/vela-json/) | Move decoded string escape handling into a checked byte writer. | Compare valid UTF-8, surrogate pairs, invalid input and short output buffers. |

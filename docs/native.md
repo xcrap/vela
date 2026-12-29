@@ -48,6 +48,26 @@ The declaration `extern fn decode` requires the C symbol `vx_ext_decode`, includ
 - A `u8[]` or `u64[]` argument supplies two C parameters, a pointer followed by the element count. A zero count permits no access. Only a `mut` loan permits writes. Never free or retain a borrowed pointer.
 - An enum cannot appear in an external declaration. Pass `u64(loan)` as a word. Compare a returned number with `Loan.len` before converting it with `Loan(n)`.
 
+## Watching a native driver socket
+
+A hosted database or messaging driver can keep ownership of a nonblocking socket and let the [reactor](async.md) wait for readiness. This feature requires an explicit native link. The adapter receives an exclusive, temporary `vx_socket *` for `mut slot: Socket`. Never save the pointer or return it. Vela rejects a shared or returned socket in an external declaration.
+
+```vela
+extern fn dbWatch(mut slot: Socket, id: u64) -> Result<u64>
+```
+
+The header defines `VX_NET_WATCH_FD` as 1. Inside `vx_ext_dbWatch`, look up the connection by ID and return `vx_net_watch_fd(slot, fd)`. This function returns a `vx_count` with value zero on success. It requires an empty, uncancelled slot and a nonblocking socket. On error the slot and the original descriptor stay unchanged.
+
+```vela
+slot = net.socket()
+dbWatch(mut slot, id)?
+net.schedule(mut q, mut slot, id, writing, deadline, 0, onReady)?
+```
+
+The slot owns a close-on-exec duplicate. Use the ordinary named reactor callback and advance the native driver on `net.readable()` or `net.writable()`. Return its next interest or `net.done()`. Only the adapter may exchange bytes. Vela rejects stream reads and writes through the duplicate. When a driver replaces its underlying socket, close the old watch and attach the new descriptor.
+
+Expiry, `net.abort(mut q, id)` and scope cleanup close only the duplicate. The adapter must cancel the underlying query and release its connection separately. The [integration test](../packages/vela/tests/adapter_watch.py) exercises write-to-read transitions, timeouts, exclusive access and repeated cancellation.
+
 ## Return values
 
 | Vela type | Adapter contract |
