@@ -7,52 +7,34 @@ impl Ctx<'_> {
         &mut self,
         p: Pos,
         name: &str,
-        f: &str,
+        plan: u8,
         args: Args,
     ) -> Res<()> {
-        if self.vars.contains_key(name) {
-            return err(p, "buffer_rebind", "use a fresh name for a vector");
-        }
-        let (ty, stride) = match f {
-            "vector" => (Ty::Vector, 8),
-            "stringVector" => (Ty::StringVector, 8),
-            _ => (Ty::ByteVector, 1),
+        let (ty, stride) = match plan {
+            b'V' => (Ty::Vector, 8),
+            b'S' | b'C' => (Ty::StringVector, 8),
+            b'U' => (Ty::ByteVector, 1),
+            _ => unreachable!(),
         };
         let mut clone = None;
-        let capacity = match (args.len(), args.first()) {
-            (0, _) => Imm(0),
-            (1, Some((false, count))) => match count.node() {
-                E::Var(id)
-                    if ty == Ty::StringVector
-                        && matches!(
-                            self.vars.get(id),
-                            Some(Binding::Vector(Ty::StringVector, ..))
-                        ) =>
-                {
-                    let Binding::Vector(_, src, _) = self.lookup(p, id)? else {
-                        unreachable!()
-                    };
-                    clone = Some(src);
-                    Imm(0)
-                }
-                _ => {
-                    let n = self.value(count, Ty::U64)?;
-                    self.guard(
-                        count.pos(),
-                        Gt,
-                        n,
-                        Imm(isize::MAX as u64 / stride),
-                        "vector is too large",
-                    )?;
-                    n
-                }
-            },
-            _ => {
-                return err(
-                    p,
-                    "arity",
-                    format!("{f} accepts an optional initial capacity"),
-                )
+        let capacity = match args.first() {
+            None => Imm(0),
+            Some((_, arg)) if plan == b'C' => {
+                let E::Var(id) = arg.node() else { unreachable!() };
+                let Binding::Vector(_, src, _) = self.lookup(p, id)? else { unreachable!() };
+                clone = Some(src);
+                Imm(0)
+            }
+            Some((_, count)) => {
+                let n = self.value(count, Ty::U64)?;
+                self.guard(
+                    count.pos(),
+                    Gt,
+                    n,
+                    Imm(isize::MAX as u64 / stride),
+                    "vector is too large",
+                )?;
+                n
             }
         };
         let start = self.storage.next_multiple_of(8);

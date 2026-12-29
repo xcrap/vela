@@ -100,3 +100,70 @@ fn vela_flow(mode: u64, a: u64, b: u64) -> u64 {
     }
     return ~0
 }
+
+// Allocation plans are separate from reassignments. A zero result leaves
+// ordinary calls (including functions returning owned buffers) to the host.
+// Call names can point into source or into the loader's qualified names.
+fn constructor(text: u8[], reference: u64) -> u64 {
+    if exprtypes.exprSpells(text, reference, "bytes") { return 'Z' }
+    if exprtypes.exprSpells(text, reference, "vector") { return 'V' }
+    if exprtypes.exprSpells(text, reference, "byteVector") { return 'U' }
+    if exprtypes.exprSpells(text, reference, "stringVector") { return 'S' }
+    if exprtypes.exprSpells(text, reference, "vectors") { return 'R' }
+    if exprtypes.exprSpells(text, reference, "byteVectors") { return 'P' }
+    if exprtypes.exprSpells(text, reference, "dict") { return 'D' }
+    if exprtypes.exprSpells(text, reference, "wordMap") { return 'H' }
+    if exprtypes.exprSpells(text, reference, "net.socket") { return 'N' }
+    if exprtypes.exprSpells(text, reference, "net.reactor") { return 'E' }
+    return 0
+}
+
+fn vela_construct(
+    nodes: u64[], source: u8[], names: u8[], scope: u64[], side: u8[], id: u64, used: u64
+) -> u64 {
+    value = nodes[id * 5 + 3] * 5
+    kind = nodes[value] & 255
+    plan = 'A'
+    if kind == tree.kindCall() {
+        ref = nodes[value + 2]
+        if ref >> 63 != 0 {
+            plan = constructor(side, ref ^ (1 << 63))
+        } else {
+            plan = constructor(source, ref)
+        }
+        if plan == 0 { return 0 }
+    } else if kind != tree.kindArray() { return 0 }
+
+    busy = exprtypes.exprLookup(source, nodes[id * 5 + 2], names, scope) != 0
+    count = nodes[value] >> 32
+    first = nodes[value + 3] * 5
+    single = count == 1 && nodes[first] & tree.mutMarker() == 0
+    // A bad literal and a socket arity error precede a destination error.
+    // Other collections always require a fresh name before inspecting args.
+    if plan == 'Z' || plan == 'A' {
+        n = count
+        if plan == 'Z' {
+            if !single || nodes[first] & 255 != tree.kindNum() { return 'l' }
+            n = nodes[first + 2]
+        }
+        if busy { return 'r' }
+        if used > 16384 || n > 16384 - used { return '!' }
+    } else if plan == 'N' || plan == 'E' {
+        if count != 0 { return 'n' }
+        if busy { return 's' }
+    } else if plan == 'R' || plan == 'P' {
+        if busy { return 't' }
+        if !single { return 'a' }
+    } else if plan == 'H' || plan == 'D' {
+        if busy { return 'm' }
+        if count != 0 && !single { return 'd' }
+    } else {
+        if busy { return 'w' }
+        if count != 0 && !single { return 'v' }
+        if plan == 'S' && single && nodes[first] & 255 == tree.kindVar() {
+            at = exprtypes.exprLookup(source, nodes[first + 2], names, scope)
+            if at != 0 && scope[at + 4] & 255 == 'S' { return 'C' }
+        }
+    }
+    return plan
+}

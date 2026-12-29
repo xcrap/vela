@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "construction.rs"]
+mod construction;
+
 #[cfg(vela_bootstrap)]
 #[path = "flow_stage.rs"]
 mod flow_stage;
@@ -63,23 +66,13 @@ mod flow_stage {
 use flow_stage as stage;
 
 impl Ctx<'_> {
-    pub(super) fn array(
+    fn array(
         &mut self,
-        p: Pos,
         name: &str,
         n: usize,
         values: Option<Args<'_>>,
     ) -> Res<()> {
-        if self.vars.contains_key(name) {
-            return err(p, "buffer_rebind", "use a fresh name for a new buffer");
-        }
-        if n > 16384 - self.storage {
-            return err(
-                p,
-                "buffer_limit",
-                "local byte storage exceeds 16384 bytes per function",
-            );
-        }
+        debug_assert!(n <= 16384 - self.storage);
         let r = self.reg();
         let base = Reg(r);
         self.code.push(Address(r, self.storage));
@@ -128,85 +121,8 @@ impl Ctx<'_> {
                 self.vars.insert(target.to_string(), owner);
             }
             S::Assign(name, e) => {
-                let node = e.node();
-                if let E::Array(items) = node {
-                    self.array(p, name, items.len(), Some(items))?;
+                if matches!(e.node(), E::Array(_) | E::Call(..)) && self.construct(s, name, e)? {
                     return Ok(false);
-                }
-                if let E::Call(f, args) = node {
-                    if matches!(f, "net.socket" | "net.reactor") {
-                        if !args.is_empty() {
-                            return err(e.pos(), "arity", format!("{f} takes no arguments"));
-                        }
-                        if self.vars.contains_key(name) {
-                            return err(p, "buffer_rebind", format!("use a fresh name for {f}()"));
-                        }
-                        if f == "net.socket" {
-                            let ptr = self.native("vx_net_new", vec![]);
-                            self.vars.insert(name.to_string(), Socket(ptr, true));
-                            self.drops.push(DropAction::Socket(ptr));
-                        } else {
-                            let ptr = self.native("vx_net_reactor", vec![]);
-                            self.vars.insert(name.to_string(), Reactor(ptr, true));
-                            self.drops.push(DropAction::Reactor(ptr));
-                        }
-                        return Ok(false);
-                    }
-                    if matches!(f, "vectors" | "byteVectors") {
-                        self.new_rows(p, name, f, args)?;
-                        return Ok(false);
-                    }
-                    if matches!(f, "vector" | "byteVector" | "stringVector") {
-                        self.new_vector(p, name, f, args)?;
-                        return Ok(false);
-                    }
-                    if matches!(f, "dict" | "wordMap") {
-                        if self.vars.contains_key(name) {
-                            return err(p, "buffer_rebind", "use a fresh name for a dictionary");
-                        }
-                        let capacity = if args.is_empty() {
-                            Imm(0)
-                        } else if let Some([(false, count)]) = args.exact() {
-                            self.value(count, Ty::U64)?
-                        } else {
-                            return err(
-                                e.pos(),
-                                "arity",
-                                format!("{f} accepts an optional initial capacity"),
-                            );
-                        };
-                        if f == "wordMap" {
-                            let ptr = self.native("vx_word_new", vec![capacity]);
-                            self.vars.insert(name.to_string(), WordMap(ptr, true));
-                            self.drops.push(DropAction::WordMap(ptr));
-                        } else {
-                            let ptr = if capacity == Imm(0) {
-                                self.native("vx_dict_new", vec![])
-                            } else {
-                                self.native("vx_dict_reserved", vec![capacity])
-                            };
-                            self.vars.insert(name.to_string(), Dict(ptr, true));
-                            self.drops.push(DropAction::Dict(ptr));
-                        }
-                        return Ok(false);
-                    }
-                    if self.produces_buffer(f) {
-                        self.bind_buffer(p, name, e, f, args)?;
-                        return Ok(false);
-                    }
-                    if f == "bytes" {
-                        if let Some([(false, length)]) = args.exact() {
-                            if let E::Num(n) = length.node() {
-                                self.array(p, name, n as usize, None)?;
-                                return Ok(false);
-                            }
-                        }
-                        return err(
-                            e.pos(),
-                            "buffer_length",
-                            "bytes requires one constant length, e.g. bytes(256)",
-                        );
-                    }
                 }
                 let fresh = self.regs;
                 let plan = stage::target(s, &self.vars);

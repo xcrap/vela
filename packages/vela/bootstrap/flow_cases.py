@@ -58,6 +58,57 @@ def plans(folder):
     ):
         test(34, yes, tag, ord(ty), True, byte)
         test(34, no, tag, ord(ty), False, byte)
+    # Use real node layouts, including a decoded qualified name on the
+    # side and an occupied destination x. Node y is the fresh alternative.
+    create = getattr(stage, "vx_user.vela_construct" if linux else "vela_construct")
+    create.argtypes = decide.argtypes[:-2] + [c.c_char_p, size, word, size]
+    create.restype = word
+
+    def constructor(f, want, n=0, value=0, used=0, busy=False, mut=False, numeric=True, side=False):
+        nonlocal cases
+        scope = (word * 7)(1, 2, name, ord("t"), 0, link, ord("S"))
+        source, decoded = b"xy", b""
+        if side:
+            decoded, ref = f.encode(), (1 << 63) | len(f) << 32
+        else:
+            source, ref = source + f.encode(), len(f) << 32 | 2
+        call = (11 if f else 6) | n << 32
+        arg = (1 if numeric else 5) | mut << 24
+        tree = (word * 20)(0,0,0,0,0, 32,0,name + (not busy),2,0,
+                           call,0,ref,3 if n else 0,0, arg,0,value,0,0)
+        got = create(tree, len(tree), source, len(source), b"x", 1, scope, len(scope),
+                     decoded, len(decoded), 1, used)
+        if got != ord(want):
+            raise ValueError(f"{f} constructor plan {got} instead of {want} for {n=} {used=} {busy=}")
+        cases += 1
+
+    constructor("", "A", 4, used=16380)
+    constructor("", "!", 5, used=16380)
+    constructor("", "r", 5, used=16380, busy=True)
+    constructor("bytes", "Z", 1, 0, 16384)
+    constructor("bytes", "!", 1, (1 << 64) - 1)
+    constructor("bytes", "l", 1, name, busy=True, numeric=False)
+    constructor("bytes", "l", 1, mut=True)
+    constructor("bytes", "r", 1, busy=True)
+    for f, ok, arity, rebound in [
+        ("vectors", "R", "a", "t"), ("byteVectors", "P", "a", "t"),
+        ("dict", "D", "d", "m"), ("wordMap", "H", "d", "m"),
+        ("vector", "V", "v", "w"), ("stringVector", "S", "v", "w"),
+        ("byteVector", "U", "v", "w")
+    ]:
+        constructor(f, ok, 1)
+        constructor(f, arity, 1, mut=True)
+        constructor(f, arity, 2)
+        constructor(f, rebound, 2, busy=True)
+    constructor("stringVector", "C", 1, name, numeric=False)
+    for f, plan in (("net.socket", "N"), ("net.reactor", "E")):
+        constructor(f, plan, side=True)
+        constructor(f, "n", 1, busy=True, side=True)
+        constructor(f, "s", busy=True, side=True)
+    constructor("io.vector", chr(0), side=True)
+    constructor("vectors", "a")
+    constructor("vector", "V")
+    constructor("dict", "D")
     return cases
 
 
@@ -119,6 +170,21 @@ fn main() {
 """
 
 BODIES = {
+    "allocations": ("a = bytes(16384); b = []; c = bytes(0)", None),
+    "allocation_limit": ("a = bytes(16384); b = [0]", "buffer_limit"),
+    "allocation_huge": ("a = bytes(0xffffffffffffffff)", "buffer_limit"),
+    "allocation_order": ("a = bytes(16384); a = [missing]", "buffer_rebind"),
+    "length_first": ("a = []; a = bytes(missing)", "buffer_length"),
+    "rows": ("r = vectors(2); q = byteVectors(0)", None),
+    "rows_rebind": ("a = 1; a = vectors()", "buffer_rebind"),
+    "rows_mut": ("a = 1; b = byteVectors(mut a)", "arity"),
+    "vector_clone": ('a = stringVector(); push(mut a, "x"); b = stringVector(a); print(b[0])', None),
+    "vector_arity": ("a = vector(1,2)", "arity"),
+    "vector_mut": ("a = 1; b = byteVector(mut a)", "arity"),
+    "maps": ("a = dict(1); b = wordMap(2)", None),
+    "map_rebind": ("a = 1; a = dict(mut a)", "buffer_rebind"),
+    "map_arity": ("a = wordMap(1,2)", "arity"),
+
     "moved": ("a = heap(4); b = move a; a[0] = 1", "use_after_move"),
     "moved_name": ("a = heap(1); b = move a; a = 0", "use_after_move"),
     "rhs_first": ("a = heap(1); b = move a; a = missing", "unknown_name"),
@@ -144,6 +210,9 @@ BODIES = {
 
 CASES = {
     "good": (GOOD, None),
+    "net": ("import net\nfn main() { a = net.socket()\nb = net.reactor() }", None),
+    "net_arity": ("import net\nfn main() { a = 1\na = net.socket(1) }", "arity"),
+    "net_rebind": ("import net\nfn main() { a = 1\na = net.reactor() }", "buffer_rebind"),
     "stores": (STORES, None),
     "typed_result": ("fn r() -> Result<u64> { return success(1) }\nfn main() { r() }\n", "unused_result"),
     "return": ("fn f() -> u64 { return }\nfn main() { f() }\n", "type_mismatch"),
