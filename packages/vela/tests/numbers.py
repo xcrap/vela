@@ -271,6 +271,39 @@ class Numbers(unittest.TestCase):
                     result = c.c_int64(((q + y) * 37) ^ q).value
                     self.assertEqual(fn(x, y), result, (x, y, k))
 
+    def test_float_leaves_inline_without_changing_bits(self):
+        # The multiplication must round before the addition. With a fused
+        # operation the first result would be -1.0 instead of +0.0.
+        self.source.write_text("""
+            fn combine(x: f64, y: f64, z: f64) -> f64 {
+                product = x * y
+                return product + z
+            }
+            fn keep(x: f64) -> f64 {
+                if x < 0.0 { return 0.0 }
+                return x
+            }
+            fn checked(x: f64, y: f64) -> f64 {
+                if x == 0.0 { return 1.0 }
+                return x / y
+            }
+            fn main() {
+                input = arg(1)
+                x = f64(input.len)
+                print(floatBits(combine(x + 134217728.0, 134217728.0 - x, -18014398509481984.0)))
+                print(floatBits(keep(-0.0)))
+                print(floatBits(keep(fromBits(0x7ff8000012345678))))
+                print(checked(0.0, -0.0))
+            }
+        """)
+        result = subprocess.run([VELA, "run", self.source, "--", "x"], text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, f"0\n{bits(-0.0)}\n{0x7ff8000012345678}\n1\n")
+        asm = subprocess.check_output([VELA, "asm", self.source], text=True)
+        self.assertNotIn("    bl _combine\n", asm)
+        self.assertNotIn("    bl _keep\n", asm)
+        self.assertIn("    bl _checked\n", asm)
+
     def test_exact_power_of_two_add(self):
         # A normal times a power of two can overflow or lose bits in the
         # subnormal range. Even the sign of a zero result is observable.

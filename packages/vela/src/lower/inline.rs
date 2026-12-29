@@ -5,7 +5,7 @@ use crate::explain::Stays;
 // non-trapping operations. The rule is identical for local and imported calls.
 fn plain(e: Expr) -> bool {
     match e.node() {
-        E::Num(_) | E::Bool(_) | E::Var(_) | E::Case(..) => true,
+        E::Num(_) | E::Float(_) | E::Bool(_) | E::Var(_) | E::Case(..) => true,
         E::Unary(_, a) => plain(a),
         E::Binary(op, a, b) => {
             !matches!(op.as_str(), "&&" | "||")
@@ -61,9 +61,10 @@ impl Ctx<'_> {
     }
 
     pub(super) fn inline_leaf(&mut self, f: &Func, args: &[Val]) -> Res<Option<Val>> {
-        if !matches!(f.ret, Ty::Bool | Ty::U64 | Ty::Enum(_))
-            || f.params.iter().any(|a| !matches!(a.ty, Ty::U64 | Ty::Bool | Ty::Enum(_)))
-        {
+        // An f64 crosses the call boundary as one word. Emit the original
+        // float operations in order, and keep variable divisors in the callee.
+        let scalar = |ty: &Ty| matches!(ty, Ty::Bool | Ty::U64 | Ty::F64 | Ty::Enum(_));
+        if !scalar(&f.ret) || f.params.iter().any(|a| !scalar(&a.ty)) {
             return Ok(None);
         }
         // Pure local bindings can stay in virtual registers. Require fresh
