@@ -79,10 +79,9 @@ fn exprSpells(source: u8[], reference: u64, word: string) -> bool {
 // Fields are eight (name span, type) pairs per declaration number. Names
 // live in labels. A zero span ends a shorter record.
 fn exprField(
-    nodes: u64[], source: u8[], fields: u64[], labels: u8[], id: u64, bound: u64
+    nodes: u64[], source: u8[], fields: u64[], labels: u8[], id: u64, bound: u64, member: u64
 ) -> ExprType {
     pos = nodes[id * 5 + 1]
-    member = nodes[id * 5 + 3]
     if bound & 256 != 0 {
         if exprSpells(source, member, "value") { return exprTyped(bound ^ 256) }
         if exprSpells(source, member, "ok") { return exprTyped('b') }
@@ -107,17 +106,42 @@ fn exprField(
     return exprFault('F', pos, id, bound)
 }
 
+// A nested field is stored as the interned base "box.point" and a
+// separate member span in the source. A missing base can be an import.
+fn exprNested(
+    nodes: u64[], source: u8[], names: u8[], scope: u64[], fields: u64[], labels: u8[],
+    side: u8[], id: u64, reference: u64
+) -> ExprType {
+    start = reference & 0xffffffff
+    end = start + ((reference >> 32) & 0x7fffffff)
+    dot = start
+    while dot < end && side[dot] != '.' { dot = dot + 1 }
+    if dot + 1 >= end { return exprUndecided(id) }
+    at = exprLookup(side, start | ((dot - start) << 32), names, scope)
+    if at == 0 { return exprUndecided(id) }
+    bound = scope[at + 1]
+    if bound & 511 != '#' { return exprUndecided(id) }
+    member = (dot + 1) | ((end - dot - 1) << 32)
+    inner = exprField(nodes, side, fields, labels, id, bound, member)
+    if inner.code == 'F' { return exprFault('G', inner.pos, id, bound) }
+    if inner.ty & 511 != '#' { return exprFault('H', nodes[id * 5 + 1], id, 0) }
+    return exprField(nodes, source, fields, labels, id, inner.ty, nodes[id * 5 + 3])
+}
+
 // Read the base first. In particular a loan, a move or a forbidden row
 // copy takes precedence over any problem in the subscript.
 fn exprName(
     nodes: u64[], source: u8[], names: u8[], scope: u64[], fields: u64[], labels: u8[],
+    calls: u64[], side: u8[],
     id: u64, propagates: u64
 ) -> ExprType {
     kind = nodes[id * 5] & 255
     pos = nodes[id * 5 + 1]
     reference = nodes[id * 5 + 2]
-    // The host resolves qualified names and tells a missing local from an import.
-    if reference >> 63 != 0 { return exprUndecided(id) }
+    if reference >> 63 != 0 {
+        if kind != tree.kindField() { return exprUndecided(id) }
+        return exprNested(nodes, source, names, scope, fields, labels, side, id, reference)
+    }
     at = exprLookup(source, reference, names, scope)
     if at == 0 {
         if kind == tree.kindField() { return exprUndecided(id) }
@@ -126,7 +150,7 @@ fn exprName(
     bound = scope[at + 1]
     if bound == 0 { return exprUndecided(id) }
     if bound == 'm' || bound == 'l' { return exprFault(bound, pos, id, 0) }
-    if kind == tree.kindField() { return exprField(nodes, source, fields, labels, id, bound) }
+    if kind == tree.kindField() { return exprField(nodes, source, fields, labels, id, bound, nodes[id * 5 + 3]) }
 
     // 'a' covers ordinary numeric indexing, 'd' dictionaries, 't' string
     // vectors, 'g' float buffers and 'r' row collections. Bit 9 marks a fixed local byte count.
@@ -145,7 +169,7 @@ fn exprName(
     index = nodes[id * 5 + 3]
     key = 'u'
     if bound == 'd' { key = 's' }
-    value = exprValue(nodes, source, names, scope, fields, labels, index, key, propagates)
+    value = exprValue(nodes, source, names, scope, fields, labels, calls, side, index, key, propagates)
     if value.ty == 0 { return value }
     if bound & 512 != 0 && value.fixed != 0 && value.bits >= scope[at + 2] {
         return exprFault('I', nodes[index * 5 + 1], 0, 0)
@@ -155,14 +179,68 @@ fn exprName(
     return exprTyped('u')
 }
 
+// Scan the last component too. A callback parameter can hide an ordinary
+// function of the same name, even in a module with qualified call names.
+fn exprSignature(
+    textBytes: u8[], reference: u64, names: u8[], scope: u64[], labels: u8[], calls: u64[]
+) -> u64 {
+    sig = exprLookup(textBytes, reference, labels, calls)
+    if sig == 0 { return 0 }
+    start = reference & 0xffffffff
+    end = start + (reference >> 32)
+    local = end
+    while local > start && textBytes[local - 1] != '.' { local = local - 1 }
+    at = exprLookup(textBytes, local | ((end - local) << 32), names, scope)
+    if at != 0 && scope[at + 1] == 'C' { return 0 }
+    return sig
+}
+
+// The table has the same header as local names. Its payload is the
+// return type and argument count, then (type, parameter name) pairs.
+// Check the count first, then each marker immediately before its value.
+fn exprDirect(
+    nodes: u64[], source: u8[], names: u8[], scope: u64[], fields: u64[], labels: u8[],
+    calls: u64[], side: u8[], id: u64, propagates: u64
+) -> ExprType {
+    reference = nodes[id * 5 + 2]
+    sig = 0
+    if reference >> 63 == 0 {
+        sig = exprSignature(source, reference, names, scope, labels, calls)
+    } else {
+        sig = exprSignature(side, reference & 0x7fffffffffffffff, names, scope, labels, calls)
+    }
+    if sig == 0 { return exprUndecided(id) }
+    count = calls[sig + 2]
+    if count != nodes[id * 5] >> 32 { return exprFault('D', nodes[id * 5 + 1], id, count) }
+    arg = nodes[id * 5 + 3]
+    for i in 0..count {
+        at = sig + 4 + 2 * i
+        if nodes[arg * 5] & tree.mutMarker() != 0 {
+            return exprFault('M', nodes[arg * 5 + 1], calls[at + 1], 0)
+        }
+        value = exprValue(nodes, source, names, scope, fields, labels, calls, side, arg, calls[at], propagates)
+        if value.ty == 0 { return value }
+        arg = nodes[arg * 5 + 4]
+    }
+    result = calls[sig + 1]
+    if result == 'v' { return exprFault('V', nodes[id * 5 + 1], 0, 0) }
+    // A leaf inlined by the emitter can still expose a constant or an
+    // earlier error inside its body. Stop before checking later operands.
+    if result & 512 != 0 { return exprUndecided(id) }
+    return exprTyped(result)
+}
+
 // Numeric built-ins have one unmarked argument. Check its shape before
 // reading any of it, including when a bad call hides an invalid expression.
 fn exprNumeric(
     nodes: u64[], source: u8[], names: u8[], scope: u64[], fields: u64[], labels: u8[],
+    calls: u64[], side: u8[],
     id: u64, propagates: u64
 ) -> ExprType {
     reference = nodes[id * 5 + 2]
-    if reference >> 63 != 0 { return exprUndecided(id) }
+    if reference >> 63 != 0 {
+        return exprDirect(nodes, source, names, scope, fields, labels, calls, side, id, propagates)
+    }
     want = 0
     target = 0
     if exprSpells(source, reference, "u64") { target = 'u' }
@@ -180,13 +258,15 @@ fn exprNumeric(
     } else if exprSpells(source, reference, "sqrt") {
         want = 'f'
         target = 'f'
-    } else { return exprUndecided(id) }
+    } else {
+        return exprDirect(nodes, source, names, scope, fields, labels, calls, side, id, propagates)
+    }
 
     arg = nodes[id * 5 + 3]
     if nodes[id * 5] >> 32 != 1 || nodes[arg * 5] & tree.mutMarker() != 0 {
         return exprFault('P', nodes[id * 5 + 1], id, 0)
     }
-    value = exprValue(nodes, source, names, scope, fields, labels, arg, want, propagates)
+    value = exprValue(nodes, source, names, scope, fields, labels, calls, side, arg, want, propagates)
     if value.ty == 0 { return value }
     if want != 0 {
         // Bit casts preserve the representation. sqrt and popcount always
@@ -203,6 +283,7 @@ fn exprNumeric(
 
 fn exprUnary(
     nodes: u64[], source: u8[], names: u8[], scope: u64[], fields: u64[], labels: u8[],
+    calls: u64[], side: u8[],
     id: u64, propagates: u64
 ) -> ExprType {
     op = (nodes[id * 5] >> 8) & 0xffff
@@ -211,7 +292,7 @@ fn exprUnary(
     if op == '?' {
         // The enclosing function decides first, whatever the operand is.
         if propagates == 0 { return exprFault('?', pos, 0, 0) }
-        value = exprInfer(nodes, source, names, scope, fields, labels, operand, propagates)
+        value = exprInfer(nodes, source, names, scope, fields, labels, calls, side, operand, propagates)
         if value.ty == 0 { return value }
         if value.ty & 256 == 0 {
             return exprFault('r', nodes[operand * 5 + 1], 0, value.ty)
@@ -224,7 +305,7 @@ fn exprUnary(
         if literal.action == 0 { return exprFault('<', pos, 0, 0) }
         return exprConstant('i', literal.operand)
     }
-    value = exprInfer(nodes, source, names, scope, fields, labels, operand, propagates)
+    value = exprInfer(nodes, source, names, scope, fields, labels, calls, side, operand, propagates)
     if value.ty == 0 { return value }
     plan = numbers.vela_number_unary(op, value.ty)
     if plan.action == 0 { return exprFault('o', pos, op, value.ty) }
@@ -270,21 +351,22 @@ fn exprFoldFloat(op: u64, a: u64, b: u64) -> u64 {
 
 fn exprBinary(
     nodes: u64[], source: u8[], names: u8[], scope: u64[], fields: u64[], labels: u8[],
+    calls: u64[], side: u8[],
     id: u64, propagates: u64
 ) -> ExprType {
     spelling = (nodes[id * 5] >> 8) & 0xffff
     left = nodes[id * 5 + 2]
     right = nodes[id * 5 + 3]
     if spelling == 0x2626 || spelling == 0x7c7c { // && and ||
-        a = exprValue(nodes, source, names, scope, fields, labels, left, 'b', propagates)
+        a = exprValue(nodes, source, names, scope, fields, labels, calls, side, left, 'b', propagates)
         if a.ty == 0 { return a }
-        b = exprValue(nodes, source, names, scope, fields, labels, right, 'b', propagates)
+        b = exprValue(nodes, source, names, scope, fields, labels, calls, side, right, 'b', propagates)
         if b.ty == 0 { return b }
         return exprTyped('b')
     }
     op = exprOperator(spelling)
     if op == ~0 { return exprUndecided(id) }
-    x = exprInfer(nodes, source, names, scope, fields, labels, left, propagates)
+    x = exprInfer(nodes, source, names, scope, fields, labels, calls, side, left, propagates)
     if x.ty == 0 { return x }
 
     // The left operand settles the type of the right one and of the result.
@@ -307,7 +389,7 @@ fn exprBinary(
             return exprFault('t', nodes[left * 5 + 1], 'u', x.ty)
         }
     }
-    y = exprValue(nodes, source, names, scope, fields, labels, right, want, propagates)
+    y = exprValue(nodes, source, names, scope, fields, labels, calls, side, right, want, propagates)
     if y.ty == 0 { return y }
     if divides && y.fixed == 1 {
         // Both +0.0 and -0.0 are zero divisors.
@@ -322,6 +404,7 @@ fn exprBinary(
 
 fn exprInfer(
     nodes: u64[], source: u8[], names: u8[], scope: u64[], fields: u64[], labels: u8[],
+    calls: u64[], side: u8[],
     id: u64, propagates: u64
 ) -> ExprType {
     kind = nodes[id * 5] & 255
@@ -331,16 +414,16 @@ fn exprInfer(
     if kind == tree.kindStr() { return exprTyped('s') }
     if kind == tree.kindVar() || kind == tree.kindLen() ||
         kind == tree.kindIndex() || kind == tree.kindField() {
-        return exprName(nodes, source, names, scope, fields, labels, id, propagates)
+        return exprName(nodes, source, names, scope, fields, labels, calls, side, id, propagates)
     }
     // Array bindings and scoped callback arguments bypass ordinary value checking.
     if kind == tree.kindArray() { return exprFault('A', nodes[id * 5 + 1], 0, 0) }
     if kind == tree.kindClosure() { return exprFault('L', nodes[id * 5 + 1], 0, 0) }
     if kind == tree.kindCall() {
-        return exprNumeric(nodes, source, names, scope, fields, labels, id, propagates)
+        return exprNumeric(nodes, source, names, scope, fields, labels, calls, side, id, propagates)
     }
-    if kind == tree.kindUnary() { return exprUnary(nodes, source, names, scope, fields, labels, id, propagates) }
-    if kind == tree.kindBinary() { return exprBinary(nodes, source, names, scope, fields, labels, id, propagates) }
+    if kind == tree.kindUnary() { return exprUnary(nodes, source, names, scope, fields, labels, calls, side, id, propagates) }
+    if kind == tree.kindBinary() { return exprBinary(nodes, source, names, scope, fields, labels, calls, side, id, propagates) }
     return exprUndecided(id)
 }
 
@@ -348,6 +431,7 @@ fn exprInfer(
 // integer literal takes its sign from here because it has no type of its own.
 fn exprValue(
     nodes: u64[], source: u8[], names: u8[], scope: u64[], fields: u64[], labels: u8[],
+    calls: u64[], side: u8[],
     id: u64, want: u64, propagates: u64
 ) -> ExprType {
     if want == 'i' && nodes[id * 5] & 255 == tree.kindNum() {
@@ -355,7 +439,7 @@ fn exprValue(
         if literal.action == 0 { return exprFault('>', nodes[id * 5 + 1], 0, 0) }
         return exprConstant('i', literal.operand)
     }
-    value = exprInfer(nodes, source, names, scope, fields, labels, id, propagates)
+    value = exprInfer(nodes, source, names, scope, fields, labels, calls, side, id, propagates)
     if want != 0 && value.ty != 0 && value.ty != want {
         return exprFault('t', nodes[id * 5 + 1], want, value.ty)
     }
@@ -366,9 +450,10 @@ fn exprValue(
 // enclosing function returns a Result. The seven words of out are ExprType.
 fn vela_expression_type(
     nodes: u64[], source: u8[], names: u8[], scope: u64[], fields: u64[], labels: u8[],
+    calls: u64[], side: u8[],
     id: u64, want: u64, propagates: u64, mut out: u64[]
 ) {
-    value = exprValue(nodes, source, names, scope, fields, labels, id, want, propagates)
+    value = exprValue(nodes, source, names, scope, fields, labels, calls, side, id, want, propagates)
     out[0] = value.ty
     out[1] = value.fixed
     out[2] = value.bits

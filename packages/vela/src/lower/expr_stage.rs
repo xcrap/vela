@@ -2,6 +2,10 @@
 // describes the names in scope as words and keeps the text of diagnostics.
 use super::*;
 
+#[path = "expr_catalog.rs"]
+mod catalog;
+pub(super) use catalog::Catalog;
+
 // What Vela found in one expression.
 pub(super) enum Outcome {
     Type(Ty),
@@ -39,6 +43,10 @@ extern "C" {
         fields_len: usize,
         labels: *const u8,
         labels_len: usize,
+        calls: *const u64,
+        calls_len: usize,
+        side: *const u8,
+        side_len: usize,
         id: u64,
         want: u64,
         propagates: u64,
@@ -58,13 +66,7 @@ const ENTRY: usize = 4;
 pub(super) struct Names {
     text: String,
     scope: Vec<u64>,
-    // Structs and enums, and the type word of each.
-    declared: Vec<Ty>,
-    numbered: HashMap<String, u64>,
-    // At most eight (name span, type) pairs per declaration. Field names
-    // outlive the local name that first introduced their type.
-    fields: Vec<[u64; 16]>,
-    labels: String,
+    pub(super) catalog: std::rc::Rc<Catalog>,
 }
 
 // Keep in step with exprLookup. The result has 32 bits.
@@ -198,65 +200,8 @@ impl Names {
         [kind, length]
     }
 
-    // Zero for a type that no expression in the subset can have.
-    pub(super) fn word(&mut self, ty: &Ty) -> u64 {
-        let tag = match ty {
-            Ty::U64 => b'u',
-            Ty::I64 => b'i',
-            Ty::F64 => b'f',
-            Ty::Bool => b'b',
-            Ty::Str => b's',
-            Ty::Blob => b'B',
-            // The two cannot share a name.
-            Ty::Struct(name) | Ty::Enum(name) => {
-                if let Some(&word) = self.numbered.get(name) {
-                    return word;
-                }
-                let tag = if matches!(ty, Ty::Enum(_)) { b'e' } else { b'#' };
-                let word = u64::from(tag) | (self.declared.len() as u64) << 32;
-                self.declared.push(ty.clone());
-                self.numbered.insert(name.clone(), word);
-                return word;
-            }
-            Ty::Result => return RESULT | u64::from(b's'),
-            Ty::Checked(value) => return RESULT | self.word(value),
-            _ => return 0,
-        };
-        tag.into()
-    }
-
-    // Describe just the types seen by this function, once each. A field
-    // may itself introduce the number of an enum.
-    fn describe_fields(&mut self, records: &Records) {
-        while self.fields.len() < self.declared.len() {
-            let mut row = [0; 16];
-            if let Ty::Struct(name) = &self.declared[self.fields.len()] {
-                for (i, field) in records[name.as_str()].fields.iter().enumerate() {
-                    row[2 * i] = Tree::span(self.labels.len(), field.name.len());
-                    self.labels.push_str(&field.name);
-                    row[2 * i + 1] = self.word(&field.ty);
-                }
-            }
-            self.fields.push(row);
-        }
-    }
-
-    fn ty(&self, word: u64) -> Ty {
-        let value = match word as u8 {
-            b'u' => Ty::U64,
-            b'i' => Ty::I64,
-            b'f' => Ty::F64,
-            b'b' => Ty::Bool,
-            b's' => Ty::Str,
-            b'B' => Ty::Blob,
-            b'#' | b'e' => self.declared[(word >> 32) as usize].clone(),
-            _ => unreachable!("invalid Vela expression type"),
-        };
-        match (word & RESULT != 0, value) {
-            (false, value) => value,
-            (true, Ty::Str) => Ty::Result,
-            (true, value) => Ty::Checked(Box::new(value)),
-        }
+    pub(super) fn word(&self, ty: &Ty) -> u64 {
+        self.catalog.word(ty)
     }
 }
 
@@ -267,8 +212,7 @@ pub(super) fn check(
     e: Expr,
     want: Option<&Ty>,
     propagates: bool,
-    names: &mut Names,
-    records: &Records,
+    names: &Names,
 ) -> Outcome {
     let want = match want {
         Some(ty) => match names.word(ty) {
@@ -277,10 +221,10 @@ pub(super) fn check(
         },
         None => 0,
     };
-    names.describe_fields(records);
-    let fields = names.fields.as_flattened();
+    let catalog = &names.catalog;
+    let fields = catalog.fields.as_flattened();
     let mut out = Verdict::default();
-    // SAFETY: Vela reads the six live slices and writes the seven words of
+    // SAFETY: Vela reads the eight live slices and writes the seven words of
     // out during this call only.
     unsafe {
         vela_expression_type(
@@ -294,8 +238,12 @@ pub(super) fn check(
             names.scope.len(),
             fields.as_ptr(),
             fields.len(),
-            names.labels.as_ptr(),
-            names.labels.len(),
+            catalog.labels.as_ptr(),
+            catalog.labels.len(),
+            catalog.calls.as_ptr(),
+            catalog.calls.len(),
+            e.tree.text.as_ptr(),
+            e.tree.text.len(),
             e.id.into(),
             want,
             propagates.into(),
@@ -305,14 +253,14 @@ pub(super) fn check(
     }
     match out {
         Verdict { ty: 0, code: 0, left, .. } => Outcome::Open(left as Id),
-        Verdict { ty: 0, .. } => Outcome::Failed(diagnose(e.tree, &out, names)),
-        Verdict { ty, fixed: 0, .. } => Outcome::Type(names.ty(ty)),
-        Verdict { ty, bits, .. } => Outcome::Constant(names.ty(ty), bits),
+        Verdict { ty: 0, .. } => Outcome::Failed(diagnose(e.tree, &out, catalog)),
+        Verdict { ty, fixed: 0, .. } => Outcome::Type(catalog.ty(ty)),
+        Verdict { ty, bits, .. } => Outcome::Constant(catalog.ty(ty), bits),
     }
 }
 
 #[cold]
-fn diagnose(tree: &Tree, out: &Verdict, names: &Names) -> Error {
+fn diagnose(tree: &Tree, out: &Verdict, catalog: &Catalog) -> Error {
     let name = || match tree.expr(out.left as Id).node() {
         E::Var(name) | E::Len(name) | E::Index(name, _) | E::Field(name, _) => name,
         _ => unreachable!("invalid Vela name diagnostic"),
@@ -328,6 +276,15 @@ fn diagnose(tree: &Tree, out: &Verdict, names: &Names) -> Error {
             format!("'{}' is exclusively borrowed by this loop", name()),
         ),
         b'a' => ("not_buffer", format!("'{}' must be a u8[]", name())),
+        b'D' => {
+            let E::Call(name, args) = tree.expr(out.left as Id).node() else { unreachable!() };
+            ("arity", format!("'{name}' expects {} arguments, got {}", out.right, args.len()))
+        }
+        b'M' => {
+            let param = catalog.label(out.left);
+            ("borrow_mode", format!("remove mut for parameter '{param}'"))
+        }
+        b'V' => ("void_value", "a void function has no value".into()),
         b'P' => {
             let E::Call(name, _) = tree.expr(out.left as Id).node() else { unreachable!() };
             let message = match name {
@@ -338,13 +295,22 @@ fn diagnose(tree: &Tree, out: &Verdict, names: &Names) -> Error {
         }
         b'K' => (
             "type_mismatch",
-            format!("Cannot convert {} to {}", names.ty(out.left), names.ty(out.right)),
+            format!("Cannot convert {} to {}", catalog.ty(out.left), catalog.ty(out.right)),
         ),
         b'N' => ("not_struct", format!("'{}' is not a struct", name())),
         b'R' => ("unknown_field", "a Result has ok, value and error fields".into()),
+        b'G' | b'H' => {
+            let E::Field(base, field) = tree.expr(out.left as Id).node() else { unreachable!() };
+            if out.code == u64::from(b'H') {
+                ("nested_field", format!("assign '{base}' to a local before using its '{field}'"))
+            } else {
+                let (_, inner) = base.split_once('.').unwrap();
+                ("unknown_field", format!("'{}' has no field '{inner}'", catalog.ty(out.right)))
+            }
+        }
         b'F' => {
             let E::Field(_, field) = tree.expr(out.left as Id).node() else { unreachable!() };
-            ("unknown_field", format!("'{}' has no field '{field}'", names.ty(out.right)))
+            ("unknown_field", format!("'{}' has no field '{field}'", catalog.ty(out.right)))
         }
         b'W' => ("buffer_copy", "pass the row to a vector parameter or use swapRow".into()),
         b'I' => ("invalid_constant", "byte index out of bounds".into()),
@@ -360,15 +326,15 @@ fn diagnose(tree: &Tree, out: &Verdict, names: &Names) -> Error {
         ),
         b't' => (
             "type_mismatch",
-            format!("expected {}, found {}", names.ty(out.left), names.ty(out.right)),
+            format!("expected {}, found {}", catalog.ty(out.left), catalog.ty(out.right)),
         ),
         b'r' => (
             "type_mismatch",
-            format!("expected Result, found {}", names.ty(out.right)),
+            format!("expected Result, found {}", catalog.ty(out.right)),
         ),
         b'o' => {
             let op = Operator((out.left as u16).to_le_bytes());
-            let ty = names.ty(out.right);
+            let ty = catalog.ty(out.right);
             ("type_mismatch", format!("Cannot apply '{}' to {ty}", op.as_str()))
         }
         b'-' => (

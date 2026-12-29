@@ -120,6 +120,29 @@ FUNCTIONS = {
     "propagated record": ("fn pair() -> Result<Pair> { return success(Pair(1)) }\n"
                           "fn f(item: Item) -> Result<u64> { held = pair(); both = held?; return success(both.n + item.n) }\n"
                           'fn main() { print(f(Item("a", 2))?) }\n', None),
+    "bad first member": ("struct Point { x: u64 }\nstruct Box { point: Point }\n"
+                         "fn main() { b = Box(Point(1)); print(b.missing.x + other) }", "unknown_field"),
+    "bad final member": ("struct Point { x: u64 }\nstruct Box { point: Point }\n"
+                         "fn main() { b = Box(Point(1)); print(b.point.missing + other) }", "unknown_field"),
+    "nested typed argument": ("struct Point { x: f64 }\nstruct Box { point: Point }\n"
+                              "fn main() { b = Box(Point(1.0)); print(show(\"x\", b.point.x) + other) }",
+                              "type_mismatch"),
+    "qualified result and user type": ("fn take(n: i64, v: Result<u64>, item: Item) -> i64 { return n }\n"
+                                       "fn main() { print(take(1, word(3), Item(\"a\", 2)) + 1) }", None),
+    "shadowed by callback": ("fn id2(v: u64) -> u64 { return v }\n"
+                             "fn f(word: fn(u64) -> u64) -> u64 { return word(1) + 1 }\n"
+                             "fn main() { print(f(id2)) }", None),
+    "call arity first": ("fn main() { print(show(missing) + other) }", "arity"),
+    "call marker first": ("fn main() { print(show(\"a\", mut missing) + other) }", "borrow_mode"),
+    "call first argument first": ("fn main() { print(show(1, mut missing) + other) }", "type_mismatch"),
+    "call void before later operand": ("fn sink(n: u64) { print(n) }\n"
+                                       "fn main() { print(sink(5) + missing) }", "void_value"),
+    "call void checks arguments": ("fn sink(n: u64) { print(n) }\n"
+                                  "fn main() { print(sink(false) + missing) }", "type_mismatch"),
+    "inline constant first": ("fn zero() -> u64 { return 0 }\nfn main() { print(1 / zero() + missing) }",
+                              "unknown_name"),
+    "inline body first": ("fn main() { print(bad(3) + missing) }\n"
+                          "fn bad(n: u64) -> u64 { return false + n }", "type_mismatch"),
     "inlined error": ("fn main() { print(leaf(1)) }\nfn leaf(n: u64) -> u64 { return n + m }\n", "unknown_name"),
     "inlined shadow": ("fn main() { m = 2; print(leaf(1) + m) }\nfn leaf(n: u64) -> u64 { return n + m }\n",
                        "unknown_name"),

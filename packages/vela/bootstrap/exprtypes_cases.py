@@ -122,12 +122,24 @@ fn main() {
         ("Other", RecordInfo { fields: &other }),
         ("Details", RecordInfo { fields: &details }),
     ]);
+    let enums = ["Color".to_string(), "Shade".to_string(), "Tint".to_string()];
+    let mut catalog = expr_stage::Catalog::new(&records, enums.iter(), 7);
+    for (name, output) in [("text1", "Result"), ("word1", "Result<u64>"), ("item1", "Result<Item>")] {
+        catalog.function(name, &[], &ty(output), false);
+    }
+    catalog.function("combine", &[param("a", Ty::I64), param("b", ty("Item")), param("c", Ty::Bool)], &Ty::I64, false);
+    catalog.function("emitOne", &[param("n", Ty::U64)], &Ty::Void, false);
+    catalog.function("echoItem", &[param("item", ty("Item"))], &ty("Result<Item>"), false);
+    // Shadowed by a local callback in the full scope.
+    catalog.function("call", &[], &Ty::Str, false);
+    let catalog = std::rc::Rc::new(catalog);
     while let Some(head) = frame() {
         let rows: Vec<Vec<&str>> = head.lines().map(|row| row.split(' ').collect()).collect();
         let [setup, words, scope] = rows.as_slice() else { panic!("bad case") };
         let mut tree = Tree::new(frame().unwrap().into());
         tree.words = words.iter().map(|word| word.parse().unwrap()).collect();
         let mut names = expr_stage::Names::default();
+        names.catalog = catalog.clone();
         for pair in scope {
             let (name, bound) = pair.split_once(':').unwrap();
             names.bind(name, &binding(bound));
@@ -142,7 +154,7 @@ fn main() {
         }
         let want = (setup[1] != "-").then(|| ty(setup[1]));
         let root = tree.expr(setup[2].parse().unwrap());
-        match expr_stage::check(root, want.as_ref(), setup[0] == "1", &mut names, &records) {
+        match expr_stage::check(root, want.as_ref(), setup[0] == "1", &names) {
             Outcome::Open(id) => println!("open {id}"),
             Outcome::Constant(ty, bits) => println!("ok {ty} {bits}"),
             Outcome::Type(ty) => println!("ok {ty} -"),
@@ -161,6 +173,9 @@ struct Details { n: u64, delta: i64, cost: f64, ready: bool, name: string, data:
 fn text1() -> Result { return success("a") }
 fn word1() -> Result<u64> { return success(0) }
 fn item1() -> Result<Item> { return success(Item("a", 1)) }
+fn combine(a: i64, b: Item, c: bool) -> i64 { return a }
+fn emitOne(n: u64) { print(n) }
+fn echoItem(item: Item) -> Result<Item> { return success(item) }
 """
 PARAMS = """u: u64, i: i64, x: f64, b: bool, s: string, raw: Blob, item: Item, other: Other, color: Color, shade: Shade,
     resColor: Result<Color>,
@@ -219,6 +234,9 @@ NUM, FLOAT, BOOL, STR, VAR, ARRAY, CLOSURE, INDEX, LEN, FIELD, CALL, UNARY, BINA
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15)
 
 
+DIRECT = {"combine", "text1", "item1", "word1", "emitOne", "echoItem"}
+
+
 class Node:
     def __init__(self, kind, text="", value=0, children=()):
         self.kind, self.text, self.value, self.children = kind, text, value, children
@@ -231,7 +249,7 @@ class Node:
     def unread(self):
         """The first node in evaluation order that Vela leaves to the host."""
         # An earlier error can hide the type of a name.
-        if self.kind == CALL and self.text not in NUMERIC:
+        if self.kind == CALL and self.text not in NUMERIC and self.text not in DIRECT:
             return self
         if self.kind == CASE or self.text.split(".")[0] == "hidden":
             return self
@@ -586,6 +604,26 @@ def accesses():
     yield Case(nested)
 
 
+def ordinary_calls():
+    """Probe the real Vela walk, not just the host's fallback diagnostics."""
+    first = call("combine", num("7"), name("item"), name("b"))
+    yield Case(first)
+    yield Case(binary("+", first, num("3")))
+    yield Case(call("combine", first, unary("?", call("item1")), name("b")))
+    yield Case(call("combine", name("missing")))
+    yield Case(call("combine", name("missing"), name("item"), name("b"), mutable=True))
+    yield Case(call("combine", num("1"), name("other"), name("missing")))
+    yield Case(call("combine", num("9223372036854775808"), name("missing"), name("b")))
+    yield Case(call("combine", name("i"), name("item"), name("u")))
+    yield Case(call("echoItem", name("item")), want="Result<Item>")
+    yield Case(call("echoItem", name("item")), want="Result<Other>")
+    yield Case(unary("?", call("echoItem", name("item"))))
+    yield Case(call("emitOne", num("1")))
+    yield Case(call("emitOne", name("b")))
+    yield Case(call("call", name("u")))
+    yield Case(call("combine", call("text", name("u")), name("item"), name("b")))
+
+
 def conversions():
     """Check arity and markers before walking arguments, then exact type and bits."""
     values = [name(label) for label, _ in FULL[:19]] + NUMBERS + REALS + [
@@ -715,7 +753,7 @@ def constants(folder, seed, cases):
 
 
 def check(folder, objects, seed):
-    cases = list(conversions()) + list(accesses()) + list(matrix()) + list(mixtures(4000))
+    cases = list(ordinary_calls()) + list(conversions()) + list(accesses()) + list(matrix()) + list(mixtures(4000))
     typed, rejected, undecided = [], [], 0
     for case, row in zip(cases, probe(folder, objects)(cases)):
         # The host resumes at the node named here, so it must be the first one.
@@ -739,7 +777,7 @@ def check(folder, objects, seed):
             raise ValueError(f"expression diagnostics differ in {case.expr!r}: "
                              f"seed {expected!r}, stage {actual!r}")
         kinds.add((actual[2], re.sub(r"'.*?'|(expected|found|convert|to) \S+", "", actual[3])))
-    if len(kinds) != 22 + len(NUMERIC):
+    if len(kinds) != 25 + len(NUMERIC):
         raise ValueError(f"lost expression diagnostics: {sorted(kinds)}")
     fixed, dynamic = constants(folder, seed, typed)
     print(f"Expression types matched {len(typed):,} accepted and {len(rejected):,} rejected trees "

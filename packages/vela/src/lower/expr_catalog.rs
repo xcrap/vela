@@ -1,0 +1,118 @@
+// One vocabulary for fields, signatures and locals. The same type always
+// has the same number even when it first appears in a callee's return type.
+use super::*;
+
+#[derive(Default)]
+pub(in super::super) struct Catalog {
+    declared: Vec<Ty>,
+    numbered: HashMap<String, u64>,
+    pub(super) fields: Vec<[u64; 16]>,
+    pub(super) labels: String,
+    pub(super) calls: Vec<u64>,
+}
+
+impl Catalog {
+    pub(in super::super) fn new<'a>(
+        records: &Records,
+        enums: impl Iterator<Item = &'a String>,
+        functions: usize,
+    ) -> Self {
+        let mut table = Self::default();
+        for name in records.keys() {
+            table.declare(Ty::Struct((*name).into()), name, b'#');
+        }
+        for name in enums {
+            table.declare(Ty::Enum(name.clone()), name, b'e');
+        }
+        table.fields.resize(records.len(), [0; 16]);
+        for (name, record) in records {
+            let mut row = [0; 16];
+            for (i, field) in record.fields.iter().enumerate() {
+                row[2 * i] = table.store(&field.name);
+                row[2 * i + 1] = table.word(&field.ty);
+            }
+            let index = table.numbered[*name] >> 32;
+            table.fields[index as usize] = row;
+        }
+        let size = functions.next_power_of_two();
+        table.calls.resize(size + 1, 0);
+        table.calls[0] = size as u64;
+        table
+    }
+
+    fn declare(&mut self, ty: Ty, name: &str, tag: u8) {
+        let word = u64::from(tag) | (self.declared.len() as u64) << 32;
+        self.declared.push(ty);
+        self.numbered.insert(name.into(), word);
+    }
+
+    fn store(&mut self, name: &str) -> u64 {
+        let reference = Tree::span(self.labels.len(), name.len());
+        self.labels.push_str(name);
+        reference
+    }
+
+    pub(super) fn label(&self, span: u64) -> &str {
+        let start = span as u32 as usize;
+        &self.labels[start..start + (span >> 32) as usize]
+    }
+
+    // Same hash and four-word header as exprLookup. Parameter pairs follow
+    // the header in evaluation order. Buffer loans and callbacks still need
+    // the host's reservation checks, so never expose a partial signature.
+    pub(in super::super) fn function(&mut self, name: &str, params: &[Param], ret: &Ty, inline: bool) {
+        let result = if *ret == Ty::Void { u64::from(b'v') } else { self.word(ret) };
+        if result == 0 || params.iter().any(|p| p.mutable || self.word(&p.ty) == 0) {
+            return;
+        }
+        let hash = hash(name);
+        let bucket = 1 + (hash & (self.calls[0] - 1)) as usize;
+        let prior = self.calls[bucket];
+        self.calls[bucket] = self.calls.len() as u64;
+        let reference = self.store(name);
+        let mode = result | (u64::from(inline) << 9);
+        self.calls.extend([reference, mode, params.len() as u64, hash << 32 | prior]);
+        for param in params {
+            let label = self.store(&param.name);
+            self.calls.extend([self.word(&param.ty), label]);
+        }
+    }
+
+    // Zero for a type that no expression in the subset can have.
+    pub(super) fn word(&self, ty: &Ty) -> u64 {
+        let tag = match ty {
+            Ty::U64 => b'u',
+            Ty::I64 => b'i',
+            Ty::F64 => b'f',
+            Ty::Bool => b'b',
+            Ty::Str => b's',
+            Ty::Blob => b'B',
+            Ty::Struct(name) | Ty::Enum(name) => return self.numbered.get(name).copied().unwrap_or(0),
+            Ty::Result => return RESULT | u64::from(b's'),
+            Ty::Checked(value) => {
+                let payload = self.word(value);
+                return if payload == 0 { 0 } else { RESULT | payload };
+            }
+            _ => return 0,
+        };
+        tag.into()
+    }
+
+    pub(super) fn ty(&self, word: u64) -> Ty {
+        let value = match word as u8 {
+            b'u' => Ty::U64,
+            b'i' => Ty::I64,
+            b'f' => Ty::F64,
+            b'b' => Ty::Bool,
+            b's' => Ty::Str,
+            b'B' => Ty::Blob,
+            b'#' | b'e' => self.declared[(word >> 32) as usize].clone(),
+            _ => unreachable!("invalid Vela expression type"),
+        };
+        match (word & RESULT != 0, value) {
+            (false, value) => value,
+            (true, Ty::Str) => Ty::Result,
+            (true, value) => Ty::Checked(Box::new(value)),
+        }
+    }
+}

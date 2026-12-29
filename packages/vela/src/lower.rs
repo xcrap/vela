@@ -75,7 +75,10 @@ impl fmt::Display for Ty {
         })
     }
 }
+#[cfg(not(vela_bootstrap))]
 type Sigs<'a> = HashMap<&'a str, &'a Func>;
+#[cfg(vela_bootstrap)]
+use expr_walk::Sigs;
 type Records<'a> = HashMap<&'a str, layout::RecordInfo<'a>>;
 #[derive(Clone, Copy)]
 enum DropAction {
@@ -138,7 +141,7 @@ fn valid_type(p: Pos, t: &Ty, records: &Records) -> Res<()> {
     Ok(())
 }
 fn signatures<'a>(program: &'a [Func], declarations: &'a [Record], names: &Names, executable: bool, trusted: bool) -> Res<(Sigs<'a>, Records<'a>)> {
-    let mut sigs = Sigs::with_capacity(program.len());
+    let mut sigs: HashMap<&str, &Func> = HashMap::with_capacity(program.len());
     let mut records = Records::with_capacity(declarations.len());
     // Flat structs come first so a nested field can find its layout.
     let nests = |r: &Record| r.fields.iter().any(|f| matches!(f.ty, Ty::Struct(_)));
@@ -345,6 +348,8 @@ fn signatures<'a>(program: &'a [Func], declarations: &'a [Record], names: &Names
     if executable && !sigs.contains_key("main") {
         return err(0, "entry", "add fn main() to build an executable");
     }
+    #[cfg(vela_bootstrap)]
+    let sigs = Sigs::from_checked(sigs, &records, names);
     Ok((sigs, records))
 }
 pub fn lower(program: &[Func], declarations: &[Record], names: &Names, executable: bool, trusted: bool, optimize: bool) -> Res<Vec<Function>> {
@@ -391,6 +396,13 @@ struct Ctx<'a> {
 }
 impl<'a> Ctx<'a> {
     fn new(sigs: &'a Sigs<'a>, records: &'a Records<'a>, names: &'a Names, ret: Ty, entry: bool, optimize: bool) -> Self {
+        let vars = Scope::default();
+        #[cfg(vela_bootstrap)]
+        let vars = {
+            let mut vars = vars;
+            vars.names.catalog = sigs.catalog.clone();
+            vars
+        };
         Self {
             sigs,
             records,
@@ -402,7 +414,7 @@ impl<'a> Ctx<'a> {
             optimize,
             prefix: String::new(),
             imports: Default::default(),
-            vars: Scope::default(),
+            vars,
             #[cfg(vela_bootstrap)]
             walk: Default::default(),
             static_lengths: HashMap::new(),

@@ -51,6 +51,24 @@ fn leaf(body: Block<'_>, reused: bool) -> Result<(Expr<'_>, Option<(Expr<'_>, Ex
     }
 }
 
+// This eligibility gate is also used when exposing a call signature to the
+// stage-1 walk. Inlining can reveal a constant or an error inside a callee.
+fn scalar_signature(f: &Func) -> bool {
+    let scalar = |ty: &Ty| matches!(ty, Ty::Bool | Ty::U64 | Ty::F64 | Ty::Enum(_));
+    scalar(&f.ret) && f.params.iter().all(|p| scalar(&p.ty))
+}
+
+#[cfg(vela_bootstrap)]
+pub(super) fn may_inline(f: &Func) -> bool {
+    if !scalar_signature(f) || f.external { return false; }
+    let mut body = f.body();
+    while let Some((stmt, rest)) = body.split_first() {
+        if !matches!(stmt.node(), S::Assign(..)) { break; }
+        body = rest;
+    }
+    leaf(body, false).is_ok()
+}
+
 impl Ctx<'_> {
     // Refuse a leaf. Only `vela explain` keeps the reason.
     fn stays(&mut self, why: Stays) -> Res<Option<Val>> {
@@ -63,8 +81,7 @@ impl Ctx<'_> {
     pub(super) fn inline_leaf(&mut self, f: &Func, args: &[Val]) -> Res<Option<Val>> {
         // An f64 crosses the call boundary as one word. Emit the original
         // float operations in order, and keep variable divisors in the callee.
-        let scalar = |ty: &Ty| matches!(ty, Ty::Bool | Ty::U64 | Ty::F64 | Ty::Enum(_));
-        if !scalar(&f.ret) || f.params.iter().any(|a| !scalar(&a.ty)) {
+        if !scalar_signature(f) {
             return Ok(None);
         }
         // Pure local bindings can stay in virtual registers. Require fresh
@@ -95,6 +112,11 @@ impl Ctx<'_> {
             return self.stays(Stays::Reused);
         }
         let outer = std::mem::take(&mut self.vars);
+        #[cfg(vela_bootstrap)]
+        let caller = {
+            self.vars.names.catalog = outer.names.catalog.clone();
+            std::mem::take(&mut self.walk)
+        };
         for (p, &a) in f.params.iter().zip(args) {
             let r = match a {
                 Reg(r) => r,
@@ -131,6 +153,8 @@ impl Ctx<'_> {
             self.value(yes, f.ret.clone())?
         };
         self.vars = outer;
+        #[cfg(vela_bootstrap)]
+        { self.walk = caller; }
         Ok(Some(v))
     }
 }
