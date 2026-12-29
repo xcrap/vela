@@ -168,3 +168,38 @@ fn vela_native_arguments(name: u8[], nodes: u64[], first: u64,
     }
     return 1
 }
+
+// A handler has one result tag followed by at most six parameter tags.
+// The first writable inputs carry their mut marker in bit 7. A checked
+// job result ('?') always carries a u64, while 'R' carries a string.
+fn handlerSignature(output: u64, inputs: string, writable: u64) -> u64 {
+    plan = output
+    for i in 0..inputs.len {
+        tag = inputs[i]
+        if i < writable { tag = tag | 128 }
+        plan = plan | (tag << (8 * (i + 1)))
+    }
+    return plan
+}
+
+// Slots are zero-based. Reject non-handler positions even on a known call.
+fn vela_native_handler(name: u8[], slot: u64) -> u64 {
+    span = name.len << 32
+    if slot == 1 && (exprtypes.exprSpells(name, span, "net.spawn") ||
+                     exprtypes.exprSpells(name, span, "net.dispatch")) {
+        return handlerSignature('0', "S", 1)
+    }
+    if (slot == 6 && exprtypes.exprSpells(name, span, "net.schedule")) ||
+       (slot == 3 && exprtypes.exprSpells(name, span, "net.at")) {
+        return handlerSignature('u', "ESawuu", 4)
+    }
+    if exprtypes.exprSpells(name, span, "net.submit") {
+        if slot == 4 { return handlerSignature('R', "s", 0) }
+        if slot == 5 { return handlerSignature('0', "EuR", 1) }
+    }
+    if exprtypes.exprSpells(name, span, "net.submitWord") {
+        if slot == 4 { return handlerSignature('?', "s", 0) }
+        if slot == 5 { return handlerSignature('0', "Eu?", 1) }
+    }
+    return 0
+}

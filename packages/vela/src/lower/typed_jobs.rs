@@ -1,5 +1,7 @@
 // Background job callbacks. `net.submit` carries a text Result and
 // `net.submitWord` carries a checked word, Result<u64>, through the worker.
+// The rebuilt compiler obtains both callback signatures from callcheck.vel.
+#![cfg(not(vela_bootstrap))]
 use super::*;
 
 /// The payload type a job provider returns and its completion receives.

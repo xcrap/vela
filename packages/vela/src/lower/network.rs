@@ -62,6 +62,7 @@ pub(super) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)>
 }
 
 impl Ctx<'_> {
+    #[cfg(not(vela_bootstrap))]
     pub(super) fn net_handler(&mut self, name: &str, index: usize, e: Expr) -> Res<Val> {
         use Ty::*;
         if let Some(reply) = super::typed_jobs::reply(name) {
@@ -83,6 +84,41 @@ impl Ctx<'_> {
             ),
             _ => unreachable!("missing network callback signature"),
         }
+    }
+
+    #[cfg(vela_bootstrap)]
+    pub(super) fn net_handler(&mut self, name: &str, index: usize, e: Expr) -> Res<Val> {
+        extern "C" {
+            #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_native_handler")]
+            fn vela_native_handler(name: *const u8, len: usize, slot: usize) -> u64;
+        }
+
+        // Decode the layout tags. The only checked payload in a network
+        // handler is a word. The Vela planner selects each signature.
+        fn ty(tag: u8) -> Ty {
+            match tag {
+                b'0' => Ty::Void,
+                b'u' => Ty::U64,
+                b's' => Ty::Str,
+                b'S' => Ty::Socket,
+                b'E' => Ty::Reactor,
+                b'a' => Ty::Bytes,
+                b'w' => Ty::Words,
+                b'R' => Ty::Result,
+                b'?' => Ty::Checked(Box::new(Ty::U64)),
+                _ => unreachable!("invalid Vela handler tag"),
+            }
+        }
+
+        // SAFETY: the callee reads the borrowed name only during this call.
+        let plan = unsafe { vela_native_handler(name.as_ptr(), name.len(), index) };
+        let [result, tags @ ..] = plan.to_le_bytes();
+        let mut inputs = [const { (false, Ty::Void) }; 7];
+        let count = tags.iter().position(|&t| t == 0).unwrap_or(tags.len());
+        for (input, tag) in inputs.iter_mut().zip(&tags[..count]) {
+            *input = (tag & 128 != 0, ty(tag & 127));
+        }
+        self.function_ref(e, &inputs[..count], &ty(result))
     }
 
     pub(super) fn reactor_argument(&self, e: Expr, write: bool) -> Res<Val> {

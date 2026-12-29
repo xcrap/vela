@@ -31,7 +31,9 @@ def native_modes(folder):
     flags = ["-shared", "-Wl,-z,noexecstack"] if linux else ["-dynamiclib"]
     subprocess.run(["cc", *flags, folder / "front/callcheck.s", "-o", library], check=True)
     name = "vela_native_arguments"
-    plan = getattr(c.CDLL(str(library)), "vx_user." + name if linux else name)
+    lib = c.CDLL(str(library))
+    prefix = "vx_user." if linux else ""
+    plan = getattr(lib, prefix + name)
     word, size = c.c_uint64, c.c_size_t
     plan.argtypes = c.c_char_p, size, c.POINTER(word), size, word, size, c.c_void_p, size
     plan.restype = word
@@ -66,11 +68,36 @@ def native_modes(folder):
             if plan(*args, n, c.byref(out, 1), n) != 1 or out.raw != b"!" + want + b"!":
                 raise ValueError(f"wrong native mode or overwrite for {operation} {mask=}")
             checked += 1
-    return checked
+    # Each descriptor contains the result first. Bit 7 marks mutable inputs.
+    handler = getattr(lib, prefix + "vela_native_handler")
+    handler.argtypes = c.c_char_p, size, size
+    handler.restype = word
+
+    def signature(result, mutable, shared=b""):
+        return result + bytes(tag | 128 for tag in mutable) + shared
+
+    contracts = {
+        (b"net.spawn", 1): signature(b"0", b"S"),
+        (b"net.dispatch", 1): signature(b"0", b"S"),
+        (b"net.at", 3): signature(b"u", b"ESaw", b"uu"),
+        (b"net.schedule", 6): signature(b"u", b"ESaw", b"uu"),
+        (b"net.submit", 4): signature(b"R", b"", b"s"),
+        (b"net.submit", 5): signature(b"0", b"E", b"uR"),
+        (b"net.submitWord", 4): signature(b"?", b"", b"s"),
+        (b"net.submitWord", 5): signature(b"0", b"E", b"u?"),
+    }
+    slots = 0
+    for operation in sorted({op for op, _ in contracts} | {b"net.", b"net.submitWords", b"at", b""}):
+        for slot in (*range(8), 2**64 - 1):
+            want = int.from_bytes(contracts.get((operation, slot), b""), "little")
+            if handler(operation + b"!", len(operation), slot) != want:
+                raise ValueError(f"wrong native callback signature for {operation} {slot=}")
+            slots += 1
+    return checked, slots
 
 
 def check(folder, seed, rebuilt):
-    modes = native_modes(folder)
+    modes, slots = native_modes(folder)
     path = folder / "calls_case.vel"
     seen = set()
     for call in CASES:
@@ -85,8 +112,8 @@ def check(folder, seed, rebuilt):
     if not {"ok", "arity", "borrow_conflict", "borrow_mode", "buffer_argument"} <= seen:
         raise ValueError(f"lost diagnostic coverage: {seen}")
     count = check_plans(path, seed, rebuilt)
-    print(f"Call checks matched {len(CASES)} call sites, {count} lowering and loan plans "
-          f"and {modes} native marker masks")
+    print(f"Call checks matched {len(CASES)} call sites, {count} lowering and loan plans, "
+          f"{modes} native marker masks and {slots} handler slots")
 
 
 # Compare against specific pre-migration diagnostics as well as against the
@@ -153,6 +180,15 @@ import net
 import hex
 import scan
 fn receive(mut socket: Socket) {}
+fn observe(socket: Socket) {}
+fn ready(mut q: Reactor, mut s: Socket, mut b: u8[], mut w: u64[], key: u64, now: u64) -> u64 {
+    return key
+}
+fn wordProvider(payload: string) -> Result<u64> { return success(payload.len) }
+fn textProvider(payload: string) -> Result { return success(payload) }
+fn wordDone(mut q: Reactor, key: u64, reply: Result<u64>) {}
+fn textDone(mut q: Reactor, key: u64, reply: Result) {}
+fn readOnlyDone(q: Reactor, key: u64, reply: Result) {}
 fn probe(shared: u8[], table: dict, stream: Socket, events: Reactor) {
     dst = heap(8)
     src = heap(8)
@@ -163,7 +199,13 @@ fn probe(shared: u8[], table: dict, stream: Socket, events: Reactor) {
     queue = net.reactor()
     %s
 }
-fn main() {}
+fn main() {
+    input = heap(8)
+    keys = dict()
+    listener = net.socket()
+    loopState = net.reactor()
+    probe(input, keys, listener, loopState)
+}
 """
 NATIVE_CASES = {
     'print(copyBytes(mut dst, 1, src, 2, 3))': "ok",
@@ -206,6 +248,22 @@ NATIVE_CASES = {
     'out = net.spawn(mut peer, mut receive)': "borrow_mode",
     'out = net.spawn(mut stream, mut receive)': "read_only",
     'out = net.spawn(mut unknown, mut receive)': "unknown_name",
+    'out = net.dispatch(mut peer, receive)': "ok",
+    'out = net.dispatch(mut peer, observe)': "type_mismatch",
+    'out = net.dispatch(mut peer, fn[](s) {})': "closure_escape",
+    'out = net.at(mut queue, 1, 2, ready)': "ok",
+    'out = net.at(mut queue, 1, 2, receive)': "type_mismatch",
+    'out = net.schedule(mut queue, mut peer, 0, true, 1, 2, ready)': "ok",
+    'out = net.schedule(mut queue, mut peer, 0, true, 1, 2, wordDone)': "type_mismatch",
+    'out = net.submit(mut queue, 1, "", 2, textProvider, textDone)': "ok",
+    'out = net.submitWord(mut queue, 1, "", 2, wordProvider, wordDone)': "ok",
+    'out = net.submit(mut queue, 1, "", 2, wordProvider, textDone)': "type_mismatch",
+    'out = net.submitWord(mut queue, 1, "", 2, textProvider, wordDone)': "type_mismatch",
+    'out = net.submit(mut queue, 1, "", 2, textProvider, wordDone)': "type_mismatch",
+    'out = net.submitWord(mut queue, 1, "", 2, wordProvider, textDone)': "type_mismatch",
+    'out = net.submit(mut queue, 1, "", 2, textProvider, readOnlyDone)': "type_mismatch",
+    'out = net.submitWord(mut queue, 1, "", 2, textProvider, mut wordDone)': "type_mismatch",
+    'out = net.submitWord(mut queue, 1, "", 2, missing, mut wordDone)': "unknown_function",
 }
 
 
