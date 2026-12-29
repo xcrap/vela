@@ -41,8 +41,10 @@ def inputs():
     # Keep the host synchronized with embedded libraries, target helpers and
     # C runtime headers, but allow edits to the bootstrap Vela sources.
     sources = HERE.parent / "src"
-    paths = {p for p in sources.rglob("*") if p.is_file()}
-    for package in (ROOT / "packages").glob("vela-*"):
+    paths = {p for p in sources.rglob("*") if p.is_file() and
+             p.suffix in (".rs", ".s", ".c", ".h", ".vel", ".txt")}
+    for name in ("vela-json", "vela-http", "vela-sqlite", "vela-ui"):
+        package = ROOT / "packages" / name
         for sub in ("src", "pure"):
             paths.update(p for p in (package / sub).rglob("*")
                          if p.suffix in (".vel", ".c", ".h", ".s") and p.is_file())

@@ -19,6 +19,7 @@ import callcheck_cases
 import flow_cases
 import typecheck_cases
 import data_cases
+import driver_cases
 import expressions
 import exprtypes_cases
 import frame_cases
@@ -147,6 +148,7 @@ def verify(seed, rebuilt=None, linked=None):
             count = ownership_cases.plans(folder)
             print(f"Ownership matched {count:,} plans and four rejected inputs")
             return
+        driver_cases.check(folder, seed, rebuilt)
         layout_cases.check(folder, seed, rebuilt)
         ownership_cases.check(folder, seed, rebuilt)
         number_cases.check(folder, seed, rebuilt)
