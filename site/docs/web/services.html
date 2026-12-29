@@ -546,6 +546,66 @@ connection setup failures use the outbox&#39;s bounded retry policy. Reconcile
 ambiguous responses with Slack before using <code>mail:retry --confirmed</code>.
 The operation key deduplicates local writes. Slack may receive a duplicate if
 you retry a message it already accepted.</p>
+<h3 id="slack-interactions" tabindex="-1"><a href="#slack-interactions">Slack interactions</a></h3>
+<p>Add a <a href="https://laravel.com/rust/docs/slack#buttons-and-menus">button or menu</a> to a <a href="#slack-notifications">Slack notification</a>. The action ID identifies the operation. Put a public record ID in the value. Anyone who can see the message can click it.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> slack
+<span class="keyword">import</span> web
+
+<span class="keyword">fn</span> <span class="call">requestReview</span>(database: string) -> Result {
+    m = slack.<span class="call">message</span>(<span class="string">&quot;Invoice 42 needs review&quot;</span>)
+    m = slack.<span class="call">section</span>(m, <span class="string">&quot;Invoice 42 needs review&quot;</span>)
+    m = slack.<span class="call">button</span>(m, <span class="string">&quot;review&quot;</span>, <span class="string">&quot;Review invoice&quot;</span>, <span class="string">&quot;42&quot;</span>)
+    <span class="keyword">return</span> slack.<span class="call">queueOnce</span>(database, m, <span class="string">&quot;billing:42:review&quot;</span>)
+}
+
+<span class="keyword">fn</span> <span class="call">receive</span>(request: web.Request) -> web.Response {
+    found = slack.<span class="call">interaction</span>()
+    <span class="keyword">if</span> !found.ok { <span class="keyword">return</span> web.<span class="call">error</span>(<span class="number">403</span>, <span class="string">&quot;Invalid interaction&quot;</span>) }
+    a = found.value
+    <span class="keyword">if</span> a.app != <span class="string">&quot;A10&quot;</span> || a.team != <span class="string">&quot;T10&quot;</span> || a.channel != <span class="string">&quot;C12&quot;</span> ||
+        a.action != <span class="string">&quot;review&quot;</span> || a.kind != <span class="string">&quot;button&quot;</span> {
+        <span class="keyword">return</span> web.<span class="call">error</span>(<span class="number">403</span>, <span class="string">&quot;Not allowed&quot;</span>)
+    }
+    queued = slack.<span class="call">queueAction</span>(request.database, a, <span class="string">&quot;reviewInvoice&quot;</span>)
+    <span class="keyword">if</span> !queued.ok { <span class="keyword">return</span> web.<span class="call">error</span>(<span class="number">503</span>, <span class="string">&quot;Queue unavailable&quot;</span>) }
+    <span class="keyword">return</span> web.<span class="call">html</span>(<span class="number">200</span>, <span class="string">&quot;&quot;</span>)
+}</code></pre></div>
+<p>Replace the example IDs with the Slack app, workspace and conversation IDs you trust. Register a POST route such as <code>/api/slack/interactions</code> that calls <code>receive</code> in the starter's <code>dispatch</code>. Set its public HTTPS URL under <strong>Interactivity &amp; Shortcuts</strong> in the Slack app and turn off Socket Mode. Provide <code>VELA_SLACK_SIGNING_SECRET</code> from <strong>Basic Information</strong> to the HTTP worker (16–256 printable ASCII bytes without spaces). Keep the bot token or webhook URL in the delivery worker. The starter provides no default callback route or signing secret.</p>
+<p><code>slack.interaction()</code> checks the <a href="https://docs.slack.dev/authentication/verifying-requests-from-slack/">Slack request signature</a> over the exact URL-encoded POST bytes and accepts timestamps within five minutes of the server clock. Keep the clock synchronized. Send one <code>payload</code> form field containing a <code>block_actions</code> object with one action. The 16 KiB form limit includes percent encoding and Slack's copy of the message. Keep interactive messages small. Malformed, unsigned and stale requests fail.</p>
+<p>Each builder adds one actions block. Action IDs accept 1–255 ASCII letters, digits, periods, underscores or hyphens. Limits below count UTF-8 bytes.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr class="header">
+<th scope="col">Builder</th>
+<th scope="col">Control and returned <code>value</code></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>slack.button(m, id, label, value)</code></td>
+<td>Button with a label up to 75 bytes and a value up to 2,000</td>
+</tr>
+<tr class="even">
+<td><code>slack.select(m, id, placeholder, labels, values)</code></td>
+<td>Static menu with 1–100 options. Returns the selected option's value</td>
+</tr>
+<tr class="odd">
+<td><code>slack.overflow(m, id, labels, values)</code></td>
+<td>Overflow menu with 1–5 options. Returns the selected option's value</td>
+</tr>
+<tr class="even">
+<td><code>slack.usersSelect(m, id, placeholder)</code></td>
+<td>User picker. Returns the selected user ID</td>
+</tr>
+<tr class="odd">
+<td><code>slack.conversationsSelect(m, id, placeholder)</code></td>
+<td>Conversation picker. Returns the selected conversation ID</td>
+</tr>
+</tbody>
+</table></div>
+<p>Supply matching <code>stringVector</code> lists of labels (up to 75 bytes) and distinct values (up to 150 bytes). Placeholders accept up to 150 bytes. Labels, values and placeholders must be nonempty.</p>
+<p>Slack expects an acknowledgment within three seconds. Queue the work before returning an empty 200. Register the fixed <code>reviewInvoice</code> job in <code>jobs.run</code> and start <code>./vela web queue:work APP --watch</code>. The job receives a JSON object with string fields <code>app</code>, <code>team</code>, <code>channel</code>, <code>user</code>, <code>kind</code>, <code>action</code>, <code>value</code> and <code>timestamp</code> (Slack's <code>action_ts</code>). The queue omits tokens, the response URL and the original message. Map <code>team</code> and <code>user</code> to a local account, load the record, then check current permissions before acting. Choose the job name in application code. Treat selections as input.</p>
+<p><code>queueAction</code> uses the local SQLite queue. It rejects distributed drivers. The receipt and job commit together. For 601 seconds the same app, team, channel, user, action ID and action timestamp enqueue only once, even after the worker finishes. The next submission clears expired receipts. Jobs remain at-least-once, so make effects idempotent. The queue fake records attempts without storing receipts. <a href="https://github.com/xcrap/vela-web/blob/main/test_slack_actions.py">Loopback tests</a> cover verification, menu choices, replay, worker dispatch and rollback. Workspace installation via OAuth and replies through response URLs are outside this helper.</p>
 <h3 id="telnyx-sms" tabindex="-1"><a href="#telnyx-sms">Telnyx SMS</a></h3>
 <p>With <code>VELA_SMS_PROVIDER=telnyx</code> the SMS worker posts JSON fields <code>from</code>, <code>to</code> and <code>text</code> to <code>https://api.telnyx.com/v2/messages</code>, or to <code>VELA_TELNYX_URL</code>. Set <code>VELA_TELNYX_API_KEY</code> in the worker environment only and <code>VELA_SMS_FROM</code> to the sending number in international form. Optional <code>VELA_TELNYX_PROFILE</code> adds a messaging profile ID. Configuration is checked before any item is claimed, and a recipient that is not an international number or equals the sender fails without a request. Only a 2xx reply carrying a Telnyx message ID marks an item <code>sent</code>. A 429 retries. Other 4xx replies fail, except 408 and 409. A 5xx reply, a 2xx reply without an ID or a lost connection after submission leaves the item <code>uncertain</code>, because a resubmission could deliver a second message. The key never appears in the outbox, the worker output or an error.</p>
 <p>TLS uses system trust or the <code>VELA_SMTP_CA</code>, <code>VELA_NOTIFY_CA</code>, <code>VELA_TELNYX_CA</code>, <code>VELA_RESEND_CA</code> and <code>VELA_POSTMARK_CA</code> PEM files. The HTTPS workers refuse redirects. An accepted submission confirms relay acceptance only. A timeout after submission or a crashed worker can leave an <code>uncertain</code> item. Reconcile with the provider before running <code>mail:retry APP ID --confirmed</code>. A confirmed rejection may retry automatically up to three attempts. Inspect <code>mail:list APP</code>, requeue a failed item with <code>mail:retry APP ID</code>, or submit a specific pending or failed email with <code>mail:send APP ID</code>.</p>
