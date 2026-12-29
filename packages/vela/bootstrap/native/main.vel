@@ -1,0 +1,115 @@
+// Check standalone source units by default. --project checks a closed set
+// of explicitly named files, with no filesystem search for dependencies.
+import check
+
+fn moduleName(path: string) -> string {
+    start = 0
+    for i in 0..path.len {
+        if path[i] == '/' { start = i + 1 }
+    }
+    if start + 4 >= path.len { fail("expected a .vel source path") }
+    suffix = slice(path, path.len - 4, path.len)
+    if !suffix.ok || suffix.value != ".vel" { fail("expected a .vel source path") }
+    name = slice(path, start, path.len - 4)
+    if !name.ok { fail(name.error) }
+    return name.value
+}
+
+fn standard(name: string) -> bool {
+    return name == "scan" || name == "json" || name == "hex" || name == "net" ||
+        name == "http" || name == "ui" || name == "sqlite" || name == "linuxsys"
+}
+
+fn visit(id: u64, depth: u64, paths: stringVector, starts: vector, edges: vector, mut marks: u64[]) {
+    if marks[id] == 2 { return }
+    if marks[id] == 1 { fail(paths[id] + " cyclic import") }
+    if depth >= 64 { fail(paths[id] + " import depth exceeds 64") }
+    marks[id] = 1
+    for i in starts[id]..starts[id+1] {
+        visit(edges[i], depth + 1, paths, starts, edges, mut marks)
+    }
+    marks[id] = 2
+}
+
+fn resolve(modules: dict, symbols: dict, calls: stringVector, arities: vector, sites: stringVector) {
+    for i in 0..calls.len {
+        name = calls[i]
+        if !hasKey(symbols, name) {
+            end = 0
+            while end < name.len && name[end] != '.' { end = end + 1 }
+            module = slice(name, 0, end)
+            if module.ok && standard(module.value) && !hasKey(modules, module.value) { continue }
+            fail(sites[i] + " unknown function or constructor '" + name + "'")
+        }
+        if symbols[name] != arities[i] {
+            fail(sites[i] + " wrong argument count for '" + name + "', expected " +
+                 text(symbols[name]) + ", found " + text(arities[i]))
+        }
+    }
+}
+
+fn main() {
+    project = arg(1) == "--project"
+    first = 1
+    if project { first = 2 }
+    paths = stringVector()
+    filesByName = dict()
+    output = ""
+    if arg(1) == "--tree" {
+        if arg(2) == "" || arg(3) != "-o" || arg(4) == "" || arg(4) == arg(2) || arg(5) != "" {
+            fail("usage: vela-front --tree FILE.vel -o TREE")
+        }
+        output = arg(4)
+        push(mut paths, arg(2))
+    }
+    while output == "" && arg(first + paths.len) != "" {
+        path = arg(first + paths.len)
+        if project {
+            name = moduleName(path)
+            if hasKey(filesByName, name) { fail("duplicate module '" + name + "'") }
+            filesByName[name] = paths.len
+        }
+        push(mut paths, path)
+    }
+    if paths.len == 0 { fail("usage: vela-front [--project] FILE.vel ...") }
+    symbols = dict()
+    calls = stringVector()
+    arities = vector()
+    sites = stringVector()
+    edges = vector()
+    starts = vector()
+    nodes = 0
+    tokens = 0
+    declarations = 0
+    totalCalls = 0
+    for i in 0..paths.len {
+        path = paths[i]
+        src = readFile(path)?
+        imports = stringVector()
+        prefix = ""
+        if project { prefix = moduleName(path) + "." }
+        result = check.file(path, src, prefix, mut symbols, mut imports, mut calls, mut arities, mut sites, output)
+        nodes = nodes + result.nodes
+        tokens = tokens + result.tokens
+        declarations = declarations + result.declarations
+        totalCalls = totalCalls + result.calls
+        if project {
+            push(mut starts, edges.len)
+            for name in imports {
+                if !hasKey(filesByName, name) {
+                    if standard(name) { continue }
+                    fail(path + " missing module '" + name + "'")
+                }
+                push(mut edges, filesByName[name])
+            }
+        }
+    }
+    if project {
+        marks = array(paths.len)
+        push(mut starts, edges.len)
+        for i in 0..paths.len { visit(i, 0, paths, starts, edges, mut marks) }
+        resolve(filesByName, symbols, calls, arities, sites)
+    }
+    print("Parsed files=" + text(paths.len) + " tokens=" + text(tokens) + " declarations=" +
+          text(declarations) + " nodes=" + text(nodes) + " calls=" + text(totalCalls))
+}

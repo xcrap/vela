@@ -1,0 +1,307 @@
+// Feed a complete UTF-8 module through the bootstrap scanner and parsers.
+// Buffers are private to the current source unit. Only the import graph,
+// declaration arities and call sites outlive it.
+import declarations
+import flat
+import names
+import position
+import scan
+import scanner
+import syntax
+import tree
+
+struct Stats {
+    tokens: u64
+    declarations: u64
+    nodes: u64
+    calls: u64
+}
+
+fn location(path: string, data: u8[], offset: u64) -> string {
+    pos = position.vela_position(data, 0, offset, 1, 1)
+    return path + ":" + text(pos.line) + ":" + text(pos.column)
+}
+
+fn issue(path: string, data: u8[], offset: u64, message: string) {
+    fail(location(path, data, offset) + " " + message)
+}
+
+fn bytesOf(value: string) -> u8[] {
+    out = heap(value.len)
+    for i in 0..value.len { out[i] = value[i] }
+    return move out
+}
+
+// The parser and the tree verifier take exact length buffers. Vela views
+// borrow bytes, so compact the two word arrays at their respective bounds.
+fn compact(words: u64[], count: u64) -> u64[] {
+    result = array(count)
+    for i in 0..count { result[i] = words[i] }
+    return move result
+}
+
+fn tokenize(path: string, data: u8[]) -> u64[] {
+    scratch = array((data.len + 1) * 2)
+    batch = scanner.vela_scan_batch(data, 0, mut scratch)
+    last = scratch[batch.words-2] & ~(1 << 63)
+    if last != data.len {
+        issue(path, data, last + batch.offset, "invalid token or unterminated literal")
+    }
+    words = compact(scratch, batch.words)
+    return move words
+}
+
+fn nameAt(src: string, tokens: u64[], index: u64) -> string {
+    pos = syntax.offsetAt(tokens, index)
+    result = slice(src, pos, pos + tokens[index*2+1])
+    if !result.ok { fail(result.error) }
+    return result.value
+}
+
+fn declarationProblem(problem: u64) -> string {
+    if problem == 1 { return "expected a name" }
+    if problem == 2 { return "expected a module name on the same line" }
+    if problem == 3 { return "expected a newline after the import" }
+    if problem == 4 { return "put imports before declarations" }
+    if problem == 5 { return "expected a declaration" }
+    if problem == 6 { return "reserved name" }
+    if problem == 7 { return "expected a field separator" }
+    if problem == 8 { return "expected a newline after the external declaration" }
+    if problem == 9 || problem == 10 { return "invalid Result type" }
+    if problem == 11 { return "expected a separator between enum cases" }
+    return expected(problem)
+}
+
+fn expected(spelling: u64) -> string {
+    count = 0
+    data = bytes(8)
+    word = spelling
+    while word != 0 {
+        data[count] = word & 255
+        word = word >> 8
+        count = count + 1
+    }
+    value = scan.asText(view(data, 0, count))
+    if !value.ok { return "expected a symbol" }
+    return "expected '" + value.value + "'"
+}
+
+fn syntaxProblem(state: u64[]) -> string {
+    problem = state[5]
+    if problem == 1 { return expected(state[6]) }
+    if problem == 2 { return "expected a name" }
+    if problem == 3 { return "expected an expression" }
+    if problem == 4 { return "unexpected text after statement" }
+    if problem == 5 || problem == 6 { return "nesting limit exceeded" }
+    if problem == 7 { return "nested closure" }
+    if problem == 8 || problem == 9 { return "invalid loop range" }
+    if problem == 10 { return "expression cannot be assigned to" }
+    if problem == 11 { return "malformed literal" }
+    if problem == 13 || problem == 14 || problem == 15 { return "invalid match arm" }
+    if problem == 16 { return "unexpected text after constant" }
+    return "parser buffer limit exceeded"
+}
+
+// Check names within a record, enum or parameter list. A callback descriptor
+// includes all its argument types and its result before the next parameter.
+fn signature(path: string, src: string, data: u8[], tokens: u64[], decl: u64[],
+             mut callbacks: dict) -> u64 {
+    members = dict()
+    i = 3
+    for field in 0..decl[2] {
+        index = decl[i] >> 32
+        name = nameAt(src, tokens, index)
+        if hasKey(members, name) {
+            issue(path, data, syntax.offsetAt(tokens, index), "duplicate member or parameter '" + name + "'")
+        }
+        members[name] = index
+        i = i + 1
+        if decl[0] == 6 { continue }
+        ty = decl[i] & 255
+        if ty == 21 || ty == 22 {
+            callbacks[name] = decl[i] >> 32
+            i = i + (decl[i] >> 32) + 1
+        }
+        i = i + 1
+    }
+    if decl[0] == 3 || decl[0] == 4 { return i + 1 }
+    return i
+}
+
+// Parse declarations and bodies together so each parser resumes exactly
+// where the previous one stopped. roots has spare zero entries by design.
+fn parse(path: string, src: string, data: u8[], tokens: u64[], prefix: string,
+         mut symbols: dict, mut imports: stringVector, mut scopes: vector, mut callbacks: dict,
+         mut nodes: u64[], mut decoded: u8[], mut roots: u64[], mut state: u64[],
+         exportTree: bool, mut records: vector) -> u64 {
+    out = array(tokens.len / 2 + 4)
+    seen = dict()
+    declared = dict()
+    count = 0
+    state[1] = 1
+    while true {
+        entry = declarations.vela_parse_declaration(data, tokens, state[0], count == 0, mut out)
+        if entry.problem != 0 {
+            issue(path, data, syntax.offsetAt(tokens, entry.next), declarationProblem(entry.problem))
+        }
+        if out[0] == 0 { break }
+        state[0] = entry.next
+        index = out[1] >> 32
+        name = nameAt(src, tokens, index)
+        if out[0] == 1 {
+            if hasKey(seen, name) {
+                issue(path, data, syntax.offsetAt(tokens, index), "duplicate import '" + name + "'")
+            }
+            seen[name] = index
+            push(mut imports, name)
+            if exportTree { flat.append(mut records, out, 2, 0) }
+            continue
+        }
+        if hasKey(declared, name) {
+            issue(path, data, syntax.offsetAt(tokens, index), "duplicate declaration '" + name + "'")
+        }
+        declared[name] = index
+        used = 2
+        if out[0] != 5 {
+            local = dict()
+            used = signature(path, src, data, tokens, out, mut local)
+            for i in 0..local.len {
+                callbacks[text(state[1]) + "." + keyAt(local, i)] = valueAt(local, i)
+            }
+            if out[0] == 6 { symbols[prefix + name] = 1 }
+            else { symbols[prefix + name] = out[2] }
+        }
+        if out[0] == 3 || out[0] == 5 {
+            push(mut scopes, state[1])
+            constant = out[0] == 5
+            root = syntax.vela_parse_syntax(data, tokens, mut nodes, mut decoded, mut state, constant)
+            if root == 0 || state[5] != 0 {
+                issue(path, data, syntax.offsetAt(tokens, state[0]), syntaxProblem(state))
+            }
+            if constant { root = root | (1 << 63) }
+            roots[count] = root
+        }
+        if exportTree { flat.append(mut records, out, used, roots[count]) }
+        count = count + 1
+    }
+    return count
+}
+
+fn callName(src: string, decoded: u8[], span: u64) -> string {
+    start = span & 0xffffffff
+    size = (span >> 32) & 0x7fffffff
+    if (span >> 63) == 0 {
+        item = slice(src, start, start + size)
+        if !item.ok { fail(item.error) }
+        return item.value
+    }
+    dotted = scan.asText(view(decoded, start, size))
+    if !dotted.ok { fail(dotted.error) }
+    return dotted.value
+}
+
+// Calls can be nested and stored out of source order. Index newlines once,
+// then only scan the current line to obtain Unicode-aware columns.
+fn callLocation(path: string, data: u8[], starts: vector, offset: u64) -> string {
+    low = 0
+    high = starts.len
+    while low + 1 < high {
+        mid = (low + high) / 2
+        if starts[mid] <= offset { low = mid }
+        else { high = mid }
+    }
+    pos = position.vela_position(data, starts[low], offset, low + 1, 1)
+    return path + ":" + text(pos.line) + ":" + text(pos.column)
+}
+
+fn validate(path: string, src: string, data: u8[], prefix: string, imports: stringVector,
+            nodes: u64[], decoded: u8[], roots: u64[], scopes: vector, callbacks: dict, hasView: bool,
+            mut calls: stringVector, mut arities: vector, mut sites: stringVector) -> u64 {
+    count = nodes.len / 5
+    work = array(count)
+    treeState = names.vela_tree_check(nodes, data, decoded, roots, mut work)
+    if treeState.problem != 0 || treeState.node + 1 != count {
+        fail(path + " invalid syntax tree at node " + text(treeState.node))
+    }
+    module = bytesOf(prefix)
+    list = ""
+    if imports.len > 0 { list = joinText(imports, ".") + "." }
+    allowed = bytesOf(list)
+    plan = names.vela_call_names(nodes, data, decoded, module, allowed, mut work)
+    if plan.changes == ~0 { fail(path + " invalid call name") }
+    if plan.failed != 0 {
+        pos = (plan.failed - 1) * 5
+        issue(path, data, nodes[pos+1], "module not imported for " + callName(src, decoded, nodes[pos+2]))
+    }
+    lines = vector()
+    if prefix != "" {
+        push(mut lines, 0)
+        for i in 0..data.len {
+            if data[i] == 10 { push(mut lines, i + 1) }
+        }
+    }
+    scope = 0
+    changed = 0
+    total = 0
+    for i in 1..count {
+        if (nodes[i*5] & 255) != tree.kindCall() { continue }
+        total = total + 1
+        if prefix == "" { continue }
+        name = callName(src, decoded, nodes[i*5+2])
+        form = 0
+        if changed < plan.changes && work[changed] >> 2 == i {
+            form = work[changed] & 3
+            changed = changed + 1
+        }
+        // Form 2 prepends the bundled HTTP namespace in the compiler host.
+        // Our explicit inputs are siblings, so their unprefixed module names
+        // already identify the right declaration in the closed source set.
+        if form == 1 {
+            if callbacks.len != 0 {
+                while scope + 1 < scopes.len && scopes[scope+1] <= i { scope = scope + 1 }
+                key = text(scopes[scope]) + "." + name
+                if hasKey(callbacks, key) {
+                    if callbacks[key] != nodes[i*5] >> 32 {
+                        issue(path, data, nodes[i*5+1], "incorrect callback arity for '" + name + "'")
+                    }
+                    continue
+                }
+            }
+            // A declaration or callback named view takes precedence over
+            // the intrinsic, which is deliberately absent from builtinName.
+            if name == "view" && !hasView {
+                if nodes[i*5] >> 32 != 3 { issue(path, data, nodes[i*5+1], "view needs three arguments") }
+                continue
+            }
+            name = prefix + name
+        } else if !contains(name, ".") { continue }
+        push(mut calls, name)
+        push(mut sites, callLocation(path, data, lines, nodes[i*5+1]))
+        push(mut arities, nodes[i*5] >> 32)
+    }
+    return total
+}
+
+fn file(path: string, src: string, prefix: string, mut symbols: dict, mut imports: stringVector,
+        mut calls: stringVector, mut arities: vector, mut sites: stringVector, output: string) -> Stats {
+    if src.len >= (1 << 31) { fail(path + " source exceeds parser offset limit") }
+    data = bytesOf(src)
+    tokens = tokenize(path, data)
+    capacity = tokens.len / 2
+    roots = array(capacity)
+    storage = array((capacity * 2 + 1) * 5)
+    decoded = heap(src.len)
+    state = array(8)
+    callbacks = dict()
+    scopes = vector()
+    records = vector()
+    count = parse(path, src, data, tokens, prefix, mut symbols, mut imports, mut scopes, mut callbacks,
+                  mut storage, mut decoded, mut roots, mut state, output != "", mut records)
+    nodes = compact(storage, 5 * state[1])
+    total = validate(path, src, data, prefix, imports, nodes, view(decoded, 0, state[2]), roots,
+                     scopes, callbacks, hasKey(symbols, prefix + "view"), mut calls, mut arities, mut sites)
+    if output != "" {
+        flat.save(output, tokens, records, nodes, data, view(decoded, 0, state[2]), state[7])
+    }
+    return Stats(capacity - 1, count, state[1] - 1, total)
+}
