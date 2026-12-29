@@ -16,6 +16,8 @@ vc_reactor_new:
     b.cs vc_trap
     str x10, [x9, :lo12:.Ridentity]
     str x10, [x0]
+    mov x10, #4                    // default job concurrency
+    str x10, [x0, #48]
     ldp x29, x30, [sp], #16
     ret
 
@@ -59,13 +61,7 @@ vc_reactorInstall:
     ldr x0, [x19, #40]
     cmp x0, #256, lsl #12
     b.hi vc_trap
-    bl vc_bytes
-    str x0, [x19, #96]
-    mov x0, #8
-    bl vc_array
-    str x0, [x19, #104]
-    bl vc_socket_new
-    str x0, [x19, #80]
+    bl .Rallocate
     ldr x2, [sp, #16]
     ldp x10, x11, [x2]
     ldp x12, x13, [x2, #16]
@@ -80,10 +76,23 @@ vc_reactorInstall:
     ldp x19, x30, [sp], #32
     b .Rsnapshot
 
+.Rallocate:
+    stp x29, x30, [sp, #-16]!
+    bl vc_bytes
+    str x0, [x19, #96]
+    mov x0, #8
+    bl vc_array
+    str x0, [x19, #104]
+    bl vc_socket_new
+    str x0, [x19, #80]
+    ldp x29, x30, [sp], #16
+    ret
+
 vc_reactorInvoke:
     reactor_slot
     stp x19, x30, [sp, #-16]!
     mov x19, x9
+    mov x4, x1                     // private job dispatch receives the slot
     mov x5, x2
     ldp x1, x16, [x19, #80]
     cbz x1, vc_trap
@@ -111,7 +120,10 @@ vc_reactorInvoke:
     str xzr, [x1, #32]
 .Rdispatch:
     ldp x2, x3, [x19, #96]
+    ldr x9, [x19, #56]
+    cbnz x9, .Rinvoke
     ldr x4, [x19, #16]
+.Rinvoke:
     blr x16
     mov x9, x19
     ldp x19, x30, [sp], #16
@@ -136,6 +148,7 @@ vc_reactorClear:
     stp xzr, xzr, [x9, #64]
     stp xzr, xzr, [x9, #80]
     stp xzr, xzr, [x9, #96]
+    stp xzr, xzr, [x9, #112]
     b vc_socket_drop
 
 vc_reactor_drop:

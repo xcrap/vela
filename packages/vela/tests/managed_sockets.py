@@ -218,6 +218,53 @@ fn main() {
                 self.assertNotEqual(run.returncode, 0, run.stdout)
                 self.assertEqual(run.stdout, "")
 
+    def test_isolated_job_providers(self):
+        source = self.base / "providers.vel"
+        source.write_text("""
+import net
+import http
+fn work(s: string) -> Result {
+    if net.workerId() == 0 { fail("parent executed work") }
+    return success(s + "!")
+}
+fn measure(s: string) -> Result<u64> {
+    if s == "" { return failure("empty") }
+    return success(~0)
+}
+fn complete(mut q: Reactor, key: u64, reply: Result) {
+    if net.running(q) != 0 { fail("worker slot") }
+    busy = net.abort(mut q, key)
+    if busy.error != "job already completing" { fail("reentrant abort") }
+    print(reply.value)
+}
+fn counted(mut q: Reactor, key: u64, reply: Result<u64>) {
+    print(text(reply.value) + reply.error)
+}
+fn main() {
+    q = net.reactor()
+    end = net.now() + 5000
+    net.limit(mut q, 1)?
+    net.submit(mut q, 1, "São", end, work, complete)?
+    net.submitWord(mut q, 2, "one", end, measure, counted)?
+    net.submitWord(mut q, 3, "", end, measure, counted)?
+    net.submit(mut q, 4, "cancelled", end, work, complete)?
+    net.abort(mut q, 4)?
+    while net.pending(q) > 0 { net.step(mut q, end)? }
+}
+""")
+        program = self.base / "providers"
+        subprocess.run([VELA, "build", source, "--no-foreign", "-o", program], check=True, timeout=120)
+        audit(self, program)
+        run = subprocess.run([*self.runner, program], text=True, capture_output=True, timeout=10)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout, "São!\n18446744073709551615\n0empty\n")
+        original = source.read_text()
+        for invalid in ("work, counted", "measure, complete", "fn[](s) { return success(s) }, complete"):
+            source.write_text(original.replace("work, complete", invalid))
+            run = subprocess.run([VELA, "build", source, "--no-foreign", "-o", program],
+                                 text=True, capture_output=True, timeout=30)
+            self.assertNotEqual(run.returncode, 0, invalid)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

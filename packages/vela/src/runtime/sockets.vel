@@ -99,7 +99,7 @@ fn socketCancel(mut s: u8[]) {
 
 // A channel borrows a new local stream. Dispatch instead transfers a
 // connected descriptor and leaves only a joinable job in the parent.
-fn socketStart(mut s: u8[], handler: fn(mut u8[]), transfer: bool) -> Result<u64> {
+fn socketBegin(mut s: u8[], transfer: bool) -> Result<u64> {
     if socketWorker(s) != 0 || (transfer && s[4] != 3) || (!transfer && s[4] != 0) {
         return failure(socketState(s))
     }
@@ -129,9 +129,7 @@ fn socketStart(mut s: u8[], handler: fn(mut u8[]), transfer: bool) -> Result<u64
             s[4] = 3
             s[5] = 1
         }
-        handler(mut s)
-        socketStop(mut s)
-        osExit(0)
+        return success(0)
     }
     if transfer {
         socketStop(mut s)
@@ -142,6 +140,16 @@ fn socketStart(mut s: u8[], handler: fn(mut u8[]), transfer: bool) -> Result<u64
         s[5] = 1
     }
     socketStore(mut s, 36, pid)
+    return success(1)
+}
+
+fn socketStart(mut s: u8[], handler: fn(mut u8[]), transfer: bool) -> Result<u64> {
+    role = socketBegin(mut s, transfer)?
+    if role == 0 {
+        handler(mut s)
+        socketStop(mut s)
+        osExit(0)
+    }
     return success(1)
 }
 

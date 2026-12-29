@@ -39,7 +39,7 @@ class Boundary(unittest.TestCase):
             ["/bin/sh", HERE / "linux.sh"], cwd=cls.work, env=cls.env)
         cls.kernel = cls.work / "kernel.s"
         common = ("program.s", "kernel.s", "collections.s", "io.s", "checks.s", "values.s", "files.s")
-        cls.adapters += (HERE / "services.s").read_bytes() + (HERE / "reactor.s").read_bytes()
+        cls.adapters += b"".join((HERE / f).read_bytes() for f in ("services.s", "reactor.s", "jobs.s"))
         cls.kernel.write_bytes(b"".join((HERE / f).read_bytes() for f in common) + cls.adapters)
 
     def invoke(self, exe, *args, status=0):
@@ -74,22 +74,43 @@ class Linux(Boundary):
         # allowlist and the complete generated assembly API.
         names = set()
         checks = []
-        tags = {"u64": "1", "string": "2", "Blob": "B", "u8[]": "9", "mut u8[]": "8", "mut u64[]": "4"}
-        for module in ("linuxsys", "hostsys", "services", "sockets", "reactor"):
+        tags = {"u64": "1", "string": "2", "Blob": "B", "u8[]": "9", "mut u8[]": "8",
+                "u64[]": "6", "mut u64[]": "4"}
+        for module in ("linuxsys", "hostsys", "services", "sockets", "reactor", "jobs"):
             data = (RUNTIME / (module + ".vel")).read_text()
             for line in data.splitlines():
                 if not line.startswith("extern "):
                     continue
                 name, params, result = re.fullmatch(
-                    r"extern fn (\w+)\(([^)]*)\)(?: -> (\w+))?", line).groups()
+                    r"extern fn (\w+)\(([^)]*)\)(?: -> (\w+(?:<u64>)?))?", line).groups()
                 types = "".join(tags[re.sub(r"\w+: ", "", s)] for s in params.split(", ") if s)
-                tag = {None: 0, "u64": 1, "Blob": 14, "Result": 16777218}[result]
+                tag = {None: 0, "u64": 1, "Blob": 14, "string": 2,
+                       "Result": 16777218, "Result<u64>": 16777217}[result]
                 names.add(name)
                 checks.append(f'check("linuxsys_{name}", {tag}, "{types}")')
         # The bundle supplies the callback bridge after parsing modules.
-        names.add("reactorInstall")
-        public = r"^vc_((?:os|directory|monotonic|socket|worker|reactor)[A-Z]\w+):"
+        names.update(("reactorInstall", "jobInstall", "jobInstallWord"))
+        public = r"^vc_((?:os|directory|monotonic|socket|worker|reactor|job)[A-Z]\w+):"
         self.assertCountEqual(names, re.findall(public, self.adapters.decode(), re.M))
+        for suffix, result in [("", 16777218), ("Word", 16777217)]:
+            name = f"linuxsys_jobInstall{suffix}"
+            # Validate every signature word including each callback.
+            records = {0: [6, 0, 4, 1, 2, 230000, 230036, 230072],
+                       230000: [1, result, 2], 230036: [3, 0, 23, 1, result],
+                       230072: [6, 1, 4, 8, 8, 4, 1, 1]}
+            checks.extend(f'p[{base+i}] = {field}' for base, fields in records.items()
+                          for i, field in enumerate(fields, 1))
+            checks.append(f'if !linux.linuxExtern("{name}", p, 0) {{ fail("{name}") }}')
+            for base, fields in records.items():
+                if base:
+                    checks.extend([f'p[{base+35}] = 1',
+                                   f'if linux.linuxExtern("{name}", p, 0) {{ fail("scoped job") }}',
+                                   f'p[{base+35}] = 0'])
+                checks.append(f"""for i in {base+1}..{base+1+len(fields)} {{
+    p[i] = p[i] ^ 1
+    if linux.linuxExtern("{name}", p, 0) {{ fail("{name}") }}
+    p[i] = p[i] ^ 1
+}}""")
         main = self.work / "validate.vel"
         main.write_text("""
 import linux
@@ -110,7 +131,7 @@ fn check(name: string, result: u64, types: string) {
     }
 }
 fn main() {
-    p = array(230009)
+    p = array(230108)
     name = "linuxsys_reactorInstall"
     p[1] = 4
     p[3] = 4
@@ -126,6 +147,9 @@ fn main() {
     p[230007] = 1
     p[230008] = 1
     if !linux.linuxExtern(name, p, 0) { fail(name) }
+    p[230035] = 1
+    if linux.linuxExtern(name, p, 0) { fail("scoped reactor") }
+    p[230035] = 0
     for i in 1..7 {
         p[i] = p[i] ^ 1
         if linux.linuxExtern(name, p, 0) { fail(name) }

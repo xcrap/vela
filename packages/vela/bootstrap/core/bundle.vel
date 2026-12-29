@@ -113,7 +113,8 @@ fn dependency(owner: string, name: string, mut modules: stringVector, mut index:
     alias = owner + ":" + name
     if hasKey(index, alias) { fail("duplicate import " + name) }
     target = name
-    if owner == "~reactor" && name == "sockets" { target = "~sockets" }
+    if (owner == "~reactor" || owner == "~jobs") && name == "sockets" { target = "~sockets" }
+    else if owner == "~reactor" && name == "jobs" { target = "~jobs" }
     else if (owner == "http" || privateModule(owner)) && name != "scan" && name != "json" &&
         name != "net" && name != "hex" && name != "linuxsys" {
         if !contains(privateFiles(), " " + name + " ") { fail("unknown HTTP dependency " + name) }
@@ -192,7 +193,7 @@ fn package(root: string, module: string, mut files: stringVector, mut modules: s
         dependency(module, "scan", mut modules, mut index)
         filenames(root + "/packages/vela-json/src/", "json portable", mut files)
     } else if module == "~managed" || module == "~format" || module == "~services" ||
-              module == "~sockets" || module == "~reactor" {
+              module == "~sockets" || module == "~reactor" || module == "~jobs" {
         push(mut files, runtime + part(module, 1, module.len) + ".vel")
     } else if module == "scan" || module == "net" {
         push(mut files, runtime + module + ".vel")
@@ -280,12 +281,29 @@ fn reactorAlias(name: string) -> string {
     if name == "reactorStep" { return "net.step" }
     if name == "reactorAbort" { return "net.abort" }
     if name == "reactorResume" { return "net.resume" }
+    if name == "reactorSubmit" { return "net.submit" }
+    if name == "reactorSubmitWord" { return "net.submitWord" }
     return ""
 }
 
+// Do not erase the difference between text and word providers: both
+// the provider and its completion are checked against the same Result.
+fn jobBridge(suffix: string, result: string, kind: string) -> string {
+    callbacks = "work: fn(string) -> " + result + ", complete: fn(mut Reactor, u64, " + result + ")"
+    return "\nextern fn jobInstall" + suffix + "(mut q: u64[], slot: u64, input: string, " + callbacks +
+           ", dispatch: fn(mut u64[], mut u8[], mut u8[], mut u64[], u64, u64) -> u64)\n" +
+           "fn reactorSubmit" + suffix + "(mut q: u64[], key: u64, input: string, deadline: u64, " + callbacks + ") -> Result<u64> {\n" +
+           "    slot = reactorQueue(mut q, key, input, deadline, " + kind + ")?\n" +
+           "    jobInstall" + suffix + "(mut q, slot, input, work, complete, jobs.jobDispatch)\n" +
+           "    return success(key)\n}\n"
+}
+
 fn adapter(module: string, key: string) -> bool {
+    if module == "~jobs" {
+        return contains(" jobInput jobRun jobRunWord jobFinish jobFinishWord ", " " + key + " ")
+    }
     if module == "~reactor" {
-        return contains(" reactorWait reactorClear reactorInvoke reactorReply reactorInstall ", " " + key + " ")
+        return contains(" reactorWait reactorClear reactorInvoke reactorReply reactorInstall jobInstall jobInstallWord ", " " + key + " ")
     }
     if module == "~sockets" {
         return contains(" socketReceive socketSend socketThreshold workerCount workerTake workerPoll workerStop ", " " + key + " ")
@@ -298,7 +316,7 @@ fn adapter(module: string, key: string) -> bool {
 
 fn flatName(module: string, name: string) -> string {
     if module == "~services" { return "net_" + name }
-    if module == "~sockets" || module == "~reactor" { return "net_private_" + name }
+    if module == "~sockets" || module == "~reactor" || module == "~jobs" { return "net_private_" + name }
     // These private names are used by the hosted emitter for polymorphic
     // print/text/sort. Do not expose them as scan module members.
     if module == "~format" {
@@ -348,6 +366,8 @@ fn define(module: string, key: string, kind: u64, mut meta: u64[], mut index: di
     if module == "~services" && key == "clockMilliseconds" { alias = "net.now" }
     if module == "~sockets" { alias = socketAlias(key) }
     if module == "~reactor" { alias = reactorAlias(key) }
+    if module == "~jobs" && key == "jobLimit" { alias = "net.limit" }
+    if module == "~jobs" && key == "jobRunning" { alias = "net.running" }
     if alias != "" {
         if hasKey(index, alias) { fail("duplicate public alias " + alias) }
         cut = 0
@@ -411,7 +431,8 @@ fn catalog(s: string, file: u64, owner: u64, hosted: bool, mut modules: stringVe
         else if head == "struct" { kind = 's' }
         else if head == "enum" { kind = 'e' }
         else if head == "extern" {
-            if (module != "linuxsys" && module != "~services" && module != "~sockets" && module != "~reactor") ||
+            if (module != "linuxsys" && module != "~services" && module != "~sockets" &&
+                module != "~reactor" && module != "~jobs") ||
                identifier(s, begin) != "fn" { fail("unsupported external declaration") }
             kind = 'x'
             begin = skip(s, begin + 2)
@@ -419,7 +440,7 @@ fn catalog(s: string, file: u64, owner: u64, hosted: bool, mut modules: stringVe
         key = identifier(s, begin)
         end = declarationEnd(s, begin + key.len, kind)
         if kind == 'x' && !adapter(module, key) {
-            if module == "~services" || key.len < 3 || key[0] != 'o' || key[1] != 's' {
+            if module == "~services" || module == "~jobs" || key.len < 3 || key[0] != 'o' || key[1] != 's' {
                 fail("unsupported external declaration")
             }
             if module == "~sockets" || module == "~reactor" {
@@ -701,7 +722,7 @@ fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[]
             if target == 0 { fail("unknown member " + key + "." + member) }
             if dependencyName == "net" && !call {
                 service = modules[meta[target+4]]
-                if service == "~sockets" || service == "~reactor" {
+                if service == "~sockets" || service == "~reactor" || service == "~jobs" {
                     // The internal buffer ABI is only valid for a direct
                     // call with the public Socket or Reactor borrow.
                     fail("opaque net operations require a direct call")
@@ -817,7 +838,9 @@ fn main() {
             value = readFile(file)?
             if module == "json" && i == start + 1 { value = value + jsonBridge() }
             if module == "~sockets" { value = value + socketBridges() }
-            if module == "~reactor" { value = value + reactorBridges() }
+            if module == "~reactor" {
+                value = value + reactorBridges() + jobBridge("", "Result", "1") + jobBridge("Word", "Result<u64>", "2")
+            }
             push(mut inputs, value)
             catalog(value, i, owner, module == "linuxsys" && i == start + 3,
                     mut modules, mut meta, mut index, mut names)

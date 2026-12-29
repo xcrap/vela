@@ -12,9 +12,33 @@ fn signature(p: u64[], at: u64, result: u64, types: string) -> bool {
     return true
 }
 
+fn callbackRecord(p: u64[], cb: u64, count: u64, result: u64) -> bool {
+    return cb >= 230000 && cb < 230000 + 512 * 36 && (cb - 230000) % 36 == 0 &&
+           cb <= p.len && p.len - cb >= 36 && p[cb+35] == 0 &&
+           p[cb+1] == count && p[cb+2] == result
+}
+
+fn jobAdapter(p: u64[], at: u64, result: u64) -> bool {
+    if at > p.len || p.len - at < 9 || p[at+1] != 6 || p[at+2] != 0 ||
+       p[at+3] != 4 || p[at+4] != 1 || p[at+5] != 2 { return false }
+    work = p[at+6]
+    done = p[at+7]
+    dispatch = p[at+8]
+    return callbackRecord(p, work, 1, result) && p[work+3] == 2 &&
+           callbackRecord(p, done, 3, 0) && p[done+3] == 23 && p[done+4] == 1 && p[done+5] == result &&
+           callbackRecord(p, dispatch, 6, 1) && signature(p, dispatch, 1, "488411")
+}
+
 // Keep this list closed. A user function cannot become a kernel adapter
 // simply by spelling its unqualified name like a Linux operation.
 fn linuxExtern(name: string, p: u64[], at: u64) -> bool {
+    if name == "linuxsys_jobInstall" { return jobAdapter(p, at, 16777218) }
+    if name == "linuxsys_jobInstallWord" { return jobAdapter(p, at, 16777217) }
+    if name == "linuxsys_jobInput" { return signature(p, at, 2, "61") }
+    if name == "linuxsys_jobRun" { return signature(p, at, 16777218, "612") }
+    if name == "linuxsys_jobRunWord" { return signature(p, at, 16777217, "612") }
+    if name == "linuxsys_jobFinish" { return signature(p, at, 0, "4122") }
+    if name == "linuxsys_jobFinishWord" { return signature(p, at, 0, "4112") }
     if name == "linuxsys_reactorWait" { return signature(p, at, 1, "1") }
     if name == "linuxsys_reactorClear" { return signature(p, at, 0, "41") }
     if name == "linuxsys_reactorInvoke" { return signature(p, at, 1, "411") }
@@ -25,8 +49,7 @@ fn linuxExtern(name: string, p: u64[], at: u64) -> bool {
         if at > p.len || p.len - at < 7 || p[at+1] != 4 || p[at+2] != 0 ||
            p[at+3] != 4 || p[at+4] != 1 || p[at+5] != 8 { return false }
         cb = p[at+6]
-        if cb < 230000 || cb >= 250000 || cb > p.len || p.len - cb < 9 { return false }
-        return p[cb+1] == 6 && p[cb+2] == 1 && p[cb+3] == 23 && p[cb+4] == 18 &&
+        return callbackRecord(p, cb, 6, 1) && p[cb+3] == 23 && p[cb+4] == 18 &&
                p[cb+5] == 8 && p[cb+6] == 4 && p[cb+7] == 1 && p[cb+8] == 1
     }
     if name == "linuxsys_osExit" || name == "linuxsys_osClose" { return signature(p, at, 0, "1") }
