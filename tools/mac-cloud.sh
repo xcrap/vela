@@ -11,7 +11,7 @@ usage='First run: ./tools/mac-cloud.sh ENVIRONMENT_ID ED25519_PUBLIC_KEY_BASE64'
 case $# in
     2) target=$1; key=$2 ;;
     0|1)
-        if [ "$#" = 1 ] && [ "$1" != --resend ]; then stop "$usage"; fi
+        case "${1-}" in ''|--resend|--watch) ;; *) stop "$usage" ;; esac
         test -f "$pair" || stop "$usage"
         read -r target key < "$pair" || stop "$usage" ;;
     *) stop "$usage" ;;
@@ -22,8 +22,20 @@ case "$target" in
     *) stop "$usage" ;;
 esac
 case "$key" in ''|*[!A-Za-z0-9+/=]*) stop "$usage" ;; esac
-codex tcp-tunnel --help >/dev/null 2>&1 ||
-    stop 'This needs a signed-in Codex CLI with tcp-tunnel support.'
+# Older clients have tcp-tunnel but accept only an app-issued target.
+# Check the actual option before choosing a CLI, including the app bundle.
+choose_codex() {
+    first=$(command -v codex || true)
+    for cli in "$first" "$HOME/Applications/Codex.app/Contents/Resources/codex" \
+        /Applications/Codex.app/Contents/Resources/codex \
+        /opt/homebrew/bin/codex /usr/local/bin/codex "$HOME/.local/bin/codex"; do
+        if [ -x "$cli" ] && "$cli" tcp-tunnel --help 2>/dev/null | grep -q -e '--environment-id'; then
+            export VELA_CODEX_CLI="$cli"
+            return 0
+        fi
+    done
+    return 1
+}
 mkdir -p .build
 tmp=$(mktemp -d .build/mac-ssh.XXXXXXXX)
 trap 'rm -f "$tmp/known_hosts" "$tmp/config" "$tmp/target"; rmdir "$tmp"' EXIT
@@ -37,7 +49,6 @@ Host *
     UserKnownHostsFile "$PWD/$tmp/known_hosts"
     GlobalKnownHostsFile /dev/null
     StrictHostKeyChecking yes
-    ProxyCommand codex tcp-tunnel --environment-id %n
 CONF
 if [ "$#" = 2 ]; then
     printf '%s %s\n' "$target" "$key" > "$tmp/target"
@@ -47,4 +58,20 @@ elif [ "$#" = 0 ]; then
     echo "Updating main and its pinned packages…"
     ./tools/update-main.sh
 fi
-caffeinate -i ./tools/verify-mac.sh --cloud "$target" --ssh-config "$tmp/config" "$@"
+if choose_codex; then
+    echo '    ProxyCommand "$VELA_CODEX_CLI" tcp-tunnel --environment-id %n' >> "$tmp/config"
+else
+    # Keep the pinned host key, but let the desktop SSH profile provide the
+    # transport. Do not construct a legacy target or handle its credentials.
+    target=vela-cloud
+    printf '    Include "%s/.ssh/config"\n' "$HOME" >> "$tmp/config"
+    if ! ssh -G -F "$tmp/config" "$target" 2>/dev/null | grep -q '^proxycommand '; then
+        stop 'No installed Codex CLI supports --environment-id. In the Codex app, open this Cloud environment, choose Set up SSH and create the profile vela-cloud. Then retry the same command.'
+    fi
+    echo 'Using the Codex desktop SSH profile vela-cloud.'
+fi
+if [ "${1-}" = --watch ]; then
+    ./tools/verify-mac.sh --cloud "$target" --ssh-config "$tmp/config" --watch
+else
+    caffeinate -i ./tools/verify-mac.sh --cloud "$target" --ssh-config "$tmp/config" "$@"
+fi

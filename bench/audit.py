@@ -310,6 +310,17 @@ def replay_identity(report, folder):
                       f"{phase} replay inputs")
 
 
+def repeated_cpu(first, second):
+    # One row may miss against both rivals. Count that workload only once.
+    names = {name for name, _ in first}
+    missed = sorted({name for (name, rival), value in first.items()
+                     if value != "win" or second[name, rival] != "win"})
+    tally = Counter(v if second[k] == v else "changed" for k, v in first.items())
+    pairs = ", ".join(f"{n} {kind}" for kind, n in sorted(tally.items()))
+    rows = f"{len(names) - len(missed)}/{len(names)} beat both twice"
+    return f"{rows} · comparisons {pairs}" + (" · missed " + ", ".join(missed) if missed else "")
+
+
 def audit(folder):
     def load(name):
         return json.loads((folder / f"{name}.json").read_bytes())
@@ -321,8 +332,7 @@ def audit(folder):
         repeat = "repeat" if name == "kernels" else name + "-repeat"
         first, second = [replay_cpu(load(file), *plan) for file in (name, repeat)]
         check(first.keys() == second.keys(), f"{name} repeated case names")
-        tally = Counter(v if second[k] == v else "changed" for k, v in first.items())
-        print(name, " · ".join(f"{n} {kind}" for kind, n in sorted(tally.items())))
+        print(name, repeated_cpu(first, second))
     first, second = [load(file) for file in ("full", "full-repeat")]
     check(first["environment"] == second["environment"], "full suite environment")
     leads = replay_full(first) & replay_full(second)

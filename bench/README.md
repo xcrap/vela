@@ -46,6 +46,8 @@ For a Codex Cloud checkout at `/workspace/vela` with SSH enabled and the `agent`
 
 The launcher saves this pair locally in the ignored `.build/mac-cloud.target` and starts verification. On later runs, `./tools/mac-cloud.sh` updates a clean checkout and runs verification. Use `./tools/mac-cloud.sh --resend` to retry the latest saved summary without updating or measuring. The launcher checks the pinned host key using a temporary SSH config and leaves your SSH settings alone.
 
+If the Mac CLI reports `unexpected argument '--environment-id'`, let the current run finish. The launcher checks the installed CLI and the Codex app bundle for the required option. For older clients, open the Cloud environment details in the Codex desktop app, choose **Set up SSH** and create the profile `vela-cloud` using the command supplied by the app. The launcher can use that profile with the same pinned host key. After the run, update with `./tools/update-main.sh` and use `./tools/mac-cloud.sh --resend` to deliver the saved result.
+
 Alternatively, to deliver results to a private Cloud checkout at `/workspace/vela`, first set up a trusted Codex SSH profile on the Mac. Replace `vela-cloud` with that profile name. The profile must work without interactive prompts.
 
 ```sh
@@ -53,6 +55,12 @@ caffeinate -i ./tools/verify-mac.sh --cloud vela-cloud
 ```
 
 With `--cloud`, SSH writes a start notice and replaces it at the end with the revision, exit status and a short audit or failure excerpt in `.build/mac-inbox/<run-name>.txt`. The complete log and raw reports stay on the Mac. The runner never reads the clipboard. If delivery fails, verification continues locally. Use `./tools/verify-mac.sh --cloud vela-cloud --resend` to send the most recent saved summary without rebuilding or measuring again. A dedicated OpenSSH config can be selected with `--ssh-config FILE`.
+
+### Request a run from Cloud
+
+After pairing, start `./tools/mac-cloud.sh --watch` on an awake Mac. This explicitly shares the latest saved verification summary on startup and checks for a request once per minute. Leave that terminal open. Ctrl-C stops the watcher. It keeps the Mac awake during a job and allows normal sleep while idle. There is no background installation.
+
+From the matching Cloud checkout, run `python3 -B bench/mac_queue.py` to request the published `xcrap/vela` main commit. The latest pending request replaces any earlier pending request. A new request can repeat a commit. The Mac accepts only a commit identifier and a request ID, fetches main directly from GitHub into a temporary directory, checks the revision and initializes the pinned packages. It runs the Vela verification suite from that checkout and saves reports in the original Mac checkout’s ignored `.build/` directory. It never switches the developer’s branch or accepts a command from the queue. A dropped connection retries summary delivery without restarting the benchmarks.
 
 ## Current compiler measurements
 

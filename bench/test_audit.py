@@ -5,7 +5,7 @@ import random
 from pathlib import Path
 import unittest
 
-from audit import (replay_cpu, replay_full, replay_identity, replay_jobs, replay_large_tokens, replay_ports,
+from audit import (repeated_cpu, replay_cpu, replay_full, replay_identity, replay_jobs, replay_large_tokens, replay_ports,
                    replay_stability, replay_versions, replay_web_versions)
 
 BASE = Path(__file__).parent / "results/v0.5-wire"
@@ -16,6 +16,14 @@ def fixture(name):
 
 
 class Audit(unittest.TestCase):
+    def test_repeated_workload_requires_both_rivals_twice(self):
+        first = {(case, rival): "win" for case in ("a", "b", "c") for rival in ("blood", "rust")}
+        second = first.copy()
+        first["a", "blood"] = second["a", "rust"] = "loss"
+        second["b", "rust"] = "inconclusive"
+        self.assertEqual(repeated_cpu(first, second),
+                         "1/3 beat both twice · comparisons 3 changed, 3 win · missed a, b")
+
     def test_port_samples(self):
         folder = BASE.parent / "v0.6-workers"
         ports = json.loads((folder / "paired-ports.json").read_bytes())
