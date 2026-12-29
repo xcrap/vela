@@ -4,6 +4,17 @@ use super::*;
 #[cfg_attr(not(vela_bootstrap), path = "affine_seed.rs")]
 mod affine;
 
+#[cfg_attr(vela_bootstrap, path = "memory_stage.rs")]
+#[cfg_attr(not(vela_bootstrap), path = "memory_seed.rs")]
+mod memory;
+pub use memory::byte_count;
+
+struct Induction {
+    state: R,
+    lanes: u64,
+    coefficients: [[u64; 2]; 4],
+}
+
 // Rows and columns follow sorted register order. The extra column is the
 // constant term. Keep read-only inputs as columns without emitting writes.
 struct Affine {
@@ -228,40 +239,15 @@ pub fn unroll_induction(
     labels: &mut usize,
     end: Label,
 ) {
-    let [Bin(t, Mul, Reg(state), Imm(k)), Bin(d, Add, Reg(arg), Imm(b)), rest @ ..] = body else {
+    let Some(Induction {
+        state,
+        lanes,
+        coefficients,
+    }) = memory::induction(body, index, limit, bound.is_some())
+    else {
         return;
     };
-    if state != d || t != arg || *t < limit || *state >= limit || rest.is_empty() || rest.len() > 24
-    {
-        return;
-    }
-    if *state == index {
-        return;
-    }
-    let mut memory = false;
-    for inst in rest {
-        let mut used = false;
-        inst.visit(|r| used |= r == *t);
-        if used {
-            return;
-        }
-        match inst {
-            Load(r, ..) | LoadWord(r, ..) if r != state && *r != index => memory = true,
-            Store(..) | StoreWord(..) => memory = true,
-            Bin(r, ..) | Copy(r, ..) if r != state && *r != index => {}
-            Guard(..) => {}
-            _ => return,
-        }
-    }
-    if !memory {
-        return;
-    }
-    // When the source reads its index, preserve that register and advance
-    // it after every lane. The captured upper bound cannot change in the
-    // body. The caller has already checked that the range is nonempty.
-    // Two lanes leave room for a live index and its bound without
-    // spilling the memory operands and the affine coefficients.
-    let lanes = if bound.is_some() { 2 } else { 4 };
+    let rest = &body[2..];
     let count = if let Some(stop) = bound {
         let remaining = fresh(regs);
         code.push(Bin(remaining, Sub, stop, Reg(index)));
@@ -273,17 +259,13 @@ pub fn unroll_induction(
     let tail = fresh(labels);
     let original = fresh(regs);
     code.push(Branch(Lt, Reg(count), Imm(lanes), tail));
-    let mut a = 1u64;
-    let mut c = 0u64;
     let mut out = vec![];
-    for _ in 0..lanes {
-        a = a.wrapping_mul(*k);
-        c = c.wrapping_mul(*k).wrapping_add(*b);
+    for &[a, c] in &coefficients[..lanes as usize] {
         let mul = fresh(regs);
         let add = fresh(regs);
         code.push(Copy(mul, Imm(a)));
         code.push(Copy(add, Imm(c)));
-        out.push(Madd(*state, Reg(original), Reg(mul), Reg(add)));
+        out.push(Madd(state, Reg(original), Reg(mul), Reg(add)));
         // Each unrolled lane has fresh temporaries. Outer registers remain
         // shared, just as when control jumps back for the next iteration.
         let mut lane = BTreeMap::new();
@@ -311,56 +293,10 @@ pub fn unroll_induction(
         }
     }
     code.push(Mark(head));
-    code.push(Copy(original, Reg(*state)));
+    code.push(Copy(original, Reg(state)));
     code.extend(out);
     code.push(Bin(count, Sub, Reg(count), Imm(lanes)));
     code.push(Branch(Ge, Reg(count), Imm(lanes), head));
     code.push(Branch(Eq, Reg(count), Imm(0), end));
     code.push(Mark(tail));
-}
-
-// Only inspect a complete, checked, read-only byte traversal. Require a single
-// load from the loop element and one conditional increment of an outer scalar.
-// Extra actions, guard checks and any live-out temporaries retain the usual loop.
-pub fn byte_count(body: &[Inst], index: R, base: Val, len: Val) -> Option<Inst> {
-    let [Load(byte, source, Reg(i)), rest @ ..] = body else {
-        return None;
-    };
-    if *source != base || *i != index || *byte <= index {
-        return None;
-    }
-    let (observed, mask, rest) = match rest {
-        [Bin(d, And, Reg(src), Imm(k)), tail @ ..] if src == byte && *d > index => {
-            (*d, u8::try_from(*k).ok()?, tail)
-        }
-        _ => (*byte, u8::MAX, rest),
-    };
-    let [Branch(op, Reg(src), Imm(value), skip), Bin(count, Add, Reg(old), Imm(1)), Mark(after)] =
-        rest
-    else {
-        return None;
-    };
-    if *src != observed
-        || skip != after
-        || *count >= index
-        || old != count
-        || base == Reg(*count)
-        || len == Reg(*count)
-    {
-        return None;
-    }
-    // The branch skips the increment, hence the reversed predicate.
-    let equal = match op {
-        Ne => true,
-        Eq => false,
-        _ => return None,
-    };
-    Some(CountBytes(
-        *count,
-        base,
-        len,
-        mask,
-        u8::try_from(*value).ok()?,
-        equal,
-    ))
 }

@@ -1,0 +1,83 @@
+// The host lends five words per operation: tag, destination (or label),
+// left, right and an optional store value. Bits 8, 9 and 10 indicate
+// immediate operands. Integer tags come from ir.rs. Memory tags are
+// load byte/word (32/33), store byte/word (34/35), copy (36), guard
+// (37) and label (38). A branch adds 64 to its comparison tag.
+
+// Unroll a wrapping multiply-add recurrence with ordered memory effects.
+// Compute each lane's state from the same snapshot. The host still emits
+// every guard, read and write in the original order.
+fn vela_induction(ops: u64[], index: u64, limit: u64, indexed: u64, mut plan: u64[]) -> u64 {
+    if ops.len < 15 || ops.len > 130 || ops.len % 5 != 0 { return 0 }
+    // t = state * literal, state = t + literal
+    if ops[0] != 512 + 2 || ops[5] != 512 { return 0 }
+    temp = ops[1]
+    state = ops[2]
+    if state != ops[6] || temp != ops[7] || temp < limit || state >= limit || state == index {
+        return 0
+    }
+    memory = false
+    for i in 2..(ops.len / 5) {
+        at = i * 5
+        tag = ops[at]
+        op = tag & 255
+        reads = op == 32 || op == 33
+        writes = op == 34 || op == 35
+        if !writes && op != 37 {
+            if op > 22 && !reads && op != 36 { return 0 }
+            dest = ops[at + 1]
+            if dest == state || dest == index || dest == temp { return 0 }
+        }
+        // No other instruction may observe the elided product.
+        if tag & 256 == 0 && ops[at + 2] == temp { return 0 }
+        if op != 36 && tag & 512 == 0 && ops[at + 3] == temp { return 0 }
+        if writes && tag & 1024 == 0 && ops[at + 4] == temp { return 0 }
+        if reads || writes { memory = true }
+    }
+    if !memory { return 0 }
+
+    // An indexed traversal also carries a live index and captured bound.
+    lanes = 4
+    if indexed != 0 { lanes = 2 }
+    if plan.len < 1 + 2 * lanes { return 0 }
+    plan[0] = state
+    scale = 1
+    offset = 0
+    for i in 0..lanes {
+        scale = scale * ops[3]
+        offset = offset * ops[3] + ops[8]
+        plan[1 + 2 * i] = scale
+        plan[2 + 2 * i] = offset
+    }
+    return lanes
+}
+
+// Count bytes matching a masked equality or inequality. The branch skips
+// the increment, so a not-equal branch counts equal bytes. A high bit in
+// either literal, an aliased counter or an extra effect keeps the loop.
+fn vela_byte_count(ops: u64[], index: u64, base: u64, immediate: u64, lengthReg: u64) -> u64 {
+    if ops.len != 20 && ops.len != 25 { return ~0 }
+    if ops[0] != 32 + 256 * immediate || ops[2] != base || ops[3] != index { return ~0 }
+    observed = ops[1]
+    if observed <= index { return ~0 }
+    mask = 255
+    at = 5
+    if ops.len == 25 {
+        if ops[at] != 512 + 10 || ops[at + 2] != observed { return ~0 }
+        observed = ops[at + 1]
+        mask = ops[at + 3]
+        if observed <= index || mask > 255 { return ~0 }
+        at = at + 5
+    }
+    branch = ops[at]
+    if branch != 512 + 64 + 13 && branch != 512 + 64 + 14 { return ~0 }
+    target = ops[at + 3]
+    if ops[at + 2] != observed || target > 255 { return ~0 }
+    if ops[at + 10] != 38 || ops[at + 1] != ops[at + 11] { return ~0 }
+    count = ops[at + 6]
+    if ops[at + 5] != 512 || count != ops[at + 7] || ops[at + 8] != 1 { return ~0 }
+    if count >= index || (immediate == 0 && count == base) || count == lengthReg { return ~0 }
+    equal = 0
+    if branch == 512 + 64 + 14 { equal = 1 }
+    return mask | (target << 8) | (equal << 16)
+}

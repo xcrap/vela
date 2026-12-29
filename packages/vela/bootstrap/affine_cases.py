@@ -1,4 +1,4 @@
-"""Compare both affine loop planners and their scalar fallback boundaries."""
+"""Compare affine and memory loop planners and their scalar fallback boundaries."""
 from pathlib import Path
 import subprocess
 
@@ -12,12 +12,15 @@ def check(folder, objects):
         return subprocess.check_output([path]).splitlines()
 
     expected = evaluate("seed-affine")
-    obj = next(obj for obj in objects if obj.stem == "affine")
-    actual = evaluate("stage-affine", "--cfg", "vela_bootstrap", "-C", f"link-arg={obj}")
+    args = ["--cfg", "vela_bootstrap"]
+    for module in ("affine", "memory_loops"):
+        obj = next(obj for obj in objects if obj.stem == module)
+        args.extend(["-C", f"link-arg={obj}"])
+    actual = evaluate("stage-affine", *args)
     if not expected or len(expected) != len(actual):
         raise ValueError("incomplete affine comparison")
     for case, (a, b) in enumerate(zip(expected, actual), 1):
         if a != b:
-            raise ValueError(f"affine IR changed in case {case}: "
+            raise ValueError(f"loop IR changed in case {case}: "
                              f"seed {a[:160]!r}, stage {b[:160]!r}")
-    print(f"Affine batching matched {len(expected):,} loop bodies and scalar checks")
+    print(f"Affine and memory plans matched {len(expected):,} loop bodies and scalar checks")
