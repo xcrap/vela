@@ -1,8 +1,8 @@
 # Building the Vela compiler with Vela
 
-Linux has a [self-hosted compiler](../packages/vela/bootstrap/core/compiler.vel) for hosted ARM64 applications. Its package loader, parser, type and ownership checks, ARM64 code generator, assembler and ELF writer run in Vela. The runtime includes ARM64 assembly for startup, allocation, values and Linux system calls.
+Linux has a [self-hosted compiler](../packages/vela/bootstrap/core/compiler.vel) for hosted ARM64 and x86-64 applications. Its package loader, parser, type and ownership checks, code generator, assembler and ELF writer run in Vela. Both targets use the compiler's ARM64 assembly dialect, including the runtime for startup, allocation, values and Linux system calls. The [x86-64 linker](../packages/vela/native/x86link.vel) translates the instructions to native code and adapts [Linux calls and signal handling](../packages/vela/native/x86linux.vel) at link time.
 
-On Linux ARM64 this is the default for plain `build`, `run`, `check` and `asm`. On Linux x86-64 the default is native compilation, except for HTTP projects using built-in modules, siblings and project-local packages. The launcher follows transitive imports from the entry file to detect `import http` and runs the ARM64 tools through `qemu-aarch64`. To select that path for another project, add `--self-hosted` immediately after its source file. See [Linux driver selection](linux.md#on-a-linux-host).
+On Linux ARM64 this is the default for plain `build`, `run`, `check` and `asm`. On Linux x86-64 the launcher selects the native self-hosted tools for HTTP projects, following imports through sibling modules and local packages. To select these tools for another project, add `--self-hosted` immediately after the source file. SQLite and explicit native links require the general compiler. See [Linux driver selection](linux.md#on-a-linux-host).
 
 The general compiler follows a separate bootstrap path for full-language diagnostics, the optimizer and other targets. Its seed uses Rust and an assembly scanner. It compiles 45 Vela modules that handle work from scanning source text to writing ARM64 instructions. We link these modules with a Rust host to make **stage 1**. Stage 1 recompiles the same Vela sources for **stage 2**. Both stages use the same host library. This tests whether the Vela modules reproduce themselves while work continues on replacing the host.
 
@@ -17,18 +17,37 @@ The general compiler follows a separate bootstrap path for full-language diagnos
 python3 -B packages/vela/bootstrap/core/selfhost_test.py
 ```
 
-With no installed tools, the first build uses a [pinned pair of static ARM64 executables](../packages/vela/bootstrap/seed/linux-arm64/README.md). The script checks the hashes of private copies before executing them. That pair was reproduced using both the preceding Vela tools and an independent reference compiler. The seed can be older than the sources. The three generations built from the current sources must agree with each other. The trust boundary includes the checkout and its seed. To start over from the pinned pair, run `sh packages/vela/bootstrap/core/build.sh snapshot`.
+With no installed tools, the first build uses a pinned pair of static executables for the host. The build script copies them to a private directory and checks `SHA256SUMS` before making them executable. The hashes detect accidental changes. Trust comes from the checkout and its history. The seed can be older than the sources. Each seed guide records the revision and independent reproduction steps.
 
-Subsequent builds start with the installed `.build/vela-core` and `.build/vela-core-link`. Each generation compiles the next compiler, the [package loader](../packages/vela/bootstrap/core/bundle.vel) and the [Vela assembler and linker](../packages/vela/native/main.vel). The script compares three successive generations of assembly and executable bytes for all three tools before installing them. Shell utilities manage files, locking and comparisons. No C or Rust compiler, reference driver, SDK, system assembler or external linker is needed. The low-level `build.sh seed` command deliberately uses the independent reference compiler for differential testing.
+| Seed | Installed tools | Force a fresh build from the seed |
+| --- | --- | --- |
+| [Linux x86-64](../packages/vela/bootstrap/seed/linux-x86_64/README.md) | `.build/x86_64/` | `sh packages/vela/bootstrap/core/build.sh --x86-64 snapshot` |
+| [Linux ARM64](../packages/vela/bootstrap/seed/linux-arm64/README.md) | `.build/` | `sh packages/vela/bootstrap/core/build.sh snapshot` |
 
-On the self-hosted path, use `./vela check FILE.vel` for a text-only check with the same type, ownership and lowering rules as the build. Use `./vela asm FILE.vel` to print the checked application assembly, or add `-o FILE.s` to save it. Both commands accept libraries without an entry point and stop before linking. The separate runtime is supplied during a build. JSON diagnostics, `brief` and `map` use the general compiler.
+Subsequent builds start with the installed `vela-core` and `vela-core-link`. Each generation compiles the next compiler, the [package loader](../packages/vela/bootstrap/core/bundle.vel) and the linker for the chosen target. The build script compares three successive generations of assembly and executable bytes for all three tools before installing them. Native builds need shell utilities for file management, locking and comparisons. They require no emulator, C or Rust compiler, reference driver, SDK, system assembler or external linker.
 
-The compiler uses seven production parser modules, a Linux adapter signature table and a [decimal converter](../packages/vela/bootstrap/core/decimal.vel) that rounds binary64 literals to nearest with ties to even. The hosted loader resolves siblings and project-local package entries, retains user declarations and emits reachable standard-library functions, including callbacks. The compiler checks the flattened source, validates the names, arities, return types and mutability of kernel calls, and lowers typed results, error propagation, byte views, immutable Blobs, vectors, dictionaries, nested records, enum matches, scoped functions, floating-point arrays and process-owned sockets. The compiler emits ARM64 instructions for `sqrt` and `popcount`. It accepts hexadecimal byte escapes and checks the range of integer literals in signed contexts, including `Result<i64>` payloads. The runtime supports reactor tasks, timers, background jobs and reusable worker pools. Self-hosted lowering currently reports byte offsets in the combined source. The direct compiler interface below accepts explicit inputs without package search.
+On x86-64, building the ARM64 tools or reproducing the x86-64 seed through the independent `--x86-64 from-arm` path requires `qemu-aarch64`. The low-level `build.sh seed` command deliberately uses the independent ARM64 reference compiler for differential testing.
+
+On the self-hosted path, `check` applies the same type, ownership and lowering rules as the build. Use `asm` to print the checked application assembly, or add `-o FILE.s` to save it. Both commands accept libraries without an entry point and stop before linking. The separate runtime is supplied during a build. JSON diagnostics and symbol maps default to the general compiler. Explicit self-hosted mode provides a [first-error check and a declaration and reference map](linux.md#self-hosted-tools). The full inspection interface, including `brief`, requires the general compiler.
+
+The compiler uses seven production parser modules, a Linux adapter signature table and a [decimal converter](../packages/vela/bootstrap/core/decimal.vel) that rounds binary64 literals to nearest with ties to even. The hosted loader resolves siblings and project-local package entries, retains user declarations and emits reachable standard-library functions, including callbacks. The compiler checks the flattened source, validates the names, arities, return types and mutability of kernel calls, and lowers typed results, error propagation, byte views, immutable Blobs, vectors, dictionaries, nested records, enum matches, scoped functions, floating-point arrays and process-owned sockets. The compiler emits ARM64 instructions for `sqrt` and `popcount`. It accepts hexadecimal byte escapes and checks the range of integer literals in signed contexts, including `Result<i64>` payloads. The runtime supports reactor tasks, timers, background jobs and reusable worker pools.
+
+The direct compiler interface below accepts explicit inputs without package search. Lowering errors can refer to byte offsets in the combined input. The launcher's JSON check uses the package loader to translate those offsets back to the original source location when available. Choose the commands for your host.
 
 ```sh
-# Prefix .build/vela-core with qemu-aarch64 on x86-64.
+# Linux x86-64
+.build/x86_64/vela-core --syntax packages/vela/bootstrap/*.vel
+sh packages/vela/bootstrap/core/build.sh --x86-64 FILE.vel -o NEW_EXE helper.vel
+```
+
+```sh
+# Linux ARM64
 .build/vela-core --syntax packages/vela/bootstrap/*.vel
-packages/vela/bootstrap/core/build.sh FILE.vel -o NEW_EXE helper.vel
+sh packages/vela/bootstrap/core/build.sh FILE.vel -o NEW_EXE helper.vel
+```
+
+```sh
+# Tests on either native host
 python3 -B packages/vela/bootstrap/core/modules_test.py
 python3 -B packages/vela/bootstrap/core/project_test.py
 python3 -B packages/vela/bootstrap/core/protocol_test.py
@@ -44,7 +63,7 @@ The compiler implements a subset. Its move checks require a local owner in the s
 
 Run `./vela test --self-hosted` on Linux to rebuild from the pinned seed and test the tools, hosted runtime and HTTP with the reference driver disabled. For only the isolated build, run `python3 -B packages/vela/bootstrap/core/selfhost_test.py`. It copies sources and the seed into a fresh checkout without a reference compiler, C or Rust sources or compiler toolchain, verifies corruption rejection, rebuilds from the seed, checks ELF dependencies of the tools and all seven HTTP examples, builds the reactor and pool examples, and runs a UTF-8 client/server loopback. Python runs the tests. The builder itself uses shell utilities and the Vela tools.
 
-Run `tools/linux/test-bootstrap.sh` for the full check, including the reference compiler. The module tests exercise production bootstrap sources, compare integer results, check parsed trees and compare ARM64 emitter output. Protocol tests compile and run 19 closed HTTP package programs including HPACK, QPACK and HTTP/3. The separate `hosted_test.py` compares the two linker builds on output generated by the Rust reference driver.
+Run `tools/linux/test-bootstrap.sh` for the ARM64 check, including the reference compiler. This requires QEMU on x86-64. The module tests exercise production bootstrap sources, compare integer results, check parsed trees and compare ARM64 emitter output. Protocol tests compile and run 19 closed HTTP package programs including HPACK, QPACK and HTTP/3. The separate `hosted_test.py` compares the two linker builds on output generated by the Rust reference driver.
 
 ## Run the standalone parser
 
@@ -223,7 +242,7 @@ The [shared tree measurements](../bench/results/v0.7-tree/README.md) show what b
 
 A module count cannot tell us how close we are. The end-to-end test is to start with a trusted Vela binary, build the compiler from its Vela sources, then use that build to compile the same sources again. The two builds must produce equivalent code and diagnostics and pass the same tests with no Rust or C compiler installed. An independent reference compiler can remain available for differential testing.
 
-The runtime has its own test. Inspect the objects and imports of an ordinary hosted program using strings, buffers, errors, files and sockets. Record which functionality still depends on the C runtime or system libraries. The self-hosted Linux ARM64 subset already rebuilds itself and runs hosted HTTP programs without those dependencies. The Linux freestanding target also produces standalone applications.
+The runtime has its own test. Inspect the objects and imports of an ordinary hosted program using strings, buffers, errors, files and sockets. Record which functionality still depends on the C runtime or system libraries. The self-hosted Linux subset rebuilds itself and runs hosted HTTP programs without those dependencies on ARM64 and x86-64. The Linux freestanding target also produces standalone applications.
 
 ## Where to move more code
 

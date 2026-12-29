@@ -21,13 +21,13 @@ cd vela
 .build/islands
 ```
 
-The JSON check and symbol map use the reference compiler. For a self-hosted text check on Linux, run `./vela check examples/islands/main.vel --self-hosted`.
+The JSON check and symbol map above use the reference compiler. On Linux, add `--self-hosted` immediately after the source to request the smaller compiler's [first-error check or declaration and reference map](docs/linux.md#self-hosted-tools).
 
 To update a clean checkout on `main`, run `./tools/update-main.sh`. The [workspace guide](docs/workspace.md) explains how to migrate local work and update one package at a time.
 
-On Linux ARM64, plain `build`, `run`, `check` and `asm` use the [self-hosted Vela toolchain](docs/bootstrap.md#rebuild-the-small-compiler). It builds hosted ARM64 static PIE executables for applications including HTTP, sockets, reactors and job pools. It needs shell utilities and a pinned seed, with no C or Rust compiler, runtime libraries, dynamic loader or target sysroot.
+On Linux ARM64 and x86-64, ordinary `import http` projects build and run natively with the [self-hosted Vela toolchain](docs/bootstrap.md#rebuild-the-small-compiler). The launcher follows imports through sibling modules and project-local packages. The tools rebuild from a pinned seed using shell utilities and produce static PIE executables. Native builds need no emulator, C or Rust compiler, system assembler, external linker or target SDK. The executables use Linux system calls directly.
 
-On Linux x86-64, ordinary projects use the native reference compiler. An `import http` in the entry file, a sibling or a project-local package, even through transitive imports, selects the self-hosted ARM64 tools. These projects use `qemu-aarch64` to run the tools and the application. SQLite still needs the reference compiler.
+For other projects, plain `build`, `run`, `check` and `asm` default to the self-hosted tools on ARM64 and the reference compiler on x86-64. SQLite and explicit native links require the reference compiler on both hosts.
 
 Run `./vela bootstrap-core` to reproduce the tools from a verified compiler and linker pair. Run `./vela test --self-hosted` to exercise this path. Set `VELA_DRIVER=self-hosted` on Linux to reject commands that require the reference compiler. The [Linux guide](docs/linux.md) explains the supported subset, the `VELA_DRIVER=reference` override, structured diagnostics, SQLite and explicit native links.
 
@@ -282,6 +282,6 @@ The [0.7 measurements](bench/results/v0.7-frontend/README.md) cover the 27-modul
 
 ## Implementation and limits
 
-The [seed compiler](packages/vela/src/main.rs) uses Rust, an [assembly scanner](packages/vela/src/scan.s) and backends for [ARM64](packages/vela/src/arm.rs) and [Linux x86-64](packages/vela/src/x86.rs). The reference runtime combines [assembly](packages/vela/src/runtime.s) and [C](packages/vela/src/core.c). Collection element types are fixed. Scoped closures cannot escape their call. The event loop is cooperative, so a blocking callback delays other work. Foreign callers must supply valid pointers and lengths.
+The [reference compiler](packages/vela/src/main.rs) uses Rust, an [assembly scanner](packages/vela/src/scan.s) and backends for [ARM64](packages/vela/src/arm.rs) and [Linux x86-64](packages/vela/src/x86.rs). The reference runtime combines [assembly](packages/vela/src/runtime.s) and [C](packages/vela/src/core.c). Collection element types are fixed. Scoped closures cannot escape their call. The event loop is cooperative, so a blocking callback delays other work. Foreign callers must supply valid pointers and lengths.
 
 See [AGENTS.md](AGENTS.md) for the code map and verification rules.

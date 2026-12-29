@@ -1,38 +1,49 @@
 # GNU/Linux
 
-Vela can build and run natively on Linux ARM64 and x86-64. Both Linux backends are experimental. The self-hosted toolchain produces static ARM64 executables and can run on Linux x86-64 through QEMU. The native x86-64 backend requires a matching host and glibc. Apple Silicon can cross-compile for Linux ARM64. Neither backend targets musl.
+Vela can build and run natively on Linux ARM64 and x86-64. Both Linux targets are experimental. The self-hosted tools produce static executables for the host with direct Linux system calls. The reference compiler also supports programs requiring glibc and native libraries. Apple Silicon can cross-compile for Linux ARM64.
 
 The instructions below cover hosted builds. See [Freestanding Linux ARM64](freestanding.md) for the standalone target and kernel API.
 
 ## On a Linux host
 
-The launcher selects the compiler from the host, command and entry file. On Linux ARM64, plain `build`, `run`, `check` and `asm` use the [self-hosted tools](bootstrap.md#rebuild-the-small-compiler). On Linux x86-64, `import http` in the entry file, a sibling module or a project-local package selects those ARM64 tools. The launcher follows transitive imports, so you can keep HTTP calls in a helper module. An unrelated `.vel` file in the same directory has no effect. Other projects default to the [native x86-64 compiler](#native-x86-64).
+For plain `build`, `run`, `check` and `asm`, the [launcher](../tools/linux/selfhost.sh) selects the [self-hosted tools](bootstrap.md#rebuild-the-small-compiler) on ARM64. On x86-64 it selects the native self-hosted tools when the entry file imports `http`, even indirectly through siblings or project-local packages. An unrelated `.vel` file has no effect. Other x86-64 projects default to the [reference compiler](#native-x86-64). On either host, an import of `sqlite` anywhere in the project’s import graph takes precedence and selects the reference compiler.
 
 | To select | Command or setting |
 | --- | --- |
-| The self-hosted ARM64 subset | Place `--self-hosted` immediately after the source for `build`, `run`, `check` or `asm`. |
-| A standalone ARM64 application | Put `--no-foreign` immediately after the source for `build` or `run`. With default settings this selects the self-hosted tools. |
-| A hosted ARM64 target | Use `./vela build FILE.vel --target aarch64-linux-gnu -o OUT` without a sysroot or native link. |
+| The host's self-hosted tools | Place `--self-hosted` immediately after the source for `build`, `run`, `check`, `asm` or `map --json`. |
+| A standalone application | Put `--no-foreign` immediately after the source for `build` or `run`. With default settings this selects the self-hosted tools. |
+| A native x86-64 executable | On Linux x86-64 use `./vela build FILE.vel --target x86_64-linux-gnu -o OUT` or `./vela run FILE.vel --target x86_64-linux-gnu`. |
+| A hosted ARM64 executable | Use `./vela build FILE.vel --target aarch64-linux-gnu -o OUT` without a sysroot or native link. On x86-64 the self-hosted ARM64 tools require `qemu-aarch64`. |
 | Self-hosted commands only | Set `VELA_DRIVER=self-hosted` to reject commands that require the reference driver. |
-| The general compiler | Set `VELA_DRIVER=reference`. On x86-64 add `VELA_REFERENCE_ARM64=1` only for reference builds and runs targeting ARM64. |
+| The general compiler | Set `VELA_DRIVER=reference`. |
 
 The self-hosted compiler has its own type and ownership checks. Unsupported operations fail without an automatic retry. For a local `import NAME` the loader looks beside the entry file for `NAME.vel`. Only a missing sibling allows a search for `packages/NAME/NAME.vel` under that same root. Packages can import other packages or siblings. The standalone loader rejects links in these dependency paths, nonregular files, invalid text, duplicate imports and cycles.
 
-An import of `sqlite` selects the reference compiler, including through another module. Structured diagnostics (`check --json`), `brief`, `map`, other targets, explicit sysroots, native links, bootstrap stages and linker overrides also use the reference driver.
+By default, `check --json`, `brief`, `map`, other targets, explicit sysroots, native links, bootstrap stages and linker overrides use the reference driver.
 
-### Self-hosted Linux ARM64
+### Self-hosted tools
 
-A fresh checkout contains a pinned compiler and linker seed. You need shell utilities including `flock`, `sha256sum` and GNU coreutils. On Linux x86-64 install `qemu-aarch64` (Debian package `qemu-user`). The launcher uses it to run the ARM64 tools and applications. The Vela tools produce ARM64 static PIE executables with an assembly kernel interface. Application builds and rebuilding these tools require no C or Rust toolchain, linker libraries or Linux SDK.
+A fresh checkout contains a pinned compiler and linker seed for each host. You need shell utilities including `flock`, `sha256sum` and GNU coreutils. Native builds and rebuilding the tools require no emulator, C or Rust toolchain, system assembler, external linker or Linux SDK. On Linux x86-64, install `qemu-aarch64` (Debian package `qemu-user`) only to run ARM64 tools and applications. Set `VELA_REFERENCE_ARM64=1` to select the ARM64 path on an x86-64 host, including for `bootstrap-core` and `test --self-hosted`.
 
-Run `./vela test --self-hosted` for the Vela compiler, runtime, hosted HTTP and Linux endurance tests. This suite prevents use of the reference driver. With OpenSSL installed it also checks fragmented TLS 1.3 handshakes and session resumption. Install `aioquic` and `pylsqpack` in the test environment to exercise buffered and streaming HTTP/3 request trailers. It needs Python and ELF inspection tools. See [Verify an ordinary hosted HTTP build](#verify-an-ordinary-hosted-http-build) for individual commands.
+The compiler emits a common ARM64 assembly listing. The [x86-64 linker](../packages/vela/native/x86link.vel) translates those instructions and [Linux calls](../packages/vela/native/x86linux.vel) into x86-64 machine code at build time. The executable runs directly on the CPU. Use `readelf -h` to identify the final target and `objdump -d` to inspect native instructions. The self-hosted `asm` command shows the compiler's input to the linker on both hosts.
+
+Select the self-hosted tools with `--self-hosted` or `VELA_DRIVER=self-hosted` to obtain the first error as JSON or a map of declarations and references. On a project map, `--limit N` budgets N bytes for module and symbol entries, including only whole modules. For a single `--symbol NAME` report, specifying a limit caps each relationship list at 400 entries and reports totals for truncated lists. The reference compiler provides the full index, error recovery and suggested edits.
+
+```sh
+./vela check examples/islands/main.vel --self-hosted --json
+./vela map examples/islands/main.vel --self-hosted --json --limit 8192
+./vela map examples/islands/main.vel --self-hosted --json --symbol main
+```
+
+Run `./vela test --self-hosted` for compiler, runtime, hosted HTTP and Linux endurance tests. This suite needs Python and ELF inspection tools and prevents use of the reference driver. With OpenSSL installed it also checks fragmented TLS 1.3 handshakes and session resumption. Add `aioquic` and `pylsqpack` to exercise buffered and streaming HTTP/3 request trailers and [sustained duplex HTTP/3](#verify-an-ordinary-hosted-http-build).
 
 ### Reference compiler
 
-Start with a current Rust compiler, GCC (`cc`), glibc development headers and GNU binutils. The [Linux launcher](../tools/linux/driver.sh) builds the assembler scanner and Rust driver in `.build/vela-linux` on first use. Native x86-64 builds link the language’s C runtime. On ARM64 the reference compiler selects a runtime from the operations in the program. Use Python 3.9 or later for Web, testing, [compiler bootstrap](bootstrap.md) and agent tools. The networking runtime uses system sockets directly.
+Start with a current Rust compiler, GCC (`cc`), glibc development headers and GNU binutils. The [Linux launcher](../tools/linux/driver.sh) builds the assembler scanner and Rust driver in `.build/vela-linux` on first use. The reference compiler links Vela’s C runtime on x86-64. On ARM64 it selects a runtime from the operations in the program. Use Python 3.9 or later for Web, testing, [reference compiler bootstrap](bootstrap.md#choose-a-compiler) and agent tools. The networking runtime uses system sockets directly.
 
 ### Native x86-64
 
-Install the [SIMDe](https://github.com/simd-everywhere/simde) headers for the vectorized byte and text routines. Debian's package is `libsimde-dev`. Use `libsqlite3-dev` for SQLite programs. This port was tested with GCC 14, SIMDe 0.8.2 and SQLite 3.46.1. On a user-local install set `CPATH` and `LIBRARY_PATH` to the include and library directories before running the launcher.
+For the x86-64 reference compiler, install the [SIMDe](https://github.com/simd-everywhere/simde) headers for the vectorized byte and text routines. Debian's package is `libsimde-dev`. Use `libsqlite3-dev` for SQLite programs. This port was tested with GCC 14, SIMDe 0.8.2 and SQLite 3.46.1. On a user-local install set `CPATH` and `LIBRARY_PATH` to the include and library directories before running the launcher.
 
 ```sh
 ./vela --version
@@ -45,7 +56,7 @@ VELA_STAGE=2 ./vela run examples/closures.vel
 
 The [x86-64 backend](../packages/vela/src/x86.rs) lowers checked Vela instructions to a private GNU C translation unit. GCC produces System V assembly with `-O3 -march=native` and floating-point contraction disabled. Build on a machine with the CPU features you intend to use. The compiler caches the hosted runtime object in `.build/` using the preprocessed source and compiler settings. An ordinary program runs as an ELF executable without a Vela interpreter.
 
-`./vela asm` exports user functions as `vx_user.NAME` and the program entry as `vx_linux_entry`. A buffer uses two words. Each scalar, including a binary64 bit pattern, uses one integer word. Multiple results use a struct of words, so System V returns one or two words in registers and larger results in caller-provided memory. Use `build` or `run` for the runtime, process arguments and native adapters.
+With this compiler, `./vela asm` exports user functions as `vx_user.NAME` and the program entry as `vx_linux_entry`. A buffer uses two words. Each scalar, including a binary64 bit pattern, uses one integer word. Multiple results use a struct of words, so System V returns one or two words in registers and larger results in caller-provided memory. Use `build` or `run` for the runtime, process arguments and native adapters.
 
 The backend can keep floating-point temporaries in floating-point registers until a use requires their raw bits. It narrows unsigned division and remainder only when both inputs fit in 32 bits. The source-level zero check still runs first. For a conditional reduction, the backend can use one shared mask for a zero addend and a unit multiplier when the two selections test the same unchanged predicate. This preserves wrapping arithmetic and avoids a data-dependent branch in the tested GCC build.
 
@@ -107,17 +118,20 @@ On a native ARM64 host, the Linux test command checks guarded allocations and bi
 For ARM64, the reference driver selects the standalone runtime from the operations reachable from `main`. This includes file discovery, home directory lookup, sorting, nested vectors, JSON, clocks and direct TCP and UDP sockets, and isolated process workers. The worker implementation retains the 16-child limit, isolated channels, accepted stream transfer, cancellation and parent-exit cleanup. Its allocator keeps up to eight private mappings per power of two from 64 bytes through 64 KiB, clearing payloads before reuse. Larger mappings go straight back to the kernel.
 
 ```sh
-./vela bootstrap-link
-./vela run examples/islands/main.vel --no-foreign
-./vela build packages/vela-http/examples/secure.vel --no-foreign -o .build/secure
-python3 -B packages/vela/tests/vela_link.py
+(
+    export VELA_DRIVER=reference VELA_REFERENCE_ARM64=1
+    ./vela bootstrap-link
+    ./vela run examples/islands/main.vel --no-foreign
+    ./vela build packages/vela-http/examples/secure.vel --no-foreign -o .build/secure
+    python3 -B packages/vela/tests/vela_link.py
+)
 ```
 
 Put `--no-foreign` immediately after the source for `build` or `run`. On the reference path it refuses a stale compiler, `--sysroot`, `--native` and services requiring the C runtime. It does not certify the provenance of the compiler executable. The regular compiler is still built from Rust. For WebAssembly, Darwin or trusted foreign adapters use the corresponding ordinary build command.
 
 `bootstrap-link` uses the prepared compiler and the default GNU assembler and linker once, then checks two byte-identical rebuilds using the Vela linker. Set `VELA_LINKER` to an absolute path to a trusted existing copy to skip the initial GNU link. The Vela tool accepts the compiler's assembly dialect and produces a Linux ARM64 static PIE directly. It resolves all symbol references, keeps separate read-only, executable and writable segments and emits no dynamic section. It retains all supplied runtime sections. It does not accept object libraries or native manifests. The driver reports unsupported instructions and symbols instead of falling back. On x86-64, building with this tool also needs QEMU. Once installed, the reference launcher automatically selects this tool for managed ARM64 builds and runs. Set `VELA_LINKER=system` to request GNU binutils. The detached driver uses system tools unless you supply the absolute path explicitly. Run `./vela bootstrap-link` again after editing the assembler sources.
 
-The [self-hosted compiler](bootstrap.md#rebuild-the-small-compiler) builds this same linker from Vela sources. Run `./vela bootstrap-core` to repeat the bootstrap. Its compiler, loader and linker compare three successive generations of assembly and executable bytes.
+The [self-hosted compiler](bootstrap.md#rebuild-the-small-compiler) builds the ARM64 linker or its x86-64 counterpart from Vela sources. Run `./vela bootstrap-core` to repeat the native bootstrap. The build compares three successive generations of assembly and executable bytes for the compiler, loader and linker.
 
 ## Verify an ordinary hosted HTTP build
 
@@ -133,7 +147,15 @@ nm -u .build/early
 python3 -B packages/vela/bootstrap/core/selfhost_test.py
 ```
 
-With the Vela linker, expect no dynamic section or interpreter. With GNU binutils, expect AArch64 type `DYN` with the PIE flag, separate read-execute and read-write segments, no interpreter, no `NEEDED` entries, no relocations and no undefined symbols. The dynamic section carries PIE flags. The linker takes one generated object and no libraries. The isolated test also builds all seven examples without the reference driver or system compiler tools and exchanges a JSON message over loopback.
+For a native self-hosted build, check that the ELF machine matches the host (x86-64 or AArch64). Expect a position-independent `DYN` file with separate code and writable data, no interpreter, no dynamic section, no relocations and no undefined symbols. The isolated test builds all seven examples without the reference driver or system compiler tools and exchanges a UTF-8 message over loopback. A reference ARM64 build linked by GNU binutils can have a dynamic section with PIE flags but no `NEEDED` entries.
+
+On Linux with procfs, OpenSSL, `aioquic` and `pylsqpack`, run the [HTTP/3 endurance test](https://github.com/xcrap/vela-http/blob/main/tests/h3_endurance.py) separately with
+
+```sh
+VELA_DRIVER=self-hosted python3 -B packages/vela-http/tests/h3_endurance.py -v
+```
+
+By default the test sends 256 POSTs, up to 64 per connection. It holds four uploads open until all four response headers arrive, then sends bodies and trailers in reverse stream order. It checks each reply, idle descriptor and worker counts, and request and error metrics on a fresh connection. Set `VELA_HTTP3_ENDURANCE` to change the POST count (minimum 8).
 
 The reference path rebuilds its Rust seed when any embedded source changes. The seed includes a Rust host, and the [later bootstrap stages](bootstrap.md) still share that host. Copying an existing driver bypasses those freshness checks. Use the launcher for development. The self-hosted runtime handles timers, scheduled sockets, job providers and reusable pools with isolated worker processes. Explicit native links and SQLite can require the general C runtime. Check the resulting binary again after adding dependencies.
 
