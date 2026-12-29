@@ -6,7 +6,7 @@ The instructions below cover hosted builds. See [Freestanding Linux ARM64](frees
 
 ## On a Linux host
 
-The launcher selects the compiler from the host, command and entry file. On Linux ARM64, plain `build`, `run`, `check` and `asm` use the [self-hosted tools](bootstrap.md#rebuild-the-small-compiler). On Linux x86-64, `import http` in the entry file or a sibling dependency selects those ARM64 tools. The launcher follows transitive imports, so you can keep HTTP calls in a helper module. An unrelated `.vel` file in the same directory has no effect. Other projects default to the [native x86-64 compiler](#native-x86-64).
+The launcher selects the compiler from the host, command and entry file. On Linux ARM64, plain `build`, `run`, `check` and `asm` use the [self-hosted tools](bootstrap.md#rebuild-the-small-compiler). On Linux x86-64, `import http` in the entry file, a sibling module or a project-local package selects those ARM64 tools. The launcher follows transitive imports, so you can keep HTTP calls in a helper module. An unrelated `.vel` file in the same directory has no effect. Other projects default to the [native x86-64 compiler](#native-x86-64).
 
 | To select | Command or setting |
 | --- | --- |
@@ -16,13 +16,15 @@ The launcher selects the compiler from the host, command and entry file. On Linu
 | Self-hosted commands only | Set `VELA_DRIVER=self-hosted` to reject commands that require the reference driver. |
 | The general compiler | Set `VELA_DRIVER=reference`. On x86-64 add `VELA_REFERENCE_ARM64=1` only for reference builds and runs targeting ARM64. |
 
-The self-hosted compiler has its own type and ownership checks. Unsupported operations fail without an automatic retry. Imports of `sqlite` and project-local entries in `packages/NAME/NAME.vel` select the reference compiler, even through a sibling. A sibling `NAME.vel` takes precedence over that package entry. Structured diagnostics (`check --json`), `brief`, `map`, other targets, explicit sysroots, native links, bootstrap stages and linker overrides also use the reference driver.
+The self-hosted compiler has its own type and ownership checks. Unsupported operations fail without an automatic retry. For a local `import NAME` the loader looks beside the entry file for `NAME.vel`. Only a missing sibling allows a search for `packages/NAME/NAME.vel` under that same root. Packages can import other packages or siblings. The standalone loader rejects links in these dependency paths, nonregular files, invalid text, duplicate imports and cycles.
+
+An import of `sqlite` selects the reference compiler, including through another module. Structured diagnostics (`check --json`), `brief`, `map`, other targets, explicit sysroots, native links, bootstrap stages and linker overrides also use the reference driver.
 
 ### Self-hosted Linux ARM64
 
 A fresh checkout contains a pinned compiler and linker seed. You need shell utilities including `flock`, `sha256sum` and GNU coreutils. On Linux x86-64 install `qemu-aarch64` (Debian package `qemu-user`). The launcher uses it to run the ARM64 tools and applications. The Vela tools produce ARM64 static PIE executables with an assembly kernel interface. Application builds and rebuilding these tools require no C or Rust toolchain, linker libraries or Linux SDK.
 
-Run `./vela test --self-hosted` for the Vela compiler, runtime, hosted HTTP and Linux endurance tests. This suite prevents use of the reference driver. It needs Python and ELF inspection tools. See [Verify an ordinary hosted HTTP build](#verify-an-ordinary-hosted-http-build) for individual commands.
+Run `./vela test --self-hosted` for the Vela compiler, runtime, hosted HTTP and Linux endurance tests. This suite prevents use of the reference driver. With OpenSSL installed it also checks fragmented TLS 1.3 handshakes and session resumption. Install `aioquic` and `pylsqpack` in the test environment to exercise buffered and streaming HTTP/3 request trailers. It needs Python and ELF inspection tools. See [Verify an ordinary hosted HTTP build](#verify-an-ordinary-hosted-http-build) for individual commands.
 
 ### Reference compiler
 
