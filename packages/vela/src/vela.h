@@ -3,6 +3,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 // Both words own a Vela string. An empty error means success.
 typedef struct { const char *value, *error; } vx_result;
 // Checked native counts use the same ABI as Result<u64>.
@@ -22,4 +26,7 @@ vx_result vx_ok(const char *bytes, size_t length);
 vx_result vx_error(const char *message);
 void vx_retain(const char *value);
 void vx_release(const char *value);
+#ifdef __cplusplus
+}
+#endif
 #endif

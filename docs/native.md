@@ -66,7 +66,7 @@ net.schedule(mut q, mut slot, id, writing, deadline, 0, onReady)?
 
 The slot owns a close-on-exec duplicate. Use the ordinary named reactor callback and advance the native driver on `net.readable()` or `net.writable()`. Return its next interest or `net.done()`. Only the adapter may exchange bytes. Vela rejects stream reads and writes through the duplicate. When a driver replaces its underlying socket, close the old watch and attach the new descriptor.
 
-Expiry, `net.abort(mut q, id)` and scope cleanup close only the duplicate. The adapter must cancel the underlying query and release its connection separately. The [integration test](../packages/vela/tests/adapter_watch.py) exercises write-to-read transitions, timeouts, exclusive access and repeated cancellation.
+Expiry, `net.abort(mut q, id)` and scope cleanup close only the duplicate. The adapter must cancel the underlying query and release its connection separately. A worker fork can also inherit the original socket. Open connections after starting workers or close inherited connections in the child using the driver’s own fork policy. The [integration test](../packages/vela/tests/adapter_watch.py) exercises write-to-read transitions, timeouts, exclusive access and repeated cancellation.
 
 ## Return values
 

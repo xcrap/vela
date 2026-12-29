@@ -93,6 +93,14 @@ fn main() {
         out = self.run_cmd(VELA, "run", "main.vel", "--native", "db.link")
         self.assertEqual(out.stdout, "65\nexpired\n1\n65\n1\n")
 
+    def test_mixed_adapter_without_network(self):
+        # The same adapter may be linked from a program that never creates a Socket.
+        (self.base / "db.c").write_text(ADAPTER + "\nuint64_t vx_ext_value(void) { return 7; }\n")
+        (self.base / "db.link").write_text("input db.c\n")
+        (self.base / "main.vel").write_text("extern fn value() -> u64\nfn main() { print(value()) }\n")
+        result = self.run_cmd(VELA, "run", "main.vel", "--native", "db.link")
+        self.assertEqual(result.stdout, "7\n")
+
     def test_checked_borrows(self):
         for proto, call, code in [
             ("fn watch(s: Socket)", "", "extern_type"),

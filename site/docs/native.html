@@ -154,7 +154,7 @@ clang -Ipackages/vela/src .build/adapter.s examples/native/decode.c -o .build/ad
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>slot = net.socket()
 dbWatch(mut slot, id)?
 net.schedule(mut q, mut slot, id, writing, deadline, 0, onReady)?</code></pre></div>
-<p>The reactor owns a close-on-exec duplicate. In the named callback, advance the driver when ready and return the next interest or <code>net.done()</code>. Only the adapter may read and write bytes. Replace the watch if the driver changes sockets. Expiry, <code>net.abort(mut q, id)</code> and cleanup close only the duplicate. The adapter still owns cancellation of the query and release of its connection.</p>
+<p>The reactor owns a close-on-exec duplicate. In the named callback, advance the driver when ready and return the next interest or <code>net.done()</code>. Only the adapter may read and write bytes. Replace the watch if the driver changes sockets. Expiry, <code>net.abort(mut q, id)</code> and cleanup close only the duplicate. The adapter still owns cancellation of the query and release of its connection. Open connections after starting workers or arrange for the driver to dispose of inherited connections in each child.</p>
 <h2 id="return-values"><a href="#return-values">Return values</a></h2>
 <div class="table" tabindex="0"><table><thead>
 <tr>
