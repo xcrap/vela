@@ -35,7 +35,7 @@ pub(in crate::lower) fn validate(
     }
     words[3] = u64::from(valid_type(p.pos, output, records).is_err());
     words[4] = u64::from(output.collection());
-    words[5] = u64::from(matches!(output, Ty::Bytes | Ty::Words));
+    words[5] = u64::from(matches!(output, Ty::Bytes | Ty::Words | Ty::Floats));
     // Vela borrows the live slice for this call only.
     let verdict = unsafe { vela_callback_signature(words.as_ptr(), words.len()) };
     assert!(verdict != !0, "invalid callback signature request");

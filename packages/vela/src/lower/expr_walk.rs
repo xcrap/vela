@@ -27,7 +27,7 @@ impl Ctx<'_> {
             _ => return self.emit(e, want),
         }
         let propagates = self.entry || self.ret.payload().is_some();
-        let found = match check(e, want.as_ref(), propagates, &mut self.vars.names) {
+        let found = match check(e, want.as_ref(), propagates, &mut self.vars.names, self.records) {
             Outcome::Failed(error) => return Err(error),
             Outcome::Constant(ty, bits) => return Ok((ty, Imm(bits))),
             Outcome::Open(node) if node == e.id => return self.emit(e, want),
@@ -71,6 +71,7 @@ impl Ctx<'_> {
         let leaf = matches!(
             e.node(),
             E::Num(_) | E::Float(_) | E::Bool(_) | E::Str(_) | E::Var(_) | E::Len(_)
+                | E::Array(_) | E::Closure(_)
         );
         let known = want.is_none_or(|ty| self.vars.names.word(&ty) != 0);
         assert!(!(leaf && known), "the host found {} in an operand that Vela should have read", error.code);

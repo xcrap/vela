@@ -35,6 +35,10 @@ extern "C" {
         names_len: usize,
         scope: *const u64,
         scope_len: usize,
+        fields: *const u64,
+        fields_len: usize,
+        labels: *const u8,
+        labels_len: usize,
         id: u64,
         want: u64,
         propagates: u64,
@@ -57,6 +61,10 @@ pub(super) struct Names {
     // Structs and enums, and the type word of each.
     declared: Vec<Ty>,
     numbered: HashMap<String, u64>,
+    // At most eight (name span, type) pairs per declaration. Field names
+    // outlive the local name that first introduced their type.
+    fields: Vec<[u64; 16]>,
+    labels: String,
 }
 
 // Keep in step with exprLookup. The result has 32 bits.
@@ -173,14 +181,15 @@ impl Names {
             Binding::Scalar(Ty::Callback(..) | Ty::Scoped(..), ..) => (b'C'.into(), 0),
             Binding::Scalar(ty, ..) => (self.word(ty), 0),
             // Reading an element loads a byte or a word.
+            Binding::Element(Ty::Floats, ..) => (b'f'.into(), 0),
             Binding::Element(..) => (b'u'.into(), 0),
             // A local array has a constant length, which can be a zero divisor.
+            Binding::Buffer(Ty::Floats, ..) => (b'g'.into(), 0),
             Binding::Buffer(_, _, Imm(n), _) => (u64::from(b'a') | CONSTANT, *n),
-            Binding::Buffer(..)
-            | Binding::Dict(..)
-            | Binding::WordMap(..)
-            | Binding::Vector(..)
-            | Binding::Rows(..) => (b'a'.into(), 0),
+            Binding::Dict(..) => (b'd'.into(), 0),
+            Binding::Vector(Ty::StringVector, ..) => (b't'.into(), 0),
+            Binding::Rows(..) => (b'r'.into(), 0),
+            Binding::Buffer(..) | Binding::WordMap(..) | Binding::Vector(..) => (b'a'.into(), 0),
             Binding::Socket(..) | Binding::Reactor(..) => (b'S'.into(), 0),
             Binding::Moved => (b'm'.into(), 0),
             Binding::Loaned => (b'l'.into(), 0),
@@ -216,6 +225,22 @@ impl Names {
         tag.into()
     }
 
+    // Describe just the types seen by this function, once each. A field
+    // may itself introduce the number of an enum.
+    fn describe_fields(&mut self, records: &Records) {
+        while self.fields.len() < self.declared.len() {
+            let mut row = [0; 16];
+            if let Ty::Struct(name) = &self.declared[self.fields.len()] {
+                for (i, field) in records[name.as_str()].fields.iter().enumerate() {
+                    row[2 * i] = Tree::span(self.labels.len(), field.name.len());
+                    self.labels.push_str(&field.name);
+                    row[2 * i + 1] = self.word(&field.ty);
+                }
+            }
+            self.fields.push(row);
+        }
+    }
+
     fn ty(&self, word: u64) -> Ty {
         let value = match word as u8 {
             b'u' => Ty::U64,
@@ -243,6 +268,7 @@ pub(super) fn check(
     want: Option<&Ty>,
     propagates: bool,
     names: &mut Names,
+    records: &Records,
 ) -> Outcome {
     let want = match want {
         Some(ty) => match names.word(ty) {
@@ -251,8 +277,10 @@ pub(super) fn check(
         },
         None => 0,
     };
+    names.describe_fields(records);
+    let fields = names.fields.as_flattened();
     let mut out = Verdict::default();
-    // SAFETY: Vela reads the four live slices and writes the seven words of
+    // SAFETY: Vela reads the six live slices and writes the seven words of
     // out during this call only.
     unsafe {
         vela_expression_type(
@@ -264,6 +292,10 @@ pub(super) fn check(
             names.text.len(),
             names.scope.as_ptr(),
             names.scope.len(),
+            fields.as_ptr(),
+            fields.len(),
+            names.labels.as_ptr(),
+            names.labels.len(),
             e.id.into(),
             want,
             propagates.into(),
@@ -282,7 +314,7 @@ pub(super) fn check(
 #[cold]
 fn diagnose(tree: &Tree, out: &Verdict, names: &Names) -> Error {
     let name = || match tree.expr(out.left as Id).node() {
-        E::Var(name) | E::Len(name) => name,
+        E::Var(name) | E::Len(name) | E::Index(name, _) | E::Field(name, _) => name,
         _ => unreachable!("invalid Vela name diagnostic"),
     };
     let (code, message) = match u8::try_from(out.code).expect("invalid Vela type diagnostic") {
@@ -296,6 +328,28 @@ fn diagnose(tree: &Tree, out: &Verdict, names: &Names) -> Error {
             format!("'{}' is exclusively borrowed by this loop", name()),
         ),
         b'a' => ("not_buffer", format!("'{}' must be a u8[]", name())),
+        b'P' => {
+            let E::Call(name, _) = tree.expr(out.left as Id).node() else { unreachable!() };
+            let message = match name {
+                "i64" | "u64" | "f64" => format!("{name} requires one numeric value"),
+                _ => format!("{name} expects one argument"),
+            };
+            ("arity", message)
+        }
+        b'K' => (
+            "type_mismatch",
+            format!("Cannot convert {} to {}", names.ty(out.left), names.ty(out.right)),
+        ),
+        b'N' => ("not_struct", format!("'{}' is not a struct", name())),
+        b'R' => ("unknown_field", "a Result has ok, value and error fields".into()),
+        b'F' => {
+            let E::Field(_, field) = tree.expr(out.left as Id).node() else { unreachable!() };
+            ("unknown_field", format!("'{}' has no field '{field}'", names.ty(out.right)))
+        }
+        b'W' => ("buffer_copy", "pass the row to a vector parameter or use swapRow".into()),
+        b'I' => ("invalid_constant", "byte index out of bounds".into()),
+        b'A' => ("array_context", "assign the buffer to a local name first".into()),
+        b'L' => ("closure_context", "pass the closure directly to a scoped fn parameter".into()),
         b'C' => (
             "callback_value",
             "call the handler or forward it as a callback argument".into(),

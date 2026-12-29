@@ -52,22 +52,23 @@ impl Ctx<'_> {
     pub(super) fn produces_buffer(&self, name: &str) -> bool {
         if let Some(local) = name.strip_prefix(&self.prefix) {
             if let Some(Binding::Scalar(Ty::Callback(_, ret) | Ty::Scoped(_, ret), ..)) = self.vars.get(local) {
-                return matches!(**ret, Ty::Bytes | Ty::Words);
+                return matches!(**ret, Ty::Bytes | Ty::Words | Ty::Floats);
             }
         }
-        matches!(name, "heap" | "array" | "thaw" | "scan.lineLengths")
+        matches!(name, "heap" | "array" | "floats" | "thaw" | "scan.lineLengths")
             || self
                 .sigs
                 .get(name)
-                .is_some_and(|f| matches!(f.ret, Ty::Bytes | Ty::Words))
+                .is_some_and(|f| matches!(f.ret, Ty::Bytes | Ty::Words | Ty::Floats))
     }
 
     fn new_buffer(&mut self, p: Pos, name: &str, args: Args) -> Res<(Ty, Val, Val)> {
-        if matches!(name, "heap" | "array") {
-            let (ty, stride) = if name == "array" {
-                (Ty::Words, 8)
-            } else {
-                (Ty::Bytes, 1)
+        if matches!(name, "heap" | "array" | "floats") {
+            // calloc zeroes every word, and the all-zero bits are +0.0.
+            let (ty, stride) = match name {
+                "array" => (Ty::Words, 8),
+                "floats" => (Ty::Floats, 8),
+                _ => (Ty::Bytes, 1),
             };
             let Some([(false, length)]) = args.exact() else {
                 return err(p, "arity", format!("{name} requires an element count"));
@@ -91,7 +92,7 @@ impl Ctx<'_> {
             }
             return Ok((ty, base, Reg(len)));
         }
-        let Some((ty @ (Ty::Bytes | Ty::Words), Reg(r))) = self.call(p, name, args)? else {
+        let Some((ty @ (Ty::Bytes | Ty::Words | Ty::Floats), Reg(r))) = self.call(p, name, args)? else {
             return err(p, "buffer_type", "expected an owned buffer");
         };
         let (base, len) = (Reg(r), Reg(r + 1));
@@ -120,7 +121,7 @@ impl Ctx<'_> {
             return err(p, "buffer_rebind", "use a fresh name for a new buffer");
         }
         let (ty, base, len) = self.new_buffer(e.pos(), name, args)?;
-        if matches!(name, "heap" | "array") {
+        if matches!(name, "heap" | "array" | "floats") {
             self.note_allocation(p, dst, "buffer", base, len);
         }
         self.vars

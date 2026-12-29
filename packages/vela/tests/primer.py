@@ -39,6 +39,7 @@ CALLS = {
     "heap": ["n = 4\ndata = heap(n)"],
     "bytes": ["data = bytes(256)"],
     "array": ["n = 4\nwords = array(n)"],
+    "floats": ["n = 4\nvalues = floats(n)\nvalues[0] = 1.5"],
     "vector": ["v = vector()"],
     "byteVector": ["v = byteVector()"],
     "stringVector": ["v = stringVector()"],

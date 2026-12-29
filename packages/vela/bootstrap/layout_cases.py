@@ -20,19 +20,35 @@ fn pass{tag}(item: {tag}, other: Result<{tag}>) -> Result<{tag}> {{
     copy = other.value
     return success(copy)
 }}"""
+    # A nested scalar struct shifts the ownership mask of later fields.
+    yield """struct NestIn { a: i64, b: bool }
+struct NestOut { s: string, inner: NestIn, t: Blob }
+fn passNest(item: NestOut, other: Result<NestOut>) -> Result<NestOut> {
+    copy = item
+    copy.inner.a = copy.inner.a + 1
+    if !other.ok { return failure(other.error) }
+    copy = other.value
+    copy.inner = NestIn(-1, true)
+    return success(copy)
+}"""
 
 
 def errors():
+    yield "struct In { s: string }\nstruct Bad { p: In }", "nested_record"
+    yield "struct A { x: u64 }\nstruct B { a: A }\nstruct Bad { b: B }", "nested_record"
+    yield "struct Bad { p: Missing }", "field_type"
+    yield "struct A { " + ", ".join(f"x{i}: u64" for i in range(5)) + " }\nstruct Bad { a: A, b: A }", "field_limit"
     yield "struct Bad { n: u64, x: u8[] }", "field_type"
     yield "struct Bad { n: u64, n: u8[] }", "duplicate_field"
     yield "struct Bad { n: u8[], n: bool }", "field_type"
+    yield "struct Bad { n: u64, x: f64[] }", "field_type"
     yield "struct Bad { len: Result }", "reserved_field"
     yield "struct Bad { " + ", ".join(f"x{i}: u64" for i in range(9)) + " }", "field_limit"
     yield "struct Bad { x: u64 }\nstruct Bad { y: u8[] }", "duplicate"
     yield "fn bad(mut n: string) {}", "parameter"
-    for ty in ("Result", "Blob", "bool", "f64", "Result<u64>"):
+    for ty in ("Result", "Blob", "bool", "f64", "f64[]", "Result<u64>"):
         yield f"extern fn foreign(x: {ty})", "extern_type"
-    for ty in ("Result<Blob>", "Result<i64>", "u64[]", "bool", "f64"):
+    for ty in ("Result<Blob>", "Result<i64>", "u64[]", "f64[]", "bool", "f64"):
         yield f"extern fn foreign() -> {ty}", "extern_type"
 
 

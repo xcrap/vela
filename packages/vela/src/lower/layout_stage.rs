@@ -23,6 +23,7 @@ fn tag(ty: &Ty) -> u8 {
         Ty::Blob => b'B',
         Ty::Bytes => b'a',
         Ty::Words => b'w',
+        Ty::Floats => b'F',
         Ty::Dict => b'd',
         Ty::WordMap => b'm',
         Ty::Socket => b'S',

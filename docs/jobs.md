@@ -37,6 +37,7 @@ fn main() {
 - Both callbacks must have static lifetimes. A [scoped closure](callbacks.md#scoped-captures) cannot be retained in this queue.
 - `net.limit(mut q, count)?` sets the number of concurrent jobs for one reactor. The default is four. Values outside 1–16 and limits below the current number of running jobs are rejected. `net.running(q)` counts the reactor’s live job slots. `net.pending(q)` counts all registrations including queued jobs and the active callback. Up to 16 live or unjoined processes are shared across all reactors, `net.spawn` and `net.dispatch`.
 - `net.abort(mut q, key)?` removes a queued job or terminates and reaps a running worker. Explicit cancellation and scope cleanup skip completion callbacks. Cancelling a job cannot undo external effects already committed by the worker.
+- `net.submitWord` takes the same arguments and delivers a `Result<u64>` instead of text. See [typed jobs](typed-jobs.md).
 
 ## Reuse workers
 

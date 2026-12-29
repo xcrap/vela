@@ -38,6 +38,9 @@ impl Ctx<'_> {
             _ => return err(p, "type_mismatch", "sort expects a vector or buffer"),
         };
         let symbol = match ty {
+            Ty::Floats => {
+                return err(p, "type_mismatch", "sort orders unsigned words and bytes, an f64[] needs its own loop")
+            }
             Ty::StringVector => "vx_sort_strings",
             Ty::Vector | Ty::Words => "vx_sort_words",
             Ty::ByteVector | Ty::Bytes => "vx_sort_bytes",

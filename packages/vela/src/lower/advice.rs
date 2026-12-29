@@ -514,6 +514,7 @@ impl Ctx<'_> {
         }
         let kind = match source.ty {
             Ty::Vector | Ty::Words => Ty::Words,
+            Ty::Floats => Ty::Floats,
             Ty::StringVector => Ty::Str,
             _ => Ty::Bytes,
         };

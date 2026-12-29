@@ -26,14 +26,14 @@ fn vela_type_layout(tag: u64, words: u64, managed: u64) -> TypeLayout {
     if tag == 'R' { return TypeLayout(2, 3) }
     if tag == 's' || tag == 'B' { return TypeLayout(1, 1) }
     // Buffers and scoped callbacks each occupy two borrowed words.
-    if tag == 'a' || tag == 'w' || tag == 'c' { return TypeLayout(2, 0) }
+    if tag == 'a' || tag == 'w' || tag == 'F' || tag == 'c' { return TypeLayout(2, 0) }
     if tag == '0' { return TypeLayout(0, 0) }
     return TypeLayout(1, 0)
 }
 
 // Values eligible for an exclusive mut borrow.
 fn vela_collection(tag: u64) -> u64 {
-    if tag == 'a' || tag == 'w' || tag == 'd' || tag == 'm' { return 1 }
+    if tag == 'a' || tag == 'w' || tag == 'F' || tag == 'd' || tag == 'm' { return 1 }
     if tag == 'v' || tag == 'V' || tag == 't' || tag == 'r' || tag == 'X' { return 1 }
     if tag == 'S' || tag == 'E' { return 1 }
     return 0

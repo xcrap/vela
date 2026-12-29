@@ -25,6 +25,7 @@ pub enum Ty {
     Bool,
     Bytes,
     Words,
+    Floats,
     Dict,
     WordMap,
     Socket,

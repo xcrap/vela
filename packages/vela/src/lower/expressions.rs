@@ -51,12 +51,12 @@ impl Ctx<'_> {
                 Binding::Scalar(t, r, _) => Ok((t, Reg(r))),
                 Binding::Element(ty, base, i, _) => {
                     let r = self.reg();
-                    self.code.push(if ty == Ty::Words {
+                    self.code.push(if matches!(ty, Ty::Words | Ty::Floats) {
                         LoadWord(r, base, i)
                     } else {
                         Load(r, base, i)
                     });
-                    Ok((Ty::U64, Reg(r)))
+                    Ok((if ty == Ty::Floats { Ty::F64 } else { Ty::U64 }, Reg(r)))
                 }
                 _ => err(
                     p,
@@ -111,12 +111,12 @@ impl Ctx<'_> {
                         let key = self.value(idx, Ty::Str)?;
                         return Ok((Ty::U64, self.native("vx_dict_get", vec![ptr, key])));
                     }
-                    Binding::Buffer(Ty::Words, base, len, _) => {
+                    Binding::Buffer(ty @ (Ty::Words | Ty::Floats), base, len, _) => {
                         let i = self.value(idx, Ty::U64)?;
                         self.guard(idx.pos(), Ge, i, len, "array index out of bounds")?;
                         let r = self.reg();
                         self.code.push(LoadWord(r, base, i));
-                        return Ok((Ty::U64, Reg(r)));
+                        return Ok((if ty == Ty::Floats { Ty::F64 } else { Ty::U64 }, Reg(r)));
                     }
                     _ => {}
                 }

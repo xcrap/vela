@@ -43,21 +43,27 @@ impl Ctx<'_> {
             }
             Some((ty, base, false)) => {
                 let r = self.reg();
-                self.code.push(if ty == Ty::Words {
+                self.code.push(if matches!(ty, Ty::Words | Ty::Floats) {
                     LoadWord(r, base, Reg(index))
                 } else {
                     Load(r, base, Reg(index))
                 });
-                Binding::Scalar(Ty::U64, r, false)
+                Binding::Scalar(if ty == Ty::Floats { Ty::F64 } else { Ty::U64 }, r, false)
             }
             Some((ty, base, write)) => Binding::Element(ty, base, Reg(index), write),
             None => Binding::Scalar(Ty::U64, index, false),
         };
         self.vars.insert(name.to_string(), bind);
-        let exits = self.block(body)?;
+        self.enter_exit(None);
+        let exits = self.block(body);
+        let exit = self.leave_exit();
+        let exits = exits?;
         self.vars.remove(name);
         let mut ops = self.code.split_off(before);
         let seen = self.notes.is_some().then(|| ops.clone());
+        if exit.used() {
+            return self.plain_loop(p, name, ops, seen, index, start, stop, exit);
+        }
         if !exits {
             if let Some(op) = crate::opt::index_range(&ops, index, start, stop) {
                 self.code.push(op);
@@ -254,6 +260,47 @@ impl Ctx<'_> {
         self.code.push(Mark(end));
         if let Some(seen) = seen {
             self.explain_loop(p, name, seen, before, index, start, stop, exits);
+        }
+        Ok(())
+    }
+    // A body with break or continue keeps every step in order: no rewrite
+    // may duplicate, reorder or summarize jumps that leave the body.
+    #[allow(clippy::too_many_arguments)]
+    fn plain_loop(
+        &mut self,
+        p: Pos,
+        name: &str,
+        ops: Vec<Inst>,
+        seen: Option<Vec<Inst>>,
+        index: R,
+        start: Val,
+        stop: Val,
+        exit: super::jumps::Exit,
+    ) -> Res<()> {
+        let top = self.label();
+        let end = exit.out.unwrap_or_else(|| self.label());
+        let from = self.code.len();
+        self.code.push(Branch(Ge, start, stop, end));
+        // Snapshot the bound even when the body reassigns the original variable.
+        let bound = if let Reg(_) = stop {
+            let r = self.reg();
+            self.code.push(Copy(r, stop));
+            Reg(r)
+        } else {
+            stop
+        };
+        self.code.push(Copy(index, start));
+        self.code.push(Mark(top));
+        self.code.extend(ops);
+        if let Some(next) = exit.next {
+            self.code.push(Mark(next));
+        }
+        self.code.push(Bin(index, Add, Reg(index), Imm(1)));
+        self.code.push(Branch(Lt, Reg(index), bound, top));
+        self.code.push(Mark(end));
+        if let Some(seen) = seen {
+            // Counted-loop advice assumes every step runs to its end.
+            self.explain_loop(p, name, seen, from, index, start, stop, true);
         }
         Ok(())
     }

@@ -32,7 +32,7 @@ mod policy {
             }
             Ty::Str | Ty::Blob => (1, 1),
             Ty::Result => (2, 3),
-            Ty::Bytes | Ty::Words | Ty::Scoped(..) => (2, 0),
+            Ty::Bytes | Ty::Words | Ty::Floats | Ty::Scoped(..) => (2, 0),
             Ty::Void => (0, 0),
             _ => (1, 0),
         };
@@ -57,6 +57,7 @@ mod policy {
                 | Ty::Socket
                 | Ty::Bytes
                 | Ty::Words
+                | Ty::Floats
                 | Ty::Dict
                 | Ty::WordMap
                 | Ty::Vector

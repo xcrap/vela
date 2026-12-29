@@ -16,7 +16,7 @@ impl Ctx<'_> {
         };
         let fields = self.records[record.as_str()].fields;
         if let Some((i, f)) = fields.iter().enumerate().find(|(_, f)| f.name == field) {
-            Ok((f.ty.clone(), r + i, write))
+            Ok((f.ty.clone(), r + nested::offset(fields, i, self.records), write))
         } else {
             err(
                 p,

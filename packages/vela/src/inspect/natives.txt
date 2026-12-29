@@ -29,6 +29,7 @@ net.socket() -> Socket  // Assign to a fresh local.
 net.spawn(mut task: Socket, handler: fn(mut Socket)) -> Result<u64>
 net.step(mut q: Reactor, until: u64) -> Result<u64>  // Run one ready callback and return its key.
 net.submit(mut q: Reactor, key: u64, payload: string, deadline: u64, run: fn(string) -> Result, complete: fn(mut Reactor, u64, Result)) -> Result<u64>
+net.submitWord(mut q: Reactor, key: u64, payload: string, deadline: u64, run: fn(string) -> Result<u64>, complete: fn(mut Reactor, u64, Result<u64>)) -> Result<u64>  // Run a job whose checked-word reply is delivered once.
 net.wait(mut s: Socket, writing: bool, deadline: u64) -> Result<u64>
 net.workerId() -> u64
 net.write(mut s: Socket, data: u8[], start: u64, count: u64) -> Result<u64>  // Can write less than count.

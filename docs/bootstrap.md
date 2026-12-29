@@ -28,7 +28,7 @@ Run `./vela bootstrap` to force a rebuild. The launcher replaces `.build/vela-bo
 | [Declarations](../packages/vela/bootstrap/declarations.vel) | Check imports and declaration order. Describe each function signature, record, enum, constant and external function in words. |
 | [Syntax](../packages/vela/bootstrap/syntax.vel) | Parse a whole function body or the value of a constant in one call: expressions, closures, blocks, `match` arms and every other statement form. Write the nodes directly and stop at the first error. |
 | [Call names](../packages/vela/bootstrap/names.vel) | Give every call in a file its project-wide name and find the first module that is not imported. Check that a tree is sound, which the tests use on both parsers. |
-| [Expression types](../packages/vela/bootstrap/exprtypes.vel) | Type literals, names, lengths, operators and `?` from the tree, fold constants and choose the first diagnostic. |
+| [Expression types](../packages/vela/bootstrap/exprtypes.vel) | Type literals, names, lengths, operators, indexed reads, record and result fields, numeric conversions and `?` from the tree, fold constants and choose the first diagnostic. |
 | [Result types](../packages/vela/bootstrap/typecheck.vel) | Decide which payloads can be inferred or declared and check named records in signatures. |
 | [Calls](../packages/vela/bootstrap/callcheck.vel) | Check argument counts, mutation markers, buffer shape and overlapping loans. |
 | [Callbacks](../packages/vela/bootstrap/callbackcheck.vel) | Check parameter types, reserved names, ABI word limits and return ownership in diagnostic order. |
@@ -61,7 +61,7 @@ A length takes 31 bits and an offset 32. The loader therefore refuses a source f
 
 ### What Vela decides about an expression
 
-Before the host emits an expression, Vela walks it in evaluation order. If it finds an error or a constant, that is the result. If it accepts the whole expression, the host emits the code without asking again. Calls, indexes, fields, arrays and closures are not covered yet. The walk stops at the first of them and names the node. The host continues from there and starts another walk for each argument or index, so the cost stays linear. The host still derives the types it needs while emitting code and stops with an internal error if the two sides disagree. It also stops if it finds an error in a name or a literal by itself, because Vela should have read that operand first.
+Before the host emits an expression, Vela walks it in evaluation order. If it finds an error or a constant, that is the result. If it accepts the whole expression, the host emits the code without asking again. Indexed reads, single record and result fields, numeric conversions, bit casts, `sqrt` and `popcount` are checked in Vela. The walk returns the first unresolved node for general calls, chains of fields or module references. The host continues from there and starts another walk for each argument or index, so the cost stays linear. The host still derives the types it needs while emitting code and stops with an internal error if the two sides disagree. It also stops if it finds an error in a name or a literal by itself, because Vela should have read that operand first.
 
 The host mirrors the names in scope as words. Each live name has one entry, which a move or a loan updates in place. A hash table in front of the entries leads to a name directly, so reading a name takes the same time however many others are alive.
 
@@ -112,7 +112,7 @@ The runtime has its own test. Inspect the objects and imports of an ordinary hos
 
 | Area | Next independent change | Reference to keep |
 | --- | --- | --- |
-| [Expression types](../packages/vela/src/lower/expr_walk.rs) | Read fields, indexes and numeric conversions in the walk, then calls with their arguments. | Keep the first error in evaluation order and the seed's messages. |
+| [Expression types](../packages/vela/src/lower/expr_walk.rs) | Check general calls, their arguments and nested field access. | Keep the first error in evaluation order and the seed's messages. |
 | [Statements](../packages/vela/src/lower/statements.rs) | Choose bindings, moves and buffer writes from the tree in Vela. | Compare every diagnostic with the Rust seed. |
 | [Lowering](../packages/vela/src/lower/) | Track borrows and moves across control-flow joins and scope exits in Vela. | Retain move, borrow and cleanup checks on each exit. |
 | [Optimization](../packages/vela/src/opt/) | Move another bounded loop transformation into Vela, keeping a scalar fallback. | Compare against the unoptimized program and the C reference. |

@@ -53,6 +53,9 @@ impl Ctx<'_> {
         if matches!(name, "i64" | "u64" | "f64") {
             return self.convert_number(p, name, args).map(Some);
         }
+        if self.is_view(name) {
+            return self.misplaced_view(p);
+        }
         if let Some(result) = self.builtin(p, name, args)? {
             return Ok(result);
         }
@@ -112,14 +115,20 @@ impl Ctx<'_> {
                 );
             }
             let start = self.regs;
-            self.regs += rec.fields.len();
-            for (i, ((marker, arg), field)) in args.iter().zip(rec.fields).enumerate() {
+            self.regs += rec.layout.words;
+            for (k, ((marker, arg), field)) in args.iter().zip(rec.fields).enumerate() {
                 if marker {
                     return err(arg.pos(), "borrow_mode", "struct fields take values");
                 }
                 let fresh = self.regs;
                 let value = self.value(arg, field.ty.clone())?;
-                if rec.layout.tracked(i) {
+                let i = nested::offset(rec.fields, k, self.records);
+                if let Ty::Struct(_) = field.ty {
+                    // A nested struct owns nothing, so copy its words.
+                    for (w, word) in layout::of(&field.ty, self.records).parts(value).enumerate() {
+                        self.code.push(Copy(start + i + w, word))
+                    }
+                } else if rec.layout.tracked(i) {
                     self.code.push(Copy(start + i, value))
                 } else {
                     self.assign(start + i, value, fresh)
@@ -179,6 +188,21 @@ impl Ctx<'_> {
             } else if param.ty.collection() {
                 if param.ty == Ty::Bytes && self.blob_loan(e, mutable, &mut words)? {
                     continue;
+                }
+                if param.ty == Ty::Bytes {
+                    if let Some(source) = self.byte_view(e, mutable, &mut words)? {
+                        // A view shares its source, so a mut loan of it conflicts.
+                        if let Some(var) = source {
+                            if loans.insert(var, false).is_some_and(|m| m) {
+                                return err(
+                                    e.pos(),
+                                    "borrow_conflict",
+                                    format!("'{var}' needs exclusive access for this call"),
+                                );
+                            }
+                        }
+                        continue;
+                    }
                 }
                 let rows = matches!(param.ty, Ty::Vector | Ty::ByteVector);
                 let node = e.node();

@@ -1,0 +1,38 @@
+// Nested value records: a scalar-only struct inside another struct.
+struct Point {
+    x: i64
+    y: i64
+}
+
+struct Box {
+    id: u64
+    point: Point
+    name: string
+}
+
+fn shift(b: Box) -> Box {
+    c = b
+    c.point.x = c.point.x + 10
+    return c
+}
+
+fn origin(b: Box) -> Point {
+    return b.point
+}
+
+fn main() {
+    b = Box(7, Point(1, -2), "lid")
+    p = b.point
+    b.point.y = 5
+    c = shift(b)
+    print(p.y)
+    print(b.point.y)
+    print(c.point.x)
+    print(b.point.x)
+    print(c.name)
+    c.point = Point(3, 4)
+    print(c.point.x + c.point.y)
+    print(c.id)
+    q = origin(c)
+    print(q.y)
+}

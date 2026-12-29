@@ -195,7 +195,7 @@ impl Ctx<'_> {
                 let kind = match &current {
                     None => 0,
                     Some(Scalar(_, _, true)) => 1,
-                    Some(Element(Ty::Words, _, _, true)) => 2,
+                    Some(Element(Ty::Words | Ty::Floats, _, _, true)) => 2,
                     Some(Element(_, _, _, true)) => 3,
                     Some(Moved) => 4,
                     Some(Loaned) => 5,
@@ -207,8 +207,8 @@ impl Ctx<'_> {
                         self.note_text(p, name, r, v);
                         self.bind_value(&t, r, v, false, fresh)
                     }
-                    (b'W', Some(Element(_, base, i, _))) => {
-                        expect(p, Ty::U64, ty)?;
+                    (b'W', Some(Element(element, base, i, _))) => {
+                        expect(p, if element == Ty::Floats { Ty::F64 } else { Ty::U64 }, ty)?;
                         self.code.push(StoreWord(base, i, v));
                     }
                     (b'B', Some(Element(_, base, i, _))) => {
@@ -281,10 +281,10 @@ impl Ctx<'_> {
                     WordMap(_, false) | Dict(_, false) => {
                         return err(p, "read_only", "dictionary mutation requires mut")
                     }
-                    Buffer(Ty::Words, base, len, true) => {
+                    Buffer(ty @ (Ty::Words | Ty::Floats), base, len, true) => {
                         let i = self.value(index, Ty::U64)?;
                         self.guard(index.pos(), Ge, i, len, "array index out of bounds")?;
-                        let v = self.value(e, Ty::U64)?;
+                        let v = self.value(e, if ty == Ty::Floats { Ty::F64 } else { Ty::U64 })?;
                         self.code.push(StoreWord(base, i, v));
                         return Ok(false);
                     }
@@ -320,7 +320,7 @@ impl Ctx<'_> {
                 self.return_buffer(p, None, Some(name))?;
                 return Ok(true);
             }
-            S::Return(e) if stage::flow(b'R', matches!(self.ret, Ty::Bytes | Ty::Words) as u64, 0) == b'B' => {
+            S::Return(e) if stage::flow(b'R', matches!(self.ret, Ty::Bytes | Ty::Words | Ty::Floats) as u64, 0) == b'B' => {
                 self.return_buffer(p, e, None)?;
                 return Ok(true);
             }
@@ -377,6 +377,8 @@ impl Ctx<'_> {
                 return Ok(a && b);
             }
             S::Match(subject, arms) => return self.match_enum(p, subject, arms),
+            S::Break => return self.jump(p, true),
+            S::Continue => return self.jump(p, false),
             S::Constant(name, text) => {
                 let r = self.reg();
                 self.code.push(Literal(r, text.to_string()));
@@ -389,7 +391,11 @@ impl Ctx<'_> {
                 self.enter_loop(p, None);
                 self.code.push(Mark(top));
                 self.branch_false(e, end)?;
-                if !self.block(body)? {
+                // continue tests the condition again.
+                self.enter_exit(Some((end, top)));
+                let exits = self.block(body);
+                self.leave_exit();
+                if !exits? {
                     self.code.push(Jump(top))
                 }
                 self.code.push(Mark(end));
@@ -432,8 +438,8 @@ impl Ctx<'_> {
                     return Ok(false);
                 }
                 let immutable = matches!(original, Scalar(Ty::Str | Ty::Blob, ..));
-                let kind = if matches!(original, Buffer(Ty::Words, ..)) {
-                    Ty::Words
+                let kind = if let Buffer(ty @ (Ty::Words | Ty::Floats), ..) = &original {
+                    ty.clone()
                 } else {
                     Ty::Bytes
                 };

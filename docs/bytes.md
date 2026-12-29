@@ -27,6 +27,7 @@ This prints `42` and `34320a00`. Try the [buffer example](../examples/buffers/ma
 
 - Declare `-> u8[]` for `heap(n)` and `-> u64[]` for `array(n)`. Return a fresh allocation directly, forward another function's owned return or write `return move data` for an owned local. The caller takes the allocation and length without copying.
 - Bind the result to a fresh name. The owner releases the allocation when leaving the scope, including on early return. A move invalidates the previous name.
+- Pass part of a buffer or Blob without copying as `view(data, start, count)`. See [byte views](byte-views.md).
 - Parameters are borrowed. A callee cannot return a borrowed parameter, a stack array or a buffer under iteration. A trusted [native adapter](native.md) can return owned bytes using the documented allocator contract.
 - Store binary data in records and typed results as an immutable `Blob`. Mutable buffer loans and [growable vectors](vectors.md) cannot escape into a field.
 

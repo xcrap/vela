@@ -19,6 +19,11 @@ pub(super) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)>
             &[Reactor, U64, Str, U64, Void, Void],
             checked(),
         ),
+        "net.submitWord" => (
+            "vx_net_submit_word",
+            &[Reactor, U64, Str, U64, Void, Void],
+            checked(),
+        ),
         "net.schedule" => (
             "vx_net_schedule",
             &[Reactor, Socket, U64, Bool, U64, U64, Void],
@@ -58,12 +63,11 @@ pub(super) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)>
 impl Ctx<'_> {
     pub(super) fn net_handler(&mut self, name: &str, index: usize, e: Expr) -> Res<Val> {
         use Ty::*;
+        if let Some(reply) = super::typed_jobs::reply(name) {
+            return self.job_callback(reply, index, e);
+        }
         match name {
             "net.spawn" | "net.dispatch" => self.function_ref(e, &[(true, Socket)], &Void),
-            "net.submit" if index == 4 => self.function_ref(e, &[(false, Str)], &Result),
-            "net.submit" => {
-                self.function_ref(e, &[(true, Reactor), (false, U64), (false, Result)], &Void)
-            }
             "net.schedule" | "net.at" => self.function_ref(
                 e,
                 &[

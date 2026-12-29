@@ -85,7 +85,7 @@ impl Edges {
                     self.expr(i);
                     self.expr(e);
                 }
-                S::Constant(..) | S::ReturnMove(_) | S::Return(None) | S::Move(_, _) => {}
+                S::Constant(..) | S::ReturnMove(_) | S::Return(None) | S::Move(_, _) | S::Break | S::Continue => {}
                 S::Match(subject, arms) => {
                     self.expr(subject);
                     self.types.extend(arms.noted_enum());

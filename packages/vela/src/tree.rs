@@ -59,6 +59,8 @@ pub mod kind {
     pub const MATCH: u64 = 43; //                       subject, ARMs     arm count
     // Name resolution binds a string constant used by name, as in digits[i].
     pub const CONSTANT: u64 = 44; //    name            text
+    pub const BREAK: u64 = 45; //       leaves the innermost loop
+    pub const CONTINUE: u64 = 46; //    starts its next step
     pub const BLOCK: u64 = 48; //                       first stmt    count
     pub const FIELD_NAME: u64 = 49; //  name
     pub const SOURCE_NAME: u64 = 50; // name
@@ -366,6 +368,8 @@ pub enum S<'t> {
     Match(Expr<'t>, Arms<'t>),
     // A string constant bound on entry to the body that uses it by name.
     Constant(&'t str, &'t str),
+    Break,
+    Continue,
 }
 
 impl<'t> Stmt<'t> {
@@ -400,6 +404,8 @@ impl<'t> Stmt<'t> {
             ),
             kind::MATCH => S::Match(tree.expr(first), Arms { tree, id, first: after(first), len: tree.extra(id) }),
             kind::CONSTANT => S::Constant(tree.name(id, 2), tree.name(id, 3)),
+            kind::BREAK => S::Break,
+            kind::CONTINUE => S::Continue,
             other => unreachable!("node {id} has kind {other}, not a statement"),
         }
     }

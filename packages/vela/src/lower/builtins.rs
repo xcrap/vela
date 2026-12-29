@@ -84,7 +84,7 @@ impl Ctx<'_> {
             self.swap_row(p, args)?;
             return Ok(Some(None));
         }
-        if matches!(name, "vectors" | "byteVectors" | "dict" | "wordMap" | "array" | "vector" | "byteVector" | "stringVector") {
+        if matches!(name, "vectors" | "byteVectors" | "dict" | "wordMap" | "array" | "floats" | "vector" | "byteVector" | "stringVector") {
             return err(
                 p,
                 "array_context",
@@ -250,6 +250,15 @@ impl Ctx<'_> {
                     }
                     if *ty == Ty::Bytes && self.blob_loan(e, write, &mut words)? {
                         continue;
+                    }
+                    if *ty == Ty::Bytes {
+                        if let Some(source) = self.byte_view(e, write, &mut words)? {
+                            let first = args.iter().next().map(|(_, d)| d.node());
+                            if name == "copyBytes" && matches!((first, source), (Some(E::Var(d)), Some(v)) if d == v) {
+                                return err(e.pos(), "borrow_conflict", "copyBytes needs two distinct buffers");
+                            }
+                            continue;
+                        }
                     }
                     let E::Var(id) = e.node() else {
                         return err(e.pos(), "buffer_argument", "expected a named buffer");

@@ -31,6 +31,11 @@ use expr_stage::Outcome;
 use ir::{Val::{self, *}, R};
 use std::{collections::HashMap, fmt, io::{self, Read}};
 
+struct RecordInfo<'a> {
+    fields: &'a [Param],
+}
+type Records<'a> = HashMap<&'a str, RecordInfo<'a>>;
+
 enum Binding {
     Scalar(Ty, R, bool),
     Buffer(Ty, Val, Val, bool),
@@ -81,6 +86,7 @@ fn binding(text: &str) -> Binding {
         "dict" => Binding::Dict(r, true),
         "wordMap" => Binding::WordMap(r, true),
         "vector" => Binding::Vector(Ty::Vector, r, true),
+        "stringVector" => Binding::Vector(Ty::StringVector, r, true),
         "vectors" => Binding::Rows(Ty::Vectors, r, true),
         "Socket" => Binding::Socket(r, true),
         "Reactor" => Binding::Reactor(r, true),
@@ -104,6 +110,18 @@ fn main() {
         rest = tail;
         Some(std::str::from_utf8(text).unwrap())
     };
+    let param = |name: &str, ty| Param { name: name.into(), ty, pos: 0, mutable: false };
+    let item = [param("name", Ty::Str), param("n", Ty::U64)];
+    let other = [param("n", Ty::U64)];
+    let details = [
+        param("n", Ty::U64), param("delta", Ty::I64), param("cost", Ty::F64), param("ready", Ty::Bool),
+        param("name", Ty::Str), param("data", Ty::Blob), param("next", Ty::U64), param("tint", Ty::Enum("Tint".into())),
+    ];
+    let records = Records::from([
+        ("Item", RecordInfo { fields: &item }),
+        ("Other", RecordInfo { fields: &other }),
+        ("Details", RecordInfo { fields: &details }),
+    ]);
     while let Some(head) = frame() {
         let rows: Vec<Vec<&str>> = head.lines().map(|row| row.split(' ').collect()).collect();
         let [setup, words, scope] = rows.as_slice() else { panic!("bad case") };
@@ -124,7 +142,7 @@ fn main() {
         }
         let want = (setup[1] != "-").then(|| ty(setup[1]));
         let root = tree.expr(setup[2].parse().unwrap());
-        match expr_stage::check(root, want.as_ref(), setup[0] == "1", &mut names) {
+        match expr_stage::check(root, want.as_ref(), setup[0] == "1", &mut names, &records) {
             Outcome::Open(id) => println!("open {id}"),
             Outcome::Constant(ty, bits) => println!("ok {ty} {bits}"),
             Outcome::Type(ty) => println!("ok {ty} -"),
@@ -138,6 +156,8 @@ HEAD = """struct Item { name: string, n: u64 }
 struct Other { n: u64 }
 enum Color { Red, Green }
 enum Shade { Dark }
+enum Tint { Blue }
+struct Details { n: u64, delta: i64, cost: f64, ready: bool, name: string, data: Blob, next: u64, tint: Tint }
 fn text1() -> Result { return success("a") }
 fn word1() -> Result<u64> { return success(0) }
 fn item1() -> Result<Item> { return success(Item("a", 1)) }
@@ -147,7 +167,7 @@ PARAMS = """u: u64, i: i64, x: f64, b: bool, s: string, raw: Blob, item: Item, o
     res: Result, resU: Result<u64>, resI: Result<i64>, resF: Result<f64>, resB: Result<bool>,
     resRaw: Result<Blob>, resItem: Result<Item>, resOther: Result<Other>, call: fn(u64) -> u64, lentCall: scoped fn(u64) -> u64,
     view: u8[], words: u64[], list: vector, small: byteVector, strings: stringVector,
-    rows: vectors, byteRows: byteVectors, counts: dict, ids: wordMap, sock: Socket, loop1: Reactor"""
+    rows: vectors, byteRows: byteVectors, counts: dict, ids: wordMap, sock: Socket, loop1: Reactor, details: Details"""
 LOCALS = """    three = [1, 2, 3]
     none = []
     empty = bytes(0)
@@ -167,16 +187,16 @@ FULL = [*SCALARS.items(), ("color", "Color"), ("shade", "Shade"), ("resColor", "
         ("raw", "Blob"), ("other", "Other"), ("resI", "Result<i64>"),
         ("resF", "Result<f64>"), ("resB", "Result<bool>"), ("resRaw", "Result<Blob>"),
         ("resOther", "Result<Other>"), ("call", "fn"), ("lentCall", "scoped"), ("view", "buffer"), ("words", "buffer"),
-        ("list", "vector"), ("small", "vector"), ("strings", "vector"), ("rows", "vectors"),
+        ("list", "vector"), ("small", "vector"), ("strings", "stringVector"), ("rows", "vectors"),
         ("byteRows", "vectors"), ("counts", "dict"), ("ids", "wordMap"), ("sock", "Socket"),
         ("loop1", "Reactor"), ("three", "#3"), ("none", "#0"), ("empty", "#0"), ("kept", "#0"),
         ("empty", "moved"), ("page", "#16"), ("heap1", "buffer"), ("lent", "buffer"),
         ("gone", "buffer"), ("owner", "buffer"), ("gone", "moved"), ("zero", "u64"), ("k", "u64"),
         ("lent", "loaned"), ("e", "element"), ("c", "u64"), ("n", "u64"),
-        ("hidden", "unknown")]
+        ("details", "Details"), ("hidden", "unknown")]
 TYPES = ("u64", "i64", "f64", "bool", "string", "Blob", "Item", "Other", "Color", "Shade", "Result",
          "Result<u64>", "Result<Color>", "Result<i64>", "Result<f64>", "Result<bool>", "Result<Blob>", "Result<Item>",
-         "Result<Other>")
+         "Result<Other>", "Details", "Tint")
 # A parameter of each type ends a function whose other returns are nested.
 RETURNS = {bound: label for label, bound in reversed(FULL) if bound in TYPES}
 # A local initialized with a constant is still a variable, so 1 / u is legal.
@@ -194,8 +214,9 @@ ENTRY = """fn main() {
 OPS = {"||": 1, "&&": 2, "==": 3, "!=": 3, "<": 4, ">": 4, "<=": 4, ">=": 4, "|": 5, "^": 6,
        "&": 7, "<<": 8, ">>": 8, "+": 9, "-": 9, "*": 10, "/": 10, "%": 10}
 ORDER = ("==", "!=", "<", "<=", ">", ">=")
-NUM, FLOAT, BOOL, STR, VAR, ARRAY, INDEX, LEN, FIELD, CALL, UNARY, BINARY, CASE = (
-    1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 15)
+NUMERIC = ("u64", "i64", "f64", "floatBits", "fromBits", "sqrt", "popcount")
+NUM, FLOAT, BOOL, STR, VAR, ARRAY, CLOSURE, INDEX, LEN, FIELD, CALL, UNARY, BINARY, CASE = (
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15)
 
 
 class Node:
@@ -210,7 +231,11 @@ class Node:
     def unread(self):
         """The first node in evaluation order that Vela leaves to the host."""
         # An earlier error can hide the type of a name.
-        if self.kind in (ARRAY, INDEX, FIELD, CALL, CASE) or self.text in ("hidden", "hidden.len"):
+        if self.kind == CALL and self.text not in NUMERIC:
+            return self
+        if self.kind == CASE or self.text.split(".")[0] == "hidden":
+            return self
+        if self.kind == FIELD and self.text.startswith("missing."):
             return self
         return next(filter(None, (child.unread() for child in self.children)), None)
 
@@ -230,6 +255,18 @@ def name(text):
     return Node(LEN if text.endswith(".len") else VAR, text)
 
 
+def call(label, *args, mutable=False):
+    return Node(CALL, label, int(mutable), args)
+
+
+def index(label, key):
+    return Node(INDEX, label, children=(key,))
+
+
+def field(label, member):
+    return Node(FIELD, label + "." + member)
+
+
 def unary(op, x):
     return Node(UNARY, op, children=(x,))
 
@@ -244,9 +281,10 @@ NUMBERS.append(num("'a'", 97))
 REALS = [real(t) for t in ("0.0", "1.5", "2.0", "0.1", "1.0e300", "5.0e-324")]
 BOOLS = [Node(BOOL, "true", 1), Node(BOOL, "false", 0)]
 TEXTS = [Node(STR, t) for t in ('"a"', '""', '"São ⚓"')]
-# Legal expressions the checker does not read. It must never guess at them.
-FOREIGN = [Node(CALL, "word1()"), Node(CALL, "u64(1)"), Node(CALL, 'text(7)'),
-           Node(FIELD, "item.n"), Node(FIELD, "res.ok"), Node(CASE, "Color.Red"), Node(INDEX, "s[0]"), Node(ARRAY, "[1]")]
+# Mix reads Vela must decide with calls and cases that end its walk.
+READS = [call("word1"), call("u64", num("1")), call("text", num("7")),
+         field("item", "n"), field("res", "ok"), Node(CASE, "Color.Red"), index("s", num("0")),
+         binary("+", num("1"), Node(ARRAY, "[1]"))]
 
 
 class Writer:
@@ -282,6 +320,21 @@ class Writer:
             node.pos = self.size
             self.put(node.text + " ")
             self.child(right, right.kind == BINARY and OPS[right.text] <= level)
+        elif node.kind == CALL:
+            node.pos = self.size
+            self.put(node.text + "(")
+            for i, arg in enumerate(node.children):
+                if i:
+                    self.put(", ")
+                elif node.value:
+                    self.put("mut ")
+                self.node(arg)
+            self.put(")")
+        elif node.kind == INDEX:
+            node.pos = self.size
+            self.put(node.text + "[")
+            self.node(node.children[0])
+            self.put("]")
         elif node.kind == UNARY and node.text == "?":
             self.child(node.children[0], node.children[0].kind in (UNARY, BINARY))
             node.pos = self.size
@@ -299,18 +352,38 @@ class Writer:
             self.rng.shuffle(nodes)
         ids = {id(node): i for i, node in enumerate(nodes, 1)}
         self.open = ids.get(id(root.unread()))
+        marked, links = set(), {}
+        for node in nodes:
+            if node.kind == CALL:
+                if node.value:
+                    marked.add(node.children[0])
+                for a, b in zip(node.children, node.children[1:]):
+                    links[a] = ids[id(b)]
         out = [0] * 5
         for node in nodes:
-            op = int.from_bytes(node.text.encode(), "little") if node.children else 0
+            op = int.from_bytes(node.text.encode(), "little") if node.kind in (UNARY, BINARY) else 0
             a, b = node.value, 0
             if node.kind in (VAR, LEN):
                 a = node.pos | len(node.text.removesuffix(".len")) << 32
+            elif node.kind == FIELD:
+                base, member = node.text.split(".")
+                a = node.pos | len(base) << 32
+                b = (node.pos + len(base) + 1) | len(member) << 32
+            elif node.kind == CALL:
+                a = node.pos | len(node.text) << 32
+                b = ids[id(node.children[0])] if node.children else 0
+            elif node.kind == INDEX:
+                a = node.pos | len(node.text) << 32
+                b = ids[id(node.children[0])]
             elif node.children:
                 a = ids[id(node.children[0])] if node.kind == BINARY else 0
                 b = ids[id(node.children[-1])]
             # The root can be an argument. Its marker and sibling mean nothing here.
             mark, after = (1 << 24, 1) if node is root and self.maybe(0.3) else (0, 0)
-            out += [node.kind | op << 8 | mark, node.pos + BASE, a, b, after]
+            if node in marked:
+                mark = 1 << 24
+            count = len(node.children) if node.kind == CALL else 0
+            out += [node.kind | op << 8 | mark | count << 32, node.pos + BASE, a, b, links.get(node, after)]
         return ids[id(root)], out
 
 
@@ -399,7 +472,7 @@ class Generator:
         if roll < self.noise:
             return rng.choice(self.any + NUMBERS + REALS + BOOLS + TEXTS)
         if roll < self.noise + self.foreign:
-            return rng.choice(FOREIGN)
+            return rng.choice(READS)
         if depth == 0 or rng.random() < 0.15 or ty.startswith("Result"):
             return self.leaf(ty, right)
         down = depth - 1
@@ -442,7 +515,7 @@ def matrix():
         for left in values + broken:
             for right in values + broken if op in ("&&", "==", "<<", "+", "/") else few:
                 yield Case(binary(op, left, right))
-        for left in FOREIGN:
+        for left in READS:
             yield Case(binary(op, left, name("missing")))
     # Only an overflow makes a constant that is not a number. It is unequal to
     # everything and neither below nor above it.
@@ -476,6 +549,63 @@ def matrix():
         for _ in range(60):
             tree = unary(op, tree)
         yield Case(tree)
+
+
+def accesses():
+    """Exercise reads in evaluation order, including their surrounding expressions."""
+    for label in [*dict(FULL), "missing"]:
+        for key in (num("0"), name("s"), name("missing"), call("word1")):
+            yield Case(index(label, key))
+        for member in ("value", "name", "ok", "error", "other"):
+            yield Case(field(label, member))
+    # The eighth field introduces an enum not previously seen in this scope.
+    for member in ("n", "delta", "cost", "ready", "name", "data", "next", "tint", "time"):
+        yield Case(field("details", member))
+    yield Case(binary("==", field("details", "tint"), name("color")))
+    for label in ("three", "kept", "page", "none", "view", "heap1", "raw", "words"):
+        for key in (num("2"), num("3"), num("18446744073709551615"), name("three.len"),
+                    binary("-", name("page.len"), num("1")), binary("+", num("18446744073709551615"), num("1")),
+                    binary("/", num("1"), name("none.len")), field("item", "n")):
+            yield Case(index(label, key))
+    for expr in (field("item", "n"), field("other", "n"), field("resColor", "value"),
+                 index("strings", index("counts", field("item", "name"))),
+                 index("three", index("words", field("resU", "value"))),
+                 index("counts", binary("+", field("res", "error"), index("strings", num("1")))),
+                 binary("==", field("resItem", "value"), field("resOther", "value")),
+                 binary("+", index("three", num("3")), name("missing")),
+                 binary("+", index("three", call("word1")), name("missing")),
+                 binary("+", index("strings", name("lent")), field("other", "missing")),
+                 binary("&&", field("resU", "ok"), field("resItem", "ok")),
+                 binary("+", Node(ARRAY, "[1]"), name("missing")),
+                 index("strings", Node(CLOSURE, "fn[](){}"))):
+        yield Case(expr)
+        yield Case(expr, want="string")
+    nested = name("k")
+    for _ in range(60):
+        nested = index("three", nested)
+    yield Case(nested)
+
+
+def conversions():
+    """Check arity and markers before walking arguments, then exact type and bits."""
+    values = [name(label) for label, _ in FULL[:19]] + NUMBERS + REALS + [
+        name("missing"), name("gone"), name("lent"), name("view"), name("hidden"), call("word1"),
+        field("details", "tint"), field("resColor", "value"), index("strings", num("0")),
+        unary("-", num("9223372036854775808")), unary("-", real("0.0")),
+        call("fromBits", num("0x7ff8000000000001")), call("fromBits", num("0xfff0000000000000"))]
+    for label in NUMERIC:
+        yield Case(call(label))
+        yield Case(call(label, name("missing"), name("gone")))
+        yield Case(call(label, name("missing"), mutable=True))
+        for value in values:
+            yield Case(call(label, value))
+    for value in (num("18446744073709551615"), num("0x7ff8000000000042"), num("0x8000000000000000")):
+        yield Case(call("floatBits", call("fromBits", value)))
+        yield Case(call("u64", call("f64", call("i64", value))))
+    yield Case(binary("/", num("1"), call("u64", real("0.1"))))
+    yield Case(index("three", call("u64", unary("-", num("1")))))
+    yield Case(binary("/", num("1"), call("popcount", num("0"))))
+    yield Case(binary("/", real("1.5"), call("sqrt", real("0.0"))))
 
 
 def mixtures(count):
@@ -585,15 +715,15 @@ def constants(folder, seed, cases):
 
 
 def check(folder, objects, seed):
-    cases = list(matrix()) + list(mixtures(4000))
+    cases = list(conversions()) + list(accesses()) + list(matrix()) + list(mixtures(4000))
     typed, rejected, undecided = [], [], 0
     for case, row in zip(cases, probe(folder, objects)(cases)):
         # The host resumes at the node named here, so it must be the first one.
         if row.startswith("err "):
             rejected.append((case, row))
-        elif (row == f"open {case.open}") != (case.open is not None):
-            raise ValueError(f"expression decided wrongly as {row!r}: {case.expr!r}")
-        elif case.open is not None:
+        elif row.startswith("open ") or case.open is not None:
+            if row != f"open {case.open}":
+                raise ValueError(f"expression decided wrongly as {row!r}: {case.expr!r}")
             undecided += 1
         else:
             typed.append((case, *row.split(" ")[1:]))
@@ -608,8 +738,8 @@ def check(folder, objects, seed):
         if expected != actual:
             raise ValueError(f"expression diagnostics differ in {case.expr!r}: "
                              f"seed {expected!r}, stage {actual!r}")
-        kinds.add((actual[2], re.sub(r"'.*?'|(expected|found|to) \S+", "", actual[3])))
-    if len(kinds) != 14:
+        kinds.add((actual[2], re.sub(r"'.*?'|(expected|found|convert|to) \S+", "", actual[3])))
+    if len(kinds) != 22 + len(NUMERIC):
         raise ValueError(f"lost expression diagnostics: {sorted(kinds)}")
     fixed, dynamic = constants(folder, seed, typed)
     print(f"Expression types matched {len(typed):,} accepted and {len(rejected):,} rejected trees "

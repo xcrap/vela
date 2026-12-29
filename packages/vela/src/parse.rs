@@ -257,6 +257,8 @@ impl<'a> Parser<'a> {
                 | "for"
                 | "in"
                 | "while"
+                | "break"
+                | "continue"
                 | "true"
                 | "false"
                 | "u64"
@@ -286,7 +288,12 @@ impl<'a> Parser<'a> {
         } else if self.take("i64") {
             Ok(Ty::I64)
         } else if self.take("f64") {
-            Ok(Ty::F64)
+            if self.take("[") {
+                self.need("]")?;
+                Ok(Ty::Floats)
+            } else {
+                Ok(Ty::F64)
+            }
         } else if self.take("vector") {
             Ok(Ty::Vector)
         } else if self.take("byteVector") {
@@ -489,6 +496,10 @@ impl<'a> Parser<'a> {
             let no = self.otherwise(depth + 1)?;
             let first = self.chain(&[test, yes, no]);
             Ok(self.node(kind::IF, pos, 0, first))
+        } else if self.take("break") {
+            Ok(self.node(kind::BREAK, pos, 0, 0))
+        } else if self.take("continue") {
+            Ok(self.node(kind::CONTINUE, pos, 0, 0))
         } else if self.take("while") {
             let test = self.expr()?;
             let body = self.block(depth + 1)?;

@@ -16,9 +16,11 @@ mod expr_stage;
 mod expr_walk;
 mod expressions;
 mod inline;
+mod jumps;
 mod layout;
 mod loops;
 mod matches;
+mod nested;
 mod numbers;
 mod ownership;
 mod repeat;
@@ -27,7 +29,9 @@ mod statements;
 mod vectors;
 mod lists;
 mod network;
+mod typed_jobs;
 mod rows;
+mod views;
 pub use constants::constant;
 use crate::names::Names;
 pub mod recover;
@@ -39,6 +43,7 @@ impl fmt::Display for Ty {
             Ty::I64 => "i64",
             Ty::F64 => "f64",
             Ty::Words => "u64[]",
+            Ty::Floats => "f64[]",
             Ty::Dict => "dict",
             Ty::Socket => "Socket",
             Ty::Reactor => "Reactor",
@@ -134,14 +139,17 @@ fn valid_type(p: Pos, t: &Ty, records: &Records) -> Res<()> {
 fn signatures<'a>(program: &'a [Func], declarations: &'a [Record], names: &Names, executable: bool, trusted: bool) -> Res<(Sigs<'a>, Records<'a>)> {
     let mut sigs = Sigs::with_capacity(program.len());
     let mut records = Records::with_capacity(declarations.len());
-    for record in declarations {
-        let std::collections::hash_map::Entry::Vacant(slot) = records.entry(record.name.as_str()) else {
+    // Flat structs come first so a nested field can find its layout.
+    let nests = |r: &Record| r.fields.iter().any(|f| matches!(f.ty, Ty::Struct(_)));
+    let order = declarations.iter().filter(|r| !nests(r)).chain(declarations.iter().filter(|r| nests(r)));
+    for record in order {
+        if records.contains_key(record.name.as_str()) {
             return err(
                 record.pos,
                 "duplicate",
                 format!("duplicate struct '{}'", record.name),
             );
-        };
+        }
         if record.fields.is_empty() || record.fields.len() > 8 {
             return err(
                 record.pos,
@@ -149,7 +157,7 @@ fn signatures<'a>(program: &'a [Func], declarations: &'a [Record], names: &Names
                 "a struct must have between one and eight fields",
             );
         }
-        let shape = layout::record(&record.fields);
+        let shape = nested::layout(record, &records, declarations)?;
         for (i, field) in record.fields.iter().enumerate() {
             if field.name == "len" || record.fields[..i].iter().any(|other| other.name == field.name) {
                 return err(
@@ -166,7 +174,7 @@ fn signatures<'a>(program: &'a [Func], declarations: &'a [Record], names: &Names
                 );
             }
         }
-        slot.insert(layout::RecordInfo {
+        records.insert(record.name.as_str(), layout::RecordInfo {
             fields: &record.fields,
             layout: shape.expect("field types checked above"),
         });
@@ -295,7 +303,7 @@ fn signatures<'a>(program: &'a [Func], declarations: &'a [Record], names: &Names
         if f.ret == Ty::Socket {
             return err(f.pos, "socket_escape", "borrow a Socket parameter instead of returning a socket");
         }
-        if f.ret.collection() && !matches!(f.ret, Ty::Bytes | Ty::Words) {
+        if f.ret.collection() && !matches!(f.ret, Ty::Bytes | Ty::Words | Ty::Floats) {
             return err(
                 f.pos,
                 "buffer_escape",
@@ -375,6 +383,8 @@ struct Ctx<'a> {
     code: Vec<Inst>,
     closures: Vec<Function>,
     storage: usize,
+    // The innermost loop is last.
+    exits: Vec<jumps::Exit>,
     // Only `vela explain` collects remarks.
     notes: Option<Box<crate::explain::Notes>>,
     recovery: recover::Shared,
@@ -402,6 +412,7 @@ impl<'a> Ctx<'a> {
             code: Vec::new(),
             closures: Vec::new(),
             storage: 0,
+            exits: Vec::new(),
             notes: crate::explain::notes(),
             recovery: None,
         }
@@ -432,7 +443,7 @@ impl<'a> Ctx<'a> {
             let r = self.reg();
             self.code.push(Arg(r, slot));
             slot += 1;
-            let bind = if matches!(p.ty, Ty::Bytes | Ty::Words) {
+            let bind = if matches!(p.ty, Ty::Bytes | Ty::Words | Ty::Floats) {
                 let len = self.reg();
                 self.code.push(Arg(len, slot));
                 slot += 1;
@@ -536,10 +547,16 @@ impl<'a> Ctx<'a> {
         let mut done = self.salvage(stmts);
         // Recovery has checked them all, one at a time.
         let stmts = if self.recovery.is_some() { None } else { Some(stmts) };
+        let mut exit = "return";
         for stmt in stmts.into_iter().flat_map(Block::iter) {
             if done {
-                return err(stmt.pos(), "unreachable", "unreachable statement after return");
+                return err(stmt.pos(), "unreachable", format!("unreachable statement after {exit}"));
             }
+            exit = match stmt.node() {
+                S::Break => "break",
+                S::Continue => "continue",
+                _ => "return",
+            };
             done = self.stmt(stmt)?;
             self.finish(0);
         }
@@ -638,6 +655,7 @@ pub fn is_builtin(name: &str) -> bool {
             | "f64"
             | "dict"
             | "array"
+            | "floats"
             | "vector"
             | "byteVector"
             | "stringVector"

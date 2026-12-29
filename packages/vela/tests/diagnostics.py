@@ -51,8 +51,8 @@ PROGRAMS = {
     "macros": ('fn main() {\n  n = 1\n  println!("hi")\n  println!("{}", n)\n  println!("n {}", n)\n  print!("a")\n  println(n)\n}\n', [
         (3, 3, "syntax_error", (8, "print")), (4, 3, "syntax_error", (17, "print(n)")),
         (5, 3, "syntax_error", None), (6, 3, "syntax_error", None), (7, 3, "unknown_function", (7, "print"))]),
-    "absent": ("fn main() {\n  a = null\n  if a == nil { print(1) }\n  while true { break }\n}\n", [
-        (2, 7, "unknown_name", None), (3, 11, "unknown_name", None), (4, 16, "unused", None)]),
+    "absent": ("fn main() {\n  a = null\n  if a == nil { print(1) }\n  if true { break }\n}\n", [
+        (2, 7, "unknown_name", None), (3, 11, "unknown_name", None), (4, 13, "outside_loop", None)]),
     "headers": ("fn main() {\n  n = 1\n  if n = 2 { print(1) } elif n == 3 { print(2) }\n"
                 "  for i in range(1, 5) { print(i) }\n  if n == 1 and not n == 2 { print(3) }\n  loop { print(4) }\n}\n", [
         (3, 8, "syntax_error", (1, "==")), (3, 25, "syntax_error", (4, "else if")),
@@ -231,8 +231,8 @@ class Diagnostics(unittest.TestCase):
         for body, words in [
             ('r = readFile("x")\n  print(r.value.len)', "assign 'r.value' to a local before using its 'len'"),
             ('v = stringVector()\n  print(v[0].len)', "Assign the part before it to a local first"),
-            ("for i in 0..9 { if i == 1 { continue } }", "Vela has no continue"),
-            ("while true { break }", "Vela has no break"),
+            ("if true { continue }", "'continue' must be inside a for or while loop"),
+            ("while true {\n    break\n    print(1)\n  }", "unreachable statement after break"),
             ('n = 5\n  print("n: " + n + 1)', "text(n)"),
             ("b = heap(2)\n  for x in b { x = x * 3 }", "Assign to a new local, or write for mut x in b"),
             ("s = arg(1).trim()\n  print(s)", "slice(text, start, end)"),

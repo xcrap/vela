@@ -34,9 +34,11 @@ The [HTTP package](https://github.com/xcrap/vela-http/blob/main/README.md) suppo
 - **Web workers.** The [portable server](https://github.com/xcrap/vela-web/blob/main/native/README.md) reserves 72 KiB for SQLite pages and [66 KiB for pooled allocations](https://github.com/xcrap/vela-sqlite/blob/main/README.md#native-web-workers) per worker. Each request still opens a fresh database connection.
 - **Data processing.** [Numeric row projection](../packages/vela-json/README.md#read-unsigned-counters) validates unsigned counters while preserving source offsets for decimal prices. The JSON reader matches separators and keys together across rows. The SQLite encoder checks short fields in overlapping eight-byte groups before escaping. The [Blood ports](../bench/upstream/full/README.md) include a more compact hash table and direct evaluation of literal children in expression trees.
 
+- **0.8 development.** [Loop exits](loop-control.md), [nested scalar records](nested-records.md), [float buffers](float-buffers.md), [borrowed byte views](byte-views.md) and [typed background jobs](typed-jobs.md) are ready to try. The compiler can inline small nontrapping floating-point functions. [WebAssembly libraries](wasm.md) support scalar exports with no host imports.
+
 ## Remaining work
 
-1. **Compiler.** Extend the [expression checker](bootstrap.md#what-vela-decides-about-an-expression) in Vela to fields, indexes, conversions and calls, then to statements. Check ownership across branches and exits and keep diagnostics aligned with the seed. Move more ARM64 arithmetic and memory instruction selection into Vela and retain byte-for-byte checks against the seed. Keep parsing speed separate from generated program performance.
+1. **Compiler.** Extend the [expression checker](bootstrap.md#what-vela-decides-about-an-expression) in Vela to general calls and chains of fields, then to statements. Check ownership across branches and exits and keep diagnostics aligned with the seed. Move more ARM64 arithmetic and memory instruction selection into Vela and retain byte-for-byte checks against the seed. Keep parsing speed separate from generated program performance.
 2. **Applications.** Use the [CPU results](../bench/results/v0.6-bootstrap/README.md#application-and-web-comparisons) to distinguish startup, file I/O and network wakeups from actual processing. Keep a fresh connection per request for the [notebook comparison](https://github.com/xcrap/vela-web/blob/main/bench/README.md). Test connection reuse separately, with the same changes in all three languages.
 3. **Linux.** Port the remaining account and deployment adapters. Recheck failure isolation and timeouts on Linux, then measure that host separately from macOS. ARM64 is the supported instruction set.
 4. **Numerical code.** The ARM64 backend schedules independent floating-point operations using dependencies across loop iterations. Measure the [remaining gaps](../bench/results/v0.6-bootstrap/README.md#full-blood-suite) on more processors. Keep binary64 rounding, reduction order and zero checks intact.
@@ -47,9 +49,9 @@ The [HTTP package](https://github.com/xcrap/vela-http/blob/main/README.md) suppo
 
 Porting a larger program to Vela exposed these gaps. With the shared syntax tree in place, we can address them in this order. Constants, enums, exhaustive `match` and source locations for runtime errors are already available.
 
-1. **Small additions.** Add `break` and `continue`, constant tables of `u64` and `f64` values, and the shortest decimal text that reads back as the same `f64`. Today `text(2.9)` prints `2.8999999999999999`. Inline small functions that take or return `f64`, as the compiler already does for `u64`.
-2. **Data types.** Add `f64[]` buffers, records inside records and functions that can change a record passed with `mut`.
-3. **Later.** Pass part of a buffer to a function, and run a parallel loop over a borrowed buffer. These wait until the first two groups are complete.
+1. **Small additions.** Add constant tables of `u64` and `f64` values, and the shortest decimal text that reads back as the same `f64`. Today `text(2.9)` prints `2.8999999999999999`.
+2. **Data types.** Support nested fields with managed values and functions that change records passed with `mut`.
+3. **Later.** Extend byte views to other element types and check disjoint mutable ranges for parallel loops.
 
 ## Language requests from HTTP and Web
 
