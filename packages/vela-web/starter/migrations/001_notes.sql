@@ -1,4 +1,0 @@
-CREATE TABLE notes (
-    id INTEGER PRIMARY KEY,
-    title TEXT NOT NULL CHECK (length(CAST(title AS BLOB)) BETWEEN 1 AND 120)
-);

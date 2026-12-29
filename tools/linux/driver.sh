@@ -48,8 +48,7 @@ case "${1-}" in
         fi
         printf '%s\n' $security | xargs -P 3 -I % python3 "$root/packages/vela-http/tests/%.py"
         python3 "$root/packages/vela-http/tests/static_api.py"
-        python3 "$root/packages/vela-web/concurrent/test_cli.py"
-        python3 "$root/packages/vela-web/native/test_http.py"
+        python3 -B "$root/packages/vela-web/ci.py" --portable-only
         "$root/vela" web test "$root/packages/vela-web/example" --native
         exec "$root/vela" web test "$root/packages/vela-web/example" --native --workers 4
         ;;

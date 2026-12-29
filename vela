@@ -8,6 +8,26 @@ source_dir="$compiler/src"
 tokens="$root/apps/vela-tokens"
 web="$packages/vela-web"
 export PATH="$PATH:$HOME/.cargo/bin:$HOME/Library/Developer/Blood/bin:/opt/homebrew/opt/lld@22/bin"
+# These sources are compiled into the driver, including for a standalone file.
+require_source() {
+    if [ ! -f "$root/$1" ]; then
+        printf 'Missing %s. In %s run git submodule update --init --recursive\n' "$1" "$root" >&2
+        exit 1
+    fi
+}
+require_source packages/vela-http/src/http.vel
+require_source packages/vela-sqlite/src/sqlite.c
+require_source packages/vela-ui/src/ui.vel
+case "${1-}" in
+    web) require_source packages/vela-web/cli.py ;;
+    tokens) require_source apps/vela-tokens/report.vel ;;
+    test|verify)
+        require_source packages/vela-web/ci.py
+        for app in balance dashboard expenses fanout httpbench ledger manifest netbench textstat tokens; do
+            require_source "apps/vela-$app/main.vel"
+        done
+        ;;
+esac
 host=$(uname -sm)
 if [ "$host" = "Linux aarch64" ]; then
     exec sh "$root/tools/linux/driver.sh" "$root" "$@"
@@ -174,15 +194,14 @@ case "${1-}" in
         python3 "$root/apps/bench.py" --check --vela-only
         python3 "$root/apps/vela-httpbench/bench.py" --check --vela-only
         python3 "$root/apps/vela-httpbench/bench.py" --check --vela-only --structured
-        python3 "$web/test.py"
-        python3 "$web/concurrent/test_cli.py"
         if [ -f /opt/homebrew/opt/llhttp/include/llhttp.h ]; then
-            python3 "$web/native/test_http.py"
-            python3 "$web/native/test_cli.py"
-            python3 "$web/native/test_pool.py"
+            python3 -B "$web/ci.py" --portable-only
             "$driver" check "$web/example/main.vel" --json
             "$root/vela" web test "$web/example" --native
         else
+            python3 "$web/test.py"
+            python3 "$web/concurrent/test_cli.py"
+            python3 "$web/concurrent/test_isolation.py"
             echo "Native Web preview tests skipped. Install llhttp to run them." >&2
         fi
         if [ "$mode" = verify ]; then python3 "$root/bench/run.py" --strict "$@"; fi
