@@ -401,8 +401,11 @@ fn main() {
             for line in expected:
                 self.assertIn(line, sites)
             self.assertEqual(report.words, [5001, 0, 255])
-        if LINK:
-            for target in ["aarch64-linux-freestanding"] + ["aarch64-linux-gnu"] * bool(shutil.which("zig")):
+        targets = ["aarch64-linux-freestanding"] if LINK else []
+        if LINK or all(shutil.which("aarch64-linux-gnu-" + tool) for tool in ("as", "ld")):
+            targets.append("aarch64-linux-gnu")
+        for target in targets:
+            with self.subTest(target=target):
                 self.run_cmd(VELA, "build", "example.vel", "--target", target, "-o", self.program)
                 built = self.program.read_bytes()
                 self.assertEqual(built[:4], b"\x7fELF")

@@ -67,7 +67,7 @@ Byte sums use sums of absolute differences against zero to widen groups of eight
 
 The x86-64 test set covers the native ABI, wrapping arithmetic, runtime checks, buffers, reference lifetimes, closures, records, typed results, socket operations, workers, jobs and WebAssembly. The [Linux benchmark guide](../bench/README.md#native-linux-x86-64) separates CPU comparisons from elapsed medians. Package-specific HTTP and Web integration remains separate from this test set.
 
-The explicit `aarch64-linux-gnu` and `aarch64-linux-freestanding` targets and `asm --no-runtime` produce ARM64 code. For a reference cross-build on x86-64 Debian install `binutils-aarch64-linux-gnu` for assembly and linking, and `qemu-user` for execution. Programs that need the ARM64 C runtime also require `gcc-aarch64-linux-gnu` and `libc6-dev-arm64-cross`. The freestanding target uses Clang and LLD.
+The explicit `aarch64-linux-gnu` and `aarch64-linux-freestanding` targets and `asm --no-runtime` produce ARM64 code. For a reference cross-build on x86-64 Debian install `binutils-aarch64-linux-gnu` for assembly and linking, and `qemu-user` for execution. Programs that need the ARM64 C runtime also require `gcc-aarch64-linux-gnu` and `libc6-dev-arm64-cross`. The freestanding target can also use Clang and LLD if the cross binutils are missing.
 
 Run `./vela test` for the native x86-64 suite. Use `./vela test --arm64` for the separate ARM64 reference checks, static and standalone ELF audits, and HTTP integration suites under QEMU. Install Python packages `h2`, `cryptography` and `aioquic` to include independent peers. The scripts also use OpenSSL and curl. To exercise only the hosted build boundary run `python3 -B packages/vela/tests/hosted_http.py`. It prepares the seed, blocks C and Rust compiler commands, builds all seven HTTP examples and checks for a loader, required libraries, unresolved symbols, relocations and writable code.
 
@@ -162,7 +162,7 @@ The same `web build` command works for existing portable apps on a Linux host. W
 
 ## From macOS
 
-Install GNU AArch64 binutils for the hosted HTTP examples. Use Zig for cross-builds that require the C runtime. The default Zig glibc target handles core programs, networking, callbacks and trusted adapters.
+For hosted ARM64 programs, use GNU AArch64 binutils or Clang with LLVM’s `ld.lld`. Use Zig for cross-builds that require the C runtime. The default Zig glibc target handles core programs, networking, callbacks and trusted adapters.
 
 ```sh
 ./vela build examples/islands/main.vel --target aarch64-linux-gnu -o .build/islands-linux
@@ -180,7 +180,7 @@ sdk=/path/to/arm64-sysroot
 
 The first binary runs the application's command-line handler. The second runs the persistent [loopback listener](https://github.com/xcrap/vela-web/blob/main/native/README.md). Run it on Linux as `./server-linux 0 /path/to/migrated.sqlite3`. Port zero prints a dynamically assigned port. Use the same migrations as the application and keep shared libraries installed on the Linux host. The server executable contains no database or migration runner.
 
-The hosted HTTP server uses `aarch64-linux-gnu-as` and `aarch64-linux-gnu-ld` without a sysroot. The concurrent Web starter also needs the Web libraries from the target sysroot.
+For the hosted HTTP server, Vela uses `aarch64-linux-gnu-as` and `aarch64-linux-gnu-ld` when both are available. Otherwise it uses the same Clang and `ld.lld` tools as the freestanding target. Neither path requires a sysroot. The concurrent Web starter also needs the Web libraries from the target sysroot.
 
 ```sh
 ./vela build packages/vela-http/examples/secure.vel --target aarch64-linux-gnu -o .build/tls-linux

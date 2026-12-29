@@ -181,14 +181,52 @@ pub fn sysroot_dir(path: &Path) -> Result<std::path::PathBuf, String> {
     Ok(root)
 }
 
+// Darwin freestanding builds always use LLVM. Linux hosted builds keep
+// their direct binutils contract. For the other cross-builds, prefer the
+// complete GNU pair and never retry a failed assembly or link.
+fn cross_llvm(linux: bool, pie: bool, path: &std::ffi::OsStr) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    match (linux, pie) {
+        (false, false) => return true,
+        (true, true) => return false,
+        _ => {}
+    }
+    let available = |name: &str| {
+        std::env::split_paths(path).any(|dir| {
+            dir.join(name).metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
+    };
+    !(available("aarch64-linux-gnu-as") && available("aarch64-linux-gnu-ld"))
+        && available("clang") && available("ld.lld")
+}
+
+#[test]
+fn arm64_cross_tools() {
+    use std::os::unix::fs::symlink;
+    let dir = crate::Temp::new().unwrap();
+    let path = dir.0.as_os_str();
+    let exe = std::env::current_exe().unwrap();
+    let tool = |name: &str| symlink(&exe, dir.0.join(name)).unwrap();
+    tool("clang");
+    assert!(!cross_llvm(false, true, path));
+    tool("ld.lld");
+    assert!(cross_llvm(false, true, path));
+    assert!(cross_llvm(true, false, path));
+    assert!(!cross_llvm(true, true, path));
+    tool("aarch64-linux-gnu-as");
+    assert!(cross_llvm(false, true, path));
+    tool("aarch64-linux-gnu-ld");
+    assert!(!cross_llvm(false, true, path));
+    assert!(!cross_llvm(true, false, path));
+    assert!(cross_llvm(false, false, path));
+}
+
 // Only compiler-generated assembly is accepted. Keep the hosted PIE and
 // non-executable stack, without a CRT, dynamic loader or archive search.
 pub fn linker(inputs: &[&Path], pie: bool) -> Result<Command, String> {
     let linux = cfg!(target_os = "linux");
     let native = linux && cfg!(target_arch = "aarch64");
-    // Keep the original Apple Silicon freestanding toolchain. The hosted
-    // target uses direct GNU binutils on both native and cross hosts.
-    let llvm = !linux && !pie;
+    let llvm = !native && cross_llvm(linux, pie, &std::env::var_os("PATH").unwrap_or_default());
     let mut link = Command::new(if llvm {
         "ld.lld"
     } else if native {
@@ -209,12 +247,13 @@ pub fn linker(inputs: &[&Path], pie: bool) -> Result<Command, String> {
             clang.args(["--target=aarch64-linux-gnu", "-c"]);
             clang
         };
+        let tool = assembler.get_program().to_string_lossy().into_owned();
         let status = assembler
             .arg(input)
             .arg("-o")
             .arg(&object)
             .status()
-            .map_err(|e| format!("cannot run Linux ARM64 assembler: {e}"))?;
+            .map_err(|e| format!("cannot run Linux ARM64 assembler {tool}: {e}"))?;
         if !status.success() {
             return Err(format!("cannot assemble {}", input.display()));
         }

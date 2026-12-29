@@ -17,8 +17,9 @@ ROOT = VELA.parent
 @unittest.skipUnless(sys.platform == "darwin", "Cross-link checks run on the macOS host")
 class Linux(NativeCase):
     def cross(self, source, *extra, managed=False):
-        if managed and not all(shutil.which("aarch64-linux-gnu-" + tool) for tool in ("as", "ld")):
-            self.skipTest("Install AArch64 GNU binutils for hosted HTTP cross-link tests")
+        llvm = shutil.which("ld.lld") or Path("/opt/homebrew/opt/lld@22/bin/ld.lld").is_file()
+        if managed and not llvm and not all(shutil.which("aarch64-linux-gnu-" + tool) for tool in ("as", "ld")):
+            self.skipTest("Hosted Linux cross-link tests need ld.lld or AArch64 GNU binutils")
         if not managed and not shutil.which("zig"):
             self.skipTest("Install Zig for Linux ARM64 cross-link tests")
         out = self.base / "program"
