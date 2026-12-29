@@ -130,6 +130,7 @@ fn main() {
 
 def check(folder, seed, rebuilt):
     check_scopes(folder, seed, rebuilt)
+    check_views(folder, seed, rebuilt)
     count = plans(folder)
     source = folder / "transfer.vel"
     source.write_text(PROGRAM)
@@ -221,3 +222,65 @@ def check_scopes(folder, seed, rebuilt):
         if errors[0] != errors[1]:
             raise ValueError(f"move or loop diagnostic changed for {body}")
     print(f"Scope cleanup matched nested returns, loop exits and {len(BAD)} rejected programs")
+
+
+def check_views(folder, seed, rebuilt):
+    """Match view loan selection, range checks and the first diagnostic."""
+    source = folder / "byte_view.vel"
+    preamble = """
+struct Packet { body: Blob, n: u64 }
+fn size(x: u8[]) -> u64 { return x.len }
+fn pair(x: u8[], mut y: u8[]) { y[0] = x[0] }
+fn alter(mut x: u8[]) {}
+fn main() {
+    a = [1, 2, 3]
+    b = freeze(a)
+    p = Packet(b, 3)
+"""
+    source.write_text(preamble + """
+    print(size(view(a, 3, 0)))
+    print(size(view(b, 0, 3)))
+    print(size(view(p.body, 1, 2)))
+    for x in a { print(size(view(a, x, 0))) }
+}
+""")
+    outputs = [subprocess.check_output([driver, "asm", source]) for driver in (seed, rebuilt)]
+    if outputs[0] != outputs[1]:
+        raise ValueError("byte loan changed generated assembly")
+    driver = seed if sys.platform == "linux" else rebuilt
+    if subprocess.check_output([driver, "run", source]) != b"0\n3\n2\n0\n0\n0\n":
+        raise ValueError("wrong lengths after byte loans")
+    cases = {
+        "alter(mut view(missing))": "read_only",
+        "print(size(view(missing, 1)))": "arity",
+        "print(size(view(missing, 0, 1)))": "unknown_name",
+        "print(size(view(p.body, false, 1)))": "type_mismatch",
+        "print(size(view(p.n, false, 1)))": "buffer_argument",
+        "print(size(view(p.nope, 0, 1)))": "unknown_field",
+        "print(size(view([3], 0, 1)))": "buffer_argument",
+        "print(size(view(freeze(a), 0, 1)))": "buffer_argument",
+        "v = byteVector()\nprint(size(view(v, 0, 1)))": "not_buffer",
+        'v = "abc"\nprint(size(view(v, 0, 1)))': "not_buffer",
+        "v = floats(3)\nprint(size(view(v, 0, 1)))": "type_mismatch",
+        "v = array(3)\nprint(size(view(v, 0, 1)))": "type_mismatch",
+        "v = move a\nprint(size(view(a, 0, 1)))": "use_after_move",
+        "for mut v in a { print(size(view(a, 0, 1))) }": "borrow_conflict",
+        "pair(view(a, 1, 2), mut a)": "borrow_conflict",
+        "print(size(view(a, 3, 1)))": "invalid_constant",
+        "print(size(view(a, 4, 18446744073709551615)))": "invalid_constant",
+    }
+    for i in range(3):
+        args = ["a", "a", "a"]
+        args[i] = "mut a"
+        cases[f"print(size(view({', '.join(args)})))"] = "arity"
+    for body, code in cases.items():
+        source.write_text(preamble + body + "\n}\n")
+        errors = []
+        for driver in (seed, rebuilt):
+            result = subprocess.run([driver, "check", source, "--json"], capture_output=True)
+            if result.returncode != 1 or json.loads(result.stdout)["code"] != code:
+                raise ValueError(f"{body} expected {code}, got {result.stdout} {result.stderr}")
+            errors.append(result.stdout)
+        if errors[0] != errors[1]:
+            raise ValueError(f"byte view diagnostic changed for {body}")
+    print(f"Byte views matched shared loans, native lengths and {len(cases)} rejected programs")

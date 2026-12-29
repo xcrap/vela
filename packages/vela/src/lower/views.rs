@@ -4,6 +4,13 @@
 // docs/byte-views.md.
 use super::*;
 
+#[cfg(vela_bootstrap)]
+#[path = "views_stage.rs"]
+mod stage;
+
+// Optional loan owner, address, length, start and count expressions.
+type Loan<'e> = (Option<&'e str>, Val, Val, Expr<'e>, Expr<'e>);
+
 const WHY: &str = "byte view out of bounds";
 
 impl Ctx<'_> {
@@ -27,6 +34,22 @@ impl Ctx<'_> {
         if !self.is_view(name) {
             return Ok(None);
         }
+        let (var, base, len, start, count) = self.view_loan(e, args, mutable)?;
+        let first = self.value(start, Ty::U64)?;
+        let count_value = self.value(count, Ty::U64)?;
+        // Check start before subtracting so neither bound can wrap.
+        self.guard(start.pos(), Gt, first, len, WHY)?;
+        let rest = self.binary(Sub, len, first);
+        self.guard(count.pos(), Gt, count_value, rest, WHY)?;
+        let address = self.binary(Add, base, first);
+        words.extend([address, count_value]);
+        Ok(Some(var))
+    }
+
+    #[cfg(not(vela_bootstrap))]
+    fn view_loan<'e>(
+        &mut self, e: Expr<'e>, args: Args<'e>, mutable: bool,
+    ) -> Res<Loan<'e>> {
         if mutable {
             return err(e.pos(), "read_only", "a byte view is read-only, pass the whole buffer with mut");
         }
@@ -49,16 +72,7 @@ impl Ctx<'_> {
             let (base, len) = self.buffer(source.pos(), var, false)?;
             loan.extend([base, len]);
         }
-        let (base, len) = (loan[0], loan[1]);
-        let first = self.value(start, Ty::U64)?;
-        let count_value = self.value(count, Ty::U64)?;
-        // Check start before subtracting so neither bound can wrap.
-        self.guard(start.pos(), Gt, first, len, WHY)?;
-        let rest = self.binary(Sub, len, first);
-        self.guard(count.pos(), Gt, count_value, rest, WHY)?;
-        let address = self.binary(Add, base, first);
-        words.extend([address, count_value]);
-        Ok(Some(var))
+        Ok((var, loan[0], loan[1], start, count))
     }
 
     pub(super) fn misplaced_view(&self, p: Pos) -> Res<Option<(Ty, Val)>> {
