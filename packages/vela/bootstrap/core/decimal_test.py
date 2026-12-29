@@ -1,5 +1,6 @@
-"""Run the Vela literal converter independently of compiler tokenization."""
+"""Exercise the Vela decimal converter and numeric lowering in the standalone compiler."""
 from decimal import Decimal, localcontext
+import math
 import random
 import struct
 import unittest
@@ -117,9 +118,88 @@ class DecimalLiterals(core_test.Core):
         )])
 
 
+class NumericLowering(core_test.Core):
+    def values(self, code, expected):
+        source = self.work / "numbers.vel"
+        source.write_text(code)
+        program = self.compile(self.core, source, "numbers")
+        self.assertEqual(self.invoke(program).splitlines(), [str(n).encode() for n in expected])
+
+    def test_numeric_builtins(self):
+        rng = random.Random(2026)
+        words = [0, 1, 1 << 63, BAD] + [rng.getrandbits(64) for _ in range(64)]
+        patterns = [0, 1 << 63, 1, 1 << 52, INF - 1, INF] + [rng.randrange(INF) for _ in range(64)]
+        calls = [f"count(0x{n:016x})" for n in words] + [f"root({n})" for n in patterns]
+        expected = [bin(n).count("1") for n in words]
+        for n in patterns:
+            x = struct.unpack(">d", struct.pack(">Q", n))[0]
+            expected.append(reference(math.sqrt(x)))
+        self.values("""
+fn count(n: u64) { print(popcount(n)) }
+fn root(n: u64) { print(floatBits(sqrt(fromBits(n)))) }
+fn main() {
+    invalid = sqrt(-1.0)
+    if invalid == invalid { fail("expected NaN") }
+""" + "\n".join(calls) + "\n}", expected)
+
+    def test_all_byte_spellings(self):
+        calls = [f"print('\\x{n:02x}' + '\\x{n:02X}')" for n in range(256)]
+        self.values("fn main() {\nprint('\\0')\n" + "\n".join(calls) + "\n}",
+                    [0] + [2 * n for n in range(256)])
+
+    def test_contextual_signed_literals(self):
+        self.values(r"""
+const high = '\x80'
+const left = -'\x01'
+struct Scale { n: i64 }
+fn pick(n: i64) -> Result<i64> {
+    local = failure("fresh")
+    if local.value != "" { fail("unexpected payload") }
+    if n == high { return (success((high))) }
+    return failure("wrong")
+}
+fn offset() -> i64 { return ((0x7fff_ffff_ffff_ffff)) }
+fn read(r: Result<i64>) -> u64 { return u64(r.value) }
+fn main() {
+    s = Scale((high))
+    print(u64(pick((high))?))
+    s.n = ('\xFF')
+    print(u64(s.n + (high)))
+    print(u64(s.n + '\0'))
+    print(u64(-((0x8000_0000_0000_0000))))
+    print(u64(-high))
+    print(u64(offset() + 1))
+    print(u64(left >> 1))
+    r = success(-1)
+    r = success(12)
+    print(read(r))
+    r = failure("no")
+    print(read(r))
+    print(read(success(('Z'))))
+    print(read(failure("no")))
+}
+""", [128, 383, 255, 1 << 63, (1 << 64) - 128, 1 << 63, BAD, 12, 0, 90, 0])
+
+    def test_numeric_errors(self):
+        for body in (
+            "print(sqrt(4))", "print(sqrt(1.0, 2.0))", "print(popcount(-1))", "print(popcount(false))",
+            r"print('\x1')", r"print('\xGG')", r"print('\x123')", r"print('\00')", r'print("\0")',
+            "print(-(0x8000000000000001))", "print(0 > i64(1))", "print(i64(1) + (1 + 2))",
+            "print(i64(1) + (0x8000000000000000))", "print(i64(1) + u64(2))",
+            "n = 1\nprint(i64(1) + (n))", "n = [7]\nprint(-n[0])", "print(-popcount(1))",
+            "n = -1\nn = 1", "r = success(-1)\nr = success(1 + 2)", "print(-~0)",
+        ):
+            with self.subTest(body=body):
+                source = self.work / "bad.vel"
+                source.write_text("fn main() {\n" + body + "\n}")
+                self.invoke(self.core, source, status=1)
+        source.write_text('fn bad() -> Result<i64> { r = failure("no")\nreturn r }\nfn main() {}')
+        self.invoke(self.core, source, status=1)
+
+
 def load_tests(loader, tests, pattern):
-    return unittest.TestSuite(DecimalLiterals(name) for name in vars(DecimalLiterals)
-                              if name.startswith("test_"))
+    return unittest.TestSuite(case(name) for case in (DecimalLiterals, NumericLowering)
+                              for name in vars(case) if name.startswith("test_"))
 
 
 if __name__ == "__main__":
