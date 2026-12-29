@@ -47,5 +47,17 @@ fn linuxExtern(name: string, p: u64[], at: u64) -> bool {
     if name == "linuxsys_osFileRead" { return signature(p, at, 1, "1181") }
     if name == "linuxsys_osRename" { return signature(p, at, 1, "22") }
     if name == "linuxsys_osUnlink" { return signature(p, at, 1, "2") }
+    if name == "linuxsys_directoryOpen" { return signature(p, at, 1, "121") }
+    if name == "linuxsys_directoryClose" || name == "linuxsys_workerStop" { return signature(p, at, 0, "1") }
+    if name == "linuxsys_directoryRead" || name == "linuxsys_directoryStat" ||
+       name == "linuxsys_workerPoll" { return signature(p, at, 1, "18") }
+    if name == "linuxsys_directoryEntry" { return signature(p, at, 1, "128") }
+    if name == "linuxsys_directoryError" { return signature(p, at, 16777218, "21") }
+    if name == "linuxsys_monotonicClock" { return signature(p, at, 1, "8") }
+    if name == "linuxsys_socketReceive" { return signature(p, at, 1, "18118") }
+    if name == "linuxsys_socketSend" { return signature(p, at, 1, "1911") }
+    if name == "linuxsys_socketThreshold" { return signature(p, at, 1, "111") }
+    if name == "linuxsys_workerCount" { return signature(p, at, 1, "") }
+    if name == "linuxsys_workerTake" { return signature(p, at, 0, "8") }
     return false
 }

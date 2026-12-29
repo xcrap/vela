@@ -178,9 +178,21 @@ vc_write_file:
     bl vc_osClose
     mov x0, x23
 
-// Keep the full UTF-8 path and use a stable suffix without libc strerror.
 .Ferror:
-    neg x9, x0
+    mov x1, x0
+    mov x0, x19
+    bl .Freport
+.Freturn:
+    ldp x23, x30, [sp, #32]
+    ldp x21, x22, [sp, #16]
+    ldp x19, x20, [sp], #64
+    ret
+
+// Keep the full UTF-8 path and use a stable suffix without libc strerror.
+// File and directory services share this Result(path, negative errno).
+.Freport:
+    stp x0, x30, [sp, #-16]!
+    neg x9, x1
     adrp x1, .Fmessages
     add x1, x1, :lo12:.Fmessages
 .Fmessage:
@@ -201,14 +213,10 @@ vc_write_file:
 .Ffound:
     bl .Kstring
     mov x1, x0
-    mov x0, x19
+    ldr x0, [sp]
     bl vc_plus
-    bl vc_failure
-.Freturn:
-    ldp x23, x30, [sp, #32]
-    ldp x21, x22, [sp, #16]
-    ldp x19, x20, [sp], #64
-    ret
+    ldp x9, x30, [sp], #16
+    b vc_failure
 
 .section .rodata
 .Fmessages:

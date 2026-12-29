@@ -39,6 +39,7 @@ class Boundary(unittest.TestCase):
             ["/bin/sh", HERE / "linux.sh"], cwd=cls.work, env=cls.env)
         cls.kernel = cls.work / "kernel.s"
         common = ("program.s", "kernel.s", "collections.s", "io.s", "checks.s", "values.s", "files.s")
+        cls.adapters += (HERE / "services.s").read_bytes()
         cls.kernel.write_bytes(b"".join((HERE / f).read_bytes() for f in common) + cls.adapters)
 
     def invoke(self, exe, *args, status=0):
@@ -71,21 +72,22 @@ class Linux(Boundary):
     def test_exact_signatures(self):
         # Compare the actual Vela declarations to both the compiler's
         # allowlist and the complete generated assembly API.
-        names = []
+        names = set()
         checks = []
         tags = {"u64": "1", "string": "2", "Blob": "B", "u8[]": "9", "mut u8[]": "8"}
-        for module in ("linuxsys", "hostsys"):
+        for module in ("linuxsys", "hostsys", "services", "sockets"):
             data = (RUNTIME / (module + ".vel")).read_text()
             for line in data.splitlines():
                 if not line.startswith("extern "):
                     continue
                 name, params, result = re.fullmatch(
-                    r"extern fn (os\w+)\(([^)]*)\)(?: -> (\w+))?", line).groups()
+                    r"extern fn (\w+)\(([^)]*)\)(?: -> (\w+))?", line).groups()
                 types = "".join(tags[re.sub(r"\w+: ", "", s)] for s in params.split(", ") if s)
-                tag = {None: 0, "u64": 1, "Blob": 14}[result]
-                names.append(name)
+                tag = {None: 0, "u64": 1, "Blob": 14, "Result": 16777218}[result]
+                names.add(name)
                 checks.append(f'check("linuxsys_{name}", {tag}, "{types}")')
-        self.assertCountEqual(names, re.findall(r"^vc_(os\w+):", self.adapters.decode(), re.M))
+        public = r"^vc_((?:os|directory|monotonic|socket|worker)[A-Z]\w+):"
+        self.assertCountEqual(names, re.findall(public, self.adapters.decode(), re.M))
         main = self.work / "validate.vel"
         main.write_text("""
 import linux
