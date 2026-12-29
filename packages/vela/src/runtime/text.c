@@ -1,5 +1,3 @@
-#include <arm_neon.h>
-
 // [references, length, bytes...] matches the native ABI in runtime.s.
 static const struct { uint64_t refs, len; char data[8]; } empty_text = {0, 0, ""};
 #define VX_EMPTY (empty_text.data)

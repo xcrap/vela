@@ -1,0 +1,100 @@
+"""Run the Linux x86-64 ABI across the Vela, C and Python boundary."""
+import ctypes as c
+from pathlib import Path
+import platform
+import random
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from native_case import NativeCase, VELA
+from crashes import Crashes as CrashCases
+from numbers import Numbers as NumberCases
+
+
+@unittest.skipUnless(sys.platform == "linux" and platform.machine() == "x86_64", "Linux x86-64")
+class X86(NativeCase):
+    def test_native_elf_and_symbols(self):
+        exe = self.build('''
+fn pipe(a: u64) -> u64 { return a + 1 }
+fn open(a: u64) -> u64 { return a + 2 }
+fn main() {
+    label = arg(1)
+    print(pipe(open(label.len)))
+    print("São \\"Pico\\" %s")
+}
+''')
+        header = exe.read_bytes()[:20]
+        self.assertEqual(header[:6], b"\x7fELF\x02\x01")
+        self.assertEqual(header[18:20], b"\x3e\0")  # EM_X86_64
+        self.assertEqual(self.run_cmd(exe, "abc").stdout, '6\nSão "Pico" %s\n')
+
+    def test_empty_storage(self):
+        exe = self.build("""
+fn size(buf: u8[]) -> u64 { return buf.len }
+fn main() {
+    nothing = []
+    print(size(nothing))
+}
+""")
+        self.assertEqual(self.run_cmd(exe).stdout, "0\n")
+
+    def test_sysv_words(self):
+        path = self.base / "abi.vel"
+        path.write_text("""
+struct Out { q: i64, r: i64, right: i64, left: u64, product: u64 }
+fn words(a: i64, b: i64, n: u64, c: u64, d: u64, e: u64, f: u64, g: u64) -> Out {
+    return Out(a / b, a % b, a >> n, u64(a) << n, c*d + e*f + g)
+}
+fn signed(bits: u64) -> i64 { return i64(fromBits(bits)) }
+fn unsigned(bits: u64) -> u64 { return u64(fromBits(bits)) }
+""")
+        self.run_cmd(VELA, "asm", path, "-o", "abi.s")
+        self.run_cmd("cc", "-shared", "abi.s", "-o", "abi.so")
+        lib = c.CDLL(str(self.base / "abi.so"))
+        word = c.c_uint64
+
+        # A five-word return takes a hidden pointer in the first register.
+        class Out(c.Structure):
+            _fields_ = [(name, word) for name in "qrslp"]
+
+        words = getattr(lib, "vx_user.words")
+        words.argtypes, words.restype = [word]*8, Out
+        rng = random.Random(730)
+        mask = 2**64 - 1
+        for a, b in [(-2**63, -1), (-2**63, 1), (2**63 - 1, -3)] + [
+                (c.c_int64(rng.getrandbits(64)).value, c.c_int64(rng.getrandbits(64)).value or 1)
+                for _ in range(512)]:
+            n, x, y, z, t, u = [rng.getrandbits(64) for _ in range(6)]
+            q = abs(a)//abs(b) * (-1 if (a < 0) != (b < 0) else 1)
+            expected = (q, a - b*q, a >> (n & 63), a << (n & 63), x*y + z*t + u)
+            got = words(a, b, n, x, y, z, t, u)
+            self.assertEqual(tuple(getattr(got, key) for key in "qrslp"),
+                             tuple(i & mask for i in expected))
+        for name, lo, hi in (("signed", -2**63, 2**63-1), ("unsigned", 0, mask)):
+            convert = getattr(lib, "vx_user." + name)
+            convert.argtypes, convert.restype = [word], word
+            for bits, expected in ((0x7ff8000000000001, 0), (0x7ff0000000000000, hi),
+                                   (0xfff0000000000000, lo), (0x4008000000000000, 3)):
+                self.assertEqual(convert(bits), expected & mask)
+
+    def test_hosted_runtime(self):
+        source = Path(__file__).with_name("x86_runtime.c")
+        self.run_cmd("cc", "-O3", "-march=native", "-fno-strict-aliasing", source, "-o", "runtime")
+        self.run_cmd("./runtime")
+
+
+def load_tests(loader, tests, pattern):
+    suite = loader.loadTestsFromTestCase(X86)
+    for cls, cases in (
+        (CrashCases, ("exact_line", "each_inline_check", "wide_read", "unicode_columns",
+                      "boundaries_and_extremes", "inlined_callee", "file_names_cannot_control_the_terminal")),
+        (NumberCases, ("byte_literal_expressions", "signed_float_text_and_records", "zero_guards")),
+    ):
+        for case in cases:
+            suite.addTest(cls("test_" + case))
+    return suite
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -1,4 +1,4 @@
-#include <arm_neon.h>
+#include "simd.h"
 #include <stdint.h>
 #include <string.h>
 

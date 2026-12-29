@@ -1,12 +1,35 @@
-# Linux ARM64
+# GNU/Linux
 
-Vela can build and run on GNU/Linux AArch64. An Apple Silicon host can also cross-compile executables for the same target. This backend is experimental. Linux x86-64 and musl are outside its scope.
+Vela can build and run natively on ARM64 and x86-64 with glibc. Both Linux backends are experimental. Apple Silicon can cross-compile for Linux ARM64. The x86-64 backend requires a native host. Neither backend targets musl.
 
 For a static executable without libc, see [Freestanding Linux ARM64](freestanding.md). The remaining instructions cover hosted builds.
 
 ## On a Linux host
 
-Start with a current Rust compiler, GCC (`cc`), glibc development headers and GNU binutils. The [Linux launcher](../tools/linux/driver.sh) builds the assembler scanner and Rust driver in `.build/vela-linux` on first use. Hosted builds compile the language’s C runtime with each program. Use Python 3.9 or later for Web, testing, [compiler bootstrap](bootstrap.md) and agent tools. The networking runtime uses system sockets directly.
+Start with a current Rust compiler, GCC (`cc`), glibc development headers and GNU binutils. The [Linux launcher](../tools/linux/driver.sh) builds the assembler scanner and Rust driver in `.build/vela-linux` on first use. Hosted builds link the language’s C runtime. Use Python 3.9 or later for Web, testing, [compiler bootstrap](bootstrap.md) and agent tools. The networking runtime uses system sockets directly.
+
+### Native x86-64
+
+Install the [SIMDe](https://github.com/simd-everywhere/simde) headers for the vectorized byte and text routines. Debian's package is `libsimde-dev`. Use `libsqlite3-dev` for SQLite programs. This port was tested with GCC 14, SIMDe 0.8.2 and SQLite 3.46.1. On a user-local install set `CPATH` and `LIBRARY_PATH` to the include and library directories before running the launcher.
+
+```sh
+./vela --version
+./vela run examples/islands/main.vel
+./vela run examples/native/main.vel --native examples/native/vela.link
+./vela bootstrap
+VELA_STAGE=2 ./vela run examples/closures.vel
+./vela test
+```
+
+The [x86-64 backend](../packages/vela/src/x86.rs) lowers checked Vela instructions to a private GNU C translation unit. GCC produces System V assembly with `-O3 -march=native` and floating-point contraction disabled. Build on a machine with the CPU features you intend to use. The compiler caches the hosted runtime object in `.build/` using the preprocessed source and compiler settings. An ordinary program runs as an ELF executable without a Vela interpreter.
+
+`./vela asm` exports user functions as `vx_user.NAME` and the program entry as `vx_linux_entry`. A buffer uses two words. Each scalar, including a binary64 bit pattern, uses one integer word. Multiple results use a struct of words, so System V returns one or two words in registers and larger results in caller-provided memory. Use `build` or `run` for the runtime, process arguments and native adapters.
+
+The x86-64 test set covers the native ABI, wrapping arithmetic, runtime checks, buffers, reference lifetimes, closures, records, typed results, socket operations, workers, jobs and WebAssembly. The [Linux benchmark guide](../bench/README.md#native-linux-x86-64) separates CPU comparisons from elapsed medians. Package-specific HTTP and Web integration remains separate from this test set.
+
+The explicit `aarch64-linux-gnu` and `aarch64-linux-freestanding` targets and `asm --no-runtime` still produce ARM64 code. Cross-linking a static ARM64 program requires Clang and LLD. Execute it on ARM64.
+
+### Native ARM64
 
 For Debian 13 install the dependencies for the features you use.
 
@@ -29,7 +52,7 @@ The HTTP package implements its protocols in Vela, including TLS, HTTP/2 and HTT
 ./vela test
 ```
 
-The Linux test command checks guarded allocations and binary data, then runs socket, worker, reactor, job, HTTP and Web tests. The Web suite checks the native parser, worker reuse and isolation, and one- and four-worker examples. Check the output for skips when optional test tools are unavailable. The complete macOS suite and CPU comparisons remain separate. The Linux `asm` command emits ELF assembly for inspection. Use `build` or `run` for the C runtime, entry wrapper and package link flags.
+The ARM64 Linux test command checks guarded allocations and binary data, then runs socket, worker, reactor, job, HTTP and Web tests. The Web suite checks the native parser, worker reuse and isolation, and one- and four-worker examples. Check the output for skips when optional test tools are unavailable. The complete macOS suite and CPU comparisons remain separate. The Linux `asm` command emits ELF assembly for inspection. Use `build` or `run` for the C runtime, entry wrapper and package link flags.
 
 ## Static HTTP executables
 
@@ -104,4 +127,4 @@ Verified in an isolated Debian 13 ARM64 virtual machine with kernel 6.12.117, Ru
 
 The HTTP/2 test opens two streams with a Python client. The HTTP/3 test checks curl’s transfer and connection IDs. Both use a pair of handlers that must run together to complete a request. Another test delivers an HTTP/3 request before the client’s SETTINGS frame.
 
-The cross-build tests used Zig 0.17.1. These were execution checks. The benchmark reports measure macOS.
+The cross-build tests used Zig 0.17.1. These were execution checks. See the individual benchmark reports for the host and toolchains used.

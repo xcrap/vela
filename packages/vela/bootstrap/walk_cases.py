@@ -160,6 +160,20 @@ FUNCTIONS = {
 
 def programs():
     """Yield a name, a program and the code of its first error, None or ... for either."""
+    for label in ("files", "sqlite.exec", "sqlite.query", "sqlite.batch", "sqlite.scan"):
+        imports = "" if label == "files" else "import sqlite\n"
+        low, high = (1, 2) if label == "files" else (2, 6)
+        # Compare actual instructions as well as types. The overload changes
+        # either the native symbol or the mode after the padded SQL bindings.
+        for count in range(low, high + 1):
+            args = ", ".join(f'arg({i})' for i in range(count))
+            yield f"{label} {count}", imports + f"fn main() {{ print({label}({args})?) }}\n", None
+        for args, code in (("", "arity"), ("1, mut missing", "type_mismatch"),
+                           ('"São", mut missing', "borrow_mode"),
+                           ('"a", text(pop(mut missing))', "unknown_name")):
+            yield f"{label} {args}", imports + f"fn main() {{ print({label}({args})? + later) }}\n", code
+        # A standalone statement goes straight to the emitter without a walk.
+        yield f"{label} statement", imports + f"fn main() {{ {label}() }}\n", "arity"
     for name, (body, code) in SCOPES.items():
         yield name, f"{HEAD}fn main() {{\n{body}\n}}\n".replace(";", "\n"), code
     for name, (source, code) in FUNCTIONS.items():
@@ -192,12 +206,16 @@ def check(folder, seed, rebuilt):
         rows = [[subprocess.run([driver, *command], capture_output=True, text=True) for command in
                  (["check", path, "--json"], ["asm", path])] for driver in (seed, rebuilt)]
         expected, actual = ([(done.returncode, done.stdout, done.stderr) for done in row] for row in rows)
-        if expected != actual:
-            raise ValueError(f"typing part of an expression changed {name}: {expected[0]!r}, {actual[0]!r}\n{source}")
+        for command, before, after in zip(("check", "asm"), expected, actual):
+            if before != after:
+                raise ValueError(f"typing part of an expression changed {name} ({command}): "
+                                 f"{before!r}, {after!r}\n{source}")
         found = re.search(r'"code":"(\w+)"', expected[0][1])
         found = found and found[1]
         if code is not ... and found != code:
             raise ValueError(f"wrong outcome for {name}: {found} instead of {code}\n{source}")
+        if found is None and (expected[0][0] or expected[1][0] or not expected[1][1]):
+            raise ValueError(f"no assembly for accepted {name}: {expected[0][2]}{expected[1][2]}\n{source}")
         return found is None
 
     with ThreadPoolExecutor(4) as pool:

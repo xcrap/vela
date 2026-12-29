@@ -1,0 +1,348 @@
+// Native Linux x86-64. Lower the checked word IR to a private GNU C
+// translation unit, then let cc allocate registers and implement SysV.
+// Link adapters and the runtime separately so only ABI words cross the boundary.
+pub mod runtime;
+
+use crate::arm::{Locate, Origin};
+use crate::ir::{Conversion::*, Inst::*, Op::*, Val::*, *};
+use std::collections::BTreeMap;
+use std::fmt::Write;
+use std::process::Command;
+
+fn val(v: Val) -> String {
+    match v {
+        Reg(r) => format!("r{r}"),
+        Imm(n) => format!("{n}UL"),
+    }
+}
+
+fn args(v: &[Val]) -> String {
+    v.iter().copied().map(val).collect::<Vec<_>>().join(",")
+}
+
+fn operator(op: Op) -> &'static str {
+    match op {
+        Eq => "==",
+        Ne => "!=",
+        Lt | SLt => "<",
+        Le | SLe => "<=",
+        Gt | SGt => ">",
+        Ge | SGe => ">=",
+        Add => "+",
+        Sub => "-",
+        Mul => "*",
+        Div => "/",
+        Rem => "%",
+        Shl => "<<",
+        Shr | AShr => ">>",
+        Or => "|",
+        And => "&",
+        Xor => "^",
+        SDiv | SRem => unreachable!(),
+    }
+}
+
+fn binary(op: Op, a: Val, b: Val) -> String {
+    let (a, b) = (val(a), val(b));
+    match op {
+        SDiv => format!("sdiv({a},{b})"),
+        SRem => format!("srem({a},{b})"),
+        AShr => format!("(S){a} >> ({b}&63)"),
+        Shl | Shr => format!("{a} {} ({b}&63)", operator(op)),
+        SLt | SLe | SGt | SGe => format!("(S){a} {} (S){b}", operator(op)),
+        _ => format!("{a} {} {b}", operator(op)),
+    }
+}
+
+// Octal escapes have a fixed maximum width. No source bytes become C tokens.
+fn string(s: &str) -> String {
+    let mut out = String::from("\"");
+    for b in s.bytes() {
+        match b {
+            b' '..=b'~' if !matches!(b, b'\\' | b'"' | b'?') => out.push(b as char),
+            _ => write!(out, "\\{b:03o}").unwrap(),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn result(n: usize) -> String {
+    if n <= 1 {
+        "W".into()
+    } else {
+        format!("Words{n}")
+    }
+}
+
+fn params(n: usize) -> String {
+    if n == 0 {
+        return "void".into();
+    }
+    (0..n)
+        .map(|i| format!("W a{i}"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn signature(f: &Function) -> (usize, usize) {
+    let inputs = f
+        .code
+        .iter()
+        .filter_map(|op| match op {
+            Arg(_, i) => Some(i + 1),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0);
+    let outputs = f
+        .code
+        .iter()
+        .find_map(|op| match op {
+            Yield(xs) => Some(xs.len()),
+            _ => None,
+        })
+        .unwrap_or(1);
+    (inputs, outputs)
+}
+
+struct Unit<'a> {
+    out: String,
+    names: BTreeMap<&'a str, usize>,
+    locations: BTreeMap<usize, Option<Origin>>,
+}
+
+macro_rules! line { ($s:expr, $($arg:tt)*) => {writeln!($s.out, $($arg)*).unwrap()}; }
+
+impl Unit<'_> {
+    fn trap(&self, fault: Fault, op: Op, a: Val, b: Val) -> String {
+        let mut message = fault.why.to_string();
+        if let Some(Some((path, line, col))) = self.locations.get(&fault.pos) {
+            let path = crate::inspect::text::clean(path, usize::MAX);
+            let mut start = path.len().saturating_sub(1024);
+            while !path.is_char_boundary(start) {
+                start += 1;
+            }
+            write!(message, " at {}:{line}:{col}", &path[start..]).unwrap();
+        }
+        let details = match op {
+            Ge if fault.why.ends_with(" index out of bounds") => format!("1,{},{}", val(a), val(b)),
+            Gt if fault.why == "64-bit read out of bounds" => format!("1,{},{}+8", val(a), val(b)),
+            Lt if fault.why == "64-bit read out of bounds" => format!("3,{},0", val(a)),
+            Gt if fault.why == "byte exceeds 255" => format!("2,{},0", val(a)),
+            _ => "0,0,0".into(),
+        };
+        format!("fault({},{details})", string(&message))
+    }
+
+    fn call(&mut self, dest: &[R], target: String, words: &[Val]) {
+        let expr = format!("{target}({})", args(words));
+        match dest {
+            [] => line!(self, "{expr};"),
+            [r] => line!(self, "r{r}={expr};"),
+            _ => {
+                line!(self, "{{ {} res={expr};", result(dest.len()));
+                for (i, r) in dest.iter().enumerate() {
+                    line!(self, "r{r}=res.w[{i}];");
+                }
+                line!(self, "}}");
+            }
+        }
+    }
+
+    fn emit(&mut self, inst: &Inst) {
+        match *inst {
+            Arg(r,i) => line!(self,"r{r}=a{i};"),
+            Literal(r,ref s) => line!(self,
+                "{{static const struct {{W refs,len;char data[{}];}} t={{0,{}, {}}}; r{r}=(W)t.data;}}",
+                s.len()+1, s.len(), string(s)),
+            Length(r,a) => line!(self,"r{r}=load({}-8);",val(a)),
+            FunctionAddress(r,ref name) => {
+                let key = crate::runtime::symbol(name);
+                line!(self,"r{r}=(W)&f{};",self.names[key.as_str()]);
+            }
+            Indirect(ref dst,target,ref words) => {
+                let ty = result(dst.len());
+                let p = params(words.len());
+                self.call(dst,format!("(({ty}(*)({p})){})",val(target)),words);
+            }
+            Invoke(ref dst,ref name,ref words) => self.call(dst,format!("f{}",self.names[name.as_str()]),words),
+            Call(dst,ref name,ref words) => self.call(dst.as_slice(),format!("f{}",self.names[name.as_str()]),words),
+            Yield(ref values) if values.len() > 1 =>
+                line!(self,"return ({}){{{{{}}}}};",result(values.len()),args(values)),
+            Yield(ref values) => line!(self,"return {};",val(values.first().copied().unwrap_or(Imm(0)))),
+            Return(v) => line!(self,"return {};",val(v.unwrap_or(Imm(0)))),
+            Copy(r,v) => line!(self,"r{r}={};",val(v)),
+            Bin(r,op,a,b) => line!(self,"r{r}={};",binary(op,a,b)),
+            FloatBin(r,op,a,b) => {
+                let expr = format!("fp({}) {} fp({})",val(a),operator(op),val(b));
+                if op.comparison() { line!(self,"r{r}={expr};"); }
+                else { line!(self,"r{r}=bits({expr});"); }
+            }
+            FloatPair(pair) => match pair {
+                Pair::Load(q,r,i) => line!(self,"memcpy(&q{q},(void*)(r{r}+{}),16);",i*8),
+                Pair::Store(r,i,q) => line!(self,"memcpy((void*)(r{r}+{}),&q{q},16);",i*8),
+                Pair::Arithmetic(d,op,a,b) => line!(self,"q{d}=q{a} {} q{b};",operator(op)),
+                Pair::Scale(d,a,s,true) => line!(self,"q{d}=fp({})*q{a};",val(s)),
+                Pair::Scale(d,a,s,false) => line!(self,"q{d}=q{a}*fp({});",val(s)),
+                Pair::Sum(d,a) => line!(self,"r{d}=bits(q{a}[0]+q{a}[1]);"),
+            },
+            // Hints only. The checked loop immediately following each hint
+            // also works for short inputs and preserves every exit edge.
+            PackedRows(..) | FloatRepeat{..} | SweepRows{..} => {}
+            Sqrt(r,a) => line!(self,"r{r}=bits(sqrt(fp({})));",val(a)),
+            Popcount(r,a) => line!(self,"r{r}=__builtin_popcountll({});",val(a)),
+            Convert(r,how,a) => {
+                let x = val(a);
+                let expr = match how {
+                    SignedToFloat => format!("bits((double)(S){x})"),
+                    UnsignedToFloat => format!("bits((double){x})"),
+                    FloatToSigned => format!("to_signed(fp({x}))"),
+                    FloatToUnsigned => format!("to_unsigned(fp({x}))"),
+                };
+                line!(self,"r{r}={expr};");
+            }
+            Madd(r,a,b,c) => line!(self,"r{r}={}*{}+{};",val(a),val(b),val(c)),
+            Select(r,op,a,b,t,f) | SelectInc(r,op,a,b,t,f) => {
+                let inc=if matches!(inst,SelectInc(..)) {"+1"} else {""};
+                line!(self,"r{r}=({}) ? {} : {}{inc};",binary(op,a,b),val(t),val(f));
+            }
+            Mark(l) => line!(self,"L{l}:;"),
+            Jump(l) => line!(self,"goto L{l};"),
+            Branch(op,a,b,l) => line!(self,"if({}) goto L{l};",binary(op,a,b)),
+            Guard(op,a,b,fault) =>
+                line!(self,"if({}) {};",binary(op,a,b),self.trap(fault,op,a,b)),
+            Address(r,n) => line!(self,"r{r}=(W)(storage+{n});"),
+            Push(p,v,stride) => line!(self,"push({},{},{stride});",val(p),val(v)),
+            Pop(r,p,stride,fault) => {
+                let trap=self.trap(fault,Eq,Imm(0),Imm(0));
+                line!(self,"{{W p={}, n=load(p+8); if(!n) {trap}; store(p+8,--n);",val(p));
+                if stride==1 { line!(self,"r{r}=((uint8_t*)load(p))[n];}}"); }
+                else { line!(self,"r{r}=load(load(p)+n*8);}}"); }
+            }
+            Load(r,p,i) => line!(self,"r{r}=((uint8_t*){})[{}];",val(p),val(i)),
+            Store(p,i,v) => line!(self,"((uint8_t*){})[{}]={};",val(p),val(i),val(v)),
+            LoadWord(r,p,i) => line!(self,"r{r}=load({}+{}*8);",val(p),val(i)),
+            StoreWord(p,i,v) => line!(self,"store({}+{}*8,{});",val(p),val(i),val(v)),
+            CountBytes(r,p,n,mask,target,equal) => {
+                let test = if equal {"=="} else {"!="};
+                line!(self,"{{W k=0; for(W i=0;i<{};i++) k+=((((uint8_t*){})[i]&{mask}){test}{target}); r{r}+=k;}}",val(n),val(p));
+            }
+            Print(v,true) => line!(self,"puts({}?\"true\":\"false\");",val(v)),
+            PrintNumber(v,"%.17g\n") => line!(self,"printf(\"%.17g\\n\",fp({}));",val(v)),
+            PrintNumber(v,"%lld\n") => line!(self,"printf(\"%ld\\n\",(S){});",val(v)),
+            Print(v,false) | PrintNumber(v,_) => line!(self,"printf(\"%lu\\n\",{});",val(v)),
+            Text(ref s) => line!(self,"puts({});",string(s)),
+            Zero(p,n) => line!(self,"memset((void*){},0,{n});",val(p)),
+        }
+    }
+}
+
+fn source(funcs: &[Function], locate: &mut Locate) -> Result<String, String> {
+    let mut signatures = BTreeMap::new();
+    let mut locations = BTreeMap::new();
+    for f in funcs {
+        signatures.insert(f.name.as_str(), signature(f));
+    }
+    for op in funcs.iter().flat_map(|f| &f.code) {
+        let (name, shape) = match op {
+            Call(_, name, words) => (name.as_str(), (words.len(), 1)),
+            Invoke(dest, name, words) => (name.as_str(), (words.len(), dest.len())),
+            Guard(.., fault) | Pop(.., fault) if fault.pos != Fault::NOWHERE => {
+                locations.insert(fault.pos, None);
+                continue;
+            }
+            _ => continue,
+        };
+        if *signatures.entry(name).or_insert(shape) != shape {
+            return Err(format!("inconsistent ABI for {name}"));
+        }
+    }
+    for (&pos, origin) in &mut locations {
+        *origin = locate(pos);
+    }
+    let mut unit = Unit {
+        out: include_str!("x86/prelude.h").to_owned(),
+        names: BTreeMap::new(),
+        locations,
+    };
+    for n in 2..=9 {
+        line!(unit, "typedef struct {{W w[{n}];}} Words{n};");
+    }
+    for (id, (name, (n, m))) in signatures.into_iter().enumerate() {
+        unit.names.insert(name, id);
+        let symbol = if name == "main" {
+            "vx_linux_entry"
+        } else {
+            name
+        };
+        if !symbol
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.'))
+        {
+            return Err(format!("invalid native symbol {symbol}"));
+        }
+        line!(
+            unit,
+            "extern {} f{id}({}) __asm__(\"{symbol}\");",
+            result(m),
+            params(n)
+        );
+    }
+    for f in funcs {
+        let id = unit.names[f.name.as_str()];
+        let (n, m) = signature(f);
+        line!(unit, "{} f{id}({}) {{", result(m), params(n));
+        // An empty literal still needs a non-null address even when
+        // there are no other stack allocations in this function.
+        if f.storage != 0 || f.code.iter().any(|op| matches!(op, Address(..))) {
+            line!(unit, "_Alignas(16) uint8_t storage[{}];", f.storage.max(1));
+        }
+        if f.code.iter().any(|op| matches!(op, FloatPair(..))) {
+            for i in 0..32 {
+                line!(unit, "Pair q{i};");
+            }
+        }
+        for r in 0..f.regs {
+            line!(unit, "W r{r};");
+        }
+        for op in &f.code {
+            unit.emit(op);
+        }
+        line!(unit, "}}");
+    }
+    Ok(unit.out)
+}
+
+pub fn generate(funcs: &[Function], locate: &mut Locate) -> Result<String, String> {
+    let dir = crate::Temp::new()?;
+    let input = dir.0.join("program.c");
+    std::fs::write(&input, source(funcs, locate)?).map_err(|e| e.to_string())?;
+    // A fixed basename keeps the assembler's .file reproducible across stages.
+    let output = Command::new("cc")
+        .args([
+            "-std=gnu11",
+            "-O3",
+            "-march=native",
+            "-fPIC",
+            "-fno-semantic-interposition",
+            "-ffp-contract=off",
+            "-fno-math-errno",
+            "-fno-strict-aliasing",
+            "-ffunction-sections",
+            "-fdata-sections",
+            "-S",
+            "-o",
+            "-",
+        ])
+        .arg(&input)
+        .output()
+        .map_err(|e| format!("cannot run cc: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "x86-64 code generation failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    String::from_utf8(output.stdout).map_err(|e| e.to_string())
+}

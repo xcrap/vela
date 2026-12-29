@@ -1,4 +1,7 @@
 // One executable, two clocks, calibrated batches. No process startup.
+#ifdef __linux__
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include "blood.h"
 #include <inttypes.h>
 #include <stdio.h>
@@ -8,7 +11,12 @@
 
 typedef uint64_t u64;
 typedef u64 (*kernel_fn)(u64, u64);
+#ifdef __linux__
+// Vela ELF symbols are isolated from C runtime and library names.
+#define DECLARE(name) extern u64 name(u64 n, u64 seed) __asm__("vx_user." #name)
+#else
 #define DECLARE(name) extern u64 name(u64 n, u64 seed)
+#endif
 DECLARE(vela_fib);
 DECLARE(vela_lcg);
 DECLARE(vela_remainder);
@@ -22,6 +30,10 @@ DECLARE(vela_smooth);
 DECLARE(vela_window);
 DECLARE(vela_counts);
 DECLARE(vela_packets);
+#ifdef __linux__
+#undef DECLARE
+#define DECLARE(name) extern u64 name(u64 n, u64 seed)
+#endif
 DECLARE(rust_fib);
 DECLARE(rust_lcg);
 DECLARE(rust_remainder);
@@ -35,6 +47,15 @@ DECLARE(rust_smooth);
 DECLARE(rust_window);
 DECLARE(rust_counts);
 DECLARE(rust_packets);
+
+#ifdef __linux__
+#define CLOCK_UPTIME_RAW CLOCK_MONOTONIC_RAW
+static u64 clock_gettime_nsec_np(clockid_t which) {
+    struct timespec ts;
+    if (clock_gettime(which, &ts)) abort();
+    return (u64)ts.tv_sec * 1000000000 + ts.tv_nsec;
+}
+#endif
 
 // Independent reference implementations, evaluated outside the timed regions.
 static u64 ref_fib(u64 n, u64 seed) {

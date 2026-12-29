@@ -1,6 +1,7 @@
 """Checked growth, explicit loans, element lifetimes and range optimizations."""
 from pathlib import Path
 import json
+import platform
 import sys
 import unittest
 
@@ -9,6 +10,8 @@ from native_case import NativeCase, VELA
 
 
 def vector_call(operation):
+    if platform.machine() == "x86_64":
+        return f"call\tvx_vector_{operation}@PLT"
     prefix = "" if sys.platform == "linux" else "_"
     return f"    bl {prefix}vx_vector_{operation}\n"
 
@@ -143,6 +146,9 @@ fn main() {
             expected.extend([digest, (sum(seq) - 1) & mask, sum(i & 127 for i in seq), 17, 7])
         self.assertEqual(list(map(int, self.run_cmd(self.build(src)).stdout.split())), expected)
         asm = self.invoke(src, "asm")
+        if platform.machine() == "x86_64":
+            # GCC may also inline a copy of run into the entry point.
+            asm = asm.split("vx_user.run:\n", 1)[1].split(".size", 1)[0]
         self.assertEqual(asm.count(vector_call("append_range")), 2)
         self.assertEqual(asm.count(vector_call("drain_sum")), 2)
 

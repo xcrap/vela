@@ -3,12 +3,14 @@
 // for the same lifetime as Darwin's _NSGetArgc and _NSGetArgv results.
 static int vx_argc;
 static char **vx_argv;
+#ifndef VX_NO_MAIN
 extern int vx_linux_entry(void);
 int main(int argc, char **argv) {
     vx_argc = argc;
     vx_argv = argv;
     return vx_linux_entry();
 }
+#endif
 #else
 #include <crt_externs.h>
 #endif

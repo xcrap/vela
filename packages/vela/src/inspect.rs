@@ -123,8 +123,12 @@ fn graph(project: &Project, functions: &[crate::ir::Function]) -> BTreeMap<Strin
         index.insert(record.name.clone(), edges);
     }
     let closures: BTreeMap<_, _> = functions.iter()
-        .filter(|f| f.name.starts_with("vx_closure."))
-        .map(|f| (&f.name, f))
+        .filter_map(|f| {
+            // FunctionAddress carries the source name even when ELF
+            // puts the definition in the vx_user namespace.
+            let name = f.name.strip_prefix("vx_user.").unwrap_or(&f.name);
+            name.starts_with("vx_closure.").then_some((name, f))
+        })
         .collect();
     let mut lowered = functions.iter();
     for f in &project.funcs {
@@ -150,7 +154,7 @@ fn graph(project: &Project, functions: &[crate::ir::Function]) -> BTreeMap<Strin
             }
             for op in &lowered.next().unwrap().code {
                 if let crate::ir::Inst::FunctionAddress(_, name) = op {
-                    if let Some(inner) = closures.get(name) {
+                    if let Some(inner) = closures.get(name.as_str()) {
                         // A closure belongs to the containing declaration.
                         // Include any named callbacks referenced inside it.
                         for op in &inner.code {

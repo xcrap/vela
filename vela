@@ -39,11 +39,11 @@ if [ "${1-}" = rebuild ]; then
     exec python3 -B "$compiler/bootstrap/cycle.py"
 fi
 host=$(uname -sm)
-if [ "$host" = "Linux aarch64" ]; then
+if [ "$host" = "Linux aarch64" ] || [ "$host" = "Linux x86_64" ]; then
     exec sh "$root/tools/linux/driver.sh" "$root" "$@"
 fi
 if [ "$host" != "Darwin arm64" ]; then
-    echo "This prototype requires Apple Silicon or Linux ARM64." >&2
+    echo "This prototype requires Apple Silicon or Linux (ARM64 or x86-64)." >&2
     exit 1
 fi
 

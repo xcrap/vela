@@ -60,6 +60,61 @@ pub(crate) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)>
     })
 }
 
+// The overload determines both the native entry point and the trailing
+// SQLite mode word. The seed decides independently of the Vela stages.
+enum TextCall {
+    Files(&'static str),
+    Sql(u64),
+}
+
+const FILES_ARITY: &str = "files expects 1 arguments";
+const SQL_ARITY: &str = "expected a database path, SQL and up to four text bindings";
+
+#[cfg(not(vela_bootstrap))]
+fn text_call(p: Pos, name: &str, count: usize) -> Res<Option<TextCall>> {
+    let mode = match name {
+        "files" => return match count {
+            1 => Ok(Some(TextCall::Files("vx_files"))),
+            2 => Ok(Some(TextCall::Files("vx_files_under"))),
+            _ => err(p, "arity", FILES_ARITY),
+        },
+        "sqlite.exec" => 0,
+        "sqlite.query" => 1,
+        "sqlite.batch" => 2,
+        "sqlite.scan" => 3,
+        _ => return Ok(None),
+    };
+    if !(2..=6).contains(&count) {
+        return err(p, "arity", SQL_ARITY);
+    }
+    Ok(Some(TextCall::Sql(mode)))
+}
+
+#[cfg(vela_bootstrap)]
+fn text_call(p: Pos, name: &str, count: usize) -> Res<Option<TextCall>> {
+    if name != "files" && !name.starts_with("sqlite.") {
+        return Ok(None);
+    }
+    extern "C" {
+        #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_text_call")]
+        fn vela_text_call(source: *const u8, len: usize, reference: u64, count: usize) -> u64;
+    }
+    let span = Tree::span(0, name.len());
+    // SAFETY: the name and its span are valid for this synchronous call.
+    let action = unsafe { vela_text_call(name.as_ptr(), name.len(), span, count) };
+    if (256..=259).contains(&action) {
+        return Ok(Some(TextCall::Sql(action - 256)));
+    }
+    match u8::try_from(action).expect("invalid text call action") {
+        0 => Ok(None),
+        b'F' => Ok(Some(TextCall::Files("vx_files"))),
+        b'U' => Ok(Some(TextCall::Files("vx_files_under"))),
+        b'B' => err(p, "arity", FILES_ARITY),
+        b'Q' => err(p, "arity", SQL_ARITY),
+        _ => unreachable!("invalid text call action"),
+    }
+}
+
 impl Ctx<'_> {
     // The outer Option distinguishes unknown names from void functions.
     pub(super) fn builtin(
@@ -139,35 +194,27 @@ impl Ctx<'_> {
                 self.native("vx_dict_has", vec![ptr, key]),
             ))));
         }
-        let spec = if name == "files" && args.len() == 2 {
-            Some(("vx_files_under", &[Ty::Str, Ty::Str][..], Ty::Result))
-        } else {
-            signature(name)
-        };
         let mut words = vec![];
-        let (symbol, out) = if matches!(name, "sqlite.exec" | "sqlite.query" | "sqlite.batch" | "sqlite.scan") {
-            if !(2..=6).contains(&args.len()) {
-                return err(
-                    p,
-                    "arity",
-                    "expected a database path, SQL and up to four text bindings",
-                );
-            }
+        let (symbol, out) = if let Some(plan) = text_call(p, name, args.len())? {
             for (marker, arg) in args.iter() {
                 if marker {
-                    return err(arg.pos(), "borrow_mode", "pass text parameters by value");
+                    let why = match plan {
+                        TextCall::Files(_) => "pass this argument by value",
+                        TextCall::Sql(_) => "pass text parameters by value",
+                    };
+                    return err(arg.pos(), "borrow_mode", why);
                 }
                 words.push(self.value(arg, Ty::Str)?);
             }
-            words.resize(6, Imm(0));
-            words.push(Imm(match name {
-                "sqlite.query" => 1,
-                "sqlite.batch" => 2,
-                "sqlite.scan" => 3,
-                _ => 0,
-            }));
-            ("vx_sql", Ty::Result)
-        } else if let Some((mut symbol, params, out)) = spec {
+            match plan {
+                TextCall::Files(symbol) => (symbol, Ty::Result),
+                TextCall::Sql(mode) => {
+                    words.resize(6, Imm(0));
+                    words.push(Imm(mode));
+                    ("vx_sql", Ty::Result)
+                }
+            }
+        } else if let Some((mut symbol, params, out)) = signature(name) {
             if args.len() != params.len() {
                 return err(
                     p,

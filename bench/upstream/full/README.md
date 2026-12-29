@@ -4,12 +4,17 @@ These are the [Blood v0.0.24 sources](https://github.com/anomalyco/blood/tree/41
 
 ## Reproduce
 
-Use the [root toolchain](../../../README.md), Cargo, Apple Clang with C++20 and Homebrew zstd under `/opt/homebrew/opt/zstd`. For the optional Dragonbox formatter, install fmt 12 with Homebrew. The build looks under `/opt/homebrew/opt/fmt` and records which formatter it used. From the Vela root populate Cargo's cache once if needed, then run offline.
+For [native Linux x86-64](../../README.md#native-linux-x86-64), the Vela adapter uses the locked BLAKE3 crate's stock x86-64 dispatcher, system libzstd, OpenSSL SHA-256 and the C++20 standard formatter. The compiler lowers checked Vela IR through the host C compiler. Linux measurements belong in their own reports.
+
+On Apple Silicon use the [root toolchain](../../../README.md), Cargo, Apple Clang with C++20 and Homebrew zstd under `/opt/homebrew/opt/zstd`. For the optional Dragonbox formatter, install fmt 12 with Homebrew. The build looks under `/opt/homebrew/opt/fmt` and records which formatter it used. From the Vela root populate Cargo's cache once if needed, then run offline.
 
 ```sh
 cargo fetch --locked --manifest-path bench/upstream/full/rust/Cargo.toml
+python3 bench/upstream/full/run.py --check
 python3 bench/upstream/full/run.py --json .build/bvr41.json
 ```
+
+The check runs each Vela and Rust workload once without reading a clock. The original Blood worker always takes five samples, so the check discards its timings. To exercise only the Vela worker without timing, use `--check --vela-only`. The check lists all mismatches and fails if any answer differs.
 
 Use a new report path each time. The optional `--quick` flag runs a single order. A full run rotates all six language orders for every row. Each process runs one workload at its original size. The Blood command uses its original `--only` mode. Workers generate fixtures before starting their clocks, compute the answer five times, reject inconsistent answers and report their median elapsed nanoseconds. The runner compares every process checksum against [sums.tsv](sums.tsv), stops on any error and saves every process median. The summary uses the median of those six medians. Startup, compilation and input preparation are excluded.
 
@@ -17,7 +22,7 @@ The resulting wall times are descriptive. A lower median does not establish a st
 
 ## What the ports measure
 
-- [Vela](vela/main.vel) is compiled with the checked ARM64 back end. [Rust](rust/src/main.rs) uses Cargo release with native CPU features and pinned dependencies. Blood uses release optimization level 3 and BLOOD_CPU=native.
+- [Vela](vela/main.vel) uses the native backend for the selected platform. The ARM64 instruction choices described below apply to Apple Silicon. [Rust](rust/src/main.rs) uses Cargo release with native CPU features and pinned dependencies. Blood uses release optimization level 3 and BLOOD_CPU=native.
 - The [Vela timer](native/timer.c) calls a monotonic clock. The same source array and loop as the three-row suite drive unsigned formatting, vector sums and indexed writes. For the last row, the compiler proves the earlier stores are overwritten, so it only executes the final 4,096 of four million writes. Blood's checksum inspects two slots. Separate compiler tests check every slot.
 - [Collections](vela/vectors.vel) use the Vela array for fixed-size storage. [String-key dictionaries](vela/maps.vel) preserve insertion order and grow dynamically. The interner and string insert workloads reserve the input length. Interner IDs are positions in a dense entry array. A sole indexed key used immediately by another dictionary can share its immutable string and hash. A loop inserting key positions into a separate empty dictionary with enough reserved space can process the entire range in [one runtime call](../../../packages/vela/src/runtime/dict.c). Every destination still probes its own index. Aliases, invalid ranges, growth and existing entries use the checked path. The string insertion checksum unrolls byte iteration for keys of four to eight bytes and visits all other keys with an ordinary loop. Every eighth key is looked up in the destination. A second presence check disambiguates a stored zero from a missing key. The integer workloads use `wordMap` with reserved capacity and linear probing. A pure range sum checks every requested key, looking in the home bucket first when the numeric key is below capacity. Missing keys and collisions use the usual lookup rules. Blood and Rust use their own maps and growth policies. The [arena](vela/vectors.vel) is a contiguous store of four-word records. Consecutive records share an endpoint, so Vela reuses its mix but still stores and reads all four words. The digest delays the final XOR of each mix until the following field is available.
 - The `vec_push`, `vec_push_pop` and `bytes_push` ports use Vela [growable vectors](../../../docs/vectors.md). An isolated range of index appends reserves capacity once and writes each element. A pure wrapping sum of popped values checks the extent once and reads the requested suffix in forward order. Other loops retain scalar growth and underflow checks.

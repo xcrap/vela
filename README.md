@@ -1,6 +1,6 @@
 # Vela
 
-**Vela 0.8.0-dev** is a systems programming language for ARM64. It infers local types and checks ownership, bounds and fallible calls. The compiler emits assembly for Apple Silicon and has an experimental [Linux ARM64 backend](docs/linux.md).
+**Vela 0.8.0-dev** is a systems programming language for Apple Silicon and experimental [GNU/Linux ARM64 and x86-64](docs/linux.md) targets. It infers local types and checks ownership, bounds and fallible calls.
 
 [Language guide](#language-guide) · [Examples](examples/) · [Packages](packages/) · [Benchmarks](bench/results/v0.7-frontend/README.md) · [Roadmap](docs/roadmap.md) · [Bootstrap](docs/bootstrap.md) · [Count Vela source](tools/source_stats/guide.md)
 
@@ -8,7 +8,7 @@ This is the development branch. Try the [experimental WebAssembly library target
 
 ## Run a project
 
-On Apple Silicon, install Rust and the Xcode command line tools. On Linux ARM64, follow the [native setup](docs/linux.md). The launcher builds the compiler into `.build/` the first time you use it. A basic program needs no package registry. The HTTP transport ships as Vela source.
+On Apple Silicon, install Rust and the Xcode command line tools. On Linux, follow the [native setup](docs/linux.md). The launcher builds the compiler into `.build/` the first time you use it. A basic program needs no package registry. The HTTP transport ships as Vela source.
 
 ```sh
 git clone --branch dev/0.8 --recurse-submodules https://github.com/xcrap/vela.git
@@ -23,7 +23,7 @@ cd vela
 
 For an existing checkout, run `git submodule update --init --recursive`. The [workspace guide](docs/workspace.md) explains how to migrate local work and update one package at a time.
 
-Vela generates ARM64 assembly directly. The seed compiler uses Rust and an assembly scanner. Run `VELA_STAGE=2 ./vela run examples/islands/main.vel` to use the [rebuilt compiler](docs/bootstrap.md). The seed compiles 38 Vela modules for stage 1. Stage 1 rebuilds them for stage 2. They handle command options, parsing, parts of type and ownership checking, call and control flow planning, result propagation, optimization, register allocation and ARM64 emission. All three compilers must emit identical assembly for the modules and reference programs. The two rebuilt compilers still share a Rust host. After a successful bootstrap, `./vela rebuild` reuses that host to rebuild the Vela modules twice without calling `rustc`.
+Vela generates ARM64 assembly directly. On Linux x86-64 it lowers checked instructions to C and uses GCC to emit native assembly. The seed compiler uses Rust and an assembly scanner. Run `VELA_STAGE=2 ./vela run examples/islands/main.vel` to use the [rebuilt compiler](docs/bootstrap.md). The seed compiles 38 Vela modules for stage 1. Stage 1 rebuilds them for stage 2. They handle command options, parsing, parts of type and ownership checking, call and control flow planning, result propagation, optimization, register allocation and ARM64 emission. All three compilers must emit identical assembly for the modules and reference programs. The two rebuilt compilers still share a Rust host. After a successful bootstrap, `./vela rebuild` reuses that host to rebuild the Vela modules twice without calling `rustc`.
 
 [main.vel](examples/islands/main.vel) imports [places.vel](examples/islands/places.vel) from the same directory.
 
@@ -253,7 +253,7 @@ See the [client configuration and examples](tools/README.md) and [project intent
 
 ## Verification
 
-On macOS, the tests use Python 3, Rust and Apple Clang. HTTP interoperability tests use OpenSSL and curl with HTTP/2 and HTTP/3 support. Install llhttp to exercise the portable native Web server. The [benchmark guide](bench/README.md) lists the additional Blood, Rust, C and PHP requirements.
+For Linux x86-64 use the [three-language checks and comparisons](bench/README.md#native-linux-x86-64). On macOS, the tests use Python 3, Rust and Apple Clang. HTTP interoperability tests use OpenSSL and curl with HTTP/2 and HTTP/3 support. Install llhttp to exercise the portable native Web server. The [benchmark guide](bench/README.md) lists the additional Blood, Rust, C and PHP requirements.
 
 ```sh
 ./vela test
@@ -266,6 +266,6 @@ The [0.7 measurements](bench/results/v0.7-frontend/README.md) cover the 27-modul
 
 ## Implementation and limits
 
-The [seed compiler](packages/vela/src/main.rs) uses Rust, an [assembly scanner](packages/vela/src/scan.s) and a [direct ARM64 backend](packages/vela/src/arm.rs). The runtime combines [assembly](packages/vela/src/runtime.s) and [C](packages/vela/src/core.c). Collection element types are fixed. Scoped closures cannot escape their call. The event loop is cooperative, so a blocking callback delays other work. Foreign callers must supply valid pointers and lengths.
+The [seed compiler](packages/vela/src/main.rs) uses Rust, an [assembly scanner](packages/vela/src/scan.s) and backends for [ARM64](packages/vela/src/arm.rs) and [Linux x86-64](packages/vela/src/x86.rs). The runtime combines [assembly](packages/vela/src/runtime.s) and [C](packages/vela/src/core.c). Collection element types are fixed. Scoped closures cannot escape their call. The event loop is cooperative, so a blocking callback delays other work. Foreign callers must supply valid pointers and lengths.
 
 See [AGENTS.md](AGENTS.md) for the code map and verification rules.

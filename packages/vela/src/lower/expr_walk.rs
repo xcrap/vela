@@ -27,8 +27,8 @@ impl<'a> Sigs<'a> {
         names: &Names,
     ) -> Self {
         let enums = names.enums.iter().map(|(name, decl)| (name, decl.cases.len()));
-        // These built-ins use simple value signatures. Buffer loans, sockets
-        // and overloaded forms such as files still require host-side checks.
+        // These built-ins use fixed value signatures. Vela handles the
+        // variable arity of files and SQLite directly from the call tree.
         let values = [
             "home", "arg", "readFile", "readBlob", "writeFile", "writeBlob", "failure",
             "fail", "slice", "escapeHtml", "jsonQuote", "jsonUnquote", "jsonScan",

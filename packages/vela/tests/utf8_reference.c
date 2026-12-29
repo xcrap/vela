@@ -1,11 +1,10 @@
-// Standalone ARM64 differential check. See packages/vela/README.md.
+// Standalone differential check. See packages/vela/README.md.
 // Test both NUL policies against a scalar decoder sharing no lookup tables.
 #ifdef __linux__
 #define _GNU_SOURCE
 #else
 #define _DARWIN_C_SOURCE 1
 #endif
-#include <arm_neon.h>
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>

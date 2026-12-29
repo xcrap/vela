@@ -1,6 +1,6 @@
 // Vectorized UTF-8 validation using the lookup method of Keiser and
 // Lemire, "Validating UTF-8 In Less Than One Instruction Per Byte".
-#include <arm_neon.h>
+#include "simd.h"
 
 // Three four-bit table lookups classify every adjacent byte pair. A set
 // bit survives only if all three nibbles satisfy the corresponding rule.

@@ -1,5 +1,6 @@
 """Checked whole-file binary I/O in the ordinary and managed runtimes."""
 import json
+import platform
 from pathlib import Path
 import shutil
 import subprocess
@@ -95,7 +96,7 @@ fn copy(src: string, dst: string) -> Result {
     def test_managed_round_trip(self):
         self.round_trips(self.build(MANAGED))
 
-    @unittest.skipUnless(sys.platform == "linux" or shutil.which("ld.lld")
+    @unittest.skipUnless(platform.machine() == "aarch64" or shutil.which("ld.lld")
                          or Path("/opt/homebrew/opt/lld@22/bin/ld.lld").is_file(), "needs ld.lld")
     def test_static_round_trip(self):
         src = self.base / "copy.vel"
@@ -103,7 +104,8 @@ fn copy(src: string, dst: string) -> Result {
         exe = self.base / "copy"
         self.run_cmd(VELA, "build", src, "--target", TARGET, "-o", exe)
         self.assertIn(b"_vx_read_blob", exe.read_bytes())
-        if sys.platform == "linux":
+        self.assertEqual(exe.read_bytes()[18:20], b"\xb7\0")  # EM_AARCH64
+        if sys.platform == "linux" and platform.machine() == "aarch64":
             self.round_trips(exe)
 
     def test_fallible_results_and_text_boundary(self):

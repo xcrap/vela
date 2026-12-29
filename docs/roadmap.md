@@ -1,6 +1,6 @@
 # Vela 0.8 roadmap
 
-Vela targets Apple Silicon and, experimentally, GNU/Linux ARM64. Start with the [language guide](../README.md) and [Linux setup](linux.md). The following examples exercise the compiler and runtime directly.
+Vela targets Apple Silicon and, experimentally, GNU/Linux ARM64 and x86-64. Start with the [language guide](../README.md) and [Linux setup](linux.md). The following examples exercise the compiler and runtime directly.
 
 ```sh
 ./vela run examples/blobs.vel
@@ -40,7 +40,7 @@ The [HTTP package](https://github.com/xcrap/vela-http/blob/main/README.md) suppo
 
 1. **Compiler.** Extend the Vela checker to mutable calls, callbacks and statement bodies. Track ownership through control-flow joins. Move cleanup emission, specialized ARM64 instructions and the rest of the driver into Vela. Rebuild the compiler from a trusted binary without a cached Rust host, then compare diagnostics and generated instructions with the seed.
 2. **Applications.** Use the [CPU results](../bench/results/v0.6-bootstrap/README.md#application-and-web-comparisons) to distinguish startup, file I/O and network wakeups from actual processing. Keep a fresh connection per request for the [notebook comparison](https://github.com/xcrap/vela-web/blob/main/bench/README.md). Test connection reuse separately, with the same changes in all three languages.
-3. **Linux.** Port the remaining account and deployment adapters. Recheck failure isolation and timeouts on Linux, then measure that host separately from macOS. ARM64 is the supported instruction set.
+3. **Linux.** Port the remaining account and deployment adapters. Recheck failure isolation and timeouts on Linux, then measure that host separately from macOS. Keep hosted x86-64 and ARM64 results separate. The freestanding target requires ARM64.
 4. **Numerical code.** The ARM64 backend schedules independent floating-point operations using dependencies across loop iterations. Measure the [remaining gaps](../bench/results/v0.6-bootstrap/README.md#full-blood-suite) on more processors. Keep binary64 rounding, reduction order and zero checks intact.
 5. **Native dependencies.** Track library time separately from Vela buffer and checksum costs for compression and hashing. Check the [paired NEON provider](../bench/upstream/full/blake3.md) against stock C. Use the [BLAKE3 control](../bench/blake3-control/README.md) and [decoder checks](../bench/upstream/full/zstd.md) when comparing providers. Keep the full inputs and checksums for every pass of the 41 workloads.
 

@@ -249,9 +249,10 @@ NUM, FLOAT, BOOL, STR, VAR, ARRAY, CLOSURE, INDEX, LEN, FIELD, CALL, UNARY, BINA
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15)
 
 
+SQLITE = ("sqlite.exec", "sqlite.query", "sqlite.batch", "sqlite.scan")
 DIRECT = {"combine", "text1", "item1", "word1", "emitOne", "echoItem", "Item", "Other", "Details",
           "Outer", "Color", "Shade", "Tint", "success", "failure", "text", "contains",
-          "readBlob", "slice", "arg", "home", "fail"}
+          "readBlob", "slice", "arg", "home", "fail", "files", *SQLITE}
 
 
 class Node:
@@ -291,6 +292,7 @@ def name(text):
 
 
 def call(label, *args, mutable=False):
+    # One-based position of the argument marked mut, or zero for none.
     return Node(CALL, label, int(mutable), args)
 
 
@@ -369,7 +371,7 @@ class Writer:
             for i, arg in enumerate(node.children):
                 if i:
                     self.put(", ")
-                elif node.value:
+                if node.value == i + 1:
                     self.put("mut ")
                 self.node(arg)
             self.put(")")
@@ -399,7 +401,7 @@ class Writer:
         for node in nodes:
             if node.kind == CALL:
                 if node.value:
-                    marked.add(node.children[0])
+                    marked.add(node.children[node.value - 1])
                 for a, b in zip(node.children, node.children[1:]):
                     links[a] = ids[id(b)]
         out = [0] * 5
@@ -447,6 +449,8 @@ class Case:
         else:
             self.head = f"{HEAD}fn probe({PARAMS}) -> {want or context} {{\n{LOCALS}"
             self.tail = f"    }}}}}}\n    return {RETURNS[want or context]}\n}}\n"
+        if any(node.kind == CALL and node.text in SQLITE for node in root.every()):
+            self.head = "import sqlite\n" + self.head
         writer = Writer(self.head + ("    return " if want else "    y = "), rng)
         begin = len(writer.text)
         writer.node(root)
@@ -684,6 +688,27 @@ def constructors():
     yield Case(call("contains", name("missing"), name("missing"), mutable=True))
 
 
+def text_calls():
+    """Arity precedes every argument. Each marker precedes only its own value."""
+    for label in ("files", *SQLITE):
+        low, high = (1, 2) if label == "files" else (2, 6)
+        for count in range(high + 2):
+            args = [name("s")] * count
+            yield Case(call(label, *args))
+            if count > 0:
+                yield Case(call(label, *args[:-1], name("missing"), mutable=count))
+            if low <= count <= high:
+                yield Case(call(label, *args[:-1], name("u")))
+                yield Case(unary("?", call(label, *args)))
+                yield Case(call(label, *args), want="Result<u64>")
+        yield Case(call(label, name("u"), name("missing"), mutable=2))
+        yield Case(call(label, name("missing"), *([name("s")] * high)))
+        yield Case(call(label, name("s"), call("call", name("u"))))
+    yield Case(call("sqlite.scan", unary("?", call("files", call("home"))), TEXTS[2]), want="Result")
+    yield Case(unary("?", call("files", name("s"), name("s"))), context="u64")
+    yield Case(call("sqlite.other", name("missing")))
+
+
 def ordinary_calls():
     """Probe the real Vela walk, not just the host's fallback diagnostics."""
     first = call("combine", num("7"), name("item"), name("b"))
@@ -784,7 +809,7 @@ def accepted(folder, seed, cases):
     """
     groups = {}
     for case, expr, ty in cases:
-        groups.setdefault((case.context, case.want), []).append((case, expr, ty))
+        groups.setdefault((case.head, case.want), []).append((case, expr, ty))
     sink = lambda ty: "take" + re.sub(r"\W", "", ty)
     sinks = "".join(f"fn {sink(ty)}(value: {ty}) {{ }}\n" for ty in TYPES)
     programs = []
@@ -792,7 +817,7 @@ def accepted(folder, seed, cases):
         lines = [f"    if b {{ return {expr} }}\n" if case.want else
                  f"    y{i} = {expr}\n    {sink(ty)}(y{i})\n" for i, (case, expr, ty) in enumerate(rows)]
         case = rows[0][0]
-        programs.append(sinks + case.head + "".join(lines) + case.tail)
+        programs.append(case.head + "".join(lines) + case.tail + sinks)
     for program, error in zip(programs, diagnostics(folder, seed, programs)):
         if error:
             line = program.splitlines()[error[0] - 1]
@@ -833,7 +858,7 @@ def constants(folder, seed, cases):
 
 
 def check(folder, objects, seed):
-    cases = [*constructors(), *ordinary_calls(), *conversions(), *accesses(), *matrix(), *mixtures(4000)]
+    cases = [*constructors(), *ordinary_calls(), *text_calls(), *conversions(), *accesses(), *matrix(), *mixtures(4000)]
     typed, rejected, undecided = [], [], 0
     run = probe(folder, objects)
     # Qualified names interned by the module loader. A callback can hide
@@ -864,7 +889,7 @@ def check(folder, objects, seed):
             raise ValueError(f"expression diagnostics differ in {case.expr!r}: "
                              f"seed {expected!r}, stage {actual!r}")
         kinds.add((actual[2], re.sub(r"'.*?'|(expected|found|convert|to) \S+", "", actual[3])))
-    if len(kinds) != 37 + len(NUMERIC):
+    if len(kinds) != 40 + len(NUMERIC):
         raise ValueError(f"lost expression diagnostics: {sorted(kinds)}")
     fixed, dynamic = constants(folder, seed, typed)
     print(f"Expression types matched {len(typed):,} accepted and {len(rejected):,} rejected trees "

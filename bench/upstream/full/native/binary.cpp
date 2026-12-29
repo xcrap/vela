@@ -1,6 +1,10 @@
 #include "decimal.hpp"
 // External library bindings. No workload, size or checksum is built into a codec.
+#ifdef __APPLE__
 #include <CommonCrypto/CommonDigest.h>
+#else
+#include <openssl/sha.h>
+#endif
 #include <bit>
 #include <charconv>
 #include <cstdio>
@@ -14,7 +18,11 @@ extern "C" {
 void vx_ext_digest256(const uint8_t *src, size_t n, uint8_t *out, size_t cap, word sha) {
     if (cap < 32 || n > UINT32_MAX) abort();
     if (sha) {
+#ifdef __APPLE__
         CC_SHA256(src, (CC_LONG)n, out);
+#else
+        if (!SHA256(src, n, out)) abort();
+#endif
     } else {
         blake3_hasher h;
         blake3_hasher_init(&h);
