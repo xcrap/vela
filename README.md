@@ -1,10 +1,10 @@
 # Vela
 
-**Vela 0.8.0-rc.1** is a systems programming language for Apple Silicon and experimental [GNU/Linux ARM64 and x86-64](docs/linux.md) targets. It infers local types and checks ownership, bounds and fallible calls.
+**Vela 0.8.0-rc.2** is a systems programming language for Apple Silicon and experimental [GNU/Linux ARM64 and x86-64](docs/linux.md) targets. It infers local types and checks ownership, bounds and fallible calls.
 
 [Language guide](#language-guide) · [Examples](examples/) · [Packages](packages/) · [Benchmarks](bench/README.md#native-linux-x86-64) · [Roadmap](docs/roadmap.md) · [Bootstrap](docs/bootstrap.md) · [Count Vela source](tools/source_stats/guide.md)
 
-The `dev/0.8` branch contains the [0.8.0-rc.1 release candidate](docs/0.8-rc1.md). Try the [experimental WebAssembly library target](docs/wasm.md) or run a [typed background job](docs/typed-jobs.md). For the 0.7.0 release, use [main](https://github.com/xcrap/vela/tree/main).
+This checkout contains the next candidate. The published `dev/0.8` branch below contains [0.8.0-rc.1](docs/0.8-rc1.md). Try the [experimental WebAssembly library target](docs/wasm.md) or run a [typed background job](docs/typed-jobs.md). For the 0.7.0 release, use [main](https://github.com/xcrap/vela/tree/main).
 
 ## Run a project
 
