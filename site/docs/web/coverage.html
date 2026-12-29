@@ -142,8 +142,8 @@
 </tr>
 <tr>
 <td><a href="database.html">Database</a></td>
-<td>SQLite, PostgreSQL, MySQL and MariaDB, transaction callbacks, <a href="database.html#rank-stored-embeddings">vector ranking</a>, <a href="database.html#match-on-several-columns">compound joins</a>, <a href="database.html#update-from-another-table">joined updates</a>, JSON and date predicates, unions, group totals, scoped queries, relationship filters, polymorphic pivots, atomic upserts, keyset chunks, savepoints, schema plans, reversible migrations, seeds, typed records, cursors, bounded nested eager loading, relation projections, N+1 diagnostics, seeded data, relational factories, <a href="database.html#synchronize-models-after-commit">search after commit</a>, Meilisearch, <a href="database.html#turbopuffer-full-text-search">Turbopuffer</a>, <a href="database.html#algolia-and-typesense-indexes">Algolia and Typesense</a> and <a href="snapshots.html">SQLite recovery</a></td>
-<td>The builder accepts structured expressions. Joined updates require distinct tables, a filtered source and explicit target predicates. Relationships are limited to five levels. Automatic indexing uses an explicit outer transaction for one model. Bulk and async writes need manual sync. Search checks include a <a href="services.html#verify-local-providers">local Meilisearch service</a>.</td>
+<td>SQLite, PostgreSQL, MySQL and MariaDB, transaction callbacks, <a href="database.html#rank-stored-embeddings">vector ranking</a>, <a href="database.html#match-on-several-columns">compound joins</a>, <a href="database.html#update-from-another-table">joined updates</a>, JSON and date predicates, unions, group totals, scoped queries, relationship filters, polymorphic pivots, atomic upserts, keyset chunks, savepoints, schema plans, reversible migrations, seeds, typed records, cursors, bounded nested eager loading, relation projections, N+1 diagnostics, seeded data, relational factories, <a href="database.html#synchronize-models-after-commit">search after commit</a>, <a href="database.html#durable-search-outbox">durable search outbox</a>, Meilisearch, <a href="database.html#turbopuffer-full-text-search">Turbopuffer</a>, <a href="database.html#algolia-and-typesense-indexes">Algolia and Typesense</a> and <a href="snapshots.html">SQLite recovery</a></td>
+<td>The builder accepts structured expressions. Joined updates require distinct tables, a filtered source and explicit target predicates. Relationships are limited to five levels. Automatic indexing uses an explicit outer transaction for one model. Bulk and async writes need explicit sync. Durable delivery needs a recurring worker and a stable search scope. Search checks include a <a href="services.html#verify-local-providers">local Meilisearch service</a>.</td>
 </tr>
 <tr>
 <td><a href="development.html">Execution</a></td>
@@ -163,7 +163,7 @@
 <tr>
 <td><a href="services.html">Notifications and AI</a></td>
 <td>SMTP, Postmark, <a href="services.html#transactional-mail-providers">SES</a>, <a href="services.html#published-resend-templates">Resend templates</a>, <a href="services.html#slack-notifications">Slack bots and Block Kit</a>, <a href="services.html#slack-interactions">signed Slack actions</a>, <a href="services.html#full-mail-messages">multipart mail and attachments</a>, mail transport failover, <a href="services.html#multi-channel-notifications">multi-channel delivery</a>, Telnyx SMS, recipient-scoped inbox controls, native HTTP, <a href="services.html#text-providers-and-failover">eight text profiles</a> including xAI and Ollama, <a href="services.html#conversation-memory">conversation history</a>, prompt failover, <a href="services.html#classification-and-vector-search">classification and vector search</a>, <a href="services.html#images-speech-and-transcription">images, speech and transcription</a>, <a href="services.html#elevenlabs-speech-and-transcription">ElevenLabs</a> and <a href="services.html#agent-steps-and-delegation">agent delegation</a></td>
-<td>Slack callbacks take a single action and queue locally. Workspace OAuth and response URLs are outside the helper. Image generation uses OpenAI or <a href="services.html#generate-an-image-with-gemini">Gemini</a>. Vector ranking scans a bounded set. Provider accounts and external delivery need separate verification.</td>
+<td>Slack callbacks take a single action and queue on SQLite or Redis. SQS cannot enforce the full replay window. Workspace OAuth and response URLs are outside the helper. Image generation uses OpenAI or <a href="services.html#generate-an-image-with-gemini">Gemini</a>. Vector ranking scans a bounded set. Provider accounts and external delivery need separate verification.</td>
 </tr>
 <tr>
 <td><a href="testing.html">Testing</a> and <a href="utilities.html">utilities</a></td>
@@ -261,11 +261,11 @@
 </tr>
 <tr>
 <td><a href="https://github.com/xcrap/vela-web/blob/main/starter/ormsearch.vel">Search transactions</a></td>
-<td><a href="https://github.com/xcrap/vela-web/blob/main/test_orm_search.py">Post-commit projections, hidden rows, rollback and failed delivery</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/test_orm_search.py">Post-commit projections, hidden rows, rollback and failed delivery</a> and <a href="https://github.com/xcrap/vela-web/blob/main/test_orm_search_outbox.py">outbox recovery, debounce and task polling</a></td>
 </tr>
 <tr>
 <td><a href="https://github.com/xcrap/vela-web/blob/main/starter/slack.vel">Slack controls</a></td>
-<td><a href="https://github.com/xcrap/vela-web/blob/main/test_slack_actions.py">Raw signatures, replay suppression, local job handoff</a> and <a href="https://github.com/xcrap/vela-web/blob/main/test_slack_bot.py">Block Kit delivery</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/test_slack_actions.py">Raw signatures, replay suppression, SQLite and Redis jobs</a> and <a href="https://github.com/xcrap/vela-web/blob/main/test_slack_bot.py">Block Kit delivery</a></td>
 </tr>
 <tr>
 <td>Hosted APIs</td>
