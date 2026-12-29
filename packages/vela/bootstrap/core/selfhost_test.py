@@ -34,6 +34,10 @@ class Standalone(unittest.TestCase):
                 dest = root / file.relative_to(ROOT)
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(file, dest)
+        for file in (ROOT / "examples").rglob("*.vel"):
+            dest = root / file.relative_to(ROOT)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(file, dest)
         tools = root / "tools"
         # This is the complete allowlist. Deliberately omit the reference
         # driver, system assembler/linker, language runtimes and SDKs.
@@ -64,6 +68,8 @@ class Standalone(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0, args)
                 return result
 
+            self.assertIn(b"arm64 Linux", run("--version").stdout)
+            self.assertFalse(build.exists())
             # A corrupt initial binary must be rejected before execution.
             linker = seed / "vela-core-link"
             original = linker.read_bytes()
@@ -88,6 +94,26 @@ class Standalone(unittest.TestCase):
             self.assertFalse((build / "vela-linux").exists())
             run("bootstrap-core")
             self.assertEqual([path.read_bytes() for path in tools], first)
+
+            # No import selector or driver cache. Exercise ordinary
+            # commands, including programs with only sibling modules.
+            samples = root / "examples"
+            for source in sorted(samples.glob("*.vel")):
+                dest = output / ("example-" + source.stem)
+                run("build", source, "-o", dest)
+                audit(self, dest)
+            for name, expected in {
+                "hello.vel": "Hello, Vela!\n",
+                "closures.vel": "Pico updates\n42\nmissing route\n",
+                "enums.vel": "Pico ferry is boarding\n24\n2\n0\nunknown status 9\n",
+                "islands/main.vel": "Pico rises to 2351 m\nDistinct bytes: 14\n",
+                "async/main.vel": "served 2\nserved 1\n",
+            }.items():
+                with self.subTest(name=name):
+                    self.assertEqual(run("run", samples / name).stdout.decode(), expected)
+            self.assertIn(b"vc_main:", run("asm", samples / "hello.vel").stdout)
+            self.assertIn(b"OK", run("check", samples / "closures.vel").stdout)
+            self.assertFalse((build / "vela-linux").exists())
 
             main = root / "app.vel"
             (root / "helper.vel").write_text("fn score(x: u64) -> u64 { return x * 2 }")
@@ -130,6 +156,9 @@ class Standalone(unittest.TestCase):
                 "fn bad() -> Socket { a = net.socket()\nreturn a }\nfn main() {}",
                 "fn main() { data = heap(40)\nnet.close(mut data) }",
                 "fn bad(mut data: u8[]) {}\nfn main() { x = net.socket()\nnet.spawn(mut x, bad)? }",
+                "fn f(mut s: Socket, h: scoped fn(mut Socket)) { net.spawn(mut s, h)? }\nfn main() {}",
+                "fn main() { q = net.reactor()\nprint(q[0]) }",
+                "fn main() { q = array(32)\nprint(net.pending(q)) }",
             ):
                 with self.subTest(invalid=invalid):
                     main.write_text("import http\nimport net\n" + invalid)

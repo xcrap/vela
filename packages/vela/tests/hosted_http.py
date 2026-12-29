@@ -193,7 +193,8 @@ class HostedHTTP(unittest.TestCase):
         cls.source.write_text(SOURCE)
         # A source checkout may need a seed first. Test application builds
         # with all system C and Rust compiler drivers blocked on PATH.
-        subprocess.run([VELA, "--version"], check=True, capture_output=True)
+        subprocess.run([VELA, "--version"], check=True, capture_output=True,
+                       env=dict(os.environ, VELA_DRIVER="reference"))
         cls.env = dict(os.environ, PATH=str(cls.work) + os.pathsep + os.environ["PATH"])
         for tool in ("cc", "gcc", "clang", "zig", "rustc", "cargo", "aarch64-linux-gnu-gcc"):
             path = cls.work / tool
