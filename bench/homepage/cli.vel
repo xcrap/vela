@@ -50,22 +50,32 @@ fn countLines(data: u8[], needle: string) -> u64 {
     return hits
 }
 
+// Count intervening line breaks without storing an index of all lines.
+fn lineBreaks(data: u8[]) -> u64 {
+    total = 0
+    for byte in data {
+        if byte == '\n' { total = total + 1 }
+    }
+    return total
+}
+
 fn printLines(path: string, data: u8[], needle: string) -> Result {
     at = scan.find(data, 0, needle)
     if at == data.len { return success("") }
-    lengths = scan.lineLengths(data)
-    start = 0
-    line = 0
+    prefix = path + ":"
+    next = 0
+    line = 1
     while at < data.len {
-        while start + lengths[line] < at {
-            start = start + lengths[line] + 1
-            line = line + 1
-        }
-        stop = start + lengths[line]
-        print(path + ":" + text(line + 1) + ":" + scan.asText(view(data, start, stop - start))?)
-        start = stop + 1
+        // Each gap is visited once. No bytes after the last hit need counting.
+        line = line + lineBreaks(view(data, next, at - next))
+        start = at
+        while start > next && data[start - 1] != '\n' { start = start - 1 }
+        stop = scan.find(data, at + needle.len, "\n")
+        value = scan.asText(view(data, start, stop - start))?
+        print(prefix + text(line) + ":" + value)
+        next = stop + 1
         line = line + 1
-        at = scan.find(data, start, needle)
+        at = scan.find(data, next, needle)
     }
     return success("")
 }
