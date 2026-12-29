@@ -80,6 +80,36 @@ def plans(folder):
     ):
         test(34, yes, tag, ord(ty), True, byte)
         test(34, no, tag, ord(ty), False, byte)
+    update = getattr(stage, "vx_user.vela_vector_update" if linux else "vela_vector_update")
+    update.argtypes = decide.argtypes + [word]
+    update.restype = word
+
+    def mutation(op, want, tag, ty, count=1, writable=True, byte=False, marker=True, second=False):
+        nonlocal cases
+        place = ord(tag) | writable << 8 | byte << 9
+        scope = (word * 7)(1, 2, name, ord(ty), 0, link, place)
+        tree = (word * 15)(0,0,0,0,0, 5 | marker << 24,0,name,0,2, 1 | second << 24,0,0,0,0)
+        got = update(tree, len(tree), b"x", 1, b"x", 1, scope, len(scope), 1, count, ord(op))
+        if got != ord(want):
+            raise ValueError(f"{op} update plan {got} instead of {want} for {place=} {ty=}")
+        cases += 1
+
+    for tag, ty, byte, action in (
+        ("V", "a", False, "w"), ("V", "a", True, "b"), ("S", "t", False, "s"),
+        ("B", "a", False, "w"), ("B", "a", True, "b"), ("B", "g", False, "F"),
+    ):
+        mutation("s", action, tag, ty, byte=byte)
+        mutation("s", "R", tag, ty, byte=byte, writable=False)
+        if tag != "B":
+            mutation("c", "C" if tag == "S" else "Z", tag, ty, byte=byte)
+            mutation("p", action.upper(), tag, ty, 2, byte=byte)
+    mutation("p", "M", "V", "a", marker=False)
+    mutation("p", "A", "V", "a", 2, second=True)
+    mutation("c", "T", "B", "a", 2)
+    mutation("s", "A", "?", "m", 2)
+    mutation("p", "?", "?", "l")
+    mutation("c", "R", "V", "a", 2, writable=False)
+
     # Use real node layouts, including a decoded qualified name on the
     # side and an occupied destination x. Node y is the fresh alternative.
     create = getattr(stage, "vx_user.vela_construct" if linux else "vela_construct")
@@ -200,6 +230,16 @@ BODIES = {
     "rows": ("r = vectors(2); q = byteVectors(0)", None),
     "rows_rebind": ("a = 1; a = vectors()", "buffer_rebind"),
     "rows_mut": ("a = 1; b = byteVectors(mut a)", "arity"),
+    "push_missing": ("push(mut missing)", "unknown_name"),
+    "push_argument": ("a = vector(); push(mut a, mut missing)", "arity"),
+    "push_range": ("a = byteVector(); push(mut a, 256)", "invalid_constant"),
+    "push_moved": ("a = vector(); b = move a; push(mut a)", "use_after_move"),
+    "clear_borrow": ("a = vector(); for mut x in a { clear(mut a) }", "borrow_conflict"),
+    "clear_marker": ("a = vector(); clear(a)", "borrow_mode"),
+    "clear_type": ("a = [1]; clear(mut a, 0)", "type_mismatch"),
+    "sort_float": ("a = floats(2); sort(mut a)", "type_mismatch"),
+    "sort_arity": ("sort(mut missing, 1)", "arity"),
+    "sort_marker": ("sort(missing, 1)", "borrow_mode"),
     "vector_clone": ('a = stringVector(); push(mut a, "x"); b = stringVector(a); print(b[0])', None),
     "vector_arity": ("a = vector(1,2)", "arity"),
     "vector_mut": ("a = 1; b = byteVector(mut a)", "arity"),
@@ -235,6 +275,29 @@ CASES = {
     "net": ("import net\nfn main() { a = net.socket()\nb = net.reactor() }", None),
     "net_arity": ("import net\nfn main() { a = 1\na = net.socket(1) }", "arity"),
     "net_rebind": ("import net\nfn main() { a = 1\na = net.reactor() }", "buffer_rebind"),
+    "sort_readonly": ("fn f(a: f64[]) { sort(mut a) }\nfn main() {}", "read_only"),
+    "updates": ("""
+fn main() {
+    a = stringVector()
+    push(mut a, "z" + text(1))
+    push(mut a, "a")
+    sort(mut a)
+    first = a[0]
+    clear(mut a)
+    print(first)
+    b = byteVector()
+    push(mut b, "zy")
+    push(mut b, 97)
+    sort(mut b)
+    print(b[0])
+    clear(mut b)
+    print(b.len)
+    c = array(2)
+    c[0] = 9
+    sort(mut c)
+    print(c[1])
+}
+""", None),
     "stores": (STORES, None),
     "return_order": ("fn main() { return missing }", "unknown_name"),
     "return_void": ("fn main() { return }", None),
@@ -292,4 +355,6 @@ def check(folder, seed, rebuilt):
         raise ValueError("wrong values after indexed writes and moves")
     if subprocess.check_output([driver, "run", folder / "flow_return_record.vel"]) != b"name3\n3\n":
         raise ValueError("returned fields did not survive cleanup")
+    if subprocess.check_output([driver, "run", folder / "flow_updates.vel"]) != b"a\n97\n0\n9\n":
+        raise ValueError("wrong values after vector updates and sorting")
     print(f"Flow matched {count} statement plans and {len(CASES)} programs including indexed writes and moves")

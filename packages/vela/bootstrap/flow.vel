@@ -79,6 +79,40 @@ fn vela_statement(
     return ~0
 }
 
+// The common collection entry point has already required a named receiver.
+// Sort checks arity before lookup. Push and clear report a bad receiver
+// first. A '?' leaves the binding diagnostic to the host's ordinary lookup.
+fn vela_vector_update(
+    nodes: u64[], receiver: u8[], names: u8[], scope: u64[], first: u64, count: u64, op: u64
+) -> u64 {
+    arg = first * 5
+    if nodes[arg] & tree.mutMarker() == 0 { return 'M' }
+    if op == 's' && count != 1 { return 'A' }
+    at = exprtypes.exprLookup(receiver, receiver.len << 32, names, scope)
+    if at == 0 { return '?' }
+    place = scope[at + 4]
+    kind = place & 255
+    if kind == '?' { return '?' }
+    vectorKind = kind == 'V' || kind == 'S'
+    if !vectorKind && !(op == 's' && kind == 'B') { return 'T' }
+    if place & 256 == 0 { return 'R' }
+    if op == 's' {
+        if scope[at + 1] == 'g' { return 'F' }
+        if kind == 'S' { return 's' }
+        if place & 512 != 0 { return 'b' }
+        return 'w'
+    }
+    if op == 'c' {
+        if count != 1 { return 'A' }
+        if kind == 'S' { return 'C' }
+        return 'Z'
+    }
+    if count != 2 || nodes[nodes[arg + 4] * 5] & tree.mutMarker() != 0 { return 'A' }
+    if kind == 'S' { return 'S' }
+    if place & 512 != 0 { return 'B' }
+    return 'W'
+}
+
 // 'E': expression statement. a is 0 buffer call, 1 call, 2 unary ?,
 //      3 other; b is 1 when a call yields a Result. Result: b r c q u.
 fn vela_flow(mode: u64, a: u64, b: u64) -> u64 {
