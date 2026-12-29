@@ -1,4 +1,4 @@
-"""Recoverable text I/O and the length-prefixed hosted path adapters."""
+"""Recoverable file I/O and the length-prefixed hosted path adapters."""
 import os
 import subprocess
 import unittest
@@ -72,6 +72,34 @@ vc_main:
         for data in (b"prefix\x00tail", b"\xc0\x80", b"\xed\xa0\x80", b"\xf4\x90\x80\x80", b"\xe2"):
             path.write_bytes(data)
             self.assertEqual(self.invoke(self.exe, path.name), b"\nexpected NUL-free UTF-8 text\n")
+
+    def test_blob_ownership_and_bounds(self):
+        source = self.work / "binary"
+        second = self.work / "second"
+        second.write_bytes(b"x" * 2048)
+        name = self.assemble("blob", f"""
+.text
+vc_main:
+    stp x29, x30, [sp, #-16]!
+    {call("arg", 1)}
+    bl vc_read_blob
+    mov x19, x0
+    {call("arg", 2)}
+    bl vc_read_file
+    ldr x0, [x19]
+    bl vc_print
+    mov x0, x19
+    bl vc_result_error
+    bl vc_print
+    ldp x29, x30, [sp], #16
+    ret
+""")
+        for data in (b"", bytes(range(256)) * 4096):
+            source.write_bytes(data)
+            self.assertEqual(self.invoke(name, source.name, second.name), data + b"\n\n")
+        source.write_bytes(b"\x00" * ((1 << 20) + 1))
+        self.assertEqual(self.invoke(name, source.name, second.name), b"\nbinary: File too large\n")
+        self.assertEqual(self.invoke(name, "absent", second.name), b"\nabsent: No such file or directory\n")
 
     def test_fifo_rendezvous(self):
         os.mkfifo(self.work / "gate", 0o600)

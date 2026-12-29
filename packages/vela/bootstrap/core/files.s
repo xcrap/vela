@@ -1,12 +1,21 @@
-// Recoverable text I/O for hosted programs. Keep the bootstrap compiler's
+// Recoverable file I/O for hosted programs. Keep the bootstrap compiler's
 // fail-fast vc_input and the linker's exclusive vc_write_blob independent.
 .text
+vc_read_blob:
+    mov x2, #1
+    b .Fread_start
 vc_read_file:
+    mov x2, #0
+.Fread_start:
     mov x1, #0
+    b .Fstart
 vc_write_file:
+    mov x2, #0
+.Fstart:
     stp x19, x20, [sp, #-64]!
     stp x21, x22, [sp, #16]
     stp x23, x30, [sp, #32]
+    str x2, [sp, #48]
     mov x19, x0
     mov x21, x1                    // zero for reads, borrowed contents for writes
     // Reject embedded NULs before making a terminated copy of the path.
@@ -65,12 +74,20 @@ vc_write_file:
     mov x0, x20
     bl vc_osClose
     cbnz x0, .Ferror
+    ldr x9, [sp, #48]
+    cbnz x9, .Fblob
     // A temporary read-only view lets vc_as_text validate and copy exactly
     // once. No returned value aliases the reusable input buffer.
     stp x22, x21, [sp, #48]
     add x0, sp, #56
     orr x0, x0, #0x8000000000000000
     bl vc_as_text
+    b .Freturn
+.Fblob:
+    mov x1, x21
+    mov x2, x22
+    bl .Kstring
+    bl vc_success
     b .Freturn
 
 // writeFile can rendezvous with a reader on a named pipe. Keep the
