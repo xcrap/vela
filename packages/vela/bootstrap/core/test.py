@@ -10,6 +10,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[4]
 HERE = Path(__file__).resolve().parent
+FRONT = [HERE.parent / (module + ".vel") for module in
+         "scanner declarations types syntax literals tree position".split()]
 
 
 class Core(unittest.TestCase):
@@ -36,10 +38,10 @@ class Core(unittest.TestCase):
         self.assertEqual(proc.returncode, status, proc.stderr)
         return proc.stdout
 
-    def compile(self, compiler, source, tag):
+    def compile(self, compiler, source, tag, *modules):
         output = self.work / tag
         asm = output.with_suffix(".s")
-        asm.write_bytes(self.invoke(compiler, source))
+        asm.write_bytes(self.invoke(compiler, source, *modules))
         self.invoke(self.link, asm, "-o", output, "--kernel", HERE / "kernel.s")
         output.chmod(0o700)
         data = output.read_bytes()
@@ -53,7 +55,7 @@ class Core(unittest.TestCase):
     def test_self_reproduction(self):
         compiler = self.core
         for n in range(3):
-            compiler = self.compile(compiler, HERE / "compiler.vel", "generation" + str(n))
+            compiler = self.compile(compiler, HERE / "compiler.vel", "generation" + str(n), *FRONT)
             self.assertEqual(compiler.read_bytes(), self.core.read_bytes())
 
     def test_changed_program(self):
@@ -82,6 +84,81 @@ fn main() {
 ''')
         app = self.compile(self.core, program, "demo")
         self.assertEqual(self.invoke(app), "São // 55\n0\n0\n".encode())
+
+    def test_all_bootstrap_modules(self):
+        modules = sorted(HERE.parent.glob("*.vel"))
+        self.assertEqual(len(modules), 38)
+        self.assertEqual(self.invoke(self.core, "--syntax", *modules), b"Parsed 38 files\n")
+        source = self.work / "combined.vel"
+        source.write_text("".join(f"import {m.stem}\n" for m in modules) + """
+fn main() {
+    print(integers.vela_fold_integer(0, 3, 5))
+    print(typecheck.vela_result_kind('I'))
+}
+""")
+        app = self.compile(self.core, source, "combined", *modules)
+        self.assertEqual(self.invoke(app), b"8\n2\n")
+
+    def test_modules_and_scopes(self):
+        source = self.work / "main.vel"
+        a = self.work / "a.vel"
+        b = self.work / "b.vel"
+        # Independent declarations with matching names. Resolve imports
+        # through a dependency supplied after its consumer.
+        a.write_text("""
+import b
+struct Pair { n: u64, m: u64 }
+fn calc(x: u64) -> Pair { return Pair(x, b.calc(x)) }
+""")
+        b.write_text("fn calc(x: u64) -> u64 { return x * 2 }\n")
+        source.write_text("""
+import a
+fn inner(mut d: u8[]) -> u64 {
+    d[0] = 9
+    return d[0]
+}
+fn outer(mut d: u8[], x: u64) { d[0] = d[0] + x }
+fn main() {
+    p = a.calc(21)
+    q = p
+    p.m = p.m + p.n
+    print(p.m)
+    print(q.m)
+    d = bytes(1)
+    outer(mut d, inner(mut d))
+    outer(mut d, d[0])
+    print(d[0])
+    for i in 0..4 {
+        if i == 2 { continue }
+        while true {
+            print(i)
+            break
+        }
+    }
+}
+""")
+        app = self.compile(self.core, source, "scope", a, b)
+        self.assertEqual(self.invoke(app), b"63\n42\n36\n0\n1\n3\n")
+        for code, modules in (
+            ("import missing\nfn main() {}", []),
+            ("import a\nfn main() {}", [a]),
+            ("import a\nfn main() { print(b.calc(2)) }", [a, b]),
+            ("import b\nfn main() { print(b.absent()) }", [b]),
+            ("import b\nfn main() {}", [b, b]),
+            ("import b\nimport b\nfn main() {}", [b]),
+            ("fn main() {}", [b]),
+            ("fn main() { break }", []),
+            ("fn main() { continue }", []),
+            ("fn main() { x = array(1)\nfor i in x { x[0] = i } }", []),
+        ):
+            with self.subTest(code=code):
+                source.write_text(code)
+                self.invoke(self.core, source, *modules, status=1)
+        source.write_text("import a\nfn main() {}\n")
+        b.write_text("import a\nfn calc(x: u64) -> u64 { return x }\n")
+        self.invoke(self.core, source, a, b, status=1)
+        source.write_text("fn main() { print(1 }\n")
+        self.invoke(self.core, "--syntax", source, status=1)
 
     def test_integer_folding(self):
         # Compile the production module intact. Use integer arithmetic for the
@@ -182,7 +259,6 @@ fn main() {
             "fn bad(a: u8[]) { a[0] = 7 }\nfn main() {}",
             "fn bad(mut a: u8[], b: u8[]) {}\nfn main() { x = heap(1)\nbad(mut x, x) }",
             "fn bad(a: u8[], mut b: u8[]) {}\nfn main() { x = heap(1)\nbad(x, mut x) }",
-            "fn bad(mut a: u8[], n: u64) {}\nfn main() { x = heap(1)\nbad(mut x, x[0]) }",
             "struct A { n: u64 n: u64 }\nfn main() {}",
             "struct A { n: u8[] }\nfn main() {}",
             "struct A { n: u64 }\nfn main() { a = A(false) }",

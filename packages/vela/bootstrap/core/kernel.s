@@ -2,7 +2,7 @@
 // String lengths count bytes and array lengths count unsigned 64-bit words.
 .bss
 .p2align 3
-.Kpath:
+.Kargs:
     .skip 8
 .Kused:
     .skip 8
@@ -33,13 +33,9 @@
 .text
 .globl _start
 _start:
-    ldr x9, [sp]
-    cmp x9, #2
-    b.lo .Kbegin
-    ldr x10, [sp, #16]
-    adrp x9, .Kpath
-    str x10, [x9, :lo12:.Kpath]
-.Kbegin:
+    mov x10, sp
+    adrp x9, .Kargs
+    str x10, [x9, :lo12:.Kargs]
     bl vc_main
     mov x0, #0
 .Kexit:
@@ -228,12 +224,41 @@ vc_fail:
     b.eq .Kwritten
     b vc_trap
 
+// Keep the kernel argv block read-only. Copy each argument to the
+// arena with the same UTF-8 validation used by readFile.
+vc_arg:
+    adrp x9, .Kargs
+    ldr x9, [x9, :lo12:.Kargs]
+    ldr x11, [x9]
+    cmp x0, x11
+    b.hs .Kno_arg
+    add x9, x9, x0, lsl #3
+    ldr x10, [x9, #8]
+    mov x1, x10
+    mov x11, #0
+.Karg_length:
+    ldrb w9, [x10, x11]
+    cbz w9, .Karg_end
+    add x11, x11, #1
+    b .Karg_length
+.Karg_end:
+    mov x2, x11
+    b .Kvalidate
+.Kno_arg:
+    mov x2, #0
+    b .Kstring
+
+// Paths can be literals without trailing zeroes. Make an owned copy
+// with room for a NUL before handing the name to the kernel.
+vc_input:
+    stp x29, x30, [sp, #-16]!
+    mov x1, x0
+    ldur x2, [x1, #-8]
+    bl .Kstring
+    mov x1, x0
+    ldp x29, x30, [sp], #16
 // Reserve an extra probe byte so a file exactly at the limit succeeds
 // and a longer file fails even on short reads and non-seekable inputs.
-vc_input:
-    adrp x9, .Kpath
-    ldr x1, [x9, :lo12:.Kpath]
-    cbz x1, .Kinput_error
 .Kopen:
     mov x0, #-100
     mov x2, #524288

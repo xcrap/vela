@@ -29,4 +29,5 @@ sh "$bootstrap/core/build.sh" seed
 sh "$bootstrap/core/build.sh" rebuild
 python3 -B "$bootstrap/core/test.py"
 VELA_COMPARE_SEED="$root/.build/vela-linux" python3 -B "$bootstrap/core/modules_test.py"
+VELA_COMPARE_SEED="$root/.build/vela-linux" python3 -B "$bootstrap/core/project_test.py"
 echo "Linux ARM64 bootstrap checks passed"

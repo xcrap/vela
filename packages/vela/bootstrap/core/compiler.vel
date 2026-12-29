@@ -2,16 +2,21 @@
 // accept its own source. It emits only the Linux AArch64 assembly subset
 // understood by vela-link. No foreign calls or user-supplied assembly.
 //
+import scanner
+import declarations
+import syntax
+import position
+
 // State: cursor, token end, label counter, local count, function count,
 // result type, parameter count and block depth. The locals at 16 take
-// three words each, signatures at 512 take twelve. Kind 1 is u64, 2 is
+// three words each, signatures at 512 take sixteen. Kind 1 is u64, 2 is
 // string, 3 is bool, 4 is u64[], 5 is the result of a byte slice,
 // 6 marks a read-only word array parameter, 7 is i64, 8 and 9 are
 // writable and read-only byte buffers. Record kinds are offsets into
-// the record table at 3584. Slots from 4096 track active buffer loans.
-// The 128 loop index flags start at 4224, iteration counts at 4352.
+// the record table at 8192. Slots from 10049 track buffer arguments.
+// The 128 loop index flags start at 9344, iteration counts at 9472.
 // Slots 12 and 13 are the innermost loop's break and continue labels.
-// Kind 10 holds an f64 bit pattern for conversion operations only.
+// Kind 10 holds an f64 bit pattern for arithmetic and conversion.
 fn reject(p: u64[], why: string) {
     fail("bootstrap byte " + text(p[0]) + " " + why)
 }
@@ -66,16 +71,17 @@ fn tokenEnd(s: string, a: u64) -> u64 {
 
 fn advance(s: string, mut p: u64[]) {
     i = p[1]
-    while i < s.len {
+    stop = p[p[14] + 2]
+    while i < stop {
         if s[i] > 32 {
-            if s[i] != 47 || i + 1 == s.len || s[i + 1] != 47 {
+            if s[i] != 47 || i + 1 == stop || s[i + 1] != 47 {
                 p[0] = i
                 p[1] = tokenEnd(s, i)
                 return
             }
-            while i < s.len && s[i] != 10 { i = i + 1 }
+            while i < stop && s[i] != 10 { i = i + 1 }
         }
-        if i < s.len { i = i + 1 }
+        if i < stop { i = i + 1 }
     }
     p[0] = i
     p[1] = i
@@ -94,7 +100,7 @@ fn need(s: string, mut p: u64[], expected: string) {
 }
 
 fn name(s: string, mut p: u64[]) -> string {
-    if p[0] >= s.len || !letter(s[p[0]]) { reject(p, "expected identifier") }
+    if p[0] >= p[p[14] + 2] || !letter(s[p[0]]) { reject(p, "expected identifier") }
     value = word(s, p)
     advance(s, mut p)
     return value
@@ -115,17 +121,22 @@ fn kind(s: string, mut p: u64[]) -> u64 {
         need(s, mut p, "]")
         return 8
     }
-    record = find(s, p, word(s, p), 3584, p[11], 16)
-    if record != 0 {
-        advance(s, mut p)
-        return record
+    if take(s, mut p, "u64") {
+        if take(s, mut p, "[") {
+            need(s, mut p, "]")
+            return 4
+        }
+        return 1
     }
-    need(s, mut p, "u64")
-    if take(s, mut p, "[") {
-        need(s, mut p, "]")
-        return 4
+    owner = p[14]
+    key = name(s, mut p)
+    if take(s, mut p, ".") {
+        owner = imported(s, p, key)
+        key = name(s, mut p)
     }
-    return 1
+    record = member(s, p, owner, key, true)
+    if record == 0 { reject(p, "unknown type " + key) }
+    return record
 }
 
 fn verify(p: u64[], actual: u64, expected: u64) {
@@ -141,6 +152,41 @@ fn find(s: string, p: u64[], key: string, base: u64, count: u64, width: u64) -> 
         i = i + 1
     }
     return 0
+}
+
+// Each supplied module occupies eight words starting at 9600. Its
+// imports are a bit set. Only direct dependencies are visible. Signature
+// slot 15 and the record owners at 9984 distinguish equal local names.
+fn member(s: string, p: u64[], owner: u64, key: string, record: bool) -> u64 {
+    i = 0
+    count = p[4]
+    if record { count = p[11] }
+    while i < count {
+        at = 512 + 16 * i
+        module = p[at + 15]
+        if record {
+            at = 8192 + 16 * i
+            module = p[9984 + i]
+        }
+        if module == owner {
+            start = p[at]
+            if piece(s, start, tokenEnd(s, start)) == key { return at }
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+fn imported(s: string, p: u64[], key: string) -> u64 {
+    owner = find(s, p, key, 9600, p[15], 8)
+    if owner == 0 || (p[p[14] + 3] & (1 << ((owner - 9600) / 8))) == 0 {
+        reject(p, "module not imported " + key)
+    }
+    return owner
+}
+
+fn symbol(owner: u64, key: string) -> string {
+    return "user_" + text(owner) + "_" + key
 }
 
 fn local(s: string, p: u64[], key: string) -> u64 {
@@ -245,17 +291,20 @@ fn stringLiteral(value: string, symbol: string) {
 }
 
 fn builtin(s: string, mut p: u64[], callee: string) -> u64 {
+    t = expr(s, mut p, 1)
     if callee == "readFile" {
-        need(s, mut p, "arg")
-        need(s, mut p, "(")
-        need(s, mut p, "1")
-        need(s, mut p, ")")
+        verify(p, t, 2)
         need(s, mut p, ")")
         need(s, mut p, "?")
         print("bl vc_input")
         return 2
     }
-    t = expr(s, mut p, 1)
+    if callee == "arg" {
+        verify(p, t, 1)
+        need(s, mut p, ")")
+        print("bl vc_arg")
+        return 2
+    }
     if callee == "slice" {
         verify(p, t, 2)
         save()
@@ -353,12 +402,14 @@ fn isArray(t: u64) -> bool { return t == 4 || t == 8 }
 fn writable(p: u64[], at: u64) -> bool {
     if at == 0 || !isArray(p[at + 1]) { return false }
     slot = p[at + 2] / 8
-    return p[4352 + slot] == 0 && (slot >= p[6] || (p[9] & (1 << slot)) != 0)
+    return p[9472 + slot] == 0 && (slot >= p[6] || (p[9] & (1 << slot)) != 0)
 }
 
-// Array arguments must name their owner. Keep its slot borrowed across
-// later argument evaluations, including calls nested in those expressions.
-fn borrow(s: string, mut p: u64[], param: u64) {
+// Each argument expression completes before the call lends its buffers.
+// Nested calls therefore use separate argument lists. At the same level
+// no two arguments may name one buffer if either needs exclusive access.
+fn borrow(s: string, mut p: u64[], base: u64, n: u64) {
+    param = p[base + 3 + n]
     if isArray(param) { need(s, mut p, "mut") }
     key = name(s, mut p)
     at = local(s, p, key)
@@ -366,28 +417,33 @@ fn borrow(s: string, mut p: u64[], param: u64) {
     if param == 6 { verify(p, p[at + 1], 4) }
     else if param == 9 { verify(p, p[at + 1], 8) }
     else { verify(p, p[at + 1], param) }
-    slot = 4096 + p[at + 2] / 8
-    if p[slot] >= 256 || (isArray(param) && p[slot] != 0) { reject(p, "array already borrowed") }
-    if p[slot] == 0 {
-        p[slot] = p[8] + 1
-        if isArray(param) { p[slot] = p[slot] + 256 }
+    slot = 10049 + 12 * p[8]
+    for i in 0..n {
+        if p[slot + i] == at && (isArray(param) || isArray(p[base + 3 + i])) {
+            reject(p, "array already borrowed")
+        }
     }
+    p[slot + n] = at
     load(p, at)
 }
 
-fn call(s: string, mut p: u64[], callee: string) -> u64 {
-    record = find(s, p, callee, 3584, p[11], 16)
+fn call(s: string, mut p: u64[], owner: u64, callee: string) -> u64 {
+    record = member(s, p, owner, callee, true)
     if record != 0 { return construct(s, mut p, record) }
-    base = find(s, p, callee, 512, p[4], 12)
-    if base == 0 { return builtin(s, mut p, callee) }
+    base = member(s, p, owner, callee, false)
+    if base == 0 {
+        if owner != p[14] { reject(p, "unknown module function " + callee) }
+        return builtin(s, mut p, callee)
+    }
     if callee == "main" { reject(p, "cannot call main") }
     n = 0
     while n < p[base + 1] {
         if n != 0 { need(s, mut p, ",") }
         param = p[base + 3 + n]
         if isArray(param) || param == 6 || param == 9 {
-            borrow(s, mut p, param)
+            borrow(s, mut p, base, n)
         } else {
+            p[10049 + 12 * p[8] + n] = 0
             t = expr(s, mut p, 1)
             verify(p, t, param)
         }
@@ -399,12 +455,7 @@ fn call(s: string, mut p: u64[], callee: string) -> u64 {
         n = n - 1
         restore(n)
     }
-    i = 0
-    while i < p[3] {
-        if (p[4096 + i] & 255) == p[8] + 1 { p[4096 + i] = 0 }
-        i = i + 1
-    }
-    print("bl user_" + callee)
+    print("bl " + symbol(owner, callee))
     return p[base + 2]
 }
 
@@ -461,11 +512,17 @@ fn atom(s: string, mut p: u64[]) -> u64 {
         print("mov x0, #0")
         return 3
     }
-    if take(s, mut p, "(") { return call(s, mut p, key) }
+    owner = p[14]
+    if take(s, mut p, "(") { return call(s, mut p, owner, key) }
     at = local(s, p, key)
+    if at == 0 && take(s, mut p, ".") {
+        dependency = imported(s, p, key)
+        callee = name(s, mut p)
+        need(s, mut p, "(")
+        return call(s, mut p, dependency, callee)
+    }
     if at == 0 { reject(p, "unknown variable " + key) }
     t = p[at + 1]
-    if p[4096 + p[at + 2] / 8] >= 256 { reject(p, "array already borrowed") }
     if take(s, mut p, "[") {
         index(s, mut p, at)
         if t == 4 { print("ldr x0, [x0]") }
@@ -478,7 +535,7 @@ fn atom(s: string, mut p: u64[]) -> u64 {
             need(s, mut p, "value")
             return 2
         }
-        if t >= 3584 {
+        if t >= 8192 {
             keyName = name(s, mut p)
             field = find(s, p, keyName, t + 2, p[t + 1], 2)
             if field == 0 { reject(p, "unknown field") }
@@ -507,7 +564,35 @@ fn prec(op: string) -> u64 {
     return 0
 }
 
+fn floating(p: u64[], op: string) -> u64 {
+    print("fmov d0, x0")
+    print("fmov d1, x1")
+    if prec(op) <= 4 {
+        // Unordered operands only satisfy !=. Unsigned lower or same
+        // and signed greater or equal both exclude the unordered flags.
+        print("fcmp d0, d1")
+        if op == "==" { print("cset x0, eq") }
+        if op == "!=" { print("cset x0, ne") }
+        if op == "<" { print("cset x0, lo") }
+        if op == "<=" { print("cset x0, ls") }
+        if op == ">" { print("cset x0, gt") }
+        if op == ">=" { print("cset x0, ge") }
+        return 3
+    }
+    if op == "+" { print("fadd d0, d0, d1") }
+    else if op == "-" { print("fsub d0, d0, d1") }
+    else if op == "*" { print("fmul d0, d0, d1") }
+    else if op == "/" {
+        print("lsl x2, x1, #1")
+        print("cbz x2, vc_trap")
+        print("fdiv d0, d0, d1")
+    } else { reject(p, "invalid floating point operator") }
+    print("fmov x0, d0")
+    return 10
+}
+
 fn binary(p: u64[], t: u64, op: string) -> u64 {
+    if t == 10 { return floating(p, op) }
     if op == "==" || op == "!=" {
         if t == 2 { print("bl vc_equal") }
         else {
@@ -625,11 +710,50 @@ fn flow(s: string, mut p: u64[], loop: bool) {
     p[10] = p[10] - 1
 }
 
+// Assignment to a field replaces the complete value. A prior copy
+// pointing to the same arena allocation must keep its original fields.
+fn replaceField(s: string, mut p: u64[], binding: u64) {
+    t = p[binding + 1]
+    if t < 8192 || p[binding + 2] / 8 < p[6] { reject(p, "expected local record") }
+    key = name(s, mut p)
+    at = find(s, p, key, t + 2, p[t + 1], 2)
+    if at == 0 { reject(p, "unknown field") }
+    need(s, mut p, "=")
+    value = expr(s, mut p, 1)
+    verify(p, value, p[at + 1])
+    save()
+    print("mov x0, #" + text(p[t + 1]))
+    print("bl vc_array")
+    print("mov x1, x0")
+    load(p, binding)
+    for i in 0..p[t + 1] {
+        print("ldr x2, [x0, #" + text(i * 8) + "]")
+        print("str x2, [x1, #" + text(i * 8) + "]")
+    }
+    restore(2)
+    print("str x2, [x1, #" + text((at - t - 2) * 4) + "]")
+    print("mov x0, x1")
+    store(p, binding)
+}
+
 fn action(s: string, mut p: u64[]) {
     start = p[0]
     key = name(s, mut p)
+    owner = p[14]
+    if take(s, mut p, ".") {
+        record = local(s, p, key)
+        if record != 0 {
+            replaceField(s, mut p, record)
+            return
+        }
+        owner = imported(s, p, key)
+        key = name(s, mut p)
+        need(s, mut p, "(")
+        call(s, mut p, owner, key)
+        return
+    }
     if take(s, mut p, "(") {
-        call(s, mut p, key)
+        call(s, mut p, owner, key)
         return
     }
     binding = local(s, p, key)
@@ -659,7 +783,7 @@ fn action(s: string, mut p: u64[]) {
     if binding == 0 { binding = addLocal(mut p, start, t) }
     else {
         slot = p[binding + 2] / 8
-        if slot < p[6] || isArray(t) || p[4224 + slot] != 0 { reject(p, "cannot reassign this binding") }
+        if slot < p[6] || isArray(t) || p[9344 + slot] != 0 { reject(p, "cannot reassign this binding") }
         verify(p, t, p[binding + 1])
     }
     store(p, binding)
@@ -694,7 +818,7 @@ fn counted(s: string, mut p: u64[]) {
         verify(p, limit, 1)
     } else {
         if !isArray(p[source + 1]) && p[source + 1] != 2 { reject(p, "expected sequence") }
-        entry = 4352 + p[source + 2] / 8
+        entry = 9472 + p[source + 2] / 8
         p[entry] = p[entry] + 1
         print("mov x0, #0")
         save()
@@ -711,7 +835,7 @@ fn counted(s: string, mut p: u64[]) {
     store(p, counter)
     current = counter
     if source != 0 { current = addLocal(mut p, pos, 1) }
-    p[4224 + p[current + 2] / 8] = 1
+    p[9344 + p[current + 2] / 8] = 1
     previousEnd = p[12]
     previousNext = p[13]
     head = label(mut p)
@@ -746,9 +870,9 @@ fn counted(s: string, mut p: u64[]) {
     print(done + ":")
     p[12] = previousEnd
     p[13] = previousNext
-    p[4224 + p[current + 2] / 8] = 0
+    p[9344 + p[current + 2] / 8] = 0
     if source != 0 {
-        entry = 4352 + p[source + 2] / 8
+        entry = 9472 + p[source + 2] / 8
         p[entry] = p[entry] - 1
     }
     p[3] = base
@@ -789,22 +913,22 @@ fn block(s: string, mut p: u64[]) -> bool {
 
 fn reserved(key: string) -> bool {
     return key == "u64" || key == "i64" || key == "u8" || key == "print" ||
-           key == "readFile" || key == "text" || key == "fail" || key == "array" ||
+           key == "readFile" || key == "arg" || key == "text" || key == "fail" || key == "array" ||
            key == "f64" || key == "fromBits" || key == "floatBits" ||
            key == "slice" || key == "bytes" || key == "heap" || key == "string" || key == "bool"
 }
 
-// Records are immutable and may contain only scalar values or strings.
+// Records contain only scalar values or strings.
 // A constructor allocates one word per field in the bounded arena.
 fn fields(s: string, mut p: u64[], emit: bool) {
     start = p[0]
     key = name(s, mut p)
     if reserved(key) || key == "main" { reject(p, "reserved type name") }
-    if !emit && (p[11] >= 32 || find(s, p, key, 3584, p[11], 16) != 0 ||
-        find(s, p, key, 512, p[4], 12) != 0) { reject(p, "duplicate or excess record") }
+    if !emit && (p[11] >= 64 || member(s, p, p[14], key, true) != 0 ||
+        member(s, p, p[14], key, false) != 0) { reject(p, "duplicate or excess record") }
     need(s, mut p, "{")
-    base = 3584 + 16 * p[11]
-    if emit { base = find(s, p, key, 3584, p[11], 16) }
+    base = 8192 + 16 * p[11]
+    if emit { base = member(s, p, p[14], key, true) }
     p[base] = start
     n = 0
     while !take(s, mut p, "}") {
@@ -822,24 +946,29 @@ fn fields(s: string, mut p: u64[], emit: bool) {
     }
     if n == 0 { reject(p, "empty record") }
     p[base + 1] = n
-    if !emit { p[11] = p[11] + 1 }
+    if !emit {
+        p[9984 + p[11]] = p[14]
+        p[11] = p[11] + 1
+    }
 }
 
 fn header(s: string, mut p: u64[], base: u64, emit: bool) {
     need(s, mut p, "fn")
     start = p[0]
     key = name(s, mut p)
-    if !emit && find(s, p, key, 512, p[4], 12) != 0 { reject(p, "duplicate function") }
-    if reserved(key) || find(s, p, key, 3584, p[11], 16) != 0 {
+    if !emit && member(s, p, p[14], key, false) != 0 { reject(p, "duplicate function") }
+    if reserved(key) || member(s, p, p[14], key, true) != 0 {
         reject(p, "reserved function")
     }
     p[base] = start
+    p[base + 15] = p[14]
+    if key == "main" && p[14] != 9600 { reject(p, "main in imported module") }
     need(s, mut p, "(")
     p[3] = 0
     p[9] = 0
     n = 0
     while !take(s, mut p, ")") {
-        if n == 8 { reject(p, "eight parameters maximum") }
+        if n == 12 { reject(p, "twelve parameters maximum") }
         if n != 0 { need(s, mut p, ",") }
         writable = take(s, mut p, "mut")
         pos = p[0]
@@ -872,7 +1001,7 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
         need(s, mut p, "{")
         depth = 1
         while depth > 0 {
-            if p[0] == s.len { reject(p, "unterminated function") }
+            if p[0] == p[p[14] + 2] { reject(p, "unterminated function") }
             token = word(s, p)
             if token == "{" { depth = depth + 1 }
             if token == "}" { depth = depth - 1 }
@@ -882,7 +1011,7 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
     }
     print(".text")
     if key == "main" { print("vc_main:") }
-    else { print("user_" + key + ":") }
+    else { print(symbol(p[14], key) + ":") }
     print("stp x29, x30, [sp, #-16]!")
     print("sub sp, sp, #1024")
     print("mov x29, sp")
@@ -898,28 +1027,138 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
     }
 }
 
-fn main() {
-    src = readFile(arg(1))?
-    p = array(4480)
-    advance(src, mut p)
-    while p[0] < src.len {
-        if take(src, mut p, "struct") { fields(src, mut p, false) }
+fn moduleName(path: string) -> string {
+    start = 0
+    for i in 0..path.len {
+        if path[i] == 47 { start = i + 1 }
+    }
+    if start + 4 >= path.len || piece(path, path.len - 4, path.len) != ".vel" {
+        fail("expected a .vel module")
+    }
+    key = piece(path, start, path.len - 4)
+    if !letter(key[0]) || tokenEnd(key, 0) != key.len { fail("invalid module name") }
+    return key
+}
+
+fn definitions(s: string, mut p: u64[], owner: u64, emit: bool) {
+    p[14] = owner
+    p[1] = p[owner + 4]
+    advance(s, mut p)
+    i = p[owner + 5]
+    while p[0] < p[owner + 2] {
+        if take(s, mut p, "struct") { fields(s, mut p, emit) }
         else {
-            if p[4] >= 256 { reject(p, "too many functions") }
-            base = 512 + 12 * p[4]
-            header(src, mut p, base, false)
-            p[4] = p[4] + 1
+            if i >= 480 { reject(p, "too many functions") }
+            header(s, mut p, 512 + 16 * i, emit)
+            i = i + 1
+            if !emit { p[4] = i }
         }
     }
-    if find(src, p, "main", 512, p[4], 12) == 0 { fail("missing main") }
-    p[1] = 0
-    advance(src, mut p)
-    i = 0
-    while i < p[4] {
-        if take(src, mut p, "struct") { fields(src, mut p, true) }
-        else {
-            header(src, mut p, 512 + 12 * i, true)
-            i = i + 1
+}
+
+fn visit(s: string, mut p: u64[], owner: u64) {
+    if p[owner + 6] == 2 { return }
+    if p[owner + 6] == 1 { reject(p, "cyclic import") }
+    p[owner + 6] = 1
+    p[14] = owner
+    p[1] = p[owner + 1]
+    advance(s, mut p)
+    while take(s, mut p, "import") {
+        key = name(s, mut p)
+        dependency = find(s, p, key, 9600, p[15], 8)
+        if dependency == 0 { reject(p, "missing module " + key) }
+        mask = 1 << ((dependency - 9600) / 8)
+        if (p[owner + 3] & mask) != 0 { reject(p, "duplicate import") }
+        p[owner + 3] = p[owner + 3] | mask
+    }
+    p[owner + 4] = p[0]
+    for i in 0..p[15] {
+        if (p[owner + 3] & (1 << i)) != 0 { visit(s, mut p, 9600 + 8 * i) }
+    }
+    p[owner + 5] = p[4]
+    definitions(s, mut p, owner, false)
+    p[owner + 6] = 2
+}
+
+// Use the production scanner, declaration grammar and syntax parser
+// before the smaller emitter's type and ownership checks. In --syntax
+// mode this also works on programs outside the emission subset.
+fn issue(path: string, data: u8[], offset: u64, message: string) {
+    pos = position.vela_position(data, 0, offset, 1, 1)
+    fail(path + ":" + text(pos.line) + ":" + text(pos.column) + " " + message)
+}
+
+fn parseSource(path: string, input: string) {
+    data = heap(input.len)
+    for i in 0..input.len { data[i] = input[i] }
+    scratch = array(2 * data.len + 2)
+    batch = scanner.vela_scan_batch(data, 0, mut scratch)
+    end = scratch[batch.words - 2] & ~(1 << 63)
+    if end != data.len { issue(path, data, end + batch.offset, "invalid token") }
+    tokens = array(batch.words)
+    for i in 0..batch.words { tokens[i] = scratch[i] }
+    header = array(batch.words / 2 + 4)
+    state = array(8)
+    state[1] = 1
+    nodes = array(5 * batch.words + 15)
+    decoded = heap(input.len)
+    imports = true
+    while true {
+        entry = declarations.vela_parse_declaration(data, tokens, state[0], imports, mut header)
+        if entry.problem != 0 {
+            issue(path, data, syntax.offsetAt(tokens, entry.next), "invalid declaration " + text(entry.problem))
         }
+        if header[0] == 0 { break }
+        state[0] = entry.next
+        if header[0] == 1 { continue }
+        imports = false
+        if header[0] == 3 || header[0] == 5 {
+            root = syntax.vela_parse_syntax(data, tokens, mut nodes, mut decoded, mut state, header[0] == 5)
+            if root == 0 {
+                issue(path, data, syntax.offsetAt(tokens, state[0]), "invalid syntax " + text(state[5]))
+            }
+        }
+    }
+}
+
+// Use an explicit, closed list with no implicit filesystem search.
+fn main() {
+    p = array(11597)
+    s = ""
+    onlySyntax = arg(1) == "--syntax"
+    first = 1
+    if onlySyntax { first = 2 }
+    path = arg(first)
+    while path != "" {
+        if p[15] >= 48 { fail("too many modules") }
+        base = 9600 + 8 * p[15]
+        key = "main"
+        data = readFile(path)?
+        if data.len > 1048576 - p[10048] { fail("project exceeds 1 MiB") }
+        p[10048] = p[10048] + data.len
+        parseSource(path, data)
+        if !onlySyntax {
+            if p[15] != 0 { key = moduleName(path) }
+            if find(s, p, key, 9600, p[15], 8) != 0 { fail("duplicate module " + key) }
+            p[base] = s.len
+            p[base + 1] = s.len + key.len + 1
+            s = s + key + "\n" + data + "\n"
+            p[base + 2] = s.len
+        }
+        p[15] = p[15] + 1
+        path = arg(p[15] + first)
+    }
+    if p[15] == 0 { fail("provide the entry file") }
+    if onlySyntax {
+        print("Parsed " + text(p[15]) + " files")
+        return
+    }
+    src = s
+    visit(src, mut p, 9600)
+    if member(src, p, 9600, "main", false) == 0 { fail("missing main") }
+    for i in 0..p[15] {
+        owner = 9600 + 8 * i
+        if p[owner + 6] != 2 { fail("unreferenced module") }
+        definitions(src, mut p, owner, true)
     }
 }
