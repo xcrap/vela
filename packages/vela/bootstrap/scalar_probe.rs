@@ -38,7 +38,47 @@ fn emit(code: Vec<Inst>) {
     print!("{text}");
 }
 
+fn floating() {
+    use Conversion::*;
+    let mut code: Vec<_> = (0..32).map(|r| Arg(r, r)).collect();
+    // Exercise both transfer encodings and both orientations of a scale.
+    for q in [2, 7, 26, 31] {
+        for slot in [0, 1, 31, 4094, 8190] {
+            code.push(FloatPair(Pair::Load(q, 30, slot)));
+            code.push(FloatPair(Pair::Store(0, slot, q)));
+        }
+        for op in [Add, Sub, Mul] {
+            code.push(FloatPair(Pair::Arithmetic(q, op, 2, 7)));
+        }
+        for k in [Reg(30), Reg(1), Imm(LARGE)] {
+            for left in [false, true] {
+                code.push(FloatPair(Pair::Scale(q, 3, k, left)));
+            }
+        }
+        code.push(FloatPair(Pair::Sum(1, q)));
+    }
+    // More live floating values than available homes to exercise spills.
+    let values = [Reg(1), Reg(30), Imm(0), Imm(1 << 63), Imm(LARGE), Imm(u64::MAX)];
+    for dst in 0..32 {
+        for a in values {
+            code.push(Sqrt(dst, a));
+            code.push(Popcount(dst, a));
+            for mode in [SignedToFloat, UnsignedToFloat, FloatToSigned, FloatToUnsigned] {
+                code.push(Convert(dst, mode, a));
+            }
+            for b in values {
+                for op in [Add, Sub, Mul, Div, Eq, Ne, Lt, Le, Gt, Ge] {
+                    code.push(FloatBin(dst, op, a, b));
+                }
+            }
+        }
+    }
+    code.extend((0..32).map(|r| Copy(r, Reg(r))));
+    emit(code);
+}
+
 fn main() {
+    floating();
     let mut constants = vec![
         0, 1, 3, 10, 4095, 4096, 4097, 8192, 0xfff000, 1 << 24, LARGE, u64::MAX,
     ];

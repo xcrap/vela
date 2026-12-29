@@ -6,8 +6,8 @@ mod alu_stage;
 #[cfg(not(vela_bootstrap))]
 use alu_stage::Form;
 
+#[cfg(not(vela_bootstrap))]
 impl Asm<'_> {
-    #[cfg(not(vela_bootstrap))]
     pub(super) fn alu(&mut self, r: R, op: Op, mut a: Val, mut b: Val) {
         let dst = self.dst(r);
         if op.comparison() {
@@ -213,6 +213,7 @@ impl Asm<'_> {
 
 // Vector pairs prefer v2..v7 and may borrow additional volatile registers
 // from the top of the scalar pool. The scratch registers d0..d1 stay free.
+#[cfg(not(vela_bootstrap))]
 impl Asm<'_> {
     pub(super) fn float_pair(&mut self, op: Pair) {
         match op {

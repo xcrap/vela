@@ -1,0 +1,194 @@
+// Emit f64 arithmetic, conversions, popcount and pairs from physical homes.
+// Scalars keep their original binary64 bits when crossing the integer ABI.
+// The two inputs and the destination occupy three bytes of kinds. A pair
+// uses 'v' for a reserved vector slot. Unused inputs are immediate zero.
+import memory
+
+fn readFloat(mut out: u8[], start: u64, arg: memory.Operand, scratch: u64) -> memory.Register {
+    if arg.kind == 'd' { return memory.Register(arg.value, start) }
+    x = memory.loadRegister(mut out, start, arg, scratch)
+    at = memory.put(mut out, x.end, "    fmov ")
+    at = memory.operand(mut out, at, 'd', scratch)
+    at = memory.put(mut out, at, ", ")
+    at = memory.operand(mut out, at, 'x', x.id)
+    return memory.Register(scratch, memory.put(mut out, at, "\n"))
+}
+
+fn destination(data: memory.Operand) -> u64 {
+    if data.kind == 'd' { return data.value }
+    return 0
+}
+
+fn saveFloat(mut out: u8[], start: u64, data: memory.Operand) -> u64 {
+    if data.kind == 'd' { return start }
+    at = memory.put(mut out, start, "    fmov ")
+    at = memory.operand(mut out, at, 'x', memory.destination(data))
+    at = memory.put(mut out, at, ", d0\n")
+    return memory.writeBack(mut out, at, data)
+}
+
+fn math(mut out: u8[], start: u64, op: u64) -> u64 {
+    if op == 0 { return memory.put(mut out, start, "    fadd ") }
+    if op == 1 { return memory.put(mut out, start, "    fsub ") }
+    if op == 2 { return memory.put(mut out, start, "    fmul ") }
+    return memory.put(mut out, start, "    fdiv ")
+}
+
+// Unordered FCMP sets NZCV to 0011. Only != may succeed for NaN.
+fn condition(mut out: u8[], start: u64, op: u64) -> u64 {
+    if op == 13 { return memory.put(mut out, start, ", eq\n") }
+    if op == 14 { return memory.put(mut out, start, ", ne\n") }
+    if op == 15 { return memory.put(mut out, start, ", mi\n") }
+    if op == 16 { return memory.put(mut out, start, ", ls\n") }
+    if op == 17 { return memory.put(mut out, start, ", gt\n") }
+    return memory.put(mut out, start, ", ge\n")
+}
+
+fn binary(mut out: u8[], op: u64, data: memory.Operand, a: memory.Operand, b: memory.Operand) -> u64 {
+    x = readFloat(mut out, 0, a, 0)
+    y = readFloat(mut out, x.end, b, 1)
+    if op <= 3 {
+        at = math(mut out, y.end, op)
+        at = memory.operand(mut out, at, 'd', destination(data))
+        at = memory.put(mut out, at, ", ")
+        at = memory.operand(mut out, at, 'd', x.id)
+        at = memory.put(mut out, at, ", ")
+        at = memory.operand(mut out, at, 'd', y.id)
+        at = memory.put(mut out, at, "\n")
+        return saveFloat(mut out, at, data)
+    }
+    at = memory.put(mut out, y.end, "    fcmp ")
+    at = memory.operand(mut out, at, 'd', x.id)
+    at = memory.put(mut out, at, ", ")
+    at = memory.operand(mut out, at, 'd', y.id)
+    at = memory.put(mut out, at, "\n    cset ")
+    at = memory.operand(mut out, at, 'x', memory.destination(data))
+    at = condition(mut out, at, op)
+    return memory.writeBack(mut out, at, data)
+}
+
+fn unary(mut out: u8[], op: u64, data: memory.Operand, a: memory.Operand) -> u64 {
+    if op == 'S' || op == 'U' {
+        x = memory.loadRegister(mut out, 0, a, 0)
+        at = x.end
+        if op == 'S' { at = memory.put(mut out, at, "    scvtf ") }
+        else { at = memory.put(mut out, at, "    ucvtf ") }
+        at = memory.operand(mut out, at, 'd', destination(data))
+        at = memory.put(mut out, at, ", ")
+        at = memory.operand(mut out, at, 'x', x.id)
+        at = memory.put(mut out, at, "\n")
+        return saveFloat(mut out, at, data)
+    }
+    x = readFloat(mut out, 0, a, 0)
+    if op == 'Q' {
+        at = memory.put(mut out, x.end, "    fsqrt ")
+        at = memory.operand(mut out, at, 'd', destination(data))
+        at = memory.put(mut out, at, ", ")
+        at = memory.operand(mut out, at, 'd', x.id)
+        at = memory.put(mut out, at, "\n")
+        return saveFloat(mut out, at, data)
+    }
+    d = memory.destination(data)
+    if op == 'P' {
+        at = memory.put(mut out, x.end, "    cnt v0.8b, ")
+        at = memory.operand(mut out, at, 'v', x.id)
+        at = memory.put(mut out, at, ".8b\n    addv b0, v0.8b\n    umov ")
+        at = memory.operand(mut out, at, 'w', d)
+        at = memory.put(mut out, at, ", v0.b[0]\n")
+        return memory.writeBack(mut out, at, data)
+    }
+    at = x.end
+    if op == 's' { at = memory.put(mut out, at, "    fcvtzs ") }
+    else { at = memory.put(mut out, at, "    fcvtzu ") }
+    at = memory.operand(mut out, at, 'x', d)
+    at = memory.put(mut out, at, ", ")
+    at = memory.operand(mut out, at, 'd', x.id)
+    at = memory.put(mut out, at, "\n")
+    return memory.writeBack(mut out, at, data)
+}
+
+fn vectorSlot(arg: memory.Operand) -> bool {
+    n = arg.value
+    return arg.kind == 'v' && ((n >= 2 && n <= 7) || (n >= 26 && n <= 31))
+}
+
+fn transfer(mut out: u8[], load: bool, q: u64, base: memory.Operand, slot: u64) -> u64 {
+    odd = (slot & 1) != 0
+    if slot > 8190 || (odd && slot > 31) { return ~0 }
+    ptr = memory.loadRegister(mut out, 0, base, 0)
+    at = ptr.end
+    if load && odd { at = memory.put(mut out, at, "    ldur ") }
+    else if load { at = memory.put(mut out, at, "    ldr ") }
+    else if odd { at = memory.put(mut out, at, "    stur ") }
+    else { at = memory.put(mut out, at, "    str ") }
+    at = memory.operand(mut out, at, 'q', q)
+    at = memory.put(mut out, at, ", [")
+    at = memory.operand(mut out, at, 'x', ptr.id)
+    at = memory.put(mut out, at, ", ")
+    at = memory.operand(mut out, at, '#', slot * 8)
+    return memory.put(mut out, at, "]\n")
+}
+
+fn pair(mut out: u8[], op: u64, d: u64, a: u64, b: memory.Operand) -> u64 {
+    at = 0
+    last = b.value
+    if op <= 2 {
+        if !vectorSlot(b) { return ~0 }
+        at = math(mut out, 0, op)
+    } else {
+        if (op != 'l' && op != 'r') || !memory.validOperand(b) { return ~0 }
+        scale = readFloat(mut out, 0, b, 0)
+        at = scale.end
+        last = scale.id
+        // Preserve the original left operand, including its NaN payload.
+        if op == 'l' {
+            at = memory.put(mut out, at, "    dup v0.2d, ")
+            at = memory.operand(mut out, at, 'v', last)
+            at = memory.put(mut out, at, ".d[0]\n")
+        }
+        at = memory.put(mut out, at, "    fmul ")
+    }
+    at = memory.operand(mut out, at, 'v', d)
+    at = memory.put(mut out, at, ".2d, ")
+    if op == 'l' { at = memory.put(mut out, at, "v0.2d, ") }
+    at = memory.operand(mut out, at, 'v', a)
+    if op == 'l' { return memory.put(mut out, at, ".2d\n") }
+    at = memory.put(mut out, at, ".2d, ")
+    at = memory.operand(mut out, at, 'v', last)
+    if op == 'r' { return memory.put(mut out, at, ".d[0]\n") }
+    return memory.put(mut out, at, ".2d\n")
+}
+
+// Two full-width immediates cost at most 240 bytes. Reserve another 160
+// for the two fmov instructions, comparison, condition and spilled result.
+fn vela_arm_floating(op: u64, kinds: u64, a: u64, b: u64, d: u64, mut out: u8[]) -> u64 {
+    if out.len < 400 || kinds >> 24 != 0 { return ~0 }
+    left = memory.Operand(kinds & 255, a)
+    right = memory.Operand((kinds >> 8) & 255, b)
+    data = memory.Operand(kinds >> 16, d)
+    if vectorSlot(data) {
+        if op == 'L' || op == 'W' {
+            if !memory.validOperand(left) || left.kind == '#' || right.kind != '#' { return ~0 }
+            return transfer(mut out, op == 'L', d, left, b)
+        }
+        if !vectorSlot(left) { return ~0 }
+        return pair(mut out, op, d, a, right)
+    }
+    if !memory.validOperand(data) || data.kind == '#' { return ~0 }
+    if op == 'H' {
+        if !vectorSlot(left) || right.kind != '#' || b != 0 { return ~0 }
+        at = memory.put(mut out, 0, "    faddp ")
+        at = memory.operand(mut out, at, 'd', destination(data))
+        at = memory.put(mut out, at, ", ")
+        at = memory.operand(mut out, at, 'v', a)
+        at = memory.put(mut out, at, ".2d\n")
+        return saveFloat(mut out, at, data)
+    }
+    if !memory.validOperand(left) || !memory.validOperand(right) { return ~0 }
+    if op <= 3 || (op >= 13 && op <= 18) { return binary(mut out, op, data, left, right) }
+    if right.kind != '#' || b != 0 { return ~0 }
+    if op == 'Q' || op == 'P' || op == 'S' || op == 'U' || op == 's' || op == 'u' {
+        return unary(mut out, op, data, left)
+    }
+    return ~0
+}

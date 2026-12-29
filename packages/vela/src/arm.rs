@@ -74,6 +74,8 @@ pub use faults::{Locate, Origin};
 mod arithmetic;
 #[cfg(vela_bootstrap)]
 mod scalar;
+#[cfg(vela_bootstrap)]
+mod floating;
 mod scaled_add;
 mod rounded;
 mod store_pair;
@@ -272,9 +274,15 @@ impl Asm<'_> {
             }
             #[cfg(not(vela_bootstrap))]
             Bin(r, op, a, b) => self.alu(r, op, a, b),
+            #[cfg(vela_bootstrap)]
+            FloatPair(..) | FloatBin(..) | Convert(..) | Sqrt(..) | Popcount(..) => self.floating(inst),
+            #[cfg(not(vela_bootstrap))]
             FloatPair(op) => self.float_pair(op),
+            #[cfg(not(vela_bootstrap))]
             FloatBin(r, op, a, b) => self.float_alu(r, op, a, b),
+            #[cfg(not(vela_bootstrap))]
             Sqrt(r, value) => self.sqrt(r, value),
+            #[cfg(not(vela_bootstrap))]
             Popcount(r, value) => self.popcount(r, value),
             FloatRepeat { local, steps, len, words, ref body, end, .. } => {
                 self.float_repeat(local, steps, len, words, body, end);
@@ -288,6 +296,7 @@ impl Asm<'_> {
             CountBytes(r, base, len, mask, target, equal) => {
                 self.count_bytes(r, base, len, mask, target, equal)
             }
+            #[cfg(not(vela_bootstrap))]
             Convert(r, op, a) => self.convert(r, op, a),
             // An index scaled by 2^k needs no multiply or materialized scale.
             #[cfg(not(vela_bootstrap))]
