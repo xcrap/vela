@@ -5,7 +5,8 @@
 // State: cursor, token end, label counter, local count, function count,
 // result type, parameter count and block depth. The locals at 16 take
 // three words each, signatures at 512 take twelve. Kind 1 is u64, 2 is
-// string, 3 is bool, 4 is mutable u64[], 5 is the result of a byte slice.
+// string, 3 is bool, 4 is u64[], 5 is the result of a byte slice,
+// 6 marks a read-only array parameter, 7 is i64.
 fn reject(p: u64[], why: string) {
     fail("bootstrap byte " + text(p[0]) + " " + why)
 }
@@ -91,6 +92,7 @@ fn label(mut p: u64[]) -> string {
 fn kind(s: string, mut p: u64[]) -> u64 {
     if take(s, mut p, "string") { return 2 }
     if take(s, mut p, "bool") { return 3 }
+    if take(s, mut p, "i64") { return 7 }
     need(s, mut p, "u64")
     if take(s, mut p, "[") {
         need(s, mut p, "]")
@@ -200,6 +202,11 @@ fn builtin(s: string, mut p: u64[], callee: string) -> u64 {
         return 5
     }
     need(s, mut p, ")")
+    if callee == "u64" || callee == "i64" {
+        if t != 1 && t != 7 { reject(p, "expected integer") }
+        if callee == "i64" { return 7 }
+        return 1
+    }
     if callee == "array" {
         verify(p, t, 1)
         print("bl vc_array")
@@ -276,8 +283,14 @@ fn atom(s: string, mut p: u64[]) -> u64 {
         need(s, mut p, ")")
         return inner
     }
+    if take(s, mut p, "~") {
+        inner = expr(s, mut p, 11)
+        if inner != 1 && inner != 7 { reject(p, "expected integer") }
+        print("mvn x0, x0")
+        return inner
+    }
     if take(s, mut p, "!") {
-        inner = expr(s, mut p, 7)
+        inner = expr(s, mut p, 11)
         verify(p, inner, 3)
         print("eor x0, x0, #1")
         return 3
@@ -329,10 +342,14 @@ fn atom(s: string, mut p: u64[]) -> u64 {
 fn prec(op: string) -> u64 {
     if op == "||" { return 1 }
     if op == "&&" { return 2 }
-    if op == "==" || op == "!=" || op == "<" || op == ">" || op == "<=" || op == ">=" { return 3 }
-    if op == "<<" || op == ">>" { return 4 }
-    if op == "+" || op == "-" { return 5 }
-    if op == "*" || op == "/" || op == "%" { return 6 }
+    if op == "==" || op == "!=" { return 3 }
+    if op == "<" || op == ">" || op == "<=" || op == ">=" { return 4 }
+    if op == "|" { return 5 }
+    if op == "^" { return 6 }
+    if op == "&" { return 7 }
+    if op == "<<" || op == ">>" { return 8 }
+    if op == "+" || op == "-" { return 9 }
+    if op == "*" || op == "/" || op == "%" { return 10 }
     return 0
 }
 
@@ -340,7 +357,7 @@ fn binary(p: u64[], t: u64, op: string) -> u64 {
     if op == "==" || op == "!=" {
         if t == 2 { print("bl vc_equal") }
         else {
-            if t != 1 && t != 3 { reject(p, "expected comparable values") }
+            if t != 1 && t != 3 && t != 7 { reject(p, "expected comparable values") }
             print("cmp x0, x1")
             print("cset x0, eq")
         }
@@ -351,9 +368,16 @@ fn binary(p: u64[], t: u64, op: string) -> u64 {
         print("bl vc_plus")
         return 2
     }
-    verify(p, t, 1)
-    if prec(op) == 3 {
+    if t != 1 && t != 7 { reject(p, "expected integer") }
+    if prec(op) == 4 {
         print("cmp x0, x1")
+        if t == 7 {
+            if op == "<" { print("cset x0, lt") }
+            if op == ">" { print("cset x0, gt") }
+            if op == "<=" { print("cset x0, le") }
+            if op == ">=" { print("cset x0, ge") }
+            return 3
+        }
         if op == "<" { print("cset x0, lo") }
         if op == ">" { print("cset x0, hi") }
         if op == "<=" { print("cset x0, ls") }
@@ -364,14 +388,21 @@ fn binary(p: u64[], t: u64, op: string) -> u64 {
     if op == "-" { print("sub x0, x0, x1") }
     if op == "*" { print("mul x0, x0, x1") }
     if op == "<<" { print("lsl x0, x0, x1") }
-    if op == ">>" { print("lsr x0, x0, x1") }
+    if op == ">>" {
+        if t == 7 { print("asr x0, x0, x1") }
+        else { print("lsr x0, x0, x1") }
+    }
+    if op == "&" { print("and x0, x0, x1") }
+    if op == "|" { print("orr x0, x0, x1") }
+    if op == "^" { print("eor x0, x0, x1") }
     if op == "/" || op == "%" {
         print("cbz x1, vc_trap")
-        print("udiv x2, x0, x1")
+        if t == 7 { print("sdiv x2, x0, x1") }
+        else { print("udiv x2, x0, x1") }
         if op == "%" { print("msub x0, x2, x1, x0") }
         else { print("mov x0, x2") }
     }
-    return 1
+    return t
 }
 
 fn expr(s: string, mut p: u64[], least: u64) -> u64 {
@@ -393,7 +424,8 @@ fn expr(s: string, mut p: u64[], least: u64) -> u64 {
         } else {
             save()
             right = expr(s, mut p, priority + 1)
-            verify(p, right, t)
+            if op == "<<" || op == ">>" { verify(p, right, 1) }
+            else { verify(p, right, t) }
             print("mov x1, x0")
             restore(0)
             t = binary(p, t, op)
@@ -495,7 +527,7 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
     start = p[0]
     key = name(s, mut p)
     if !emit && find(s, p, key, 512, p[4], 12) != 0 { reject(p, "duplicate function") }
-    if key == "print" || key == "readFile" || key == "text" || key == "fail" || key == "array" || key == "slice" {
+    if key == "u64" || key == "i64" || key == "print" || key == "readFile" || key == "text" || key == "fail" || key == "array" || key == "slice" {
         reject(p, "reserved function")
     }
     p[base] = start

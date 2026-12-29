@@ -83,6 +83,64 @@ fn main() {
         app = self.compile(self.core, program, "demo")
         self.assertEqual(self.invoke(app), "São // 55\n0\n0\n".encode())
 
+    def test_integer_folding(self):
+        # Compile the production module intact. Use integer arithmetic for the
+        # reference so the signed cases never round through floating point.
+        sign = 1 << 63
+        mask = 2 * sign - 1
+        edge = [0, 1, 2, 3, 7, 31, 32, 63, 64, 65, 127, 128, 255, 256,
+                1 << 32, sign - 1, sign, sign + 1, mask - 1, mask]
+        init = "".join(f"v[{i}] = {x}\n" for i, x in enumerate(edge))
+        program = self.work / "fold.vel"
+        program.write_text((HERE.parent / "integers.vel").read_text() + """
+fn main() {
+    v = array(20)
+""" + init + """
+    op = 0
+    while op < 23 {
+        print(vela_op_comparison(op))
+        print(vela_op_reverse(op))
+        print(vela_op_invert(op))
+        i = 0
+        while i < v.len {
+            j = 0
+            while j < v.len {
+                if op < 3 || op > 6 || v[j] != 0 {
+                    print(vela_fold_integer(op, v[i], v[j]))
+                }
+                j = j + 1
+            }
+            i = i + 1
+        }
+        op = op + 1
+    }
+    print(1 | 2 ^ 7 & 5 << 1 + 1)
+    print(vela_flag(3 < 4 == 7 > 6))
+}
+""")
+        app = self.compile(self.core, program, "fold")
+        results = iter(map(int, self.invoke(app).splitlines()))
+        for op in range(23):
+            self.assertEqual(next(results), int(op >= 13))
+            self.assertEqual(next(results), 15 + ((op - 15) ^ 2) if op >= 15 else op)
+            inverse = [mask] * 13 + [14, 13, 18, 17, 16, 15, 22, 21, 20, 19]
+            self.assertEqual(next(results), inverse[op])
+            for a in edge:
+                for b in edge:
+                    if b == 0 and 3 <= op <= 6:
+                        continue
+                    x, y = (a ^ sign) - sign, (b ^ sign) - sign
+                    q = abs(x) // abs(y) if y else 0
+                    if (x < 0) != (y < 0):
+                        q = -q
+                    shift = b & 63
+                    expected = [a + b, a - b, a * b, a // b if b else 0, a % b if b else 0,
+                                q, x - q * y, a << shift, a >> shift, x >> shift,
+                                a & b, a | b, a ^ b, a == b, a != b, a < b, a <= b,
+                                a > b, a >= b, x < y, x <= y, x > y, x >= y]
+                    self.assertEqual(next(results), expected[op] & mask, (op, a, b))
+        self.assertEqual(list(results), [7, 1])
+
     def test_traps_and_source_errors(self):
         path = self.work / "example.vel"
         for i, body in enumerate(("data = array(1)\nprint(data[1])", "print(4 / 0)",
