@@ -1,5 +1,8 @@
 // One executable for all four native implementations. Keep implementations
 // in separate translation units so repeated calls cannot be hoisted.
+#ifdef __linux__
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include "blood.h"
 #include <inttypes.h>
 #include <stdio.h>
@@ -8,6 +11,15 @@
 #include <time.h>
 
 typedef uint64_t u64;
+#ifdef __linux__
+#define CLOCK_UPTIME_RAW CLOCK_MONOTONIC_RAW
+static u64 clock_gettime_nsec_np(clockid_t which) {
+    struct timespec ts;
+    if (clock_gettime(which, &ts)) abort();
+    return (u64)ts.tv_sec * 1000000000 + ts.tv_nsec;
+}
+#endif
+
 typedef u64 (*kernel)(const u64 *, size_t);
 
 static u64 sum(const u64 *p, size_t n) { return blood_vec_sum_i64(p, n, n); }
@@ -15,7 +27,13 @@ static u64 sum(const u64 *p, size_t n) { return blood_vec_sum_i64(p, n, n); }
     extern u64 lang##_vec_sum_i64(const u64 *, size_t); \
     extern u64 lang##_u64_to_str(const u64 *, size_t); \
     extern u64 lang##_vec_index_write(u64)
+#ifdef __linux__
+extern u64 vela_vec_sum_i64(const u64 *, size_t) __asm__("vx_user.vela_vec_sum_i64");
+extern u64 vela_u64_to_str(const u64 *, size_t) __asm__("vx_user.vela_u64_to_str");
+extern u64 vela_vec_index_write(u64) __asm__("vx_user.vela_vec_index_write");
+#else
 DECL(vela);
+#endif
 DECL(rust);
 DECL(c);
 

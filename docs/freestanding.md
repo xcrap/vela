@@ -40,6 +40,8 @@ Sums over bytes, words and word popcounts use [Vela helpers](../packages/vela/sr
 
 Stack buffers use inline stores or the [Vela zeroing loop](../packages/vela/src/runtime/zero.vel). The heap uses checked, zero-filled anonymous mappings for `heap` and `array`. Managed strings, blobs, vectors, file I/O, unsigned decimal output and the ordinary [`import http` API](https://github.com/xcrap/vela-http/blob/main/README.md) are available. The [static example suite](https://github.com/xcrap/vela-http/blob/main/tests/static_api.py) checks HTTP clients and servers, including TLS and QUIC. Services such as `net`, SQLite and floating-point formatting still require the [GNU/Linux target](linux.md). A reachable reference to a missing helper fails the link. No hosted library is added automatically.
 
+For mutable data from an immutable blob, `thaw(blob)` returns a fresh heap buffer. The [Vela implementation](../packages/vela/src/runtime/managed.vel) copies each byte and transfers ownership to the caller. Writing to the copy leaves the input unchanged.
+
 For a UDP reply, keep the peer buffer unchanged between calls. If the application has a datagram size limit, receive into a buffer one byte larger than the limit and reject counts above it. This also distinguishes a truncated message from an exact fit.
 
 ```vela

@@ -270,6 +270,8 @@ python3 packages/vela-web/framework_tests.py
 python3 bench/suite.py .build/snapshot --repeat-full --repeat-web --repeat-apps
 ```
 
+The [0.8.0-rc.6 Linux results](bench/results/v0.8-linux-rc6/README.md) include all eight native runs with the 45-module compiler.
+
 The [0.8.0-rc.5 Linux results](bench/results/v0.8-linux-rc5/README.md) include all six native runs with the 44-module compiler.
 
 The [0.8.0-rc.4 Linux results](bench/results/v0.8-linux-rc4/README.md) compare the 43-module compiler with optimized Blood and Rust on 13 kernels, six applications and 41 pinned workloads.

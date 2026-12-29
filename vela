@@ -219,7 +219,7 @@ case "${1-}" in
         python3 "$compiler/tests/linked.py"
         python3 "$packages/vela-json/tests/json_api.py"
         python3 "$packages/vela-sqlite/tests/sqlite_api.py"
-        for suite in http client client_ops transfer server direct_ops content websocket ws_ops modern concurrent_ops interop host_client host_server https_proxy certificate_paths p384_sign cert_fetch ocsp early_data session_reuse h1_increment h2_increment h3_increment; do
+        for suite in http client client_ops transfer server direct_ops content websocket ws_ops modern concurrent_ops interop host_client host_server https_proxy certificate_paths p384_sign cert_fetch ocsp early_data tls_resumption session_reuse h1_increment h2_increment h3_increment; do
             python3 "$packages/vela-http/tests/$suite.py"
         done
         # These wait for timeouts more than they compute, so run a few together.
@@ -230,7 +230,7 @@ case "${1-}" in
             done
             security="$security hostile security_h3_streams security_quic_core"
         else
-            echo "skipped: h3_reuse, quic_limits, quic_migration, qpack_interop, early_interop, hostile, security_h3_streams, security_quic_core need aioquic"
+            echo "skipped: h3_reuse, quic_limits, quic_recovery, quic_migration, qpack_interop, early_interop, hostile, security_h3_streams, security_quic_core need aioquic"
         fi
         printf '%s\n' $security | xargs -P 3 -I % python3 "$packages/vela-http/tests/%.py"
         if command -v ld.lld >/dev/null 2>&1; then

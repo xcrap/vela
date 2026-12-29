@@ -2,6 +2,15 @@
 
 For the complete set of 41 workloads in Vela, Blood and Rust, use the [full runner](full/README.md). The three-row suite below adds stricter CPU statistics and two supplemental languages.
 
+On Linux x86-64, use the [native toolchain](../README.md#native-linux-x86-64). For a machine without PHP, run all four compiled implementations together.
+
+```sh
+VELA_STAGE=2 python3 -B bench/upstream/run.py --native-only --check
+VELA_STAGE=2 python3 -B bench/upstream/run.py --native-only --strict --json .build/native-bvr.json
+```
+
+This mode keeps the same 48 checks, four million words, all 24 native orders and six comparisons against Blood and Rust. C is a supplemental reference. The default still requires PHP with JIT.
+
 Run from the Vela root on Apple Silicon with Xcode command line tools, Rust, Blood, its linker and 64-bit PHP CLI with OPcache tracing JIT. Each JSON path must be new.
 
 ```sh

@@ -219,14 +219,7 @@
 </tbody>
 </table></div>
 <p>Use trusted URLs. The client can reach local services. It checks local host entries first. DNS queries use IPv4 resolvers and try AAAA after an A response with no address. It rejects credentials in URLs and verifies HTTPS certificates and hostnames.</p>
-<p>Outbound HTTPS and WSS negotiate TLS 1.3 or 1.2 on the same TCP connection.
-The client offers X25519, P-256 and P-384. For TLS 1.3 it sends X25519 first
-and accepts one HelloRetryRequest for a cookie, a different offered group
-or both. TLS 1.2 requires extended master secret and secure negotiation.
-The client checks the certificate path, hostname and handshake signatures
-for both versions. It requires the requested HTTP
-version and reports a negotiation failure if the peer cannot provide it.</p>
-<p>TLS 1.3 over TCP supports AES-128-GCM and ChaCha20-Poly1305. A direct HTTPS session can opt in to <a href="./concurrent.html#tls-resumption">single-use ticket resumption</a>. Full authentication is required at least once every 60 seconds. TCP early data stays disabled.</p>
+<p>Outbound HTTPS and WSS negotiate TLS 1.3 or 1.2 on the same TCP connection. The client offers X25519, P-256 and P-384. For TLS 1.3 it sends X25519 first and accepts one HelloRetryRequest for a cookie, a different offered group or both. Both versions verify the certificate chain, hostname and handshake signatures. The client requires the requested HTTP version and reports a negotiation failure if the peer cannot provide it.</p>
 <p>HTTPS uses peer-supplied intermediates and a system CA bundle. Set <code>http.defaultTrust(path)?</code> or <code>http.trust(q.options, path)?</code> to use your own CA bundle or exact leaf. Call <code>http.defaultTrust("")?</code> to disable implicit trust and <code>http.systemTrust()?</code> to reload system roots.</p>
 <p>Vela reads regular files such as <code>/etc/ssl/certs/ca-certificates.crt</code> or <code>/etc/ssl/cert.pem</code>. Vela reads files on macOS and leaves the Keychain untouched. Vela verifies Ed25519, P-256, P-384 and 2048–4096-bit RSA keys. A chain may contain up to eight intermediate CAs. Vela applies DNS, IP and URI host constraints along the path and rejects unsupported constraints or unknown critical extensions.</p>
 <p>With <code>kind = &quot;json&quot;</code>, Vela validates the complete document before sending it.</p>
@@ -300,7 +293,7 @@ queueing work. Each job retains its original settings.</p>
 <tr>
 <td><code>timeoutMs</code></td>
 <td>1–3,600,000 ms</td>
-<td>Total time from submission through all attempts, including delays between calls that advance the pool. The next poll or wait expires overdue queued requests and unfinished downloads. A terminal upload failure releases open files and replay buffers. Consume the result or cancel the request to release its handle.</td>
+<td>Total time from submission through all attempts, including delays between calls that advance the pool.</td>
 </tr>
 <tr>
 <td><code>redirects</code></td>
@@ -319,6 +312,7 @@ queueing work. Each job retains its original settings.</p>
 </tr>
 </tbody>
 </table></div>
+<p>The deadline starts when you submit the request. The next poll or wait expires overdue queued requests and unfinished downloads. A terminal upload failure releases open files and replay buffers. Consume the result or cancel the request to release its handle.</p>
 <p>For example, <code>http.options(2000, 10000, 2, 1, 150)</code> permits two redirects and one retry after 150 ms, all within ten seconds.</p>
 <p>When the redirect allowance runs out, the client returns the 3xx response. An attempted cross-origin redirect fails. A 303 switches to GET except for HEAD. A 301 or 302 also changes POST to GET. A 307 or 308 preserves the method and can resend the body.</p>
 <p>Only GET, HEAD, PUT, DELETE, and OPTIONS can retry automatically. Eligible failures include transient connection errors and HTTP 408, 429, 500, 502, 503, and 504. Enable retries only if the operation can safely run again.</p>
@@ -357,6 +351,7 @@ queueing work. Each job retains its original settings.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run pair.vel -- http://127.0.0.1:8081/echo http://127.0.0.1:8081/missing</code></pre></div>
 <p>A session holds a separate in-memory cookie jar. A request with an empty <code>session</code> does not persist cookies. If one request sets a cookie needed by the next, wait for the first response before submitting the second. Finish or cancel all jobs using a session before calling <code>http.clearCookies(jar)?</code> or <code>http.closeSession(jar)?</code>.</p>
 <p>Use the same session for requests to the same origin. Each session can keep one idle connection. Direct HTTP/1.1 connections can be reused for up to 30 seconds. Plaintext HTTP/1.1 sockets can be shared across sessions. TLS connections stay with the session that authenticated them.</p>
+<p>When a direct HTTPS connection closes, an idle session can use <a href="./concurrent.html#tls-13-resumption-over-tcp">TLS 1.3 resumption</a> for a new connection to the same origin. Enable it with <code>http.tlsResumption(jar, true)?</code> and set <code>q.session = jar</code>. After the response, <code>http.tlsResumed(jar)</code> reports whether the last eligible handshake resumed. Reusing an open connection leaves this result unchanged.</p>
 <p>For HTTP/2, add <code>q.options = http.version(http.options(2000, 10000, 0, 0, 0), "HTTP/2")?</code> before the first submission. Use <code>"HTTP/3"</code> for a trusted HTTPS origin that supports QUIC. Both URLs must use the same origin, session and protocol to share a connection.</p>
 <p>The client can multiplex up to 32 simultaneous requests on one HTTP/2 or HTTP/3 connection. If the peer permits fewer streams, the remaining jobs wait for credit. Each new stream gets a fresh ID. You can wait in either order, submit more jobs while a response is open, or cancel one stream while the others continue.</p>
 <p>Buffered requests, incremental reads and file downloads can share the connection. File uploads run separately and can reuse an idle HTTP/2 channel. Proxies, checks requiring fresh revocation evidence and HTTP/3 sessions configured for 0-RTT use dedicated connections. The idle limits are 30 seconds for HTTP/2 and up to five seconds for HTTP/3. The peer can end a connection sooner.</p>

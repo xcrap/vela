@@ -75,7 +75,7 @@
 </div>
 <main>
 <section id="benchmarks" class="wrap">
- <div class="sectionline mono"><span>01 &nbsp; / &nbsp; Benchmarks</span><span>Linux x86-64 &nbsp; · &nbsp; 0.8.0-rc.1</span></div>
+ <div class="sectionline mono"><span>01 &nbsp; / &nbsp; Benchmarks</span><span>Linux x86-64 &nbsp; · &nbsp; 0.8.0-rc.6</span></div>
  <div class="title"><h2>Performance, measured.</h2><button class="under" id="method">How we measure <span class="info">i</span></button></div>
  <div class="board">
   <div class="toolbar">
@@ -173,9 +173,9 @@ fn main() {
  <div id="updates" class="journal">
  <div class="archiveRule">
   <div class="tabs areas" role="group" aria-label="Filter changes">
-   <button data-filter="all" aria-pressed="true">All <small>34</small></button>
+   <button data-filter="all" aria-pressed="true">All <small>35</small></button>
 <button data-filter="language" aria-pressed="false">Language <small>28</small></button>
-<button data-filter="http" aria-pressed="false">HTTP <small>3</small></button>
+<button data-filter="http" aria-pressed="false">HTTP <small>4</small></button>
 <button data-filter="web" aria-pressed="false">Web <small>3</small></button>
   </div>
   <label class="findNote">
@@ -237,6 +237,11 @@ fn main() {
      <div class="sub mono"><span>Benchmarks</span><a class="hash" href="https://github.com/xcrap/vela/commit/afc04afe51731dbcfbfc7a1b7e248c37638a00b5">afc04af ↗</a></div>
      <h4><a href="#change-afc04af">A shorter path for decimal conversion</a></h4>
      <p>The Vela benchmark adapter can print a fraction directly when only one decimal candidate rounds to the input. It checks the resulting bytes against the previous formatter, including signed zero and values near the limits of binary64.</p><a href="https://github.com/xcrap/vela/blob/afc04afe51731dbcfbfc7a1b7e248c37638a00b5/bench/upstream/full/README.md#float-conversion-and-independent-checks" class="under">Read about decimal conversion <svg><use href="#out"/></svg></a>
+    </article>
+    <article id="change-47d6bca" data-area="http">
+     <div class="sub mono"><span>HTTP</span><a class="hash" href="https://github.com/xcrap/vela-http/commit/47d6bcafa610f2d0d4a631f7eb40ba2a849cf18c">47d6bca ↗</a></div>
+     <h4><a href="#change-47d6bca">Client deadlines and TLS resumption</a></h4>
+     <p>The next poll or wait expires queued requests and unfinished downloads that have passed their <a href="docs/http/client.html#set-deadlines-redirects-and-retries" style="display:inline;text-decoration:underline;text-underline-offset:.14em">deadline</a>. Clients and listeners can opt into TLS 1.3 resumption on a new TCP connection. The client waits for the handshake to finish before sending the request.</p><a href="docs/http/concurrent.html#tls-13-resumption-over-tcp" class="under">Enable TLS resumption <svg><use href="#out"/></svg></a>
     </article>
     <article id="change-e6bba60" data-area="web">
      <div class="sub mono"><span>Web</span><a class="hash" href="https://github.com/xcrap/vela-web/commit/e6bba60cf1ab0bfc9650f2efb6619eba8cdd72de">e6bba60 ↗</a></div>
@@ -483,18 +488,18 @@ git submodule update --init --recursive</pre><button data-copy="refreshCommands"
 </footer>
 <dialog id="modal" aria-labelledby="modalHeading"><div class="dialogtop"><h3 id="modalHeading"></h3><button id="close" aria-label="Close dialog">×</button></div><div id="body"></div></dialog>
 <template id="about">
- <p>Two independent runs compared <a href="https://github.com/xcrap/vela/commit/f5355bf1bec0df8c90743d3a66f4503945286438">Vela 0.8.0-rc.1</a> (stage 2), Blood 0.0.24 and Rust 1.101.0 on Linux x86-64. All three used optimized native builds.</p>
+ <p>Two independent runs compared <a href="https://github.com/xcrap/vela/commit/f8f2e688bf094e1d3f8bd748ed0693a31ec89489">Vela 0.8.0-rc.6</a> (stage 2), Blood 0.0.24 and Rust 1.101.0 on Linux x86-64. All three used optimized native builds.</p>
  <h4>Workloads</h4><p>Each row compares elapsed medians. A lower value is a descriptive lead for that run. Timing noise can change the order.</p>
  <h4>Kernels and apps</h4><p>The 13 kernels use 24 rounds of thread CPU time. The six apps use 30 rounds of child CPU time, including startup. A strict win requires at least a 3% margin and a significant paired sign test. A small or uncertain difference is inconclusive.</p>
  <h4>Reading the chart</h4><p>Each column shows the gap between Vela and the faster rival as a percentage of the slower of those two times. The scale runs from 0 to 100%. Orange marks a lead against both rivals for the chosen run, using the suite’s own rule. The large count requires a lead in both runs.</p>
- <p>In the sample view, each dot represents one round or process median. A vertical tick marks the overall median. The download contains both sets of medians and verdicts for the selected suite. See the <a href="https://github.com/xcrap/vela/tree/df9f1e5b5bbd14d59436488bd646fa2cd06dd7fb/bench/results/v0.8-linux-rc1">original samples and replay instructions</a> or explore <a href="benchmarks/">earlier Apple Silicon results</a>.</p>
+ <p>In the sample view, each dot represents one round or process median. A vertical tick marks the overall median. The download contains both sets of medians and verdicts for the selected suite. See the <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.8-linux-rc6/README.md">original samples and replay instructions</a> or explore <a href="benchmarks/">earlier Apple Silicon results</a>.</p>
 </template>
 <script src="assets/home/shared.js"></script>
 <script src="assets/home/motion.js"></script>
 <script src="assets/home/changelog.js"></script>
 <script src="assets/cast.js"></script>
 <script src="assets/kinetic.js"></script>
-<script src="assets/home/rc1.js"></script>
+<script src="assets/home/rc6.js"></script>
 <script src="assets/home/modules.js"></script>
 <script src="assets/home/main.js"></script>
 </body></html>
