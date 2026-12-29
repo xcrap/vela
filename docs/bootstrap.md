@@ -1,6 +1,6 @@
 # Building the Vela compiler with Vela
 
-The seed uses Rust and an assembly scanner. It compiles 31 Vela modules that handle work from scanning source text to writing ARM64 instructions. We link these modules with a Rust host to make **stage 1**. Stage 1 recompiles the same Vela sources for **stage 2**. Both stages use the same host library. This tests whether the Vela modules reproduce themselves while work continues on replacing the host.
+The seed uses Rust and an assembly scanner. It compiles 34 Vela modules that handle work from scanning source text to writing ARM64 instructions. We link these modules with a Rust host to make **stage 1**. Stage 1 recompiles the same Vela sources for **stage 2**. Both stages use the same host library. This tests whether the Vela modules reproduce themselves while work continues on replacing the host.
 
 ## Choose a compiler
 
@@ -18,10 +18,24 @@ The [launcher](../packages/vela/bootstrap/select.sh) builds and verifies both st
 
 Run `./vela bootstrap` to force a rebuild. The launcher installs `.build/vela-bootstrap` and `.build/vela-stage2` only after all comparisons pass. Calling an executable directly skips freshness checks. Initialize the submodules first with `git submodule update --init --recursive` so the reference programs are available.
 
+## Rebuild with the cached host
+
+After a successful bootstrap you can edit the bodies of the Vela compiler modules and rebuild them without running `rustc` or compiling C sources.
+
+```sh
+./vela rebuild
+.build/vela-rebuilt check examples/islands/main.vel --json
+```
+
+The [rebuild script](../packages/vela/bootstrap/cycle.py) starts from the verified stage 2 and links the new objects with the cached Rust host. That compiler rebuilds the modules again. All three compilers must agree on the assembly for every module and the reference programs. Only then does the script replace `.build/vela-rebuilt`. It leaves the seed and both installed stages alone.
+
+The script checks hashes of the starting compiler, host objects and host inputs before and after the cycle. Run `./vela bootstrap` again if the cache is missing or stale, or to check a change against the independent seed. The cycle still uses Python, the platform assembler and linker through `cc`, and GNU binutils on Linux. A clean checkout still needs Rust.
+
 ## What runs in Vela
 
 | Module | Responsibility |
 | --- | --- |
+| [Driver options](../packages/vela/bootstrap/driver.vel) | Parse options for `asm`, `build`, `run`, `check`, `map` and `explain`, preserving argument order. |
 | [Scanner](../packages/vela/bootstrap/scanner.vel) | Scan a file into two words per token: its offset, its length and whether a line break precedes it. |
 | [Literals](../packages/vela/bootstrap/literals.vel) | Check digits, separators, overflow and escapes in a range of the source. Decode integers and bytes to a word and strings to a separate buffer. |
 | [Tree](../packages/vela/bootstrap/tree.vel) | Name the node kinds and write nodes into the flat syntax tree within its bounds. |
@@ -34,7 +48,7 @@ Run `./vela bootstrap` to force a rebuild. The launcher installs `.build/vela-bo
 | [Calls](../packages/vela/bootstrap/callcheck.vel) | Check argument counts, mutation markers, buffer shape and overlapping loans. |
 | [Callbacks](../packages/vela/bootstrap/callbackcheck.vel) | Check parameter types, reserved names, ABI word limits and return ownership in diagnostic order. |
 | [Buffers](../packages/vela/bootstrap/buffercheck.vel) | Check fresh bindings, fresh allocations, explicit moves and ownership of returned storage. |
-| [Statement flow](../packages/vela/bootstrap/flow.vel) | Classify assignments, standalone expressions, unused results and buffer returns. |
+| [Statement flow](../packages/vela/bootstrap/flow.vel) | Plan bindings, value and indexed assignments, moves, loop elements and result handling from the syntax tree. |
 | [Reference transfers](../packages/vela/bootstrap/ownership.vel) | Plan assignment, temporary reuse, retains, releases, move and iteration loan checks and reverse-order cleanup on scope exits. |
 | [Branch selection](../packages/vela/bootstrap/branches.vel) | Plan conditional selects for short, side-effect-free branches while keeping the arms independent. |
 | [Integer folding](../packages/vela/bootstrap/integers.vel) | Evaluate 23 operations on constant words. Classify, reverse and invert comparisons. |
@@ -46,6 +60,8 @@ Run `./vela bootstrap` to force a rebuild. The launcher installs `.build/vela-bo
 | [Temporary text](../packages/vela/bootstrap/text_slots.vel) | Check uses and escapes, assign bounded stack storage and decide when a release can be removed. |
 | [Live intervals](../packages/vela/bootstrap/liveness.vel) | Resolve branch targets as labels appear, extend live intervals at loop back edges and order intervals by start position. |
 | [Arithmetic forms](../packages/vela/bootstrap/alu.vel) | Select ARM64 shifts, masks, powers of two, signed division bias and immediate forms with a register fallback. |
+| [Integer instructions](../packages/vela/bootstrap/arithmetic.vel) | Emit scalar copies, integer arithmetic and multiply-add instructions. |
+| [Conditions](../packages/vela/bootstrap/conditions.vel) | Emit comparisons, conditional selects, branches and guards. |
 | [Memory operations](../packages/vela/bootstrap/memory.vel) | Choose ARM64 addresses and write scalar loads, stores, spills and buffer clears. |
 | [Immediate emission](../packages/vela/bootstrap/immediates.vel) | Write ARM64 integer constants as bounded sequences of mov, movn, movz and movk instructions. |
 | [Registers](../packages/vela/bootstrap/registers.vel) | Assign integer and floating-point registers and reuse spill slots across live intervals. |
@@ -68,7 +84,7 @@ Before the host emits an expression, Vela walks it in evaluation order. It reads
 
 The host mirrors the names in scope as words. Each live name has one entry, which a move or a loan updates in place. A hash table in front of the entries leads to a name directly, so reading a name takes the same time however many others are alive.
 
-The Rust host loads modules, owns the buffers and diagnostic messages and builds the intermediate representation. Vela checks moves within a block and loans for iteration, then selects the live owners to release in reverse order when a scope ends. Rust still maintains the live bindings, emits cleanup instructions and handles most rewrites and much of ARM64 emission. Building these compilers still requires Rust. Native services use C and assembly.
+The Rust host opens files, loads link manifests and modules, owns the buffers and diagnostic messages and builds the intermediate representation. Vela checks moves within a block and loans for iteration, then selects the live owners to release in reverse order when a scope ends. Rust still maintains the live bindings, emits cleanup instructions and handles most rewrites and much of ARM64 emission. Building a fresh host still requires Rust. Native services use C and assembly.
 
 ## How the back end works
 

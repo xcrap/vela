@@ -18,7 +18,7 @@ For a standalone [WebAssembly library](../../docs/wasm.md), the [Wasm backend](s
 
 ## Bootstrap compiler
 
-Run `./vela bootstrap` to build and verify the [compiler modules written in Vela](bootstrap/). Use `VELA_STAGE=2 ./vela check examples/islands/main.vel --json` to select the compiler whose Vela modules were rebuilt by stage 1. Both stages link the same Rust host. The [bootstrap guide](../../docs/bootstrap.md) maps each module and explains how to compare syntax trees, diagnostics, integer results and assembly with the seed.
+Run `./vela bootstrap` to build and verify the [compiler modules written in Vela](bootstrap/). Use `VELA_STAGE=2 ./vela check examples/islands/main.vel --json` to select the compiler whose Vela modules were rebuilt by stage 1. Both stages link the same Rust host. After the initial bootstrap, `./vela rebuild` can reuse the checked host and stage 2 to build `.build/vela-rebuilt` without invoking `rustc`. The [bootstrap guide](../../docs/bootstrap.md) maps each module and explains how to compare syntax trees, diagnostics, integer results and assembly with the seed.
 
 ## Async handlers
 
