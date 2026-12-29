@@ -1,3 +1,5 @@
+#include <stdatomic.h>
+
 // A task has a stable address while its handler schedules or cancels peers.
 // Only the descriptor and worker are transferred. Buffers belong to the task.
 enum {
@@ -24,6 +26,7 @@ typedef struct vx_task {
 
 struct vx_reactor {
     vx_task *head, *active;
+    uint64_t identity;
     size_t count, bytes;
     unsigned limit, running, queued;
     bool pooled;
@@ -37,9 +40,24 @@ struct vx_reactor {
 static void vx_job_free(vx_reactor *q, vx_task *t);
 static void vx_pool_trim(vx_reactor *q, unsigned keep);
 
+// Registrations use reactor-local keys. Drivers may remember this scalar
+// across callbacks without keeping an address that an allocator can reuse.
+static uint64_t vx_new_reactor_id(void) {
+    static _Atomic uint64_t last;
+    uint64_t current = atomic_load_explicit(&last, memory_order_relaxed);
+    do {
+        if (current == UINT64_MAX) abort();
+    } while (!atomic_compare_exchange_weak_explicit(
+        &last, &current, current + 1, memory_order_relaxed, memory_order_relaxed));
+    return current + 1;
+}
+
+uint64_t vx_net_reactor_id(const vx_reactor *q) { return q->identity; }
+
 vx_reactor *vx_net_reactor(void) {
     vx_reactor *q = calloc(1, sizeof(*q));
     if (!q) vx_oom();
+    q->identity = vx_new_reactor_id();
     q->limit = 4;
 #ifdef __APPLE__
     q->read_queue = -1;

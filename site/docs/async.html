@@ -129,6 +129,10 @@ net.schedule(<span class="keyword">mut</span> q, <span class="keyword">mut</span
 <td>Register a one-shot timer. Its callback gets an empty socket, zero bytes and eight state words.</td>
 </tr>
 <tr>
+<td><code>net.id(q)</code></td>
+<td>Get a nonzero process-local identity. It survives moves and stays the same in callbacks. When tracking a registration, save both the identity and the key. Check the identity before cancelling because another reactor can reuse the same key.</td>
+</tr>
+<tr>
 <td><code>net.pending(q)</code></td>
 <td>Get a plain count, including any running callback.</td>
 </tr>

@@ -8,6 +8,7 @@ pub(super) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)>
     Some(match name {
         "net.socket" => ("vx_net_new", &[], Socket),
         "net.reactor" => ("vx_net_reactor", &[], Reactor),
+        "net.id" => ("vx_net_reactor_id", &[Reactor], U64),
         "net.pending" => ("vx_net_pending", &[Reactor], U64),
         "net.running" => ("vx_net_running", &[Reactor], U64),
         "net.workerId" => ("vx_net_worker_id", &[], U64),

@@ -185,7 +185,7 @@ impl Ctx<'_> {
                     continue;
                 }
                 if *ty == Ty::Reactor {
-                    words.push(self.reactor_argument(e, marker, !matches!(name, "net.pending" | "net.running"))?);
+                    words.push(self.reactor_argument(e, marker, !matches!(name, "net.id" | "net.pending" | "net.running"))?);
                     continue;
                 }
                 if *ty == Ty::Socket {

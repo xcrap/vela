@@ -8,6 +8,7 @@ net.cancel(mut s: Socket)
 net.close(mut s: Socket)
 net.connect(mut s: Socket, host: string, port: u64) -> Result<u64>  // Zero means pending, so wait for writing.
 net.dispatch(mut peer: Socket, handler: fn(mut Socket)) -> Result<u64>  // Move a connection into a worker process.
+net.id(q: Reactor) -> u64  // Stable process-local identity, preserved by a move.
 net.join(mut task: Socket, deadline: u64) -> Result<u64>
 net.limit(mut q: Reactor, count: u64) -> Result<u64>
 net.listen(mut s: Socket, host: string, port: u64) -> Result<u64>
