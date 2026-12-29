@@ -656,6 +656,7 @@ you retry a message it already accepted.</p>
 <p>A <a href="https://docs.slack.dev/reference/block-kit/block-elements/button-element/">link button</a> can also trigger a signed callback. After checking the app, team and channel, acknowledge <code>a.kind == "link"</code> with an empty HTTP 200. Its <code>value</code> is empty. Links cannot dispatch an action job or use the response helpers.</p>
 <p>For a <a href="https://docs.slack.dev/reference/methods/chat.postMessage/">thread reply</a>, call <code>slack.queueThread(database, review(), parentTimestamp, false)?</code>. Use the parent message’s <code>ts</code> as a string such as <code>"1234567890.000123"</code>. To deduplicate local writes, append an operation ID as the last argument to <code>slack.queueThreadOnce</code>. Both bots and incoming webhooks support threads. Set the broadcast flag to <code>true</code> only with a bot to also show the reply in the channel. A webhook worker rejects a broadcast before making a request. The <a href="https://github.com/xcrap/vela-web/blob/main/test_slack_bot.py">loopback tests</a> exercise both delivery paths.</p>
 <h3 id="slack-interactions" tabindex="-1"><a href="#slack-interactions">Slack interactions</a></h3>
+<p>To keep a record ID separate from a menu selection or a button value, use <a href="services.html#route-slack-controls-to-jobs">bound Slack controls</a>. They support signed requests with up to 25 actions and check every selection before queuing jobs. For one action with a reply, use the handler below.</p>
 <p>Add a <a href="https://laravel.com/rust/docs/slack#buttons-and-menus">button or menu</a> to a <a href="#slack-notifications">Slack notification</a>. The action ID identifies the operation. Put a public record ID in the value. Anyone who can see the message can click it.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> slack
 <span class="keyword">import</span> web
@@ -923,6 +924,78 @@ mail.<span class="call">queue</span>(database, message)?</code></pre></div>
 <p>The <a href="services.html#reply-from-a-queued-slack-job">slackJobs API</a> also works with a shared Redis queue. Set <code>VELA_QUEUE_DRIVER=redis</code> and configure the same namespace, queue, app key, <code>VELA_SLACK_RESPONSES=1</code> and <code>VELA_SLACK_JOB_RESPONSES=1</code> on HTTP and queue workers. Reinstall the updated queue functions with <code>queue:install</code> and restart workers before enabling delayed replies. Keep server clocks synchronized.</p>
 <p>A single Redis operation records the receipt, job and sealed response path. Each reservation receives a different claim. Only the matching live worker may consume the grant. Cancellation, terminal failure and expiry invalidate it. The claim is consumed <strong>before</strong> the HTTPS request. A crash or uncertain outcome can lose the reply. A worker retry cannot send it again. Use idempotent application operations. Keep the queue private, authenticated and durable. SQS cannot enforce this protocol.</p>
 <p>The <a href="https://github.com/xcrap/vela-web/blob/main/test_slack_install.py">loopback tests</a> cover authorization state, routing, key rotation, provider errors, Redis claim races and delayed responses. Set <code>VELA_TEST_REDIS_SERVER</code> to a TLS-enabled Redis 7+ executable to run Redis cases.</p>
+<h2 id="route-slack-controls-to-jobs" tabindex="-1"><a href="#route-slack-controls-to-jobs">Route Slack controls to jobs</a></h2>
+<p>Use <a href="https://github.com/xcrap/vela-web/blob/main/starter/slackControls.vel">slackControls</a> to attach a record ID to a Slack button or menu. For example, an assignment menu needs both the incident being changed and the person selected. The actor who clicked can be a third person. The record ID travels in the public action ID. Keep secrets and personal information out of it.</p>
+<h3 id="build-the-message" tabindex="-1"><a href="#build-the-message">Build the message</a></h3>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> slack
+<span class="keyword">import</span> slackControls
+
+<span class="keyword">fn</span> <span class="call">announce</span>(database: string, incident: string) -&gt; Result {
+    menu = slack.<span class="call">usersMenu</span>(<span class="string">&quot;assign&quot;</span>, <span class="string">&quot;Assign to&quot;</span>)
+    button = slack.<span class="call">actionButton</span>(<span class="string">&quot;ack&quot;</span>, <span class="string">&quot;Acknowledge&quot;</span>, <span class="string">&quot;seen&quot;</span>)
+    row = slack.<span class="call">append</span>(slack.<span class="call">row</span>(), slackControls.<span class="call">bind</span>(menu, incident))
+    row = slack.<span class="call">append</span>(row, slackControls.<span class="call">bind</span>(button, incident))
+    message = slack.<span class="call">actions</span>(slack.<span class="call">message</span>(<span class="string">&quot;Review incident &quot;</span> + incident), row)
+    <span class="keyword">return</span> slack.<span class="call">queue</span>(database, message)
+}</code></pre></div>
+<p><code>bind</code> accepts action buttons, static dropdowns, overflow menus, user pickers and conversation pickers. Use a record key of 1–128 ASCII letters, digits, underscores or hyphens. The combined identifier <code>v1.RECORD.ACTION</code> must fit Slack's 255-byte action ID limit. The action name may include periods. Link buttons only open a URL and cannot carry a binding.</p>
+<h3 id="handle-the-signed-request" tabindex="-1"><a href="#handle-the-signed-request">Handle the signed request</a></h3>
+<p>Configure the <a href="services.html#slack-interactions">Slack signing secret and POST route</a>. Register each action name exactly once with its control type and a fixed job name. The example uses synthetic IDs and a small approval policy. Resolve the scope from your trusted installation records and replace the example checks with your own account permissions.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> slackControls
+<span class="keyword">import</span> web
+
+<span class="keyword">fn</span> <span class="call">routeControls</span>(database: string) -&gt; Result {
+    scope = slackControls.<span class="call">Scope</span>(<span class="string">&quot;A10&quot;</span>, <span class="string">&quot;T10&quot;</span>, <span class="string">&quot;C12&quot;</span>)
+    routes = <span class="call">stringVector</span>()
+    slackControls.<span class="call">on</span>(mut routes, <span class="string">&quot;assign&quot;</span>, <span class="string">&quot;users_select&quot;</span>, <span class="string">&quot;assignIncident&quot;</span>)?
+    slackControls.<span class="call">on</span>(mut routes, <span class="string">&quot;ack&quot;</span>, <span class="string">&quot;button&quot;</span>, <span class="string">&quot;acknowledgeIncident&quot;</span>)?
+    <span class="keyword">return</span> slackControls.<span class="call">dispatch</span>(database, scope, routes, <span class="keyword">fn</span>[](s) {
+        <span class="keyword">if</span> s.user != <span class="string">&quot;U11&quot;</span> || s.record != <span class="string">&quot;7&quot;</span> { <span class="keyword">return</span> false }
+        <span class="keyword">if</span> s.name == <span class="string">&quot;assign&quot;</span> { <span class="keyword">return</span> s.value == <span class="string">&quot;U22&quot;</span> }
+        <span class="keyword">return</span> s.name == <span class="string">&quot;ack&quot;</span> &amp;&amp; s.value == <span class="string">&quot;seen&quot;</span>
+    })
+}
+
+<span class="keyword">fn</span> <span class="call">receive</span>(request: web.Request) -&gt; web.Response {
+    sent = <span class="call">routeControls</span>(request.database)
+    <span class="keyword">if</span> sent.ok { <span class="keyword">return</span> web.<span class="call">html</span>(<span class="number">200</span>, <span class="string">&quot;&quot;</span>) }
+    <span class="keyword">if</span> sent.error == <span class="string">&quot;Slack control queue unavailable&quot;</span> {
+        <span class="keyword">return</span> web.<span class="call">error</span>(<span class="number">503</span>, <span class="string">&quot;Please retry&quot;</span>)
+    }
+    <span class="keyword">return</span> web.<span class="call">error</span>(<span class="number">403</span>, <span class="string">&quot;Rejected&quot;</span>)
+}</code></pre></div>
+<p>The scope fields are app, workspace and channel. The registry accepts up to 100 routes. The control kind must match exactly.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr class="header">
+<th scope="col">Registered kind</th>
+<th scope="col"><code>Selection.value</code></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>button</code></td>
+<td>Button value</td>
+</tr>
+<tr class="even">
+<td><code>static_select</code> or <code>overflow</code></td>
+<td>Selected option value</td>
+</tr>
+<tr class="odd">
+<td><code>users_select</code></td>
+<td>Selected user ID</td>
+</tr>
+<tr class="even">
+<td><code>conversations_select</code></td>
+<td>Selected conversation ID</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>dispatch</code> verifies the active request and checks 1–25 actions with distinct bound IDs. It checks every action against the scope, registry and authorization callback before writing the first job. Keep the callback fast and free of side effects. A negative decision rejects the whole request. Each approved action gets its own SQLite or Redis receipt and job. A queue error can leave earlier jobs committed. Replaying the signed request within its validity window skips those receipts. Keep messages small enough for the 16 KiB form limit and Slack's three-second acknowledgment window.</p>
+<h3 id="check-the-job" tabindex="-1"><a href="#check-the-job">Check the job</a></h3>
+<p>Register each job in <code>jobs.run</code>. Decode its payload using <code>slackControls.fromJob(scope, payload)?</code>. This checks the installation and parses the usual eight-field <a href="services.html#slack-interactions">action payload</a>. A <code>Selection</code> holds the registered <code>name</code>, <code>record</code> key, acting <code>user</code>, control <code>kind</code> and submitted <code>value</code>. Check the expected action and kind in each job, reload the record, verify the actor's current permissions and validate the selected value before applying an idempotent change.</p>
+<p>For a single action with an immediate or <a href="services.html#reply-from-a-queued-slack-job">delayed reply</a>, keep using <code>slack.interaction()</code>. Call <code>slackControls.selection(scope, action)?</code> to read its binding before authorizing that reply. The multi-action dispatcher never grants a shared response URL to the jobs.</p>
+<p>The <a href="https://github.com/xcrap/vela-web/blob/main/test_slack_controls.py">tests</a> use synthetic signed requests, local databases and a private Redis TLS server. Set <code>VELA_TEST_REDIS_SERVER</code> to enable the Redis case.</p>
 <h2 id="outgoing-https-and-ai" tabindex="-1"><a href="#outgoing-https-and-ai">Outgoing HTTPS and AI</a></h2>
 <p>The <a href="https://github.com/xcrap/vela-web/blob/main/starter/httpClient.vel">HTTP client</a> uses an operator-configured HTTPS origin in <code>VELA_HTTP_BASE</code>, optionally including a path prefix. Set <code>VELA_HTTP_TOKEN</code> to add bearer authentication. Pass paths starting with one slash. The transport uses NSURLSession on macOS and libcurl on Linux. Both verify TLS, refuse redirects and keep cookies isolated. <code>VELA_HTTP_CA</code> can select one private PEM root. Never pass an untrusted path to a privileged API.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>response = httpClient.<span class="call">get</span>(<span class="string">&quot;/reports/42&quot;</span>)?
@@ -1241,6 +1314,7 @@ answer = ai.<span class="call">prompt</span>(<span class="string">&quot;demo&quo
 <a href="#redis-commands-and-notifications">Redis commands and notifications</a>
 <a href="#inbox-and-delivery">Inbox and delivery</a>
 <a href="#slack-workspace-installations">Slack workspace installations</a>
+<a href="#route-slack-controls-to-jobs">Route Slack controls to jobs</a>
 <a href="#outgoing-https-and-ai">Outgoing HTTPS and AI</a>
 <a href="#ai-tools">AI tools</a>
 <a href="#test-doubles">Test doubles</a>
