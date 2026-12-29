@@ -231,6 +231,33 @@ impl Unit<'_> {
         }
     }
 
+    // Keep contraction disabled in general. Only use a hardware FMA when
+    // the multiplication cannot round, preserving the original order of
+    // both operations on the fallback path.
+    fn scaled_add(&mut self, code: &[Inst], refs: &[usize]) -> bool {
+        let Some(ScaledAdd { x, addend, dst, bits, low, width }) = ScaledAdd::from_pair(code, refs)
+        else {
+            return false;
+        };
+        // The host can already discard a unit scale without a runtime test.
+        if bits == 1.0f64.to_bits() {
+            return false;
+        }
+        let x = self.floating(Reg(x));
+        let y = self.floating(Reg(addend));
+        let fused = format!("__builtin_fma({x},fp({bits}UL),{y})");
+        let expr = if self.floats[dst] { fused } else { format!("bits({fused})") };
+        line!(self, "#ifdef __FMA__");
+        line!(self, "if (__builtin_expect(((bits({x})>>52)&2047UL)-{low}UL < {width}UL,1))");
+        line!(self, "r{dst}={expr}; else");
+        line!(self, "#endif");
+        line!(self, "{{");
+        self.emit(&code[0]);
+        self.emit(&code[1]);
+        line!(self, "}}");
+        true
+    }
+
     // In a word fold of the form (state ^ load) ^ carry, the previous
     // iteration may have just shifted state to produce carry. Keep the
     // first XOR independent of that shift instead of reassociating it
@@ -472,6 +499,7 @@ fn source(funcs: &[Function], locate: &mut Locate) -> Result<String, String> {
             }
         }
         unit.floats = float_locals(f);
+        let mut refs = None;
         for r in 0..f.regs {
             let ty = if unit.floats[r] { "double" } else { "W" };
             line!(unit, "{ty} r{r};");
@@ -481,6 +509,10 @@ fn source(funcs: &[Function], locate: &mut Locate) -> Result<String, String> {
             if let Some(rem) = remainder_fold(f, code) {
                 line!(unit, "{rem}");
                 code = rest;
+            } else if matches!(op, FloatBin(_, Mul, ..))
+                && unit.scaled_add(code, refs.get_or_insert_with(|| f.reference_counts()))
+            {
+                code = &code[2..];
             } else if unit.shifted_fold(code) {
                 code = &code[3..];
             } else if unit.masked_inputs(code) {

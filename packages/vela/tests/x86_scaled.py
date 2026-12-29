@@ -1,0 +1,94 @@
+"""Compare exact binary scale-add emission with separate IEEE operations."""
+import ctypes as c
+import math
+from pathlib import Path
+import platform
+import random
+import struct
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from native_case import NativeCase, VELA
+
+
+def bits(x):
+    return struct.unpack("Q", struct.pack("d", x))[0]
+
+
+def number(word):
+    return struct.unpack("d", struct.pack("Q", word))[0]
+
+
+@unittest.skipUnless(sys.platform == "linux" and platform.machine() == "x86_64", "Linux x86-64")
+class X86Scaled(NativeCase):
+    def test_scale_add(self):
+        src = self.base / "scale.vel"
+        src.write_text("""
+fn small(x: f64, y: f64) -> f64 { return y + x * 0.125 }
+fn large(x: f64, y: f64) -> f64 { return 16.0 * x + y }
+fn inexact(x: f64, y: f64) -> f64 { return x * 134217727.0 + y }
+fn shared(x: f64, y: f64) -> f64 {
+    p = x * 0.5
+    q = p + y
+    return q - p
+}
+fn moving(xs: f64[], initial: f64) -> f64 {
+    level = initial
+    for sample in xs { level = level + (sample - level) * 0.25 }
+    return level
+}
+""")
+        self.run_cmd(VELA, "asm", src, "-o", "scale.s")
+        self.run_cmd("cc", "-shared", "scale.s", "-o", "scale.so")
+        lib = c.CDLL(str(self.base / "scale.so"))
+        word = c.c_uint64
+        values = [0, 1, 4, 5, 12, bits(math.inf), 0x7ff8000012345678]
+        for exponent in (1, 3, 4, 5, 1023, 2042, 2043, 2044, 2046):
+            values.extend((exponent << 52) + i for i in (-1, 0, 1, (1 << 52) - 1))
+        values += [v | (1 << 63) for v in values]
+        pairs = [(x, y) for x in values for y in values]
+        rng = random.Random(4187)
+        pairs.extend((rng.getrandbits(64), rng.getrandbits(64)) for _ in range(4096))
+        # Fusing this non-power would give -1.0 instead of +0.0.
+        pairs.append((bits(134217729.0), bits(-18014398509481984.0)))
+        for name, scale in (("small", 0.125), ("large", 16.0),
+                            ("inexact", 134217727.0), ("shared", 0.5)):
+            fn = getattr(lib, "vx_user." + name)
+            fn.argtypes, fn.restype = [word, word], word
+            for x, y in pairs:
+                a, b = number(x), number(y)
+                product = a * scale
+                value = b + product if name == "small" else product + b
+                if name == "shared":
+                    value -= product
+                result = fn(x, y)
+                # A sole NaN retains its payload. The CPU may pick either
+                # of two NaNs, or supply a fresh one for infinity - infinity.
+                if math.isnan(value) and math.isnan(a) == math.isnan(b):
+                    self.assertTrue(math.isnan(number(result)))
+                else:
+                    self.assertEqual(result, bits(value), (name, hex(x), hex(y)))
+
+        moving = getattr(lib, "vx_user.moving")
+        moving.argtypes, moving.restype = [c.POINTER(c.c_double), word, word], word
+        samples = [rng.uniform(-1e8, 1e8) for _ in range(257)]
+        data = (c.c_double * len(samples))(*samples)
+        level = -0.0
+        for n in range(len(samples) + 1):
+            if n:
+                level += (samples[n - 1] - level) * 0.25
+            self.assertEqual(moving(data, n, bits(-0.0)), bits(level))
+
+        macros = self.run_cmd("cc", "-march=native", "-dM", "-E", "-x", "c", "/dev/null").stdout
+        assembly = (self.base / "scale.s").read_text()
+        for name in ("small", "large", "moving", "shared", "inexact"):
+            body = assembly.split("vx_user." + name + ":", 1)[1].split(".size", 1)[0]
+            if "__FMA__" in macros and name in ("small", "large", "moving"):
+                self.assertRegex(body, r"\bvfmadd\d*sd\b")
+            else:
+                self.assertNotRegex(body, r"\bvfmadd\d*sd\b")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

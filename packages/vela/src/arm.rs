@@ -422,10 +422,7 @@ impl Asm<'_> {
             line!(self, "\n.p2align 4\n_{name}:");
         }
         self.frame.prologue(self.out);
-        let mut refs = vec![0; f.regs];
-        for op in &f.code {
-            op.visit(|r| refs[r] += 1);
-        }
+        let refs = f.reference_counts();
         let mut i = 0;
         while i < f.code.len() {
             if self.masked_guard(&f.code[i..], &refs) || self.shifted_alu(&f.code[i..], &refs) {
