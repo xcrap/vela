@@ -7,6 +7,7 @@ import declarations
 import syntax
 import position
 import linux
+import decimal
 
 // State: cursor, token end, label counter, local count, function count,
 // result type, parameter count and block depth. The locals at 16 take
@@ -18,6 +19,7 @@ import linux
 // The 160 loop index flags start at 9216, iteration counts at 9376.
 // Slots 12 and 13 are the innermost loop's break and continue labels.
 // Kind 10 holds an f64 bit pattern for arithmetic and conversion.
+// Float arrays use 25 for ownership/exclusive access and 26 for reads.
 // Kinds 11..13 are vectors, string vectors and string dictionaries.
 // Their exclusive parameter kinds are 27..29. Constants follow the
 // module and loop tables. Kind 14 is Blob, 15 a transient view and
@@ -42,6 +44,17 @@ fn tokenEnd(s: string, a: u64) -> u64 {
     if a >= s.len { return a }
     first = s[a]
     i = a + 1
+    if digit(first) {
+        while i < s.len && (digit(s[i]) || s[i] == 95) { i = i + 1 }
+        if i + 1 < s.len && s[i] == 46 && digit(s[i + 1]) {
+            i = i + 1
+            while i < s.len && (digit(s[i]) || s[i] == 95) { i = i + 1 }
+        }
+        if i < s.len && (s[i] | 32) == 'e' {
+            i = i + 1
+            if i < s.len && (s[i] == '+' || s[i] == '-') { i = i + 1 }
+        }
+    }
     if letter(first) || digit(first) {
         while i < s.len && (letter(s[i]) || digit(s[i])) { i = i + 1 }
         return i
@@ -148,6 +161,7 @@ fn paramKind(p: u64[], t: u64, writable: bool) -> u64 {
         if t == 18 { return 19 }
         if t == 23 { return 24 }
         if t == 4 { return 6 }
+        if t == 25 { return 26 }
         if t == 8 { return 9 }
     }
     return t
@@ -232,7 +246,13 @@ fn parseKind(s: string, mut p: u64[]) -> u64 {
     if take(s, mut p, "string") { return 2 }
     if take(s, mut p, "bool") { return 3 }
     if take(s, mut p, "i64") { return 7 }
-    if take(s, mut p, "f64") { return 10 }
+    if take(s, mut p, "f64") {
+        if take(s, mut p, "[") {
+            need(s, mut p, "]")
+            return 25
+        }
+        return 10
+    }
     if take(s, mut p, "u8") {
         need(s, mut p, "[")
         need(s, mut p, "]")
@@ -305,8 +325,19 @@ fn imported(s: string, p: u64[], key: string) -> u64 {
     return owner
 }
 
-fn symbol(owner: u64, key: string) -> string {
-    return "user_" + text(owner) + "_" + key
+fn symbol(p: u64[], owner: u64, key: string) -> string {
+    prefix = "user_" + text(owner) + "_"
+    // The loader reserves http_ for the public package and its private
+    // modules. Restore the package path in both the listing and the ELF.
+    if p[8189] != 0 && same(key, 0, "http_") {
+        for i in 5..key.len {
+            if key[i] == '_' {
+                return prefix + "http." + piece(key, 5, i) + "." + piece(key, i + 1, key.len)
+            }
+        }
+        return prefix + "http." + piece(key, 5, key.len)
+    }
+    return prefix + key
 }
 
 fn local(s: string, p: u64[], key: string) -> u64 {
@@ -356,7 +387,7 @@ fn integer(value: string) -> u64 {
     i = 0
     n = 0
     base = 10
-    if value.len > 2 && value[0] == 48 && value[1] == 120 {
+    if value.len > 2 && value[0] == 48 && (value[1] | 32) == 120 {
         base = 16
         i = 2
     }
@@ -378,7 +409,29 @@ fn integer(value: string) -> u64 {
     return n
 }
 
-fn literal(value: string) { loadNumber(integer(value), "x0") }
+fn isDecimal(value: string) -> bool {
+    if value[0] == 39 || (value.len > 1 && (value[1] | 32) == 120) { return false }
+    for i in 0..value.len {
+        if value[i] == 46 || (value[i] | 32) == 101 { return true }
+    }
+    return false
+}
+
+fn floatLiteral(p: u64[], value: string) -> u64 {
+    bits = decimal.bits(value)
+    if bits == ~0 { reject(p, "invalid f64 literal") }
+    if bits >= 0x7ff0000000000000 { reject(p, "f64 literal out of range") }
+    return bits
+}
+
+fn numberLiteral(p: u64[], value: string, register: string) -> u64 {
+    if isDecimal(value) {
+        loadNumber(floatLiteral(p, value), register)
+        return 10
+    }
+    loadNumber(integer(value), register)
+    return 1
+}
 
 fn loadNumber(n: u64, register: string) {
     print("movz " + register + ", #" + text(n % 65536))
@@ -597,6 +650,18 @@ fn failureValue(p: u64[], t: u64) {
         for i in 0..p[t + 1] {
             field = p[t + 3 + 2 * i]
             if field == 2 || field == 14 { print("str x0, [x1, #" + text(8 * i) + "]") }
+        }
+        // The nested record contains only zero-default scalar fields.
+        // Keep the outer record rooted while allocating its child.
+        for i in 0..p[t + 1] {
+            field = p[t + 3 + 2 * i]
+            if recordType(field) {
+                print("str x1, [sp, #-16]!")
+                print("mov x0, #" + text(p[field + 1]))
+                print("bl vc_array")
+                restore(1)
+                print("str x0, [x1, #" + text(8 * i) + "]")
+            }
         }
         restore(0)
     } else { print("mov x1, #0") }
@@ -844,6 +909,11 @@ fn builtin(s: string, mut p: u64[], callee: string) -> u64 {
         print("bl vc_bytes")
         return 8
     }
+    if callee == "floats" {
+        verify(p, t, 1)
+        print("bl vc_array")
+        return 25
+    }
     if callee == "array" {
         verify(p, t, 1)
         print("bl vc_array")
@@ -870,6 +940,17 @@ fn builtin(s: string, mut p: u64[], callee: string) -> u64 {
     return 0
 }
 
+// A nonnegative integer literal can initialize either integer kind.
+// Wider expressions and names keep their inferred type.
+fn checkedValue(s: string, mut p: u64[], expected: u64) {
+    start = p[0]
+    stop = p[1]
+    actual = expr(s, mut p, 1)
+    if expected == 7 && actual == 1 && p[8186] == start && digit(s[start]) &&
+       integer(piece(s, start, stop)) < (1 << 63) { return }
+    verify(p, actual, expected)
+}
+
 fn construct(s: string, mut p: u64[], record: u64) -> u64 {
     n = p[record + 1]
     print("mov x0, #" + text(n))
@@ -878,8 +959,7 @@ fn construct(s: string, mut p: u64[], record: u64) -> u64 {
     while i < n {
         if i > 0 { need(s, mut p, ",") }
         save()
-        actual = expr(s, mut p, 1)
-        verify(p, actual, p[record + 3 + i * 2])
+        checkedValue(s, mut p, p[record + 3 + i * 2])
         restore(1)
         print("str x0, [x1, #" + text(i * 8) + "]")
         print("mov x0, x1")
@@ -889,7 +969,7 @@ fn construct(s: string, mut p: u64[], record: u64) -> u64 {
     return record
 }
 
-fn isArray(t: u64) -> bool { return t == 4 || t == 8 }
+fn isArray(t: u64) -> bool { return t == 4 || t == 8 || t == 25 }
 
 fn table(t: u64) -> bool { return t >= 20 && t <= 22 }
 
@@ -954,6 +1034,7 @@ fn borrow(s: string, mut p: u64[], base: u64, n: u64, callee: string) {
         if param == 6 { expected = 4 }
         if param == 19 { expected = 18 }
         if param == 24 { expected = 23 }
+        if param == 26 { expected = 25 }
         if param >= 27 { expected = param - 16 }
         if table(p[at + 1]) && take(s, mut p, "[") {
             verify(p, rowKind(p[at + 1]), expected)
@@ -1012,6 +1093,7 @@ fn localKind(t: u64) -> u64 {
     if t == 9 { return 8 }
     if t == 19 { return 18 }
     if t == 24 { return 23 }
+    if t == 26 { return 25 }
     if exclusive(t) && t >= 27 { return t - 16 }
     return t
 }
@@ -1130,7 +1212,7 @@ fn passCallback(s: string, mut p: u64[], param: u64, worker: bool) {
         if fnAt == 0 || key == "main" || (p[fnAt + 35] & 1) != 0 || !callbackMatches(p, fnAt, param, worker) {
             reject(p, "callback signature mismatch " + key)
         }
-        target = symbol(module, key)
+        target = symbol(p, module, key)
         print("adrp x0, " + target)
         print("add x0, x0, :lo12:" + target)
     }
@@ -1166,7 +1248,7 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string) -> u64 {
     while n < p[base + 1] {
         if n != 0 { need(s, mut p, ",") }
         param = p[base + 3 + n]
-        if exclusive(param) || collection(param) || param == 6 || param == 9 || param == 19 || param == 24 {
+        if exclusive(param) || collection(param) || param == 6 || param == 9 || param == 19 || param == 24 || param == 26 {
             borrow(s, mut p, base, n, callee)
         } else if callable(param) {
             p[12000 + 32 * p[8] + n] = 0
@@ -1175,8 +1257,7 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string) -> u64 {
             passCallback(s, mut p, param, worker)
         } else {
             p[12000 + 32 * p[8] + n] = 0
-            t = expr(s, mut p, 1)
-            verify(p, t, param)
+            checkedValue(s, mut p, param)
         }
         save()
         n = n + 1
@@ -1195,8 +1276,9 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string) -> u64 {
         } else { print("ldr x16, [x29, #" + text(p[binding + 2]) + "]") }
         print("blr x16")
     } else if (p[base + 35] & 1) != 0 {
-        print("bl vc_" + piece(callee, 9, callee.len))
-    } else { print("bl " + symbol(owner, callee)) }
+        if same(callee, 0, "linuxsys_os") { print("bl vx_host_" + piece(callee, 9, callee.len)) }
+        else { print("bl vc_" + piece(callee, 9, callee.len)) }
+    } else { print("bl " + symbol(p, owner, callee)) }
     if n > 12 { print("add sp, sp, #" + text(n * 16)) }
     p[3] = locals
     return p[base + 2]
@@ -1230,7 +1312,7 @@ fn index(s: string, mut p: u64[], binding: u64) {
         print("cmp x1, x2")
         print("b.hs .Lbounds" + text(p[8183]))
         p[8182] = 1
-        if t == 4 { print("add x0, x0, x1, lsl #3") }
+        if t == 4 || t == 25 { print("add x0, x0, x1, lsl #3") }
         else { print("add x0, x0, x1") }
     }
 }
@@ -1275,11 +1357,20 @@ fn atom(s: string, mut p: u64[]) -> u64 {
     if take(s, mut p, "-") {
         value = word(s, p)
         if value.len > 0 && digit(value[0]) {
+            if isDecimal(value) {
+                loadNumber(floatLiteral(p, value) | (1 << 63), "x0")
+                advance(s, mut p)
+                return 10
+            }
             if integer(value) > (1 << 63) { reject(p, "signed integer out of range") }
-            literal(value)
+            loadNumber(integer(value), "x0")
             advance(s, mut p)
         } else {
             actual = expr(s, mut p, 11)
+            if actual == 10 {
+                print("eor x0, x0, #0x8000000000000000")
+                return 10
+            }
             verify(p, actual, 7)
         }
         print("neg x0, x0")
@@ -1301,8 +1392,7 @@ fn atom(s: string, mut p: u64[]) -> u64 {
     if key.len == 0 { reject(p, "missing operand") }
     advance(s, mut p)
     if digit(key[0]) || key[0] == 39 {
-        literal(key)
-        return 1
+        return numberLiteral(p, key, "x0")
     }
     if key[0] == 34 {
         symbol = label(mut p)
@@ -1333,16 +1423,17 @@ fn atom(s: string, mut p: u64[]) -> u64 {
     if at == 0 {
         entry = constant(s, p, owner, key)
         if entry == 0 { reject(p, "unknown variable " + key) }
-        literal(text(p[entry + 2]))
-        return 1
+        loadNumber(p[entry + 2], "x0")
+        return p[16400 + (entry - 11598) / 3]
     }
     t = p[at + 1]
     if take(s, mut p, "[") {
         index(s, mut p, at)
         if t == 13 || t == 17 { print("bl vc_get") }
-        else if t == 4 || (collection(t) && t != 16) { print("ldr x0, [x0]") }
+        else if t == 4 || t == 25 || (collection(t) && t != 16) { print("ldr x0, [x0]") }
         else { print("ldrb w0, [x0]") }
         if t == 12 { return 2 }
+        if t == 25 { return 10 }
         if table(t) { return rowKind(t) }
         return 1
     }
@@ -1538,8 +1629,7 @@ fn simpleOperand(s: string, mut p: u64[], priority: u64) -> u64 {
         print("ldr x1, [x29, #" + text(p[at + 2]) + "]")
         return p[at + 1]
     }
-    loadNumber(integer(key), "x1")
-    return 1
+    return numberLiteral(p, key, "x1")
 }
 
 fn expr(s: string, mut p: u64[], least: u64) -> u64 {
@@ -1607,7 +1697,7 @@ fn finish() {
     print("ret")
 }
 
-fn flow(s: string, mut p: u64[], loop: bool) {
+fn flow(s: string, mut p: u64[], loop: bool) -> bool {
     p[10] = p[10] + 1
     if p[10] > 64 { reject(p, "control flow nesting limit") }
     head = label(mut p)
@@ -1622,20 +1712,43 @@ fn flow(s: string, mut p: u64[], loop: bool) {
     print("cbz x0, " + tail)
     outer = p[8184]
     if loop { p[8184] = p[3] }
-    block(s, mut p)
+    left = block(s, mut p)
+    right = false
     p[8184] = outer
     if loop { print("b " + head) }
     if !loop && take(s, mut p, "else") {
         done = label(mut p)
         print("b " + done)
         print(tail + ":")
-        if take(s, mut p, "if") { flow(s, mut p, false) }
-        else { block(s, mut p) }
+        if take(s, mut p, "if") { right = flow(s, mut p, false) }
+        else { right = block(s, mut p) }
         print(done + ":")
     } else { print(tail + ":") }
     p[12] = previousEnd
     p[13] = previousNext
     p[10] = p[10] - 1
+    return left && right
+}
+
+// The replacement value arrives in x0. Copy the enclosing record
+// before replacing a word, so previous bindings keep the old value.
+fn copyField(p: u64[], binding: u64, parent: u64, t: u64, at: u64) {
+    save()
+    print("mov x0, #" + text(p[t + 1]))
+    print("bl vc_array")
+    print("mov x1, x0")
+    load(p, binding)
+    if parent != 0 {
+        outer = p[binding + 1]
+        print("ldr x0, [x0, #" + text((parent - outer - 2) * 4) + "]")
+    }
+    for i in 0..p[t + 1] {
+        print("ldr x2, [x0, #" + text(i * 8) + "]")
+        print("str x2, [x1, #" + text(i * 8) + "]")
+    }
+    restore(2)
+    print("str x2, [x1, #" + text((at - t - 2) * 4) + "]")
+    print("mov x0, x1")
 }
 
 // Assignment to a field replaces the complete value. A prior copy
@@ -1646,21 +1759,20 @@ fn replaceField(s: string, mut p: u64[], binding: u64) {
     key = name(s, mut p)
     at = find(s, p, key, t + 2, p[t + 1], 2)
     if at == 0 { reject(p, "unknown field") }
-    need(s, mut p, "=")
-    value = expr(s, mut p, 1)
-    verify(p, value, p[at + 1])
-    save()
-    print("mov x0, #" + text(p[t + 1]))
-    print("bl vc_array")
-    print("mov x1, x0")
-    load(p, binding)
-    for i in 0..p[t + 1] {
-        print("ldr x2, [x0, #" + text(i * 8) + "]")
-        print("str x2, [x1, #" + text(i * 8) + "]")
+    if take(s, mut p, ".") {
+        inner = p[at + 1]
+        if !recordType(inner) { reject(p, "expected nested record") }
+        memberName = name(s, mut p)
+        field = find(s, p, memberName, inner + 2, p[inner + 1], 2)
+        if field == 0 { reject(p, "unknown field " + memberName) }
+        need(s, mut p, "=")
+        checkedValue(s, mut p, p[field + 1])
+        copyField(p, binding, at, inner, field)
+    } else {
+        need(s, mut p, "=")
+        checkedValue(s, mut p, p[at + 1])
     }
-    restore(2)
-    print("str x2, [x1, #" + text((at - t - 2) * 4) + "]")
-    print("mov x0, x1")
+    copyField(p, binding, 0, t, at)
     store(p, binding)
 }
 
@@ -1718,6 +1830,7 @@ fn action(s: string, mut p: u64[]) {
         need(s, mut p, "=")
         value = expr(s, mut p, 1)
         if p[binding + 1] == 12 { verify(p, value, 2) }
+        else if p[binding + 1] == 25 { verify(p, value, 10) }
         else { verify(p, value, 1) }
         restore(1)
         if collection(p[binding + 1]) {
@@ -1835,6 +1948,7 @@ fn counted(s: string, mut p: u64[]) {
     store(p, counter)
     current = counter
     if sequence == 12 { current = addLocal(mut p, pos, 2) }
+    else if sequence == 25 { current = addLocal(mut p, pos, 10) }
     else if source != 0 { current = addLocal(mut p, pos, 1) }
     if changing {
         p[700 + p[current + 2] / 8] = source
@@ -1860,7 +1974,7 @@ fn counted(s: string, mut p: u64[]) {
             print("ldr x0, [x0, #16]")
             if sequence == 16 { print("ldrb w0, [x0, x1]") }
             else { print("ldr x0, [x0, x1, lsl #3]") }
-        } else if sequence == 4 {
+        } else if sequence == 4 || sequence == 25 {
             print("add x0, x0, x1, lsl #3")
             print("ldr x0, [x0]")
         } else {
@@ -2016,7 +2130,7 @@ fn block(s: string, mut p: u64[]) -> bool {
     returned = false
     while !take(s, mut p, "}") {
         if returned { reject(p, "unreachable code") }
-        if take(s, mut p, "if") { flow(s, mut p, false) }
+        if take(s, mut p, "if") { returned = flow(s, mut p, false) }
         else if take(s, mut p, "while") { flow(s, mut p, true) }
         else if take(s, mut p, "for") { counted(s, mut p) }
         else if startsMatch(s, mut p) { returned = matchBlock(s, mut p) }
@@ -2046,8 +2160,7 @@ fn block(s: string, mut p: u64[]) -> bool {
                     if first.len == 0 || !letter(first[0]) || first == "bytes" ||
                        (ref != 0 && !callable(p[ref + 1])) { reject(p, "expected owned return") }
                 }
-                t = expr(s, mut p, 1)
-                verify(p, t, p[5])
+                checkedValue(s, mut p, p[5])
             }
             release(p, p[6])
             finish()
@@ -2073,12 +2186,12 @@ fn reserved(key: string) -> bool {
            key == "copyBytes" || key == "contains" || key == "writeBlob" || key == "freeze" ||
            key == "u64" || key == "i64" || key == "u8" || key == "print" ||
            key == "readFile" || key == "arg" || key == "text" || key == "fail" || key == "array" ||
-           key == "f64" || key == "fromBits" || key == "floatBits" ||
+           key == "f64" || key == "floats" || key == "fromBits" || key == "floatBits" ||
            key == "slice" || key == "bytes" || key == "heap" || key == "string" || key == "bool"
 }
 
-// Records contain only scalar values or strings.
-// A constructor allocates one word per field in the bounded arena.
+// Nested records are immutable references to scalar-only storage.
+// Count the flattened width when checking the public eight-word limit.
 fn fields(s: string, mut p: u64[], emit: bool) {
     start = p[0]
     key = name(s, mut p)
@@ -2090,6 +2203,8 @@ fn fields(s: string, mut p: u64[], emit: bool) {
     if emit { base = member(s, p, p[14], key, true) }
     p[base] = start
     n = 0
+    width = 0
+    nested = false
     while !take(s, mut p, "}") {
         if n == 32 { reject(p, "too many record fields") }
         pos = p[0]
@@ -2097,7 +2212,18 @@ fn fields(s: string, mut p: u64[], emit: bool) {
         if find(s, p, id, base + 2, n, 2) != 0 { reject(p, "duplicate field") }
         need(s, mut p, ":")
         t = kind(s, mut p)
-        if !plain(t) { reject(p, "expected scalar field") }
+        if recordType(t) {
+            for j in 0..p[t + 1] {
+                inner = p[t + 3 + 2 * j]
+                if inner == 2 || inner == 14 || recordType(inner) { reject(p, "expected scalar nested fields") }
+            }
+            nested = true
+            width = width + p[t + 1]
+        } else {
+            if !plain(t) { reject(p, "expected scalar field") }
+            width = width + 1
+        }
+        if nested && width > 8 { reject(p, "nested record exceeds eight words") }
         p[base + 2 + n * 2] = pos
         p[base + 3 + n * 2] = t
         n = n + 1
@@ -2185,7 +2311,7 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
         p[8187] = 1
         print("vc_main:")
     }
-    else { print(symbol(p[14], key) + ":") }
+    else { print(symbol(p, p[14], key) + ":") }
     frame(n)
     ended = block(s, mut p)
     if !ended {
@@ -2225,8 +2351,9 @@ fn readConstant(s: string, mut p: u64[], owner: u64, emit: bool) {
     start = p[0]
     key = name(s, mut p)
     need(s, mut p, "=")
+    negative = take(s, mut p, "-")
     value = word(s, p)
-    if value.len == 0 || !digit(value[0]) { reject(p, "expected constant integer") }
+    if value.len == 0 || !digit(value[0]) { reject(p, "expected numeric constant") }
     advance(s, mut p)
     if emit { return }
     if p[11597] >= 128 || constant(s, p, owner, key) != 0 || reserved(key) ||
@@ -2236,7 +2363,19 @@ fn readConstant(s: string, mut p: u64[], owner: u64, emit: bool) {
     at = 11598 + 3 * p[11597]
     p[at] = start
     p[at + 1] = owner
-    p[at + 2] = integer(value)
+    if isDecimal(value) {
+        p[16400 + p[11597]] = 10
+        p[at + 2] = floatLiteral(p, value)
+        if negative { p[at + 2] = p[at + 2] | (1 << 63) }
+    } else {
+        p[16400 + p[11597]] = 1
+        p[at + 2] = integer(value)
+        if negative {
+            if p[at + 2] > (1 << 63) { reject(p, "signed constant out of range") }
+            p[16400 + p[11597]] = 7
+            p[at + 2] = 0 - p[at + 2]
+        }
+    }
     p[11597] = p[11597] + 1
 }
 
@@ -2330,7 +2469,8 @@ fn main() {
     onlySyntax = arg(1) == "--syntax"
     first = 1
     if onlySyntax { first = 2 }
-    if arg(1) == "--hosted" {
+    inspect = arg(1) == "--inspect"
+    if arg(1) == "--hosted" || inspect {
         first = 2
         p[8189] = 1
     }
@@ -2363,7 +2503,7 @@ fn main() {
     }
     src = s
     visit(src, mut p, 9600)
-    if member(src, p, 9600, "main", false) == 0 { fail("missing main") }
+    if !inspect && member(src, p, 9600, "main", false) == 0 { fail("missing main") }
     for i in 0..p[15] {
         owner = 9600 + 8 * i
         if p[owner + 6] != 2 { fail("unreferenced module") }

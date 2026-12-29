@@ -3,6 +3,11 @@
 # check. There is no automatic retry with another compiler on failure.
 core_dir=$root/packages/vela/bootstrap/core
 case "${1-}" in
+    test)
+        if [ "$#" = 2 ] && [ "${2-}" = --self-hosted ]; then
+            exec sh "$root/tools/linux/test-selfhost.sh"
+        fi
+        return 0 ;;
     bootstrap-core)
         [ "$#" = 1 ] || { echo "usage: ./vela bootstrap-core" >&2; exit 1; }
         exec sh "$core_dir/build.sh" rebuild ;;
@@ -15,8 +20,8 @@ case "${1-}" in
 esac
 case "${VELA_DRIVER-default}" in
     reference) return 0 ;;
-    default) ;;
-    *) echo "VELA_DRIVER must be default or reference" >&2; exit 1 ;;
+    default|self-hosted) ;;
+    *) echo "VELA_DRIVER must be default, self-hosted or reference" >&2; exit 1 ;;
 esac
 case "${VELA_STAGE:-0}:${VELA_LINKER+x}" in
     0:) ;;
@@ -30,7 +35,9 @@ case "$1" in
     check|asm)
         # Structured diagnostics and other inspection modes still need
         # the reference driver.
-        [ "$#" = 2 ] || return 0 ;;
+        if [ "$#" != 2 ]; then
+            [ "$1" = asm ] && [ "${3-}" = -o ] || return 0
+        fi ;;
     build|run)
         case "${3-}" in
             ''|-o|--) ;;

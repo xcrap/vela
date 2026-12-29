@@ -158,6 +158,98 @@ fn main() {
                 file.write_text("fn make(mut p: u8[]) -> u8[] { " + code + " }\nfn main() {}")
                 self.invoke(self.core, file, status=1)
 
+    def test_float_literals_and_loans(self):
+        self.assertEqual(self.run_body("""
+fn total(data: f64[]) -> f64 {
+    sum = 0.0
+    for x in data { sum = sum + x }
+    return sum
+}
+fn scale(mut data: f64[], k: f64) {
+    for mut x in data { x = x * k }
+}
+fn ramp(n: u64) -> f64[] {
+    data = floats(n)
+    for i in 0..n { data[i] = f64(i) + 0.5 }
+    return move data
+}
+fn main() {
+    d = ramp(4)
+    scale(mut d, 2.0)
+    print(total(d) == 1.6e1)
+    print(d[3] == 7.0)
+    a = move d
+    a[0] = -1.25
+    print(-a[0] == 1.25)
+    print(floatBits(-0.0))
+    print(floatBits(4.940_656e-324))
+    print(0x1e + 2)
+    print(1.0E+03 > 9.99e2)
+    empty = floats(0)
+    print(total(empty) == 0.0)
+}
+"""), b"true\ntrue\ntrue\n9223372036854775808\n1\n32\ntrue\ntrue\n")
+        self.run_body("fn main() { d = floats(2)\nprint(floatBits(d[2])) }", status=70)
+
+    def test_float_errors(self):
+        for body in ["d[0] = 3", "x = d[0] + 1", "for mut x in d { x = 2 }",
+                     "b = freeze(d)", "sort(mut d)", "other = d", "d = floats(3)",
+                     "f = 1e309", "f = 4e+", "f = 2.1e_1", "n = 0xABC_G", "n = 2_"]:
+            with self.subTest(body=body):
+                file = self.work / "invalid.vel"
+                file.write_text("fn main() { d = floats(2)\n" + body + " }")
+                self.invoke(self.core, file, status=1)
+
+    def test_nested_value_updates(self):
+        self.assertEqual(self.run_body("""
+struct Point { x: i64, y: i64 }
+struct Box { id: u64, point: Point, name: string }
+fn shift(b: Box) -> Box {
+    c = b
+    c.point.x = c.point.x + 10
+    return c
+}
+fn checked(b: Box, n: u64) -> Result<Box> {
+    if n == 1 { return success(b) }
+    else if n == 2 { return success(shift(b)) }
+    else { return failure("unknown") }
+}
+fn main() {
+    b = Box(7, Point(1, -2), "lid")
+    p = b.point
+    b.point.y = 5
+    c = shift(b)
+    print(u64(p.y))
+    print(u64(b.point.y))
+    print(u64(c.point.x))
+    print(u64(b.point.x))
+    print(c.name)
+    c.point = Point(3, 4)
+    print(u64(c.point.x + c.point.y))
+    failed = checked(b, 3)
+    empty = failed.value
+    print(u64(empty.point.x))
+    print(empty.id)
+    print(empty.name)
+}
+"""), b"18446744073709551614\n5\n11\n1\nlid\n7\n0\n0\n\n")
+
+    def test_nested_boundaries(self):
+        for body in [
+            "struct A { textField: string }\nstruct B { a: A }",
+            "struct A { data: Blob }\nstruct B { a: A }",
+            "struct A { x: u64 }\nstruct B { a: A }\nstruct C { b: B }",
+            "struct A { x: u64, y: u64, z: u64 }\nstruct B { a: A, b: A, c: A }",
+            "struct A { x: u64 }\nstruct B { a: A }\nfn f(b: B) { b.a.x = 2 }",
+            "struct A { x: u64 }\nstruct B { a: A }\nfn f() { b = B(A(1))\nb.a.x = false }",
+            "fn f(b: bool) -> u64 { if b { return 1 } }",
+            "fn f(b: bool) -> u64 { if b { return 1 } else { return 2 }\nreturn 3 }",
+        ]:
+            with self.subTest(body=body):
+                file = self.work / "invalid.vel"
+                file.write_text(body + "\nfn main() {}")
+                self.invoke(self.core, file, status=1)
+
     def test_typed_results(self):
         output = self.run_body("""
 struct Reply {

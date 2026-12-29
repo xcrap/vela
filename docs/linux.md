@@ -6,15 +6,15 @@ The instructions below cover hosted builds. See [Freestanding Linux ARM64](frees
 
 ## On a Linux host
 
-For an ordinary Linux `./vela build FILE.vel` or `./vela run FILE.vel` with a direct `import http`, the launcher uses the [self-hosted toolchain](bootstrap.md#rebuild-the-small-compiler). A fresh checkout contains a verified compiler and linker seed. You need Linux shell utilities, including `flock`, `sha256sum` and GNU coreutils, plus `qemu-aarch64` on x86-64. The Vela tools produce ARM64 static PIE executables using an assembly kernel interface. Application builds and rebuilding these tools require no C or Rust toolchain, linker libraries or Linux SDK.
+The Linux launcher uses the [self-hosted toolchain](bootstrap.md#rebuild-the-small-compiler) for ordinary `build`, `run`, `check` and `asm` commands, including programs with only local modules or indirect HTTP imports. A fresh checkout contains a pinned compiler and linker seed. You need Linux shell utilities, including `flock`, `sha256sum` and GNU coreutils, plus `qemu-aarch64` on x86-64. The Vela tools produce ARM64 static PIE executables using an assembly kernel interface. Application builds and rebuilding these tools require no C or Rust toolchain, linker libraries or Linux SDK.
 
-Put `--self-hosted` immediately after the source to require this path explicitly, including for a sibling that imports HTTP. It rejects unsupported features without falling back to the general compiler. A direct HTTP build with `--target aarch64-linux-gnu` uses the same path. Other targets, explicit sysroots, native links, bootstrap stages and linker overrides use the general driver. Use `--no-foreign` for standalone runtime selection, including service-only programs importing `net`. See the [limits and test commands](bootstrap.md#rebuild-the-small-compiler) before using other language features.
+Put `--self-hosted` immediately after the source to require this subset for one command. Alternatively set `VELA_DRIVER=self-hosted` to refuse any command that would start the reference driver on Linux. An unsupported operation in the Vela compiler fails without an automatic retry. An ordinary build with `--target aarch64-linux-gnu` uses the same path. Other targets, explicit sysroots, native links, bootstrap stages and linker overrides use the reference driver. For a strict standalone `build` or `run`, `--no-foreign` also selects the Vela path in the default configuration.
 
-The general-purpose driver still uses Rust, GCC (`cc`), glibc development headers and GNU binutils. The [Linux launcher](../tools/linux/driver.sh) builds it in `.build/vela-linux` on first use. SQLite, explicit native adapters, reusable job pools and reactors still use the C toolchain. Python 3.9 or later runs the test and development tools.
+Use `VELA_DRIVER=reference ./vela build FILE.vel` for programs that need the general compiler. Plain imports of `sqlite` in the entry file select it automatically. Set this override explicitly for indirect SQLite imports. Structured diagnostics (`check --json`), `brief`, `map` and the general optimizer still use Rust. The [reference launcher](../tools/linux/driver.sh) builds `.build/vela-linux` on first use and needs Rust, GCC (`cc`), glibc development headers and GNU binutils. SQLite and native adapters can require the C toolchain. Python 3.9 or later runs the test and development tools.
 
 For the reference driver on x86-64 Debian install `binutils-aarch64-linux-gnu` for assembly and linking, and `qemu-user` for execution. The compiler emits ARM64 code. `./vela run` starts `qemu-aarch64` automatically. Programs that need the C runtime also require `gcc-aarch64-linux-gnu` and `libc6-dev-arm64-cross`. The stage 1 and 2 rebuilds require a native ARM64 host.
 
-On this cross host, `./vela test` runs the hosted dependency checks, static and standalone ELF audits, and HTTP integration suites under QEMU. Install Python packages `h2`, `cryptography` and `aioquic` to include independent peers. The test scripts also use OpenSSL and curl. To exercise only the hosted build boundary run `python3 -B packages/vela/tests/hosted_http.py`. It prepares the seed, blocks C and Rust compiler commands, builds all seven examples and checks for a loader, required libraries, unresolved symbols, relocations and writable code.
+Run `./vela test --self-hosted` for the Vela compiler, runtime, hosted HTTP and Linux endurance tests. This suite prevents use of the reference driver. It needs Python and ELF inspection tools. On this cross host, the separate `./vela test` runs the hosted dependency checks, static and standalone ELF audits, and HTTP integration suites under QEMU. Install Python packages `h2`, `cryptography` and `aioquic` to include independent peers. The test scripts also use OpenSSL and curl. To exercise only the hosted build boundary run `python3 -B packages/vela/tests/hosted_http.py`. It prepares the seed, blocks C and Rust compiler commands, builds all seven examples and checks for a loader, required libraries, unresolved symbols, relocations and writable code.
 
 For Debian 13 install the dependencies for the features you use.
 
@@ -58,12 +58,12 @@ The [self-hosted compiler](bootstrap.md#rebuild-the-small-compiler) builds this 
 
 ## Verify an ordinary hosted HTTP build
 
-With the pinned HTTP package, you can check the same program, inspect the generated application assembly and build the executable. Use `--self-hosted` for text-only checks and assembly. Plain `check`, JSON diagnostics and `map` use the general compiler.
+With the pinned HTTP package, you can check the same program, inspect the generated application assembly and build the executable. Plain `check` and `asm` also accept library modules without `main`. Use `asm FILE.vel -o FILE.s` to write the assembly to a file.
 
 ```sh
 ./vela bootstrap-core
-./vela check packages/vela-http/examples/early.vel --self-hosted
-./vela asm packages/vela-http/examples/early.vel --self-hosted > .build/early.s
+./vela check packages/vela-http/examples/early.vel
+./vela asm packages/vela-http/examples/early.vel -o .build/early.s
 ./vela build packages/vela-http/examples/early.vel -o .build/early
 readelf -hW -lW -dW -rW .build/early
 nm -u .build/early
@@ -72,7 +72,7 @@ python3 -B packages/vela/bootstrap/core/selfhost_test.py
 
 With the Vela linker, expect no dynamic section or interpreter. With GNU binutils, expect AArch64 type `DYN` with the PIE flag, separate read-execute and read-write segments, no interpreter, no `NEEDED` entries, no relocations and no undefined symbols. The dynamic section carries PIE flags. The linker takes one generated object and no libraries. The isolated test also builds all seven examples without the reference driver or system compiler tools and exchanges a JSON message over loopback.
 
-The reference path rebuilds its Rust seed when any embedded source changes. The seed includes a Rust host, and the [later bootstrap stages](bootstrap.md) still share that host. Copying an existing driver bypasses those freshness checks. Use the launcher for development. Explicit native links, SQLite, job pools and reactors can require the general C runtime. Check the resulting binary again after adding dependencies.
+The reference path rebuilds its Rust seed when any embedded source changes. The seed includes a Rust host, and the [later bootstrap stages](bootstrap.md) still share that host. Copying an existing driver bypasses those freshness checks. Use the launcher for development. The self-hosted runtime handles timers, scheduled sockets, job providers and reusable pools with isolated worker processes. Explicit native links and SQLite can require the general C runtime. Check the resulting binary again after adding dependencies.
 
 ## Static HTTP executables
 

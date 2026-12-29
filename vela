@@ -8,7 +8,14 @@ source_dir="$compiler/src"
 tokens="$root/apps/vela-tokens"
 web="$packages/vela-web"
 case "$(uname -s)" in
-    Linux) . "$root/tools/linux/selfhost.sh" ;;
+    Linux)
+        . "$root/tools/linux/selfhost.sh"
+        # Handled commands exec above. Reject every other route before
+        # loading a driver, probing dependencies or refreshing caches.
+        if [ "${VELA_DRIVER-}" = self-hosted ]; then
+            echo "This command requires the reference compiler. VELA_DRIVER=self-hosted forbids it." >&2
+            exit 1
+        fi ;;
 esac
 export PATH="$PATH:$HOME/.cargo/bin:$HOME/Library/Developer/Blood/bin:/opt/homebrew/opt/lld@22/bin"
 # These sources are compiled into the driver, including for a standalone file.

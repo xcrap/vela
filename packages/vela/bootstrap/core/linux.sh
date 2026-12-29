@@ -36,4 +36,11 @@ adapters() {
 
 adapters free <"$here/../../src/freestanding.s"
 adapters host <"$here/../../src/hostsys_linux.s"
-while IFS= read -r line; do printf '%s\n' "$line"; done <"$here/linux.s"
+# Export the host adapter names used by Vela listings. The runtime
+# also calls the same entry points through its internal vc_ labels.
+while IFS= read -r line; do
+    case "$line" in
+        vc_os*:*) name=${line%%:*}; printf 'vx_host_%s:\n' "${name#vc_}" ;;
+    esac
+    printf '%s\n' "$line"
+done <"$here/linux.s"

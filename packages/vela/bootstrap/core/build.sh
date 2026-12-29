@@ -63,7 +63,7 @@ front="scanner declarations types syntax literals tree position"
 build_compiler() {
     set -- "$1" "$here/compiler.vel" "$2" compiler
     for module in $front; do set -- "$@" "$here/../$module.vel"; done
-    compile_source "$@" "$here/linux.vel"
+    compile_source "$@" "$here/linux.vel" "$here/decimal.vel"
 }
 build_linker() {
     set -- "$1" "$native/main.vel" "$2" linker
@@ -76,7 +76,7 @@ case "$*" in
     seed)
         link=$bin/vela-link
         test -x "$link" || { echo "Run ./vela bootstrap-link first." >&2; exit 1; }
-        cp "$here/compiler.vel" "$here/linux.vel" "$stage/"
+        cp "$here/compiler.vel" "$here/linux.vel" "$here/decimal.vel" "$stage/"
         for module in $front; do cp "$here/../$module.vel" "$stage/"; done
         "$bin/vela-linux" check "$stage/compiler.vel" --json
         VELA_LINKER="$link" "$bin/vela-linux" build "$stage/compiler.vel" --no-foreign -o "$stage/start" ;;

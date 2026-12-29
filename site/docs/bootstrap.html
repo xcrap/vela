@@ -101,7 +101,7 @@
 </details>
 </nav>
 <main id="content"><p class="eyebrow">Vela / 0.8.0-dev</p><h1>Building part of Vela with Vela</h1>
-<p>The general compiler starts with Rust and an assembly scanner. For Linux HTTP builds without those tools, see the <a href="#linux-core">self-hosted Linux subset</a>. It compiles 38 Vela modules for stage 1. Stage 1 recompiles those modules for stage 2. The modules handle real programs, from scanning source text to writing ARM64 instructions.</p>
+<p>The general compiler starts with Rust and an assembly scanner. For ordinary hosted Linux builds without those tools, see the <a href="#linux-core">self-hosted Linux subset</a>. It compiles 38 Vela modules for stage 1. Stage 1 recompiles those modules for stage 2. The modules handle real programs, from scanning source text to writing ARM64 instructions.</p>
 <p>On Apple Silicon or native GNU/Linux ARM64, install the <a href="projects.html#run-a-project">build dependencies</a> and Python 3.9 or later. Run these commands from the repository root.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela bootstrap
 VELA_STAGE=1 ./vela check examples/islands/main.vel --json
@@ -115,11 +115,12 @@ VELA_STAGE=2 python3 -B packages/vela/tests/bootstrap_programs.py</code></pre></
 <p>The verified stage 2 rebuilds the modules. The new compiler builds them again. All three compilers must agree on assembly for the modules and reference programs before the separate output is replaced. The installed stages stay unchanged.</p>
 <p>The cycle checks hashes of the host inputs, cached native objects and starting compiler. Run <code>./vela bootstrap</code> when the cache is missing or stale. A clean checkout still needs Rust. The cycle needs Python, the platform assembler and linker via <code>cc</code>, and GNU binutils on Linux.</p>
 <h2 id="linux-core">Self-compiling Linux subset</h2>
-<p>On Linux, ordinary builds with a direct <code>import http</code> use a compiler, package loader and linker written in Vela. The compiler checks types and ownership, lowers results, views and callbacks, and emits ARM64 code. Assembly implements the kernel interface. Linux x86-64 hosts need <code>qemu-aarch64</code>.</p>
+<p>Ordinary Linux <code>build</code>, <code>run</code>, <code>check</code> and <code>asm</code> commands use a compiler, package loader and linker written in Vela. The compiler checks types and ownership and emits ARM64 code for nested records, enum matches, scoped callbacks and floating-point arrays. The runtime supports HTTP, reactors, timers and reusable pools. Assembly implements the kernel interface. Linux x86-64 hosts need <code>qemu-aarch64</code>.</p>
 <p>The first build verifies private copies of the pinned ARM64 seed. Later builds can start from the installed Vela pair. The script compares three generations of all three executables and their assembly. Shell utilities handle files, locks and comparisons. No C or Rust toolchain or system assembler is required.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela bootstrap-core
-./vela check packages/vela-http/examples/server.vel --self-hosted
-./vela asm packages/vela-http/examples/server.vel --self-hosted &gt; .build/server.s
+./vela test --self-hosted
+./vela check packages/vela-http/examples/server.vel
+./vela asm packages/vela-http/examples/server.vel -o .build/server.s
 ./vela build packages/vela-http/examples/server.vel -o .build/server
 python3 -B packages/vela/bootstrap/core/selfhost_test.py</code></pre></div>
 <p>The direct compiler accepts 48 explicit inputs up to 1 MiB in total. The hosted loader resolves siblings and packages and emits a bundle of up to 2 MiB. The linker accepts assembly files up to 16 MiB. Hosted programs use a bounded arena and sparse byte mappings. This subset has its own ownership and type checks. Full-language diagnostics, optimization and other targets still use the general compiler. See the <a href="https://github.com/xcrap/vela/blob/main/docs/bootstrap.md">bootstrap guide</a> for the standalone tests and remaining limits.</p>
@@ -139,7 +140,7 @@ python3 -B packages/vela/bootstrap/core/selfhost_test.py</code></pre></div>
 <li>The backend computes live intervals, assigns registers, schedules floating-point operations and lays out stack frames. It writes function prologues and epilogues, integer constants, arithmetic, comparisons, branches, guards, scalar loads and stores, buffer clears and literal data. It also writes floating-point conversions, square roots, paired SIMD instructions and population counts.</li>
 </ul>
 <p>Both stages still link the same Rust host. It loads modules, evaluates arguments, handles overloaded operations, builds the intermediate representation, emits cleanup and handles much of ARM64 code generation. The <a href="https://github.com/xcrap/vela/blob/main/docs/bootstrap.md">module guide</a> links each Vela source to its responsibility.</p>
-<p>The Linux subset can rebuild itself from a clean checkout and compile ordinary HTTP programs without C or Rust. The general compiler still needs self-hosted implementations of its remaining type and ownership checks, lowering, optimizations and target backends.</p>
+<p>The Linux subset can rebuild itself from a clean checkout and compile hosted applications including HTTP servers without C or Rust. The general compiler still needs self-hosted implementations of its remaining type and ownership checks, lowering, optimizations and target backends.</p>
 <h2 id="verification">How the three builds agree</h2>
 <p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela/bootstrap/check.py">bootstrap checks</a> compare scanner boundaries, syntax trees, errors and generated code against the seed. The builder checks every module against the seed before linking stage 2. Stage 2 must reproduce that assembly again. All three compilers must agree on Islands, Expenses, Tokens and the 41-workload program. The launcher installs the new compiler only after the checks pass.</p>
 <p>The final command compares checks, symbol maps, assembly and expected errors across repository programs. The <a href="measurements.html">runtime measurements</a> cover the generated executables. Compiler speed is measured separately.</p>

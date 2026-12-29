@@ -84,7 +84,7 @@ class Standalone(unittest.TestCase):
                 result = run("build", source, "-o", dest)
                 self.assertEqual(result.stdout, b"")
                 audit(self, dest)
-                self.assertIn(b"user_9600_http_", dest.read_bytes())
+                self.assertIn(b"user_9600_http.", dest.read_bytes())
             with executables(output, ["client", "server"]) as programs:
                 loopback(programs)
             tools = [build / name for name in ("vela-core", "vela-core-link", "vela-bundle")]
@@ -111,7 +111,22 @@ class Standalone(unittest.TestCase):
             }.items():
                 with self.subTest(name=name):
                     self.assertEqual(run("run", samples / name).stdout.decode(), expected)
-            self.assertIn(b"vc_main:", run("asm", samples / "hello.vel").stdout)
+            for name in ("jobs", "pool"):
+                dest = output / ("example-" + name)
+                run("build", samples / "async" / (name + ".vel"), "-o", dest)
+                audit(self, dest)
+            library = samples / "islands/places.vel"
+            self.assertIn(b"OK", run("check", library).stdout)
+            self.assertIn(b"describe", run("asm", library).stdout)
+            run("build", library, "-o", output / "library", ok=False)
+            invalid_lib = root / "bad_library.vel"
+            invalid_lib.write_text("fn unused() -> u64 { return false }")
+            run("check", invalid_lib, ok=False)
+            run("asm", invalid_lib, ok=False)
+            listing = run("asm", samples / "hello.vel").stdout
+            self.assertIn(b"vc_main:", listing)
+            run("asm", samples / "hello.vel", "-o", output / "hello.s")
+            self.assertEqual((output / "hello.s").read_bytes(), listing)
             self.assertIn(b"OK", run("check", samples / "closures.vel").stdout)
             self.assertFalse((build / "vela-linux").exists())
 
@@ -131,6 +146,11 @@ class Standalone(unittest.TestCase):
             self.assertIn(b"vc_main:", asm)
             self.assertIn(b"user_9600_helper_score", asm)
             run("check", main, "--self-hosted", "--json", ok=False)
+            env["VELA_DRIVER"] = "self-hosted"
+            self.assertIn(b"OK", run("check", main).stdout)
+            for args in (("check", main, "--json"), ("map", main), ("build", main, "--native", "x.link")):
+                self.assertIn(b"VELA_DRIVER=self-hosted", run(*args, ok=False).stderr)
+            del env["VELA_DRIVER"]
             run("asm", main, "--self-hosted", "-o", exe, ok=False)
             valid = main.read_bytes()
             main.write_text("import http\nfn main() { x = vector()\ny = move x\nprint(x.len) }")

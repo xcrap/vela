@@ -801,7 +801,8 @@ fn emitStatic(id: u64, depth: u64, inputs: stringVector, names: stringVector, mu
 }
 
 fn main() {
-    hosted = arg(1) == "--hosted"
+    inspect = arg(1) == "--inspect"
+    hosted = arg(1) == "--hosted" || inspect
     entryArg = 2
     if hosted { entryArg = 3 }
     root = arg(entryArg - 1)
@@ -877,7 +878,7 @@ fn main() {
         if !hasKey(index, "+" + moduleName(arg(i))) { fail("unreferenced module " + arg(i)) }
     }
     entry = index[".main"]
-    if entry == 0 || meta[entry+3] != 'f' { fail("missing entry function") }
+    if (!inspect && entry == 0) || (entry != 0 && meta[entry+3] != 'f') { fail("missing entry function") }
     edits = array(400000)
     spans = array(4 * limit)
     // All user declarations must pass the core's parser and checks.
