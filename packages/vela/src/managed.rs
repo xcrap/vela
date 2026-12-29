@@ -3,6 +3,7 @@
 // links and separately callable assembly on their ordinary runtime path.
 use crate::ir::{Function, Inst};
 
+#[cfg(not(vela_bootstrap))]
 pub fn supported(functions: &[Function]) -> bool {
     let mut needs_values = false;
     let mut http = false;
@@ -67,6 +68,35 @@ pub fn supported(functions: &[Function]) -> bool {
         }
     }
     http && needs_values
+}
+
+#[cfg(vela_bootstrap)]
+pub fn supported(functions: &[Function]) -> bool {
+    fn observe(state: u64, event: u8, name: &str) -> u64 {
+        extern "C" {
+            #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_managed")]
+            fn vela_managed(state: u64, event: u64, name: *const u8, len: usize) -> u64;
+        }
+        // SAFETY: the name remains live and the planner only reads its
+        // explicit length during the call. Empty markers need no storage.
+        unsafe { vela_managed(state, event.into(), name.as_ptr(), name.len()) }
+    }
+
+    let mut state = 0;
+    for f in functions {
+        state = observe(state, b'F', &f.name);
+        for op in &f.code {
+            state = match op {
+                Inst::Push(..) => observe(state, b'P', ""),
+                Inst::Call(_, name, _) | Inst::Invoke(_, name, _) => observe(state, b'C', name),
+                _ => continue,
+            };
+            if state == u64::MAX {
+                return false;
+            }
+        }
+    }
+    observe(state, b'E', "") == 1
 }
 
 const SHARED: &str = concat!(
