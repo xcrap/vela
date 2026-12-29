@@ -33,6 +33,28 @@ def plans(folder):
             raise ValueError(f"statement plan {got} instead of {want} for {node=} {place=} {ty=}")
         cases += 1
 
+    # Probe raw trees too. The expression link is word three, and a
+    # Result<record> retains both owned fields and its final error word.
+    class ReturnPlan(c.Structure):
+        _fields_ = [("action", word), ("keep", word)]
+
+    returns = getattr(stage, "vx_user.vela_return_plan" if linux else "vela_return_plan")
+    returns.argtypes = [c.POINTER(word), size, word, word, word, size, word]
+    returns.restype = ReturnPlan
+    for node, child, tag, payload, action, width, mask in (
+        (37, 0, "0", "0", "N", 0, 0), (37, 0, "u", "0", "!", 0, 0),
+        (37, 0, "a", "0", "B", 0, 0), (38, 0, "u", "0", "M", 0, 0),
+        (37, 2, "w", "0", "B", 0, 0), (37, 2, "F", "0", "B", 0, 0),
+        (37, 2, "u", "0", "R", 1, 0), (37, 2, "s", "0", "R", 1, 1),
+        (37, 2, "R", "0", "Y", 2, 3), (37, 2, "?", "B", "Y", 2, 3),
+        (37, 2, "#", "0", "Y", 3, 5), (37, 2, "?", "#", "Y", 4, 13),
+    ):
+        tree = (word * 15)(0, 0, 0, 0, 0, node, 0, 0, child, 0, 1, 0, 0, 0, 0)
+        got = returns(tree, len(tree), 1, ord(tag), ord(payload), 3, 5)
+        if got.action != ord(action) | width << 8 or got.keep != mask:
+            raise ValueError(f"return plan changed for {node=} {child=} {tag=} {payload=}")
+        cases += 1
+
     # Assignment to new, scalar, contextual Result, unavailable and loop names.
     test(32, "N", "X", ord("u"), fresh=True)
     test(32, "S", "X", ord("s") | 256)
@@ -214,6 +236,24 @@ CASES = {
     "net_arity": ("import net\nfn main() { a = 1\na = net.socket(1) }", "arity"),
     "net_rebind": ("import net\nfn main() { a = 1\na = net.reactor() }", "buffer_rebind"),
     "stores": (STORES, None),
+    "return_order": ("fn main() { return missing }", "unknown_name"),
+    "return_void": ("fn main() { return }", None),
+    "return_buffer": ("fn f() -> f64[] { return }\nfn main() {}", "buffer_escape"),
+    "return_moved": ("fn f() -> u8[] { a = heap(1)\nreturn move a }\nfn main() {}", None),
+    "return_borrow": ("fn f(a: u8[]) -> u8[] { return move a }\nfn main() {}", "buffer_escape"),
+    "return_record": ("""
+struct Data { key: string, n: u64, body: Blob }
+fn build(n: u64) -> Result<Data> {
+    b = heap(n)
+    if n == 0 { return failure("empty") }
+    return success(Data("name" + text(n), n, freeze(b)))
+}
+fn main() {
+    d = build(3)?
+    print(d.key)
+    print(d.n)
+}
+""", None),
     "typed_result": ("fn r() -> Result<u64> { return success(1) }\nfn main() { r() }\n", "unused_result"),
     "return": ("fn f() -> u64 { return }\nfn main() { f() }\n", "type_mismatch"),
     "parameter": ("fn f(n: u64) { n = 2 }\nfn main() { f(1) }\n", "read_only"),
@@ -250,4 +290,6 @@ def check(folder, seed, rebuilt):
     driver = seed if sys.platform == "linux" else rebuilt
     if subprocess.check_output([driver, "run", folder / "flow_stores.vel"]) != b"retry\n260\n":
         raise ValueError("wrong values after indexed writes and moves")
+    if subprocess.check_output([driver, "run", folder / "flow_return_record.vel"]) != b"name3\n3\n":
+        raise ValueError("returned fields did not survive cleanup")
     print(f"Flow matched {count} statement plans and {len(CASES)} programs including indexed writes and moves")

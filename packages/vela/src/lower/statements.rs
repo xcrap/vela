@@ -243,14 +243,22 @@ impl Ctx<'_> {
                 }
                 _ => return err(p, "unused", "expected an assignment or function call"),
             },
+            #[cfg(vela_bootstrap)]
+            S::Return(_) | S::ReturnMove(_) => {
+                self.typed_return(s)?;
+                return Ok(true);
+            }
+            #[cfg(not(vela_bootstrap))]
             S::ReturnMove(name) => {
                 self.return_buffer(p, None, Some(name))?;
                 return Ok(true);
             }
+            #[cfg(not(vela_bootstrap))]
             S::Return(e) if stage::flow(b'R', matches!(self.ret, Ty::Bytes | Ty::Words | Ty::Floats) as u64, 0) == b'B' => {
                 self.return_buffer(p, e, None)?;
                 return Ok(true);
             }
+            #[cfg(not(vela_bootstrap))]
             S::Return(e) => {
                 let mut words = vec![];
                 if let Some(e) = e {

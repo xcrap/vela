@@ -3,6 +3,7 @@
 import exprtypes
 import ownership
 import tree
+import layout
 
 // Local entries use the expression lookup header, then one word with the
 // ownership tag, bit 8 for writes, bit 9 for byte storage and block depth
@@ -80,8 +81,6 @@ fn vela_statement(
 
 // 'E': expression statement. a is 0 buffer call, 1 call, 2 unary ?,
 //      3 other; b is 1 when a call yields a Result. Result: b r c q u.
-// 'R': return. a is 1 for a buffer return type, b is 1 for a move.
-//      Result: M (move), B (buffer), V (value).
 fn vela_flow(mode: u64, a: u64, b: u64) -> u64 {
     if mode == 'E' {
         if a == 0 { return 'b' }
@@ -92,11 +91,6 @@ fn vela_flow(mode: u64, a: u64, b: u64) -> u64 {
         if a == 2 { return 'q' }
         if a == 3 { return 'u' }
         return ~0
-    }
-    if mode == 'R' {
-        if b != 0 { return 'M' }
-        if a != 0 { return 'B' }
-        return 'V'
     }
     return ~0
 }
@@ -166,4 +160,33 @@ fn vela_construct(
         }
     }
     return plan
+}
+
+// A return instruction and the set of fields retained before local cleanup.
+// The high bytes of action give the number of consecutive result registers.
+struct ReturnPlan { action: u64, keep: u64 }
+
+fn vela_return_plan(nodes: u64[], id: u64, tag: u64, payload: u64,
+                    recordWords: u64, recordMask: u64) -> ReturnPlan {
+    node = 5 * id
+    kind = nodes[node] & 255
+    if kind == tree.kindReturnMove() { return ReturnPlan('M', 0) }
+    if kind != tree.kindReturn() { return ReturnPlan(~0, 0) }
+    // Buffer returns have their own escape diagnostics even for a bare return.
+    if tag == 'a' || tag == 'w' || tag == 'F' { return ReturnPlan('B', 0) }
+    if nodes[node + 3] == 0 {
+        if tag != '0' { return ReturnPlan('!', 0) }
+        return ReturnPlan('N', 0)
+    }
+    // Even in a void function check the expression first. It may itself
+    // be invalid and that error takes priority over a value type mismatch.
+    shape = layout.vela_type_layout(tag, 0, 0)
+    if tag == '#' { shape = layout.TypeLayout(recordWords, recordMask) }
+    if tag == '?' {
+        inner = layout.vela_type_layout(payload, 0, 0)
+        if payload == '#' { inner = layout.TypeLayout(recordWords, recordMask) }
+        shape = layout.vela_type_layout(tag, inner.words, inner.managed)
+    }
+    if shape.words > 1 { return ReturnPlan('Y' | (shape.words << 8), shape.managed) }
+    return ReturnPlan('R' | (shape.words << 8), shape.managed)
 }
