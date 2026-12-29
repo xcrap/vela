@@ -1,0 +1,35 @@
+/* Every description participates in layout at the current width and font
+   size. Only the live title and description are visible or announced. */
+.moduleInfo,.caption{display:grid;grid-template-columns:minmax(0,1fr);align-content:start}
+.moduleInfo h3,.caption h3{grid-area:1/1}
+.moduleInfo p,.caption p{grid-area:2/1}
+.moduleInfo [aria-hidden],.caption [aria-hidden]{visibility:hidden;pointer-events:none;user-select:none}
+.moduleInfo h3,.moduleInfo p{overflow-wrap:anywhere}
+.moduleInfo p{min-height:0;max-width:min(100%,45em)}
+.moduleInfo{position:relative}
+.moduleInfo:before{content:"";position:absolute;inset:-1px auto auto 0;width:38px;height:2px;background:var(--orange)}
+#nav a{position:relative}
+@media(min-width:881px){
+ #nav a:hover{text-decoration:none}
+ #nav a:after{content:"";position:absolute;bottom:-5px;height:1.5px;left:0;right:0;background:currentColor;transform:scaleX(0);transform-origin:left;transition:transform .32s var(--ease)}
+ #nav a:is(:hover,:focus-visible,[aria-current=page]):after{transform:scaleX(1)}
+}
+@media(prefers-reduced-motion:no-preference){
+ .mapline button:active,.stepnav button:active,.tabs button:active,.switch button:active{transform:scale(.94)}
+ .mapline button{transition:background .19s,color .19s,transform .28s var(--ease)}
+ .mapline button[aria-pressed=true]:hover{color:var(--ink)}
+ .switch button,.tabs button{transition:color .22s,background .22s,transform .22s var(--ease)}
+ #list button:before{transition:transform .3s var(--ease),background .18s}
+ #list button:hover:before{transform:scale(1.35)}
+ #list button[aria-pressed=true] svg{animation:mark-choice .38s var(--ease)}
+ #strip button:before{transition:height .45s var(--ease),transform .3s var(--ease);transform-origin:bottom}
+ #strip button:hover:before{transform:scaleX(1.26)}
+ #splay svg{transition:transform .5s var(--ease)}
+ #splay[aria-pressed=true] svg{transform:rotate(180deg)}
+ .links a span{transition:transform .36s var(--ease)}
+ .links a:hover span{transform:translateY(-4px)}
+ .more svg,.under svg:not(.down),.repo svg:last-child{transition:transform .36s var(--ease)}
+ .more:hover svg,.under:hover svg:not(.down),.repo:hover svg:last-child{transform:translate(2px,-2px)}
+ .stepnav button{transition:color .24s,border-color .24s,transform .24s var(--ease)}
+ @keyframes mark-choice{from{opacity:0;transform:translateX(-9px)}to{opacity:1;transform:translateX(0)}}
+}

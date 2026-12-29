@@ -1,0 +1,140 @@
+/* One set of notes powers a compact switcher and the full archive. */
+#changelog{padding-top:0}
+.archive #changelog{padding-block:22px clamp(56px,6vw,120px)}
+.archive .apricot{overflow:visible}
+.archive header{z-index:5}
+.archiveTitle{display:grid;grid-template-columns:56% minmax(0,1fr);align-items:center;padding:clamp(24px,2.4vw,48px) 0}
+.archiveTitle p{margin-block:24px 32px;font-size:clamp(18px,1.55vw,26px);max-width:23em;letter-spacing:-.02em}
+.shortcuts{display:flex;align-items:center;gap:26px}
+.shortcuts .pill{gap:20px}
+.shortcuts .pill svg{transform:rotate(90deg)}
+.shortcuts .pill:hover svg{transform:translateY(3px) rotate(90deg)}
+.paperVisual{position:relative;isolation:isolate;min-height:290px;display:grid;place-items:center}
+.paperVisual .plane{inset:5% 2.5% 6% 1%}
+.paperVisual .plane span{white-space:nowrap}
+.papers{width:93%;height:auto;position:relative;overflow:visible;stroke:none;filter:drop-shadow(0 10px 24px #a02b0b33)}
+.papers .leaf{transform:translateY(calc(var(--level) * 15px));transition:transform .65s var(--ease)}
+@media(hover:hover) and (prefers-reduced-motion:no-preference){
+ .paperVisual:hover .leaf{transform:translateY(calc(var(--level) * 22px - 16px))}
+}
+.archive footer{padding:0}
+.archive .end{border:0;margin-top:0}
+.journal{border-top:1.5px solid var(--ink)}
+.archive .journal{border-top:0}
+.archiveRule{display:flex;align-items:center;justify-content:space-between;gap:20px;min-height:72px;border-bottom:1px solid var(--ink)}
+.findNote{flex:0 1 270px;min-width:0;display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--rule);padding:5px 0}
+.findNote input{color:inherit;font:inherit;width:100%;min-width:0;appearance:none;background:transparent;border:none;outline:none}
+.findNote:focus-within{border-color:var(--orange);box-shadow:0 1px var(--orange)}
+.findNote input::placeholder{color:var(--soft)}
+.history{display:grid;grid-template-columns:31% minmax(0,1fr);padding-block:38px;align-items:start;border-bottom:1px solid}
+.versions{padding-right:clamp(25px,3.8vw,60px)}
+.archive .versions{position:sticky;top:24px}
+.timeline{position:relative;margin-top:18px}
+.timeline:before{content:"";position:absolute;background:var(--rule);left:6px;top:25px;bottom:25px;width:1px}
+.timeline a{display:flex;position:relative;justify-content:space-between;min-height:51px;gap:6px;padding-left:28px}
+.timeline a:before{content:"";position:absolute;left:2px;top:calc(50% - 5px);width:7px;height:7px;border-radius:100%;background:var(--paper);border:1px solid #827d72;transition:background .22s,transform .28s var(--ease),border-color .22s}
+.timeline a span{font-size:clamp(16px,1.32vw,23px);font-weight:490;transition:transform .32s var(--ease)}
+.timeline small,.status{text-transform:uppercase;letter-spacing:.035em;font:11px/1.35 var(--mono);color:var(--soft)}
+.timeline a[aria-current]:before,.timeline a:hover:before{background:var(--orange);border-color:var(--orange);transform:scale(1.3)}
+.timeline a[aria-current] span{font-weight:635}
+.timeline a:hover span{transform:translateX(4px)}
+.timeline a[aria-current] small{color:var(--ink)}
+.releases{border-left:1px solid var(--rule);padding-left:clamp(28px,3.8vw,60px);min-height:345px}
+.release,.journal article{scroll-margin-top:22px}
+.release:not(:last-of-type){padding-bottom:0}
+.archive .release:not([hidden])~.release{margin-top:42px}
+.releaseHead{display:flex;align-items:center;column-gap:18px;row-gap:10px;padding-bottom:24px;border-bottom:1px solid;flex-wrap:wrap}
+.releaseHead h3{font-size:clamp(36px,3.4vw,60px)}
+.releaseHead .status{color:var(--ink);border:1px solid var(--rule);padding:5px 10px;border-radius:22px;display:inline-flex;align-items:center;gap:7px}
+.releaseHead .status:before{content:"";width:6px;height:6px;background:var(--orange);border-radius:100%}
+.releaseHead time{margin-left:auto;text-transform:uppercase;letter-spacing:.025em}
+.journal article{padding:25px 0;border-bottom:1px solid var(--rule)}
+.journal article:last-of-type{border-bottom:0}
+.archive .journal article:last-of-type{border-bottom:1px solid var(--rule)}
+.journal .sub{color:#655f55}
+.journal article .sub span:first-child{display:flex;align-items:center;gap:9px}
+.journal article .sub span:first-child:before{content:"";display:inline-block;width:14px;height:2px;background:var(--orange);transition:width .34s var(--ease)}
+.journal article:hover .sub span:first-child:before,.journal article:target .sub span:first-child:before{width:27px}
+.journal .sub span:last-child,.hash{text-transform:none;font-size:12px}
+.journal h4{font-size:clamp(23px,2vw,36px);line-height:1.1;letter-spacing:-.02em;font-weight:510;margin:12px 0}
+.journal h4 a{display:inline}
+.hash:hover,.journal h4 a:hover{text-decoration:underline;text-underline-offset:.14em;text-decoration-thickness:1px}
+.journal article:target h4 a{text-decoration:underline;text-underline-offset:.14em;text-decoration-color:var(--orange)}
+.journal article p{line-height:1.5;max-width:45em;color:#534f48;font-size:clamp(16px,1.17vw,19px)}
+.journal article code{font-size:.87em;background:#ece9df;border-radius:3px;padding:1px 3px;overflow-wrap:anywhere}
+.journal article .under{margin-top:16px;font-size:14px;gap:6px}
+.journal .under svg{width:16px;height:16px}
+.noNotes .under{margin-top:24px}
+@media(min-width:881px) and (max-width:1150px){
+ header{gap:12px}
+ nav{gap:1.65vw;font-size:14px}
+ .repo{margin-left:.5vw}
+ .brand svg{width:92px}
+}
+@media(max-width:1050px){
+ .history{grid-template-columns:34% minmax(0,1fr)}
+ .areas{gap:17px}
+ .areas button{font-size:16px}
+ .areas small{font-size:11px}
+ .timeline small{font-size:10px}
+ .timeline a{padding-left:21px}
+ .archiveTitle p{max-width:20em}
+}
+@media(max-width:880px){
+ .history{padding-block:24px}
+ .findNote{flex-basis:190px}
+ .releaseHead{column-gap:10px}
+ .releaseHead .status,.releaseHead time{font-size:10px}
+ .releaseHead .status{padding:4px 7px}
+ .versions{padding-right:18px}
+ .releases{padding-left:19px}
+ .timeline a{flex-direction:column;align-items:start;gap:0;justify-content:center;min-height:61px}
+ .timeline:before{top:30px;bottom:30px}
+ .archiveTitle p{margin:18px 0 24px}
+ .shortcuts{gap:14px}
+ .shortcuts .pill{gap:9px;padding:13px 15px}
+ .paperVisual .plane span{font-size:9px}
+ .end{column-gap:20px}
+}
+@media(max-width:700px){
+ .archiveTitle{grid-template-columns:1fr;padding-block:38px 21px;gap:23px}
+ .archiveTitle h1{font-size:min(16vw,84px)}
+ .paperVisual{min-height:0;margin:0 2%}
+ .papers{width:min(87%,380px)}
+ .paperVisual .plane span:first-of-type{top:7px;left:7px}
+ .paperVisual .plane span:last-of-type{bottom:7px;left:7px}
+ .archiveRule{flex-direction:column;align-items:stretch;gap:4px;padding-top:12px}
+ .findNote{flex:1}
+ .areas{gap:6px}
+ .areas button{gap:4px;font-size:14px}
+ .areas small{font-size:10px;padding:2px 4px}
+ .history{display:block}
+ .versions,.archive .versions{position:relative;top:auto;padding:0 0 21px}
+ .releases{padding:22px 0 0;border-left:none;border-top:1px solid var(--rule);min-height:0}
+ .timeline{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;margin-top:11px}
+ .timeline:before,.timeline a:before{display:none}
+ .timeline a{padding:8px;gap:4px;min-height:55px;align-items:center;background:#ebe8dd;transition:background .22s}
+ .timeline a span{font-size:clamp(13px,3.8vw,17px)}
+ .timeline a:hover span{transform:none}
+ .timeline a[aria-current]{background:var(--orange)}
+ .timeline small{font-size:clamp(8px,2.42vw,10px)}
+ .releaseHead h3{font-size:clamp(26px,7vw,34px)}
+ .releaseHead{gap:8px;padding-bottom:16px}
+ .releaseHead .status,.releaseHead time{font-size:9px}
+ .releaseHead .status{padding:3px 6px}
+ .journal article{padding:20px 0}
+ .journal article p{font-size:15px}
+ .end{flex-wrap:wrap;gap:14px 18px;font-size:14px}
+ .end a:first-child{width:100%;justify-content:start}
+}
+@media(min-width:560px) and (max-width:700px){
+ .timeline{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@media(max-width:370px){
+ .shortcuts .pill{font-size:14px;padding:12px}
+ .areas button{font-size:13px}
+ .areas small{font-size:9px}
+ .timeline a{padding-inline:3px}
+ .releaseHead time{margin-left:0}
+}
+@media(prefers-reduced-motion:reduce){.leaf{transition:none!important}}

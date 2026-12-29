@@ -1,51 +1,44 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Vela — A systems language for ARM64</title><meta name="theme-color" content="#ff581d">
-<meta name="description" content="Vela is a systems programming language for ARM64 with inferred local types, explicit ownership and bounds checks. Explore examples and install Vela.">
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#ff581d">
+<title>Vela — Write it plain. Run it native.</title>
+<meta name="description" content="Explore Vela, a systems language with inferred types, explicit ownership and bounds checks. Compare two benchmark runs against Blood and Rust.">
 <link rel="canonical" href="https://xcrap.github.io/vela/">
+<meta property="og:url" content="https://xcrap.github.io/vela/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Vela">
-<meta property="og:url" content="https://xcrap.github.io/vela/">
-<meta property="og:title" content="Vela — A systems language for ARM64">
-<meta property="og:description" content="Follow a buffer through a move, read the ARM64 output and compare two runs of 41 benchmarks.">
+<meta property="og:title" content="Vela — Write it plain. Run it native.">
+<meta property="og:description" content="Explore Vela, a systems language with inferred types, explicit ownership and bounds checks. Compare two benchmark runs against Blood and Rust.">
 <meta property="og:image" content="https://xcrap.github.io/vela/vela-card.png">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Vela’s layered white flame on orange beside the words “Write it plain. Run it native.”">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Vela — A systems language for ARM64">
-<meta name="twitter:description" content="Follow a buffer through a move, read the ARM64 output and compare two runs of 41 benchmarks.">
+<meta name="twitter:title" content="Vela — Write it plain. Run it native.">
+<meta name="twitter:description" content="Explore Vela, a systems language with inferred types, explicit ownership and bounds checks. Compare two benchmark runs against Blood and Rust.">
 <meta name="twitter:image" content="https://xcrap.github.io/vela/vela-card.png">
-<meta name="twitter:image:alt" content="Vela’s layered white flame on orange beside the words “Write it plain. Run it native.”">
 <link rel="icon" href="assets/flame.svg">
 <link rel="preload" href="assets/fonts/waka-sans-1.0.7.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="assets/design.css">
-<link rel="stylesheet" href="assets/signal.css">
-<script defer src="assets/signal-data.js?v=37cbd0e"></script>
-<script defer src="assets/console.js"></script>
-<script defer src="assets/movement.js?v=6"></script>
-<script defer src="assets/signal.js?v=f4ccd5a"></script>
-<link rel="stylesheet" href="assets/finish.css">
-<script defer src="assets/cast.js"></script>
-<script defer src="assets/kinetic.js"></script>
-<script defer src="assets/reveals.js?v=7"></script>
-<link rel="stylesheet" href="assets/lab.css">
-<link rel="stylesheet" href="assets/edition.css?v=10">
-<script defer src="assets/edition.js"></script>
-<link rel="stylesheet" href="assets/gallery.css?v=5">
-<script defer src="assets/gallery-data.js"></script>
-<script defer src="assets/gallery.js?v=6"></script>
-<script defer src="assets/robot.js?v=12"></script>
-<link rel="stylesheet" href="assets/visuals/visuals.css">
-<script type="module" src="assets/visuals/index.js?v=2"></script>
+<link rel="stylesheet" href="assets/home/style.css">
+<link rel="stylesheet" href="assets/home/motion.css">
+<link rel="stylesheet" href="assets/home/changelog.css">
 </head>
-<body class="signal orange-opening" id="top"><a href="#examples" class="skip">Skip to examples</a>
-
-<div class="cover">
- <div class="stage">
-  <header class="mast wrap">
-   <a class="stamp" href="#top" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+<body class="orange-opening" id="top">
+<a class="skip" href="#benchmarks">Skip to benchmarks</a>
+<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" class="icons"><defs>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
+<symbol id="out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+<symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M5 16H3V3h12v2"/></symbol>
+<symbol id="code" viewBox="0 0 24 24"><path d="m7 6-6 6 6 6m10-12 6 6-6 6M14 4l-4 16"/></symbol>
+<symbol id="hamburger" viewBox="0 0 24 24"><path d="M1 8h22M1 16h22"/></symbol>
+</defs></svg>
+<div class="apricot">
+ <header class="wrap">
+  <a class="brand" href="#top" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
 
   <g fill="currentColor" fill-rule="evenodd">
     <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
@@ -55,331 +48,316 @@
     <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
   </g>
 </svg></a>
-   <a href="changelog/" class="release" aria-label="Changelog for Vela 0.7.0">0.7.0</a>
-   <a class="phoneDocs" href="docs/">Docs</a>
-   <nav aria-label="Main" id="nav">
-    <a href="#ownership">Language</a>
-    <a href="benchmarks/">Benchmarks</a>
-    <a href="#agents">Agents</a>
-    <a href="#ecosystem">Ecosystem</a>
-    <a href="changelog/">Changelog</a>
-    <a href="docs/">Docs</a>
-   </nav>
-   <a href="https://github.com/xcrap/vela" target="_blank" rel="noopener noreferrer" class="repo"><svg class="icon gh" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path stroke="none" fill="currentColor" d="M12 .8a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2.23c-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.72.08-.7.08-.7 1.16.08 1.76 1.19 1.76 1.19 1.02 1.76 2.69 1.25 3.34.95.1-.74.4-1.25.73-1.54-2.56-.29-5.25-1.28-5.25-5.69 0-1.26.45-2.29 1.19-3.1-.12-.3-.52-1.48.11-3.06 0 0 .97-.31 3.16 1.18a11 11 0 0 1 5.78 0c2.19-1.49 3.16-1.18 3.16-1.18.63 1.58.23 2.76.11 3.06.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.15v3.23c0 .31.21.67.79.56A11.5 11.5 0 0 0 12 .8Z"/></svg> GitHub <svg class="icon ne" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a><button class="menu" aria-label="Menu" aria-expanded="false" aria-controls="nav"><svg class="icon bars" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8h20M2 16h20"/></svg><svg class="icon cross" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 5 14 14m0-14L5 19"/></svg></button>
-  </header>
-  <div class="hero">
-   <div class="opening wrap">
-    <div class="copyLead">
-     <h1><span class="mask"><span>Write it plain.</span></span><span class="mask"><span>Run it native.</span></span></h1>
-     <p>Vela is a systems language for ARM64. Write readable code with inferred types, explicit ownership and bounds checks.</p>
-     <div class="leadActions">
-       <button class="launch" data-start>Get Vela <svg class="icon arr" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
-       <a class="seeCode" href="#examples"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 6 1 12 7 18M17 6 23 12 17 18M14 4l-4 16"/></svg> See examples</a>
-     </div>
-    </div>
-    <div class="artFrame">
-      <div class="sculpt">
-       <div class="floor"></div>
-       <div class="backup"><svg xmlns="http://www.w3.org/2000/svg" viewBox="290 161 378 480" width="378" height="476" aria-hidden="true" >
+  <a class="version mono" href="changelog/">0.8 PREVIEW</a>
+  <nav id="nav" aria-label="Main"><a href="#benchmarks">Benchmarks</a><a href="#language">Language</a><a href="#compiler">Compiler</a><a href="#ecosystem">Ecosystem</a><a href="changelog/">Changelog</a><a href="docs/">Docs <svg><use href="#out"/></svg></a></nav>
+  <a class="repo" href="https://github.com/xcrap/vela"><svg class="icon gh" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path stroke="none" fill="currentColor" d="M12 .8a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2.23c-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.72.08-.7.08-.7 1.16.08 1.76 1.19 1.76 1.19 1.02 1.76 2.69 1.25 3.34.95.1-.74.4-1.25.73-1.54-2.56-.29-5.25-1.28-5.25-5.69 0-1.26.45-2.29 1.19-3.1-.12-.3-.52-1.48.11-3.06 0 0 .97-.31 3.16 1.18a11 11 0 0 1 5.78 0c2.19-1.49 3.16-1.18 3.16-1.18.63 1.58.23 2.76.11 3.06.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.15v3.23c0 .31.21.67.79.56A11.5 11.5 0 0 0 12 .8Z"/></svg> GitHub <svg><use href="#out"/></svg></a>
+  <button class="menu" aria-label="Toggle menu" aria-controls="nav" aria-expanded="false"><svg><use href="#hamburger"/></svg></button>
+ </header>
+ <div class="hero wrap">
+  <div class="opening">
+   <h1>Write it plain.<br>Run it native.</h1>
+   <p>Vela is a systems language with inferred types, explicit ownership and bounds checks.</p>
+   <div class="actions"><a class="pill" href="#get">Get Vela <svg><use href="#arrow"/></svg></a><a href="#language"><svg><use href="#code"/></svg> See the code</a></div>
+  </div>
+  <div class="visual" id="visuals">
+   <div class="plane" aria-hidden="true"><i></i><i></i><i></i><i></i><span class="mono">FIG. 01</span><span class="mono">V / 08</span></div>
+   <div class="sculpt">
+    <div class="floor"></div><div class="fallback"><svg xmlns="http://www.w3.org/2000/svg" viewBox="290 161 378 480" width="378" height="476" aria-hidden="true" >
 
   <g fill="currentColor" fill-rule="evenodd">
     <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/></g></svg></div>
-       <canvas tabindex="0" role="slider" aria-label="Rotate the layered Vela flame" aria-valuemin="-180" aria-valuemax="180" aria-valuenow="0"></canvas>
-      </div>
-      <button id="splay" aria-pressed="false" aria-label="Spread the layers" title="Spread the layers">
-       <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="m2 8 10-5 10 5-10 5Z"/><path d="m2 12 10 5 10-5"/><path d="m2 16 10 5 10-5"/></svg>
-      </button>
-    </div>
+    <canvas tabindex="0" role="slider" aria-label="Rotate the layered Vela flame" aria-valuemin="-180" aria-valuemax="180" aria-valuenow="0"></canvas>
    </div>
-   <div class="previewLine wrap">
-     <a class="downLink" href="#ownership"><i><svg class="icon down" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18m-7-7 7 7 7-7"/></svg></i>Explore the language</a>
-     <div class="meter"><div class="ticks" role="group" aria-label="Benchmark timings, run 1. Use arrow keys to browse.">
-       <div class="tickReadout" aria-hidden="true"><span></span><strong></strong></div>
-     </div><a href="#benchmarks" class="tickLabel">36 / 41 · Earlier runs</a></div>
-   </div>
+   <button id="splay" aria-pressed="false" aria-label="Spread the layers" title="Spread the layers"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="m2 8 10-5 10 5-10 5Z"/><path d="m2 12 10 5 10-5"/><path d="m2 16 10 5 10-5"/></svg></button>
+   <span class="drag mono">↔ &nbsp; DRAG TO ROTATE</span>
   </div>
  </div>
 </div>
-<nav class="quickNav" aria-label="Section shortcuts" inert>
- <a class="quickHome" href="#top" aria-label="Back to top"><img src="assets/flame.svg" width="18" height="24" alt=""></a>
- <button type="button" aria-expanded="false" aria-controls="quickLinks">Menu <span aria-hidden="true"></span></button>
- <div class="quickLinks" id="quickLinks">
-  <a href="#ownership">Language</a>
-  <a href="benchmarks/">Benchmarks</a>
-  <a href="#agents">Agents</a>
-  <a href="#ecosystem">Ecosystem</a>
-  <a href="changelog/">Changelog</a>
-  <a href="docs/">Docs</a>
- </div>
-</nav>
 <main>
-<section id="ownership" aria-labelledby="ownHeading">
- <div class="ownFrame">
- <div class="ownGrid measureWrap">
-  <div class="ownIntro">
-   <div class="minor">01 <span>/</span> Ownership</div>
-   <h2 id="ownHeading">One buffer.<br>One owner.</h2>
-   <p>A move transfers ownership. Scroll or select a line to follow the same three bytes.</p>
-  </div>
-  <div class="ownScene">
-    <div class="diagram" aria-hidden="true"></div>
-    <div class="ownState" aria-live="polite"><i class="transferProgress" aria-hidden="true"></i><span id="stateIndex"></span><div><h3 id="stateTitle"></h3><p id="stateText"></p></div></div>
-  </div>
-  <div class="ownSteps"><div class="program" role="group" aria-label="Step through the program">
-    <button data-phase="0"><em>10</em><code>original = [9, 127, 255]</code><svg class="icon arr" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
-    <button data-phase="1"><em>11</em><code>brighten(mut original)</code><svg class="icon arr" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
-    <button data-phase="2"><em>12</em><code>finished = move original</code><svg class="icon arr" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
-    <button data-phase="3"><em>14</em><code>print(original[0])</code><svg class="icon arr" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
+<section id="benchmarks" class="wrap">
+ <div class="sectionline mono"><span>01 &nbsp; / &nbsp; Benchmarks</span><span>Linux x86-64 &nbsp; · &nbsp; 0.8.0-rc.1</span></div>
+ <div class="title"><h2>Performance, measured.</h2><button class="under" id="method">How we measure <span class="info">i</span></button></div>
+ <div class="board">
+  <div class="toolbar">
+   <div class="tabs" role="group" aria-label="Benchmark suite">
+    <button data-suite="full" aria-pressed="true">Workloads <small>41</small></button>
+    <button data-suite="kernels" aria-pressed="false">Kernels <small>13</small></button>
+    <button data-suite="apps" aria-pressed="false">Apps <small>6</small></button>
    </div>
-   <a class="exampleLink" href="#examples" data-jump="2">View full example <svg class="icon down" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18m-7-7 7 7 7-7"/></svg></a>
+   <div class="switch" role="group" aria-label="Benchmark run"><button data-run="0" aria-pressed="true">Run A</button><button data-run="1" aria-pressed="false">Run B</button></div>
   </div>
- </div>
- </div>
-</section><section id="gallery" aria-labelledby="galleryTitle">
- <div class="galleryView">
-  <div class="sightlines" aria-hidden="true"></div>
-  <div class="galleryIntro">
-   <h2 id="galleryTitle">Code gallery.</h2>
-   <p>Drag to explore. Select a file to read its source.</p>
-  </div>
-  <div class="passage" aria-hidden="true"></div>
-  <div class="galleryControl">
-   <button id="backPair" aria-label="Previous pair"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 12H4m7-7-7 7 7 7"/></svg></button>
-   <div class="filePair" aria-label="Open examples"></div>
-   <button id="nextPair" aria-label="Next pair"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
-  </div>
- </div>
- <dialog id="reader" aria-label="Vela source file">
-  <div class="readerWindow">
-   <div class="readerHead"><h3 id="readTitle"></h3><button class="dismiss" aria-label="Close source">×</button></div>
-   <pre tabindex="0"><code id="fileCode"></code></pre>
-   <div class="readerActions"><a id="openFile" target="_blank" rel="noopener noreferrer">View on GitHub ↗</a><button id="copyFile">Copy code</button></div>
-  </div>
- </dialog>
-</section>
-<section class="examples" id="examples" aria-labelledby="sampleTitle">
-<div class="lab wrap">
- <div class="minor">02 <span>/</span> Examples</div>
- <div class="worktop">
-  <h2 id="sampleTitle">Vela in practice.</h2>
-  <div class="choices" aria-label="Choose an example" role="group">
-   <button data-ex="0">Hello</button><button data-ex="1">Bytes</button><button data-ex="2">Ownership</button><button data-ex="3">Fibonacci</button>
-  </div>
- </div>
- <div class="codepanel">
-  <div class="source pane">
-   <div class="tools"><span class="fileicon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="290 161 378 480" width="378" height="476" aria-hidden="true" >
-
-  <g fill="currentColor" fill-rule="evenodd">
-    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/></g></svg></span><span id="mainfile"></span><button id="violation" aria-pressed="false" hidden>Test use after move</button><button class="copy" aria-label="Copy source code" title="Copy source code" data-copy="source"><svg class="icon copyIcon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v10a1 1 0 0 0 1 1h1"/></svg></button></div>
-   <pre tabindex="0" aria-label="Vela source code"><code id="source"></code></pre>
-  </div>
-  <div class="result pane">
-   <div class="tools"><button data-mode="output" aria-pressed="true">Output</button><button data-mode="assembly" aria-pressed="false">ARM64</button><button class="copy" aria-label="Copy result" title="Copy result" data-copy="result"><svg class="icon copyIcon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v10a1 1 0 0 0 1 1h1"/></svg></button></div>
-   <div class="screen">
-    <div id="tracePreview"></div>
-    <div class="outText"><span class="outTag">Program output</span><pre tabindex="0" aria-label="Compiler result"><code id="result"></code></pre></div>
+  <div class="overview">
+   <div class="total" aria-live="polite"><div id="number"></div><div id="what"></div></div>
+   <div class="plot">
+    <div class="plotline"><span id="plotTitle"></span><span class="key"><i></i> Vela leads <i></i> Other results</span></div>
+    <div id="strip" role="group" aria-label="Choose a workload with left and right arrow keys"></div>
+    <div class="plotline mono"><span>01</span><span id="focusName"></span><span id="max"></span></div>
    </div>
   </div>
-  <div class="capture"><span>Vela 0.6.0-dev · Apple Silicon · Recorded</span><button class="cmd" data-start>Run locally <svg class="icon arr" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button></div>
- </div>
- <div class="labCaption"><div class="lesson"><h3 id="lesson-title"></h3><p id="lesson-text"></p></div><div class="traceTools"><button id="playTrace" aria-label="Replay walkthrough"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8.3 8.3 0 1 1 1.8 7M4 4v6h6"/></svg> Replay</button></div></div>
-</div></section>
-<section id="visuals" aria-labelledby="visualTitle" data-tone="paper">
- <div class="visualHead wrap">
-  <h2 class="minor" id="visualTitle">03 <span>/</span> Visual examples</h2>
-  <div class="visualTabs" role="tablist" aria-label="Choose a visual example">
-   <button id="tab-bloom" role="tab" data-scene="bloom" data-tone="paper" aria-selected="true" tabindex="0" aria-controls="visualStage">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="12" rx="4" ry="10.6" transform="rotate(0 12 12)"/><ellipse cx="12" cy="12" rx="4" ry="10.6" transform="rotate(45 12 12)"/><ellipse cx="12" cy="12" rx="4" ry="10.6" transform="rotate(90 12 12)"/><ellipse cx="12" cy="12" rx="4" ry="10.6" transform="rotate(135 12 12)"/></svg>Bloom
-   </button>
-   <button id="tab-invert" role="tab" data-scene="invert" data-tone="night" aria-selected="false" tabindex="-1" aria-controls="visualStage">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path fill="currentColor" d="M12 2.5a9.5 9.5 0 0 1 0 19Z"/></svg>Invert
-   </button>
-   <button id="tab-relief" role="tab" data-scene="relief" data-tone="paper" aria-selected="false" tabindex="-1" aria-controls="visualStage">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m1 19 9-15 9 15H1Zm5 0 4-6.75L14 19m-.8-9.8L16 5l7 14h-4"/></svg>Relief
-   </button>
-   <button id="tab-echo" role="tab" data-scene="echo" data-tone="fire" aria-selected="false" tabindex="-1" aria-controls="visualStage">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 12C9 5 1 1 1.8 7c.5 4 2.4 6 5.7 6-5.8 4-1.6 11 2.4 6l2.1-4 2.1 4c4 5 8.2-2 2.4-6 3.3 0 5.2-2 5.7-6C23 1 15 5 12 12Zm0 0v5"/></svg>Echo
-   </button>
-   <button id="tab-alloy" role="tab" data-scene="alloy" data-tone="night" aria-selected="false" tabindex="-1" aria-controls="visualStage">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 21C1 20 1 10 5 7c3-2 5-6 10-5 5 1 3 6 5 10 3 7-5 10-9 9Z"/><path d="M7 14c-2-2 3-7 6-7 5 .4 0 11-6 7Z"/></svg>Alloy
-   </button>
-   <button id="tab-drift" role="tab" data-scene="drift" data-tone="night" aria-selected="false" tabindex="-1" aria-controls="visualStage">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12a10 10 0 0 1 20 0c-3-1-3 2-6 0s-5 2-8 0-3 1-6 0ZM6 15c2 2-2 3 0 5m4-5c2 2-2 5 0 7m4-7c2 2-2 3 0 5m4-5c2 2-2 5 0 7"/></svg>Drift
-   </button>
-   <button id="tab-press" role="tab" data-scene="press" data-tone="paper" aria-selected="false" tabindex="-1" aria-controls="visualStage">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4.5" cy="4.5" r="1.85" fill="currentColor" stroke="none"/><circle cx="4.5" cy="12" r="1.85" fill="currentColor" stroke="none"/><circle cx="4.5" cy="19.5" r="1.85" fill="currentColor" stroke="none"/><circle cx="12" cy="4.5" r="1.85" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.85" fill="currentColor" stroke="none"/><circle cx="12" cy="19.5" r="1.85" fill="currentColor" stroke="none"/><circle cx="19.5" cy="4.5" r="1.85" fill="currentColor" stroke="none"/><circle cx="19.5" cy="12" r="1.85" fill="currentColor" stroke="none"/><circle cx="19.5" cy="19.5" r="1.85" fill="currentColor" stroke="none"/></svg>Press
-   </button>
-   <i aria-hidden="true"></i>
-  </div>
- </div>
- <div id="visualStage" role="tabpanel" aria-labelledby="tab-bloom" tabindex="0">
-  <noscript>These interactive examples require JavaScript. <a href="https://github.com/xcrap/vela/tree/main/examples">Browse Vela source files ↗</a></noscript>
- </div>
-</section>
-<section class="measures" id="benchmarks" aria-labelledby="measured">
- <div class="measureWrap">
-  <div class="minor">04 <span>/</span> Earlier results · Vela 0.6.0-dev</div>
-  <div class="suiteTop"><h2 id="measured">Benchmarks.</h2>
-   <div class="suiteSummary"><div class="dialMini" aria-hidden="true"></div>
-     <p><b><span id="repeated">36</span> / 41</b> workloads with the lowest median time in both runs.</p></div>
-  </div>
-  <p class="snapshot-link">These charts show the earlier parallel build. <a href="benchmarks/">Explore the newer four-run dashboard →</a></p>
-  <div class="baseline">
-   <label>Vela vs <span class="compare"><select id="rival" aria-label="Comparison baseline"><option value="0">Faster of Blood and Rust</option><option value="1">Blood</option><option value="2">Rust</option></select><svg class="icon chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg></span></label>
-   <div class="suiteSwitch" role="group" aria-label="Suite runs"><button data-suite="0" aria-pressed="true">Run 1</button><button data-suite="1" aria-pressed="false">Run 2</button></div>
-  </div>
-  <div class="instruments">
-    <div class="axis" aria-hidden="true"><span>−100%</span><span>−50%</span><span>0%</span><span>+50%</span></div>
-    <div class="spectrum">
-     <div class="spokes" role="group" aria-label="Time comparison across 41 workloads"></div>
-     <div class="gridAbs" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+  <div class="details">
+   <div class="selection">
+    <div class="sub mono"><span>Explore results</span><span id="idx"></span></div>
+    <div id="list"></div>
+    <button class="more" id="all">View all results <svg><use href="#out"/></svg></button>
+   </div>
+   <div class="compare">
+    <div class="sub mono"><span id="clock"></span><span>Lower is better ↓</span></div>
+    <div aria-live="polite">
+     <div class="chartHead"><h3 id="caseName"></h3>
+     <div class="mode" role="group" aria-label="Chart type">
+      <button aria-pressed="true" id="median">Median</button>
+      <button aria-pressed="false" id="samples">Samples</button>
+     </div></div>
+     <div id="bars"></div><div id="observations" hidden></div>
+     <div class="finding" id="finding"></div>
     </div>
-  </div>
-  <div class="plotKey"><span>Less time</span><span>More time</span><small>Median elapsed time · Apple M4 Pro</small></div>
-  <div class="focusPlot">
-    <div class="plotTitle"><div id="caseNo"></div><div class="plotHead"><div class="picker"><select aria-label="Choose workload" id="workload"></select><svg class="icon chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg></div><div class="step"><button aria-label="Previous workload" data-step="-1"><svg class="icon arr" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button><button aria-label="Next workload" data-step="1"><svg class="icon arr" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button></div></div>
-
-      <p class="explain" id="explain"></p></div>
-    <div class="readings"><div class="readBars" aria-live="polite">
-      <div class="readBar"><span>Vela</span><strong></strong><div><i></i></div></div>
-      <div class="readBar"><span>Blood</span><strong></strong><div><i></i></div></div>
-      <div class="readBar"><span>Rust</span><strong></strong><div><i></i></div></div>
-    </div><div id="delta"></div></div>
-  </div>
-  <div class="barFoot"><button id="openAtlas" aria-controls="atlas" aria-expanded="false">All 41 workloads <svg class="icon plus" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M12 4v16"/></svg></button><button class="methodBtn">Method <svg class="icon plus" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M12 4v16"/></svg></button><a href="#applications">Application benchmarks <svg class="icon down" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18m-7-7 7 7 7-7"/></svg></a></div>
-  <div id="atlas" hidden>
-    <div class="tbar">
-      <label>Sort by <select id="sort"><option value="order">Suite order</option><option value="name">Name</option><option value="gap">Relative time</option><option value="time">Vela time</option></select></label>
-      <div class="miniKey"><span>Vela</span><span>Blood</span><span>Rust</span></div>
-      <button id="exportSet">Save CSV <svg class="icon down" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18m-7-7 7 7 7-7"/></svg></button>
-    </div>
-    <div class="atlasHeader"><span id="runCaption"></span><span>Elapsed time · log scale</span><span>Vela</span><span>Blood</span><span>Rust</span></div>
-    <div id="atlasBody"></div>
-    <p class="footnote">Times are in milliseconds. Each vertical guide marks a tenfold increase from 0.001 to 100 ms. Relative time sorts by Vela’s median divided by the lower of the other two medians.</p>
-    <button class="foldAtlas">Close all results <svg class="icon plus" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M12 4v16"/></svg></button>
-  </div>
-  <dialog id="methodSheet" aria-label="Benchmark methodology"><div class="installBox"><button class="close" aria-label="Close"><svg class="icon cross" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 5 14 14m0-14L5 19"/></svg></button><div class="eyebrow">Blood BVR · 0.0.24</div><h2>Method</h2><p>Vela 0.6.0-dev, Blood 0.0.24 and Rust 1.98.1 ran the same 41 workloads on Apple M4 Pro with macOS 27.2.1. All 41 checksums matched in both runs. Some workloads use native libraries. The compiler can also remove redundant work, including overwritten vector stores.</p><p>Each time is the median of six process medians, with five calls per process. Timing excludes startup, compilation and input preparation.</p><p>The chart shows the difference in median elapsed time as a percentage of the selected baseline. By default, the lower of the Blood and Rust medians sets the baseline for each workload. Vela had the lowest median time on 36 workloads in the first run and 37 in the repeat. The ring counts the 36 that led in both. All 36 also led in two additional passes. The application CPU test uses a stricter threshold.</p><a href="docs/measurements.html" target="_blank" rel="noopener noreferrer" class="sub">Inspect the timings <svg class="icon ne" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div></dialog>
- </div>
-</section>
-
-<section class="application" id="applications" aria-labelledby="appHeading">
- <div class="measureWrap">
- <header class="horizon"><h2 id="appHeading">Application CPU time.</h2>
- <div class="run" role="group" aria-label="Benchmark run"><button data-run="0" aria-pressed="true">Run 1</button><button data-run="1" aria-pressed="false">Run 2</button></div></header>
- <div class="cpuIntro"><p>On this earlier build, Vela met the CPU win criteria in 14 of 20 comparisons in both runs. The other six were inconclusive in at least one run.</p><div><div class="cpuKey"><span>Vela</span><span>Blood</span><span>Rust</span></div><span class="cpuUnit">Median process CPU time · ms · Lower is faster</span></div></div>
- <div class="cpuViz" role="group" aria-label="Application CPU times by program"></div>
- <div class="cpuRead" aria-live="polite"></div>
- <div class="cpuLinks"><details class="method"><summary>How to read the results <svg class="icon plus" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M12 4v16"/></svg></summary><p>Each workload ran for 30 rounds. CPU time includes startup, computation, I/O and exit. A win requires a median reduction of at least 3% and a significant paired sign test after correction for multiple comparisons. Losses use the reverse rule.</p><p>These are the ten application workloads. The data page lists both runs for Vela 0.6.0-dev. Linux tests checked correctness separately.</p><a href="https://github.com/xcrap/vela/blob/main/bench/README.md" target="_blank" rel="noopener noreferrer" class="">Benchmark harness <svg class="icon ne" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a></details><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.6-parallel/README.md" target="_blank" rel="noopener noreferrer" class="sub">Full benchmark report <svg class="icon ne" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
- <details class="cpuRows"><summary>All CPU timings <span id="verdict" aria-live="polite"></span> <svg class="icon plus" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M12 4v16"/></svg></summary>
- <table><thead><tr><th>Workload</th><th>Vela</th><th>Blood</th><th>Rust</th></tr></thead><tbody id="results"></tbody></table>
-<div class="key"><span>Dots mark comparisons where Vela met the win criteria. All others were inconclusive.</span></div></details>
- </div>
-</section>
-<section id="agents" aria-labelledby="agentsTitle">
- <div class="agentStage">
-  <div class="agentCopy">
-   <div class="minor">05 <span>/</span> Coding agents</div>
-   <h2 id="agentsTitle">AI friendly.</h2>
-   <p>Vela’s local MCP server gives your coding assistant a read&#8209;only view of your project. It can check an edit, trace its impact and explain a slow loop without running your program.</p>
-   <div class="agentTools">
-    <details name="agentTool">
-     <summary>Brief the agent <code>vela_brief</code></summary>
-     <div><p>Get what an edit needs in a few lines. For <code>pixels.vel</code>, the brief lists two functions, the comment that explains <code>invert</code> and its caller, <code>main</code>.</p></div>
-    </details>
-    <details name="agentTool">
-     <summary>Map the project <code>vela_map</code></summary>
-     <div><p>See imports, function signatures and calls across modules. In <code>pixels.vel</code>, the compiler finds two functions and one call from <code>main</code> to <code>invert</code>.</p></div>
-    </details>
-    <details name="agentTool">
-     <summary>Trace a change <code>vela_symbol</code></summary>
-     <div><p>Find the callers of a function or the code that uses a type. Change the signature of <code>invert</code> and the agent knows to check <code>main</code>.</p></div>
-    </details>
-    <details name="agentTool">
-     <summary>Check an edit <code>vela_check</code></summary>
-     <div><p>Remove <code>mut</code> from the call to <code>invert</code> and Vela pinpoints the edit. The compiler reports <code>borrow_mode</code> at line 10, column 12 of <code>pixels.vel</code> and supplies the exact fix.</p></div>
-    </details>
-    <details name="agentTool">
-     <summary>Speed up a loop <code>vela_explain</code></summary>
-     <div><p>See why the optimizer left a check, a call or an allocation in a loop, and which source change lets it continue.</p></div>
-    </details>
-   </div>
-   <a class="agentLink" href="docs/tooling.html#coding-agents">Connect an agent <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
-  </div>
-  <div class="agentArt">
-   <div class="agentBody">
-    <canvas id="robot" role="img" aria-label="Robot in a matching orange beanie and pullover with a cycling AI FRIENDLY print, illuminated visor and Vela flame on its ear"></canvas>
    </div>
   </div>
+  <div class="footnote"><span id="methodText"></span><button class="under" id="download">Download data <svg class="down"><use href="#arrow"/></svg></button></div>
  </div>
 </section>
-<section id="guide" class="wrap block guide"><div><div class="minor">06 <span>/</span> Documentation</div><h2>Language guide.</h2><a href="docs/language.html" class="sub">Open the docs <svg class="icon ne" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a><div class="silicon">
- <div class="chipArt" aria-hidden="true">
-   <svg viewBox="0 0 530 240" fill="none">
-     <defs>
-      <g id="traces"><path d="M189 54h-18l-56.0 -49H18"/><circle cx="16" cy="5" r="2"/><path d="M189 66h-27l-48.0 -40H47"/><circle cx="45" cy="26" r="2"/><path d="M189 78h-36l-40.0 -31H32"/><circle cx="30" cy="47" r="2"/><path d="M189 90h-45l-32.0 -22H61"/><circle cx="59" cy="68" r="2"/><path d="M189 102h-54l-24.0 -13H46"/><circle cx="44" cy="89" r="2"/><path d="M189 114h-63l-16.0 -4H31"/><circle cx="29" cy="110" r="2"/><path d="M189 126h-63l-16.0 4H60"/><circle cx="58" cy="130" r="2"/><path d="M189 138h-54l-24.0 13H45"/><circle cx="43" cy="151" r="2"/><path d="M189 150h-45l-32.0 22H30"/><circle cx="28" cy="172" r="2"/><path d="M189 162h-36l-40.0 31H59"/><circle cx="57" cy="193" r="2"/><path d="M189 174h-27l-48.0 40H44"/><circle cx="42" cy="214" r="2"/><path d="M189 186h-18l-56.0 49H29"/><circle cx="27" cy="235" r="2"/></g>
-      <g id="contacts"><rect x="177" y="51" width="12" height="6" rx=".8"/><rect x="177" y="63" width="12" height="6" rx=".8"/><rect x="177" y="75" width="12" height="6" rx=".8"/><rect x="177" y="87" width="12" height="6" rx=".8"/><rect x="177" y="99" width="12" height="6" rx=".8"/><rect x="177" y="111" width="12" height="6" rx=".8"/><rect x="177" y="123" width="12" height="6" rx=".8"/><rect x="177" y="135" width="12" height="6" rx=".8"/><rect x="177" y="147" width="12" height="6" rx=".8"/><rect x="177" y="159" width="12" height="6" rx=".8"/><rect x="177" y="171" width="12" height="6" rx=".8"/><rect x="177" y="183" width="12" height="6" rx=".8"/></g>
-     </defs>
-     <g stroke="currentColor" stroke-width="1.25"><use href="#traces"/><use href="#traces" transform="translate(530 0) scale(-1 1)"/></g>
-     <g stroke="var(--accent)" stroke-width="2.25" class="transmit"><use href="#traces"/><use href="#traces" transform="translate(530 0) scale(-1 1)"/></g>
-     <g fill="currentColor"><use href="#contacts"/><use href="#contacts" transform="rotate(90 265 120)"/><use href="#contacts" transform="rotate(180 265 120)"/><use href="#contacts" transform="rotate(-90 265 120)"/>
-     <rect x="187" y="42" width="156" height="156" rx="8"/></g>
-     <rect x="194" y="49" width="142" height="142" rx="5" stroke="#fff" opacity=".45"/>
-     <circle cx="206" cy="61" r="3" fill="white"/>
-    </svg>
-    <div><svg xmlns="http://www.w3.org/2000/svg" viewBox="290 161 378 480" width="378" height="476" aria-hidden="true" >
+<div class="dark" id="ownership">
+<section class="wrap" id="language">
+ <div class="sectionline mono"><span>02 &nbsp; / &nbsp; Language</span><span>Ownership &nbsp; · &nbsp; u8[]</span></div>
+ <div class="title"><h2>Follow a buffer.</h2><a class="under" href="https://github.com/xcrap/vela/blob/dev/0.8/docs/bytes.md">Read the guide <svg><use href="#out"/></svg></a></div>
+ <div class="lab" id="examples">
+  <div class="codebox">
+   <div class="file"><span><svg><use href="#code"/></svg> buffer.vel</span><button data-copy="source"><svg><use href="#copy"/></svg> Copy code</button></div>
+   <div id="program"><span><b>01</b><code><i class="c1">fn</i> <i class="c2">packet</i>() -&gt; <i class="c3">u8</i>[] {</code></span><button data-step="0"><b>02</b><code>    data = <i class="c2">heap</i>(<i class="c3">4</i>)</code></button><button data-step="1"><b>03</b><code>    data[<i class="c3">0</i>] = <i class="c3">86</i></code></button><button data-step="1"><b>04</b><code>    data[<i class="c3">1</i>] = <i class="c3">101</i></code></button><button data-step="1"><b>05</b><code>    data[<i class="c3">2</i>] = <i class="c3">108</i></code></button><button data-step="1"><b>06</b><code>    data[<i class="c3">3</i>] = <i class="c3">97</i></code></button><button data-step="2"><b>07</b><code>    <i class="c1">return</i> <i class="c1">move</i> data</code></button><span><b>08</b><code>}</code></span><span><b>09</b><code> </code></span><span><b>10</b><code><i class="c1">fn</i> <i class="c2">main</i>() {</code></span><button data-step="2"><b>11</b><code>    bytes = <i class="c2">packet</i>()</code></button><button data-step="3"><b>12</b><code>    <i class="c2">print</i>(bytes.len)</code></button><span><b>13</b><code>}</code></span></div><pre id="source" hidden>fn packet() -&gt; u8[] {
+    data = heap(4)
+    data[0] = 86
+    data[1] = 101
+    data[2] = 108
+    data[3] = 97
+    return move data
+}
 
-  <g fill="currentColor" fill-rule="evenodd">
-    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/></g></svg></div>
- </div>
- <p>Vela emits native ARM64 assembly. Build a standalone executable on Apple Silicon or try the experimental Linux ARM64 backend.</p>
- <button class="cmd" data-start>Set up Vela <svg class="icon arr" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
-</div></div><div class="accordion"><details name="docs"><summary>Types and bindings<svg class="icon plus" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M12 4v16"/></svg></summary><p>Vela infers local types from values. Write <code>digits = 0</code> to bind a number, then use <code>text(digits)</code> to turn it into a string. Function signatures and record fields name their types.</p><a href="#examples" data-jump="1">See the Bytes example <svg class="icon arr" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></details><details name="docs"><summary>Ownership and mutation<svg class="icon plus" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M12 4v16"/></svg></summary><p>Use <code>mut</code> at the function and at the call site when an argument can change. A <code>move</code> transfers ownership to a new binding. A later use of the old binding is a compile error.</p><a href="#examples" data-jump="2">See the Ownership example <svg class="icon arr" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></details><details name="docs"><summary>Bounds checks<svg class="icon plus" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M12 4v16"/></svg></summary><p>Vela checks indexed access. A check can disappear when the compiler proves the index is in range. If the compiler cannot prove it, the generated code checks the index at runtime.</p><a href="docs/vectors.html" class="">Explore vectors <svg class="icon ne" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a></details><details name="docs"><summary>Typed results<svg class="icon plus" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M12 4v16"/></svg></summary><p>A <code>Result&lt;T&gt;</code> carries a typed value or an error message. Check <code>.ok</code> before reading <code>.value</code>, or use <code>?</code> to pass the error to your caller.</p><a href="docs/typed-results.html">Read about typed results <svg class="icon ne" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a></details><details name="docs"><summary>Networking and async I/O<svg class="icon plus" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M12 4v16"/></svg></summary><p>Vela supports nonblocking TCP and UDP sockets. Set deadlines for reads, handle partial writes and dispatch work such as a SQLite query to a cancellable job.</p><a href="docs/async.html">Explore asynchronous work <svg class="icon ne" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a></details><details name="docs"><summary>Native libraries<svg class="icon plus" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M12 4v16"/></svg></summary><p>A local manifest can link C sources and system libraries to a Vela project. The <code>--native</code> flag selects the manifest at build time.</p><a href="docs/native.html">Link a native library <svg class="icon ne" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a></details><details name="docs"><summary>Native targets<svg class="icon plus" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M12 4v16"/></svg></summary><p>On Apple Silicon, <code>./vela build examples/hello.vel -o hello</code> produces a standalone program. GNU/Linux on ARM64 is experimental. The Linux backend emits ELF assembly.</p><a href="docs/linux.html" class="">Read the Linux notes <svg class="icon ne" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a></details></div>
- <div id="ecosystem" role="region" aria-labelledby="ecoTitle">
-   <h3 id="ecoTitle" class="minor">Ecosystem <span>/</span> Package guides</h3>
-   <div class="ecoLinks">
-    <a href="web/">
-     <svg class="ecoIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3z M3 9h18M9 9v10"/></svg>
-     <span><strong>Vela Web</strong><small>Build an MVC app with routes, templates and SQLite.</small></span>
-     <svg class="ecoArrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg>
-    </a>
-    <a href="http/">
-     <svg class="ecoIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h11m-4-4 4 4-4 4m11 1v8H3v-6"/></svg>
-     <span><strong>Vela HTTP</strong><small>Send requests and serve responses with one HTTP library.</small></span>
-     <svg class="ecoArrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg>
-    </a>
+fn main() {
+    bytes = packet()
+    print(bytes.len)
+}</pre>
+  </div>
+  <div class="memory">
+   <div class="sub mono"><span id="owner"></span><span>4 bytes</span></div>
+   <div id="model" aria-hidden="true">
+    <div class="track"><div class="cells"></div><div class="brace"></div></div>
    </div>
+   <div class="caption" aria-live="polite"><h3 id="stepName"></h3><p id="stepText"></p></div>
+  </div>
  </div>
-</section></main>
-
-<footer class="closing edition" id="build">
+ <div class="stepnav" role="group" aria-label="Ownership walkthrough">
+  <button data-step="0"><b>01</b> Allocate</button><button data-step="1"><b>02</b> Write</button><button data-step="2"><b>03</b> Move</button><button data-step="3"><b>04</b> Read</button>
+ </div>
+</section>
+</div>
+<section class="wrap" id="compiler">
+ <div class="sectionline mono"><span>03 &nbsp; / &nbsp; Compiler</span><span>0.8.0-rc.1 &nbsp; · &nbsp; Stage 2</span></div>
+ <div class="title"><h2>Inside the compiler.</h2><a class="under" href="https://github.com/xcrap/vela/tree/f5355bf1bec0df8c90743d3a66f4503945286438/packages/vela/bootstrap">Explore source <svg><use href="#out"/></svg></a></div>
+ <div class="pipeline">
+  <div><div class="big">40<span>.vel</span></div><p>Vela compiles 40 of its own modules. A fresh build still needs the Rust seed and host.</p></div>
+  <div class="modules"><div id="map"></div>
+    <div class="moduleInfo" aria-live="polite"><h3 id="moduleName"></h3><p id="moduleText"></p></div>
+  </div>
+ </div>
+ <div id="ecosystem"><div class="sectionline mono"><span>04 &nbsp; / &nbsp; Ecosystem</span><span>Packages &amp; tools</span></div>
+ <div class="links" id="gallery">
+ <a href="web/"><b>Web <svg><use href="#out"/></svg></b><span>Build an MVC application.</span></a>
+ <a href="http/"><b>HTTP <svg><use href="#out"/></svg></b><span>Work with requests and responses.</span></a>
+ <a id="applications" href="https://github.com/xcrap/vela/tree/dev/0.8/apps"><b>Apps <svg><use href="#out"/></svg></b><span>Read complete Vela programs.</span></a>
+ <a id="agents" href="https://github.com/xcrap/vela/blob/dev/0.8/tools/README.md"><b>Agents <svg><use href="#out"/></svg></b><span>Inspect a project over MCP.</span></a>
+ </div></div>
+</section>
+<section class="wrap" id="changelog" aria-labelledby="changeName">
+ <div class="sectionline mono"><span>05 &nbsp; / &nbsp; Releases</span><span>Language &amp; packages</span></div>
+ <div class="title"><h2 id="changeName">Changelog.</h2><a class="under expandHistory" href="changelog/">Full history <svg><use href="#out"/></svg></a></div>
+ <div id="updates" class="journal">
+ <div class="archiveRule">
+  <div class="tabs areas" role="group" aria-label="Filter changes">
+   <button data-filter="all" aria-pressed="true">All <small>22</small></button>
+<button data-filter="language" aria-pressed="false">Language <small>17</small></button>
+<button data-filter="http" aria-pressed="false">HTTP <small>3</small></button>
+<button data-filter="web" aria-pressed="false">Web <small>2</small></button>
+  </div>
+  <label class="findNote">
+   <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+   <input type="search" id="findNote" placeholder="Search changes" aria-label="Search changes" autocomplete="off">
+  </label>
+ </div>
+ <div class="history">
+  <aside class="versions">
+   <div class="sub mono"><span>Versions</span><output id="found" aria-live="polite"></output></div>
+   <div class="timeline" role="group" aria-label="Select a version">
+    <a href="#v0.8.0-rc.1">
+        <span>0.8.0-rc.1</span><small>Public preview</small>
+       </a>
+<a href="#v0.7.0">
+        <span>0.7.0</span><small>Stable</small>
+       </a>
+<a href="#v0.6.0-dev">
+        <span>0.6.0-dev</span><small>Archive</small>
+       </a>
+<a href="#v0.5.0-dev">
+        <span>0.5.0-dev</span><small>Archive</small>
+       </a>
+   </div>
+  </aside>
+  <div class="releases">
+   <section class="release" id="v0.8.0-rc.1" aria-labelledby="heading-v0.8.0-rc.1">
+       <div class="releaseHead">
+        <h3 id="heading-v0.8.0-rc.1"><a href="#v0.8.0-rc.1">0.8.0-rc.1</a></h3>
+        <span class="status mono">Public preview</span>
+        <time datetime="2026-12-29" class="mono">29 Dec 2026</time>
+       </div>
+       <article id="change-b70fd89" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/b70fd895401b26b7ef39013bb0c1cd8f69feaf0e">b70fd89 ↗</a></div>
+     <h4><a href="#change-b70fd89">Native builds on Linux x86-64</a></h4>
+     <p>Build, bootstrap and run Vela on an x86-64 Linux host. The compiler lowers checked instructions to GNU C and GCC emits native assembly. The ARM64 backend continues to emit assembly directly.</p><a href="https://github.com/xcrap/vela/blob/df9f1e5b5bbd14d59436488bd646fa2cd06dd7fb/docs/0.8-rc1.md" class="under">Read the candidate notes <svg><use href="#out"/></svg></a>
+    </article>
+<article id="change-a146dbc" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/a146dbc0686366aadb9fba5b58f271d204b37168">a146dbc ↗</a></div>
+     <h4><a href="#change-a146dbc">Forty compiler modules in Vela</a></h4>
+     <p>Vela now selects more overloads for files, SQLite and collections. It can also plan byte counts and decide how to unroll repeated arithmetic in loops.</p><a href="https://github.com/xcrap/vela/blob/df9f1e5b5bbd14d59436488bd646fa2cd06dd7fb/docs/0.8-rc1.md" class="under">Read the candidate notes <svg><use href="#out"/></svg></a>
+    </article>
+<article id="change-ed45ff8" data-area="language">
+     <div class="sub mono"><span>Runtime</span><a class="hash" href="https://github.com/xcrap/vela/commit/ed45ff887d26b5f4d2cd6b8dff208e2349e090f1">ed45ff8 ↗</a></div>
+     <h4><a href="#change-ed45ff8">Vectorized UTF-8 validation</a></h4>
+     <p>Byte searches and independent row updates use vector instructions when the CPU supports them. Short decimal input also takes a faster path on x86-64.</p><a href="https://github.com/xcrap/vela/tree/df9f1e5b5bbd14d59436488bd646fa2cd06dd7fb/bench/results/v0.8-linux-rc1" class="under">See the RC1 results <svg><use href="#out"/></svg></a>
+    </article>
+      </section>
+<section class="release" id="v0.7.0" aria-labelledby="heading-v0.7.0">
+       <span id="v0.7.0-dev"></span><div class="releaseHead">
+        <h3 id="heading-v0.7.0"><a href="#v0.7.0">0.7.0</a></h3>
+        <span class="status mono">Stable</span>
+        <time datetime="2026-12-29" class="mono">29 Dec 2026</time>
+       </div>
+       <article id="change-6257ca5" data-area="language">
+     <div class="sub mono"><span>Language</span><a class="hash" href="https://github.com/xcrap/vela/commit/6257ca53b2ebb5d39f4933691c14ea2fecebb67a">6257ca5 ↗</a></div>
+     <h4><a href="#change-6257ca5">One checkout for fourteen independent repositories</a></h4>
+     <p>HTTP, Web, UI, SQLite and ten applications now have their own histories. A recursive clone fetches the exact versions used to test this compiler.</p><a href="docs/projects.html" class="under">Set up the workspace <svg><use href="#out"/></svg></a>
+    </article>
+<article id="change-0c9085f" data-area="web">
+     <div class="sub mono"><span>Web</span><a class="hash" href="https://github.com/xcrap/vela-web/commit/0c9085f899f2f61c7bc5a9397ae764ba55451f75">0c9085f ↗</a></div>
+     <h4><a href="#change-0c9085f">Reuse Web workers across connections</a></h4>
+     <p>A single broker owns the application workers. Requests use private reply channels, and a failed worker is replaced without repeating a dispatched request.</p><a href="docs/web/portable.html" class="under">Read about worker isolation <svg><use href="#out"/></svg></a>
+    </article>
+<article id="change-19c281c" data-area="language">
+     <div class="sub mono"><span>Language</span><a class="hash" href="https://github.com/xcrap/vela/commit/19c281cba296cb3ad8a06cb85f1a60af0ad66525">19c281c ↗</a></div>
+     <h4><a href="#change-19c281c">Safer automatic fixes</a></h4>
+     <p>The compiler checks numeric types before removing an annotation. It leaves an inclusive range unchanged if the exclusive end could wrap around.</p><a href="docs/tooling.html" class="under">Use the compiler tools <svg><use href="#out"/></svg></a>
+    </article>
+<article id="change-c74a959" data-area="language">
+     <div class="sub mono"><span>Language</span><a class="hash" href="https://github.com/xcrap/vela/commit/c74a9597030fc1e3c31435ad51865ce8b3aa0b71">c74a959 ↗</a></div>
+     <h4><a href="#change-c74a959">One syntax tree for Rust and Vela</a></h4>
+     <p>The compiler’s Vela parser now reads a whole function body in one call and writes the same syntax tree as the Rust parser. Checking the large HTTP example takes 17% fewer instructions. Generated programs are unchanged.</p><a href="docs/bootstrap.html" class="under">Read about the Vela compiler <svg><use href="#out"/></svg></a>
+    </article>
+<article id="change-f9d9d81" data-area="http">
+     <div class="sub mono"><span>Vela HTTP</span><a class="hash" href="https://github.com/xcrap/vela/commit/f9d9d819a3fe918c68b47ec2ddf2f3a061c4f326">f9d9d81 ↗</a></div>
+     <h4><a href="#change-f9d9d81">Fixes from a TLS and QUIC review</a></h4>
+     <p>An internal review and a round of attacks on the fixes led to stricter certificate checks and a server that keeps answering while other clients stall, flood or reset. Slow clients no longer hold workers. If you set a revocation policy after <code>http.clientCA</code>, <code>http.run</code> now fails. TLS and QUIC are still experimental, without an independent security audit.</p><a href="docs/http/concurrent.html#capacity-and-deadlines" class="under">Read the server limits <svg><use href="#out"/></svg></a>
+    </article>
+<article id="change-a482d44" data-area="language">
+     <div class="sub mono"><span>Packages</span><a class="hash" href="https://github.com/xcrap/vela/commit/a482d44d83186a9fd5736cea600a15e04466dd1e">a482d44 ↗</a></div>
+     <h4><a href="#change-a482d44">Fewer reads in SQLite scans</a></h4>
+     <p>SQLite queries that scan a table read ahead in larger blocks. The <code>balance</code> comparison makes 64 file reads where the default SQLite settings need 785.</p><a href="https://github.com/xcrap/vela/blob/main/apps/README.md" class="under">Read about the comparison <svg><use href="#out"/></svg></a>
+    </article>
+<article id="change-5432fe6" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/5432fe663013d2759c54b4cc0bd02ef102552381">5432fe6 ↗</a></div>
+     <h4><a href="#change-5432fe6">Faster JSON in HTTP programs</a></h4>
+     <p>Programs that use HTTP and link the C runtime parse JSON with the native scanner again.</p><a href="https://github.com/xcrap/vela/blob/main/packages/vela-json/README.md" class="under">Read the JSON guide <svg><use href="#out"/></svg></a>
+    </article>
+<article id="change-150d2ec" data-area="language">
+     <div class="sub mono"><span>Language</span><a class="hash" href="https://github.com/xcrap/vela/commit/150d2ec033f8837e2e2c0d5bc1b03f773e50fe2c">150d2ec ↗</a></div>
+     <h4><a href="#change-150d2ec">Constants, enums and match</a></h4>
+     <p>Name fixed values with <code>const</code>, list the cases of a type with <code>enum</code> and handle them with <code>match</code>. The compiler reports a case you forgot. A failed runtime check now prints its file, line and column.</p><a href="docs/language.html#constants-enums-and-match" class="under">Read the language guide <svg><use href="#out"/></svg></a>
+    </article>
+<article id="change-150d2ec-tools" data-area="language">
+     <div class="sub mono"><span>Compiler tools</span><a class="hash" href="https://github.com/xcrap/vela/commit/150d2ec033f8837e2e2c0d5bc1b03f773e50fe2c">150d2ec ↗</a></div>
+     <h4><a href="#change-150d2ec-tools">Every error at once</a></h4>
+     <p><code>vela check</code> lists up to 20 independent errors. <code>vela fix</code> applies the edits that have only one clear meaning. <code>vela brief</code> gives a coding agent what it needs to edit a file, and <code>vela explain</code> shows why a loop stays slow.</p><a href="docs/tooling.html" class="under">See the compiler tools <svg><use href="#out"/></svg></a>
+    </article>
+<article id="change-2ba25ce" data-area="language">
+     <div class="sub mono"><span>Benchmarks</span><a class="hash" href="https://github.com/xcrap/vela/commit/2ba25ce2af2712c9aa70408cdf96eee3f64c3986">2ba25ce ↗</a></div>
+     <h4><a href="#change-2ba25ce">A benchmark for coding agents</a></h4>
+     <p>Give an agent the same 12 tasks in Vela, Rust and Blood, then compare turns, tokens and first tries. Hidden tests score each program. There are no published results yet.</p><a href="https://github.com/xcrap/vela/tree/main/bench/agents" class="under">Read how it works <svg><use href="#out"/></svg></a>
+    </article>
+<article id="change-cec47fb" data-area="http">
+     <div class="sub mono"><span>Vela HTTP</span><a class="hash" href="https://github.com/xcrap/vela/commit/cec47fbb404dcdd038fd8ffe60df0977671fb87a">cec47fb ↗</a></div>
+     <h4><a href="#change-cec47fb">TLS and QUIC written in Vela</a></h4>
+     <p>The client and the concurrent server now run HTTP/2, HTTP/3, TLS and QUIC in Vela, without the earlier C and Rust transport. TLS and QUIC are experimental and have no independent security audit. Use them on trusted networks only.</p><a href="docs/http/concurrent.html" class="under">Read the server guide <svg><use href="#out"/></svg></a>
+    </article>
+<article id="change-821fd98" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/821fd980cfbbf164d044f0ce8276f68f7492d71f">821fd98 ↗</a></div>
+     <h4><a href="#change-821fd98">More of the compiler in Vela</a></h4>
+     <p>The second compiler stage now runs 27 modules written in Vela, up from 21. It checks results, callbacks and buffer transfers, and selects ARM64 arithmetic. Its output matches the first stage byte for byte.</p><a href="docs/bootstrap.html" class="under">See what runs in Vela <svg><use href="#out"/></svg></a>
+    </article>
+      </section>
+<section class="release" id="v0.6.0-dev" aria-labelledby="heading-v0.6.0-dev">
+       <div class="releaseHead">
+        <h3 id="heading-v0.6.0-dev"><a href="#v0.6.0-dev">0.6.0-dev</a></h3>
+        <span class="status mono">Archive</span>
+        <time datetime="2026-12-28" class="mono">28 Dec 2026</time>
+       </div>
+       <article id="change-37cbd0e" data-area="language">
+     <div class="sub mono"><span>Compiler and runtime</span><a class="hash" href="https://github.com/xcrap/vela/commit/37cbd0e64f0be269547e97f40dd54461d775a919">37cbd0e ↗</a></div>
+     <h4><a href="#change-37cbd0e">Faster UTF-8 checks and fairer TCP reads</a></h4>
+     <p>In paired tests against the previous Vela build, UTF-8 validation took 21% less time and the N-body simulation took 4.5% less. The reactor now shares read time across busy TCP streams. SQLite workers also reserve memory for page allocations.</p><a href="https://github.com/xcrap/vela/tree/37cbd0e64f0be269547e97f40dd54461d775a919/bench/results/v0.6-parallel" class="under">Read the benchmark report <svg><use href="#out"/></svg></a>
+    </article>
+<article id="change-5313a81" data-area="web">
+     <div class="sub mono"><span>Vela Web</span><a class="hash" href="https://github.com/xcrap/vela/commit/5313a814c6ba90ebd0123267506b07c7d3781238">5313a81 ↗</a></div>
+     <h4><a href="#change-5313a81">Isolated handlers and typed APIs</a></h4>
+     <p>The concurrent starter now handles requests in separate Vela processes. You can generate a client from a typed API, inspect requests locally and start a project with the new Teams starter.</p><a href="web/" class="under">Explore Vela Web <svg><use href="#out"/></svg></a>
+    </article>
+<article id="change-05e8902" data-area="http">
+     <div class="sub mono"><span>Vela HTTP</span><a class="hash" href="https://github.com/xcrap/vela/commit/05e890216f36f72ce1d950c72d2dc0c79b1f306d">05e8902 ↗</a></div>
+     <h4><a href="#change-05e8902">Streaming bodies and resumable downloads</a></h4>
+     <p>Clients can resume a download after an interruption. Servers can stream responses, serve byte ranges and hand off long-lived WebSocket connections. The listener can drain active requests before shutdown.</p><a href="http/" class="under">Explore Vela HTTP <svg><use href="#out"/></svg></a>
+    </article>
+<article id="change-0dad4bb" data-area="language">
+     <div class="sub mono"><span>Compiler and runtime</span><a class="hash" href="https://github.com/xcrap/vela/commit/0dad4bb3cc8bdf65eedbd3d05d46e9a176cbe767">0dad4bb ↗</a></div>
+     <h4><a href="#change-0dad4bb">Paired divisions and batched reads</a></h4>
+     <p>The ARM64 backend can pair independent floating-point operations. TCP clients can opt into batched reads, and SQLite imports now process rows in bulk. The benchmark report covers four passes, including workloads where Vela lost ground.</p><a href="https://github.com/xcrap/vela/tree/0dad4bb3cc8bdf65eedbd3d05d46e9a176cbe767/bench/results/v0.6-bulk" class="under">Read the four-pass results <svg><use href="#out"/></svg></a>
+    </article>
+<article id="change-f4ccd5a" data-area="language">
+     <div class="sub mono"><span>Compiler and libraries</span><a class="hash" href="https://github.com/xcrap/vela/commit/f4ccd5ab1727b07d9459dd48d7867ad532e97875">f4ccd5a ↗</a></div>
+     <h4><a href="#change-f4ccd5a">Less work inside repeated loops</a></h4>
+     <p>The compiler can keep floating-point fields in registers across loop iterations. The JSON reader now matches keys and separators together, and the SQLite encoder checks several bytes at once before escaping text.</p><a href="https://github.com/xcrap/vela/tree/f4ccd5ab1727b07d9459dd48d7867ad532e97875/bench/results/v0.6-performance" class="under">See the measurements <svg><use href="#out"/></svg></a>
+    </article>
+<article id="change-ef19e6e" data-area="language">
+     <div class="sub mono"><span>Runtime and tooling</span><a class="hash" href="https://github.com/xcrap/vela/commit/ef19e6e3a0be5aef035e4adb0816c95ee8fda37f">ef19e6e ↗</a></div>
+     <h4><a href="#change-ef19e6e">Reusable workers and a scanner written in Vela</a></h4>
+     <p>A background job can reuse a worker process with <code>net.pool</code>. The HTTP library now runs on Linux ARM64. Run <code>./vela bootstrap</code> to build and check the part of the scanner that reads words, whitespace and comments.</p><a href="docs/bootstrap.html" class="under">Build the scanner <svg><use href="#out"/></svg></a>
+    </article>
+      </section>
+<section class="release" id="v0.5.0-dev" aria-labelledby="heading-v0.5.0-dev">
+       <div class="releaseHead">
+        <h3 id="heading-v0.5.0-dev"><a href="#v0.5.0-dev">0.5.0-dev</a></h3>
+        <span class="status mono">Archive</span>
+        <time datetime="2026-12-27" class="mono">27 Dec 2026</time>
+       </div>
+       <article id="change-b487c85" data-area="language">
+     <div class="sub mono"><span>Language</span><a class="hash" href="https://github.com/xcrap/vela/commit/b487c85bb21a4a0289c767c1e1bea21d2d108553">b487c85 ↗</a></div>
+     <h4><a href="#change-b487c85">First public source snapshot</a></h4>
+     <p>The initial toolchain includes an ARM64 compiler, inferred local types, explicit ownership transfers and bounds checks. The <code>check</code> and <code>map</code> commands expose diagnostics and program structure to editor tools.</p><a href="https://github.com/xcrap/vela/tree/b487c85bb21a4a0289c767c1e1bea21d2d108553/examples" class="under">Browse the original examples <svg><use href="#out"/></svg></a>
+    </article>
+      </section>
+   <div class="noNotes" hidden><h3>No matching changes.</h3><button class="under">Clear filters <svg><use href="#arrow"/></svg></button></div>
+  </div>
+ </div>
+</div>
+</section>
+</main>
+<footer class="apricot" id="get">
  <div class="wrap">
-  <div class="matrixCover">
-  <div class="closer">
-   <div><h2>Start with<br>Vela.</h2><p>hello.vel · 12-byte string</p></div>
-   <div><button class="launch" data-start>Get Vela <svg class="icon arr" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button><a class="toTop" href="#top">Back to top <svg class="icon down" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18m-7-7 7 7 7-7"/></svg></a></div>
+  <h2 id="build">Run your first program.</h2>
+  <div class="install" role="group" aria-label="Choose a Vela version">
+   <button data-install="stable" aria-pressed="true">Stable 0.7.0</button>
+   <button data-install="preview" aria-pressed="false">Preview 0.8.0-rc.1</button>
   </div>
-   <div class="matrix">
-    <svg id="bits" viewBox="0 0 840 448" aria-hidden="true">
-     <defs>
-      <linearGradient id="tangerine" x2=".95" y2=".6"><stop stop-color="#ff9139"/><stop offset="1" stop-color="#ff5510"/></linearGradient>
-      <linearGradient id="tangerineEdge"><stop stop-color="#ed4309"/><stop offset="1" stop-color="#bf2603"/></linearGradient>
-      <linearGradient id="graphite" x2=".86" y2="1"><stop stop-color="#524f4c"/><stop offset="1" stop-color="#33312f"/></linearGradient>
-     </defs>
-     <g id="keys"></g>
-    </svg>
-    <div id="letters" role="group" aria-label="Select a character in the greeting"></div>
-    <div class="bitsDetail"><span>UTF-8</span><output id="bitValue" aria-live="polite"></output></div>
-   </div>
-  </div>
-  <dl class="edSpec">
-   <div><dt>Target</dt><dd>ARM64 · Apple Silicon</dd></div>
-   <div><dt>Linux ARM64</dt><dd>Experimental · ELF</dd></div>
-   <div><dt>Public build</dt><dd>0.7.0</dd></div>
-   <div><dt>Benchmarks · 0.6.0-dev</dt><dd><a href="benchmarks/">Performance dashboard →</a></dd></div>
-  </dl>
-  <div class="endline">
-   <a class="brand" aria-label="Vela home" href="#top"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+  <p>Install Rust for the first build. See <a id="setup" href="https://github.com/xcrap/vela/blob/main/README.md#run-a-project">setup for <span id="platforms">Apple Silicon and Linux ARM64</span> ↗</a></p>
+  <div class="terminal"><pre id="commands" aria-live="polite">git clone --recurse-submodules https://github.com/xcrap/vela.git
+cd vela
+./vela run examples/islands/main.vel</pre><button data-copy="commands"><svg><use href="#copy"/></svg> Copy</button></div>
+  <div class="end"><a class="brand" href="#top" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
 
   <g fill="currentColor" fill-rule="evenodd">
     <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
@@ -388,15 +366,22 @@
     <path  d="M1300.5 256H1378V593H1300.5Z"/>
     <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
   </g>
-</svg></a>
-   <span>Vela 0.7.0</span><a href="#agents">Agents</a><a href="changelog/">Changelog</a><a href="docs/">Docs</a><a href="https://github.com/xcrap/vela" target="_blank" rel="noopener noreferrer">GitHub <svg class="icon ne" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
+</svg></a><a href="changelog/">Changelog</a><a href="docs/">Docs ↗</a><a href="https://github.com/xcrap/vela">GitHub ↗</a><a href="#top">Back to top ↑</a></div>
  </div>
 </footer>
-<dialog aria-labelledby="modalHeading"><div class="installBox"><button class="close" aria-label="Close"><svg class="icon cross" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 5 14 14m0-14L5 19"/></svg></button><div class="eyebrow">Vela · 0.6.0-dev</div><h2 id="modalHeading">Get started</h2>
-<div class="platform" role="group" aria-label="Platform"><button data-os="mac" aria-pressed="true">Apple Silicon</button><button data-os="linux" aria-pressed="false">Linux ARM64</button></div>
-<p id="os-info">Install Rust and the Xcode Command Line Tools on macOS.</p>
-<p>Clone the public repository and run the example. The launcher builds the compiler on first use.</p>
-<div class="commands"><pre><code id="command"></code></pre><button class="copy" aria-label="Copy commands" title="Copy commands" data-copy="command"><svg class="icon copyIcon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v10a1 1 0 0 0 1 1h1"/></svg></button></div>
-<p class="expected">Expected output</p><pre id="expected"></pre>
-<a href="docs/#installation" class="sub">Setup documentation <svg class="icon ne" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div></dialog><div id="status" role="status"></div>
+<dialog id="modal" aria-labelledby="modalHeading"><div class="dialogtop"><h3 id="modalHeading"></h3><button id="close" aria-label="Close dialog">×</button></div><div id="body"></div></dialog>
+<template id="about">
+ <p>Two independent runs compared <a href="https://github.com/xcrap/vela/commit/f5355bf1bec0df8c90743d3a66f4503945286438">Vela 0.8.0-rc.1</a> (stage 2), Blood 0.0.24 and Rust 1.101.0 on Linux x86-64. All three used optimized native builds.</p>
+ <h4>Workloads</h4><p>Each row compares elapsed medians. A lower value is a descriptive lead for that run. Timing noise can change the order.</p>
+ <h4>Kernels and apps</h4><p>The 13 kernels use 24 rounds of thread CPU time. The six apps use 30 rounds of child CPU time, including startup. A strict win requires at least a 3% margin and a significant paired sign test. A small or uncertain difference is inconclusive.</p>
+ <h4>Reading the chart</h4><p>Each column shows the gap between Vela and the faster rival as a percentage of the slower of those two times. The scale runs from 0 to 100%. Orange marks a lead against both rivals for the chosen run, using the suite’s own rule. The large count requires a lead in both runs.</p>
+ <p>In the sample view, each dot represents one round or process median. A vertical tick marks the overall median. The download contains both sets of medians and verdicts for the selected suite. See the <a href="https://github.com/xcrap/vela/tree/df9f1e5b5bbd14d59436488bd646fa2cd06dd7fb/bench/results/v0.8-linux-rc1">original samples and replay instructions</a> or explore <a href="benchmarks/">earlier Apple Silicon results</a>.</p>
+</template>
+<script src="assets/home/shared.js"></script>
+<script src="assets/home/motion.js"></script>
+<script src="assets/home/changelog.js"></script>
+<script src="assets/cast.js"></script>
+<script src="assets/kinetic.js"></script>
+<script src="assets/home/rc1.js"></script>
+<script src="assets/home/main.js"></script>
 </body></html>
