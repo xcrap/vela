@@ -106,6 +106,7 @@ fn place(binding: &Binding, depth: usize) -> u64 {
         binding,
         Binding::Buffer(Ty::Bytes, ..)
             | Binding::Vector(Ty::ByteVector, ..)
+            | Binding::Rows(Ty::ByteVectors, ..)
             | Binding::Element(Ty::Bytes, ..)
     );
     kind | writable << 8 | u64::from(byte) << 9 | (depth as u64) << 32
@@ -320,6 +321,29 @@ fn diagnose(tree: &Tree, out: &Verdict, catalog: &Catalog) -> Error {
             let E::Call(name, args) = tree.expr(out.left as Id).node() else { unreachable!() };
             ("arity", format!("'{name}' expects {} arguments, got {}", out.right, args.len()))
         }
+        b'J' => {
+            let E::Call(name, _) = tree.expr(out.left as Id).node() else { unreachable!() };
+            ("arity", format!("'{name}' needs {} fields", out.right))
+        }
+        b'j' => ("borrow_mode", "struct fields take values".into()),
+        b'E' => {
+            let E::Call(name, _) = tree.expr(out.left as Id).node() else { unreachable!() };
+            ("arity", format!("{name} takes one number"))
+        }
+        b'e' => ("invalid_constant", "number is not a case of this enum".into()),
+        b'S' => ("arity", "success takes one value".into()),
+        b's' => (
+            "result_type",
+            "a Result can carry text, a Blob, a number, a bool, an enum or a struct".into(),
+        ),
+        b'B' => {
+            let E::Call(name, _) = tree.expr(out.left as Id).node() else { unreachable!() };
+            ("arity", format!("{name} expects {} arguments", out.right))
+        }
+        b'b' => ("borrow_mode", "pass this argument by value".into()),
+        b'T' => ("arity", "text takes a number".into()),
+        b'p' => ("type_mismatch", format!("text requires a number, found {}", catalog.ty(out.left))),
+        b'h' => ("arity", "contains takes two strings".into()),
         b'M' => {
             let param = catalog.label(out.left);
             ("borrow_mode", format!("remove mut for parameter '{param}'"))

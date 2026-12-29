@@ -11,18 +11,27 @@ pub(in super::super) struct Catalog {
     pub(super) calls: Vec<u64>,
 }
 
+// Constructor headers refer to a field row or an enum case count. No
+// parameter labels follow them. Bit 9 is reserved for inlineable functions.
+const CONSTRUCTOR: u64 = 1 << 10;
+const BUILTIN: u64 = 1 << 11;
+
 impl Catalog {
     pub(in super::super) fn new<'a>(
         records: &Records,
-        enums: impl Iterator<Item = &'a String>,
+        enums: impl ExactSizeIterator<Item = (&'a String, usize)>,
         functions: usize,
     ) -> Self {
         let mut table = Self::default();
         for name in records.keys() {
             table.declare(Ty::Struct((*name).into()), name, b'#');
         }
-        for name in enums {
+        let size = (functions + records.len() + enums.len()).next_power_of_two();
+        table.calls.resize(size + 1, 0);
+        table.calls[0] = size as u64;
+        for (name, count) in enums {
             table.declare(Ty::Enum(name.clone()), name, b'e');
+            table.header(name, table.numbered[name] | CONSTRUCTOR, count);
         }
         table.fields.resize(records.len(), [0; 16]);
         for (name, record) in records {
@@ -31,12 +40,14 @@ impl Catalog {
                 row[2 * i] = table.store(&field.name);
                 row[2 * i + 1] = table.word(&field.ty);
             }
-            let index = table.numbered[*name] >> 32;
-            table.fields[index as usize] = row;
+            let ty = table.numbered[*name];
+            table.fields[(ty >> 32) as usize] = row;
+            // Some value constructors have the same spelling as a built-in.
+            // In that case the built-in is looked up first by Ctx::call.
+            if !is_builtin(name) {
+                table.header(name, ty | CONSTRUCTOR, record.fields.len());
+            }
         }
-        let size = functions.next_power_of_two();
-        table.calls.resize(size + 1, 0);
-        table.calls[0] = size as u64;
         table
     }
 
@@ -57,6 +68,28 @@ impl Catalog {
         &self.labels[start..start + (span >> 32) as usize]
     }
 
+    fn header(&mut self, name: &str, mode: u64, count: usize) {
+        let hash = hash(name);
+        let bucket = 1 + (hash & (self.calls[0] - 1)) as usize;
+        let prior = self.calls[bucket];
+        self.calls[bucket] = self.calls.len() as u64;
+        let reference = self.store(name);
+        self.calls.extend([reference, mode, count as u64, hash << 32 | prior]);
+    }
+
+    // A built-in taking only values uses the same pairs, without parameter
+    // names. Its arity and marker diagnostics differ from ordinary calls.
+    pub(in super::super) fn builtin(&mut self, name: &str, params: &[Ty], ret: &Ty) {
+        let result = if *ret == Ty::Void { u64::from(b'v') } else { self.word(ret) };
+        if result == 0 || params.iter().any(|ty| self.word(ty) == 0) {
+            return;
+        }
+        self.header(name, result | BUILTIN, params.len());
+        for ty in params {
+            self.calls.extend([self.word(ty), 0]);
+        }
+    }
+
     // Same hash and four-word header as exprLookup. Parameter pairs follow
     // the header in evaluation order. Buffer loans and callbacks still need
     // the host's reservation checks, so never expose a partial signature.
@@ -65,13 +98,8 @@ impl Catalog {
         if result == 0 || params.iter().any(|p| p.mutable || self.word(&p.ty) == 0) {
             return;
         }
-        let hash = hash(name);
-        let bucket = 1 + (hash & (self.calls[0] - 1)) as usize;
-        let prior = self.calls[bucket];
-        self.calls[bucket] = self.calls.len() as u64;
-        let reference = self.store(name);
         let mode = result | (u64::from(inline) << 9);
-        self.calls.extend([reference, mode, params.len() as u64, hash << 32 | prior]);
+        self.header(name, mode, params.len());
         for param in params {
             let label = self.store(&param.name);
             self.calls.extend([self.word(&param.ty), label]);

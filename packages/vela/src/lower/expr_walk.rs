@@ -26,9 +26,21 @@ impl<'a> Sigs<'a> {
         records: &Records,
         names: &Names,
     ) -> Self {
-        let mut catalog = Catalog::new(records, names.enums.keys(), functions.len());
+        let enums = names.enums.iter().map(|(name, decl)| (name, decl.cases.len()));
+        // These built-ins use simple value signatures. Buffer loans, sockets
+        // and overloaded forms such as files still require host-side checks.
+        let values = [
+            "home", "arg", "readFile", "readBlob", "writeFile", "writeBlob", "failure",
+            "fail", "slice", "escapeHtml", "jsonQuote", "jsonUnquote", "jsonScan",
+            "scan.words", "scan.integer", "scan.asBytes",
+        ];
+        let mut catalog = Catalog::new(records, enums, functions.len() + values.len());
+        for name in values {
+            let (_, params, ret) = builtins::signature(name).unwrap();
+            catalog.builtin(name, params, &ret);
+        }
         for &f in functions.values() {
-            if f.external || f.name == "main" || is_builtin(&f.name) || names.enums.contains_key(&f.name) {
+            if f.name == "main" || is_builtin(&f.name) || names.enums.contains_key(&f.name) {
                 continue;
             }
             catalog.function(&f.name, &f.params, &f.ret, inline::may_inline(f));

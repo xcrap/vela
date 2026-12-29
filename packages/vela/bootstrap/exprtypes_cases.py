@@ -35,6 +35,8 @@ struct RecordInfo<'a> {
     fields: &'a [Param],
 }
 type Records<'a> = HashMap<&'a str, RecordInfo<'a>>;
+// This fixture declares no records with built-in names.
+fn is_builtin(_: &str) -> bool { false }
 
 enum Binding {
     Scalar(Ty, R, bool),
@@ -125,7 +127,14 @@ fn main() {
         ("Outer", RecordInfo { fields: &outer }),
     ]);
     let enums = ["Color".to_string(), "Shade".to_string(), "Tint".to_string()];
-    let mut catalog = expr_stage::Catalog::new(&records, enums.iter(), 9);
+    let counts = enums.iter().zip([2, 1, 1]);
+    let mut catalog = expr_stage::Catalog::new(&records, counts, 9);
+    catalog.builtin("failure", &[Ty::Str], &Ty::Result);
+    catalog.builtin("readBlob", &[Ty::Str], &ty("Result<Blob>"));
+    catalog.builtin("slice", &[Ty::Str, Ty::U64, Ty::U64], &Ty::Result);
+    catalog.builtin("arg", &[Ty::U64], &Ty::Str);
+    catalog.builtin("home", &[], &Ty::Str);
+    catalog.builtin("fail", &[Ty::Str], &Ty::Void);
     for (name, output) in [("text1", "Result"), ("word1", "Result<u64>"), ("item1", "Result<Item>")] {
         catalog.function(name, &[], &ty(output), false);
     }
@@ -217,7 +226,7 @@ FULL = [*SCALARS.items(), ("color", "Color"), ("shade", "Shade"), ("resColor", "
         ("details", "Details"), ("hidden", "unknown")]
 TYPES = ("u64", "i64", "f64", "bool", "string", "Blob", "Item", "Other", "Color", "Shade", "Result",
          "Result<u64>", "Result<Color>", "Result<i64>", "Result<f64>", "Result<bool>", "Result<Blob>", "Result<Item>",
-         "Result<Other>", "Details", "Tint")
+         "Result<Other>", "Details", "Tint", "Outer")
 # A parameter of each type ends a function whose other returns are nested.
 RETURNS = {bound: label for label, bound in reversed(FULL) if bound in TYPES}
 # A local initialized with a constant is still a variable, so 1 / u is legal.
@@ -240,7 +249,9 @@ NUM, FLOAT, BOOL, STR, VAR, ARRAY, CLOSURE, INDEX, LEN, FIELD, CALL, UNARY, BINA
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15)
 
 
-DIRECT = {"combine", "text1", "item1", "word1", "emitOne", "echoItem"}
+DIRECT = {"combine", "text1", "item1", "word1", "emitOne", "echoItem", "Item", "Other", "Details",
+          "Outer", "Color", "Shade", "Tint", "success", "failure", "text", "contains",
+          "readBlob", "slice", "arg", "home", "fail"}
 
 
 class Node:
@@ -257,7 +268,7 @@ class Node:
         # An earlier error can hide the type of a name.
         if self.kind == CALL and self.text not in NUMERIC and self.text not in DIRECT:
             return self
-        if self.kind == CASE or self.text.split(".")[0] == "hidden":
+        if self.text.split(".")[0] == "hidden":
             return self
         if self.kind == FIELD and self.text.startswith("missing."):
             return self
@@ -305,7 +316,7 @@ NUMBERS.append(num("'a'", 97))
 REALS = [real(t) for t in ("0.0", "1.5", "2.0", "0.1", "1.0e300", "5.0e-324")]
 BOOLS = [Node(BOOL, "true", 1), Node(BOOL, "false", 0)]
 TEXTS = [Node(STR, t) for t in ('"a"', '""', '"São ⚓"')]
-# Mix reads Vela must decide with calls and cases that end its walk.
+# Mix reads with calls, enum literals and invalid array contexts.
 READS = [call("word1"), call("u64", num("1")), call("text", num("7")),
          field("item", "n"), field("res", "ok"), Node(CASE, "Color.Red"), index("s", num("0")),
          binary("+", num("1"), Node(ARRAY, "[1]"))]
@@ -397,6 +408,9 @@ class Writer:
             a, b = node.value, 0
             if node.kind in (VAR, LEN):
                 a = node.pos | len(node.text.removesuffix(".len")) << 32
+            elif node.kind == CASE:
+                enum, _ = node.text.rsplit(".", 1)
+                a, b = self.reference(node.pos, enum), node.value
             elif node.kind == FIELD:
                 base, member = node.text.rsplit(".", 1)
                 a = self.reference(node.pos, base)
@@ -622,6 +636,54 @@ def accesses():
     yield Case(nested)
 
 
+def constructors():
+    item = call("Item", name("s"), num("1"))
+    yield Case(item)
+    yield Case(call("Outer", call("Other", name("u")), num("2")))
+    yield Case(call("Outer", item, name("missing")))
+    yield Case(call("Item", name("missing")))
+    yield Case(call("Item", name("missing"), num("2"), mutable=True))
+    yield Case(call("Item", name("s"), name("i")))
+    fields = [num("0"), num("1"), name("x"), name("b"), name("s"), name("raw"), num("2")]
+    yield Case(call("Details", *fields, Node(CASE, "Tint.Blue")))
+    yield Case(call("Details", *fields, name("color")))
+    fields[1] = num("9223372036854775808")
+    yield Case(call("Details", *fields, name("missing")))
+    yield Case(call("Color", name("u")))
+    yield Case(call("Color", num("1")))
+    yield Case(call("Color", num("2")))
+    yield Case(call("Color", name("missing"), mutable=True))
+    yield Case(call("Color", name("i")))
+    yield Case(binary("/", num("1"), call("u64", Node(CASE, "Color.Red"))))
+    yield Case(call("u64", Node(CASE, "Color.Green", 1)))
+    yield Case(binary("==", call("Color", num("1")), name("shade")))
+    yield Case(binary("==", call("Color", num("1")), Node(CASE, "Color.Green", 1)))
+    yield Case(call("success", name("s")))
+    yield Case(call("success", num("1")), want="Result<i64>")
+    yield Case(call("success", num("9223372036854775808")), want="Result<i64>")
+    yield Case(call("success", num("1")), want="Result")
+    yield Case(call("success", item), want="Result<Item>")
+    yield Case(call("success", item), want="Result<Other>")
+    yield Case(call("success", name("raw")), want="Result<Blob>")
+    yield Case(call("success", call("Color", num("1"))), want="Result<Color>")
+    yield Case(call("success", call("success", name("u"))))
+    yield Case(call("success", name("missing"), mutable=True))
+    yield Case(call("failure", name("s")), want="Result<Item>")
+    yield Case(call("failure", name("s")), want="Result")
+    yield Case(call("failure", name("u")), want="Result<u64>")
+    yield Case(call("failure", name("missing"), mutable=True))
+    yield Case(call("failure"))
+    yield Case(call("readBlob", call("home")), want="Result<Blob>")
+    yield Case(unary("?", call("slice", call("arg", num("0")), num("0"), num("1"))))
+    yield Case(call("slice", name("s"), num("0"), name("i")))
+    yield Case(call("fail", name("s")))
+    yield Case(call("text", name("b")))
+    yield Case(call("text"))
+    yield Case(call("contains", name("s"), call("text", name("i"))))
+    yield Case(call("contains", name("s"), name("b")))
+    yield Case(call("contains", name("missing"), name("missing"), mutable=True))
+
+
 def ordinary_calls():
     """Probe the real Vela walk, not just the host's fallback diagnostics."""
     first = call("combine", num("7"), name("item"), name("b"))
@@ -762,7 +824,7 @@ def constants(folder, seed, cases):
     outputs = []
     for side in (closed.keys(), closed.values()):
         source = folder / "exprtypes_bool.vel"
-        source.write_text("\n".join(f"fn same{i}() -> bool {{ return {text} }}" for i, text in enumerate(side)))
+        source.write_text("enum Color { Red, Green }\n" + "\n".join(f"fn same{i}() -> bool {{ return {text} }}" for i, text in enumerate(side)))
         subprocess.run([seed, "asm", source, "-o", source.with_suffix(".s")], check=True)
         outputs.append(source.with_suffix(".s").read_bytes())
     if not closed or outputs[0] != outputs[1]:
@@ -771,7 +833,7 @@ def constants(folder, seed, cases):
 
 
 def check(folder, objects, seed):
-    cases = list(ordinary_calls()) + list(conversions()) + list(accesses()) + list(matrix()) + list(mixtures(4000))
+    cases = [*constructors(), *ordinary_calls(), *conversions(), *accesses(), *matrix(), *mixtures(4000)]
     typed, rejected, undecided = [], [], 0
     run = probe(folder, objects)
     # Qualified names interned by the module loader. A callback can hide
@@ -802,7 +864,7 @@ def check(folder, objects, seed):
             raise ValueError(f"expression diagnostics differ in {case.expr!r}: "
                              f"seed {expected!r}, stage {actual!r}")
         kinds.add((actual[2], re.sub(r"'.*?'|(expected|found|convert|to) \S+", "", actual[3])))
-    if len(kinds) != 26 + len(NUMERIC):
+    if len(kinds) != 37 + len(NUMERIC):
         raise ValueError(f"lost expression diagnostics: {sorted(kinds)}")
     fixed, dynamic = constants(folder, seed, typed)
     print(f"Expression types matched {len(typed):,} accepted and {len(rejected):,} rejected trees "
