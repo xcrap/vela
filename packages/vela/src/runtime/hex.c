@@ -1,3 +1,7 @@
+#if defined(__linux__) && defined(__x86_64__)
+#include "x86_bytes.h"
+#endif
+
 // The input and destination belong to distinct value types. Neither path
 // reads a partial block or assumes alignment or accessible trailing padding.
 const char *vx_hex_encode(const uint8_t *src, size_t n) {
@@ -38,6 +42,16 @@ uint64_t vx_hex_decode(const char *text, uint8_t *out, size_t n) {
     const uint8_t *src = (const uint8_t *)text;
     if ((vx_len(text) & 1) || vx_len(text) / 2 != n) return 0;
     size_t i = 0;
+    unsigned invalid = 0;
+#if defined(__linux__) && defined(__x86_64__) && defined(__SSSE3__)
+    // Preserve the original read/write order if a native caller puts
+    // the destination inside a later part of the source.
+    if (n >= sizeof(vx_byte_block) &&
+        ((uintptr_t)out <= (uintptr_t)src || (uintptr_t)out - (uintptr_t)src >= 2*n)) {
+        if (vx_hex_blocks(src, out, n)) invalid = 255;
+        i = n - n % sizeof(vx_byte_block);
+    }
+#endif
     uint8x16_t check = vdupq_n_u8(0);
     for (; n - i >= 16; i += 16) {
         uint8x16x2_t pairs = vld2q_u8(src + 2*i);
@@ -46,7 +60,7 @@ uint64_t vx_hex_decode(const char *text, uint8_t *out, size_t n) {
         check = vorrq_u8(check, vorrq_u8(hi, lo));
         vst1q_u8(out + i, vorrq_u8(vshlq_n_u8(hi, 4), lo));
     }
-    unsigned invalid = vmaxvq_u8(check);
+    invalid |= vmaxvq_u8(check);
     for (; i < n; ++i) {
         unsigned hi = vx_nibble(src[2*i]), lo = vx_nibble(src[2*i + 1]);
         invalid |= hi | lo;

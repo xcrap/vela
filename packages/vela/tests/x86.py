@@ -162,6 +162,11 @@ fn copied(x: f64, n: u64) -> u64 {
         self.run_cmd("cc", "-O3", "-march=native", "-fno-strict-aliasing", source, "-o", "json_bounds")
         self.run_cmd("./json_bounds")
 
+    def test_hex_and_byte_sum(self):
+        source = Path(__file__).with_name("x86_hex.c")
+        self.run_cmd("cc", "-O3", "-march=native", "-fno-strict-aliasing", source, "-o", "hex")
+        self.run_cmd("./hex")
+
     def test_byte_scans(self):
         source = Path(__file__).with_name("byte_scans.c")
         self.run_cmd("cc", "-O3", "-march=native", "-fno-strict-aliasing", source, "-o", "scans")
