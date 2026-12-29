@@ -32,10 +32,11 @@ case "${1-}" in
         ;;
     test)
         echo "Linux ARM64 integration tests"
-        for test in freestanding lifetimes blobs blob_files crashes network workers reactor jobs float_buffers byte_views nested_records loop_control wasm; do
+        for test in freestanding lifetimes managed_text blobs blob_files crashes network workers reactor jobs float_buffers byte_views nested_records loop_control wasm; do
             path=$root/packages/vela/tests/$test.py
             if [ -f "$path" ]; then python3 "$path"; fi
         done
+        python3 "$root/packages/vela/tests/packages.py" Packages.test_discovery Packages.test_discovery_order_and_file_types
         for suite in http client client_ops transfer server direct_ops content websocket ws_ops modern concurrent_ops interop host_client host_server https_proxy certificate_paths p384_sign cert_fetch ocsp early_data; do
             python3 "$root/packages/vela-http/tests/$suite.py"
         done

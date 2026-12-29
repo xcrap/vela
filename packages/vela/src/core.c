@@ -9,6 +9,7 @@
 #include "runtime/text.c"
 #include "runtime/blob.c"
 #include "runtime/files.c"
+#include "runtime/discovery.c"
 #include "runtime/dict.c"
 #include "runtime/vectors.c"
 #include "runtime/lists.c"

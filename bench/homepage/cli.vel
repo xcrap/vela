@@ -50,20 +50,19 @@ fn countLines(data: u8[], needle: string) -> u64 {
     return hits
 }
 
-fn printLines(path: string, src: string, needle: string) -> Result {
-    data = scan.asBytes(src)?
+fn printLines(path: string, data: u8[], needle: string) -> Result {
     at = scan.find(data, 0, needle)
-    if at == src.len { return success("") }
+    if at == data.len { return success("") }
     lengths = scan.lineLengths(data)
     start = 0
     line = 0
-    while at < src.len {
+    while at < data.len {
         while start + lengths[line] < at {
             start = start + lengths[line] + 1
             line = line + 1
         }
         stop = start + lengths[line]
-        print(path + ":" + text(line + 1) + ":" + slice(src, start, stop)?)
+        print(path + ":" + text(line + 1) + ":" + scan.asText(view(data, start, stop - start))?)
         start = stop + 1
         line = line + 1
         at = scan.find(data, start, needle)
@@ -79,11 +78,11 @@ fn search(root: string, needle: string, counts: bool) -> Result {
     while i < names.len {
         end = scan.find(paths, i, "\n")
         path = slice(names, i, end)?
+        data = readBlob(path)?
         if counts {
-            data = readBlob(path)?
             n = countLines(data, needle)
             if n != 0 { print(path + ":" + text(n)) }
-        } else { printLines(path, readFile(path)?, needle)? }
+        } else { printLines(path, data, needle)? }
         i = end + 1
     }
     return success("")

@@ -1,5 +1,6 @@
 """Native integration tests for Packages."""
 import json
+import os
 from pathlib import Path
 import sys
 import unittest
@@ -142,6 +143,41 @@ fn main() {
         self.assertEqual(self.run_cmd(exe, ".", "logs").stdout, "./logs/a\n./logs/b\n")
         for path in ["", "logs/.", "logs/..", "/logs", "logs/child", "logs//a", "missing"]:
             self.run_cmd(exe, ".", path, status=1)
+
+    def test_discovery_order_and_file_types(self):
+        exe = self.build("""
+fn main() {
+    if arg(2) == "" { print(files(arg(1))?) }
+    else { print(files(arg(1), arg(2))?) }
+}
+""")
+        tree = self.base / "tree"
+        (tree / "a" / "sub").mkdir(parents=True)
+        for name in ("z", "a.txt", "a/y", "a/sub/one", "a/sub/two", ".hidden", "bad\nname"):
+            (tree / name).touch()
+        (tree / "alias").symlink_to(tree / "a")
+        (tree / "loop").symlink_to(tree)
+        (tree / "file-link").symlink_to(tree / "z")
+        (tree / "broken").symlink_to(tree / "absent")
+        os.mkfifo(tree / "pipe")
+        if sys.platform == "linux":
+            (tree / os.fsdecode(b"invalid-\xff")).touch()
+        # Sort sibling names before visiting a subtree. A global sort would
+        # put a.txt before a/sub/one. A file root is also a valid discovery.
+        expected = "tree/.hidden\ntree/a/sub/one\ntree/a/sub/two\ntree/a/y\ntree/a.txt\ntree/z\n"
+        self.assertEqual(self.run_cmd(exe, "tree/").stdout, expected)
+        self.assertEqual(self.run_cmd(exe, "tree", "a/sub/one").stdout, "tree/a/sub/one\n")
+        self.assertEqual(self.run_cmd(exe, "tree/file-link").stdout, "\n")
+        for path in ("alias/sub", "file-link", "broken", "loop/z"):
+            self.assertIn("symbolic link", self.run_cmd(exe, "tree", path, status=1).stderr)
+        invalid = self.run_cmd(exe, "tree", "z/missing", status=1)
+        self.assertIn("tree/z/missing", invalid.stderr)
+        if os.geteuid() != 0:
+            (tree / "a").chmod(0o400)
+            try:
+                self.run_cmd(exe, "tree", status=1)
+            finally:
+                (tree / "a").chmod(0o700)
 
     def test_utf8_block_boundaries(self):
         exe = self.build('fn main() { print(readFile(arg(1))?) }')
