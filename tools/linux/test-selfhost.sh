@@ -14,7 +14,7 @@ else
     sh "$core/build.sh" snapshot
 fi
 python3 -B "$core/test.py"
-for suite in modules project decimal lowering values arena files linux services bundle protocol selfhost; do
+for suite in modules project decimal lowering values arena files linux services bundle symbols diagnostic protocol selfhost; do
     python3 -B "$core/${suite}_test.py"
 done
 for suite in managed_services managed_sockets managed_workers; do
@@ -26,16 +26,16 @@ set -- http host_server concurrent_ops host_client endurance
 if command -v openssl >/dev/null 2>&1; then
     set -- "$@" tls_resumption
     if python3 -B -c "import aioquic, pylsqpack" >/dev/null 2>&1; then
-        set -- "$@" h3_trailers
+        set -- "$@" h3_trailers h3_endurance
     else
-        echo "skipped: h3_trailers needs aioquic and pylsqpack"
+        echo "skipped: h3_trailers and h3_endurance need aioquic and pylsqpack"
     fi
 else
-    echo "skipped: tls_resumption and h3_trailers need OpenSSL"
+    echo "skipped: tls_resumption, h3_trailers and h3_endurance need OpenSSL"
 fi
 case "$(uname -m):${VELA_REFERENCE_ARM64:-0}" in
     aarch64:*|arm64:*|x86_64:0)
-        for suite in "$@"; do python3 -B "$http/$suite.py" -v; done ;;
+        python3 -B "$http/arm64.py" --native "$@" ;;
     *) python3 -B "$http/arm64.py" "$@" ;;
 esac
 printf '%s\n' 'Linux self-hosted checks passed'
