@@ -4,7 +4,7 @@
 
 [Language guide](#language-guide) · [Examples](examples/) · [Packages](packages/) · [Benchmarks](bench/README.md#native-linux-x86-64) · [Roadmap](docs/roadmap.md) · [Bootstrap](docs/bootstrap.md) · [Count Vela source](tools/source_stats/guide.md)
 
-This checkout contains the next candidate. The published `dev/0.8` branch below contains [0.8.0-rc.1](docs/0.8-rc1.md). Try the [experimental WebAssembly library target](docs/wasm.md) or run a [typed background job](docs/typed-jobs.md). For the 0.7.0 release, use [main](https://github.com/xcrap/vela/tree/main).
+This checkout contains [0.8.0-rc.2](docs/0.8-rc2.md). The published `dev/0.8` branch below contains [0.8.0-rc.1](docs/0.8-rc1.md). Try the [experimental WebAssembly library target](docs/wasm.md) or run a [typed background job](docs/typed-jobs.md). For the 0.7.0 release, use [main](https://github.com/xcrap/vela/tree/main).
 
 ## Run a project
 
@@ -262,7 +262,7 @@ python3 packages/vela-web/framework_tests.py
 python3 bench/suite.py .build/snapshot --repeat-full --repeat-web --repeat-apps
 ```
 
-The [0.8.0-rc.1 Linux results](bench/results/v0.8-linux-rc1/README.md) include all six comparison runs and their raw samples.
+The [0.8.0-rc.2 Linux results](bench/results/v0.8-linux-rc2/README.md) include all six comparison runs and the alternating Tokens and Expenses comparisons with [RC1](bench/results/v0.8-linux-rc1/README.md).
 
 The [0.7 measurements](bench/results/v0.7-frontend/README.md) cover the 27-module compiler, both service-dispatch experiments and two runs of the 41 workloads. The [shared syntax tree](bench/results/v0.7-tree/README.md) lowered the cost of checking and compiling large programs. The [21-module follow-up](bench/results/v0.6-trees/README.md) covers the operator tree and reference-transfer changes. The [performance dashboard](site/benchmarks/) presents the [20-module compiler report](bench/results/v0.6-bootstrap/README.md). It compares stage 1 with the previous build and the Rust seed and includes two application passes and four passes over all 41 Blood workloads. The [compiler and worker report](bench/results/v0.6-compiler/README.md) covers the 13-module bootstrap, paired server builds, application CPU and all 41 Blood workloads. The [earlier 0.6 performance update](bench/results/v0.6-parser/README.md) lists wins, losses and inconclusive comparisons and includes a paired comparison with the [previous 0.6 build](bench/results/v0.6-throughput/README.md). See the direct comparisons with [Blood](bench/results/v0.6-bootstrap/blood.md) and [Rust](bench/results/v0.6-bootstrap/rust.md) for individual CPU and elapsed-time results. A strict win requires a statistically significant reduction of at least 3% in median CPU time. The [41 Blood workloads](bench/upstream/full/README.md) use a separate elapsed-time measurement and check the published answers.
 
