@@ -1,6 +1,6 @@
 # Building the Vela compiler with Vela
 
-The seed uses Rust and an assembly scanner. It compiles 35 Vela modules that handle work from scanning source text to writing ARM64 instructions. We link these modules with a Rust host to make **stage 1**. Stage 1 recompiles the same Vela sources for **stage 2**. Both stages use the same host library. This tests whether the Vela modules reproduce themselves while work continues on replacing the host.
+The seed uses Rust and an assembly scanner. It compiles 37 Vela modules that handle work from scanning source text to writing ARM64 instructions. We link these modules with a Rust host to make **stage 1**. Stage 1 recompiles the same Vela sources for **stage 2**. Both stages use the same host library. This tests whether the Vela modules reproduce themselves while work continues on replacing the host.
 
 ## Choose a compiler
 
@@ -43,9 +43,11 @@ A lock prevents a concurrent bootstrap from replacing the host during a rebuild.
 | [Declarations](../packages/vela/bootstrap/declarations.vel) | Check imports and declaration order. Describe each function signature, record, enum, constant and external function in words. |
 | [Syntax](../packages/vela/bootstrap/syntax.vel) | Parse a whole function body or the value of a constant in one call: expressions, closures, blocks, `match` arms and every other statement form. Write the nodes directly and stop at the first error. |
 | [Call names](../packages/vela/bootstrap/names.vel) | Give every call in a file its project-wide name and find the first module that is not imported. Check that a tree is sound, which the tests use on both parsers. |
-| [Expression types](../packages/vela/bootstrap/exprtypes.vel) | Type literals, names, lengths, operators, indexed reads, ordinary function calls, nested scalar fields and result fields, numeric conversions and `?` from the tree, fold constants and choose the first diagnostic. |
+| [Expression types](../packages/vela/bootstrap/exprtypes.vel) | Type literals, names, lengths, operators, indexed reads, ordinary calls, record and enum constructors, nested scalar fields and result fields, numeric conversions and `?` from the tree, fold constants and choose the first diagnostic. |
 | [Result types](../packages/vela/bootstrap/typecheck.vel) | Decide which payloads can be inferred or declared and check named records in signatures. |
-| [Calls](../packages/vela/bootstrap/callcheck.vel) | Check argument counts, mutation markers, buffer shape and overlapping loans. |
+| [Result lowering](../packages/vela/bootstrap/result_lower.vel) | Plan payload copies, inactive reference defaults and the success and failure edges of `?`. |
+| [Control flow](../packages/vela/bootstrap/control.vel) | Check enum coverage, choose dispatch order and plan counted loops including jumps and bound evaluation. |
+| [Calls](../packages/vela/bootstrap/callcheck.vel) | Read argument nodes and live bindings to plan direct, external and callback calls. Check mutation markers, storage, overlapping loans and ABI width. |
 | [Callbacks](../packages/vela/bootstrap/callbackcheck.vel) | Check parameter types, reserved names, ABI word limits and return ownership in diagnostic order. |
 | [Buffers](../packages/vela/bootstrap/buffercheck.vel) | Check fresh bindings, fresh allocations, explicit moves and ownership of returned storage. |
 | [Statement flow](../packages/vela/bootstrap/flow.vel) | Plan bindings, value and indexed assignments, moves, loop elements and result handling. Check constructors for buffers, collections, sockets and reactors against the local scope and storage limit. |
@@ -71,6 +73,10 @@ A lock prevents a concurrent bootstrap from replacing the host during a rebuild.
 | [Affine loops](../packages/vela/bootstrap/affine.vel) | Recognize affine operations and calculate the effect of 64 iterations on up to three state registers. |
 | [Loop scheduler](../packages/vela/bootstrap/schedule.vel) | Order register-resident floating-point operations by dependency rank. |
 
+### Following a failed result
+
+A `?` can read a number from one function and return a failed record from another. The Vela planner tests the input error before any cleanup. On failure it retains the error, releases temporary values and requests scope cleanup. It fills the destination record with zeros and empty managed values, then returns the saved error. In `main` the same path reports the error and exits. The Rust host allocates registers and emits those instructions. The bootstrap test compares all 510 valid field masks across widths one through eight, including short output buffers.
+
 ### The shared syntax tree
 
 [tree.rs](../packages/vela/src/tree.rs) stores a file's expressions and statements in one array of 64-bit words, five per node. The Rust seed and the Vela parser write the same layout, and there is no second tree to convert to. A node refers to a name by its offset in the source. Only decoded strings and qualified names are copied to a separate text buffer, where all calls of the same function share one copy of its name. Lowering, the loader and `map` read the nodes through small Rust views. Vela modules read the array directly as a borrowed `u64[]`. [Name resolution](../packages/vela/src/names.rs) then puts the value of each constant and enum case into the same nodes, before anything checks their types.
@@ -81,7 +87,7 @@ A length takes 31 bits and an offset 32. The loader therefore refuses a source f
 
 ### What Vela decides about an expression
 
-Before the host emits an expression, Vela walks it in evaluation order. It reads ordinary function signatures from a shared table, checks arguments in order and follows chains of record fields to a scalar. It also checks indexed reads, result fields, numeric conversions, bit casts, `sqrt` and `popcount`. It returns an error, a folded constant, a type or the first node that needs the host. Callbacks, mutable and borrowed buffers, native adapters and inlining still require the host. The host checks that emitted types agree with Vela.
+Before the host emits an expression, Vela walks it in evaluation order. It reads ordinary function signatures from a shared table, checks arguments in order and follows chains of record fields to a scalar. It also checks indexed reads, result fields, numeric conversions, bit casts, `sqrt` and `popcount`. It returns an error, a folded constant, a type or the first node that needs the host. The Vela call planner checks each argument against the live scope, including buffer loans and callback parameters. Rust evaluates the argument expressions in source order, resolves overloads and emits calls. The host checks that emitted types agree with Vela.
 
 The host mirrors the names in scope as words. Each live name has one entry, which a move or a loan updates in place. A hash table in front of the entries leads to a name directly, so reading a name takes the same time however many others are alive.
 
@@ -134,7 +140,7 @@ The runtime has its own test. Inspect the objects and imports of an ordinary hos
 
 | Area | Next independent change | Reference to keep |
 | --- | --- | --- |
-| [Expression types](../packages/vela/src/lower/expr_walk.rs) | Extend checked calls to callback arguments, mutable buffers and native adapters. | Keep the first error in evaluation order and the seed's messages. |
+| [Expression types](../packages/vela/src/lower/expr_walk.rs) | Move the remaining overloaded native calls and callback expression handling into the expression walk. | Keep the first error in evaluation order and the seed's messages. |
 | [Statements](../packages/vela/src/lower/statements.rs) | Move operand lowering and remaining assignment diagnostics into Vela. | Compare every diagnostic with the Rust seed. |
 | [Lowering](../packages/vela/src/lower/) | Track borrows and moves across control-flow joins and move cleanup instruction emission into Vela. | Retain move, borrow and cleanup checks on each exit. |
 | [Optimization](../packages/vela/src/opt/) | Move another bounded loop transformation into Vela, keeping a scalar fallback. | Compare against the unoptimized program and the C reference. |
