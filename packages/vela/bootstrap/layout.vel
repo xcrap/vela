@@ -42,7 +42,7 @@ fn vela_collection(tag: u64) -> u64 {
 fn vela_native_type(tag: u64, payload: u64, output: u64) -> u64 {
     if tag == 'u' || tag == 'i' || tag == 's' || tag == 'a' { return 1 }
     if output == 0 {
-        if tag == 'w' { return 1 }
+        if tag == 'w' || tag == 'S' { return 1 }
         return 0
     }
     if tag == '0' || tag == 'R' || (tag == '?' && payload == 'u') { return 1 }

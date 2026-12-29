@@ -65,5 +65,7 @@ fn main() {
         self.assertEqual(json.loads(out.stdout)["code"], "module_path")
 
 
+from adapter_watch import AdapterWatch
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

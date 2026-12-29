@@ -46,7 +46,7 @@ mod policy {
                 Ty::Void | Ty::U64 | Ty::I64 | Ty::Str | Ty::Result | Ty::Bytes
             ) || matches!(ty, Ty::Checked(t) if **t == Ty::U64)
         } else {
-            matches!(ty, Ty::U64 | Ty::I64 | Ty::Str | Ty::Bytes | Ty::Words)
+            matches!(ty, Ty::U64 | Ty::I64 | Ty::Str | Ty::Bytes | Ty::Words | Ty::Socket)
         }
     }
 

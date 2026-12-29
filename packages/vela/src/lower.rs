@@ -214,11 +214,14 @@ fn signatures<'a>(program: &'a [Func], declarations: &'a [Record], names: &Names
                 );
             }
             for p in &f.params {
+                if p.ty == Ty::Socket && !p.mutable {
+                    return err(p.pos, "extern_type", "use mut Socket for a native readiness adapter");
+                }
                 if !layout::native(&p.ty, false) {
                     return err(
                         p.pos,
                         "extern_type",
-                        "use integers, strings or borrowed buffers for native calls",
+                        "use integers, strings, borrowed buffers or mut Socket for native calls",
                     );
                 }
             }
