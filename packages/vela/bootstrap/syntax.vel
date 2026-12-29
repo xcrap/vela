@@ -1,0 +1,699 @@
+// Parse one function body, or the value of a constant, straight into the
+// tree that lowering reads. The compiler lends the source, its token words
+// and the output buffers for a single call. Every function below receives
+// the same five buffers.
+//
+//   source  the file, which names and plain strings refer to
+//   tokens  two words each, the source offset with bit 63 set after a line
+//           break and the byte length. Only the last token is empty.
+//   nodes   five words each, see tree.vel
+//   text    decoded strings and dotted names
+//   state   0  next token
+//           1  next free node
+//           2  next free byte of text
+//           3  position of the first byte of the file
+//           4  one inside a closure
+//           5  problem, or zero while parsing succeeds
+//           6  detail of the problem
+//           7  latest decimal literal, see number
+//
+// A problem refers to the token in state[0].
+//    1  a missing symbol or keyword, spelled in the detail
+//    2  not a name
+//    3  not an expression
+//    4  text after the end of a statement
+//    5  too many nested statements
+//    6  expression too deep
+//    7  closure inside a closure
+//    8  mutable range
+//    9  loop over neither a name nor a range, whose position is the detail
+//   10  not assignable
+//   11  malformed literal
+//   12  buffers that do not fit the input
+//   13  text after a match arm
+//   14  an arm after else
+//   15  a period after the name of a case
+//   16  text after a constant
+import literals
+import tree
+import types
+
+// The root of an expression and the deepest level it reaches. Functions
+// return node 0 once state has a problem, and their callers pass it on.
+struct Parsed {
+    node: u64
+    height: u64
+}
+
+struct Items {
+    first: u64
+    last: u64
+    count: u64
+    height: u64
+}
+
+fn report(mut state: u64[], problem: u64, detail: u64) -> u64 {
+    state[5] = problem
+    state[6] = detail
+    return 0
+}
+
+fn offsetAt(tokens: u64[], index: u64) -> u64 {
+    return tokens[index * 2] & ~(1 << 63)
+}
+
+fn startsLine(tokens: u64[], index: u64) -> bool {
+    return tokens[index * 2] >> 63 != 0
+}
+
+// Spell a token of one or two bytes as a number, low byte first. That covers
+// every operator and delimiter, "if" and "in". Other tokens give zero.
+fn symbolAt(source: u8[], tokens: u64[], index: u64) -> u64 {
+    size = tokens[index * 2 + 1]
+    if size - 1 > 1 { return 0 }
+    at = tokens[index * 2] & ~(1 << 63)
+    if size == 1 { return source[at] }
+    return source[at] | (source[at + 1] << 8)
+}
+
+fn symbolPair(first: u64, second: u64) -> u64 {
+    return first | (second << 8)
+}
+
+fn takeSymbol(source: u8[], tokens: u64[], mut state: u64[], symbol: u64) -> bool {
+    if symbolAt(source, tokens, state[0]) != symbol { return false }
+    state[0] = state[0] + 1
+    return true
+}
+
+fn needSymbol(source: u8[], tokens: u64[], mut state: u64[], symbol: u64) -> bool {
+    if takeSymbol(source, tokens, mut state, symbol) { return true }
+    report(mut state, 1, symbol)
+    return false
+}
+
+fn takeWord(source: u8[], tokens: u64[], mut state: u64[], word: string) -> bool {
+    if !types.tokenIs(source, tokens, state[0], word) { return false }
+    state[0] = state[0] + 1
+    return true
+}
+
+// Read a name and return a reference to it. A reference is never zero.
+fn takeName(source: u8[], tokens: u64[], mut state: u64[]) -> u64 {
+    index = state[0]
+    if !types.tokenIsName(source, tokens, index) { return report(mut state, 2, 0) }
+    state[0] = index + 1
+    return tree.textSpan(offsetAt(tokens, index), tokens[index * 2 + 1])
+}
+
+// A line break ends an expression unless something still encloses it.
+fn operatorAt(source: u8[], tokens: u64[], index: u64, multiline: bool) -> u64 {
+    if !multiline && startsLine(tokens, index) { return 0 }
+    return symbolAt(source, tokens, index)
+}
+
+// Zero means the expression has reached a delimiter or another statement.
+fn precedence(op: u64) -> u64 {
+    if op == 0 || op == ')' || op == ',' || op == ']' || op == '}' { return 0 }
+    if op == symbolPair('|', '|') { return 1 }
+    if op == symbolPair('&', '&') { return 2 }
+    if op == symbolPair('=', '=') || op == symbolPair('!', '=') { return 3 }
+    if op == '<' || op == '>' || op == symbolPair('<', '=') || op == symbolPair('>', '=') {
+        return 4
+    }
+    if op == '|' { return 5 }
+    if op == '^' { return 6 }
+    if op == '&' { return 7 }
+    if op == symbolPair('<', '<') || op == symbolPair('>', '>') { return 8 }
+    if op == '+' || op == '-' { return 9 }
+    if op == '*' || op == '/' || op == '%' { return 10 }
+    return 0
+}
+
+// Precedence climbing. Both the recursion and the finished tree are limited
+// to 64 levels. In a long left-associative chain every operator adds one
+// level to the entire left side.
+fn expression(
+    source: u8[], tokens: u64[], mut nodes: u64[], mut text: u8[], mut state: u64[],
+    minimum: u64, depth: u64, multiline: bool
+) -> Parsed {
+    if depth >= 64 { return Parsed(report(mut state, 6, 0), 0) }
+    left = atom(source, tokens, mut nodes, mut text, mut state, depth + 1, multiline)
+    if left.node == 0 { return left }
+    op = operatorAt(source, tokens, state[0], multiline)
+    if op == '?' {
+        if left.height >= 64 { return Parsed(report(mut state, 6, 0), 0) }
+        pos = offsetAt(tokens, state[0]) + state[3]
+        left.node = tree.addNode(mut nodes, mut state, tree.kindUnary() | (op << 8), pos, 0, left.node)
+        left.height = left.height + 1
+        state[0] = state[0] + 1
+        op = operatorAt(source, tokens, state[0], multiline)
+    }
+    level = precedence(op)
+    while level != 0 && level >= minimum {
+        if left.height >= 64 { return Parsed(report(mut state, 6, 0), 0) }
+        pos = offsetAt(tokens, state[0]) + state[3]
+        state[0] = state[0] + 1
+        right = expression(source, tokens, mut nodes, mut text, mut state, level + 1, depth + 1, multiline)
+        if right.node == 0 { return right }
+        left.node = tree.addNode(mut nodes, mut state, tree.kindBinary() | (op << 8), pos, left.node, right.node)
+        left.height = left.height + 1
+        if right.height > left.height { left.height = right.height }
+        op = operatorAt(source, tokens, state[0], multiline)
+        level = precedence(op)
+    }
+    return left
+}
+
+// A whole statement or condition, with a depth of its own.
+fn freshExpression(source: u8[], tokens: u64[], mut nodes: u64[], mut text: u8[], mut state: u64[]) -> u64 {
+    root = expression(source, tokens, mut nodes, mut text, mut state, 0, 0, false)
+    return root.node
+}
+
+fn atom(
+    source: u8[], tokens: u64[], mut nodes: u64[], mut text: u8[], mut state: u64[],
+    depth: u64, multiline: bool
+) -> Parsed {
+    index = state[0]
+    size = tokens[index * 2 + 1]
+    if size == 0 { return Parsed(report(mut state, 3, 0), 0) }
+    start = offsetAt(tokens, index)
+    pos = start + state[3]
+    first = source[start]
+    if first == '_' || (first | 32) - 'a' <= 25 {
+        return wordAtom(source, tokens, mut nodes, mut text, mut state, depth, multiline)
+    }
+    if first - '0' <= 9 { return Parsed(number(source, tokens, mut nodes, mut state), depth) }
+    if first == '"' { return Parsed(quoted(source, tokens, mut nodes, mut text, mut state), depth) }
+    if first == '\'' {
+        byte = literals.byteValue(source, start + 1, start + size - 1)
+        if byte.status != 0 { return Parsed(report(mut state, 11, 0), 0) }
+        state[0] = index + 1
+        return Parsed(tree.addNode(mut nodes, mut state, tree.kindNum(), pos, byte.value, 0), depth)
+    }
+    if size == 1 {
+        if first == '(' {
+            state[0] = index + 1
+            inner = expression(source, tokens, mut nodes, mut text, mut state, 0, depth, true)
+            if inner.node != 0 && !needSymbol(source, tokens, mut state, ')') { inner.node = 0 }
+            return inner
+        }
+        if first == '[' {
+            state[0] = index + 1
+            list = items(source, tokens, mut nodes, mut text, mut state, ']', depth)
+            if state[5] != 0 { return Parsed(0, 0) }
+            tag = tree.kindArray() | (list.count << 32)
+            return Parsed(tree.addNode(mut nodes, mut state, tag, pos, 0, list.first), list.height)
+        }
+        if first == '!' || first == '~' || first == '-' {
+            state[0] = index + 1
+            inner = expression(source, tokens, mut nodes, mut text, mut state, 11, depth, multiline)
+            if inner.node == 0 { return inner }
+            tag = tree.kindUnary() | (first << 8)
+            return Parsed(tree.addNode(mut nodes, mut state, tag, pos, 0, inner.node), inner.height)
+        }
+    }
+    return Parsed(report(mut state, 3, 0), 0)
+}
+
+// The host converts a decimal literal after the call, with correct
+// rounding. Until then its node keeps the token in a and the literal before
+// it in b.
+fn number(source: u8[], tokens: u64[], mut nodes: u64[], mut state: u64[]) -> u64 {
+    index = state[0]
+    start = offsetAt(tokens, index)
+    pos = start + state[3]
+    literal = literals.numberValue(source, start, start + tokens[index * 2 + 1])
+    if literal.status > 1 { return report(mut state, 11, 0) }
+    state[0] = index + 1
+    if literal.status == 0 {
+        return tree.addNode(mut nodes, mut state, tree.kindNum(), pos, literal.value, 0)
+    }
+    previous = state[7]
+    node = tree.addNode(mut nodes, mut state, tree.kindFloat(), pos, index, previous)
+    state[7] = node
+    return node
+}
+
+// A string without escapes stays in the source.
+fn quoted(source: u8[], tokens: u64[], mut nodes: u64[], mut text: u8[], mut state: u64[]) -> u64 {
+    index = state[0]
+    start = offsetAt(tokens, index) + 1
+    end = start + tokens[index * 2 + 1] - 2
+    pos = start - 1 + state[3]
+    escape = start
+    while escape < end && source[escape] != '\\' { escape = escape + 1 }
+    reference = tree.textSpan(start, end - start)
+    if escape < end {
+        used = state[2]
+        decoded = literals.stringValue(source, start, end, mut text, used)
+        if decoded.status != 0 { return report(mut state, 11, 0) }
+        state[2] = used + decoded.value
+        reference = tree.textSpan(used, decoded.value) | (1 << 63)
+    }
+    state[0] = index + 1
+    return tree.addNode(mut nodes, mut state, tree.kindStr(), pos, reference, 0)
+}
+
+// Reserved words that start an expression. No other one can.
+fn keywordAtom(
+    source: u8[], tokens: u64[], mut nodes: u64[], mut text: u8[], mut state: u64[],
+    depth: u64
+) -> Parsed {
+    index = state[0]
+    pos = offsetAt(tokens, index) + state[3]
+    if types.tokenIs(source, tokens, index, "fn") {
+        return Parsed(closure(source, tokens, mut nodes, mut text, mut state), depth)
+    }
+    truth = types.tokenIs(source, tokens, index, "true")
+    if truth || types.tokenIs(source, tokens, index, "false") {
+        value = 0
+        if truth { value = 1 }
+        state[0] = index + 1
+        return Parsed(tree.addNode(mut nodes, mut state, tree.kindBool(), pos, value, 0), depth)
+    }
+    if types.tokenIs(source, tokens, index, "u64") || types.tokenIs(source, tokens, index, "i64") ||
+        types.tokenIs(source, tokens, index, "f64") || types.tokenIs(source, tokens, index, "dict") {
+        state[0] = index + 1
+        if !needSymbol(source, tokens, mut state, '(') { return Parsed(0, 0) }
+        name = tree.textSpan(offsetAt(tokens, index), tokens[index * 2 + 1])
+        return call(source, tokens, mut nodes, mut text, mut state, pos, name, depth)
+    }
+    return Parsed(report(mut state, 2, 0), 0)
+}
+
+// A name may be followed by a call, an index or a member. Validate it before
+// looking past it so that an error points at the name.
+fn wordAtom(
+    source: u8[], tokens: u64[], mut nodes: u64[], mut text: u8[], mut state: u64[],
+    depth: u64, multiline: bool
+) -> Parsed {
+    index = state[0]
+    if !types.tokenIsName(source, tokens, index) {
+        return keywordAtom(source, tokens, mut nodes, mut text, mut state, depth)
+    }
+    pos = offsetAt(tokens, index) + state[3]
+    name = tree.textSpan(offsetAt(tokens, index), tokens[index * 2 + 1])
+    suffix = operatorAt(source, tokens, index + 1, multiline)
+    state[0] = index + 2
+    if suffix == '(' { return call(source, tokens, mut nodes, mut text, mut state, pos, name, depth) }
+    if suffix == '[' {
+        inner = expression(source, tokens, mut nodes, mut text, mut state, 0, depth, true)
+        if inner.node == 0 || !needSymbol(source, tokens, mut state, ']') { return Parsed(0, 0) }
+        return Parsed(tree.addNode(mut nodes, mut state, tree.kindIndex(), pos, name, inner.node), inner.height)
+    }
+    if suffix == '.' {
+        member = takeName(source, tokens, mut state)
+        if member == 0 { return Parsed(0, 0) }
+        if operatorAt(source, tokens, state[0], multiline) == '(' {
+            state[0] = state[0] + 1
+            dotted = dottedName(source, name, member, mut text, mut state)
+            return call(source, tokens, mut nodes, mut text, mut state, pos, dotted, depth)
+        }
+        if types.tokenIs(source, tokens, index + 2, "len") {
+            return Parsed(tree.addNode(mut nodes, mut state, tree.kindLen(), pos, name, 0), depth)
+        }
+        // Only a case of an imported enum has three names.
+        if operatorAt(source, tokens, state[0], multiline) == '.' {
+            state[0] = state[0] + 1
+            base = dottedName(source, name, member, mut text, mut state)
+            case = takeName(source, tokens, mut state)
+            if case == 0 { return Parsed(0, 0) }
+            return Parsed(tree.addNode(mut nodes, mut state, tree.kindField(), pos, base, case), depth)
+        }
+        return Parsed(tree.addNode(mut nodes, mut state, tree.kindField(), pos, name, member), depth)
+    }
+    state[0] = index + 1
+    return Parsed(tree.addNode(mut nodes, mut state, tree.kindVar(), pos, name, 0), depth)
+}
+
+// Line breaks and comments may separate the parts in the source, so join
+// them in text. The copy is no longer than the three tokens.
+fn dottedName(source: u8[], name: u64, member: u64, mut text: u8[], mut state: u64[]) -> u64 {
+    start = state[2]
+    used = start
+    from = name & 0xffffffff
+    for i in from..from + (name >> 32) {
+        text[used] = source[i]
+        used = used + 1
+    }
+    text[used] = '.'
+    used = used + 1
+    from = member & 0xffffffff
+    for i in from..from + (member >> 32) {
+        text[used] = source[i]
+        used = used + 1
+    }
+    state[2] = used
+    return tree.textSpan(start, used - start) | (1 << 63)
+}
+
+// Called after the opening parenthesis of a function or constructor call.
+fn call(
+    source: u8[], tokens: u64[], mut nodes: u64[], mut text: u8[], mut state: u64[],
+    pos: u64, name: u64, depth: u64
+) -> Parsed {
+    list = items(source, tokens, mut nodes, mut text, mut state, ')', depth)
+    if state[5] != 0 { return Parsed(0, 0) }
+    tag = tree.kindCall() | (list.count << 32)
+    return Parsed(tree.addNode(mut nodes, mut state, tag, pos, name, list.first), list.height)
+}
+
+// Calls and arrays allow a final comma. Only an argument can have a mut
+// marker, which its own node keeps.
+fn items(
+    source: u8[], tokens: u64[], mut nodes: u64[], mut text: u8[], mut state: u64[],
+    closing: u64, depth: u64
+) -> Items {
+    list = Items(0, 0, 0, depth)
+    more = true
+    while more && !takeSymbol(source, tokens, mut state, closing) {
+        mutable = closing == ')' && takeWord(source, tokens, mut state, "mut")
+        item = expression(source, tokens, mut nodes, mut text, mut state, 0, depth, true)
+        if item.node == 0 { return list }
+        if mutable { nodes[item.node * 5] = nodes[item.node * 5] | tree.mutMarker() }
+        if list.count == 0 { list.first = item.node }
+        else { tree.chainNode(mut nodes, list.last, item.node) }
+        list.last = item.node
+        list.count = list.count + 1
+        if item.height > list.height { list.height = item.height }
+        more = takeSymbol(source, tokens, mut state, ',')
+        if !more && !needSymbol(source, tokens, mut state, closing) { return list }
+    }
+    return list
+}
+
+// Explicit captures prevent accidentally holding a resource or an outer
+// mutable borrow. They come first in the list of bindings. Reject nesting
+// at the inner fn, before looking for its capture list.
+fn closure(source: u8[], tokens: u64[], mut nodes: u64[], mut text: u8[], mut state: u64[]) -> u64 {
+    if state[4] != 0 { return report(mut state, 7, 0) }
+    pos = offsetAt(tokens, state[0]) + state[3]
+    state[0] = state[0] + 1
+    state[4] = 1
+    if !needSymbol(source, tokens, mut state, '[') { return 0 }
+    captures = bindings(source, tokens, mut nodes, mut state, ']', Items(0, 0, 0, 0))
+    if state[5] != 0 || !needSymbol(source, tokens, mut state, '(') { return 0 }
+    all = bindings(source, tokens, mut nodes, mut state, ')', captures)
+    if state[5] != 0 { return 0 }
+    body = block(source, tokens, mut nodes, mut text, mut state, 0)
+    if body == 0 { return 0 }
+    state[4] = 0
+    tag = tree.kindClosure() | (captures.count << 32)
+    return tree.addNode(mut nodes, mut state, tag, pos, all.first, body)
+}
+
+fn bindings(
+    source: u8[], tokens: u64[], mut nodes: u64[], mut state: u64[],
+    closing: u64, before: Items
+) -> Items {
+    list = before
+    more = true
+    while more && !takeSymbol(source, tokens, mut state, closing) {
+        tag = tree.kindBinding()
+        if closing == ')' && takeWord(source, tokens, mut state, "mut") { tag = tag | tree.mutMarker() }
+        pos = offsetAt(tokens, state[0]) + state[3]
+        name = takeName(source, tokens, mut state)
+        if name == 0 { return list }
+        node = tree.addNode(mut nodes, mut state, tag, pos, name, 0)
+        if list.count == 0 { list.first = node }
+        else { tree.chainNode(mut nodes, list.last, node) }
+        list.last = node
+        list.count = list.count + 1
+        more = takeSymbol(source, tokens, mut state, ',')
+        if !more && !needSymbol(source, tokens, mut state, closing) { return list }
+    }
+    return list
+}
+
+// A line break belongs to the following token, even before a brace or EOF.
+fn statementEnds(source: u8[], tokens: u64[], index: u64) -> bool {
+    return startsLine(tokens, index) || tokens[index * 2 + 1] == 0 ||
+        symbolAt(source, tokens, index) == '}'
+}
+
+fn block(
+    source: u8[], tokens: u64[], mut nodes: u64[], mut text: u8[], mut state: u64[],
+    depth: u64
+) -> u64 {
+    pos = offsetAt(tokens, state[0]) + state[3]
+    if !needSymbol(source, tokens, mut state, '{') { return 0 }
+    first = 0
+    last = 0
+    count = 0
+    while !takeSymbol(source, tokens, mut state, '}') {
+        if tokens[state[0] * 2 + 1] == 0 { return report(mut state, 1, '}') }
+        node = statement(source, tokens, mut nodes, mut text, mut state, depth)
+        if node == 0 { return 0 }
+        if count == 0 { first = node }
+        else { tree.chainNode(mut nodes, last, node) }
+        last = node
+        count = count + 1
+        if !statementEnds(source, tokens, state[0]) { return report(mut state, 4, 0) }
+    }
+    return tree.addNode(mut nodes, mut state, tree.kindBlock() | (count << 32), pos, 0, first)
+}
+
+fn statement(
+    source: u8[], tokens: u64[], mut nodes: u64[], mut text: u8[], mut state: u64[],
+    depth: u64
+) -> u64 {
+    if depth >= 48 { return report(mut state, 5, 0) }
+    pos = offsetAt(tokens, state[0]) + state[3]
+    if takeWord(source, tokens, mut state, "return") {
+        return returned(source, tokens, mut nodes, mut text, mut state, pos)
+    }
+    if takeSymbol(source, tokens, mut state, symbolPair('i', 'f')) {
+        test = freshExpression(source, tokens, mut nodes, mut text, mut state)
+        if test == 0 { return 0 }
+        yes = block(source, tokens, mut nodes, mut text, mut state, depth + 1)
+        if yes == 0 { return 0 }
+        tree.chainNode(mut nodes, test, yes)
+        if takeWord(source, tokens, mut state, "else") {
+            no = otherwise(source, tokens, mut nodes, mut text, mut state, depth + 1)
+            if no == 0 { return 0 }
+            tree.chainNode(mut nodes, yes, no)
+        }
+        return tree.addNode(mut nodes, mut state, tree.kindIf(), pos, 0, test)
+    }
+    if takeWord(source, tokens, mut state, "while") {
+        test = freshExpression(source, tokens, mut nodes, mut text, mut state)
+        if test == 0 { return 0 }
+        body = block(source, tokens, mut nodes, mut text, mut state, depth + 1)
+        if body == 0 { return 0 }
+        tree.chainNode(mut nodes, test, body)
+        return tree.addNode(mut nodes, mut state, tree.kindWhile(), pos, 0, test)
+    }
+    if types.tokenIs(source, tokens, state[0], "for") {
+        return loopStatement(source, tokens, mut nodes, mut text, mut state, depth)
+    }
+    if startsMatch(source, tokens, state[0]) {
+        return matchStatement(source, tokens, mut nodes, mut text, mut state, depth)
+    }
+    return simpleStatement(source, tokens, mut nodes, mut text, mut state)
+}
+
+fn returned(
+    source: u8[], tokens: u64[], mut nodes: u64[], mut text: u8[], mut state: u64[],
+    pos: u64
+) -> u64 {
+    if statementEnds(source, tokens, state[0]) {
+        return tree.addNode(mut nodes, mut state, tree.kindReturn(), pos, 0, 0)
+    }
+    if takeWord(source, tokens, mut state, "move") {
+        name = takeName(source, tokens, mut state)
+        if name == 0 { return 0 }
+        return tree.addNode(mut nodes, mut state, tree.kindReturnMove(), pos, name, 0)
+    }
+    value = freshExpression(source, tokens, mut nodes, mut text, mut state)
+    if value == 0 { return 0 }
+    return tree.addNode(mut nodes, mut state, tree.kindReturn(), pos, 0, value)
+}
+
+// An else if is a block that holds a single statement.
+fn otherwise(
+    source: u8[], tokens: u64[], mut nodes: u64[], mut text: u8[], mut state: u64[],
+    depth: u64
+) -> u64 {
+    if symbolAt(source, tokens, state[0]) != symbolPair('i', 'f') {
+        return block(source, tokens, mut nodes, mut text, mut state, depth)
+    }
+    pos = offsetAt(tokens, state[0]) + state[3]
+    only = statement(source, tokens, mut nodes, mut text, mut state, depth)
+    if only == 0 { return 0 }
+    return tree.addNode(mut nodes, mut state, tree.kindBlock() | (1 << 32), pos, 0, only)
+}
+
+// Read the first expression before deciding between a range and a loop over
+// a named array.
+fn loopStatement(
+    source: u8[], tokens: u64[], mut nodes: u64[], mut text: u8[], mut state: u64[],
+    depth: u64
+) -> u64 {
+    index = state[0]
+    pos = offsetAt(tokens, index) + state[3]
+    state[0] = index + 1
+    mutable = takeWord(source, tokens, mut state, "mut")
+    name = takeName(source, tokens, mut state)
+    if name == 0 || !needSymbol(source, tokens, mut state, symbolPair('i', 'n')) { return 0 }
+    start = freshExpression(source, tokens, mut nodes, mut text, mut state)
+    if start == 0 { return 0 }
+    if takeSymbol(source, tokens, mut state, symbolPair('.', '.')) {
+        if mutable {
+            state[0] = index
+            return report(mut state, 8, 0)
+        }
+        end = freshExpression(source, tokens, mut nodes, mut text, mut state)
+        if end == 0 { return 0 }
+        body = block(source, tokens, mut nodes, mut text, mut state, depth + 1)
+        if body == 0 { return 0 }
+        tree.chainNode(mut nodes, start, end)
+        tree.chainNode(mut nodes, end, body)
+        return tree.addNode(mut nodes, mut state, tree.kindRange(), pos, name, start)
+    }
+    from = nodes[start * 5 + 1]
+    if (nodes[start * 5] & 255) != tree.kindVar() { return report(mut state, 9, from) }
+    body = block(source, tokens, mut nodes, mut text, mut state, depth + 1)
+    if body == 0 { return 0 }
+    tree.chainNode(mut nodes, body, tree.retagNode(mut nodes, start, tree.kindSourceName(), from, 0))
+    tag = tree.kindEach()
+    if mutable { tag = tag | tree.mutMarker() }
+    return tree.addNode(mut nodes, mut state, tag, pos, name, body)
+}
+
+// match stays an ordinary name. A word or literal after it on the same line
+// was never valid before, nor was a block after a call's arguments.
+fn startsMatch(source: u8[], tokens: u64[], index: u64) -> bool {
+    if !types.tokenIs(source, tokens, index, "match") { return false }
+    if startsLine(tokens, index + 1) || tokens[index * 2 + 3] == 0 { return false }
+    first = source[offsetAt(tokens, index + 1)]
+    if first != '(' {
+        return first == '_' || first == '"' || first == '\'' || first - '0' <= 9 || (first | 32) - 'a' <= 25
+    }
+    next = index + 2
+    open = 1
+    while open != 0 {
+        if tokens[next * 2 + 1] == 0 { return false }
+        mark = types.tokenMark(source, tokens, next)
+        if mark == '(' { open = open + 1 }
+        if mark == ')' { open = open - 1 }
+        next = next + 1
+    }
+    return !startsLine(tokens, next) && types.tokenMark(source, tokens, next) == '{'
+}
+
+fn matchStatement(
+    source: u8[], tokens: u64[], mut nodes: u64[], mut text: u8[], mut state: u64[],
+    depth: u64
+) -> u64 {
+    pos = offsetAt(tokens, state[0]) + state[3]
+    state[0] = state[0] + 1
+    subject = freshExpression(source, tokens, mut nodes, mut text, mut state)
+    if subject == 0 || !needSymbol(source, tokens, mut state, '{') { return 0 }
+    last = subject
+    count = 0
+    rest = false
+    while !takeSymbol(source, tokens, mut state, '}') {
+        if rest { return report(mut state, 14, 0) }
+        if tokens[state[0] * 2 + 1] == 0 { return report(mut state, 1, '}') }
+        rest = types.tokenIs(source, tokens, state[0], "else")
+        node = arm(source, tokens, mut nodes, mut text, mut state, depth + 1)
+        if node == 0 { return 0 }
+        tree.chainNode(mut nodes, last, node)
+        last = node
+        count = count + 1
+        if !statementEnds(source, tokens, state[0]) { return report(mut state, 13, 0) }
+    }
+    return tree.addNode(mut nodes, mut state, tree.kindMatch() | (count << 32), pos, 0, subject)
+}
+
+// Several cases can share an arm. An arm that starts with else has none,
+// covers the remaining cases and must come last.
+fn arm(
+    source: u8[], tokens: u64[], mut nodes: u64[], mut text: u8[], mut state: u64[],
+    depth: u64
+) -> u64 {
+    pos = offsetAt(tokens, state[0]) + state[3]
+    first = 0
+    last = 0
+    count = 0
+    more = !takeWord(source, tokens, mut state, "else")
+    while more {
+        at = offsetAt(tokens, state[0]) + state[3]
+        name = takeName(source, tokens, mut state)
+        if name == 0 { return 0 }
+        node = tree.addNode(mut nodes, mut state, tree.kindCaseName(), at, name, 0)
+        if count == 0 { first = node }
+        else { tree.chainNode(mut nodes, last, node) }
+        last = node
+        count = count + 1
+        if symbolAt(source, tokens, state[0]) == '.' { return report(mut state, 15, 0) }
+        more = takeSymbol(source, tokens, mut state, ',')
+    }
+    body = block(source, tokens, mut nodes, mut text, mut state, depth)
+    if body == 0 { return 0 }
+    return tree.addNode(mut nodes, mut state, tree.kindArm() | (count << 32), pos, first, body)
+}
+
+// An expression by itself or an assignment. A line break before '=' ends
+// the statement, one after it does not. Only a variable can take ownership
+// from another name with move.
+fn simpleStatement(source: u8[], tokens: u64[], mut nodes: u64[], mut text: u8[], mut state: u64[]) -> u64 {
+    index = state[0]
+    pos = offsetAt(tokens, index) + state[3]
+    left = freshExpression(source, tokens, mut nodes, mut text, mut state)
+    if left == 0 { return 0 }
+    if operatorAt(source, tokens, state[0], false) != '=' {
+        return tree.addNode(mut nodes, mut state, tree.kindEval(), pos, 0, left)
+    }
+    state[0] = state[0] + 1
+    kind = nodes[left * 5] & 255
+    // The index or field name of the target.
+    member = nodes[left * 5 + 3]
+    if kind == tree.kindVar() && takeWord(source, tokens, mut state, "move") {
+        name = takeName(source, tokens, mut state)
+        if name == 0 { return 0 }
+        return tree.retagNode(mut nodes, left, tree.kindMove(), pos, name)
+    }
+    if kind != tree.kindVar() && kind != tree.kindIndex() && kind != tree.kindField() {
+        state[0] = index
+        return report(mut state, 10, 0)
+    }
+    value = freshExpression(source, tokens, mut nodes, mut text, mut state)
+    if value == 0 { return 0 }
+    if kind == tree.kindVar() { return tree.retagNode(mut nodes, left, tree.kindAssign(), pos, value) }
+    if kind == tree.kindIndex() {
+        tree.chainNode(mut nodes, member, value)
+        return tree.retagNode(mut nodes, left, tree.kindSetIndex(), pos, member)
+    }
+    at = (member & 0xffffffff) + state[3]
+    field = tree.addNode(mut nodes, mut state, tree.kindFieldName(), at, member, 0)
+    tree.chainNode(mut nodes, value, field)
+    return tree.retagNode(mut nodes, left, tree.kindSetField(), pos, value)
+}
+
+// Each token adds at most one node, except that an expression statement
+// needs one more than its tokens. A copy in text never outgrows the tokens
+// it comes from. Two nodes per remaining token and one byte per remaining
+// source byte are therefore always enough, so check that room only once.
+fn vela_parse_syntax(
+    source: u8[], tokens: u64[], mut nodes: u64[], mut text: u8[], mut state: u64[],
+    constant: bool
+) -> u64 {
+    if state.len != 8 { return 0 }
+    count = tokens.len / 2
+    if tokens.len % 2 != 0 || state[0] >= count || tokens[count * 2 - 1] != 0 || source.len >> 31 != 0 {
+        return report(mut state, 12, 0)
+    }
+    start = offsetAt(tokens, state[0])
+    room = nodes.len / 5
+    if start > source.len || state[1] == 0 || state[1] > room || state[2] > text.len ||
+        (room - state[1]) / 2 < count - state[0] || text.len - state[2] < source.len - start {
+        return report(mut state, 12, 0)
+    }
+    if !constant { return block(source, tokens, mut nodes, mut text, mut state, 0) }
+    value = freshExpression(source, tokens, mut nodes, mut text, mut state)
+    if value == 0 || startsLine(tokens, state[0]) || tokens[state[0] * 2 + 1] == 0 { return value }
+    return report(mut state, 16, 0)
+}

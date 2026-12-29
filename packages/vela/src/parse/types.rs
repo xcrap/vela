@@ -1,176 +1,67 @@
-// Stage 1. Vela consumes the type grammar. Rust owns the token text,
-// callback signatures, AST and diagnostics.
+// Stage 1. Vela checks the type grammar and describes each type in words.
+// types.vel lists the kinds and the bits.
 use super::*;
-use super::spelling::Spelling;
 
-struct Cursor<'p, 's> {
-    parser: &'p mut Parser<'s>,
-    name: Option<String>,
-    inputs: Vec<(bool, Ty)>,
-    callback: Option<Ty>,
-    error: Option<Error>,
-}
+const RESULT: u64 = 1 << 8;
+const QUALIFIED: u64 = 1 << 9;
+pub(super) const MUTABLE: u64 = 1 << 10;
 
-#[allow(improper_ctypes)]
-extern "C" {
-    #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_parse_type")]
-    fn vela_parse_type(
-        cursor: &mut Cursor,
-        parameter: usize,
-        at: extern "C" fn(&mut Cursor, usize, Spelling) -> usize,
-        take: extern "C" fn(&mut Cursor, Spelling) -> usize,
-        need: extern "C" fn(&mut Cursor, Spelling) -> usize,
-        name: extern "C" fn(&mut Cursor) -> usize,
-        argument: extern "C" fn(&mut Cursor, usize) -> usize,
-        callback: extern "C" fn(&mut Cursor, usize, usize) -> usize,
-    ) -> usize;
-}
-
-impl Cursor<'_, '_> {
-    fn check(&mut self, step: impl FnOnce(&mut Self) -> Res<()>) -> usize {
-        match step(self) {
-            Ok(()) => 1,
-            Err(error) => {
-                self.error = Some(error);
-                0
-            }
-        }
-    }
-}
-
-extern "C" fn at(c: &mut Cursor, ahead: usize, text: Spelling) -> usize {
-    let bytes = text.text().as_bytes();
-    c.parser
-        .tokens
-        .get(c.parser.index + ahead)
-        .is_some_and(|t| t.text.as_bytes() == bytes) as usize
-}
-
-extern "C" fn take(c: &mut Cursor, text: Spelling) -> usize {
-    let count = at(c, 0, text);
-    c.parser.index += count;
-    count
-}
-
-extern "C" fn need(c: &mut Cursor, text: Spelling) -> usize {
-    let word = text.text();
-    c.check(|c| c.parser.need(word))
-}
-
-extern "C" fn name(c: &mut Cursor) -> usize {
-    c.check(|c| {
-        let part = c.parser.name()?;
-        if let Some(full) = &mut c.name {
-            full.push('.');
-            full.push_str(&part);
-        } else {
-            c.name = Some(part);
-        }
-        Ok(())
-    })
-}
-
-extern "C" fn argument(c: &mut Cursor, mutable: usize) -> usize {
-    c.check(|c| {
-        c.inputs.push((mutable != 0, c.parser.ty()?));
-        Ok(())
-    })
-}
-
-extern "C" fn callback(c: &mut Cursor, scoped: usize, output: usize) -> usize {
-    c.check(|c| {
-        let result = Box::new(if output != 0 {
-            c.parser.ty()?
-        } else {
-            Ty::Void
-        });
-        let inputs = std::mem::take(&mut c.inputs);
-        c.callback = Some(if scoped != 0 {
-            Ty::Scoped(inputs, result)
-        } else {
-            Ty::Callback(inputs, result)
-        });
-        Ok(())
-    })
+// The token of a name, or the number of inputs of a callback.
+pub(super) fn token(word: u64) -> usize {
+    (word >> 32) as usize
 }
 
 impl Parser<'_> {
-    pub(super) fn ty(&mut self) -> Res<Ty> {
-        self.parse_type(false)
-    }
-
-    pub(super) fn parameter_type(&mut self) -> Res<Ty> {
-        self.parse_type(true)
-    }
-
-    fn parse_type(&mut self, parameter: bool) -> Res<Ty> {
-        let start = self.index;
-        let mut c = Cursor {
-            parser: self,
-            inputs: Vec::new(),
-            name: None,
-            callback: None,
-            error: None,
+    pub(super) fn ty(&self, words: &mut impl Iterator<Item = u64>) -> Res<Ty> {
+        let word = words.next().expect("type");
+        let ty = match word & 255 {
+            1 => Ty::U64,
+            2 => Ty::I64,
+            3 => Ty::F64,
+            4 => Ty::Bool,
+            5 => Ty::Str,
+            6 => Ty::Blob,
+            7 => Ty::Struct(self.record_name(word)),
+            8 => Ty::Words,
+            9 => Ty::Bytes,
+            10 => Ty::Dict,
+            11 => Ty::Vector,
+            12 => Ty::ByteVector,
+            13 => Ty::StringVector,
+            14 => Ty::Vectors,
+            15 => Ty::ByteVectors,
+            16 => Ty::WordMap,
+            17 => Ty::Socket,
+            18 => Ty::Reactor,
+            19 => Ty::Result,
+            20 => Ty::Void,
+            kind @ (21 | 22) => {
+                // An input cannot be a callback, so this recurses only once.
+                let inputs = (0..token(word))
+                    .map(|_| {
+                        let mutable = words.next().expect("callback input");
+                        let mut input = std::iter::once(mutable);
+                        Ok((mutable & MUTABLE != 0, self.ty(&mut input)?))
+                    })
+                    .collect::<Res<_>>()?;
+                let output = Box::new(self.ty(words)?);
+                if kind == 21 { Ty::Callback(inputs, output) } else { Ty::Scoped(inputs, output) }
+            }
+            kind => unreachable!("unknown type kind {kind}"),
         };
-        // SAFETY: Vela borrows the opaque cursor for synchronous callbacks
-        // only. No pointer outlives this call. All arguments occupy one word.
-        let ok = unsafe {
-            vela_parse_type(
-                &mut c,
-                parameter as usize,
-                at,
-                take,
-                need,
-                name,
-                argument,
-                callback,
-            )
-        };
-        if let Some(error) = c.error {
-            return Err(error);
-        }
-        if ok == 0 {
-            return err(
-                c.parser.peek().pos,
-                "result_type",
-                "nested Result types are unsupported",
-            );
-        }
-        if let Some(ty) = c.callback {
+        if word & RESULT == 0 {
             return Ok(ty);
         }
-        let span = &c.parser.tokens[start..c.parser.index];
-        let wrapped = span[0].text == "Result" && span.len() > 1;
-        let inner = if wrapped {
-            &span[2..span.len() - 1]
-        } else {
-            span
-        };
-        let ty = match inner[0].text {
-            "u64" if inner.len() > 1 => Ty::Words,
-            "u64" => Ty::U64,
-            "i64" => Ty::I64,
-            "f64" => Ty::F64,
-            "bool" => Ty::Bool,
-            "u8" => Ty::Bytes,
-            "string" => Ty::Str,
-            "Blob" => Ty::Blob,
-            "dict" => Ty::Dict,
-            "vector" => Ty::Vector,
-            "byteVector" => Ty::ByteVector,
-            "stringVector" => Ty::StringVector,
-            "vectors" => Ty::Vectors,
-            "byteVectors" => Ty::ByteVectors,
-            "wordMap" => Ty::WordMap,
-            "Socket" => Ty::Socket,
-            "Reactor" => Ty::Reactor,
-            "Result" => Ty::Result,
-            _ => Ty::Struct(c.name.expect("record type without a name")),
-        };
-        if wrapped {
-            Ty::result(inner[0].pos, ty)
-        } else {
-            Ok(ty)
+        Ty::result(self.peek().pos, ty)
+    }
+
+    // The two parts of lib.Row can have spaces and comments around the dot.
+    fn record_name(&self, word: u64) -> String {
+        let first = token(word);
+        let name = self.tokens.at(first).text;
+        if word & QUALIFIED == 0 {
+            return name.into();
         }
+        format!("{name}.{}", self.tokens.at(first + 2).text)
     }
 }

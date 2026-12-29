@@ -133,23 +133,25 @@ struct TokenBatch {
     offset: u64
 }
 
-// Each pair stores (byte position shifted left once | line break, length).
-// The source is a host slice of at most 2^63 - 1 bytes. A zero length
-// terminates the stream at EOF or reports an error inside the final token.
+// The parser borrows these words together with the source. Each token is
+// its byte position, with bit 63 set when a line break precedes it, then
+// its length. Positions count from the start of the source, so a resumed
+// scan continues the same list. A zero length terminates the stream at
+// EOF or reports an error inside the final token.
 // Stop before consuming any trivia if the next pair will not fit.
-fn vela_scan_batch(source: u8[], mut spans: u64[]) -> TokenBatch {
-    end = 0
+fn vela_scan_batch(source: u8[], start: u64, mut tokens: u64[]) -> TokenBatch {
+    end = start
     used = 0
-    while used + 1 < spans.len {
+    while used + 1 < tokens.len {
         skip = scanTrivia(source, end)
         pos = end + skip.length
-        spans[used] = (pos << 1) | skip.lineBreak
+        tokens[used] = pos | (skip.lineBreak << 63)
         if pos == source.len {
-            spans[used + 1] = 0
+            tokens[used + 1] = 0
             return TokenBatch(used + 2, 0)
         }
         token = tokenSpan(source, pos)
-        spans[used + 1] = token.length
+        tokens[used + 1] = token.length
         used = used + 2
         if token.length == 0 { return TokenBatch(used, token.offset) }
         end = pos + token.length

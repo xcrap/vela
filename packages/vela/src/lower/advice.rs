@@ -123,7 +123,7 @@ impl Ctx<'_> {
         start: Val,
         stop: Val,
         element: Option<(Ty, Val, bool)>,
-        body: &[Stmt],
+        body: Block<'_>,
     ) -> Res<()> {
         self.enter_loop(p, element.clone());
         self.lower_loop(p, name, start, stop, element, body)?;

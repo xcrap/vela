@@ -3,7 +3,7 @@ use super::*;
 
 // Lower a constant expression in an empty function. None means that its
 // value needs code. Folding applies the ordinary type and overflow rules.
-pub fn constant(e: &Expr) -> Res<Option<(Ty, u64)>> {
+pub fn constant(e: Expr) -> Res<Option<(Ty, u64)>> {
     let (sigs, records, names) = (Sigs::new(), Records::new(), Names::default());
     let mut ctx = Ctx::new(&sigs, &records, &names, Ty::Void, false, false);
     Ok(match ctx.expr(e)? {

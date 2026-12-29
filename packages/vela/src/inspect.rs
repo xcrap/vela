@@ -1,6 +1,6 @@
 // Build an index from the same resolved declarations the compiler checked.
 // The graph is syntactic, before inlining, constant folding or dead-code removal.
-use crate::ast::{Expr, Param, Stmt, Ty, E, S};
+use crate::ast::{Block, Expr, Param, Ty, E, S};
 use crate::project::Project;
 use crate::quote;
 use std::collections::{BTreeMap, BTreeSet};
@@ -42,20 +42,20 @@ impl Edges {
         }
     }
 
-    fn expr(&mut self, Expr(_, expr): &Expr) {
-        match expr {
-            E::Closure(closure) => self.block(&closure.body),
+    fn expr(&mut self, expr: Expr) {
+        match expr.node() {
+            E::Closure(closure) => self.block(closure.body()),
             E::Call(name, args) => {
-                self.calls.insert(name.clone());
+                self.calls.insert(name.to_owned());
                 if let Some(output) = crate::lower::builtin_type(name) {
                     self.note_type(&output);
                 }
-                for (_, e) in args {
+                for (_, e) in args.iter() {
                     self.expr(e);
                 }
             }
             E::Array(items) => {
-                for e in items {
+                for (_, e) in items.iter() {
                     self.expr(e);
                 }
             }
@@ -75,9 +75,9 @@ impl Edges {
         }
     }
 
-    fn block(&mut self, stmts: &[Stmt]) {
-        for Stmt(_, stmt) in stmts {
-            match stmt {
+    fn block(&mut self, stmts: Block) {
+        for stmt in stmts.iter() {
+            match stmt.node() {
                 S::Eval(e) | S::Assign(_, e) | S::SetField(_, _, e) | S::Return(Some(e)) => {
                     self.expr(e)
                 }
@@ -86,11 +86,11 @@ impl Edges {
                     self.expr(e);
                 }
                 S::Constant(..) | S::ReturnMove(_) | S::Return(None) | S::Move(_, _) => {}
-                S::Match(subject, arms, matched) => {
+                S::Match(subject, arms) => {
                     self.expr(subject);
-                    self.types.extend(matched.get().cloned());
-                    for arm in arms {
-                        self.block(&arm.body);
+                    self.types.extend(arms.noted_enum());
+                    for arm in arms.iter() {
+                        self.block(arm.body());
                     }
                 }
                 S::If(test, yes, no) => {
@@ -133,7 +133,7 @@ fn graph(project: &Project, functions: &[crate::ir::Function]) -> BTreeMap<Strin
             edges.note_type(&param.ty);
         }
         edges.note_type(&f.ret);
-        edges.block(&f.body);
+        edges.block(f.body());
         if !f.external {
             // Callback parameters are indirect calls. Record each checked
             // reference where it is supplied, even across module boundaries.

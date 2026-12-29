@@ -6,22 +6,32 @@ import subprocess
 import sys
 
 import call_cases
+import closure_cases
+import constant_cases
 import declaration_cases
-import statement_cases
-import type_cases
-import tree_cases
+import grammar_cases
 import lex_cases
+import list_cases
 import literal_cases
-import name_cases
 import modules
+import mutation_cases
+import nesting_cases
+import statement_cases
+import token_cases
+import tree_cases
+import truncated_cases
+import type_cases
 
 HERE = Path(__file__).resolve().parent
 SRC = HERE.parent / "src"
 ROOT = HERE.parents[2]
+FAMILIES = (call_cases, lex_cases, literal_cases, declaration_cases, statement_cases, constant_cases,
+            tree_cases, type_cases, closure_cases, nesting_cases, list_cases, token_cases, truncated_cases,
+            grammar_cases, mutation_cases)
 OPS = "|| && == != < > <= >= | ^ & << >> + - * / %".split()
 
 
-def sources():
+def cases():
     for left, right in product(OPS, repeat=2):
         for style in ("a {} b {} c", "-a {} (b {} c?)", "(a\n{} b) {}\n ~c"):
             yield "fn f() { return " + style.format(left, right) + " }"
@@ -45,9 +55,12 @@ def sources():
     for _ in range(1200):
         s = " ".join(rng.choices(parts, k=rng.randrange(1, 35)))
         yield "fn f() { return " + s + " }"
-    for cases in (call_cases, lex_cases, literal_cases, declaration_cases, statement_cases,
-                  name_cases, tree_cases, type_cases):
-        yield from cases.sources()
+    for family in FAMILIES:
+        yield from family.sources()
+
+
+def sources():
+    yield from cases()
     for module in modules.SOURCES:
         yield module.read_text()
     for folder in ("examples", "bench/upstream/full/vela", "packages/vela-web/example"):
@@ -57,7 +70,13 @@ def sources():
 
 def host(folder, objects, stage=False):
     target = folder / ("stage-tree" if stage else "seed-tree")
-    args = ["rustc", "--edition=2021", SRC / "parse_probe.rs", "-o", target]
+    # rustc looks for the parser's own modules beside the crate root.
+    crate = folder / "tree-host"
+    crate.mkdir(exist_ok=True)
+    for source in (SRC / "ast.rs", SRC / "tree.rs", SRC / "parse.rs", SRC / "parse", HERE / "tree_probe.rs"):
+        if not (crate / source.name).is_symlink():
+            (crate / source.name).symlink_to(source)
+    args = ["rustc", "--edition=2021", crate / "tree_probe.rs", "-o", target]
     if stage:
         args += ["--cfg", "vela_bootstrap"]
     for obj in objects:
@@ -90,8 +109,11 @@ def check(folder, objects):
     b = trees(host(folder, objects, stage=True))
     for index, (before, after) in enumerate(zip(a, b)):
         if before != after:
+            # Rows can be long. Show both from shortly before they part.
+            at = next((i for i, (x, y) in enumerate(zip(before, after)) if x != y), 0)
+            seed_row, stage_row = (row[max(0, at - 100):at + 200] for row in (before, after))
             raise ValueError(f"parser disagreement in case {index}: {programs[index][:150]!r} "
-                             f"seed {before[:300]!r} stage {after[:300]!r}")
+                             f"seed {seed_row!r} stage {stage_row!r}")
     errors = sum(row.startswith(b"Err(") for row in a)
     if not (0 < errors < len(a)):
         raise ValueError("expected both trees and diagnostics")

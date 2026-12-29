@@ -47,7 +47,7 @@ pub(super) struct Recovery {
     // statement ends it.
     function: Pos,
     end: usize,
-    tails: HashSet<*const Stmt>,
+    tails: HashSet<(*const Tree, Id)>,
     seen: HashSet<(Pos, String, String)>,
     found: Vec<Found>,
     places: HashSet<Pos>,
@@ -56,7 +56,7 @@ pub(super) struct Recovery {
     // Names that may still be compared with a misspelled one.
     effort: usize,
     calls: Calls,
-    visited: HashSet<*const Stmt>,
+    visited: HashSet<(*const Tree, Id)>,
 }
 
 pub(super) type Shared = Option<Rc<RefCell<Recovery>>>;
@@ -112,7 +112,7 @@ pub fn survey(
             state.end = open.and_then(|i| words.close(i)).unwrap_or(start);
             state.function = f.pos;
             if f.ret != Ty::Void {
-                state.tails.insert(f.body.as_ptr());
+                state.tails.insert(f.body().key());
             }
             state.params = f.params.iter().map(|p| (p.name.clone(), p.pos, p.mutable)).collect();
         }
@@ -121,7 +121,8 @@ pub fn survey(
         if let Err(e) = ctx.function(f, &mut Vec::new()) {
             let mut state = shared.borrow_mut();
             if e.code != SILENT && !state.notes.quiet.contains(&f.pos) {
-                let stops = matches!(f.body.last(), Some(Stmt(_, S::Eval(Expr(_, E::Call(name, _))))) if name == "fail");
+                let last = f.body().iter().last().map(Stmt::node);
+                let stops = matches!(last, Some(S::Eval(e)) if matches!(e.node(), E::Call("fail", _)));
                 let hint = (e.code == "missing_return" && stops)
                     .then(|| "fail stops the program, but the compiler still needs a return after it".into());
                 state.found.push(Found { hint, ..Found::plain(e) });
@@ -132,20 +133,25 @@ pub fn survey(
     Ok(found)
 }
 
-fn mentions(stmts: &[Stmt], name: &str) -> bool {
-    fn expr(e: &Expr, name: &str) -> bool {
-        match &e.1 {
+// The statement after a failed one and the last statement of the block.
+type Rest<'t> = Option<(Stmt<'t>, Stmt<'t>)>;
+
+fn mentions(stmt: Stmt, name: &str) -> bool {
+    fn block(stmts: Block, name: &str) -> bool {
+        stmts.iter().any(|stmt| mentions(stmt, name))
+    }
+    fn expr(e: Expr, name: &str) -> bool {
+        match e.node() {
             E::Var(n) | E::Len(n) | E::Field(n, _) => n == name,
             E::Index(n, i) => n == name || expr(i, name),
-            E::Array(items) => items.iter().any(|e| expr(e, name)),
-            E::Call(_, args) => args.iter().any(|(_, e)| expr(e, name)),
+            E::Array(items) | E::Call(_, items) => items.iter().any(|(_, e)| expr(e, name)),
             E::Unary(_, a) => expr(a, name),
             E::Binary(_, a, b) => expr(a, name) || expr(b, name),
-            E::Closure(c) => c.captures.iter().any(|(_, n)| n == name) || mentions(&c.body, name),
+            E::Closure(c) => c.captures().any(|(_, n)| n == name) || block(c.body(), name),
             E::Num(_) | E::Float(_) | E::Bool(_) | E::Str(_) | E::Case(..) => false,
         }
     }
-    stmts.iter().any(|Stmt(_, s)| match s {
+    match stmt.node() {
         S::Assign(n, e) => n == name || expr(e, name),
         S::Move(a, b) => a == name || b == name,
         S::SetIndex(n, i, e) => n == name || expr(i, name) || expr(e, name),
@@ -153,12 +159,12 @@ fn mentions(stmts: &[Stmt], name: &str) -> bool {
         S::Eval(e) | S::Return(Some(e)) => expr(e, name),
         S::Return(None) | S::Constant(..) => false,
         S::ReturnMove(n) => n == name,
-        S::Match(e, arms, _) => expr(e, name) || arms.iter().any(|arm| mentions(&arm.body, name)),
-        S::If(e, a, b) => expr(e, name) || mentions(a, name) || mentions(b, name),
-        S::While(e, body) => expr(e, name) || mentions(body, name),
-        S::Range(_, a, b, body) => expr(a, name) || expr(b, name) || mentions(body, name),
-        S::Each(_, _, n, body) => n == name || mentions(body, name),
-    })
+        S::Match(e, arms) => expr(e, name) || arms.iter().any(|arm| block(arm.body(), name)),
+        S::If(e, a, b) => expr(e, name) || block(a, name) || block(b, name),
+        S::While(e, body) => expr(e, name) || block(body, name),
+        S::Range(_, a, b, body) => expr(a, name) || expr(b, name) || block(body, name),
+        S::Each(_, _, n, body) => n == name || block(body, name),
+    }
 }
 
 impl Recovery {
@@ -169,14 +175,12 @@ impl Recovery {
 
     // Whether later statements of a block use a name. Only the ends of a long
     // list need the tree.
-    fn mentions(&self, rest: &[Stmt], name: &str) -> bool {
-        let ([first, ..], [.., last]) = (rest, rest) else { return false };
+    fn mentions(&self, rest: Rest, name: &str) -> bool {
+        let Some((first, last)) = rest else { return false };
         let words = &self.notes.words;
         let uses = self.uses(name);
-        let between = &uses[uses.partition_point(|&i| words.pos(i) < first.0)..];
-        between.first().is_some_and(|&i| words.pos(i) < last.0)
-            || mentions(std::slice::from_ref(first), name)
-            || mentions(std::slice::from_ref(last), name)
+        let between = &uses[uses.partition_point(|&i| words.pos(i) < first.pos())..];
+        between.first().is_some_and(|&i| words.pos(i) < last.pos()) || mentions(first, name) || mentions(last, name)
     }
 
     fn compare<'a>(&mut self, name: &str, known: impl Iterator<Item = &'a str>) -> Close {
@@ -213,19 +217,19 @@ impl Calls {
             let prefix = f.name.rfind('.').map_or("", |i| &f.name[..=i]);
             let find = |name: &str| by_name.get(name).or_else(|| by_name.get(format!("{prefix}{name}").as_str())).copied();
             let mut written = HashSet::new();
-            walk(&f.body, &mut |node| match node {
+            walk(f.body(), &mut |node| match node {
                 Node::Write(name) => {
                     written.insert(name.to_owned());
                 }
                 Node::Call(name, args) => {
-                    for (mutable, e) in args {
-                        if let (true, E::Var(name)) = (mutable, &e.1) {
-                            written.insert(name.clone());
+                    for (mutable, e) in args.iter() {
+                        if let (true, E::Var(name)) = (mutable, e.node()) {
+                            written.insert(name.to_owned());
                         }
                     }
                     let Some(to) = find(name) else { return };
-                    for (param, (mutable, _)) in to.params.iter().zip(args) {
-                        let set = if *mutable { &mut calls.lent } else { &mut shared };
+                    for (param, (mutable, _)) in to.params.iter().zip(args.iter()) {
+                        let set = if mutable { &mut calls.lent } else { &mut shared };
                         set.insert((to.pos, param.name.clone()));
                     }
                 }
@@ -267,15 +271,15 @@ impl Calls {
 enum Node<'a> {
     Write(&'a str),
     Name(&'a str),
-    Call(&'a str, &'a [(bool, Expr)]),
+    Call(&'a str, Args<'a>),
 }
 
-fn walk(stmts: &[Stmt], see: &mut dyn FnMut(Node)) {
-    fn expr(e: &Expr, see: &mut dyn FnMut(Node)) {
-        match &e.1 {
+fn walk(stmts: Block, see: &mut dyn FnMut(Node)) {
+    fn expr(e: Expr, see: &mut dyn FnMut(Node)) {
+        match e.node() {
             E::Var(name) | E::Field(name, _) => see(Node::Name(name)),
             E::Index(_, i) => expr(i, see),
-            E::Array(items) => items.iter().for_each(|e| expr(e, see)),
+            E::Array(items) => items.iter().for_each(|(_, e)| expr(e, see)),
             E::Call(name, args) => {
                 see(Node::Call(name, args));
                 args.iter().for_each(|(_, e)| expr(e, see));
@@ -285,12 +289,12 @@ fn walk(stmts: &[Stmt], see: &mut dyn FnMut(Node)) {
                 expr(a, see);
                 expr(b, see);
             }
-            E::Closure(c) => walk(&c.body, see),
+            E::Closure(c) => walk(c.body(), see),
             E::Len(_) | E::Num(_) | E::Float(_) | E::Bool(_) | E::Str(_) | E::Case(..) => {}
         }
     }
-    for Stmt(_, s) in stmts {
-        match s {
+    for stmt in stmts.iter() {
+        match stmt.node() {
             S::Assign(_, e) | S::Eval(e) | S::Return(Some(e)) => expr(e, see),
             S::SetIndex(name, i, e) => {
                 see(Node::Write(name));
@@ -302,9 +306,9 @@ fn walk(stmts: &[Stmt], see: &mut dyn FnMut(Node)) {
                 expr(e, see);
             }
             S::Move(..) | S::Return(None) | S::ReturnMove(_) | S::Constant(..) => {}
-            S::Match(e, arms, _) => {
+            S::Match(e, arms) => {
                 expr(e, see);
-                arms.iter().for_each(|arm| walk(&arm.body, see));
+                arms.iter().for_each(|arm| walk(arm.body(), see));
             }
             S::If(e, yes, no) => {
                 expr(e, see);
@@ -321,7 +325,7 @@ fn walk(stmts: &[Stmt], see: &mut dyn FnMut(Node)) {
                 walk(body, see);
             }
             S::Each(_, mutable, name, body) => {
-                if *mutable {
+                if mutable {
                     see(Node::Write(name));
                 }
                 walk(body, see);
@@ -332,19 +336,23 @@ fn walk(stmts: &[Stmt], see: &mut dyn FnMut(Node)) {
 
 impl Ctx<'_> {
     // Check every statement of a block. Errors are recorded, never returned.
-    pub(super) fn salvage(&mut self, stmts: &[Stmt]) -> bool {
+    pub(super) fn salvage(&mut self, stmts: Block) -> bool {
         let Some(shared) = self.recovery.clone() else { return false };
-        shared.borrow_mut().visited.insert(stmts.as_ptr());
+        shared.borrow_mut().visited.insert(stmts.key());
         let mut done = false;
         let mut reported = false;
-        let tail = shared.borrow().tails.contains(&stmts.as_ptr());
-        for (i, Stmt(p, s)) in stmts.iter().enumerate() {
-            let last = tail && i + 1 == stmts.len();
+        let tail = shared.borrow().tails.contains(&stmts.key());
+        let end = stmts.iter().last();
+        let mut remaining = stmts;
+        while let Some((stmt, after)) = remaining.split_first() {
+            remaining = after;
+            let (p, s) = (stmt.pos(), stmt.node());
+            let last = tail && after.is_empty();
             if let (true, S::If(_, yes, no)) = (last, s) {
-                shared.borrow_mut().tails.extend([yes.as_ptr(), no.as_ptr()]);
+                shared.borrow_mut().tails.extend([yes.key(), no.key()]);
             }
-            if let (true, S::Match(_, arms, _)) = (last, s) {
-                shared.borrow_mut().tails.extend(arms.iter().map(|arm| arm.body.as_ptr()));
+            if let (true, S::Match(_, arms)) = (last, s) {
+                shared.borrow_mut().tails.extend(arms.iter().map(|arm| arm.body().key()));
             }
             if done && !reported {
                 reported = true;
@@ -352,7 +360,7 @@ impl Ctx<'_> {
                 if shared.borrow().notes.quiet.contains(&function) {
                     continue; // A misplaced brace can move a return.
                 }
-                let error = Error { pos: *p, code: "unreachable", message: "unreachable statement after return".into() };
+                let error = Error { pos: p, code: "unreachable", message: "unreachable statement after return".into() };
                 shared.borrow_mut().found.push(Found::plain(error));
             }
             if let S::Assign(name, e) = s {
@@ -363,13 +371,14 @@ impl Ctx<'_> {
             }
             let (vars, owners) = (self.vars.mark(), self.owners.mark());
             let (code, drops) = (self.code.len(), self.drops.len());
-            match self.stmt(*p, s) {
+            match self.stmt(stmt) {
                 Ok(returns) => {
                     done |= returns;
                     self.finish(0);
                 }
                 Err(e) => {
                     let more = self.other_cases(&e, s);
+                    let rest = after.split_first().map(|(next, _)| next).zip(end);
                     self.vars.undo(vars);
                     self.owners.undo(owners);
                     self.code.truncate(code);
@@ -377,9 +386,9 @@ impl Ctx<'_> {
                     self.temps.clear();
                     let returns = last && self.returned(&e, s);
                     if !returns {
-                        self.report(e, s, &stmts[i + 1..]);
+                        self.report(e, s, rest);
                     }
-                    more.into_iter().for_each(|e| self.report(e, s, &[]));
+                    more.into_iter().for_each(|e| self.report(e, s, None));
                     done |= self.resume(s) || returns;
                 }
             }
@@ -388,29 +397,29 @@ impl Ctx<'_> {
     }
 
     // A match stops at its first wrong case. Find the others as well.
-    fn other_cases(&mut self, e: &Error, s: &S) -> Vec<Error> {
-        let S::Match(subject, arms, _) = s else { return Vec::new() };
+    fn other_cases(&mut self, e: &Error, s: S) -> Vec<Error> {
+        let S::Match(subject, arms) = s else { return Vec::new() };
         if e.code != "unknown_case" {
             return Vec::new();
         }
         let Ok((Ty::Enum(name), _)) = self.expr(subject) else { return Vec::new() };
-        let cases = arms.iter().flat_map(|arm| &arm.cases).filter(|(pos, _)| *pos > e.pos);
-        cases.filter_map(|(pos, case)| self.names.case(*pos, &name, case).err()).collect()
+        let cases = arms.iter().flat_map(Arm::cases).filter(|(pos, _)| *pos > e.pos);
+        cases.filter_map(|(pos, case)| self.names.case(pos, &name, case).err()).collect()
     }
 
     // Look at the parts of a failed statement that do not depend on the
     // error. Returns whether the statement leaves the function.
-    fn resume(&mut self, s: &S) -> bool {
+    fn resume(&mut self, s: S) -> bool {
         match s {
             S::Assign(name, e) => {
                 self.sweep(e);
                 if !self.vars.contains_key(name) {
-                    self.vars.insert(name.clone(), Binding::Unknown);
+                    self.vars.insert(name.to_owned(), Binding::Unknown);
                 }
             }
             S::Move(name, _) => {
                 if !self.vars.contains_key(name) {
-                    self.vars.insert(name.clone(), Binding::Unknown);
+                    self.vars.insert(name.to_owned(), Binding::Unknown);
                 }
             }
             S::SetIndex(_, i, e) => {
@@ -431,10 +440,10 @@ impl Ctx<'_> {
                 let b = self.unvisited(no, None);
                 return a && b;
             }
-            S::Match(e, arms, _) => {
+            S::Match(e, arms) => {
                 self.sweep(e);
                 // Look into every arm, also after one that does not return.
-                return arms.iter().fold(true, |all, arm| self.unvisited(&arm.body, None) && all);
+                return arms.iter().fold(true, |all, arm| self.unvisited(arm.body(), None) && all);
             }
             S::Constant(..) => {}
             S::While(e, body) => {
@@ -453,14 +462,14 @@ impl Ctx<'_> {
         false
     }
 
-    fn unvisited(&mut self, body: &[Stmt], variable: Option<&String>) -> bool {
-        let seen = self.recovery.as_ref().is_some_and(|r| r.borrow().visited.contains(&body.as_ptr()));
+    fn unvisited(&mut self, body: Block, variable: Option<&str>) -> bool {
+        let seen = self.recovery.as_ref().is_some_and(|r| r.borrow().visited.contains(&body.key()));
         if body.is_empty() || seen {
             return false;
         }
         let fresh = variable.filter(|name| !self.vars.contains_key(name));
         if let Some(name) = fresh {
-            self.vars.insert(name.clone(), Binding::Unknown);
+            self.vars.insert(name.to_owned(), Binding::Unknown);
         }
         // A block records its own errors while recovering.
         let done = self.block(body).unwrap_or(false);
@@ -472,8 +481,8 @@ impl Ctx<'_> {
 
     // Names and call shapes are independent of the types around them, so a
     // statement can report several at once.
-    fn sweep(&mut self, e: &Expr) {
-        let Expr(p, node) = e;
+    fn sweep(&mut self, e: Expr) {
+        let (p, node) = (e.pos(), e.node());
         match node {
             E::Var(name) | E::Len(name) | E::Field(name, _) | E::Index(name, _) => {
                 let function = matches!(node, E::Var(_)) && self.sigs.contains_key(format!("{}{name}", self.prefix).as_str());
@@ -481,8 +490,8 @@ impl Ctx<'_> {
                 let name = name.split('.').next().unwrap();
                 let module = matches!(node, E::Field(..) | E::Len(_)) && self.imports.iter().any(|m| m == name);
                 if !self.vars.contains_key(name) && !function && !module {
-                    let missing = Error { pos: *p, code: "unknown_name", message: format!("undefined name '{name}'") };
-                    self.report(missing, &S::Return(None), &[]);
+                    let missing = Error { pos: p, code: "unknown_name", message: format!("undefined name '{name}'") };
+                    self.report(missing, S::Return(None), None);
                 }
                 if let E::Index(_, i) = node {
                     self.sweep(i);
@@ -490,29 +499,29 @@ impl Ctx<'_> {
             }
             E::Call(name, args) => {
                 let local = name.strip_prefix(&self.prefix).is_some_and(|n| self.vars.contains_key(n));
-                let known = self.sigs.get(name.as_str()).copied();
+                let known = self.sigs.get(name).copied();
                 // Enum(number) converts, and the compiler implements some
                 // operations of its own modules.
-                let builtin = is_builtin(name) || self.records.contains_key(name.as_str()) || self.names.enums.contains_key(name)
+                let builtin = is_builtin(name) || self.records.contains_key(name) || self.names.enums.contains_key(name)
                     || name.split_once('.').is_some_and(|(module, _)| natives(module).any(|n| n.name == name));
                 if known.is_none() && !builtin && !local {
-                    let missing = Error { pos: *p, code: "unknown_function", message: format!("undefined function '{name}'") };
-                    self.report(missing, &S::Return(None), &[]);
+                    let missing = Error { pos: p, code: "unknown_function", message: format!("undefined function '{name}'") };
+                    self.report(missing, S::Return(None), None);
                 }
                 if let Some(f) = known.filter(|f| f.params.len() == args.len()) {
-                    for (param, (mutable, e)) in f.params.iter().zip(args) {
-                        if param.mutable != *mutable {
+                    for (param, (mutable, e)) in f.params.iter().zip(args.iter()) {
+                        if param.mutable != mutable {
                             let action = if param.mutable { "add" } else { "remove" };
                             let message = format!("{action} mut for parameter '{}'", param.name);
-                            self.report(Error { pos: e.0, code: "borrow_mode", message }, &S::Return(None), &[]);
+                            self.report(Error { pos: e.pos(), code: "borrow_mode", message }, S::Return(None), None);
                         }
                     }
                 }
-                for (_, e) in args {
+                for (_, e) in args.iter() {
                     self.sweep(e);
                 }
             }
-            E::Array(items) => items.iter().for_each(|e| self.sweep(e)),
+            E::Array(items) => items.iter().for_each(|(_, e)| self.sweep(e)),
             E::Unary(_, a) => self.sweep(a),
             E::Binary(_, a, b) => {
                 self.sweep(a);
@@ -526,7 +535,7 @@ impl Ctx<'_> {
         self.entry || self.ret.payload().is_some()
     }
 
-    fn report(&self, mut e: Error, s: &S, rest: &[Stmt]) {
+    fn report(&self, mut e: Error, s: S, rest: Rest) {
         let Some(shared) = &self.recovery else { return };
         let mut state = shared.borrow_mut();
         let state = &mut *state;
@@ -577,7 +586,7 @@ impl Ctx<'_> {
     }
 
     // One exact edit where the intent is clear, otherwise at most a hint.
-    fn advise(&self, state: &mut Recovery, e: &mut Error, name: &str, s: &S, rest: &[Stmt]) -> Advice {
+    fn advise(&self, state: &mut Recovery, e: &mut Error, name: &str, s: S, rest: Rest) -> Advice {
         let Some(t) = state.notes.words.exact(e.pos) else { return Advice::default() };
         if matches!(e.code, "unknown_name" | "unknown_function" | "unknown_field") {
             return self.unknown(state, e, name, t);
@@ -621,11 +630,12 @@ impl Ctx<'_> {
                 return Advice::hint(format!("The caller owns '{name}'. Write the new elements into it instead"));
             }
             "buffer_copy" => {
-                if let S::Assign(_, Expr(pos, E::Var(source))) = s {
-                    if *pos == e.pos && self.owners.contains(source) && !state.mentions(rest, source) {
-                        return insert(e.pos, "move ");
-                    }
-                    if *pos == e.pos && self.owners.contains(source) {
+                let S::Assign(_, value) = s else { return Advice::default() };
+                if let E::Var(source) = value.node() {
+                    if value.pos() == e.pos && self.owners.contains(source) {
+                        if !state.mentions(rest, source) {
+                            return insert(e.pos, "move ");
+                        }
                         return Advice::hint(format!(
                             "'{source}' is used again below. Pass it to a function as a loan, or move it after its last use"
                         ));
@@ -633,11 +643,12 @@ impl Ctx<'_> {
                 }
             }
             "buffer_escape" => {
-                if let S::Return(Some(Expr(pos, E::Var(source)))) = s {
+                let S::Return(Some(value)) = s else { return Advice::default() };
+                if let E::Var(source) = value.node() {
                     let Some(Binding::Buffer(ty, base, _, true)) = self.vars.get(source) else { return Advice::default() };
                     let heap = self.drops.iter().any(|d| matches!(d, DropAction::Free(ptr) if ptr == base));
                     if heap && *ty == self.ret {
-                        return insert(*pos, "move ");
+                        return insert(value.pos(), "move ");
                     }
                 }
             }
@@ -695,7 +706,7 @@ impl Ctx<'_> {
     }
 
     // A write through a parameter or loop element that lacks mut.
-    fn writable(&self, state: &Recovery, e: &Error, name: &str, s: &S, t: usize) -> Advice {
+    fn writable(&self, state: &Recovery, e: &Error, name: &str, s: S, t: usize) -> Advice {
         let words = &state.notes.words;
         if e.message.starts_with("cannot reassign") {
             let header = state.uses(name).iter().filter(|&&i| i > 0 && i <= t).rfind(|&&i| words.text(i - 1) == "for").map(|i| i - 1);
@@ -715,7 +726,7 @@ impl Ctx<'_> {
             return Advice::default();
         }
         let target = match s {
-            S::SetIndex(name, ..) | S::Each(_, _, name, _) => name.as_str(),
+            S::SetIndex(name, ..) | S::Each(_, _, name, _) => name,
             _ => words.text(t),
         };
         match state.params.iter().find(|(p, _, mutable)| p == target && !mutable) {
@@ -815,7 +826,7 @@ impl Ctx<'_> {
 
     // The last expression of a function that must return a value, as in Rust.
     // The next check decides whether it has the declared type.
-    fn returned(&self, e: &Error, s: &S) -> bool {
+    fn returned(&self, e: &Error, s: S) -> bool {
         let Some(shared) = self.recovery.as_ref().filter(|_| matches!(s, S::Eval(_))) else { return false };
         let mut state = shared.borrow_mut();
         let state = &mut *state;
@@ -899,7 +910,7 @@ impl Ctx<'_> {
         Some(Advice { guess: Some(words.line(t)), ..advice })
     }
 
-    fn mismatch(&self, state: &Recovery, e: &Error, s: &S, t: usize) -> Advice {
+    fn mismatch(&self, state: &Recovery, e: &Error, s: S, t: usize) -> Advice {
         let words = &state.notes.words;
         let text = matches!(self.vars.get(words.text(t)), Some(Binding::Scalar(Ty::Str, ..)));
         if e.message == "expected u8[]" && text && words.text(t + 1) != "." {
@@ -931,8 +942,8 @@ impl Ctx<'_> {
             return advice;
         }
         // push(mut items, value) with the type of another vector.
-        if let S::Eval(Expr(_, E::Call(name, _))) = s {
-            if name == "push" && words.text(t - 1) == "," && words.text(t - 2) != ")" && want != "string" {
+        if let S::Eval(call) = s {
+            if matches!(call.node(), E::Call("push", _)) && words.text(t - 1) == "," && words.text(t - 2) != ")" && want != "string" {
                 match self.vars.get(words.text(t - 2)) {
                     Some(Binding::Vector(..)) if self.records.contains_key(got) => {
                         return Advice::hint("A vector holds numbers, bytes or strings. Keep one vector for each field".into());

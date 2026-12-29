@@ -11,6 +11,7 @@ class Batch(c.Structure):
 
 TRIVIA = re.compile(rb"(?:[ \r\n\t]+|//[^\r\n]*)*")
 CANARY = 0xD12E_CAFE_D12E_CAFE
+NEW_LINE = 1 << 63
 
 
 def cases():
@@ -33,7 +34,7 @@ def cases():
 def check(library, token):
     prefix = "vx_user." if sys.platform == "linux" else ""
     scan = getattr(c.CDLL(str(library)), prefix + "vela_scan_batch")
-    scan.argtypes = c.c_char_p, c.c_size_t, c.POINTER(c.c_uint64), c.c_size_t
+    scan.argtypes = c.c_char_p, c.c_size_t, c.c_size_t, c.POINTER(c.c_uint64), c.c_size_t
     scan.restype = Batch
     count = 0
     for data in cases():
@@ -51,12 +52,14 @@ def check(library, token):
                     line = b"\n" in skip[0] or b"\r" in skip[0]
                     pos = skip.end()
                     length, offset = token(data[pos:])
-                    expected.extend((((pos - start) << 1) | line, length))
+                    # Positions count from the start of the source in every
+                    # call, so a resumed scan extends the same token list.
+                    expected.extend((pos | NEW_LINE * line, length))
                     if not length:
                         break
                     end = pos + length
                 out = (c.c_uint64 * (capacity + 2))(*([CANARY] * (capacity + 2)))
-                result = scan(padded[start:], len(data) - start, out, capacity)
+                result = scan(padded, len(data), start, out, capacity)
                 count += 1
                 wanted = expected + [CANARY] * (len(out) - len(expected))
                 if (result.words, result.offset, list(out)) != (len(expected), offset, wanted):

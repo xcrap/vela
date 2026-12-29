@@ -1,55 +1,195 @@
-// Only parameter types can start a callback. Each argument goes through
-// the ordinary type parser, which cannot open another callback signature.
-fn vela_parse_type(
-    cursor: u64, parameter: bool,
-    at: fn(u64, u64, string) -> bool,
-    take: fn(u64, string) -> bool,
-    need: fn(u64, string) -> bool,
-    name: fn(u64) -> bool,
-    argument: fn(u64, bool) -> bool,
-    callback: fn(u64, bool, bool) -> bool
-) -> bool {
-    if parameter {
-        // "scoped" by itself is an ordinary record name.
-        scoped = at(cursor, 1, "fn") && take(cursor, "scoped")
-        if take(cursor, "fn") {
-            if !need(cursor, "(") { return false }
-            more = true
-            while more && !take(cursor, ")") {
-                mutable = take(cursor, "mut")
-                if !argument(cursor, mutable) { return false }
-                more = take(cursor, ",")
-                if !more && !need(cursor, ")") { return false }
-            }
-            output = take(cursor, "->") && !take(cursor, "void")
-            return callback(cursor, scoped, output)
-        }
-    }
+// Read tokens, names and types for declarations.vel and syntax.vel.
+//
+// A token is two words, its source offset with bit 63 set after a line break
+// and its byte length. Only the last one is empty. The parser steps over a
+// token after matching it, so an index never passes the end.
 
-    // Reject a nested Result immediately, without recursing. This is the
-    // only failure that doesn't already have a diagnostic from a callback.
-    wrapped = take(cursor, "Result")
-    if wrapped {
-        if !take(cursor, "<") { return true }
-        if at(cursor, 0, "Result") { return false }
-    }
-
-    if take(cursor, "u64") {
-        if take(cursor, "[") && !need(cursor, "]") { return false }
-    } else if take(cursor, "u8") {
-        if !need(cursor, "[") || !need(cursor, "]") { return false }
-    } else if !simpleType(cursor, take) {
-        if !name(cursor) { return false }
-        if take(cursor, ".") && !name(cursor) { return false }
-    }
-    return !wrapped || need(cursor, ">")
+// The byte of a one-byte token, or zero for any other.
+fn tokenMark(source: u8[], tokens: u64[], index: u64) -> u64 {
+    if tokens[index * 2 + 1] != 1 { return 0 }
+    return source[tokens[index * 2] & ~(1 << 63)]
 }
 
-fn simpleType(cursor: u64, take: fn(u64, string) -> bool) -> bool {
-    return take(cursor, "i64") || take(cursor, "f64") || take(cursor, "bool") ||
-        take(cursor, "string") || take(cursor, "Blob") || take(cursor, "dict") ||
-        take(cursor, "vector") || take(cursor, "byteVector") ||
-        take(cursor, "stringVector") || take(cursor, "vectors") ||
-        take(cursor, "byteVectors") || take(cursor, "wordMap") ||
-        take(cursor, "Socket") || take(cursor, "Reactor")
+fn tokenIs(source: u8[], tokens: u64[], index: u64, keyword: string) -> bool {
+    if tokens[index * 2 + 1] != keyword.len { return false }
+    return tokenText(source, tokens[index * 2] & ~(1 << 63), keyword)
+}
+
+fn tokenText(source: u8[], start: u64, keyword: string) -> bool {
+    for i in 0..keyword.len {
+        if source[start + i] != keyword[i] { return false }
+    }
+    return true
+}
+
+fn tokenIsName(source: u8[], tokens: u64[], index: u64) -> bool {
+    return nameAllowed(source, tokens[index * 2] & ~(1 << 63), tokens[index * 2 + 1])
+}
+
+// Only these words are reserved. Other types, such as vector and Socket,
+// remain valid names.
+fn nameAllowed(source: u8[], at: u64, size: u64) -> bool {
+    if size == 0 { return false }
+    first = source[at]
+    if first != '_' && (first | 32) - 'a' > 25 { return false }
+    if size == 2 {
+        return !(tokenText(source, at, "fn") || tokenText(source, at, "if")
+            || tokenText(source, at, "in") || tokenText(source, at, "u8"))
+    }
+    if size == 3 {
+        return !(tokenText(source, at, "mut") || tokenText(source, at, "for") || tokenText(source, at, "u64")
+            || tokenText(source, at, "i64") || tokenText(source, at, "f64"))
+    }
+    if size == 4 {
+        return !(tokenText(source, at, "move") || tokenText(source, at, "Blob") || tokenText(source, at, "else")
+            || tokenText(source, at, "true") || tokenText(source, at, "dict") || tokenText(source, at, "bool")
+            || tokenText(source, at, "void"))
+    }
+    if size == 5 {
+        return !(tokenText(source, at, "while") || tokenText(source, at, "false"))
+    }
+    if size == 6 {
+        return !(tokenText(source, at, "extern") || tokenText(source, at, "struct") || tokenText(source, at, "import")
+            || tokenText(source, at, "string") || tokenText(source, at, "return") || tokenText(source, at, "Result"))
+    }
+    return true
+}
+
+// The next token to read, the words written so far and a problem to report
+// at that token, or zero. src/parse/declarations.rs has the diagnostics for
+// problems below 32. A larger one is the missing spelling, low byte first.
+struct Reader {
+    next: u64
+    used: u64
+    problem: u64
+}
+
+// A type is one word with its kind in the low byte. Besides the kinds below
+// there are 7 for a record, 8 for u64[], 19 for a plain Result, 20 for void
+// and 21 and 22 for a plain and a scoped callback. Only kinds up to 7 can be
+// the payload of a Result. Bit 8 wraps the type in Result<>, bit 9 says that
+// a dot and a second name follow and bit 10 marks a mut input. The upper half
+// holds the token of a record's name or the number of a callback's inputs.
+fn tokenType(source: u8[], tokens: u64[], index: u64) -> u64 {
+    at = tokens[index * 2] & ~(1 << 63)
+    size = tokens[index * 2 + 1]
+    if size == 2 && tokenText(source, at, "u8") { return 9 }
+    if size == 3 {
+        if tokenText(source, at, "u64") { return 1 }
+        if tokenText(source, at, "i64") { return 2 }
+        if tokenText(source, at, "f64") { return 3 }
+    }
+    if size == 4 {
+        if tokenText(source, at, "bool") { return 4 }
+        if tokenText(source, at, "Blob") { return 6 }
+        if tokenText(source, at, "dict") { return 10 }
+    }
+    if size == 6 {
+        if tokenText(source, at, "string") { return 5 }
+        if tokenText(source, at, "vector") { return 11 }
+        if tokenText(source, at, "Socket") { return 17 }
+    }
+    if size == 7 {
+        if tokenText(source, at, "vectors") { return 14 }
+        if tokenText(source, at, "wordMap") { return 16 }
+        if tokenText(source, at, "Reactor") { return 18 }
+    }
+    if size == 10 && tokenText(source, at, "byteVector") { return 12 }
+    if size == 11 && tokenText(source, at, "byteVectors") { return 15 }
+    if size == 12 && tokenText(source, at, "stringVector") { return 13 }
+    return 0
+}
+
+fn readType(source: u8[], tokens: u64[], start: u64, marks: u64, mut out: u64[], used: u64) -> Reader {
+    first = start
+    wrapped = tokenIs(source, tokens, start, "Result")
+    if wrapped {
+        if tokenMark(source, tokens, start + 1) != '<' {
+            out[used] = 19 | marks
+            return Reader(start + 1, used + 1, 0)
+        }
+        first = start + 2
+        // Reject a nested Result immediately, without recursing.
+        if tokenIs(source, tokens, first, "Result") { return Reader(first, used, 9) }
+    }
+
+    kind = tokenType(source, tokens, first)
+    word = marks
+    index = first + 1
+    if kind == 0 {
+        if !tokenIsName(source, tokens, first) { return Reader(first, used, 1) }
+        kind = 7
+        word = word | (first << 32)
+        if tokenMark(source, tokens, index) == '.' {
+            if !tokenIsName(source, tokens, index + 1) { return Reader(index + 1, used, 1) }
+            word = word | 512
+            index = index + 2
+        }
+    } else if kind == 9 || (kind == 1 && tokenMark(source, tokens, index) == '[') {
+        // A plain u64 is a number, but u8 exists only as a buffer.
+        if tokenMark(source, tokens, index) != '[' { return Reader(index, used, '[') }
+        if tokenMark(source, tokens, index + 1) != ']' { return Reader(index + 1, used, ']') }
+        if kind == 1 { kind = 8 }
+        index = index + 2
+    }
+    if wrapped {
+        if tokenMark(source, tokens, index) != '>' { return Reader(index, used, '>') }
+        if kind > 7 { return Reader(first, used, 10) }
+        word = word | 256
+        index = index + 1
+    }
+    out[used] = word | kind
+    return Reader(index, used + 1, 0)
+}
+
+// A missing arrow and an explicit void mean the same.
+fn readOutput(source: u8[], tokens: u64[], start: u64, mut out: u64[], used: u64) -> Reader {
+    next = start
+    if tokenIs(source, tokens, start, "->") {
+        if !tokenIs(source, tokens, start + 1, "void") {
+            return readType(source, tokens, start + 1, 0, mut out, used)
+        }
+        next = start + 2
+    }
+    out[used] = 20
+    return Reader(next, used + 1, 0)
+}
+
+// Only parameter types can start a callback. Its inputs and its output
+// follow the callback's own word. They go through the ordinary type parser,
+// which cannot open another callback signature.
+fn readParameter(source: u8[], tokens: u64[], start: u64, mut out: u64[], used: u64) -> Reader {
+    index = start
+    kind = 21
+    // "scoped" by itself is an ordinary record name.
+    if tokenIs(source, tokens, index, "scoped") && tokenIs(source, tokens, index + 1, "fn") {
+        kind = 22
+        index = index + 1
+    }
+    if !tokenIs(source, tokens, index, "fn") {
+        return readType(source, tokens, index, 0, mut out, used)
+    }
+    index = index + 1
+    if tokenMark(source, tokens, index) != '(' { return Reader(index, used, '(') }
+    index = index + 1
+    end = used + 1
+    count = 0
+    more = true
+    while more && tokenMark(source, tokens, index) != ')' {
+        marks = 0
+        if tokenIs(source, tokens, index, "mut") {
+            marks = 1024
+            index = index + 1
+        }
+        input = readType(source, tokens, index, marks, mut out, end)
+        if input.problem != 0 { return input }
+        end = input.used
+        index = input.next
+        count = count + 1
+        more = tokenMark(source, tokens, index) == ','
+        if more { index = index + 1 }
+        else if tokenMark(source, tokens, index) != ')' { return Reader(index, used, ')') }
+    }
+    out[used] = kind | (count << 32)
+    return readOutput(source, tokens, index + 1, mut out, end)
 }

@@ -10,7 +10,7 @@ impl Project {
     pub fn sources(&self) -> impl Iterator<Item = (PathBuf, &str, &str)> {
         self.modules
             .iter()
-            .filter_map(|m| Some((m.file.clone()?, m.path.as_str(), m.source.as_str())))
+            .filter_map(|m| Some((m.file.clone()?, m.path.as_str(), &*m.source)))
     }
 
     // Its first offset in the import graph and its length.

@@ -3,7 +3,7 @@ use super::*;
 impl Ctx<'_> {
     // A freshly produced left side has no other users. Keep its input
     // references alive through the right side, including any early ? exit.
-    pub(super) fn concat_text(&mut self, x: Val, right: &Expr) -> Res<(Ty, Val)> {
+    pub(super) fn concat_text(&mut self, x: Val, right: Expr) -> Res<(Ty, Val)> {
         if let Some(Call(Some(r), symbol, args)) = self.code.last() {
             if x == Reg(*r)
                 && self.temps.last() == Some(&x)
@@ -23,7 +23,7 @@ impl Ctx<'_> {
         Ok(self.new_text("vx_concat", vec![x, y]))
     }
 
-    pub(super) fn sort_list(&mut self, p: Pos, id: &str, args: &[(bool, Expr)]) -> Res<()> {
+    pub(super) fn sort_list(&mut self, p: Pos, id: &str, args: Args) -> Res<()> {
         if args.len() != 1 {
             return err(p, "arity", "use sort(mut items)");
         }
@@ -47,12 +47,17 @@ impl Ctx<'_> {
         Ok(())
     }
 
-    pub(super) fn join_text(&mut self, p: Pos, args: &[(bool, Expr)]) -> Res<(Ty, Val)> {
-        let [(false, Expr(pos, E::Var(id))), (false, sep)] = args else {
-            return err(p, "arity", "use joinText(strings, separator)");
+    pub(super) fn join_text(&mut self, p: Pos, args: Args) -> Res<(Ty, Val)> {
+        let usage = || err(p, "arity", "use joinText(strings, separator)");
+        let Some([(false, strings), (false, sep)]) = args.exact() else {
+            return usage();
         };
-        let Binding::Vector(Ty::StringVector, ptr, _) = self.lookup(*pos, id)? else {
-            return err(*pos, "type_mismatch", "joinText expects a stringVector");
+        let E::Var(id) = strings.node() else {
+            return usage();
+        };
+        let pos = strings.pos();
+        let Binding::Vector(Ty::StringVector, ptr, _) = self.lookup(pos, id)? else {
+            return err(pos, "type_mismatch", "joinText expects a stringVector");
         };
         let sep = self.value(sep, Ty::Str)?;
         Ok(self.new_text("vx_strings_join", vec![ptr, sep]))
@@ -60,8 +65,8 @@ impl Ctx<'_> {
 
     // Capacity and length form a checked extent. A full literal machine word
     // can go straight into an unaligned ARM64 store after a single growth test.
-    pub(super) fn append_bytes(&mut self, ptr: Val, item: &Expr, value: Val) {
-        if let E::Str(s) = &item.1 {
+    pub(super) fn append_bytes(&mut self, ptr: Val, item: Expr, value: Val) {
+        if let E::Str(s) = item.node() {
             if matches!(s.len(), 0 | 1 | 8..=16)
                 && matches!(self.code.last(), Some(Literal(r, _)) if Reg(*r) == value)
             {

@@ -7,7 +7,7 @@ build=$root/.build
 src=$root/packages/vela/src
 driver=$build/vela-linux
 mkdir -p "$build"
-for source in "$src"/*.rs "$src"/*/*.rs "$src"/inspect/*.txt "$root"/docs/primer.md "$src"/*.s "$src"/freestanding/*.s "$src"/vela.h "$src"/runtime/*.vel "$root"/packages/vela-http/pure/*.vel "$root"/packages/vela-*/src/*.vel "$0"; do
+for source in "$src"/*.rs "$src"/*/*.rs "$src"/parse/lexer/*.rs "$src"/inspect/*.txt "$root"/docs/primer.md "$src"/*.s "$src"/freestanding/*.s "$src"/vela.h "$src"/runtime/*.vel "$root"/packages/vela-http/pure/*.vel "$root"/packages/vela-*/src/*.vel "$0"; do
     if [ ! -x "$driver" ] || [ "$source" -nt "$driver" ]; then
         stage=$(mktemp -d "$build/linux.XXXXXXXX")
         trap 'rm -rf "$stage"' EXIT

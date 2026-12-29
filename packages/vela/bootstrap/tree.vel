@@ -1,0 +1,72 @@
+// Write the flat syntax tree defined in src/tree.rs. A node is five words:
+// tag, source position, a, b and next sibling. The tag has the kind in its
+// low byte, an operator in the next two, a mut marker in bit 24 and a list
+// length in its high half. tree.rs lists what each kind keeps in a and b.
+fn kindNum() -> u64 { return 1 }
+fn kindFloat() -> u64 { return 2 }
+fn kindBool() -> u64 { return 3 }
+fn kindStr() -> u64 { return 4 }
+fn kindVar() -> u64 { return 5 }
+fn kindArray() -> u64 { return 6 }
+fn kindClosure() -> u64 { return 7 }
+fn kindIndex() -> u64 { return 8 }
+fn kindLen() -> u64 { return 9 }
+fn kindField() -> u64 { return 10 }
+fn kindCall() -> u64 { return 11 }
+fn kindUnary() -> u64 { return 12 }
+fn kindBinary() -> u64 { return 13 }
+fn kindBinding() -> u64 { return 14 }
+fn kindCase() -> u64 { return 15 }
+
+fn kindAssign() -> u64 { return 32 }
+fn kindMove() -> u64 { return 33 }
+fn kindSetIndex() -> u64 { return 34 }
+fn kindSetField() -> u64 { return 35 }
+fn kindEval() -> u64 { return 36 }
+fn kindReturn() -> u64 { return 37 }
+fn kindReturnMove() -> u64 { return 38 }
+fn kindIf() -> u64 { return 39 }
+fn kindWhile() -> u64 { return 40 }
+fn kindRange() -> u64 { return 41 }
+fn kindEach() -> u64 { return 42 }
+fn kindMatch() -> u64 { return 43 }
+fn kindConstant() -> u64 { return 44 }
+fn kindBlock() -> u64 { return 48 }
+fn kindFieldName() -> u64 { return 49 }
+fn kindSourceName() -> u64 { return 50 }
+fn kindArm() -> u64 { return 51 }
+fn kindCaseName() -> u64 { return 52 }
+
+fn mutMarker() -> u64 { return 1 << 24 }
+
+// Refer to source[start..start + size]. Bit 63 selects the decoded text.
+fn textSpan(start: u64, size: u64) -> u64 {
+    return start | (size << 32)
+}
+
+// Append one node at the index in state[1]. The memory after the last node
+// has no defined contents, so write all five words.
+fn addNode(mut nodes: u64[], mut state: u64[], tag: u64, pos: u64, a: u64, b: u64) -> u64 {
+    node = state[1]
+    at = node * 5
+    nodes[at] = tag
+    nodes[at + 1] = pos
+    nodes[at + 2] = a
+    nodes[at + 3] = b
+    nodes[at + 4] = 0
+    state[1] = node + 1
+    return node
+}
+
+fn chainNode(mut nodes: u64[], before: u64, after: u64) {
+    nodes[before * 5 + 4] = after
+}
+
+// Turn an expression into the statement or name that replaces it. Its own
+// name stays in a, and no unreachable node is left behind.
+fn retagNode(mut nodes: u64[], node: u64, tag: u64, pos: u64, b: u64) -> u64 {
+    nodes[node * 5] = tag
+    nodes[node * 5 + 1] = pos
+    nodes[node * 5 + 3] = b
+    return node
+}

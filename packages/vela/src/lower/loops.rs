@@ -8,7 +8,7 @@ impl Ctx<'_> {
         start: Val,
         stop: Val,
         element: Option<(Ty, Val, bool)>,
-        body: &[Stmt],
+        body: Block<'_>,
     ) -> Res<()> {
         if self.vars.contains_key(name) {
             return err(
@@ -257,7 +257,7 @@ impl Ctx<'_> {
         }
         Ok(())
     }
-    pub(super) fn branch_false(&mut self, e: &Expr, target: Label) -> Res<()> {
+    pub(super) fn branch_false(&mut self, e: Expr<'_>, target: Label) -> Res<()> {
         let fresh = self.regs;
         let cond = self.value(e, Ty::Bool)?;
         self.finish(0);

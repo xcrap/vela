@@ -6,12 +6,12 @@ impl Ctx<'_> {
         p: Pos,
         name: &str,
         f: &str,
-        args: &[(bool, Expr)],
+        args: Args,
     ) -> Res<()> {
         if self.vars.contains_key(name) {
             return err(p, "buffer_rebind", "use a fresh name for a row table");
         }
-        let [(false, count)] = args else {
+        let Some([(false, count)]) = args.exact() else {
             return err(p, "arity", format!("{f} expects a row count"));
         };
         let ty = if f == "vectors" {
@@ -34,7 +34,7 @@ impl Ctx<'_> {
         &mut self,
         p: Pos,
         name: &str,
-        index: &Expr,
+        index: Expr,
         mutable: bool,
     ) -> Res<(Ty, Val)> {
         let Binding::Rows(ty, ptr, write) = self.lookup(p, name)? else {
@@ -49,7 +49,7 @@ impl Ctx<'_> {
         }
         let i = self.value(index, Ty::U64)?;
         let len = self.vector_slot(ptr, 0);
-        self.guard(index.0, Ge, i, len, "row index out of bounds")?;
+        self.guard(index.pos(), Ge, i, len, "row index out of bounds")?;
         // vx_rows_new bounds the complete allocation, including its length word.
         let offset = self.binary(Mul, i, Imm(24));
         let offset = self.binary(Add, offset, Imm(8));
@@ -64,21 +64,28 @@ impl Ctx<'_> {
         ))
     }
 
-    pub(super) fn swap_row(&mut self, p: Pos, args: &[(bool, Expr)]) -> Res<()> {
-        let [(true, Expr(pos, E::Index(name, i))), (true, Expr(at, E::Var(other)))] = args else {
-            return err(
+    pub(super) fn swap_row(&mut self, p: Pos, args: Args) -> Res<()> {
+        let usage = || {
+            err(
                 p,
                 "borrow_mode",
                 "use swapRow(mut rows[index], mut vectorName)",
-            );
+            )
         };
-        let (ty, row) = self.row(*pos, name, i, true)?;
-        let Binding::Vector(kind, ptr, write) = self.lookup(*at, other)? else {
-            return err(*at, "type_mismatch", format!("expected {ty}"));
+        let Some([(true, left), (true, right)]) = args.exact() else {
+            return usage();
         };
-        expect(*at, ty, kind)?;
+        let (E::Index(name, i), E::Var(other)) = (left.node(), right.node()) else {
+            return usage();
+        };
+        let (ty, row) = self.row(left.pos(), name, i, true)?;
+        let at = right.pos();
+        let Binding::Vector(kind, ptr, write) = self.lookup(at, other)? else {
+            return err(at, "type_mismatch", format!("expected {ty}"));
+        };
+        expect(at, ty, kind)?;
         if !write {
-            return err(*at, "read_only", "vector mutation requires mut");
+            return err(at, "read_only", "vector mutation requires mut");
         }
         self.code
             .push(Call(None, "vx_rows_swap".into(), vec![row, ptr]));

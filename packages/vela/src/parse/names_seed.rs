@@ -34,6 +34,14 @@ impl Parser<'_> {
         Ok(Enum { pos, name, cases })
     }
 
+    // The first byte of a later token, plus 256 when it starts a line.
+    // Zero is the end of the file.
+    fn lead(&self, distance: usize) -> usize {
+        let index = (self.index + distance).min(self.tokens.len() - 1);
+        let token = self.tokens.at(index);
+        token.text.as_bytes().first().map_or(0, |&b| usize::from(b) | usize::from(token.new_line) << 8)
+    }
+
     // match stays an ordinary name. A word or literal after it on the same
     // line was never valid before, nor was a block after a call's arguments.
     pub(in crate::parse) fn starts_match(&self) -> bool {
@@ -57,26 +65,30 @@ impl Parser<'_> {
         u8::try_from(first).is_ok_and(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'"' | b'\''))
     }
 
-    pub(in crate::parse) fn arms(&mut self, depth: usize) -> Res<Vec<Arm>> {
+    pub(in crate::parse) fn arms(&mut self, depth: usize) -> Res<List> {
         self.need("{")?;
-        let mut arms = Vec::new();
+        let mut arms = List::default();
         while !self.take("}") {
             if self.peek().text.is_empty() {
                 return self.expected("'}'");
             }
             let pos = self.peek().pos;
-            let mut cases = Vec::new();
+            let mut cases = List::default();
             let rest = self.take("else");
             let mut more = !rest;
             while more {
-                cases.push((self.peek().pos, self.name()?));
+                let at = self.peek().pos;
+                let name = self.label()?;
+                let case = self.node(kind::CASE_NAME, at, name, 0);
+                cases.push(&mut self.tree, case);
                 if self.peek().text == "." {
                     return self.qualified_arm();
                 }
                 more = self.take(",");
             }
             let body = self.block(depth)?;
-            arms.push(Arm { pos, cases, body });
+            let arm = self.tree.push(kind::ARM, 0, cases.len, pos, cases.first.into(), body.into());
+            arms.push(&mut self.tree, arm);
             if !self.at_end_of_stmt() {
                 return self.expected(ARM_END);
             }

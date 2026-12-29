@@ -23,10 +23,10 @@ impl Ctx<'_> {
         &mut self,
         p: Pos,
         name: &str,
-        args: &[(bool, Expr)],
+        args: Args,
     ) -> Res<Option<(Ty, Val)>> {
         if matches!(name, "sqrt" | "popcount") {
-            let [(false, arg)] = args else {
+            let Some([(false, arg)]) = args.exact() else {
                 return err(p, "arity", format!("{name} expects one argument"));
             };
             let ty = if name == "sqrt" { Ty::F64 } else { Ty::U64 };
@@ -40,7 +40,7 @@ impl Ctx<'_> {
             return Ok(Some((ty, Reg(r))));
         }
         if matches!(name, "floatBits" | "fromBits") {
-            let [(false, arg)] = args else {
+            let Some([(false, arg)]) = args.exact() else {
                 return err(p, "arity", format!("{name} expects one argument"));
             };
             let (src, dst) = if name == "floatBits" {
@@ -57,11 +57,11 @@ impl Ctx<'_> {
             return Ok(result);
         }
         if name == "print" {
-            let [(false, arg)] = args else {
+            let Some([(false, arg)]) = args.exact() else {
                 return err(p, "arity", "print takes one argument");
             };
-            match &arg.1 {
-                E::Str(s) => self.code.push(Text(s.clone())),
+            match arg.node() {
+                E::Str(s) => self.code.push(Text(s.into())),
                 _ => {
                     let (t, v) = self.expr(arg)?;
                     match t {
@@ -84,13 +84,13 @@ impl Ctx<'_> {
             return Ok(None);
         }
         if name == "text" {
-            let [(false, arg)] = args else {
+            let Some([(false, arg)]) = args.exact() else {
                 return err(p, "arity", "text takes a number");
             };
             return self.number_text(arg, None).map(Some);
         }
         if name == "contains" {
-            let [(false, a), (false, b)] = args else {
+            let Some([(false, a), (false, b)]) = args.exact() else {
                 return err(p, "arity", "contains takes two strings");
             };
             let haystack = self.value(a, Ty::Str)?;
@@ -114,8 +114,8 @@ impl Ctx<'_> {
             let start = self.regs;
             self.regs += rec.fields.len();
             for (i, ((marker, arg), field)) in args.iter().zip(rec.fields).enumerate() {
-                if *marker {
-                    return err(arg.0, "borrow_mode", "struct fields take values");
+                if marker {
+                    return err(arg.pos(), "borrow_mode", "struct fields take values");
                 }
                 let fresh = self.regs;
                 let value = self.value(arg, field.ty.clone())?;
@@ -131,35 +131,39 @@ impl Ctx<'_> {
             return err(p, "entry", "main cannot be called directly");
         }
         let indirect = self.callback_signature(name, p);
-        let Some(f) = indirect
-            .as_ref()
-            .map(|(_, f, _)| f)
-            .or_else(|| self.sigs.get(name).copied())
-        else {
-            return err(
-                p,
-                "unknown_function",
-                format!("undefined function '{name}'"),
-            );
+        let direct = match indirect {
+            Some(_) => None,
+            None => self.sigs.get(name).copied(),
         };
-        if verdict(1, f.params.len() as u64, args.len() as u64) == 1 {
+        let (params, ret) = match (&indirect, direct) {
+            (Some((_, params, ret, _)), _) => (params, ret),
+            (None, Some(f)) => (&f.params, &f.ret),
+            (None, None) => {
+                return err(
+                    p,
+                    "unknown_function",
+                    format!("undefined function '{name}'"),
+                )
+            }
+        };
+        if verdict(1, params.len() as u64, args.len() as u64) == 1 {
             return err(
                 p,
                 "arity",
                 format!(
                     "'{name}' expects {} arguments, got {}",
-                    f.params.len(),
+                    params.len(),
                     args.len()
                 ),
             );
         }
         let mut words = Vec::with_capacity(args.len());
         let mut loans = HashMap::new();
-        for (param, (mutable, e)) in f.params.iter().zip(args) {
-            let mode = verdict(2, param.mutable.into(), (*mutable).into());
+        for (param, (mutable, e)) in params.iter().zip(args.iter()) {
+            let mode = verdict(2, param.mutable.into(), mutable.into());
             if mode != 0 {
                 return err(
-                    e.0,
+                    e.pos(),
                     "borrow_mode",
                     format!(
                         "{} mut for parameter '{}'",
@@ -173,90 +177,91 @@ impl Ctx<'_> {
             } else if let Ty::Scoped(inputs, output) = &param.ty {
                 words.extend(self.scoped_ref(e, inputs, output)?);
             } else if param.ty.collection() {
-                if param.ty == Ty::Bytes && self.blob_loan(e, *mutable, &mut words)? {
+                if param.ty == Ty::Bytes && self.blob_loan(e, mutable, &mut words)? {
                     continue;
                 }
                 let rows = matches!(param.ty, Ty::Vector | Ty::ByteVector);
-                let shape = match &e.1 {
+                let node = e.node();
+                let shape = match node {
                     E::Var(_) => 0,
                     E::Index(..) if rows => 1,
                     E::Index(..) => 2,
                     _ => 3,
                 };
-                let (E::Var(var) | E::Index(var, _)) = &e.1 else {
+                let (E::Var(var) | E::Index(var, _)) = node else {
                     return err(
-                        e.0,
+                        e.pos(),
                         "buffer_argument",
                         format!("expected a named {} argument", param.ty),
                     );
                 };
                 if verdict(3, shape, 0) == 4 {
                     return err(
-                        e.0,
+                        e.pos(),
                         "buffer_argument",
                         format!("expected a named {} argument", param.ty),
                     );
                 }
                 // A mutable row loan reserves its entire table for this call.
-                let prior = loans.insert(var, *mutable).map_or(0, |m| 1 + u64::from(m));
-                if verdict(4, prior, (*mutable).into()) == 5 {
+                let prior = loans.insert(var, mutable).map_or(0, |m| 1 + u64::from(m));
+                if verdict(4, prior, mutable.into()) == 5 {
                     return err(
-                        e.0,
+                        e.pos(),
                         "borrow_conflict",
                         format!("'{var}' needs exclusive access for this call"),
                     );
                 }
-                if let E::Index(_, index) = &e.1 {
-                    let (ty, row) = self.row(e.0, var, index, *mutable)?;
-                    expect(e.0, param.ty.clone(), ty)?;
+                if let E::Index(_, index) = node {
+                    let (ty, row) = self.row(e.pos(), var, index, mutable)?;
+                    expect(e.pos(), param.ty.clone(), ty)?;
                     words.push(row);
                     continue;
                 }
-                match self.lookup(e.0, var)? {
+                match self.lookup(e.pos(), var)? {
                     Binding::Reactor(ptr, write) if param.ty == Ty::Reactor => {
-                        if *mutable && !write {
-                            return err(e.0, "read_only", "reactor mutation requires mut");
+                        if mutable && !write {
+                            return err(e.pos(), "read_only", "reactor mutation requires mut");
                         }
                         words.push(ptr);
                     }
                     Binding::Socket(ptr, write) if param.ty == Ty::Socket => {
-                        if *mutable && !write {
-                            return err(e.0, "read_only", "socket mutation requires mut");
+                        if mutable && !write {
+                            return err(e.pos(), "read_only", "socket mutation requires mut");
                         }
                         words.push(ptr);
                     }
                     Binding::WordMap(ptr, write) if param.ty == Ty::WordMap => {
-                        if *mutable && !write {
-                            return err(e.0, "read_only", "word map mutation requires mut");
+                        if mutable && !write {
+                            return err(e.pos(), "read_only", "word map mutation requires mut");
                         }
                         words.push(ptr);
                     }
                     Binding::Dict(ptr, write) if param.ty == Ty::Dict => {
-                        if *mutable && !write {
-                            return err(e.0, "read_only", "dictionary mutation requires mut");
+                        if mutable && !write {
+                            return err(e.pos(), "read_only", "dictionary mutation requires mut");
                         }
                         words.push(ptr);
                     }
                     Binding::Rows(ty, ptr, write) => {
-                        expect(e.0, param.ty.clone(), ty)?;
-                        if *mutable && !write {
-                            return err(e.0, "read_only", "row mutation requires mut");
+                        expect(e.pos(), param.ty.clone(), ty)?;
+                        if mutable && !write {
+                            return err(e.pos(), "read_only", "row mutation requires mut");
                         }
                         words.push(ptr);
                     }
                     Binding::Vector(ty, ptr, write) => {
-                        expect(e.0, param.ty.clone(), ty)?;
-                        if *mutable && !write {
-                            return err(e.0, "read_only", "vector mutation requires mut");
+                        expect(e.pos(), param.ty.clone(), ty)?;
+                        if mutable && !write {
+                            return err(e.pos(), "read_only", "vector mutation requires mut");
                         }
                         words.push(ptr);
                     }
                     Binding::Buffer(ty, ..) => {
-                        expect(e.0, param.ty.clone(), ty)?;
-                        let (base, len) = self.buffer(e.0, var, *mutable)?;
+                        expect(e.pos(), param.ty.clone(), ty)?;
+                        let (base, len) = self.buffer(e.pos(), var, mutable)?;
                         words.extend([base, len]);
                     }
-                    _ => return err(e.0, "not_buffer", format!("expected {}", param.ty)),
+                    _ => return err(e.pos(), "not_buffer", format!("expected {}", param.ty)),
                 }
             } else {
                 let v = self.value(e, param.ty.clone())?;
@@ -265,28 +270,29 @@ impl Ctx<'_> {
         }
         // A trusted adapter follows the same word and ownership rules as
         // a Vela callee, including both independently owned Result strings.
-        if indirect.is_none() && !f.external && self.recovery.is_none() {
+        if let Some(f) = direct.filter(|f| !f.external && self.recovery.is_none()) {
             if let Some(v) = self.inline_leaf(f, &words)? {
-                return Ok(Some((f.ret.clone(), v)));
+                return Ok(Some((ret.clone(), v)));
             }
         }
-        let shape = layout::of(&f.ret, self.records);
+        let shape = layout::of(ret, self.records);
         let n = shape.words;
         let start = self.regs;
         self.regs += n;
-        if let Some((target, _, environment)) = &indirect {
+        if let Some((target, _, _, environment)) = &indirect {
             words.extend(*environment);
             self.code
                 .push(Indirect((start..start + n).collect(), *target, words));
         } else {
-            let symbol = if f.external && name.starts_with("http.linuxsys.") {
+            let external = direct.is_some_and(|f| f.external);
+            let symbol = if external && name.starts_with("http.linuxsys.") {
                 format!("vx_host_{}", name.rsplit('.').next().unwrap())
-            } else if f.external {
+            } else if external {
                 format!("vx_ext_{}", name.rsplit('.').next().unwrap())
             } else {
                 crate::runtime::symbol(name)
             };
-            if let (Some(notes), false) = (&mut self.notes, f.external) {
+            if let (Some(notes), false) = (&mut self.notes, external) {
                 notes.call(p, &symbol);
             }
             if n > 1 {
@@ -302,6 +308,6 @@ impl Ctx<'_> {
                 self.temps.push(Reg(start + i))
             }
         }
-        Ok((n != 0).then(|| (f.ret.clone(), Reg(start))))
+        Ok((n != 0).then(|| (ret.clone(), Reg(start))))
     }
 }

@@ -2,26 +2,19 @@
 // number converted from outside passes a check, so the last arm of a
 // complete match needs no test of its own.
 use super::*;
-use std::cell::OnceCell;
 
 impl Ctx<'_> {
-    pub(super) fn convert_enum(&mut self, p: Pos, name: &str, args: &[(bool, Expr)]) -> Res<(Ty, Val)> {
-        let [(false, arg)] = args else {
+    pub(super) fn convert_enum(&mut self, p: Pos, name: &str, args: Args<'_>) -> Res<(Ty, Val)> {
+        let Some([(false, arg)]) = args.exact() else {
             return err(p, "arity", format!("{name} takes one number"));
         };
         let value = self.value(arg, Ty::U64)?;
         let count = self.names.enums[name].cases.len() as u64;
-        self.guard(arg.0, Ge, value, Imm(count), "number is not a case of this enum")?;
+        self.guard(arg.pos(), Ge, value, Imm(count), "number is not a case of this enum")?;
         Ok((Ty::Enum(name.into()), value))
     }
 
-    pub(super) fn match_enum(
-        &mut self,
-        p: Pos,
-        subject: &Expr,
-        arms: &[Arm],
-        matched: &OnceCell<String>,
-    ) -> Res<bool> {
+    pub(super) fn match_enum(&mut self, p: Pos, subject: Expr, arms: Arms<'_>) -> Res<bool> {
         let (ty, value) = self.expr(subject)?;
         self.finish(0);
         let Ty::Enum(name) = ty else {
@@ -31,24 +24,24 @@ impl Ctx<'_> {
                 Ty::Result | Ty::Checked(_) => ". Propagate the Result with ? or match its value field",
                 _ => "",
             };
-            return err(subject.0, "match_type", format!("match needs an enum, found {ty}{hint}"));
+            return err(subject.pos(), "match_type", format!("match needs an enum, found {ty}{hint}"));
         };
         let numbers = self.coverage(p, &name, arms)?;
-        matched.get_or_init(|| name);
+        arms.note_enum(&name);
         self.arms(value, arms, &numbers)
     }
 
     // The numbers of each arm, in source order. An else arm has none.
-    fn coverage(&self, p: Pos, name: &str, arms: &[Arm]) -> Res<Vec<Vec<u64>>> {
+    fn coverage(&self, p: Pos, name: &str, arms: Arms<'_>) -> Res<Vec<Vec<u64>>> {
         let cases = &self.names.enums[name].cases;
         let mut covered = vec![false; cases.len()];
         let mut numbers = Vec::with_capacity(arms.len());
-        for arm in arms {
-            let mut own = Vec::with_capacity(arm.cases.len());
-            for (pos, case) in &arm.cases {
-                let n = self.names.case(*pos, name, case)?;
+        for arm in arms.iter() {
+            let mut own = Vec::new();
+            for (pos, case) in arm.cases() {
+                let n = self.names.case(pos, name, case)?;
                 if std::mem::replace(&mut covered[n as usize], true) {
-                    return err(*pos, "duplicate_case", format!("duplicate case '{case}'"));
+                    return err(pos, "duplicate_case", format!("duplicate case '{case}'"));
                 }
                 own.push(n);
             }
@@ -58,10 +51,10 @@ impl Ctx<'_> {
             .filter(|(_, covered)| !**covered)
             .map(|((_, case), _)| case.as_str())
             .collect();
-        match arms.last() {
-            Some(last) if last.cases.is_empty() => {
+        match arms.iter().last() {
+            Some(last) if last.is_else() => {
                 if missing.is_empty() {
-                    return err(last.pos, "unreachable", "else never runs because every case has an arm");
+                    return err(last.pos(), "unreachable", "else never runs because every case has an arm");
                 }
             }
             _ if missing.is_empty() => {}
@@ -75,10 +68,10 @@ impl Ctx<'_> {
 
     // The same branches and reductions as an else-if chain that compares the
     // numbers, so naming the cases costs nothing. Keep in step with S::If.
-    fn arms(&mut self, value: Val, arms: &[Arm], numbers: &[Vec<u64>]) -> Res<bool> {
+    fn arms(&mut self, value: Val, arms: Arms<'_>, numbers: &[Vec<u64>]) -> Res<bool> {
         let (arm, rest) = arms.split_first().expect("a complete match has an arm");
-        if rest.is_empty() {
-            return self.block(&arm.body);
+        if rest.len() == 0 {
+            return self.block(arm.body());
         }
         let alt = self.label();
         let end = self.label();
@@ -95,8 +88,8 @@ impl Ctx<'_> {
         }
         let branch = self.code.len() - 1;
         let limit = self.regs;
-        let a = self.block(&arm.body)?;
-        let bare = matches!(rest, [only] if only.body.is_empty());
+        let a = self.block(arm.body())?;
+        let bare = matches!(rest.split_first(), Some((only, last)) if last.len() == 0 && only.body().is_empty());
         if !a && !bare {
             self.code.push(Jump(end))
         }

@@ -27,9 +27,9 @@ fn verdict(facts: &[u8]) -> usize {
 impl Ctx<'_> {
     // An immutable binary snapshot can lend its bytes throughout a call.
     // The local or field owns the reference. No mutation can invalidate it.
-    pub(super) fn blob_loan(&mut self, e: &Expr, write: bool, words: &mut Vec<Val>) -> Res<bool> {
-        let base = match &e.1 {
-            E::Var(name) => match self.lookup(e.0, name)? {
+    pub(super) fn blob_loan(&mut self, e: Expr, write: bool, words: &mut Vec<Val>) -> Res<bool> {
+        let base = match e.node() {
+            E::Var(name) => match self.lookup(e.pos(), name)? {
                 Binding::Scalar(Ty::Blob, r, _) => Reg(r),
                 _ => return Ok(false),
             },
@@ -41,7 +41,7 @@ impl Ctx<'_> {
             _ => return Ok(false),
         };
         if write {
-            return err(e.0, "read_only", "a Blob is immutable, use thaw to make a writable copy");
+            return err(e.pos(), "read_only", "a Blob is immutable, use thaw to make a writable copy");
         }
         let len = self.reg();
         self.code.push(Length(len, base));
@@ -62,19 +62,19 @@ impl Ctx<'_> {
                 .is_some_and(|f| matches!(f.ret, Ty::Bytes | Ty::Words))
     }
 
-    fn new_buffer(&mut self, p: Pos, name: &str, args: &[(bool, Expr)]) -> Res<(Ty, Val, Val)> {
+    fn new_buffer(&mut self, p: Pos, name: &str, args: Args) -> Res<(Ty, Val, Val)> {
         if matches!(name, "heap" | "array") {
             let (ty, stride) = if name == "array" {
                 (Ty::Words, 8)
             } else {
                 (Ty::Bytes, 1)
             };
-            let [(false, length)] = args else {
+            let Some([(false, length)]) = args.exact() else {
                 return err(p, "arity", format!("{name} requires an element count"));
             };
             let n = self.value(length, Ty::U64)?;
             self.guard(
-                length.0,
+                length.pos(),
                 Gt,
                 n,
                 Imm(isize::MAX as u64 / stride),
@@ -112,14 +112,14 @@ impl Ctx<'_> {
         &mut self,
         p: Pos,
         dst: &str,
-        e: &Expr,
+        e: Expr,
         name: &str,
-        args: &[(bool, Expr)],
+        args: Args,
     ) -> Res<()> {
         if verdict(&[b'B', u8::from(self.vars.contains_key(dst))]) == 1 {
             return err(p, "buffer_rebind", "use a fresh name for a new buffer");
         }
-        let (ty, base, len) = self.new_buffer(e.0, name, args)?;
+        let (ty, base, len) = self.new_buffer(e.pos(), name, args)?;
         if matches!(name, "heap" | "array") {
             self.note_allocation(p, dst, "buffer", base, len);
         }
@@ -133,7 +133,7 @@ impl Ctx<'_> {
     pub(super) fn return_buffer(
         &mut self,
         p: Pos,
-        e: Option<&Expr>,
+        e: Option<Expr>,
         moved: Option<&str>,
     ) -> Res<()> {
         let (ty, base, len) = if let Some(name) = moved {
@@ -164,9 +164,9 @@ impl Ctx<'_> {
             }
             (ty, base, len)
         } else {
-            let fresh = match e {
-                Some(Expr(pos, E::Call(name, args))) if self.produces_buffer(name) => {
-                    Some((*pos, name, args))
+            let fresh = match e.map(|e| (e.pos(), e.node())) {
+                Some((pos, E::Call(name, args))) if self.produces_buffer(name) => {
+                    Some((pos, name, args))
                 }
                 _ => None,
             };

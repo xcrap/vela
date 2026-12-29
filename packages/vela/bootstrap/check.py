@@ -1,4 +1,5 @@
 """Cross-check the Vela scanner and parser against the seed and verify stage 1."""
+from concurrent.futures import ThreadPoolExecutor
 import ctypes as c
 from itertools import product
 from pathlib import Path
@@ -18,6 +19,7 @@ import flow_cases
 import typecheck_cases
 import data_cases
 import expressions
+import exprtypes_cases
 import frame_cases
 import inline_cases
 import integer_cases
@@ -26,14 +28,20 @@ import position_cases
 import layout_cases
 import immediate_cases
 import namecheck_cases
+import literal_cases
+import names_cases
 import number_cases
 import ownership_cases
+import project_cases
 import text_cases
 import register_cases
+import scale_cases
 import schedule_cases
 import recovery_cases
 import span_cases
+import syntax_cases
 import quote_cases
+import walk_cases
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -107,7 +115,15 @@ def verify(seed, rebuilt=None, linked=None):
                 raise ValueError(f"scanner disagreement at length {n} on {data[:48]!r}")
         print(f"Scanner passed {count:,} comparisons")
         span_cases.check(folder / "generated.dylib")
-        expressions.check(folder, objects)
+        literal_cases.check(folder, seed)
+        syntax_cases.check(folder, front / "syntax.s")
+        # These are the slowest. One waits for thousands of compiler runs
+        # while the others compare trees in this process.
+        with ThreadPoolExecutor(1) as pool:
+            typed = pool.submit(exprtypes_cases.check, folder, objects, seed)
+            expressions.check(folder, objects)
+            names_cases.check(folder, objects)
+            typed.result()
         affine_cases.check(folder, objects)
         data_cases.check(folder, front / "data.s")
         frame_cases.check(folder, front / "frames.o", seed, rebuilt)
@@ -119,6 +135,8 @@ def verify(seed, rebuilt=None, linked=None):
         quote_cases.check(folder, folder / "front/quote.s", seed, rebuilt)
         register_cases.check(folder, folder / "front/registers.o")
         schedule_cases.check(folder, folder / "front/schedule.o")
+        project_cases.check(folder, seed, rebuilt)
+        scale_cases.check(folder, *filter(None, (seed, rebuilt)))
         if not rebuilt:
             count = ownership_cases.plans(folder)
             print(f"Ownership matched {count:,} plans and four rejected inputs")
@@ -135,6 +153,7 @@ def verify(seed, rebuilt=None, linked=None):
         typecheck_cases.check(folder, seed, rebuilt)
         recovery_cases.check(folder, seed, rebuilt)
         text_cases.check(folder, seed, rebuilt)
+        walk_cases.check(folder, seed, rebuilt)
         for source in modules.SOURCES:
             expected = (folder / "front" / (source.stem + ".s")).read_bytes()
             if expected != compile_asm(rebuilt, source, folder / "second.s"):

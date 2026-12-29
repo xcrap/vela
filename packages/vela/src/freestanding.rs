@@ -59,15 +59,13 @@ pub fn add_memory(functions: &mut Vec<Function>, standalone: bool) -> Result<(),
     }
 
     let report = |e: ast::Error| format!("internal buffer helper [{}] {}", e.code, e.message);
-    let source = crate::parse::unit(
-        concat!(
-            include_str!("runtime/zero.vel"),
-            "\n",
-            include_str!("runtime/reductions.vel"),
-        ),
-        0,
-    )
-    .map_err(report)?;
+    let text = concat!(
+        include_str!("runtime/zero.vel"),
+        "\n",
+        include_str!("runtime/reductions.vel"),
+    );
+    let mut source = crate::parse::unit(&text.into(), 0).map_err(report)?;
+    source.seal();
     let mut helpers = Vec::new();
     for (name, (symbol, elements)) in needed {
         let Some(f) = source.funcs.iter().find(|f| f.name == name) else {

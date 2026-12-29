@@ -19,6 +19,8 @@ mod report;
 mod hostsys;
 mod managed;
 mod names;
+#[cfg(vela_bootstrap)]
+mod names_stage;
 #[cfg(not(target_os = "linux"))]
 mod runtime;
 #[cfg(target_os = "linux")]

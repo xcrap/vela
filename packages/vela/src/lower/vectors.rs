@@ -8,7 +8,7 @@ impl Ctx<'_> {
         p: Pos,
         name: &str,
         f: &str,
-        args: &[(bool, Expr)],
+        args: Args,
     ) -> Res<()> {
         if self.vars.contains_key(name) {
             return err(p, "buffer_rebind", "use a fresh name for a vector");
@@ -19,32 +19,34 @@ impl Ctx<'_> {
             _ => (Ty::ByteVector, 1),
         };
         let mut clone = None;
-        let capacity = match args {
-            [] => Imm(0),
-            [(false, Expr(_, E::Var(id)))]
-                if ty == Ty::StringVector
-                    && matches!(
-                        self.vars.get(id),
-                        Some(Binding::Vector(Ty::StringVector, ..))
-                    ) =>
-            {
-                let Binding::Vector(_, src, _) = self.lookup(p, id)? else {
-                    unreachable!()
-                };
-                clone = Some(src);
-                Imm(0)
-            }
-            [(false, count)] => {
-                let n = self.value(count, Ty::U64)?;
-                self.guard(
-                    count.0,
-                    Gt,
-                    n,
-                    Imm(isize::MAX as u64 / stride),
-                    "vector is too large",
-                )?;
-                n
-            }
+        let capacity = match (args.len(), args.first()) {
+            (0, _) => Imm(0),
+            (1, Some((false, count))) => match count.node() {
+                E::Var(id)
+                    if ty == Ty::StringVector
+                        && matches!(
+                            self.vars.get(id),
+                            Some(Binding::Vector(Ty::StringVector, ..))
+                        ) =>
+                {
+                    let Binding::Vector(_, src, _) = self.lookup(p, id)? else {
+                        unreachable!()
+                    };
+                    clone = Some(src);
+                    Imm(0)
+                }
+                _ => {
+                    let n = self.value(count, Ty::U64)?;
+                    self.guard(
+                        count.pos(),
+                        Gt,
+                        n,
+                        Imm(isize::MAX as u64 / stride),
+                        "vector is too large",
+                    )?;
+                    n
+                }
+            },
             _ => {
                 return err(
                     p,
@@ -107,9 +109,10 @@ impl Ctx<'_> {
         &mut self,
         p: Pos,
         name: &str,
-        args: &[(bool, Expr)],
+        args: Args,
     ) -> Res<Option<(Ty, Val)>> {
-        let Some((marker, Expr(pos, E::Var(id)))) = args.first() else {
+        let first = args.first().map(|(marker, e)| (marker, e.pos(), e.node()));
+        let Some((marker, pos, E::Var(id))) = first else {
             return err(p, "buffer_argument", format!("{name} needs a named vector"));
         };
         if name == "joinText" {
@@ -117,7 +120,7 @@ impl Ctx<'_> {
         }
         if !marker {
             return err(
-                *pos,
+                pos,
                 "borrow_mode",
                 format!("add mut before '{id}' for {name}"),
             );
@@ -126,15 +129,15 @@ impl Ctx<'_> {
             self.sort_list(p, id, args)?;
             return Ok(None);
         }
-        let Binding::Vector(ty, ptr, write) = self.lookup(*pos, id)? else {
-            return err(*pos, "type_mismatch", format!("{name} expects a vector"));
+        let Binding::Vector(ty, ptr, write) = self.lookup(pos, id)? else {
+            return err(pos, "type_mismatch", format!("{name} expects a vector"));
         };
         if !write {
-            return err(*pos, "read_only", "vector mutation requires mut");
+            return err(pos, "read_only", "vector mutation requires mut");
         }
         let stride = if ty == Ty::ByteVector { 1 } else { 8 };
-        match (name, args) {
-            ("clear", [_]) => {
+        match (name, args.len(), args.iter().nth(1)) {
+            ("clear", 1, _) => {
                 if ty == Ty::StringVector {
                     self.code
                         .push(Call(None, "vx_strings_clear".into(), vec![ptr]));
@@ -143,25 +146,25 @@ impl Ctx<'_> {
                 }
                 Ok(None)
             }
-            ("push", [_, (false, item)]) => {
+            ("push", 2, Some((false, item))) => {
                 let (kind, value) = self.expr(item)?;
                 if ty == Ty::ByteVector && kind == Ty::Str {
                     self.append_bytes(ptr, item, value);
                     return Ok(None);
                 }
                 if ty == Ty::StringVector {
-                    expect(item.0, Ty::Str, kind)?;
+                    expect(item.pos(), Ty::Str, kind)?;
                     self.keep(value);
                 } else {
-                    expect(item.0, Ty::U64, kind)?;
+                    expect(item.pos(), Ty::U64, kind)?;
                 }
                 if stride == 1 {
-                    self.guard(item.0, Gt, value, Imm(255), "byte exceeds 255")?;
+                    self.guard(item.pos(), Gt, value, Imm(255), "byte exceeds 255")?;
                 }
                 self.code.push(Push(ptr, value, stride));
                 Ok(None)
             }
-            ("pop", [_]) => {
+            ("pop", 1, _) => {
                 let r = self.reg();
                 self.code.push(Pop(r, ptr, stride, Fault::new("pop from empty vector", p)));
                 if ty == Ty::StringVector {

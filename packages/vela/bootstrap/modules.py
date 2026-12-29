@@ -18,16 +18,24 @@ def compile(driver, module, out):
 
 def assemble(driver, folder):
     folder.mkdir(exist_ok=True)
+
+    # A module that imports another carries its own copy of the functions, so
+    # two objects can define the same name. Rust only calls entry points that
+    # start with vela_. Keep every other symbol inside its object.
     def build(module):
         source = folder / (module.stem + ".s")
         obj = source.with_suffix(".o")
         compile(driver, module, source)
-        subprocess.run(["cc", "-c", source, "-o", obj], check=True)
         if sys.platform == "linux":
-            # ELF units repeat runtime helpers. Keep those local and expose
-            # only the Vela front-end entry points consumed by Rust.
+            # ELF units also repeat the runtime helpers.
+            subprocess.run(["cc", "-c", source, "-o", obj], check=True)
             subprocess.run(["objcopy", "--wildcard", "--keep-global-symbol=vx_user.vela_*", obj],
                            check=True)
+            return obj
+        # The tests rebuild and compare the file on disk, so filter a copy.
+        text = "".join(line for line in source.read_text().splitlines(keepends=True)
+                       if not line.startswith(".globl ") or line.startswith(".globl _vela_"))
+        subprocess.run(["cc", "-x", "assembler", "-c", "-", "-o", obj], input=text, text=True, check=True)
         return obj
 
     # Distinct filenames for every translation unit. Consume results in the

@@ -41,7 +41,8 @@ pub enum Ty {
     Str,
     Blob,
     Struct(String),
-    Enum(String), // One word. Name resolution replaces Struct when an enum is declared.
+    // Name resolution turns the type name of an enum into this.
+    Enum(String),
     Void,
 }
 
@@ -51,12 +52,12 @@ impl Ty {
         u64::from(match self {
             Self::Str => b'T',
             Self::Struct(_) => b'R',
-            Self::Enum(_) => b'E',
             Self::Blob => b'B',
             Self::U64 => b'U',
             Self::I64 => b'I',
             Self::F64 => b'F',
             Self::Bool => b'L',
+            Self::Enum(_) => b'E',
             _ => b'-',
         })
     }
@@ -111,30 +112,28 @@ pub struct Record {
     pub fields: Vec<Param>,
 }
 
-#[derive(Debug)]
+// The value is an expression in the file's tree. Node numbers depend on the
+// parser, so debug output leaves it out.
 pub struct Const {
     pub pos: Pos,
     pub name: String,
-    pub value: Expr,
+    pub value: Id,
+}
+
+impl std::fmt::Debug for Const {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Const").field("pos", &self.pos).field("name", &self.name).finish()
+    }
 }
 
 // A case's number is its index.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Enum {
     pub pos: Pos,
     pub name: String,
     pub cases: Vec<(Pos, String)>,
 }
 
-// An empty case list is the else arm.
-#[derive(Debug)]
-pub struct Arm {
-    pub pos: Pos,
-    pub cases: Vec<(Pos, String)>,
-    pub body: Vec<Stmt>,
-}
-
-#[derive(Debug)]
 pub struct Func {
     pub external: bool,
     pub imports: std::rc::Rc<[String]>,
@@ -142,46 +141,47 @@ pub struct Func {
     pub name: String,
     pub params: Vec<Param>,
     pub ret: Ty,
-    pub body: Vec<Stmt>,
+    // Every function of a file shares that file's tree. body is a BLOCK
+    // node, or 0 for an external declaration.
+    pub tree: std::rc::Rc<Tree>,
+    pub body: Id,
 }
 
-#[derive(Debug)]
-pub struct Stmt(pub Pos, pub S);
-#[derive(Debug)]
-pub enum S {
-    Assign(String, Expr),
-    Move(String, String),
-    SetIndex(String, Expr, Expr),
-    SetField(String, String, Expr),
-    Eval(Expr),
-    Return(Option<Expr>),
-    ReturnMove(String),
-    If(Expr, Vec<Stmt>, Vec<Stmt>),
-    While(Expr, Vec<Stmt>),
-    Range(String, Expr, Expr, Vec<Stmt>),
-    Each(String, bool, String, Vec<Stmt>),
-    // The checker records the subject's enum for the project map.
-    Match(Expr, Vec<Arm>, std::cell::OnceCell<String>),
-    // Name resolution binds a string constant used by name, as in digits[i].
-    Constant(String, String),
+impl Func {
+    pub fn body(&self) -> Block<'_> {
+        Block::new(&self.tree, self.body)
+    }
 }
 
-#[derive(Debug)]
-pub struct Closure {
-    pub captures: Vec<(Pos, String)>,
-    pub params: Vec<(Pos, bool, String)>,
-    pub body: Vec<Stmt>,
+impl std::fmt::Debug for Func {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Func")
+            .field("external", &self.external)
+            .field("imports", &self.imports)
+            .field("pos", &self.pos)
+            .field("name", &self.name)
+            .field("params", &self.params)
+            .field("ret", &self.ret)
+            .field("body", &self.body())
+            .finish()
+    }
 }
 
 // Operator tokens are one or two ASCII bytes. Retain the same spelling
 // in both parsers without allocating a String for every AST node.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Operator(pub [u8; 2]);
 
 impl Operator {
     pub fn as_str(&self) -> &str {
         let n = if self.0[1] == 0 { 1 } else { 2 };
         std::str::from_utf8(&self.0[..n]).expect("ASCII operator")
+    }
+}
+
+impl std::fmt::Debug for Operator {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}", self.as_str())
     }
 }
 
@@ -201,25 +201,6 @@ impl PartialEq<str> for Operator {
     }
 }
 
-#[derive(Debug)]
-pub struct Expr(pub Pos, pub E);
-#[derive(Debug)]
-pub enum E {
-    Num(u64),
-    Float(f64),
-    Bool(bool),
-    Str(String),
-    Var(String),
-    Array(Vec<Expr>),
-    Closure(Box<Closure>),
-    Index(String, Box<Expr>),
-    Len(String),
-    // The base of module.Enum.Case keeps its period.
-    Field(String, String),
-    // Name resolution replaces Enum.Case with its qualified enum and number.
-    Case(String, u64),
-    // Arguments keep their explicit mut marker at the call site.
-    Call(String, Vec<(bool, Expr)>),
-    Unary(Operator, Box<Expr>),
-    Binary(Operator, Box<Expr>, Box<Expr>),
-}
+#[path = "tree.rs"]
+mod tree;
+pub use tree::*;

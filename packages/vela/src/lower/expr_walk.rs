@@ -1,0 +1,78 @@
+// Stage 1. Vela types a whole expression before the host emits any of it. Its
+// diagnostics and constants are final. The host still emits the code and needs
+// no second opinion on the operands inside a tree that Vela has accepted.
+use super::expr_stage::{check, Outcome};
+use super::*;
+
+// How much of the expression being emitted Vela has already read.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) enum Walk {
+    #[default]
+    Unread,
+    Whole,
+    // Valid up to this node. Emission follows the order of the walk, so any
+    // other node met before this one was read or contains it.
+    Until(Id),
+}
+
+impl Ctx<'_> {
+    pub(super) fn typed(&mut self, e: Expr, want: Option<Ty>) -> Res<(Ty, Val)> {
+        match self.walk {
+            Walk::Unread => {}
+            // Its operands and whatever follows it have not been read yet.
+            Walk::Until(node) if node == e.id => {
+                self.walk = Walk::Unread;
+                return self.emit(e, want);
+            }
+            _ => return self.emit(e, want),
+        }
+        let propagates = self.entry || self.ret.payload().is_some();
+        let found = match check(e, want.as_ref(), propagates, &mut self.vars.names) {
+            Outcome::Failed(error) => return Err(error),
+            Outcome::Constant(ty, bits) => return Ok((ty, Imm(bits))),
+            Outcome::Open(node) if node == e.id => return self.emit(e, want),
+            Outcome::Open(node) => {
+                self.walk = Walk::Until(node);
+                None
+            }
+            Outcome::Type(ty) => {
+                self.walk = Walk::Whole;
+                Some(ty)
+            }
+        };
+        let result = self.emit(e, want);
+        self.walk = Walk::Unread;
+        if let (Some(found), Ok((ty, _))) = (found, &result) {
+            assert!(found == *ty, "Vela typed an expression as {found} instead of {ty}");
+        }
+        result
+    }
+
+    fn emit(&mut self, e: Expr, want: Option<Ty>) -> Res<(Ty, Val)> {
+        let result = match &want {
+            Some(ty) => self.lower_value(e, ty.clone()).map(|value| (ty.clone(), value)),
+            None => self.lower_expr(e),
+        };
+        if let Err(error) = &result {
+            self.expect_unread(e, want, error);
+        }
+        result
+    }
+
+    // Vela decides every name and literal unless the wanted type is one it does
+    // not know. Without this check the host would quietly find the same error
+    // itself, and no comparison could tell that a walk was skipped.
+    #[cold]
+    fn expect_unread(&mut self, e: Expr, want: Option<Ty>, error: &Error) {
+        // While recovering, Vela leaves names with an unknown type to the host.
+        if error.code == recover::SILENT {
+            return;
+        }
+        let leaf = matches!(
+            e.node(),
+            E::Num(_) | E::Float(_) | E::Bool(_) | E::Str(_) | E::Var(_) | E::Len(_)
+        );
+        let known = want.is_none_or(|ty| self.vars.names.word(&ty) != 0);
+        assert!(!(leaf && known), "the host found {} in an operand that Vela should have read", error.code);
+    }
+}

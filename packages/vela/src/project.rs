@@ -1,10 +1,13 @@
 // Imports resolve to a sibling file or a project-local package entry.
 // Keep source text so every diagnostic can be mapped to its original file.
 use crate::ast::*;
+#[cfg(vela_bootstrap)]
+use crate::names_stage::qualify_calls;
 use crate::parse;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 mod places;
 pub use places::bundled;
 
@@ -13,7 +16,8 @@ pub struct Module {
     pub name: String,
     pub path: String,
     pub imports: Vec<String>,
-    pub source: String,
+    // Shared with the file's syntax tree, which refers to it by offset.
+    pub source: Rc<str>,
     pub start: Pos,
     // The canonical path of a source file. Built-in modules have none.
     file: Option<PathBuf>,
@@ -74,12 +78,13 @@ impl Project {
         // Preserve preorder so the entry module appears first in project maps.
         for (index, mut unit) in loader.units.into_iter().enumerate() {
             let module = &self.modules[index];
+            let prefix = if index == 0 {
+                String::new()
+            } else {
+                format!("{}.", module.name)
+            };
             let scope = Scope {
-                prefix: if index == 0 {
-                    String::new()
-                } else {
-                    format!("{}.", module.name)
-                },
+                prefix: &prefix,
                 imports: &module.imports,
             };
             for record in &mut unit.records {
@@ -88,16 +93,41 @@ impl Project {
                     scope.ty(field.pos, &mut field.ty)?;
                 }
             }
-            let imports: std::rc::Rc<[String]> = module.imports.clone().into();
-            for function in &mut unit.funcs {
+            // Name resolution has changed the trees that check_tree accepted
+            // after parsing. It leaves the values of constants unused.
+            #[cfg(vela_bootstrap)]
+            debug_assert!(
+                crate::names_stage::check_tree(&unit.tree, unit.funcs.iter().map(|f| f.body), std::iter::empty()).is_ok(),
+                "name resolution broke the tree"
+            );
+            // One pass covers the whole file. Hold its error until the loop
+            // below reaches the function that contains the call.
+            let Some(unknown) = qualify_calls(&mut unit.tree, &prefix, &module.imports) else {
+                return err(
+                    module.start,
+                    "source_limit",
+                    "split this file, the qualified names of the functions it calls exceed 4 GiB",
+                );
+            };
+            let mut unknown = (unknown != 0).then(|| {
+                let pos = unit.tree.expr(unknown).pos();
+                let name = unit.tree.text(unit.tree.word(unknown, 2));
+                let next = unit.funcs.partition_point(|f| f.pos < pos);
+                (next - 1, unknown_module(pos, name))
+            });
+            let imports: Rc<[String]> = module.imports.clone().into();
+            for (i, function) in unit.funcs.iter_mut().enumerate() {
                 function.imports = imports.clone();
                 scope.declare(function.pos, &mut function.name)?;
                 for param in &mut function.params {
                     scope.ty(param.pos, &mut param.ty)?;
                 }
                 scope.ty(function.pos, &mut function.ret)?;
-                scope.block(&mut function.body)?;
+                if let Some((_, error)) = unknown.take_if(|(owner, _)| *owner == i) {
+                    return Err(error);
+                }
             }
+            unit.seal();
             self.funcs.extend(unit.funcs);
             self.records.extend(unit.records);
         }
@@ -324,24 +354,13 @@ impl Loader {
             Some("@std/sqlite.vel" | "@std/hex.vel") => Some(""),
             _ => None,
         };
-        if embedded.is_none() && !path.is_file() {
-            return err(
-                pos,
-                "io",
-                format!("'{}' is not a regular file", path.display()),
-            );
-        }
         let file = embedded.is_none().then(|| path.clone());
-        let source = if let Some(text) = embedded {
-            text.to_owned()
+        let source: Rc<str> = if let Some(text) = embedded {
+            text.into()
         } else if let Some(text) = project.overlay.get(&path) {
-            text.clone()
+            text.as_str().into()
         } else {
-            fs::read_to_string(&path).map_err(|e| Error {
-                pos,
-                code: "io",
-                message: format!("{}: {e}", path.display()),
-            })?
+            read(&path, pos)?.into()
         };
         // Reserve one offset beyond the final byte for each file's EOF.
         let start = project
@@ -362,6 +381,18 @@ impl Loader {
             file,
         });
         let mut unit = parse::unit(&project.modules[id].source, start)?;
+        // bootstrap/names_cases.py runs this on the trees of both parsers.
+        // Here it would cost more than loading the project does.
+        #[cfg(vela_bootstrap)]
+        debug_assert_eq!(
+            crate::names_stage::check_tree(
+                &unit.tree,
+                unit.funcs.iter().map(|f| f.body),
+                unit.consts.iter().map(|c| c.value)
+            ),
+            Ok(unit.tree.len().max(1) - 1),
+            "the parser left a node out of the tree"
+        );
         let mut seen_names = HashSet::new();
         for (pos, name) in &unit.imports {
             if !seen_names.insert(name) {
@@ -429,43 +460,78 @@ impl Loader {
     }
 }
 
+// Tokens and text references keep a length in 31 bits. Refuse a file that does
+// not fit before either parser sees it, and from its size alone if possible.
+const SOURCE_LIMIT: u64 = 1 << 31;
+
+fn read(path: &Path, pos: Pos) -> Res<String> {
+    let shown = path.display();
+    let size = match fs::metadata(path) {
+        Ok(file) if file.is_file() => file.len(),
+        _ => return err(pos, "io", format!("'{shown}' is not a regular file")),
+    };
+    let too_large = || err(pos, "source_limit", format!("'{shown}' is too large, a source file must be smaller than 2 GiB"));
+    if size >= SOURCE_LIMIT {
+        return too_large();
+    }
+    let text = fs::read_to_string(path).map_err(|e| Error {
+        pos,
+        code: "io",
+        message: format!("{shown}: {e}"),
+    })?;
+    // The file can have grown, and some systems report a size of zero.
+    if text.len() as u64 >= SOURCE_LIMIT {
+        return too_large();
+    }
+    Ok(text)
+}
+
 struct Scope<'a> {
-    prefix: String,
+    prefix: &'a str,
     imports: &'a [String],
 }
 fn builtin(name: &str) -> bool {
     !name.contains('.') && crate::lower::is_builtin(name)
 }
-impl Scope<'_> {
+fn unknown_module(pos: Pos, name: &str) -> Error {
+    let module = name.split('.').next().unwrap();
+    Error {
+        pos,
+        code: "unknown_module",
+        message: format!("add 'import {module}' before using '{name}'"),
+    }
+}
+impl<'a> Scope<'a> {
     fn declare(&self, pos: Pos, name: &mut String) -> Res<()> {
         if builtin(name) || matches!(name.as_str(), "Socket" | "Reactor") {
             return err(pos, "reserved", format!("'{name}' is a built-in function"));
         }
-        name.insert_str(0, &self.prefix);
+        name.insert_str(0, self.prefix);
         Ok(())
     }
-    fn qualify(&self, pos: Pos, name: &mut String) -> Res<()> {
-        if let Some((module, _)) = name.split_once('.') {
-            if !self.imports.iter().any(|n| n == module) {
-                return err(
-                    pos,
-                    "unknown_module",
-                    format!("add 'import {module}' before using '{name}'"),
-                );
-            }
-            if self.prefix.starts_with("http.") && !matches!(module, "net" | "scan" | "json" | "hex") {
-                name.insert_str(0, "http.");
-            }
-        } else {
+    // The text to put before a name, or None if its module is not imported.
+    fn qualifier(&self, name: &str) -> Option<&'a str> {
+        let Some((module, _)) = name.split_once('.') else {
             // An unqualified reference in a dependency must never fall back
             // to a same-named entry function, even when misspelled.
-            name.insert_str(0, &self.prefix);
+            return Some(self.prefix);
+        };
+        if !self.imports.iter().any(|n| n == module) {
+            return None;
         }
-        Ok(())
+        let private = self.prefix.starts_with("http.")
+            && !matches!(module, "net" | "scan" | "json" | "hex");
+        Some(if private { "http." } else { "" })
     }
     fn ty(&self, pos: Pos, ty: &mut Ty) -> Res<()> {
         match ty {
-            Ty::Struct(name) => self.qualify(pos, name),
+            Ty::Struct(name) => {
+                let Some(before) = self.qualifier(name) else {
+                    return Err(unknown_module(pos, name));
+                };
+                name.insert_str(0, before);
+                Ok(())
+            }
             Ty::Checked(value) => self.ty(pos, value),
             Ty::Callback(inputs, output) | Ty::Scoped(inputs, output) => {
                 for (_, ty) in inputs {
@@ -476,72 +542,43 @@ impl Scope<'_> {
             _ => Ok(()),
         }
     }
-    fn expr(&self, Expr(pos, e): &mut Expr) -> Res<()> {
-        match e {
-            E::Closure(closure) => self.block(&mut closure.body)?,
-            E::Call(name, args) => {
-                if !builtin(name) {
-                    self.qualify(*pos, name)?
-                }
-                for (_, e) in args {
-                    self.expr(e)?
-                }
-            }
-            E::Binary(_, a, b) => {
-                self.expr(a)?;
-                self.expr(b)?
-            }
-            E::Index(_, e) | E::Unary(_, e) => self.expr(e)?,
-            E::Array(items) => {
-                for e in items {
-                    self.expr(e)?
-                }
-            }
-            E::Num(_)
-            | E::Float(_)
-            | E::Bool(_)
-            | E::Str(_)
-            | E::Case(..)
-            | E::Var(_)
-            | E::Len(_)
-            | E::Field(..) => {}
-        }
-        Ok(())
-    }
-    fn block(&self, stmts: &mut [Stmt]) -> Res<()> {
-        for Stmt(_, s) in stmts {
-            match s {
-                S::Eval(e) | S::Return(Some(e)) | S::Assign(_, e) | S::SetField(_, _, e) => {
-                    self.expr(e)?
-                }
-                S::SetIndex(_, idx, e) => {
-                    self.expr(idx)?;
-                    self.expr(e)?
-                }
-                S::If(e, yes, no) => {
-                    self.expr(e)?;
-                    self.block(yes)?;
-                    self.block(no)?
-                }
-                S::While(e, body) => {
-                    self.expr(e)?;
-                    self.block(body)?
-                }
-                S::Range(_, a, b, body) => {
-                    self.expr(a)?;
-                    self.expr(b)?;
-                    self.block(body)?
-                }
-                S::Each(_, _, _, body) => self.block(body)?,
-                S::Match(e, arms, _) => {
-                    self.expr(e)?;
-                    for arm in arms {
-                        self.block(&mut arm.body)?
-                    }
-                }
-                S::Constant(..) | S::Move(..) | S::ReturnMove(_) | S::Return(None) => {}
-            }
-        }
-        Ok(())
-    }
 }
+
+// Give every call in a file its project-wide name. Names that change are
+// appended to the tree's text. The result is the first call in source order
+// whose module is not imported, or 0. That call keeps its original name. With
+// every module known, None means that the names do not fit in the tree.
+//
+// Nodes are visited in storage order, which depends on the parser. Compare
+// positions to find the first error: a call starts at its name, so an outer
+// call precedes its arguments and operands run from left to right.
+// Stage 1 does the same in bootstrap/names.vel.
+#[cfg(not(vela_bootstrap))]
+fn qualify_calls(tree: &mut Tree, prefix: &str, imports: &[String]) -> Option<Id> {
+    let scope = Scope { prefix, imports };
+    let mut unknown = 0;
+    let mut known = HashMap::new();
+    let mut fits = true;
+    for id in 1..tree.len() as Id {
+        if tree.kind(id) != kind::CALL {
+            continue;
+        }
+        let name = tree.text(tree.word(id, 2));
+        if builtin(name) {
+            continue;
+        }
+        match scope.qualifier(name) {
+            Some("") => {}
+            Some(before) => fits = fits && tree.qualify(id, before, &mut known),
+            None => {
+                if unknown == 0 || tree.word(id, 1) < tree.word(unknown, 1) {
+                    unknown = id;
+                }
+            }
+        }
+    }
+    (fits || unknown != 0).then_some(unknown)
+}
+
+#[cfg(test)]
+mod tests;

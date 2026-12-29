@@ -1,123 +1,155 @@
-// The compiler owns the token text. Match borrowed bytes against literal
-// spellings without constructing or retaining a string in the parser.
-fn spelling(word: u8[], keyword: string) -> bool {
-    if word.len != keyword.len { return false }
-    for i in 0..word.len {
-        if word[i] != keyword[i] { return false }
-    }
-    return true
+import types
+
+// A line break belongs to the following token, even before EOF.
+fn declarationEnds(tokens: u64[], index: u64) -> bool {
+    return tokens[index * 2] >> 63 != 0 || tokens[index * 2 + 1] == 0
 }
 
-fn vela_name_allowed(word: u8[]) -> bool {
-    if word.len == 0 { return false }
-    first = word[0]
-    lower = first | 32
-    if first != '_' && (lower < 'a' || lower > 'z') { return false }
-    if word.len == 2 {
-        return !(spelling(word, "fn") || spelling(word, "if")
-            || spelling(word, "in") || spelling(word, "u8"))
-    }
-    if word.len == 3 {
-        return !(spelling(word, "mut") || spelling(word, "for")
-            || spelling(word, "u64") || spelling(word, "i64") || spelling(word, "f64"))
-    }
-    if word.len == 4 {
-        return !(spelling(word, "move") || spelling(word, "Blob") || spelling(word, "else")
-            || spelling(word, "true") || spelling(word, "dict") || spelling(word, "bool")
-            || spelling(word, "void"))
-    }
-    if word.len == 5 {
-        return !(spelling(word, "while") || spelling(word, "false"))
-    }
-    if word.len == 6 {
-        return !(spelling(word, "extern") || spelling(word, "struct") || spelling(word, "import")
-            || spelling(word, "string") || spelling(word, "return") || spelling(word, "Result"))
-    }
-    return true
+// The token to continue from, or to blame for a problem.
+struct Declaration {
+    next: u64
+    problem: u64
 }
 
-// Cursor callbacks act synchronously. An empty spelling matches EOF.
-// Return immediately on failure so the host keeps the original diagnostic.
-fn vela_parse_unit(
-    cursor: u64, at: fn(u64, string) -> bool, take: fn(u64, string) -> bool,
-    newLine: fn(u64) -> bool, module: fn(u64) -> bool,
-    procedure: fn(u64) -> bool, record: fn(u64) -> bool,
-    constant: fn(u64) -> bool, variants: fn(u64) -> bool
-) -> u64 {
-    while take(cursor, "import") {
-        if newLine(cursor) { return 1 }
-        if !module(cursor) { return 0 }
-        if !newLine(cursor) && !at(cursor, "") { return 2 }
+// Read one declaration up to its body and describe it in words. The first
+// is 0 at EOF, 1 for an import, 2 for a record, 3 for a function, 4 for an
+// external one, 5 for a constant or 6 for an enum. The second has the token
+// of the name in its upper half. A record or a function adds the number of
+// its fields or parameters, then a name and a type for each. A function ends
+// with its output type. An enum adds the number of its cases, then the name
+// of each. A constant stops at its value. This takes at most four words more
+// than the declaration has tokens.
+fn vela_parse_declaration(source: u8[], tokens: u64[], start: u64, imports: bool, mut out: u64[]) -> Declaration {
+    if tokens[start * 2 + 1] == 0 {
+        out[0] = 0
+        return Declaration(start, 0)
     }
-    while !at(cursor, "") {
-        if at(cursor, "fn") || at(cursor, "extern") {
-            if !procedure(cursor) { return 0 }
-        } else if at(cursor, "struct") {
-            if !record(cursor) { return 0 }
-        } else if at(cursor, "const") {
-            if !constant(cursor) { return 0 }
-        } else if at(cursor, "enum") {
-            if !variants(cursor) { return 0 }
-        } else if at(cursor, "import") {
-            return 3
-        } else {
-            return 4
+    if types.tokenIs(source, tokens, start, "fn") {
+        out[0] = 3
+        end = readFunction(source, tokens, start, mut out)
+        return Declaration(end.next, end.problem)
+    }
+    if types.tokenIs(source, tokens, start, "extern") {
+        out[0] = 4
+        if !types.tokenIs(source, tokens, start + 1, "fn") { return Declaration(start + 1, 'f' | ('n' << 8)) }
+        end = readFunction(source, tokens, start + 1, mut out)
+        if end.problem == 0 && !declarationEnds(tokens, end.next) { return Declaration(end.next, 8) }
+        return Declaration(end.next, end.problem)
+    }
+    if types.tokenIs(source, tokens, start, "struct") {
+        out[0] = 2
+        end = readRecord(source, tokens, start, mut out)
+        return Declaration(end.next, end.problem)
+    }
+    if types.tokenIs(source, tokens, start, "const") {
+        out[0] = 5
+        return readConstant(source, tokens, start + 1, mut out)
+    }
+    if types.tokenIs(source, tokens, start, "enum") {
+        out[0] = 6
+        return readEnum(source, tokens, start + 1, mut out)
+    }
+    if !types.tokenIs(source, tokens, start, "import") { return Declaration(start, 5) }
+    if !imports { return Declaration(start, 4) }
+    out[0] = 1
+    return readModule(source, tokens, start + 1, mut out)
+}
+
+fn readModule(source: u8[], tokens: u64[], name: u64, mut out: u64[]) -> Declaration {
+    if tokens[name * 2] >> 63 != 0 { return Declaration(name, 2) }
+    if !types.tokenIsName(source, tokens, name) { return Declaration(name, 1) }
+    if !declarationEnds(tokens, name + 1) { return Declaration(name + 1, 3) }
+    out[1] = name << 32
+    return Declaration(name + 1, 0)
+}
+
+fn readConstant(source: u8[], tokens: u64[], name: u64, mut out: u64[]) -> Declaration {
+    if types.tokenIs(source, tokens, name, "len") { return Declaration(name, 6) }
+    if !types.tokenIsName(source, tokens, name) { return Declaration(name, 1) }
+    if types.tokenMark(source, tokens, name + 1) != '=' { return Declaration(name + 1, '=') }
+    out[1] = name << 32
+    return Declaration(name + 2, 0)
+}
+
+fn readEnum(source: u8[], tokens: u64[], name: u64, mut out: u64[]) -> Declaration {
+    if !types.tokenIsName(source, tokens, name) { return Declaration(name, 1) }
+    if types.tokenMark(source, tokens, name + 1) != '{' { return Declaration(name + 1, '{') }
+    index = name + 2
+    count = 0
+    while types.tokenMark(source, tokens, index) != '}' {
+        if types.tokenIs(source, tokens, index, "len") { return Declaration(index, 6) }
+        if !types.tokenIsName(source, tokens, index) { return Declaration(index, 1) }
+        out[3 + count] = index << 32
+        count = count + 1
+        index = index + 1
+        if types.tokenMark(source, tokens, index) == ',' {
+            index = index + 1
+        } else if tokens[index * 2] >> 63 == 0 && types.tokenMark(source, tokens, index) != '}' {
+            return Declaration(index, 11)
         }
     }
-    return 0
+    out[1] = name << 32
+    out[2] = count
+    return Declaration(index + 1, 0)
 }
 
-// Require records a diagnostic at the current token on a failed match.
-// Read each name before its colon so a bad name takes precedence.
-fn vela_parse_fields(
-    cursor: u64, at: fn(u64, string) -> bool, take: fn(u64, string) -> bool,
-    require: fn(u64, string) -> bool, newLine: fn(u64) -> bool,
-    begin: fn(u64) -> bool, name: fn(u64) -> bool, field: fn(u64) -> bool
-) -> u64 {
-    if !require(cursor, "struct") || !begin(cursor) || !require(cursor, "{") { return 0 }
-    while !take(cursor, "}") {
-        if at(cursor, "len") { return 1 }
-        if !name(cursor) || !require(cursor, ":") || !field(cursor) { return 0 }
-        if !take(cursor, ",") && !newLine(cursor) && !at(cursor, "}") { return 2 }
+// Start at the keyword before the name. Check each name before its colon
+// so a bad name takes precedence.
+fn readRecord(source: u8[], tokens: u64[], start: u64, mut out: u64[]) -> types.Reader {
+    name = start + 1
+    if !types.tokenIsName(source, tokens, name) { return types.Reader(name, 0, 1) }
+    if types.tokenMark(source, tokens, name + 1) != '{' { return types.Reader(name + 1, 0, '{') }
+    index = name + 2
+    used = 3
+    count = 0
+    while types.tokenMark(source, tokens, index) != '}' {
+        if types.tokenIs(source, tokens, index, "len") { return types.Reader(index, used, 6) }
+        if !types.tokenIsName(source, tokens, index) { return types.Reader(index, used, 1) }
+        if types.tokenMark(source, tokens, index + 1) != ':' { return types.Reader(index + 1, used, ':') }
+        out[used] = index << 32
+        field = types.readType(source, tokens, index + 2, 0, mut out, used + 1)
+        if field.problem != 0 { return field }
+        index = field.next
+        used = field.used
+        count = count + 1
+        if types.tokenMark(source, tokens, index) == ',' {
+            index = index + 1
+        } else if tokens[index * 2] >> 63 == 0 && types.tokenMark(source, tokens, index) != '}' {
+            return types.Reader(index, used, 7)
+        }
     }
-    return 0
+    out[1] = name << 32
+    out[2] = count
+    return types.Reader(index + 1, used, 0)
 }
 
-fn vela_parse_function(
-    cursor: u64, at: fn(u64, string) -> bool, take: fn(u64, string) -> bool,
-    require: fn(u64, string) -> bool, newLine: fn(u64) -> bool,
-    begin: fn(u64, bool) -> bool, name: fn(u64) -> bool,
-    parameter: fn(u64, bool) -> bool, output: fn(u64) -> bool, body: fn(u64) -> bool
-) -> u64 {
-    external = take(cursor, "extern")
-    if !require(cursor, "fn") || !begin(cursor, external) || !require(cursor, "(") { return 0 }
+fn readFunction(source: u8[], tokens: u64[], start: u64, mut out: u64[]) -> types.Reader {
+    name = start + 1
+    if !types.tokenIsName(source, tokens, name) { return types.Reader(name, 0, 1) }
+    if types.tokenMark(source, tokens, name + 1) != '(' { return types.Reader(name + 1, 0, '(') }
+    index = name + 2
+    used = 3
+    count = 0
     more = true
-    while more && !take(cursor, ")") {
-        mutable = take(cursor, "mut")
-        if !name(cursor) || !require(cursor, ":") || !parameter(cursor, mutable) { return 0 }
-        if !take(cursor, ",") {
-            if !require(cursor, ")") { return 0 }
-            more = false
+    while more && types.tokenMark(source, tokens, index) != ')' {
+        marks = 0
+        if types.tokenIs(source, tokens, index, "mut") {
+            marks = 1024
+            index = index + 1
         }
+        if !types.tokenIsName(source, tokens, index) { return types.Reader(index, used, 1) }
+        if types.tokenMark(source, tokens, index + 1) != ':' { return types.Reader(index + 1, used, ':') }
+        out[used] = marks | (index << 32)
+        parameter = types.readParameter(source, tokens, index + 2, mut out, used + 1)
+        if parameter.problem != 0 { return parameter }
+        index = parameter.next
+        used = parameter.used
+        count = count + 1
+        more = types.tokenMark(source, tokens, index) == ','
+        if more { index = index + 1 }
+        else if types.tokenMark(source, tokens, index) != ')' { return types.Reader(index, used, ')') }
     }
-    if take(cursor, "->") && !take(cursor, "void") && !output(cursor) { return 0 }
-    if external {
-        if !newLine(cursor) && !at(cursor, "") { return 1 }
-    } else {
-        body(cursor)
-    }
-    return 0
-}
-
-// Closures use the same comma and mut rules as ordinary item lists.
-// Reject nesting at the inner fn before looking for its capture list.
-fn vela_parse_closure(
-    cursor: u64, nested: bool, require: fn(u64, string) -> bool,
-    read: fn(u64, string) -> bool
-) -> u64 {
-    if nested { return 1 }
-    if !require(cursor, "fn") || !require(cursor, "[") || !read(cursor, "captures") { return 0 }
-    if !require(cursor, "(") || !read(cursor, "parameters") { return 0 }
-    read(cursor, "body")
-    return 0
+    out[1] = name << 32
+    out[2] = count
+    return types.readOutput(source, tokens, index + 1, mut out, used)
 }

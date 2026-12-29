@@ -57,49 +57,50 @@ impl Ctx<'_> {
     // Forwarding a callback reuses its checked address without a wrapper.
     pub(super) fn function_ref(
         &mut self,
-        e: &Expr,
+        e: Expr,
         inputs: &[(bool, Ty)],
         output: &Ty,
     ) -> Res<Val> {
         let expected = Ty::Callback(inputs.to_vec(), Box::new(output.clone()));
-        if matches!(&e.1, E::Closure(_))
-            || matches!(&e.1, E::Var(id) if matches!(self.vars.get(id), Some(Binding::Scalar(Ty::Scoped(..), ..))))
+        let node = e.node();
+        if matches!(node, E::Closure(_))
+            || matches!(node, E::Var(id) if matches!(self.vars.get(id), Some(Binding::Scalar(Ty::Scoped(..), ..))))
         {
             return err(
-                e.0,
+                e.pos(),
                 "closure_escape",
                 "a scoped closure cannot outlive this call, pass a named function",
             );
         }
-        let target = match &e.1 {
+        let target = match node {
             E::Var(name) if self.vars.contains_key(name) => {
-                if let Binding::Scalar(ty @ Ty::Callback(..), r, _) = self.lookup(e.0, name)? {
-                    expect(e.0, expected, ty)?;
+                if let Binding::Scalar(ty @ Ty::Callback(..), r, _) = self.lookup(e.pos(), name)? {
+                    expect(e.pos(), expected, ty)?;
                     return Ok(Reg(r));
                 }
                 return err(
-                    e.0,
+                    e.pos(),
                     "callback_type",
                     format!("expected {expected}, found local '{name}'"),
                 );
             }
             E::Var(name) => format!("{}{name}", self.prefix),
-            E::Field(module, name) if self.imports.contains(module) => format!("{module}.{name}"),
-            E::Len(module) if self.imports.contains(module) => format!("{module}.len"),
+            E::Field(module, name) if self.imports.iter().any(|m| m == module) => format!("{module}.{name}"),
+            E::Len(module) if self.imports.iter().any(|m| m == module) => format!("{module}.len"),
             E::Field(module, name) if module.contains('.') => {
-                self.base(e.0, module, name)?;
+                self.base(e.pos(), module, name)?;
                 unreachable!("a nested name has no binding")
             }
             E::Field(module, _) => {
                 return err(
-                    e.0,
+                    e.pos(),
                     "unknown_module",
                     format!("add 'import {module}' to pass a function from that module"),
                 )
             }
             _ => {
                 return err(
-                    e.0,
+                    e.pos(),
                     "callback_type",
                     format!("pass a named {expected} function"),
                 )
@@ -107,14 +108,14 @@ impl Ctx<'_> {
         };
         let Some(&function) = self.sigs.get(target.as_str()) else {
             return err(
-                e.0,
+                e.pos(),
                 "unknown_function",
                 format!("undefined function '{target}'"),
             );
         };
         if target == "main" || function.external {
             return err(
-                e.0,
+                e.pos(),
                 "callback_target",
                 "pass a Vela function other than main",
             );
@@ -125,19 +126,20 @@ impl Ctx<'_> {
             .map(|p| (p.mutable, p.ty.clone()))
             .collect();
         let actual = Ty::Callback(params, Box::new(function.ret.clone()));
-        expect(e.0, expected, actual)?;
+        expect(e.pos(), expected, actual)?;
         let r = self.reg();
         self.code.push(FunctionAddress(r, target));
         Ok(Reg(r))
     }
 
     // Reuse ordinary call validation, including exclusive borrow rules and
-    // ownership of returned strings, records and checked payloads.
+    // ownership of returned strings, records and checked payloads. The result
+    // holds the entry point, parameters, return type and any environment.
     pub(super) fn callback_signature(
         &self,
         name: &str,
         pos: Pos,
-    ) -> Option<(Val, Func, Option<Val>)> {
+    ) -> Option<(Val, Vec<Param>, Ty, Option<Val>)> {
         let local = name.strip_prefix(&self.prefix)?;
         let (inputs, output, r, environment) = match self.vars.get(local)? {
             Binding::Scalar(Ty::Callback(inputs, output), r, _) => (inputs, output, r, None),
@@ -156,18 +158,6 @@ impl Ctx<'_> {
                 ty: ty.clone(),
             })
             .collect();
-        Some((
-            Reg(*r),
-            Func {
-                external: false,
-                imports: Default::default(),
-                pos,
-                name: name.into(),
-                params,
-                ret: *output.clone(),
-                body: Vec::new(),
-            },
-            environment,
-        ))
+        Some((Reg(*r), params, *output.clone(), environment))
     }
 }

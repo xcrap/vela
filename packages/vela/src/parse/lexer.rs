@@ -4,7 +4,7 @@ use crate::ast::*;
 #[cfg(vela_bootstrap)]
 mod batch;
 #[cfg(vela_bootstrap)]
-pub(super) use batch::lex_unit;
+pub(super) use batch::{lex_unit, Tokens};
 
 #[cfg(not(vela_bootstrap))]
 #[repr(C)]
@@ -33,7 +33,39 @@ pub(super) struct Token<'a> {
 
 #[cfg(all(test, vela_bootstrap))]
 pub(super) fn lex(source: &str) -> Res<Vec<Token<'_>>> {
-    lex_unit(source, 0)
+    let tokens = lex_unit(source, 0)?;
+    Ok((0..tokens.len()).map(|i| tokens.at(i)).collect())
+}
+
+// Both hosts read a token by its index. Stage 1 creates it on demand from
+// the words that its Vela modules borrow.
+#[cfg(not(vela_bootstrap))]
+pub(super) struct Tokens<'a>(Vec<Token<'a>>);
+
+#[cfg(not(vela_bootstrap))]
+impl<'a> Tokens<'a> {
+    pub(super) fn at(&self, index: usize) -> Token<'a> {
+        self.0[index]
+    }
+
+    // Including the empty token at EOF.
+    pub(super) fn len(&self) -> usize {
+        self.0.len()
+    }
+}
+
+// Offsets are unique across the full import graph, so add the file's base
+// to every token and to a lexer error.
+#[cfg(not(vela_bootstrap))]
+pub(super) fn lex_unit(source: &str, base: Pos) -> Res<Tokens<'_>> {
+    let mut tokens = lex(source).map_err(|mut e| {
+        e.pos += base;
+        e
+    })?;
+    for token in &mut tokens {
+        token.pos += base;
+    }
+    Ok(Tokens(tokens))
 }
 
 #[cfg(not(vela_bootstrap))]
@@ -226,7 +258,7 @@ fn number_len(input: &[u8]) -> usize {
 }
 
 #[cfg(not(vela_bootstrap))]
-pub(super) fn number(t: Token<'_>) -> Res<E> {
+pub(super) fn number(t: Token<'_>) -> Res<E<'static>> {
     let (radix, digits) = match t
         .text
         .strip_prefix("0x")
@@ -282,7 +314,7 @@ pub(super) fn number(t: Token<'_>) -> Res<E> {
     Ok(E::Num(value))
 }
 
-fn float(t: Token<'_>) -> Res<E> {
+fn float(t: Token<'_>) -> Res<E<'static>> {
     let cleaned;
     let raw = if t.text.contains('_') {
         cleaned = t.text.replace('_', "");

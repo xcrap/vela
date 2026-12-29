@@ -56,7 +56,7 @@ pub(super) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)>
 }
 
 impl Ctx<'_> {
-    pub(super) fn net_handler(&mut self, name: &str, index: usize, e: &Expr) -> Res<Val> {
+    pub(super) fn net_handler(&mut self, name: &str, index: usize, e: Expr) -> Res<Val> {
         use Ty::*;
         match name {
             "net.spawn" | "net.dispatch" => self.function_ref(e, &[(true, Socket)], &Void),
@@ -80,23 +80,23 @@ impl Ctx<'_> {
         }
     }
 
-    pub(super) fn reactor_argument(&self, e: &Expr, marker: bool, write: bool) -> Res<Val> {
+    pub(super) fn reactor_argument(&self, e: Expr, marker: bool, write: bool) -> Res<Val> {
         if marker != write {
             let why = if write {
                 "use mut for the reactor"
             } else {
                 "remove mut for a shared reactor"
             };
-            return err(e.0, "borrow_mode", why);
+            return err(e.pos(), "borrow_mode", why);
         }
-        let E::Var(id) = &e.1 else {
-            return err(e.0, "buffer_argument", "expected a named reactor");
+        let E::Var(id) = e.node() else {
+            return err(e.pos(), "buffer_argument", "expected a named reactor");
         };
-        let Binding::Reactor(ptr, writable) = self.lookup(e.0, id)? else {
-            return err(e.0, "type_mismatch", "expected a Reactor");
+        let Binding::Reactor(ptr, writable) = self.lookup(e.pos(), id)? else {
+            return err(e.pos(), "type_mismatch", "expected a Reactor");
         };
         if write && !writable {
-            return err(e.0, "read_only", "reactor mutation requires mut");
+            return err(e.pos(), "read_only", "reactor mutation requires mut");
         }
         Ok(ptr)
     }

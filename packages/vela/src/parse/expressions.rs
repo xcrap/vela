@@ -1,11 +1,6 @@
 use super::lexer::{byte, number, string};
 use super::*;
 
-#[cfg(vela_bootstrap)]
-#[path = "atoms.rs"]
-mod atoms;
-
-#[cfg(not(vela_bootstrap))]
 fn precedence(op: &str) -> Option<usize> {
     Some(match op {
         "||" => 1,
@@ -22,8 +17,12 @@ fn precedence(op: &str) -> Option<usize> {
     })
 }
 
+fn operator(text: &str) -> u64 {
+    u64::from(u16::from_le_bytes(Operator::from(text).0)) << 8
+}
+
 impl Parser<'_> {
-    pub(super) fn expr(&mut self) -> Res<Expr> {
+    pub(super) fn expr(&mut self) -> Res<Id> {
         let mut height = 0;
         self.binary(0, 0, false, &mut height)
     }
@@ -31,14 +30,13 @@ impl Parser<'_> {
     // Newlines inside delimiters or after operators continue the expression.
     // Bound both parsing recursion and the resulting tree. In a long left-
     // associative chain every operator adds one level to the entire left side.
-    #[cfg(not(vela_bootstrap))]
     fn binary(
         &mut self,
         min: usize,
         depth: usize,
         multiline: bool,
         height: &mut usize,
-    ) -> Res<Expr> {
+    ) -> Res<Id> {
         const LIMIT: usize = 64;
         if depth >= LIMIT {
             return err(
@@ -59,7 +57,7 @@ impl Parser<'_> {
                 );
             }
             deepest += 1;
-            left = Expr(next.pos, E::Unary("?".into(), Box::new(left)));
+            left = self.tree.push(kind::UNARY, operator("?"), 0, next.pos, 0, left.into());
         }
         loop {
             let op = self.peek();
@@ -82,55 +80,53 @@ impl Parser<'_> {
             self.index += 1;
             deepest += 1;
             let right = self.binary(level + 1, depth + 1, multiline, &mut deepest)?;
-            left = Expr(
-                op.pos,
-                E::Binary(op.text.into(), Box::new(left), Box::new(right)),
-            );
+            let marks = operator(op.text);
+            left = self.tree.push(kind::BINARY, marks, 0, op.pos, left.into(), right.into());
         }
         *height = (*height).max(deepest);
         Ok(left)
     }
 
     // Called after the opening parenthesis of a function or constructor call.
-    fn call(&mut self, name: String, depth: usize, height: &mut usize) -> Res<E> {
-        let mut args = Vec::new();
-        #[cfg(vela_bootstrap)]
-        self.items(depth, height, b')', false, |m, e| args.push((m, e)))?;
-        #[cfg(not(vela_bootstrap))]
+    fn call(&mut self, pos: Pos, name: u64, depth: usize, height: &mut usize) -> Res<Id> {
+        let mut args = List::default();
         while !self.take(")") {
             let mutable = self.take("mut");
-            args.push((mutable, self.binary(0, depth, true, height)?));
+            let value = self.binary(0, depth, true, height)?;
+            if mutable {
+                self.tree.mark_mutable(value);
+            }
+            args.push(&mut self.tree, value);
             if !self.take(",") {
                 self.need(")")?;
                 break;
             }
         }
-        Ok(E::Call(name, args))
+        Ok(self.list(kind::CALL, pos, name, args))
     }
 
     // Context supplies parameter and return types. Explicit captures prevent
     // accidentally holding a resource or an outer mutable borrow.
-    #[cfg(not(vela_bootstrap))]
-    fn closure(&mut self, pos: Pos) -> Res<E> {
+    fn closure(&mut self, pos: Pos) -> Res<Id> {
         if self.in_closure {
             return err(pos, "nested_closure", "move the inner closure to a named function");
         }
         self.in_closure = true;
         self.need("fn")?;
         self.need("[")?;
-        let mut captures = Vec::new();
+        let mut bindings = List::default();
         while !self.take("]") {
-            captures.push((self.peek().pos, self.name()?));
+            self.binding(&mut bindings, false)?;
             if !self.take(",") {
                 self.need("]")?;
                 break;
             }
         }
+        let captures = bindings.len;
         self.need("(")?;
-        let mut params = Vec::new();
         while !self.take(")") {
             let mutable = self.take("mut");
-            params.push((self.peek().pos, mutable, self.name()?));
+            self.binding(&mut bindings, mutable)?;
             if !self.take(",") {
                 self.need(")")?;
                 break;
@@ -138,59 +134,76 @@ impl Parser<'_> {
         }
         let body = self.block(0)?;
         self.in_closure = false;
-        Ok(E::Closure(Box::new(Closure { captures, params, body })))
+        let first = bindings.first.into();
+        Ok(self.tree.push(kind::CLOSURE, 0, captures, pos, first, body.into()))
     }
 
-    #[cfg(not(vela_bootstrap))]
-    pub(super) fn atom(&mut self, depth: usize, multiline: bool, height: &mut usize) -> Res<Expr> {
+    fn binding(&mut self, bindings: &mut List, mutable: bool) -> Res<()> {
+        let word = self.word()?;
+        let marks = if mutable { MUTABLE } else { 0 };
+        let name = self.span(word);
+        let node = self.tree.push(kind::BINDING, marks, 0, word.pos, name, 0);
+        bindings.push(&mut self.tree, node);
+        Ok(())
+    }
+
+    pub(super) fn atom(&mut self, depth: usize, multiline: bool, height: &mut usize) -> Res<Id> {
         let t = self.peek();
-        let value = match t.text {
+        Ok(match t.text {
             "fn" => self.closure(t.pos)?,
             "(" => {
                 self.index += 1;
                 let expr = self.binary(0, depth, true, height)?;
                 self.need(")")?;
-                return Ok(expr);
+                expr
             }
             "[" => {
                 self.index += 1;
-                let mut items = Vec::new();
+                let mut items = List::default();
                 while !self.take("]") {
-                    items.push(self.binary(0, depth, true, height)?);
+                    let item = self.binary(0, depth, true, height)?;
+                    items.push(&mut self.tree, item);
                     if !self.take(",") {
                         self.need("]")?;
                         break;
                     }
                 }
-                E::Array(items)
+                self.list(kind::ARRAY, t.pos, 0, items)
             }
             "!" | "~" | "-" => {
                 self.index += 1;
-                E::Unary(
-                    t.text.into(),
-                    Box::new(self.binary(11, depth, multiline, height)?),
-                )
+                let value = self.binary(11, depth, multiline, height)?;
+                self.tree.push(kind::UNARY, operator(t.text), 0, t.pos, 0, value.into())
             }
             "true" | "false" => {
                 self.index += 1;
-                E::Bool(t.text == "true")
+                self.node(kind::BOOL, t.pos, (t.text == "true").into(), 0)
             }
             s if s.starts_with('"') => {
                 self.index += 1;
-                E::Str(string(t)?)
+                let text = if s.contains('\\') {
+                    self.tree.intern(&[&string(t)?])
+                } else {
+                    Tree::span(t.pos - self.base + 1, s.len() - 2)
+                };
+                self.node(kind::STR, t.pos, text, 0)
             }
             s if s.starts_with('\'') => {
                 self.index += 1;
-                E::Num(byte(t)?.into())
+                self.node(kind::NUM, t.pos, byte(t)?.into(), 0)
             }
             s if s.as_bytes().first().is_some_and(u8::is_ascii_digit) => {
                 self.index += 1;
-                number(t)?
+                match number(t)? {
+                    E::Num(value) => self.node(kind::NUM, t.pos, value, 0),
+                    E::Float(value) => self.node(kind::FLOAT, t.pos, value.to_bits(), 0),
+                    _ => unreachable!("a number token has a numeric value"),
+                }
             }
             "u64" | "i64" | "f64" | "dict" => {
                 self.index += 1;
                 self.need("(")?;
-                self.call(t.text.into(), depth, height)?
+                self.call(t.pos, self.span(t), depth, height)?
             }
             _ if !matches!(
                 t.text.as_bytes().first(),
@@ -200,31 +213,33 @@ impl Parser<'_> {
                 return self.expected("an expression");
             }
             _ => {
-                let name = self.name()?;
+                let name = self.label()?;
                 if !multiline && self.peek().new_line {
-                    E::Var(name)
+                    self.node(kind::VAR, t.pos, name, 0)
                 } else if self.take("(") {
-                    self.call(name, depth, height)?
+                    self.call(t.pos, name, depth, height)?
                 } else if self.take("[") {
                     let index = self.binary(0, depth, true, height)?;
                     self.need("]")?;
-                    E::Index(name, Box::new(index))
+                    self.node(kind::INDEX, t.pos, name, index.into())
                 } else if self.take(".") {
-                    let member = self.name()?;
+                    let member = self.word()?;
                     if (multiline || !self.peek().new_line) && self.take("(") {
-                        self.call(format!("{name}.{member}"), depth, height)?
-                    } else if member == "len" {
-                        E::Len(name)
+                        let name = self.tree.intern(&[t.text, ".", member.text]);
+                        self.call(t.pos, name, depth, height)?
+                    } else if member.text == "len" {
+                        self.node(kind::LEN, t.pos, name, 0)
                     } else if (multiline || !self.peek().new_line) && self.take(".") {
-                        E::Field(format!("{name}.{member}"), self.name()?)
+                        let base = self.tree.intern(&[t.text, ".", member.text]);
+                        let case = self.label()?;
+                        self.node(kind::FIELD, t.pos, base, case)
                     } else {
-                        E::Field(name, member)
+                        self.node(kind::FIELD, t.pos, name, self.span(member))
                     }
                 } else {
-                    E::Var(name)
+                    self.node(kind::VAR, t.pos, name, 0)
                 }
             }
-        };
-        Ok(Expr(t.pos, value))
+        })
     }
 }

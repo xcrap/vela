@@ -10,6 +10,10 @@ mod calls;
 mod callbacks;
 mod closures;
 mod constants;
+#[cfg(vela_bootstrap)]
+mod expr_stage;
+#[cfg(vela_bootstrap)]
+mod expr_walk;
 mod expressions;
 mod inline;
 mod layout;
@@ -362,6 +366,8 @@ struct Ctx<'a> {
     prefix: String,
     imports: std::rc::Rc<[String]>,
     vars: Scope,
+    #[cfg(vela_bootstrap)]
+    walk: expr_walk::Walk,
     owners: Owners,
     static_lengths: HashMap<R, (R, u64)>,
     regs: usize,
@@ -387,6 +393,8 @@ impl<'a> Ctx<'a> {
             prefix: String::new(),
             imports: Default::default(),
             vars: Scope::default(),
+            #[cfg(vela_bootstrap)]
+            walk: Default::default(),
             owners: Owners::default(),
             static_lengths: HashMap::new(),
             regs: 0,
@@ -414,7 +422,7 @@ impl<'a> Ctx<'a> {
             self.prefix = format!("{module}.");
         }
         self.parameters(&f.params);
-        let function = self.finish_function(&f.name, f.pos, &f.body)?;
+        let function = self.finish_function(&f.name, f.pos, f.body())?;
         generated.append(&mut self.closures);
         Ok(function)
     }
@@ -453,7 +461,7 @@ impl<'a> Ctx<'a> {
         }
         slot
     }
-    fn finish_function(&mut self, name: &str, pos: Pos, body: &[Stmt]) -> Res<Function> {
+    fn finish_function(&mut self, name: &str, pos: Pos, body: Block<'_>) -> Res<Function> {
         if !self.block(body)? {
             if self.ret != Ty::Void {
                 return err(
@@ -516,7 +524,7 @@ impl<'a> Ctx<'a> {
             _ => err(p, "not_buffer", format!("'{name}' must be a u8[]")),
         }
     }
-    fn block(&mut self, stmts: &[Stmt]) -> Res<bool> {
+    fn block(&mut self, stmts: Block<'_>) -> Res<bool> {
         if stmts.is_empty() {
             return Ok(false);
         }
@@ -526,12 +534,13 @@ impl<'a> Ctx<'a> {
         let owners = self.owners.enter();
         let mark = self.drops.len();
         let mut done = self.salvage(stmts);
-        let stmts = if self.recovery.is_some() { &[] } else { stmts };
-        for Stmt(p, s) in stmts {
+        // Recovery has checked them all, one at a time.
+        let stmts = if self.recovery.is_some() { None } else { Some(stmts) };
+        for stmt in stmts.into_iter().flat_map(Block::iter) {
             if done {
-                return err(*p, "unreachable", "unreachable statement after return");
+                return err(stmt.pos(), "unreachable", "unreachable statement after return");
             }
-            done = self.stmt(*p, s)?;
+            done = self.stmt(stmt)?;
             self.finish(0);
         }
         if !done {

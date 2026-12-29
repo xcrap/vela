@@ -13,7 +13,7 @@ pub(super) fn validate(funcs: &[Func]) -> Res<()> {
     if !funcs.iter().any(|f| f.external) {
         return Ok(());
     }
-    let abi = parse::unit(SOURCE, 0)?;
+    let abi = parse::unit(&SOURCE.into(), 0)?;
     for f in funcs.iter().filter(|f| f.external && !f.name.starts_with("http.linuxsys.")) {
         let name = f.name.rsplit('.').next().unwrap();
         let Some(decl) = abi.funcs.iter().find(|d| d.external && d.name == name) else {
@@ -43,7 +43,7 @@ mod tests {
     fn module_and_parameter_names_do_not_change_the_abi() {
         for name in ["osTime", "osRealtime"] {
             let declaration = format!("extern fn {name}(mut clock: u8[]) -> u64");
-            let mut unit = parse::unit(&declaration, 0).unwrap();
+            let mut unit = parse::unit(&declaration.into(), 0).unwrap();
             unit.funcs[0].name.insert_str(0, "timer.");
             validate(&unit.funcs).unwrap();
         }
@@ -59,7 +59,7 @@ mod tests {
             "extern fn osTime(mut clock: u8[], extra: u64) -> u64",
             "extern fn osTime() -> u64",
         ] {
-            let unit = parse::unit(source, 125).unwrap();
+            let unit = parse::unit(&source.into(), 125).unwrap();
             let error = validate(&unit.funcs).unwrap_err();
             assert_eq!(error.pos, 125 + "extern fn ".len());
             assert_eq!(error.code, "freestanding_signature");
@@ -67,7 +67,7 @@ mod tests {
                 .message
                 .contains("extern fn osTime(mut data: u8[]) -> u64"));
         }
-        let unit = parse::unit("extern fn osOther() -> u64", 0).unwrap();
+        let unit = parse::unit(&"extern fn osOther() -> u64".into(), 0).unwrap();
         assert_eq!(
             validate(&unit.funcs).unwrap_err().code,
             "freestanding_extern"

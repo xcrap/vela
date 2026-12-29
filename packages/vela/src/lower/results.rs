@@ -6,17 +6,17 @@ impl Ctx<'_> {
     pub(super) fn success(
         &mut self,
         p: Pos,
-        args: &[(bool, Expr)],
+        args: Args,
         expected: Option<&Ty>,
     ) -> Res<(Ty, Val)> {
-        let [(false, arg)] = args else {
+        let Some([(false, arg)]) = args.exact() else {
             return err(p, "arity", "success takes one value");
         };
         let (ty, value) = match expected {
             Some(ty) => (ty.clone(), self.value(arg, ty.clone())?),
             None => self.expr(arg)?,
         };
-        let result = Ty::result(arg.0, ty.clone())?;
+        let result = Ty::result(arg.pos(), ty.clone())?;
         let first = self.regs;
         for word in layout::of(&ty, self.records).parts(value) {
             let r = self.reg();
@@ -69,7 +69,7 @@ impl Ctx<'_> {
         }
     }
 
-    pub(super) fn propagate(&mut self, p: Pos, e: &Expr) -> Res<(Ty, Val)> {
+    pub(super) fn propagate(&mut self, p: Pos, e: Expr) -> Res<(Ty, Val)> {
         if self.ret.payload().is_none() && !self.entry {
             return err(
                 p,
@@ -79,7 +79,7 @@ impl Ctx<'_> {
         }
         let (ty, value) = self.expr(e)?;
         let Some(payload) = ty.payload() else {
-            return err(e.0, "type_mismatch", format!("expected Result, found {ty}"));
+            return err(e.pos(), "type_mismatch", format!("expected Result, found {ty}"));
         };
         let Reg(first) = value else { unreachable!() };
         let error = Reg(first + width(payload, self.records));

@@ -1,34 +1,49 @@
 use super::*;
 
 impl Ctx<'_> {
-    pub(super) fn value(&mut self, e: &Expr, want: Ty) -> Res<Val> {
-        if let (Ty::Checked(payload), E::Call(name, args)) = (&want, &e.1) {
-            if name == "success" {
-                return Ok(self.success(e.0, args, Some(payload))?.1);
-            }
-            if name == "failure" {
-                // Use the text ABI to validate and normalize the message.
-                let Reg(pair) = self.value(e, Ty::Result)? else { unreachable!() };
-                return Ok(self.failure(payload, Reg(pair + 1)));
+    pub(super) fn value(&mut self, e: Expr, want: Ty) -> Res<Val> {
+        #[cfg(vela_bootstrap)]
+        return Ok(self.typed(e, Some(want))?.1);
+        #[cfg(not(vela_bootstrap))]
+        self.lower_value(e, want)
+    }
+    pub(super) fn expr(&mut self, e: Expr) -> Res<(Ty, Val)> {
+        #[cfg(vela_bootstrap)]
+        return self.typed(e, None);
+        #[cfg(not(vela_bootstrap))]
+        self.lower_expr(e)
+    }
+    pub(super) fn lower_value(&mut self, e: Expr, want: Ty) -> Res<Val> {
+        if let Ty::Checked(payload) = &want {
+            match e.node() {
+                E::Call("success", args) => {
+                    return Ok(self.success(e.pos(), args, Some(payload))?.1);
+                }
+                E::Call("failure", _) => {
+                    // Use the text ABI to validate and normalize the message.
+                    let Reg(pair) = self.value(e, Ty::Result)? else { unreachable!() };
+                    return Ok(self.failure(payload, Reg(pair + 1)));
+                }
+                _ => {}
             }
         }
         if want == Ty::I64 {
-            if let E::Num(n) = e.1 {
-                return numbers::signed_literal(e.0, n);
+            if let E::Num(n) = e.node() {
+                return numbers::signed_literal(e.pos(), n);
             }
         }
-        let (ty, v) = self.expr(e)?;
-        expect(e.0, want, ty)?;
+        let (ty, v) = self.lower_expr(e)?;
+        expect(e.pos(), want, ty)?;
         Ok(v)
     }
-    pub(super) fn expr(&mut self, Expr(p, node): &Expr) -> Res<(Ty, Val)> {
-        let p = *p;
-        match node {
+    pub(super) fn lower_expr(&mut self, e: Expr) -> Res<(Ty, Val)> {
+        let p = e.pos();
+        match e.node() {
             E::Closure(_) => err(p, "closure_context", "pass the closure directly to a scoped fn parameter"),
-            E::Num(n) => Ok((Ty::U64, Imm(*n))),
+            E::Num(n) => Ok((Ty::U64, Imm(n))),
             E::Float(x) => Ok((Ty::F64, Imm(x.to_bits()))),
-            E::Bool(b) => Ok((Ty::Bool, Imm(*b as u64))),
-            E::Case(name, n) => Ok((Ty::Enum(name.clone()), Imm(*n))),
+            E::Bool(b) => Ok((Ty::Bool, Imm(b as u64))),
+            E::Case(name, n) => Ok((Ty::Enum(name.into()), Imm(n))),
             E::Var(name) => match self.lookup(p, name)? {
                 Binding::Scalar(Ty::Callback(..) | Ty::Scoped(..), ..) => err(
                     p, "callback_value", "call the handler or forward it as a callback argument",
@@ -72,7 +87,7 @@ impl Ctx<'_> {
                     }
                     Binding::Vector(ty, ptr, _) => {
                         let i = self.value(idx, Ty::U64)?;
-                        let base = self.vector_data(idx.0, ptr, i)?;
+                        let base = self.vector_data(idx.pos(), ptr, i)?;
                         let r = self.reg();
                         if ty == Ty::StringVector {
                             // A later argument may replace or clear this slot.
@@ -98,7 +113,7 @@ impl Ctx<'_> {
                     }
                     Binding::Buffer(Ty::Words, base, len, _) => {
                         let i = self.value(idx, Ty::U64)?;
-                        self.guard(idx.0, Ge, i, len, "array index out of bounds")?;
+                        self.guard(idx.pos(), Ge, i, len, "array index out of bounds")?;
                         let r = self.reg();
                         self.code.push(LoadWord(r, base, i));
                         return Ok((Ty::U64, Reg(r)));
@@ -107,7 +122,7 @@ impl Ctx<'_> {
                 }
                 let (base, len) = self.read_bytes(p, name)?;
                 let i = self.value(idx, Ty::U64)?;
-                self.guard(idx.0, Ge, i, len, "byte index out of bounds")?;
+                self.guard(idx.pos(), Ge, i, len, "byte index out of bounds")?;
                 let r = self.reg();
                 self.code.push(Load(r, base, i));
                 Ok((Ty::U64, Reg(r)))
@@ -122,7 +137,7 @@ impl Ctx<'_> {
             }),
             E::Str(s) => {
                 let r = self.reg();
-                self.code.push(Literal(r, s.clone()));
+                self.code.push(Literal(r, s.to_string()));
                 Ok((Ty::Str, Reg(r)))
             }
             E::Array(_) => err(
@@ -130,15 +145,16 @@ impl Ctx<'_> {
                 "array_context",
                 "assign the buffer to a local name first",
             ),
-            E::Unary(op, e) if op == "?" => self.propagate(p, e),
+            E::Unary(op, e) if op.as_str() == "?" => self.propagate(p, e),
             E::Unary(op, e) => self.unary(p, op.as_str(), e),
-            E::Binary(op, a, b) if op == "&&" || op == "||" => {
+            E::Binary(op, a, b) if matches!(op.as_str(), "&&" | "||") => {
+                let and = op.as_str() == "&&";
                 let x = self.value(a, Ty::Bool)?;
                 let r = self.reg();
                 self.code.push(Copy(r, x));
                 let end = self.label();
                 self.code.push(Branch(
-                    if op == "&&" { Eq } else { Ne },
+                    if and { Eq } else { Ne },
                     Reg(r),
                     Imm(0),
                     end,
@@ -156,7 +172,7 @@ impl Ctx<'_> {
                 {
                     self.code.drain(rhs - 2..rhs);
                     self.code
-                        .push(Bin(r, if op == "&&" { And } else { Or }, x, y));
+                        .push(Bin(r, if and { And } else { Or }, x, y));
                     return Ok((Ty::Bool, Reg(r)));
                 }
                 self.code.push(Copy(r, y));
@@ -194,11 +210,9 @@ impl Ctx<'_> {
                 }
                 if ty == Ty::Str {
                     if op == Add {
-                        if let E::Call(name, args) = &b.1 {
-                            if name == "text" {
-                                if let [(false, num)] = args.as_slice() {
-                                    return self.number_text(num, Some(x));
-                                }
+                        if let E::Call("text", args) = b.node() {
+                            if let Some([(false, num)]) = args.exact() {
+                                return self.number_text(num, Some(x));
                             }
                         }
                         return self.concat_text(x, b);
@@ -225,11 +239,11 @@ impl Ctx<'_> {
                     }
                 }
                 if !matches!(op, Eq | Ne) || matches!(ty, Ty::Struct(_) | Ty::Result | Ty::Checked(_)) {
-                    expect(a.0, Ty::U64, ty.clone())?
+                    expect(a.pos(), Ty::U64, ty.clone())?
                 }
                 let y = self.value(b, ty)?;
                 if matches!(op, Div | Rem) {
-                    self.guard(b.0, Eq, y, Imm(0), "division by zero")?
+                    self.guard(b.pos(), Eq, y, Imm(0), "division by zero")?
                 }
                 Ok((
                     if op.comparison() { Ty::Bool } else { Ty::U64 },

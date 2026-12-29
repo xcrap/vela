@@ -19,11 +19,16 @@ def run(driver, folder, name):
     return reports
 
 
+def sources():
+    yield from (source for source, _ in diagnostics.PROGRAMS.values())
+    yield from diagnostics.broken(120, seed=70)
+    yield from (before for before, _ in fixes.KINDS.values())
+
+
 def check(folder, seed, rebuilt):
     folder = folder / "recovery"
     folder.mkdir()
-    sources = [source for source, _ in diagnostics.PROGRAMS.values()] + list(diagnostics.broken(120, seed=70))
-    sources += [before for before, _ in fixes.KINDS.values()]
+    programs = list(sources())
     seed, rebuilt = Path(seed).resolve(), Path(rebuilt).resolve()
 
     def compare(item):
@@ -36,5 +41,5 @@ def check(folder, seed, rebuilt):
         return expected[0][0]
 
     with ThreadPoolExecutor(4) as pool:
-        rejected = sum(pool.map(compare, enumerate(sources)))
-    print(f"Error reports and fixes matched on {len(sources)} programs, {rejected} rejected")
+        rejected = sum(pool.map(compare, enumerate(programs)))
+    print(f"Error reports and fixes matched on {len(programs)} programs, {rejected} rejected")

@@ -1,52 +1,360 @@
-// Constants, enums and match arms. The callbacks follow declarations.vel:
-// require and the readers record a diagnostic at the current token, and a
-// nonzero code names an error that the host reports there.
-fn vela_parse_constant(
-    cursor: u64, at: fn(u64, string) -> bool, require: fn(u64, string) -> bool,
-    newLine: fn(u64) -> bool, name: fn(u64) -> bool, value: fn(u64) -> bool
-) -> u64 {
-    if !require(cursor, "const") { return 0 }
-    if at(cursor, "len") { return 1 }
-    if !name(cursor) || !require(cursor, "=") || !value(cursor) { return 0 }
-    if !newLine(cursor) && !at(cursor, "") { return 2 }
-    return 0
-}
+// Read the flat syntax tree defined in src/tree.rs. A node is five words:
+// tag, source position, a, b and next sibling. The tag has the kind in its
+// low byte, an operator in the next two and a list length in its high half.
+// Text is a start in the low half, a 31-bit length and a top bit that picks
+// the decoded text over the source. Node 0 is reserved, so link 0 is none.
+import tree
 
-fn vela_parse_enum(
-    cursor: u64, at: fn(u64, string) -> bool, take: fn(u64, string) -> bool,
-    require: fn(u64, string) -> bool, newLine: fn(u64) -> bool,
-    name: fn(u64) -> bool, case: fn(u64) -> bool
-) -> u64 {
-    if !require(cursor, "enum") || !name(cursor) || !require(cursor, "{") { return 0 }
-    while !take(cursor, "}") {
-        if at(cursor, "len") { return 1 }
-        if !case(cursor) { return 0 }
-        if !take(cursor, ",") && !newLine(cursor) && !at(cursor, "}") { return 2 }
+// Compare part of a borrowed buffer without copying it.
+fn nameSpells(text: u8[], start: u64, len: u64, word: string) -> bool {
+    if len != word.len { return false }
+    for i in 0..len {
+        if text[start + i] != word[i] { return false }
     }
-    return 0
+    return true
 }
 
-// Several cases can share an arm. An arm that starts with else has none,
-// covers the remaining cases and must come last.
-fn vela_parse_arms(
-    cursor: u64, at: fn(u64, string) -> bool, take: fn(u64, string) -> bool,
-    require: fn(u64, string) -> bool, newLine: fn(u64) -> bool,
-    begin: fn(u64) -> bool, case: fn(u64) -> bool, body: fn(u64) -> bool
-) -> u64 {
-    if !require(cursor, "{") { return 0 }
-    while !take(cursor, "}") {
-        if at(cursor, "") { return 1 }
-        if !begin(cursor) { return 0 }
-        rest = take(cursor, "else")
-        more = !rest
-        while more {
-            if !case(cursor) { return 0 }
-            if at(cursor, ".") { return 2 }
-            more = take(cursor, ",")
+// Keep in step with is_builtin in src/lower.rs. names_cases.py reads both.
+fn builtinName(text: u8[], start: u64, len: u64) -> bool {
+    if len == 3 {
+        return nameSpells(text, start, 3, "u64") || nameSpells(text, start, 3, "i64") ||
+            nameSpells(text, start, 3, "f64") || nameSpells(text, start, 3, "pop") ||
+            nameSpells(text, start, 3, "arg")
+    }
+    if len == 4 {
+        return nameSpells(text, start, 4, "text") || nameSpells(text, start, 4, "push") ||
+            nameSpells(text, start, 4, "heap") || nameSpells(text, start, 4, "sqrt") ||
+            nameSpells(text, start, 4, "dict") || nameSpells(text, start, 4, "sort") ||
+            nameSpells(text, start, 4, "thaw") || nameSpells(text, start, 4, "home") ||
+            nameSpells(text, start, 4, "fail")
+    }
+    if len == 5 {
+        return nameSpells(text, start, 5, "print") || nameSpells(text, start, 5, "bytes") ||
+            nameSpells(text, start, 5, "array") || nameSpells(text, start, 5, "slice") ||
+            nameSpells(text, start, 5, "clear") || nameSpells(text, start, 5, "keyAt") ||
+            nameSpells(text, start, 5, "files")
+    }
+    if len == 6 {
+        return nameSpells(text, start, 6, "vector") || nameSpells(text, start, 6, "hasKey") ||
+            nameSpells(text, start, 6, "freeze")
+    }
+    if len == 7 {
+        return nameSpells(text, start, 7, "success") || nameSpells(text, start, 7, "failure") ||
+            nameSpells(text, start, 7, "valueAt") || nameSpells(text, start, 7, "wordMap") ||
+            nameSpells(text, start, 7, "vectors") || nameSpells(text, start, 7, "swapRow")
+    }
+    if len == 8 {
+        return nameSpells(text, start, 8, "contains") || nameSpells(text, start, 8, "joinText") ||
+            nameSpells(text, start, 8, "popcount") || nameSpells(text, start, 8, "fromBits") ||
+            nameSpells(text, start, 8, "snapshot") || nameSpells(text, start, 8, "readFile") ||
+            nameSpells(text, start, 8, "jsonScan") || nameSpells(text, start, 8, "jsonRows")
+    }
+    if len == 9 {
+        return nameSpells(text, start, 9, "copyBytes") || nameSpells(text, start, 9, "floatBits") ||
+            nameSpells(text, start, 9, "internKey") || nameSpells(text, start, 9, "writeFile") ||
+            nameSpells(text, start, 9, "jsonQuote")
+    }
+    if len == 10 {
+        return nameSpells(text, start, 10, "byteVector") ||
+            nameSpells(text, start, 10, "escapeHtml") ||
+            nameSpells(text, start, 10, "jsonEvents") || nameSpells(text, start, 10, "jsonFields")
+    }
+    if len == 11 {
+        return nameSpells(text, start, 11, "byteVectors") ||
+            nameSpells(text, start, 11, "jsonUnquote")
+    }
+    if len == 12 { return nameSpells(text, start, 12, "stringVector") }
+    return nameSpells(text, start, len, "jsonNumericRows")
+}
+
+// The host lists imports as written, each followed by a period. No name can
+// contain one, so len includes the period that ends the module's name.
+fn importsModule(imports: u8[], text: u8[], start: u64, len: u64) -> bool {
+    at = 0
+    while at + len <= imports.len {
+        same = 0
+        while same < len && imports[at + same] == text[start + same] { same = same + 1 }
+        if same == len { return true }
+        while imports[at] != '.' { at = at + 1 }
+        at = at + 1
+    }
+    return false
+}
+
+// 0 keeps a name, 1 adds the module's prefix, 2 adds "http.", 3 is a module
+// without an import and 4 is a reference outside its buffer.
+fn nameForm(text: u8[], name: u64, prefix: u8[], imports: u8[]) -> u64 {
+    start = name & 0xffffffff
+    len = (name >> 32) & 0x7fffffff
+    if start + len > text.len { return 4 }
+    dot = 0
+    while dot < len && text[start + dot] != '.' { dot = dot + 1 }
+    if dot == len {
+        // A dependency's own names are never looked up in the entry file,
+        // even when misspelled. The entry file itself has no prefix.
+        if prefix.len == 0 || builtinName(text, start, len) { return 0 }
+        return 1
+    }
+    if !importsModule(imports, text, start, dot + 1) { return 3 }
+    // The HTTP package's own modules are only visible inside the package.
+    if prefix.len < 5 || !nameSpells(prefix, 0, 5, "http.") { return 0 }
+    if nameSpells(text, start, dot, "net") || nameSpells(text, start, dot, "scan") ||
+        nameSpells(text, start, dot, "json") || nameSpells(text, start, dot, "hex") { return 0 }
+    return 2
+}
+
+struct CallNames {
+    changes: u64
+    failed: u64
+}
+
+// Decide the project-wide name of every call in a run of nodes. Each change
+// is one word of plan, the node's index in the run << 2 | form. The host
+// appends the new text. Failed is one more than the index of the first call
+// in source order that names an unknown module. A run in storage order need
+// not be in source order. A call starts at its own name, so the smallest
+// position is the call that a walk from the top would reach first.
+fn vela_call_names(
+    nodes: u64[], source: u8[], decoded: u8[],
+    prefix: u8[], imports: u8[], mut plan: u64[]
+) -> CallNames {
+    count = nodes.len / 5
+    if nodes.len % 5 != 0 || plan.len < count { return CallNames(~0, 0) }
+    if imports.len != 0 && imports[imports.len - 1] != '.' { return CallNames(~0, 0) }
+    changes = 0
+    failed = 0
+    earliest = 0
+    for i in 0..count {
+        if (nodes[i * 5] & 255) == tree.kindCall() {
+            name = nodes[i * 5 + 2]
+            form = 0
+            if (name >> 63) == 0 {
+                form = nameForm(source, name, prefix, imports)
+            } else {
+                form = nameForm(decoded, name, prefix, imports)
+            }
+            if form == 4 { return CallNames(~0, i + 1) }
+            if form == 3 {
+                pos = nodes[i * 5 + 1]
+                if failed == 0 || pos < earliest {
+                    failed = i + 1
+                    earliest = pos
+                }
+            } else if form != 0 {
+                plan[changes] = i << 2 | form
+                changes = changes + 1
+            }
         }
-        if !body(cursor) { return 0 }
-        if !newLine(cursor) && !at(cursor, "}") && !at(cursor, "") { return 3 }
-        if rest && !at(cursor, "}") { return 4 }
     }
+    return CallNames(changes, failed)
+}
+
+// The children chained under b, one kind per byte from the low end. The kind
+// of a number stands for any expression and that of an assignment for any
+// statement. The last byte repeats. Zero means b is not a link.
+fn childKinds(kind: u64) -> u64 {
+    any = tree.kindNum()
+    block = tree.kindBlock()
+    if kind == tree.kindArray() || kind == tree.kindCall() || kind == tree.kindIndex() { return any }
+    if kind == tree.kindUnary() || kind == tree.kindBinary() { return any }
+    if kind == tree.kindAssign() || kind == tree.kindEval() || kind == tree.kindReturn() { return any }
+    if kind == tree.kindClosure() { return block }
+    if kind == block { return tree.kindAssign() }
+    if kind == tree.kindSetIndex() { return any | any << 8 }
+    if kind == tree.kindSetField() { return any | tree.kindFieldName() << 8 }
+    if kind == tree.kindIf() { return any | block << 8 | block << 16 }
+    if kind == tree.kindWhile() { return any | block << 8 }
+    if kind == tree.kindRange() { return any | any << 8 | block << 16 }
+    if kind == tree.kindEach() { return block | tree.kindSourceName() << 8 }
+    if kind == tree.kindMatch() { return any | tree.kindArm() << 8 }
+    if kind == tree.kindArm() { return block }
     return 0
+}
+
+fn isExpression(kind: u64) -> bool {
+    return (kind >= tree.kindNum() && kind <= tree.kindBinary()) || kind == tree.kindCase()
+}
+
+fn isStatement(kind: u64) -> bool {
+    return kind >= tree.kindAssign() && kind <= tree.kindConstant()
+}
+
+fn fitsPlace(want: u64, kind: u64) -> bool {
+    if want == tree.kindNum() { return isExpression(kind) }
+    if want == tree.kindAssign() { return isStatement(kind) }
+    return kind == want
+}
+
+fn knownTag(tag: u64) -> bool {
+    kind = tag & 255
+    first = (tag >> 8) & 255
+    second = (tag >> 16) & 255
+    if kind == tree.kindUnary() {
+        return second == 0 && (first == '!' || first == '~' || first == '-' || first == '?')
+    }
+    if kind == tree.kindBinary() {
+        if second == 0 {
+            return first == '+' || first == '-' || first == '*' || first == '/' || first == '%' ||
+                first == '<' || first == '>' || first == '|' || first == '^' || first == '&'
+        }
+        if second == '=' { return first == '=' || first == '!' || first == '<' || first == '>' }
+        return first == second && (first == '|' || first == '&' || first == '<' || first == '>')
+    }
+    return isExpression(kind) || kind == tree.kindBinding() || isStatement(kind) ||
+        (kind >= tree.kindBlock() && kind <= tree.kindCaseName())
+}
+
+// Whether word a refers to text. Of the statements, only the ones that name
+// nothing up front do not.
+fn startsWithText(kind: u64) -> bool {
+    if kind == tree.kindStr() || kind == tree.kindVar() || kind == tree.kindIndex() ||
+        kind == tree.kindLen() || kind == tree.kindField() || kind == tree.kindCall() ||
+        kind == tree.kindBinding() || kind == tree.kindCase() { return true }
+    if isStatement(kind) {
+        return kind != tree.kindEval() && kind != tree.kindReturn() && kind != tree.kindIf() &&
+            kind != tree.kindWhile() && kind != tree.kindMatch()
+    }
+    return kind == tree.kindFieldName() || kind == tree.kindSourceName() || kind == tree.kindCaseName()
+}
+
+// A reference must also start and end between UTF-8 code points.
+fn holdsText(text: u8[], name: u64) -> bool {
+    start = name & 0xffffffff
+    end = start + ((name >> 32) & 0x7fffffff)
+    if end > text.len { return false }
+    if start < text.len && (text[start] & 0xc0) == 0x80 { return false }
+    return end == text.len || (text[end] & 0xc0) != 0x80
+}
+
+// A problem of zero is a sound tree. Otherwise node is the first bad one.
+// 1 reserved node in use       2 unknown kind or operator
+// 3 link outside the tree      4 text outside its buffer
+// 5 node reached twice         6 node of the wrong kind for its place
+// 7 list shorter or longer than its parent allows
+struct TreeCheck {
+    problem: u64
+    node: u64
+}
+
+// Check what a node says on its own, in word order.
+fn checkNode(nodes: u64[], id: u64, source: u8[], decoded: u8[]) -> u64 {
+    tag = nodes[id * 5]
+    a = nodes[id * 5 + 2]
+    b = nodes[id * 5 + 3]
+    count = nodes.len / 5
+    if !knownTag(tag) { return 2 }
+    kind = tag & 255
+    if startsWithText(kind) {
+        if (a >> 63) == 0 {
+            if !holdsText(source, a) { return 4 }
+        } else if !holdsText(decoded, a) { return 4 }
+    }
+    // Only closures, binary operators and match arms also link through a.
+    if (kind == tree.kindClosure() || kind == tree.kindBinary() || kind == tree.kindArm()) &&
+        a >= count { return 3 }
+    // These hold text in b as well.
+    if kind == tree.kindField() || kind == tree.kindMove() || kind == tree.kindConstant() {
+        if (b >> 63) == 0 {
+            if !holdsText(source, b) { return 4 }
+        } else if !holdsText(decoded, b) { return 4 }
+    }
+    if childKinds(kind) != 0 && b >= count { return 3 }
+    if nodes[id * 5 + 4] >= count { return 3 }
+    return 0
+}
+
+// Work has one word per node. Bit 32 records that a node was reached and the
+// low half is the next pending node. Word 0 heads that list, since no link
+// can name node 0. Insert this chain after the pending node "after" and
+// return its last node, or a problem. A cycle ends at its first repeat.
+fn reachList(
+    nodes: u64[], mut work: u64[], parent: u64, first: u64,
+    shape: u64, least: u64, most: u64, after: u64
+) -> TreeCheck {
+    id = first
+    want = shape
+    tail = after
+    taken = 0
+    while id != 0 {
+        if taken == most { return TreeCheck(7, parent) }
+        if work[id] != 0 { return TreeCheck(5, id) }
+        if !fitsPlace(want & 255, nodes[id * 5] & 255) { return TreeCheck(6, id) }
+        work[id] = work[tail]
+        work[tail] = id | 1 << 32
+        tail = id
+        taken = taken + 1
+        if want > 255 { want = want >> 8 }
+        id = nodes[id * 5 + 4]
+    }
+    if taken < least { return TreeCheck(7, parent) }
+    return TreeCheck(0, tail)
+}
+
+fn reachChildren(nodes: u64[], mut work: u64[], id: u64) -> TreeCheck {
+    kind = nodes[id * 5] & 255
+    extra = nodes[id * 5] >> 32
+    a = nodes[id * 5 + 2]
+    left = TreeCheck(0, 0)
+    // Captures are counted. The parameters after them are not.
+    if kind == tree.kindClosure() {
+        left = reachList(nodes, mut work, id, a, tree.kindBinding(), extra, ~0, 0)
+    } else if kind == tree.kindBinary() {
+        left = reachList(nodes, mut work, id, a, tree.kindNum(), 1, 1, 0)
+    } else if kind == tree.kindArm() {
+        left = reachList(nodes, mut work, id, a, tree.kindCaseName(), extra, extra, 0)
+    }
+    shape = childKinds(kind)
+    if left.problem != 0 || shape == 0 { return left }
+    most = 1
+    if shape > 255 { most = 2 }
+    if shape > 65535 { most = 3 }
+    if kind == tree.kindArray() || kind == tree.kindCall() || kind == tree.kindBlock() { most = extra }
+    // The subject comes before the arms.
+    if kind == tree.kindMatch() { most = extra + 1 }
+    least = most
+    // A return may have no value and an if no else.
+    if kind == tree.kindReturn() || kind == tree.kindIf() { least = most - 1 }
+    return reachList(nodes, mut work, id, nodes[id * 5 + 3], shape, least, most, left.node)
+}
+
+// Check a whole tree before any reader follows its links. Every node must be
+// sound on its own, reachable or not. Then each root, a function body, 0 or
+// the value of a constant with bit 63 set, must lead to nodes nobody else has reached, visited from the top in source
+// order. A sound tree reports how many it reached, so the host can tell
+// whether any were left over. An unusable request is ~0.
+fn vela_tree_check(
+    nodes: u64[], source: u8[], decoded: u8[], roots: u64[], mut work: u64[]
+) -> TreeCheck {
+    count = nodes.len / 5
+    if nodes.len % 5 != 0 || count > (1 << 32) || work.len < count { return TreeCheck(~0, 0) }
+    if count != 0 {
+        for word in 0..5 {
+            if nodes[word] != 0 { return TreeCheck(1, 0) }
+        }
+        work[0] = 1 << 32
+        for id in 1..count {
+            problem = checkNode(nodes, id, source, decoded)
+            if problem != 0 { return TreeCheck(problem, id) }
+            work[id] = 0
+        }
+    }
+    reached = 0
+    for root in roots {
+        if root != 0 {
+            first = root & ~(1 << 63)
+            if first >= count { return TreeCheck(3, first) }
+            shape = tree.kindBlock()
+            if first != root { shape = tree.kindNum() }
+            step = reachList(nodes, mut work, first, first, shape, 1, 1, 0)
+            if step.problem != 0 { return step }
+            while work[0] != 1 << 32 {
+                id = work[0] & 0xffffffff
+                work[0] = work[id]
+                reached = reached + 1
+                step = reachChildren(nodes, mut work, id)
+                if step.problem != 0 { return step }
+            }
+        }
+    }
+    return TreeCheck(0, reached)
 }

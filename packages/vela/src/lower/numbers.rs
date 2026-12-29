@@ -34,9 +34,9 @@ pub(super) fn signed_literal(p: Pos, n: u64) -> Res<Val> {
 }
 
 impl Ctx<'_> {
-    pub(super) fn unary(&mut self, p: Pos, op: &str, operand: &Expr) -> Res<(Ty, Val)> {
+    pub(super) fn unary(&mut self, p: Pos, op: &str, operand: Expr) -> Res<(Ty, Val)> {
         if op == "-" {
-            if let E::Num(n) = operand.1 {
+            if let E::Num(n) = operand.node() {
                 return match rules::literal(n, true) {
                     Some(bits) => Ok((Ty::I64, Imm(bits))),
                     None => err(p, "integer_overflow", "Literal is below the i64 minimum"),
@@ -67,7 +67,7 @@ impl Ctx<'_> {
         ty: Ty,
         x: Val,
         op: Op,
-        rhs: &Expr,
+        rhs: Expr,
     ) -> Res<(Ty, Val)> {
         // Reject unsupported operators before evaluating a possibly invalid RHS.
         let Some((rule, op)) = rules::binary(&ty, op) else {
@@ -91,7 +91,7 @@ impl Ctx<'_> {
             } else {
                 y
             };
-            self.guard(rhs.0, Eq, divisor, Imm(0), "division by zero")?;
+            self.guard(rhs.pos(), Eq, divisor, Imm(0), "division by zero")?;
         }
         if ty == Ty::I64 {
             return Ok((result_ty, self.binary(op, x, y)));
@@ -126,9 +126,9 @@ impl Ctx<'_> {
         &mut self,
         p: Pos,
         name: &str,
-        args: &[(bool, Expr)],
+        args: Args,
     ) -> Res<(Ty, Val)> {
-        let [(false, arg)] = args else {
+        let Some([(false, arg)]) = args.exact() else {
             return err(p, "arity", format!("{name} requires one numeric value"));
         };
         let target = match name {
@@ -150,7 +150,7 @@ impl Ctx<'_> {
             Cast::Convert(op, bits) => (op, bits),
             Cast::Invalid => {
                 return err(
-                    arg.0,
+                    arg.pos(),
                     "type_mismatch",
                     format!("Cannot convert {source} to {target}"),
                 )
@@ -167,7 +167,10 @@ impl Ctx<'_> {
         Ok((target, value))
     }
 
-    pub(super) fn number_text(&mut self, num: &Expr, prefix: Option<Val>) -> Res<(Ty, Val)> {
+    pub(super) fn number_text(&mut self, num: Expr, prefix: Option<Val>) -> Res<(Ty, Val)> {
+        // A call to text on the right of + is emitted here instead of by expr.
+        #[cfg(vela_bootstrap)]
+        { self.walk = expr_walk::Walk::Unread; }
         let (ty, value) = self.expr(num)?;
         let format = match ty {
             Ty::U64 => {
@@ -180,7 +183,7 @@ impl Ctx<'_> {
             Ty::F64 => "vx_f64_text",
             _ => {
                 return err(
-                    num.0,
+                    num.pos(),
                     "type_mismatch",
                     format!("text requires a number, found {ty}"),
                 )

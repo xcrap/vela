@@ -198,7 +198,7 @@ impl<'a> Session<'a> {
             self.adopt(&project);
             let Err(e) = result else { return Some(project) };
             let (id, pos) = self.place(&project, e.pos)?;
-            let parsed = crate::parse::unit(&self.files[id].work, 0).is_ok();
+            let parsed = crate::parse::unit(&self.files[id].work.as_str().into(), 0).is_ok();
             let progress = if parsed { self.reference(&project, id, Error { pos, ..e }) } else { self.settle(id) };
             if !progress {
                 return None;
@@ -254,7 +254,7 @@ impl<'a> Session<'a> {
         let mut left = PARSES.max(PARSED / (self.files[id].work.len() + 1));
         while left > 0 {
             left -= 1;
-            let source = self.files[id].work.clone();
+            let source: Rc<str> = self.files[id].work.as_str().into();
             let progress = match Words::read(&source, 0) {
                 Err(_) => self.lexical(id, &source),
                 Ok(words) => match crate::parse::unit(&source, 0) {

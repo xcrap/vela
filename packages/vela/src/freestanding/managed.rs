@@ -51,7 +51,9 @@ pub(super) fn add_managed(functions: &mut Vec<Function>) -> Result<(), String> {
     }
 
     let report = |e: crate::ast::Error| format!("internal scan helper [{}] {}", e.code, e.message);
-    let source = crate::parse::unit(include_str!("../runtime/managed.vel"), 0).map_err(report)?;
+    let text = include_str!("../runtime/managed.vel");
+    let mut source = crate::parse::unit(&text.into(), 0).map_err(report)?;
+    source.seal();
     let mut helpers = Vec::new();
     for (symbol, helper) in needed {
         let Some(f) = source.funcs.iter().find(|f| f.name == helper) else {

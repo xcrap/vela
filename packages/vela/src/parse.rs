@@ -1,22 +1,20 @@
 // Recursive descent for declarations/statements, precedence climbing for expressions.
 use crate::ast::*;
+use std::rc::Rc;
 
 #[cfg(vela_bootstrap)]
 mod bootstrap;
 #[cfg(vela_bootstrap)]
 mod declarations;
 #[cfg(vela_bootstrap)]
-mod spelling;
-#[cfg(vela_bootstrap)]
-mod statements;
-#[cfg(vela_bootstrap)]
 mod types;
+#[cfg(not(vela_bootstrap))]
 mod expressions;
 mod lexer;
 mod names;
-#[cfg(any(not(vela_bootstrap), test))]
+#[cfg(test)]
 use lexer::lex;
-use lexer::Token;
+use lexer::{lex_unit, Token, Tokens};
 
 #[derive(Debug, Default)]
 pub struct Unit {
@@ -25,28 +23,30 @@ pub struct Unit {
     pub records: Vec<Record>,
     pub consts: Vec<Const>,
     pub enums: Vec<Enum>,
+    pub tree: Tree,
 }
 
-// Offsets are unique across the full import graph. Lexer errors precede
-// token rebasing in the seed. Stage 1 folds rebasing into token creation.
-pub fn unit(source: &str, base: Pos) -> Res<Unit> {
-    #[cfg(vela_bootstrap)]
-    let tokens = lexer::lex_unit(source, base)?;
-    #[cfg(not(vela_bootstrap))]
-    let mut tokens = lex(source).map_err(|mut e| {
-        e.pos += base;
-        e
-    })?;
-    #[cfg(not(vela_bootstrap))]
-    for token in &mut tokens {
-        token.pos += base;
+impl Unit {
+    // Give every function the finished tree. The loader qualifies call names
+    // in unit.tree first, while nothing else refers to it.
+    pub fn seal(&mut self) {
+        let tree = Rc::new(std::mem::take(&mut self.tree));
+        for function in &mut self.funcs {
+            function.tree = tree.clone();
+        }
     }
+}
+
+// Positions in the unit and in an error include base. Text references are
+// relative to the start of this file.
+pub fn unit(source: &Rc<str>, base: Pos) -> Res<Unit> {
     let parser = Parser {
-        tokens,
+        tokens: lex_unit(source, base)?,
         index: 0,
+        #[cfg(not(vela_bootstrap))]
         in_closure: false,
-        #[cfg(vela_bootstrap)]
-        nodes: Vec::new(),
+        base,
+        tree: Tree::new(source.clone()),
     };
     #[cfg(vela_bootstrap)]
     return declarations::parse(parser);
@@ -57,11 +57,9 @@ pub fn unit(source: &str, base: Pos) -> Res<Unit> {
 // Error recovery reads the same tokens as the parser: offset, spelling and
 // whether a line break precedes it. The last one is empty.
 pub fn tokens(source: &str) -> Res<Vec<(Pos, &str, bool)>> {
-    #[cfg(vela_bootstrap)]
-    let tokens = lexer::lex_unit(source, 0)?;
-    #[cfg(not(vela_bootstrap))]
-    let tokens = lex(source)?;
-    Ok(tokens.iter().map(|t| (t.pos, t.text, t.new_line)).collect())
+    let tokens = lex_unit(source, 0)?;
+    let all = (0..tokens.len()).map(|i| tokens.at(i));
+    Ok(all.map(|t| (t.pos, t.text, t.new_line)).collect())
 }
 
 #[cfg(not(vela_bootstrap))]
@@ -94,34 +92,87 @@ fn parse_unit(mut parser: Parser<'_>) -> Res<Unit> {
             _ => return parser.expected(names::DECLARATION),
         }
     }
+    unit.tree = parser.tree;
     Ok(unit)
 }
 
 #[cfg(test)]
 fn parse(source: &str) -> Res<Vec<Func>> {
-    Ok(unit(source, 0)?.funcs)
+    let mut unit = unit(&source.into(), 0)?;
+    unit.seal();
+    Ok(unit.funcs)
 }
 
 struct Parser<'a> {
-    tokens: Vec<Token<'a>>,
+    tokens: Tokens<'a>,
     index: usize,
+    #[cfg(not(vela_bootstrap))]
     in_closure: bool,
-    #[cfg(vela_bootstrap)]
-    nodes: Vec<(usize, Expr)>,
+    // Offset of the file's first byte. Text references do not include it.
+    base: Pos,
+    tree: Tree,
+}
+
+// The items of one block, call, array or closure, chained as they arrive.
+#[cfg(not(vela_bootstrap))]
+#[derive(Default)]
+struct List {
+    first: Id,
+    last: Id,
+    len: usize,
+}
+
+#[cfg(not(vela_bootstrap))]
+impl List {
+    fn push(&mut self, tree: &mut Tree, node: Id) {
+        if self.len == 0 {
+            self.first = node;
+        } else {
+            tree.link(self.last, node);
+        }
+        self.last = node;
+        self.len += 1;
+    }
+}
+
+// Children are complete before their parent is appended. Only an assignment
+// target and the array of a for loop change after that, see retag.
+#[cfg(not(vela_bootstrap))]
+impl Parser<'_> {
+    fn node(&mut self, kind: u64, pos: Pos, a: u64, b: u64) -> Id {
+        self.tree.push(kind, 0, 0, pos, a, b)
+    }
+
+    fn list(&mut self, kind: u64, pos: Pos, a: u64, items: List) -> Id {
+        self.tree.push(kind, 0, items.len, pos, a, items.first.into())
+    }
+
+    // Link the operands of one statement and return the first.
+    fn chain(&mut self, nodes: &[Id]) -> u64 {
+        for pair in nodes.windows(2) {
+            self.tree.link(pair[0], pair[1]);
+        }
+        nodes[0].into()
+    }
+
+    // Turn an expression into the statement or name that replaces it. Its
+    // name stays in word 2 and no unreachable node is left behind.
+    fn retag(&mut self, id: Id, kind: u64, pos: Pos, b: u64) -> Id {
+        self.tree.set(id, 0, kind);
+        self.tree.set(id, 1, pos as u64);
+        self.tree.set(id, 3, b);
+        id
+    }
+
+    fn label(&mut self) -> Res<u64> {
+        let word = self.word()?;
+        Ok(self.span(word))
+    }
 }
 
 impl<'a> Parser<'a> {
     fn peek(&self) -> Token<'a> {
-        self.tokens[self.index]
-    }
-
-    fn take(&mut self, text: &str) -> bool {
-        if self.peek().text == text {
-            self.index += 1;
-            true
-        } else {
-            false
-        }
+        self.tokens.at(self.index)
     }
 
     fn expected<T>(&self, what: &str) -> Res<T> {
@@ -137,6 +188,18 @@ impl<'a> Parser<'a> {
             format!("Expected {what}, found {found}"),
         )
     }
+}
+
+#[cfg(not(vela_bootstrap))]
+impl<'a> Parser<'a> {
+    fn take(&mut self, text: &str) -> bool {
+        if self.peek().text == text {
+            self.index += 1;
+            true
+        } else {
+            false
+        }
+    }
 
     fn need(&mut self, text: &str) -> Res<()> {
         if self.take(text) {
@@ -146,11 +209,19 @@ impl<'a> Parser<'a> {
         }
     }
 
+    // Reference a token's own spelling without copying it.
+    fn span(&self, token: Token<'_>) -> u64 {
+        Tree::span(token.pos - self.base, token.text.len())
+    }
+
     fn name(&mut self) -> Res<String> {
-        let word = self.peek().text;
-        #[cfg(vela_bootstrap)]
-        let invalid = !declarations::name_allowed(word);
-        #[cfg(not(vela_bootstrap))]
+        Ok(self.word()?.text.into())
+    }
+
+    // Accept one token that can name something.
+    fn word(&mut self) -> Res<Token<'a>> {
+        let token = self.peek();
+        let word = token.text;
         let invalid = !matches!(
             word.as_bytes().first(),
             Some(b'a'..=b'z' | b'A'..=b'Z' | b'_')
@@ -184,10 +255,9 @@ impl<'a> Parser<'a> {
             return self.expected("a name");
         }
         self.index += 1;
-        Ok(word.into())
+        Ok(token)
     }
 
-    #[cfg(not(vela_bootstrap))]
     fn ty(&mut self) -> Res<Ty> {
         if self.take("u64") {
             if self.take("[") {
@@ -250,7 +320,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-    #[cfg(not(vela_bootstrap))]
     fn record(&mut self) -> Res<Record> {
         self.need("struct")?;
         let pos = self.peek().pos;
@@ -284,9 +353,8 @@ impl<'a> Parser<'a> {
 
     // Only parameters introduce callback signatures. Their inputs and
     // output are ordinary types, keeping type parsing non-recursive.
-    #[cfg(not(vela_bootstrap))]
     fn parameter_type(&mut self) -> Res<Ty> {
-        let scoped = self.peek().text == "scoped" && self.tokens[self.index + 1].text == "fn";
+        let scoped = self.peek().text == "scoped" && self.tokens.at(self.index + 1).text == "fn";
         if scoped { self.index += 1; }
         if !self.take("fn") {
             return self.ty();
@@ -312,7 +380,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-    #[cfg(not(vela_bootstrap))]
     fn function(&mut self) -> Res<Func> {
         let external = self.take("extern");
         self.need("fn")?;
@@ -346,7 +413,7 @@ impl<'a> Parser<'a> {
             if !self.peek().new_line && !self.peek().text.is_empty() {
                 return self.expected("a newline after the external declaration");
             }
-            Vec::new()
+            0
         } else {
             self.block(0)?
         };
@@ -357,112 +424,148 @@ impl<'a> Parser<'a> {
             name,
             params,
             ret,
+            tree: Default::default(),
             body,
         })
     }
 
-    #[cfg(not(vela_bootstrap))]
-    fn block(&mut self, depth: usize) -> Res<Vec<Stmt>> {
+    fn block(&mut self, depth: usize) -> Res<Id> {
+        let pos = self.peek().pos;
         self.need("{")?;
-        let mut stmts = Vec::new();
+        let mut stmts = List::default();
         while !self.take("}") {
             if self.peek().text.is_empty() {
                 return self.expected("'}'");
             }
-            stmts.push(self.statement(depth)?);
+            let stmt = self.statement(depth)?;
+            stmts.push(&mut self.tree, stmt);
             if !self.at_end_of_stmt() {
                 return self.trailing();
             }
         }
-        Ok(stmts)
+        Ok(self.list(kind::BLOCK, pos, 0, stmts))
     }
 
-    #[cfg(not(vela_bootstrap))]
     fn at_end_of_stmt(&self) -> bool {
         let next = self.peek();
         next.new_line || matches!(next.text, "}" | "")
     }
 
-    #[cfg(not(vela_bootstrap))]
-    fn statement(&mut self, depth: usize) -> Res<Stmt> {
+    fn statement(&mut self, depth: usize) -> Res<Id> {
         let pos = self.peek().pos;
         if depth >= 48 {
             return err(pos, "nesting_limit", "Too many nested statements");
         }
-        let stmt = if self.take("return") {
+        if self.take("return") {
             if self.at_end_of_stmt() {
-                S::Return(None)
+                Ok(self.node(kind::RETURN, pos, 0, 0))
             } else if self.take("move") {
-                S::ReturnMove(self.name()?)
+                let name = self.label()?;
+                Ok(self.node(kind::RETURN_MOVE, pos, name, 0))
             } else {
-                S::Return(Some(self.expr()?))
+                let value = self.expr()?;
+                Ok(self.node(kind::RETURN, pos, 0, value.into()))
             }
         } else if self.take("if") {
-            let cond = self.expr()?;
+            let test = self.expr()?;
             let yes = self.block(depth + 1)?;
-            let no = if !self.take("else") {
-                Vec::new()
-            } else if self.peek().text == "if" {
-                vec![self.statement(depth + 1)?]
-            } else {
-                self.block(depth + 1)?
-            };
-            S::If(cond, yes, no)
+            let no = self.otherwise(depth + 1)?;
+            let first = self.chain(&[test, yes, no]);
+            Ok(self.node(kind::IF, pos, 0, first))
         } else if self.take("while") {
-            S::While(self.expr()?, self.block(depth + 1)?)
+            let test = self.expr()?;
+            let body = self.block(depth + 1)?;
+            let first = self.chain(&[test, body]);
+            Ok(self.node(kind::WHILE, pos, 0, first))
         } else if self.take("for") {
             let mutable = self.take("mut");
-            self.for_body(pos, depth, mutable)?
+            self.for_body(pos, depth, mutable)
         } else if self.starts_match() {
             self.index += 1;
-            S::Match(self.expr()?, self.arms(depth + 1)?, Default::default())
+            let subject = self.expr()?;
+            let arms = self.arms(depth + 1)?;
+            self.tree.link(subject, arms.first);
+            Ok(self.tree.push(kind::MATCH, 0, arms.len, pos, 0, subject.into()))
         } else {
-            self.expression_statement(pos)?
-        };
-        Ok(Stmt(pos, stmt))
+            self.expression_statement(pos)
+        }
     }
 
-    #[cfg(not(vela_bootstrap))]
-    fn for_body(&mut self, pos: Pos, depth: usize, mutable: bool) -> Res<S> {
-        let name = self.name()?;
+    // The else branch of an if, or 0 without one. An else if is a block
+    // that holds a single statement.
+    fn otherwise(&mut self, depth: usize) -> Res<Id> {
+        if !self.take("else") {
+            return Ok(0);
+        }
+        let next = self.peek();
+        if next.text != "if" {
+            return self.block(depth);
+        }
+        let nested = self.statement(depth)?;
+        Ok(self.tree.push(kind::BLOCK, 0, 1, next.pos, 0, nested.into()))
+    }
+
+    fn for_body(&mut self, pos: Pos, depth: usize, mutable: bool) -> Res<Id> {
+        let name = self.label()?;
         self.need("in")?;
         let start = self.expr()?;
         if self.take("..") {
             if mutable {
                 return err(pos, "mutable_range", "A range index is read-only");
             }
-            Ok(S::Range(name, start, self.expr()?, self.block(depth + 1)?))
-        } else if let E::Var(array) = start.1 {
-            Ok(S::Each(name, mutable, array, self.block(depth + 1)?))
+            let end = self.expr()?;
+            let body = self.block(depth + 1)?;
+            let first = self.chain(&[start, end, body]);
+            Ok(self.node(kind::RANGE, pos, name, first))
+        } else if self.tree.kind(start) == kind::VAR {
+            let body = self.block(depth + 1)?;
+            let array = self.retag(start, kind::SOURCE_NAME, self.tree.expr(start).pos(), 0);
+            let first = self.chain(&[body, array]);
+            let marks = if mutable { MUTABLE } else { 0 };
+            Ok(self.tree.push(kind::EACH, marks, 0, pos, name, first))
         } else {
             err(
-                start.0,
+                self.tree.expr(start).pos(),
                 "invalid_loop",
                 "Expected an array name or a start..end range",
             )
         }
     }
 
-    #[cfg(not(vela_bootstrap))]
-    fn expression_statement(&mut self, pos: Pos) -> Res<S> {
+    fn expression_statement(&mut self, pos: Pos) -> Res<Id> {
         let left = self.expr()?;
-        Ok(if !self.peek().new_line && self.take("=") {
-            match left.1 {
-                E::Var(name) if self.take("move") => S::Move(name, self.name()?),
-                E::Var(name) => S::Assign(name, self.expr()?),
-                E::Index(name, index) => S::SetIndex(name, *index, self.expr()?),
-                E::Field(name, field) => S::SetField(name, field, self.expr()?),
-                _ => {
-                    return err(
-                        pos,
-                        "invalid_assignment",
-                        "Assign to a variable, field or buffer element",
-                    )
-                }
+        if self.peek().new_line || !self.take("=") {
+            return Ok(self.node(kind::EVAL, pos, 0, left.into()));
+        }
+        // The index or field name of the target.
+        let member = self.tree.word(left, 3);
+        match self.tree.kind(left) {
+            kind::VAR if self.take("move") => {
+                let source = self.label()?;
+                Ok(self.retag(left, kind::MOVE, pos, source))
             }
-        } else {
-            S::Eval(left)
-        })
+            kind::VAR => {
+                let value = self.expr()?;
+                Ok(self.retag(left, kind::ASSIGN, pos, value.into()))
+            }
+            kind::INDEX => {
+                let value = self.expr()?;
+                let first = self.chain(&[member as Id, value]);
+                Ok(self.retag(left, kind::SET_INDEX, pos, first))
+            }
+            kind::FIELD => {
+                let value = self.expr()?;
+                let at = self.base + member as u32 as usize;
+                let field = self.node(kind::FIELD_NAME, at, member, 0);
+                let first = self.chain(&[value, field]);
+                Ok(self.retag(left, kind::SET_FIELD, pos, first))
+            }
+            _ => err(
+                pos,
+                "invalid_assignment",
+                "Assign to a variable, field or buffer element",
+            ),
+        }
     }
 }
 

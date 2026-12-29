@@ -1,5 +1,5 @@
-// Stage 1. Vela owns literal decoding. Rust owns token storage, diagnostic
-// positions, and the final decimal-to-binary64 conversion.
+// Stage 1. Vela decodes literals while it parses. Rust converts decimal
+// literals to binary64 and uses the same decoders to explain a bad one.
 use super::{float, Token};
 use crate::ast::*;
 
@@ -15,10 +15,10 @@ extern "C" {
     #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_parse_byte")]
     fn vela_parse_byte(ptr: *const u8, len: usize) -> Literal;
     #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_parse_string")]
-    fn vela_parse_string(ptr: *mut u8, len: usize) -> Literal;
+    fn vela_parse_string(ptr: *const u8, len: usize, out: *mut u8, capacity: usize) -> Literal;
 }
 
-pub(in super::super) fn number(t: Token<'_>) -> Res<E> {
+pub(in super::super) fn number(t: Token<'_>) -> Res<E<'static>> {
     // SAFETY: the decoder borrows exactly the bytes in the token for this call.
     let parsed = unsafe { vela_parse_number(t.text.as_ptr(), t.text.len()) };
     match parsed.status {
@@ -62,10 +62,13 @@ pub(in super::super) fn byte(t: Token<'_>) -> Res<u8> {
 }
 
 pub(in super::super) fn string(t: Token<'_>) -> Res<String> {
-    let mut payload = t.text.as_bytes()[1..t.text.len() - 1].to_vec();
-    // SAFETY: Vela exclusively borrows this buffer, compacts it in place,
-    // and retains no references. The source token remains unchanged.
-    let parsed = unsafe { vela_parse_string(payload.as_mut_ptr(), payload.len()) };
+    let payload = &t.text.as_bytes()[1..t.text.len() - 1];
+    let mut text = Vec::with_capacity(payload.len());
+    // SAFETY: the token and the output do not overlap. Vela checks both
+    // lengths, retains no references and never writes more than it reads.
+    let parsed = unsafe {
+        vela_parse_string(payload.as_ptr(), payload.len(), text.as_mut_ptr(), text.capacity())
+    };
     if parsed.status != 0 {
         return err(
             t.pos + 1 + parsed.value as usize,
@@ -73,6 +76,8 @@ pub(in super::super) fn string(t: Token<'_>) -> Res<String> {
             "Unknown string escape",
         );
     }
-    payload.truncate(parsed.value as usize);
-    Ok(String::from_utf8(payload).expect("decoded escapes preserve UTF-8"))
+    assert!(parsed.value as usize <= text.capacity());
+    // SAFETY: the decoder wrote exactly this many bytes.
+    unsafe { text.set_len(parsed.value as usize) };
+    Ok(String::from_utf8(text).expect("decoded escapes preserve UTF-8"))
 }

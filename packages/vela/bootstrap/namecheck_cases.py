@@ -169,6 +169,15 @@ BAD = {
 }
 
 
+def projects():
+    """Label and files of every program, for tools/compare_compilers.py."""
+    programs = list(GOOD.items())
+    programs += [(f"{code} {i}", files) for code, group in BAD.items() for i, files in enumerate(group)]
+    for label, files in programs:
+        files = files if isinstance(files, dict) else {"main": files}
+        yield label, {name + ".vel": text for name, text in files.items()}
+
+
 def write(folder, files):
     folder.mkdir()
     for name, text in (files if isinstance(files, dict) else {"main": files}).items():

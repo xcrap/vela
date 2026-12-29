@@ -63,7 +63,7 @@ impl Ctx<'_> {
         &mut self,
         p: Pos,
         name: &str,
-        args: &[(bool, Expr)],
+        args: Args,
     ) -> Res<Option<Option<(Ty, Val)>>> {
         if name == "net.reactor" {
             return err(p, "reactor_owner", "assign net.reactor() to a fresh local");
@@ -89,14 +89,19 @@ impl Ctx<'_> {
             );
         }
         if matches!(name, "hasKey" | "keyAt" | "valueAt") {
-            let [(false, Expr(pos, E::Var(id))), (false, k)] = args else {
-                return err(p, "arity", format!("use {name}(dictionary, keyOrIndex)"));
+            let usage = || err(p, "arity", format!("use {name}(dictionary, keyOrIndex)"));
+            let Some([(false, dictionary), (false, k)]) = args.exact() else {
+                return usage();
             };
-            let binding = self.lookup(*pos, id)?;
+            let E::Var(id) = dictionary.node() else {
+                return usage();
+            };
+            let pos = dictionary.pos();
+            let binding = self.lookup(pos, id)?;
             if let Binding::WordMap(ptr, _) = binding {
                 if name != "hasKey" {
                     return err(
-                        *pos,
+                        pos,
                         "type_mismatch",
                         format!("{name} expects a string dictionary"),
                     );
@@ -109,7 +114,7 @@ impl Ctx<'_> {
             }
             let Binding::Dict(ptr, _) = binding else {
                 return err(
-                    *pos,
+                    pos,
                     "type_mismatch",
                     format!("{name} expects a dictionary"),
                 );
@@ -145,9 +150,9 @@ impl Ctx<'_> {
                     "expected a database path, SQL and up to four text bindings",
                 );
             }
-            for (marker, arg) in args {
-                if *marker {
-                    return err(arg.0, "borrow_mode", "pass text parameters by value");
+            for (marker, arg) in args.iter() {
+                if marker {
+                    return err(arg.pos(), "borrow_mode", "pass text parameters by value");
                 }
                 words.push(self.value(arg, Ty::Str)?);
             }
@@ -170,32 +175,32 @@ impl Ctx<'_> {
             let mut socket = None;
             for (index, ((marker, e), ty)) in args.iter().zip(params).enumerate() {
                 if *ty == Ty::Void && name.starts_with("net.") {
-                    if *marker {
-                        return err(e.0, "borrow_mode", "pass the handler by name");
+                    if marker {
+                        return err(e.pos(), "borrow_mode", "pass the handler by name");
                     }
                     words.push(self.net_handler(name, index, e)?);
                     continue;
                 }
                 if *ty == Ty::Reactor {
-                    words.push(self.reactor_argument(e, *marker, !matches!(name, "net.pending" | "net.running"))?);
+                    words.push(self.reactor_argument(e, marker, !matches!(name, "net.pending" | "net.running"))?);
                     continue;
                 }
                 if *ty == Ty::Socket {
                     let write = !matches!(name, "net.port" | "net.peerHost" | "net.peerPort");
-                    if *marker != write {
-                        return err(e.0, "borrow_mode", if write { "use mut for the socket" } else { "remove mut for a shared socket" });
+                    if marker != write {
+                        return err(e.pos(), "borrow_mode", if write { "use mut for the socket" } else { "remove mut for a shared socket" });
                     }
-                    let E::Var(id) = &e.1 else {
-                        return err(e.0, "buffer_argument", "expected a named socket");
+                    let E::Var(id) = e.node() else {
+                        return err(e.pos(), "buffer_argument", "expected a named socket");
                     };
-                    let Binding::Socket(ptr, writable) = self.lookup(e.0, id)? else {
-                        return err(e.0, "type_mismatch", "expected a Socket");
+                    let Binding::Socket(ptr, writable) = self.lookup(e.pos(), id)? else {
+                        return err(e.pos(), "type_mismatch", "expected a Socket");
                     };
                     if write && !writable {
-                        return err(e.0, "read_only", "socket mutation requires mut");
+                        return err(e.pos(), "read_only", "socket mutation requires mut");
                     }
                     if socket == Some(ptr) {
-                        return err(e.0, "borrow_conflict", "use distinct sockets");
+                        return err(e.pos(), "borrow_conflict", "use distinct sockets");
                     }
                     socket = Some(ptr);
                     words.push(ptr);
@@ -203,17 +208,17 @@ impl Ctx<'_> {
                 }
                 // Dictionary outputs always require exclusive access.
                 if *ty == Ty::Dict {
-                    if !*marker {
-                        return err(e.0, "borrow_mode", "use mut for the dictionary");
+                    if !marker {
+                        return err(e.pos(), "borrow_mode", "use mut for the dictionary");
                     }
-                    let E::Var(id) = &e.1 else {
-                        return err(e.0, "buffer_argument", "expected a named dictionary");
+                    let E::Var(id) = e.node() else {
+                        return err(e.pos(), "buffer_argument", "expected a named dictionary");
                     };
-                    let Binding::Dict(ptr, write) = self.lookup(e.0, id)? else {
-                        return err(e.0, "type_mismatch", "expected a dictionary");
+                    let Binding::Dict(ptr, write) = self.lookup(e.pos(), id)? else {
+                        return err(e.pos(), "type_mismatch", "expected a dictionary");
                     };
                     if !write {
-                        return err(e.0, "read_only", "dictionary mutation requires mut");
+                        return err(e.pos(), "read_only", "dictionary mutation requires mut");
                     }
                     words.push(ptr);
                     continue;
@@ -229,9 +234,9 @@ impl Ctx<'_> {
                         | "scan.putVarint" => true,
                         _ => false,
                     };
-                    if *marker != write {
+                    if marker != write {
                         return err(
-                            e.0,
+                            e.pos(),
                             "borrow_mode",
                             if write {
                                 "use mut for the output buffer"
@@ -243,22 +248,22 @@ impl Ctx<'_> {
                     if *ty == Ty::Bytes && self.blob_loan(e, write, &mut words)? {
                         continue;
                     }
-                    let E::Var(id) = &e.1 else {
-                        return err(e.0, "buffer_argument", "expected a named buffer");
+                    let E::Var(id) = e.node() else {
+                        return err(e.pos(), "buffer_argument", "expected a named buffer");
                     };
-                    let Binding::Buffer(actual, ..) = self.lookup(e.0, id)? else {
-                        return err(e.0, "type_mismatch", format!("expected {ty}"));
+                    let Binding::Buffer(actual, ..) = self.lookup(e.pos(), id)? else {
+                        return err(e.pos(), "type_mismatch", format!("expected {ty}"));
                     };
-                    expect(e.0, ty.clone(), actual)?;
-                    let (base, len) = self.buffer(e.0, id, write)?;
+                    expect(e.pos(), ty.clone(), actual)?;
+                    let (base, len) = self.buffer(e.pos(), id, write)?;
                     if name == "copyBytes" && index == 2 && words[0] == base {
-                        return err(e.0, "borrow_conflict", "copyBytes needs two distinct buffers");
+                        return err(e.pos(), "borrow_conflict", "copyBytes needs two distinct buffers");
                     }
                     words.extend([base, len]);
                     continue;
                 }
-                if *marker {
-                    return err(e.0, "borrow_mode", "pass this argument by value");
+                if marker {
+                    return err(e.pos(), "borrow_mode", "pass this argument by value");
                 }
                 words.push(self.value(e, ty.clone())?);
             }
@@ -267,7 +272,7 @@ impl Ctx<'_> {
                 // Check length before subtracting and avoid offset + 8 overflow.
                 let (base, len, at) = (words[0], words[1], words[2]);
                 let why = "64-bit read out of bounds";
-                let offset = args[1].1.0;
+                let offset = args.iter().nth(1).map_or(p, |(_, e)| e.pos());
                 self.guard(offset, Lt, len, Imm(8), why)?;
                 let limit = self.reg();
                 self.code.push(Bin(limit, Sub, len, Imm(8)));

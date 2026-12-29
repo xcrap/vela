@@ -189,6 +189,18 @@ class Modules(unittest.TestCase):
             self.write(f"file{i}", f"import file{i+1}" if i < 65 else "fn last() {}")
         self.rejected("import_depth", "file63", 1, 8)
 
+    def test_source_size_limit(self):
+        # The files are sparse and refused by their size, so nothing reads them.
+        source = "fn main() { x = 1 }\n// "
+        self.write("main", source)
+        with self.main.open("r+b") as file:
+            file.truncate(1 << 31)
+        self.rejected("source_limit", line=1, column=1)
+        self.write("main", "// São\nimport large\n" + source)
+        with self.write("large", "// ").open("r+b") as file:
+            file.truncate((1 << 32) + 64)
+        self.rejected("source_limit", line=2, column=8)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

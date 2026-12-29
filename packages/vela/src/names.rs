@@ -5,9 +5,12 @@ use crate::ast::*;
 use crate::parse::Unit;
 use crate::project::Module;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
 mod constants;
+mod edits;
 mod walk;
+use edits::Edits;
 use walk::Walker;
 
 #[derive(Default)]
@@ -31,7 +34,7 @@ pub enum Literal {
     Signed(i64),
     Float(f64),
     Bool(bool),
-    Text(String),
+    Text(Rc<str>),
     // The qualified enum, its number and the spelling of the case.
     Case(String, u64, String),
 }
@@ -103,11 +106,11 @@ pub fn resolve(modules: &[Module], units: &mut [Unit]) -> Res<Names> {
     let mut order = Vec::with_capacity(tables.len());
     dependencies(&tables, 0, &mut vec![false; tables.len()], &mut order);
     for id in order {
-        constants::evaluate(&mut tables, id, &mut units[id], &mut names)?;
+        constants::evaluate(&mut tables, id, &mut units[id], &mut names, modules[id].start)?;
     }
-    for (table, unit) in tables.iter().zip(units) {
+    for ((table, unit), module) in tables.iter().zip(units).zip(modules) {
         if table.active(&tables) {
-            declarations(&tables, table, unit, &mut names)?;
+            declarations(&tables, table, unit, &mut names, module.start)?;
         }
     }
     Ok(names)
@@ -160,8 +163,9 @@ fn declare(table: &mut Table, unit: &mut Unit, names: &mut Names) -> Res<()> {
     Ok(())
 }
 
-fn declarations(tables: &[Table], table: &Table, unit: &mut Unit, names: &mut Names) -> Res<()> {
+fn declarations(tables: &[Table], table: &Table, unit: &mut Unit, names: &mut Names, start: Pos) -> Res<()> {
     let mut uses = Vec::new();
+    let mut edits = Edits::default();
     for record in &mut unit.records {
         let mut walker = Walker::new(names, tables, table);
         for field in &mut record.fields {
@@ -176,9 +180,11 @@ fn declarations(tables: &[Table], table: &Table, unit: &mut Unit, names: &mut Na
             walker.ty(&mut param.ty);
         }
         walker.ty(&mut f.ret);
-        walker.body(f.pos, &mut f.body)?;
+        // An external function has no body and no string constants to bind.
+        walker.body(f.pos, f.body, Block::new(&unit.tree, f.body), &mut edits)?;
         uses.push((f.pos, walker.used));
     }
+    edits.apply(&mut unit.tree, start)?;
     names.uses.extend(uses.into_iter().filter(|(_, used)| !used.is_empty()));
     Ok(())
 }
