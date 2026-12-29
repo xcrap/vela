@@ -44,7 +44,7 @@ class Linux(NativeCase):
         for source in ["examples/islands/main.vel", "examples/net/main.vel", "examples/net/workers.vel",
                        "examples/handlers.vel", "apps/vela-dashboard/main.vel", "apps/vela-tokens/main.vel"]:
             with self.subTest(source=source):
-                self.cross(ROOT / source)
+                self.cross(ROOT / source, managed=source != "examples/net/workers.vel")
         adapter = ROOT / "examples/native"
         self.cross(adapter / "main.vel", "--native", adapter / "vela.link")
 
@@ -63,11 +63,9 @@ fn main() {
     print(files(".")?)
 }
 """)
-        data = self.cross(path)
-        # AAPCS64 variadics use d0 for the first floating argument. Check
-        # print(f64) and the snprintf call in the text conversion helper.
-        self.assertIn(struct.pack("<I", 0x9e670000), data)  # fmov d0, x0
-        self.assertIn(struct.pack("<I", 0xfd4003e0), data)  # ldr d0, [sp]
+        data = self.cross(path, managed=True)
+        self.assertNotIn(b"snprintf", data)
+        self.assertIn(b"vx_managed_float", data)
         self.assertIn(b"vx_user.start\0", data)
         self.assertIn(b"vx_linux_entry\0", data)
 

@@ -1,0 +1,401 @@
+// Managed Linux sockets. Each exclusive owner has a 40-byte record.
+// Bytes 0..4 hold the descriptor, byte 4 the state, byte 5 the local
+// address family, and bytes 8..36 the latest peer's sockaddr.
+import net
+
+extern fn osSocket(domain: u64, kind: u64, protocol: u64) -> u64
+extern fn osClose(fd: u64)
+extern fn osBind(fd: u64, address: u8[]) -> u64
+extern fn osConnect(fd: u64, address: u8[]) -> u64
+extern fn osListen(fd: u64, backlog: u64) -> u64
+extern fn osAccept(fd: u64, flags: u64) -> u64
+extern fn osLocal(fd: u64, mut address: u8[]) -> u64
+extern fn osPeer(fd: u64, mut address: u8[]) -> u64
+extern fn osSetOption(fd: u64, level: u64, option: u64, value: u8[]) -> u64
+extern fn osError(fd: u64, mut option: u8[]) -> u64
+extern fn osPoll(mut descriptor: u8[], mut timeout: u8[]) -> u64
+extern fn osRead(fd: u64, mut data: u8[], start: u64, count: u64) -> u64
+extern fn osSendTo(fd: u64, data: u8[], count: u64, peer: u8[]) -> u64
+extern fn socketReceive(fd: u64, mut data: u8[], start: u64, count: u64, mut peer: u8[]) -> u64
+extern fn socketSend(fd: u64, data: u8[], start: u64, count: u64) -> u64
+extern fn socketThreshold(fd: u64, option: u64, value: u64) -> u64
+
+fn socketError(code: u64) -> string {
+    n = 0 - code
+    if n == 11 { return "would block" }
+    if n == 1 { return "Operation not permitted" }
+    if n == 4 { return "Interrupted system call" }
+    if n == 9 { return "Bad file descriptor" }
+    if n == 12 { return "Cannot allocate memory" }
+    if n == 13 { return "Permission denied" }
+    if n == 22 { return "Invalid argument" }
+    if n == 23 { return "Too many open files in system" }
+    if n == 24 { return "Too many open files" }
+    if n == 32 { return "Broken pipe" }
+    if n == 88 { return "Socket operation on non-socket" }
+    if n == 89 { return "Destination address required" }
+    if n == 90 { return "Message too long" }
+    if n == 92 { return "Protocol not available" }
+    if n == 93 { return "Protocol not supported" }
+    if n == 95 { return "Operation not supported" }
+    if n == 97 { return "Address family not supported by protocol" }
+    if n == 98 { return "Address already in use" }
+    if n == 99 { return "Cannot assign requested address" }
+    if n == 100 { return "Network is down" }
+    if n == 101 { return "Network is unreachable" }
+    if n == 102 { return "Network dropped connection on reset" }
+    if n == 103 { return "Software caused connection abort" }
+    if n == 104 { return "Connection reset by peer" }
+    if n == 105 { return "No buffer space available" }
+    if n == 106 { return "Transport endpoint is already connected" }
+    if n == 107 { return "Transport endpoint is not connected" }
+    if n == 110 { return "Connection timed out" }
+    if n == 111 { return "Connection refused" }
+    if n == 112 { return "Host is down" }
+    if n == 113 { return "No route to host" }
+    return "socket error " + text(n)
+}
+
+fn socketState(s: u8[]) -> string {
+    if s[4] == 5 { return "cancelled" }
+    return "invalid socket state"
+}
+
+fn socketWord(s: u8[]) -> u64 {
+    return s[0] | (s[1] << 8) | (s[2] << 16) | (s[3] << 24)
+}
+
+fn socketStore(mut data: u8[], pos: u64, value: u64) {
+    for i in 0..4 { data[pos + i] = (value >> (i * 8)) & 255 }
+}
+
+fn socketStop(mut s: u8[]) {
+    if s[4] != 0 && s[4] != 5 { osClose(socketWord(s)) }
+    for i in 0..s.len { s[i] = 0 }
+}
+
+fn socketCancel(mut s: u8[]) {
+    socketStop(mut s)
+    s[4] = 5
+}
+
+// Numeric IPs only. Match inet_pton's four decimal components, optional
+// IPv6 compression and embedded IPv4 tail. Reject ambiguous leading zeros.
+fn ipv4(host: string, start: u64, mut address: u8[], offset: u64) -> bool {
+    cursor = start
+    for octet in 0..4 {
+        first = cursor
+        value = 0
+        while cursor < host.len && host[cursor] >= '0' && host[cursor] <= '9' {
+            value = value * 10 + host[cursor] - '0'
+            if value > 255 || (cursor != first && host[first] == '0') { return false }
+            cursor = cursor + 1
+        }
+        if cursor == first { return false }
+        address[offset + octet] = value
+        if octet != 3 {
+            if cursor >= host.len || host[cursor] != '.' { return false }
+            cursor = cursor + 1
+        }
+    }
+    return cursor == host.len
+}
+
+fn ipv6(host: string, mut address: u8[]) -> bool {
+    if host.len < 2 { return false }
+    cursor = 0
+    gap = 0
+    pos = 8
+    if host[0] == ':' {
+        if host[1] != ':' { return false }
+        gap = 8
+        cursor = 2
+    }
+    while cursor < host.len {
+        if pos >= 24 { return false }
+        first = cursor
+        group = 0
+        while cursor < host.len && host[cursor] != ':' && host[cursor] != '.' {
+            c = host[cursor]
+            lower = c | 32
+            if cursor - first >= 4 { return false }
+            if c >= '0' && c <= '9' { group = group * 16 + c - '0' }
+            else if lower >= 'a' && lower <= 'f' { group = group * 16 + lower - 'a' + 10 }
+            else { return false }
+            cursor = cursor + 1
+        }
+        if first == cursor { return false }
+        if cursor < host.len && host[cursor] == '.' {
+            if pos > 20 || !ipv4(host, first, mut address, pos) { return false }
+            pos = pos + 4
+            break
+        }
+        address[pos] = group / 256
+        address[pos + 1] = group & 255
+        pos = pos + 2
+        if cursor < host.len {
+            cursor = cursor + 1
+            if cursor == host.len { return false }
+            if host[cursor] == ':' {
+                if gap != 0 { return false }
+                gap = pos
+                cursor = cursor + 1
+            }
+        }
+    }
+    if gap == 0 { return pos == 24 }
+    if pos == 24 { return false }
+    missing = 24 - pos
+    while pos > gap {
+        pos = pos - 1
+        address[pos + missing] = address[pos]
+    }
+    for i in gap..gap + missing { address[i] = 0 }
+    return true
+}
+
+fn socketAddress(host: string, port: u64, mut address: u8[]) -> u64 {
+    if port > 65535 || host.len == 0 || host.len > 45 { return 0 }
+    address[2] = port >> 8
+    address[3] = port & 255
+    if contains(host, ":") {
+        address[0] = 10
+        if ipv6(host, mut address) { return 28 }
+    } else {
+        address[0] = 2
+        if ipv4(host, 0, mut address, 4) { return 16 }
+    }
+    return 0
+}
+
+fn socketRemember(mut s: u8[], address: u8[]) {
+    for i in 0..address.len { s[8 + i] = address[i] }
+}
+
+fn socketIPv4(s: u8[], pos: u64) -> string {
+    return text(s[pos]) + "." + text(s[pos + 1]) + "." + text(s[pos + 2]) + "." + text(s[pos + 3])
+}
+
+fn socketHex(n: u64) -> string {
+    digits = "0123456789abcdef"
+    result = ""
+    for i in 0..4 {
+        d = (n >> (12 - 4 * i)) & 15
+        if d != 0 || result.len != 0 || i == 3 {
+            part = slice(digits, d, d + 1)
+            result = result + part.value
+        }
+    }
+    return result
+}
+
+fn socketPeerHost(s: u8[]) -> Result {
+    if s[8] == 2 { return success(socketIPv4(s, 12)) }
+    if s[8] != 10 { return failure("no peer address") }
+    groups = array(8)
+    gap = 8
+    longest = 1
+    zeros = 0
+    for i in 0..8 {
+        groups[i] = s[16 + i * 2] * 256 + s[17 + i * 2]
+        if groups[i] == 0 {
+            zeros = zeros + 1
+            if zeros > longest {
+                gap = i + 1 - zeros
+                longest = zeros
+            }
+        } else { zeros = 0 }
+    }
+    if gap == 0 && longest == 5 && groups[5] == 65535 {
+        return success("::ffff:" + socketIPv4(s, 28))
+    }
+    if gap == 0 && longest == 6 { return success("::" + socketIPv4(s, 28)) }
+    host = ""
+    i = 0
+    while i < 8 {
+        if i == gap {
+            host = host + "::"
+            i = i + longest
+        } else {
+            if host.len != 0 && host[host.len - 1] != ':' { host = host + ":" }
+            host = host + socketHex(groups[i])
+            i = i + 1
+        }
+    }
+    return success(host)
+}
+
+fn socketPeerPort(s: u8[]) -> Result<u64> {
+    if s[8] != 2 && s[8] != 10 { return failure("no peer address") }
+    return success(s[10] * 256 + s[11])
+}
+
+fn socketPort(s: u8[]) -> Result<u64> {
+    if s[4] == 0 || s[4] == 5 { return failure(socketState(s)) }
+    address = bytes(28)
+    code = osLocal(socketWord(s), mut address)
+    if code != 0 { return failure(socketError(code)) }
+    return success(address[2] * 256 + address[3])
+}
+
+// State 0 is an unused owner, 1 a listener, 2 a pending connect, 3 a
+// connected stream, 4 a datagram socket, 5 a cancelled owner.
+fn socketOpen(mut s: u8[], host: string, port: u64, kind: u64, reuse: bool) -> Result<u64> {
+    if s[4] != 0 { return failure(socketState(s)) }
+    address = bytes(28)
+    length = socketAddress(host, port, mut address)
+    if length == 0 { return failure("expected a numeric IP and port 0..65535") }
+    flags = 0x80801
+    if kind == 4 { flags = 0x80802 }
+    fd = osSocket(address[0], flags, 0)
+    if fd > 0x7fffffff { return failure(socketError(fd)) }
+    status = 0
+    state = kind
+    if kind == 2 {
+        status = osConnect(fd, view(address, 0, length))
+        if status == 0 { state = 3 }
+        if status == 0 - 115 { status = 0 }
+        if status == 0 { socketRemember(mut s, address) }
+    } else {
+        if reuse {
+            one = [1, 0, 0, 0]
+            status = osSetOption(fd, 1, 2, one)
+        }
+        if status == 0 { status = osBind(fd, view(address, 0, length)) }
+        if status == 0 && kind == 1 { status = osListen(fd, 128) }
+    }
+    if status != 0 {
+        osClose(fd)
+        return failure(socketError(status))
+    }
+    socketStore(mut s, 0, fd)
+    s[4] = state
+    s[5] = address[0]
+    if state == 2 { return success(0) }
+    return success(1)
+}
+
+fn socketListen(mut s: u8[], host: string, port: u64) -> Result<u64> {
+    return socketOpen(mut s, host, port, 1, false)
+}
+
+fn socketListenReusable(mut s: u8[], host: string, port: u64) -> Result<u64> {
+    return socketOpen(mut s, host, port, 1, true)
+}
+
+fn socketBind(mut s: u8[], host: string, port: u64) -> Result<u64> {
+    return socketOpen(mut s, host, port, 4, false)
+}
+
+fn socketConnect(mut s: u8[], host: string, port: u64) -> Result<u64> {
+    return socketOpen(mut s, host, port, 2, false)
+}
+
+fn socketAccept(mut s: u8[], mut peer: u8[]) -> Result<u64> {
+    if s[4] != 1 { return failure(socketState(s)) }
+    if peer[4] != 0 { return failure(socketState(peer)) }
+    address = bytes(28)
+    fd = osAccept(socketWord(s), 0x80800)
+    if fd > 0x7fffffff { return failure(socketError(fd)) }
+    code = osPeer(fd, mut address)
+    if code != 0 {
+        osClose(fd)
+        return failure(socketError(code))
+    }
+    socketStore(mut peer, 0, fd)
+    peer[4] = 3
+    peer[5] = address[0]
+    socketRemember(mut peer, address)
+    return success(1)
+}
+
+// An explicit wait is the only sleeping operation. Recompute the same
+// absolute deadline after EINTR. Always poll once, even at the deadline.
+fn socketWait(mut s: u8[], writing: bool, deadline: u64) -> Result<u64> {
+    if s[4] == 0 || s[4] == 5 { return failure(socketState(s)) }
+    if s[4] == 2 && !writing { return failure("wait for writable to connect") }
+    fd = socketWord(s)
+    descriptor = bytes(8)
+    socketStore(mut descriptor, 0, fd)
+    descriptor[4] = 1
+    if writing { descriptor[4] = 4 }
+    timeout = bytes(16)
+    while true {
+        now = net.now()
+        ms = 0
+        if deadline > now { ms = deadline - now }
+        limit = ms
+        if limit > 0x7fffffff { limit = 0x7fffffff }
+        socketStore(mut timeout, 0, limit / 1000)
+        socketStore(mut timeout, 8, (limit % 1000) * 1000000)
+        status = osPoll(mut descriptor, mut timeout)
+        if status == 0 - 4 || (status == 0 && ms > limit) { continue }
+        if status == 0 { return failure("timeout") }
+        if status != 1 { return failure(socketError(status)) }
+        if (descriptor[6] & 32) != 0 { return failure("invalid socket") }
+        if s[4] == 2 {
+            option = bytes(8)
+            code = osError(fd, mut option)
+            if code == 0 { code = 0 - socketWord(option) }
+            if code != 0 {
+                socketStop(mut s)
+                return failure(socketError(code))
+            }
+            s[4] = 3
+        }
+        return success(1)
+    }
+    return failure("timeout")
+}
+
+fn socketReadBatch(mut s: u8[], count: u64) -> Result<u64> {
+    if s[4] != 2 && s[4] != 3 { return failure(socketState(s)) }
+    if count == 0 || count > 524288 { return failure("expected 1..524288 bytes") }
+    low = count
+    if low > 65536 { low = 65536 }
+    room = count * 4
+    if room < 65536 { room = 65536 }
+    fd = socketWord(s)
+    status = socketThreshold(fd, 8, room)
+    if status != 0 && count > 65536 { status = socketThreshold(fd, 8, 4 * low) }
+    if status == 0 { status = socketThreshold(fd, 18, low) }
+    if status != 0 { return failure(socketError(status)) }
+    return success(count)
+}
+
+fn socketRead(mut s: u8[], mut data: u8[], start: u64, count: u64) -> Result<u64> {
+    if start > data.len || count > data.len - start { return failure("invalid byte range") }
+    if count == 0 && s[4] != 4 { return failure("stream read needs space") }
+    got = 0
+    if s[4] == 4 {
+        peer = bytes(28)
+        got = socketReceive(socketWord(s), mut data, start, count, mut peer)
+        if got > 0x7fffffffffffffff { return failure(socketError(got)) }
+        socketRemember(mut s, peer)
+        if got > count { return failure("datagram truncated") }
+    } else {
+        if s[4] != 3 { return failure(socketState(s)) }
+        got = osRead(socketWord(s), mut data, start, count)
+        if got > 0x7fffffffffffffff { return failure(socketError(got)) }
+    }
+    return success(got)
+}
+
+fn socketWrite(mut s: u8[], data: u8[], start: u64, count: u64) -> Result<u64> {
+    if s[4] != 3 { return failure(socketState(s)) }
+    if start > data.len || count > data.len - start { return failure("invalid byte range") }
+    sent = socketSend(socketWord(s), data, start, count)
+    if sent > 0x7fffffffffffffff { return failure(socketError(sent)) }
+    return success(sent)
+}
+
+fn socketSendTo(mut s: u8[], data: u8[], start: u64, count: u64, host: string, port: u64) -> Result<u64> {
+    if s[4] != 4 { return failure(socketState(s)) }
+    if start > data.len || count > data.len - start { return failure("invalid byte range") }
+    address = bytes(28)
+    size = socketAddress(host, port, mut address)
+    if size == 0 { return failure("invalid destination") }
+    sent = osSendTo(socketWord(s), view(data, start, count), count, view(address, 0, size))
+    if sent > 0x7fffffffffffffff { return failure(socketError(sent)) }
+    return success(sent)
+}

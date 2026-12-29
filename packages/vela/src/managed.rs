@@ -5,6 +5,7 @@ use crate::ir::{Function, Inst, Val};
 mod maps;
 mod json;
 mod services;
+mod sockets;
 
 // Prefer the already lowered standard module whenever it is imported.
 pub fn portable_json(functions: &mut [Function]) {
@@ -22,6 +23,7 @@ pub fn unsupported(functions: &[Function], linux: bool) -> Option<&str> {
             continue;
         };
         match name.as_str() {
+            n if linux && sockets::supported(n) => {}
             "vx_home" | "vx_files" | "vx_files_under" | "vx_sort_strings" | "vx_net_now"
             | "vx_net_worker_id"
             | "vx_rows_new" | "vx_rows_swap" | "vx_rows_free" if linux => {}
@@ -76,6 +78,7 @@ pub fn unsupported(functions: &[Function], linux: bool) -> Option<&str> {
 // through the same formatter. Each temporary owns one reference.
 pub fn prepare(functions: &mut Vec<Function>) -> Result<(), String> {
     json::direct(functions)?;
+    sockets::add(functions)?;
     services::add(functions)?;
     for f in functions {
         if !f.code.iter().any(|op| matches!(op, Inst::Print(_, false) | Inst::PrintNumber(..)
@@ -125,6 +128,7 @@ const SHARED: &str = concat!(
 pub fn append(text: &mut String, linux: bool) -> Result<(), String> {
     if linux {
         text.push_str(include_str!("managed_linux.s"));
+        text.push_str(include_str!("managed/sockets.s"));
         let code = format!(
             "{}\n{}\n{}",
             include_str!("freestanding/memory.s"),
