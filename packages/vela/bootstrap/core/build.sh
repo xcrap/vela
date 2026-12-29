@@ -11,8 +11,9 @@ link=$bin/vela-core-link
 stage=$(mktemp -d "$bin/core.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 arch=$(uname -m)
-for profile in program linker; do
-    cat "$here/$profile.s" "$here/kernel.s" "$here/collections.s" "$here/io.s" >"$stage/$profile-runtime.s"
+for profile in program linker compiler; do
+    cat "$here/$profile.s" "$here/kernel.s" "$here/collections.s" "$here/io.s" \
+        "$here/values.s" "$here/checks.s" >"$stage/$profile-runtime.s"
 done
 run_arm() {
     case "$arch" in
@@ -36,9 +37,9 @@ compile_source() {
 # receives the same files in an explicit order.
 front="scanner declarations types syntax literals tree position"
 build_compiler() {
-    set -- "$1" "$here/compiler.vel" "$2" program
+    set -- "$1" "$here/compiler.vel" "$2" compiler
     for module in $front; do set -- "$@" "$here/../$module.vel"; done
-    compile_source "$@"
+    compile_source "$@" "$here/linux.vel"
 }
 build_linker() {
     set -- "$1" "$native/main.vel" "$2" linker
@@ -51,7 +52,7 @@ case "$*" in
     seed)
         link=$bin/vela-link
         test -x "$link" || { echo "Run ./vela bootstrap-link first." >&2; exit 1; }
-        cp "$here/compiler.vel" "$stage/"
+        cp "$here/compiler.vel" "$here/linux.vel" "$stage/"
         for module in $front; do cp "$here/../$module.vel" "$stage/"; done
         "$bin/vela-linux" check "$stage/compiler.vel" --json
         VELA_LINKER="$link" "$bin/vela-linux" build "$stage/compiler.vel" --no-foreign -o "$stage/start" ;;

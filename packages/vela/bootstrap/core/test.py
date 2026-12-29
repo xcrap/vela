@@ -11,7 +11,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[4]
 HERE = Path(__file__).resolve().parent
 FRONT = [HERE.parent / (module + ".vel") for module in
-         "scanner declarations types syntax literals tree position".split()]
+         "scanner declarations types syntax literals tree position".split()] + [HERE / "linux.vel"]
 
 
 class Core(unittest.TestCase):
@@ -25,8 +25,10 @@ class Core(unittest.TestCase):
         shutil.copy2(ROOT / ".build/vela-core", cls.core)
         shutil.copy2(ROOT / ".build/vela-core-link", cls.link)
         cls.kernel = cls.work / "kernel.s"
-        common = b"".join((HERE / f).read_bytes() for f in ("kernel.s", "collections.s", "io.s"))
+        common = b"".join((HERE / f).read_bytes() for f in ("kernel.s", "collections.s", "io.s", "values.s", "checks.s"))
         cls.kernel.write_bytes((HERE / "program.s").read_bytes() + common)
+        cls.compiler_kernel = cls.work / "compiler-kernel.s"
+        cls.compiler_kernel.write_bytes((HERE / "compiler.s").read_bytes() + common)
         cls.link_kernel = cls.work / "link-kernel.s"
         cls.link_kernel.write_bytes((HERE / "linker.s").read_bytes() + common)
         empty = cls.work / "tools"
@@ -47,7 +49,8 @@ class Core(unittest.TestCase):
         output = Path(tempfile.mkdtemp(dir=self.work)) / tag
         asm = output.with_suffix(".s")
         asm.write_bytes(self.invoke(compiler, source, *modules))
-        self.invoke(self.link, asm, "-o", output, "--kernel", self.link_kernel if linker else self.kernel)
+        kernel = self.compiler_kernel if source == HERE / "compiler.vel" else self.kernel
+        self.invoke(self.link, asm, "-o", output, "--kernel", self.link_kernel if linker else kernel)
         output.chmod(0o700)
         data = output.read_bytes()
         self.assertEqual(struct.unpack_from("<HH", data, 16), (3, 183))
