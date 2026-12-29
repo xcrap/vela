@@ -11,6 +11,153 @@ class Lowering(bootstrap.Core):
         program = self.compile(self.core, source, "sample")
         return self.invoke(program, status=status)
 
+    def test_enum_values_and_match(self):
+        self.assertEqual(self.run_body("""
+enum Color { Red, Green, Blue }
+struct Pixel { value: Color }
+fn read(n: u64) -> Result<Color> {
+    if n >= Color.len { return failure("invalid") }
+    return success(Color(n))
+}
+fn render(c: Color) -> string {
+    match c {
+        Green, Blue { return "cool" }
+        Red { return "warm" }
+    }
+}
+fn main() {
+    p = Pixel(read(2)?)
+    print(render(p.value))
+    p.value = Color.Red
+    print(p.value == Color.Red)
+    match p.value {
+        Blue { print(7) }
+        else { print(8) }
+    }
+    bad = read(Color.len)
+    print(u64(bad.value))
+}
+"""), b"cool\ntrue\n8\n0\n")
+        self.run_body("enum E { A, B }\nfn main() { print(u64(E(2))) }", status=70)
+        names = ", ".join(f"C{i}" for i in range(256))
+        self.assertEqual(self.run_body(f"enum E {{ {names} }}\nfn main() {{ print(u64(E.C255)) }}"), b"255\n")
+
+    def test_enum_errors(self):
+        for body in [
+            "match E.A { A {} }",
+            "match E.A { A,A {}\nelse {} }",
+            "match E.A { C {}\nelse {} }",
+            "match E.A { A, B {}\nelse {} }",
+            "match true { A {}\nelse {} }",
+            "x = E.C", "x = E.A == F.A", "x = E.A + E.B", "x = E(false)", "x = E.A\nx = 0",
+        ]:
+            with self.subTest(body=body):
+                file = self.work / "invalid.vel"
+                file.write_text("enum E { A, B }\nenum F { A }\nfn main() { " + body + " }")
+                self.invoke(self.core, "--syntax", file)
+                self.invoke(self.core, file, status=1)
+
+    def test_scoped_forwarding(self):
+        self.assertEqual(self.run_body("""
+fn identity(n: u64) -> u64 { return n }
+fn apply(f: scoped fn(u64) -> u64, g: scoped fn(u64) -> u64, n: u64) -> u64 {
+    return f(g(n))
+}
+fn again(f: scoped fn(u64) -> u64, n: u64) -> u64 {
+    if n == 0 { return f(0) }
+    return f(n) + again(f, n - 1)
+}
+fn forward(f: fn(u64) -> u64) -> u64 { return apply(f, identity, 101) }
+fn echo(f: scoped fn() -> string) -> string { return f() }
+fn main() {
+    a = 3
+    b = 8
+    print(apply(fn[a](x) { return x * a }, fn[b](x) { return x + b }, 1))
+    print(apply(identity, fn[](x) { return x }, 9))
+    print(forward(identity))
+    print(again(fn[b](n) { return b + n }, 4))
+    total = 0
+    for i in 0..100 { total = total + apply(identity, fn[i](x) { return x + i }, 1) }
+    print(total)
+    s = "São " + "Miguel"
+    message = echo(fn[s]() { return s })
+    s = "changed"
+    print(message)
+}
+"""), "27\n9\n101\n50\n5050\nSão Miguel\n".encode())
+
+    def test_scoped_loans_and_stack(self):
+        params = ", ".join(["u64"] * 16)
+        args = ", ".join(str(i) for i in range(16))
+        names = ", ".join(f"x{i}" for i in range(16))
+        self.assertEqual(self.run_body(f"""
+fn call(f: scoped fn({params}) -> u64) -> u64 {{ return f({args}) }}
+fn apply(mut data: u8[], f: scoped fn(mut u8[]) -> u8[]) -> u8[] {{
+    return f(mut data)
+}}
+fn main() {{
+    data = [1]
+    add = 41
+    reply = apply(mut data, fn[add](mut buf) {{
+        buf[0] = buf[0] + add
+        new = heap(1)
+        new[0] = buf[0] + 1
+        return move new
+    }})
+    print(data[0])
+    print(reply[0])
+    print(call(fn[add]({names}) {{ return add + x0 + x1 + x14 + x15 }}))
+}}
+"""), b"42\n43\n71\n")
+
+    def test_invalid_closures(self):
+        prefix = """
+fn one(handler: scoped fn(u64) -> u64) -> u64 { return handler(1) }
+fn borrow(mut buf: u8[], f: scoped fn(mut u8[])) { f(mut buf) }
+fn staticHandler(f: fn(u64) -> u64) {}
+"""
+        for body in [
+            "fn f(x: u64) { one(fn[](a) { return a + x }) }",
+            "fn f(x: u64) { one(fn[x](a) { x = 1\nreturn x }) }",
+            "fn f(x: u64) { one(fn[x,x](a) { return a }) }",
+            "fn f(x: u64) { one(fn[x](x) { return x }) }",
+            "fn f() { one(fn[](a,b) { return a }) }",
+            "fn f() { one(fn[](a) { return true }) }",
+            "fn f() { one(fn[](a) {}) }",
+            "fn f() { local = fn[]() {} }",
+            "fn f() { staticHandler(fn[](x) { return x }) }",
+            "fn f(g: scoped fn(u64) -> u64) { staticHandler(g) }",
+            "fn f(g: scoped fn(u64) -> u64) { one(fn[g](x) { return x }) }",
+            "fn f(buf: u8[]) { one(fn[buf](x) { return x }) }",
+            "fn f(mut b: u8[]) { borrow(mut b, fn[](input) {}) }",
+            "fn f() { one(fn[](x){return one(fn[](y){return y})}) }",
+        ]:
+            with self.subTest(body=body):
+                file = self.work / "invalid.vel"
+                file.write_text(prefix + body + "\nfn main() {}")
+                # The production syntax parser rejects nested closure literals early.
+                self.invoke(self.core, file, status=1)
+
+    def test_owned_return_boundary(self):
+        self.assertEqual(self.run_body("""
+fn make() -> u8[] { return heap(2) }
+fn forward(f: fn() -> u8[]) -> u8[] { return f() }
+fn main() {
+    b = forward(make)
+    print(b.len)
+}
+"""), b"2\n")
+        for code in [
+            "b = [1]\nreturn move b", "b = bytes(4)\nreturn move b",
+            "b = bytes(4)\nc = move b\nreturn move c", "return bytes(4)",
+            "b = heap(1)\nreturn b", "return p", "return (p)", "return move p",
+            "b = heap(1)\nfor x in b { return move b }\nreturn move b",
+        ]:
+            with self.subTest(code=code):
+                file = self.work / "invalid.vel"
+                file.write_text("fn make(mut p: u8[]) -> u8[] { " + code + " }\nfn main() {}")
+                self.invoke(self.core, file, status=1)
+
     def test_typed_results(self):
         output = self.run_body("""
 struct Reply {

@@ -434,6 +434,7 @@ fn tokenize(s: string, start: u64, stop: u64, mut spans: u64[]) -> u64 {
         spans[n] = (i << 32) | end
         if s[i] == '{' {
             spans[limit*2+n] = parent
+            spans[3*limit+n] = 0
             parent = n
         }
         if s[i] == '}' {
@@ -551,10 +552,10 @@ fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[]
         meta[id+7] = meta[1]
         return
     }
-    if meta[id+3] == 'e' { fail("enum references require full module support") }
     owner = modules[meta[id+4]]
     user = userModule(owner)
     n = tokenize(s, meta[id+1], meta[id+2], mut spans)
+    hasMatch = false
     locals = dict()
     callbacks = dict()
     block = 0
@@ -577,15 +578,53 @@ fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[]
             continue
         }
         if start < meta[id+8] || mark(s, spans[i-2]) == '.' { continue }
+        // Case labels are resolved against the subject type, never
+        // against a module-level function with the same spelling.
+        if meta[id+3] == 'e' || (hasMatch && block != 0 && spans[3*limit+block] != 0) { continue }
         key = spelling(s, span)
         following = mark(s, spans[i])
+        if key == "match" && block != 0 && following != '=' {
+            startArm = i
+            depth = 0
+            while startArm < n {
+                markAt = mark(s, spans[startArm])
+                if depth == 0 && markAt == '{' {
+                    spans[3*limit+startArm] = 1
+                    hasMatch = true
+                    break
+                }
+                if markAt == '(' { depth = depth + 1 }
+                if markAt == ')' { depth = depth - 1 }
+                if markAt == '}' || markAt == '=' { break }
+                startArm = startArm + 1
+            }
+        }
         if user && (following != ':' || block == 0) {
             existing = index["=" + key]
             if reserved(key) || (existing != 0 && meta[existing+4] != 0) {
                 fail("reserved identifier " + key)
             }
         }
-        if block != 0 && key == "fn" && following == '[' { fail("unsupported closure") }
+        // Closure parameter names shadow declarations only within
+        // their literal. Captures are resolved in the enclosing frame.
+        if block != 0 && key == "fn" && following == '[' {
+            args = i + 1
+            while args < n && mark(s, spans[args]) != ']' { args = args + 1 }
+            if args + 1 >= n || mark(s, spans[args + 1]) != '(' { fail("missing closure parameters") }
+            args = args + 2
+            open = args
+            while open < n && mark(s, spans[open]) != ')' { open = open + 1 }
+            if open + 1 >= n || mark(s, spans[open + 1]) != '{' { fail("missing closure body") }
+            for j in args..open {
+                if letter(s[spans[j] >> 32]) {
+                    argName = spelling(s, spans[j])
+                    if argName != "mut" && (locals[argName] & 0xffffffff) <= j {
+                        locals[argName] = (j << 32) | spans[limit+open+1]
+                    }
+                }
+            }
+            continue
+        }
         if following == ':' {
             if meta[id+3] == 'f' && block == 0 {
                 locals[key] = n
@@ -615,7 +654,15 @@ fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[]
             member = spelling(s, spans[i+1])
             alias = index[owner + ":" + key]
             call = mark(s, spans[i+2]) == '('
-            if !call && (local || alias == 0) { continue }
+            if !call && !local && alias == 0 {
+                typeId = index[owner + "." + key]
+                if typeId != 0 && meta[typeId+3] == 'e' {
+                    enqueue(typeId, mut meta)
+                    edit(span, typeId, mut meta, mut edits)
+                }
+                continue
+            }
+            if !call && local { continue }
             if alias == 0 { fail("module not imported " + key) }
             dependencyName = modules[alias]
             if dependencyName == "json" && member == "bootstrapFields" { fail("private JSON implementation") }
@@ -679,7 +726,7 @@ fn emit(id: u64, s: string, names: stringVector, meta: u64[], edits: u64[]) {
 // of the order in which the user supplies the source files.
 fn emitStatic(id: u64, depth: u64, inputs: stringVector, names: stringVector, mut meta: u64[], edits: u64[]) {
     kind = meta[id+3]
-    if (kind != 'c' && kind != 's') || meta[id+5] == 3 { return }
+    if (kind != 'c' && kind != 's' && kind != 'e') || meta[id+5] == 3 { return }
     if depth >= 64 || meta[id+5] == 2 { fail("cyclic or deeply nested type or constant") }
     meta[id+5] = 2
     i = meta[id+6]
@@ -770,7 +817,7 @@ fn main() {
     entry = index[".main"]
     if entry == 0 || meta[entry+3] != 'f' { fail("missing entry function") }
     edits = array(400000)
-    spans = array(3 * limit)
+    spans = array(4 * limit)
     // All user declarations must pass the core's parser and checks.
     // Prune only the package sources and compiler-supplied primitives.
     for i in 1..names.len {

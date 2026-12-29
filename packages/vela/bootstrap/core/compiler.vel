@@ -133,10 +133,11 @@ fn label(mut p: u64[]) -> string {
 }
 
 fn resultType(t: u64) -> bool { return t >= 16777216 }
+fn enumType(t: u64) -> bool { return t >= 250000 && t < 283152 }
 fn recordType(t: u64) -> bool { return t >= 170000 && t < 210000 }
 fn callable(t: u64) -> bool { return t >= 230000 && t < 250000 }
 fn plain(t: u64) -> bool {
-    return t == 1 || t == 2 || t == 3 || t == 7 || t == 10 || t == 14
+    return t == 1 || t == 2 || t == 3 || t == 7 || t == 10 || t == 14 || enumType(t)
 }
 
 fn paramKind(p: u64[], t: u64, writable: bool) -> u64 {
@@ -145,6 +146,7 @@ fn paramKind(p: u64[], t: u64, writable: bool) -> u64 {
         if collection(t) { return t + 16 }
     } else {
         if t == 18 { return 19 }
+        if t == 23 { return 24 }
         if t == 4 { return 6 }
         if t == 8 { return 9 }
     }
@@ -159,10 +161,12 @@ fn compatible(p: u64[], a: u64, b: u64) -> bool {
     return true
 }
 
-fn callback(s: string, mut p: u64[]) -> u64 {
+fn callback(s: string, mut p: u64[], isolated: bool) -> u64 {
     if p[8191] == 512 { reject(p, "too many callback signatures") }
     at = 230000 + 36 * p[8191]
     p[8191] = p[8191] + 1
+    p[at + 35] = 0
+    if isolated { p[at + 35] = 1 }
     need(s, mut p, "(")
     n = 0
     while !take(s, mut p, ")") {
@@ -178,12 +182,12 @@ fn callback(s: string, mut p: u64[]) -> u64 {
     p[at + 2] = 0
     if take(s, mut p, "->") {
         t = kind(s, mut p)
-        if callable(t) || ownerType(t) { reject(p, "invalid callback return") }
+        if callable(t) || (ownerType(t) && !isArray(t)) { reject(p, "invalid callback return") }
         p[at + 2] = t
     }
     for i in 0..p[8191] - 1 {
         prev = 230000 + 36 * i
-        if compatible(p, at, prev) {
+        if p[at + 35] == p[prev + 35] && compatible(p, at, prev) {
             p[8191] = p[8191] - 1
             return prev
         }
@@ -200,7 +204,11 @@ fn kind(s: string, mut p: u64[]) -> u64 {
 }
 
 fn parseKind(s: string, mut p: u64[]) -> u64 {
-    if take(s, mut p, "fn") { return callback(s, mut p) }
+    if take(s, mut p, "scoped") {
+        need(s, mut p, "fn")
+        return callback(s, mut p, true)
+    }
+    if take(s, mut p, "fn") { return callback(s, mut p, false) }
     if take(s, mut p, "Result") {
         t = 2
         if take(s, mut p, "<") {
@@ -211,6 +219,7 @@ fn parseKind(s: string, mut p: u64[]) -> u64 {
         return 16777216 + t
     }
     if p[8189] != 0 && take(s, mut p, "Socket") { return 18 }
+    if p[8189] != 0 && take(s, mut p, "Reactor") { return 23 }
     if take(s, mut p, "vectors") { return 20 }
     if take(s, mut p, "byteVectors") { return 21 }
     if take(s, mut p, "stringVectors") { return 22 }
@@ -275,7 +284,8 @@ fn lookup(s: string, p: u64[], owner: u64, key: string, record: bool) -> u64 {
         at = p[slot]
         if at == 0 { return slot }
         module = 0
-        if at >= 170000 && record { module = p[at + 66] }
+        if enumType(at) && record { module = p[at + 2] }
+        if recordType(at) && record { module = p[at + 66] }
         if at < 170000 && !record { module = p[at + 35] >> 1 }
         if module == owner && matches(s, p[at], key) { return slot }
         hash = hash + 1
@@ -312,6 +322,7 @@ fn addLocal(mut p: u64[], start: u64, t: u64) -> u64 {
     p[at + 1] = t
     p[at + 2] = p[3] * 8
     p[512 + p[3]] = p[7]
+    p[1100 + p[3]] = 0
     p[3] = p[3] + 1
     return at
 }
@@ -640,6 +651,11 @@ fn copyCall(s: string, mut p: u64[]) -> u64 {
 
 fn builtin(s: string, mut p: u64[], callee: string) -> u64 {
     if p[8189] != 0 {
+        if callee == "net_reactor" {
+            need(s, mut p, ")")
+            print("bl vc_reactor_new")
+            return 23
+        }
         if callee == "net_socket" {
             need(s, mut p, ")")
             print("bl vc_socket_new")
@@ -813,6 +829,7 @@ fn builtin(s: string, mut p: u64[], callee: string) -> u64 {
         print("fmov x0, d0")
         return 10
     }
+    if callee == "u64" && enumType(t) { return 1 }
     if callee == "u64" || callee == "i64" {
         if t == 10 {
             print("fmov d0, x0")
@@ -886,9 +903,9 @@ fn collection(t: u64) -> bool {
     return (t >= 11 && t <= 13) || t == 16 || t == 17 || table(t)
 }
 fn exclusive(t: u64) -> bool {
-    return isArray(t) || t == 18 || (t >= 27 && t <= 29) || t == 32 || t == 33 || (t >= 36 && t <= 38)
+    return isArray(t) || t == 18 || t == 23 || (t >= 27 && t <= 29) || t == 32 || t == 33 || (t >= 36 && t <= 38)
 }
-fn ownerType(t: u64) -> bool { return isArray(t) || collection(t) || t == 18 }
+fn ownerType(t: u64) -> bool { return isArray(t) || collection(t) || t == 18 || t == 23 }
 
 fn writable(p: u64[], at: u64) -> bool {
     if at == 0 || !ownerType(p[at + 1]) { return false }
@@ -916,6 +933,16 @@ fn borrow(s: string, mut p: u64[], base: u64, n: u64, callee: string) {
         if param == 8 { param = 18 }
         if param == 9 { param = 19 }
     }
+    if p[8189] != 0 && p[8185] == 0 {
+        if n == 0 && (callee == "net_id" || callee == "net_pending" || callee == "net_at" ||
+           callee == "net_running" || callee == "net_limit" || callee == "net_pool" ||
+           callee == "net_submit" || callee == "net_submitWord" ||
+           callee == "net_schedule" || callee == "net_step" || callee == "net_abort" || callee == "net_resume") {
+            if param == 4 { param = 23 }
+            if param == 6 { param = 24 }
+        }
+        if n == 1 && callee == "net_schedule" && param == 8 { param = 18 }
+    }
     if exclusive(param) { need(s, mut p, "mut") }
     at = 0
     if param == 9 { at = readLoan(s, mut p) }
@@ -926,6 +953,7 @@ fn borrow(s: string, mut p: u64[], base: u64, n: u64, callee: string) {
         expected = param
         if param == 6 { expected = 4 }
         if param == 19 { expected = 18 }
+        if param == 24 { expected = 23 }
         if param >= 27 { expected = param - 16 }
         if table(p[at + 1]) && take(s, mut p, "[") {
             verify(p, rowKind(p[at + 1]), expected)
@@ -952,8 +980,176 @@ fn callbackMatches(p: u64[], actual: u64, formal: u64, worker: bool) -> bool {
     return compatible(p, formal, actual)
 }
 
+fn frame(n: u64) {
+    print("stp x29, x30, [sp, #-16]!")
+    print("sub sp, sp, #1280")
+    print("mov x29, sp")
+    i = 0
+    while i < n {
+        if n > 12 {
+            print("ldr x16, [x29, #" + text(1296 + (n - 1 - i) * 16) + "]")
+            print("str x16, [x29, #" + text(i * 8) + "]")
+        } else { print("str x" + text(i) + ", [x29, #" + text(i * 8) + "]") }
+        i = i + 1
+    }
+}
+
+// A scoped argument points into its caller's frame. Word zero holds
+// the entry address, followed by the captured scalar values. The
+// indirect call passes this pointer in x15 outside the argument list.
+fn scopedType(p: u64[], t: u64) -> bool {
+    return callable(t) && p[t + 35] == 1
+}
+
+fn descriptor(mut p: u64[]) {
+    slot = addLocal(mut p, p[p[14] + 2], 0)
+    store(p, slot)
+    print("add x0, x29, #" + text(p[slot + 2]))
+}
+
+fn localKind(t: u64) -> u64 {
+    if t == 6 { return 4 }
+    if t == 9 { return 8 }
+    if t == 19 { return 18 }
+    if t == 24 { return 23 }
+    if exclusive(t) && t >= 27 { return t - 16 }
+    return t
+}
+
+fn closure(s: string, mut p: u64[], formal: u64) {
+    if !scopedType(p, formal) { reject(p, "closure needs a scoped parameter") }
+    if p[8180] != 0 { reject(p, "nested closure") }
+    p[8180] = 1
+    entry = label(mut p)
+    after = label(mut p)
+    offset = 8 * p[3]
+    print("adrp x0, " + entry)
+    print("add x0, x0, :lo12:" + entry)
+    descriptor(mut p)
+    need(s, mut p, "[")
+    captures = array(320)
+    count = 0
+    while !take(s, mut p, "]") {
+        if count > 0 { need(s, mut p, ",") }
+        start = p[0]
+        id = name(s, mut p)
+        src = local(s, p, id)
+        if src == 0 || !plain(p[src + 1]) || p[src + 1] == 14 { reject(p, "invalid capture " + id) }
+        load(p, src)
+        slot = addLocal(mut p, p[p[14] + 2], 0)
+        store(p, slot)
+        captures[2 * count] = start
+        captures[2 * count + 1] = p[src + 1]
+        count = count + 1
+    }
+    // Enter an independent scope. Only the token position, labels,
+    // module signatures and bounds trap belong to both functions.
+    old = array(1700)
+    for i in 3..1260 {
+        old[i] = p[i]
+        if i >= 16 { p[i] = 0 }
+    }
+    for i in 0..320 {
+        old[1260 + i] = p[9216 + i]
+        p[9216 + i] = 0
+    }
+    mainFlag = p[8187]
+    unwind = p[8184]
+    p[8187] = 0
+    p[8184] = 0
+    p[3] = 0
+    p[5] = p[formal + 2]
+    p[7] = 0
+    p[8] = p[8] + 1
+    if p[8] > 128 { reject(p, "expression nesting limit") }
+    p[9] = 0
+    p[10] = 0
+    p[12] = 0
+    p[13] = 0
+    print("b " + after)
+    print(entry + ":")
+    n = p[formal + 1]
+    frame(n)
+    need(s, mut p, "(")
+    for i in 0..n {
+        if i > 0 { need(s, mut p, ",") }
+        param = p[formal + 3 + i]
+        if take(s, mut p, "mut") != exclusive(param) { reject(p, "closure parameter mutability") }
+        if exclusive(param) { p[9] = p[9] | (1 << i) }
+        start = p[0]
+        id = name(s, mut p)
+        if local(s, p, id) != 0 { reject(p, "duplicate closure parameter") }
+        addLocal(mut p, start, localKind(param))
+    }
+    need(s, mut p, ")")
+    for i in 0..count {
+        start = captures[2 * i]
+        id = piece(s, start, tokenEnd(s, start))
+        if local(s, p, id) != 0 { reject(p, "duplicate capture " + id) }
+        slot = addLocal(mut p, start, captures[2 * i + 1])
+        print("ldr x0, [x15, #" + text(8 + 8 * i) + "]")
+        store(p, slot)
+    }
+    p[6] = n + count
+    if !block(s, mut p) {
+        if p[5] != 0 { reject(p, "expected closure return") }
+        finish()
+    }
+    for i in 3..1260 { p[i] = old[i] }
+    for i in 0..320 { p[9216 + i] = old[1260 + i] }
+    p[8184] = unwind
+    p[8187] = mainFlag
+    p[8180] = 0
+    print(after + ":")
+    print("add x0, x29, #" + text(offset))
+}
+
+fn passCallback(s: string, mut p: u64[], param: u64, worker: bool) {
+    if take(s, mut p, "fn") {
+        closure(s, mut p, param)
+        return
+    }
+    key = name(s, mut p)
+    ref = local(s, p, key)
+    if ref != 0 && callable(p[ref + 1]) {
+        actual = p[ref + 1]
+        if scopedType(p, actual) && !scopedType(p, param) { reject(p, "scoped callback cannot escape") }
+        if !callbackMatches(p, actual, param, worker) { reject(p, "callback signature mismatch " + key) }
+        load(p, ref)
+        if scopedType(p, actual) { return }
+    } else {
+        module = p[14]
+        if take(s, mut p, ".") {
+            module = imported(s, p, key)
+            key = name(s, mut p)
+        }
+        if p[8189] != 0 && p[8185] == 0 && same(key, 0, "net_") {
+            reject(p, "network services require a direct call")
+        }
+        fnAt = member(s, p, module, key, false)
+        if fnAt == 0 || key == "main" || (p[fnAt + 35] & 1) != 0 || !callbackMatches(p, fnAt, param, worker) {
+            reject(p, "callback signature mismatch " + key)
+        }
+        target = symbol(module, key)
+        print("adrp x0, " + target)
+        print("add x0, x0, :lo12:" + target)
+    }
+    if scopedType(p, param) { descriptor(mut p) }
+}
+
 fn call(s: string, mut p: u64[], owner: u64, callee: string) -> u64 {
     record = member(s, p, owner, callee, true)
+    if enumType(record) {
+        value = expr(s, mut p, 1)
+        verify(p, value, 1)
+        need(s, mut p, ")")
+        pass = label(mut p)
+        print("cmp x0, #" + text(p[record + 1]))
+        print("b.lo " + pass)
+        print("b vc_trap")
+        print(pass + ":")
+        return record
+    }
     if record != 0 { return construct(s, mut p, record) }
     base = member(s, p, owner, callee, false)
     binding = local(s, p, callee)
@@ -965,35 +1161,18 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string) -> u64 {
         return builtin(s, mut p, callee)
     }
     if callee == "main" { reject(p, "cannot call main") }
+    locals = p[3]
     n = 0
     while n < p[base + 1] {
         if n != 0 { need(s, mut p, ",") }
         param = p[base + 3 + n]
-        if exclusive(param) || collection(param) || param == 6 || param == 9 || param == 19 {
+        if exclusive(param) || collection(param) || param == 6 || param == 9 || param == 19 || param == 24 {
             borrow(s, mut p, base, n, callee)
         } else if callable(param) {
             p[12000 + 32 * p[8] + n] = 0
-            key = name(s, mut p)
-            ref = local(s, p, key)
             worker = p[8189] != 0 && p[8185] == 0 && n == 1 &&
                      (callee == "net_spawn" || callee == "net_dispatch")
-            if ref != 0 && callable(p[ref + 1]) {
-                if !callbackMatches(p, p[ref + 1], param, worker) { reject(p, "callback signature mismatch " + key) }
-                load(p, ref)
-            } else {
-                module = p[14]
-                if take(s, mut p, ".") {
-                    module = imported(s, p, key)
-                    key = name(s, mut p)
-                }
-                fnAt = member(s, p, module, key, false)
-                if fnAt == 0 || key == "main" || (p[fnAt + 35] & 1) != 0 || !callbackMatches(p, fnAt, param, worker) {
-                    reject(p, "callback signature mismatch " + key)
-                }
-                target = symbol(module, key)
-                print("adrp x0, " + target)
-                print("add x0, x0, :lo12:" + target)
-            }
+            passCallback(s, mut p, param, worker)
         } else {
             p[12000 + 32 * p[8] + n] = 0
             t = expr(s, mut p, 1)
@@ -1010,18 +1189,22 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string) -> u64 {
         }
     }
     if callable(base) {
-        print("ldr x16, [x29, #" + text(p[binding + 2]) + "]")
+        if scopedType(p, base) {
+            print("ldr x15, [x29, #" + text(p[binding + 2]) + "]")
+            print("ldr x16, [x15]")
+        } else { print("ldr x16, [x29, #" + text(p[binding + 2]) + "]") }
         print("blr x16")
     } else if (p[base + 35] & 1) != 0 {
         print("bl vc_" + piece(callee, 9, callee.len))
     } else { print("bl " + symbol(owner, callee)) }
     if n > 12 { print("add sp, sp, #" + text(n * 16)) }
+    p[3] = locals
     return p[base + 2]
 }
 
 fn index(s: string, mut p: u64[], binding: u64) {
     t = p[binding + 1]
-    if t == 18 || (t != 2 && t != 14 && !ownerType(t)) { reject(p, "expected indexed value") }
+    if t == 18 || t == 23 || (t != 2 && t != 14 && !ownerType(t)) { reject(p, "expected indexed value") }
     indexType = simpleOperand(s, mut p, 0)
     if indexType == 0 {
         indexType = expr(s, mut p, 1)
@@ -1138,8 +1321,12 @@ fn atom(s: string, mut p: u64[]) -> u64 {
     if take(s, mut p, "(") { return call(s, mut p, owner, key) }
     at = local(s, p, key)
     if at == 0 && take(s, mut p, ".") {
+        ownType = member(s, p, owner, key, true)
+        if enumType(ownType) { return caseValue(s, mut p, ownType) }
         dependency = imported(s, p, key)
         callee = name(s, mut p)
+        depType = member(s, p, dependency, callee, true)
+        if enumType(depType) && take(s, mut p, ".") { return caseValue(s, mut p, depType) }
         need(s, mut p, "(")
         return call(s, mut p, dependency, callee)
     }
@@ -1267,7 +1454,7 @@ fn binary(p: u64[], t: u64, op: string) -> u64 {
     if op == "==" || op == "!=" {
         if t == 2 || t == 14 { print("bl vc_equal") }
         else {
-            if t != 1 && t != 3 && t != 7 { reject(p, "expected comparable values") }
+            if t != 1 && t != 3 && t != 7 && !enumType(t) { reject(p, "expected comparable values") }
             print("cmp x0, x1")
             print("cset x0, eq")
         }
@@ -1397,17 +1584,18 @@ fn expr(s: string, mut p: u64[], least: u64) -> u64 {
     return t
 }
 
-// Socket owners have deterministic scope cleanup even when a nested
+// Socket and reactor owners have deterministic scope cleanup even when a nested
 // argument propagates an error or control leaves the innermost loop.
 fn release(p: u64[], base: u64) {
     i = p[3]
     while i > base && i > p[6] {
         i = i - 1
         at = 16 + 3 * i
-        if p[at + 1] == 18 {
+        if p[at + 1] == 18 || p[at + 1] == 23 {
             save()
             load(p, at)
-            print("bl vc_socket_drop")
+            if p[at + 1] == 23 { print("bl vc_reactor_drop") }
+            else { print("bl vc_socket_drop") }
             restore(0)
         }
     }
@@ -1491,12 +1679,16 @@ fn action(s: string, mut p: u64[]) {
         need(s, mut p, "(")
         called = call(s, mut p, owner, key)
         if called == 18 { reject(p, "bind the socket owner") }
+        if called == 23 { reject(p, "bind the reactor owner") }
+        if isArray(called) { reject(p, "bind the owned buffer") }
         postfix(s, mut p, called)
         return
     }
     if take(s, mut p, "(") {
         called = call(s, mut p, owner, key)
         if called == 18 { reject(p, "bind the socket owner") }
+        if called == 23 { reject(p, "bind the reactor owner") }
+        if isArray(called) { reject(p, "bind the owned buffer") }
         postfix(s, mut p, called)
         return
     }
@@ -1552,13 +1744,15 @@ fn action(s: string, mut p: u64[]) {
         load(p, from)
         dest = addLocal(mut p, start, p[from + 1])
         store(p, dest)
+        p[1100 + p[dest + 2] / 8] = p[1100 + p[from + 2] / 8]
         p[from + 1] = 0
         return
     }
     first = word(s, p)
     // A collection or buffer can only come from a constructor or an
     // owned return. Bare names and parenthesized aliases never move it.
-    fresh = first == "[" || (first.len != 0 && letter(first[0]) && local(s, p, first) == 0)
+    ref = local(s, p, first)
+    fresh = first == "[" || (first.len != 0 && letter(first[0]) && (ref == 0 || callable(p[ref + 1])))
     t = expr(s, mut p, 1)
     if t == 0 || t == 15 || callable(t) || (ownerType(t) && !fresh) { reject(p, "expected owned value") }
     if binding == 0 { binding = addLocal(mut p, start, t) }
@@ -1568,6 +1762,7 @@ fn action(s: string, mut p: u64[]) {
         verify(p, t, p[binding + 1])
     }
     store(p, binding)
+    if t == 8 && (first == "[" || first == "bytes") { p[1100 + p[binding + 2] / 8] = 1 }
     // An assignment to a mutable element takes effect before any
     // continue, break or return. The backing buffer cannot be resized.
     slot = p[binding + 2] / 8
@@ -1695,6 +1890,124 @@ fn counted(s: string, mut p: u64[]) {
     p[3] = base
 }
 
+// Enum kinds identify their own declaration, even when two modules
+// declare identically named cases. Only checked conversions construct
+// cases from arbitrary words. A failed Result defaults to case zero.
+fn readEnum(s: string, mut p: u64[], emit: bool) {
+    start = p[0]
+    key = name(s, mut p)
+    owner = p[14]
+    if reserved(key) || key == "main" || constant(s, p, owner, key) != 0 ||
+       member(s, p, owner, key, false) != 0 { reject(p, "reserved enum name") }
+    slot = lookup(s, p, owner, key, true)
+    base = p[slot]
+    if !emit {
+        if p[8181] == 128 || base != 0 { reject(p, "duplicate or excess enum") }
+        base = 250000 + 259 * p[8181]
+        p[8181] = p[8181] + 1
+        p[slot] = base
+        p[base] = start
+        p[base + 2] = owner
+    }
+    need(s, mut p, "{")
+    n = 0
+    while !take(s, mut p, "}") {
+        if n == 256 { reject(p, "enum case limit") }
+        at = p[0]
+        id = name(s, mut p)
+        if find(s, p, id, base + 3, n, 1) != 0 { reject(p, "duplicate enum case") }
+        p[base + 3 + n] = at
+        n = n + 1
+        take(s, mut p, ",")
+    }
+    if n == 0 { reject(p, "empty enum") }
+    p[base + 1] = n
+}
+
+fn caseIndex(s: string, mut p: u64[], t: u64) -> u64 {
+    id = name(s, mut p)
+    at = find(s, p, id, t + 3, p[t + 1], 1)
+    if at == 0 { reject(p, "unknown enum case " + id) }
+    return at - t - 3
+}
+
+fn caseValue(s: string, mut p: u64[], t: u64) -> u64 {
+    if take(s, mut p, "len") {
+        loadNumber(p[t + 1], "x0")
+        return 1
+    }
+    n = caseIndex(s, mut p, t)
+    loadNumber(n, "x0")
+    return t
+}
+
+// The subject stays in x0 along the path of unsuccessful comparisons.
+// Every entered arm either returns or jumps over all following arms.
+fn matchBlock(s: string, mut p: u64[]) -> bool {
+    t = expr(s, mut p, 1)
+    if !enumType(t) { reject(p, "match needs an enum") }
+    need(s, mut p, "{")
+    seen = array(256)
+    left = p[t + 1]
+    done = label(mut p)
+    returned = true
+    while !take(s, mut p, "}") {
+        if left == 0 { reject(p, "unreachable match arm") }
+        body = label(mut p)
+        next = label(mut p)
+        if take(s, mut p, "else") { left = 0 }
+        else {
+            more = true
+            while more {
+                n = caseIndex(s, mut p, t)
+                if seen[n] != 0 { reject(p, "duplicate match case") }
+                seen[n] = 1
+                left = left - 1
+                print("cmp x0, #" + text(n))
+                print("b.eq " + body)
+                more = take(s, mut p, ",")
+            }
+            if left != 0 { print("b " + next) }
+        }
+        print(body + ":")
+        if !block(s, mut p) {
+            returned = false
+            print("b " + done)
+        }
+        print(next + ":")
+    }
+    if left != 0 { reject(p, "incomplete match") }
+    print(done + ":")
+    return returned
+}
+
+fn startsMatch(s: string, mut p: u64[]) -> bool {
+    if word(s, p) != "match" { return false }
+    start = p[0]
+    stop = p[1]
+    advance(s, mut p)
+    if p[0] < p[p[14] + 2] && letter(s[p[0]]) { return true }
+    if word(s, p) == "(" {
+        a = p[0]
+        b = p[1]
+        depth = 1
+        advance(s, mut p)
+        while depth != 0 && p[0] != p[1] {
+            if s[p[0]] == 40 { depth = depth + 1 }
+            if s[p[0]] == 41 { depth = depth - 1 }
+            advance(s, mut p)
+        }
+        if word(s, p) == "{" {
+            p[0] = a
+            p[1] = b
+            return true
+        }
+    }
+    p[0] = start
+    p[1] = stop
+    return false
+}
+
 fn block(s: string, mut p: u64[]) -> bool {
     need(s, mut p, "{")
     p[7] = p[7] + 1
@@ -1706,6 +2019,7 @@ fn block(s: string, mut p: u64[]) -> bool {
         if take(s, mut p, "if") { flow(s, mut p, false) }
         else if take(s, mut p, "while") { flow(s, mut p, true) }
         else if take(s, mut p, "for") { counted(s, mut p) }
+        else if startsMatch(s, mut p) { returned = matchBlock(s, mut p) }
         else if take(s, mut p, "break") {
             if p[12] == 0 { reject(p, "break outside loop") }
             release(p, p[8184])
@@ -1717,14 +2031,21 @@ fn block(s: string, mut p: u64[]) -> bool {
             print("b .Lcore" + text(p[13]))
         }
         else if take(s, mut p, "return") {
-            if isArray(p[5]) {
-                need(s, mut p, "move")
+            if isArray(p[5]) && take(s, mut p, "move") {
                 key = name(s, mut p)
                 at = local(s, p, key)
-                if !writable(p, at) || p[at + 2] / 8 < p[6] { reject(p, "expected owned buffer") }
+                if !writable(p, at) || p[at + 2] / 8 < p[6] || p[1100 + p[at + 2] / 8] != 0 {
+                    reject(p, "expected owned buffer")
+                }
                 verify(p, p[at + 1], p[5])
                 load(p, at)
             } else if p[5] != 0 {
+                if isArray(p[5]) {
+                    first = word(s, p)
+                    ref = local(s, p, first)
+                    if first.len == 0 || !letter(first[0]) || first == "bytes" ||
+                       (ref != 0 && !callable(p[ref + 1])) { reject(p, "expected owned return") }
+                }
                 t = expr(s, mut p, 1)
                 verify(p, t, p[5])
             }
@@ -1836,6 +2157,7 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
     p[base + 1] = n
     p[base + 2] = result
     if result == 18 { reject(p, "socket cannot escape its scope") }
+    if result == 23 { reject(p, "reactor cannot escape its scope") }
     if key == "main" && (n != 0 || result != 0) { reject(p, "invalid main signature") }
     if external {
         if p[8189] != 1 || !linux.linuxExtern(key, p, base) { reject(p, "invalid Linux adapter") }
@@ -1864,17 +2186,7 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
         print("vc_main:")
     }
     else { print(symbol(p[14], key) + ":") }
-    print("stp x29, x30, [sp, #-16]!")
-    print("sub sp, sp, #1280")
-    print("mov x29, sp")
-    i = 0
-    while i < n {
-        if n > 12 {
-            print("ldr x16, [x29, #" + text(1296 + (n - 1 - i) * 16) + "]")
-            print("str x16, [x29, #" + text(i * 8) + "]")
-        } else { print("str x" + text(i) + ", [x29, #" + text(i * 8) + "]") }
-        i = i + 1
-    }
+    frame(n)
     ended = block(s, mut p)
     if !ended {
         if result != 0 { reject(p, "expected a final return") }
@@ -1936,6 +2248,7 @@ fn definitions(s: string, mut p: u64[], owner: u64, emit: bool) {
     while p[0] < p[owner + 2] {
         if take(s, mut p, "struct") { fields(s, mut p, emit) }
         else if take(s, mut p, "const") { readConstant(s, mut p, owner, emit) }
+        else if take(s, mut p, "enum") { readEnum(s, mut p, emit) }
         else {
             if i >= 4096 { reject(p, "too many functions") }
             header(s, mut p, 20000 + 36 * i, emit)
@@ -2012,7 +2325,7 @@ fn parseSource(path: string, input: string) {
 
 // Use an explicit, closed list with no implicit filesystem search.
 fn main() {
-    p = array(250000)
+    p = array(283152)
     s = ""
     onlySyntax = arg(1) == "--syntax"
     first = 1
