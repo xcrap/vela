@@ -1,0 +1,51 @@
+// Trusted Linux ABI signatures for the bootstrap compiler. Each digit
+// is one core type tag. In particular 8 is mutable bytes, 9 is a read
+// borrow and B is an immutable Blob (14).
+fn signature(p: u64[], at: u64, result: u64, types: string) -> bool {
+    if at > p.len || p.len - at < 3 + types.len { return false }
+    if p[at + 1] != types.len || p[at + 2] != result { return false }
+    for i in 0..types.len {
+        kind = types[i] - '0'
+        if types[i] == 'B' { kind = 14 }
+        if p[at + 3 + i] != kind { return false }
+    }
+    return true
+}
+
+// Keep this list closed. A user function cannot become a kernel adapter
+// simply by spelling its unqualified name like a Linux operation.
+fn linuxExtern(name: string, p: u64[], at: u64) -> bool {
+    if name == "linuxsys_osExit" || name == "linuxsys_osClose" { return signature(p, at, 0, "1") }
+    if name == "linuxsys_osCellSet" { return signature(p, at, 0, "11") }
+    if name == "linuxsys_osCellStore" { return signature(p, at, 0, "1B") }
+    if name == "linuxsys_osCellBlob" { return signature(p, at, 14, "1") }
+    if name == "linuxsys_osFork" || name == "linuxsys_osPid" || name == "linuxsys_osParent" ||
+       name == "linuxsys_osDraining" { return signature(p, at, 1, "") }
+    if name == "linuxsys_osCellGet" || name == "linuxsys_osDrain" { return signature(p, at, 1, "1") }
+    if name == "linuxsys_osListen" || name == "linuxsys_osAccept" ||
+       name == "linuxsys_osShutdown" || name == "linuxsys_osKill" { return signature(p, at, 1, "11") }
+    if name == "linuxsys_osSocket" { return signature(p, at, 1, "111") }
+    if name == "linuxsys_osParentSignal" { return signature(p, at, 1, "11111") }
+    if name == "linuxsys_osTime" || name == "linuxsys_osRealtime" ||
+       name == "linuxsys_osSocketPair" || name == "linuxsys_osDatagramPair" {
+        return signature(p, at, 1, "8")
+    }
+    if name == "linuxsys_osArg" || name == "linuxsys_osError" || name == "linuxsys_osWait" ||
+       name == "linuxsys_osLocal" || name == "linuxsys_osPeer" || name == "linuxsys_osFileInfo" {
+        return signature(p, at, 1, "18")
+    }
+    if name == "linuxsys_osBind" || name == "linuxsys_osConnect" { return signature(p, at, 1, "19") }
+    if name == "linuxsys_osRead" { return signature(p, at, 1, "1811") }
+    if name == "linuxsys_osWrite" || name == "linuxsys_osFileWrite" { return signature(p, at, 1, "1911") }
+    if name == "linuxsys_osRandom" { return signature(p, at, 1, "81") }
+    if name == "linuxsys_osRecvFrom" { return signature(p, at, 1, "188") }
+    if name == "linuxsys_osSendTo" { return signature(p, at, 1, "1919") }
+    if name == "linuxsys_osSetOption" { return signature(p, at, 1, "1119") }
+    if name == "linuxsys_osPoll" { return signature(p, at, 1, "88") }
+    if name == "linuxsys_osPollMany" { return signature(p, at, 1, "818") }
+    if name == "linuxsys_osOpen" { return signature(p, at, 1, "21") }
+    if name == "linuxsys_osFileRead" { return signature(p, at, 1, "1181") }
+    if name == "linuxsys_osRename" { return signature(p, at, 1, "22") }
+    if name == "linuxsys_osUnlink" { return signature(p, at, 1, "2") }
+    return false
+}
