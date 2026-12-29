@@ -234,16 +234,16 @@ $$('[data-copy]').forEach(b=>b.onclick=async()=>{
 });
 const groups=[
  ['Parse','driver scanner literals tree types declarations syntax names'],
- ['Check','exprtypes typecheck callcheck callbackcheck buffercheck views numbers layout'],
- ['Lower','result_lower control flow ownership position quote text_slots'],
- ['Optimize','peepholes branches integers inline memory_loops affine schedule'],
+ ['Check','exprtypes typecheck callcheck callbackcheck buffercheck views numbers layout managed'],
+ ['Lower','result_lower control flow ownership position quote text_slots reachability'],
+ ['Optimize','peepholes branches integers inline memory_loops affine schedule periodic bulk_loops collection_loops'],
  ['Emit','liveness alu floating arithmetic conditions memory immediates registers frames data']
 ];
-reserve($('.moduleInfo'),Object.entries(DATA.modules).map(([id,text])=>[id+'.vel',text]));
+reserve($('.moduleInfo'),Object.entries(moduleNotes).map(([id,text])=>[id+'.vel',text]));
 function inspect(id){
   if($('#moduleName').textContent===id+'.vel')return;
   $('#moduleName').textContent=id+'.vel';
-  $('#moduleText').textContent=DATA.modules[id];
+  $('#moduleText').textContent=moduleNotes[id];
   reveal($('#moduleName'),{duration:250,offset:5});
   reveal($('#moduleText'),{duration:315,offset:7,delay:30});
   $$('[data-module]').forEach(b=>pressed(b,b.dataset.module===id));
@@ -260,19 +260,4 @@ for(const [group,modules] of groups){
   }
   $('#map').append(el);
 }
-inspect('affine');
-
-const installButtons = $$('[data-install]');
-const instructions = $('#commands');
-const stable = instructions.textContent;
-const preview = stable.replace('git clone ', 'git clone --branch dev/0.8 ');
-for (const button of installButtons) {
-  button.onclick = () => {
-    const dev = button.dataset.install === 'preview';
-    installButtons.forEach(b => pressed(b, button === b));
-    instructions.textContent = dev ? preview : stable;
-    const guide = $('#setup');
-    guide.href = 'https://github.com/xcrap/vela/blob/' + (dev ? 'dev/0.8' : 'main') + '/README.md#run-a-project';
-    $('#platforms').textContent = dev ? 'Apple Silicon, Linux ARM64 and Linux x86-64' : 'Apple Silicon and Linux ARM64';
-  };
-}
+inspect('collection_loops');

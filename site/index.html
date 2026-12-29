@@ -119,7 +119,7 @@
 <div class="dark" id="ownership">
 <section class="wrap" id="language">
  <div class="sectionline mono"><span>02 &nbsp; / &nbsp; Language</span><span>Ownership &nbsp; · &nbsp; u8[]</span></div>
- <div class="title"><h2>Follow a buffer.</h2><a class="under" href="https://github.com/xcrap/vela/blob/dev/0.8/docs/bytes.md">Read the guide <svg><use href="#out"/></svg></a></div>
+ <div class="title"><h2>Follow a buffer.</h2><a class="under" href="https://github.com/xcrap/vela/blob/main/docs/bytes.md">Read the guide <svg><use href="#out"/></svg></a></div>
  <div class="lab" id="examples">
   <div class="codebox">
    <div class="file"><span><svg><use href="#code"/></svg> buffer.vel</span><button data-copy="source"><svg><use href="#copy"/></svg> Copy code</button></div>
@@ -151,10 +151,10 @@ fn main() {
 </section>
 </div>
 <section class="wrap" id="compiler">
- <div class="sectionline mono"><span>03 &nbsp; / &nbsp; Compiler</span><span>0.8.0-rc.1 &nbsp; · &nbsp; Stage 2</span></div>
- <div class="title"><h2>Inside the compiler.</h2><a class="under" href="https://github.com/xcrap/vela/tree/f5355bf1bec0df8c90743d3a66f4503945286438/packages/vela/bootstrap">Explore source <svg><use href="#out"/></svg></a></div>
+ <div class="sectionline mono"><span>03 &nbsp; / &nbsp; Compiler</span><span>0.8.0-rc.6 &nbsp; · &nbsp; Stage 2</span></div>
+ <div class="title"><h2>Inside the compiler.</h2><a class="under" href="https://github.com/xcrap/vela/tree/main/packages/vela/bootstrap">Explore source <svg><use href="#out"/></svg></a></div>
  <div class="pipeline">
-  <div><div class="big">40<span>.vel</span></div><p>Vela compiles 40 of its own modules. A fresh build still needs the Rust seed and host.</p></div>
+  <div><div class="big">45<span>.vel</span></div><p>Vela compiles 45 of its own modules. A fresh build still needs the Rust seed and host.</p></div>
   <div class="modules"><div id="map"></div>
     <div class="moduleInfo" aria-live="polite"><h3 id="moduleName"></h3><p id="moduleText"></p></div>
   </div>
@@ -163,8 +163,8 @@ fn main() {
  <div class="links" id="gallery">
  <a href="web/"><b>Web <svg><use href="#out"/></svg></b><span>Build an MVC application.</span></a>
  <a href="http/"><b>HTTP <svg><use href="#out"/></svg></b><span>Work with requests and responses.</span></a>
- <a id="applications" href="https://github.com/xcrap/vela/tree/dev/0.8/apps"><b>Apps <svg><use href="#out"/></svg></b><span>Read complete Vela programs.</span></a>
- <a id="agents" href="https://github.com/xcrap/vela/blob/dev/0.8/tools/README.md"><b>Agents <svg><use href="#out"/></svg></b><span>Inspect a project over MCP.</span></a>
+ <a id="applications" href="https://github.com/xcrap/vela/tree/main/apps"><b>Apps <svg><use href="#out"/></svg></b><span>Read complete Vela programs.</span></a>
+ <a id="agents" href="https://github.com/xcrap/vela/blob/main/tools/README.md"><b>Agents <svg><use href="#out"/></svg></b><span>Inspect a project over MCP.</span></a>
  </div></div>
 </section>
 <section class="wrap" id="changelog" aria-labelledby="changeName">
@@ -173,10 +173,10 @@ fn main() {
  <div id="updates" class="journal">
  <div class="archiveRule">
   <div class="tabs areas" role="group" aria-label="Filter changes">
-   <button data-filter="all" aria-pressed="true">All <small>22</small></button>
-<button data-filter="language" aria-pressed="false">Language <small>17</small></button>
+   <button data-filter="all" aria-pressed="true">All <small>34</small></button>
+<button data-filter="language" aria-pressed="false">Language <small>28</small></button>
 <button data-filter="http" aria-pressed="false">HTTP <small>3</small></button>
-<button data-filter="web" aria-pressed="false">Web <small>2</small></button>
+<button data-filter="web" aria-pressed="false">Web <small>3</small></button>
   </div>
   <label class="findNote">
    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
@@ -187,8 +187,23 @@ fn main() {
   <aside class="versions">
    <div class="sub mono"><span>Versions</span><output id="found" aria-live="polite"></output></div>
    <div class="timeline" role="group" aria-label="Select a version">
+    <a href="#v0.8.0-rc.6">
+        <span>0.8.0-rc.6</span><small>Latest</small>
+       </a>
+    <a href="#v0.8.0-rc.5">
+        <span>0.8.0-rc.5</span><small>Preview</small>
+       </a>
+    <a href="#v0.8.0-rc.4">
+        <span>0.8.0-rc.4</span><small>Preview</small>
+       </a>
+    <a href="#v0.8.0-rc.3">
+        <span>0.8.0-rc.3</span><small>Preview</small>
+       </a>
+    <a href="#v0.8.0-rc.2">
+        <span>0.8.0-rc.2</span><small>Preview</small>
+       </a>
     <a href="#v0.8.0-rc.1">
-        <span>0.8.0-rc.1</span><small>Public preview</small>
+        <span>0.8.0-rc.1</span><small>Preview</small>
        </a>
 <a href="#v0.7.0">
         <span>0.7.0</span><small>Stable</small>
@@ -202,10 +217,105 @@ fn main() {
    </div>
   </aside>
   <div class="releases">
+   <section class="release" id="v0.8.0-rc.6" aria-labelledby="heading-v0.8.0-rc.6">
+       <div class="releaseHead">
+        <h3 id="heading-v0.8.0-rc.6"><a href="#v0.8.0-rc.6">0.8.0-rc.6</a></h3>
+        <span class="status mono">Latest preview</span>
+        <time datetime="2026-12-29" class="mono">29 Dec 2026</time>
+       </div>
+    <article id="change-f6f6808" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/f6f680885c40beaba270b0fae829230820579dd1">f6f6808 ↗</a></div>
+     <h4><a href="#change-f6f6808">Collection loops and callbacks in Vela</a></h4>
+     <p>The 45th module recognizes vector fills, drains and dictionary loops. Vela also checks calls to local callbacks and scoped handlers, including the argument types and whether the caller needs a return value.</p><a href="https://github.com/xcrap/vela/blob/main/docs/0.8-rc6.md" class="under">Read the RC6 notes <svg><use href="#out"/></svg></a>
+    </article>
+    <article id="change-f6f6808-integer" data-area="language">
+     <div class="sub mono"><span>Linux x86-64</span><a class="hash" href="https://github.com/xcrap/vela/commit/f6f680885c40beaba270b0fae829230820579dd1">f6f6808 ↗</a></div>
+     <h4><a href="#change-f6f6808-integer">Smaller instructions for wrapping sums</a></h4>
+     <p>If a shift and an addition feed a byte or 16-bit mask just once, the backend can use an 8-bit or 16-bit addition. A loop that halves even values can also reuse the bit shifted out to test for odd values.</p><a href="https://github.com/xcrap/vela/blob/f6f680885c40beaba270b0fae829230820579dd1/packages/vela/tests/x86_integer_loops.py" class="under">See the instruction checks <svg><use href="#out"/></svg></a>
+    </article>
+    <article id="change-afc04af" data-area="language">
+     <div class="sub mono"><span>Benchmarks</span><a class="hash" href="https://github.com/xcrap/vela/commit/afc04afe51731dbcfbfc7a1b7e248c37638a00b5">afc04af ↗</a></div>
+     <h4><a href="#change-afc04af">A shorter path for decimal conversion</a></h4>
+     <p>The Vela benchmark adapter can print a fraction directly when only one decimal candidate rounds to the input. It checks the resulting bytes against the previous formatter, including signed zero and values near the limits of binary64.</p><a href="https://github.com/xcrap/vela/blob/afc04afe51731dbcfbfc7a1b7e248c37638a00b5/bench/upstream/full/README.md#float-conversion-and-independent-checks" class="under">Read about decimal conversion <svg><use href="#out"/></svg></a>
+    </article>
+    <article id="change-e6bba60" data-area="web">
+     <div class="sub mono"><span>Web</span><a class="hash" href="https://github.com/xcrap/vela-web/commit/e6bba60cf1ab0bfc9650f2efb6619eba8cdd72de">e6bba60 ↗</a></div>
+     <h4><a href="#change-e6bba60">Search updates and Redis Cluster on macOS</a></h4>
+     <p>An update can now queue keyword and embedding jobs in one transaction. If a required write is skipped, both jobs roll back. The Redis Cluster test on macOS now uses TLS 1.2.</p><a href="https://github.com/xcrap/vela-web/compare/caa530a...e6bba60cf1ab0bfc9650f2efb6619eba8cdd72de" class="under">See the Web changes <svg><use href="#out"/></svg></a>
+    </article>
+   </section>
+   <section class="release" id="v0.8.0-rc.5" aria-labelledby="heading-v0.8.0-rc.5">
+       <div class="releaseHead">
+        <h3 id="heading-v0.8.0-rc.5"><a href="#v0.8.0-rc.5">0.8.0-rc.5</a></h3>
+        <span class="status mono">Preview</span>
+        <time datetime="2026-12-29" class="mono">29 Dec 2026</time>
+       </div>
+    <article id="change-af6d4e5" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/af6d4e577428e21be1f9e56717d73cf2cf84181d">af6d4e5 ↗</a></div>
+     <h4><a href="#change-af6d4e5">Bulk operations with the original bounds checks</a></h4>
+     <p>Vela recognizes loops that sum a byte range, count bits or combine pairs of words. It checks the bounds for each access before replacing a loop. A repeated store can disappear when a later iteration overwrites it.</p><a href="https://github.com/xcrap/vela/blob/dafca48e3f354709ca9a5ce1cb63abd1064a0500/docs/0.8-rc5.md" class="under">Read the RC5 notes <svg><use href="#out"/></svg></a>
+    </article>
+    <article id="change-c530094" data-area="language">
+     <div class="sub mono"><span>Language</span><a class="hash" href="https://github.com/xcrap/vela/commit/c530094e89a77220a9e93021ada869c12e5d157a">c530094 ↗</a></div>
+     <h4><a href="#change-c530094">Assign to nested record fields</a></h4>
+     <p>Vela finds the destination field and checks its type before lowering the value. If a field is missing from an immutable parameter, the compiler points to the missing field first.</p><a href="https://github.com/xcrap/vela/blob/c530094e89a77220a9e93021ada869c12e5d157a/docs/nested-records.md" class="under">Explore nested records <svg><use href="#out"/></svg></a>
+    </article>
+   </section>
+   <section class="release" id="v0.8.0-rc.4" aria-labelledby="heading-v0.8.0-rc.4">
+       <div class="releaseHead">
+        <h3 id="heading-v0.8.0-rc.4"><a href="#v0.8.0-rc.4">0.8.0-rc.4</a></h3>
+        <span class="status mono">Preview</span>
+        <time datetime="2026-12-29" class="mono">29 Dec 2026</time>
+       </div>
+    <article id="change-b733360" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/b733360651eed5cda97d77b919e42b413c26b520">b733360 ↗</a></div>
+     <h4><a href="#change-b733360">Keep functions reached through callbacks</a></h4>
+     <p>The compiler follows calls and callback addresses from each entry point. A function used only as a callback stays in the program. Vela now also selects the target, including WebAssembly libraries with no <code>main</code>.</p><a href="https://github.com/xcrap/vela/blob/9f93c6046d29808c6bb87f6064afc314dcf2266e/docs/0.8-rc4.md" class="under">Read the RC4 notes <svg><use href="#out"/></svg></a>
+    </article>
+    <article id="change-161eeb2" data-area="language">
+     <div class="sub mono"><span>Language</span><a class="hash" href="https://github.com/xcrap/vela/commit/161eeb25fd0f379565088690906f1311fdb466c9">161eeb2 ↗</a></div>
+     <h4><a href="#change-161eeb2">Check the signature of a job handler</a></h4>
+     <p>Vela selects the expected arguments and return type for reactor callbacks, job providers and completion handlers. The host checks the function against that signature.</p><a href="https://github.com/xcrap/vela/blob/161eeb25fd0f379565088690906f1311fdb466c9/docs/typed-jobs.md" class="under">Explore typed jobs <svg><use href="#out"/></svg></a>
+    </article>
+   </section>
+   <section class="release" id="v0.8.0-rc.3" aria-labelledby="heading-v0.8.0-rc.3">
+       <div class="releaseHead">
+        <h3 id="heading-v0.8.0-rc.3"><a href="#v0.8.0-rc.3">0.8.0-rc.3</a></h3>
+        <span class="status mono">Preview</span>
+        <time datetime="2026-12-29" class="mono">29 Dec 2026</time>
+       </div>
+    <article id="change-773d36e" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/773d36e1869ba6f3646e5618dc4d081ead3ba8fc">773d36e ↗</a></div>
+     <h4><a href="#change-773d36e">Find the repeating part of a sum</a></h4>
+     <p>The compiler traces which bits of the loop index affect a term. It can reuse a repeating block and compute the final few terms separately. If a term reads the running sum, the original loop stays in place.</p><a href="https://github.com/xcrap/vela/blob/e206bf4f13126c40b9667a398b64805b2ac4ccf8/docs/0.8-rc3.md" class="under">Read the RC3 notes <svg><use href="#out"/></svg></a>
+    </article>
+    <article id="change-585b40e" data-area="language">
+     <div class="sub mono"><span>Linux x86-64</span><a class="hash" href="https://github.com/xcrap/vela/commit/585b40eec0739cc2c01659e10fcbc46965332865">585b40e ↗</a></div>
+     <h4><a href="#change-585b40e">Decode hexadecimal bytes in groups</a></h4>
+     <p>The runtime validates hexadecimal digits and packs pairs into bytes using vector instructions. A separate path widens eight bytes at a time before adding them.</p><a href="https://github.com/xcrap/vela/blob/585b40eec0739cc2c01659e10fcbc46965332865/packages/vela/src/runtime/x86_bytes.h" class="under">View the byte operations <svg><use href="#out"/></svg></a>
+    </article>
+   </section>
+   <section class="release" id="v0.8.0-rc.2" aria-labelledby="heading-v0.8.0-rc.2">
+       <div class="releaseHead">
+        <h3 id="heading-v0.8.0-rc.2"><a href="#v0.8.0-rc.2">0.8.0-rc.2</a></h3>
+        <span class="status mono">Preview</span>
+        <time datetime="2026-12-29" class="mono">29 Dec 2026</time>
+       </div>
+    <article id="change-1c0a6e6" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/1c0a6e6fbd08a79ac729033e6065d2ec8c965473">1c0a6e6 ↗</a></div>
+     <h4><a href="#change-1c0a6e6">Release temporaries on the error path</a></h4>
+     <p>When <code>?</code> returns early, Vela decides which temporary values to release and in what order. The same planner chooses the cleanup calls for ten kinds of resources.</p><a href="https://github.com/xcrap/vela/blob/c3d808cf6b2170fe4b555b3c4e2c10a32b134252/docs/0.8-rc2.md" class="under">Read the RC2 notes <svg><use href="#out"/></svg></a>
+    </article>
+    <article id="change-1bd20a0" data-area="language">
+     <div class="sub mono"><span>JSON</span><a class="hash" href="https://github.com/xcrap/vela/commit/1bd20a0ca1158c3ce47ed48a9926c30e651c2046">1bd20a0 ↗</a></div>
+     <h4><a href="#change-1bd20a0">Scan a string for the first special byte</a></h4>
+     <p>On x86-64, the JSON reader checks a group of bytes for quotes, backslashes and control characters at once. After validation, it can read a short unsigned field from one machine word.</p><a href="https://github.com/xcrap/vela/blob/1bd20a0ca1158c3ce47ed48a9926c30e651c2046/packages/vela-json/src/tokens.h" class="under">See the JSON reader <svg><use href="#out"/></svg></a>
+    </article>
+   </section>
    <section class="release" id="v0.8.0-rc.1" aria-labelledby="heading-v0.8.0-rc.1">
        <div class="releaseHead">
         <h3 id="heading-v0.8.0-rc.1"><a href="#v0.8.0-rc.1">0.8.0-rc.1</a></h3>
-        <span class="status mono">Public preview</span>
+        <span class="status mono">Preview</span>
         <time datetime="2026-12-29" class="mono">29 Dec 2026</time>
        </div>
        <article id="change-b70fd89" data-area="language">
@@ -227,7 +337,7 @@ fn main() {
 <section class="release" id="v0.7.0" aria-labelledby="heading-v0.7.0">
        <span id="v0.7.0-dev"></span><div class="releaseHead">
         <h3 id="heading-v0.7.0"><a href="#v0.7.0">0.7.0</a></h3>
-        <span class="status mono">Stable</span>
+        <a class="status mono" href="https://github.com/xcrap/vela/tree/v0.7.0" aria-label="View stable 0.7.0 source">Stable ↗</a>
         <time datetime="2026-12-29" class="mono">29 Dec 2026</time>
        </div>
        <article id="change-6257ca5" data-area="language">
@@ -349,14 +459,16 @@ fn main() {
 <footer class="apricot" id="get">
  <div class="wrap">
   <h2 id="build">Run your first program.</h2>
-  <div class="install" role="group" aria-label="Choose a Vela version">
-   <button data-install="stable" aria-pressed="true">Stable 0.7.0</button>
-   <button data-install="preview" aria-pressed="false">Preview 0.8.0-rc.1</button>
-  </div>
-  <p>Install Rust for the first build. See <a id="setup" href="https://github.com/xcrap/vela/blob/main/README.md#run-a-project">setup for <span id="platforms">Apple Silicon and Linux ARM64</span> ↗</a></p>
-  <div class="terminal"><pre id="commands" aria-live="polite">git clone --recurse-submodules https://github.com/xcrap/vela.git
+  <p>Get the latest 0.8 preview from <a href="https://github.com/xcrap/vela/tree/main">main</a>. A first build needs Rust. Check the <a id="setup" href="https://github.com/xcrap/vela/blob/main/README.md#run-a-project">setup for Apple Silicon, Linux ARM64 and Linux x86-64</a>.</p>
+  <div class="terminal"><pre id="commands">git clone --branch main --recurse-submodules https://github.com/xcrap/vela.git
 cd vela
-./vela run examples/islands/main.vel</pre><button data-copy="commands"><svg><use href="#copy"/></svg> Copy</button></div>
+./vela run examples/islands/main.vel</pre><button data-copy="commands" aria-label="Copy clone commands"><svg><use href="#copy"/></svg> Copy</button></div>
+  <details class="refresh">
+   <summary>Update an existing checkout</summary>
+   <p>Start in the project root on <code>main</code>. Save local work in the parent and each package first. Both machines will use the same <a href="https://github.com/xcrap/vela/blob/main/docs/workspace.md">14 package revisions</a>.</p>
+   <div class="terminal"><pre id="refreshCommands">git pull --ff-only --recurse-submodules &amp;&amp;
+git submodule update --init --recursive</pre><button data-copy="refreshCommands" aria-label="Copy update commands"><svg><use href="#copy"/></svg> Copy</button></div>
+  </details>
   <div class="end"><a class="brand" href="#top" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
 
   <g fill="currentColor" fill-rule="evenodd">
@@ -383,5 +495,6 @@ cd vela
 <script src="assets/cast.js"></script>
 <script src="assets/kinetic.js"></script>
 <script src="assets/home/rc1.js"></script>
+<script src="assets/home/modules.js"></script>
 <script src="assets/home/main.js"></script>
 </body></html>

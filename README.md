@@ -4,7 +4,7 @@
 
 [Language guide](#language-guide) · [Examples](examples/) · [Packages](packages/) · [Benchmarks](bench/README.md#native-linux-x86-64) · [Roadmap](docs/roadmap.md) · [Bootstrap](docs/bootstrap.md) · [Count Vela source](tools/source_stats/guide.md)
 
-Development happens on `main`. This checkout includes **0.8.0-rc.6**, the [experimental WebAssembly library target](docs/wasm.md) and [typed background jobs](docs/typed-jobs.md). The parent pins matching versions of HTTP, Web and the other packages so every recursive checkout gets the same code.
+Development happens on `main`. This checkout includes [0.8.0-rc.6](docs/0.8-rc6.md), the [experimental WebAssembly library target](docs/wasm.md) and [typed background jobs](docs/typed-jobs.md). The parent pins matching versions of HTTP, Web and the other packages so every recursive checkout gets the same code.
 
 ## Run a project
 
