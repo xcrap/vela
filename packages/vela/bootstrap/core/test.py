@@ -1,14 +1,14 @@
-"""Rebuild the bootstrap subset and run code with only the ARM emulator on PATH."""
+"""Rebuild the bootstrap subset and run code without external build tools."""
 import os
 from pathlib import Path
-import platform
 import shutil
 import struct
 import subprocess
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[4]
+from toolchain import BIN, EMULATE, MACHINE, ROOT, X86
+
 HERE = Path(__file__).resolve().parent
 FRONT = [HERE.parent / (module + ".vel") for module in
          "scanner declarations types syntax literals tree position".split()] + [HERE / "linux.vel", HERE / "decimal.vel"]
@@ -22,8 +22,8 @@ class Core(unittest.TestCase):
         cls.work = Path(temp.name)
         cls.core = cls.work / "core"
         cls.link = cls.work / "link"
-        shutil.copy2(ROOT / ".build/vela-core", cls.core)
-        shutil.copy2(ROOT / ".build/vela-core-link", cls.link)
+        shutil.copy2(BIN / "vela-core", cls.core)
+        shutil.copy2(BIN / "vela-core-link", cls.link)
         cls.kernel = cls.work / "kernel.s"
         common = b"".join((HERE / f).read_bytes() for f in ("kernel.s", "collections.s", "io.s", "values.s", "checks.s"))
         cls.kernel.write_bytes((HERE / "program.s").read_bytes() + common)
@@ -35,7 +35,7 @@ class Core(unittest.TestCase):
         empty = cls.work / "tools"
         empty.mkdir()
         cls.runner = []
-        if platform.machine() != "aarch64":
+        if EMULATE:
             (empty / "qemu-aarch64").symlink_to(Path(shutil.which("qemu-aarch64")).resolve())
             cls.runner = ["qemu-aarch64", "-L", "/"]
         cls.env = dict(os.environ, PATH=str(empty))
@@ -54,7 +54,7 @@ class Core(unittest.TestCase):
         self.invoke(self.link, asm, "-o", output, "--kernel", self.link_kernel if linker else kernel)
         output.chmod(0o700)
         data = output.read_bytes()
-        self.assertEqual(struct.unpack_from("<HH", data, 16), (3, 183))
+        self.assertEqual(struct.unpack_from("<HH", data, 16), (3, MACHINE))
         for i in range(struct.unpack_from("<H", data, 56)[0]):
             kind, flags = struct.unpack_from("<II", data, 64 + i * 56)
             self.assertNotIn(kind, (2, 3))
@@ -64,12 +64,17 @@ class Core(unittest.TestCase):
     def test_self_reproduction(self):
         compiler = self.core
         src = ROOT / "packages/vela/native"
-        modules = [src / (m + ".vel") for m in "elf layout encode expand a64args a64mem a64simd".split()]
+        modules = [src / (m + ".vel") for m in "assembler elf layout encode expand a64args a64mem a64simd".split()]
+        entry = src / "main.vel"
+        if X86:
+            entry = src / "x86link.vel"
+            modules.extend(src / (m + ".vel") for m in
+                           "x86 x86control x86integer x86memory x86float x86linux".split())
         initial_linker = self.link.read_bytes()
         for n in range(3):
             previous = compiler
             compiler = self.compile(previous, HERE / "compiler.vel", "generation" + str(n), *FRONT)
-            self.link = self.compile(previous, src / "main.vel", "assembler" + str(n), *modules, linker=True)
+            self.link = self.compile(previous, entry, "assembler" + str(n), *modules, linker=True)
             self.assertEqual(compiler.read_bytes(), self.core.read_bytes())
             self.assertEqual(self.link.read_bytes(), initial_linker)
 

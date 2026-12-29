@@ -6,11 +6,22 @@ here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 root=$(CDPATH= cd -- "$here/../../../.." && pwd)
 native=$root/packages/vela/native
 bin=$root/.build
+arch=$(uname -m)
+target=arm64
+runner=direct
+case "$arch" in aarch64|arm64) ;; *) runner=qemu ;; esac
+if [ "${1-}" = --x86-64 ]; then
+    [ "$arch" = x86_64 ] || { echo "The x86-64 bootstrap needs a Linux x86-64 host." >&2; exit 1; }
+    shift
+    target=x86_64
+    bin=$bin/x86_64
+    runner=direct
+fi
 core=$bin/vela-core
 link=$bin/vela-core-link
 mkdir -p "$bin"
 case "$*" in
-    rebuild|snapshot|seed|refresh)
+    rebuild|snapshot|seed|refresh|from-arm)
         exec 9>"$bin/vela-core.lock"
         flock 9 ;;
 esac
@@ -30,7 +41,6 @@ fi
 stage=$(mktemp -d "$bin/core.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 touch "$stage/started"
-arch=$(uname -m)
 for profile in program linker compiler; do
     cat "$here/$profile.s" "$here/kernel.s" "$here/collections.s" "$here/io.s" \
         "$here/values.s" "$here/checks.s" >"$stage/$profile-runtime.s"
@@ -39,9 +49,9 @@ for profile in program linker compiler; do
         cat "$here/arena.s" >>"$stage/$profile-runtime.s"
     fi
 done
-run_arm() {
-    case "$arch" in
-        aarch64|arm64) "$@" ;;
+run_tool() {
+    case "$runner" in
+        direct) "$@" ;;
         # These are static executables. A cross libc prefix can redirect
         # absolute paths used by the output directory walk.
         *) qemu-aarch64 -L / "$@" ;;
@@ -53,8 +63,8 @@ compile_source() {
     output=$3
     profile=$4
     shift 4
-    run_arm "$compiler" "$source_path" "$@" >"$output.s"
-    run_arm "$link" "$output.s" -o "$output" --kernel "$stage/$profile-runtime.s"
+    run_tool "$compiler" "$source_path" "$@" >"$output.s"
+    run_tool "$link" "$output.s" -o "$output" --kernel "$stage/$profile-runtime.s"
     chmod 700 "$output"
 }
 # The regular compiler uses sibling files. The standalone compiler
@@ -66,14 +76,38 @@ build_compiler() {
     compile_source "$@" "$here/linux.vel" "$here/decimal.vel"
 }
 build_linker() {
-    set -- "$1" "$native/main.vel" "$2" linker
-    for module in elf layout encode expand a64args a64mem a64simd; do
+    entry=main
+    modules="assembler elf layout encode expand a64args a64mem a64simd"
+    if [ "$target" = x86_64 ]; then
+        entry=x86link
+        modules="$modules x86 x86control x86integer x86memory x86float x86linux"
+    fi
+    set -- "$1" "$native/$entry.vel" "$2" linker
+    for module in $modules; do
         set -- "$@" "$native/$module.vel"
     done
     compile_source "$@"
 }
 case "$*" in
+    from-arm)
+        # Reproduce the x86-64 snapshot independently. Pin an installed
+        # ARM64 pair and cross-compile the very first x86-64 tools.
+        [ "$target" = x86_64 ] || { echo "Use --x86-64 from-arm" >&2; exit 1; }
+        (
+            flock -s 8
+            ln "$root/.build/vela-core" "$stage/arm-core"
+            ln "$root/.build/vela-core-link" "$stage/arm-link"
+        ) 8<"$root/.build/vela-core.lock"
+        runner=qemu
+        link=$stage/arm-link
+        build_linker "$stage/arm-core" "$stage/cross"
+        link=$stage/cross
+        build_compiler "$stage/arm-core" "$stage/start"
+        build_linker "$stage/arm-core" "$stage/start-link"
+        runner=direct
+        link=$stage/start-link ;;
     seed)
+        [ "$target" = arm64 ] || { echo "Use --x86-64 from-arm" >&2; exit 1; }
         link=$bin/vela-link
         test -x "$link" || { echo "Run ./vela bootstrap-link first." >&2; exit 1; }
         cp "$here/compiler.vel" "$here/linux.vel" "$here/decimal.vel" "$stage/"
@@ -87,7 +121,7 @@ case "$*" in
         else
             # Copy into the private staging directory before verifying.
             # Nothing from an unverified snapshot is executed.
-            seed="$here/../seed/linux-arm64"
+            seed="$here/../seed/linux-$target"
             cp "$seed/vela-core" "$seed/vela-core-link" "$stage/"
             (cd "$stage" && sha256sum --status -c "$seed/SHA256SUMS")
             mv "$stage/vela-core" "$stage/start"
@@ -118,7 +152,7 @@ previous=$stage/start
 for generation in updated one two three; do
     build_compiler "$previous" "$stage/$generation"
     build_linker "$previous" "$stage/$generation-link"
-    # The pinned seed predates recoverable source reads in the loader.
+    # The pinned ARM64 seed predates recoverable source reads in the loader.
     # Only the compiler and linker are used to start the next generation.
     if [ "$generation" != updated ]; then
         compile_source "$previous" "$here/bundle.vel" "$stage/$generation-bundle" compiler

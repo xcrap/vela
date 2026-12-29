@@ -1,0 +1,111 @@
+import x86
+
+// The checked Linux emitter has already resolved its labels. Branch
+// destinations use the exact native byte offsets from the sizing pass.
+// A function value is a pointer into a read-only table of those offsets.
+fn signedBits(n: u64, bits: u64) -> u64 {
+    sign = 1 << (bits - 1)
+    return ((n & (sign + sign - 1)) ^ sign) - sign
+}
+
+fn target(index: u64, offsets: u64[]) -> u64 {
+    if index < 80 || index >= offsets.len - 1 { fail("branch outside generated text") }
+    return offsets[index]
+}
+
+fn rel(mut out: u8[], at: u64, dest: u64) -> u64 {
+    return x86.put(mut out, at, 4, dest - (at + 4))
+}
+
+fn remember(mut out: u8[], at: u64, width: u64) -> u64 {
+    // lea rax,[rip + size of store and jump]. X30 is only used for
+    // returns. It holds a native address, even for an indirect call.
+    pos = x86.op(mut out, at, 0x488d05)
+    pos = x86.put(mut out, pos, 4, 7 + width)
+    return x86.store(mut out, pos, 0, 30)
+}
+
+fn indirect(word: u64, mut out: u8[], at: u64) -> u64 {
+    reg = (word >> 5) & 31
+    if reg == 31 { fail("invalid indirect branch") }
+    pos = x86.load(mut out, at, 2, reg)
+    pos = x86.op(mut out, pos, 0x8b12) // mov edx,[rdx]
+    pos = x86.op(mut out, pos, 0x49039708020000) // add rdx,[r15+520]
+    if (word & 0x200000) != 0 { pos = remember(mut out, pos, 2) }
+    return x86.op(mut out, pos, 0xffe2)
+}
+
+// Translate PC-relative address materialization, control flow and the
+// kernel boundary. 'index' is the input word index, not a byte offset.
+fn emit(word: u64, index: u64, offsets: u64[], data: u64, mut out: u8[], at: u64) -> u64 {
+    pos = at
+    if word == 0xd65f03c0 { return x86.op(mut out, at, 0x41ffa7f0000000) } // jmp [r15+240]
+    if word == 0xd503201f { return x86.op(mut out, at, 0x90) }
+    if word == 0xd4200000 { return x86.op(mut out, at, 0x0f0b) }
+    if word == 0xd4000001 {
+        pos = x86.op(mut out, pos, 0xe8)
+        return rel(mut out, pos, 320)
+    }
+    if (word & 0xffdffc1f) == 0xd61f0000 { return indirect(word, mut out, pos) }
+    if (word & 0x7c000000) == 0x14000000 {
+        if word >> 31 != 0 { pos = remember(mut out, pos, 5) }
+        pos = x86.op(mut out, pos, 0xe9)
+        return rel(mut out, pos, target(index + signedBits(word, 26), offsets))
+    }
+    if (word & 0xff000010) == 0x54000000 {
+        dest = target(index + signedBits(word >> 5, 19), offsets)
+        cond = word & 15
+        if cond >= 14 { pos = x86.op(mut out, pos, 0xe9) }
+        else {
+            pos = x86.flags(mut out, pos)
+            if cond == 8 || cond == 9 { pos = x86.op(mut out, pos, 0xf5) }
+            pos = x86.op(mut out, pos, 0x0f80 | x86.cc(cond))
+        }
+        return rel(mut out, pos, dest)
+    }
+    if (word & 0x7c000000) == 0x34000000 {
+        if (word & 31) == 31 { pos = x86.op(mut out, pos, 0x31c0) }
+        else { pos = x86.load(mut out, pos, 0, word & 31) }
+        bit = (word >> 24) & 1
+        bits = 19
+        if (word & 0x02000000) != 0 {
+            bits = 14
+            pos = x86.op(mut out, pos, 0x480fbae0) // bt rax,imm8
+            pos = x86.put(mut out, pos, 1, ((word >> 26) & 32) | ((word >> 19) & 31))
+            pos = x86.op(mut out, pos, 0x0f83 - bit)
+        } else {
+            if word >> 31 != 0 { pos = x86.op(mut out, pos, 0x48) }
+            pos = x86.op(mut out, pos, 0x85c0)
+            pos = x86.op(mut out, pos, 0x0f84 + bit)
+        }
+        return rel(mut out, pos, target(index + signedBits(word >> 5, bits), offsets))
+    }
+    if (word & 0x1f000000) == 0x10000000 {
+        delta = signedBits(((word >> 3) & 0x1ffffc) | ((word >> 29) & 3), 21)
+        pc = index * 4
+        addr = pc + delta
+        if word >> 31 != 0 { addr = (pc & ~4095) + (delta << 12) }
+        pos = x86.op(mut out, pos, 0x488d05)
+        pos = rel(mut out, pos, data + addr)
+        if (word & 31) != 31 { pos = x86.store(mut out, pos, 0, word & 31) }
+        return pos
+    }
+    return 0
+}
+
+fn entry(mut out: u8[], at: u64, bank: u64, start: u64) -> u64 {
+    // R15 points beyond all Vela data. Linux supplied the argument
+    // vector on the original stack. Native calls, saved flags and signal
+    // frames use an independent stack so they never alias language data.
+    pos = x86.op(mut out, at, 0x4c8d3d)
+    pos = rel(mut out, pos, bank)
+    pos = x86.store(mut out, pos, 4, 31)
+    pos = x86.op(mut out, pos, 0x498da700000100)
+    pos = x86.op(mut out, pos, 0x488d05)
+    pos = rel(mut out, pos, 0)
+    pos = x86.store(mut out, pos, 0, 65)
+    pos = x86.op(mut out, pos, 0xb802020000)
+    pos = x86.store(mut out, pos, 0, 64)
+    pos = x86.op(mut out, pos, 0xe9)
+    return rel(mut out, pos, start)
+}

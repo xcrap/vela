@@ -1,0 +1,353 @@
+// Integer instructions in the Vela linker dialect. RAX is the result
+// and RCX the second operand. A 32-bit ALU operation clears the upper
+// half before the whole register is written back. Ordinary operations
+// leave the saved NZCV intact, regardless of their effect on host flags.
+import x86
+
+// Register 31 means zero except in the SP forms handled explicitly below.
+fn source(mut out: u8[], at: u64, host: u64, guest: u64) -> u64 {
+    if guest == 31 { return x86.op(mut out, at, 0x31c0 + 9 * host) }
+    return x86.load(mut out, at, host, guest)
+}
+
+fn result(mut out: u8[], at: u64, guest: u64) -> u64 {
+    if guest == 31 { return at }
+    return x86.store(mut out, at, 0, guest)
+}
+
+fn size(mut out: u8[], at: u64, wide: bool) -> u64 {
+    if wide { return x86.op(mut out, at, 0x48) }
+    return at
+}
+
+fn immediate(mut out: u8[], at: u64, host: u64, n: u64, wide: bool) -> u64 {
+    if !wide || n <= 0xffffffff {
+        pos = x86.op(mut out, at, 0xb8 + host)
+        return x86.put(mut out, pos, 4, n)
+    }
+    if n >= 0xffffffff80000000 {
+        pos = x86.op(mut out, at, 0x48c7c0 + host)
+        return x86.put(mut out, pos, 4, n)
+    }
+    pos = x86.op(mut out, at, 0x48b8 + host)
+    return x86.put(mut out, pos, 8, n)
+}
+
+fn moveWide(w: u64, mut out: u8[], at: u64, wide: bool) -> u64 {
+    kind = (w >> 29) & 3
+    half = (w >> 21) & 3
+    n = (w >> 5) & 65535
+    d = w & 31
+    if kind == 1 || (!wide && half >= 2) { return 0 }
+    if kind == 3 && d != 31 {
+        // MOVK only replaces the selected halfword. The W form also
+        // clears the high word, independently of the preserved half.
+        pos = x86.op(mut out, at, 0x6641c787)
+        pos = x86.put(mut out, pos, 4, 8 * d + 2 * half)
+        pos = x86.put(mut out, pos, 2, n)
+        if !wide {
+            pos = x86.op(mut out, pos, 0x41c787)
+            pos = x86.put(mut out, pos, 4, 8 * d + 4)
+            pos = x86.put(mut out, pos, 4, 0)
+        }
+        return pos
+    }
+    value = n << (16 * half)
+    if kind == 0 { value = ~value }
+    pos = immediate(mut out, at, 0, value, wide)
+    return result(mut out, pos, d)
+}
+
+// Shift the second operand in ECX or RCX. The ModRM byte
+// selects LSL, LSR, ASR or ROR respectively.
+fn shiftCode(kind: u64) -> u64 {
+    if kind == 0 { return 0xe0 }
+    if kind == 1 { return 0xe8 }
+    if kind == 2 { return 0xf8 }
+    return 0xc8
+}
+
+fn shifted(mut out: u8[], at: u64, wide: bool, kind: u64, amount: u64) -> u64 {
+    if amount == 0 { return at }
+    pos = size(mut out, at, wide)
+    return x86.op(mut out, pos, 0xc10000 | ((shiftCode(kind) + 1) << 8) | amount)
+}
+
+fn extend(mut out: u8[], at: u64, kind: u64) -> u64 {
+    if kind == 0 { return x86.op(mut out, at, 0x0fb6c9) }
+    if kind == 1 { return x86.op(mut out, at, 0x0fb7c9) }
+    if kind == 2 { return x86.op(mut out, at, 0x89c9) }
+    if kind == 4 { return x86.op(mut out, at, 0x480fbec9) }
+    if kind == 5 { return x86.op(mut out, at, 0x480fbfc9) }
+    if kind == 6 { return x86.op(mut out, at, 0x4863c9) }
+    return at
+}
+
+// ADD/SUB, their flag-setting forms, and ADC/SBC. AArch64 subtraction
+// reports no borrow in C, whereas x86 reports borrow in CF.
+fn arithmetic(w: u64, mut out: u8[], at: u64, wide: bool) -> u64 {
+    subtract = (w & 0x40000000) != 0
+    flags = (w & 0x20000000) != 0
+    literal = (w & 0x1f800000) == 0x11000000
+    extended = (w & 0x1fe00000) == 0x0b200000
+    carry = (w & 0x1fe0fc00) == 0x1a000000
+    n = (w >> 5) & 31
+    d = w & 31
+    pos = at
+    if literal || extended { pos = x86.load(mut out, pos, 0, n) }
+    else { pos = source(mut out, pos, 0, n) }
+    if literal {
+        value = (w >> 10) & 4095
+        if (w & 0x400000) != 0 { value = value << 12 }
+        if value != 0 || flags || !wide {
+            pos = size(mut out, pos, wide)
+            if value <= 127 {
+                op = 0x83c000
+                if subtract { op = 0x83e800 }
+                pos = x86.op(mut out, pos, op | value)
+            } else {
+                if subtract { pos = x86.op(mut out, pos, 0x2d) }
+                else { pos = x86.op(mut out, pos, 0x05) }
+                pos = x86.put(mut out, pos, 4, value)
+            }
+        }
+    } else {
+        pos = source(mut out, pos, 1, (w >> 16) & 31)
+        op = 0x01c8
+        if subtract { op = 0x29c8 }
+        if carry {
+            pos = x86.flags(mut out, pos)
+            op = 0x11c8
+            if subtract {
+                op = 0x19c8
+                pos = x86.op(mut out, pos, 0xf5)
+            }
+        } else if extended {
+            amount = (w >> 10) & 7
+            if amount > 4 { return 0 }
+            pos = extend(mut out, pos, (w >> 13) & 7)
+            pos = shifted(mut out, pos, wide, 0, amount)
+        } else {
+            kind = (w >> 22) & 3
+            amount = (w >> 10) & 63
+            if kind == 3 || (!wide && amount >= 32) { return 0 }
+            pos = shifted(mut out, pos, wide, kind, amount)
+        }
+        pos = size(mut out, pos, wide)
+        pos = x86.op(mut out, pos, op)
+    }
+    if flags {
+        if subtract { pos = x86.op(mut out, pos, 0xf5) }
+        pos = x86.save(mut out, pos)
+    }
+    if !flags && (literal || extended) { return x86.store(mut out, pos, 0, d) }
+    return result(mut out, pos, d)
+}
+
+// Decode N:immr:imms as a rotated run of ones repeated to fill the
+// register. Zero is never a legal mask and denotes a reserved encoding.
+fn logicalMask(w: u64, wide: bool) -> u64 {
+    last = (w >> 10) & 63
+    pattern = ((w >> 16) & 64) | (last ^ 63)
+    if pattern < 2 { return 0 }
+    width = 64
+    while width > pattern { width = width >> 1 }
+    ones = (last & (width - 1)) + 1
+    if ones == width || (!wide && width == 64) { return 0 }
+    rotate = (w >> 16) & (width - 1)
+    bits = (1 << ones) - 1
+    bits = ((bits >> rotate) | (bits << (width - rotate))) & (~0 >> (64 - width))
+    while width < 64 {
+        bits = bits | (bits << width)
+        width = width * 2
+    }
+    return bits
+}
+
+fn logical(w: u64, mut out: u8[], at: u64, wide: bool) -> u64 {
+    literal = (w & 0x1f800000) == 0x12000000
+    n = (w >> 5) & 31
+    m = (w >> 16) & 31
+    d = w & 31
+    kind = (w >> 29) & 3
+    // ORR Rd, ZR, Rm is the usual register move.
+    if (w & 0x7fe0ffe0) == 0x2a0003e0 {
+        pos = source(mut out, at, 0, m)
+        if !wide { pos = x86.op(mut out, pos, 0x89c0) }
+        return result(mut out, pos, d)
+    }
+    pos = source(mut out, at, 0, n)
+    if literal {
+        mask = logicalMask(w, wide)
+        if mask == 0 { return 0 }
+        pos = immediate(mut out, pos, 1, mask, wide)
+    } else {
+        amount = (w >> 10) & 63
+        if !wide && amount >= 32 { return 0 }
+        pos = source(mut out, pos, 1, m)
+        pos = shifted(mut out, pos, wide, (w >> 22) & 3, amount)
+        if (w & 0x200000) != 0 {
+            pos = size(mut out, pos, wide)
+            pos = x86.op(mut out, pos, 0xf7d1)
+        }
+    }
+    pos = size(mut out, pos, wide)
+    op = 0x21c8
+    if kind == 1 { op = 0x09c8 }
+    if kind == 2 { op = 0x31c8 }
+    pos = x86.op(mut out, pos, op)
+    if kind == 3 { pos = x86.save(mut out, pos) }
+    else if literal { return x86.store(mut out, pos, 0, d) }
+    return result(mut out, pos, d)
+}
+
+// UBFM and SBFM cover immediate shifts, extensions and field extracts.
+// Align imms with the top of the register, then return the field to
+// its destination with logical or sign-extending shift as appropriate.
+fn field(w: u64, mut out: u8[], at: u64, wide: bool) -> u64 {
+    mask = 31
+    if wide { mask = 63 }
+    lo = (w >> 16) & 63
+    hi = (w >> 10) & 63
+    if ((w & 0x400000) != 0) != wide || lo > mask || hi > mask { return 0 }
+    left = mask - hi
+    right = (left + lo) & mask
+    pos = source(mut out, at, 0, (w >> 5) & 31)
+    if left != 0 {
+        pos = size(mut out, pos, wide)
+        pos = x86.op(mut out, pos, 0xc1e000 | left)
+    }
+    if right != 0 {
+        pos = size(mut out, pos, wide)
+        op = 0xc1e800
+        if (w & 0x40000000) == 0 { op = 0xc1f800 }
+        pos = x86.op(mut out, pos, op | right)
+    } else if left == 0 && !wide { pos = x86.op(mut out, pos, 0x89c0) }
+    return result(mut out, pos, w & 31)
+}
+
+fn select(w: u64, mut out: u8[], at: u64, wide: bool) -> u64 {
+    n = (w >> 5) & 31
+    m = (w >> 16) & 31
+    cond = (w >> 12) & 15
+    kind = ((w >> 29) & 2) | ((w >> 10) & 1)
+    set = kind == 1 && n == 31 && m == 31
+    pos = at
+    if !set || cond >= 14 {
+        pos = source(mut out, pos, 0, n)
+        if !wide { pos = x86.op(mut out, pos, 0x89c0) }
+        if cond >= 14 { return result(mut out, pos, w & 31) }
+        pos = source(mut out, pos, 1, m)
+        if kind != 0 {
+            pos = size(mut out, pos, wide)
+            if kind == 1 { pos = x86.op(mut out, pos, 0xffc1) }
+            if kind == 2 { pos = x86.op(mut out, pos, 0xf7d1) }
+            if kind == 3 { pos = x86.op(mut out, pos, 0xf7d9) }
+        }
+    }
+    // Keep Rn if the condition holds, otherwise select the modified Rm.
+    pos = x86.flags(mut out, pos)
+    if cond == 8 || cond == 9 { pos = x86.op(mut out, pos, 0xf5) }
+    inverse = x86.cc(cond) ^ 1
+    if set {
+        pos = x86.op(mut out, pos, 0x0f90c0 | (inverse << 8))
+        pos = x86.op(mut out, pos, 0x0fb6c0)
+    } else {
+        pos = size(mut out, pos, wide)
+        pos = x86.op(mut out, pos, 0x0f40c1 | (inverse << 8))
+    }
+    return result(mut out, pos, w & 31)
+}
+
+fn multiply(w: u64, mut out: u8[], at: u64, wide: bool) -> u64 {
+    pos = source(mut out, at, 0, (w >> 5) & 31)
+    pos = source(mut out, pos, 1, (w >> 16) & 31)
+    if (w & 0x600000) != 0 {
+        // UMULH/SMULH read the upper half of the full RDX:RAX product.
+        if (w & 0x800000) != 0 { pos = x86.op(mut out, pos, 0x48f7e1) }
+        else { pos = x86.op(mut out, pos, 0x48f7e9) }
+        pos = x86.op(mut out, pos, 0x4889d0)
+        return result(mut out, pos, w & 31)
+    }
+    pos = size(mut out, pos, wide)
+    pos = x86.op(mut out, pos, 0x0fafc1)
+    if (w & 0x8000) != 0 {
+        pos = size(mut out, pos, wide)
+        pos = x86.op(mut out, pos, 0xf7d8)
+    }
+    acc = (w >> 10) & 31
+    if acc != 31 {
+        pos = x86.load(mut out, pos, 1, acc)
+        pos = size(mut out, pos, wide)
+        pos = x86.op(mut out, pos, 0x01c8)
+    }
+    return result(mut out, pos, w & 31)
+}
+
+// ARM returns zero for a zero divisor. IDIV also traps on MIN / -1,
+// so handle all signed divisions by -1 as wrapping negation. The short
+// branches stay within this fixed-size sequence.
+fn divide(mut out: u8[], at: u64, wide: bool, signed: bool) -> u64 {
+    pos = size(mut out, at, wide)
+    // test rcx,rcx / jnz +4 / xor eax,eax / jmp over division
+    pos = x86.op(mut out, pos, 0x85c9750431c0eb)
+    if signed {
+        // cmp rcx,-1 / jne normal / neg rax / jmp done / cqo / idiv rcx
+        if wide {
+            pos = x86.op(mut out, pos, 0x104883f9ff7505)
+            pos = x86.op(mut out, pos, 0x48f7d8eb05)
+            return x86.op(mut out, pos, 0x489948f7f9)
+        }
+        pos = x86.op(mut out, pos, 0x0c83f9ff7504)
+        return x86.op(mut out, pos, 0xf7d8eb0399f7f9)
+    }
+    // xor edx,edx / div rcx
+    if wide { return x86.op(mut out, pos, 0x0531d248f7f1) }
+    return x86.op(mut out, pos, 0x0431d2f7f1)
+}
+
+fn countLeading(w: u64, mut out: u8[], at: u64, wide: bool) -> u64 {
+    pos = source(mut out, at, 0, (w >> 5) & 31)
+    pos = size(mut out, pos, wide)
+    // BSR is available on baseline x86-64. Its result is undefined
+    // on zero, so select the full width in that case.
+    pos = x86.op(mut out, pos, 0x0fbdc07507b8)
+    width = 32
+    if wide { width = 64 }
+    pos = x86.put(mut out, pos, 4, width)
+    pos = x86.op(mut out, pos, 0xeb0383f000 | (width - 1))
+    return result(mut out, pos, w & 31)
+}
+
+// Return the next code offset, or zero when another instruction class
+// must handle this word. Decode the actual word, independent of aliases.
+fn emit(word: u64, mut out: u8[], at: u64) -> u64 {
+    if word > 0xffffffff { return 0 }
+    wide = (word & 0x80000000) != 0
+    group = word & 0x1f800000
+    if group == 0x12800000 { return moveWide(word, mut out, at, wide) }
+    if group == 0x11000000 || (word & 0x1f200000) == 0x0b000000 ||
+       (word & 0x1fe00000) == 0x0b200000 || (word & 0x1fe0fc00) == 0x1a000000 {
+        return arithmetic(word, mut out, at, wide)
+    }
+    if group == 0x12000000 || (word & 0x1f000000) == 0x0a000000 {
+        return logical(word, mut out, at, wide)
+    }
+    if (word & 0x3f800000) == 0x13000000 { return field(word, mut out, at, wide) }
+    if (word & 0x3fe00800) == 0x1a800000 { return select(word, mut out, at, wide) }
+    if (word & 0x7fe00000) == 0x1b000000 || (word & 0xff60fc00) == 0x9b407c00 {
+        return multiply(word, mut out, at, wide)
+    }
+    if (word & 0x7ffffc00) == 0x5ac01000 { return countLeading(word, mut out, at, wide) }
+    variable = (word & 0x7fe0f000) == 0x1ac02000
+    if variable || (word & 0x7fe0f800) == 0x1ac00800 {
+        pos = source(mut out, at, 0, (word >> 5) & 31)
+        pos = source(mut out, pos, 1, (word >> 16) & 31)
+        if variable {
+            pos = size(mut out, pos, wide)
+            pos = x86.op(mut out, pos, 0xd300 | shiftCode((word >> 10) & 3))
+        } else { pos = divide(mut out, pos, wide, (word & 0x400) != 0) }
+        return result(mut out, pos, word & 31)
+    }
+    return 0
+}

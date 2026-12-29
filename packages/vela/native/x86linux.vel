@@ -1,0 +1,180 @@
+// Public: emit
+import x86
+
+// Only Linux calls used by the bootstrap and hosted runtimes. Unlisted
+// AArch64 numbers must not accidentally invoke unrelated x86-64 calls.
+fn number(arm: u64) -> u64 {
+    if arm == 35 { return 263 }  // unlinkat
+    if arm == 38 { return 264 }  // renameat
+    if arm == 46 { return 77 }   // ftruncate
+    if arm == 56 { return 257 }  // openat
+    if arm == 57 { return 3 }    // close
+    if arm == 61 { return 217 }  // getdents64
+    if arm == 63 { return 0 }    // read
+    if arm == 64 { return 1 }    // write
+    if arm == 67 { return 17 }   // pread64
+    if arm == 73 { return 271 }  // ppoll
+    if arm == 79 { return 262 }  // newfstatat
+    if arm == 80 { return 5 }    // fstat
+    if arm == 93 { return 60 }   // exit
+    if arm == 95 { return 247 }  // waitid
+    if arm == 101 { return 35 }  // nanosleep
+    if arm == 113 { return 228 } // clock_gettime
+    if arm == 129 { return 62 }  // kill
+    if arm == 134 { return 13 }  // rt_sigaction
+    if arm == 167 { return 157 } // prctl
+    if arm == 172 { return 39 }  // getpid
+    if arm == 173 { return 110 } // getppid
+    if arm == 198 { return 41 }  // socket
+    if arm == 199 { return 53 }  // socketpair
+    if arm == 200 { return 49 }  // bind
+    if arm == 201 { return 50 }  // listen
+    if arm == 203 { return 42 }  // connect
+    if arm == 204 { return 51 }  // getsockname
+    if arm == 205 { return 52 }  // getpeername
+    if arm == 206 { return 44 }  // sendto
+    if arm == 207 { return 45 }  // recvfrom
+    if arm == 208 { return 54 }  // setsockopt
+    if arm == 209 { return 55 }  // getsockopt
+    if arm == 210 { return 48 }  // shutdown
+    if arm == 215 { return 11 }  // munmap
+    if arm == 220 { return 56 }  // clone
+    if arm == 222 { return 9 }   // mmap
+    if arm == 242 { return 288 } // accept4
+    if arm == 260 { return 61 }  // wait4
+    if arm == 278 { return 318 } // getrandom
+    return 65535
+}
+
+// References below point to the four-byte displacement following the
+// opcode. Both branches and RIP-relative data use the next instruction.
+fn bind(mut out: u8[], ref: u64, target: u64) {
+    x86.put(mut out, ref, 4, target - ref - 4)
+}
+
+fn jump(mut out: u8[], at: u64, target: u64) -> u64 {
+    ref = x86.op(mut out, at, 0xe9)
+    bind(mut out, ref, target)
+    return ref + 4
+}
+
+// AArch64 puts O_DIRECTORY and O_NOFOLLOW in bits 14 and 15, with
+// O_DIRECT and O_LARGEFILE in bits 16 and 17. x86-64 swaps the two pairs.
+// Keep all other bits, including O_PATH, O_EXCL and O_CLOEXEC, unchanged.
+fn openFlags(mut out: u8[], at: u64, submit: u64) -> u64 {
+    p = x86.op(mut out, at, 0x89d1c1e90231d1) // ecx = (edx >> 2) ^ edx
+    p = x86.op(mut out, p, 0x81e100c00000)   // and ecx, 0xc000
+    p = x86.op(mut out, p, 0x31cac1e10231ca) // edx ^= ecx ^ (ecx << 2)
+    return jump(mut out, p, submit)
+}
+
+// fstat and newfstatat receive a 128-byte AArch64 stat destination.
+// Point the kernel at a private 144-byte x86-64 stat on the native stack.
+// Preserve the destination on failure, and copy no kernel padding.
+fn stat(mut out: u8[], at: u64, byFd: u64, byName: u64, result: u64) -> u64 {
+    bind(mut out, byFd, at)
+    p = x86.op(mut out, at, 0x4989f4)        // mov r12, rsi
+    p = x86.op(mut out, p, 0x4881ec90000000) // sub rsp, 144
+    p = x86.op(mut out, p, 0x4889e6)         // mov rsi, rsp
+    ready = x86.op(mut out, p, 0xe9)
+    bind(mut out, byName, ready + 4)
+    p = x86.op(mut out, ready + 4, 0x4989d4)  // mov r12, rdx
+    p = x86.op(mut out, p, 0x4881ec90000000)
+    p = x86.op(mut out, p, 0x4889e2)         // mov rdx, rsp
+    bind(mut out, ready, p)
+    p = x86.op(mut out, p, 0x0f054885c0)     // syscall, test rax, rax
+    error = x86.op(mut out, p, 0x0f85)
+    p = x86.op(mut out, error + 4, 0x4c89e74889e6fc) // rdi = r12, rsi = rsp, cld
+    p = x86.op(mut out, p, 0xb902000000f348a5) // rep movsq: dev, ino
+    p = x86.op(mut out, p, 0x8b442418ab)      // mode (32 bits)
+    p = x86.op(mut out, p, 0x8b442410ab)      // nlink (32 bits)
+    p = x86.op(mut out, p, 0x488b44241c48ab)  // uid, gid
+    p = x86.op(mut out, p, 0x488b44242848ab)  // rdev
+    p = x86.op(mut out, p, 0x31c048ab)        // pad1
+    p = x86.op(mut out, p, 0x488b44243048ab)  // size
+    p = x86.op(mut out, p, 0x8b44243848ab)    // blksize and zero pad2
+    p = x86.op(mut out, p, 0x488d742440)      // lea rsi, [rsp + 64]
+    p = x86.op(mut out, p, 0xb907000000f348a5) // blocks, atime, mtime, ctime
+    p = x86.op(mut out, p, 0x31c048ab)        // unused and zero result
+    bind(mut out, error, p)
+    p = x86.op(mut out, p, 0x4881c490000000)  // add rsp, 144
+    return jump(mut out, p, result)
+}
+
+// The runtime's only rt_sigaction calls install and restore SIGINT and
+// SIGTERM in osDrain. On installation x9 points at the aligned drain
+// word and x2 at the previous action. Restore (x2 == 0) uses the original
+// native action unchanged. Both kernels store four 64-bit words.
+fn signals(mut out: u8[], at: u64, submit: u64, result: u64) -> u64 {
+    p = x86.op(mut out, at, 0x4885d2) // test rdx, rdx
+    restore = x86.op(mut out, p, 0x0f84)
+    bind(mut out, restore, submit)
+    p = x86.load(mut out, restore + 4, 11, 9)
+    p = x86.store(mut out, p, 11, 66)
+    // Construct a private action. SA_RESTORER is required by x86-64.
+    // Preserve the mask and flags, including the absence of SA_RESTART.
+    p = x86.op(mut out, p, 0xff7618)  // push [rsi + 24]
+    trampoline = x86.op(mut out, p, 0x4c8d1d)
+    p = x86.op(mut out, trampoline + 4, 0x4153)
+    p = x86.op(mut out, p, 0x4c8b5e08)       // mov r11, [rsi + 8]
+    p = x86.op(mut out, p, 0x4981cb00000004) // or r11, SA_RESTORER
+    p = x86.op(mut out, p, 0x4153)
+    handler = x86.op(mut out, p, 0x4c8d1d)
+    p = x86.op(mut out, handler + 4, 0x41534889e6) // push r11, mov rsi, rsp
+    p = x86.op(mut out, p, 0x0f054883c420)   // syscall, add rsp, 32
+    p = jump(mut out, p, result)
+    // R15 is permanent. No guest registers, stack or flags are changed.
+    bind(mut out, handler, p)
+    p = x86.load(mut out, p, 0, 66)
+    p = x86.op(mut out, p, 0xc70001000000c3) // mov dword [rax], 1 / ret
+    bind(mut out, trampoline, p)
+    p = x86.op(mut out, p, 0xb80f0000000f05) // rt_sigreturn
+    return x86.op(mut out, p, 0x0f0b)        // unreachable
+}
+
+// Emit a position-independent helper shared by all translated svc #0
+// instructions. Linux preserves argument registers in the source ABI.
+// Only x0 changes in the register bank, including negative errno values.
+fn emit(mut out: u8[], at: u64) -> u64 {
+    p = x86.load(mut out, at, 0, 8)
+    p = x86.op(mut out, p, 0x483d16010000) // cmp rax, 278
+    beyond = x86.op(mut out, p, 0x0f87)
+    table = x86.op(mut out, beyond + 4, 0x4c8d1d) // lea r11, [rip + numbers]
+    p = x86.op(mut out, table + 4, 0x410fb70443) // movzx eax, word [r11 + rax*2]
+    p = x86.op(mut out, p, 0x3dffff0000)
+    missing = x86.op(mut out, p, 0x0f84)
+    p = x86.load(mut out, missing + 4, 7, 0) // rdi
+    p = x86.load(mut out, p, 6, 1)           // rsi
+    p = x86.load(mut out, p, 2, 2)           // rdx
+    p = x86.load(mut out, p, 10, 3)          // r10
+    p = x86.load(mut out, p, 8, 4)           // r8
+    p = x86.load(mut out, p, 9, 5)           // r9
+    p = x86.op(mut out, p, 0x3d01010000)     // openat
+    open = x86.op(mut out, p, 0x0f84)
+    p = x86.op(mut out, open + 4, 0x83f805)   // fstat
+    byFd = x86.op(mut out, p, 0x0f84)
+    p = x86.op(mut out, byFd + 4, 0x3d06010000) // newfstatat
+    byName = x86.op(mut out, p, 0x0f84)
+    p = x86.op(mut out, byName + 4, 0x83f80d)   // rt_sigaction
+    action = x86.op(mut out, p, 0x0f84)
+    p = x86.op(mut out, action + 4, 0x83f838)   // clone
+    ordinary = x86.op(mut out, p, 0x0f85)
+    // x86-64 orders child_tid before tls. Both are zero for osFork.
+    submit = x86.op(mut out, ordinary + 4, 0x4d87c2) // xchg r10, r8
+    bind(mut out, ordinary, submit)
+    result = x86.op(mut out, submit, 0x0f05)
+    p = x86.store(mut out, result, 0, 0)
+    p = x86.op(mut out, p, 0xc3)
+    bind(mut out, beyond, p)
+    bind(mut out, missing, p)
+    p = x86.op(mut out, p, 0x48c7c0daffffff) // -ENOSYS
+    p = jump(mut out, p, result)
+    bind(mut out, open, p)
+    p = openFlags(mut out, p, submit)
+    p = stat(mut out, p, byFd, byName, result)
+    bind(mut out, action, p)
+    p = signals(mut out, p, submit, result)
+    bind(mut out, table, p)
+    for i in 0..279 { p = x86.put(mut out, p, 2, number(i)) }
+    return p
+}

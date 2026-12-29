@@ -1,0 +1,60 @@
+// Public byte writer for the native Linux x86-64 lowering pass.
+// Every operation returns the next unused output offset.
+fn put(mut out: u8[], at: u64, width: u64, value: u64) -> u64 {
+    for i in 0..width { out[at + i] = (value >> (i * 8)) & 255 }
+    return at + width
+}
+
+// Write opcode bytes in reading order. An immediate or displacement with
+// a fixed width belongs in put, which keeps all leading zero bytes.
+fn op(mut out: u8[], at: u64, code: u64) -> u64 {
+    shift = 0
+    while shift < 56 && code >> shift > 255 { shift = shift + 8 }
+    next = at
+    while true {
+        out[next] = (code >> shift) & 255
+        next = next + 1
+        if shift == 0 { break }
+        shift = shift - 8
+    }
+    return next
+}
+
+// R15 holds the base of the Vela register bank. Slot 31 holds SP.
+// The bytecode emitter decides when a register operand means zero.
+fn access(mut out: u8[], at: u64, host: u64, guest: u64, opcode: u64) -> u64 {
+    out[at] = 0x49 | ((host & 8) >> 1)
+    out[at + 1] = opcode
+    field = (host & 7) << 3
+    if guest < 16 {
+        out[at + 2] = 0x47 | field
+        out[at + 3] = guest * 8
+        return at + 4
+    }
+    out[at + 2] = 0x87 | field
+    return put(mut out, at + 3, 4, guest * 8)
+}
+
+fn load(mut out: u8[], at: u64, host: u64, guest: u64) -> u64 {
+    return access(mut out, at, host, guest, 0x8b)
+}
+
+fn store(mut out: u8[], at: u64, host: u64, guest: u64) -> u64 {
+    return access(mut out, at, host, guest, 0x89)
+}
+
+// Keep flags across non-flag-setting instructions using the separate
+// native stack. Saved carry follows the source architecture convention.
+fn flags(mut out: u8[], at: u64) -> u64 {
+    return op(mut out, at, 0x41ffb7000200009d)
+}
+
+fn save(mut out: u8[], at: u64) -> u64 {
+    return op(mut out, at, 0x9c418f8700020000)
+}
+
+// Conditions 8 and 9 require cmc after restoring the flags.
+fn cc(cond: u64) -> u64 {
+    if cond >= 14 { fail("unexpected conditional code") }
+    return (0xefcd6710983254 >> (4 * cond)) & 15
+}

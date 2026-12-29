@@ -1,78 +1,10 @@
-// Assemble one trusted compiler output and link its Linux runtime in Vela.
-// Symbol values carry a section number above a 32-bit section offset.
-import elf
-import encode
-import expand
-import layout
-
-fn assemble(src: string, positions: vector, lines: stringVector, mut symbols: dict, bases: u64[], mut sizes: u64[], mut out: u8[], emit: bool) {
-    counters = array(10)
-    area = 0
-    sizes[0] = 320
-    sizes[1] = 0
-    sizes[2] = 0
-    for index in 0..positions.len + lines.len {
-        line = expand.get(src, positions, lines, index)
-        if line[line.len - 1] == ':' {
-            name = expand.part(line, 0, line.len - 1)
-            if name.len == 1 && name[0] >= '0' && name[0] <= '9' {
-                digit = name[0] - '0'
-                counters[digit] = counters[digit] + 1
-                name = name + "#" + text(counters[digit])
-            }
-            if area == 3 { fail("label in non-loadable section") }
-            location = (area << 32) | sizes[area]
-            if emit {
-                if symbols[name] != location { fail("inconsistent layout of " + name) }
-            } else {
-                if hasKey(symbols, name) { fail("duplicate assembly symbol " + name) }
-                symbols[name] = location
-            }
-            continue
-        }
-        if line[0] == '.' && (line == ".text" || line == ".bss" || expand.starts(line, ".section ")) {
-            area = layout.section(line, 4)
-            if area == 4 { fail("unsupported section " + line) }
-            continue
-        }
-        if area == 3 { fail("data in non-loadable section " + line) }
-        pc = bases[area] + sizes[area]
-        count = 4
-        if line[0] == '.' {
-            count = layout.directive(line, area, pc, symbols, counters, bases, mut out, emit)
-        } else {
-            if area != 0 || (pc & 3) != 0 { fail("invalid instruction address") }
-            if emit {
-                dest = layout.target(line, symbols, counters, bases)
-                word = encode.instruction(line, pc, dest)
-                if word > 0xffffffff { fail("unsupported instruction at " + text(pc) + " " + line) }
-                layout.put(mut out, pc, 4, word)
-            }
-        }
-        if count > 268435456 - sizes[area] { fail("assembly section too large") }
-        sizes[area] = sizes[area] + count
-    }
-}
+import assembler
 
 fn main() {
-    if arg(1) == "" || arg(2) != "-o" || arg(3) == "" ||
-       (arg(4) != "" && arg(4) != "--kernel") || (arg(4) == "") != (arg(5) == "") || arg(6) != "" {
-        fail("usage: vela-link program.s -o program [--kernel runtime.s]")
-    }
-    src = readFile(arg(1))?
-    if arg(4) == "--kernel" {
-        kernel = readFile(arg(5))?
-        src = kernel + "\n" + src
-    }
-    lines = stringVector()
-    positions = vector()
-    expand.read(src, mut positions, mut lines)
     symbols = dict()
     bases = array(3)
     sizes = array(3)
-    empty = bytes(1)
-    assemble(src, positions, lines, mut symbols, bases, mut sizes, mut empty, false)
-    out = elf.allocate(symbols, sizes, mut bases)
-    assemble(src, positions, lines, mut symbols, bases, mut sizes, mut out, true)
+    src = assembler.source()?
+    out = assembler.link(src, mut symbols, mut bases, mut sizes)
     writeBlob(arg(3), freeze(out))?
 }

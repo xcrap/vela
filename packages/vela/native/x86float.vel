@@ -1,0 +1,163 @@
+import x86
+
+// The compiler uses scalar doubles and the low eight SIMD bytes of a D
+// register. Use SSE2 and integer operations available on baseline x86-64.
+// The opcode selects an XMM0 operation with [R15 + disp32] as its operand.
+fn scalar(mut out: u8[], at: u64, opcode: u64, reg: u64) -> u64 {
+    pos = x86.op(mut out, at, opcode)
+    return x86.put(mut out, pos, 4, 256 + reg * 8)
+}
+
+fn loadDouble(mut out: u8[], at: u64, reg: u64) -> u64 {
+    return scalar(mut out, at, 0xf2410f1087, reg)
+}
+
+fn storeDouble(mut out: u8[], at: u64, reg: u64) -> u64 {
+    return scalar(mut out, at, 0xf2410f1187, reg)
+}
+
+fn readWord(mut out: u8[], at: u64, reg: u64) -> u64 {
+    if reg == 31 { return x86.op(mut out, at, 0x31c0) }
+    return x86.load(mut out, at, 0, reg)
+}
+
+fn writeWord(mut out: u8[], at: u64, reg: u64) -> u64 {
+    if reg == 31 { return at }
+    return x86.store(mut out, at, 0, reg)
+}
+
+// UCOMISD sets CF for less, ZF for equal and CF, ZF, PF for unordered.
+// Select saved SF/ZF/CF/OF corresponding to ARM N/Z/C/V without disturbing
+// these flags. Unordered satisfies NE but none of EQ, LO, LS, GT or GE.
+fn compare(mut out: u8[], at: u64, left: u64, right: u64) -> u64 {
+    pos = loadDouble(mut out, at, left)
+    pos = scalar(mut out, pos, 0x66410f2e87, right)
+    pos = x86.op(mut out, pos, 0xb801000000) // greater  C
+    pos = x86.op(mut out, pos, 0xb9800000000f42c1) // below  N
+    pos = x86.op(mut out, pos, 0xb9410000000f44c1) // equal  Z C
+    pos = x86.op(mut out, pos, 0xb9010800000f4ac1) // parity C V
+    return x86.store(mut out, pos, 0, 64)
+}
+
+// CVTSI2SD is signed. For inputs with bit 63 set, halve first, keeping
+// the lost low bit as a sticky bit for nearest-even rounding, then double.
+fn fromInteger(mut out: u8[], at: u64, unsigned: bool) -> u64 {
+    pos = x86.op(mut out, at, 0xf2480f2ac0)
+    if unsigned {
+        start = x86.op(mut out, pos, 0x4885c07900) // test rax, rax / jns
+        pos = x86.op(mut out, start, 0x89c183e101) // ecx = eax & 1
+        pos = x86.op(mut out, pos, 0x48d1e84809c8) // rax = (rax >> 1) | rcx
+        pos = x86.op(mut out, pos, 0xf2480f2ac0)
+        pos = x86.op(mut out, pos, 0xf20f58c0)
+        out[start - 1] = pos - start
+    }
+    return pos
+}
+
+fn threshold(mut out: u8[], at: u64) -> u64 {
+    pos = x86.op(mut out, at, 0x48ba)
+    pos = x86.put(mut out, pos, 8, 0x43e0000000000000) // 2^63 as a double
+    return x86.op(mut out, pos, 0x66480f6eca) // movq xmm1, rdx
+}
+
+// CVTTSD2SI yields INT64_MIN for out-of-range values. Preserve negative
+// saturation, clamp positive overflow to INT64_MAX and map NaN to zero.
+fn toSigned(mut out: u8[], at: u64) -> u64 {
+    pos = x86.op(mut out, at, 0xf2480f2cc0)
+    pos = threshold(mut out, pos)
+    pos = x86.op(mut out, pos, 0x48b9)
+    pos = x86.put(mut out, pos, 8, 0x7fffffffffffffff)
+    pos = x86.op(mut out, pos, 0x31d2660f2ec1) // xor edx, edx / ucomisd xmm0, xmm1
+    pos = x86.op(mut out, pos, 0x480f43c1) // cmovae rax, rcx
+    return x86.op(mut out, pos, 0x480f4ac2) // cmovp rax, rdx
+}
+
+// MAXSD chooses the second operand (zero) on NaN. Only values >= 2^63
+// now yield a negative conversion. Subtract 2^63 and restore the high bit.
+// If it was already set then even the reduced value overflowed.
+fn toUnsigned(mut out: u8[], at: u64) -> u64 {
+    pos = x86.op(mut out, at, 0x660f57c9f20f5fc1) // xorpd xmm1, xmm1 / maxsd xmm0, xmm1
+    pos = x86.op(mut out, pos, 0xf2480f2cc0)
+    start = x86.op(mut out, pos, 0x4885c07900)
+    pos = threshold(mut out, start)
+    pos = x86.op(mut out, pos, 0xf20f5cc1)
+    pos = x86.op(mut out, pos, 0xf2480f2cc0)
+    pos = x86.op(mut out, pos, 0x480fbae83f) // bts rax, 63
+    pos = x86.op(mut out, pos, 0x4819c94809c8) // saturate on carry
+    out[start - 1] = pos - start
+    return pos
+}
+
+// CNT counts bits in each lane independently. Combine adjacent groups
+// without carrying into another lane. The final result is eight bytes.
+fn byteCounts(mut out: u8[], at: u64) -> u64 {
+    pos = at
+    width = 1
+    while width <= 4 {
+        pos = x86.op(mut out, pos, 0x48ba)
+        pos = x86.put(mut out, pos, 8, ~0 / ((1 << width) + 1))
+        pos = x86.op(mut out, pos, 0x4889c148c1e900 | width) // rcx = rax >> width
+        pos = x86.op(mut out, pos, 0x4821d04821d1) // mask both halves
+        pos = x86.op(mut out, pos, 0x4801c8)
+        width = width * 2
+    }
+    return pos
+}
+
+fn emit(word: u64, mut out: u8[], at: u64) -> u64 {
+    if word > 0xffffffff { return 0 }
+    d = word & 31
+    n = (word >> 5) & 31
+    m = (word >> 16) & 31
+    unary = word & 0xfffffc00
+    binary = word & 0xffe0fc00
+    if (word & 0xffe0fc1f) == 0x1e602000 { return compare(mut out, at, n, m) }
+    if unary == 0x9e670000 || unary == 0x1e604000 {
+        source = n
+        if unary == 0x1e604000 { source = source + 32 }
+        pos = readWord(mut out, at, source)
+        return x86.store(mut out, pos, 0, 32 + d)
+    }
+    if unary == 0x9e660000 || unary == 0x1e260000 || unary == 0x0e013c00 {
+        pos = x86.load(mut out, at, 0, 32 + n)
+        if unary == 0x1e260000 { pos = x86.op(mut out, pos, 0x89c0) } // FMOV W, S
+        if unary == 0x0e013c00 { pos = x86.op(mut out, pos, 0x0fb6c0) } // UMOV W, V.B[0]
+        return writeWord(mut out, pos, d)
+    }
+    if unary == 0x9e620000 || unary == 0x9e630000 {
+        pos = readWord(mut out, at, n)
+        pos = fromInteger(mut out, pos, unary == 0x9e630000)
+        return storeDouble(mut out, pos, d)
+    }
+    if unary == 0x9e780000 || unary == 0x9e790000 {
+        pos = loadDouble(mut out, at, n)
+        if unary == 0x9e780000 { pos = toSigned(mut out, pos) }
+        else { pos = toUnsigned(mut out, pos) }
+        return writeWord(mut out, pos, d)
+    }
+    if unary == 0x0e205800 {
+        pos = x86.load(mut out, at, 0, 32 + n)
+        pos = byteCounts(mut out, pos)
+        return x86.store(mut out, pos, 0, 32 + d)
+    }
+    if unary == 0x0e31b800 {
+        // ADDV B, V.8B. MOVSD from memory zeroes the upper eight bytes.
+        pos = loadDouble(mut out, at, n)
+        pos = x86.op(mut out, pos, 0x660fefc9660ff6c1) // pxor / psadbw
+        pos = x86.op(mut out, pos, 0x660f7ec00fb6c0) // low byte of sum
+        return x86.store(mut out, pos, 0, 32 + d)
+    }
+    if unary == 0x1e61c000 {
+        pos = scalar(mut out, at, 0xf2410f5187, n)
+        return storeDouble(mut out, pos, d)
+    }
+    opcode = 0
+    if binary == 0x1e602800 { opcode = 0xf2410f5887 }
+    if binary == 0x1e603800 { opcode = 0xf2410f5c87 }
+    if binary == 0x1e600800 { opcode = 0xf2410f5987 }
+    if binary == 0x1e601800 { opcode = 0xf2410f5e87 }
+    if opcode == 0 { return 0 }
+    pos = loadDouble(mut out, at, n)
+    pos = scalar(mut out, pos, opcode, m)
+    return storeDouble(mut out, pos, d)
+}
