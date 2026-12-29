@@ -85,15 +85,7 @@ impl Ctx<'_> {
         }
     }
 
-    pub(super) fn reactor_argument(&self, e: Expr, marker: bool, write: bool) -> Res<Val> {
-        if marker != write {
-            let why = if write {
-                "use mut for the reactor"
-            } else {
-                "remove mut for a shared reactor"
-            };
-            return err(e.pos(), "borrow_mode", why);
-        }
+    pub(super) fn reactor_argument(&self, e: Expr, write: bool) -> Res<Val> {
         let E::Var(id) = e.node() else {
             return err(e.pos(), "buffer_argument", "expected a named reactor");
         };

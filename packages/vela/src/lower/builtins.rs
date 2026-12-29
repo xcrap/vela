@@ -2,6 +2,9 @@
 // as two owned strings in x0 and x1. Both can safely be retained independently.
 use super::*;
 
+#[path = "native_args.rs"]
+mod native_args;
+
 pub(crate) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)> {
     if name.starts_with("net.") {
         return network::signature(name);
@@ -220,7 +223,15 @@ impl Ctx<'_> {
                 }
             }
         } else if let Some((mut symbol, params, out)) = signature(name) {
-            if args.len() != params.len() {
+            let mut local = [0; 8];
+            let mut spill;
+            let plan = if params.len() <= local.len() {
+                &mut local[..params.len()]
+            } else {
+                spill = vec![0; params.len()];
+                spill.as_mut_slice()
+            };
+            if !native_args::plan(name, params, args, plan) {
                 return err(
                     p,
                     "arity",
@@ -228,23 +239,21 @@ impl Ctx<'_> {
                 );
             }
             let mut socket = None;
-            for (index, ((marker, e), ty)) in args.iter().zip(params).enumerate() {
-                if *ty == Ty::Void && name.starts_with("net.") {
-                    if marker {
-                        return err(e.pos(), "borrow_mode", "pass the handler by name");
-                    }
+            for (index, ((_, e), ty)) in args.iter().zip(params).enumerate() {
+                let mode = plan[index];
+                if mode & 128 != 0 {
+                    return err(e.pos(), "borrow_mode", native_args::marker_error(mode));
+                }
+                if mode == b'H' {
                     words.push(self.net_handler(name, index, e)?);
                     continue;
                 }
-                if *ty == Ty::Reactor {
-                    words.push(self.reactor_argument(e, marker, !matches!(name, "net.id" | "net.pending" | "net.running"))?);
+                if matches!(mode, b'R' | b'r') {
+                    words.push(self.reactor_argument(e, mode == b'R')?);
                     continue;
                 }
-                if *ty == Ty::Socket {
-                    let write = !matches!(name, "net.port" | "net.peerHost" | "net.peerPort");
-                    if marker != write {
-                        return err(e.pos(), "borrow_mode", if write { "use mut for the socket" } else { "remove mut for a shared socket" });
-                    }
+                if matches!(mode, b'S' | b's') {
+                    let write = mode == b'S';
                     let E::Var(id) = e.node() else {
                         return err(e.pos(), "buffer_argument", "expected a named socket");
                     };
@@ -261,11 +270,7 @@ impl Ctx<'_> {
                     words.push(ptr);
                     continue;
                 }
-                // Dictionary outputs always require exclusive access.
-                if *ty == Ty::Dict {
-                    if !marker {
-                        return err(e.pos(), "borrow_mode", "use mut for the dictionary");
-                    }
+                if mode == b'D' {
                     let E::Var(id) = e.node() else {
                         return err(e.pos(), "buffer_argument", "expected a named dictionary");
                     };
@@ -278,28 +283,8 @@ impl Ctx<'_> {
                     words.push(ptr);
                     continue;
                 }
-                if matches!(ty, Ty::Bytes | Ty::Words) {
-                    let write = match name {
-                        "copyBytes" => index == 0,
-                        "net.read"
-                        | "hex.decode"
-                        | "jsonEvents"
-                        | "jsonNumericRows"
-                        | "jsonRows"
-                        | "scan.putVarint" => true,
-                        _ => false,
-                    };
-                    if marker != write {
-                        return err(
-                            e.pos(),
-                            "borrow_mode",
-                            if write {
-                                "use mut for the output buffer"
-                            } else {
-                                "remove mut for a shared buffer"
-                            },
-                        );
-                    }
+                if matches!(mode, b'B' | b'b') {
+                    let write = mode == b'B';
                     if *ty == Ty::Bytes && self.blob_loan(e, write, &mut words)? {
                         // Only a whole immutable Blob has a managed header.
                         // Views and ordinary buffers still need a validated copy.
@@ -331,9 +316,7 @@ impl Ctx<'_> {
                     words.extend([base, len]);
                     continue;
                 }
-                if marker {
-                    return err(e.pos(), "borrow_mode", "pass this argument by value");
-                }
+                assert_eq!(mode, b'V', "invalid native argument mode");
                 words.push(self.value(e, ty.clone())?);
             }
             if name == "scan.little64" {

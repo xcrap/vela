@@ -116,3 +116,55 @@ fn vela_arguments(nodes: u64[], source: u8[], names: u8[], scope: u64[],
     }
     return words
 }
+
+// Native signatures describe the argument types but leave access modes
+// to the operation. Uppercase buffer, socket and reactor modes write.
+// A dictionary always writes. A handler and an ordinary value never do.
+fn nativeMode(name: u8[], i: u64, tag: u64) -> u64 {
+    span = name.len << 32
+    if tag == 'a' || tag == 'w' {
+        if (i == 0 && exprtypes.exprSpells(name, span, "copyBytes")) ||
+            exprtypes.exprSpells(name, span, "net.read") ||
+            exprtypes.exprSpells(name, span, "hex.decode") ||
+            exprtypes.exprSpells(name, span, "jsonEvents") ||
+            exprtypes.exprSpells(name, span, "jsonNumericRows") ||
+            exprtypes.exprSpells(name, span, "jsonRows") ||
+            exprtypes.exprSpells(name, span, "scan.putVarint") { return 'B' }
+        return 'b'
+    }
+    if tag == 'S' {
+        if exprtypes.exprSpells(name, span, "net.port") ||
+            exprtypes.exprSpells(name, span, "net.peerHost") ||
+            exprtypes.exprSpells(name, span, "net.peerPort") { return 's' }
+        return 'S'
+    }
+    if tag == 'E' {
+        if exprtypes.exprSpells(name, span, "net.id") ||
+            exprtypes.exprSpells(name, span, "net.pending") ||
+            exprtypes.exprSpells(name, span, "net.running") { return 'r' }
+        return 'R'
+    }
+    if tag == 'd' { return 'D' }
+    // Only network calls use a void slot for a named handler.
+    if tag == '0' && name.len >= 4 && name[0] == 'n' && name[1] == 'e' &&
+        name[2] == 't' && name[3] == '.' { return 'H' }
+    return 'V'
+}
+
+// Replace each layout tag with its mode, setting bit 7 for a wrong marker.
+// Arity is checked first. The host consumes the instructions in source
+// order so errors evaluating earlier arguments take precedence.
+fn vela_native_arguments(name: u8[], nodes: u64[], first: u64,
+                         supplied: u64, mut plan: u8[]) -> u64 {
+    if supplied != plan.len { return 0 }
+    node = first * 5
+    for i in 0..supplied {
+        mode = nativeMode(name, i, plan[i])
+        write = mode == 'B' || mode == 'S' || mode == 'R' || mode == 'D'
+        marker = nodes[node] & tree.mutMarker() != 0
+        if marker != write { mode = mode | 128 }
+        plan[i] = mode
+        node = nodes[node + 4] * 5
+    }
+    return 1
+}
