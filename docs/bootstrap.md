@@ -43,7 +43,7 @@ A lock prevents a concurrent bootstrap from replacing the host during a rebuild.
 | [Declarations](../packages/vela/bootstrap/declarations.vel) | Check imports and declaration order. Describe each function signature, record, enum, constant and external function in words. |
 | [Syntax](../packages/vela/bootstrap/syntax.vel) | Parse a whole function body or the value of a constant in one call: expressions, closures, blocks, `match` arms and every other statement form. Write the nodes directly and stop at the first error. |
 | [Call names](../packages/vela/bootstrap/names.vel) | Give every call in a file its project-wide name and find the first module that is not imported. Check that a tree is sound, which the tests use on both parsers. |
-| [Expression types](../packages/vela/bootstrap/exprtypes.vel) | Type literals, names, lengths, operators, indexed reads, ordinary calls, record and enum constructors, nested scalar fields and result fields, numeric conversions and `?` from the tree. Resolve `files` and SQLite overloads, fold constants and choose the first diagnostic. |
+| [Expression types](../packages/vela/bootstrap/exprtypes.vel) | Type literals, names, lengths, operators, indexed reads, ordinary calls, record and enum constructors, nested scalar fields and result fields, numeric conversions and `?` from the tree. Resolve dictionary reads, `files` and SQLite overloads, fold constants and choose the first diagnostic. |
 | [Result types](../packages/vela/bootstrap/typecheck.vel) | Decide which payloads can be inferred or declared and check named records in signatures. |
 | [Result lowering](../packages/vela/bootstrap/result_lower.vel) | Plan payload copies, inactive reference defaults and the success and failure edges of `?`. |
 | [Control flow](../packages/vela/bootstrap/control.vel) | Check enum coverage, choose dispatch order and plan counted loops including jumps and bound evaluation. |
@@ -89,6 +89,8 @@ A length takes 31 bits and an offset 32. The loader therefore refuses a source f
 ### What Vela decides about an expression
 
 Before the host emits an expression, Vela walks it in evaluation order. It reads ordinary function signatures from a shared table, checks arguments in order and follows chains of record fields to a scalar. It also checks indexed reads, result fields, numeric conversions, bit casts, `sqrt` and `popcount`. It returns an error, a folded constant, a type or the first node that needs the host. The Vela call planner checks each argument against the live scope, including buffer loans and callback parameters. Rust evaluates the argument expressions in source order, emits calls and checks that emitted types agree with Vela.
+
+The expression walk and the emitter share a Vela plan for dictionary reads. The walk checks both argument markers and requires a named dictionary before looking up its storage. The plan selects a string key for `hasKey` on a `dict` and a numeric key on a `wordMap`. Only a `dict` supports `keyAt` and `valueAt`.
 
 The expression walk and the emitter use the same Vela function to choose the one- or two-path form of `files` and the operation for `sqlite.exec`, `sqlite.query`, `sqlite.batch` and `sqlite.scan`. The walk checks the argument count first, then each `mut` marker immediately before its string argument. Rust still pads unused SQLite bindings, emits the selected native call and resolves other overloads. The seed makes the same choices independently in Rust.
 

@@ -341,6 +341,16 @@ fn diagnose(tree: &Tree, out: &Verdict, catalog: &Catalog) -> Error {
             ("arity", format!("{name} expects {} arguments", out.right))
         }
         b'b' => ("borrow_mode", "pass this argument by value".into()),
+        b'd' | b'k' => {
+            let E::Call(name, _) = tree.expr(out.left as Id).node() else { unreachable!() };
+            if out.code == u64::from(b'd') {
+                ("arity", format!("use {name}(dictionary, keyOrIndex)"))
+            } else if out.right == u64::from(b's') {
+                ("type_mismatch", format!("{name} expects a string dictionary"))
+            } else {
+                ("type_mismatch", format!("{name} expects a dictionary"))
+            }
+        }
         b'Q' => ("arity", "expected a database path, SQL and up to four text bindings".into()),
         b'q' => ("borrow_mode", "pass text parameters by value".into()),
         b'T' => ("arity", "text takes a number".into()),

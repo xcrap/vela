@@ -1,6 +1,6 @@
 # Vela applications
 
-Each application is an [independent repository](../docs/workspace.md). The shared runner and inputs stay here. Run commands from the workspace root after `git submodule update --init --recursive`. Each `main.vel` builds into a standalone Apple Silicon executable. The examples below keep intermediate files in `.build`.
+Each application is an [independent repository](../docs/workspace.md). The shared runner and inputs stay here. Run commands from the workspace root after `git submodule update --init --recursive`. The command-line apps build as native executables on Apple Silicon and [GNU/Linux](../docs/linux.md). The examples below keep intermediate files in `.build`.
 
 ```sh
 ./vela run apps/vela-textstat/main.vel -- apps/vela-textstat/sample.txt
@@ -27,6 +27,20 @@ Create the example database once, using a fresh path. Text inputs must be UTF-8 
 
 ## Comparing command-line apps
 
+### Linux x86-64
+
+Follow the [native Linux setup](../bench/README.md#native-linux-x86-64) to prepare Vela, Blood, Rust and the locked Cargo dependencies. Use a fresh report path.
+
+```sh
+python3 -B apps/bench.py --three-way --check
+python3 -B apps/bench.py --three-way --strict --json .build/linux-apps.json
+python3 -B bench/replay_native.py .build/linux-apps.json
+```
+
+All six apps use the same fixtures and output checks across languages. Tokens uses synthetic data. Each app runs all six language orders five times. The comparison measures child user plus system CPU including startup. It keeps the 3% margin and the five-language correction of 0.05 divided by 24. Exit 2 means at least one comparison missed the strict gate. A missing resource reading or incorrect output stops the run. Linux peak RSS can include memory inherited from the launcher before the executable starts.
+
+### Apple Silicon macOS
+
 ```sh
 python3 apps/bench.py --check --vela-only
 python3 apps/bench.py --check
@@ -52,8 +66,8 @@ The [runner](bench.py) creates deterministic inputs in a temporary directory, de
 
 ### Interpreting a report
 
-Each application has 30 rounds. A ten-order balanced schedule runs three times. Each language occupies each position equally often and immediately precedes each other language equally often. Each fresh process gets the same file after an untimed full-input check. The primary metric is median child user plus system CPU time from `wait4`. Wall time includes process startup, file I/O, output and exit. Peak resident memory is measured per child in bytes on Darwin. The raw report includes every observation, source and fixture hashes, build flags and toolchain versions.
+Each application has 30 rounds. The five-language suite runs a ten-order balanced schedule three times. The three-language suite runs a six-order schedule five times. Each language occupies each position equally often and immediately precedes each other language equally often. Each fresh process gets the same file after an untimed full-input check. The primary metric is median child user plus system CPU time from `wait4`. Wall time includes process startup, file I/O, output and exit. Peak resident memory is measured per child in bytes on Darwin. The raw report includes every observation, source and fixture hashes, build flags and toolchain versions.
 
-`--strict` exits with status 2 unless Vela beats optimized Blood and Rust on every app. C and PHP comparisons are also reported. Each win needs at least 3% less median CPU time and a two-sided paired sign test significant at 0.05 divided by the total number of comparisons. The same threshold in the opposite direction indicates a loss. Other results are inconclusive. Process CPU and the kernel suite's thread CPU cover different work.
+`--strict` exits with status 2 unless Vela beats optimized Blood and Rust on every app. The five-language suite also reports C and PHP comparisons. Each win needs at least 3% less median CPU time and a two-sided paired sign test significant at 0.05 divided by the total number of comparisons. The same threshold in the opposite direction indicates a loss. Other results are inconclusive. Process CPU and the kernel suite's thread CPU cover different work.
 
 Build wall time is one observation per native app, outside runtime samples. The Vela compiler is already built. Rust JSON apps use a fresh target directory including dependencies. Shared compiler caches and system libraries can differ between machines. Executable sizes exclude dynamic libraries. PHP runs the script under the installed CLI, so startup and script compilation are in the runtime and there is no separate build time or application executable.

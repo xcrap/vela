@@ -154,8 +154,12 @@ impl Ctx<'_> {
         self.regs += n;
         if let Some((target, _, _, environment)) = &indirect {
             words.extend(*environment);
-            self.code
-                .push(Indirect((start..start + n).collect(), *target, words));
+            self.code.push(Indirect(
+                (start..start + n).collect(),
+                *target,
+                words,
+                environment.is_some(),
+            ));
         } else {
             let external = direct.is_some_and(|f| f.external);
             let symbol = if external && name.starts_with("http.linuxsys.") {

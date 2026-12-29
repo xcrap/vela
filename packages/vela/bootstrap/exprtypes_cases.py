@@ -250,9 +250,10 @@ NUM, FLOAT, BOOL, STR, VAR, ARRAY, CLOSURE, INDEX, LEN, FIELD, CALL, UNARY, BINA
 
 
 SQLITE = ("sqlite.exec", "sqlite.query", "sqlite.batch", "sqlite.scan")
+MAP_READS = ("hasKey", "keyAt", "valueAt")
 DIRECT = {"combine", "text1", "item1", "word1", "emitOne", "echoItem", "Item", "Other", "Details",
           "Outer", "Color", "Shade", "Tint", "success", "failure", "text", "contains",
-          "readBlob", "slice", "arg", "home", "fail", "files", *SQLITE}
+          "readBlob", "slice", "arg", "home", "fail", "files", *SQLITE, *MAP_READS}
 
 
 class Node:
@@ -688,6 +689,29 @@ def constructors():
     yield Case(call("contains", name("missing"), name("missing"), mutable=True))
 
 
+def dictionary_reads():
+    """Shape, binding, then key. A wordMap is not an ordinary numeric buffer."""
+    for label in MAP_READS:
+        yield Case(call(label))
+        yield Case(call(label, name("missing")))
+        yield Case(call(label, name("missing"), name("u"), name("s")))
+        yield Case(call(label, num("0"), name("missing")))
+        for marker in (1, 2):
+            yield Case(call(label, name("missing"), name("missing"), mutable=marker))
+        for base in ("missing", "gone", "lent", "s", "view", "words", "list", "strings", "sock"):
+            yield Case(call(label, name(base), name("missing")))
+        for base in ("counts", "ids"):
+            for key in (name("s"), name("u"), name("i"), name("missing"), call("call", name("u"))):
+                yield Case(call(label, name(base), key))
+    key = call("keyAt", name("counts"), num("0"))
+    value = call("valueAt", name("counts"), unary("?", call("word1")))
+    yield Case(call("hasKey", name("counts"), key), want="bool")
+    yield Case(call("hasKey", name("ids"), value))
+    yield Case(binary("+", key, name("s")))
+    yield Case(binary("+", value, name("u")))
+    yield Case(call("hasKey", name("counts"), name("s")), want="u64")
+
+
 def text_calls():
     """Arity precedes every argument. Each marker precedes only its own value."""
     for label in ("files", *SQLITE):
@@ -858,7 +882,8 @@ def constants(folder, seed, cases):
 
 
 def check(folder, objects, seed):
-    cases = [*constructors(), *ordinary_calls(), *text_calls(), *conversions(), *accesses(), *matrix(), *mixtures(4000)]
+    cases = [*constructors(), *ordinary_calls(), *text_calls(), *dictionary_reads(),
+             *conversions(), *accesses(), *matrix(), *mixtures(4000)]
     typed, rejected, undecided = [], [], 0
     run = probe(folder, objects)
     # Qualified names interned by the module loader. A callback can hide
@@ -867,6 +892,11 @@ def check(folder, objects, seed):
     qualified = run([Case(call("lib.take", num("2"))), hidden])
     if qualified != ["ok i64 -", f"open {hidden.id}"]:
         raise ValueError(f"qualified calls: {qualified}")
+    # The emitter looks up a dictionary by name, without evaluating it
+    # as a scalar. An unresolved binding gives the entire call back.
+    unknown = Case(call("hasKey", name("hidden"), name("missing")))
+    if run([unknown]) != [f"open {unknown.id}"]:
+        raise ValueError("the walk advanced past an unresolved dictionary")
     for case, row in zip(cases, run(cases)):
         # The host resumes at the node named here, so it must be the first one.
         if row.startswith("err "):
@@ -889,7 +919,7 @@ def check(folder, objects, seed):
             raise ValueError(f"expression diagnostics differ in {case.expr!r}: "
                              f"seed {expected!r}, stage {actual!r}")
         kinds.add((actual[2], re.sub(r"'.*?'|(expected|found|convert|to) \S+", "", actual[3])))
-    if len(kinds) != 40 + len(NUMERIC):
+    if len(kinds) != 48 + len(NUMERIC):
         raise ValueError(f"lost expression diagnostics: {sorted(kinds)}")
     fixed, dynamic = constants(folder, seed, typed)
     print(f"Expression types matched {len(typed):,} accepted and {len(rejected):,} rejected trees "

@@ -95,7 +95,7 @@ fn live_cases() {
     for n in [0, 1, 8, 9, 10, 11, 18, 19, 257, MAX_ARG_WORDS] {
         let args: Vec<Val> = (0..n).rev().map(Reg).collect();
         probe(n, vec![Yield(args.clone())]);
-        probe(n + 2, vec![Indirect(vec![n], Reg(n + 1), args.clone())]);
+        probe(n + 2, vec![Indirect(vec![n], Reg(n + 1), args.clone(), false)]);
         probe(n, vec![Call(None, "normal".into(), args)]);
     }
     let mut random = 0xa151_26f1u64;
@@ -127,7 +127,7 @@ fn live_cases() {
                 14 => PrintNumber(b, "i64"),
                 15 => Call(None, "vx_fail_owned".into(), vec![a]),
                 16 => Invoke(vec![r], "nested".into(), vec![b; draw(32)]),
-                17 => Indirect(vec![r], a, vec![b; draw(32)]),
+                17 => Indirect(vec![r], a, vec![b; draw(32)], false),
                 18 => Zero(a, draw(12) * 8),
                 _ => Copy(r, b),
             };

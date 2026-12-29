@@ -235,11 +235,11 @@ impl Asm<'_> {
                 self.target.address(self.out, d, format_args!("_{}", self.target.symbol(&symbol)));
                 self.write(r, d);
             }
-            Invoke(ref dest, _, ref args) | Indirect(ref dest, _, ref args) => {
+            Invoke(ref dest, _, ref args) | Indirect(ref dest, _, ref args, ..) => {
                 self.arguments(args);
                 match inst {
                     Invoke(_, name, _) => line!(self, "    bl _{}", self.target.symbol(name)),
-                    Indirect(_, target, _) => {
+                    Indirect(_, target, _, ..) => {
                         let x = self.read(*target, 16);
                         line!(self, "    blr x{x}");
                     }

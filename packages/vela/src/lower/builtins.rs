@@ -115,6 +115,32 @@ fn text_call(p: Pos, name: &str, count: usize) -> Res<Option<TextCall>> {
     }
 }
 
+// The seed resolves dictionary reads independently of the expression walk.
+#[cfg(not(vela_bootstrap))]
+fn dictionary_read(name: &str, binding: &Binding) -> u8 {
+    match (binding, name) {
+        (Binding::WordMap(..), "hasKey") => b'w',
+        (Binding::WordMap(..), _) => b's',
+        (Binding::Dict(..), "hasKey") => b'h',
+        (Binding::Dict(..), "keyAt") => b'k',
+        (Binding::Dict(..), "valueAt") => b'v',
+        _ => b'd',
+    }
+}
+
+#[cfg(vela_bootstrap)]
+fn dictionary_read(name: &str, binding: &Binding) -> u8 {
+    extern "C" {
+        #[cfg_attr(target_os = "linux", link_name = "vx_user.vela_dictionary_read")]
+        fn vela_dictionary_read(source: *const u8, len: usize, reference: u64, storage: u64) -> u64;
+    }
+    let span = Tree::span(0, name.len());
+    let storage = expr_stage::access(binding).0;
+    // SAFETY: the name and its span are valid for this synchronous call.
+    let action = unsafe { vela_dictionary_read(name.as_ptr(), name.len(), span, storage) };
+    u8::try_from(action).expect("invalid dictionary read action")
+}
+
 impl Ctx<'_> {
     // The outer Option distinguishes unknown names from void functions.
     pub(super) fn builtin(
@@ -156,43 +182,22 @@ impl Ctx<'_> {
             };
             let pos = dictionary.pos();
             let binding = self.lookup(pos, id)?;
-            if let Binding::WordMap(ptr, _) = binding {
-                if name != "hasKey" {
-                    return err(
-                        pos,
-                        "type_mismatch",
-                        format!("{name} expects a string dictionary"),
-                    );
-                }
-                let key = self.value(k, Ty::U64)?;
-                return Ok(Some(Some((
-                    Ty::Bool,
-                    self.native("vx_word_has", vec![ptr, key]),
-                ))));
-            }
-            let Binding::Dict(ptr, _) = binding else {
-                return err(
-                    pos,
-                    "type_mismatch",
-                    format!("{name} expects a dictionary"),
-                );
+            let action = dictionary_read(name, &binding);
+            let ptr = match (action, binding) {
+                (b's', _) => return err(pos, "type_mismatch", format!("{name} expects a string dictionary")),
+                (b'd', _) => return err(pos, "type_mismatch", format!("{name} expects a dictionary")),
+                (b'w', Binding::WordMap(ptr, _)) | (b'h' | b'k' | b'v', Binding::Dict(ptr, _)) => ptr,
+                _ => unreachable!("invalid dictionary read action"),
             };
-            if matches!(name, "keyAt" | "valueAt") {
-                let i = self.value(k, Ty::U64)?;
-                // Both helpers perform the bounds check before touching storage.
-                if name == "valueAt" {
-                    return Ok(Some(Some((
-                        Ty::U64,
-                        self.native("vx_dict_value", vec![ptr, i]),
-                    ))));
-                }
-                return Ok(Some(Some(self.new_text("vx_dict_key", vec![ptr, i]))));
-            }
-            let key = self.value(k, Ty::Str)?;
-            return Ok(Some(Some((
-                Ty::Bool,
-                self.native("vx_dict_has", vec![ptr, key]),
-            ))));
+            let key = self.value(k, if action == b'h' { Ty::Str } else { Ty::U64 })?;
+            // Both positional helpers check bounds before touching storage.
+            return Ok(Some(Some(match action {
+                b'w' => (Ty::Bool, self.native("vx_word_has", vec![ptr, key])),
+                b'h' => (Ty::Bool, self.native("vx_dict_has", vec![ptr, key])),
+                b'k' => self.new_text("vx_dict_key", vec![ptr, key]),
+                b'v' => (Ty::U64, self.native("vx_dict_value", vec![ptr, key])),
+                _ => unreachable!(),
+            })));
         }
         let mut words = vec![];
         let (symbol, out) = if let Some(plan) = text_call(p, name, args.len())? {

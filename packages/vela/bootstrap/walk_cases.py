@@ -92,6 +92,14 @@ SCOPES = {
     "result member": ('r = word(1); print(r.ok && r.other == 1)', "unknown_field"),
     "dynamic key": ('d = dict(); a = stringVector(); push(mut a, "k" + arg(1)); d[a[0]] = 2; '
                     'p = Pair(0); print(d[a[p.n]] + word(d[a[id(0)]])?)', None),
+    "dictionary reads": ('d = dict(); d["a"] = 2; print(hasKey(d, keyAt(d, 0))); '
+                         'w = wordMap(); print(hasKey(w, valueAt(d, word(0)?)))', None),
+    "dictionary marker before name": ('print(keyAt(missing, mut other))', "arity"),
+    "dictionary before key": ('w = wordMap(); print(valueAt(w, missing))', "type_mismatch"),
+    "moved dictionary": ('d = dict(); owner = move d; print(hasKey(d, missing))', "use_after_move"),
+    "dictionary open key": ('w = wordMap(); v = vector(); push(mut v, 1); print(hasKey(w, pop(mut v)))', None),
+    "dictionary open key first": ('d = dict(); print(valueAt(d, pop(mut missing)) + later)', "unknown_name"),
+    "dictionary statement": ('d = dict(); keyAt(d, "bad")', "type_mismatch"),
     "conversion before bounds": ('a = [1]; print(a[u64(-1)] + missing)', "invalid_constant"),
     "conversion type first": ('print(i64("⚓") + id(1, 2))', "type_mismatch"),
     "arity before operand": ('print(floatBits(mut missing))', "arity"),

@@ -300,7 +300,9 @@ def measure(exe, path, expected):
             raise ValueError(f"{exe} failed timed output check, stderr {err.read()!r}")
     cpu_ns = round((usage.ru_utime + usage.ru_stime) * 1e9)
     if min(cpu_ns, wall_ns, usage.ru_maxrss) <= 0:
-        raise ValueError("invalid wait4 resource measurement")
+        raise ValueError(f"{exe} invalid wait4 resource measurement "
+                         f"(user={usage.ru_utime}, system={usage.ru_stime}, "
+                         f"wall_ns={wall_ns}, maxrss={usage.ru_maxrss})")
     # Linux reports KiB, Darwin reports bytes.
     peak = usage.ru_maxrss * (1024 if sys.platform == "linux" else 1)
     return {"cpu_ns": cpu_ns, "wall_ns": wall_ns, "peak_rss_bytes": peak}

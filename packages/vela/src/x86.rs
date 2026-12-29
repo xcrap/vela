@@ -161,10 +161,21 @@ impl Unit<'_> {
                 let key = crate::runtime::symbol(name);
                 line!(self,"r{r}=(W)&f{};",self.names[key.as_str()]);
             }
-            Indirect(ref dst,target,ref words) => {
+            Indirect(ref dst, target, ref words, scoped) => {
+                // In C the function pointer type must match the target,
+                // even when an extra SysV argument would be ignored.
                 let ty = result(dst.len());
-                let p = params(words.len());
-                self.call(dst,format!("(({ty}(*)({p})){})",val(target)),words);
+                let callee = |n| format!("(({ty}(*)({})){})", params(n), val(target));
+                if scoped {
+                    let (&env, plain) = words.split_last().expect("scoped call environment");
+                    line!(self, "if ({} == 0) {{", val(env));
+                    self.call(dst, callee(plain.len()), plain);
+                    line!(self, "}} else {{");
+                    self.call(dst, callee(words.len()), words);
+                    line!(self, "}}");
+                } else {
+                    self.call(dst, callee(words.len()), words);
+                }
             }
             Invoke(ref dst,ref name,ref words) => self.call(dst,format!("f{}",self.names[name.as_str()]),words),
             Call(dst,ref name,ref words) => self.call(dst.as_slice(),format!("f{}",self.names[name.as_str()]),words),

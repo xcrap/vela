@@ -234,7 +234,9 @@ pub enum Inst {
     // A record takes up to eight words. Internal Result<Record> returns
     // append an error string in a ninth word. This is independent of stack arguments.
     FunctionAddress(R, String),
-    Indirect(Vec<R>, Val, Vec<Val>),
+    // Scoped calls carry a trailing environment. Zero denotes a
+    // plain function or an empty closure with no hidden parameter.
+    Indirect(Vec<R>, Val, Vec<Val>, bool),
     Invoke(Vec<R>, String, Vec<Val>),
     Yield(Vec<Val>),
     Copy(R, Val),
@@ -292,8 +294,8 @@ impl Inst {
         match self {
             Arg(r, _) | Address(r, _) | Literal(r, _) => f(*r),
             FunctionAddress(r, _) => f(*r),
-            Invoke(dest, _, args) | Indirect(dest, _, args) => {
-                if let Indirect(_, target, _) = self {
+            Invoke(dest, _, args) | Indirect(dest, _, args, ..) => {
+                if let Indirect(_, target, _, ..) = self {
                     v(target, &mut f);
                 }
                 for &r in dest {

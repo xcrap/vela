@@ -81,7 +81,7 @@ fn main() {
         (Call(Some(1), "vx_fail".into(), vec![]), false),
         (Call(None, "other".into(), vec![]), false),
         (Invoke(vec![1], "other".into(), vec![]), false),
-        (Indirect(vec![1], Reg(0), vec![]), false),
+        (Indirect(vec![1], Reg(0), vec![], false), false),
         (Print(Reg(1), false), false),
     ] {
         let mut f = helper("step", 4);
