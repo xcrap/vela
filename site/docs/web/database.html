@@ -142,6 +142,100 @@ export VELA_DATABASE_URL='postgresql://dev@127.0.0.1:5432/notebook'
 ./vela web serve .build/model-book</code></pre></div>
 <p><a href="https://github.com/xcrap/vela-web/blob/main/starter/schema.vel">db:setup</a> requires an explicit server URL. It creates an empty <code>notes</code> table with a generated ID if absent. Repeating the command preserves rows and leaves existing schema unchanged. This command handles only the example&#39;s initial table. Use <code>db:migrate</code> for subsequent application schema changes. The separate <code>web migrate</code> command manages local SQLite migrations, including framework services such as sessions and jobs. <a href="auth.html#shared-authentication">Shared authentication</a> uses its own <code>VELA_AUTH_DATABASE_URL</code> and schema. Stop the server and run <code>unset VELA_DATABASE_URL</code> before restarting to return to the local notebook.</p>
 <p>For a remote PostgreSQL deployment, supply <code>sslmode=verify-full</code> and the trusted CA in the libpq configuration. With <code>VELA_ENV=production</code>, the adapter forces that mode for PostgreSQL TCP connections. The MySQL adapter requires verified TLS for remote hosts. Use a separate account with schema privileges when running migrations. Keep the web account limited to the data its handlers need.</p>
+<h2 id="database-futures" tabindex="-1"><a href="#database-futures">Database futures</a></h2>
+<p>Use <a href="https://github.com/xcrap/vela-web/blob/main/starter/db.vel">db.vel</a> when two queries can run independently. This controller helper starts a page and a count together. Either may finish first. The pair always returns the page on the left and the count on the right.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> db
+
+<span class="keyword">fn</span> <span class="call">summary</span>(database: string) -&gt; Result {
+    page = db.<span class="call">query</span>(database, <span class="string">&quot;SELECT id, title FROM notes ORDER BY id LIMIT 5&quot;</span>, <span class="string">&quot;[]&quot;</span>, <span class="number">1500</span>)?
+    total = db.<span class="call">query</span>(database, <span class="string">&quot;SELECT count(*) AS n FROM notes&quot;</span>, <span class="string">&quot;[]&quot;</span>, <span class="number">1500</span>)?
+    result = db.<span class="call">both</span>(page, total)?
+    <span class="keyword">return</span> <span class="call">success</span>(<span class="string">&quot;{\&quot;notes\&quot;:&quot;</span> + result.left + <span class="string">&quot;,\&quot;totals\&quot;:&quot;</span> + result.right + <span class="string">&quot;}&quot;</span>)
+}</code></pre></div>
+<p>Pass a SQLite file path, a PostgreSQL URL or a MySQL or MariaDB URL. Use a constant SQL statement and a JSON array with up to 128 text or null bindings. Bind PostgreSQL values as <code>$1</code>, <code>$2</code> and so on. SQLite and MySQL use <code>?</code>. Take the connection string from trusted configuration. Never use a request field as the connection string or statement.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> db
+<span class="keyword">import</span> json
+
+<span class="keyword">fn</span> <span class="call">renameNote</span>(database: string, id: string, title: string) -&gt; Result {
+    args = <span class="string">&quot;[&quot;</span> + json.<span class="call">quote</span>(title) + <span class="string">&quot;,&quot;</span> + json.<span class="call">quote</span>(id) + <span class="string">&quot;]&quot;</span>
+    write = db.<span class="call">execute</span>(database, <span class="string">&quot;UPDATE notes SET title=? WHERE id=?&quot;</span>, args, <span class="number">1500</span>)?
+    <span class="keyword">return</span> db.<span class="call">await</span>(write)
+}</code></pre></div>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Call</th>
+<th scope="col">Behavior</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>db.query</code> and <code>db.execute</code></td>
+<td>Start a statement. Await a JSON row array for a query or a decimal affected-row count for a write.</td>
+</tr>
+<tr>
+<td><code>db.next()?</code></td>
+<td>Wait for any task. The result is a ticket.</td>
+</tr>
+<tr>
+<td><code>db.step(0)?</code></td>
+<td>Poll once. A ticket with ID zero means nothing is ready. Pass a positive number of milliseconds for a bounded wait.</td>
+</tr>
+<tr>
+<td><code>db.await(task)?</code></td>
+<td>Advance outstanding connections until this task completes, then consume its result or error.</td>
+</tr>
+<tr>
+<td><code>db.both(a, b)?</code></td>
+<td>Wait for exactly two live tickets. A failed operation cancels the other one.</td>
+</tr>
+<tr>
+<td><code>db.map(database, sql, bindings, mut rows, parallel, milliseconds)?</code></td>
+<td>Run a read for each set of bindings. Append complete results in input order.</td>
+</tr>
+<tr>
+<td><code>db.pending()</code> and <code>db.live(task)</code></td>
+<td>Count outstanding tickets, including completed results, or check a single ticket.</td>
+</tr>
+<tr>
+<td><code>db.cancel(task)?</code></td>
+<td>Discard the result, stop local work and close the connection. A committed write may already have taken effect.</td>
+</tr>
+</tbody></table></div>
+<p>Each operation owns a separate session. Two reads can see different snapshots. Use a regular ORM transaction for changes that must commit together. Settle all futures before opening a transaction. The framework rejects futures inside a transaction.</p>
+<p>Use trusted read statements with <code>db.query</code> and <code>db.map</code>. SQLite checks the prepared statement. PostgreSQL, MySQL and MariaDB start read sessions with read-only transactions by default. Keep normal database permissions in place. Use <code>db.execute</code> for changes.</p>
+<p>Each request can hold eight tickets. Each statement accepts a deadline of 1–30,000 milliseconds. The request deadline still applies. Results are limited to 10,000 rows and 4 MiB. Consume or cancel every ticket. Outstanding work is discarded on exit, including when a worker handles another request. A timeout never triggers an automatic retry.</p>
+<p>PostgreSQL uses <a href="https://www.postgresql.org/docs/17/libpq-async.html">libpq asynchronous commands</a>. MySQL and MariaDB use Connector/C prepared statements with start and continue calls. Use a local socket or configure name resolution separately if DNS latency matters. SQLite runs a single statement in an isolated process and reports through a nonblocking socket. It requires a file database. The regular ORM continues to use its existing synchronous connections. <a href="https://github.com/xcrap/vela-web/blob/main/test_database_futures.py">Driver tests</a> exercise cancellation, deadlines, nulls, concurrent requests and recovery.</p>
+<h3 id="run-a-bounded-set-of-reads" tabindex="-1"><a href="#run-a-bounded-set-of-reads">Run a bounded set of reads</a></h3>
+<p>Use one statement for up to 64 sets of bindings. Each item in the input vector holds a JSON array. This SQLite example processes at most two queries at once under one 1.5 second deadline. It returns an array of three result sets in the order requested.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> db
+
+<span class="keyword">fn</span> <span class="call">notesById</span>(database: string) -&gt; Result {
+    keys = <span class="call">stringVector</span>()
+    <span class="call">push</span>(<span class="keyword">mut</span> keys, <span class="string">&quot;[\&quot;7\&quot;]&quot;</span>)
+    <span class="call">push</span>(<span class="keyword">mut</span> keys, <span class="string">&quot;[\&quot;1\&quot;]&quot;</span>)
+    <span class="call">push</span>(<span class="keyword">mut</span> keys, <span class="string">&quot;[\&quot;4\&quot;]&quot;</span>)
+    rows = <span class="call">stringVector</span>()
+    db.<span class="call">map</span>(database, <span class="string">&quot;SELECT title FROM notes WHERE id=?&quot;</span>, keys, <span class="keyword">mut</span> rows, <span class="number">2</span>, <span class="number">1500</span>)?
+    <span class="keyword">return</span> <span class="call">success</span>(<span class="string">&quot;[&quot;</span> + rows[<span class="number">0</span>] + <span class="string">&quot;,&quot;</span> + rows[<span class="number">1</span>] + <span class="string">&quot;,&quot;</span> + rows[<span class="number">2</span>] + <span class="string">&quot;]&quot;</span>)
+}</code></pre></div>
+<p>Settle pending tickets first. Choose a concurrency limit from 1 to 8. A failed submission, query error, timeout or combined result over 4 MiB cancels the remaining work and leaves the output vector unchanged. Use a single query with an <code>IN</code> clause when you only need one combined result.</p>
+<h3 id="use-the-vela-reactor" tabindex="-1"><a href="#use-the-vela-reactor">Use the Vela reactor</a></h3>
+<p>This optional integration needs a compiler and runtime with <code>VX_NET_WATCH_FD</code>, including the Vela 0.8 development revision <code>2642339</code>. Copy <a href="https://github.com/xcrap/vela-web/blob/main/reactor/dbReactor.vel">dbReactor.vel</a> alongside <code>db.vel</code> in the app. The Vela 0.7 starter uses the database API above without this module.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> db
+<span class="keyword">import</span> dbReactor
+<span class="keyword">import</span> net
+
+<span class="keyword">fn</span> <span class="call">loadNotes</span>(database: string) -&gt; Result {
+    q = net.<span class="call">reactor</span>()
+    task = db.<span class="call">query</span>(database, <span class="string">&quot;SELECT id, title FROM notes LIMIT 20&quot;</span>, <span class="string">&quot;[]&quot;</span>, <span class="number">1500</span>)?
+    <span class="keyword">while</span> !dbReactor.<span class="call">ready</span>(task) {
+        dbReactor.<span class="call">watch</span>(<span class="keyword">mut</span> q, task)?
+        net.<span class="call">step</span>(<span class="keyword">mut</span> q, net.<span class="call">now</span>() + <span class="number">2000</span>)?
+    }
+    <span class="keyword">return</span> db.<span class="call">await</span>(task)
+}</code></pre></div>
+<p>A watch registers a readiness-only duplicate of the driver socket for one event. The driver owns all I/O. It uses the ticket ID as the reactor key. Reserve keys at or above 2⁴⁸ for the database across all reactors in the request. After each event for that key, check readiness and register again if necessary. The connector may have changed sockets. The same reactor can also process timers or independent tasks.</p>
+<p>Use <code>dbReactor.cancel(mut q, task)?</code> with the <strong>original reactor</strong> before dropping an active watch. The runtime identifies a registration by its key within a reactor. It cannot verify that you passed the original reactor. Reusing the same key on a second reactor could cancel the wrong registration. With no other work to schedule, <code>dbReactor.await(task)?</code> runs the watch loop for you. These APIs use ordinary Vela functions. They do not require new language keywords.</p>
 <h2 id="migrations-and-seeds" tabindex="-1"><a href="#migrations-and-seeds">Migrations and seeds</a></h2>
 <p>These commands use <code>VELA_DATABASE_URL</code> when configured and otherwise target the app&#39;s <code>storage/app.sqlite3</code>. The <code>--storage DIRECTORY</code> option changes the location of that local file. Run them against a development database to try the scaffold&#39;s tags table and two sample rows.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web db:status .build/model-book
@@ -283,6 +377,10 @@ export VELA_DATABASE_URL='postgresql://dev@127.0.0.1:5432/notebook'
 <td>Match against a single column of an unordered, unpaged query on the same connection.</td>
 </tr>
 <tr>
+<td><code>whereExists(q, inner, on)</code>, <code>whereNotExists(q, inner, on)</code></td>
+<td>Keep each outer row once when <a href="#match-on-several-columns">the join condition</a> finds at least one match or no matches.</td>
+</tr>
+<tr>
 <td><code>search(q, key, text)</code></td>
 <td>Literal substring search with escaped LIKE wildcards.</td>
 </tr>
@@ -297,6 +395,10 @@ export VELA_DATABASE_URL='postgresql://dev@127.0.0.1:5432/notebook'
 <tr>
 <td><code>all(q)</code>, <code>select(q, &quot;id, title&quot;)</code></td>
 <td>JSON array of records, with all columns or a chosen subset.</td>
+</tr>
+<tr>
+<td><code>distinct(q, &quot;city, country&quot;)</code></td>
+<td>One row per distinct tuple. Order by a selected field. Selected fields break ties.</td>
 </tr>
 <tr>
 <td><code>first(q)</code>, <code>find(db, table, id)</code></td>
@@ -357,6 +459,55 @@ export VELA_DATABASE_URL='postgresql://dev@127.0.0.1:5432/notebook'
 }</code></pre></div>
 <p>Each group callback starts with a fresh query for the same model. Return at least one predicate. Switching model or database, ordering and pagination inside a group fail at execution. The caller&#39;s filters, order and page remain intact. Use <code>whereNot(q, winning)</code> to exclude winners. SQL comparisons against null remain unknown, including under negation. Include a separate <code>whereNull</code> branch to match them.</p>
 <p>To select teams that have a winning entry, pass <code>orm.scope(orm.table(db, &quot;entries&quot;), winning)</code> as the inner query to <code>orm.whereInQuery(teams, &quot;id&quot;, inner, &quot;team_id&quot;)</code>. This compiles to a single SQL statement with bound values. Groups and subqueries share a budget of eight levels, 64 conditions including group nodes and 128 bound values per statement. Apply authorization filters to each query in your application.</p>
+<h3 id="filter-json-and-dates" tabindex="-1"><a href="#filter-json-and-dates">Filter JSON and dates</a></h3>
+<p>Find profiles whose preferred languages include Portuguese and whose renewal falls in February.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> json
+<span class="keyword">import</span> orm
+
+<span class="keyword">fn</span> <span class="call">februaryRenewals</span>(db: string) -&gt; Result {
+    profiles = orm.<span class="call">table</span>(db, <span class="string">&quot;profiles&quot;</span>)
+    local = orm.<span class="call">whereJsonContains</span>(profiles, <span class="string">&quot;prefs&quot;</span>, <span class="string">&quot;config.languages&quot;</span>, json.<span class="call">quote</span>(<span class="string">&quot;pt&quot;</span>))
+    due = orm.<span class="call">whereDatePart</span>(local, <span class="string">&quot;renewal_at&quot;</span>, <span class="string">&quot;month&quot;</span>, <span class="string">&quot;=&quot;</span>, <span class="number">2</span>)
+    <span class="keyword">return</span> orm.<span class="call">pluck</span>(due, <span class="string">&quot;id&quot;</span>)
+}</code></pre></div>
+<p>Store valid JSON in a text or JSON column. Paths use simple identifier keys and zero-based array positions such as <code>config.languages[0]</code>. The empty path selects the document root. Each path accepts up to 16 components. Supply a JSON scalar for comparisons. For example, <code>&quot;3&quot;</code> compares a number and <code>json.quote(&quot;3&quot;)</code> compares a string.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Condition</th>
+<th scope="col">How it matches</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>whereJson(q, key, path, scalar)</code></td>
+<td>Compare a scalar at the selected path. Use <code>&quot;null&quot;</code> for JSON null.</td>
+</tr>
+<tr>
+<td><code>whereJsonHasKey(q, key, path)</code></td>
+<td>The path exists, including a key set to JSON null.</td>
+</tr>
+<tr>
+<td><code>whereJsonContains(q, key, path, scalar)</code></td>
+<td>Look for a scalar in a JSON array.</td>
+</tr>
+<tr>
+<td><code>whereJsonLength(q, key, path, op, size)</code></td>
+<td>Compare the length of an array. A scalar does not qualify as an array.</td>
+</tr>
+<tr>
+<td><code>whereDate(q, key, op, &quot;2024-02-29&quot;)</code></td>
+<td>Compare the calendar day.</td>
+</tr>
+<tr>
+<td><code>whereTime(q, key, op, &quot;12:00:00&quot;)</code></td>
+<td>Compare the clock time.</td>
+</tr>
+<tr>
+<td><code>whereDatePart(q, key, part, op, value)</code></td>
+<td>Compare a numeric <code>year</code>, <code>month</code>, <code>day</code>, <code>hour</code>, <code>minute</code> or <code>second</code>.</td>
+</tr>
+</tbody></table></div>
+<p>Use <code>=</code>, <code>&lt;&gt;</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code> or <code>&gt;=</code> for comparisons. Use valid whole-second timestamps in a consistent time zone across sessions. The database handles timestamp conversion and JSON numeric precision. A missing path and an SQL NULL column both fail a positive equality test.</p>
 <h3 id="group-and-filter-totals" tabindex="-1"><a href="#group-and-filter-totals">Group and filter totals</a></h3>
 <p>Use <code>groupBy</code> for one or more comma-separated columns. Each result contains those keys and an <code>aggregate</code> field. The following returns up to 25 teams with at least three scored entries, highest count first.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> orm
@@ -379,8 +530,34 @@ export VELA_DATABASE_URL='postgresql://dev@127.0.0.1:5432/notebook'
     <span class="keyword">return</span> orm.<span class="call">leftJoin</span>(teams, blue, <span class="string">&quot;id&quot;</span>, <span class="string">&quot;team_id&quot;</span>, <span class="string">&quot;id&quot;</span>, <span class="string">&quot;id AS entry_id, score&quot;</span>)
 }</code></pre></div>
 <p><code>join</code> has the same signature and returns matching pairs only. Both forms use an equality join on the specified keys. List columns for each input separately. Use <code>column AS name</code> to avoid duplicate output fields. The two tables&#39; IDs determine the default ordering and break ties.</p>
-<p><code>orm.union(first, second, &quot;id, kind&quot;)?</code> selects the named columns from each query and removes duplicate rows. Use <code>unionAll</code> to preserve duplicates. Supply the same column names with compatible types on both tables. Selected columns determine the default ordering.</p>
+<p><code>orm.union(first, second, &quot;id, kind&quot;)?</code> selects the named columns from each query and removes duplicate rows. Use <code>unionAll</code> to preserve duplicates. Use <code>intersect</code> to keep only tuples present in both inputs or <code>except</code> to keep only those absent from the second input. Both remove duplicates and treat two nulls in the same position as equal. Supply the same column names with compatible types on both tables. Selected columns determine the default ordering.</p>
 <p>Apply <code>orderBy</code> and <code>page</code> to the first query to order and page the combined result. Choose a selected output name for ordering. Both inputs must use the same database. All these grouped and combined queries accept up to 64 distinct output names and 128 bindings. Pages default to 100 rows and allow at most 1,000.</p>
+<h3 id="match-on-several-columns" tabindex="-1"><a href="#match-on-several-columns">Match on several columns</a></h3>
+<p>Keep the tenant boundary inside the match. The following anti-join returns stock items with no live price in the caller&#39;s tenant.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> orm
+
+<span class="keyword">fn</span> <span class="call">missingPrices</span>(db: string, tenant: string) -&gt; Result {
+    cards = orm.<span class="call">where</span>(orm.<span class="call">table</span>(db, <span class="string">&quot;stock_cards&quot;</span>), <span class="string">&quot;tenant&quot;</span>, tenant)
+    live = orm.<span class="call">where</span>(orm.<span class="call">table</span>(db, <span class="string">&quot;price_events&quot;</span>), <span class="string">&quot;state&quot;</span>, <span class="string">&quot;live&quot;</span>)
+    account = orm.<span class="call">on</span>(<span class="string">&quot;tenant&quot;</span>, <span class="string">&quot;=&quot;</span>, <span class="string">&quot;tenant&quot;</span>)
+    product = orm.<span class="call">on</span>(<span class="string">&quot;sku&quot;</span>, <span class="string">&quot;=&quot;</span>, <span class="string">&quot;sku&quot;</span>)
+    keys = orm.<span class="call">andOn</span>(account, product)
+    <span class="keyword">return</span> orm.<span class="call">pluck</span>(orm.<span class="call">whereNotExists</span>(cards, live, keys), <span class="string">&quot;id&quot;</span>)
+}</code></pre></div>
+<p><code>on(left, op, right)</code> compares a column from each input with a <code>whereCompare</code> operator. <code>onNullSafe(left, right)</code> also treats a pair of nulls as equal. <code>andOn(a, b)</code> and <code>orOn(a, b)</code> group conditions in the order you combine them. An expression accepts up to 32 comparisons and 16 nested groups. The driver validates every arm.</p>
+<p>To return pairs, call <code>orm.joinOn(cards, live, keys, &quot;id&quot;, &quot;id AS event_id, price&quot;)?</code>. Use <code>leftJoinOn</code>, <code>rightJoinOn</code> or <code>fullJoinOn</code> with the same arguments to keep unmatched rows from the left, right or both sides. A full join preserves duplicate projections. <code>crossJoin(cards, live, &quot;id&quot;, &quot;id AS event_id&quot;)</code> returns every pair. Use <code>whereExists</code> or <code>whereNotExists</code> instead of returning pairs when you only need one row per matching or missing card. Both return a query you can further filter, page or count.</p>
+<h3 id="update-from-another-table" tabindex="-1"><a href="#update-from-another-table">Update from another table</a></h3>
+<p>Use <code>updateFrom</code> to copy the lowest-ID match or <code>updateFromLatest</code> for the highest. All mapped columns come from the same matching source row. Unmatched targets stay unchanged.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> orm
+
+<span class="keyword">fn</span> <span class="call">applyPrices</span>(db: string, tenant: string) -&gt; Result {
+    cards = orm.<span class="call">where</span>(orm.<span class="call">table</span>(db, <span class="string">&quot;stock_cards&quot;</span>), <span class="string">&quot;tenant&quot;</span>, tenant)
+    live = orm.<span class="call">where</span>(orm.<span class="call">table</span>(db, <span class="string">&quot;price_events&quot;</span>), <span class="string">&quot;state&quot;</span>, <span class="string">&quot;live&quot;</span>)
+    keys = orm.<span class="call">andOn</span>(orm.<span class="call">on</span>(<span class="string">&quot;tenant&quot;</span>, <span class="string">&quot;=&quot;</span>, <span class="string">&quot;tenant&quot;</span>), orm.<span class="call">on</span>(<span class="string">&quot;sku&quot;</span>, <span class="string">&quot;=&quot;</span>, <span class="string">&quot;sku&quot;</span>))
+    <span class="keyword">return</span> orm.<span class="call">updateFromLatest</span>(cards, live, keys, <span class="string">&quot;price AS cost, title AS label&quot;</span>)
+}</code></pre></div>
+<p>For a per-target total, call <code>orm.updateFromSum(products, returns, link, &quot;stock&quot;, &quot;+&quot;, &quot;quantity&quot;)?</code>. Use <code>+</code> to add the sum, <code>-</code> to subtract it or <code>=</code> to replace the target value. A target with no non-null source amounts is left alone. Applying a delta twice changes the value twice. Track which batch you applied in the same transaction.</p>
+<p>These updates require distinct tables in one database, an explicit target filter, and no ordering or pagination on either query. Use model tables with a non-null primary key named <code>id</code>. The mapping cannot overwrite that ID. Each operation runs as one statement, returns the affected count and emits one event for an observed table if any rows matched. SQLite and the MySQL drivers bind source filters twice within the 128-value statement limit. See the <a href="https://github.com/xcrap/vela-web/blob/main/test_orm_joins.py">cross-driver cases</a> for nulls, rollback, event counts and rejected inputs.</p>
 <h3 id="find-or-write-one-record" tabindex="-1"><a href="#find-or-write-one-record">Find or write one record</a></h3>
 <p>Use a database <strong>unique constraint</strong> on the lookup column. Pass an object containing the other fields. Both helpers return the stored row with its generated ID and defaults.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> orm
@@ -895,9 +1072,23 @@ export VELA_TYPESENSE_ENDPOINT=https://search.example.com VELA_TYPESENSE_QUERY_B
 <p>To exercise Oracle MySQL separately on either platform, set <code>VELA_TEST_MYSQL_HOME</code> to a MySQL Community Server directory for the host containing <code>bin/mysqld</code> and <code>bin/mysql</code>. The client adapter still uses MariaDB Connector/C. The test creates a private data directory, disables MySQL TCP and X Protocol, then runs the model and notebook HTTP tests over a private Unix socket.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>VELA_TEST_MYSQL_HOME=/path/to/mysql \
   python3 packages/vela-web/test_orm.py -v Models.test_oracle_mysql</code></pre></div>
+<h2 id="rank-stored-embeddings" tabindex="-1"><a href="#rank-stored-embeddings">Rank stored embeddings</a></h2>
+<p>Store each embedding as a JSON array in a text column. Use the same model for documents and queries. Apply tenant and visibility filters before calling <a href="https://github.com/xcrap/vela-web/blob/main/starter/ormVector.vel"><code>ormVector.nearest</code></a>. If you already have the target vector, pass it directly and skip the provider call.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> ai
+<span class="keyword">import</span> orm
+<span class="keyword">import</span> ormVector
+
+<span class="keyword">fn</span> <span class="call">similar</span>(db: string, tenant: string, model: string, terms: string) -&gt; Result {
+    passages = orm.<span class="call">where</span>(orm.<span class="call">table</span>(db, <span class="string">&quot;passages&quot;</span>), <span class="string">&quot;tenant&quot;</span>, tenant)
+    scope = orm.<span class="call">where</span>(passages, <span class="string">&quot;embedding_model&quot;</span>, model)
+    target = ai.<span class="call">embedWith</span>(<span class="string">&quot;openai&quot;</span>, model, terms)?
+    <span class="keyword">return</span> ormVector.<span class="call">nearest</span>(scope, <span class="string">&quot;embedding&quot;</span>, target, <span class="string">&quot;id,title&quot;</span>, ormVector.<span class="call">Options</span>(<span class="number">5</span>, <span class="number">200</span>, <span class="number">0</span>.<span class="number">65</span>))
+}</code></pre></div>
+<p><code>Options</code> sets the result limit (1–100), candidate budget (limit through 999), and inclusive minimum cosine similarity (−1 to 1). One SQL query skips null embeddings and requests one extra row to detect overflow. Vela ranks the full filtered set by exact cosine similarity, breaking ties by ascending <code>id</code>. Each hit contains <code>score</code> and a <code>row</code> with only the requested fields. Exceeding the budget, preordering or paging the query, or encountering malformed, zero or mismatched vectors returns an error. Use nonzero finite vectors of 1–4096 numbers. See the <a href="https://github.com/xcrap/vela-web/blob/main/test_orm_vector.py">four-driver tests</a>.</p>
 
 <nav class="turn" aria-label="Adjacent guides"><a href="cors.html">← Cross-origin requests</a><a href="auth.html">Accounts and sessions →</a></nav></main>
 <aside><p>On this page</p><a href="#choose-a-connection">Choose a connection</a>
+<a href="#database-futures">Database futures</a>
 <a href="#migrations-and-seeds">Migrations and seeds</a>
 <a href="#read-and-write">Read and write</a>
 <a href="#transactions-and-workers">Transactions and workers</a>
@@ -906,6 +1097,7 @@ export VELA_TYPESENSE_ENDPOINT=https://search.example.com VELA_TYPESENSE_QUERY_B
 <a href="#model-events">Model events</a>
 <a href="#deterministic-factories">Deterministic factories</a>
 <a href="#driver-checks">Driver checks</a>
+<a href="#rank-stored-embeddings">Rank stored embeddings</a>
 <a class="source" href="https://github.com/xcrap/vela-web/blob/main/docs/database.md">View on GitHub ↗</a></aside>
 </div>
 </body></html>

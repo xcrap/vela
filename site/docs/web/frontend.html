@@ -226,7 +226,8 @@
 <li>In Hebrew, a range ending in <code>one</code> or <code>two</code> uses <code>other</code>.</li>
 </ul>
 <h3 id="plural-rules" tabindex="-1"><a href="#plural-rules">Plural rules</a></h3>
-<p><code>i18n.category(locale, count)</code> follows the CLDR rules for whole numbers. Use lowercase language codes. Fractional counts require separate rules.</p>
+<p><code>i18n.category(locale, count)</code> follows the CLDR rules for whole numbers. Language and region compare without ASCII case, and a script may sit between them, so <code>PT-br</code> and <code>pt-Latn-BR</code> both follow Brazilian Portuguese. Fractional counts require separate rules.</p>
+<p><code>i18n.pluralForms(locale)</code> returns the categories whole numbers reach as a JSON array in CLDR order, such as <code>[&quot;one&quot;,&quot;few&quot;,&quot;many&quot;]</code> for <code>ru</code>. <code>i18n.missingForms(locale, key)?</code> lists the reached categories without a <code>key.&lt;form&gt;</code> entry in the locale&#39;s catalog or its parents, which would fall back to <code>other</code>. Run it for each supported locale to check a catalog. It never reads the fallback language.</p>
 <div class="table" tabindex="0"><table>
 <thead>
 <tr>
@@ -292,7 +293,29 @@
 </tr>
 </tbody></table></div>
 <p>Other languages use <code>one</code> for 1 and <code>other</code> for every other count. Plain <code>pt</code> follows European Portuguese, where 0 is <code>other</code>.</p>
-<p>Run <code>python3 -B -m unittest test_template test_view_filters test_views test_locales</code> in <code>packages/vela-web</code> to check the compiled renderer and catalogs. <a href="https://github.com/xcrap/vela-web/blob/main/test_locales.py">Locale tests</a> compare each category with CLDR&#39;s published integer samples.</p>
+<h3 id="contexts" tabindex="-1"><a href="#contexts">Contexts</a></h3>
+<p>The same word can need different translations. Write <code>key@context</code> beside the plain key.</p>
+<div class="snippet"><div class="caption"><span>JSON</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="JSON example"><code>{
+  &quot;save&quot;: &quot;Save&quot;,
+  &quot;save@menu&quot;: &quot;Save…&quot;,
+  &quot;files@inbox.other&quot;: &quot;{{count}} messages&quot;
+}</code></pre></div>
+<p><code>i18n.translateIn(locale, &quot;menu&quot;, &quot;save&quot;)?</code> and <code>translateInWithFallback(locale, context, key, &quot;pt&quot;)?</code> read <code>save@menu</code>, then <code>save</code>, in each catalog before its parent, so a regional or language catalog with only the plain key still wins over a contextual entry in the fallback language. <code>formatIn</code> and <code>formatHtmlIn</code> add named substitution, <code>pluralIn</code> and <code>pluralTextIn</code> plurals, and <code>pluralRangeIn(locale, context, key, low, high, data, html)?</code> ranges as <code>key@context.range.&lt;category&gt;</code>. A plural tries the contextual exact count and category, then the plain ones, and only then the contextual and plain <code>other</code>. A context holds up to 64 letters, digits, <code>-</code> and <code>_</code>. An empty context means none. Plain lookups never read contextual entries.</p>
+<h3 id="numbers" tabindex="-1"><a href="#numbers">Numbers</a></h3>
+<p><code>i18n.formatNumber(locale, value)</code> groups a whole number with the CLDR separator: <code>1,234,567</code> in <code>en</code>, <code>1.234.567</code> in <code>de</code>, <code>pt</code> and <code>pt-BR</code>, <code>1’234’567</code> in <code>de-CH</code>, a narrow no-break space in <code>fr</code> and a no-break space in <code>ru</code>, <code>sv</code>, <code>pl</code> or <code>pt-PT</code>. <code>hi</code> and <code>en-IN</code> group as <code>12,34,567</code>. <code>es</code>, <code>pl</code> and <code>pt-PT</code> group only from five digits, and <code>es-MX</code>, <code>es-US</code> and <code>es-419</code> use the English marks. <code>i18n.formatDecimal(locale, value, places)?</code> treats <code>value</code> as fixed point, so <code>123456</code> with 2 places is <code>1.234,56</code> in <code>de</code>. It never rounds and accepts up to 19 places. Only Latin digits are written, and unlisted languages use the English marks. The counts given to plural messages stay unformatted, so pass a formatted copy under another field name to display one.</p>
+<p>Run <code>python3 -B -m unittest test_template test_view_filters test_views test_locales test_locale_rules</code> in <code>packages/vela-web</code> to check the compiled renderer and catalogs. <a href="https://github.com/xcrap/vela-web/blob/main/test_locales.py">Locale tests</a> compare each category with CLDR&#39;s published integer samples. <a href="https://github.com/xcrap/vela-web/blob/main/test_locale_rules.py">Locale rule tests</a> cover plural forms, contexts and number formatting.</p>
+<h2 id="live-props" tabindex="-1"><a href="#live-props">Live props</a></h2>
+<p>Subscribe a top-level prop to a same-origin WebSocket path in the page handler. The route at that path must authorize the user before joining a channel.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>inertia.<span class="call">live</span>(<span class="string">&quot;stats&quot;</span>, <span class="string">&quot;/ws/board&quot;</span>)?
+inertia.<span class="call">liveThrottle</span>(<span class="string">&quot;stats&quot;</span>, <span class="number">500</span>)?</code></pre></div>
+<p>Run <code>inertia.liveReload(&quot;board&quot;, &quot;stats&quot;)?</code> after a change to request a partial reload. For a small value that every authorized subscriber can see, use <code>inertia.liveUpdate(&quot;board&quot;, &quot;stats&quot;, document)?</code>. The document must be JSON.</p>
+<p>New React, Vue and Svelte starters include <a href="https://github.com/xcrap/vela-web/blob/main/frontend/live-props.mjs">live-props.mjs</a> in <code>resources</code>. Initialize it once in the browser entry point with the router from the matching Inertia adapter.</p>
+<div class="snippet"><div class="caption"><span>JS</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="JS example"><code>import { router } from &quot;@inertiajs/vue3&quot;
+import { startLiveProps } from &quot;./live-props.mjs&quot;
+
+const live = startLiveProps({ router })
+if (import.meta.hot) import.meta.hot.dispose(() =&gt; live.dispose())</code></pre></div>
+<p>The client opens one socket per declared path. It follows page navigation, ignores updates for undeclared props and merges updates during the throttle window. Call <code>live.dispose()</code> when unmounting the application.</p>
 <h2 id="reproduce-the-browser-checks" tabindex="-1"><a href="#reproduce-the-browser-checks">Reproduce the browser checks</a></h2>
 <p><a href="https://github.com/xcrap/vela-web/blob/main/test_adapters.py">Adapter tests</a> cover document escaping, partial reloads, stale versions and restricted assets. <a href="https://github.com/xcrap/vela-web/blob/main/test_forms.py">Form and prop tests</a> cover deferred groups, resets and flash metadata. To include <a href="https://github.com/xcrap/vela-web/blob/main/test_browser.py">browser checks</a>, prepare three disposable Vite projects and local test dependencies. From the repository root, for a new scratch directory, run</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>export VELA_TEST_CLIENTS=&quot;$PWD/.build/web-clients&quot;
@@ -312,6 +335,7 @@ python3 -B -m unittest discover -s packages/vela-web -p test_browser.py</code></
 <a href="#inertia-props">Inertia props</a>
 <a href="#head-metadata">Head metadata</a>
 <a href="#translation-catalogs">Translation catalogs</a>
+<a href="#live-props">Live props</a>
 <a href="#reproduce-the-browser-checks">Reproduce the browser checks</a>
 <a class="source" href="https://github.com/xcrap/vela-web/blob/main/docs/frontend.md">View on GitHub ↗</a></aside>
 </div>
