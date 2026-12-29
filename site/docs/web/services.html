@@ -102,6 +102,47 @@
 </nav>
 <main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.7.0</p><h1>Jobs, workflows, messages and clients</h1>
 <p><a href="https://github.com/xcrap/vela-web/blob/main/starter/services.vel">services.vel</a> exposes the application&#39;s queue, outbox, inbox and cache. Use <code>?</code> in a function returning <code>Result</code> or inspect <code>.ok</code> in a controller. The migration command also prepares the framework&#39;s <code>_vx_</code> tables. These live in <code>storage/app.sqlite3</code> even if an application model uses a different database. Use persistent local storage on each host. Multiple processes on that host may share it. The default worker uses SQLite. For workers on different hosts, configure <a href="#workers-on-different-hosts">Redis</a> or <a href="#amazon-sqs">Amazon SQS</a>.</p>
+<h2 id="verify-local-providers" tabindex="-1"><a href="#verify-local-providers">Verify local providers</a></h2>
+<p>Use <code>./vela web providers:verify</code> from a Vela source checkout to run compiled Vela programs against local services. Each check creates a fresh workspace, test credentials, private TLS trust and synthetic records. Mail stays in Mailpit. The storage and queue checks use compatible servers on loopback. No hosted account is needed.</p>
+<p>Install the tools in the linked guides and export their absolute paths. The command runs all five checks by default. To run a subset, pass the names in the order you want.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web providers:verify search mail
+./vela web providers:verify</code></pre></div>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th scope="col">Name</th>
+<th scope="col">Local service and setup</th>
+<th scope="col">What the check exercises</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>ai</code></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/integrations/ai.md">llama.cpp and local models</a></td>
+<td>Text generation, streaming, structured output, embeddings and SQLite retrieval</td>
+</tr>
+<tr>
+<td><code>search</code></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/integrations/search.md">Meilisearch</a></td>
+<td>Scoped indexing and search keys, async tasks, pagination, updates and deletion</td>
+</tr>
+<tr>
+<td><code>storage</code></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/integrations/storage.md">RustFS</a></td>
+<td>Signed S3 requests, multipart transfer, range reads and object operations</td>
+</tr>
+<tr>
+<td><code>mail</code></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/integrations/mail.md">Mailpit</a></td>
+<td>Authenticated SMTP over TLS, MIME, attachments, retries and delivery records</td>
+</tr>
+<tr>
+<td><code>sqs</code></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/integrations/sqs.md">ElasticMQ, Java, Caddy and boto3</a></td>
+<td>SDK interoperability, redelivery, FIFO deduplication and dead-letter handling</td>
+</tr>
+</tbody></table></div>
+<p>The command prints one JSON object. Each provider has a <code>status</code> and either a check count or a setup or execution error. A missing prerequisite or failed check produces a nonzero exit code. Use the individual scripts for a detailed report. Run this command separately from the standard test suite. It is available in the source checkout only.</p>
+<p>The local suite checks real processes and protocol behavior. Hosted IAM policies, quotas, DNS, sending domains and delivery to outside recipients need verification in the deployment environment.</p>
 <h2 id="start-a-worker" tabindex="-1"><a href="#start-a-worker">Start a worker</a></h2>
 <p>Run these commands from the repository root with a fresh directory.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>app=.build/job-demo
@@ -451,13 +492,60 @@ visits = coordination.<span class="call">increment</span>(database, <span class=
 </tr>
 <tr>
 <td><code>slack</code></td>
-<td><code>VELA_SLACK_WEBHOOK</code> is the full HTTPS incoming webhook URL. Keep the entire URL secret. Messages are sent as text.</td>
+<td>Choose an incoming webhook or a bot with one configured channel. Keep the webhook URL and bot token secret.</td>
 </tr>
 <tr>
 <td><code>sms</code></td>
 <td>Set <code>VELA_SMS_URL</code> to a full HTTPS endpoint, <code>VELA_SMS_FROM</code> and <code>VELA_SMS_TOKEN</code>. Default requests use a bearer token and JSON fields <code>from</code>, <code>to</code>, <code>body</code>. Setting <code>VELA_SMS_ACCOUNT</code> selects Basic authentication and form fields <code>From</code>, <code>To</code>, <code>Body</code> for a Twilio-compatible Messages endpoint. Use international numbers with a leading plus. Set <code>VELA_SMS_PROVIDER=telnyx</code> to use Telnyx instead, described below.</td>
 </tr>
 </tbody></table></div>
+<h3 id="slack-notifications" tabindex="-1"><a href="#slack-notifications">Slack notifications</a></h3>
+<p>Use <code>services.slack(database, &quot;Payment received&quot;)?</code> for a single text message.
+For <a href="https://docs.slack.dev/reference/block-kit/blocks/">Block Kit</a>, import
+<code>slack</code> and give the message a useful fallback for notifications and assistive
+readers.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> slack
+
+<span class="keyword">fn</span> <span class="call">payment</span>(database: string, operation: string) -&gt; Result {
+    m = slack.<span class="call">message</span>(<span class="string">&quot;Invoice 42 paid, total €30&quot;</span>)
+    m = slack.<span class="call">header</span>(m, <span class="string">&quot;Payment received&quot;</span>)
+    m = slack.<span class="call">section</span>(m, <span class="string">&quot;The receipt is available.&quot;</span>)
+    items = <span class="call">stringVector</span>()
+    <span class="call">push</span>(<span class="keyword">mut</span> items, <span class="string">&quot;Invoice 42&quot;</span>)
+    <span class="call">push</span>(<span class="keyword">mut</span> items, <span class="string">&quot;Total €30&quot;</span>)
+    m = slack.<span class="call">fields</span>(m, items)
+    m = slack.<span class="call">divider</span>(m)
+    m = slack.<span class="call">context</span>(m, <span class="string">&quot;Billing&quot;</span>)
+    <span class="keyword">return</span> slack.<span class="call">queueOnce</span>(database, m, operation)
+}</code></pre></div>
+<p>Use a stable operation key such as <code>billing:42:paid</code> for retries. The first
+outbox row with that key wins while it exists. Use <code>slack.queue(database, m)?</code>
+for a new message each time. The <code>notification</code> fake records the envelope under
+<code>slack</code> without writing it. The worker validates the versioned <code>slack.v1</code>
+envelope again before sending. Existing <code>slack</code> rows remain plain text, even
+when they contain JSON.</p>
+<p>Vela checks UTF-8 bytes. Allow up to 4,000 for the fallback, 150 per header,
+3,000 per section or context and 2,000 per field, with 1–10 fields per group.
+Each message allows up to 50 blocks and a 256 KiB encoded envelope. The builders
+use plain text. Link and media previews are disabled.</p>
+<p>Configure one transport in the worker environment. The default
+<code>VELA_SLACK_PROVIDER=webhook</code> reads <code>VELA_SLACK_WEBHOOK</code>, an HTTPS incoming
+webhook for the intended destination. To use
+<a href="https://docs.slack.dev/reference/methods/chat.postMessage/">chat.postMessage</a>,
+set <code>VELA_SLACK_PROVIDER=bot</code>, supply <code>VELA_SLACK_BOT_TOKEN</code> through the worker&#39;s
+secret store and set <code>VELA_SLACK_CHANNEL</code> to an accessible conversation ID
+starting with C, G or D. Grant the bot <code>chat:write</code> and invite it to the channel.
+The bot uses <code>https://slack.com/api/chat.postMessage</code> unless the operator
+sets <code>VELA_SLACK_BOT_URL</code> to a trusted HTTPS endpoint. <code>VELA_NOTIFY_CA</code> selects
+a certificate authority file for either mode. A queued message cannot override
+the destination or token.</p>
+<p>Run <code>./vela web mail:work APP --channel slack</code> when ready to deliver. Webhooks
+accept a successful HTTP status. Bot delivery also requires an affirmative
+response with the configured channel and a message timestamp. Rate limits and
+connection setup failures use the outbox&#39;s bounded retry policy. Reconcile
+ambiguous responses with Slack before using <code>mail:retry --confirmed</code>.
+The operation key deduplicates local writes. Slack may receive a duplicate if
+you retry a message it already accepted.</p>
 <h3 id="telnyx-sms" tabindex="-1"><a href="#telnyx-sms">Telnyx SMS</a></h3>
 <p>With <code>VELA_SMS_PROVIDER=telnyx</code> the SMS worker posts JSON fields <code>from</code>, <code>to</code> and <code>text</code> to <code>https://api.telnyx.com/v2/messages</code>, or to <code>VELA_TELNYX_URL</code>. Set <code>VELA_TELNYX_API_KEY</code> in the worker environment only and <code>VELA_SMS_FROM</code> to the sending number in international form. Optional <code>VELA_TELNYX_PROFILE</code> adds a messaging profile ID. Configuration is checked before any item is claimed, and a recipient that is not an international number or equals the sender fails without a request. Only a 2xx reply carrying a Telnyx message ID marks an item <code>sent</code>. A 429 retries. Other 4xx replies fail, except 408 and 409. A 5xx reply, a 2xx reply without an ID or a lost connection after submission leaves the item <code>uncertain</code>, because a resubmission could deliver a second message. The key never appears in the outbox, the worker output or an error.</p>
 <p>TLS uses system trust or the <code>VELA_SMTP_CA</code>, <code>VELA_NOTIFY_CA</code>, <code>VELA_TELNYX_CA</code>, <code>VELA_RESEND_CA</code> and <code>VELA_POSTMARK_CA</code> PEM files. The HTTPS workers refuse redirects. An accepted submission confirms relay acceptance only. A timeout after submission or a crashed worker can leave an <code>uncertain</code> item. Reconcile with the provider before running <code>mail:retry APP ID --confirmed</code>. A confirmed rejection may retry automatically up to three attempts. Inspect <code>mail:list APP</code>, requeue a failed item with <code>mail:retry APP ID</code>, or submit a specific pending or failed email with <code>mail:send APP ID</code>.</p>
@@ -474,7 +562,7 @@ visits = coordination.<span class="call">increment</span>(database, <span class=
 person = notifications.<span class="call">Recipient</span>(user, email, phone)
 notifications.<span class="call">send</span>(database, person, notice)?</code></pre></div>
 <p>Vela validates every recipient and writes the inbox and outbox rows in one SQLite transaction. If a write fails, all new rows roll back. Each external delivery happens separately. The inbox accepts 16 KiB, email 1 MiB, SMS 1,600 bytes and Slack 4,000 bytes. Use plain ASCII email addresses.</p>
-<p>Use an event key such as <code>invoice-42-paid</code> for every retry. The first stored row for a key, recipient ID and channel wins while it exists. Slack uses one webhook per event key. If tenants share a database, include the tenant in both the event key and recipient ID. Test fakes record attempts outside the transaction. <a href="https://github.com/xcrap/vela-web/blob/main/test_notifications.py">Notification tests</a> cover concurrent retries, rollback and mixed fake and real channels.</p>
+<p>Use an event key such as <code>invoice-42-paid</code> for every retry. The first stored row for a key, recipient ID and channel wins while it exists. Slack sends one notice per event key to the configured destination. If tenants share a database, include the tenant in both the event key and recipient ID. Test fakes record attempts outside the transaction. <a href="https://github.com/xcrap/vela-web/blob/main/test_notifications.py">Notification tests</a> cover concurrent retries, rollback and mixed fake and real channels.</p>
 <h3 id="full-mail-messages" tabindex="-1"><a href="#full-mail-messages">Full mail messages</a></h3>
 <p>Use <a href="https://github.com/xcrap/vela-web/blob/main/starter/mail.vel">mail.vel</a> when a message needs HTML, several recipients, reply-to addresses or attachments. It provides <code>to</code>, <code>cc</code>, <code>bcc</code>, <code>replyTo</code>, <code>plain</code>, <code>html</code> and <code>attach</code>. Each builder keeps the first problem, and <code>mail.queue(database, message)</code> returns it as the error. Inside a job, use <code>mail.queueOnce(database, message, services.jobId() + &quot;:invoice&quot;)</code>.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>message = mail.<span class="call">message</span>(email, <span class="string">&quot;Invoice 42&quot;</span>)
@@ -513,10 +601,10 @@ mail.<span class="call">queue</span>(database, message)?</code></pre></div>
 </tr>
 </tbody></table></div>
 <p>The message enters the same durable outbox as <code>services.mail</code>, with the same states, retries, reconciliation and failover. The row is stored with channel <code>mail.v1</code>, and its body holds a versioned JSON envelope. <code>mail:work --channel mail</code> and <code>mail:send</code> deliver both kinds of row. Text in an ordinary <code>services.mail</code> body is always sent as plain text and never read as an envelope. The worker validates every envelope again before it contacts any provider. A malformed row becomes <code>failed</code> without a connection. Under <code>VELA_ENV=testing</code> a faked <code>mail</code> service records the envelope in memory. The fake accepts up to 262,144 UTF-16 code units per call. Test larger messages through the local outbox.</p>
-<p><strong>Bcc recipients never appear in a message header.</strong> SMTP submits them only as envelope recipients. Resend and Postmark receive them in their dedicated Bcc fields. <code>mail:list</code> shows the first To address only. In development, <code>mail:show</code> prints the entire envelope, including Bcc and attachments. Delivered envelopes stay in the outbox like plain bodies, so remove old rows according to your retention policy.</p>
+<p><strong>Bcc recipients never appear in a message header.</strong> SMTP submits them only as envelope recipients. Resend, Postmark and SES receive them in their dedicated Bcc fields. <code>mail:list</code> shows the first To address only. In development, <code>mail:show</code> prints the entire envelope, including Bcc and attachments. Delivered envelopes stay in the outbox like plain bodies, so remove old rows according to your retention policy.</p>
 <p>An SMTP relay can refuse some recipients and accept the others. The message is then <code>sent</code>, and the log records how many recipients were refused, without naming them. It is never resubmitted. If every recipient is refused, the item is retried only when all of the refusals were temporary 4xx replies.</p>
 <h3 id="transactional-mail-providers" tabindex="-1"><a href="#transactional-mail-providers">Transactional mail providers</a></h3>
-<p>The mail worker can submit plain-text and <a href="#full-mail-messages">full messages</a> through <a href="https://resend.com/docs/api-reference/emails/send-email">Resend</a> or <a href="https://postmarkapp.com/developer/api/email-api">Postmark</a>. Set <code>VELA_MAIL_PROVIDERS</code> to an ordered, comma-separated list of distinct names. Leaving it unset keeps the SMTP-only default. <code>VELA_MAIL_FROM</code> must be a sender verified with each provider. Inject credentials from a secret manager.</p>
+<p>The mail worker can submit plain-text and <a href="#full-mail-messages">full messages</a> through <a href="https://resend.com/docs/api-reference/emails/send-email">Resend</a>, <a href="https://postmarkapp.com/developer/api/email-api">Postmark</a> or <a href="https://docs.aws.amazon.com/ses/latest/APIReference-V2/API_SendEmail.html">Amazon SES</a>. Set <code>VELA_MAIL_PROVIDERS</code> to an ordered, comma-separated list of distinct names. Leaving it unset keeps the SMTP-only default. <code>VELA_MAIL_FROM</code> must be a sender verified with each provider. Inject credentials from a secret manager.</p>
 <div class="table" tabindex="0"><table>
 <thead>
 <tr>
@@ -540,11 +628,16 @@ mail.<span class="call">queue</span>(database, message)?</code></pre></div>
 <td><code>POST</code> with <code>X-Postmark-Server-Token</code>, open and link tracking disabled and metadata <code>vela_outbox</code> set to the outbox ID. Full messages add <code>Cc</code>, <code>Bcc</code>, <code>ReplyTo</code>, <code>HtmlBody</code> and <code>Attachments</code>.</td>
 <td><code>VELA_POSTMARK_TOKEN</code>, optional <code>VELA_POSTMARK_URL</code> (<code>https://api.postmarkapp.com/email</code>), <code>VELA_POSTMARK_STREAM</code> (<code>outbound</code>), <code>VELA_POSTMARK_CA</code></td>
 </tr>
+<tr>
+<td><code>ses</code></td>
+<td><a href="https://docs.aws.amazon.com/ses/latest/APIReference-V2/API_SendEmail.html">SES v2 SendEmail</a> with AWS Signature Version 4, UTF-8 plain or HTML content, attachments and an outbox ID tag named <code>vela_outbox</code></td>
+<td><code>VELA_SES_REGION</code>, <code>VELA_SES_ACCESS_KEY</code>, <code>VELA_SES_SECRET_KEY</code>, optional <code>VELA_SES_SESSION_TOKEN</code> and <code>VELA_SES_CONFIGURATION_SET</code></td>
+</tr>
 </tbody></table></div>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>export VELA_MAIL_FROM=app@example.test VELA_MAIL_PROVIDERS=resend,postmark
 ./vela web mail:work &quot;$bundle&quot; --storage &quot;$storage&quot; --channel mail --watch</code></pre></div>
 <p>The worker checks every listed provider&#39;s configuration before it claims a message. Credentials must be printable ASCII without spaces. Endpoints must be HTTPS without embedded credentials or a fragment. Error messages name the variable, never its value.</p>
-<p><strong>Failover happens only before submission.</strong> The worker tries providers in order for every attempt. It moves to the next one only when a DNS, TCP or TLS connection fails, or when an SMTP connection drops before the message is submitted. Once a request has been sent, its outcome is final for that attempt:</p>
+<p><strong>Failover happens only before submission.</strong> The worker tries compatible providers in order for every attempt. Resend templates require the Resend transport. It moves to the next one only when a DNS, TCP or TLS connection fails, or when an SMTP connection drops before the message is submitted. Once a request has been sent, its outcome is final for that attempt:</p>
 <div class="table" tabindex="0"><table>
 <thead>
 <tr>
@@ -553,7 +646,7 @@ mail.<span class="call">queue</span>(database, message)?</code></pre></div>
 </tr>
 </thead>
 <tbody><tr>
-<td>2xx with the provider&#39;s message ID (Resend <code>id</code>, Postmark <code>MessageID</code> with <code>ErrorCode</code> 0)</td>
+<td>2xx with Resend <code>id</code> or Postmark <code>MessageID</code> and <code>ErrorCode</code> 0, or HTTP 200 with SES <code>MessageId</code></td>
 <td><code>sent</code>. The log names the provider.</td>
 </tr>
 <tr>
@@ -569,7 +662,17 @@ mail.<span class="call">queue</span>(database, message)?</code></pre></div>
 <td><code>uncertain</code></td>
 </tr>
 </tbody></table></div>
-<p>Resend reuses the stable outbox envelope as its idempotency key and returns its first reply to a repeated key for 24 hours. Postmark has no idempotency key. Reconcile an <code>uncertain</code> item through the provider&#39;s activity log, using the outbox ID tag or metadata, before running <code>mail:retry APP ID --confirmed</code>. Providers keep message content under their own retention policies. Private verification and recovery codes leave the host once submitted, just as with SMTP.</p>
+<p>Resend reuses the stable outbox envelope as its idempotency key and returns its first reply to a repeated key for 24 hours. Postmark and SES have no idempotency key. Reconcile an <code>uncertain</code> item through the provider&#39;s activity log, using the outbox ID tag or metadata, before running <code>mail:retry APP ID --confirmed</code>. Providers keep message content under their own retention policies. Private verification and recovery codes leave the host once submitted, just as with SMTP.</p>
+<p>For SES, grant <code>ses:SendEmail</code> for the verified sender in the selected region. The worker signs requests to <code>https://email.&lt;region&gt;.amazonaws.com/v2/email/outbound-emails</code> with the explicit SES credentials. Supply the session token with temporary credentials and restart the worker with fresh credentials before expiry. The worker does not discover instance roles or refresh credentials. It accepts SES delivery only on HTTP 200 with a valid <code>MessageId</code>. SES has no idempotency key. Reconcile uncertain submissions before retrying. Tests can use <code>VELA_SES_URL=https://127.0.0.1:PORT/v2/email/outbound-emails</code> and an optional <code>VELA_SES_CA</code> only with <code>VELA_ENV=testing</code>.</p>
+<h3 id="published-resend-templates" tabindex="-1"><a href="#published-resend-templates">Published Resend templates</a></h3>
+<p>Include <code>resend</code> in <code>VELA_MAIL_PROVIDERS</code>. Pass a published <a href="https://resend.com/docs/api-reference/emails/send-email">Resend template</a> ID or alias and a JSON object of variables. Use <code>{}</code> when the template needs no variables. Set a subject and leave both bodies empty. The sender and subject override template defaults.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> mail
+
+<span class="keyword">fn</span> <span class="call">receipt</span>(database: string) -&gt; Result {
+    m = mail.<span class="call">message</span>(<span class="string">&quot;ana@example.test&quot;</span>, <span class="string">&quot;Invoice paid&quot;</span>)
+    <span class="keyword">return</span> mail.<span class="call">queueTemplateOnce</span>(database, m, <span class="string">&quot;receipt&quot;</span>, <span class="string">&quot;{\&quot;NAME\&quot;:\&quot;Ana\&quot;,\&quot;TOTAL\&quot;:17.5}&quot;</span>, <span class="string">&quot;receipt-42&quot;</span>)
+}</code></pre></div>
+<p>Use <code>mail.queueTemplate(database, m, id, variables)</code> for a new outbox row on each call. The <code>Once</code> form deduplicates by operation. Vela allows up to 128 distinct variable names of 1–50 ASCII letters, digits or underscores and rejects <code>FIRST_NAME</code>, <code>LAST_NAME</code>, <code>EMAIL</code> and <code>UNSUBSCRIBE_URL</code>. Values may be strings of up to 2,000 characters or decimal numbers between −9,007,199,254,740,991 and 9,007,199,254,740,991 without exponent notation. Template IDs use up to 128 ASCII letters, digits, underscores or hyphens. The outbox retains variables and attachments. Only Resend receives template rows. Without a configured Resend transport the worker marks the row failed. Connection failures retry through Resend without sending an empty body through a fallback provider.</p>
 <h2 id="outgoing-https-and-ai" tabindex="-1"><a href="#outgoing-https-and-ai">Outgoing HTTPS and AI</a></h2>
 <p>The <a href="https://github.com/xcrap/vela-web/blob/main/starter/httpClient.vel">HTTP client</a> uses an operator-configured HTTPS origin in <code>VELA_HTTP_BASE</code>, optionally including a path prefix. Set <code>VELA_HTTP_TOKEN</code> to add bearer authentication. Pass paths starting with one slash. The transport uses NSURLSession on macOS and libcurl on Linux. Both verify TLS, refuse redirects and keep cookies isolated. <code>VELA_HTTP_CA</code> can select one private PEM root. Never pass an untrusted path to a privileged API.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>response = httpClient.<span class="call">get</span>(<span class="string">&quot;/reports/42&quot;</span>)?
@@ -777,6 +880,19 @@ words = media.<span class="call">transcribe</span>(<span class="string">&quot;gp
 <li><strong>Transcription.</strong> <code>format</code> is one of <code>flac</code>, <code>m4a</code>, <code>mp3</code>, <code>mp4</code>, <code>mpeg</code>, <code>mpga</code>, <code>ogg</code>, <code>wav</code> or <code>webm</code>. <code>audio</code> holds up to 16 MiB once decoded. Non-canonical base64, whitespace or an empty file fails before the request. The provider receives a multipart upload named <code>audio.FORMAT</code> with a random boundary. The upload carries <code>model</code>, any options that are set and <code>response_format=json</code>. It never receives an application path or a user-supplied file name. The call returns the <code>text</code> field.</li>
 </ul>
 <p>Each media call has a 120-second limit. A shorter worker or request deadline still applies. Speech requires an audio or <code>application/octet-stream</code> content type. Transcripts containing a NUL character fail validation. Requests carry up to 16 MiB of audio plus form fields, and responses are limited to 16 MiB. That includes the base64 encoding of a generated image, so choose <code>jpeg</code> or <code>webp</code> with large or high-quality images. A non-2xx reply fails with <code>HTTP status N</code> and never echoes the provider&#39;s error body, which can repeat input. Treat generated media and transcripts as untrusted. Store or serve them with the returned MIME type. These calls are synchronous, so long work belongs in a job with a suitable timeout.</p>
+<h3 id="generate-an-image-with-gemini" tabindex="-1"><a href="#generate-an-image-with-gemini">Generate an image with Gemini</a></h3>
+<p><a href="https://github.com/xcrap/vela-web/blob/main/starter/aiImages.vel"><code>aiImages.generate(provider, model, prompt)</code></a> returns the same <code>media.Image</code> for <code>&quot;gemini&quot;</code> and <code>&quot;openai&quot;</code>. Set <code>VELA_GEMINI_BASE=https://generativelanguage.googleapis.com/v1beta</code> and provide <code>VELA_GEMINI_KEY</code> through the server environment. A private endpoint can use <code>VELA_GEMINI_CA</code> with an absolute path. Gemini sends its own <code>x-goog-api-key</code> header. The OpenAI branch continues to use <code>VELA_AI_*</code> and <code>media.image</code>.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code><span class="keyword">import</span> aiImages
+<span class="keyword">import</span> media
+
+<span class="keyword">fn</span> <span class="call">illustration</span>(prompt: string) -&gt; Result&lt;media.Image&gt; {
+    options = aiImages.<span class="call">geminiOptions</span>()
+    options.aspectRatio = <span class="string">&quot;16:9&quot;</span>
+    options.imageSize = <span class="string">&quot;2K&quot;</span>
+    <span class="keyword">return</span> aiImages.<span class="call">geminiWith</span>(<span class="string">&quot;gemini-3.1-flash-image&quot;</span>, prompt, options)
+}</code></pre></div>
+<p>Empty options use model defaults. Choose an aspect ratio supported by the model, an image size of <code>512</code>, <code>1K</code>, <code>2K</code> or <code>4K</code>, and optionally a background of <code>AUTO</code>, <code>OPAQUE</code> or <code>TRANSPARENT</code>. Support varies across <a href="https://ai.google.dev/gemini-api/docs/image-generation">Gemini image models</a>. The <a href="https://ai.google.dev/api/generate-content">generateContent API</a> receives a text prompt of 1–32,000 UTF-8 bytes and an image-only response request. The complete HTTPS response must fit in 16 MiB, including base64 and JSON.</p>
+<p>The adapter requires one completed candidate and one visible inline image. It checks canonical base64 and the PNG, JPEG or WebP signature against the declared MIME type. It ignores thought previews and text, rejects file references and leaves <code>revisedPrompt</code> empty. The <a href="https://github.com/xcrap/vela-web/blob/main/test_ai_gemini_images.py">loopback HTTPS tests</a> exercise the provider protocol with synthetic bytes and no paid calls.</p>
 <h3 id="elevenlabs-speech-and-transcription" tabindex="-1"><a href="#elevenlabs-speech-and-transcription">ElevenLabs speech and transcription</a></h3>
 <p>For <a href="https://elevenlabs.io/docs/api-reference/text-to-speech/convert">speech synthesis</a> and <a href="https://elevenlabs.io/docs/api-reference/speech-to-text/convert">transcription</a>, configure <code>VELA_ELEVENLABS_KEY</code>. The adapter uses <code>https://api.elevenlabs.io</code> by default. Override <code>VELA_ELEVENLABS_BASE</code> for a dedicated HTTPS endpoint and <code>VELA_ELEVENLABS_CA</code> for a private certificate authority. These calls use separate credentials from OpenAI.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Vela example"><code>options = media.<span class="call">voiceOptions</span>()
@@ -800,7 +916,8 @@ answer = ai.<span class="call">prompt</span>(<span class="string">&quot;demo&quo
 <p>From the repository root, run <code>python3 -B -m unittest discover -s packages/vela-web -p &#39;test_services*.py&#39;</code>. The tests use disposable databases, synthetic credentials and loopback TLS fixtures. Set <code>VELA_TEST_REDIS_SERVER</code> to a trusted TLS-enabled <code>redis-server</code> executable to include the disposable Redis tests, including cross-volume workers, concurrent schedulers and recovery from an append-only log. Run <code>python3 -B packages/vela-web/test_mail_http.py</code> for the Resend and Postmark adapters, reply validation and failover against loopback TLS endpoints. No real mailbox, SMS, Slack, mail provider or AI account is needed.</p>
 
 <nav class="turn" aria-label="Adjacent guides"><a href="frontend.html">← Inertia and SSR</a><a href="cloud.html">Cloud storage →</a></nav></main>
-<aside><p>On this page</p><a href="#start-a-worker">Start a worker</a>
+<aside><p>On this page</p><a href="#verify-local-providers">Verify local providers</a>
+<a href="#start-a-worker">Start a worker</a>
 <a href="#job-batches-and-chains">Job batches and chains</a>
 <a href="#workers-on-different-hosts">Workers on different hosts</a>
 <a href="#amazon-sqs">Amazon SQS</a>

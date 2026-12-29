@@ -142,28 +142,28 @@
 </tr>
 <tr>
 <td><a href="database.html">Database</a></td>
-<td>SQLite, PostgreSQL, MySQL and MariaDB, transaction callbacks, <a href="database.html#rank-stored-embeddings">vector ranking</a>, <a href="database.html#match-on-several-columns">compound joins</a>, <a href="database.html#update-from-another-table">joined updates</a>, JSON and date predicates, unions, group totals, scoped queries, relationship filters, polymorphic pivots, atomic upserts, keyset chunks, savepoints, schema plans, reversible migrations, seeds, typed records, cursors, bounded nested eager loading, relation projections, N+1 diagnostics, seeded data, relational factories, Meilisearch, <a href="database.html#algolia-and-typesense-indexes">Algolia and Typesense</a> and <a href="snapshots.html">SQLite recovery</a></td>
-<td>The builder accepts structured expressions. Joined updates require distinct tables, a filtered source and explicit target predicates. Relationships are limited to five levels. External search uses local HTTPS fixtures in CI.</td>
+<td>SQLite, PostgreSQL, MySQL and MariaDB, transaction callbacks, <a href="database.html#rank-stored-embeddings">vector ranking</a>, <a href="database.html#match-on-several-columns">compound joins</a>, <a href="database.html#update-from-another-table">joined updates</a>, JSON and date predicates, unions, group totals, scoped queries, relationship filters, polymorphic pivots, atomic upserts, keyset chunks, savepoints, schema plans, reversible migrations, seeds, typed records, cursors, bounded nested eager loading, relation projections, N+1 diagnostics, seeded data, relational factories, Meilisearch, <a href="database.html#turbopuffer-full-text-search">Turbopuffer</a>, <a href="database.html#algolia-and-typesense-indexes">Algolia and Typesense</a> and <a href="snapshots.html">SQLite recovery</a></td>
+<td>The builder accepts structured expressions. Joined updates require distinct tables, a filtered source and explicit target predicates. Relationships are limited to five levels. Search checks include a <a href="services.html#verify-local-providers">local Meilisearch service</a>.</td>
 </tr>
 <tr>
 <td><a href="development.html">Execution</a></td>
 <td><a href="database.html#database-futures">Database futures</a>, <a href="database.html#run-a-bounded-set-of-reads">bounded reads</a>, <a href="development.html#run-a-recurring-command">recurring commands</a>, <a href="database.html#use-the-vela-reactor">socket readiness</a>, checked closures, process batches, cancellation deadlines, <a href="development.html#asynchronous-http-handlers">cancellable HTTP handlers</a>, <a href="development.html#await-vela-providers">parallel providers and ordered batches</a>, named jobs and console commands</td>
-<td>An HTTP handler occupies an isolated process. The ordinary ORM remains synchronous. Database futures use independent sessions. The optional reactor bridge needs a compatible compiler. General async function syntax is unavailable.</td>
+<td>An HTTP handler occupies an isolated process. Use <a href="database.html#asynchronous-model-queries">model futures</a> for concurrent reads and writes. <a href="database.html#atomic-model-batches">Atomic batches</a> use a dedicated process. Reactor integration requires descriptor watches and reactor identities. General async function syntax is unavailable.</td>
 </tr>
 <tr>
 <td><a href="services.html">Services</a></td>
 <td><a href="services.html#redis-data-structures">Redis pipelines and transactions</a>, SQLite, <a href="services.html#redis-cluster">Redis Cluster</a> and <a href="services.html#amazon-sqs">Amazon SQS</a> jobs, concurrent workers, leases, cancellation, retries, unique jobs, <a href="services.html#job-batches-and-chains">chains and job batches</a>, <a href="services.html#calendar-jobs">calendar jobs</a>, <a href="services.html#debounce-event-listeners">debounced events</a>, flags, locks, <a href="services.html#stale-while-revalidate-request-memos-and-counters">cache refresh leases</a>, <a href="services.html#workflow-inbox">workflow inboxes</a>, <a href="services.html#recovering-failed-sqs-jobs">SQS redrive</a>, signals and retry checkpoints</td>
-<td>At-least-once delivery. Queue operations require Redis 7 with functions and explicitly trusted nodes. Redis data commands use one scope per request and a fixed command set. SQS submits individual jobs and supports redrive. Tracked batches and workflows need SQLite or Redis. Delayed event groups and local mail state use SQLite.</td>
+<td>At-least-once delivery. Redis-backed queues require Redis 7 with functions and explicitly trusted nodes. Redis data commands use one scope per request and a fixed command set. SQS submits 1–10 independent jobs per request and supports managed redrive. Tracked batches and workflows need SQLite or Redis. Delayed event groups and local mail state use SQLite.</td>
 </tr>
 <tr>
 <td><a href="http.html">Files and broadcasting</a></td>
-<td><a href="cloud.html#named-local-disks">Named local disks</a>, private multipart uploads, <a href="http.html#send-stored-attachments">outgoing attachments</a>, <a href="cloud.html#ranges-streaming-copies-and-listings">S3 ranges, streaming, copy and listings</a>, <a href="http.html#long-polling">long polling</a>, WebSocket text channels, broker fanout, presence and Pusher protocol 7, separate applications, client events, <a href="http.html#encrypted-channels">encrypted channel relay</a>, user termination and signed REST publishing</td>
+<td><a href="cloud.html#named-local-disks">Named local disks</a>, private multipart uploads, <a href="http.html#send-stored-attachments">outgoing attachments</a>, <a href="cloud.html#server-side-encryption">S3 encryption settings</a>, <a href="cloud.html#ranges-streaming-copies-and-listings">S3 ranges, streaming, copy and listings</a>, <a href="http.html#long-polling">long polling</a>, WebSocket text channels, broker fanout, presence and Pusher protocol 7, separate applications, client events, <a href="http.html#encrypted-channels">encrypted channel relay</a>, user termination and signed REST publishing</td>
 <td>Buffered S3 reads are bounded. Application code provisions channel keys and clients decrypt messages. Long polling uses a separate SQLite event log.</td>
 </tr>
 <tr>
 <td><a href="services.html">Notifications and AI</a></td>
-<td>SMTP, Postmark, Resend, <a href="services.html#full-mail-messages">multipart mail and attachments</a>, mail transport failover, <a href="services.html#multi-channel-notifications">multi-channel delivery</a>, Telnyx SMS, recipient-scoped inbox controls, native HTTP, <a href="services.html#text-providers-and-failover">eight text profiles</a> including xAI and Ollama, <a href="services.html#conversation-memory">conversation history</a>, prompt failover, <a href="services.html#classification-and-vector-search">classification and vector search</a>, <a href="services.html#images-speech-and-transcription">images, speech and transcription</a>, <a href="services.html#elevenlabs-speech-and-transcription">ElevenLabs</a> and <a href="services.html#agent-steps-and-delegation">agent delegation</a></td>
-<td>Image generation uses OpenAI. Vector ranking scans a bounded set. Provider accounts and external delivery need separate verification.</td>
+<td>SMTP, Postmark, <a href="services.html#transactional-mail-providers">SES</a>, <a href="services.html#published-resend-templates">Resend templates</a>, <a href="services.html#slack-notifications">Slack bots and Block Kit</a>, <a href="services.html#full-mail-messages">multipart mail and attachments</a>, mail transport failover, <a href="services.html#multi-channel-notifications">multi-channel delivery</a>, Telnyx SMS, recipient-scoped inbox controls, native HTTP, <a href="services.html#text-providers-and-failover">eight text profiles</a> including xAI and Ollama, <a href="services.html#conversation-memory">conversation history</a>, prompt failover, <a href="services.html#classification-and-vector-search">classification and vector search</a>, <a href="services.html#images-speech-and-transcription">images, speech and transcription</a>, <a href="services.html#elevenlabs-speech-and-transcription">ElevenLabs</a> and <a href="services.html#agent-steps-and-delegation">agent delegation</a></td>
+<td>Image generation uses OpenAI or <a href="services.html#generate-an-image-with-gemini">Gemini</a>. Vector ranking scans a bounded set. Provider accounts and external delivery need separate verification.</td>
 </tr>
 <tr>
 <td><a href="testing.html">Testing</a> and <a href="utilities.html">utilities</a></td>
@@ -256,6 +256,18 @@
 </tr>
 </thead>
 <tbody><tr>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/starter/ormAsync.vel">Model futures</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/test_orm_async.py">Concurrent pages and relationship loads</a>, <a href="https://github.com/xcrap/vela-web/blob/main/test_orm_batch.py">transactions, rollback, observers and pivot changes</a></td>
+</tr>
+<tr>
+<td>Hosted APIs</td>
+<td>Local HTTPS fixtures exercise <a href="https://github.com/xcrap/vela-web/blob/main/test_mail_providers.py">SES and Resend</a>, <a href="https://github.com/xcrap/vela-web/blob/main/test_slack_bot.py">Slack</a>, <a href="https://github.com/xcrap/vela-web/blob/main/test_ai_gemini_images.py">Gemini images</a>, <a href="https://github.com/xcrap/vela-web/blob/main/test_orm_search_hosted.py">search</a> and <a href="https://github.com/xcrap/vela-web/blob/main/test_cloud_urls.py">S3 headers</a>.</td>
+</tr>
+<tr>
+<td><a href="services.html#verify-local-providers">Local provider checks</a></td>
+<td><a href="https://github.com/xcrap/vela-web/blob/main/integrations/verify.py">Run five services</a> or select individual probes. <a href="https://github.com/xcrap/vela-web/blob/main/test_provider_verification.py">Runner tests</a> cover failure reporting and timeouts.</td>
+</tr>
+<tr>
 <td><a href="https://github.com/xcrap/vela-web/blob/main/starter/db.vel">Database futures</a></td>
 <td><a href="https://github.com/xcrap/vela-web/blob/main/test_database_futures.py">Concurrent reads, cancellation, connection isolation and deadlines</a></td>
 </tr>
@@ -335,7 +347,7 @@
 <li>The <a href="https://github.com/xcrap/vela-web/blob/main/test_release.py">release tests</a> use a private socket, check duplicate supervisors and restarts, verify release selection and rollback, exercise standalone commands, check service plans for both platforms and verify production cookies. With <code>VELA_TEST_CADDY</code> set to the absolute path of a Caddy executable, a temporary loopback proxy uses a short-lived test certificate. No system trust changes are needed.</li>
 <li>Set <code>VELA_WEB_TEST_SERVERS=1</code>, <code>VELA_TEST_PGBIN</code> and <code>VELA_TEST_MYSQL_HOME</code> as described in the <a href="database.html">database guide</a> for private database processes. The <a href="services.html">services tests</a> and <a href="https://github.com/xcrap/vela-web/blob/main/test_broker.py">broker tests</a> use <code>VELA_TEST_REDIS_SERVER</code> for a TLS-enabled Redis executable.</li>
 <li><a href="https://github.com/xcrap/vela-web/blob/main/test_application.py">Typed application tests</a> use the workspace compiler by default. The <a href="frontend.html">frontend guide</a> describes the optional browser and client interoperability checks.</li>
-<li>OAuth, mail, S3, SQS, search services, OTLP, Slack, SMS and model providers use isolated local fixtures. Their real accounts, quotas, vendor changes, production DNS and remote TLS policies need verification in the deployment environment.</li>
+<li>Run <a href="services.html#verify-local-providers">local provider checks</a> separately for llama.cpp, Meilisearch, RustFS, Mailpit and ElasticMQ. The default suite also uses protocol fixtures for these and other services. Hosted accounts, provider quotas and external delivery remain deployment checks.</li>
 </ul>
 
 <nav class="turn" aria-label="Adjacent guides"><a href="snapshots.html">← SQLite recovery</a><a href="../../web/">Vela Web →</a></nav></main>
