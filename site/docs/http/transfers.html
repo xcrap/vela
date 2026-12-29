@@ -291,6 +291,7 @@ job. To stop early, call <code>http.cancel(id)?</code>.</p>
 cmp &quot;$work/sample.bin&quot; &quot;$work/copy.bin&quot;</code></pre></div>
 <p>A successful comparison prints nothing. To upload without saving the reply, leave <code>output</code> empty. Use <code>sendBinary</code> if the server might return binary data.</p>
 <p>Use trusted upload paths to regular files. Keep each file unchanged until the request completes, including any redirects or retries. The client opens files at submission and reads them in blocks of up to 64 KiB. Retries restart at the beginning and check the original file metadata. Raw uploads allow 1 GiB per attempt. The client rejects a symbolic link at the final upload or download path.</p>
+<p>The <a href="./client.html#set-deadlines-redirects-and-retries">request deadline</a> includes time waiting in the queue. Poll or wait to expire unfinished transfers, then consume the result or cancel the request to release its handle.</p>
 <h2 id="download-and-replace-a-file-safely"><a href="#download-and-replace-a-file-safely">Download and replace a file safely</a></h2>
 <p>Set <code>output</code> to a trusted path in a directory you control. A download can receive up to 1 GiB. The response record has an empty body, even for an HTTP error. Check the status before using the file. Save this as <code>download.vel</code>.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http

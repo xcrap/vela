@@ -1,4 +1,4 @@
-// Standalone implementations of the scan and hex builtins. The compiler
+// Standalone implementations of the scan, hex and blob builtins. The compiler
 // selects only the requested functions and gives them private ABI names.
 import scan
 
@@ -28,6 +28,13 @@ fn scanInteger(input: string, start: u64) -> DecimalPrefix {
     // Negate in the unsigned domain so INT64_MIN remains representable.
     if negative { value = 0 - value }
     return DecimalPrefix(i64(value), i)
+}
+
+// A Blob is borrowed. Return a separate owned allocation even for empty input.
+fn thawBlob(input: Blob) -> u8[] {
+    out = heap(input.len)
+    for i in 0..input.len { out[i] = input[i] }
+    return move out
 }
 
 fn hexEncode(data: u8[]) -> string {

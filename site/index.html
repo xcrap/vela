@@ -173,9 +173,9 @@ fn main() {
  <div id="updates" class="journal">
  <div class="archiveRule">
   <div class="tabs areas" role="group" aria-label="Filter changes">
-   <button data-filter="all" aria-pressed="true">All <small>34</small></button>
+   <button data-filter="all" aria-pressed="true">All <small>35</small></button>
 <button data-filter="language" aria-pressed="false">Language <small>28</small></button>
-<button data-filter="http" aria-pressed="false">HTTP <small>3</small></button>
+<button data-filter="http" aria-pressed="false">HTTP <small>4</small></button>
 <button data-filter="web" aria-pressed="false">Web <small>3</small></button>
   </div>
   <label class="findNote">
@@ -237,6 +237,11 @@ fn main() {
      <div class="sub mono"><span>Benchmarks</span><a class="hash" href="https://github.com/xcrap/vela/commit/afc04afe51731dbcfbfc7a1b7e248c37638a00b5">afc04af ↗</a></div>
      <h4><a href="#change-afc04af">A shorter path for decimal conversion</a></h4>
      <p>The Vela benchmark adapter can print a fraction directly when only one decimal candidate rounds to the input. It checks the resulting bytes against the previous formatter, including signed zero and values near the limits of binary64.</p><a href="https://github.com/xcrap/vela/blob/afc04afe51731dbcfbfc7a1b7e248c37638a00b5/bench/upstream/full/README.md#float-conversion-and-independent-checks" class="under">Read about decimal conversion <svg><use href="#out"/></svg></a>
+    </article>
+    <article id="change-47d6bca" data-area="http">
+     <div class="sub mono"><span>HTTP</span><a class="hash" href="https://github.com/xcrap/vela-http/commit/47d6bcafa610f2d0d4a631f7eb40ba2a849cf18c">47d6bca ↗</a></div>
+     <h4><a href="#change-47d6bca">Client deadlines and TLS resumption</a></h4>
+     <p>The next poll or wait expires queued requests and unfinished downloads that have passed their <a href="docs/http/client.html#set-deadlines-redirects-and-retries" style="display:inline;text-decoration:underline;text-underline-offset:.14em">deadline</a>. Clients and listeners can opt into TLS 1.3 resumption on a new TCP connection. The client waits for the handshake to finish before sending the request.</p><a href="docs/http/concurrent.html#tls-13-resumption-over-tcp" class="under">Enable TLS resumption <svg><use href="#out"/></svg></a>
     </article>
     <article id="change-e6bba60" data-area="web">
      <div class="sub mono"><span>Web</span><a class="hash" href="https://github.com/xcrap/vela-web/commit/e6bba60cf1ab0bfc9650f2efb6619eba8cdd72de">e6bba60 ↗</a></div>

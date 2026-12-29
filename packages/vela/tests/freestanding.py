@@ -1,5 +1,6 @@
 """Freestanding ELF link contracts on both hosts and execution on Linux ARM64."""
 from pathlib import Path
+import platform
 import shutil
 import struct
 import subprocess
@@ -133,6 +134,28 @@ class Freestanding(NativeCase):
         if LINUX:
             result = self.run_cmd(self.out, "oversize", "ABCD")
             self.assertEqual((result.stdout, result.stderr), ("ABCD", ""))
+
+    @unittest.skipUnless(LINK, "Cross-linking from macOS requires ld.lld")
+    def test_thaw_blob(self):
+        # The private helper must not resolve to the user's same-named function.
+        self.src.write_text("""
+fn thawBlob(x: u64) -> u64 { return x + 1 }
+fn main() {
+    input = [0, 255, 66]
+    frozen = freeze(input)
+    copy = thaw(frozen)
+    if copy.len != 3 || copy[0] != 0 || copy[1] != 255 || copy[2] != 66 { fail("copy") }
+    copy[1] = 9
+    if frozen[1] != 255 || thawBlob(copy[1]) != 10 { fail("alias") }
+    empty = heap(0)
+    zero = thaw(freeze(empty))
+    if zero.len != 0 { fail("empty") }
+}
+""")
+        self.compile()
+        self.assertIn(b"_vx_thaw", self.out.read_bytes())
+        if LINUX and platform.machine() == "aarch64":
+            self.run_cmd(self.out)
 
     @unittest.skipUnless(LINK, "Cross-linking from macOS requires ld.lld")
     def test_reductions(self):

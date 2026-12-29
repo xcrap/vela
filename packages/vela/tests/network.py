@@ -9,6 +9,22 @@ from native_case import NativeCase, VELA
 
 
 class Network(NativeCase):
+    def test_embedded_http_session(self):
+        # Resolve the package from an unrelated directory. Checking a public
+        # session call must pull in the complete embedded transport graph.
+        source = self.base / "session.vel"
+        source.write_text("""
+import http
+fn main() {
+    jar = http.session()?
+    http.tlsResumption(jar, true)?
+    print(http.tlsResumed(jar))
+    http.closeSession(jar)?
+}
+""")
+        result = self.run_cmd(VELA, "check", source, "--json")
+        self.assertTrue(json.loads(result.stdout)["ok"])
+
     def test_fragmented_echo(self):
         src = VELA.parent / "examples/net/main.vel"
         self.assertEqual(self.run_cmd(VELA, "run", src).stdout, "0\n255\n65\n66\n")

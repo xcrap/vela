@@ -167,7 +167,7 @@
 <p>Run it in a second terminal. The client prints <code>São Miguel 🌊</code>, <code>3 bytes</code> and <code>255</code> on separate lines.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run client.vel -- ws://127.0.0.1:8080/echo</code></pre></div>
 <p><code>http.wsConnect(url, headers, timeoutMs)</code> accepts <code>ws://</code> and <code>wss://</code> URLs. Percent-encode the path and query. URL credentials and fragments are rejected. The client connects directly without proxy discovery or redirects.</p>
-<p>WSS uses TLS 1.3 and verifies the server name, certificate dates and chain.
+<p>WSS negotiates TLS 1.3 or 1.2 and verifies the server name, certificate dates and chain.
 Vela reads a system CA bundle by default. To trust a private CA or exact
 leaf, call <code>http.defaultTrust(path)?</code> before connecting. A bundle can hold
 up to 512 certificates in 1 MiB. Vela verifies Ed25519, P-256, P-384 and RSA keys.

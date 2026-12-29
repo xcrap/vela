@@ -12,6 +12,7 @@ fn valid(f: &Func, source: &crate::parse::Unit) -> bool {
     let params = f.params.iter().map(|p| (&p.ty, p.mutable));
     !f.external
         && match f.name.as_str() {
+            "thawBlob" => f.ret == Bytes && params.eq([(&Blob, false)]),
             "hexEncode" => f.ret == Str && params.eq([(&Bytes, false)]),
             "hexDecode" => f.ret == Bool && params.eq([(&Str, false), (&Bytes, true)]),
             "scanUtf8" => {
@@ -38,6 +39,7 @@ pub(super) fn add_managed(functions: &mut Vec<Function>) -> Result<(), String> {
             _ => continue,
         };
         let helper = match symbol {
+            "vx_thaw" => "thawBlob",
             "vx_hex_encode" => "hexEncode",
             "vx_hex_decode" => "hexDecode",
             "vx_scan_integer" => "scanInteger",
@@ -50,17 +52,17 @@ pub(super) fn add_managed(functions: &mut Vec<Function>) -> Result<(), String> {
         return Ok(());
     }
 
-    let report = |e: crate::ast::Error| format!("internal scan helper [{}] {}", e.code, e.message);
+    let report = |e: crate::ast::Error| format!("internal managed helper [{}] {}", e.code, e.message);
     let text = include_str!("../runtime/managed.vel");
     let mut source = crate::parse::unit(&text.into(), 0).map_err(report)?;
     source.seal();
     let mut helpers = Vec::new();
     for (symbol, helper) in needed {
         let Some(f) = source.funcs.iter().find(|f| f.name == helper) else {
-            return Err(format!("missing scan helper {helper}"));
+            return Err(format!("missing managed helper {helper}"));
         };
         if !valid(f, &source) {
-            return Err(format!("invalid ABI for scan helper {helper}"));
+            return Err(format!("invalid ABI for managed helper {helper}"));
         }
         let mut lowered =
             crate::lower::lower(std::slice::from_ref(f), &source.records, &Default::default(), false, false, true)
