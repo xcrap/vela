@@ -202,15 +202,17 @@ case "${1-}" in
         python3 "$compiler/tests/linked.py"
         python3 "$packages/vela-json/tests/json_api.py"
         python3 "$packages/vela-sqlite/tests/sqlite_api.py"
-        for suite in http client client_ops transfer server direct_ops content websocket ws_ops modern concurrent_ops interop host_client host_server https_proxy certificate_paths p384_sign cert_fetch ocsp early_data; do
+        for suite in http client client_ops transfer server direct_ops content websocket ws_ops modern concurrent_ops interop host_client host_server https_proxy certificate_paths p384_sign cert_fetch ocsp early_data session_reuse h1_increment h2_increment h3_increment; do
             python3 "$packages/vela-http/tests/$suite.py"
         done
         # These wait for timeouts more than they compute, so run a few together.
         security="security_supervisor security_tls_protocol security_slow_clients security_certificates security_quic_admission security_rsa security_h2_server security_clients security_crypto"
         if python3 -c "import aioquic" >/dev/null 2>&1; then
+            python3 "$packages/vela-http/tests/h3_reuse.py"
+            python3 "$packages/vela-http/tests/quic_limits.py"
             security="$security hostile security_h3_streams security_quic_core"
         else
-            echo "skipped: hostile, security_h3_streams, security_quic_core need aioquic"
+            echo "skipped: h3_reuse, quic_limits, hostile, security_h3_streams, security_quic_core need aioquic"
         fi
         printf '%s\n' $security | xargs -P 3 -I % python3 "$packages/vela-http/tests/%.py"
         if command -v ld.lld >/dev/null 2>&1; then

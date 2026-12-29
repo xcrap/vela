@@ -164,7 +164,7 @@ printf 'Pico\000Azores\n' &gt; &quot;$work/sample.bin&quot;</code></pre></div>
 <ul>
 <li>Build the part description locally. Anyone who controls it can choose which local files to send. Pass external text as the value of <code>http.field</code>. Values may contain newlines.</li>
 <li>Choose nonempty field names and filenames without control characters, double quotes, or backslashes. Supply a media type without parameters. Let Vela set the multipart Content-Type and boundary.</li>
-<li>A request allows 64 parts. Names and media types each allow 255 bytes. Text, paths, and framing in the part description together allow 16 MiB. The combined upload file limit is 1 GiB per attempt.</li>
+<li>A request allows 64 parts. Names and media types each allow 255 bytes. Text, paths, and framing in the part description together allow 16 MiB. The entire multipart body, including boundaries and fields, can occupy up to 1 GiB per attempt.</li>
 </ul>
 <h2 id="send-and-receive-bytes"><a href="#send-and-receive-bytes">Send and receive bytes</a></h2>
 <p>Use <code>http.sendBytes(q)?</code> for an in-memory binary response. The returned
@@ -290,7 +290,7 @@ job. To stop early, call <code>http.cancel(id)?</code>.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run copy.vel -- http://127.0.0.1:18083/echo &quot;$work/sample.bin&quot; &quot;$work/copy.bin&quot;
 cmp &quot;$work/sample.bin&quot; &quot;$work/copy.bin&quot;</code></pre></div>
 <p>A successful comparison prints nothing. To upload without saving the reply, leave <code>output</code> empty. Use <code>sendBinary</code> if the server might return binary data.</p>
-<p>Use trusted upload paths to regular files. Keep each file unchanged until the request completes, including any redirects or retries. Raw uploads allow 1 GiB per attempt. The client rejects a symbolic link at the final upload or download path.</p>
+<p>Use trusted upload paths to regular files. Keep each file unchanged until the request completes, including any redirects or retries. The client opens files at submission and reads them in blocks of up to 64 KiB. Retries restart at the beginning and check the original file metadata. Raw uploads allow 1 GiB per attempt. The client rejects a symbolic link at the final upload or download path.</p>
 <h2 id="download-and-replace-a-file-safely"><a href="#download-and-replace-a-file-safely">Download and replace a file safely</a></h2>
 <p>Set <code>output</code> to a trusted path in a directory you control. A download can receive up to 1 GiB. The response record has an empty body, even for an HTTP error. Check the status before using the file. Save this as <code>download.vel</code>.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
@@ -309,8 +309,9 @@ cmp &quot;$work/sample.bin&quot; &quot;$work/copy.bin&quot;</code></pre></div>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run download.vel -- http://127.0.0.1:18083/file &quot;$work/result.bin&quot;
 wc -c &lt; &quot;$work/result.bin&quot;</code></pre></div>
 <p>Expect status <code>200</code> and a four-byte file. Try the same destination with <code>/missing</code> to get a 404. The program fails and the four bytes remain intact.</p>
-<p>The client writes a private temporary file in the destination directory. After a complete 2xx response, <code>http.wait</code> publishes it with an atomic rename. <code>http.send</code> performs this wait for you. Even an empty 2xx response replaces the destination with an empty file.</p>
-<p>HTTP errors, partial transfers, cancellation, and local write failures leave the previous file intact. Use <code>http.cancel(id)?</code> to discard pending output. A process killed during a transfer may leave a temporary file named <code>.vela-http-*</code>. File output is incompatible with HEAD, <code>http.stream</code>, and <code>http.sendBinary</code>.</p>
+<p>On HTTP/1.1, HTTP/2 and HTTP/3, the client writes incoming chunks to a private temporary file in the destination directory. A completed <code>poll</code> leaves the destination untouched. After a complete 2xx response, <code>http.wait</code> publishes it with an atomic rename. <code>http.send</code> performs this wait for you. Even an empty 2xx response replaces the destination with an empty file.</p>
+<p>Ordinary file downloads request identity encoding by default. If the server sends gzip anyway, automatic decoding requires both the encoded and decoded bodies to fit within 16 MiB. If another writer changes the destination before publication, the wait fails.</p>
+<p>HTTP errors, partial transfers, cancellation, and local write failures leave the previous file intact. Use <code>http.cancel(id)?</code> to discard pending output. A process killed during a transfer may leave a temporary file named <code>&lt;destination&gt;.tmp.&lt;number&gt;.&lt;number&gt;</code>. File output is incompatible with HEAD, <code>http.stream</code>, and <code>http.sendBinary</code>.</p>
 <p>Run <code>python3 packages/vela-http/tests/transfer.py</code> from the repository root for the <a href="https://github.com/xcrap/vela-http/blob/main/tests/transfer.py">loopback transfer tests</a>.</p>
 <h2 id="resume-a-download-with-a-strong-etag"><a href="#resume-a-download-with-a-strong-etag">Resume a download with a strong ETag</a></h2>
 <p>Use <code>http.resume</code> only when you already have a trusted prefix of the same
@@ -393,10 +394,12 @@ URL with <code>false</code> disables proxies for the request.</li>
 <p>Run <a href="https://github.com/xcrap/vela-http/blob/main/examples/protocol.vel">protocol.vel</a> without arguments to check HTTP/3 support. To send a GET to the example server, supply its URL, the protocol and a trusted certificate file.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run packages/vela-http/examples/protocol.vel
 ./vela run packages/vela-http/examples/protocol.vel -- https://localhost:18443/ HTTP/3 /path/to/ca.pem</code></pre></div>
-<p>The example prints the negotiated version, response status and text body. Run the transfer and worker tests from the repository root.</p>
+<p>The example prints the negotiated version, response status and text body. Run the transfer and multiplexing tests from the repository root. The loopback peers hold all responses until 32 requests arrive on one connection, then repeat with a two-stream limit. The HTTP/3 peer needs Python with aioquic and pylsqpack.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">python3 packages/vela-http/tests/transfer.py
 python3 packages/vela-http/tests/client_ops.py
-python3 packages/vela-http/tests/host_client.py</code></pre></div>
+python3 packages/vela-http/tests/host_client.py
+python3 packages/vela-http/tests/h2_increment.py
+python3 packages/vela-http/tests/h3_reuse.py</code></pre></div>
 <h2 id="check-interoperability-under-concurrent-requests"><a href="#check-interoperability-under-concurrent-requests">Check interoperability under concurrent requests</a></h2>
 <p>The loopback suite uses curl and a temporary CA to check the protocol on
 both ends, binary downloads, conditional GET and HEAD, and single byte ranges

@@ -188,8 +188,10 @@ CRLF, CR and LF. <code>http.eventText(name, data, id)?</code> formats an event a
 <code>http.header(req, &quot;Last-Event-ID&quot;)?</code> and have the application select events
 to replay. Finish with <code>http.finish(req)?</code>. An open stream occupies its
 handler until it returns. Plan for one worker process per active event
-stream on a concurrent server. Use HTTP/1.1 or HTTP/2 for long-lived
-streams. The HTTP/3 connection deadline is 10 seconds.</p>
+stream on a concurrent server. For HTTP/3, send a heartbeat before
+<code>writeTimeout</code> expires if there are no events to send. For example, with
+the default 5-second timeout, send a heartbeat every 2 seconds. Each
+successful response write extends the connection deadline.</p>
 <p>Try this one-request listener in <code>events.vel</code>. In a second terminal, run <code>curl -N http://127.0.0.1:18082/</code>.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
 
