@@ -1,4 +1,4 @@
-"""Cross-check narrow shift-add updates against wrapping scalar math."""
+"""Cross-check narrow shift-add updates and parity loops against wrapping scalar math."""
 import ctypes as c
 from pathlib import Path
 import platform
@@ -148,6 +148,91 @@ fn otherShift(n: u64, x: u64, step: u64) -> u64 {
                         v = (v * factor + 1) & top if v & mask else v >> shift
             body = assembly.split("vx_user." + name + ":", 1)[1].split(".size", 1)[0]
             self.assertEqual("adcq" in body, mask == shift == 1, body)
+
+    def test_batched_parity_counts(self):
+        src = self.base / "steps.vel"
+        # Include both an odd and an even exception. The latter can be
+        # reached between the multiply and the next division by two.
+        top = (1 << 64) - 1
+        cases = [
+            ("plain", 5, 1, None, False, True),
+            ("offset", 7, 11, None, False, True),
+            ("oddGuard", 3, 5, 13, False, True),
+            ("evenGuard", 5, 1, 26, False, True),
+            ("zeroGuard", 1, 1, 0, False, True),
+            ("largeGuard", 3, 1, top, False, True),
+            ("evenScale", 6, 1, None, False, False),
+            ("evenBias", 3, 2, None, False, False),
+            ("largeScale", top, 1, None, False, False),
+            ("extraWrite", 5, 1, 17, True, False),
+        ]
+
+        def source(name, factor, bias, guard, observe, _):
+            step = f"""
+            if (v & 1) == 0 {{ v = v >> 1 }}
+            else {{ v = v * {factor} + {bias} }}
+"""
+            if guard is not None:
+                step = f"""
+        if v == {guard} {{
+            hits = hits + i + 1
+            v = change + i
+        }} else {{
+{step}
+        }}
+"""
+            if observe:
+                step += "        hits = hits + v\n"
+            return f"""
+fn {name}(start: u64, stop: u64, seed: u64, change: u64) -> u64 {{
+    v = seed
+    hits = 0
+    for i in start..stop {{
+{step}
+    }}
+    return v ^ (hits * 131)
+}}
+"""
+
+        src.write_text("".join(source(*case) for case in cases))
+        self.run_cmd(VELA, "check", src, "--json")
+        self.run_cmd(VELA, "asm", src, "-o", "steps.s")
+        self.run_cmd("cc", "-shared", "steps.s", "-o", "steps.so")
+        lib = c.CDLL(str(self.base / "steps.so"))
+        assembly = (self.base / "steps.s").read_text()
+        rng = random.Random(1776)
+        for name, factor, bias, guard, observe, batched in cases:
+            fn = getattr(lib, "vx_user." + name)
+            fn.argtypes = [c.c_uint64] * 4
+            fn.restype = c.c_uint64
+            seeds = [*range(128), top, top - 1, 1 << 63]
+            if guard is not None:
+                seeds += [guard, guard * 2 & top]
+            seeds += [rng.getrandbits(64) for _ in range(90)]
+            # Cover every residue near the scale at which the last
+            # multiply in a maximal run of odd updates can wrap.
+            for bits in (4, 5, 6):
+                edge = ((top << (bits - 1)) // factor ** bits) & ~63
+                seeds += [(edge + d) & top for d in range(-64, 64)]
+            for j, seed in enumerate(seeds):
+                change = rng.getrandbits(16)
+                start = [0, 27, top - 60][j % 3]
+                v, hits = seed, 0
+                for n in range(61):
+                    i = start + n
+                    self.assertEqual(fn(start, i, seed, change), v ^ (hits * 131 & top),
+                                     (name, start, i, seed, change))
+                    if v == guard:
+                        hits = (hits + i + 1) & top
+                        v = (change + i) & top
+                    elif v & 1:
+                        v = (v * factor + bias) & top
+                    else:
+                        v >>= 1
+                    if observe:
+                        hits = (hits + v) & top
+            body = assembly.split("vx_user." + name + ":", 1)[1].split(".size", 1)[0]
+            self.assertEqual("parity" in body, batched, name)
 
 
 if __name__ == "__main__":

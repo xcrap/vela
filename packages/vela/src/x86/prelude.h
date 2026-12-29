@@ -30,8 +30,14 @@ static inline W to_signed(double f) {
     return (W)(S)f;
 }
 static inline W to_unsigned(double f) {
-    if (!(f > 0)) return 0;
-    return f >= 0x1p64 ? UINT64_MAX : (W)f;
+    // Nonnegative binary64 encodings are ordered. One unsigned test
+    // excludes negative values, NaNs and the entire upper half of u64.
+    W u = bits(f);
+    if (__builtin_expect(u < bits(0x1p63), 1)) return (W)(S)f;
+    // Subtracting 2^63 is exact throughout [2^63, 2^64).
+    if (u < bits(0x1p64)) return (W)(S)(f - 0x1p63) | (UINT64_C(1) << 63);
+    // Positive overflow and +infinity saturate. Both NaN signs map to zero.
+    return u <= bits(INFINITY) ? UINT64_MAX : 0;
 }
 
 // Preserve the full-width path for either high word. The IR guard

@@ -188,6 +188,8 @@ struct Unit<'a> {
 
 macro_rules! line { ($s:expr, $($arg:tt)*) => {writeln!($s.out, $($arg)*).unwrap()}; }
 
+mod parity;
+
 impl Unit<'_> {
     fn trap(&self, fault: Fault, op: Op, a: Val, b: Val) -> String {
         let mut message = fault.why.to_string();
@@ -287,15 +289,16 @@ impl Unit<'_> {
     // For "even ? x >> 1 : a*b + 1", the shift already puts the
     // low bit of x in CF. CMOV preserves CF, so ADC supplies exactly the
     // extra one on the odd path. Only fold single-use intermediate values.
-    fn parity_select(&mut self, code: &[Inst], refs: &[usize]) -> bool {
+    fn parity_select(&mut self, f: &Function, code: &[Inst], refs: &[usize]) -> bool {
         let [Bin(bit, And, Reg(x), Imm(1)), Bin(half, Shr, Reg(y), Imm(1)), mul, pick, ..] = code
         else {
             return false;
         };
-        let (p, a, b, dst, test, even, odd) = match (mul, pick) {
-            (Madd(p, a, b, Imm(1)), Select(dst, Eq, Reg(t), Imm(0), Reg(e), Reg(o))) |
+        let (p, a, b, bias, dst, test, even, odd) = match (mul, pick) {
+            (Madd(p, a, b, Imm(c)), Select(dst, Eq, Reg(t), Imm(0), Reg(e), Reg(o))) =>
+                (p, *a, *b, *c, dst, t, e, o),
             (Bin(p, Mul, a, b), SelectInc(dst, Eq, Reg(t), Imm(0), Reg(e), Reg(o))) =>
-                (p, a, b, dst, t, e, o),
+                (p, *a, *b, 1, dst, t, e, o),
             _ => return false,
         };
         if (x, bit, half, p) != (y, test, even, odd)
@@ -303,11 +306,29 @@ impl Unit<'_> {
         {
             return false;
         }
+        let batched = match (a, b) {
+            (Reg(r), Imm(k)) | (Imm(k), Reg(r)) if r == *x && x == dst =>
+                parity::batch(self, f, code, r, k, bias).is_some(),
+            _ => false,
+        };
+        if bias != 1 {
+            if !batched {
+                return false;
+            }
+            for op in &code[..4] {
+                self.emit(op);
+            }
+            line!(self, "}}");
+            return true;
+        }
         // The shifted register is written before the product is read.
         // Early-clobber keeps the two operands distinct even if equal.
-        line!(self, "{{W shifted=r{x}, product={}*{};", val(*a), val(*b));
+        line!(self, "{{W shifted=r{x}, product={}*{};", val(a), val(b));
         line!(self, "__asm__(\"shrq %0; cmovcq %1,%0; adcq $0,%0\" : \"+&r\"(shifted) : \"r\"(product) : \"cc\");");
         line!(self, "r{dst}=shifted;}}");
+        if batched {
+            line!(self, "}}");
+        }
         true
     }
 
@@ -574,7 +595,7 @@ fn source(funcs: &[Function], locate: &mut Locate) -> Result<String, String> {
             {
                 code = &code[3..];
             } else if matches!(op, Bin(_, And, _, Imm(1)))
-                && unit.parity_select(code, refs.get_or_insert_with(|| f.reference_counts()))
+                && unit.parity_select(f, code, refs.get_or_insert_with(|| f.reference_counts()))
             {
                 code = &code[4..];
             } else if unit.shifted_fold(code) {

@@ -22,6 +22,58 @@ def number(word):
 
 @unittest.skipUnless(sys.platform == "linux" and platform.machine() == "x86_64", "Linux x86-64")
 class X86Scaled(NativeCase):
+    def test_unsigned_conversion(self):
+        src = self.base / "unsigned.vel"
+        src.write_text("""
+fn truncate(x: f64) -> u64 { return u64(x) }
+fn weighted(xs: f64[], initial: f64) -> u64 {
+    level = initial
+    total = 0
+    for sample in xs {
+        level = level + (sample - level) * 0.25
+        total = total + u64(level * 128.0)
+    }
+    return total
+}
+""")
+        self.run_cmd(VELA, "asm", src, "-o", "unsigned.s")
+        self.run_cmd("cc", "-shared", "unsigned.s", "-o", "unsigned.so")
+        lib = c.CDLL(str(self.base / "unsigned.so"))
+        word = c.c_uint64
+        truncate = getattr(lib, "vx_user.truncate")
+        truncate.argtypes, truncate.restype = [word], word
+        mask = 2**64 - 1
+
+        def reference(value):
+            if not value > 0:
+                return 0
+            return mask if value >= 2**64 else int(value)
+
+        rng = random.Random(3492)
+        edges = [0, 1, (1 << 52) - 1, bits(math.inf), bits(math.inf) + 1,
+                 bits(math.inf) - 1, 0x7ff8000012345678]
+        for exponent in (0, 31, 32, 52, 53, 62, 63, 64):
+            edges.extend(bits(float(1 << exponent)) + i for i in range(-2, 3))
+        cases = edges + [v | (1 << 63) for v in edges]
+        cases.extend(rng.getrandbits(64) for _ in range(4096))
+        for value in cases:
+            self.assertEqual(truncate(value), reference(number(value)), hex(value))
+
+        weighted = getattr(lib, "vx_user.weighted")
+        weighted.argtypes, weighted.restype = [c.POINTER(c.c_double), word, word], word
+        samples = [rng.uniform(-1e18, 1e18) for _ in range(257)]
+        data = (c.c_double * len(samples))(*samples)
+        level, total = -0.0, 0
+        for n in range(len(samples) + 1):
+            if n:
+                level += (samples[n - 1] - level) * 0.25
+                total = (total + reference(level * 128.0)) & mask
+            self.assertEqual(weighted(data, n, bits(-0.0)), total)
+
+        assembly = (self.base / "unsigned.s").read_text()
+        body = assembly.split("vx_user.truncate:", 1)[1].split(".size", 1)[0]
+        self.assertNotRegex(body, r"\bv?u?comisd\b")
+
     def test_scale_add(self):
         src = self.base / "scale.vel"
         src.write_text("""

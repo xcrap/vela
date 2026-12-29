@@ -55,6 +55,10 @@ On x86-64 with AVX-512 VPOPCNTDQ, bitset reductions count bits in eight words at
 
 In an unsigned remainder loop, the divisor can depend on the loop cursor independently of the preceding result. When both operands fit in 32 bits, the backend can divide to obtain a reciprocal while waiting for the numerator. The high word of a second multiplication gives the exact remainder. The original zero guard stays in place. Larger operands use ordinary unsigned remainder.
 
+For counted loops that halve even values and apply `x * a + b` to odd values, the [x86-64 backend](../packages/vela/src/x86/parity.rs) can combine several steps when `a` and `b` are odd constants. A table of up to 512 bytes uses the low bits to select a multiplier, an offset and a step count. The compiler stops each group before a possible exceptional value. Short tails and values that could wrap use the original scalar operations.
+
+Converting an `f64` to `u64` uses one bit comparison to identify nonnegative values below 2⁶³. For values in the upper half of the unsigned range, subtracting 2⁶³ is exact. The conversion restores that bit afterward. Negative values and NaNs still give zero, and positive overflow saturates at the largest unsigned word.
+
 When a word loop combines a loaded value, the current state and a shift from the previous iteration with XOR, the backend can group the first two operands. This lets that work start before the shift finishes. The grouping preserves every load, shift and bounds check.
 
 For repeated updates of independent rows, the [row emitter](../packages/vela/src/x86/rows.rs) can process four rows together with AVX2 or eight with AVX-512. It keeps each group in registers across iterations and applies conditional updates per lane. Partial groups, short buffers and unsupported operations use the checked loop. UTF-8 validation carries the preceding three bytes across vector boundaries and pads the ends in private storage. When SSSE3 is available, `scan.integer` can parse a short decimal token in place when eight bytes are readable and a delimiter is present. The general parser handles long numbers, incomplete reads and overflow.
