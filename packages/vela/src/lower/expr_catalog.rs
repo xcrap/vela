@@ -6,6 +6,7 @@ use super::*;
 pub(in super::super) struct Catalog {
     declared: Vec<Ty>,
     numbered: HashMap<String, u64>,
+    handlers: Vec<(Ty, u64)>,
     pub(super) fields: Vec<[u64; 16]>,
     pub(super) labels: String,
     pub(super) calls: Vec<u64>,
@@ -90,10 +91,36 @@ impl Catalog {
         }
     }
 
+    // A handler has no global name. Store one unlinked signature for each
+    // supported callback type, then point to it from the live scope entry.
+    pub(super) fn handler(&self, ty: &Ty) -> u64 {
+        self.handlers.iter().find(|(kind, _)| kind == ty).map_or(0, |row| row.1)
+    }
+
+    fn register_handler(&mut self, ty: &Ty) {
+        let (Ty::Callback(inputs, ret) | Ty::Scoped(inputs, ret)) = ty else { return };
+        let result = if **ret == Ty::Void { u64::from(b'v') } else { self.word(ret) };
+        if result == 0 || self.handler(ty) != 0
+            || inputs.iter().any(|(write, input)| *write || self.word(input) == 0)
+        {
+            return;
+        }
+        self.handlers.push((ty.clone(), self.calls.len() as u64));
+        self.calls.extend([0, result, inputs.len() as u64, 0]);
+        for (i, (_, input)) in inputs.iter().enumerate() {
+            let label = self.store(&format!("#{}", i + 1));
+            self.calls.extend([self.word(input), label]);
+        }
+    }
+
     // Same hash and four-word header as exprLookup. Parameter pairs follow
     // the header in evaluation order. Buffer loans and callbacks still need
     // the host's reservation checks, so never expose a partial signature.
     pub(in super::super) fn function(&mut self, name: &str, params: &[Param], ret: &Ty, inline: bool) {
+        // Even a function with borrowed parameters can invoke value handlers.
+        for param in params {
+            self.register_handler(&param.ty);
+        }
         let result = if *ret == Ty::Void { u64::from(b'v') } else { self.word(ret) };
         if result == 0 || params.iter().any(|p| p.mutable || self.word(&p.ty) == 0) {
             return;

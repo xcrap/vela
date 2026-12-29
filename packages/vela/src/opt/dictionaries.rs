@@ -43,6 +43,7 @@ pub(super) fn forward_keys(code: &mut Vec<Inst>, uses: &[usize]) {
 
 // An ordered range of independent map reads can use one call with the same
 // probe semantics. An additional operation or changed bound keeps the loop.
+#[cfg(not(vela_bootstrap))]
 pub fn word_sum(ops: &[Inst], index: R, start: Val, stop: Val) -> Option<Inst> {
     let [Call(Some(value), name, args), Bin(dst, Add, a, b)] = ops else {
         return None;
@@ -69,6 +70,7 @@ pub fn word_sum(ops: &[Inst], index: R, start: Val, stop: Val) -> Option<Inst> {
 // Number a contiguous sequence of keys in a second dictionary. Match the
 // complete body, including cleanup of the iteration-local key. The helper
 // still checks each index if it cannot prove the whole interval safe.
+#[cfg(not(vela_bootstrap))]
 pub fn index_range(ops: &[Inst], index: R, start: Val, stop: Val) -> Option<Inst> {
     let [Call(Some(tmp), key, from), Copy(local, Reg(input)), Call(None, set, to), Call(None, drop, args)] =
         ops

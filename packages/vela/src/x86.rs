@@ -258,6 +258,59 @@ impl Unit<'_> {
         true
     }
 
+    // Narrow the independent operand before adding a shifted word.
+    // ADDW/ADDB wrap at the mask width and preserve the zero upper bits.
+    // This lets the next iteration use the result immediately, without
+    // extending it after the add. A shared full sum must stay available.
+    fn narrow_add(&mut self, code: &[Inst], refs: &[usize]) -> bool {
+        let [Bin(shifted, Shl | Shr | AShr, ..), Bin(sum, Add, Reg(x), Reg(y)),
+            Bin(dst, And, Reg(input), Imm(mask)), ..] = code
+        else {
+            return false;
+        };
+        if sum != input || refs[*sum] != 2 || x == y {
+            return false;
+        }
+        let other = if x == shifted { y } else if y == shifted { x } else { return false };
+        let width = match mask {
+            255 => 'b',
+            65535 => 'w',
+            _ => return false,
+        };
+        self.emit(&code[0]);
+        line!(self, "{{W low=r{other} & {mask}UL;");
+        line!(self, "__asm__(\"add{width} %{width}1,%{width}0\" : \"+r\"(low) : \"r\"(r{shifted}) : \"cc\");");
+        line!(self, "r{dst}=low;}}");
+        true
+    }
+
+    // For "even ? x >> 1 : a*b + 1", the shift already puts the
+    // low bit of x in CF. CMOV preserves CF, so ADC supplies exactly the
+    // extra one on the odd path. Only fold single-use intermediate values.
+    fn parity_select(&mut self, code: &[Inst], refs: &[usize]) -> bool {
+        let [Bin(bit, And, Reg(x), Imm(1)), Bin(half, Shr, Reg(y), Imm(1)), mul, pick, ..] = code
+        else {
+            return false;
+        };
+        let (p, a, b, dst, test, even, odd) = match (mul, pick) {
+            (Madd(p, a, b, Imm(1)), Select(dst, Eq, Reg(t), Imm(0), Reg(e), Reg(o))) |
+            (Bin(p, Mul, a, b), SelectInc(dst, Eq, Reg(t), Imm(0), Reg(e), Reg(o))) =>
+                (p, a, b, dst, t, e, o),
+            _ => return false,
+        };
+        if (x, bit, half, p) != (y, test, even, odd)
+            || [*bit, *half, *p].iter().any(|&r| refs[r] != 2)
+        {
+            return false;
+        }
+        // The shifted register is written before the product is read.
+        // Early-clobber keeps the two operands distinct even if equal.
+        line!(self, "{{W shifted=r{x}, product={}*{};", val(*a), val(*b));
+        line!(self, "__asm__(\"shrq %0; cmovcq %1,%0; adcq $0,%0\" : \"+&r\"(shifted) : \"r\"(product) : \"cc\");");
+        line!(self, "r{dst}=shifted;}}");
+        true
+    }
+
     // In a word fold of the form (state ^ load) ^ carry, the previous
     // iteration may have just shifted state to produce carry. Keep the
     // first XOR independent of that shift instead of reassociating it
@@ -484,6 +537,9 @@ fn source(funcs: &[Function], locate: &mut Locate) -> Result<String, String> {
             params(n)
         );
     }
+    // GCC annotates inline assembly with its source path. Keep the
+    // ephemeral build directory out of reproducible assembly listings.
+    line!(unit, "#line 1 \"program.c\"");
     for f in funcs {
         let id = unit.names[f.name.as_str()];
         let (n, m) = signature(f);
@@ -513,6 +569,14 @@ fn source(funcs: &[Function], locate: &mut Locate) -> Result<String, String> {
                 && unit.scaled_add(code, refs.get_or_insert_with(|| f.reference_counts()))
             {
                 code = &code[2..];
+            } else if matches!(op, Bin(_, Shl | Shr | AShr, ..))
+                && unit.narrow_add(code, refs.get_or_insert_with(|| f.reference_counts()))
+            {
+                code = &code[3..];
+            } else if matches!(op, Bin(_, And, _, Imm(1)))
+                && unit.parity_select(code, refs.get_or_insert_with(|| f.reference_counts()))
+            {
+                code = &code[4..];
             } else if unit.shifted_fold(code) {
                 code = &code[3..];
             } else if unit.masked_inputs(code) {

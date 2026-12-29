@@ -22,12 +22,19 @@ pub use bytes::{byte_span, progression};
 pub use word_loops::{rows, sweep, word_zip};
 mod collections;
 mod dictionaries;
+#[cfg(vela_bootstrap)]
+mod collection_stage;
+#[cfg(vela_bootstrap)]
+pub use collection_stage::{index_range, vector_range, word_sum};
+#[cfg(not(vela_bootstrap))]
 pub use dictionaries::{index_range, word_sum};
 mod vectors;
 #[cfg(not(vela_bootstrap))]
 pub use collections::buffer_sum;
 pub use collections::overwrite_period;
-pub use vectors::{cache_append, reserve_append, vector_range};
+pub use vectors::{cache_append, reserve_append};
+#[cfg(not(vela_bootstrap))]
+pub use vectors::vector_range;
 mod loops;
 pub use loops::{batch_affine, byte_count, sum_cycles, unroll_induction};
 

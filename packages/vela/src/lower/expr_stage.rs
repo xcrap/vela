@@ -221,7 +221,9 @@ impl Names {
 
     fn describe(&mut self, binding: &Binding) -> [u64; 2] {
         let (kind, length) = match binding {
-            Binding::Scalar(Ty::Callback(..) | Ty::Scoped(..), ..) => (b'C'.into(), 0),
+            Binding::Scalar(ty @ (Ty::Callback(..) | Ty::Scoped(..)), ..) => {
+                (b'C'.into(), self.catalog.handler(ty))
+            }
             Binding::Scalar(ty, ..) => (self.word(ty), 0),
             // Reading an element loads a byte or a word.
             Binding::Element(Ty::Floats, ..) => (b'f'.into(), 0),

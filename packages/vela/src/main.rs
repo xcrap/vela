@@ -43,7 +43,7 @@ use std::{
     process::{Command, ExitCode},
 };
 
-const HELP: &str = "vela 0.8.0-rc.5 · native compiler for ARM64 and Linux x86-64
+const HELP: &str = "vela 0.8.0-rc.6 · native compiler for ARM64 and Linux x86-64
 
   vela run   FILE [--native FILE.link] [-- ARGS...]  Compile, link and run in a temporary directory
   vela build FILE [--native FILE.link] [-o EXE]     Build a standalone executable (default FILE without .vel)
@@ -153,7 +153,7 @@ fn driver() -> Result<u8, String> {
         "--version" | "-V" => {
             let os = if cfg!(target_os = "linux") { "Linux" } else { "macOS" };
             let arch = if cfg!(target_arch = "x86_64") { "x86_64" } else { "arm64" };
-            println!("vela 0.8.0-rc.5 ({arch} {os})");
+            println!("vela 0.8.0-rc.6 ({arch} {os})");
             return Ok(0);
         }
         "fix" => return fix::run(&args[1..]),

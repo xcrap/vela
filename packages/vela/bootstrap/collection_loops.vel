@@ -1,0 +1,89 @@
+// Read five-word IR rows (tag, result, x, y, z). Bits 8..10 distinguish
+// literals from registers. Tags 0..22 match ir.rs. Copy is 36. A push (40)
+// keeps its stride in the result column, a pop (41) in z. Tag 42 checks
+// x > y. Tags 43..46 are word lookup, key lookup, set and release.
+// Return zero whenever the original checked loop must run.
+fn privateSum(ops: u64[], index: u64) -> bool {
+    if ops[5] != 0 || ops[1] <= index || ops[6] >= index { return false }
+    return (ops[7] == ops[1] && ops[8] == ops[6]) ||
+        (ops[8] == ops[1] && ops[7] == ops[6])
+}
+
+// A literal bound has no register, represented by ~0. Never replace a
+// range that updates the register supplying one of its bounds.
+fn vela_map_range(ops: u64[], index: u64, start: u64, stop: u64) -> u64 {
+    if ops.len == 10 {
+        if (ops[0] != 43 && ops[0] != 43 + 256) || ops[3] != index { return 0 }
+        if !privateSum(ops, index) || ops[6] == start || ops[6] == stop { return 0 }
+        return 'S'
+    }
+    // A key is used for one set, then released in the same iteration.
+    if ops.len != 20 || ops[0] != 44 || ops[5] != 36 || ops[10] != 45 || ops[15] != 46 { return 0 }
+    if ops[2] >= index || ops[12] >= index || ops[3] != index || ops[14] != index { return 0 }
+    if ops[1] <= index || ops[6] <= index || ops[7] != ops[1] ||
+        ops[13] != ops[6] || ops[17] != ops[6] { return 0 }
+    return 'K'
+}
+
+// The last two arithmetic instructions must establish a byte bound
+// independently of the guard. Identify the literal on either side of +.
+fn byteBias(ops: u64[], at: u64) -> u64 {
+    if ops[at] != 10 + 512 && ops[at] != 10 + 768 { return 0 }
+    mask = ops[at + 3]
+    if mask > 255 { return 0 }
+    value = ops[at + 1]
+    if ops[at + 5] == 256 && ops[at + 8] == value && ops[at + 7] <= 255 - mask { return 'L' }
+    if ops[at + 5] == 512 && ops[at + 7] == value && ops[at + 8] <= 255 - mask { return 'R' }
+    return 0
+}
+
+fn pushes(tag: u64) -> bool {
+    return tag == 40 || tag == 40 + 256
+}
+
+fn vela_vector_range(ops: u64[], index: u64) -> u64 {
+    if ops.len == 5 {
+        if pushes(ops[0]) && ops[1] == 8 && ops[3] == index { return 'I' }
+    } else if ops.len == 10 {
+        if (ops[0] == 41 + 1024 || ops[0] == 41 + 1024 + 256) && privateSum(ops, index) { return 'D' }
+        if ops[0] == 10 + 512 && ops[2] == index && ops[1] > index &&
+            pushes(ops[5]) && ops[8] == ops[1] && (ops[6] == 8 || ops[3] <= 255) { return 'M' }
+    } else if ops.len == 15 {
+        // Only capture scale and seed from constants or pre-loop registers.
+        if (ops[0] != 2 + 512 && (ops[0] != 2 || ops[3] >= index)) ||
+           (ops[5] != 12 + 256 && (ops[5] != 12 || ops[7] >= index)) { return 0 }
+        if ops[2] == index && ops[1] > index && ops[8] == ops[1] &&
+            ops[6] > index && pushes(ops[10]) && ops[11] == 8 && ops[13] == ops[6] { return 'X' }
+    } else if ops.len == 25 {
+        if ops[0] != 256 && (ops[0] != 0 || ops[2] >= index) { return 0 }
+        if ops[3] != index || ops[1] <= index || ops[5] != 10 + 512 ||
+            ops[7] != ops[1] || ops[6] <= index || ops[11] <= index { return 0 }
+        if ops[15] != 42 + 512 || ops[17] != ops[11] || ops[18] != 255 ||
+            !pushes(ops[20]) || ops[21] != 1 || ops[23] != ops[11] { return 0 }
+        return byteBias(ops, 5)
+    }
+    return 0
+}
+
+// Reserve an unobserved suffix only for pure arithmetic and one final
+// append. Return the number of operations to replace, including a proven
+// redundant byte guard. Calls, loads and writes to outer locals bail out.
+fn vela_reserve_append(ops: u64[], index: u64) -> u64 {
+    if ops.len < 5 || ops.len % 5 != 0 { return 0 }
+    end = ops.len - 5
+    if ops[end] & 255 != 40 { return 0 }
+    remove = 1
+    if end >= 15 && ops[end + 1] == 1 && pushes(ops[end]) &&
+        ops[end - 5] == 42 + 512 && ops[end - 2] == 255 &&
+        ops[end - 3] == ops[end + 3] && ops[end - 9] == ops[end + 3] &&
+        byteBias(ops, end - 15) != 0 {
+        end = end - 5
+        remove = 2
+    }
+    for i in 0..(end / 5) {
+        op = ops[i * 5] & 255
+        if op > 2 && op != 7 && op != 8 && (op < 10 || op > 12) { return 0 }
+        if ops[i * 5 + 1] <= index { return 0 }
+    }
+    return remove
+}

@@ -327,9 +327,11 @@ fn check_periodic() {
 }
 
 mod bulk_probe;
+mod collection_probe;
 
 fn main() {
     bulk_probe::run();
+    collection_probe::run();
     check_periodic();
     check_memory();
     check(&[], false);

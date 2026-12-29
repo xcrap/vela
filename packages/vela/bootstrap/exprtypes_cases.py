@@ -77,8 +77,19 @@ fn ty(text: &str) -> Ty {
         .map_or_else(|| declared(text.into()), |(_, ty)| ty)
 }
 
+fn handler(text: &str) -> Ty {
+    match text {
+        "fn" => Ty::Callback(vec![(false, Ty::U64)], Box::new(Ty::U64)),
+        "scoped" => Ty::Scoped(vec![(false, Ty::U64)], Box::new(Ty::U64)),
+        "mapped" => Ty::Scoped(vec![(false, Ty::I64), (false, ty("Item"))], Box::new(ty("Result<Item>"))),
+        "notify" => Ty::Callback(vec![], Box::new(Ty::Void)),
+        "borrowed" => Ty::Callback(vec![(true, Ty::Bytes)], Box::new(Ty::U64)),
+        _ => unreachable!(),
+    }
+}
+
 fn binding(text: &str) -> Binding {
-    let (r, handler) = (Reg(0), || Box::new(Ty::U64));
+    let r = Reg(0);
     match text {
         "moved" => Binding::Moved,
         "loaned" => Binding::Loaned,
@@ -96,8 +107,7 @@ fn binding(text: &str) -> Binding {
         "vectors" => Binding::Rows(Ty::Vectors, r, true),
         "Socket" => Binding::Socket(r, true),
         "Reactor" => Binding::Reactor(r, true),
-        "fn" => Binding::Scalar(Ty::Callback(vec![], handler()), 0, false),
-        "scoped" => Binding::Scalar(Ty::Scoped(vec![], handler()), 0, false),
+        "fn" | "scoped" | "mapped" | "notify" | "borrowed" => Binding::Scalar(handler(text), 0, false),
         _ => match text.strip_prefix('#') {
             Some(n) => Binding::Buffer(Ty::Bytes, r, Imm(n.parse().unwrap()), true),
             None => Binding::Scalar(ty(text), 0, false),
@@ -149,6 +159,9 @@ fn main() {
     catalog.function("lib.call", &[], &Ty::Str, false);
     // Shadowed by a local callback in the full scope.
     catalog.function("call", &[], &Ty::Str, false);
+    catalog.function("borrowed", &[], &Ty::Str, false);
+    let handlers = ["fn", "scoped", "mapped", "notify", "borrowed"].map(|kind| param(kind, handler(kind)));
+    catalog.function("probe", &handlers, &Ty::Result, false);
     let catalog = std::rc::Rc::new(catalog);
     while let Some(head) = frame() {
         let rows: Vec<Vec<&str>> = head.lines().map(|row| row.split(' ').collect()).collect();
@@ -189,6 +202,8 @@ enum Color { Red, Green }
 enum Shade { Dark }
 enum Tint { Blue }
 struct Details { n: u64, delta: i64, cost: f64, ready: bool, name: string, data: Blob, next: u64, tint: Tint }
+fn call() -> string { return "global" }
+fn borrowed() -> string { return "global" }
 fn text1() -> Result { return success("a") }
 fn word1() -> Result<u64> { return success(0) }
 fn item1() -> Result<Item> { return success(Item("a", 1)) }
@@ -256,6 +271,7 @@ NUM, FLOAT, BOOL, STR, VAR, ARRAY, CLOSURE, INDEX, LEN, FIELD, CALL, UNARY, BINA
 SQLITE = ("sqlite.exec", "sqlite.query", "sqlite.batch", "sqlite.scan")
 MAP_READS = ("hasKey", "keyAt", "valueAt")
 DIRECT = {"combine", "text1", "item1", "word1", "emitOne", "echoItem", "Item", "Other", "Details",
+          "call", "lentCall", "mapped", "notify",
           "Outer", "Color", "Shade", "Tint", "success", "failure", "text", "contains",
           "readBlob", "slice", "arg", "home", "fail", "files", *SQLITE, *MAP_READS, "pop", "joinText"}
 
@@ -452,7 +468,11 @@ class Case:
             self.head, self.tail = HEAD + ENTRY, "}\n"
             self.scope = list(SCALARS.items())
         else:
-            self.head = f"{HEAD}fn probe({PARAMS}) -> {want or context} {{\n{LOCALS}"
+            params = PARAMS
+            if any(node.text in ("mapped", "notify", "borrowed") for node in root.every()):
+                params += ", mapped: scoped fn(i64, Item) -> Result<Item>, notify: fn(), borrowed: fn(mut u8[]) -> u64"
+                self.scope += [(kind, kind) for kind in ("mapped", "notify", "borrowed")]
+            self.head = f"{HEAD}fn probe({params}) -> {want or context} {{\n{LOCALS}"
             self.tail = f"    }}}}}}\n    return {RETURNS[want or context]}\n}}\n"
         if any(node.kind == CALL and node.text in ("pop", "joinText") for node in root.every()):
             self.head += "    v = vector()\n    bv = byteVector()\n    sv = stringVector()\n"
@@ -764,6 +784,32 @@ def text_calls():
     yield Case(call("sqlite.other", name("missing")))
 
 
+def handler_calls():
+    """Local signatures hide global functions and preserve argument order."""
+    yield Case(call("call"), context="main")
+    yield Case(call("call", name("u")), context="main")
+    for label in ("call", "lentCall"):
+        yield Case(call(label, num("3")))
+        yield Case(call(label))
+        yield Case(call(label, name("missing"), name("u")))
+        yield Case(call(label, name("missing"), mutable=True))
+        yield Case(call(label, name("i")))
+        yield Case(call(label, name("gone")))
+        yield Case(call(label, name("hidden")))
+        yield Case(call(label, binary("/", name("u"), num("0"))))
+        yield Case(binary("+", call(label, name("u")), name("missing")))
+    yield Case(call("lentCall", call("call", name("u"))), want="u64")
+    yield Case(call("notify"))
+    yield Case(call("notify", name("missing")))
+    yield Case(call("mapped", num("2"), name("item")), want="Result<Item>")
+    yield Case(unary("?", call("mapped", name("i"), name("item"))))
+    yield Case(call("mapped", name("i"), name("other")))
+    yield Case(call("mapped", name("i"), name("missing"), mutable=2))
+    yield Case(call("mapped", name("u"), name("missing"), mutable=2))
+    # Collection loans are still checked by the host, before reading any argument.
+    yield Case(call("borrowed", name("missing")))
+
+
 def ordinary_calls():
     """Probe the real Vela walk, not just the host's fallback diagnostics."""
     first = call("combine", num("7"), name("item"), name("b"))
@@ -913,7 +959,7 @@ def constants(folder, seed, cases):
 
 
 def check(folder, objects, seed):
-    cases = [*constructors(), *ordinary_calls(), *text_calls(), *dictionary_reads(), *vector_reads(),
+    cases = [*constructors(), *ordinary_calls(), *handler_calls(), *text_calls(), *dictionary_reads(), *vector_reads(),
              *conversions(), *accesses(), *matrix(), *mixtures(4000)]
     typed, rejected, undecided = [], [], 0
     run = probe(folder, objects)
@@ -954,7 +1000,7 @@ def check(folder, objects, seed):
             raise ValueError(f"expression diagnostics differ in {case.expr!r}: "
                              f"seed {expected!r}, stage {actual!r}")
         kinds.add((actual[2], re.sub(r"'.*?'|(expected|found|convert|to) \S+", "", actual[3])))
-    if len(kinds) != 56 + len(NUMERIC):
+    if len(kinds) != 59 + len(NUMERIC):
         raise ValueError(f"lost expression diagnostics: {sorted(kinds)}")
     fixed, dynamic = constants(folder, seed, typed)
     print(f"Expression types matched {len(typed):,} accepted and {len(rejected):,} rejected trees "

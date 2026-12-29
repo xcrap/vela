@@ -4,7 +4,13 @@
 // for short inputs. The fast edge alone bypasses the intermediate stores.
 use super::*;
 
-fn candidate(code: &[Inst], at: usize) -> Option<(usize, Inst)> {
+struct Fusion {
+    release: usize,
+    reduction: Inst,
+    scratch: Option<(R, R)>,
+}
+
+fn candidate(code: &[Inst], at: usize) -> Option<Fusion> {
     let head = code.get(at.checked_sub(8)?..at + 3)?;
     let [Copy(length, n), Select(size, Eq, count, Imm(0), Imm(1), default)] = &head[..2] else {
         return None;
@@ -58,14 +64,28 @@ fn candidate(code: &[Inst], at: usize) -> Option<(usize, Inst)> {
     {
         return None;
     }
-    Some((
-        exit + 3,
-        Call(
+    // The fresh destination cannot escape between allocation and this
+    // loop. Neither input may read it: in particular, c[i] = a[i] ^ c[i]
+    // observes the initial zeros. The slow loop writes every element before
+    // reducing it or stops at the original bounds fault. For an empty array
+    // the reduction reads nothing. Keep calloc unless the byte count is safe.
+    let max = isize::MAX as u64 / 8;
+    let bounded = match n {
+        Imm(words) => *words <= max,
+        Reg(_) => matches!(
+            at.checked_sub(9).and_then(|i| code.get(i)),
+            Some(Guard(Gt, value, Imm(cap), _)) if value == n && *cap <= max
+        ),
+    };
+    Some(Fusion {
+        release: exit + 3,
+        reduction: Call(
             Some(*total),
             fused.into(),
             vec![*a, *b, *words, Imm(*start)],
         ),
-    ))
+        scratch: (bounded && a != base && b != base).then_some((*size, *ptr)),
+    })
 }
 
 pub fn fuse(code: &mut Vec<Inst>, labels: &mut usize) {
@@ -73,11 +93,19 @@ pub fn fuse(code: &mut Vec<Inst>, labels: &mut usize) {
         if !matches!(&code[at], Call(None, name, _) if name.starts_with("vx_words_")) {
             continue;
         }
-        if let Some((free, replacement)) = candidate(code, at) {
+        if let Some(plan) = candidate(code, at) {
             let done = fresh(labels);
-            code[at] = replacement;
+            code[at] = plan.reduction;
             code[at + 1] = Jump(done);
-            code.insert(free, Mark(done));
+            code.insert(plan.release, Mark(done));
+            if let Some((size, ptr)) = plan.scratch {
+                // Reuse the private allocation temporary. Its select still
+                // reserves one word for an empty array. Preserve both the
+                // null guard and the free, even when no storage is touched.
+                let alloc = at - 6;
+                code[alloc] = Call(Some(ptr), "malloc".into(), vec![Reg(size)]);
+                code.insert(alloc, Bin(size, Mul, Reg(size), Imm(8)));
+            }
         }
     }
 }

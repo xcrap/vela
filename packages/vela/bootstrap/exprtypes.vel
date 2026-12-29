@@ -43,8 +43,8 @@ fn exprConstant(ty: u64, bits: u64) -> ExprType {
 // The scope starts with a hash table: its size, a power of two, then one link
 // per bucket. A link is the index of an entry, or zero. Each live name has a
 // four-word header: a reference into names, what the name is bound to, a
-// constant length and, below the name's hash, the link to an older entry of
-// the same bucket. Locals carry storage and access in word five. The newest entry
+// constant length or callback signature and, below the name's hash, the link to
+// an older entry. Locals carry storage and access in word five. The newest entry
 // wins. Return its index, or zero for an unknown name. Keep the hash in
 // step with src/lower/expr_stage.rs.
 fn exprLookup(source: u8[], reference: u64, names: u8[], scope: u64[]) -> u64 {
@@ -194,14 +194,17 @@ fn exprSignature(
 ) -> u64 {
     sig = exprLookup(textBytes, reference, labels, calls)
     // Constructors and built-ins have priority over a callback.
-    if sig == 0 || calls[sig + 1] & (1024 | 2048) != 0 { return sig }
+    if sig != 0 && calls[sig + 1] & (1024 | 2048) != 0 { return sig }
     start = reference & 0xffffffff
     end = start + (reference >> 32)
     local = end
     while local > start && textBytes[local - 1] != '.' { local = local - 1 }
     at = exprLookup(textBytes, local | ((end - local) << 32), names, scope)
-    if at != 0 && scope[at + 1] == 'C' { return 0 }
-    return sig
+    if at == 0 || scope[at + 1] != 'C' { return sig }
+    // Only the host knows if a qualified call is local to this module.
+    // A handler with a borrowed argument also leaves the entire call open.
+    if local != start { return 0 }
+    return scope[at + 2]
 }
 
 // These calls take only strings and return Result, but their signatures
