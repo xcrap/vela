@@ -69,7 +69,7 @@ mod policy {
     }
 }
 #[cfg(vela_bootstrap)]
-pub(super) use policy::tag;
+pub(super) use policy::{nested, tag};
 pub(super) use policy::{native, of, record};
 
 impl Ty {

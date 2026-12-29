@@ -5,6 +5,10 @@ struct TypeLayout {
     managed: u64
 }
 
+fn plainWord(tag: u64) -> bool {
+    return tag == 'u' || tag == 'i' || tag == 'f' || tag == 'b' || tag == 'e'
+}
+
 // The caller checks the 1..8 field limit. A zero width reports the first
 // invalid field index, so the driver can preserve diagnostic order.
 fn vela_record_layout(fields: u8[]) -> TypeLayout {
@@ -13,11 +17,47 @@ fn vela_record_layout(fields: u8[]) -> TypeLayout {
         tag = fields[i]
         if tag == 's' || tag == 'B' {
             mask = mask | (1 << i)
-        } else if tag != 'u' && tag != 'i' && tag != 'f' && tag != 'b' && tag != 'e' {
+        } else if !plainWord(tag) {
             return TypeLayout(0, i)
         }
     }
     return TypeLayout(fields.len, mask)
+}
+
+// Each row gives the outer tag, the inner field count and up to eight
+// inner tags. A zero count names a missing declaration. A forward or
+// recursive reference to a non-flat declaration has count 255.
+// Width zero reports the outer field index, 8 + index for forbidden
+// nesting, or 16 for a record whose flattened layout exceeds eight words.
+fn vela_nested_layout(rows: u8[]) -> TypeLayout {
+    words = 0
+    mask = 0
+    invalid = 8
+    for i in 0..rows.len / 10 {
+        at = i * 10
+        tag = rows[at]
+        if tag == '#' {
+            count = rows[at + 1]
+            if count == 0 { return TypeLayout(0, i) }
+            if count > 8 { return TypeLayout(0, 8 + i) }
+            for j in 0..count {
+                if !plainWord(rows[at + 2 + j]) { return TypeLayout(0, 8 + i) }
+            }
+            words = words + count
+        } else {
+            if tag == 's' || tag == 'B' {
+                mask = mask | (1 << words)
+            } else if invalid == 8 && !plainWord(tag) {
+                invalid = i
+            }
+            words = words + 1
+        }
+    }
+    // Preserve error order. A bad nested declaration outranks excess
+    // width, which in turn outranks an invalid ordinary field.
+    if words > 8 { return TypeLayout(0, 16) }
+    if invalid != 8 { return TypeLayout(0, invalid) }
+    return TypeLayout(words, mask)
 }
 
 fn vela_type_layout(tag: u64, words: u64, managed: u64) -> TypeLayout {

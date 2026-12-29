@@ -31,9 +31,31 @@ fn passNest(item: NestOut, other: Result<NestOut>) -> Result<NestOut> {
     copy.inner = NestIn(-1, true)
     return success(copy)
 }"""
+    # Two fields of a forward-declared record fill six slots. Owned words
+    # either side must retain exactly slots zero and seven, including in
+    # the inactive payload of a failed nine-word result.
+    yield """struct Frame { label: string, a: Point, b: Point, data: Blob }
+enum Side { Left, Right }
+struct Point { x: f64, y: i64, side: Side }
+fn passFrame(a: Frame, b: Result<Frame>) -> Result<Frame> {
+    copy = a
+    if !b.ok { return failure(b.error) }
+    copy.a = a.b
+    copy.b.side = Side.Left
+    return success(copy)
+}"""
 
 
 def errors():
+    yield "struct Bad { again: Bad }", "nested_record"
+    yield "struct First { x: Second }\nstruct Second { y: First }", "nested_record"
+    yield "struct In { data: Blob }\nstruct Bad { n: u8[], x: In }", "nested_record"
+    yield "struct In { x: u64, y: bool }\nstruct Bad { a: In, bad: u8[], x: In }", "field_type"
+    yield "struct In { x: u64, y: bool }\nstruct Bad { a: In, a: u8[] }", "duplicate_field"
+    wide = "struct Wide { " + ", ".join(f"x{i}: u64" for i in range(8)) + " }\n"
+    yield wide + "struct Bad { failFirst: u8[], wide: Wide }", "field_limit"
+    yield wide + "struct Bad { a: Wide, b: Wide, x: Missing }", "field_type"
+    yield wide + "struct Bad { a: Wide, b: Wide, x: Bad }", "nested_record"
     yield "struct In { s: string }\nstruct Bad { p: In }", "nested_record"
     yield "struct A { x: u64 }\nstruct B { a: A }\nstruct Bad { b: B }", "nested_record"
     yield "struct Bad { p: Missing }", "field_type"

@@ -9,6 +9,14 @@ pub(super) fn layout(record: &Record, records: &Records, all: &[Record]) -> Res<
     if !record.fields.iter().any(|f| matches!(f.ty, Ty::Struct(_))) {
         return Ok(layout::record(&record.fields));
     }
+    nested_layout(record, records, all)
+}
+
+#[cfg(vela_bootstrap)]
+use super::layout::nested as nested_layout;
+
+#[cfg(not(vela_bootstrap))]
+fn nested_layout(record: &Record, records: &Records, all: &[Record]) -> Res<Result<layout::Layout, usize>> {
     let mut flat = Vec::new();
     let mut owner = Vec::new();
     for (i, field) in record.fields.iter().enumerate() {
@@ -39,11 +47,13 @@ pub(super) fn layout(record: &Record, records: &Records, all: &[Record]) -> Res<
     Ok(layout::record(&flat).map_err(|k| owner[k]))
 }
 
+#[cfg(not(vela_bootstrap))]
 fn copy(f: &Param, pos: Pos) -> Param {
     Param { pos, name: f.name.clone(), ty: f.ty.clone(), mutable: f.mutable }
 }
 
 // Unmanaged and not itself nesting.
+#[cfg(not(vela_bootstrap))]
 fn flat_record(r: &layout::RecordInfo) -> bool {
     r.fields.iter().all(|f| !matches!(f.ty, Ty::Struct(_)))
         && (0..r.layout.words).all(|k| !r.layout.tracked(k))
