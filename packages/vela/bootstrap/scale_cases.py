@@ -5,6 +5,7 @@ a search through all live names would take 64 times as long for the larger one.
 """
 import os
 import subprocess
+import sys
 
 SMALL = 4_000
 FACTOR = 8
@@ -33,7 +34,7 @@ def records(n):
 
 
 def seconds(driver, path):
-    """User time of one check. The lowest of three has the least noise."""
+    """Processor time of one check. The lowest of three has the least noise."""
     def once():
         process = subprocess.Popen(["/bin/sh", "-c", f'ulimit -t {SECONDS}; exec "$0" check "$1"', driver, path],
                                    stdout=subprocess.DEVNULL)
@@ -41,7 +42,14 @@ def seconds(driver, path):
         process.returncode = os.waitstatus_to_exitcode(status)
         if process.returncode:
             raise ValueError(f"checking {path.name} ended with {process.returncode}")
-        return usage.ru_utime
+        # A short check can finish between two accounting ticks on Linux.
+        # The split can then charge all its CPU time to the kernel.
+        elapsed = usage.ru_utime
+        if sys.platform.startswith("linux"):
+            elapsed += usage.ru_stime
+        if elapsed <= 0:
+            raise ValueError(f"no processor time recorded for {path.name} in {driver}")
+        return elapsed
     return min(once() for _ in range(3))
 
 

@@ -35,6 +35,8 @@ with tempfile.TemporaryDirectory() as tmp:
         ("check", "packages/vela-ui/src/ui.vel"),
         ("web", "packages/vela-web/cli.py"),
         ("tokens", "apps/vela-tokens/report.vel"),
+        ("bootstrap", "apps/vela-expenses/main.vel"),
+        ("bootstrap", "apps/vela-tokens/main.vel"),
         ("verify", "packages/vela-web/ci.py"),
         ("test", "apps/vela-balance/main.vel"),
     ]:

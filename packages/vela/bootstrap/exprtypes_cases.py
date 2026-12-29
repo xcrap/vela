@@ -113,6 +113,7 @@ fn main() {
     let param = |name: &str, ty| Param { name: name.into(), ty, pos: 0, mutable: false };
     let item = [param("name", Ty::Str), param("n", Ty::U64)];
     let other = [param("n", Ty::U64)];
+    let outer = [param("inner", ty("Other")), param("label", Ty::U64)];
     let details = [
         param("n", Ty::U64), param("delta", Ty::I64), param("cost", Ty::F64), param("ready", Ty::Bool),
         param("name", Ty::Str), param("data", Ty::Blob), param("next", Ty::U64), param("tint", Ty::Enum("Tint".into())),
@@ -121,15 +122,18 @@ fn main() {
         ("Item", RecordInfo { fields: &item }),
         ("Other", RecordInfo { fields: &other }),
         ("Details", RecordInfo { fields: &details }),
+        ("Outer", RecordInfo { fields: &outer }),
     ]);
     let enums = ["Color".to_string(), "Shade".to_string(), "Tint".to_string()];
-    let mut catalog = expr_stage::Catalog::new(&records, enums.iter(), 7);
+    let mut catalog = expr_stage::Catalog::new(&records, enums.iter(), 9);
     for (name, output) in [("text1", "Result"), ("word1", "Result<u64>"), ("item1", "Result<Item>")] {
         catalog.function(name, &[], &ty(output), false);
     }
     catalog.function("combine", &[param("a", Ty::I64), param("b", ty("Item")), param("c", Ty::Bool)], &Ty::I64, false);
     catalog.function("emitOne", &[param("n", Ty::U64)], &Ty::Void, false);
     catalog.function("echoItem", &[param("item", ty("Item"))], &ty("Result<Item>"), false);
+    catalog.function("lib.take", &[param("x", Ty::I64)], &Ty::I64, false);
+    catalog.function("lib.call", &[], &Ty::Str, false);
     // Shadowed by a local callback in the full scope.
     catalog.function("call", &[], &Ty::Str, false);
     let catalog = std::rc::Rc::new(catalog);
@@ -137,6 +141,7 @@ fn main() {
         let rows: Vec<Vec<&str>> = head.lines().map(|row| row.split(' ').collect()).collect();
         let [setup, words, scope] = rows.as_slice() else { panic!("bad case") };
         let mut tree = Tree::new(frame().unwrap().into());
+        tree.text = frame().unwrap().into();
         tree.words = words.iter().map(|word| word.parse().unwrap()).collect();
         let mut names = expr_stage::Names::default();
         names.catalog = catalog.clone();
@@ -166,6 +171,7 @@ fn main() {
 
 HEAD = """struct Item { name: string, n: u64 }
 struct Other { n: u64 }
+struct Outer { inner: Other, label: u64 }
 enum Color { Red, Green }
 enum Shade { Dark }
 enum Tint { Blue }
@@ -182,7 +188,7 @@ PARAMS = """u: u64, i: i64, x: f64, b: bool, s: string, raw: Blob, item: Item, o
     res: Result, resU: Result<u64>, resI: Result<i64>, resF: Result<f64>, resB: Result<bool>,
     resRaw: Result<Blob>, resItem: Result<Item>, resOther: Result<Other>, call: fn(u64) -> u64, lentCall: scoped fn(u64) -> u64,
     view: u8[], words: u64[], list: vector, small: byteVector, strings: stringVector,
-    rows: vectors, byteRows: byteVectors, counts: dict, ids: wordMap, sock: Socket, loop1: Reactor, details: Details"""
+    rows: vectors, byteRows: byteVectors, counts: dict, ids: wordMap, sock: Socket, loop1: Reactor, details: Details, outer: Outer"""
 LOCALS = """    three = [1, 2, 3]
     none = []
     empty = bytes(0)
@@ -310,6 +316,14 @@ class Writer:
 
     def __init__(self, before, rng=None):
         self.text, self.size, self.rng = [before], len(before.encode()), rng
+        self.side = ""
+
+    def reference(self, start, word):
+        if "." not in word:
+            return start | len(word) << 32
+        offset = len(self.side)
+        self.side += word
+        return offset | len(word) << 32 | 1 << 63
 
     def put(self, text):
         self.text.append(text)
@@ -384,11 +398,11 @@ class Writer:
             if node.kind in (VAR, LEN):
                 a = node.pos | len(node.text.removesuffix(".len")) << 32
             elif node.kind == FIELD:
-                base, member = node.text.split(".")
-                a = node.pos | len(base) << 32
+                base, member = node.text.rsplit(".", 1)
+                a = self.reference(node.pos, base)
                 b = (node.pos + len(base) + 1) | len(member) << 32
             elif node.kind == CALL:
-                a = node.pos | len(node.text) << 32
+                a = self.reference(node.pos, node.text)
                 b = ids[id(node.children[0])] if node.children else 0
             elif node.kind == INDEX:
                 a = node.pos | len(node.text) << 32
@@ -411,7 +425,7 @@ class Case:
     def __init__(self, root, context="Result", want=None, rng=None):
         # Leaves are shared constants. Positions belong to this printing only.
         self.root = root = clone(root)
-        self.context, self.want, self.scope = context, want, FULL
+        self.context, self.want, self.scope = context, want, [*FULL, ("outer", "Outer")]
         self.propagates = context == "main" or (want or context).startswith("Result")
         if context == "main":
             self.head, self.tail = HEAD + ENTRY, "}\n"
@@ -423,7 +437,7 @@ class Case:
         begin = len(writer.text)
         writer.node(root)
         self.id, self.words = writer.words(root)
-        self.open = writer.open
+        self.open, self.side = writer.open, writer.side
         self.expr = "".join(writer.text[begin:])
         writer.put("\n" + self.tail)
         self.program = "".join(writer.text)
@@ -432,7 +446,7 @@ class Case:
         head = "\n".join((f"{self.propagates:d} {self.want or '-'} {self.id}",
                           " ".join(map(str, self.words)),
                           " ".join(f"{name}:{bound}" for name, bound in self.scope)))
-        for text in (head, self.program):
+        for text in (head, self.program, self.side):
             data = text.encode()
             yield len(data).to_bytes(4, "little") + data
 
@@ -580,6 +594,10 @@ def accesses():
     for member in ("n", "delta", "cost", "ready", "name", "data", "next", "tint", "time"):
         yield Case(field("details", member))
     yield Case(binary("==", field("details", "tint"), name("color")))
+    for path in ("outer.inner", "outer.missing", "outer.label"):
+        yield Case(field(path, "n"))
+    yield Case(field("outer.inner", "missing"))
+    yield Case(binary("+", field("outer.inner", "n"), field("outer.inner", "n")))
     for label in ("three", "kept", "page", "none", "view", "heap1", "raw", "words"):
         for key in (num("2"), num("3"), num("18446744073709551615"), name("three.len"),
                     binary("-", name("page.len"), num("1")), binary("+", num("18446744073709551615"), num("1")),
@@ -755,7 +773,14 @@ def constants(folder, seed, cases):
 def check(folder, objects, seed):
     cases = list(ordinary_calls()) + list(conversions()) + list(accesses()) + list(matrix()) + list(mixtures(4000))
     typed, rejected, undecided = [], [], 0
-    for case, row in zip(cases, probe(folder, objects)(cases)):
+    run = probe(folder, objects)
+    # Qualified names interned by the module loader. A callback can hide
+    # a function of its own module even after the name has been qualified.
+    hidden = Case(call("lib.call", name("u")))
+    qualified = run([Case(call("lib.take", num("2"))), hidden])
+    if qualified != ["ok i64 -", f"open {hidden.id}"]:
+        raise ValueError(f"qualified calls: {qualified}")
+    for case, row in zip(cases, run(cases)):
         # The host resumes at the node named here, so it must be the first one.
         if row.startswith("err "):
             rejected.append((case, row))
@@ -777,7 +802,7 @@ def check(folder, objects, seed):
             raise ValueError(f"expression diagnostics differ in {case.expr!r}: "
                              f"seed {expected!r}, stage {actual!r}")
         kinds.add((actual[2], re.sub(r"'.*?'|(expected|found|convert|to) \S+", "", actual[3])))
-    if len(kinds) != 25 + len(NUMERIC):
+    if len(kinds) != 26 + len(NUMERIC):
         raise ValueError(f"lost expression diagnostics: {sorted(kinds)}")
     fixed, dynamic = constants(folder, seed, typed)
     print(f"Expression types matched {len(typed):,} accepted and {len(rejected):,} rejected trees "

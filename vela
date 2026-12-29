@@ -21,6 +21,10 @@ require_source packages/vela-ui/src/ui.vel
 case "${1-}" in
     web) require_source packages/vela-web/cli.py ;;
     tokens) require_source apps/vela-tokens/report.vel ;;
+    bootstrap)
+        require_source apps/vela-expenses/main.vel
+        require_source apps/vela-tokens/main.vel
+        ;;
     test|verify)
         require_source packages/vela-web/ci.py
         for app in balance dashboard expenses fanout httpbench ledger manifest netbench textstat tokens; do
