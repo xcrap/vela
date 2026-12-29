@@ -1,10 +1,66 @@
 """Exercise core type checking, argument passing, ownership and result lowering."""
+import subprocess
 import unittest
 
 import test as bootstrap
 
 
 class Lowering(bootstrap.Core):
+    def reject_code(self, code, body, *modules):
+        source = self.work / "invalid.vel"
+        source.write_text(body)
+        p = subprocess.run([*self.runner, self.core, "--inspect-json", source, *modules],
+                           capture_output=True, timeout=30, cwd=self.work, env=self.env)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertRegex(p.stderr.decode(), rf"^issue \d+ {code} ")
+
+    def test_unused_results(self):
+        module = self.work / "reader.vel"
+        module.write_text('fn read() -> Result { return success("ok") }')
+        self.reject_code("unused_result", 'import reader\nfn main() { reader.read() }', module)
+        self.reject_code("unused_result", 'fn main() { success(1) }')
+        self.reject_code("unused_result", '''
+fn use(f: fn() -> Result<u64>) { f() }
+fn main() {}
+''')
+        self.assertEqual(self.run_body('''
+fn get() -> Result<u64> { return success(41) }
+fn main() {
+    get()?
+    r = get()
+    print(r.value + 1)
+}
+'''), b"42\n")
+
+    def test_local_storage_limit(self):
+        apply = "fn one(f: scoped fn() -> u64) -> u64 { return f() }\n"
+        for body in [
+            "b = bytes(16385)",
+            "b = bytes(16384)\nc = [42]",
+            "b = bytes(16361)\nv = vector()",
+            "b = bytes(16377)\none(fn[x]() { return x })",
+            "b = bytes(16376)\none(fn[x]() { return x })\nc = bytes(1)",
+        ]:
+            with self.subTest(body=body):
+                self.reject_code("buffer_limit", apply + "fn trial(x: u64) {\n" + body + "\n}")
+        self.reject_code("buffer_length", "fn trial(n: u64) { b = bytes(n) }")
+        # A closure body has independent local storage. Captures occupy
+        # aligned words in the caller, but capture-free closures use none.
+        self.assertEqual(self.run_body(apply + '''
+const room = 16376
+fn main() {
+    a = bytes(room)
+    x = 7
+    print(one(fn[x]() {
+        b = bytes(16384)
+        return x + b.len
+    }))
+    print(one(fn[]() { return 42 }))
+    big = heap(16385)
+    print(big.len + a.len)
+}
+'''), b"16391\n42\n32761\n")
+
     def run_body(self, body, status=0):
         source = self.work / "sample.vel"
         source.write_text(body)

@@ -565,7 +565,23 @@ fn stringLiteral(value: string, symbol: string) {
     print("add x0, x0, :lo12:" + symbol)
 }
 
+// Preserve the language's per-function local storage limit even though
+// the standalone ABI keeps buffers in an arena. The 160 three-word local
+// records end before slot 500. Entering a closure saves and clears this
+// counter, then restores it on return, just like the surrounding locals.
+fn reserveLocal(mut p: u64[], at: u64, count: u64, aligned: bool) {
+    start = p[500]
+    if aligned { start = (start + 7) & ~7 }
+    if count > 16384 - start {
+        rejectAt(p, at, "buffer_limit", "local storage exceeds 16384 bytes per function")
+    }
+    p[500] = start + count
+}
+
 fn containers(s: string, mut p: u64[], callee: string) -> u64 {
+    if callee == "vector" || callee == "stringVector" || callee == "byteVector" {
+        reserveLocal(mut p, p[0], 24, true)
+    }
     if callee == "vectors" || callee == "byteVectors" || callee == "stringVectors" {
         count = expr(s, mut p, 1)
         verify(p, count, 1)
@@ -1031,6 +1047,12 @@ fn builtin(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
     }
     if callee == "heap" || callee == "bytes" {
         verifyAt(s, p, start, t, 1)
+        if callee == "bytes" {
+            if p[8186] == ~0 {
+                rejectAt(p, position, "buffer_length", "bytes requires one constant length, e.g. bytes(256)")
+            }
+            reserveLocal(mut p, position, p[8186], false)
+        }
         print("bl vc_bytes")
         return 8
     }
@@ -1225,7 +1247,7 @@ fn localKind(t: u64) -> u64 {
     return t
 }
 
-fn closure(s: string, mut p: u64[], formal: u64) {
+fn closure(s: string, mut p: u64[], formal: u64, position: u64) {
     if !scopedType(p, formal) { reject(p, "closure needs a scoped parameter") }
     if p[8180] != 0 { reject(p, "nested closure") }
     p[8180] = 1
@@ -1251,6 +1273,7 @@ fn closure(s: string, mut p: u64[], formal: u64) {
         captures[2 * count + 1] = p[src + 1]
         count = count + 1
     }
+    if count != 0 { reserveLocal(mut p, position, 8 * count, true) }
     // Enter an independent scope. Only the token position, labels,
     // module signatures and bounds trap belong to both functions.
     old = array(1700)
@@ -1328,7 +1351,7 @@ fn callbackMismatch(s: string, p: u64[], start: u64, key: string, param: u64, ac
 fn passCallback(s: string, mut p: u64[], param: u64, worker: bool) {
     start = p[0]
     if take(s, mut p, "fn") {
-        closure(s, mut p, param)
+        closure(s, mut p, param, start)
         return
     }
     if p[8179] != 0 && (start == p[1] || !letter(s[start])) {
@@ -1475,6 +1498,7 @@ fn index(s: string, mut p: u64[], binding: u64) {
 // Evaluate elements left-to-right, retaining one aligned stack slot per
 // byte until the length is known. Each use creates a distinct buffer.
 fn byteList(s: string, mut p: u64[]) {
+    start = p[0]
     n = 0
     while !take(s, mut p, "]") {
         if n == 4096 { reject(p, "byte list limit") }
@@ -1486,6 +1510,7 @@ fn byteList(s: string, mut p: u64[]) {
         save()
         n = n + 1
     }
+    reserveLocal(mut p, start, n, false)
     print("movz x0, #" + text(n))
     print("bl vc_bytes")
     if n > 0 {
@@ -1951,6 +1976,17 @@ fn replaceField(s: string, mut p: u64[], binding: u64) {
     store(p, binding)
 }
 
+fn standaloneCall(s: string, mut p: u64[], owner: u64, key: string, start: u64) {
+    called = call(s, mut p, owner, key, start)
+    if called == 18 { reject(p, "bind the socket owner") }
+    if called == 23 { reject(p, "bind the reactor owner") }
+    if isArray(called) { reject(p, "bind the owned buffer") }
+    if resultType(called) && word(s, p) != "?" {
+        rejectAt(p, start, "unused_result", "handle the Result or propagate it with ?")
+    }
+    postfix(s, mut p, called)
+}
+
 fn action(s: string, mut p: u64[]) {
     start = p[0]
     key = name(s, mut p)
@@ -1964,19 +2000,11 @@ fn action(s: string, mut p: u64[]) {
         owner = imported(s, p, key)
         key = name(s, mut p)
         need(s, mut p, "(")
-        called = call(s, mut p, owner, key, start)
-        if called == 18 { reject(p, "bind the socket owner") }
-        if called == 23 { reject(p, "bind the reactor owner") }
-        if isArray(called) { reject(p, "bind the owned buffer") }
-        postfix(s, mut p, called)
+        standaloneCall(s, mut p, owner, key, start)
         return
     }
     if take(s, mut p, "(") {
-        called = call(s, mut p, owner, key, start)
-        if called == 18 { reject(p, "bind the socket owner") }
-        if called == 23 { reject(p, "bind the reactor owner") }
-        if isArray(called) { reject(p, "bind the owned buffer") }
-        postfix(s, mut p, called)
+        standaloneCall(s, mut p, owner, key, start)
         return
     }
     binding = localAt(s, p, key, start)
@@ -2492,6 +2520,7 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
         return
     }
     print(".text")
+    p[500] = 0
     p[8183] = base
     p[8182] = 0
     p[8185] = 0
