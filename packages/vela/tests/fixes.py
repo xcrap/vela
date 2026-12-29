@@ -29,6 +29,8 @@ KINDS = {
     "let": (main("let n = 1\n  print(n)"), main("n = 1\n  print(n)")),
     "annotated let": (main("let n: u64 = 1 + 2\n  print(n)"), main("n = 1 + 2\n  print(n)")),
     "annotation": (main('s: string = "a"\n  print(s)'), main('s = "a"\n  print(s)')),
+    "scientific let": (main("let n: f64 = 1e-1\n  print(n)"), main("n = 1e-1\n  print(n)")),
+    "hex let": (main("let n: u64 = 0XFE_ED\n  print(n)"), main("n = 0XFE_ED\n  print(n)")),
     "typed": (main("f64 x = 1.5\n  print(x)"), main("x = 1.5\n  print(x)")),
     "walrus": (main("n := 1\n  print(n)"), main("n = 1\n  print(n)")),
     "last semicolon": (main("n = 1; // é\n  print(n)"), main("n = 1 // é\n  print(n)")),
@@ -48,6 +50,9 @@ KINDS = {
              main("n = 1\n  if n == 1 { print(1) } else if n == 2 { print(2) }")),
     "loop": (main("loop { print(1) }"), main("while true { print(1) }")),
     "closed range": (main("for i in 0..=3 { print(i) }"), main("for i in 0..3 + 1 { print(i) }")),
+    "closed range near max": (main("for i in 0xFFFF_FFFF_FFFF_FFFE..=0xFFFF_FFFF_FFFF_FFFE { print(i) }"),
+                              main("for i in 0xFFFF_FFFF_FFFF_FFFE..0xFFFF_FFFF_FFFF_FFFE + 1 { print(i) }")),
+    "closed byte range": (main("for i in 0..=('A') { print(i) }"), main("for i in 0..('A') + 1 { print(i) }")),
     "range call": (main("for i in range(1, 3) { print(i) }"), main("for i in 1..3 { print(i) }")),
     "equals": (main("n = 1\n  if n = 1 { print(n) }"), main("n = 1\n  if n == 1 { print(n) }")),
     "and": (main("a = true\n  if a and a { print(1) }"), main("a = true\n  if a && a { print(1) }")),
@@ -63,6 +68,7 @@ KINDS = {
     "array type": ("fn a(b: [u8]) -> u64 { return b[0] }\n" + main("b = heap(1)\n  print(a(b))"),
                    "fn a(b: u8[]) -> u64 { return b[0] }\n" + main("b = heap(1)\n  print(a(b))")),
     "return type": ("fn a(): u64 { return 1 }\n" + main("print(a())"), "fn a() -> u64 { return 1 }\n" + main("print(a())")),
+    "scientific const": ("const a: f64 = 1_0E+2\n" + main("print(a)"), "const a = 1_0E+2\n" + main("print(a)")),
     "typed const": ("const a: u64 = 1\n" + main("print(a)"), "const a = 1\n" + main("print(a)")),
     "top-level let": ("let a = 1\n" + main("print(a)"), "const a = 1\n" + main("print(a)")),
     "pub": ("pub fn a() { print(1) }\n" + main("a()"), "fn a() { print(1) }\n" + main("a()")),
@@ -278,6 +284,29 @@ class Fixes(unittest.TestCase):
                 rows = self.rows(source)
                 self.assertNotEqual(rows, [])
                 self.assertEqual([d for d in rows if "fix" in d], [])
+                self.vela("fix", "main.vel", "--write", status=1)
+                self.assertEqual(self.file.read_text(), source)
+
+    def test_numeric_annotations_must_match_the_literal(self):
+        for value in ("1e-1", "2E+5", "1_0e2 + 0.5", "1e", "1e9999", "0x_10", "18446744073709551616"):
+            for source in (main(f"let n: u64 = {value}\n  print(n)"),
+                           main(f"usize n = {value}\n  print(n)"),
+                           f"const n: u64 = {value}\n" + main("print(n)")):
+                with self.subTest(source):
+                    rows = self.rows(source)
+                    self.assertTrue(rows)
+                    self.assertFalse(any("fix" in d for d in rows), rows)
+                    self.vela("fix", "main.vel", "--write", status=1)
+                    self.assertEqual(self.file.read_text(), source)
+
+    def test_closed_range_needs_a_representable_exclusive_end(self):
+        for stop in ("18446744073709551615", "18_446_744_073_709_551_615", "0xFFFF_FFFF_FFFF_FFFF",
+                     "(0 - 1)", "0xFFFF_FFFF_FFFF_FFFE + 1", "n", "n - 1", "1e2", "18446744073709551616"):
+            with self.subTest(stop):
+                source = f"fn walk(n: u64) {{\n  for i in 0..={stop} {{ print(i) }}\n}}\n" + main("walk(0 - 1)")
+                [row] = self.rows(source)
+                self.assertNotIn("fix", row)
+                self.assertIn("wrap", row["message"])
                 self.vela("fix", "main.vel", "--write", status=1)
                 self.assertEqual(self.file.read_text(), source)
 

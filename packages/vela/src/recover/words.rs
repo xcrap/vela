@@ -319,24 +319,38 @@ impl Words {
     }
 }
 
-// Damerau-Levenshtein distance with adjacent transpositions.
+const MAX_DISTANCE: usize = 2;
+
+// No candidate survives more than two edits. Keep the five diagonals
+// with |i - j| <= 2 and a sentinel on each side. Adjacent transpositions
+// need the row two steps back, at the same diagonal as the current cell.
 fn distance(a: &[u8], b: &[u8]) -> usize {
-    let mut rows = vec![vec![0; b.len() + 1]; a.len() + 1];
+    const LIMIT: usize = MAX_DISTANCE;
+    const FAR: usize = LIMIT + 1;
+    const EMPTY: [usize; 2 * LIMIT + 3] = [FAR; 2 * LIMIT + 3];
+    if a.len().abs_diff(b.len()) > LIMIT {
+        return FAR;
+    }
+    let (mut older, mut previous) = (EMPTY, EMPTY);
     for i in 0..=a.len() {
-        for j in 0..=b.len() {
-            rows[i][j] = if i == 0 || j == 0 {
+        let mut row = EMPTY;
+        for j in i.saturating_sub(LIMIT)..=b.len().min(i + LIMIT) {
+            let k = j + LIMIT + 1 - i;
+            row[k] = if i == 0 || j == 0 {
                 i + j
             } else {
-                let swap = usize::from(a[i - 1] != b[j - 1]);
-                let mut n = (rows[i - 1][j] + 1).min(rows[i][j - 1] + 1).min(rows[i - 1][j - 1] + swap);
+                let change = usize::from(a[i - 1] != b[j - 1]);
+                let mut n = (previous[k + 1] + 1).min(row[k - 1] + 1).min(previous[k] + change);
                 if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                    n = n.min(rows[i - 2][j - 2] + 1);
+                    n = n.min(older[k] + 1);
                 }
-                n
+                n.min(FAR)
             };
         }
+        older = previous;
+        previous = row;
     }
-    rows[a.len()][b.len()]
+    previous[b.len() + LIMIT + 1 - a.len()]
 }
 
 pub enum Close {
@@ -378,7 +392,7 @@ pub fn closest(name: &str, candidates: impl IntoIterator<Item = String>) -> Clos
     let limit = match name.len() {
         0..=2 => return Close::None,
         3..=5 => 1,
-        _ => 2,
+        _ => MAX_DISTANCE,
     };
     let letters = |s: &str| s.chars().filter(|c| !c.is_ascii_digit()).collect::<String>();
     let mut found: Vec<(usize, String)> = candidates
@@ -467,6 +481,39 @@ mod tests {
         let words = Words::read(source, 0).unwrap();
         let names: Vec<_> = words.items(source).iter().map(|i| words.text(i.name).to_owned()).collect();
         assert_eq!(names, ["a", "f", "E", "c"]);
+    }
+
+    #[test]
+    fn bounded_spelling_distance() {
+        // Compare with the full table for every pair of short binary words.
+        fn reference(a: &[u8], b: &[u8]) -> usize {
+            let mut rows = [[0; 7]; 7];
+            for i in 0..=a.len() {
+                for j in 0..=b.len() {
+                    let mut n = i + j;
+                    if i != 0 && j != 0 {
+                        let change = usize::from(a[i - 1] != b[j - 1]);
+                        n = (rows[i - 1][j] + 1).min(rows[i][j - 1] + 1).min(rows[i - 1][j - 1] + change);
+                        if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                            n = n.min(rows[i - 2][j - 2] + 1);
+                        }
+                    }
+                    rows[i][j] = n;
+                }
+            }
+            rows[a.len()][b.len()]
+        }
+        let words: Vec<_> = (1..128).map(|n| format!("{n:b}")[1..].to_string()).collect();
+        for a in &words {
+            for b in &words {
+                let (x, y) = (a.as_bytes(), b.as_bytes());
+                assert_eq!(distance(x, y), reference(x, y).min(3), "{a} and {b}");
+            }
+        }
+        let prefix = "x".repeat(100_000);
+        let target = format!("{prefix}counter");
+        let choices = [target.clone(), "z".repeat(target.len())];
+        assert!(matches!(closest(&format!("{prefix}conuter"), choices), Close::One(n) if n == target));
     }
 
     #[test]

@@ -7,7 +7,8 @@
 use super::spelling::Names;
 use super::words::{closest, Item, Statement, Words};
 use super::Edit;
-use crate::ast::Pos;
+use crate::ast::{Pos, Ty};
+use crate::parse::numeric_literal;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -81,13 +82,12 @@ impl Reader<'_> {
     // it has this type by itself. Vela never converts between types.
     fn inferred(&self, ty: &str, from: usize, to: usize) -> bool {
         let first = self.word(from);
-        let digits = first.starts_with(|c: char| c.is_ascii_digit());
         let value = if self.binds_looser(from, to, 4) || first == "!" || to == from + 1 && matches!(first, "true" | "false") {
             "bool"
         } else if first.starts_with('"') && (to == from + 1 || self.word(from + 1) == "+") {
             "string"
-        } else if digits {
-            if first.contains('.') { "f64" } else { "u64" }
+        } else if let Some((kind, _)) = numeric_literal(first) {
+            if kind == Ty::F64 { "f64" } else { "u64" }
         } else if matches!(first, "u64" | "i64" | "f64") && self.word(from + 1) == "(" {
             first
         } else {
@@ -429,10 +429,20 @@ impl Reader<'_> {
         // A closed range such as 0..=n.
         if self.word(t) == "=" && t > s.start && self.word(t - 1) == ".." && w.adjacent(t - 1) {
             let brace = s.header.map_or(s.end, |(_, brace)| brace);
-            let stop = self.slice(t + 1, brace);
-            let sum = if self.binds_looser(t + 1, brace, 8) { format!("({stop}) + 1") } else { format!("{stop} + 1") };
+            // Adding one must not wrap. Even a small first literal could
+            // be part of an expression such as 0 - 1.
             let counts = s.header.is_some_and(|(head, _)| self.word(head) == "for");
-            let edit = swap(pos, w.0[brace - 1].end(), &*sum).filter(|_| counts && !stop.is_empty());
+            let mut from = t + 1;
+            let mut to = brace;
+            while from + 2 < to && self.word(from) == "(" && self.word(to - 1) == ")" {
+                from += 1;
+                to -= 1;
+            }
+            if !counts || to != from + 1 || !matches!(numeric_literal(self.word(from)), Some((Ty::U64, n)) if n < u64::MAX) {
+                return say(pos, "A range excludes its end. Adding one to the maximum u64 wraps to zero. Handle the last value separately", None);
+            }
+            let sum = format!("{} + 1", self.slice(t + 1, brace));
+            let edit = swap(pos, w.0[brace - 1].end(), &*sum);
             return say(pos, format!("A range excludes its end. Write ..{sum}"), edit);
         }
         if self.word(s.start) == "for" && self.word(s.start + 1) == "(" && t <= s.start + 3 {

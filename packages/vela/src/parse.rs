@@ -54,6 +54,23 @@ pub fn unit(source: &Rc<str>, base: Pos) -> Res<Unit> {
     parse_unit(parser)
 }
 
+// Recovery must use the active compiler's literal decoder too. In
+// particular, 1e2 is a float while 0x1e2 is an integer.
+pub fn numeric_literal(text: &str) -> Option<(Ty, u64)> {
+    let token = Token { pos: 0, text, new_line: false };
+    if text.len() >= 2 && text.starts_with('\'') && text.ends_with('\'') {
+        return Some((Ty::U64, lexer::byte(token).ok()?.into()));
+    }
+    if !text.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+        return None;
+    }
+    match lexer::number(token).ok()? {
+        E::Num(n) => Some((Ty::U64, n)),
+        E::Float(n) => Some((Ty::F64, n.to_bits())),
+        _ => None,
+    }
+}
+
 // Error recovery reads the same tokens as the parser: offset, spelling and
 // whether a line break precedes it. The last one is empty.
 pub fn tokens(source: &str) -> Res<Vec<(Pos, &str, bool)>> {
