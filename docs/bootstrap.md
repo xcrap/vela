@@ -162,6 +162,8 @@ A length takes 31 bits and an offset 32. The loader therefore refuses a source f
 
 ### What Vela decides about an expression
 
+The loader qualifies function calls with the module name. A callback parameter can hide a function in its own module. Vela checks the whole module prefix, including the final dot, before choosing that callback. In a function with a parameter named `call`, a call to `lib.call()` still uses the imported signature when the current module is `app`. The host continues to check borrowed callback arguments.
+
 Before the host emits an expression, Vela walks it in evaluation order. It reads ordinary function signatures from a shared table, checks arguments in order and follows chains of record fields to a scalar. It also checks indexed reads, result fields, numeric conversions, bit casts, `sqrt` and `popcount`. It returns an error, a folded constant, a type or the first node that needs the host. The Vela call planner checks each argument against the live scope, including buffer loans and callback parameters. Rust evaluates the argument expressions in source order, emits calls and checks that emitted types agree with Vela.
 
 The expression walk and the emitter share a Vela plan for dictionary reads. The walk checks both argument markers and requires a named dictionary before looking up its storage. The plan selects a string key for `hasKey` on a `dict` and a numeric key on a `wordMap`. Only a `dict` supports `keyAt` and `valueAt`.

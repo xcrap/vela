@@ -201,10 +201,16 @@ fn exprSignature(
     while local > start && textBytes[local - 1] != '.' { local = local - 1 }
     at = exprLookup(textBytes, local | ((end - local) << 32), names, scope)
     if at == 0 || scope[at + 1] != 'C' { return sig }
-    // Only the host knows if a qualified call is local to this module.
-    // A handler with a borrowed argument also leaves the entire call open.
-    if local != start { return 0 }
-    return scope[at + 2]
+    // The loader also qualifies local calls. Only an exact module prefix
+    // (including the trailing dot) lets a handler hide the direct signature.
+    handler = scope[at + 2]
+    prefix = handler >> 32
+    if local - start != prefix { return sig }
+    for i in 0..prefix {
+        if textBytes[start + i] != names[i] { return sig }
+    }
+    // A zero signature leaves the call open for the host's loan checks.
+    return handler & 0xffffffff
 }
 
 // These calls take only strings and return Result, but their signatures

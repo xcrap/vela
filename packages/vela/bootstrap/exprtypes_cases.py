@@ -171,6 +171,7 @@ fn main() {
         tree.words = words.iter().map(|word| word.parse().unwrap()).collect();
         let mut names = expr_stage::Names::default();
         names.catalog = catalog.clone();
+        if let Some(prefix) = setup.get(3) { names.handler_prefix(prefix); }
         for pair in scope {
             let (name, bound) = pair.split_once(':').unwrap();
             names.bind(name, &binding(bound), 1);
@@ -459,7 +460,8 @@ class Writer:
 class Case:
     """One expression in one of the contexts that can hold it."""
 
-    def __init__(self, root, context="Result", want=None, rng=None):
+    def __init__(self, root, context="Result", want=None, rng=None, prefix=""):
+        self.prefix = prefix
         # Leaves are shared constants. Positions belong to this printing only.
         self.root = root = clone(root)
         self.context, self.want, self.scope = context, want, [*FULL, ("outer", "Outer")]
@@ -489,7 +491,7 @@ class Case:
         self.program = "".join(writer.text)
 
     def frames(self):
-        head = "\n".join((f"{self.propagates:d} {self.want or '-'} {self.id}",
+        head = "\n".join((f"{self.propagates:d} {self.want or '-'} {self.id} {self.prefix}".rstrip(),
                           " ".join(map(str, self.words)),
                           " ".join(f"{name}:{bound}" for name, bound in self.scope)))
         for text in (head, self.program, self.side):
@@ -963,11 +965,20 @@ def check(folder, objects, seed):
              *conversions(), *accesses(), *matrix(), *mixtures(4000)]
     typed, rejected, undecided = [], [], 0
     run = probe(folder, objects)
-    # Qualified names interned by the module loader. A callback can hide
-    # a function of its own module even after the name has been qualified.
-    hidden = Case(call("lib.call", name("u")))
-    qualified = run([Case(call("lib.take", num("2"))), hidden])
-    if qualified != ["ok i64 -", f"open {hidden.id}"]:
+    # Only a local callback hides the qualified function. Include an import
+    # with a prefix of exactly the same length and an embedded module name.
+    borrowed = Case(call("lib.borrowed", name("missing")), prefix="lib.")
+    qualified = run([
+        Case(call("lib.take", num("2"))),
+        Case(call("lib.call")),
+        Case(call("lib.call"), prefix="app."),
+        Case(call("lib.call", name("u")), prefix="lib."),
+        Case(call("http.lib.lentCall", name("u")), prefix="http.lib."),
+        Case(call("lib.call", call("lib.lentCall", name("u"))), prefix="lib."),
+        borrowed,
+    ])
+    if qualified != ["ok i64 -", "ok string -", "ok string -", "ok u64 -", "ok u64 -", "ok u64 -",
+                     f"open {borrowed.id}"]:
         raise ValueError(f"qualified calls: {qualified}")
     # The emitter looks up a dictionary by name, without evaluating it
     # as a scalar. An unresolved binding gives the entire call back.

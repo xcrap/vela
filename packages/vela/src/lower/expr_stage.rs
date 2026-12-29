@@ -65,6 +65,7 @@ const ENTRY: usize = 5;
 #[derive(Default)]
 pub(super) struct Names {
     text: String,
+    prefix_len: u64,
     scope: Vec<u64>,
     pub(super) catalog: std::rc::Rc<Catalog>,
 }
@@ -113,6 +114,14 @@ pub(super) fn place(binding: &Binding, depth: usize) -> u64 {
 }
 
 impl Names {
+    // The module prefix precedes every name, so it survives scope truncation.
+    // A handler pairs this byte count with its signature table index.
+    pub(super) fn handler_prefix(&mut self, prefix: &str) {
+        debug_assert!(self.text.is_empty());
+        self.text.push_str(prefix);
+        self.prefix_len = prefix.len() as u64;
+    }
+
     pub(super) fn words(&self) -> (&[u8], &[u64]) {
         (self.text.as_bytes(), &self.scope)
     }
@@ -222,7 +231,7 @@ impl Names {
     fn describe(&mut self, binding: &Binding) -> [u64; 2] {
         let (kind, length) = match binding {
             Binding::Scalar(ty @ (Ty::Callback(..) | Ty::Scoped(..)), ..) => {
-                (b'C'.into(), self.catalog.handler(ty))
+                (b'C'.into(), self.prefix_len << 32 | self.catalog.handler(ty))
             }
             Binding::Scalar(ty, ..) => (self.word(ty), 0),
             // Reading an element loads a byte or a word.

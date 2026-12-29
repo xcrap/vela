@@ -59,6 +59,22 @@ fn main() {
         self.assertEqual(symbols["route"]["types"], ["router.Response"])
         self.assertFalse(symbols["router.dispatch"]["builtins"])
 
+    def test_module_local_handler_and_same_named_import(self):
+        (self.base / "lib.vel").write_text('fn call() -> string { return "source" }\n')
+        (self.base / "app.vel").write_text("""
+import lib
+fn call() -> string { return "hidden" }
+fn dispatch(call: fn(u64) -> u64, step: scoped fn(u64) -> u64) -> string {
+    return lib.call() + text(call(step(2)))
+}
+""")
+        exe = self.build("""
+import app
+fn twice(n: u64) -> u64 { return n * 2 }
+fn main() { print(app.dispatch(twice, twice)) }
+""")
+        self.assertEqual(self.run_cmd(exe).stdout, "source8\n")
+
     def test_stack_mutation_and_owned_buffer(self):
         exe = self.build("""
 struct Row { a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64 }

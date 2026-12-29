@@ -463,6 +463,10 @@ impl<'a> Ctx<'a> {
         Ok(function)
     }
     fn parameters(&mut self, params: &[Param]) -> usize {
+        #[cfg(vela_bootstrap)]
+        if !self.prefix.is_empty() && params.iter().any(|p| matches!(p.ty, Ty::Callback(..) | Ty::Scoped(..))) {
+            self.vars.names.handler_prefix(&self.prefix);
+        }
         let mut slot = 0;
         for p in params {
             let r = self.reg();
