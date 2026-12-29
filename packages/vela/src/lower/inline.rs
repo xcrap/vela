@@ -1,8 +1,15 @@
 use super::*;
 use crate::explain::Stays;
 
+#[cfg(vela_bootstrap)]
+#[path = "inline_stage.rs"]
+mod stage;
+#[cfg(vela_bootstrap)]
+use stage::{leaf, plain};
+
 // Inline arithmetic leaves across module boundaries. Only speculate pure,
 // non-trapping operations. The rule is identical for local and imported calls.
+#[cfg(not(vela_bootstrap))]
 fn plain(e: Expr) -> bool {
     match e.node() {
         E::Num(_) | E::Float(_) | E::Bool(_) | E::Var(_) | E::Case(..) => true,
@@ -20,6 +27,7 @@ fn plain(e: Expr) -> bool {
 // Match "return yes", or "if test { return yes }" followed by "return no".
 // Otherwise say what keeps it from being a leaf. An operator is the reason
 // only if nothing else is.
+#[cfg(not(vela_bootstrap))]
 fn leaf(body: Block<'_>, reused: bool) -> Result<(Expr<'_>, Option<(Expr<'_>, Expr<'_>)>), Stays> {
     if let Some([only]) = body.exact() {
         let S::Return(value) = only.node() else { return Err(Stays::Shape) };
