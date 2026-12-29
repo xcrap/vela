@@ -16,7 +16,10 @@ pub(crate) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)>
         "files" => ("vx_files", &[Str], Result),
         "arg" => ("vx_arg", &[U64], Str),
         "readFile" => ("vx_read_file", &[Str], Result),
+        "readBlob" => ("vx_read_blob", &[Str], Checked(Box::new(Blob))),
+        // Both immutable payloads carry their byte length in the same header.
         "writeFile" => ("vx_write_file", &[Str, Str], Result),
+        "writeBlob" => ("vx_write_file", &[Str, Blob], Result),
         "failure" => ("vx_failure_result", &[Str], Result),
         "fail" => ("vx_fail", &[Str], Void),
         "slice" => ("vx_slice", &[Str, U64, U64], Result),

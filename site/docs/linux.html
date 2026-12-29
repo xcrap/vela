@@ -100,7 +100,7 @@
 <a href="web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow">Vela / 0.7.0</p><h1>Linux ARM64</h1>
+<main id="content"><p class="eyebrow">Vela / 0.8.0-dev</p><h1>Linux ARM64</h1>
 <p>Vela can build and run on GNU/Linux AArch64. An Apple Silicon host can also cross-compile executables for the same target. This backend is experimental. Linux x86-64 and musl are outside its scope.</p>
 <h2 id="on-a-linux-host"><a href="#on-a-linux-host">On a Linux host</a></h2>
 <p>Start with a current Rust compiler, GCC (<code>cc</code>), glibc development headers and GNU binutils. The <a href="https://github.com/xcrap/vela/blob/main/tools/linux/driver.sh">Linux launcher</a> builds the assembler scanner and Rust driver in <code>.build/vela-linux</code> on first use. Hosted builds compile the language’s C runtime with each program. Use Python 3.9 or later for Web, testing, <a href="bootstrap.html">scanner bootstrap</a> and agent tools. The networking runtime uses system sockets directly.</p>

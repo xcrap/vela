@@ -35,7 +35,7 @@ static vx_result vx_io_error(const char *path, int code) {
     return vx_error(msg);
 }
 
-vx_result vx_read_file(const char *path) {
+vx_result vx_read_blob(const char *path) {
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return vx_io_error(path, errno);
     struct stat st;
@@ -49,7 +49,7 @@ vx_result vx_read_file(const char *path) {
     }
     char *data = vx_alloc(cap);
     size_t n = 0;
-    // Read straight into the eventual string. Treat stat as a sizing hint,
+    // Read straight into the eventual Blob. Treat stat as a sizing hint,
     // allowing short reads, streams, and files that change while open.
     for (;;) {
         size_t room = cap - n;
@@ -72,13 +72,18 @@ vx_result vx_read_file(const char *path) {
         }
     }
     close(fd);
-    if (!vx_utf8(data, n)) {
-        free(data - 16);
-        return vx_error("expected NUL-free UTF-8 text");
-    }
     ((uint64_t *)data)[-1] = n;
     data[n] = 0;
     return (vx_result){ data, VX_EMPTY };
+}
+
+vx_result vx_read_file(const char *path) {
+    vx_result result = vx_read_blob(path);
+    if (!*result.error && !vx_utf8(result.value, vx_len(result.value))) {
+        vx_release(result.value);
+        return vx_error("expected NUL-free UTF-8 text");
+    }
+    return result;
 }
 
 vx_result vx_write_file(const char *path, const char *data) {

@@ -1,15 +1,17 @@
 # Vela
 
-**Vela 0.7.0** is a systems programming language for ARM64. It infers local types and checks ownership, bounds and fallible calls. The compiler emits assembly for Apple Silicon and has an experimental [Linux ARM64 backend](docs/linux.md).
+**Vela 0.8.0-dev** is a systems programming language for ARM64. It infers local types and checks ownership, bounds and fallible calls. The compiler emits assembly for Apple Silicon and has an experimental [Linux ARM64 backend](docs/linux.md).
 
 [Language guide](#language-guide) · [Examples](examples/) · [Packages](packages/) · [Benchmarks](bench/results/v0.7-frontend/README.md) · [Roadmap](docs/roadmap.md) · [Bootstrap](docs/bootstrap.md)
+
+This is the development branch. For the 0.7.0 release, use [main](https://github.com/xcrap/vela/tree/main).
 
 ## Run a project
 
 On Apple Silicon, install Rust and the Xcode command line tools. On Linux ARM64, follow the [native setup](docs/linux.md). The launcher builds the compiler into `.build/` the first time you use it. A basic program needs no package registry. The HTTP transport ships as Vela source.
 
 ```sh
-git clone --recurse-submodules https://github.com/xcrap/vela.git
+git clone --branch dev/0.8 --recurse-submodules https://github.com/xcrap/vela.git
 cd vela
 ./vela run examples/islands/main.vel
 ./vela check examples/islands/main.vel --json
@@ -201,6 +203,7 @@ fn main() {
 
 - `arg(1)` is the first argument after `--`. An absent argument gives an empty string. `home()` reads `HOME`. `files(directory)?` lists regular files recursively in sorted traversal order, separated by newlines. `files(root, relative)?` also rejects links and dot components in the supplied relative path. The walk skips symlinks and filenames it cannot represent.
 - `readFile(path)?` and `writeFile(path, text)?` handle NUL-free UTF-8. Writing replaces existing contents. `slice(text, start, stop)?` checks byte offsets and UTF-8 boundaries and excludes `stop`.
+- [Binary files](docs/bytes.md#binary-files) use `readBlob(path)?` and `writeBlob(path, data)?`. They preserve every byte, including NUL. Try the [binary copy example](examples/blob_copy.vel).
 - `success(value)` and `failure(message)` construct a [typed result](docs/typed-results.md). Plain `Result` means `Result<string>`. Store it, then use `.ok`, `.value` and `.error`, or propagate with `?`. An error returns early from a `Result` function. In `main` it prints to standard error and exits with status 1. The checker rejects a standalone call that discards a result.
 - `import json` loads the [Vela parser](packages/vela-json/src/json.vel). `json.parse` validates a complete document. `get` reads a field, `getString` requires a string, `raw` preserves JSON encoding, `at` selects an array element and `quote` encodes a string. Single lookups validate the document on each call. Use `json.index(doc, mut fields)?` with a dictionary to validate once and store the byte offsets of its direct members. Use `json.stringAt(doc, fields["name"])?` on the same input. The nesting limit is 128. Unicode surrogate pairs work. Escaped NUL is unsupported.
 - `import sqlite` provides `sqlite.exec(path, sql, ...)` for a single statement without returned rows. `sqlite.query(path, sql, ...)` returns rows as a JSON array from a read-only connection. Use [`sqlite.scan`](https://github.com/xcrap/vela-sqlite/blob/main/README.md#one-pass-reads) for a one-pass aggregate with a small page cache. Use `sqlite.batch` to execute several statements on one connection. Each call accepts up to four bound text values. Batches follow normal SQLite autocommit rules unless you include an explicit transaction. Use unique column names and JSON-compatible values. See [the expense model](https://github.com/xcrap/vela-expenses).

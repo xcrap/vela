@@ -100,7 +100,7 @@
 <a href="coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.7.0</p><h1>Accounts and sessions</h1>
+<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.8.0-dev</p><h1>Accounts and sessions</h1>
 <p>The <a href="https://github.com/xcrap/vela-web/blob/main/starter/auth.vel">starter</a> supports password and linked-provider sign-in, authenticator apps, server-side sessions, named permissions and personal API tokens. Use synthetic credentials on loopback. The notebook is shared. Signing in does not make public notes private.</p>
 <p>Run <code>./vela web migrate APP</code> before serving. <a href="https://github.com/xcrap/vela-web/blob/main/starter/migrations/003_auth.sql">003_auth.sql</a> creates the account tables. <a href="https://github.com/xcrap/vela-web/blob/main/starter/migrations/004_auth_security.sql">004_auth_security.sql</a> adds authenticator credentials, one-time challenges and linked provider identities. <a href="https://github.com/xcrap/vela-web/blob/main/starter/migrations/006_auth_accounts.sql">006_auth_accounts.sql</a> adds flash data, token abilities and provider registration. It preserves current session values and migrates existing single-permission tokens. SQLite is the default even when application models use a different database. Use <a href="#shared-authentication">shared authentication</a> to put account state on PostgreSQL.</p>
 <p>Production closes public registration by default. Set <code>VELA_REGISTRATION=1</code> to allow it. Set <code>VELA_REGISTRATION=0</code> to close registration during development. The browser sign-in page is <code>/account</code>.</p>

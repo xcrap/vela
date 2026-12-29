@@ -47,11 +47,13 @@ fn builtinName(text: u8[], start: u64, len: u64) -> bool {
         return nameSpells(text, start, 8, "contains") || nameSpells(text, start, 8, "joinText") ||
             nameSpells(text, start, 8, "popcount") || nameSpells(text, start, 8, "fromBits") ||
             nameSpells(text, start, 8, "snapshot") || nameSpells(text, start, 8, "readFile") ||
+            nameSpells(text, start, 8, "readBlob") ||
             nameSpells(text, start, 8, "jsonScan") || nameSpells(text, start, 8, "jsonRows")
     }
     if len == 9 {
         return nameSpells(text, start, 9, "copyBytes") || nameSpells(text, start, 9, "floatBits") ||
             nameSpells(text, start, 9, "internKey") || nameSpells(text, start, 9, "writeFile") ||
+            nameSpells(text, start, 9, "writeBlob") ||
             nameSpells(text, start, 9, "jsonQuote")
     }
     if len == 10 {

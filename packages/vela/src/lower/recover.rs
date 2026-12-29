@@ -71,7 +71,8 @@ const EFFORT: usize = 400_000;
 const BUILTINS: &[&str] = &[
     "print", "text", "heap", "array", "bytes", "dict", "wordMap", "vector", "byteVector", "stringVector",
     "vectors", "byteVectors", "swapRow", "sort", "clear", "joinText", "push", "pop", "hasKey", "keyAt",
-    "valueAt", "contains", "slice", "success", "failure", "fail", "readFile", "writeFile", "files", "home",
+    "valueAt", "contains", "slice", "success", "failure", "fail", "readFile", "writeFile",
+    "readBlob", "writeBlob", "files", "home",
     "arg", "freeze", "thaw", "snapshot", "internKey", "copyBytes", "sqrt", "popcount", "floatBits",
     "fromBits", "escapeHtml", "jsonQuote",
 ];

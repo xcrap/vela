@@ -92,6 +92,23 @@ entry _vx_blob_from_text
     address_of x1, .Lempty
     ret
 
+// Both file adapters return an owned Blob. Only readFile converts it to
+// text. Keep a failed open or read intact, including its owned error.
+entry _vx_read_file
+    stp x19, x30, [sp, #-32]!
+    bl _vx_read_blob
+    ldur x9, [x1, #-8]
+    cbnz x9, 1f
+    mov x19, x0
+    ldur x1, [x0, #-8]
+    bl _vx_blob_to_text
+    stp x0, x1, [sp, #16]
+    mov x0, x19
+    bl _vx_release
+    ldp x0, x1, [sp, #16]
+1:  ldp x19, x30, [sp], #32
+    ret
+
 entry _vx_blob_to_text
     // Reject NUL, overlong encodings, surrogates and non-scalar values.
     mov x2, #0

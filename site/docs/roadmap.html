@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Vela 0.7.0 roadmap — Vela documentation</title>
+<title>Vela 0.8.0-dev roadmap — Vela documentation</title>
 <meta name="description" content="Learn Vela with examples from the ARM64 compiler and standard library."><meta name="theme-color" content="#ff581d">
 <link rel="canonical" href="https://xcrap.github.io/vela/docs/roadmap.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/roadmap.html">
-<meta property="og:title" content="Vela 0.7.0 roadmap — Vela documentation"><meta property="og:description" content="Learn Vela with examples from the ARM64 compiler and standard library.">
+<meta property="og:title" content="Vela 0.8.0-dev roadmap — Vela documentation"><meta property="og:description" content="Learn Vela with examples from the ARM64 compiler and standard library.">
 <meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/vela-card.png">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/vela-card.png">
 <link rel="icon" href="../assets/flame.svg">
@@ -100,7 +100,7 @@
 <a href="web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow">Vela / 0.7.0</p><h1>Vela 0.7.0 roadmap</h1>
+<main id="content"><p class="eyebrow">Vela / 0.8.0-dev</p><h1>Vela 0.8.0-dev roadmap</h1>
 <p>Vela targets Apple Silicon and, experimentally, GNU/Linux ARM64. Start with the <a href="./">language guide</a> and <a href="linux.html">Linux setup</a>. The following examples exercise the compiler and runtime directly.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela run examples/blobs.vel
 ./vela run examples/closures.vel
@@ -119,7 +119,7 @@
 <tbody>
 <tr>
 <td>Binary data</td>
-<td><a href="bytes.html#owned-binary-fields">Immutable blobs</a> in records and <code>Result&lt;Blob&gt;</code>, owned buffer returns and checked byte ranges</td>
+<td><a href="bytes.html#owned-binary-fields">Immutable blobs</a> in records and <code>Result&lt;Blob&gt;</code>, <a href="bytes.html#binary-files">binary file I/O</a>, owned buffer returns and checked byte ranges</td>
 <td>A mutable <code>u8[]</code> can be borrowed or transferred. Only immutable binary values can be stored in fields or results.</td>
 </tr>
 <tr>
@@ -164,7 +164,7 @@
 <h2 id="next-language-work"><a href="#next-language-work">Next language work</a></h2>
 <p>Porting a larger program to Vela exposed these gaps. With the shared syntax tree in place, we can address them in this order. Constants, enums, exhaustive <code>match</code> and source locations for runtime errors are already available.</p>
 <ol>
-<li><strong>Small additions.</strong> Read and write binary files as <code>Blob</code> values. Add <code>break</code> and <code>continue</code>, constant tables of <code>u64</code> and <code>f64</code> values, and the shortest decimal text that reads back as the same <code>f64</code>. Today <code>text(2.9)</code> prints <code>2.8999999999999999</code>. Inline small functions that take or return <code>f64</code>, as the compiler already does for <code>u64</code>.</li>
+<li><strong>Small additions.</strong> Add <code>break</code> and <code>continue</code>, constant tables of <code>u64</code> and <code>f64</code> values, and the shortest decimal text that reads back as the same <code>f64</code>. Today <code>text(2.9)</code> prints <code>2.8999999999999999</code>. Inline small functions that take or return <code>f64</code>, as the compiler already does for <code>u64</code>.</li>
 <li><strong>Data types.</strong> Add <code>f64[]</code> buffers, records inside records and functions that can change a record passed with <code>mut</code>.</li>
 <li><strong>Later.</strong> Pass part of a buffer to a function, and run a parallel loop over a borrowed buffer. These wait until the first two groups are complete.</li>
 </ol>

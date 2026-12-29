@@ -1,4 +1,4 @@
-# Vela 0.7 roadmap
+# Vela 0.8 roadmap
 
 Vela targets Apple Silicon and, experimentally, GNU/Linux ARM64. Start with the [language guide](../README.md) and [Linux setup](linux.md). The following examples exercise the compiler and runtime directly.
 
@@ -16,7 +16,7 @@ The last example needs SQLite. It runs a query in a child process, resumes a wai
 
 | Area | Available | Current boundary |
 | --- | --- | --- |
-| Binary data | [Immutable blobs](bytes.md#owned-binary-fields) in records and `Result<Blob>`, owned buffer returns and checked byte ranges | A mutable `u8[]` can be borrowed or transferred. Only immutable binary values can be stored in fields or results. |
+| Binary data | [Immutable blobs](bytes.md#owned-binary-fields) in records and `Result<Blob>`, [binary file I/O](bytes.md#binary-files), owned buffer returns and checked byte ranges | A mutable `u8[]` can be borrowed or transferred. Only immutable binary values can be stored in fields or results. |
 | Handlers | [Named callbacks and scoped closures](callbacks.md), typed results and stack arguments beyond eight words | Closures can capture text, numbers, booleans and enums during a synchronous call. Deferred callbacks require static function references. |
 | Async I/O | [Nonblocking TCP and UDP](network.md), a [reactor](async.md) for sockets and timers, deadlines and cancellation | A reactor handles up to 256 registrations. A blocking callback stalls the event loop. |
 | Blocking work | [Background jobs](jobs.md) with completion callbacks and parked connections | A job gets its own process by default. Opt into up to 16 reusable workers with `net.pool`. Native state may persist across jobs for one provider. |
@@ -47,7 +47,7 @@ The [HTTP package](https://github.com/xcrap/vela-http/blob/main/README.md) suppo
 
 Porting a larger program to Vela exposed these gaps. With the shared syntax tree in place, we can address them in this order. Constants, enums, exhaustive `match` and source locations for runtime errors are already available.
 
-1. **Small additions.** Read and write binary files as `Blob` values. Add `break` and `continue`, constant tables of `u64` and `f64` values, and the shortest decimal text that reads back as the same `f64`. Today `text(2.9)` prints `2.8999999999999999`. Inline small functions that take or return `f64`, as the compiler already does for `u64`.
+1. **Small additions.** Add `break` and `continue`, constant tables of `u64` and `f64` values, and the shortest decimal text that reads back as the same `f64`. Today `text(2.9)` prints `2.8999999999999999`. Inline small functions that take or return `f64`, as the compiler already does for `u64`.
 2. **Data types.** Add `f64[]` buffers, records inside records and functions that can change a record passed with `mut`.
 3. **Later.** Pass part of a buffer to a function, and run a parallel loop over a borrowed buffer. These wait until the first two groups are complete.
 

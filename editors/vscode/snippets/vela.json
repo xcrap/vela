@@ -127,6 +127,14 @@
     "prefix": "read",
     "body": "${1:doc} = readFile(${2:arg(1)})?$0"
   },
+  "Read binary data with error propagation": {
+    "prefix": "readBlob",
+    "body": "${1:data} = readBlob(${2:arg(1)})?$0"
+  },
+  "Write binary data with error propagation": {
+    "prefix": "writeBlob",
+    "body": "writeBlob(${1:arg(2)}, ${2:data})?$0"
+  },
   "Allocate a word array": {
     "prefix": "array",
     "body": "${1:values} = array(${2:n})$0"

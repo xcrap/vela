@@ -193,6 +193,8 @@ fail(message: string)  // stops the program
 arg(n: u64) -> string  // arg(1) is the first, "" if absent
 readFile(path: string) -> Result  // "/dev/stdin" works
 writeFile(path: string, body: string) -> Result
+readBlob(path: string) -> Result<Blob>  // arbitrary bytes
+writeBlob(path: string, body: Blob) -> Result
 files(directory: string) -> Result  // one path per line
 contains(s: string, part: string) -> bool
 slice(s: string, start: u64, stop: u64) -> Result  // byte offsets

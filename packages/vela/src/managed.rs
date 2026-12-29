@@ -35,6 +35,7 @@ pub fn supported(functions: &[Function]) -> bool {
             | "vx_sum_bytes"
             | "vx_arg"
             | "vx_read_file"
+            | "vx_read_blob"
             | "vx_write_file"
             | "vx_fail"
             | "vx_fail_owned"

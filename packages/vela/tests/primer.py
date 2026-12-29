@@ -25,6 +25,8 @@ CALLS = {
     "arg": ["print(arg(1))"],
     "readFile": ['print(readFile("/dev/stdin")?)'],
     "writeFile": ['writeFile("out.txt", "body")?'],
+    "readBlob": ['data = readBlob("in.bin")?'],
+    "writeBlob": ['bytesIn = [0, 255]\nwriteBlob("out.bin", freeze(bytesIn))?'],
     "files": ['print(files(".")?)'],
     "contains": ['print(contains("vela", "el"))'],
     "slice": ['print(slice("vela", 1, 3)?)'],

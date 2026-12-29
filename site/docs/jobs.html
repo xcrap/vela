@@ -100,7 +100,7 @@
 <a href="web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow">Vela / 0.7.0</p><h1>Background jobs for Web and HTTP</h1>
+<main id="content"><p class="eyebrow">Vela / 0.8.0-dev</p><h1>Background jobs for Web and HTTP</h1>
 <p>A <a href="async.html">reactor</a> can run named CPU or blocking I/O jobs in isolated worker processes. Each job gets a fresh process by default. A <a href="#reuse-workers">reusable pool</a> can handle repeated requests for the same provider. The parent stays available to process timers and socket events. The <a href="https://github.com/xcrap/vela/blob/main/examples/async/providers.vel">provider example</a> parks a TCP stream, queries SQLite in a worker and checks the HTTP response on the original connection.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela run examples/async/providers.vel
 ./vela run examples/async/pool.vel

@@ -52,6 +52,22 @@ fn decode(data: u8[], count: u64) -> Result<Packet> {
 - Read a local with `.len`, indexing or iteration. Equality compares every byte, including embedded zeroes. A named Blob or a field can be passed directly as a shared `u8[]` argument, including to `net.write` and `hex.encode`.
 - `copy = thaw(packet.body)` allocates an independent mutable heap buffer. Vela rejects attempts to write through an immutable Blob. Mutable `u8[]` still uses the two-word buffer ABI. It cannot itself be a field or result payload.
 
+## Binary files
+
+`readBlob(path: string) -> Result<Blob>` reads through EOF into an immutable value. An empty file gives a successful result with length zero. NUL and invalid UTF-8 bytes pass through unchanged. Use `readFile` when you need validated text.
+
+`writeBlob(path: string, body: Blob) -> Result` creates a file or truncates an existing one and writes the entire Blob. Success carries an empty string. A failed write can leave a partial file. To write a mutable buffer, use `writeBlob(path, freeze(data))?`.
+
+```vela
+fn main() {
+    if arg(1) == "" || arg(2) == "" { fail("expected input and output paths") }
+    data = readBlob(arg(1))?
+    writeBlob(arg(2), data)?
+    print(data.len)
+}
+```
+
+The [copy example](../examples/blob_copy.vel) prints the number of bytes written. Run `./vela run examples/blob_copy.vel -- input.bin output.bin`. It holds the whole file in memory. Both calls also work on [freestanding Linux ARM64](freestanding.md).
 
 ## Byte operations
 
