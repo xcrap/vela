@@ -226,7 +226,9 @@ fn main() {
         # bench/hot_code.py compares whole programs between two compilers.
         self.compile("fn get(a: u8[], i: u64) -> u64 { return a[i] }\nfn main() {\n    b = heap(1)\n    print(get(b, 0))\n}\n")
         asm = self.run_cmd(VELA, "asm", "example.vel").stdout
-        body = asm[asm.index("get:\n") + 5:]
+        # Darwin exports an alias before the local instruction label.
+        label = "vx_user.get" if LINUX else "_get"
+        body = asm.split(f"\n{label}:\n", 1)[1]
         body = re.sub(r"Ltrap\d+", "Ltrap", body[:body.index("    ret\n")])
         self.assertEqual(body.split("\n")[:7], [
             "    mov x8, x0", "    mov x9, x1", "    mov x10, x2",
