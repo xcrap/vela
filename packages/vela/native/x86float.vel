@@ -75,20 +75,28 @@ fn toSigned(mut out: u8[], at: u64) -> u64 {
     return x86.op(mut out, pos, 0x480f4ac2) // cmovp rax, rdx
 }
 
-// MAXSD chooses the second operand (zero) on NaN. Only values >= 2^63
-// now yield a negative conversion. Subtract 2^63 and restore the high bit.
-// If it was already set then even the reduced value overflowed.
+// A nonnegative signed conversion is already the unsigned result.
+// For a negative result (including the hardware indefinite sentinel),
+// compare the original bits as unsigned. All negatives and NaNs exceed
+// positive infinity. Finite values in [2^63,2^64) are exact integers
+// with an implicit bit at 63 and 52 fraction bits at 62..11.
+// Neither path changes XMM0 or XMM1.
 fn toUnsigned(mut out: u8[], at: u64) -> u64 {
-    pos = x86.op(mut out, at, 0x660f57c9f20f5fc1) // xorpd xmm1, xmm1 / maxsd xmm0, xmm1
-    pos = x86.op(mut out, pos, 0xf2480f2cc0)
-    start = x86.op(mut out, pos, 0x4885c07900)
-    pos = threshold(mut out, start)
-    pos = x86.op(mut out, pos, 0xf20f5cc1)
-    pos = x86.op(mut out, pos, 0xf2480f2cc0)
-    pos = x86.op(mut out, pos, 0x480fbae83f) // bts rax, 63
-    pos = x86.op(mut out, pos, 0x4819c94809c8) // saturate on carry
-    out[start - 1] = pos - start
-    return pos
+    p = x86.op(mut out, at, 0xf2480f2cc0) // cvttsd2si rax,xmm0
+    fast = x86.op(mut out, p, 0x4885c07900) // test rax,rax / jns
+    p = x86.op(mut out, fast, 0x66480f7ec2) // movq rdx,xmm0
+    p = x86.op(mut out, p, 0x31c048b9) // xor eax,eax / movabs rcx
+    p = x86.put(mut out, p, 8, 0x7ff0000000000000)
+    zero = x86.op(mut out, p, 0x4839ca7700) // cmp rdx,rcx / ja
+    p = x86.op(mut out, zero, 0x48ffc848b9) // dec rax / movabs rcx
+    p = x86.put(mut out, p, 8, 0x43f0000000000000)
+    full = x86.op(mut out, p, 0x4839ca7300) // cmp rdx,rcx / jae
+    p = x86.op(mut out, full, 0x4889d048c1e00b) // mov rax,rdx / shl rax,11
+    p = x86.op(mut out, p, 0x480fbae83f) // bts rax,63
+    out[fast - 1] = p - fast
+    out[zero - 1] = p - zero
+    out[full - 1] = p - full
+    return p
 }
 
 // CNT counts bits in each lane independently. Combine adjacent groups

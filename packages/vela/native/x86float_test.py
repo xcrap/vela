@@ -100,6 +100,24 @@ class FloatLoops(unittest.TestCase):
         image = self.recurrence(19, MASK, 1, .125, .5, MASK-1, shift=0)
         self.assertIn(CACHE, image)
 
+    def test_unsigned_conversion_boundaries_preserve_the_input(self):
+        patterns = [0, 1, 1 << 63, bits(-1.0), bits(-0.75), bits(0.75), bits(1.999),
+                    bits(float("-inf")), bits(float("inf")), 0x7ff0000000000001,
+                    0x7ffabcde00000001, 0xfffabcde00000001, MASK]
+        for exponent in (0x43e, 0x43f):
+            for delta in (-2, -1, 0, 1, 2, 0x123456789ab):
+                patterns.append((exponent << 52) + delta)
+        body = ["mov x2, #1", "cmp x2, #2"]
+        for raw in patterns:
+            value = struct.unpack("<d", raw.to_bytes(8, "little"))[0]
+            expected = 0 if not value > 0 else MASK if value >= 2**64 else int(value)
+            body += load(0, raw) + ["mov x3, x0", "fmov d0, x0", "fcvtzu x0, d0",
+                                   "b.hs vc_trap", "fmov x4, d0", "cmp x3, x4", "b.ne vc_trap"]
+            body += load(27, expected) + ["cmp x0, x27", "b.ne vc_trap", "cmp x2, #2"]
+        image = self.execute("\n".join(body))
+        # A nonnegative signed result needs no clamp or second conversion.
+        self.assertTrue(bytes.fromhex("f2 41 0f 11 87 00 01 00 00 f2 48 0f 2c c0 48 85 c0 79") in image)
+
     def test_promoted_operand_and_overwritten_copies(self):
         for reg in (3, 22, 26):
             for observe in (False, True):
