@@ -105,6 +105,10 @@
 <p>Send a JSON request to a server on your own machine. Both programs use <code>import http</code>. Vela includes the client, server and transport.</p>
 <h2 id="set-up-vela"><a href="#set-up-vela">Set up Vela</a></h2>
 <p>Follow <a href="../#installation">Installation</a> for the full Vela checkout, which includes the example files in <code>packages/vela-http/examples/</code>. Open two terminals at the root of the checkout, beside the <code>vela</code> launcher.</p>
+<p>The workspace pins an HTTP revision. The <a href="./websockets.html#extended-connect">extended CONNECT examples</a> and recovery tests need <a href="https://github.com/xcrap/vela-http/commit/d9d644172d45c1ff88fda10dbb82578f4ed18229">vela-http d9d6441</a> or later. If your checkout has an older pin, save any package edits first. Run these commands in a clean checkout to use the latest HTTP package.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">git -C packages/vela-http switch main
+git -C packages/vela-http pull --ff-only origin main</code></pre></div>
+<p>The workspace can show <code>packages/vela-http</code> as modified while it is ahead of the pin. Updating submodules can restore the pinned revision.</p>
 <h2 id="run-the-server"><a href="#run-the-server">Run the server</a></h2>
 <p>In the first terminal, start <a href="https://github.com/xcrap/vela-http/blob/main/examples/server.vel">server.vel</a>. It listens on IPv4 loopback, prints its address and waits up to 30 seconds for a single request.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run packages/vela-http/examples/server.vel</code></pre></div>
@@ -166,9 +170,9 @@ wait "$server"</code></pre></div>
 <li><a href="./server.html">Direct HTTP/1 server</a> walks through a local echo server and an incremental upload.</li>
 <li><a href="./concurrent.html">Concurrent servers</a> covers HTTP/2, HTTP/3, mutual TLS, credential reload and graceful shutdown.</li>
 <li><a href="./content.html">Content and logs</a> serves a file by byte range, compresses a reply and sends a browser event.</li>
-<li><a href="./websockets.html">WebSockets</a> negotiates a subprotocol and hands long-lived connections to a separate callback.</li>
+<li><a href="./websockets.html">WebSockets</a> shows how to exchange messages over HTTP/1.1, HTTP/2 and HTTP/3, negotiate a subprotocol and hand off HTTP/1.1 connections.</li>
 </ul>
-<p>See the <a href="https://github.com/xcrap/vela-http/tree/main">library source</a> for the examples, implementation and loopback tests.</p>
+<p>See the <a href="https://github.com/xcrap/vela-http/tree/main">library source</a> for the examples and implementation. The <a href="https://github.com/xcrap/vela-http/blob/main/VERIFICATION.md">verification guide</a> covers native tests and recovery under load. The <a href="https://github.com/xcrap/vela-http/blob/main/PERFORMANCE.md">HTTP/1.1 benchmarks</a> compare throughput, latency, CPU time and peak memory on loopback.</p>
 
 <nav class="turn" aria-label="Adjacent guides"><a href="../../http/">← HTTP home</a><a href="client.html">HTTP client →</a></nav></main>
 <aside><p>On this page</p><a href="#set-up-vela">Set up Vela</a>

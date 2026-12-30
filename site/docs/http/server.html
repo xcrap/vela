@@ -101,7 +101,7 @@
 <a href="../web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow"><a href="../../http/">Vela HTTP</a> / 0.8.0</p><h1>Direct HTTP/1 server</h1>
+<main id="content"><p class="eyebrow"><a href="../../http/">Vela HTTP</a> / Vela 0.9.0-dev</p><h1>Direct HTTP/1 server</h1>
 <p>Use <code>http.listen</code> when your program should decide when to accept the next request. Vela reads several connections at once while your code handles replies synchronously. Choose a <a href="./concurrent.html">concurrent server</a> for parallel handlers, HTTPS, HTTP/2 or HTTP/3.</p>
 <h2 id="echo-a-post-body"><a href="#echo-a-post-body">Echo a POST body</a></h2>
 <p>Save this as <code>echo.vel</code> in the Vela checkout. It listens on IPv4 loopback and stops after 30 seconds without a complete request.</p>
@@ -320,7 +320,7 @@ It validates and ignores chunk extensions. It rejects ambiguous framing,
 folded fields and trailers that would change framing, routing or credentials.
 A rejection closes the connection. With streaming enabled, a bad body
 may be discovered after dispatch. HTTP/1.0 connections close after one response. Proxy requests and
-CONNECT tunnels are unsupported.</p>
+CONNECT tunnels are unsupported on a direct listener. For <a href="websockets.html#extended-connect">WebSockets over HTTP/2 and HTTP/3</a>, use a concurrent listener with <code>http.run</code>.</p>
 <p><code>http.listen</code> accepts plaintext connections. To serve TLS directly, use
 <a href="concurrent.html"><code>http.listenTls</code> and <code>http.run</code></a>. Validate allowed hosts,
 browser origins and credentials in the application or a trusted proxy.</p>

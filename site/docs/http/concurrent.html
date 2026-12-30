@@ -101,7 +101,7 @@
 <a href="../web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow"><a href="../../http/">Vela HTTP</a> / 0.8.0</p><h1>Concurrent HTTP servers</h1>
+<main id="content"><p class="eyebrow"><a href="../../http/">Vela HTTP</a> / Vela 0.9.0-dev</p><h1>Concurrent HTTP servers</h1>
 <p>Use <code>http.run</code> to run each handler in a separate worker process. One handler can serve HTTP/1.1, HTTP/2 and HTTP/3. Start on loopback with plain TCP, then add TLS by changing the listener.</p>
 <h2 id="run-four-handlers"><a href="#run-four-handlers">Run four handlers</a></h2>
 <p>Save this program as <code>parallel.vel</code> in the Vela checkout. It answers <code>GET /</code> and <code>HEAD /</code>. The response body tells you which protocol reached the handler.</p>
@@ -325,14 +325,9 @@ A completed reply stands. Use a returned error for request failures.
 WebSockets created by a handler belong to that invocation. Complete work
 before returning. The worker releases leftover handles on exit. Files
 and databases remain shared and need application-level coordination.</li>
-<li><a href="websockets.html#hand-off-a-long-lived-connection">WebSocket upgrades</a> work on HTTP/1.1 including WSS.
-A session occupies an HTTP worker unless you transfer it with
-<code>http.wsHandoff(socket, onMessage)?</code> and return. A successful transfer starts
-  a separate process for that socket. It continues to occupy a connection
-  slot. A failed transfer leaves it with the caller. Shutdown closes the
-  supervisor's control channel to stop the callback loop. CONNECT tunnels,
-  extended CONNECT
-and HTTP/1.1 Upgrade to cleartext HTTP/2 are unsupported.</li>
+<li><a href="websockets.html#extended-connect">HTTP/2 and HTTP/3 WebSockets</a> use extended CONNECT. Each tunnel occupies a stream and a worker until the handler finishes. Other requests can use the same connection. Leave workers available for them.</li>
+<li>On HTTP/1.1, <a href="websockets.html#hand-off-a-long-lived-connection"><code>http.wsHandoff(socket, onMessage)?</code></a> starts a callback process. Return from the handler to free the worker. The socket still occupies a connection slot. A failed transfer leaves it with the caller. Shutdown closes the supervisor's control channel to stop the callback loop.</li>
+<li>Generic CONNECT proxy tunnels and HTTP/1.1 Upgrade to cleartext HTTP/2 are unsupported.</li>
 </ul>
 <h2 id="stream-uploads"><a href="#stream-uploads">Stream uploads</a></h2>
 <p>Enable <code>http.streaming(server, true)?</code> before <code>run</code> to receive a request
@@ -652,6 +647,9 @@ worker exits early.</p>
 <h2 id="build-and-test"><a href="#build-and-test">Build and test</a></h2>
 <p>On Linux ARM64 and x86-64, <code>python3 -B packages/vela-http/tests/endurance.py</code> mixes fresh HTTP/1.1 connections and groups of four HTTP/2 streams. It runs 512 requests by default. Set <code>VELA_HTTP_ENDURANCE=2048</code> for a longer run. The test uses procfs to check descriptor and worker counts after each batch of 64 requests.</p>
 <p>Run <code>python3 -B packages/vela-http/tests/h3_endurance.py</code> with OpenSSL, aioquic and pylsqpack to test HTTP/3. It sends 256 streaming POSTs by default, four at a time. The client waits for every response head in the group before finishing any upload. It checks binary bodies, trailers, metrics and worker cleanup. Set <code>VELA_HTTP3_ENDURANCE=2048</code> to run more requests.</p>
+<p>Both suites also interrupt live uploads while all workers are occupied. They check that surviving uploads finish and that new requests can fill every released slot. Recovery defaults to eight rounds. To reproduce the full Linux run, use <a href="./#set-up-vela">a current HTTP checkout</a> with read access to <code>/proc/PID/smaps_rollup</code> for the test processes.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">VELA_HTTP_ENDURANCE=16384 VELA_HTTP3_ENDURANCE=4096 VELA_HTTP_RECOVERY=128 VELA_DRIVER=self-hosted   python3 -B packages/vela-http/tests/arm64.py --native endurance h3_endurance</code></pre></div>
+<p>The <a href="https://github.com/xcrap/vela-http/blob/main/VERIFICATION.md#resource-checks">resource checks</a> track idle descriptors, worker cleanup and memory growth. The <a href="https://github.com/xcrap/vela-http/blob/main/PERFORMANCE.md">HTTP/1.1 benchmark</a> measures single-client throughput, latency, CPU time and peak memory separately.</p>
 <p>The compiler includes the Vela HTTP, TLS and QUIC modules with the
 program. No separate transport archive or package manager is required.
 For local interoperability checks, use OpenSSL to generate temporary

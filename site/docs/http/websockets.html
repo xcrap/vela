@@ -2,9 +2,9 @@
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>WebSockets — Vela HTTP documentation</title>
-<meta name="description" content="Build an echo server, negotiate WebSocket compression and subprotocols, poll sockets and hand off WSS sessions in Vela."><meta name="theme-color" content="#ff581d">
+<meta name="description" content="Send WebSocket messages over HTTP/1.1, HTTP/2 and HTTP/3 in Vela. Try extended CONNECT, compression, subprotocols and HTTP/1.1 socket handoff."><meta name="theme-color" content="#ff581d">
 <link rel="canonical" href="https://xcrap.github.io/vela/docs/http/websockets.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/http/websockets.html">
-<meta property="og:title" content="WebSockets — Vela HTTP documentation"><meta property="og:description" content="Build an echo server, negotiate WebSocket compression and subprotocols, poll sockets and hand off WSS sessions in Vela.">
+<meta property="og:title" content="WebSockets — Vela HTTP documentation"><meta property="og:description" content="Send WebSocket messages over HTTP/1.1, HTTP/2 and HTTP/3 in Vela. Try extended CONNECT, compression, subprotocols and HTTP/1.1 socket handoff.">
 <meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/http/card.png">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/http/card.png">
 <link rel="icon" href="../../assets/flame.svg">
@@ -101,8 +101,8 @@
 <a href="../web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow"><a href="../../http/">Vela HTTP</a> / 0.8.0</p><h1>WebSockets</h1>
-<p>Vela 0.8.0 can send text and binary messages over the same WebSocket. Build a local echo server and client with <code>import http</code>, then reuse the handler for secure WebSockets. Both sides use the <a href="https://www.rfc-editor.org/rfc/rfc6455.html">RFC 6455</a> version 13 handshake over HTTP/1.1.</p>
+<main id="content"><p class="eyebrow"><a href="../../http/">Vela HTTP</a> / Vela 0.9.0-dev</p><h1>WebSockets</h1>
+<p>Build a local echo server and client with <code>import http</code>. Start with HTTP/1.1 Upgrade, then reuse the handler for <a href="#extended-connect">extended CONNECT over HTTP/2 and HTTP/3</a>. All three use <a href="https://www.rfc-editor.org/rfc/rfc6455.html">RFC 6455</a> version 13 framing for text and binary messages.</p>
 <h2 id="start-a-local-echo-server"><a href="#start-a-local-echo-server">Start a local echo server</a></h2>
 <p>Save this program as <code>echo.vel</code> in the repository root. It accepts one connection on IPv4 loopback, echoes two messages and closes. This local example rejects requests with an Origin header and provides no authentication.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
@@ -144,7 +144,7 @@
 }</code></pre></div>
 <p>Start the server in the first terminal.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run echo.vel</code></pre></div>
-<p><code>http.wsUpgrade(req, timeoutMs)</code> requires an HTTP/1.1 GET with valid handshake fields and no body. The <a href="./server.html">direct listener</a> preserves bytes already read after the handshake for the first frame. If handshake validation fails, you can still send an HTTP error. On success the socket ID replaces the request ID. Closing the direct listener leaves upgraded sockets open.</p>
+<p>On a direct listener, <code>http.wsUpgrade(req, timeoutMs)</code> requires an HTTP/1.1 GET with valid handshake fields and no body. The <a href="./server.html">direct listener</a> preserves bytes already read after the handshake for the first frame. If handshake validation fails, you can still send an HTTP error. On success the socket ID replaces the request ID. Closing the direct listener leaves upgraded sockets open.</p>
 <h2 id="send-text-and-bytes"><a href="#send-text-and-bytes">Send text and bytes</a></h2>
 <p>Save this client as <code>client.vel</code>. It sends a ping, a text message and three bytes, including a zero byte that a Vela string cannot contain.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
@@ -168,7 +168,7 @@
 <p>Run it in a second terminal. The client prints <code>São Miguel 🌊</code>, <code>3 bytes</code> and <code>255</code> on separate lines.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run client.vel -- ws://127.0.0.1:8080/echo</code></pre></div>
 <p><code>http.wsConnect(url, headers, timeoutMs)</code> accepts <code>ws://</code> and <code>wss://</code> URLs. Percent-encode the path and query. URL credentials and fragments are rejected. The client connects directly without proxy discovery or redirects.</p>
-<p>WSS negotiates TLS 1.3 or 1.2 and verifies the server name, certificate dates and chain.
+<p>WSS verifies the server name, certificate dates and chain. It negotiates TLS 1.3 or 1.2 over TCP. HTTP/3 uses QUIC with TLS 1.3.
 Vela reads a system CA bundle by default. To trust a private CA or exact
 leaf, call <code>http.defaultTrust(path)?</code> before connecting. A bundle can hold
 up to 512 certificates in 1 MiB. Vela verifies Ed25519, P-256, P-384 and RSA keys.
@@ -177,7 +177,7 @@ Use <code>http.defaultTrust("")?</code> to disable default trust or
 <code>http.systemTrust()?</code> to reload the system bundle.</p>
 <p>Use <code>&quot;&quot;</code> for no extra headers. The <a href="./client.html">HTTP client helpers</a> <code>http.addHeader</code>, <code>http.basic</code> and <code>http.bearer</code> build a header list. Send credentials only to a trusted WSS endpoint. Vela manages Host, connection, framing and handshake fields.</p>
 <h2 id="serve-over-tls"><a href="#serve-over-tls">Serve over TLS</a></h2>
-<p>Save <code>secure.vel</code> beside <code>echo.vel</code>. The <a href="./concurrent.html">concurrent server</a> calls the same handler for each request. This example keeps one worker occupied until the exchange ends. For longer sessions, <a href="#hand-off-a-long-lived-connection">hand off the socket</a> before the HTTP handler returns.</p>
+<p>Save <code>secure.vel</code> beside <code>echo.vel</code>. The <a href="./concurrent.html">concurrent server</a> calls the same handler for each request. This example keeps one worker occupied until the exchange ends. For longer HTTP/1.1 sessions, <a href="#hand-off-a-long-lived-connection">hand off the socket</a> before the HTTP handler returns.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela"><span class="keyword">import</span> http
 <span class="keyword">import</span> echo
 
@@ -188,7 +188,22 @@ Use <code>http.defaultTrust("")?</code> to disable default trust or
 <p>Supply a P-256, Ed25519 or RSA leaf certificate for <code>localhost</code> and its matching unencrypted PKCS#8 private key. Keep the key outside the repository. Pass the issuing CA certificate to the client as its second argument. Run the server and client in separate terminals.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run secure.vel -- /path/to/leaf.pem /path/to/key.pem
 ./vela run client.vel -- wss://localhost:18443/echo /path/to/ca.pem</code></pre></div>
-<p>For browser clients, replace the example's Origin check with an exact allowlist. Check the requested host, route and credentials before upgrading. Other local processes can reach a loopback listener. WebSocket upgrades use HTTP/1.1. Extended CONNECT over HTTP/2 or HTTP/3 is unavailable.</p>
+<p>For browser clients, replace the example's Origin check with an exact allowlist. Check the requested host, route and credentials before upgrading. Other local processes can reach a loopback listener.</p>
+<h2 id="extended-connect"><a href="#extended-connect">WebSockets over HTTP/2 and HTTP/3</a></h2>
+<p><code>http.wsConnect</code> and <code>http.wsDial</code> use HTTP/1.1. For extended CONNECT, <a href="./#set-up-vela">check the HTTP package revision</a> and keep the TLS server above running. In <code>client.vel</code>, replace the line that calls <code>http.wsConnect</code> with these two lines. The third command-line argument selects the HTTP version.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="vela">options = http.wsOptions()
+socket = http.wsDialVersion(arg(<span class="number">1</span>), options, arg(<span class="number">3</span>))?</code></pre></div>
+<p>Run the same exchange over TCP and then QUIC. The HTTP/3 connection needs UDP access to the same port. Both commands should print the same text and binary results as the first client.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run client.vel -- wss://localhost:18443/echo /path/to/ca.pem HTTP/2
+./vela run client.vel -- wss://localhost:18443/echo /path/to/ca.pem HTTP/3</code></pre></div>
+<ul>
+<li><code>"HTTP/1.1"</code> uses GET with Upgrade on <code>ws://</code> or <code>wss://</code>.</li>
+<li><code>"HTTP/2"</code> uses <a href="https://www.rfc-editor.org/rfc/rfc8441.html">RFC 8441</a>. For <code>ws://</code>, the client starts HTTP/2 directly. For <code>wss://</code>, TLS must negotiate <code>h2</code>.</li>
+<li><code>"HTTP/3"</code> uses <a href="https://www.rfc-editor.org/rfc/rfc9220.html">RFC 9220</a> and requires <code>wss://</code>. CONNECT never uses QUIC early data.</li>
+</ul>
+<p>Each extended dial opens a dedicated connection and waits for <code>SETTINGS_ENABLE_CONNECT_PROTOCOL = 1</code> from the peer. The client sends <code>:protocol = websocket</code> and waits for a successful 2xx response. A rejected handshake returns an error without falling back to another HTTP version.</p>
+<p>The <a href="concurrent.html">concurrent server</a> dispatches <code>CONNECT</code> with the requested path. Check the route, Origin and credentials before calling <code>http.wsUpgrade</code>, <code>http.wsAccept</code> or <code>http.wsHandshake</code>. To refuse the request, send an HTTP error. Only the WebSocket handshake can accept the tunnel. Read messages through the socket ID, never through an HTTP body reader.</p>
+<p>Each open tunnel occupies one stream and one worker. Other streams can handle requests on the same connection while workers are available. Finish the exchange before returning. Only HTTP/1.1 supports <code>http.wsHandoff</code>. HTTP/3 limits the incoming stream to 2 GiB and uses a client idle timeout of at least 30 seconds or <code>timeoutMs</code>, whichever is longer. A peer can enforce a shorter idle limit.</p>
 <h2 id="negotiate-a-protocol-and-compression"><a href="#negotiate-a-protocol-and-compression">Negotiate a protocol and compression</a></h2>
 <p><code>http.wsOptions()</code> returns <code>http.WsOptions</code> with empty headers and protocols,
 a 5000 ms timeout and compression disabled. Use <code>wsDial</code> with an endpoint
@@ -279,7 +294,7 @@ incoming upgrade requests between calls.</p>
     <span class="keyword">return</span> success(<span class="string">&quot;&quot;</span>)
 }</code></pre></div>
 <h2 id="hand-off-a-long-lived-connection"><a href="#hand-off-a-long-lived-connection">Hand off a long-lived connection</a></h2>
-<p>After an upgrade inside <a href="concurrent.html"><code>http.run</code></a>, <code>http.wsHandoff(id, message)</code>
+<p>After an HTTP/1.1 upgrade inside <a href="concurrent.html"><code>http.run</code></a>, <code>http.wsHandoff(id, message)</code>
 starts a separate callback process for that socket. Return from the HTTP
 handler to free its worker slot. A successful handoff invalidates
 the original ID. A failed handoff leaves the socket with the worker.
@@ -329,9 +344,9 @@ close after any queued reply, bounded by the socket's timeout.
   the control channel and the callback loop exits when it next polls.</li>
 </ul>
 <h2 id="limits-and-recovery"><a href="#limits-and-recovery">Limits and recovery</a></h2>
-<p>The upgrade and synchronous operations use a timeout of 1–300000 ms.
-Partial reads, fragments and control frames share the operation deadline.
-A WSS connection also has a separate 15-second TLS handshake deadline. Transport
+<p>The dial and synchronous operations accept a timeout of 1–300000 ms.
+One client deadline covers connection setup, TLS when applicable and the opening handshake.
+Partial reads, fragments and control frames share the operation deadline. Transport
 errors, blocking timeouts and malformed frames invalidate the ID. A poll
 or flush returning <code>&quot;0&quot;</code> leaves it open. An invalid local send argument
 leaves a live socket available to retry.</p>
@@ -343,16 +358,20 @@ and 16 MiB of payload, enforced on both wire and decompressed data before
 base64 encoding. Compression runs synchronously. Inbound text containing NUL
 is unsupported. Send arbitrary bytes as binary. There is no automatic
 reconnect. Outside handoff, the caller drives all socket progress.</p>
-<p>Run both loopback suites from the repository root. TLS checks generate
+<p>Run the loopback suites from the workspace root with Python, h2 and aioquic installed. TLS checks generate
 temporary certificates with OpenSSL. The WebSocket client, server,
 compression and TLS code are part of the Vela HTTP package.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">python3 packages/vela-http/tests/websocket.py
-python3 packages/vela-http/tests/ws_ops.py</code></pre></div>
+python3 packages/vela-http/tests/ws_ops.py
+python3 packages/vela-http/tests/h2_websocket.py
+python3 packages/vela-http/tests/h3_websocket.py
+python3 packages/vela-http/tests/ws_extended.py</code></pre></div>
 
 <nav class="turn" aria-label="Adjacent guides"><a href="content.html">← Content and logs</a><a href="../../http/">HTTP home →</a></nav></main>
 <aside><p>On this page</p><a href="#start-a-local-echo-server">Start a local echo server</a>
 <a href="#send-text-and-bytes">Send text and bytes</a>
 <a href="#serve-over-tls">Serve over TLS</a>
+<a href="#extended-connect">WebSockets over HTTP/2 and HTTP/3</a>
 <a href="#negotiate-a-protocol-and-compression">Negotiate a protocol and compression</a>
 <a href="#read-and-close">Read and close</a>
 <a href="#poll-several-sockets">Poll several sockets</a>
