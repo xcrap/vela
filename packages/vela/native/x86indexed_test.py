@@ -106,7 +106,8 @@ class IndexedLoops(unittest.TestCase):
     execute = x86comparison_test.Comparisons.execute
 
     def test_byte_update_wraps_and_preserves_neighbors(self):
-        for start, amount, count in ((255, 1, 1), (0, -1, 1), (0, 511, 5), (128, -4095, 6)):
+        for start, amount, count in ((255, 1, 1), (0, -1, 1), (128, 128, 3),
+                                     (0, 511, 5), (128, -4095, 6), (17, -256, 2)):
             for mask, prefix in ((255, ""), (127, ""), (255, "b .checked")):
                 with self.subTest(start=start, amount=amount, count=count, mask=mask, prefix=prefix):
                     contents = 0x9000776600cc6633 | (start << 24)
@@ -128,7 +129,8 @@ class IndexedLoops(unittest.TestCase):
                             "ldr x0, [sp, #8]", *load(4, expected), "cmp x0, x4", "b.ne vc_trap",
                             "add sp, sp, #16"]
                     image = self.execute("\n".join(code))
-                    fast = bytes.fromhex("48 8d 34 33 0f b6 1e 80 c3") + bytes([amount & 255, 0x88, 0x1e])
+                    fast = bytes.fromhex("48 8d 34 33 0f b6 1e 83 c3") + bytes([amount & 255])
+                    fast += bytes.fromhex("88 1e 0f b6 db")
                     self.assertEqual(fast in image, mask == 255 and not prefix)
 
     def test_checked_updates_and_external_entry(self):
