@@ -206,7 +206,7 @@ fn readType(s: string, mut p: u64[], labels: stringVector, edits: u64[], depth: 
     return name
 }
 
-fn constant(s: string, start: u64, stop: u64, name: string) -> string {
+fn constant(s: string, start: u64, stop: u64, name: string, human: bool) -> string {
     begin = skip(s, start)
     if begin >= stop || s[begin] != '=' { fail("missing constant value") }
     i = skip(s, begin + 1)
@@ -247,18 +247,19 @@ fn constant(s: string, start: u64, stop: u64, name: string) -> string {
             }
         }
     }
+    if human { return "const " + name + " = " + raw }
     note = ""
     if ty != "" { note = ",\"type\":" + diagnostic.quote(ty) }
     return "\"kind\":\"const\",\"signature\":" + diagnostic.quote("const " + name + " = " + raw) +
         note + ",\"value\":" + diagnostic.quote(raw)
 }
 
-fn header(id: u64, s: string, labels: stringVector, meta: u64[], edits: u64[]) -> string {
+fn header(id: u64, s: string, labels: stringVector, meta: u64[], edits: u64[], human: bool) -> string {
     kind = meta[id+3]
     name = labels[id/10]
     baseName = word(s, meta[id+8])
     end = meta[id+8] + baseName.len
-    if kind == 'c' { return constant(s, end, meta[id+2], name) }
+    if kind == 'c' { return constant(s, end, meta[id+2], name, human) }
     p = array(3)
     p[0] = skip(s, end)
     p[1] = meta[id+6]
@@ -319,6 +320,7 @@ fn header(id: u64, s: string, labels: stringVector, meta: u64[], edits: u64[]) -
         }
         result = ",\"returns\":" + diagnostic.quote(ret)
     }
+    if human { return title }
     return "\"kind\":\"" + tag + "\",\"signature\":" + diagnostic.quote(title) +
         ",\"" + members + "\":[" + joinText(items, ",") + "]" + result
 }
@@ -410,14 +412,15 @@ fn moduleName(module: string, entry: string, http: bool) -> string {
     return diagnostic.part(key, 0, key.len-1)
 }
 
-fn imports(module: string, modules: stringVector, index: dict) -> string {
+fn imports(module: string, modules: stringVector, index: dict, human: bool) -> string {
     list = stringVector()
     key = "#" + module + ":"
     for i in 0..index[key] {
         name = modules[index[key + text(i)]]
         if name[0] == '@' { name = diagnostic.part(name, 1, name.len) }
-        push(mut list, diagnostic.quote(name))
+        if human { push(mut list, name) } else { push(mut list, diagnostic.quote(name)) }
     }
+    if human { return joinText(list, ", ") }
     return "[" + joinText(list, ",") + "]"
 }
 
@@ -458,7 +461,7 @@ fn page(files: stringVector, modules: stringVector, index: dict, http: bool, ord
             if priority != pass { continue }
             key = diagnostic.quote(moduleName(module, files[0], http))
             desc = "{\"name\":" + key + ",\"file\":" + diagnostic.quote(file) +
-                ",\"imports\":" + imports(module, modules, index) + "}"
+                ",\"imports\":" + imports(module, modules, index, false) + "}"
             size = desc.len + 1
             count = 0
             for k in ranges[i*2]..ranges[i*2+1] {
@@ -486,6 +489,173 @@ fn page(files: stringVector, modules: stringVector, index: dict, http: bool, ord
     print("]}")
 }
 
+// Terminal output is one line per source item. Keep Unicode text, but
+// replace controls, direction overrides and invisible tag characters.
+fn plain(s: string, limit: u64) -> string {
+    chunks = stringVector()
+    start = 0
+    i = 0
+    count = 0
+    while i < s.len && count < limit {
+        at = i
+        c = s[i]
+        i = i + 1
+        if c >= 192 {
+            if c < 224 { c = c & 31 }
+            else if c < 240 { c = c & 15 }
+            else { c = c & 7 }
+            while i < s.len && (s[i] & 192) == 128 {
+                c = (c << 6) | (s[i] & 63)
+                i = i + 1
+            }
+        }
+        count = count + 1
+        if c < 32 || (c >= 127 && c <= 159) || c == 173 || c == 0x61c || c == 0x180e ||
+           c == 0x200b || c == 0x200e || c == 0x200f || (c >= 0x2028 && c <= 0x202e) ||
+           (c >= 0x2060 && c <= 0x206f) || c == 0xfeff || (c >= 0xfff9 && c <= 0xfffb) ||
+           (c >= 0xe0000 && c <= 0xe0fff) {
+            push(mut chunks, diagnostic.part(s, start, at))
+            if c == 9 { push(mut chunks, " ") } else { push(mut chunks, "�") }
+            start = i
+        }
+    }
+    if start == 0 && i == s.len { return s }
+    push(mut chunks, diagnostic.part(s, start, i))
+    if i < s.len { push(mut chunks, "...") }
+    return joinText(chunks, "")
+}
+
+// Only compare bytes at ASCII markers. A fixed-size UTF-8 slice
+// could otherwise end in the middle of a character on another line.
+fn marker(s: string, start: u64, key: string) -> bool {
+    if key.len > s.len - start { return false }
+    for i in 0..key.len { if s[start+i] != key[i] { return false } }
+    return true
+}
+
+// Public lists in an imported file select its advertised API. A sentence
+// beginning with "// Public" is only a list when every field is a name.
+fn publicNames(s: string, module: string, mut shown: dict) {
+    more = false
+    line = 0
+    while line < s.len {
+        begin = line
+        while line < s.len && s[line] != 10 { line = line + 1 }
+        end = line
+        line = line + 1
+        continuation = more && marker(s, begin, "//   ")
+        more = false
+        if continuation {
+            begin = begin + 5
+        } else {
+            if end-begin < 10 || !marker(s, begin, "// Public") { continue }
+            begin = begin + 9
+            if s[begin] != ' ' && s[begin] != ':' { continue }
+            while begin < end && s[begin] != ':' { begin = begin + 1 }
+            if begin == end { continue }
+            begin = begin + 1
+        }
+        names = stringVector()
+        while begin < end {
+            if s[begin] <= 32 || s[begin] == ',' {
+                begin = begin + 1
+                continue
+            }
+            stop = begin
+            while stop < end && ((s[stop] | 32)-'a' < 26 || s[stop] == '_' || s[stop]-'0' < 10) {
+                stop = stop + 1
+            }
+            if begin == stop { break }
+            push(mut names, diagnostic.part(s, begin, stop))
+            begin = stop
+            while begin < end && s[begin] <= 32 { begin = begin + 1 }
+            if begin < end && s[begin] != ',' { break }
+        }
+        if begin != end { continue }
+        more = true
+        shown[module] = 1
+        for i in 0..names.len { shown[module + "." + names[i]] = 1 }
+    }
+}
+
+fn list(slot: u64, links: u64[], values: stringVector, limit: u64) -> string {
+    names = stringVector()
+    k = links[slot]
+    while k != 0 && names.len < limit {
+        push(mut names, plain(values[k], 100))
+        k = links[k]
+    }
+    if k != 0 { push(mut names, "...") }
+    return joinText(names, ", ")
+}
+
+fn details(i: u64, links: u64[], values: stringVector, brief: bool) -> string {
+    if brief {
+        callers = list(i*6+1, links, values, 24)
+        users = list(i*6+5, links, values, 24)
+        if callers == "" && users == "" { return "" }
+        if callers != "" && users != "" { callers = callers + ", " }
+        return "\n  used by " + callers + users
+    }
+    titles = stringVector()
+    push(mut titles, "calls")
+    push(mut titles, "called by")
+    push(mut titles, "builtins")
+    push(mut titles, "uses types")
+    push(mut titles, "uses constants")
+    push(mut titles, "used by")
+    lines = stringVector()
+    for j in 0..titles.len {
+        slot = i*6 + j
+        if links[slot] != 0 {
+            push(mut lines, "\n  " + titles[j] + " " + plain(list(slot, links, values, 400), 4000))
+        }
+    }
+    return joinText(lines, "")
+}
+
+// Entry declarations are unqualified. A reference from one of them
+// always belongs in a brief, even if a public list omitted its name.
+fn used(i: u64, links: u64[], values: stringVector) -> bool {
+    for j in 0..2 {
+        k = links[i*6 + 1 + j*4]
+        while k != 0 {
+            if !contains(values[k], ".") { return true }
+            k = links[k]
+        }
+    }
+    return false
+}
+
+fn show(files: stringVector, modules: stringVector, index: dict, http: bool,
+        order: vector, items: stringVector, ranges: u64[], brief: bool) {
+    for j in 0..order.len {
+        i = order[j]
+        module = modules[i]
+        if brief && i != 0 && !hasKey(index, ":" + module) { continue }
+        first = index["%" + module]
+        source = ""
+        if first < files.len { source = files[first] }
+        file = plain(path(module, source, http), 4096)
+        name = plain(moduleName(module, files[0], http), 100)
+        if brief {
+            if i == 0 { print("# " + file) }
+            else { print("\n# " + name + " (" + file + ")") }
+        } else {
+            print(name + "  " + file)
+            deps = imports(module, modules, index, true)
+            if deps != "" { print("  imports " + plain(deps, 4000)) }
+        }
+        count = 0
+        for k in ranges[i*2]..ranges[i*2+1] {
+            if items[k] == "" { continue }
+            if !brief || count < 400 { print(items[k]) }
+            count = count + 1
+        }
+        if brief && count > 400 { print("  ... " + text(count-400) + " more declarations") }
+    }
+}
+
 // A file may be one piece of a concatenated embedded module. The loader
 // supplies the number of implicit HTTP import lines. Each additional file
 // has one separating newline. Visit declarations in source order so the
@@ -496,7 +666,9 @@ fn report(files: stringVector, inputs: stringVector, modules: stringVector,
     order = vector()
     visible(0, modules, index, mut seen, mut order)
     http = hasKey(index, "+http") && seen[index["+http"]] != 0
-    single = arg(1) == "--symbol"
+    brief = arg(1) == "--brief"
+    human = brief || arg(1) == "--text" || arg(1) == "--text-symbol"
+    single = arg(1) == "--symbol" || arg(1) == "--text-symbol"
     capped = single && arg(5) != ""
     wanted = arg(2)
     found = 0
@@ -515,6 +687,7 @@ fn report(files: stringVector, inputs: stringVector, modules: stringVector,
         if name != "" && name == wanted { found = i }
     }
     if single && found == 0 {
+        if human { return false }
         print("{\"ok\":false,\"code\":\"unknown_symbol\",\"message\":" +
               diagnostic.quote("no symbol '" + wanted + "' in this program") + ",\"suggestions\":[]}")
         return false
@@ -523,6 +696,19 @@ fn report(files: stringVector, inputs: stringVector, modules: stringVector,
     values = stringVector()
     for i in 0..6*names.len { push(mut values, "") }
     graph(inputs, labels, meta, edits, index, mut links, mut values)
+    shown = dict()
+    if brief {
+        scanned = array(inputs.len)
+        for i in 1..labels.len {
+            if labels[i] == "" { continue }
+            fileId = meta[i*10]
+            module = modules[meta[i*10+4]]
+            if scanned[fileId] == 0 && hasKey(index, ":" + module) {
+                publicNames(inputs[fileId], module, mut shown)
+                scanned[fileId] = 1
+            }
+        }
+    }
     line = 1
     column = 1
     offset = 0
@@ -565,9 +751,33 @@ fn report(files: stringVector, inputs: stringVector, modules: stringVector,
         offset = meta[id+8]
         ranges[owner*2+1] = i+1
         if single && i != found { continue }
+        if human {
+            if brief && owner != 0 && (!hasKey(index, ":" + module) ||
+                (hasKey(shown, module) && !hasKey(shown, labels[i]) && !used(i, links, values))) {
+                push(mut items, "")
+                continue
+            }
+            title = plain(header(id, s, labels, meta, edits, true), 4000)
+            if brief {
+                title = title + "  // line " + text(line)
+                if owner == 0 { title = title + details(i, links, values, true) }
+            } else {
+                title = plain(path(module, files[file], http), 4096) + ":" + text(line) + ":" + text(column) +
+                    "  " + title + details(i, links, values, false)
+            }
+            if single {
+                print(title)
+                if impact(i, labels, mut links, mut values) != 0 {
+                    print("  impact " + plain(list(0, links, values, 400), 4000))
+                }
+                return true
+            }
+            push(mut items, title)
+            continue
+        }
         item = "{\"name\":" + diagnostic.quote(labels[i]) + ",\"file\":" +
             diagnostic.quote(path(module, files[file], http)) + ",\"line\":" + text(line) +
-            ",\"column\":" + text(column) + "," + header(id, s, labels, meta, edits) + "," +
+            ",\"column\":" + text(column) + "," + header(id, s, labels, meta, edits, false) + "," +
             edges(i, links, values, capped) + "}"
         if single {
             n = impact(i, labels, mut links, mut values)
@@ -578,6 +788,7 @@ fn report(files: stringVector, inputs: stringVector, modules: stringVector,
         }
         push(mut items, item)
     }
-    page(files, modules, index, http, order, items, ranges, out)
+    if human { show(files, modules, index, http, order, items, ranges, brief) }
+    else { page(files, modules, index, http, order, items, ranges, out) }
     return true
 }

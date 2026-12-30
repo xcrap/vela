@@ -1,6 +1,6 @@
 // A deliberately small closed bootstrap language. This compiler must
-// accept its own source. It emits only the Linux AArch64 assembly subset
-// understood by vela-link. No foreign calls or user-supplied assembly.
+// accept its own source. Its ARM64 listing targets the Vela Linux linker
+// or the Darwin assembler. No foreign calls or user-supplied assembly.
 //
 import scanner
 import declarations
@@ -17,7 +17,8 @@ import decimal
 // 6 marks a read-only word array parameter, 7 is i64, 8 and 9 are
 // writable and read-only byte buffers. Record kinds are offsets into
 // the record table at 170000. Slots from 12000 track buffer arguments.
-// The 160 loop index flags start at 9216, iteration counts at 9376.
+// The 160 loop index flags start at 9216. Each source loan at 9376
+// is free (0), shared (1) or exclusive to the current element (2).
 // Slots 12 and 13 are the innermost loop's break and continue labels.
 // Kind 10 holds an f64 bit pattern for arithmetic and conversion.
 // Float arrays use 25 for ownership/exclusive access and 26 for reads.
@@ -424,6 +425,9 @@ fn symbol(p: u64[], owner: u64, key: string) -> string {
 fn localAt(s: string, p: u64[], key: string, offset: u64) -> u64 {
     at = find(s, p, key, 16, p[3], 3)
     if at != 0 && p[at + 1] == 0 { rejectAt(p, offset, "use_after_move", "use after move " + key) }
+    if at != 0 && p[9376 + p[at + 2] / 8] == 2 {
+        rejectAt(p, offset, "borrow_conflict", "'" + key + "' is exclusively borrowed by this loop")
+    }
     return at
 }
 
@@ -535,8 +539,21 @@ fn loadNumber(n: u64, register: string) {
     }
 }
 
-fn stringLiteral(value: string, symbol: string) {
-    print(".section .rodata")
+// Both targets materialize addresses relative to the instruction page.
+// Mach-O uses paired page relocations for data and callback addresses.
+fn address(symbol: string, darwin: bool) {
+    if darwin {
+        print("adrp x0, " + symbol + "@PAGE")
+        print("add x0, x0, " + symbol + "@PAGEOFF")
+    } else {
+        print("adrp x0, " + symbol)
+        print("add x0, x0, :lo12:" + symbol)
+    }
+}
+
+fn stringLiteral(value: string, symbol: string, darwin: bool) {
+    if darwin { print(".section __TEXT,__const") }
+    else { print(".section .rodata") }
     print(".p2align 3")
     i = 1
     n = 0
@@ -561,8 +578,7 @@ fn stringLiteral(value: string, symbol: string) {
         }
     }
     print(".text")
-    print("adrp x0, " + symbol)
-    print("add x0, x0, :lo12:" + symbol)
+    address(symbol, darwin)
 }
 
 // Preserve the language's per-function local storage limit even though
@@ -1254,8 +1270,7 @@ fn closure(s: string, mut p: u64[], formal: u64, position: u64) {
     entry = label(mut p)
     after = label(mut p)
     offset = 8 * p[3]
-    print("adrp x0, " + entry)
-    print("add x0, x0, :lo12:" + entry)
+    address(entry, p[8177] != 0)
     descriptor(mut p)
     need(s, mut p, "[")
     captures = array(320)
@@ -1384,8 +1399,7 @@ fn passCallback(s: string, mut p: u64[], param: u64, worker: bool) {
             callbackMismatch(s, p, start, key, param, fnAt, worker)
         }
         target = symbol(p, module, key)
-        print("adrp x0, " + target)
-        print("add x0, x0, :lo12:" + target)
+        address(target, p[8177] != 0)
     }
     if scopedType(p, param) { descriptor(mut p) }
 }
@@ -1566,7 +1580,7 @@ fn atom(s: string, mut p: u64[], expected: u64) -> u64 {
     }
     if key[0] == 34 {
         symbol = label(mut p)
-        stringLiteral(key, symbol)
+        stringLiteral(key, symbol, p[8177] != 0)
         return 2
     }
     if key == "true" {
@@ -2081,7 +2095,12 @@ fn action(s: string, mut p: u64[]) {
     if binding == 0 { binding = addLocal(mut p, start, t) }
     else {
         slot = p[binding + 2] / 8
-        if slot < p[6] || ownerType(t) || p[9216 + slot] != 0 { reject(p, "cannot reassign this binding") }
+        // The loop uses a snapshot of the original length. Even immutable
+        // text and Blob sources cannot be replaced during iteration.
+        if slot < p[6] || p[9216 + slot] != 0 || p[9376 + slot] != 0 {
+            rejectAt(p, start, "read_only", "cannot reassign '" + key + "'")
+        }
+        if ownerType(t) { reject(p, "cannot reassign this binding") }
         verifyAt(s, p, right, t, p[binding + 1])
     }
     store(p, binding)
@@ -2103,7 +2122,7 @@ fn action(s: string, mut p: u64[]) {
     }
 }
 
-fn counted(s: string, mut p: u64[]) {
+fn counted(s: string, mut p: u64[], loopStart: u64) {
     changing = take(s, mut p, "mut")
     pos = p[0]
     key = name(s, mut p)
@@ -2125,8 +2144,11 @@ fn counted(s: string, mut p: u64[]) {
     sequence = 0
     if source != 0 { sequence = p[source + 1] }
     packed = sequence == 11 || sequence == 12 || sequence == 16
+    if changing && sequence == 12 {
+        rejectAt(p, loopStart, "read_only", "replace a string by index outside iteration")
+    }
     if changing && (!writable(p, source) || (!isArray(sequence) && !packed)) {
-        reject(p, "expected mutable array for iteration")
+        rejectAt(p, loopStart, "read_only", "expected mutable array for iteration")
     }
     hidden = p[0]
     if source == 0 {
@@ -2139,8 +2161,6 @@ fn counted(s: string, mut p: u64[]) {
         verify(p, limit, 1)
     } else {
         if !packed && !isArray(sequence) && sequence != 14 && sequence != 2 { reject(p, "expected sequence") }
-        entry = 9376 + p[source + 2] / 8
-        p[entry] = p[entry] + 1
         print("mov x0, #0")
         save()
         load(p, source)
@@ -2193,10 +2213,20 @@ fn counted(s: string, mut p: u64[]) {
         }
         store(p, current)
     }
+    // A nested shared loop must restore the outer loan on every exit.
+    // Compiler-generated element loads and stores still use the owner.
+    previousLoan = 0
+    if source != 0 {
+        entry = 9376 + p[source + 2] / 8
+        previousLoan = p[entry]
+        if changing { p[entry] = 2 }
+        else { p[entry] = 1 }
+    }
     outer = p[8184]
     p[8184] = p[3]
     block(s, mut p)
     p[8184] = outer
+    if source != 0 { p[9376 + p[source + 2] / 8] = previousLoan }
     print(step + ":")
     load(p, counter)
     print("add x0, x0, #1")
@@ -2207,10 +2237,6 @@ fn counted(s: string, mut p: u64[]) {
     p[13] = previousNext
     p[9216 + p[current + 2] / 8] = 0
     p[700 + p[current + 2] / 8] = 0
-    if source != 0 {
-        entry = 9376 + p[source + 2] / 8
-        p[entry] = p[entry] - 1
-    }
     p[3] = base
 }
 
@@ -2340,9 +2366,10 @@ fn block(s: string, mut p: u64[]) -> bool {
     returned = false
     while !take(s, mut p, "}") {
         if returned { reject(p, "unreachable code") }
+        start = p[0]
         if take(s, mut p, "if") { returned = flow(s, mut p, false) }
         else if take(s, mut p, "while") { flow(s, mut p, true) }
-        else if take(s, mut p, "for") { counted(s, mut p) }
+        else if take(s, mut p, "for") { counted(s, mut p, start) }
         else if startsMatch(s, mut p) { returned = matchBlock(s, mut p) }
         else if take(s, mut p, "break") {
             if p[12] == 0 { reject(p, "break outside loop") }
@@ -2644,7 +2671,7 @@ fn visit(s: string, mut p: u64[], owner: u64) {
 // before the smaller emitter's type and ownership checks. In --syntax
 // mode this also works on programs outside the emission subset.
 fn issue(path: string, data: u8[], offset: u64, message: string) {
-    if arg(1) == "--inspect-json" { fail("issue " + text(offset) + " syntax_error " + message) }
+    if arg(1) == "--inspect-json" || (arg(1) == "--darwin" && arg(2) == "--inspect-json") { fail("issue " + text(offset) + " syntax_error " + message) }
     pos = position.vela_position(data, 0, offset, 1, 1)
     fail(path + ":" + text(pos.line) + ":" + text(pos.column) + " " + message)
 }
@@ -2686,13 +2713,18 @@ fn parseSource(path: string, input: string) {
 fn main() {
     p = array(283152)
     s = ""
-    onlySyntax = arg(1) == "--syntax"
     first = 1
-    if onlySyntax { first = 2 }
-    if arg(1) == "--inspect-json" { p[8179] = 1 }
-    inspect = arg(1) == "--inspect" || p[8179] != 0
-    if arg(1) == "--hosted" || inspect {
+    if arg(1) == "--darwin" {
+        p[8177] = 1
         first = 2
+    }
+    mode = arg(first)
+    onlySyntax = mode == "--syntax"
+    if onlySyntax { first = first + 1 }
+    if mode == "--inspect-json" { p[8179] = 1 }
+    inspect = mode == "--inspect" || p[8179] != 0
+    if mode == "--hosted" || inspect {
+        first = first + 1
         p[8189] = 1
     }
     limit = 1048576

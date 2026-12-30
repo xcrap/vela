@@ -14,7 +14,7 @@ else
     sh "$core/build.sh" snapshot
 fi
 python3 -B "$core/test.py"
-for suite in modules project decimal lowering values arena files linux services bundle symbols diagnostic protocol selfhost; do
+for suite in modules project decimal lowering values arena files linux services bundle symbols diagnostic iteration inspection protocol selfhost; do
     python3 -B "$core/${suite}_test.py"
 done
 for suite in managed_services managed_sockets managed_workers; do

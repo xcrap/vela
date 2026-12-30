@@ -7,9 +7,9 @@ compiler="$packages/vela"
 source_dir="$compiler/src"
 tokens="$root/apps/vela-tokens"
 web="$packages/vela-web"
-case "$(uname -s)" in
-    Linux)
-        . "$root/tools/linux/selfhost.sh"
+case "$(uname -sm)" in
+    "Linux "*|"Darwin arm64")
+        if [ -f "$root/tools/linux/selfhost.sh" ]; then . "$root/tools/linux/selfhost.sh"; fi
         # Handled commands exec above. Reject every other route before
         # loading a driver, probing dependencies or refreshing caches.
         if [ "${VELA_DRIVER-}" = self-hosted ]; then

@@ -1,0 +1,94 @@
+"""Rebuild and run the standalone compiler from a source-only Mac checkout."""
+import json
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def checkout(root):
+    # No reference compiler, Rust sources, package checkouts or build cache.
+    for pattern in (
+        "vela", "tools/linux/selfhost.sh",
+        "tools/darwin/abi.c", "tools/darwin/abi.s",
+        "tools/darwin/assembly.py", "tools/darwin/bootstrap.py",
+        "packages/vela/bootstrap/*.vel", "packages/vela/bootstrap/core/*.vel",
+        "packages/vela/bootstrap/core/*.s", "packages/vela/bootstrap/core/*.sh",
+        "packages/vela/bootstrap/seed/darwin-arm64/vela-core.s.gz",
+        "packages/vela/bootstrap/seed/darwin-arm64/SHA256SUMS",
+        "examples/hello.vel", "examples/islands/*.vel",
+    ):
+        for source in ROOT.glob(pattern):
+            dest = root / source.relative_to(ROOT)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, dest)
+    tools = root / "bin"
+    tools.mkdir()
+    for name in ("cargo", "rustc"):
+        blocker = tools / name
+        blocker.write_text('#!/bin/sh\necho "$0" >> "$HOME/rust-invoked"\nexit 1\n')
+        blocker.chmod(0o755)
+    return dict(PATH=f"{tools}:/usr/bin:/bin:/usr/sbin:/sbin", HOME=str(root),
+                VELA_DRIVER="self-hosted")
+
+
+@unittest.skipUnless(platform.system() == "Darwin", "requires native Apple Silicon")
+class Standalone(unittest.TestCase):
+    def test_from_seed(self):
+        self.assertEqual(platform.machine(), "arm64")
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name).resolve() / "standalone checkout"
+        env = checkout(root)
+
+        def run(*args, status=0):
+            proc = subprocess.run(["./vela", *args], env=env, cwd=root, capture_output=True,
+                                  text=True, timeout=300)
+            self.assertFalse((root / "rust-invoked").exists(), args)
+            self.assertEqual(proc.returncode, status, (args, proc.stdout[-2000:], proc.stderr[-2000:]))
+            return proc.stdout
+
+        self.assertIn("arm64", run("--version"))
+        seed = root / "packages/vela/bootstrap/seed/darwin-arm64/vela-core.s.gz"
+        saved = seed.read_bytes()
+        seed.write_bytes(saved + b"bad")
+        run("bootstrap-core", status=1)
+        seed.write_bytes(saved)
+        run("bootstrap-core")
+
+        entry = "examples/islands/main.vel"
+        expected = "Pico rises to 2351 m\nDistinct bytes: 14\n"
+        self.assertIn("OK", run("check", entry))
+        self.assertTrue(json.loads(run("check", entry, "--json"))["ok"])
+        self.assertIn("places.describe", run("brief", entry))
+        self.assertIn("places.describe", run("map", entry))
+        symbols = json.loads(run("map", entry, "--json"))["symbols"]
+        self.assertIn("places.describe", {item["name"] for item in symbols})
+        listing = run("asm", entry)
+        self.assertIn("vc_main:", listing)
+        run("bootstrap-core")
+        self.assertEqual(run("asm", entry), listing)
+        self.assertEqual(run("run", entry), expected)
+        exe = root / "my program"
+        run("build", entry, "-o", exe)
+        self.assertEqual(subprocess.check_output([exe], cwd=root, env=env, text=True, timeout=30), expected)
+
+        bad = root / "bad.vel"
+        bad.write_text("fn main() { b = heap(2)\nc = move b\nprint(b.len) }\n")
+        error = json.loads(run("check", bad, "--json", status=1))
+        self.assertFalse(error["ok"])
+        self.assertEqual((error["code"], error["line"]), ("use_after_move", 3))
+        previous = exe.read_bytes()
+        run("build", bad, "-o", exe, status=1)
+        self.assertEqual(exe.read_bytes(), previous)
+
+        del env["VELA_DRIVER"]
+        self.assertEqual(run("run", "examples/hello.vel", "--self-hosted"), "Hello, Vela!\n")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

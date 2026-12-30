@@ -848,13 +848,14 @@ fn main() {
         diagnostic.report(arg(2), "", 0, error)
         return
     }
-    mapping = mode == "--map" || mode == "--symbol"
+    mapping = mode == "--map" || mode == "--symbol" || mode == "--text" ||
+        mode == "--text-symbol" || mode == "--brief"
     checking = mode == "--inspect-json" || mode == "--diagnose"
     inspect = mode == "--inspect" || checking || mapping
     hosted = arg(1) == "--hosted" || inspect
     entryArg = 2
     if hosted { entryArg = 3 }
-    if mode == "--diagnose" || mode == "--symbol" { entryArg = 4 }
+    if mode == "--diagnose" || mode == "--symbol" || mode == "--text-symbol" { entryArg = 4 }
     root = arg(entryArg - 1)
     if root.len == 0 || root[0] != '/' || arg(entryArg) == "" {
         fail("usage: vela-bundle [--hosted] ROOT ENTRY.vel [SIBLING.vel ...]")

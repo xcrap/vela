@@ -1,13 +1,17 @@
 #!/bin/sh
-# Closed, static Linux build. No path from here to the reference
-# driver. All package resolution, lowering and linking run in Vela.
+# The standalone compiler never calls the reference driver. Linux builds
+# use Vela's ELF linker. Apple Silicon uses the platform assembler and SDK.
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-root=$(CDPATH= cd -- "$here/../../../.." && pwd)
+root=$(CDPATH= cd -P -- "$here/../../../.." && pwd -P)
 build=$root/.build
 arch=$(uname -m)
 target=aarch64-linux-gnu
 if [ "$arch" = x86_64 ] && [ "${VELA_REFERENCE_ARM64:-0}" != 1 ]; then target=x86_64-linux-gnu; fi
+if [ "$(uname -s)" = Darwin ]; then
+    target=arm64-apple-darwin
+    if [ "${3-}" = --no-foreign ]; then echo "--no-foreign requires Linux" >&2; exit 1; fi
+fi
 cmd=$1
 input=$2
 shift 2
@@ -19,6 +23,10 @@ for option in "$@"; do
     esac
 done
 if [ "${1-}" = --target ] && [ "$#" -ge 2 ]; then
+    if [ "$target" = arm64-apple-darwin ] || [ "$2" = arm64-apple-darwin ]; then
+        echo "Apple Silicon standalone builds use the host target" >&2
+        exit 1
+    fi
     target=$2
     shift 2
 fi
@@ -27,6 +35,7 @@ case "$target" in
         [ "$arch" = x86_64 ] || { echo "The x86-64 tools require a Linux x86-64 host." >&2; exit 1; }
         bin=$build/x86_64 ;;
     aarch64-linux-gnu) bin=$build ;;
+    arm64-apple-darwin) bin=$build/darwin-arm64 ;;
     *) echo "Unsupported self-hosted target $target" >&2; exit 1 ;;
 esac
 default=no
@@ -42,7 +51,9 @@ check_output() {
         exit 1
     fi
     if [ -e "$output" ]; then
-        for protected in "$input" "$root/vela" "$build/vela-linux" "$build/vela-link" \
+        for protected in "$input" "$root/vela" "$build/vela" "$build/vela-bootstrap" "$build/vela-stage2" \
+                "$build/darwin-arm64/vela-core" "$build/darwin-arm64/vela-bundle" \
+                "$here/../seed/darwin-arm64/vela-core.s.gz" "$build/vela-linux" "$build/vela-link" \
                 "$build/vela-core" "$build/vela-core-link" "$build/vela-bundle" \
                 "$build/x86_64/vela-core" "$build/x86_64/vela-core-link" "$build/x86_64/vela-bundle" \
                 "$here/../seed/linux-arm64/vela-core" "$here/../seed/linux-arm64/vela-core-link" \
@@ -52,7 +63,9 @@ check_output() {
                 exit 1
             fi
         done
-        if [ "$default" = yes ] && [ "$(head -c 4 -- "$output")" != "$(printf '\177ELF')" ]; then
+        magic='\177ELF'
+        if [ "$target" = arm64-apple-darwin ]; then magic='\317\372\355\376'; fi
+        if [ "$default" = yes ] && [ "$(head -c 4 <"$output")" != "$(printf '%b' "$magic")" ]; then
             echo "default output already exists. Choose a different path with -o" >&2
             exit 1
         fi
@@ -87,9 +100,11 @@ case "$cmd" in
         if [ "$#" = 1 ] && [ "$1" = --json ]; then json=yes
         elif [ "$#" != 0 ]; then echo "usage: ./vela check FILE --self-hosted [--json]" >&2; exit 1
         fi ;;
+    brief)
+        if [ "$#" != 0 ]; then echo "usage: ./vela brief FILE [--self-hosted]" >&2; exit 1; fi ;;
     map)
         usage() {
-            echo "usage: ./vela map FILE --self-hosted [--symbol NAME] [--limit N] --json" >&2
+            echo "usage: ./vela map FILE --self-hosted [--symbol NAME] [[--limit N] --json]" >&2
             exit 1
         }
         while [ "$#" -gt 0 ]; do
@@ -108,25 +123,37 @@ case "$cmd" in
             esac
             shift
         done
-        [ "$json" = yes ] || usage ;;
+        [ "$json" = yes ] || [ -z "$limit" ] || usage ;;
     run)
         if [ "${1-}" = -- ]; then shift
         elif [ "$#" != 0 ]; then echo "usage: ./vela run FILE [--self-hosted] [-- ARGS...]" >&2; exit 1
         fi ;;
     *) exit 1 ;;
 esac
-if [ "$target" = x86_64-linux-gnu ]; then sh "$here/build.sh" --x86-64 refresh
-else sh "$here/build.sh" refresh
-fi
+darwin=$root/tools/darwin/bootstrap.py
+case "$target" in
+    x86_64-linux-gnu) sh "$here/build.sh" --x86-64 refresh ;;
+    arm64-apple-darwin) mkdir -p "$bin" ;;
+    *) sh "$here/build.sh" refresh ;;
+esac
 stage=$(mktemp -d "$bin/hosted.XXXXXXXX")
 publish=
 trap 'rm -rf "$stage"; if [ -n "$publish" ]; then rm -rf -- "$publish"; fi' EXIT
-# Pin one complete generation across the three processes.
-(
-    flock -s 9
-    for tool in vela-core vela-core-link vela-bundle; do ln "$bin/$tool" "$stage/$tool"; done
-) 9<"$bin/vela-core.lock"
+# Pin one complete generation for the lifetime of this command.
+if [ "$target" = arm64-apple-darwin ]; then
+    python3 -B "$darwin" pin "$stage"
+else
+    (
+        flock -s 9
+        for tool in vela-core vela-core-link vela-bundle; do ln "$bin/$tool" "$stage/$tool"; done
+    ) 9<"$bin/vela-core.lock"
+fi
 run_tool() {
+    if [ "$target" = arm64-apple-darwin ] && [ "$1" = "$stage/vela-core" ]; then
+        shift
+        "$stage/vela-core" --darwin "$@"
+        return
+    fi
     case "$target:$arch" in
         aarch64-linux-gnu:x86_64) qemu-aarch64 -L / "$@" ;;
         *) "$@" ;;
@@ -138,10 +165,14 @@ publish_file() {
     parent=$(dirname -- "$output")
     publish=$(mktemp -d -- "$parent/.vela.XXXXXXXX")
     cp "$1" "$publish/program"
-    mv -T -- "$publish/program" "$output"
+    if [ "$target" = arm64-apple-darwin ]; then
+        python3 -c 'import os, sys; os.replace(*sys.argv[1:])' "$publish/program" "$output"
+    else
+        mv -T -- "$publish/program" "$output"
+    fi
 }
 mode=--hosted
-case "$cmd" in check|asm) mode=--inspect ;; esac
+case "$cmd" in check|asm|map|brief) mode=--inspect ;; esac
 # Resolve the directory chosen by the caller once. Leave the entry leaf
 # and every import below this root to the loader's no-follow checks.
 entry=$input
@@ -176,14 +207,26 @@ run_tool "$stage/vela-core" "$mode" "$stage/program.vel" >"$stage/program.s"
 # Type checking, ownership analysis and lowering run together. Buffer the
 # assembly so a failed check never prints a partial program.
 case "$cmd" in
+    map)
+        if [ -n "$symbol" ]; then
+            run_tool "$stage/vela-bundle" --text-symbol "$symbol" "$root" "$entry"
+        else
+            run_tool "$stage/vela-bundle" --text "$root" "$entry"
+        fi
+        exit 0 ;;
+    brief) run_tool "$stage/vela-bundle" --brief "$root" "$entry"; exit 0 ;;
     check) printf 'OK  %s\n' "$input"; exit 0 ;;
     asm)
         if [ -z "$output" ]; then cat "$stage/program.s"; exit 0; fi
         publish_file "$stage/program.s"
         exit 0 ;;
 esac
-sh "$here/runtime.sh" >"$stage/kernel.s"
-run_tool "$stage/vela-core-link" "$stage/program.s" -o "$stage/program" --kernel "$stage/kernel.s"
+if [ "$target" = arm64-apple-darwin ]; then
+    python3 -B "$darwin" link "$stage"
+else
+    sh "$here/runtime.sh" >"$stage/kernel.s"
+    run_tool "$stage/vela-core-link" "$stage/program.s" -o "$stage/program" --kernel "$stage/kernel.s"
+fi
 chmod 700 "$stage/program"
 if [ "$cmd" = run ]; then
     run_tool "$stage/program" "$@"

@@ -1,31 +1,32 @@
 #!/bin/sh
-# Linux hosted commands run before the reference compiler's freshness
-# check. There is no automatic retry with another compiler on failure.
+# Select the standalone compiler before looking for Rust or its build cache.
+# A failed standalone check or build never retries with a different compiler.
 core_dir=$root/packages/vela/bootstrap/core
+system=$(uname -s)
+standalone_bootstrap() {
+    [ "$#" = 1 ] || { echo "usage: ./vela $1" >&2; exit 1; }
+    if [ "$system" = Darwin ]; then
+        exec python3 -B "$root/tools/darwin/bootstrap.py" rebuild
+    fi
+    if [ "$(uname -m)" = x86_64 ] && [ "${VELA_REFERENCE_ARM64:-0}" != 1 ]; then
+        exec sh "$core_dir/build.sh" --x86-64 rebuild
+    fi
+    exec sh "$core_dir/build.sh" rebuild
+}
+standalone_tests() {
+    if [ "$system" = Darwin ]; then
+        exec python3 -B "$root/tools/darwin/test_bootstrap.py"
+    fi
+    exec sh "$root/tools/linux/test-selfhost.sh"
+}
 case "${1-}" in
     test)
-        if [ "$#" = 2 ] && [ "${2-}" = --self-hosted ]; then
-            exec sh "$root/tools/linux/test-selfhost.sh"
-        fi
-        return 0 ;;
-    bootstrap-core)
-        [ "$#" = 1 ] || { echo "usage: ./vela bootstrap-core" >&2; exit 1; }
-        if [ "$(uname -m)" = x86_64 ] && [ "${VELA_REFERENCE_ARM64:-0}" != 1 ]; then
-            exec sh "$core_dir/build.sh" --x86-64 rebuild
-        fi
-        exec sh "$core_dir/build.sh" rebuild ;;
-    agent)
-        if [ "${VELA_DRIVER-}" = self-hosted ]; then
-            shift
-            exec python3 "$root/tools/agent.py" "$@"
-        fi
-        return 0 ;;
-    check|map|asm|build|run)
+        if [ "$#" = 2 ] && [ "$2" = --self-hosted ]; then standalone_tests; fi ;;
+    bootstrap-core) standalone_bootstrap "$@" ;;
+    check|map|brief|asm|build|run)
         if [ "${3-}" = --self-hosted ]; then
             exec sh "$core_dir/hosted.sh" "$@"
         fi ;;
-    --version) ;;
-    *) return 0 ;;
 esac
 case "${VELA_DRIVER-default}" in
     reference) return 0 ;;
@@ -36,29 +37,59 @@ case "${VELA_STAGE:-0}:${VELA_LINKER+x}" in
     0:) ;;
     *) return 0 ;;
 esac
-case "$1" in
-    --version)
+# Keep the general Darwin toolchain for existing installations until the
+# standalone runtime covers all services. An SDK-only Mac can start here.
+if [ "$system" = Darwin ] && [ "${VELA_DRIVER-default}" != self-hosted ] &&
+   { command -v rustc >/dev/null 2>&1 || [ -x "$HOME/.cargo/bin/rustc" ]; }; then
+    return 0
+fi
+case "${1-}" in
+    --version|-V)
         [ "$#" = 1 ] || return 0
         arch=arm64
         if [ "$(uname -m)" = x86_64 ] && [ "${VELA_REFERENCE_ARM64:-0}" != 1 ]; then arch=x86_64; fi
-        printf 'vela 0.8.0 (%s Linux)\n' "$arch"
+        if [ "$system" = Darwin ]; then system=macOS; fi
+        printf 'vela 0.9.0-dev (%s %s)\n' "$arch" "$system"
         exit 0 ;;
+    --help|-h|help|'')
+        cat <<'HELP'
+vela 0.9.0-dev · standalone compiler
+
+  vela run FILE [-- ARGS...]          Build and run a program
+  vela build FILE [-o EXE]            Build an executable
+  vela check FILE [--json]            Check a program or library
+  vela asm FILE [-o FILE.s]           Emit the ARM64 assembly listing
+  vela brief FILE                     Summarize declarations and direct imports
+  vela map FILE [--symbol NAME] [--json]   Inspect symbols and callers
+  vela primer                         Print the language guide
+  vela bootstrap | rebuild            Reproduce the standalone tools
+  vela test                           Test the standalone toolchain
+
+Use --self-hosted after FILE to require this compiler.
+VELA_DRIVER=reference ./vela --help lists the full Rust-hosted toolchain.
+HELP
+        exit 0 ;;
+    primer) [ "$#" = 1 ] || return 0; exec cat "$root/docs/primer.md" ;;
+    bootstrap|rebuild) standalone_bootstrap "$@" ;;
+    test) [ "$#" = 1 ] || return 0; standalone_tests ;;
+    agent) shift; exec python3 "$root/tools/agent.py" "$@" ;;
+    brief) [ "$#" = 2 ] || return 0 ;;
     map)
-        [ "${VELA_DRIVER-default}" = self-hosted ] && [ "$#" -ge 3 ] || return 0
-        exec sh "$core_dir/hosted.sh" "$@" ;;
+        for arg in "$@"; do
+            case "$arg" in --module|--offset) return 0 ;; esac
+        done ;;
     check|asm)
-        if [ "${VELA_DRIVER-default}:$1:${3-}" = self-hosted:check:--json ]; then
-            exec sh "$core_dir/hosted.sh" "$@"
-        fi
-        # The default inspection commands keep the full reference API.
         if [ "$#" != 2 ]; then
-            [ "$1" = asm ] && [ "${3-}" = -o ] || return 0
+            case "$1:${3-}" in check:--json|asm:-o) ;; *) return 0 ;; esac
         fi ;;
     build|run)
         case "${3-}" in
             ''|-o|--) ;;
-            --no-foreign) exec sh "$core_dir/hosted.sh" "$@" ;;
+            --no-foreign)
+                [ "$system" = Linux ] || return 0
+                exec sh "$core_dir/hosted.sh" "$@" ;;
             --target)
+                [ "$system" = Linux ] || return 0
                 case "$1:${4-}:${5-}" in
                     build:aarch64-linux-gnu:|build:aarch64-linux-gnu:-o) ;;
                     build:x86_64-linux-gnu:|build:x86_64-linux-gnu:-o|run:x86_64-linux-gnu:|run:x86_64-linux-gnu:--)
@@ -67,12 +98,13 @@ case "$1" in
                 esac ;;
             *) return 0 ;;
         esac ;;
+    *) return 0 ;;
 esac
 [ "$#" -ge 2 ] || return 0
 # Follow only imports reachable from the entry. This is a driver hint,
 # not a resolver. The Vela loader still checks every module and import.
 # Never inspect a symlink, pipe or arbitrary filename from a source line.
-linux_imports() (
+project_imports() (
     LC_ALL=C
     export LC_ALL
     set -f
@@ -110,17 +142,8 @@ linux_imports() (
     echo "$kind"
 )
 
-# Explicit self-hosted commands skip detection. Only the default driver
-# may select the SQLite adapter or the general reference compiler.
-if [ "${VELA_DRIVER-default}" != self-hosted ]; then
-    imports=$(linux_imports "$2")
-    case "$imports" in
-        sqlite) return 0 ;;
-        ordinary)
-            if [ "$(uname -m)" = x86_64 ] && [ "${VELA_REFERENCE_ARM64:-0}" != 1 ] &&
-               [ "${3-}" != --target ]; then
-                return 0
-            fi ;;
-    esac
+# Only a default build can select the reference SQLite adapter.
+if [ "${VELA_DRIVER-default}" != self-hosted ] && [ "$(project_imports "$2")" = sqlite ]; then
+    return 0
 fi
 exec sh "$core_dir/hosted.sh" "$@"

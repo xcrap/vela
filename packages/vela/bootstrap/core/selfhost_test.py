@@ -2,7 +2,6 @@
 from pathlib import Path
 import json
 import os
-import platform
 import shutil
 import subprocess
 import sys
@@ -21,7 +20,7 @@ from static_api import loopback
 
 class Standalone(unittest.TestCase):
     def checkout(self, root):
-        for name in ("vela", "tools/linux/selfhost.sh"):
+        for name in ("vela", "tools/linux/selfhost.sh", "docs/primer.md"):
             dest = root / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, dest)
@@ -68,17 +67,21 @@ class Standalone(unittest.TestCase):
             other = folder / "other.vel"
             service = folder / "service.vel"
 
-            def select(*extra, **settings):
+            def select(*extra, command="build", **settings):
                 return subprocess.check_output(
-                    ["sh", cli, "build", entry, *extra], cwd=folder,
+                    ["sh", cli, command, entry, *extra], cwd=folder,
                     env=dict(env, **settings), text=True, timeout=5).strip()
 
-            regular = "reference" if platform.machine() == "x86_64" else "hosted"
             entry.write_text('import other\nfn main() { print("import http") }\n')
             other.write_text('import service\n')
             service.write_text('// import http\nimport other\n')
-            (folder / "unused.vel").write_text("import http\n")
-            self.assertEqual(select(), regular)
+            (folder / "unused.vel").write_text("import sqlite\n")
+            self.assertEqual(select(), "hosted")
+            self.assertEqual(select(VELA_DRIVER="reference"), "reference")
+            self.assertEqual(select(VELA_STAGE="1"), "reference")
+            self.assertEqual(select("--target", "aarch64-linux-gnu", "--sysroot", "sdk"), "reference")
+            self.assertEqual(select("--module", "other", command="map"), "reference")
+            self.assertEqual(select("--entry", "other.vel", command="brief"), "reference")
             service.write_bytes(b"// service\r\n\timport\thttp// transport\r\n")
             self.assertEqual(select(), "hosted")
             package = folder / "packages/service"
@@ -88,10 +91,11 @@ class Standalone(unittest.TestCase):
             service.unlink()
             self.assertEqual(select(), "reference")
             self.assertEqual(select("--self-hosted"), "hosted")
+            self.assertEqual(select(VELA_DRIVER="self-hosted"), "hosted")
             (package / "service.vel").write_text("import http\n")
             self.assertEqual(select(), "hosted")
             (package / "service.vel").write_text("import net\n")
-            self.assertEqual(select(), regular)
+            self.assertEqual(select(), "hosted")
             service.write_text("import http\n")
             self.assertEqual(select(VELA_DRIVER="reference"), "reference")
             self.assertEqual(select("--native", "test.link"), "reference")
@@ -124,7 +128,11 @@ class Standalone(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0, args)
                 return result
 
-            self.assertIn(b"Linux", run("--version").stdout)
+            version = run("--version").stdout
+            self.assertIn(b"Linux", version)
+            self.assertEqual(run("-V").stdout, version)
+            self.assertIn(b"build", run("--help").stdout)
+            self.assertEqual(run("primer").stdout, (root / "docs/primer.md").read_bytes())
             self.assertFalse(build.exists())
             # A corrupt initial binary must be rejected before execution.
             linker = seed / "vela-core-link"
@@ -133,6 +141,7 @@ class Standalone(unittest.TestCase):
             run("bootstrap-core", ok=False)
             self.assertFalse((build / "vela-core").exists())
             linker.write_bytes(original)
+            run("bootstrap")
             examples = root / "packages/vela-http/examples"
             self.assertEqual(len(list(examples.glob("*.vel"))), 7)
             for source in sorted(examples.glob("*.vel")):
@@ -152,13 +161,29 @@ class Standalone(unittest.TestCase):
             for tool in tools:
                 audit(self, tool, MACHINE)
             self.assertFalse((root / ".build/vela-linux").exists())
-            run("bootstrap-core")
-            self.assertEqual([path.read_bytes() for path in tools], first)
+            for command in ("bootstrap-core", "rebuild"):
+                run(command)
+                self.assertEqual([path.read_bytes() for path in tools], first)
 
-            # Require all ordinary commands to run without the reference
-            # commands, including programs with only sibling modules.
-            env["VELA_DRIVER"] = "self-hosted"
+            # No driver override or HTTP import should be necessary to use
+            # the Vela compiler and its inspection commands on either host.
             samples = root / "examples"
+            islands = samples / "islands/main.vel"
+            self.assertEqual(run("run", islands).stdout, b"Pico rises to 2351 m\nDistinct bytes: 14\n")
+            run("build", islands, "-o", output / "islands")
+            audit(self, output / "islands", MACHINE)
+            self.assertIn(b"vc_main:", run("asm", islands).stdout)
+            self.assertIn(b"OK", run("check", islands).stdout)
+            self.assertTrue(json.loads(run("check", islands, "--json").stdout)["ok"])
+            self.assertIn(b"fn places.describe(", run("brief", islands).stdout)
+            self.assertIn(b"imports places", run("map", islands).stdout)
+            index = json.loads(run("map", islands, "--json").stdout)
+            names = {s["name"] for s in index["symbols"]}
+            self.assertIn("places.describe", names)
+            self.assertIn("main", names)
+            self.assertFalse((root / ".build/vela-linux").exists())
+
+            env["VELA_DRIVER"] = "self-hosted"
             for source in sorted(samples.glob("*.vel")):
                 dest = output / ("example-" + source.stem)
                 run("build", source, "-o", dest)
@@ -258,7 +283,8 @@ class Standalone(unittest.TestCase):
             hit = json.loads(run("map", main, "--symbol", "helper.score", "--limit", "60000", "--json").stdout)
             self.assertEqual(hit["symbol"]["callers"], ["main"])
             self.assertEqual(hit["impact"], ["main"])
-            for args in (("map", main), ("build", main, "--native", "x.link")):
+            self.assertIn(b"fn helper.score(", run("map", main, "--symbol", "helper.score").stdout)
+            for args in (("map", main, "--module", "helper"), ("build", main, "--native", "x.link")):
                 self.assertIn(b"VELA_DRIVER=self-hosted", run(*args, ok=False).stderr)
             del env["VELA_DRIVER"]
             run("asm", main, "--self-hosted", "-o", exe, ok=False)
@@ -269,6 +295,7 @@ class Standalone(unittest.TestCase):
                 self.assertEqual(error.stdout, b"")
                 self.assertIn(b"use after move", error.stderr)
             issue = json.loads(run("check", main, "--self-hosted", "--json", ok=False).stdout)
+            self.assertEqual(json.loads(run("check", main, "--json", ok=False).stdout), issue)
             self.assertEqual(issue["code"], "use_after_move")
             self.assertEqual(Path(issue["file"]), main)
             self.assertEqual(issue["line"], 4)
