@@ -61,6 +61,21 @@ The runner checks every requested task before starting a clock. It cycles throug
 
 The report includes the commands, execution order, raw seconds and median for every implementation. Samples include process startup, file access and capturing stdout. Fixture generation, compilation and comparing answers happen outside each sample. These elapsed-time results describe whole applications and stay separate from the [strict CPU comparisons](../README.md).
 
+## Full CLI results on Linux
+
+This [descriptive run](../results/v0.9-linux-ten-rounds/homepage/wall.json) is separate from the [nine Linux suites](../results/v0.9-linux-ten-rounds/README.md). We ran [Vela 0.9.0-dev at `a8df511`](https://github.com/xcrap/vela/commit/a8df511c9208735f63136f4981cf252a2d6514f1), Blood 0.0.24 and Rust 1.101.0 on a shared Linux x86-64 VM with an AMD EPYC 9V74 processor. The source search used the 2,315 files in the [Blood compiler at `41b020de0`](https://github.com/anomalyco/blood/tree/41b020de0f8213cccfbd1d538d937ca0eb4b9c1a/compiler).
+
+Each cell gives the median wall time in milliseconds over 12 serial trials per implementation. All 144 timed commands matched the independent Python answers.
+
+| Full input | Vela (ms) | Blood (ms) | Rust (ms) |
+| --- | ---: | ---: | ---: |
+| Filter 100,000 JSON events | 163.74 | 42.36 | 42.64 |
+| Sum 500,000 TSV rows | 42.72 | 43.95 | 43.37 |
+| Search the compiler sources | 673.93 | 69.08 | 225.58 |
+| Count matches across 10,000 files | 144.32 | 89.72 | 111.17 |
+
+Vela had the lowest median for the TSV sum. Its lead was small compared with the variation between trials. Blood had the lowest median for the other three tasks. These whole-command measurements include startup and file access, so they cannot isolate parser speed.
+
 ## Scope
 
 The [Blood homepage](https://github.com/anomalyco/blood/blob/c0fea6666a464cf9c1092e75efa5cd1d2ed9a2d3/site/app/ex_bench_gpu.blood) shows 21 rows across seven categories. This runner covers four tasks from two of them. Its comparison programs and files differ from some of the ones on the homepage. Timings from this runner cannot reproduce the homepage ratios.

@@ -1,0 +1,621 @@
+{
+ "descriptive_wall_includes_process_start": true,
+ "rounds": 12,
+ "checks": {
+  "rows": {
+   "filter": {
+    "expected_lines": 9867,
+    "expected_sha256": "745647943717b4cb9ef3e64cd2505667fc128c9a070896a1d51ca63c21d8b625",
+    "vela": "ok",
+    "rust": "ok",
+    "blood": "ok"
+   },
+   "column": {
+    "expected_lines": 1,
+    "expected_sha256": "cac631019951062158021d18d23f8a8b3fe930e41a1ae128b9cebf259872a821",
+    "vela": "ok",
+    "rust": "ok",
+    "blood": "ok"
+   },
+   "source": {
+    "expected_lines": 14811,
+    "expected_sha256": "2a7adab0e3058d465d298f3d30f949104395389feeff18a8f749c6233c78ceb3",
+    "vela": "ok (normalized order)",
+    "rust": "ok (normalized order)",
+    "blood": "ok (normalized order)"
+   },
+   "folder": {
+    "expected_lines": 271,
+    "expected_sha256": "207b6787f5b5c6f92e273cb69a4221d35e9c2765d8f720fca0c06e1f07ef71c2",
+    "vela": "ok",
+    "rust": "ok",
+    "blood": "ok (normalized order)"
+   }
+  },
+  "blocked": {
+   "regex": "needs a matching regular-expression implementation",
+   "gsoc": "needs the GSoC 2018 JSON document and stream driver",
+   "compression": "needs zlib/libdeflate native adapter and the Silesia corpus",
+   "decompression": "needs zlib/libdeflate native adapter and the Silesia corpus",
+   "decimal": "needs a C++ float parser adapter and the canada.json data set",
+   "jpeg": "needs libjpeg-turbo native adapter and generated images",
+   "webp": "needs libwebp native adapter and generated images"
+  },
+  "build_errors": {},
+  "toolchains": {
+   "rustc": "rustc 1.101.0 (4fe83d837 2026-12-22)",
+   "rust_flags": [
+    "--edition=2021",
+    "-C",
+    "panic=abort",
+    "-C",
+    "opt-level=3",
+    "-C",
+    "target-cpu=native"
+   ],
+   "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+   "vela": "vela 0.9.0-dev (x86_64 Linux)",
+   "blood": [
+    "blood 0.0.24 (store vintage #e480e909)",
+    "41b020de0f8213cccfbd1d538d937ca0eb4b9c1a",
+    "BLOOD_CPU=native blood build --release --opt 3"
+   ]
+  },
+  "scale": "full",
+  "source": "supplied",
+  "fixtures": {
+   "array.json": "5953804a64bacc258fb5e09f4c6d46663cb25acbdb90eca970b05aaf0f0a4edc",
+   "rows.tsv": "104747f84fcbf0f2d9f101d50854434ea1bf41c8648735b8bb92fba322ac0a65",
+   "source": {
+    "files": 2315,
+    "sha256": "50474380a584434cd6e3d446d61b86726337dc3e31a113871cd6f106cd896287"
+   },
+   "tree": {
+    "files": 10000,
+    "sha256": "56c604748ff3b990541b0f2b029d41afd6cbeb679a8b8ae915b310fb7db717c3"
+   }
+  },
+  "binaries_sha256": {
+   "vela-cli": "a34640121f4f4ad28f0610afad0acebd313139768ce3a917b2c1089d99b67d5c",
+   "rust-cli": "5b039cf88e8e8cea70e2e34c13123cc50d577107943498698c0566a5c7de7b8a",
+   "bjq": "9646d9f51a9c2d93d7274b3a37ac05eb50a72a88d60b7f602a08d46a170c14d4",
+   "bawk2": "d03b39b55207100a7371dab3637f2855cff6920ac6687f213b55b43d2f11dca5",
+   "bgrep": "fea7c93cdb8d743f128dc0ffdcca6f515ab2a0e635422a6f26e4b2aacebf5107"
+  }
+ },
+ "rows": {
+  "filter": {
+   "commands": {
+    "vela": [
+     "vela-cli",
+     "filter",
+     "data/array.json",
+     "500"
+    ],
+    "rust": [
+     "rust-cli",
+     "filter",
+     "data/array.json",
+     "500"
+    ],
+    "blood": [
+     "bjq",
+     "-r",
+     ".[] | select(.status >= 500) | .id",
+     "data/array.json"
+    ]
+   },
+   "order": [
+    [
+     "vela",
+     "rust",
+     "blood"
+    ],
+    [
+     "vela",
+     "blood",
+     "rust"
+    ],
+    [
+     "rust",
+     "vela",
+     "blood"
+    ],
+    [
+     "rust",
+     "blood",
+     "vela"
+    ],
+    [
+     "blood",
+     "vela",
+     "rust"
+    ],
+    [
+     "blood",
+     "rust",
+     "vela"
+    ],
+    [
+     "vela",
+     "rust",
+     "blood"
+    ],
+    [
+     "vela",
+     "blood",
+     "rust"
+    ],
+    [
+     "rust",
+     "vela",
+     "blood"
+    ],
+    [
+     "rust",
+     "blood",
+     "vela"
+    ],
+    [
+     "blood",
+     "vela",
+     "rust"
+    ],
+    [
+     "blood",
+     "rust",
+     "vela"
+    ]
+   ],
+   "seconds": {
+    "vela": [
+     0.166323352,
+     0.148395712,
+     0.161155896,
+     0.129362612,
+     0.123481938,
+     0.197232546,
+     0.193625234,
+     0.176414684,
+     0.292374724,
+     0.146292746,
+     0.129661745,
+     0.193405792
+    ],
+    "rust": [
+     0.043803441,
+     0.056693782,
+     0.086815586,
+     0.04147948,
+     0.036182896,
+     0.037916641,
+     0.051487548,
+     0.048133811,
+     0.0630793,
+     0.032983621,
+     0.033950616,
+     0.035482385
+    ],
+    "blood": [
+     0.070803267,
+     0.057699714,
+     0.037033793,
+     0.055560441,
+     0.041943788,
+     0.041381507,
+     0.061643716,
+     0.04053089,
+     0.042785212,
+     0.0377374,
+     0.034199692,
+     0.049244573
+    ]
+   },
+   "median": {
+    "vela": 0.163739624,
+    "rust": 0.0426414605,
+    "blood": 0.0423645
+   }
+  },
+  "column": {
+   "commands": {
+    "vela": [
+     "vela-cli",
+     "sum",
+     "data/rows.tsv"
+    ],
+    "rust": [
+     "rust-cli",
+     "sum",
+     "data/rows.tsv"
+    ],
+    "blood": [
+     "bawk2",
+     "-F",
+     "\\t",
+     "{s+=$3} END{printf \"%.0f\\n\", s}",
+     "data/rows.tsv"
+    ]
+   },
+   "order": [
+    [
+     "vela",
+     "rust",
+     "blood"
+    ],
+    [
+     "vela",
+     "blood",
+     "rust"
+    ],
+    [
+     "rust",
+     "vela",
+     "blood"
+    ],
+    [
+     "rust",
+     "blood",
+     "vela"
+    ],
+    [
+     "blood",
+     "vela",
+     "rust"
+    ],
+    [
+     "blood",
+     "rust",
+     "vela"
+    ],
+    [
+     "vela",
+     "rust",
+     "blood"
+    ],
+    [
+     "vela",
+     "blood",
+     "rust"
+    ],
+    [
+     "rust",
+     "vela",
+     "blood"
+    ],
+    [
+     "rust",
+     "blood",
+     "vela"
+    ],
+    [
+     "blood",
+     "vela",
+     "rust"
+    ],
+    [
+     "blood",
+     "rust",
+     "vela"
+    ]
+   ],
+   "seconds": {
+    "vela": [
+     0.034910619,
+     0.053373965,
+     0.040041879,
+     0.03536639,
+     0.031367093,
+     0.05551761,
+     0.059223362,
+     0.039680051,
+     0.054641614,
+     0.040401123,
+     0.045030261,
+     0.050321661
+    ],
+    "rust": [
+     0.039302228,
+     0.031318621,
+     0.034064489,
+     0.03786401,
+     0.039578858,
+     0.107981543,
+     0.073399682,
+     0.196655067,
+     0.102530665,
+     0.04195149,
+     0.057473993,
+     0.044795552
+    ],
+    "blood": [
+     0.035315403,
+     0.045080808,
+     0.038401075,
+     0.04300854,
+     0.038523229,
+     0.043368265,
+     0.037449104,
+     0.062567239,
+     0.044524475,
+     0.075736885,
+     0.044968248,
+     0.045814482
+    ]
+   },
+   "median": {
+    "vela": 0.042715692,
+    "rust": 0.043373521,
+    "blood": 0.04394637
+   }
+  },
+  "source": {
+   "commands": {
+    "vela": [
+     "vela-cli",
+     "words",
+     "data/source",
+     "pub fn"
+    ],
+    "rust": [
+     "rust-cli",
+     "words",
+     "data/source",
+     "pub fn"
+    ],
+    "blood": [
+     "bgrep",
+     "-j1",
+     "-n",
+     "pub fn",
+     "data/source"
+    ]
+   },
+   "order": [
+    [
+     "vela",
+     "rust",
+     "blood"
+    ],
+    [
+     "vela",
+     "blood",
+     "rust"
+    ],
+    [
+     "rust",
+     "vela",
+     "blood"
+    ],
+    [
+     "rust",
+     "blood",
+     "vela"
+    ],
+    [
+     "blood",
+     "vela",
+     "rust"
+    ],
+    [
+     "blood",
+     "rust",
+     "vela"
+    ],
+    [
+     "vela",
+     "rust",
+     "blood"
+    ],
+    [
+     "vela",
+     "blood",
+     "rust"
+    ],
+    [
+     "rust",
+     "vela",
+     "blood"
+    ],
+    [
+     "rust",
+     "blood",
+     "vela"
+    ],
+    [
+     "blood",
+     "vela",
+     "rust"
+    ],
+    [
+     "blood",
+     "rust",
+     "vela"
+    ]
+   ],
+   "seconds": {
+    "vela": [
+     0.808012619,
+     0.735141707,
+     0.674178436,
+     0.642609231,
+     0.600064378,
+     0.637393744,
+     0.600193618,
+     0.673689055,
+     0.760750849,
+     0.712482298,
+     0.927090987,
+     0.660323319
+    ],
+    "rust": [
+     0.212939471,
+     0.276203351,
+     0.218696257,
+     0.198349241,
+     0.285212983,
+     0.254374052,
+     0.18863917,
+     0.25863098,
+     0.221613259,
+     0.334408826,
+     0.225467678,
+     0.225697525
+    ],
+    "blood": [
+     0.059040705,
+     0.068225772,
+     0.062563654,
+     0.075958821,
+     0.046718041,
+     0.127626902,
+     0.350812058,
+     0.069941364,
+     0.066009446,
+     0.060337191,
+     0.118123183,
+     0.086150303
+    ]
+   },
+   "median": {
+    "vela": 0.6739337455000001,
+    "rust": 0.2255826015,
+    "blood": 0.06908356800000001
+   }
+  },
+  "folder": {
+   "commands": {
+    "vela": [
+     "vela-cli",
+     "count",
+     "data/tree",
+     "NEEDLE_A"
+    ],
+    "rust": [
+     "rust-cli",
+     "count",
+     "data/tree",
+     "NEEDLE_A"
+    ],
+    "blood": [
+     "bgrep",
+     "-j1",
+     "-c",
+     "NEEDLE_A",
+     "data/tree"
+    ]
+   },
+   "order": [
+    [
+     "vela",
+     "rust",
+     "blood"
+    ],
+    [
+     "vela",
+     "blood",
+     "rust"
+    ],
+    [
+     "rust",
+     "vela",
+     "blood"
+    ],
+    [
+     "rust",
+     "blood",
+     "vela"
+    ],
+    [
+     "blood",
+     "vela",
+     "rust"
+    ],
+    [
+     "blood",
+     "rust",
+     "vela"
+    ],
+    [
+     "vela",
+     "rust",
+     "blood"
+    ],
+    [
+     "vela",
+     "blood",
+     "rust"
+    ],
+    [
+     "rust",
+     "vela",
+     "blood"
+    ],
+    [
+     "rust",
+     "blood",
+     "vela"
+    ],
+    [
+     "blood",
+     "vela",
+     "rust"
+    ],
+    [
+     "blood",
+     "rust",
+     "vela"
+    ]
+   ],
+   "seconds": {
+    "vela": [
+     0.122001335,
+     0.097688054,
+     0.185444123,
+     0.145287173,
+     0.226475254,
+     0.095720961,
+     0.170740669,
+     0.147458995,
+     0.143350263,
+     0.121039921,
+     0.110322992,
+     0.363326524
+    ],
+    "rust": [
+     0.071341418,
+     0.070492492,
+     0.086114654,
+     0.125366988,
+     0.101491055,
+     0.067225033,
+     0.124334559,
+     0.123641314,
+     0.120847169,
+     0.085654319,
+     0.15104878,
+     0.120941171
+    ],
+    "blood": [
+     0.066984431,
+     0.060116413,
+     0.12161788,
+     0.097864788,
+     0.083564848,
+     0.080147071,
+     0.160328571,
+     0.123614178,
+     0.07649498,
+     0.095883899,
+     0.070734026,
+     0.117660273
+    ]
+   },
+   "median": {
+    "vela": 0.144318718,
+    "rust": 0.111169112,
+    "blood": 0.0897243735
+   }
+  }
+ }
+}
