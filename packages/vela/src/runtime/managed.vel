@@ -241,27 +241,152 @@ fn sortBytes(mut items: u8[]) {
 }
 
 fn sortWords(mut items: u64[]) {
-    if items.len < 2 { return }
-    // Sift down through a max heap, then move each largest word to the end.
-    start = items.len / 2
-    stop = items.len
+    n = items.len
+    if n < 2 { return }
+    ordered = 0
+    last = 0
+    for value in items {
+        if value < last { break }
+        last = value
+        ordered = ordered + 1
+    }
+    if ordered == n { return }
+    if n <= 64 || ordered == n - 1 {
+        for i in ordered..n {
+            value = items[i]
+            j = i
+            while j > 0 {
+                previous = items[j - 1]
+                if previous <= value { break }
+                items[j] = previous
+                j = j - 1
+            }
+            items[j] = value
+        }
+        return
+    }
+
+    // One high-digit partition usually leaves only short runs to insert.
+    // Check the largest bucket before scattering to bound the repair work.
+    if n <= 16_384 {
+        buckets = 128
+        shift = 57
+        while buckets < n && buckets < 8192 {
+            buckets = buckets * 2
+            shift = shift - 1
+        }
+        offsets = array(buckets)
+        for value in items {
+            key = value >> shift
+            offsets[key] = offsets[key] + 1
+        }
+        next = 0
+        for i in 0..buckets {
+            count = offsets[i]
+            if count > 24 { break }
+            offsets[i] = next
+            next = next + count
+        }
+        if next == n {
+            grouped = array(n)
+            for value in items {
+                key = value >> shift
+                pos = offsets[key]
+                grouped[pos] = value
+                offsets[key] = pos + 1
+            }
+            // Every word in an earlier bucket is smaller. Insertion stops
+            // at that boundary without having to visit empty buckets.
+            last = 0
+            i = 0
+            for value in grouped {
+                j = i
+                if value < last {
+                    items[j] = last
+                    j = j - 1
+                    while j > 0 {
+                        previous = items[j - 1]
+                        if previous <= value { break }
+                        items[j] = previous
+                        j = j - 1
+                    }
+                } else { last = value }
+                items[j] = value
+                i = i + 1
+            }
+            return
+        }
+    }
+
+    // Limit temporary word storage to 2 MiB plus the byte histogram.
+    // Each stable pass orders one more digit, skipping constant bytes.
+    if n <= 262_144 {
+        first = items[0]
+        varying = 0
+        for value in items { varying = varying | (value ^ first) }
+        scratch = array(n)
+        offsets = array(256)
+        inScratch = false
+        for digit in 0..8 {
+            shift = digit * 8
+            if ((varying >> shift) & 255) == 0 { continue }
+            for i in 0..256 { offsets[i] = 0 }
+            // Both buffers contain the same multiset after a scatter.
+            for value in items {
+                key = (value >> shift) & 255
+                offsets[key] = offsets[key] + 1
+            }
+            next = 0
+            for i in 0..256 {
+                count = offsets[i]
+                offsets[i] = next
+                next = next + count
+            }
+            if inScratch {
+                for value in scratch {
+                    key = (value >> shift) & 255
+                    pos = offsets[key]
+                    items[pos] = value
+                    offsets[key] = pos + 1
+                }
+            } else {
+                for value in items {
+                    key = (value >> shift) & 255
+                    pos = offsets[key]
+                    scratch[pos] = value
+                    offsets[key] = pos + 1
+                }
+            }
+            inScratch = !inScratch
+        }
+        if inScratch {
+            for i in 0..n { items[i] = scratch[i] }
+        }
+        return
+    }
+
+    // Keep larger inputs in place. Move the child up on each sift and
+    // write the saved word only once, at its final position.
+    start = n / 2
+    stop = n
     while stop > 1 {
-        if start > 0 { start = start - 1 }
-        else {
+        value = 0
+        if start > 0 {
+            start = start - 1
+            value = items[start]
+        } else {
             stop = stop - 1
-            largest = items[0]
-            items[0] = items[stop]
-            items[stop] = largest
+            value = items[stop]
+            items[stop] = items[0]
         }
         root = start
         while root < stop / 2 {
             child = root * 2 + 1
             if child + 1 < stop && items[child + 1] > items[child] { child = child + 1 }
-            if items[root] >= items[child] { break }
-            old = items[root]
+            if value >= items[child] { break }
             items[root] = items[child]
-            items[child] = old
             root = child
         }
+        items[root] = value
     }
 }

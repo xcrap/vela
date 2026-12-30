@@ -15,39 +15,67 @@ vc_vector_slot:
     ret
 
 vc_push:
-    ldp x9, x10, [x0]
-    cmp x9, x10
-    b.lo .Kappend
-    b.hi vc_trap
-    stp x0, x1, [sp, #-32]!
-    str x30, [sp, #16]
-    // Capacities come from vc_array, which limits them to < 2^23 words.
-    lsl x0, x10, #1
-    cbnz x0, .Kreserve
-    mov x0, #8
-.Kreserve:
-    bl vc_array
-    mov x10, x0
-    ldp x0, x1, [sp]
-    ldr x30, [sp, #16]
-    add sp, sp, #32
-    ldr x11, [x0, #16]
-    ldur x12, [x10, #-8]
-    stp x12, x10, [x0, #8]
-    ldr x9, [x0]
-    cbz x9, .Kappend
-    mov x12, x9
-.Kmove_words:
-    sub x12, x12, #1
-    ldr x13, [x11, x12, lsl #3]
-    str x13, [x10, x12, lsl #3]
-    cbnz x12, .Kmove_words
+    ldp x2, x12, [x0]
+    cmp x2, x12
+    b.hs .Kgrow_words
 .Kappend:
-    ldr x10, [x0, #16]
-    str x1, [x10, x9, lsl #3]
-    add x9, x9, #1
-    str x9, [x0]
+    ldr x12, [x0, #16]
+    str x1, [x12, x2, lsl #3]
+    add x2, x2, #1
+    str x2, [x0]
     ret
+
+.Kgrow_words:
+    b.hi vc_trap
+    mov x3, #3
+// Grow a full vector. x3 is the shift from elements to bytes. Keep
+// both the header (and thus the old buffer) and the new item rooted.
+.Kgrow_vector:
+    stp x0, x1, [sp, #-32]!
+    stp x3, x30, [sp, #16]
+    ldr x1, [x0, #16]
+    adds x0, x12, x12
+    b.cs vc_trap
+    cbnz x0, .Kresize
+    mov x0, #8
+    b .Knew_data
+.Kresize:
+    // Preserve vc_array's word limit and vc_bytes' mapping threshold.
+    cbz x3, .Kresize_bytes
+    lsr x9, x0, #23
+    cbnz x9, vc_trap
+    b .Ktry_extend
+.Kresize_bytes:
+    cmp x0, #256, lsl #12
+    b.hs .Knew_data
+.Ktry_extend:
+    lsl x2, x0, x3
+    bl .Kvector_extend
+    cbz x1, .Knew_data
+    ldr x9, [sp]
+    str x0, [x9, #8]
+    b .Kgrew
+.Knew_data:
+    cbz x3, .Knew_bytes
+    bl vc_array
+    b .Kmove_data
+.Knew_bytes:
+    bl vc_bytes
+.Kmove_data:
+    ldr x9, [sp]
+    ldr x1, [x9, #16]
+    ldur x10, [x0, #-8]
+    stp x10, x0, [x9, #8]
+    ldr x2, [x9]
+    ldr x3, [sp, #16]
+    lsl x2, x2, x3
+    bl .Kcopy
+.Kgrew:
+    ldp x3, x30, [sp, #16]
+    ldp x0, x1, [sp], #32
+    ldr x2, [x0]
+    cbz x3, .Vappend
+    b .Kappend
 
 // An ordered string dictionary is a vector of entry pointers plus a
 // bucket array of the same capacity. Entries are key, value, hash,
@@ -147,9 +175,16 @@ vc_has:
 vc_set:
     ldur x12, [x0, #-8]
     tbnz x12, #0, .Kword_set
+    mov x12, #0
+    b .Kset_string
+// A caller-owned temporary is valid through this call. Only a new
+// entry retains the key, so copy its bytes on the insertion path.
+vc_set_local:
+    mov x12, #1
+.Kset_string:
     stp x19, x20, [sp, #-48]!
     stp x21, x22, [sp, #16]
-    str x30, [sp, #32]
+    stp x30, x12, [sp, #32]
     mov x19, x0
     mov x20, x1
     mov x21, x2
@@ -159,6 +194,13 @@ vc_set:
     b .Kdone
 .Kinsert:
     mov x22, x1
+    ldr x9, [sp, #40]
+    cbz x9, .Kowned_key
+    mov x1, x20
+    ldur x2, [x20, #-8]
+    bl .Kstring
+    mov x20, x0
+.Kowned_key:
     mov x0, #5
     bl vc_array
     ldr x9, [x19]
@@ -415,10 +457,9 @@ vc_pop:
     cbz x1, vc_trap
     sub x1, x1, #1
     str x1, [x0]
-    ldr x0, [x0, #16]
-    ldr x2, [x0, x1, lsl #3]
-    str xzr, [x0, x1, lsl #3]
-    mov x0, x2
+    ldr x2, [x0, #16]
+    ldr x0, [x2, x1, lsl #3]
+    str xzr, [x2, x1, lsl #3]
     ret
 vc_pop_byte:
     ldr x1, [x0]
@@ -494,12 +535,16 @@ vc_vector_capacity:
     lsr x9, x0, #23
     cbnz x9, .Kallocation_error
     stp x0, x30, [sp, #-16]!
-    bl vc_array
-    str x0, [sp]
+    // Allocate the header first so its buffer can grow at the tail.
+    // Both allocators preserve x1 and the collector scans it.
     bl vc_vector
-    ldp x1, x30, [sp], #16
-    ldur x9, [x1, #-8]
-    stp x9, x1, [x0, #8]
+    mov x1, x0
+    ldr x0, [sp]
+    bl vc_array
+.Kvector_ready:
+    ldp x9, x30, [sp], #16
+    stp x9, x0, [x1, #8]
+    mov x0, x1
     ret
 
 vc_vector_clone:

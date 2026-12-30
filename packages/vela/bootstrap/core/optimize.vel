@@ -260,6 +260,144 @@ fn bufferLoop(src: stringVector, start: u64, cursor: u64, end: u64, mut dst: str
     push(mut dst, ".Lchecked" + suffix + ":")
 }
 
+// Match exactly one addition to an enclosing local. The element may
+// come from a[i] or from the private current slot of "for x in a".
+// Reversing the operands changes how the emitter saves the first term.
+fn sumLoop(src: stringVector, start: u64, last: u64, cursor: u64, end: u64, mut dst: stringVector) -> bool {
+    if cursor != end + 1 || last < start + 8 || src[last - 2] != "add x0, x0, x1" ||
+       !at(src[last - 1], 0, "str x0,") { return false }
+    total = slot(src[last - 1])
+    if total >= end { return false }
+    home = "[x29, #" + text(total * 8) + "]"
+    i = start + 1
+    each = src[i] == "mov x1, x0"
+    saved = src[i] == "ldr x0, " + home
+    if saved {
+        if src[i + 1] != "str x0, [sp, #-16]!" { return false }
+        i = i + 2
+    }
+    if !each && src[i] != "ldr x1, [x29, #" + text(cursor * 8) + "]" { return false }
+    owner = slot(src[i + 1])
+    if owner >= end || owner == total || !at(src[i + 1], 0, "ldr x0,") { return false }
+    i = i + 2
+    byte = src[i] == "bl vc_byte_at"
+    if !byte {
+        if !each {
+            if i + 4 >= last || src[i] != "ldur x2, [x0, #-8]" || src[i + 1] != "cmp x1, x2" ||
+               !at(src[i + 2], 0, "b.hs .Lbounds") { return false }
+            i = i + 3
+        }
+        byte = src[i] == "add x0, x0, x1"
+        if !byte && src[i] != "add x0, x0, x1, lsl #3" { return false }
+    }
+    if byte && src[i + 1] != "ldrb w0, [x0]" { return false }
+    if !byte && src[i + 1] != "ldr x0, [x0]" { return false }
+    i = i + 2
+    if each {
+        item = "[x29, #" + text((cursor + 1) * 8) + "]"
+        if i + 5 != last || src[i] != "str x0, " + item { return false }
+        if !(src[i + 1] == "ldr x0, " + home && src[i + 2] == "ldr x1, " + item) &&
+           !(src[i + 1] == "ldr x0, " + item && src[i + 2] == "ldr x1, " + home) { return false }
+    } else if saved {
+        if i + 4 != last || src[i] != "mov x1, x0" || src[i + 1] != "ldr x0, [sp], #16" { return false }
+    } else if i + 3 != last || src[i] != "ldr x1, " + home { return false }
+
+    // The existing unsigned entry test proves start < stop. Check stop
+    // against the logical length before computing any address. A tagged
+    // view's descriptor stores its own length and an unaligned data pointer.
+    branch = src[start]
+    done = part(branch, 5, branch.len)
+    push(mut dst, "ldr x2, [x29, #" + text(owner * 8) + "]")
+    if byte {
+        push(mut dst, "and x3, x2, #0x7fffffffffffffff")
+        push(mut dst, "ldur x4, [x3, #-8]")
+    } else { push(mut dst, "ldur x4, [x2, #-8]") }
+    push(mut dst, "cmp x4, x1")
+    push(mut dst, "b.lo " + done + "_checked")
+    if byte {
+        push(mut dst, "tbz x2, #63, " + done + "_direct")
+        push(mut dst, "ldr x2, [x3]")
+        push(mut dst, done + "_direct:")
+        push(mut dst, "add x2, x2, x0")
+    } else { push(mut dst, "add x2, x2, x0, lsl #3") }
+    push(mut dst, "sub x1, x1, x0")
+    push(mut dst, "ldr x0, " + home)
+    if byte { push(mut dst, "bl .Ksum_bytes") }
+    else { push(mut dst, "bl .Ksum_words") }
+    push(mut dst, src[last - 1])
+    push(mut dst, "b " + done)
+    push(mut dst, done + "_checked:")
+    return true
+}
+
+// Expressions over the cursor, enclosing scalars and small literals.
+// These operations preserve congruence modulo every power of two.
+// Reject all other instructions, including any load through a pointer.
+fn congruent(src: stringVector, start: u64, stop: u64, cursor: u64) -> bool {
+    if start >= stop || (stop - start) % 2 == 0 { return false }
+    i = start
+    while i < stop {
+        s = src[i]
+        if i == start {
+            if !at(s, 0, "movz x0, #") && (!at(s, 0, "ldr x0,") || slot(s) > cursor) { return false }
+            i = i + 1
+        } else {
+            if !at(s, 0, "movz x1, #") && (!at(s, 0, "ldr x1,") || slot(s) > cursor) { return false }
+            op = src[i + 1]
+            if op != "add x0, x0, x1" && op != "sub x0, x0, x1" && op != "mul x0, x0, x1" &&
+               op != "and x0, x0, x1" && op != "orr x0, x0, x1" && op != "eor x0, x0, x1" { return false }
+            i = i + 2
+        }
+    }
+    return true
+}
+
+// Like periodic.vela_overwrite_period, retain the final address cycle
+// of one pure, masked word store. No injectivity assumption is needed:
+// for each skipped iteration a later one writes exactly the same slot.
+fn overwrite(src: stringVector, start: u64, last: u64, cursor: u64, end: u64, mut dst: stringVector) -> bool {
+    if cursor != end + 1 || last < start + 14 || dst.len < 6 ||
+       dst[dst.len - 6] != src[start - 5] || src[last - 1] != "str x0, [x1]" ||
+       src[last - 2] != "ldr x1, [sp], #16" { return false }
+    i = start + 4
+    while i + 8 < last && src[i] != "mov x1, x0" { i = i + 1 }
+    if i + 8 >= last || src[i - 1] != "and x0, x0, x1" ||
+       !at(src[i - 2], 0, "movz x1, #") || !at(src[i + 1], 0, "ldr x0,") ||
+       slot(src[i + 1]) >= end || src[i + 2] != "ldur x2, [x0, #-8]" ||
+       src[i + 3] != "cmp x1, x2" || !at(src[i + 4], 0, "b.hs .Lbounds") ||
+       src[i + 5] != "add x0, x0, x1, lsl #3" || src[i + 6] != "str x0, [sp, #-16]!" ||
+       !congruent(src, start + 1, i - 2, cursor) || !congruent(src, i + 7, last - 2, cursor) { return false }
+    literal = src[i - 2]
+    mask = number(literal, 10, literal.len)
+    if mask > 65535 { return false }
+    period = 1
+    while period <= mask { period = period * 2 }
+
+    // Insert the guard before the existing header. Zero trips, short
+    // ranges and arrays smaller than the mask retain the checked loop,
+    // including the first fault and all preceding writes.
+    head = src[start - 5]
+    keep = "b.ls " + part(head, 0, head.len - 1)
+    for j in 0..6 { pop(mut dst) }
+    push(mut dst, src[start - 4])
+    push(mut dst, "mov x1, x0")
+    push(mut dst, src[start - 2])
+    push(mut dst, "subs x2, x1, x0")
+    push(mut dst, keep)
+    constant(mut dst, "x3", period)
+    push(mut dst, "cmp x2, x3")
+    push(mut dst, keep)
+    push(mut dst, src[i + 1])
+    push(mut dst, "ldur x2, [x0, #-8]")
+    constant(mut dst, "x4", mask)
+    push(mut dst, "cmp x2, x4")
+    push(mut dst, keep)
+    push(mut dst, "sub x0, x1, x3")
+    push(mut dst, src[last + 3])
+    for j in start - 5..start + 1 { push(mut dst, src[j]) }
+    return true
+}
+
 // Recognize a whole counted loop, including the guard and back edge.
 // Leave the original scalar path in place for zero to 63 remaining trips.
 // Only straight-line, wrapping arithmetic is eligible. A trap, side effect,
@@ -283,6 +421,8 @@ fn block(src: stringVector, start: u64, mut dst: stringVector) {
        src[last + 3] != "str x0, [x29, #" + text(cursor * 8) + "]" ||
        src[last + 4] != "b " + part(head, 0, head.len - 1) ||
        src[last + 5] != part(branch, 5, branch.len) + ":" { return }
+    if sumLoop(src, start, last, cursor, end, mut dst) { return }
+    if overwrite(src, start, last, cursor, end, mut dst) { return }
     ops = array((last - start - 1) * 4)
     literal = array(4)
     for i in start + 1..last {
@@ -663,6 +803,77 @@ fn directBranch(lines: stringVector, i: u64) -> string {
     return "b." + condition(inverse) + " " + label
 }
 
+// Match only complete, unshifted one-word literals. An explicit i64
+// conversion can leave the dividend in x12 while x0 materializes x1.
+fn divisor(dst: stringVector) -> u64 {
+    n = dst.len
+    if n == 0 { return 0 }
+    s = dst[n - 1]
+    if !at(s, 0, "movz x1, #") {
+        if n < 3 || s != "mov x0, x12" || dst[n - 2] != "mov x1, x0" { return 0 }
+        s = dst[n - 3]
+        if !at(s, 0, "movz x0, #") { return 0 }
+    }
+    value = number(s, 10, s.len)
+    if value > 65535 { return 0 }
+    return value
+}
+
+// Keep the dividend and divisor in x0 and x1 for a possible MSUB.
+// Zero and signed non-powers of two keep their original checked path.
+fn divideLiteral(mut dst: stringVector, op: string) -> bool {
+    signed = op == "sdiv x2, x0, x1"
+    if !signed && op != "udiv x2, x0, x1" { return false }
+    d = divisor(dst)
+    if d == 0 { return false }
+    if d == 1 {
+        push(mut dst, "mov x2, x0")
+        return true
+    }
+    k = 0
+    while d >> (k + 1) != 0 { k = k + 1 }
+    if d == (1 << k) {
+        if signed {
+            // Add d-1 only to negative values to truncate toward zero.
+            push(mut dst, "asr x2, x0, #63")
+            push(mut dst, "add x2, x0, x2, lsr #" + text(64 - k))
+            push(mut dst, "asr x2, x2, #" + text(k))
+        } else { push(mut dst, "lsr x2, x0, #" + text(k)) }
+        return true
+    }
+    if signed { return false }
+
+    // Compute floor(2^(64+k) / d) by doubling the quotient and
+    // remainder. Non-powers of two never divide 2^64 exactly.
+    q = ~0 / d
+    r = (~0 % d) + 1
+    for bit in 0..k {
+        q = q + q
+        r = r + r
+        if r >= d {
+            q = q + 1
+            r = r - d
+        }
+    }
+    // Rounding up is exact for every dividend when the error is less
+    // than 2^k. Otherwise use one extra bit and fold the implicit high
+    // bit into the average of the dividend and the high product.
+    extra = d - r >= (1 << k)
+    if extra {
+        q = q + q
+        if r + r >= d { q = q + 1 }
+    }
+    constant(mut dst, "x2", q + 1)
+    push(mut dst, "umulh x2, x0, x2")
+    if extra {
+        push(mut dst, "sub x1, x0, x2")
+        push(mut dst, "add x2, x2, x1, lsr #1")
+        push(mut dst, "movz x1, #" + text(d))
+    }
+    push(mut dst, "lsr x2, x2, #" + text(k))
+    return true
+}
+
 fn emit(lines: stringVector) {
     dst = stringVector()
     end = 0
@@ -671,6 +882,10 @@ fn emit(lines: stringVector) {
     for i in 0..lines.len {
         if i < skip { continue }
         s = lines[i]
+        if s == "bl vc_nonzero1" && i + 1 < lines.len && divideLiteral(mut dst, lines[i + 1]) {
+            skip = i + 2
+            continue
+        }
         if at(s, 0, "cset x0, ") {
             update = increment(lines, i)
             if update != "" {

@@ -444,8 +444,8 @@ fn addLocal(mut p: u64[], start: u64, t: u64) -> u64 {
     p[at + 1] = t
     p[at + 2] = p[3] * 8
     p[512 + p[3]] = p[7]
-    // 1 marks fixed bytes, a private constructor or temporary text.
-    // 2 marks a private pair on the stack, released with its scope.
+    // 1 marks fixed bytes or a private constructor. Stack pairs and
+    // scoped strings store the byte count released with their scope.
     p[1100 + p[3]] = 0
     p[3] = p[3] + 1
     return at
@@ -555,10 +555,7 @@ fn address(symbol: string, darwin: bool) {
     }
 }
 
-fn stringLiteral(value: string, symbol: string, darwin: bool) {
-    if darwin { print(".section __TEXT,__const") }
-    else { print(".section .rodata") }
-    print(".p2align 3")
+fn literalLength(value: string) -> u64 {
     i = 1
     n = 0
     while i < value.len - 1 {
@@ -566,6 +563,14 @@ fn stringLiteral(value: string, symbol: string, darwin: bool) {
         i = i + 1
         n = n + 1
     }
+    return n
+}
+
+fn stringLiteral(value: string, symbol: string, darwin: bool) {
+    if darwin { print(".section __TEXT,__const") }
+    else { print(".section .rodata") }
+    print(".p2align 3")
+    n = literalLength(value)
     print(".quad " + text(n))
     print(symbol + ":")
     if n == value.len - 2 { print(".ascii " + value) }
@@ -2014,6 +2019,7 @@ fn typedExpr(s: string, mut p: u64[], least: u64, expected: u64) -> u64 {
     // ~0 cannot fit an i64, even when negated. It therefore also marks
     // values without literal provenance, including a real u64 maximum.
     p[8186] = ~0
+    prefix = p[504] == p[0] && p[0] < p[1] && s[p[0]] == 34 && p[1] - p[0] <= 18
     t = atom(s, mut p, expected)
     after = p[0]
     t = postfix(s, mut p, t)
@@ -2021,6 +2027,7 @@ fn typedExpr(s: string, mut p: u64[], least: u64, expected: u64) -> u64 {
     op = word(s, p)
     priority = prec(op)
     while priority >= least {
+        direct = prefix && p[0] == after && op == "+"
         advance(s, mut p)
         rightStart = p[0]
         if priority < 3 {
@@ -2034,8 +2041,12 @@ fn typedExpr(s: string, mut p: u64[], least: u64, expected: u64) -> u64 {
         } else {
             right = simpleOperand(s, mut p, priority)
             if right == 0 {
+                if direct && word(s, p) == "text" { p[502] = rightStart }
                 save()
                 right = expr(s, mut p, priority + 1)
+                // Only a complete builtin text(u64) can defer its result.
+                // Leave the literal saved and the checked argument in x0.
+                if direct && p[502] == ~0 { break }
                 print("mov x1, x0")
                 restore(0)
             }
@@ -2070,10 +2081,8 @@ fn release(p: u64[], base: u64, unwound: bool) {
             if p[at + 1] == 23 { print("bl vc_reactor_drop") }
             else { print("bl vc_socket_drop") }
             print("ldp x0, x1, [sp], #16")
-        } else if !unwound && p[1100 + i] == 2 {
-            print("add sp, sp, #16")
-        } else if !unwound && p[at + 1] == 2 && p[1100 + i] != 0 {
-            print("add sp, sp, #32")
+        } else if !unwound && p[1100 + i] > 1 {
+            print("add sp, sp, #" + text(p[1100 + i]))
         }
     }
 }
@@ -2138,12 +2147,28 @@ fn copyField(p: u64[], binding: u64, parent: u64, t: u64, at: u64) {
     print("mov x0, x1")
 }
 
+// Accept only a direct argument to the builtin or a known dictionary
+// subscript. A callback named contains and a closure's fn[key] capture
+// can both expose the string after the current block.
+fn borrowedText(s: string, p: u64[], owner: u64, open: u64) -> bool {
+    if s[open] == '(' && matches(s, owner, "contains") && word(s, p) == "," {
+        return find(s, p, "contains", 16, p[3], 3) == 0
+    }
+    if s[open] == '[' && letter(s[owner]) && !matches(s, owner, "fn") && word(s, p) == "]" {
+        at = find(s, p, piece(s, owner, tokenEnd(s, owner)), 16, p[3], 3)
+        return at != 0 && p[at + 1] == 13
+    }
+    return false
+}
+
 // Inspect the whole remaining scope, including later loop iterations.
 // A bare occurrence could rebind or publish the local. Record fields
-// can only publish children, which we still copy on write. For text,
-// only a length or a checked byte read may leave the scope.
+// can only publish children, which we still copy on write. Text may
+// also be borrowed by contains or a dictionary that copies new keys.
 fn privateUses(s: string, mut p: u64[], key: string, digits: bool, pair: bool) -> bool {
     returning = false
+    previous = p[0]
+    before = p[0]
     start = p[0]
     end = p[1]
     depth = 1
@@ -2158,9 +2183,14 @@ fn privateUses(s: string, mut p: u64[], key: string, digits: bool, pair: bool) -
         // A bare return copies both words before releasing the slot.
         bare = returning && occurrence
         returning = pair && p[1] - p[0] == 6 && same(s, p[0], "return")
+        owner = before
+        open = previous
+        before = previous
+        previous = p[0]
         advance(s, mut p)
         if occurrence {
             if bare && word(s, p) == "}" { continue }
+            if digits && borrowedText(s, p, owner, open) { continue }
             if digits && take(s, mut p, "[") { continue }
             if !take(s, mut p, ".") || (digits && !take(s, mut p, "len")) { break }
         }
@@ -2209,6 +2239,43 @@ fn standaloneCall(s: string, mut p: u64[], owner: u64, key: string, start: u64) 
     postfix(s, mut p, called)
 }
 
+// The saved literal occupies 16 bytes above a slot for its length,
+// up to 16 prefix bytes, 20 decimal digits and the trailing NUL.
+// Formatting writes a temporary length just before the digits. Read
+// it before filling in the prefix, including for unaligned offsets.
+fn prefixedNumber(n: u64) {
+    print("sub sp, sp, #48")
+    print("add x1, sp, #" + text(8 + n))
+    print("bl vc_local_number")
+    if n == 0 { return }
+    print("ldur x2, [x0, #-8]")
+    print("add x2, x2, #" + text(n))
+    print("str x2, [sp]")
+    print("ldr x1, [sp, #48]")
+    print("add x0, sp, #8")
+    // A literal may end at its last byte. Copy only whole chunks.
+    i = 0
+    while i < n {
+        width = 8
+        operand = " x2"
+        if n - i < 8 {
+            width = 4
+            operand = " w2"
+        }
+        if n - i < 4 {
+            width = 2
+            operand = "h w2"
+        }
+        if n - i == 1 {
+            width = 1
+            operand = "b w2"
+        }
+        print("ldr" + operand + ", [x1, #" + text(i) + "]")
+        print("str" + operand + ", [x0, #" + text(i) + "]")
+        i = i + width
+    }
+}
+
 fn action(s: string, mut p: u64[]) {
     start = p[0]
     key = name(s, mut p)
@@ -2235,6 +2302,11 @@ fn action(s: string, mut p: u64[]) {
             rejectAt(p, start, "read_only", "array is not writable")
         }
         if table(p[binding + 1]) { reject(p, "use swapRow for table elements") }
+        scoped = false
+        if p[binding + 1] == 13 {
+            item = find(s, p, word(s, p), 16, p[3], 3)
+            scoped = item != 0 && p[item + 1] == 2 && p[1100 + p[item + 2] / 8] != 0
+        }
         index(s, mut p, binding)
         if p[binding + 1] == 13 || p[binding + 1] == 17 {
             print("mov x0, x1")
@@ -2245,7 +2317,8 @@ fn action(s: string, mut p: u64[]) {
             print("mov x2, x0")
             restore(1)
             load(p, binding)
-            print("bl vc_set")
+            if scoped { print("bl vc_set_local") }
+            else { print("bl vc_set") }
             return
         }
         // A nested call on the RHS can grow the vector. Preserve the
@@ -2307,20 +2380,30 @@ fn action(s: string, mut p: u64[]) {
     if binding == 0 {
         binding = addLocal(mut p, start, t)
         if p[502] == ~0 {
-            if privateUses(s, mut p, key, true, false) {
+            if !privateUses(s, mut p, key, true, false) {
+                print("bl vc_number")
+                if first != "text" {
+                    print("mov x1, x0")
+                    restore(0)
+                    print("bl vc_plus")
+                }
+            } else if first != "text" {
+                prefixedNumber(literalLength(first))
+                p[1100 + p[binding + 2] / 8] = 64
+            } else {
                 // Length word, up to 20 decimal digits and a trailing NUL.
                 print("sub sp, sp, #32")
                 print("add x1, sp, #8")
                 print("bl vc_local_number")
-                p[1100 + p[binding + 2] / 8] = 1
-            } else { print("bl vc_number") }
+                p[1100 + p[binding + 2] / 8] = 32
+            }
         }
         p[502] = 0
         if p[504] == ~0 {
             if privateUses(s, mut p, key, false, t == p[5]) {
                 print("stp x0, x1, [sp, #-16]!")
                 print("mov x0, sp")
-                p[1100 + p[binding + 2] / 8] = 2
+                p[1100 + p[binding + 2] / 8] = 16
             } else { boxPair() }
         } else if recordType(t) && p[501] == p[0] && privateUses(s, mut p, key, false, false) {
             p[1100 + p[binding + 2] / 8] = 1

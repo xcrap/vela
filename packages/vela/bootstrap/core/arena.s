@@ -212,6 +212,54 @@ vc_bytes:
     // padding and possibly old interior headers. Clear all of it.
     sub x9, x20, #16
     mov x12, x0
+    bl .Azero_payload
+    b .Arestore
+
+// x0 = checked new capacity, x1 = arena payload, x2 = new byte size.
+// Return x1 = 0 on a miss, preserving x0 and x3 for ordinary growth.
+// Never cross an intervening block, even a free one linked in a bin.
+// Physical sizes include the header, alignment and trailing zero byte.
+.Kvector_extend:
+    adrp x9, .Karena
+    add x9, x9, :lo12:.Karena
+    sub x4, x1, #16
+    sub x4, x4, x9
+    adrp x5, .Kused
+    ldr x6, [x5, :lo12:.Kused]
+    cmp x4, x6
+    b.hs .Aextend_miss
+    ldur w7, [x1, #-16]
+    and x7, x7, #-16
+    add x7, x4, x7
+    cmp x7, x6
+    b.ne .Aextend_miss
+    add x7, x2, #32
+    and x7, x7, #-16
+    add x4, x4, x7
+    // A small request can already fit in the old padding.
+    cmp x4, x6
+    b.ls .Aextend_length
+    adrp x8, .Kcapacity
+    ldr x8, [x8, :lo12:.Kcapacity]
+    cmp x4, x8
+    b.hi .Aextend_miss
+    str x4, [x5, :lo12:.Kused]
+    orr x7, x7, #1
+    stur x7, [x1, #-16]
+    // Collection may have rewound into dirty storage. Clear the
+    // entire added extent, leaving the previous contents untouched.
+    add x12, x9, x6
+    sub x9, x4, x6
+    stur x0, [x1, #-8]
+    b .Azero_payload
+.Aextend_length:
+    stur x0, [x1, #-8]
+    ret
+.Aextend_miss:
+    mov x1, #0
+    ret
+
+.Azero_payload:
     cmp x9, #128
     b.lo .Azero
 .Azero_bulk:
@@ -227,11 +275,13 @@ vc_bytes:
     sub x9, x9, #128
     cmp x9, #128
     b.hs .Azero_bulk
-    cbz x9, .Arestore
+    cbz x9, .Azero_done
 .Azero:
     stp xzr, xzr, [x12], #16
     subs x9, x9, #16
     b.ne .Azero
+.Azero_done:
+    ret
 
 .Arestore:
     ldr x1, [sp, #8]

@@ -45,6 +45,11 @@ vc_bytes:
     add x0, x12, #8
     ret
 
+// This profile uses a simple bump allocator without physical headers.
+// Leave vector growth to the ordinary allocate-and-copy path.
+.Kvector_extend:
+    mov x1, #0
+    ret
 
 .text
 .Kexit:

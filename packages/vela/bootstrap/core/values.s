@@ -355,17 +355,12 @@ vc_as_text:
 // packed payload so large wire buffers do not use one word per byte.
 vc_byte_vector:
     cbz x0, vc_vector
-    stp x0, x30, [sp, #-32]!
+    stp x0, x30, [sp, #-16]!
     bl vc_vector
-    str x0, [sp, #16]
+    mov x1, x0
     ldr x0, [sp]
     bl vc_bytes
-    ldp x9, x30, [sp]
-    ldr x10, [sp, #16]
-    add sp, sp, #32
-    stp x9, x0, [x10, #8]
-    mov x0, x10
-    ret
+    b .Kvector_ready
 
 vc_byte_slot:
     ldr x9, [x0]
@@ -377,39 +372,24 @@ vc_byte_slot:
 
 vc_push_byte:
     cmp x1, #255
-    b.ls .Vpush
+    b.hi .Vpush_invalid
+    ldp x2, x12, [x0]
+    cmp x2, x12
+    b.hs .Vgrow
+.Vappend:
+    ldr x12, [x0, #16]
+    strb w1, [x12, x2]
+    add x2, x2, #1
+    str x2, [x0]
+    ret
+.Vgrow:
+    b.hi vc_trap
+    mov x3, #0
+    b .Kgrow_vector
+.Vpush_invalid:
     adrp x1, .Vbad_byte
     add x1, x1, :lo12:.Vbad_byte
     b .Vbounds
-.Vpush:
-    ldp x9, x10, [x0]
-    cmp x9, x10
-    b.lo .Vappend
-    b.hi vc_trap
-    stp x0, x1, [sp, #-32]!
-    str x30, [sp, #16]
-    adds x0, x10, x10
-    b.cs vc_trap
-    cbnz x0, .Vgrow
-    mov x0, #8
-.Vgrow:
-    bl vc_bytes
-    ldr x9, [sp]
-    ldur x10, [x0, #-8]
-    ldr x1, [x9, #16]
-    stp x10, x0, [x9, #8]
-    ldr x2, [x9]
-    bl .Kcopy
-    ldp x0, x1, [sp]
-    ldr x30, [sp, #16]
-    add sp, sp, #32
-    ldr x9, [x0]
-.Vappend:
-    ldr x10, [x0, #16]
-    strb w1, [x10, x9]
-    add x9, x9, #1
-    str x9, [x0]
-    ret
 
 // joinText(stringVector, separator). Count bytes before allocating the
 // output. The length pass includes separators even for empty elements.
