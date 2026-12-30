@@ -688,3 +688,36 @@ vc_vector_clone:
     ldr x30, [sp, #8]
     add sp, sp, #32
     ret
+
+// Preserve the source and length on the stack across allocation. Resolving
+// the descriptor first lets shared numeric slices copy only their own range.
+vc_array_clone:
+    stp x0, x30, [sp, #-48]!
+    bl vc_byte_data
+    stp x0, x1, [sp, #16]
+    mov x0, x1
+    bl vc_array
+    str x0, [sp, #32]
+    ldp x1, x2, [sp, #16]
+    lsl x2, x2, #3
+    bl .Kcopy
+    ldr x0, [sp, #32]
+    ldr x30, [sp, #8]
+    add sp, sp, #48
+    ret
+
+vc_byte_vector_clone:
+    stp x0, x30, [sp, #-32]!
+    ldr x0, [x0]
+    bl vc_byte_vector
+    str x0, [sp, #16]
+    ldr x1, [sp]
+    ldr x2, [x1]
+    str x2, [x0]
+    ldr x0, [x0, #16]
+    ldr x1, [x1, #16]
+    bl .Kcopy
+    ldr x0, [sp, #16]
+    ldr x30, [sp, #8]
+    add sp, sp, #32
+    ret

@@ -789,16 +789,21 @@ fn failureValue(p: u64[], t: u64) {
         print("bl vc_empty")
         for i in 0..p[t + 1] {
             field = p[t + 3 + 2 * i]
-            if field == 2 || field == 14 { print("str x0, [x1, #" + text(8 * i) + "]") }
+            if field == 2 || field == 14 || isArray(field) {
+                print("str x0, [x1, #" + text(8 * i) + "]")
+            }
         }
         // The nested record contains only zero-default scalar fields.
         // Keep the outer record rooted while allocating its child.
         for i in 0..p[t + 1] {
             field = p[t + 3 + 2 * i]
-            if recordType(field) {
+            if recordType(field) || collection(field) {
                 print("str x1, [sp, #-16]!")
-                print("mov x0, #" + text(p[field + 1]))
-                print("bl vc_array")
+                if collection(field) { print("bl vc_vector") }
+                else {
+                    print("mov x0, #" + text(p[field + 1]))
+                    print("bl vc_array")
+                }
                 restore(1)
                 print("str x0, [x1, #" + text(8 * i) + "]")
             }
@@ -897,12 +902,13 @@ fn nativeLabel(p: u64[], base: u64, key: string) -> string {
 
 fn nativeArgument(mut p: u64[], t: u64) {
     // Literals may lack a terminator. An arena copy always has a spare
-    // NUL byte. Only tagged views need copying for byte array arguments.
+    // NUL byte. Native adapters expect a contiguous length-prefixed array.
     if t == 2 { print("bl vc_freeze") }
-    if t == 9 {
+    if t == 9 || (t == 6 && p[506] != 0) {
         plain = label(mut p)
         print("tbz x0, #63, " + plain)
-        print("bl vc_freeze")
+        if t == 6 { print("bl vc_array_clone") }
+        else { print("bl vc_freeze") }
         print(plain + ":")
     }
 }
@@ -1294,6 +1300,19 @@ fn pairValue(s: string, mut p: u64[], position: u64) {
     } else { boxPair() }
 }
 
+// A record holds a private snapshot. Record copies can share that snapshot.
+// Materialize a separate owner only when the field leaves the record.
+fn fieldSequence(t: u64) -> bool {
+    return t == 4 || t == 8 || t == 25 || t == 11 || t == 12 || t == 16
+}
+
+fn copySequence(t: u64) {
+    if t == 4 || t == 25 { print("bl vc_array_clone") }
+    else if t == 8 { print("bl vc_freeze") }
+    else if t == 16 { print("bl vc_byte_vector_clone") }
+    else if t == 11 || t == 12 { print("bl vc_vector_clone") }
+}
+
 fn construct(s: string, mut p: u64[], record: u64, position: u64) -> u64 {
     if p[503] == position && pairType(p, record) {
         checkedValue(s, mut p, p[record + 3])
@@ -1313,7 +1332,9 @@ fn construct(s: string, mut p: u64[], record: u64, position: u64) -> u64 {
     while i < n {
         if i > 0 { need(s, mut p, ",") }
         save()
-        checkedValue(s, mut p, p[record + 3 + i * 2])
+        fieldType = p[record + 3 + i * 2]
+        checkedValue(s, mut p, fieldType)
+        copySequence(fieldType)
         restore(1)
         print("str x0, [x1, #" + text(i * 8) + "]")
         print("mov x0, x1")
@@ -1361,6 +1382,30 @@ fn socketCall(key: string) -> bool {
            key == "net_dispatch" || key == "net_spawn" || key == "net_readBatch"
 }
 
+// Only a shared numeric argument accepts a view. Return the original
+// binding so that overlapping mutable arguments are still rejected.
+fn numericLoan(s: string, mut p: u64[], expected: u64, depth: u64) -> u64 {
+    start = p[0]
+    key = name(s, mut p)
+    if key == "view" && take(s, mut p, "(") {
+        if depth >= 64 { reject(p, "too many nested views") }
+        owner = numericLoan(s, mut p, expected, depth + 1)
+        commaArg(s, mut p, 1)
+        commaArg(s, mut p, 1)
+        need(s, mut p, ")")
+        print("mov x2, x0")
+        restore(1)
+        restore(0)
+        print("bl vc_word_view")
+        return owner
+    }
+    at = localAt(s, p, key, start)
+    if at == 0 { rejectAt(p, start, "buffer_argument", "expected array owner") }
+    verifyAt(s, p, start, p[at + 1], expected)
+    load(p, at)
+    return at
+}
+
 fn borrow(s: string, mut p: u64[], base: u64, n: u64, callee: string) {
     param = p[base + 3 + n]
     // Only the trusted socket library can view the opaque owner as bytes.
@@ -1384,7 +1429,9 @@ fn borrow(s: string, mut p: u64[], base: u64, n: u64, callee: string) {
     start = p[0]
     at = 0
     if param == 9 { at = readLoan(s, mut p) }
-    else {
+    else if (param == 6 || param == 26) && word(s, p) == "view" {
+        at = numericLoan(s, mut p, localKind(param), 0)
+    } else {
         key = name(s, mut p)
         at = localAt(s, p, key, start)
         if at == 0 { rejectAt(p, start, "buffer_argument", "expected array owner") }
@@ -1692,6 +1739,18 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string, position: u64) -> u
     return p[base + 2]
 }
 
+fn numericView(p: u64[], at: u64) -> bool {
+    return p[506] != 0 && p[at + 2] / 8 < p[6] && !writable(p, at)
+}
+
+fn viewData(mut p: u64[]) {
+    direct = label(mut p)
+    print("tbz x0, #63, " + direct)
+    print("and x0, x0, #0x7fffffffffffffff")
+    print("ldr x0, [x0]")
+    print(direct + ":")
+}
+
 fn index(s: string, mut p: u64[], binding: u64) {
     t = p[binding + 1]
     if t == 18 || t == 23 || (t != 2 && t != 14 && !ownerType(t)) { reject(p, "expected indexed value") }
@@ -1717,7 +1776,11 @@ fn index(s: string, mut p: u64[], binding: u64) {
         // Read-only parameters can be tagged, unaligned subspans.
         print("bl vc_byte_at")
     } else {
-        print("ldur x2, [x0, #-8]")
+        if (t == 4 || t == 25) && numericView(p, binding) {
+            print("and x2, x0, #0x7fffffffffffffff")
+            print("ldur x2, [x2, #-8]")
+            viewData(mut p)
+        } else { print("ldur x2, [x0, #-8]") }
         print("cmp x1, x2")
         print("b.hs .Lbounds" + text(p[8183]))
         p[8182] = 1
@@ -1933,12 +1996,16 @@ fn postfix(s: string, mut p: u64[], original: u64) -> u64 {
                 if field == 0 { reject(p, "unknown field " + keyName) }
                 print("ldr x0, [x0, #" + text((field - t - 2) * 4) + "]")
                 t = p[field + 1]
+                // A length read never hands a mutable alias to the caller.
+                if fieldSequence(t) && word(s, p) != "." { copySequence(t) }
             } else {
                 need(s, mut p, "len")
                 if collection(t) { print("ldr x0, [x0]") }
                 else {
                     if t != 2 && t != 14 && !isArray(t) { reject(p, "expected string or array") }
-                    if t == 8 { print("and x0, x0, #0x7fffffffffffffff") }
+                    if t == 8 || (isArray(t) && p[506] != 0) {
+                        print("and x0, x0, #0x7fffffffffffffff")
+                    }
                     print("ldur x0, [x0, #-8]")
                 }
                 t = 1
@@ -2291,6 +2358,7 @@ fn replaceField(s: string, mut p: u64[], binding: u64) {
     } else {
         need(s, mut p, "=")
         checkedValue(s, mut p, p[at + 1])
+        copySequence(p[at + 1])
     }
     if p[1100 + p[binding + 2] / 8] != 0 {
         print("ldr x1, [x29, #" + text(p[binding + 2]) + "]")
@@ -2449,6 +2517,10 @@ fn action(s: string, mut p: u64[]) {
         t = p[binding + 1]
         checkedValue(s, mut p, t)
     } else { t = expr(s, mut p, 1) }
+    // Projections have already copied the private snapshot.
+    if ref != 0 && fieldSequence(t) && (recordType(p[ref + 1]) || resultType(p[ref + 1])) {
+        fresh = true
+    }
     if t == 0 || t == 15 || callable(t) || (ownerType(t) && !fresh) { reject(p, "expected owned value") }
     if binding == 0 {
         binding = addLocal(mut p, start, t)
@@ -2557,7 +2629,9 @@ fn counted(s: string, mut p: u64[], loopStart: u64) {
         print("mov x0, #0")
         save()
         load(p, source)
-        if sequence == 8 { print("and x0, x0, #0x7fffffffffffffff") }
+        if sequence == 8 || (isArray(sequence) && numericView(p, source)) {
+            print("and x0, x0, #0x7fffffffffffffff")
+        }
         if packed { print("ldr x0, [x0]") }
         else { print("ldur x0, [x0, #-8]") }
     }
@@ -2598,6 +2672,7 @@ fn counted(s: string, mut p: u64[], loopStart: u64) {
             if sequence == 16 { print("ldrb w0, [x0, x1]") }
             else { print("ldr x0, [x0, x1, lsl #3]") }
         } else if sequence == 4 || sequence == 25 {
+            if numericView(p, source) { viewData(mut p) }
             print("add x0, x0, x1, lsl #3")
             print("ldr x0, [x0]")
         } else {
@@ -2789,7 +2864,8 @@ fn block(s: string, mut p: u64[]) -> bool {
                     first = word(s, p)
                     ref = local(s, p, first)
                     if first.len == 0 || !letter(first[0]) || first == "bytes" ||
-                       (ref != 0 && !callable(p[ref + 1])) { reject(p, "expected owned return") }
+                       (ref != 0 && !callable(p[ref + 1]) && !recordType(p[ref + 1]) &&
+                        !resultType(p[ref + 1])) { reject(p, "expected owned return") }
                 }
                 if pairType(p, p[5]) { p[503] = p[0] }
                 if pairResult(p, p[5]) { p[505] = p[0] }
@@ -2837,7 +2913,7 @@ fn reserved(key: string) -> bool {
 }
 
 // Nested records are immutable references to scalar-only storage.
-// Count the flattened width when checking the public eight-word limit.
+// Count scalar words in nested fields as well as direct fields.
 fn fields(s: string, mut p: u64[], emit: bool) {
     start = p[0]
     key = name(s, mut p)
@@ -2861,15 +2937,15 @@ fn fields(s: string, mut p: u64[], emit: bool) {
         if recordType(t) {
             for j in 0..p[t + 1] {
                 inner = p[t + 3 + 2 * j]
-                if inner == 2 || inner == 14 || recordType(inner) { reject(p, "expected scalar nested fields") }
+                if inner == 2 || inner == 14 || recordType(inner) || fieldSequence(inner) { reject(p, "expected scalar nested fields") }
             }
             nested = true
             width = width + p[t + 1]
         } else {
-            if !plain(t) { reject(p, "expected scalar field") }
+            if !plain(t) && !fieldSequence(t) { reject(p, "expected a value, array or vector field") }
             width = width + 1
         }
-        if nested && width > 8 { reject(p, "nested record exceeds eight words") }
+        if nested && width > 32 { reject(p, "nested record exceeds 32 words") }
         p[base + 2 + n * 2] = pos
         p[base + 3 + n * 2] = t
         n = n + 1
@@ -3103,6 +3179,9 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
             if p[0] == p[p[14] + 2] { reject(p, "unterminated function") }
             if s[p[0]] == 123 { depth = depth + 1 }
             if s[p[0]] == 125 { depth = depth - 1 }
+            // No numeric descriptor can enter a program with no view token.
+            // Collect this once across all modules before lowering any body.
+            if p[1] - p[0] == 4 && matches(s, p[0], "view") { p[506] = 1 }
             if depth == 0 { p[slot + 1] = p[1] }
             advance(s, mut p)
         }

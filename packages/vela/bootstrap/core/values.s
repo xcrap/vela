@@ -37,6 +37,11 @@
     .ascii "byte view out of bounds"
 .Vbad_view_end:
 .p2align 3
+    .quad .Vbad_numeric_end - .Vbad_numeric
+.Vbad_numeric:
+    .ascii "array view out of bounds"
+.Vbad_numeric_end:
+.p2align 3
     .quad .Vbad_read_end - .Vbad_read
 .Vbad_read:
     .ascii "64-bit read out of bounds"
@@ -190,10 +195,15 @@ vc_byte_data:
     ldur x1, [x0, #-8]
     ret
 
-// view(data, start, count) borrows bytes. Resolve the parent first to
+// view(data, start, count) borrows elements. Resolve the parent first to
 // flatten nested views and check the range against its logical extent.
 // Keep the original allocation rooted even for an empty view at its end.
+vc_word_view:
+    mov x5, #3
+    b .Vslice
 vc_view:
+    mov x5, #0
+.Vslice:
     stp x29, x30, [sp, #-48]!
     and x4, x0, #0x7fffffffffffffff
     tbz x0, #63, .Vowner
@@ -206,6 +216,7 @@ vc_view:
     b.lo .Vview_error
     cmp x2, x1
     b.hi .Vview_error
+    lsl x3, x3, x5
     add x0, x0, x3
     stp x2, x0, [sp, #16]
     mov x0, #16
@@ -218,6 +229,11 @@ vc_view:
     ldp x29, x30, [sp], #48
     ret
 .Vview_error:
+    cbz x5, .Vbyte_view_error
+    adrp x1, .Vbad_numeric
+    add x1, x1, :lo12:.Vbad_numeric
+    b .Vbounds
+.Vbyte_view_error:
     adrp x1, .Vbad_view
     add x1, x1, :lo12:.Vbad_view
     b .Vbounds
