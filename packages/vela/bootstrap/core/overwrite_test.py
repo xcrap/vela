@@ -37,9 +37,8 @@ fn main() {{
     def test_reject_effects_and_high_bits(self):
         for body in ("v[(i >> 2) & 7] = i", "v[i & 7] = v[i & 7] + 1",
                      "v[i & 7] = i / 2", "v[i & 7] = i\nprint(i)",
-                     "v[i & 7] = i\nv[0] = 77", "v[i & 7] = call(i)"):
+                     "v[i & 7] = i\nv[0] = 77"):
             _, asm, _ = self.verify(f"""
-fn call(x: u64) -> u64 {{ return x }}
 fn main() {{
     v = array(8)
     for i in 0..43 {{ {body} }}
@@ -47,6 +46,26 @@ fn main() {{
 }}
 """)
             self.assertNotIn("sub x0, x1, x3", asm)
+
+    def test_only_a_proven_pure_call_allows_skipping_stores(self):
+        for effect in ("", "print(x)"):
+            with self.subTest(effect=effect):
+                before, asm, output = self.verify(f"""
+fn call(x: u64) -> u64 {{
+    {effect}
+    return x
+}}
+fn main() {{
+    v = array(8)
+    for i in 0..43 {{ v[i & 7] = call(i) }}
+    for item in v {{ print(item) }}
+}}
+""")
+                self.assertIn("bl user_9600_call", before)
+                self.assertEqual("bl user_9600_call" in asm, bool(effect))
+                self.assertEqual("sub x0, x1, x3" in asm, not effect)
+                expected = list(range(43)) if effect else []
+                self.assertEqual(list(map(int, output.split())), expected + [40, 41, 42, 35, 36, 37, 38, 39])
 
     def test_first_fault_and_empty_range(self):
         _, asm, out = self.verify("""
