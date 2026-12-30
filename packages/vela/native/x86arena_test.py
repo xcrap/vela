@@ -50,6 +50,7 @@ class SmallArrays(unittest.TestCase):
             self.assertEqual(FAST in image, marker)
             matched = marker and pair and exact and carve and not changed
             self.assertEqual(PAIR in image, matched)
+            self.assertEqual(bytes.fromhex("48 ff c8 48 39 d0 73") in image, matched)
             ends = bytes.fromhex("f3 0f 7f 03 f3 0f 7f 44 13 f0 83 ea 20 76")
             self.assertEqual(image.count(ends), int(marker) + int(matched) * (3 if wrappers else 1))
             self.assertEqual(image.count(CONSTRUCTOR), 2 if matched and wrappers else 0)
@@ -226,8 +227,13 @@ class SmallArrays(unittest.TestCase):
     mov x9, #112
     mov x12, #35
     mov x13, #37
-    // Below the cached minimum, the empty exact bin and full tail miss.
-    mov x4, #208
+    // Disabled cache with a stale head, then a request one below
+    // the cached minimum. Neither may consume the head.
+    str xzr, [x20, #2200]
+    mov x0, x9
+    bl .Kvector_pair
+    cbnz x0, vc_trap
+    mov x4, #193
     str x4, [x20, #2200]
     mov x0, x9
     bl .Kvector_pair

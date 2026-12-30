@@ -239,8 +239,9 @@ fn vectorPair(symbols: dict, bss: u64, kind: u64, mut out: u8[], at: u64) -> u64
     p = x86.op(mut out, p, 0x488d0d)
     p = x86control.rel(mut out, p, bss + (symbols[".Abins"] & 0xffffffff))
     p = x86.op(mut out, p, 0x488b8198080000)     // cached minimum extent
-    disabled = x86.op(mut out, p, 0x4885c074)
-    smaller = x86.op(mut out, disabled+1, 0x4839c272)
+    // Unsigned minimum - 1 wraps to the largest value when disabled.
+    // Only a nonzero minimum <= extent can authorize the cached split.
+    smaller = x86.op(mut out, p, 0x48ffc84839d073) // dec rax / cmp rax,rdx / jae
     // A cached search ruled out a closer fit. Slide the head forward
     // without changing its bin bit, next link or the contiguous tail.
     p = x86.op(mut out, smaller+1, 0x4c8b99a0080000) // r11 = bin address
@@ -252,7 +253,6 @@ fn vectorPair(symbols: dict, bss: u64, kind: u64, mut out: u8[], at: u64) -> u64
     p = x86.op(mut out, p, 0x4989441208)
     p = x86.op(mut out, p, 0x498d0412498903)     // bin head = r10 + extent
     carved = x86.op(mut out, p, 0xeb)
-    out[disabled] = carved-disabled
     out[smaller] = carved-smaller
     p = x86.op(mut out, carved+1, 0x4189d341c1eb04)     // r11d = extent / 16
     p = x86.op(mut out, p, 0xb8140100004429d8)   // eax = 276 - r11d
