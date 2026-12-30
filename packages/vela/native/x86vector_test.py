@@ -308,6 +308,88 @@ class VectorLoops(unittest.TestCase):
                          "ldr x1, [sp], #16", "mov sp, x27", "ldp x29, x30, [sp], #16"])
             self.execute(".Lmanaged_pair_scans:\n" + "\n".join(code), status=70)
 
+    def test_slot_state_across_exchange(self):
+        # The next checked address replaces the length and flags. Either
+        # can still be observed between the swap and that second call.
+        for extra in ([], ["mov x10, x9"], ["b.hs vc_trap"], ["mov x1, x9"]):
+            with self.subTest(extra=extra):
+                code = vector(1, (0,))
+                code.extend(["mov x0, #1", "bl vc_vector_capacity", "mov x22, x0",
+                             "ldr x10, [x21, #16]", "str x22, [x10]",
+                             "mov x0, #3", "bl vc_vector_capacity", "mov x23, x0",
+                             "mov x0, x21", "mov x1, #0", "str x1, [sp, #-16]!",
+                             "bl vc_vector_slot", "ldr x1, [sp], #16", "ldr x0, [x0]",
+                             "mov x1, x0", "mov x0, x23", "bl vc_swap_row", *extra,
+                             "movz x1, #0", "mov x0, x21", "str x1, [sp, #-16]!",
+                             "bl vc_vector_slot", "ldr x1, [sp], #16", "ldr x0, [x0]",
+                             "b.hs vc_trap", *expect(9, 1), "cmp x0, x22", "b.ne vc_trap",
+                             "ldr x4, [x0, #8]", *expect(4, 3), "ldr x4, [x23, #8]",
+                             *expect(4, 1)])
+                if extra == ["mov x10, x9"]:
+                    code.extend(expect(10, 1))
+                code.extend(["ldp x29, x30, [sp], #16"])
+                image = self.execute(".Lmanaged_pair_scans:\n" + "\n".join(code))
+                pos = image.index(bytes.fromhex("48 8b 5b 10 48 8b 34 f3"))
+                self.assertEqual(bytes.fromhex("f5 9c 41 8f 87 00 02 00 00") in image[pos-20:pos],
+                                 bool(extra))
+
+    def test_read_then_push_shared_header_load(self):
+        for byte in (False, True):
+            with self.subTest(byte=byte):
+                code = vector(1, (42,), byte=byte)
+                code.extend(["mov x0, x21", "mov x1, #0", "str x1, [sp, #-16]!",
+                             "bl vc_byte_slot" if byte else "bl vc_vector_slot",
+                             "ldr x1, [sp], #16", "ldrb w0, [x0]" if byte else "ldr x0, [x0]",
+                             "mov x1, x0", "mov x0, x21", "bl vc_push_byte" if byte else "bl vc_push"])
+                body = check_vector(code, 2, (42, 42), byte=byte)
+                self.execute(".Lmanaged_pair_scans:\n" + body)
+
+    def test_direct_slot_argument(self):
+        for byte in (False, True):
+            for frame in (False, True):
+                with self.subTest(byte=byte, frame=frame):
+                    code = vector(3, (31, 72, 94), byte=byte)
+                    if frame:
+                        code.extend(["sub sp, sp, #16", "mov x29, sp", "str x24, [x29]"])
+                    code.extend(["mov x0, x21", "mov x1, #2", "str x1, [sp, #-16]!",
+                                 "bl vc_byte_slot" if byte else "bl vc_vector_slot",
+                                 "ldr x1, [sp], #16", "ldrb w0, [x0]" if byte else "ldr x0, [x0]",
+                                 "mov x1, x0", "ldr x0, [x29]" if frame else "mov x0, x24",
+                                 "b.hs vc_trap", *expect(0, 77), *expect(1, 94), *expect(9, 3)])
+                    if frame:
+                        code.append("add sp, sp, #16")
+                    body = check_vector(code, 3, (31, 72, 94), byte=byte)
+                    mark = "0f b6 34 33" if byte else "48 8b 34 f3"
+                    self.check_loop(body, bytes.fromhex("48 8b 5b 10 " + mark))
+
+    def test_direct_push_operands(self):
+        for ops, expected, mark in (([], MASK, "4c 89 ce"),
+                                    (["add x0, x0, #3"], 2, "49 8d 71 03"),
+                                    (["sub x0, x0, #5"], MASK-5, "49 8d 71 fb"),
+                                    (["mov x1, x23", "eor x0, x0, x1"], 79, "48 31 c6")):
+            for capacity in (1, 2):
+                with self.subTest(ops=ops, capacity=capacity):
+                    code = vector(capacity, (41,))
+                    code.extend([*load(19, MASK), *load(23, MASK ^ 79), "mov x0, x19", *ops,
+                                 "mov x1, x0", "mov x0, x21", "bl vc_push",
+                                 *expect(1, expected), *expect(2, 2), *expect(19, MASK)])
+                    body = check_vector(code, 2, (41, expected))
+                    self.check_loop(body, bytes.fromhex(mark + " 4c 89 eb 48 8b 3b"))
+
+    def test_cold_growth(self):
+        guard = bytes.fromhex("48 8b 3b 48 3b 7b 08 0f 83")
+        for byte in (False, True):
+            for frame in (False, True):
+                for alternate in (False, True):
+                    with self.subTest(byte=byte, frame=frame, alternate=alternate):
+                        body = append(0, 9, 2, (31,), mask=7 if byte else None,
+                                      frame=frame, alternate=alternate)
+                        self.check_loop(body, guard)
+        for value in (256, MASK):
+            code = vector(7, (), byte=True)
+            code.extend([*load(1, value), "mov x0, x21", "bl vc_push_byte"])
+            self.execute(".Lmanaged_pair_scans:\n" + "\n".join(code), status=70)
+
     def test_append_capacity_and_growth(self):
         for start, count, capacity, initial in ((2, 1, 1, ()), (4, 17, 0, ()),
                                                  (0, 40, 4, (5, 6, 9)), (7, 9, 12, (3,)),
@@ -370,6 +452,15 @@ class VectorLoops(unittest.TestCase):
         self.check_loop(append(0, 37, 0, mask=7, offset=248), PERIODIC)
         self.check_loop(append(MASK-25, 25, 24, mask=60, offset=19, frame=True), MASKED)
         self.check_loop(append(3, 18, 30, mask=127, offset=121, alternate=True), MASKED)
+
+    def test_periodic_last_window(self):
+        for count in (1, 8, 15, 16, 17, 31, 32, 33, 47, 48, 49, 64, 65, 127):
+            with self.subTest(count=count):
+                body = append(MASK-count, count, count+3, (31, 44),
+                              seed=MASK-16, mask=15, offset=239)
+                image = self.execute(".Lmanaged_pair_scans:\n" + body)
+                self.assertIn(bytes.fromhex("f3 41 0f 7f 0b eb"), image)
+                self.assertIn(bytes(range(239, 255)) * 2, image)
 
     def test_periodic_bytes(self):
         # Every encodable low mask and every remainder after a 16-byte
