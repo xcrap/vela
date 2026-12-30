@@ -1,0 +1,109 @@
+"""A register-resident floating recurrence must keep every rounded result."""
+import platform
+import struct
+import unittest
+
+import x86comparison_test
+from x86row_test import MASK, load
+
+CACHE = bytes.fromhex("66 44 0f 28 f8")  # movapd xmm15,xmm0
+
+
+def bits(x):
+    return int.from_bytes(struct.pack("<d", x), "little")
+
+
+@unittest.skipUnless(platform.machine() == "x86_64", "requires the x86-64 linker")
+class FloatLoops(unittest.TestCase):
+    execute = x86comparison_test.Comparisons.execute
+
+    def recurrence(self, carry, seed, steps, initial, factor, mask, extra="", alternate=False, shift=7):
+        state, value = seed, initial
+        for _ in range(steps):
+            state = (state * 173299 + 13) & MASK
+            sample = float((state >> shift) & mask)
+            value = value + (sample - value) * factor
+        entry = "b .interior" if alternate else ""
+        pre = load(20, seed) + load(carry, bits(initial)) + load(26, MASK-119)
+        post = []
+        for reg, expected in ((20, state), (carry, bits(value)), (26, MASK-119), (10, bits(sample)),
+                              (6, steps), (0, steps), (1, steps), (2, bits(value)), (3, bits(1.0)),
+                              (8, min(MASK, max(0, int(value))))):
+            post += load(27, expected) + [f"cmp x{reg}, x27", "b.ne vc_trap"]
+        return self.execute("\n".join(pre) + f"""
+    mov x6, #0
+    mov x9, #{steps}
+    mov x0, x20
+    {entry}
+.Lrepeat8:
+    mov x0, x20
+.interior:
+    movz x1, #{173299 & 65535}
+    movk x1, #2, lsl #16
+    mul x0, x0, x1
+    add x0, x0, #13
+    mov x20, x0
+    lsr x0, x0, #{shift}
+    and x0, x0, #{mask}
+    ucvtf d0, x0
+    fmov x0, d0
+    mov x10, x0
+    mov x0, x{carry}
+    mov x12, x0
+    mov x0, x10
+    mov x1, x{carry}
+    fmov d0, x0
+    fmov d1, x1
+    fsub d0, d0, d1
+    fmov x0, d0
+    movz x1, #{bits(factor)>>48}, lsl #48
+    fmov d0, x0
+    fmov d1, x1
+    fmul d0, d0, d1
+    fmov x0, d0
+    mov x1, x0
+    mov x0, x12
+    fmov d0, x0
+    fmov d1, x1
+    fadd d0, d0, d1
+    fmov x0, d0
+    mov x{carry}, x0
+    movz x1, #0x3ff0, lsl #48
+    fmov d0, x0
+    fmov d1, x1
+    fmul d0, d0, d1
+    fmov x0, d0
+    fmov d0, x0
+    fcvtzu x0, d0
+    mov x8, x0
+    {extra}
+    add x0, x6, #1
+    mov x6, x0
+    mov x1, x9
+    cmp x0, x1
+    b.lo .Lrepeat8
+    b.ne vc_trap
+    b.lo vc_trap
+    fmov x2, d0
+    fmov x3, d1
+""" + "\n".join(post))
+
+    def test_separate_rounding_and_loop_exit(self):
+        for carry in (19, 21):
+            for seed, count, initial, weight in ((0, 1, -3.0, .25), (49, 35, .1, .375),
+                                                (MASK, 157, 5e20, .5), (11, 2, 1e30, .25)):
+                code = self.recurrence(carry, seed, count, initial, weight, 4095)
+                self.assertIn(CACHE, code)
+
+    def test_unsigned_high_bit(self):
+        image = self.recurrence(19, MASK, 1, .125, .5, MASK-1, shift=0)
+        self.assertIn(CACHE, image)
+
+    def test_alternate_entry_and_fallback(self):
+        self.assertIn(CACHE, self.recurrence(19, MASK, 7, .125, .375, 255, alternate=True))
+        for extra in ("mov x4, x26", "mov x19, x19", "cbnz x26, .skip\n.skip:"):
+            self.assertNotIn(CACHE, self.recurrence(19, MASK, 9, .125, .25, 255, extra))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,69 @@
+// Public: index emit
+// Only the managed allocator with the matching header and bin contract
+// opts into this path. Bootstrap bump allocators keep their own ABI.
+import x86
+import x86row
+import x86control
+
+fn index(src: u8[], symbols: dict, mut scans: u64[]) {
+    if !hasKey(symbols, ".Lmanaged_pair_scans") || !hasKey(symbols, ".Aword_tail_v1") ||
+       symbols[".Aword_tail_v1"] != symbols[".Afast"] { return }
+    arena = symbols[".Karena"]
+    limit = symbols[".Karena_end"]
+    used = symbols[".Kused"]
+    bins = symbols[".Abins"]
+    if arena >> 32 != 2 || bins >> 32 != 2 || used >> 32 != 2 || limit >> 32 != 2 ||
+       ((arena | bins | used) & 7) != 0 || limit <= arena || limit - arena > 234881024 ||
+       used < limit || bins < used + 8 || symbols[".Alimit"] != bins + 2304 ||
+       symbols[".Adirty_end"] != bins + 2312 { return }
+    entry = symbols["vc_array"] / 4
+    if entry < 80 || entry + 8 >= scans.len || scans[entry] != 0 { return }
+    call = x86row.word(src, entry + 4)
+    if x86row.word(src, entry) != 0xd357fc09 || // lsr x9, x0, #23
+       (call & 0xfc000000) != 0x94000000 ||
+       4 * (entry + 4 + x86control.signedBits(call, 26)) != symbols[".Kwords_allocate"] ||
+       x86row.word(src, entry + 6) != 0xf81f8009 || // stur x9, [x0, #-8]
+       x86row.word(src, entry + 7) != 0xd65f03c0 { return }
+    scans[entry] = 11 << 32
+}
+
+// A zero to three word array has an extent of 32 or 48 including the
+// physical header, logical length, payload and mandatory spare byte.
+// Fall through to vc_array unchanged if either size has an exact hole,
+// a split is cached, or reserving the tail could invoke collection.
+fn emit(symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
+    large = x86.op(mut out, at, 0x4883fb030f87) // cmp rbx,3 / ja
+    p = x86.op(mut out, large+4, 0x488d0d) // lea rcx,[bins]
+    p = x86control.rel(mut out, p, bss + (symbols[".Abins"] & 0xffffffff))
+    p = x86.op(mut out, p, 0x488b8188080000) // bin 273: extent 48
+    p = x86.op(mut out, p, 0x480b8190080000) // bin 274: extent 32
+    p = x86.op(mut out, p, 0x480b8198080000) // cached split
+    holes = x86.op(mut out, p, 0x0f85)
+    p = x86.op(mut out, holes+4, 0x89da83e202) // edx = length & 2
+    p = x86.op(mut out, p, 0x8d14d520000000) // edx = 32 + edx * 8
+    p = x86.op(mut out, p, 0x4c8d15) // lea r10,[used]
+    p = x86control.rel(mut out, p, bss + (symbols[".Kused"] & 0xffffffff))
+    p = x86.op(mut out, p, 0x4d8b1a498d0413) // r11 = used, rax = used + extent
+    p = x86.op(mut out, p, 0x483b8100090000) // cmp rax,[rcx+2304]
+    full = x86.op(mut out, p, 0x0f87)
+    p = x86.op(mut out, full+4, 0x498902) // commit used
+    p = x86.op(mut out, p, 0x4c8d15)
+    p = x86control.rel(mut out, p, bss + (symbols[".Karena"] & 0xffffffff))
+    p = x86.op(mut out, p, 0x4d01daffc2) // r10 = header, edx = extent | 1
+    p = x86.op(mut out, p, 0x49891249895a08)
+    p = x86.store(mut out, p, 3, 9) // vc_array returns the word count in x9
+    p = x86.op(mut out, p, 0x498d5a10) // rbx = payload
+    // Clear both ends of the payload even on rewound, dirty storage.
+    // These stores coincide for extent 32 and are adjacent for extent 48.
+    p = x86.op(mut out, p, 0x660fefc0f30f7f03)
+    p = x86.op(mut out, p, 0xf3410f7f4412ef) // [r10 + rdx - 17]
+    // .Ainstall compares the payload extent against 128. Both sizes
+    // give N=1 and Z=C=V=0. All other guest registers are unchanged.
+    p = x86.op(mut out, p, 0xb882000000)
+    p = x86.store(mut out, p, 0, 64)
+    p = x86.op(mut out, p, 0x41ffa7f0000000) // return via x30
+    x86control.rel(mut out, large, p)
+    x86control.rel(mut out, holes, p)
+    x86control.rel(mut out, full, p)
+    return p
+}

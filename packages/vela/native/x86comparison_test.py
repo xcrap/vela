@@ -487,6 +487,45 @@ class Comparisons(unittest.TestCase):
                        "0f b6 04 13 3a 04 16 75"):    # compare the bounded tail
             self.assertGreater(fast.count(bytes.fromhex(opcode)), plain.count(bytes.fromhex(opcode)))
 
+    def test_conditional_increment_keeps_flags_and_independent_entry(self):
+        image = self.execute("""
+    mov x0, #-1
+    cmp x0, #0
+    cinc x0, x0, lt
+    b.ge vc_trap
+    cbnz x0, vc_trap
+    mov x25, #9
+    cmp x0, #1
+    cinc x25, x25, gt
+    cmp x25, #9
+    b.ne vc_trap
+    cmp x25, #1
+    cinc x25, x25, gt
+    cmp x25, #10
+    b.ne vc_trap
+    mov x27, #9
+    cmp x0, #0
+    cinc x27, x27, hs
+    adc x9, xzr, xzr
+    cbz x9, vc_trap
+    cmp x27, #10
+    b.ne vc_trap
+    mov x19, #3
+    cmp x19, #2
+    b .enter_inc
+    cmp x19, #5
+.enter_inc:
+    cinc x19, x19, hi
+    cmp x19, #4
+    b.ne vc_trap
+    cmp x19, #3
+    cinc x19, x19, hi
+    cmp x19, #5
+    b.ne vc_trap
+""")
+        self.assertIn(bytes.fromhex("0f 9f c0 0f b6 c0"), image)
+        self.assertIn(bytes.fromhex("0f 97 c0 0f b6 c0"), image)
+
     def test_hot_branch_and_set(self):
         image = self.execute("""
     mov x0, #43

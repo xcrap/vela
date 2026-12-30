@@ -174,6 +174,15 @@ fn copyDouble(d: u64, mut out: u8[], at: u64) -> u64 {
 // except X0, whose next use can consume the result directly. Only the last
 // binary operation exposes D1. No operation here observes the saved D bank.
 fn emitChain(src: u8[], start: u64, size: u64, mut out: u8[], at: u64) -> u64 {
+    return emitCached(src, start, size, 0, false, mut out, at)
+}
+
+// Within a checked loop, XMM15 also holds a loop-carried local. Track
+// copies through integer temporaries until the next assignment. Ordinary
+// register writes still occur, including all visible copies at loop exit.
+fn emitCached(src: u8[], start: u64, size: u64, carry: u64, bounded: bool, mut out: u8[], at: u64) -> u64 {
+    resident = 0
+    if carry != 0 { resident = 1 << carry }
     end = start + size
     lastRight = 0
     for j in start..end {
@@ -188,10 +197,19 @@ fn emitChain(src: u8[], start: u64, size: u64, mut out: u8[], at: u64) -> u64 {
             d = first & 31
             if d != 31 {
                 source = (first >> 16) & 31
-                if (first & 0xffe0ffe0) == 0xaa0003e0 && (aliases & (1 << source)) != 0 {
+                copy = (first & 0xffe0ffe0) == 0xaa0003e0
+                cached = copy && (resident & (1 << source)) != 0
+                resident = resident & ~(1 << d)
+                if cached { resident = resident | (1 << d) }
+                if copy && (aliases & (1 << source)) != 0 {
+                    if carry != 0 && d == carry {
+                        p = x86.op(mut out, p, 0x66440f28f8) // movapd xmm15,xmm0
+                        resident = 1 << carry
+                    }
                     aliases = aliases | (1 << d)
                     if d != 0 { p = copyDouble(d, mut out, p) }
                 } else {
+                    if carry != 0 && d == carry { return 0 }
                     aliases = aliases & ~(1 << d)
                     p = x86integer.emit(first, mut out, p)
                 }
@@ -202,13 +220,16 @@ fn emitChain(src: u8[], start: u64, size: u64, mut out: u8[], at: u64) -> u64 {
         second = word(src, i+1)
         if first == 0x9e620000 || first == 0x9e630000 {
             p = x86.op(mut out, p, 0x4889d8660fefc0) // mov rax,rbx / pxor xmm0,xmm0
-            p = fromInteger(mut out, p, first == 0x9e630000)
+            p = fromInteger(mut out, p, first == 0x9e630000 && !bounded)
             i = i + 2
         } else {
             if second == 0x9e670021 && (aliases & 2) != 0 {
                 p = x86.op(mut out, p, 0x660f28c8) // movapd xmm1,xmm0
             }
-            if (aliases & 1) == 0 { p = x86.op(mut out, p, 0x66480f6ec3) } // movq xmm0,rbx
+            if (aliases & 1) == 0 {
+                if (resident & 1) != 0 { p = x86.op(mut out, p, 0x66410f28c7) } // xmm0 = xmm15
+                else { p = x86.op(mut out, p, 0x66480f6ec3) } // movq xmm0,rbx
+            }
             if second == 0x9e780000 || second == 0x9e790000 {
                 p = storeDouble(mut out, p, 0)
                 if second == 0x9e780000 { p = toSigned(mut out, p) }
@@ -219,7 +240,10 @@ fn emitChain(src: u8[], start: u64, size: u64, mut out: u8[], at: u64) -> u64 {
                 p = x86.op(mut out, p, 0xf20f51c0)
                 i = i + 3
             } else {
-                if (aliases & 2) == 0 { p = x86.op(mut out, p, 0x66480f6ece) } // movq xmm1,rsi
+                if (aliases & 2) == 0 {
+                    if (resident & 2) != 0 { p = x86.op(mut out, p, 0x66410f28cf) } // xmm1 = xmm15
+                    else { p = x86.op(mut out, p, 0x66480f6ece) } // movq xmm1,rsi
+                }
                 if i + 1 == lastRight { p = x86.store(mut out, p, 6, 33) }
                 third = word(src, i+2)
                 if third == 0x1e612800 { p = x86.op(mut out, p, 0xf20f58c1) }
@@ -229,10 +253,103 @@ fn emitChain(src: u8[], start: u64, size: u64, mut out: u8[], at: u64) -> u64 {
                 i = i + 4
             }
         }
+        resident = resident & ~1
         aliases = 1
     }
     p = storeDouble(mut out, p, 0)
     return copyDouble(0, mut out, p)
+}
+
+
+// Accept only scalar integer operations surrounding one floating-point
+// chain. X26 (XMM15) is borrowed for the loop, and R11 preserves X26.
+// None of these operations use R11. All flags come from the final CMP.
+fn outside(w: u64, carry: u64) -> bool {
+    d = w & 31
+    n = (w >> 5) & 31
+    m = (w >> 16) & 31
+    if d == 26 || d == carry || d == 31 { return false }
+    if (w & 0xffe0ffe0) == 0xaa0003e0 { return m != 26 }
+    if (w & 0xff800000) == 0xd2800000 || (w & 0xff800000) == 0xf2800000 { return true }
+    if n == 26 || n == 31 { return false }
+    if (w & 0xbf800000) == 0x91000000 || (w & 0xff800000) == 0x92000000 ||
+       (w & 0xffc0fc00) == 0xd340fc00 { return true }
+    if m == 26 || m == 31 { return false }
+    return (w & 0xbfe0fc00) == 0x8b000000 || (w & 0xffe0fc00) == 0x9b007c00
+}
+
+// Only the first entry takes the fast path. Every interior instruction
+// remains addressable in the ordinary translation. The caller has proved
+// a single back edge to first and no other registered specializations.
+fn loop(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
+    if last < first+8 || last+1 >= offsets.len-1 || word(src, last-1) != 0xeb01001f ||
+       word(src, last) != (0x54000003 | (((first-last) & 0x7ffff) << 5)) { return 0 }
+    start = first
+    while start+4 < last && word(src, start) != 0x9e630000 && word(src, start) != 0x9e620000 {
+        start = start+1
+    }
+    if start+4 >= last || word(src, start+1) != 0x9e660000 { return 0 }
+    stop = start + chain(src, start, offsets, 2)
+    if stop > last-1 { return 0 }
+    seen = 0
+    carry = 0
+    for i in start+2..stop {
+        w = word(src, i)
+        if !transfer(w) { continue }
+        d = w & 31
+        if d == 26 { return 0 }
+        if (w & 0xffe0ffe0) == 0xaa0003e0 {
+            m = (w >> 16) & 31
+            if m == 26 { return 0 }
+            if d >= 19 && d <= 21 && m == 0 && (seen & (1 << d)) != 0 { carry = d }
+            seen = seen | (1 << m)
+        }
+    }
+    if carry == 0 { return 0 }
+    bounded = false
+    if start > first {
+        prev = word(src, start-1)
+        if (prev & 0xff80001f) == 0x92000000 {
+            // After a mask clearing bit 63, signed and unsigned casts agree.
+            mask = x86integer.logicalMask(prev, true)
+            bounded = mask != 0 && (mask >> 63) == 0
+        }
+    }
+    p = x86.load(mut out, at, 11, 26)
+    p = x86.store(mut out, p, x86.assigned(carry), 26)
+    body = p
+    i = first
+    while i < last-1 {
+        if i == start {
+            p = emitCached(src, start, stop-start, carry, bounded, mut out, p)
+            i = stop
+        } else {
+            w = word(src, i)
+            if !outside(w, carry) { return 0 }
+            if (w & 0xff800000) == 0xd2800000 {
+                value = ((w >> 5) & 65535) << (((w >> 21) & 3) * 16)
+                i = i+1
+                while i < last-1 && (word(src, i) & 0xff80001f) == (0xf2800000 | (w & 31)) {
+                    part = word(src, i)
+                    bits = ((part >> 21) & 3) * 16
+                    value = (value & ~(65535 << bits)) | (((part >> 5) & 65535) << bits)
+                    i = i+1
+                }
+                p = x86integer.writeConstant(w & 31, value, true, mut out, p)
+            } else {
+                p = x86integer.emit(w, mut out, p)
+                i = i+1
+            }
+        }
+        if p == 0 { return 0 }
+    }
+    p = x86.op(mut out, p, 0x4839f30f82) // cmp rbx,rsi / jb body
+    p = x86.put(mut out, p, 4, body-p-4)
+    p = x86.op(mut out, p, 0xf5)
+    p = x86.save(mut out, p)
+    p = x86.store(mut out, p, 11, 26)
+    p = x86.op(mut out, p, 0xe9)
+    return x86.put(mut out, p, 4, offsets[last+1]-p-4)
 }
 
 fn emit(word: u64, mut out: u8[], at: u64) -> u64 {

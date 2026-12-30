@@ -78,6 +78,8 @@ vc_bytes:
     add x1, x9, #80
     orr x0, x0, #0x8000000000000000
     b .Aalign
+// The v1 small-array layout is shared with native/x86arena.vel.
+.Aword_tail_v1:
 .Afast:
     stp x1, x2, [sp, #-32]!
     stp x9, x10, [sp, #16]
