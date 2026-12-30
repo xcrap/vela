@@ -4,15 +4,15 @@ import x86decimal
 import x86bytes
 
 fn index(symbols: dict, mut scans: u64[]) {
-    if !hasKey(symbols, ".Lmanaged_scans") { return }
+    if !hasKey(symbols, ".Lmanaged_scans") && !hasKey(symbols, ".Lmanaged_pair_scans") { return }
     x86decimal.index(symbols, mut scans)
     x86bytes.index(symbols, mut scans)
     address = symbols["user_9600_scan_utf8"]
     if address >= 320 && address / 4 < scans.len { scans[address / 4] = 1 }
 }
 
-fn emit(kind: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
-    if kind >= 256 { return x86decimal.emit(kind, offsets, mut out, at) }
+fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
+    if kind >= 256 { return x86decimal.emit(kind, mut out, at) }
     if kind >= 100 { return x86bytes.emit(kind, mut out, at) }
     return utf8(mut out, at)
 }

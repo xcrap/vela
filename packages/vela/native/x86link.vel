@@ -95,7 +95,7 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
     for i in 80..offsets.len - 1 {
         offsets[i] = pos
         prefix = 0
-        if scans[i] != 0 { prefix = x86scan.emit(scans[i], offsets, mut scratch, 0) }
+        if scans[i] != 0 { prefix = x86scan.emit(scans[i], mut scratch, 0) }
         pos = pos + lower(src, i, offsets, 0, mut scratch, prefix)
         if pos > 268435456 { fail("native code too large") }
     }
@@ -125,7 +125,7 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
     out[first - 1] = 0xc3
     for i in 80..offsets.len - 1 {
         at = offsets[i]
-        if scans[i] != 0 { at = x86scan.emit(scans[i], offsets, mut out, at) }
+        if scans[i] != 0 { at = x86scan.emit(scans[i], mut out, at) }
         end = lower(src, i, offsets, areas[1], mut out, at)
         if end != offsets[i + 1] { fail("unstable native instruction size") }
         x86.put(mut out, areas[1] + 4*i, 4, offsets[i])

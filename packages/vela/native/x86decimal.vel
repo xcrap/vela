@@ -6,47 +6,26 @@ import x86
 import x86control
 
 fn index(symbols: dict, mut scans: u64[]) {
-    // 256 is below the first legal allocator address (320).
+    // 256 selects local formatting, 258/259 signed and unsigned scans.
     local = symbols["vc_local_number"]
     if local >= 320 && local / 4 < scans.len - 1 && (local & 3) == 0 {
         scans[local / 4] = 256
     }
-    alloc = symbols["vc_array"]
-    if alloc < 320 || alloc / 4 >= scans.len - 1 || (alloc & 3) != 0 { return }
+    // Older assembly returns a pointer. Use its portable bodies.
+    if !hasKey(symbols, ".Lmanaged_pair_scans") { return }
     for i in 0..2 {
         label = "user_9600_scan_integer"
         if i == 1 { label = "user_9600_scan_unsigned" }
         at = symbols[label]
         if at >= 320 && at / 4 < scans.len - 1 && (at & 3) == 0 {
-            scans[at / 4] = alloc | i
+            scans[at / 4] = 258 + i
         }
     }
 }
 
-// Save both words and LR on the Vela stack across the ordinary allocation.
-// After the last digit no source pointer is needed. No allocation can take
-// place until then. This preserves the normal arena and collection rules.
-fn pair(alloc: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
-    pos = x86.op(mut out, at, 0x4983ee20)       // sub r14,32
-    pos = x86.op(mut out, pos, 0x498906)       // [sp] = rax
-    pos = x86.op(mut out, pos, 0x4d895608)     // [sp+8] = r10
-    pos = x86.load(mut out, pos, 1, 30)
-    pos = x86.op(mut out, pos, 0x49894e10)     // [sp+16] = lr
-    pos = x86.op(mut out, pos, 0xbb02000000)   // ebx = 2
-    pos = x86control.remember(mut out, pos, 5)
-    pos = x86.op(mut out, pos, 0xe9)
-    pos = x86control.rel(mut out, pos, offsets[alloc / 4])
-    pos = x86.op(mut out, pos, 0x498b06488903) // [rbx] = [sp]
-    pos = x86.op(mut out, pos, 0x498b460848894308)
-    pos = x86.op(mut out, pos, 0x498b4e10)
-    pos = x86.store(mut out, pos, 1, 30)
-    pos = x86.op(mut out, pos, 0x4983c620)
-    return x86.op(mut out, pos, 0xffe1)        // jmp rcx
-}
-
 // RBX = text/byte base, RSI = start, RDI = exclusive stop for scan.unsigned.
 // R10 advances only after a digit. R11 is the validated exclusive limit.
-fn emit(kind: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
+fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     if kind == 256 { return localNumber(mut out, at) }
     unsigned = (kind & 1) != 0
     bail = vector()
@@ -106,7 +85,11 @@ fn emit(kind: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
         pos = x86.op(mut out, pos, 0x803c332d7503) // negative sign
         pos = x86.op(mut out, pos, 0x48f7d8)       // neg rax
     }
-    pos = pair(kind & ~3, offsets, mut out, pos)
+    // Publish the magnitude and end offset (or success flag) in x0/x1.
+    pos = x86.store(mut out, pos, 0, 0)
+    pos = x86.store(mut out, pos, 10, 1)
+    pos = x86.load(mut out, pos, 1, 30)
+    pos = x86.op(mut out, pos, 0xffe1)        // jmp rcx
     for i in 0..bail.len { x86control.rel(mut out, bail[i], pos) }
     return pos
 }

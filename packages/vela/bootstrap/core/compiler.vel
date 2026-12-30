@@ -444,7 +444,8 @@ fn addLocal(mut p: u64[], start: u64, t: u64) -> u64 {
     p[at + 1] = t
     p[at + 2] = p[3] * 8
     p[512 + p[3]] = p[7]
-    // Local storage for fixed bytes, a private record or temporary text.
+    // 1 marks fixed bytes, a private constructor or temporary text.
+    // 2 marks a private pair on the stack, released with its scope.
     p[1100 + p[3]] = 0
     p[3] = p[3] + 1
     return at
@@ -1224,7 +1225,50 @@ fn checkedValue(s: string, mut p: u64[], expected: u64) {
     verifyAt(s, p, start, actual, expected)
 }
 
-fn construct(s: string, mut p: u64[], record: u64) -> u64 {
+// The return type alone determines the Vela ABI, including named
+// callbacks and scoped closures. Keep references and nested records
+// on the ordinary path. Arguments and Result payloads remain pointers.
+fn pairType(p: u64[], t: u64) -> bool {
+    if !recordType(t) || p[t + 1] != 2 { return false }
+    for i in 0..2 {
+        field = p[t + 3 + i * 2]
+        if !plain(field) || field == 2 || field == 14 { return false }
+    }
+    return true
+}
+
+// Arguments, aliases and Result payloads need a stable record address.
+fn boxPair() {
+    print("stp x0, x1, [sp, #-16]!")
+    print("mov x0, #2")
+    print("bl vc_array")
+    print("ldp x1, x2, [sp], #16")
+    print("stp x1, x2, [x0]")
+}
+
+// Slots 503 and 504 hold the first token of a pair return or fresh
+// assignment respectively. Mark that expression with ~0 only when
+// the whole value is still in x0/x1. Nested calls always materialize.
+fn pairValue(s: string, mut p: u64[], position: u64) {
+    if (p[503] == position || p[504] == position) && prec(word(s, p)) == 0 &&
+       word(s, p) != "." && word(s, p) != "?" {
+        if p[503] == position { p[503] = ~0 }
+        else { p[504] = ~0 }
+    } else { boxPair() }
+}
+
+fn construct(s: string, mut p: u64[], record: u64, position: u64) -> u64 {
+    if p[503] == position && pairType(p, record) {
+        checkedValue(s, mut p, p[record + 3])
+        need(s, mut p, ",")
+        save()
+        checkedValue(s, mut p, p[record + 5])
+        need(s, mut p, ")")
+        print("mov x1, x0")
+        restore(0)
+        pairValue(s, mut p, position)
+        return record
+    }
     n = p[record + 1]
     print("mov x0, #" + text(n))
     print("bl vc_array")
@@ -1531,7 +1575,7 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string, position: u64) -> u
         print(pass + ":")
         return record
     }
-    if record != 0 { return construct(s, mut p, record) }
+    if record != 0 { return construct(s, mut p, record, position) }
     base = member(s, p, owner, callee, false)
     binding = localAt(s, p, callee, position)
     if binding != 0 && owner == p[14] && callable(p[binding + 1]) {
@@ -1592,6 +1636,7 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string, position: u64) -> u
     } else { print("bl " + symbol(p, owner, callee)) }
     if n > 12 { print("add sp, sp, #" + text(n * 16)) }
     p[3] = locals
+    if pairType(p, p[base + 2]) { pairValue(s, mut p, position) }
     return p[base + 2]
 }
 
@@ -2018,11 +2063,14 @@ fn release(p: u64[], base: u64, unwound: bool) {
         i = i - 1
         at = 16 + 3 * i
         if p[at + 1] == 18 || p[at + 1] == 23 {
-            save()
+            // A return may have both result registers live.
+            print("stp x0, x1, [sp, #-16]!")
             load(p, at)
             if p[at + 1] == 23 { print("bl vc_reactor_drop") }
             else { print("bl vc_socket_drop") }
-            restore(0)
+            print("ldp x0, x1, [sp], #16")
+        } else if !unwound && p[1100 + i] == 2 {
+            print("add sp, sp, #16")
         } else if !unwound && p[at + 1] == 2 && p[1100 + i] != 0 {
             print("add sp, sp, #32")
         }
@@ -2093,7 +2141,8 @@ fn copyField(p: u64[], binding: u64, parent: u64, t: u64, at: u64) {
 // A bare occurrence could rebind or publish the local. Record fields
 // can only publish children, which we still copy on write. For text,
 // only a length or a checked byte read may leave the scope.
-fn privateUses(s: string, mut p: u64[], key: string, digits: bool) -> bool {
+fn privateUses(s: string, mut p: u64[], key: string, digits: bool, pair: bool) -> bool {
+    returning = false
     start = p[0]
     end = p[1]
     depth = 1
@@ -2105,8 +2154,12 @@ fn privateUses(s: string, mut p: u64[], key: string, digits: bool) -> bool {
         }
         if c == '{' { depth = depth + 1 }
         occurrence = p[1] - p[0] == key.len && same(s, p[0], key)
+        // A bare return copies both words before releasing the slot.
+        bare = returning && occurrence
+        returning = pair && p[1] - p[0] == 6 && same(s, p[0], "return")
         advance(s, mut p)
         if occurrence {
+            if bare && word(s, p) == "}" { continue }
             if digits && take(s, mut p, "[") { continue }
             if !take(s, mut p, ".") || (digits && !take(s, mut p, "len")) { break }
         }
@@ -2241,8 +2294,9 @@ fn action(s: string, mut p: u64[]) {
     ref = local(s, p, first)
     fresh = first == "[" || (first.len != 0 && letter(first[0]) && (ref == 0 || callable(p[ref + 1])))
     // A closure has an independent copy of this state. Only the
-    // initial text call can match this position, never a nested call.
+    // initial call can match this position, never a nested call.
     if binding == 0 && first == "text" { p[502] = right }
+    if binding == 0 { p[504] = right }
     t = 0
     if binding != 0 && resultType(p[binding + 1]) {
         t = p[binding + 1]
@@ -2252,7 +2306,7 @@ fn action(s: string, mut p: u64[]) {
     if binding == 0 {
         binding = addLocal(mut p, start, t)
         if p[502] == ~0 {
-            if privateUses(s, mut p, key, true) {
+            if privateUses(s, mut p, key, true, false) {
                 // Length word, up to 20 decimal digits and a trailing NUL.
                 print("sub sp, sp, #32")
                 print("add x1, sp, #8")
@@ -2261,9 +2315,16 @@ fn action(s: string, mut p: u64[]) {
             } else { print("bl vc_number") }
         }
         p[502] = 0
-        if recordType(t) && p[501] == p[0] && privateUses(s, mut p, key, false) {
+        if p[504] == ~0 {
+            if privateUses(s, mut p, key, false, t == p[5]) {
+                print("stp x0, x1, [sp, #-16]!")
+                print("mov x0, sp")
+                p[1100 + p[binding + 2] / 8] = 2
+            } else { boxPair() }
+        } else if recordType(t) && p[501] == p[0] && privateUses(s, mut p, key, false, false) {
             p[1100 + p[binding + 2] / 8] = 1
         }
+        p[504] = 0
     } else {
         slot = p[binding + 2] / 8
         // The loop uses a snapshot of the original length. Even immutable
@@ -2569,7 +2630,10 @@ fn block(s: string, mut p: u64[]) -> bool {
                     if first.len == 0 || !letter(first[0]) || first == "bytes" ||
                        (ref != 0 && !callable(p[ref + 1])) { reject(p, "expected owned return") }
                 }
+                if pairType(p, p[5]) { p[503] = p[0] }
                 checkedValue(s, mut p, p[5])
+                if p[503] != 0 && p[503] != ~0 { print("ldp x0, x1, [x0]") }
+                p[503] = 0
             }
             release(p, p[6], false)
             finish()
@@ -2762,7 +2826,7 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
         p[8187] = 1
         // A raw bootstrap unit may define scan_* itself. Only a hosted
         // entry has the module loader’s reserved runtime names.
-        if p[8189] != 0 { print(".Lmanaged_scans:") }
+        if p[8189] != 0 { print(".Lmanaged_pair_scans:") }
         print("vc_main:")
     }
     else { print(symbol(p, p[14], key) + ":") }

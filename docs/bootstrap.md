@@ -49,6 +49,8 @@ A brief can show one imported module, a symbol and its callers, or a file in the
 ./vela brief examples/islands/places.vel --symbol describe --entry examples/islands/main.vel
 ```
 
+The standalone compiler returns eligible two-field integer records in registers, including through recursive calls and callbacks. Field-only consumers can read the pair without an arena allocation. Values that escape still receive stable storage.
+
 The Vela optimizer keeps a freshly constructed record in its own storage while every use selects one of its fields. A whole-record copy or rebind keeps the ordinary copy-on-write path. For eligible counted loops over a fixed array the optimizer checks the complete row range before the first access. If that guard fails the original checked loop still runs, including any effects before an invalid access.
 
 The standalone optimizer processes the private instruction listing after checking. It promotes whole frame slots into registers, shortens stack frames and forwards values across short straight-line instruction sequences. A loop over wrapping integer recurrences can reuse the [affine planner](../packages/vela/bootstrap/affine.vel) to combine 64 iterations at a time. The guard checks the remaining trip count. The original loop handles the tail. Calls, observable effects and unsupported expressions prevent batching. Differential tests compare output and traps against the unoptimized listing.
