@@ -20,7 +20,9 @@ fn main() {
     for i in 0..input.len {
         if input[i] == 10 {
             token = slice(input, start, i)?
-            print(decimal.bits(token))
+            bits = decimal.bits(token)
+            if decimal.bitsRange(input, start, i) != bits { fail("range mismatch") }
+            print(bits)
             start = i + 1
         }
     }
@@ -99,6 +101,112 @@ class DecimalLiterals(core_test.Core):
             number = struct.unpack(">d", struct.pack(">Q", pattern))[0]
             cases.append((format(number, ".16e"), pattern))
         self.compare(cases)
+
+    def test_near_exponent_transitions(self):
+        # Keep 36 digits around the halfway value before each power
+        # of two, including zero and the overflow threshold.
+        cases = []
+        with localcontext() as ctx:
+            ctx.prec = 1200
+            for exponent in range(2048):
+                boundary = 1 if exponent == 0 else exponent << 52
+                hi = exact(boundary) if boundary < INF else Decimal(2 ** 1024)
+                mid = (exact(boundary - 1) + hi) / 2
+                near = Decimal(format(mid, ".35e"))
+                unit = Decimal(1).scaleb(mid.adjusted() - 35)
+                cases.extend(((str(near - unit), boundary - 1), (str(near + unit), boundary)))
+        self.compare(cases)
+
+    def test_truncated_prefix_normalization(self):
+        # Exercise 19-digit prefixes either side of a power of two.
+        # The lower estimate can normalize one exponent below the true
+        # product. Its error interval must still include the discarded tail.
+        cases = []
+        for exponent in range(-342, 309):
+            power = math.floor((exponent + 19) * math.log2(10)) - 1
+            top = (1 << max(power, 0)) * 10 ** max(-exponent, 0)
+            bottom = (1 << max(-power, 0)) * 10 ** max(exponent, 0)
+            for offset in (-1, 0, 1):
+                prefix = top // bottom + offset
+                self.assertEqual(len(str(prefix)), 19)
+                for tail in ("0001", "999999999999999999999999999"):
+                    token = f"{prefix}.{tail}e{exponent}"
+                    cases.append((token, reference(token)))
+        self.compare(cases)
+
+    def test_midpoint_remainders(self):
+        # Exercise the two-word product, remainders around 64 bits,
+        # and the handoff to arbitrary precision.
+        rng = random.Random(51)
+        cases = []
+        with localcontext() as ctx:
+            ctx.prec = 240
+            for power in range(20, 109):
+                odd = (rng.randrange(1 << 52, 1 << 53) << 1) + 1
+                mid = Decimal(odd * 5 ** power).scaleb(-power)
+                for side in (-1, 0, 1):
+                    token = format(mid + side * Decimal("1e-160"), rng.choice(("f", "e")))
+                    cases.append((token, reference(token)))
+        self.compare(cases)
+
+    def probe(self, code):
+        source = self.work / "probe.vel"
+        source.write_text("import decimal\n" + code)
+        app = self.compile(self.core, source, "probe", MODULE)
+        return list(map(int, self.invoke(app).splitlines()))
+
+    def test_ranges(self):
+        self.assertEqual(self.probe("""
+fn main() {
+    s = "71_299"
+    print(decimal.bitsRange(s, 1, 4))
+    print(decimal.bitsRange(s, 1, 3))
+    print(decimal.bitsRange(s, 2, 4))
+    print(decimal.bitsRange(s, 3, 3))
+    print(decimal.bitsRange(s, 4, 3))
+    print(decimal.bitsRange(s, 0, 7))
+    print(decimal.bitsRange(s, ~0, 4))
+}
+"""), [reference("12")] + [BAD] * 6)
+
+    def test_coefficient_bits(self):
+        # Include the 10^19 denominator, unsigned numerators with the
+        # high bit set, and adjacent representable integers at powers of two.
+        values = [0, 1, BAD]
+        for center in [*(1 << k for k in range(53, 64)), 10 ** 19]:
+            values.extend(center + offset for offset in (-1025, -1, 0, 1, 1025))
+        calls = "".join(f"check({v})\n" for v in values)
+        got = self.probe("""
+fn check(n: u64) {
+    for places in 0..20 { print(decimal.coefficientBits(n, places)) }
+}
+fn main() {
+    print(decimal.coefficientBits(1, 20))
+""" + calls + "}")
+        self.assertEqual(got, [BAD] + [reference(f"{v}e-{p}") for v in values for p in range(20)])
+
+    def test_power_table(self):
+        # Derive exponents and normalized significands independently
+        # with integers, including all residues between table entries.
+        got = self.probe("""
+fn main() {
+    for i in 0..669 { print(decimal.binaryExponent(i)) }
+    for i in 0..28 { print(decimal.coarse(i)) }
+}
+""")
+        powers = []
+        significands = []
+        for exponent in range(-360, 309):
+            numerator = 10 ** max(0, exponent)
+            denominator = 10 ** max(0, -exponent)
+            binary = numerator.bit_length() - denominator.bit_length()
+            if exponent < 0:
+                binary -= 1
+            powers.append(binary + 1200)
+            if exponent % 24 == 0:
+                shift = 63 - binary
+                significands.append((numerator << max(0, shift)) // (denominator << max(0, -shift)))
+        self.assertEqual(got, powers + significands)
 
     def test_long_exponents_and_compensating_zeros(self):
         zeros = "0" * 140000

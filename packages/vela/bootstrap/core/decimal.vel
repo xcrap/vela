@@ -1,4 +1,4 @@
-// Public: bits
+// Public: bits bitsRange coefficientBits
 
 // Little-endian base 2^32 integers. Word zero holds the limb count.
 // factor and addend fit in one limb, so carry and product fit in u64.
@@ -114,8 +114,8 @@ fn rounded(mut a: u64[], mut b: u64[], sticky: bool) -> u64 {
     return base + q
 }
 
-fn separator(value: string, i: u64) -> bool {
-    return value[i] == '_' && i != 0 && i + 1 < value.len &&
+fn separator(value: string, start: u64, i: u64, stop: u64) -> bool {
+    return value[i] == '_' && i != start && i + 1 < stop &&
         value[i - 1] - '0' <= 9 && value[i + 1] - '0' <= 9
 }
 
@@ -125,10 +125,10 @@ fn separator(value: string, i: u64) -> bool {
 // at most 2^1075. The decimal coefficient is then below 2^54 * 5^1075.
 // Positive binary powers need at most 309 digits. Thus a discarded tail
 // can only change rounding when the prefix is exactly on a midpoint.
-fn bits(value: string) -> u64 {
+fn exact(value: string, start: u64, stop: u64, lower: u64) -> u64 {
     a = array(120)
     a[0] = 1
-    i = 0
+    i = start
     dot = false
     digits = 0
     fraction = 0
@@ -137,7 +137,7 @@ fn bits(value: string) -> u64 {
     sticky = false
     group = 0
     factor = 1
-    while i < value.len {
+    while i < stop {
         ch = value[i]
         if ch - '0' <= 9 {
             digits = digits + 1
@@ -158,7 +158,7 @@ fn bits(value: string) -> u64 {
         } else if ch == '.' && !dot {
             dot = true
         } else if ch == 'e' || ch == 'E' { break }
-        else if !separator(value, i) { return ~0 }
+        else if !separator(value, start, i, stop) { return ~0 }
         i = i + 1
     }
     if digits == 0 { return ~0 }
@@ -168,17 +168,17 @@ fn bits(value: string) -> u64 {
     // an exponent exceeds the token length plus 324 no decimal point
     // in the token can cancel it. Still validate the entire spelling.
     point = significant + 324
-    if i < value.len {
+    if i < stop {
         i = i + 1
-        negative = i < value.len && value[i] == '-'
-        if negative || (i < value.len && value[i] == '+') { i = i + 1 }
-        if i == value.len { return ~0 }
+        negative = i < stop && value[i] == '-'
+        if negative || (i < stop && value[i] == '+') { i = i + 1 }
+        if i == stop { return ~0 }
         power = 0
-        while i < value.len {
+        while i < stop {
             digit = value[i] - '0'
             if digit <= 9 {
-                if power <= value.len + 324 { power = power * 10 + digit }
-            } else if !separator(value, i) { return ~0 }
+                if power <= stop - start + 324 { power = power * 10 + digit }
+            } else if !separator(value, start, i, stop) { return ~0 }
             i = i + 1
         }
         if negative { fraction = fraction + power }
@@ -188,13 +188,356 @@ fn bits(value: string) -> u64 {
     point = point - fraction
     if point > 324 + 309 { return 0x7ff0000000000000 }
 
-    // Exact prefix times 10^(point - 324 - kept). The largest denominator
-    // is 10^1091 (< 2^3625). Normalization and doubling a remainder need
-    // at most two more bits, safely within 119 limbs.
+    // 10^1091 needs at most 3625 bits. The midpoint comparison may
+    // add 54 bits, or shift the 768-digit prefix by up to 1075 bits.
+    // Both fit in 119 limbs. A positive binary exponent means point
+    // exceeds 324, so at most 768 decimal places need canceling there.
     b = array(120)
     b[0] = 1
+    // A narrow interval can straddle only one midpoint. Compare
+    // directly to the exact midpoint (2m + 1) * 2^(exponent - 1076)
+    // instead of extracting all 53 quotient bits again.
+    if lower != ~0 {
+        exponent = lower >> 52
+        odd = ((lower & 0xfffffffffffff) << 1) + 1
+        if exponent == 0 { exponent = 1 }
+        else { odd = odd + (1 << 53) }
+        b[1] = odd & 0xffffffff
+        if odd >> 32 != 0 {
+            b[0] = 2
+            b[2] = odd >> 32
+        }
+        if point > 324 + kept { scale(mut a, point - 324 - kept) }
+        else { scale(mut b, 324 + kept - point) }
+        if exponent > 1076 { shift(mut b, exponent - 1076) }
+        else { shift(mut a, 1076 - exponent) }
+        side = compare(a, b)
+        if side == 2 || (side == 1 && (sticky || (lower & 1) != 0)) { return lower + 1 }
+        return lower
+    }
     b[1] = 1
     if point > 324 + kept { scale(mut a, point - 324 - kept) }
     else { scale(mut b, 324 + kept - point) }
     return rounded(mut a, mut b, sticky)
+}
+
+// Powers of five through 5^27 fit in a word.
+fn five(power: u64) -> u64 {
+    v = 1
+    if (power & 1) != 0 { v = 5 }
+    if (power & 2) != 0 { v = v * 25 }
+    if (power & 4) != 0 { v = v * 625 }
+    if (power & 8) != 0 { v = v * 390625 }
+    if (power & 16) != 0 { v = v * 152587890625 }
+    return v
+}
+
+// Unsigned n * 10^-places for 0..19 fractional places. Both factors
+// are exact in binary64 for n <= 2^53. For larger n the rounded input
+// can move the quotient by up to one ulp before division rounds it.
+fn coefficientBits(n: u64, places: u64) -> u64 {
+    if places == 0 { return floatBits(f64(n)) }
+    if places > 19 { return ~0 }
+    d = five(places)
+    denominator = d << places
+    candidate = floatBits(f64(n) / f64(denominator))
+    if n <= (1 << 53) { return candidate }
+
+    // Compute the exact residual in units of 1/d ulps. A negative
+    // shift moves to d instead. Even 2^11 * 5^19 fits in 56 bits,
+    // so the high halves cancel under wrapping multiplication.
+    exponent = candidate >> 52
+    fraction = candidate & 0xfffffffffffff
+    top = n
+    if exponent + places <= 1075 { top = top << (1075 - exponent - places) }
+    else { d = d << (exponent + places - 1075) }
+    delta = i64(top - ((1 << 52) + fraction) * d)
+    twice = delta * 2
+    // At powers of two the lower spacing is half the upper one.
+    // Avoid crossing the boundary or a second midpoint here.
+    if fraction > 1 && twice > -i64(d * 3) && twice < i64(d * 3) {
+        if twice > i64(d) || (twice == i64(d) && (candidate & 1) != 0) { return candidate + 1 }
+        if twice < -i64(d) || (twice == -i64(d) && (candidate & 1) != 0) { return candidate - 1 }
+        return candidate
+    }
+    a = array(5)
+    b = array(5)
+    a[0] = 2
+    a[1] = n & 0xffffffff
+    a[2] = n >> 32
+    b[0] = 1
+    b[1] = denominator & 0xffffffff
+    if denominator >> 32 != 0 {
+        b[0] = 2
+        b[2] = denominator >> 32
+    }
+    return rounded(mut a, mut b, false)
+}
+
+// floor(10^q * 2^(63 - floor(log2(10^q)))) for q = 24 * index - 360.
+// Each entry is rounded down. Interpolate with an exact power of five.
+fn coarse(index: u64) -> u64 {
+    if index < 14 {
+        if index < 7 {
+            if index < 3 {
+                if index < 1 { return 0x89bf722840327f82 }  // 10^-360
+                if index < 2 { return 0xe3e27a444d8d98b7 }  // 10^-336
+                return 0xbc807527ed3e12bc  // 10^-312
+            }
+            if index < 5 {
+                if index < 4 { return 0x9becce62836ac577 }  // 10^-288
+                return 0x80fa687f881c7f8e  // 10^-264
+            }
+            if index < 6 { return 0xd5605fcdcf32e1d6 }  // 10^-240
+            return 0xb080392cc4349dec  // 10^-216
+        }
+        if index < 10 {
+            if index < 8 { return 0x91ff83775423cc06 }  // 10^-192
+            if index < 9 { return 0xf18899b1bc3f8ca1 }  // 10^-168
+            return 0xc7caba6e7c5382c8  // 10^-144
+        }
+        if index < 12 {
+            if index < 11 { return 0xa54394fe1eedb8fe }  // 10^-120
+            return 0x88b402f7fd75539b  // 10^-96
+        }
+        if index < 13 { return 0xe2280b6c20dd5232 }  // 10^-72
+        return 0xbb127c53b17ec159  // 10^-48
+    }
+    if index < 21 {
+        if index < 17 {
+            if index < 15 { return 0x9abe14cd44753b52 }  // 10^-24
+            if index < 16 { return 0x8000000000000000 }  // 10^0
+            return 0xd3c21bcecceda100  // 10^24
+        }
+        if index < 19 {
+            if index < 18 { return 0xaf298d050e4395d6 }  // 10^48
+            return 0x90e40fbeea1d3a4a  // 10^72
+        }
+        if index < 20 { return 0xefb3ab16c59b14a2 }  // 10^96
+        return 0xc646d63501a1511d  // 10^120
+    }
+    if index < 24 {
+        if index < 22 { return 0xa402b9c5a8d3a6e7 }  // 10^144
+        if index < 23 { return 0x87aa9aff79042286 }  // 10^168
+        return 0xe070f78d3927556a  // 10^192
+    }
+    if index < 26 {
+        if index < 25 { return 0xb9a74a0637ce2ee1 }  // 10^216
+        return 0x9991a6f3d6bf1765  // 10^240
+    }
+    if index < 27 { return 0xfe0efb53d30dd4d7 }  // 10^264
+    return 0xd226fc195c6a2f8c  // 10^288
+}
+
+// Upper half of an exact 64 x 64 product including both carries.
+fn upper(a: u64, b: u64) -> u64 {
+    x = a >> 32
+    y = b >> 32
+    u = a & 0xffffffff
+    v = b & 0xffffffff
+    middle = x * v + ((u * v) >> 32)
+    return x * y + (middle >> 32) + ((u * y + (middle & 0xffffffff)) >> 32)
+}
+
+// floor(q * log2(10)) + 1200, exact for -360 <= q <= 308.
+fn binaryExponent(biased: u64) -> u64 {
+    // 269040 = 1200 * 65536 - 360 * 217706.
+    return (biased * 217706 + 269040) >> 16
+}
+
+// Approximate n * 10^(biased - 360), optionally followed by more
+// digits after the 19th. Tag a possible midpoint with the sign bit.
+fn estimate(n: u64, biased: u64) -> u64 {
+    part = biased % 24
+    power = binaryExponent(biased)
+    scale = coarse(biased / 24)
+    if part != 0 {
+        bits = binaryExponent(part + 360) - 1200
+        factor = five(part) << (63 - bits + part)
+        scale = upper(scale, factor)
+        if binaryExponent(biased - part) + bits == power { scale = scale << 1 }
+    }
+    shift = 1086 - (floatBits(f64(n)) >> 52)
+    norm = n << shift
+    if norm >> 63 == 0 {
+        // Conversion rounded n up to a power of two.
+        shift = shift + 1
+        norm = norm << 1
+    }
+    product = upper(norm, scale)
+    exponent = power + 64 - shift
+    if product >> 63 == 0 {
+        exponent = exponent - 1
+        product = product << 1
+    }
+    // Interpolation loses < 2*(1+1) units, then multiplication
+    // loses < 2*(4+1). Discarded digits add < 2^64 / 10^18
+    // normalized units. Even after shifting into the subnormal range,
+    // the total error is less than 32 units of the retained product.
+    // The biased exponent here is 1200 instead of binary64's 1023.
+    // Include exponent 124 since the lower estimate of a zero tie
+    // can be just below the power of two at exponent 125.
+    if exponent < 178 {
+        if exponent < 124 { return 0 }
+        product = product >> (178 - exponent)
+        exponent = 178
+    }
+    if exponent >= 2224 { return 0x7ff0000000000000 }
+    lower = ((exponent - 178) << 52) + (product >> 11)
+    remainder = product & 2047
+    if remainder > 1024 { return lower + 1 }
+    if remainder + 32 < 1024 { return lower }
+    return lower | (1 << 63)
+}
+
+// Compare n and its decimal tail with the midpoint after multiplying
+// both by 10^places. The midpoint becomes odd * 5^places / 2^shift.
+// Use two words when the numerator fits, and divide only far enough
+// to distinguish the input. Otherwise ask for the full limb comparison.
+fn midpoint(value: string, cut: u64, end: u64, n: u64, places: u64, lower: u64) -> u64 {
+    exponent = lower >> 52
+    shift = 1076 - exponent - places
+    if places > 31 || shift == 0 || shift > 64 || exponent == 0 { return ~0 }
+    odd = ((lower & 0xfffffffffffff) << 1) + (1 << 53) + 1
+    power = places
+    if power > 27 {
+        // The odd coefficient is below 2^54, so multiplying it by
+        // at most 5^4 cannot overflow a word.
+        odd = odd * five(power - 27)
+        power = 27
+    }
+    factor = five(power)
+    hi = upper(odd, factor)
+    lo = odd * factor
+    whole = hi
+    if shift < 64 {
+        if hi >> shift != 0 { return lower }
+        whole = (hi << (64 - shift)) | (lo >> shift)
+    }
+    if n < whole { return lower }
+    if n > whole { return lower + 1 }
+
+    // For wide remainders, cancel one power of two per digit and
+    // use the upper half to extract the next digit without overflow.
+    remaining = lo
+    if shift < 64 { remaining = lo & ((1 << shift) - 1) }
+    i = cut
+    while i < end && shift > 60 {
+        highWord = (remaining >> 32) * 5 + (((remaining & 0xffffffff) * 5) >> 32)
+        shift = shift - 1
+        next = highWord >> (shift - 32)
+        digit = value[i] - '0'
+        if digit < next { return lower }
+        if digit > next { return lower + 1 }
+        remaining = (remaining * 5) & ((1 << shift) - 1)
+        i = i + 1
+    }
+    mask = (1 << shift) - 1
+    while i < end {
+        product = remaining * 10
+        next = product >> shift
+        digit = value[i] - '0'
+        if digit < next { return lower }
+        if digit > next { return lower + 1 }
+        remaining = product & mask
+        i = i + 1
+    }
+    if remaining != 0 { return lower }
+    return lower + (lower & 1)
+}
+
+// An unsigned decimal in [start, stop). Accept the same separators and
+// decimal point spellings as bits. No allocation for ordinary numbers.
+fn bitsRange(value: string, start: u64, stop: u64) -> u64 {
+    if start >= stop || stop > value.len { return ~0 }
+    // A short unsigned fixed-point spelling always fits a word. Read
+    // it in one counted loop. Exponents and separators fall through.
+    if stop - start <= 19 {
+        short = 0
+        dotAt = stop
+        plain = true
+        for j in start..stop {
+            ch = value[j]
+            if ch == '.' {
+                if dotAt != stop { plain = false }
+                dotAt = j
+            } else {
+                digit = ch - '0'
+                if digit > 9 { plain = false }
+                short = short * 10 + digit
+            }
+        }
+        if plain {
+            if dotAt == stop { return floatBits(f64(short)) }
+            if stop - start == 1 { return ~0 }
+            return coefficientBits(short, stop - dotAt - 1)
+        }
+    }
+
+    // Keep the first 19 significant digits. Discarded whole digits
+    // change the exponent. Discarded fractional digits do not.
+    n = 0
+    i = start
+    while i < stop && n < 1000000000000000000 {
+        digit = value[i] - '0'
+        if digit > 9 { break }
+        n = n * 10 + digit
+        i = i + 1
+    }
+    cut = i
+    while i < stop && value[i] - '0' <= 9 { i = i + 1 }
+    whole = i - start
+    wholeTail = i - cut
+    more = wholeTail
+    places = 0
+    if i < stop && value[i] == '.' {
+        i = i + 1
+        dot = i
+        while i < stop && n < 1000000000000000000 {
+            digit = value[i] - '0'
+            if digit > 9 { break }
+            n = n * 10 + digit
+            i = i + 1
+        }
+        places = i - dot
+        cut = i
+        while i < stop && value[i] - '0' <= 9 { i = i + 1 }
+        more = more + i - cut
+    }
+    if whole == 0 && places == 0 { return ~0 }
+    end = i
+    biased = i64(360 + wholeTail - places)
+    if i < stop {
+        if (value[i] | 32) != 'e' { return exact(value, start, stop, ~0) }
+        i = i + 1
+        negative = i < stop && value[i] == '-'
+        if negative || (i < stop && value[i] == '+') { i = i + 1 }
+        if i == stop { return ~0 }
+        exp = 0
+        while i < stop {
+            digit = value[i] - '0'
+            if digit > 9 { return exact(value, start, stop, ~0) }
+            if exp <= stop - start + 360 { exp = exp * 10 + digit }
+            i = i + 1
+        }
+        if negative { biased = biased - i64(exp) }
+        else { biased = biased + i64(exp) }
+    }
+    if n == 0 || biased < 18 { return 0 }
+    if biased > 668 { return 0x7ff0000000000000 }
+    if more == 0 && biased <= 360 && biased >= 341 {
+        return coefficientBits(n, 360 - u64(biased))
+    }
+    result = estimate(n, u64(biased))
+    if result >> 63 == 0 { return result }
+    lower = result & 0x7fffffffffffffff
+    if wholeTail == 0 {
+        rounded = midpoint(value, cut, end, n, 360 - u64(biased), lower)
+        if rounded != ~0 { return rounded }
+    }
+    return exact(value, start, stop, lower)
+}
+
+fn bits(value: string) -> u64 {
+    return bitsRange(value, 0, value.len)
 }
