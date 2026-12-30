@@ -181,6 +181,34 @@ class ScalarLoops(unittest.TestCase):
                 self.assertIn(select, image)
                 self.assertNotIn(bytes.fromhex("4c 89 cb") + select, image)
 
+    def test_copied_arithmetic_preserves_live_operands(self):
+        for op, opcode in (("add", "01"), ("sub", "29")):
+            for extra, branch in (("", ""), ("mov x2, x1", ""), ("", "b .op")):
+                code = f"""
+    mov x0, x19
+    {branch}
+    mov x1, x20
+.op:
+    {op} x0, x0, x1
+    mov x19, x0
+    {extra}
+    add x20, x20, #1
+    mov x1, x8
+"""
+                final = MASK-3
+                for i in range(6):
+                    rhs = (2 if i == 0 else 6) if branch else i+5
+                    final = (final + (rhs if op == "add" else -rhs)) & MASK
+                checks = load(4, final) + ["cmp x0, x4", "b.ne vc_trap", "cmp x19, x4",
+                                          "b.ne vc_trap", "cmp x20, #11", "b.ne vc_trap",
+                                          "cmp x1, #6", "b.ne vc_trap"]
+                if extra:
+                    checks.extend(["cmp x2, #10", "b.ne vc_trap"])
+                init = load(19, MASK-3) + ["mov x20, #5", "mov x1, #2"]
+                image = self.counted(code, "\n".join(init), "\n".join(checks), 6)
+                signature = bytes.fromhex(f"4d {opcode} e1 4c 89 cb")
+                self.assertEqual(signature in image, not (extra or branch))
+
     def test_multiway_join_and_external_entry(self):
         for start in ("", "b .odd"):
             image = self.counted("""
