@@ -73,6 +73,94 @@ vc_main:
             path.write_bytes(data)
             self.assertEqual(self.invoke(self.exe, path.name), b"\nexpected NUL-free UTF-8 text\n")
 
+    def test_read_directly_into_owned_storage(self):
+        # A regular file of known size can bypass the shared input area.
+        # Reading the second file must not change the first payload.
+        path = self.work / "owned"
+        path.write_bytes(b"a" * 131072)
+        (self.work / "other").write_bytes(b"b" * 131072)
+        self.probe(f"""
+    adrp x20, .Ksource
+    add x20, x20, :lo12:.Ksource
+    mov x9, #67
+    strb w9, [x20]
+    {call("arg", 1)}
+    bl vc_read_file
+    ldp x19, x1, [x0]
+    cbnz x1, vc_trap
+    {call("arg", 2)}
+    bl vc_read_blob
+    ldp x2, x1, [x0]
+    cbnz x1, vc_trap
+    ldrb w9, [x2]
+    cmp x9, #98
+    b.ne vc_trap
+    ldrb w9, [x19]
+    cmp x9, #97
+    b.ne vc_trap
+    ldrb w9, [x20]
+    cmp x9, #67
+    b.ne vc_trap
+    ldur x9, [x19, #-8]
+    cmp x9, #32, lsl #12
+    b.ne vc_trap
+    ldrb w9, [x19, x9]
+    cbnz x9, vc_trap
+""", "owned", "other")
+        for suffix in (b"\x00", b"\xe2", b"\xf4\x90\x80\x80"):
+            path.write_bytes(b"a" * 131072 + suffix)
+            self.assertEqual(self.invoke(self.exe, path.name), b"\nexpected NUL-free UTF-8 text\n")
+
+    def test_file_size_is_a_hint(self):
+        # Simulate a change between fstat and read without racing a writer.
+        # Only the size in this test's private runtime is synthetic.
+        runtime = self.kernel.read_text()
+        size = "    ldr x10, [sp, #48]\n    add sp, sp, #128"
+        self.assertEqual(runtime.count(size), 1)
+        self.kernel = self.work / "size-hint.s"
+        self.kernel.write_text(runtime.replace(size, "    mov x10, #65536\n    add sp, sp, #128"))
+        program = self.assemble("changed-size", f"""
+.text
+.Lmanaged_pair_scans:
+vc_main:
+    stp x29, x30, [sp, #-16]!
+    adrp x19, .Ksource
+    add x19, x19, :lo12:.Ksource
+    mov x9, #67
+    strb w9, [x19]
+    {call("arg", 1)}
+    bl vc_read_file
+    ldp x0, x1, [x0]
+    cbnz x1, .error
+    ldur x9, [x0, #-8]
+    ldrb w10, [x0, x9]
+    cbnz x10, vc_trap
+    cmp x9, #16, lsl #12
+    b.hi .print
+    ldrb w10, [x19]
+    cmp x10, #67
+    b.ne vc_trap
+    b .print
+.error:
+    mov x0, x1
+.print:
+    bl vc_print
+    ldp x29, x30, [sp], #16
+    ret
+""")
+        path = self.work / "changing"
+        prefix = b"x" * 65536
+        # The probe may hold the last byte, or even part of a UTF-8 scalar.
+        for data in (b"", b"short", prefix[:-1], prefix, prefix + b"Y",
+                     prefix[:-1] + "á".encode() + b"tail", b"x" * (1 << 20)):
+            with self.subTest(length=len(data)):
+                path.write_bytes(data)
+                self.assertEqual(self.invoke(program, path.name), data + b"\n")
+        path.write_bytes(prefix + b"\0tail")
+        self.assertEqual(self.invoke(program, path.name), b"expected NUL-free UTF-8 text\n")
+        path.write_bytes(b"x" * ((1 << 20) + 1))
+        self.assertEqual(self.invoke(program, path.name), b"changing: File too large\n")
+
     def test_blob_ownership_and_bounds(self):
         source = self.work / "binary"
         second = self.work / "second"

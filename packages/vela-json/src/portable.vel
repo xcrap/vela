@@ -316,14 +316,27 @@ fn portablePrefix(data: Blob, start: u64, previous: u64, n: u64) -> bool {
 
 // Field values are temporary one-based column numbers. A new spelling
 // needs one lookup, including ignored keys. A repeated spelling needs none.
-fn portableRecord(doc: string, data: Blob, start: u64, fields: dict, mut layout: u64[], mut row: u64[]) -> u64 {
+fn portableRecord(doc: string, data: Blob, start: u64, count: u64, fields: dict, mut layout: u64[], mut row: u64[]) -> u64 {
     i = start
     slot = 0
     while i < doc.len {
         column = 0
-        if slot + 2 < layout.len && portablePrefix(data, i, layout[slot], layout[slot + 1]) {
-            column = layout[slot + 2]
-            i = i + layout[slot + 1]
+        width = 0
+        if slot < layout.len { width = layout[slot] }
+        matchPrefix = false
+        if width - 8 <= 16 {
+            // For a prefix of 8..24 bytes the first and last words cover
+            // both ends. Only prefixes over 16 bytes need a middle word.
+            matchPrefix = width <= doc.len - i &&
+                scan.little64(data, i) == layout[slot + 2] &&
+                scan.little64(data, i + width - 8) == layout[slot + 3] &&
+                (width <= 16 || scan.little64(data, i + 8) == layout[slot + 4])
+        } else if width != 0 {
+            matchPrefix = portablePrefix(data, i, layout[slot + 2], width)
+        }
+        if matchPrefix {
+            column = layout[slot + 1]
+            i = i + width
         } else {
             prefix = i
             if slot != 0 {
@@ -348,44 +361,86 @@ fn portableRecord(doc: string, data: Blob, start: u64, fields: dict, mut layout:
                 if !decoded.ok { return 0 }
                 column = fields[decoded.value]
             }
-            if slot + 2 < layout.len {
-                layout[slot] = prefix
-                layout[slot + 1] = colon + 1 - prefix
-                layout[slot + 2] = column
+            i = skip(doc, colon + 1)
+            if slot < layout.len {
+                width = i - prefix
+                layout[slot] = width
+                layout[slot + 1] = column
+                if width - 8 <= 16 {
+                    layout[slot + 2] = scan.little64(data, prefix)
+                    layout[slot + 3] = scan.little64(data, i - 8)
+                    if width > 16 { layout[slot + 4] = scan.little64(data, prefix + 8) }
+                } else {
+                    layout[slot + 2] = prefix
+                }
             }
-            i = colon + 1
         }
-        if i < doc.len && doc[i] <= ' ' { i = skip(doc, i) }
         if i >= doc.len { return 0 }
+        c = doc[i]
+        if c <= ' ' {
+            i = skip(doc, i)
+            if i >= doc.len { return 0 }
+            c = doc[i]
+        }
+        // Decode common unsigned integers while locating the next member.
+        // Store their complement so the high bit distinguishes them from
+        // offsets, including missing fields. A duplicate replaces either.
+        // The ignored column zero wraps above every valid index.
+        if column - 1 < count && c - '0' <= 9 {
+            n = scan.integer(doc, i)
+            if n.end > i && n.end < doc.len {
+                if c == '0' && n.end != i + 1 { return 0 }
+                tail = doc[n.end]
+                if tail != '.' && (tail | 32) != 'e' {
+                    row[column - 1] = ~u64(n.value)
+                    i = n.end
+                    if tail == '}' { return i + 1 }
+                    slot = slot + 5
+                    continue
+                }
+            }
+        }
         if column != 0 { row[column - 1] = i }
         // The document, array and current record already use three levels.
-        c = doc[i]
         if c == '"' { i = stringEnd(doc, i) }
         else if c == '{' || c == '[' { i = portableScan(doc, i, 3) }
         else { i = portableAtom(doc, i, c) }
         if i == 0 { return 0 }
         if i < doc.len && doc[i] == '}' { return i + 1 }
-        slot = slot + 3
+        slot = slot + 5
     }
     return 0
 }
 
-fn portableRecords(doc: string, start: u64, fields: dict, mut out: u64[], mut cursor: u64[]) -> u64 {
+fn portableRecords(doc: string, start: u64, count: u64, fields: dict, mut out: u64[], mut cursor: u64[]) -> u64 {
     if start >= doc.len || doc[start] != '[' { return 0 }
     i = skip(doc, start + 1)
     if i < doc.len && doc[i] == ']' { return i + 1 }
     if fields.len > out.len { return 0 }
     data = scan.asBytes(doc)
     if !data.ok { return 0 }
-    layout = array(32 * 3)
+    layout = array(32 * 5)
     row = array(fields.len)
     while i < doc.len {
         base = cursor[0]
         if doc[i] != '{' || row.len > out.len - base { return 0 }
-        end = portableRecord(doc, data.value, i, fields, mut layout, mut row)
+        end = portableRecord(doc, data.value, i, count, fields, mut layout, mut row)
         if end == 0 { return 0 }
         for j in 0..row.len {
-            out[base + j] = row[j]
+            value = row[j]
+            if j < count {
+                if value >> 63 != 0 {
+                    value = ~value
+                } else if value != 0 && doc[value] - '0' <= 9 {
+                    // A valid unsigned counter can exceed the signed range.
+                    wide = scan.unsigned(data.value, value, numberEnd(doc, value))
+                    if !wide.ok { cursor[1] = 1 }
+                    value = wide.value
+                } else {
+                    cursor[1] = 1
+                }
+            }
+            out[base + j] = value
             row[j] = 0
         }
         cursor[0] = base + row.len
@@ -400,7 +455,7 @@ fn portableRecords(doc: string, start: u64, fields: dict, mut out: u64[], mut cu
 
 // The last matching key wins, but every superseded value must be valid
 // JSON. Release any preceding rows before reusing the output buffer.
-fn portableTable(doc: string, key: string, fields: dict, mut out: u64[], mut cursor: u64[]) -> u64 {
+fn portableTable(doc: string, key: string, count: u64, fields: dict, mut out: u64[], mut cursor: u64[]) -> u64 {
     pos = skip(doc, 0)
     if pos >= doc.len || doc[pos] != '{' { return 0 }
     i = skip(doc, pos + 1)
@@ -416,9 +471,12 @@ fn portableTable(doc: string, key: string, fields: dict, mut out: u64[], mut cur
         if selected {
             for j in 0..cursor[0] { out[j] = 0 }
             cursor[0] = 0
+            // Defer counter errors until the last matching array. An
+            // earlier array may contain non-integers if it is replaced.
+            cursor[1] = 0
             result = 0
-            end = portableRecords(doc, i, fields, mut out, mut cursor)
-            if end != 0 { result = 1 + cursor[0] / fields.len }
+            end = portableRecords(doc, i, count, fields, mut out, mut cursor)
+            if end != 0 && cursor[1] == 0 { result = 1 + cursor[0] / fields.len }
         }
         if end == 0 { end = portableScan(doc, i, 1) }
         if end == 0 { return 0 }
@@ -431,33 +489,6 @@ fn portableTable(doc: string, key: string, fields: dict, mut out: u64[], mut cur
     return 0
 }
 
-// Decode only the final projection. Every integer is followed by a
-// validated field delimiter or whitespace, so a fraction/exponent fails.
-fn portableCounters(doc: string, width: u64, count: u64, used: u64, mut out: u64[]) -> bool {
-    if width == 0 || count > width || used > out.len || used % width != 0 { return false }
-    row = 0
-    while row < used {
-        for j in row..row + count {
-            i = out[j]
-            if i == 0 { return false }
-            d = doc[i] - '0'
-            if d > 9 { return false }
-            value = 0
-            while d <= 9 {
-                if value > 1_844_674_407_370_955_161 ||
-                   (value == 1_844_674_407_370_955_161 && d > 5) { return false }
-                value = value * 10 + d
-                i = i + 1
-                d = doc[i] - '0'
-            }
-            if doc[i] == '.' || doc[i] == 'e' || doc[i] == 'E' { return false }
-            out[j] = value
-        }
-        row = row + width
-    }
-    return true
-}
-
 fn portableNumericRows(doc: string, key: string, count: u64, mut fields: dict, mut out: u64[]) -> u64 {
     if fields.len == 0 || count > fields.len {
         portableColumns(mut fields)
@@ -467,10 +498,10 @@ fn portableNumericRows(doc: string, key: string, count: u64, mut fields: dict, m
         name = keyAt(fields, i)
         fields[name] = i + 1
     }
-    cursor = array(1)
-    result = portableTable(doc, key, fields, mut out, mut cursor)
+    cursor = array(2)
+    result = portableTable(doc, key, count, fields, mut out, mut cursor)
     portableColumns(mut fields)
-    if result == 0 || (count != 0 && !portableCounters(doc, fields.len, count, cursor[0], mut out)) {
+    if result == 0 {
         for i in 0..cursor[0] { out[i] = 0 }
         return 0
     }

@@ -9,6 +9,13 @@ fn index(symbols: dict, mut scans: u64[]) {
     x86decimal.index(symbols, mut scans)
     x86bytes.index(symbols, mut scans)
     x86hex.index(symbols, mut scans)
+    // The pair-return runtime resolves raw and tagged buffers before .Vlead.
+    lead = symbols[".Vlead"]
+    if hasKey(symbols, ".Lmanaged_pair_scans") && lead >= 320 &&
+       lead == symbols["vc_as_text"] + 20 && hasKey(symbols, ".Vcopy_result") &&
+       hasKey(symbols, ".Vtext_error") && (lead & 3) == 0 && lead / 4 < scans.len - 1 {
+        scans[lead / 4] = 2
+    }
     address = symbols["user_9600_scan_utf8"]
     if address >= 320 && address / 4 < scans.len { scans[address / 4] = 1 }
 }
@@ -18,10 +25,36 @@ fn emit(kind: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
     if kind >> 32 == 1 { return x86hex.emit(kind & 0xffffffff, offsets, mut out, at) }
     if kind >= 256 { return x86decimal.emit(kind, mut out, at) }
     if kind >= 100 { return x86bytes.emit(kind, mut out, at) }
+    if kind == 2 { return asciiPrefix(mut out, at) }
     return utf8(mut out, at)
 }
 fn bind(mut out: u8[], reference: u64, dest: u64) {
     x86.put(mut out, reference, 4, dest - reference - 4)
+}
+
+// The managed asText loop enters with the current pointer in x0 (RBX)
+// and the remaining length in x3. A signed byte greater than zero is
+// exactly non-NUL ASCII. Stop before the first other byte so the ordinary
+// loop handles all errors and multi-byte characters. Leave at least one
+// scalar byte on a clean run to reproduce the final comparison and x4.
+fn asciiPrefix(mut out: u8[], at: u64) -> u64 {
+    p = x86.load(mut out, at, 1, 3)               // rcx = x3
+    small = x86.op(mut out, p, 0x4883f91076)       // cmp rcx,16 / jbe scalar
+    block = x86.op(mut out, small+1, 0x660fefc9)  // pxor xmm1,xmm1
+    p = x86.op(mut out, block, 0xf30f6f03)         // movdqu xmm0,[rbx]
+    p = x86.op(mut out, p, 0x660f64c1660fd7c0)    // pcmpgtb / pmovmskb eax
+    hit = x86.op(mut out, p, 0x35ffff000075)      // xor eax,65535 / jne hit
+    p = x86.op(mut out, hit+1, 0x4883c3104883e910) // rbx += 16, rcx -= 16
+    p = x86.op(mut out, p, 0x4883f91077)
+    p = x86.put(mut out, p, 1, block-p-1)
+    done = x86.op(mut out, p, 0xeb)
+    out[hit] = done-hit
+    p = x86.op(mut out, done+1, 0x0fbcc0)          // bsf eax,eax
+    p = x86.op(mut out, p, 0x4801c34829c1)        // rbx += rax, rcx -= rax
+    out[done] = p-done-1
+    p = x86.store(mut out, p, 1, 3)
+    out[small] = p-small-1
+    return p
 }
 
 // The three nibble tables from the Keiser-Lemire UTF-8 algorithm.

@@ -82,6 +82,32 @@ vc_failure_value:
     mov x1, x9
     b .Vresult
 
+// The standalone Result of a pair of scalars has a zero default in
+// both words. Normalize an empty failure exactly as vc_failure_value.
+vc_pair_failure:
+    mov x2, x0
+    ldur x9, [x0, #-8]
+    cbnz x9, .Vpair_zero
+    adrp x2, .Vfailed
+    add x2, x2, :lo12:.Vfailed
+.Vpair_zero:
+    mov x0, #0
+    mov x1, #0
+    ret
+
+// Publish the two words and error as an ordinary Result only if the
+// caller cannot keep them local. Root the error across both allocations.
+vc_box_pair_result:
+    stp x0, x1, [sp, #-32]!
+    stp x2, x30, [sp, #16]
+    mov x0, #2
+    bl vc_array
+    ldp x1, x2, [sp]
+    stp x1, x2, [x0]
+    ldp x1, x30, [sp, #16]
+    add sp, sp, #32
+    b .Vresult
+
 // A string may share its immutable storage as a Blob.
 vc_as_bytes:
 vc_success:
@@ -198,10 +224,14 @@ vc_view:
 
 // Linux AArch64 permits unaligned little-endian word loads.
 vc_little64:
-    stp x29, x30, [sp, #-16]!
     mov x2, x1
-    bl vc_byte_data
-    ldp x29, x30, [sp], #16
+    // Resolve the logical length and data without spilling a return
+    // address. A tagged view carries its own (possibly shorter) length.
+    and x1, x0, #0x7fffffffffffffff
+    tbz x0, #63, .Vlittle_length
+    ldr x0, [x1]
+.Vlittle_length:
+    ldur x1, [x1, #-8]
     subs x1, x1, x2
     b.lo .Vread_error
     cmp x1, #8
@@ -236,6 +266,9 @@ vc_snapshot:
     b.hi .Vsnapshot_error
     add x1, x0, x3
 .Vcopy_result:
+    // Borrowed spans have an address in x1. Only .Vowned_text has
+    // a private, already terminated buffer ready to return in x2.
+    cbz x1, .Vowned_ready
     bl .Kstring
     ldp x29, x30, [sp], #16
     b vc_success
@@ -286,6 +319,18 @@ vc_copy_bytes:
 .Vcopy_failed:
     mov x0, #0
     ret
+
+// File reads may transfer a private allocation after the same validation.
+.Vowned_text:
+    stp x29, x30, [sp, #-16]!
+    mov x1, #0
+    mov x2, x0
+    ldur x3, [x0, #-8]
+    b .Vlead
+.Vowned_ready:
+    mov x0, x2
+    ldp x29, x30, [sp], #16
+    b vc_success
 
 // scan.asText returns a recoverable error. A well-formed range is copied
 // so later writes to a mutable source cannot change validated text.

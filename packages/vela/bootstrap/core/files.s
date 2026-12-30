@@ -54,6 +54,32 @@ vc_write_file:
     mov x22, #0
     adrp x23, .Kinput_limit
     ldr x23, [x23, :lo12:.Kinput_limit]
+    // A regular file can fill its final private buffer directly. Treat
+    // st_size only as a hint. Descriptors without a size (including the
+    // Darwin adapter), short inputs and streams retain the shared path.
+    str xzr, [sp, #56]
+    sub sp, sp, #128
+    str xzr, [sp, #48]
+    mov x0, x20
+    mov x1, sp
+    mov x8, #80
+    svc #0
+    ldr w9, [sp, #16]
+    ldr x10, [sp, #48]
+    add sp, sp, #128
+    cbnz x0, .Fread
+    and w9, w9, #0xf000
+    cmp w9, #0x8000
+    b.ne .Fread
+    cmp x10, #16, lsl #12
+    b.lo .Fread
+    cmp x10, x23
+    b.hi .Fread
+    str x23, [sp, #56]
+    mov x23, x10
+    mov x0, x23
+    bl vc_bytes
+    mov x21, x0
 .Fread:
     mov x0, x20
     add x1, x21, x22
@@ -68,6 +94,20 @@ vc_write_file:
     add x22, x22, x0
     cmp x22, x23
     b.ls .Fread
+    // If the file grew, the probe occupied the spare NUL. Keep the
+    // entire prefix including that byte and continue from the same fd.
+    ldr x23, [sp, #56]
+    cmp x22, x23
+    b.hi .Ftoo_large
+    str xzr, [sp, #56]
+    mov x1, x21
+    mov x2, x22
+    adrp x21, .Ksource
+    add x21, x21, :lo12:.Ksource
+    mov x0, x21
+    bl .Kcopy
+    b .Fread
+.Ftoo_large:
     mov x0, #-27
     b .Fabort
 .Feof:
@@ -75,6 +115,19 @@ vc_write_file:
     bl vc_osClose
     cbnz x0, .Ferror
     ldr x9, [sp, #48]
+    ldr x10, [sp, #56]
+    cbz x10, .Fshared
+    // A short read leaves zero-filled padding. Only bytes actually
+    // received are visible to validation, the caller and the collector.
+    stur x22, [x21, #-8]
+    mov x0, x21
+    cbnz x9, .Fowned_blob
+    bl .Vowned_text
+    b .Freturn
+.Fowned_blob:
+    bl vc_success
+    b .Freturn
+.Fshared:
     cbnz x9, .Fblob
     // A temporary read-only view lets vc_as_text validate and copy exactly
     // once. No returned value aliases the reusable input buffer.

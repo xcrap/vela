@@ -522,6 +522,20 @@ vc_bytes:
     mov x11, #134217728
     cmp x10, x11
     b.hs .Acollect
+    // A repeated medium buffer can be much cheaper to clear than to
+    // fault in again. Probe only a lone matching mapping, at most once
+    // per request, and only while the ordinary arena is small.
+    cbnz x28, .Amap_open
+    cmp x17, #1
+    b.ne .Amap_open
+    cmp x20, #512, lsl #12
+    b.hi .Amap_open
+    ldr x11, [x16, #8]
+    cmp x11, x20
+    b.ne .Amap_open
+    ldr x11, [x21]
+    cmp x11, #64, lsl #12
+    b.ls .Acollect
 .Amap_open:
     mov x0, #0
     mov x1, x20
@@ -636,6 +650,8 @@ vc_bytes:
     cmp x0, x1
     b.hs .Ascanned
     ldr x2, [x0], #8
+    // Empty blob cells and zero-initialized array slots cannot own storage.
+    cbz x2, .Ascan
     and x2, x2, #0x7fffffffffffffff
     cmp x2, x23
     b.lo .Aoutside
@@ -719,8 +735,21 @@ vc_bytes:
     cmp x9, x12
     b.eq .Amaps_done
     ldp x0, x1, [x9], #16
-    tbz x1, #0, .Aunmap
+    tbnz x1, #0, .Alive_map
+    // The mark work list in x26 is now empty. Hold at most one dead
+    // extent for a pending byte mapping of exactly the same physical
+    // size. Leave larger, possibly sparse mappings on the unmap path.
+    cbnz x19, .Aunmap
+    cbnz x26, .Aunmap
+    cmp x1, x20
+    b.ne .Aunmap
+    cmp x1, #512, lsl #12
+    b.hi .Aunmap
+    mov x26, x0
+    b .Akeep_map
+.Alive_map:
     sub x1, x1, #1
+.Akeep_map:
     stp x0, x1, [x10], #16
     add x11, x11, x1
     b .Anext_map
@@ -798,5 +827,15 @@ vc_bytes:
     mov x9, x22
 .Alimit_ready:
     str x9, [x27, #2304]
-    cbz x19, .Amap_try
-    b .Aholes
+    cbnz x19, .Aholes
+    cbz x26, .Amap_try
+    // Reused extents already count towards .Amap_total. No new virtual
+    // bytes were mapped since collection. Replace the logical length
+    // and clear all data and padding, including the spare NUL.
+    mov x0, x26
+    ldr x9, [sp]
+    stur x9, [x0, #-8]
+    mov x12, x0
+    sub x9, x20, #16
+    bl .Azero_bulk
+    b .Arestore

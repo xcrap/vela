@@ -1030,6 +1030,64 @@ vc_main:
     cbnz x9, vc_trap
 """)
 
+    def test_reuse_dead_mapping(self):
+        # The second request has the same rounded extent but a shorter
+        # logical length. Both the new last byte and its spare NUL are dirty.
+        self.probe(f"""
+    mov x0, #1048576
+    add x0, x0, #2
+    bl vc_bytes
+    mov x1, #1048576
+    mov x2, #-1
+    str x2, [x0]
+    strh w2, [x0, x1]
+    {clear()}
+    mov x0, #1048576
+    add x0, x0, #1
+    bl vc_bytes
+    ldur x9, [x0, #-8]
+    mov x1, #1048576
+    sub x9, x9, #1
+    cmp x9, x1
+    b.ne vc_trap
+    ldr x2, [x0]
+    cbnz x2, vc_trap
+    ldrh w2, [x0, x1]
+    cbnz w2, vc_trap
+    adrp x9, .Amap_count
+    ldr x10, [x9, :lo12:.Amap_count]
+    cmp x10, #1
+    b.ne vc_trap
+    adrp x9, .Amap_since
+    ldr x10, [x9, :lo12:.Amap_since]
+    cbnz x10, vc_trap
+""")
+
+    def test_mapping_reuse_keeps_transitive_interior_root(self):
+        # Only the array owns an interior address of the first mapping.
+        self.probe(f"""
+    mov x0, #1
+    bl vc_array
+    mov x19, x0
+    mov x0, #1048576
+    bl vc_bytes
+    add x1, x0, #193
+    mov x2, #77
+    strb w2, [x1]
+    str x1, [x19]
+    {clear(19)}
+    mov x0, #1048576
+    bl vc_bytes
+    ldr x1, [x19]
+    ldrb w2, [x1]
+    cmp x2, #77
+    b.ne vc_trap
+    adrp x9, .Amap_count
+    ldr x10, [x9, :lo12:.Amap_count]
+    cmp x10, #2
+    b.ne vc_trap
+""")
+
     def test_mapping_and_array_ownership(self):
         # A >1 MiB word array must remain scannable. Its final element is
         # the only reference to a mapped payload. A pointer-like word in

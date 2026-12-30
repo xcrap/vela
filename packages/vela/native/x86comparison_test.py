@@ -27,6 +27,31 @@ class Comparisons(unittest.TestCase):
             self.assertEqual(result.returncode, status, result.stderr)
             return exe.read_bytes()
 
+    def test_text_validation_at_ascii_boundaries(self):
+        # Include every position within two unaligned SSE blocks, valid
+        # multi-byte scalars crossing their ends, and broken sequences.
+        cases = [(b"a" * n, True) for n in range(34)]
+        for i in range(32):
+            for token, valid in ((b"\0", False), (b"\x80", False),
+                                 (b"\xf0\x9f\x8c\x8a", True), (b"\xe2", False)):
+                cases.append((b"x" * i + token + b"Y" * 34, valid))
+        code = [".Lmanaged_pair_scans:", "    stp x29, x30, [sp, #-16]!"]
+        data = []
+        for i, (raw, valid) in enumerate(cases):
+            data.extend(["    .p2align 3", f"    .quad {len(raw)}", f".sample{i}:",
+                         "    .byte " + ", ".join(map(str, raw + b"\x00"))])
+            code.extend([f"    adrp x0, .sample{i}", f"    add x0, x0, :lo12:.sample{i}",
+                         "    mov x19, x0", "    bl vc_as_text", "    ldp x0, x1, [x0]"])
+            if valid:
+                code.extend(["    cbnz x1, vc_trap", "    mov x1, x19",
+                             "    bl vc_equal", "    cbz x0, vc_trap"])
+            else:
+                code.append("    cbz x1, vc_trap")
+        code.extend(["    ldp x29, x30, [sp], #16", "    ret",
+                     "    .section .rodata", *data, "    .text"])
+        image = self.execute("\n".join(code))
+        self.assertTrue(bytes.fromhex("66 0f 64 c1 66 0f d7 c0") in image)
+
     def test_float_pairs_keep_bits_and_flags(self):
         for op, value in (("fadd", 0x401c), ("fsub", 0x4008), ("fmul", 0x4024), ("fdiv", 0x4004)):
             body = f"""

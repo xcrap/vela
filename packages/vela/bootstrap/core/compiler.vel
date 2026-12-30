@@ -1237,7 +1237,7 @@ fn checkedValue(s: string, mut p: u64[], expected: u64) {
 
 // The return type alone determines the Vela ABI, including named
 // callbacks and scoped closures. Keep references and nested records
-// on the ordinary path. Arguments and Result payloads remain pointers.
+// on the ordinary path. Arguments remain pointers.
 fn pairType(p: u64[], t: u64) -> bool {
     if !recordType(t) || p[t + 1] != 2 { return false }
     for i in 0..2 {
@@ -1247,13 +1247,31 @@ fn pairType(p: u64[], t: u64) -> bool {
     return true
 }
 
-// Arguments, aliases and Result payloads need a stable record address.
+fn pairResult(p: u64[], t: u64) -> bool {
+    return resultType(t) && pairType(p, t - 16777216)
+}
+
+// Arguments, aliases and escaping payloads need a stable record address.
 fn boxPair() {
     print("stp x0, x1, [sp, #-16]!")
     print("mov x0, #2")
     print("bl vc_array")
     print("ldp x1, x2, [sp], #16")
     print("stp x1, x2, [x0]")
+}
+
+// A Result of a scalar pair returns its payload in x0/x1 and the
+// error pointer (zero on success) in x2. A private local can keep
+// both the wrapper and its payload in the same stack slot.
+fn materializePairResult(private: bool) {
+    if !private {
+        print("bl vc_box_pair_result")
+        return
+    }
+    print("stp x0, x1, [sp, #-32]!")
+    print("mov x0, sp")
+    print("stp x0, x2, [sp, #16]")
+    print("add x0, sp, #16")
 }
 
 // Slots 503 and 504 hold the first token of a pair return or fresh
@@ -1648,6 +1666,12 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string, position: u64) -> u
     if n > 12 { print("add sp, sp, #" + text(n * 16)) }
     p[3] = locals
     if pairType(p, p[base + 2]) { pairValue(s, mut p, position) }
+    if pairResult(p, p[base + 2]) {
+        if p[504] == position && prec(word(s, p)) == 0 &&
+           word(s, p) != "." && word(s, p) != "?" {
+            p[504] = ~1
+        } else { materializePairResult(false) }
+    }
     return p[base + 2]
 }
 
@@ -1773,11 +1797,20 @@ fn atom(s: string, mut p: u64[], expected: u64) -> u64 {
             // The context supplies the payload type, including signed
             // literal inference and the zero value of a failed result.
             if key == "success" {
+                // Slot 505 identifies the complete return expression. Only
+                // its outer success can use the two-register payload.
+                direct = p[505] == start && pairResult(p, expected)
+                if direct { p[503] = p[0] }
                 checkedValue(s, mut p, expected - 16777216)
-                print("bl vc_success")
+                if direct {
+                    if p[503] != ~0 { print("ldp x0, x1, [x0]") }
+                    p[503] = 0
+                    p[505] = ~0
+                } else { print("bl vc_success") }
             } else {
                 checkedValue(s, mut p, 2)
-                failureValue(p, expected - 16777216)
+                if p[505] == start && pairResult(p, expected) { p[505] = ~1 }
+                else { failureValue(p, expected - 16777216) }
             }
             need(s, mut p, ")")
             return expected
@@ -1819,6 +1852,23 @@ fn atom(s: string, mut p: u64[], expected: u64) -> u64 {
         return 1
     }
     load(p, at)
+    if pairResult(p, t) && p[1100 + p[at + 2] / 8] == 32 && word(s, p) == "." {
+        // A field read cannot publish the pair. For a whole .value,
+        // copy the words before it can outlive the private Result.
+        dot = p[0]
+        end = p[1]
+        advance(s, mut p)
+        if take(s, mut p, "value") {
+            print("ldr x0, [x0]")
+            if word(s, p) != "." {
+                print("ldp x0, x1, [x0]")
+                pairValue(s, mut p, start)
+            }
+            return t - 16777216
+        }
+        p[0] = dot
+        p[1] = end
+    }
     return t
 }
 
@@ -1837,8 +1887,9 @@ fn postfix(s: string, mut p: u64[], original: u64) -> u64 {
             else {
                 if !resultType(p[5]) { reject(p, "cannot propagate an error here") }
                 print("mov sp, x29")
-                failureValue(p, p[5] - 16777216)
+                if !pairResult(p, p[5]) { failureValue(p, p[5] - 16777216) }
                 release(p, p[6], true)
+                if pairResult(p, p[5]) { print("bl vc_pair_failure") }
                 finish()
             }
             print(done + ":")
@@ -2404,7 +2455,11 @@ fn action(s: string, mut p: u64[]) {
             }
         }
         p[502] = 0
-        if p[504] == ~0 {
+        if p[504] == ~1 {
+            private = privateUses(s, mut p, key, false, false)
+            materializePairResult(private)
+            if private { p[1100 + p[binding + 2] / 8] = 32 }
+        } else if p[504] == ~0 {
             if privateUses(s, mut p, key, false, t == p[5]) {
                 print("stp x0, x1, [sp, #-16]!")
                 print("mov x0, sp")
@@ -2720,11 +2775,22 @@ fn block(s: string, mut p: u64[]) -> bool {
                        (ref != 0 && !callable(p[ref + 1])) { reject(p, "expected owned return") }
                 }
                 if pairType(p, p[5]) { p[503] = p[0] }
+                if pairResult(p, p[5]) { p[505] = p[0] }
                 checkedValue(s, mut p, p[5])
                 if p[503] != 0 && p[503] != ~0 { print("ldp x0, x1, [x0]") }
                 p[503] = 0
             }
             release(p, p[6], false)
+            if pairResult(p, p[5]) {
+                // Set x2 after cleanup, which preserves only x0 and x1.
+                if p[505] == ~0 { print("mov x2, #0") }
+                else if p[505] == ~1 { print("bl vc_pair_failure") }
+                else {
+                    print("ldp x0, x2, [x0]")
+                    print("ldp x0, x1, [x0]")
+                }
+                p[505] = 0
+            }
             finish()
             returned = true
         } else { action(s, mut p) }

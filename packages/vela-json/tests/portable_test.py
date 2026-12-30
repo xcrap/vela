@@ -117,6 +117,54 @@ fn main() {
                     expected = [events(parsed), 3] + [r["n"] for r in parsed["rows"]]
                 self.assertEqual(list(map(int, self.run_cmd(exe, doc).stdout.split())), expected, doc)
 
+    def test_numeric_rows_decode_while_scanning(self):
+        exe = self.build("""
+import json
+fn main() {
+    doc = arg(1)
+    columns = dict()
+    columns["amount"] = 1
+    columns["rate"] = 2
+    data = array(4)
+    print(json.numericRows(doc, "items", 1, mut columns, mut data))
+    for value in data { print(value) }
+    print(columns["amount"])
+    print(columns["rate"])
+}
+""")
+        if sys.platform == "linux" and os.environ.get("VELA_DRIVER") == "self-hosted":
+            # The counter scan belongs to the row parser. Do not traverse
+            # the completed projection a second time for integer conversion.
+            listing = self.base / "counters.s"
+            self.run_cmd(VELA, "asm", self.base / "example.vel", "-o", listing)
+            asm = listing.read_text()
+            self.assertNotIn("_json_portableCounters:", asm)
+            self.assertIn("bl user_9600_scan_integer", asm)
+
+        def check(doc, expected):
+            got = list(map(int, self.run_cmd(exe, doc).stdout.split()))
+            self.assertEqual(got, expected + [0, 0], doc)
+
+        for n in (0, 1, 2**63 - 1, 2**63, 2**64 - 1):
+            # A zero value is distinct from a missing field. The offset
+            # column still points to the exact decimal spelling.
+            doc = '{"items":[{"amount": 7, "rate": 2.50},{"amount": ' + str(n) + ', "rate": 1e4}]}'
+            check(doc, [3, 7, doc.index("2.50"), n, doc.index("1e4")])
+        for bad in ("null", "-0", "1.5", "1e2", "1E+0", str(2**64), "9" * 120):
+            row = '{"amount":' + bad + '}'
+            check('{"items":[{"amount":0},' + row + ']}', [0] * 5)
+            check('{"items":[' + row + '],"items":[{"amount":42}]}', [2, 42, 0, 0, 0])
+            check('{"items":[{"amount":' + bad + r',"\u0061mount":7}]}', [2, 7, 0, 0, 0])
+            check('{"items":[{"amount":7,"amount":' + bad + '}]}', [0] * 5)
+        for malformed in ("01", "00", "1.", "1e", "1!", "1 0"):
+            # A duplicate key cannot conceal invalid JSON syntax.
+            check('{"items":[{"amount":' + malformed + ',"amount":7}]}', [0] * 5)
+        # Truncate a cached prefix in the final row, at every byte.
+        for spaces in (0, 6, 7, 14, 15):
+            prefix = '{"amount":' + ' ' * spaces
+            for length in range(len(prefix) + 1):
+                check('{"items":[' + prefix + '5},' + prefix[:length], [0] * 5)
+
     def test_column_bytes_and_reset(self):
         exe = self.build("""
 import json
@@ -137,7 +185,7 @@ fn main() {
             got = list(map(int, self.run_cmd(exe, doc, key).stdout.split()))
             self.assertEqual(got, [*expected, *([0] * (11 - len(expected)))], doc)
 
-        for length in (1, 3, 4, 5, 6, 11, 12, 13, 14, 15, 16, 17, 29, 61):
+        for length in (1, 3, 4, 5, 6, 11, 12, 13, 14, 15, 16, 17, 19, 20, 21, 29, 61):
             key = "a" * length
             prefix = '"' + key + '":'
             first = "{" + prefix + "7}"
