@@ -23,6 +23,29 @@ fn index(symbols: dict, mut scans: u64[]) {
     }
 }
 
+// Combine the first four digits into a magnitude in 0..9999. The
+// scalar path immediately after this block handles short spans and
+// partial groups. Leave R10 on the last digit for the checked loop.
+fn firstFour(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x4c89da4c29d2)    // rdx = limit - start
+    short = x86.op(mut out, p, 0x4883fa0472)   // cmp rdx,4 / jb scalar
+    p = x86.op(mut out, short + 1, 0x428b0413) // mov eax,[rbx+r10]
+    // A digit neither borrows on subtracting '0' nor carries on adding
+    // 0x46. Thus the first non-digit always sets at least one high bit.
+    p = x86.op(mut out, p, 0x8d8846464646)     // lea ecx,[rax+0x46464646]
+    p = x86.op(mut out, p, 0x2d3030303009c1)   // sub eax,0x30303030 / or ecx,eax
+    partial = x86.op(mut out, p, 0xf7c18080808075)
+    // Each product combines adjacent lanes into the higher lane.
+    // 10*a+b fits a byte and 100*ab+cd fits a halfword.
+    p = x86.op(mut out, partial + 1, 0x69c0010a0000) // 1 + (10 << 8)
+    p = x86.op(mut out, p, 0xc1e80825ff00ff00)       // shr eax,8 / and eax,0x00ff00ff
+    p = x86.op(mut out, p, 0x69c001006400)           // 1 + (100 << 16)
+    p = x86.op(mut out, p, 0xc1e8104983c203eb)       // shr eax,16 / add r10,3 / jmp
+    out[short] = p - short
+    out[partial] = p - partial
+    return p
+}
+
 // RBX = text/byte base, RSI = start, RDI = exclusive stop for scan.unsigned.
 // R10 advances only after a digit. R11 is the validated exclusive limit.
 fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
@@ -45,18 +68,18 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     pos = x86.op(mut out, pos, 0x4d39da0f83)   // start >= limit
     push(mut bail, pos)
     pos = pos + 4
+    group = 0
     if !unsigned {
         pos = x86.op(mut out, pos, 0x0fb60c33) // movzx ecx,[rbx+rsi]
-        pos = x86.op(mut out, pos, 0x80f92b74) // '+'
-        plus = pos
-        pos = x86.op(mut out, pos + 1, 0x80f92d75)
-        digit = pos
-        out[plus] = digit - plus
-        pos = x86.op(mut out, pos + 1, 0x49ffc2)
+        // After subtracting '+', only 0 and 2 denote signs.
+        digit = x86.op(mut out, pos, 0x83e92bf6c1fd75) // sub ecx,43 / test cl,253 / jne
+        pos = x86.op(mut out, digit + 1, 0x49ffc2)
         pos = x86.op(mut out, pos, 0x4d39da0f83)
         push(mut bail, pos)
         pos = pos + 4
         out[digit] = pos - digit - 1
+        group = firstFour(mut out, pos)
+        pos = group + 1
     }
     // Require one digit before accepting a delimiter.
     pos = x86.op(mut out, pos, 0x420fb60413)   // movzx eax,[rbx+r10]
@@ -64,6 +87,7 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     push(mut bail, pos)
     pos = pos + 4
     next = pos
+    if !unsigned { out[group] = next - group - 1 }
     pos = x86.op(mut out, pos, 0x49ffc24d39da74)
     done = pos
     pos = x86.op(mut out, pos + 1, 0x420fb60c13)
@@ -82,8 +106,8 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
         pos = x86.op(mut out, pos, 0x41ba01000000) // ok = true
     } else {
         x86control.rel(mut out, delimiter, pos)
-        pos = x86.op(mut out, pos, 0x803c332d7503) // negative sign
-        pos = x86.op(mut out, pos, 0x48f7d8)       // neg rax
+        pos = x86.op(mut out, pos, 0x4889c148f7d9)     // rcx = -rax
+        pos = x86.op(mut out, pos, 0x803c332d480f44c1) // cmp [rbx+rsi],'-' / cmove rax,rcx
     }
     // Publish the magnitude and end offset (or success flag) in x0/x1.
     pos = x86.store(mut out, pos, 0, 0)

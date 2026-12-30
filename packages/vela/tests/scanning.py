@@ -1,5 +1,7 @@
 """Checked decimal prefixes, word boundaries and vector text validation."""
 import json
+import os
+import platform
 from pathlib import Path
 import random
 import re
@@ -46,6 +48,15 @@ fn main() {
             if first != 10:
                 cases.extend((chr(first) + "7654321:", chr(first) + "1234567890123456789!"))
         cases.extend(["🌊12345678", "++12345678", "-+12345678", "-9999999", "+0000000"])
+        # Exhaust the packed four-digit group and check both delimiters
+        # and a fifth digit. A non-digit in any lane must resume the
+        # scalar scan at the original position, including after a sign.
+        for value in range(10_000):
+            sign = ("", "+", "-")[value % 3]
+            cases.append(f"{sign}{value:04d}:" if value % 2 else f"{sign}{value:04d}7:")
+        for pos in range(4):
+            for bad in ("/", ":", "q", "é", "🌊"):
+                cases.extend(sign + "1" * pos + bad + "7890" for sign in ("", "-", "+"))
         rng = random.Random(127)
         # Exercise every stop position and many terminators in the 8-byte load.
         for n in range(24):
@@ -64,6 +75,11 @@ fn main() {
                 expected.append("0 0")
         expected.extend([str(2**64 - 1), "-24"])
         self.assertEqual(self.run_cmd(exe, path).stdout.splitlines(), expected)
+        if (sys.platform == "linux" and platform.machine() == "x86_64"
+                and os.environ.get("VELA_DRIVER") == "self-hosted"):
+            # Ensure the test reached the pairwise multiply, not only
+            # the ordinary parser.
+            self.assertTrue(bytes.fromhex("69 c0 01 0a 00 00 c1 e8 08 25 ff 00 ff 00") in exe.read_bytes())
 
     def test_scan_types_and_index(self):
         src = self.base / "example.vel"
