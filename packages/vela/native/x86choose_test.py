@@ -42,8 +42,17 @@ class Choices(unittest.TestCase):
             for value in (0, 4, 17, MASK, 1 << 63):
                 with self.subTest(op=op, value=value):
                     image = self.choice(value, branch=op, count=7)
-                    # cmov[b/ae] rbx,rax then mov r9,rbx
-                    self.assertTrue(bytes.fromhex(f"48 0f {cc} d8 49 89 d9") in image)
+                    # Shift in the final register and copy the result back to X0.
+                    self.assertTrue(bytes.fromhex(f"49 c1 e9 03 4c 0f {cc} c8 4c 89 cb") in image)
+
+    def test_select_destructive_shift_on_taken_side(self):
+        for value in (0, 4, 17, MASK, 1 << 63):
+            expected = value
+            for _ in range(7):
+                expected = expected >> 3 if expected & 4 else (5*expected-131) & MASK
+            image = self.choice(value, first="add x0, x0, x0, lsl #2\nsub x0, x0, #131",
+                                second="lsr x0, x0, #3", expected=expected, count=7)
+            self.assertTrue(bytes.fromhex("49 c1 e9 03 4c 0f 43 c8 4c 89 cb") in image)
 
     def test_multiple_mask_bits_and_alternate_entry(self):
         for value in (0, 2, 8, MASK):
@@ -58,6 +67,7 @@ class Choices(unittest.TestCase):
             self.choice(8, output=20),
         ):
             self.assertFalse(bytes.fromhex("48 0f 42 d8 49 89 d9") in image)
+            self.assertFalse(bytes.fromhex("4c 0f 42 c8 4c 89 cb") in image)
         # A jump past the preparatory MOV changes the tested value only.
         self.choice(8, prefix="mov x0, #4\nb .test", expected=(40 - 131) & MASK)
 
@@ -103,6 +113,7 @@ class Choices(unittest.TestCase):
 .done:
 """, "mov x19, #12\nmov x1, #0", check, 1)
             self.assertFalse(bytes.fromhex("48 0f 42 d8 49 89 d9") in image)
+            self.assertFalse(bytes.fromhex("4c 0f 42 c8 4c 89 cb") in image)
 
     def test_no_final_copy_preserves_source_and_nzcv(self):
         image = self.execute("""

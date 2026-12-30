@@ -174,7 +174,7 @@ class ScalarLoops(unittest.TestCase):
     add x0, x0, #1
     mov x19, x0
 .done:"""
-        select = bytes.fromhex("4b 8d 44 49 01 4c 89 cb 48 c1 eb 01 48 0f 42 d8")
+        select = bytes.fromhex("4b 8d 44 49 01 49 c1 e9 01 4c 0f 42 c8")
         for extra, expected in (("", 2), ("mov x0, #1\nb .mask\n", 13)):
             image = self.counted(extra + code, "mov x19, #4", f"cmp x19, #{expected}\nb.ne vc_trap", 1)
             if not extra:
