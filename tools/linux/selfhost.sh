@@ -169,6 +169,7 @@ vela 0.9.0-dev · standalone compiler
   vela build FILE [-o EXE]            Build an executable
   vela library FILE --export NAME -o LIB.a  Export a static library and C header
   vela derive json FILE --record NAME -o OUTPUT.vel
+      [--rename FIELD=KEY]... [--omit-empty FIELD]...
   vela check FILE [--json]            Check a program or library
   vela fix FILE [--write]             Preview or apply checked entry-file edits
   vela explain FILE [--json]          Inspect optimization opportunities

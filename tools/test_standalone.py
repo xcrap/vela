@@ -59,7 +59,10 @@ class Distribution(unittest.TestCase):
             return result.stdout
 
         self.assertIn("Islands passed", invoke("test"))
-        self.assertIn("vela library", invoke("--help"))
+        usage = invoke("--help")
+        self.assertIn("vela library", usage)
+        self.assertIn("--rename FIELD=KEY", usage)
+        self.assertIn("--omit-empty FIELD", usage)
         for path in ("tools/library/build.sh", "tools/library/exports.vel",
                      "tools/library/darwin.sh", "tools/darwin/bench_entry.s"):
             self.assertTrue((root / path).is_file(), path)
@@ -95,9 +98,10 @@ class Distribution(unittest.TestCase):
         self.assertIn("unchanged  ", invoke("test", "--changed", tests))
         (tools / "python3").unlink()
         (tools / "python3").symlink_to(sys.executable)
-        (tests / "model.vel").write_text("struct Item { count: u64 }\n")
+        (tests / "model.vel").write_text("struct Item { count: u64, title: string }\n")
         codec = tests / "codec.vel"
-        invoke("derive", "json", tests / "model.vel", "--record", "Item", "-o", codec)
+        invoke("derive", "json", tests / "model.vel", "--record", "Item", "-o", codec,
+               "--rename", "count=item-count", "--omit-empty", "title")
         self.assertIn("fn decode(", codec.read_text())
         self.assertIn("OK", invoke("check", codec))
         if sys.platform == "linux" and platform.machine() == "x86_64":
