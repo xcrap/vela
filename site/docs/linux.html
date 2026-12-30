@@ -102,7 +102,8 @@
 </details>
 </nav>
 <main id="content"><p class="eyebrow">Vela / 0.9.0-dev</p><h1>Linux</h1>
-<p>On Linux ARM64 and x86-64, ordinary Vela builds use a POSIX shell, GNU coreutils (including <code>sha256sum</code>), <code>grep</code> and <code>flock</code>. Both Linux targets are experimental. The compiler builds itself from Vela source and includes its own assembler and linker.</p>
+<p>On Linux ARM64 and x86-64, ordinary Vela builds use a POSIX shell, GNU coreutils (including <code>sha256sum</code>), <code>grep</code> and <code>flock</code>. The compiler builds itself from Vela source and includes its own assembler and linker.</p>
+<p>Both Linux targets are experimental. Vela runs natively on each architecture, and <a href="https://github.com/xcrap/vela/actions/workflows/self-hosted.yml">continuous integration</a> tests both. SQLite and other native libraries use a separate bridge on x86-64 and require the legacy driver on ARM64.</p>
 <p>Start with <a href="./#installation">Installation</a>. Run the commands below from the Vela directory.</p>
 <h2 id="on-a-linux-host"><a href="#on-a-linux-host">On a Linux host</a></h2>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run examples/islands/main.vel

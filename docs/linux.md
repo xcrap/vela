@@ -1,6 +1,8 @@
 # GNU/Linux
 
-Vela can build and run natively on Linux ARM64 and x86-64. Both Linux targets are experimental. The self-hosted tools produce static executables for the host with direct Linux system calls. The legacy compiler also supports programs requiring glibc and native libraries. Apple Silicon can cross-compile for Linux ARM64.
+Vela builds and runs natively on Linux ARM64 and x86-64. Both targets are experimental. [Continuous integration](https://github.com/xcrap/vela/actions/workflows/self-hosted.yml) rebuilds the compiler and runs tests on each architecture. Ordinary programs use direct Linux system calls and produce static executables.
+
+Native library support differs by architecture. On x86-64, SQLite and explicit native links use a bridge that requires Python and GNU binutils. On ARM64 they still require the legacy driver. Apple Silicon can cross-compile for Linux ARM64.
 
 The instructions below cover hosted builds. See [Freestanding Linux ARM64](freestanding.md) for the standalone target and kernel API.
 
