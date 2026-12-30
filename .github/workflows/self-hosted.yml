@@ -80,6 +80,8 @@ jobs:
           test "$(uname -sm)" = "Darwin arm64"
           test ! -e .build/darwin-arm64
           sh tools/darwin/test_no_python.sh
+      - name: Build, sign and execute a macOS application with resources
+        run: python3 -B tools/darwin/app_test.py
       - name: Fetch the pinned token reporting app for synthetic SQLite tests
         run: git submodule update --init -- apps/vela-tokens
       - name: Compare Vela runtime assembly with the independent reference
@@ -93,7 +95,6 @@ jobs:
           python3 -B tools/library/test_library.py
           python3 -B tools/darwin/bench_object_test.py
           python3 -B tools/darwin/utf8_test.py
-          python3 -B tools/darwin/app_test.py
       - name: Test incremental checks, models, properties, providers, JSON derivation and cancellation
         env:
           VELA_DRIVER: self-hosted

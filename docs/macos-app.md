@@ -12,7 +12,7 @@ codesign --verify --strict Hello.app
 
 The program prints `Hello, Vela!` in the terminal. The bundle runs the program you wrote. A command-line program opened from Finder has no terminal window for its output.
 
-With an installed compiler, use `vela app` from your own project directory. Give the app a name, a reverse DNS identifier and a fresh output path ending in `.app`. The output directory’s parent must exist. The executable takes the name from `--name`.
+With an installed compiler, use `vela app` from your own project directory. Give the app a name, a reverse DNS identifier and a fresh output path ending in `.app`. The output directory’s parent must exist. The app displays the name from `--name`. Names containing only ASCII letters, digits, dots, underscores or hyphens also name the executable. For other names Vela uses `VelaApp` inside the bundle to keep the signed path stable. Read `CFBundleExecutable` from `Info.plist` to find the program.
 
 ## Include files
 

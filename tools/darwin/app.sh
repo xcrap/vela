@@ -60,14 +60,21 @@ while [ "$#" -gt 0 ]; do
     fi
     shift 2
 done
-"$root/vela" build "$source" --self-hosted -o "$contents/MacOS/$name"
+# Keep the signed executable's path stable across Unicode normalization
+# by the filesystem and the bundle verifier. Display names stay intact.
+executable=$name
+case "$name" in
+    *[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-]*) executable=VelaApp ;;
+esac
+"$root/vela" build "$source" --self-hosted -o "$contents/MacOS/$executable"
 
 # Use Apple's property list writer so user text never becomes raw XML.
 plist=$contents/Info.plist
 plutil -create xml1 "$plist"
 field() { plutil -insert "$1" -string "$2" "$plist"; }
 field CFBundleName "$name"
-field CFBundleExecutable "$name"
+field CFBundleDisplayName "$name"
+field CFBundleExecutable "$executable"
 field CFBundleIdentifier "$identifier"
 field CFBundlePackageType APPL
 field CFBundleInfoDictionaryVersion 6.0
@@ -75,7 +82,7 @@ field CFBundleShortVersionString 1.0
 field CFBundleVersion 1
 plutil -lint "$plist" >/dev/null
 codesign --force --sign - --timestamp=none "$app"
-codesign --verify --strict "$app"
+codesign --verify --strict --verbose=4 "$app"
 
 # Reserve the name only after signing. A concurrent creator must win.
 mkdir "$out" || fail "could not create $out"

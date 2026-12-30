@@ -75,7 +75,7 @@ signature = contents / "_CodeSignature"
 if sys.argv[1:-1] == ["--force", "--sign", "-", "--timestamp=none"]:
     assert os.getenv("FAIL") != "sign"
     signature.mkdir()
-elif sys.argv[1:-1] == ["--verify", "--strict"]:
+elif sys.argv[1:-1] == ["--verify", "--strict", "--verbose=4"]:
     assert os.getenv("FAIL") != "verify"
     assert signature.is_dir()
     if os.getenv("FAIL") == "race":
@@ -101,14 +101,19 @@ else:
         self.assertEqual(info["CFBundleIdentifier"], IDENTIFIER)
         self.assertEqual(info["CFBundleName"], NAME)
         self.assertEqual(info["CFBundlePackageType"], "APPL")
-        self.assertEqual(info["CFBundleExecutable"], NAME)
-        self.assertTrue(os.access(contents / "MacOS" / NAME, os.X_OK))
+        self.assertEqual(info["CFBundleDisplayName"], NAME)
+        self.assertEqual(info["CFBundleExecutable"], "VelaApp")
+        self.assertTrue(os.access(contents / "MacOS" / info["CFBundleExecutable"], os.X_OK))
         self.assertTrue((contents / "_CodeSignature").is_dir())
         resources = contents / "Resources"
         self.assertEqual((resources / self.resource.name).read_bytes(), self.resource.read_bytes())
         self.assertTrue((resources / self.source.name).exists())
         self.invoke()
-        self.assertEqual((contents / "MacOS" / NAME).read_text(), "executable")
+        self.assertEqual((contents / "MacOS" / info["CFBundleExecutable"]).read_text(), "executable")
+
+    def test_simple_name_keeps_executable_path(self):
+        self.invoke(name="Hello", success=True)
+        self.assertTrue((self.bundle / "Contents" / "MacOS" / "Hello").is_file())
 
     def test_invalid_inputs(self):
         for name in ("", ".", "..", "foo/bar", "a:b", "a\nb"):
@@ -167,6 +172,8 @@ class Native(unittest.TestCase):
             contents = output / "Contents"
             info = plistlib.loads((contents / "Info.plist").read_bytes())
             self.assertEqual(info["CFBundleIdentifier"], IDENTIFIER)
+            self.assertEqual(info["CFBundleDisplayName"], NAME)
+            self.assertEqual(info["CFBundleExecutable"], "VelaApp")
             self.assertEqual((contents / "Resources" / asset.name).read_text(), "Pico")
             exe = contents / "MacOS" / info["CFBundleExecutable"]
             self.assertEqual(subprocess.check_output([exe], cwd=folder, text=True), "Hello, Vela!\n")
