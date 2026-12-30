@@ -167,6 +167,9 @@ vc_osUnlink:
 .Kblobs:
     .skip 524288
 .Kblobs_end:
+    // Exclusive address of the highest initialized cell, or zero. The
+    // allocator reads this word only for a nonempty hosted table.
+    .skip 8
 .text
 vc_osCellGet:
     cmp x0, #64, lsl #12
@@ -205,6 +208,14 @@ vc_osCellStore:
     bl .Kstring
     ldp x9, x30, [sp], #16
     str x0, [x9]
+    // Publish only after copying, since .Kstring may itself collect.
+    // Lower writes and clears leave this upper bound intact.
+    add x9, x9, #8
+    adrp x0, .Kblobs_end
+    ldr x1, [x0, :lo12:.Kblobs_end]
+    cmp x9, x1
+    b.ls .Kcell_zero
+    str x9, [x0, :lo12:.Kblobs_end]
     b .Kcell_zero
 .Kclear_cell:
     str xzr, [x9]

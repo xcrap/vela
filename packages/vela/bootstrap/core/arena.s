@@ -631,6 +631,12 @@ vc_bytes:
     add x0, x0, :lo12:.Kblobs
     adrp x1, .Kblobs_end
     add x1, x1, :lo12:.Kblobs_end
+    // Bootstrap profiles define both labels at the same address and
+    // have no bound word. Hosted profiles keep it just past the table.
+    cmp x0, x1
+    b.eq .Apending
+    ldr x1, [x1]
+    cbz x1, .Apending
     bl .Ascan
 .Apending:
     cbz x26, .Amap_sweep

@@ -559,12 +559,53 @@ vc_main:
     b.ne .next_size
 """, capacity=8192)
 
+    def test_limit_cell_scan(self):
+        # Reject a traversal of the empty table or the unused suffix.
+        # Neither an out-of-range store nor a clear publishes a new root.
+        for limit in (0, 3):
+            runtime = kernel(4096)
+            watched = runtime.replace(".Ascan:\n", f""".Ascan:
+    adrp x7, .Kblobs
+    add x7, x7, :lo12:.Kblobs
+    cmp x0, x7
+    b.ne .scan_word
+    add x7, x7, #{8 * limit}
+    cmp x1, x7
+    b.hi vc_trap
+.scan_word:
+""")
+            with self.subTest(limit=limit), patch(__name__ + ".kernel", return_value=watched):
+                self.assertEqual(self.probe(f"""
+    mov x0, #345
+    bl vc_number
+    mov x1, x0
+    mov x0, #{limit - 1 if limit else 65536}
+    bl vc_osCellStore
+    mov x0, #65535
+    mov x1, #0
+    bl vc_osCellStore
+    {clear()}
+    bl .pressure
+    mov x0, #2
+    bl vc_osCellBlob
+    bl vc_print
+"""), b"345\n" if limit else b"\n")
+
     def test_cell_roots(self):
         self.assertEqual(self.probe(f"""
     mov x0, #9876
     bl vc_number
     mov x1, x0
     mov x0, #65535
+    bl vc_osCellStore
+    // A lower write and clear must not hide a high live root.
+    mov x0, #123
+    bl vc_number
+    mov x1, x0
+    mov x0, #0
+    bl vc_osCellStore
+    mov x1, #0
+    mov x0, #0
     bl vc_osCellStore
     {clear()}
     bl .pressure

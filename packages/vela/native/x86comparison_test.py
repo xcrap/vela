@@ -252,6 +252,49 @@ class Comparisons(unittest.TestCase):
     b.ne vc_trap
 """)
 
+    def test_indexed_reads_and_independent_load_entries(self):
+        for byte in (False, True):
+            add = "add x0, x0, x1" + ("" if byte else ", lsl #3")
+            load = "ldrb w0, [x0]" if byte else "ldr x0, [x0]"
+            store = "strb w3, [x0, #1]" if byte else "str x3, [x0, #8]"
+            pattern = bytes.fromhex("0f b6 1c 33" if byte else "48 8b 1c f3")
+            for jump in ("", "b .read", "adrp x4, .read\n    add x4, x4, :lo12:.read\n    br x4"):
+                # Jumping directly to the load reads the zero at the base.
+                # A normal entry reads the high-bit element at index one.
+                body = f"""
+    stp x29, x30, [sp, #-16]!
+    mov x0, #2
+    bl {"vc_bytes" if byte else "vc_array"}
+    mov x3, #{255 if byte else -1}
+    {store}
+    mov x1, #1
+    ldur x2, [x0, #-8]
+    cmp x1, x2
+    b.hs vc_trap
+    {jump}
+    {add}
+.read:
+    {load}
+    b.hs vc_trap
+    b.pl vc_trap
+    cmp x0, {"#0" if jump else "x3"}
+    b.ne vc_trap
+    cmp x1, #1
+    b.ne vc_trap
+    cmp x2, #2
+    b.ne vc_trap
+    ldp x29, x30, [sp], #16
+"""
+                image = self.execute(body)
+                separate = self.execute(body.replace(".read:", "nop\n.read:"))
+                self.assertEqual(image.count(pattern), separate.count(pattern) + 1)
+            # A unique exit status distinguishes the bounds edge from
+            # any trap in the later assertions.
+            checked = body.replace("b.hs vc_trap", "b.hs .outside", 1)
+            checked += "    ret\n.outside:\n    mov x0, #42\n    b .Kexit\n"
+            for index in ("2", "-1"):
+                self.execute(checked.replace("mov x1, #1", "mov x1, #" + index), status=42)
+
     def test_checked_little_word_calls(self):
         # The last eight bytes are unaligned. Check the indexed word,
         # live compare flags, offset, remaining length and link register.
