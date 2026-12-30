@@ -8,6 +8,8 @@ Linux x86-64 comparisons use the standalone Vela compiler by default. Select `VE
 
 ## Native Linux x86-64
 
+The [latest standalone report](results/v0.9-linux-pairs/README.md) compares two-register returns, integer maps and decimal formatting with the [earlier register allocation run](results/v0.9-linux-registers/README.md). Vela beat both rivals on 2 of 27 strict CPU workloads and had lower elapsed medians on 3 of 41 descriptive workloads. Both reports include all raw samples.
+
 The [0.9 development results](results/v0.9-linux-self-hosted/README.md) measure the standalone compiler on Linux x86-64. The programs passed the output checks. Vela did not meet the strict performance gate against Blood and Rust. The report includes all 27 CPU comparisons and 41 descriptive elapsed medians.
 
 The [0.8.0-rc.6 results](results/v0.8-linux-rc6/README.md) cover two native runs of all 13 kernels, six apps, three upstream CPU rows and 41 pinned workloads with the 45-module compiler. Each report includes raw samples and replay commands. Earlier reports cover [RC5](results/v0.8-linux-rc5/README.md), [RC4](results/v0.8-linux-rc4/README.md), [RC3](results/v0.8-linux-rc3/README.md), [RC2](results/v0.8-linux-rc2/README.md), [RC1](results/v0.8-linux-rc1/README.md), [39 modules](results/v0.8-linux-optimizer/README.md) and [38 modules](results/v0.8-linux-x86_64/README.md).
