@@ -1,4 +1,5 @@
 """Host settings shared by native benchmark builds."""
+import hashlib
 import os
 from pathlib import Path
 import platform
@@ -12,11 +13,42 @@ RUNTIME_FLAGS = ["-ffp-contract=off", "-fno-strict-aliasing", "-fPIE",
 LINK = ["-Wl,--gc-sections", "-lm"]
 
 
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def standalone():
+    driver = os.environ.get("VELA_DRIVER", "default")
+    if driver not in ("default", "self-hosted", "reference"):
+        raise ValueError("unknown VELA_DRIVER")
+    if driver == "reference" or not LINUX_X86:
+        return False
+    if (os.environ.get("VELA_STAGE", "0") != "0" or "VELA_LINKER" in os.environ
+            or os.environ.get("VELA_REFERENCE_ARM64") == "1"):
+        raise ValueError("standalone comparisons require the native host without reference overrides")
+    return True
+
+
+def compiler_info():
+    if not standalone():
+        return {"vela_driver": "reference"}
+    folder = ROOT / ".build/x86_64"
+    tools = ("vela-core", "vela-core-link", "vela-optimize", "vela-bundle", "vela-manifest")
+    return {"vela_driver": "self-hosted",
+            "vela_tools_sha256": {name: hashlib.sha256((folder / name).read_bytes()).hexdigest()
+                                  for name in tools}}
+
+
+def standalone_object(source, obj, exports=()):
+    # Invoke the standalone path directly. Never retry a failed build with
+    # the reference driver. The accompanying listing is used for provenance.
+    subprocess.run(["sh", ROOT / "packages/vela/bootstrap/core/hosted.sh", "native-object",
+                    source, obj, *exports], cwd=ROOT, check=True)
+    return [obj, "-Xlinker", "-T", "-Xlinker", str(obj) + ".ld"]
+
+
 def reference_env():
-    # The comparison drivers link C-callable Vela libraries. The standalone
-    # dialect is input to Vela's linker and has a different calling convention.
     if os.environ.get("VELA_DRIVER") == "self-hosted":
-        raise ValueError("the native comparison harness requires the reference compiler ABI")
+        raise ValueError("standalone comparisons require Linux x86-64")
     return dict(os.environ, VELA_DRIVER="reference")
 
 

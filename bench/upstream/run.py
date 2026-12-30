@@ -20,7 +20,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parent))
 from run import BLOOD_FLAGS, LANGS, MARGIN, ROOT, ROUNDS, RUST_FLAGS, compare, run, stats
 from extra import C_FLAGS, PHP_FLAGS
-from native_host import CPU, LINK, RUNTIME_FLAGS, LINUX_X86, cpu_name, runtime_object
+from native_host import (CPU, LINK, RUNTIME_FLAGS, LINUX_X86, cpu_name,
+                         runtime_object, standalone, standalone_object, compiler_info)
 
 REV = "41b020de0f8213cccfbd1d538d937ca0eb4b9c1a"
 ROWS = ("vec_sum_i64", "u64_to_str", "vec_index_write")
@@ -34,15 +35,22 @@ PHP = ["php", *PHP_FLAGS, "-d", "memory_limit=512M"]
 
 def build(tmp, native_only=False):
     shutil.copytree(HERE / "blood", tmp / "blood")
-    run("./vela", "asm", HERE / "kernels.vel", "-o", tmp / "vela.s")
+    if standalone():
+        exports = ["vela_vec_sum_i64:w", "vela_u64_to_str:w", "vela_vec_index_write:u"]
+        inputs = standalone_object(HERE / "kernels.vel", tmp / "vela.o", exports)
+    else:
+        run("./vela", "asm", HERE / "kernels.vel", "-o", tmp / "vela.s")
+        inputs = [tmp / "vela.s"]
     run("rustc", *RUST_FLAGS, HERE / "kernels.rs", "-o", tmp / "librust.a")
     run("blood", "build", "bvr", *BLOOD_FLAGS, "-o", tmp / "libblood.a", "--emit-header",
         tmp / "blood.h", cwd=tmp / "blood", BLOOD_CPU="native")
-    host = [runtime_object(tmp, library=True), *LINK, "-ldl", "-pthread"] if LINUX_X86 else []
+    host = [*LINK, "-ldl", "-pthread"] if LINUX_X86 else []
+    if LINUX_X86 and not standalone():
+        host.insert(0, runtime_object(tmp, library=True))
     flags = [*CPU, "-std=c11"] if LINUX_X86 else C_FLAGS
     run("cc" if LINUX_X86 else "clang", *flags, "-I", tmp, HERE / "driver.c", HERE / "kernels.c",
-        tmp / "vela.s", tmp / "librust.a", tmp / "libblood.a", *host, "-o", tmp / "native")
-    env = {}
+        *inputs, tmp / "librust.a", tmp / "libblood.a", *host, "-o", tmp / "native")
+    env = compiler_info()
     if not native_only:
         php = json.loads(run(*PHP, "-r", 'echo json_encode([PHP_VERSION, PHP_INT_SIZE, '
                              'opcache_get_status(false)["jit"]["on"]]);', capture=True))
@@ -54,7 +62,7 @@ def build(tmp, native_only=False):
     if LINUX_X86:
         files.append("../native_host.py")
         env.update(cc=run("cc", "--version", capture=True).splitlines()[0], cc_flags=flags,
-                   runtime_flags=[*RUNTIME_FLAGS, "-DVX_NO_MAIN"],
+                   runtime_flags=[] if standalone() else [*RUNTIME_FLAGS, "-DVX_NO_MAIN"],
                    binary_sha256=hashlib.sha256((tmp / "native").read_bytes()).hexdigest())
     else:
         env.update(clang_flags=flags)

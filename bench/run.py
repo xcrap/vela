@@ -17,9 +17,11 @@ import sys
 import tempfile
 
 if __package__:
-    from .native_host import CPU, LINUX_X86, LINK, RUNTIME_FLAGS, cpu_name, reference_env, runtime_object
+    from .native_host import (CPU, LINUX_X86, LINK, RUNTIME_FLAGS, cpu_name, reference_env,
+                              runtime_object, standalone, standalone_object, compiler_info)
 else:
-    from native_host import CPU, LINUX_X86, LINK, RUNTIME_FLAGS, cpu_name, reference_env, runtime_object
+    from native_host import (CPU, LINUX_X86, LINK, RUNTIME_FLAGS, cpu_name, reference_env,
+                             runtime_object, standalone, standalone_object, compiler_info)
 
 BENCH = Path(__file__).resolve().parent
 ROOT = BENCH.parent
@@ -36,7 +38,7 @@ BLOOD_FLAGS = ["--release", "--opt", "3", "--emit", "staticlib"]
 
 
 def run(*args, cwd=ROOT, capture=False, **variables):
-    env = reference_env() if args[0] == "./vela" else os.environ
+    env = reference_env() if args[0] == "./vela" and not standalone() else os.environ
     result = subprocess.run(args, cwd=cwd, env={**env, **variables}, check=True,
                             stdout=subprocess.PIPE if capture else None, text=True)
     return result.stdout.strip() if capture else None
@@ -48,13 +50,20 @@ def build(tmp):
     package.mkdir()
     for path in (BENCH / "blood").glob("*.blood"):
         shutil.copy2(path, package)
-    run("./vela", "asm", "bench/kernels.vel", "-o", tmp / "vela.s")
+    if standalone():
+        exports = ["vela_" + name + ":uu" for name in KERNELS]
+        inputs = standalone_object(BENCH / "kernels.vel", tmp / "vela.o", exports)
+    else:
+        run("./vela", "asm", "bench/kernels.vel", "-o", tmp / "vela.s")
+        inputs = [tmp / "vela.s"]
     run("rustc", *RUST_FLAGS, "bench/kernels.rs", "-o", tmp / "librust.a")
     run("blood", "build", "races", *BLOOD_FLAGS, "-o", tmp / "libblood.a",
         "--emit-header", tmp / "blood.h", cwd=package, BLOOD_CPU="native")
-    host = [runtime_object(tmp, library=True), *LINK, "-ldl", "-pthread"] if LINUX_X86 else []
+    host = [*LINK, "-ldl", "-pthread"] if LINUX_X86 else []
+    if LINUX_X86 and not standalone():
+        host.insert(0, runtime_object(tmp, library=True))
     run("cc" if LINUX_X86 else "clang", *CPU, "-std=c11", "-I", tmp, "bench/driver.c",
-        tmp / "vela.s", tmp / "librust.a", tmp / "libblood.a", *host, "-o", tmp / "race")
+        *inputs, tmp / "librust.a", tmp / "libblood.a", *host, "-o", tmp / "race")
 
 
 def environment(tmp):
@@ -62,11 +71,11 @@ def environment(tmp):
     sources = [BENCH / name for name in (
         "driver.c", "run.py", "kernels.vel", "rates.vel", "kernels.rs", "rates.rs"
     )] + sorted((BENCH / "blood").glob("*.blood"))
-    host = {}
+    host = compiler_info()
     if LINUX_X86:
         sources.append(BENCH / "native_host.py")
         host.update(cc=run("cc", "--version", capture=True).splitlines()[0],
-                    cc_flags=CPU, runtime_flags=[*RUNTIME_FLAGS, "-DVX_NO_MAIN"],
+                    cc_flags=CPU, runtime_flags=[] if standalone() else [*RUNTIME_FLAGS, "-DVX_NO_MAIN"],
                     binary_sha256=hashlib.sha256((tmp / "race").read_bytes()).hexdigest())
     return {
         **host,

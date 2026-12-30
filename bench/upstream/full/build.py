@@ -18,7 +18,8 @@ else:
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.path.insert(0, str(ROOT / "bench"))
-from native_host import CPU, LINUX_X86, LINK, RUNTIME_FLAGS, cpu_name, reference_env, runtime_object
+from native_host import (CPU, LINUX_X86, LINK, RUNTIME_FLAGS, cpu_name, reference_env,
+                         runtime_object, standalone, standalone_object, compiler_info)
 sys.path.pop(0)
 
 MANIFEST = HERE / "rust/Cargo.toml"
@@ -88,8 +89,12 @@ def build_vela(folder):
     b3, b3label = blake3_build.prepare(crate, folder)
     includes = ["-I", ROOT / "packages/vela/src", "-I", b3]
     assembly = folder / "program.s"
-    subprocess.run([ROOT / "vela", "asm", HERE / "vela/main.vel", "-o", assembly],
-                   check=True, env=reference_env())
+    if standalone():
+        inputs = standalone_object(HERE / "vela/main.vel", folder / "program.o")
+    else:
+        subprocess.run([ROOT / "vela", "asm", HERE / "vela/main.vel", "-o", assembly],
+                       check=True, env=reference_env())
+        inputs = [assembly]
     lib = blake3_sources(b3)
     native = HERE / "native"
     objects = []
@@ -97,14 +102,15 @@ def build_vela(folder):
     zinclude, link, zlabel = prepare_zstd(metadata, folder, system, CPU)
     if LINUX_X86:
         cc, cxx = "cc", "c++"
-        objects.append(runtime_object(folder))
+        if not standalone():
+            objects.append(runtime_object(folder))
         if "-lzstd" in link:
             zlabel = "system libzstd " + read("pkg-config", "--modversion", "libzstd")
             link = ["-lzstd"]
         else:
             includes.extend(["-I", zinclude])
         link.extend(["-lcrypto", *LINK])
-        info = {"runtime_flags": RUNTIME_FLAGS, "cc_flags": CPU,
+        info = {**compiler_info(), "runtime_flags": [] if standalone() else RUNTIME_FLAGS, "cc_flags": CPU,
                 "cc": read(cc, "--version").splitlines()[0],
                 "cxx": read(cxx, "--version").splitlines()[0],
                 "sha256_provider": "OpenSSL " + read("pkg-config", "--modversion", "libcrypto")}
@@ -118,7 +124,7 @@ def build_vela(folder):
         objects.append(obj)
     decimal_flags, formatter = decimal_backend()
     subprocess.run([cxx, *CPU, "-std=c++20", *decimal_flags, *includes, *sorted(native.glob("*.cpp")),
-                    assembly, *objects, *link, "-o", folder / "vx"], check=True)
+                    *inputs, *objects, *link, "-o", folder / "vx"], check=True)
     return {"assembly_sha256": sha(assembly), "formatter": formatter, "blake3_c": crate["version"],
             "blake3_provider": b3label,
             "zstd": zlabel, **info}

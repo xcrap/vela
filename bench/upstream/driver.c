@@ -58,8 +58,12 @@ int main(int argc, char **argv) {
     if (bytes <= 0 || bytes % sizeof(u64)) return 1;
     rewind(fp);
     size_t count = bytes / sizeof(u64);
-    u64 *words = malloc(bytes);
-    if (!words || fread(words, sizeof(u64), count, fp) != count) return 1;
+    // Leave room for the standalone vector length before a borrowed slice.
+    // Keep every worker on the same aligned input and set the header off-clock.
+    u64 *storage = calloc(count + 2, sizeof(u64));
+    if (!storage) return 1;
+    u64 *words = storage + 2;
+    if (fread(words, sizeof(u64), count, fp) != count) return 1;
     fclose(fp);
 
     char name[32];
@@ -72,6 +76,9 @@ int main(int argc, char **argv) {
         for (size_t i = 0; i < sizeof rows / sizeof *rows; ++i)
             if (!strcmp(rows[i].name, name)) fn = rows[i].f[lang];
         if (!fn) return 1;
+        u64 *length = words + offset - 1;
+        u64 saved = *length;
+        if (lang == 0) *length = n;
         // A zero batch is a single untimed check.
         u64 wall = batch ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : 0;
         u64 cpu = batch ? clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) : 0;
@@ -90,9 +97,10 @@ int main(int argc, char **argv) {
             cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - cpu;
             wall = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - wall;
         }
+        if (lang == 0) *length = saved;
         printf("%" PRIu64 " %" PRIu64 "\n", cpu, wall);
         fflush(stdout);
     }
-    free(words);
+    free(storage);
     return ferror(stdin) || !feof(stdin);
 }

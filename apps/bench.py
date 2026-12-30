@@ -43,7 +43,7 @@ sys.path.insert(0, str(app_dir("expenses")))
 sys.path.insert(0, str(ROOT / "bench"))
 import workload as expenses  # noqa: E402
 from run import MARGIN, compare, stats  # noqa: E402
-from native_host import LINUX_X86, cpu_name  # noqa: E402
+from native_host import LINUX_X86, cpu_name, standalone, compiler_info  # noqa: E402
 
 NAMES = ("textstat", "ledger", "manifest", "balance", "tokens", "expenses")
 CARGO_APPS = ("manifest", "tokens", "expenses")
@@ -88,7 +88,14 @@ def environment(langs=LANGS):
             "c_libraries": {name: str((BREW / name).resolve()) for name in ("json-c", "simdutf")},
             "c_flags": C_FLAGS,
         }
-    if LINUX_X86:
+    if standalone():
+        subprocess.run(["sh", ROOT / "packages/vela/bootstrap/core/build.sh", "--x86-64", "refresh"],
+                       check=True)
+        extra.update(**compiler_info(), cc=version("cc", "--version"),
+                     sqlite_adapter_flags=["-O3", "-march=native", "-ffunction-sections", "-fdata-sections"])
+        sources.extend(ROOT / "tools/linux" / name
+                       for name in ("native.py", "adapters.c", "bridge.py", "bridge.s"))
+    elif LINUX_X86:
         extra.update(cc=version("cc", "--version"),
                      vela_cc_flags=["-O3", "-march=native", "-ffp-contract=off", "-fno-strict-aliasing"])
         sources.extend([ROOT / "packages/vela/src/x86.rs",
@@ -114,7 +121,10 @@ def build(name, language, work, *, check=False):
     cwd = ROOT
     env = os.environ.copy()
     if language == "vela":
-        env.setdefault("VELA_DRIVER", "reference")
+        if standalone():
+            env["VELA_DRIVER"] = "self-hosted"
+        else:
+            env.setdefault("VELA_DRIVER", "reference")
         cmd = ["./vela", "build", src / "main.vel", "-o", exe]
     elif language == "blood":
         # Blood writes package-local metadata. Isolate that store in the temporary tree.
