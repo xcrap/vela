@@ -2,7 +2,7 @@
 use super::*;
 
 pub fn bundled(name: &str) -> bool {
-    matches!(name, "net" | "http" | "sqlite" | "json" | "ui" | "scan" | "hex" | "linuxsys")
+    matches!(name, "net" | "http" | "sqlite" | "json" | "ui" | "builder" | "scan" | "hex" | "linuxsys")
 }
 
 impl Project {
@@ -28,7 +28,7 @@ impl Project {
 
     // Names that an import could mean: siblings, packages and built-ins.
     pub fn importable(&self) -> Vec<String> {
-        let mut names: Vec<String> = ["net", "http", "sqlite", "json", "ui", "scan", "hex"].map(String::from).into();
+        let mut names: Vec<String> = ["net", "http", "sqlite", "json", "ui", "builder", "scan", "hex"].map(String::from).into();
         let Some(root) = self.modules.first().and_then(|m| m.file.as_deref()?.parent()) else { return names };
         let entry = self.modules[0].file.as_deref();
         for item in std::fs::read_dir(root).into_iter().flatten().flatten() {

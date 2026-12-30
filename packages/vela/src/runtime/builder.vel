@@ -1,0 +1,33 @@
+import scan
+
+// Public: append, appendU64, appendI64, finish
+
+// Append the UTF-8 bytes of a string.
+fn append(mut out: byteVector, value: string) {
+    push(mut out, value)
+}
+
+// Write decimal digits directly into the vector.
+fn appendU64(mut out: byteVector, value: u64) {
+    // At most 20 digits. Emit the prefix first, with one division per step.
+    prefix = value / 10
+    if prefix != 0 { appendU64(mut out, prefix) }
+    push(mut out, '0' + (value - prefix * 10))
+}
+
+// Write signed decimal, including the minimum i64.
+fn appendI64(mut out: byteVector, value: i64) {
+    magnitude = u64(value)
+    if value < 0 {
+        push(mut out, '-')
+        magnitude = 0 - magnitude
+    }
+    appendU64(mut out, magnitude)
+}
+
+// Copy and validate NUL-free UTF-8. The vector remains available for reuse.
+fn finish(out: byteVector) -> Result {
+    data = heap(out.len)
+    for i in 0..out.len { data[i] = out[i] }
+    return scan.asText(data)
+}

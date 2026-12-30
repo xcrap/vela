@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[3]
 FOLDERS = ("examples", "apps", "packages/vela/bootstrap")
 # These packages resolve anywhere. A program with other imports needs its
 # siblings, so those stay with the project cases.
-BUNDLED = {"net", "scan", "json", "hex", "sqlite", "ui"}
+BUNDLED = {"net", "builder", "scan", "json", "hex", "sqlite", "ui"}
 TOKEN = re.compile(r"""(?P<skip>//[^\r\n]*|\s+)|(?P<text>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"""
                    r"""|(?P<number>[0-9][\w.]*\w|[0-9])|(?P<type>\b(?:u64|i64|f64|bool|string|Blob|dict|Result|vector"""
                    r"""|byteVector|stringVector|u8)\b)|(?P<word>\w+)|(?P<symbol>->|\.\.|[=!<>]=|<<|>>|&&|\|\||\S)""")
