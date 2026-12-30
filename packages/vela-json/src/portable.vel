@@ -70,35 +70,46 @@ fn portableQuote(s: string) -> string {
     return textResult.value
 }
 
-// Validate and measure in one pass. Each escape shortens the original
-// token, leaving ~0 available as a failure marker even for the empty string.
-fn portableSize(s: string) -> u64 {
-    if s.len < 2 { return ~0 }
-    size = 0
-    i = 1
-    while i < s.len - 1 {
+// The event tape needs both the end of the token and its decoded UTF-8
+// length. Return them together without making a temporary string.
+struct Quoted {
+    end: u64
+    size: u64
+}
+
+fn portableQuoted(s: string, start: u64) -> Quoted {
+    if start >= s.len || s[start] != '"' { return Quoted(0, 0) }
+    i = start + 1
+    removed = 0
+    while i < s.len {
         c = s[i]
-        if c < 32 || c == '"' { return ~0 }
-        if c == '\\' {
-            end = escapedEnd(s, i + 1)
-            if end == 0 || end >= s.len { return ~0 }
-            if end == i + 12 {
-                size = size + 4
-            } else if end == i + 6 {
-                cp = unit(s, i + 2)
-                if cp >= 2048 { size = size + 3 }
-                else if cp >= 128 { size = size + 2 }
-                else { size = size + 1 }
-            } else {
-                size = size + 1
-            }
-            i = end
-        } else {
-            size = size + 1
+        if c == '"' { return Quoted(i + 1, i - start - 1 - removed) }
+        if c < 32 { return Quoted(0, 0) }
+        if c != '\\' {
             i = i + 1
+            continue
         }
+        end = escapedEnd(s, i + 1)
+        if end == 0 { return Quoted(0, 0) }
+        if end == i + 12 {
+            removed = removed + 8
+        } else if end == i + 6 {
+            cp = unit(s, i + 2)
+            if cp >= 2048 { removed = removed + 3 }
+            else if cp >= 128 { removed = removed + 4 }
+            else { removed = removed + 5 }
+        } else {
+            removed = removed + 1
+        }
+        i = end
     }
-    return size
+    return Quoted(0, 0)
+}
+
+fn portableSize(s: string) -> u64 {
+    token = portableQuoted(s, 0)
+    if token.end == 0 || token.end != s.len { return ~0 }
+    return token.size
 }
 
 fn portableScalar(mut out: u8[], i: u64, cp: u64) -> u64 {
@@ -189,19 +200,23 @@ fn portableObject(doc: string, start: u64, depth: u64, complete: bool, projected
 // header before visiting children so consumers see pre-order events.
 fn portableEvent(doc: string, start: u64, depth: u64, mut tape: u64[], mut cursor: u64[]) -> u64 {
     head = cursor[0]
-    if start >= doc.len || tape.len - head < 2 { return 0 }
+    if depth > 128 || start >= doc.len || tape.len - head < 2 { return 0 }
     tag = doc[start]
     if tag != '{' && tag != '[' {
-        end = portableScan(doc, start, depth)
-        if end == 0 { return 0 }
+        end = 0
         size = 0
         if tag == '"' {
-            token = slice(doc, start, end)
-            size = portableSize(token.value)
-        } else if tag != 't' && tag != 'f' && tag != 'n' {
-            tag = '0'
-            size = end - start
+            token = portableQuoted(doc, start)
+            end = token.end
+            size = token.size
+        } else {
+            end = portableScan(doc, start, depth)
+            if tag != 't' && tag != 'f' && tag != 'n' {
+                tag = '0'
+                size = end - start
+            }
         }
+        if end == 0 { return 0 }
         tape[head] = (size << 8) | tag
         tape[head + 1] = start
         cursor[0] = head + 2
@@ -217,14 +232,14 @@ fn portableEvent(doc: string, start: u64, depth: u64, mut tape: u64[], mut curso
     if i < doc.len && doc[i] == close { return i + 1 }
     while i < doc.len {
         if tag == '{' {
-            key = stringEnd(doc, i)
             index = cursor[0]
-            if key == 0 || tape.len - index < 2 { return 0 }
-            token = slice(doc, i, key)
-            tape[index] = (portableSize(token.value) << 8) | 'k'
+            if tape.len - index < 2 { return 0 }
+            key = portableQuoted(doc, i)
+            if key.end == 0 { return 0 }
+            tape[index] = (key.size << 8) | 'k'
             tape[index + 1] = i
             cursor[0] = index + 2
-            i = skip(doc, key)
+            i = skip(doc, key.end)
             if i >= doc.len || doc[i] != ':' { return 0 }
             i = skip(doc, i + 1)
         }
@@ -258,21 +273,95 @@ fn portableColumns(mut fields: dict) {
     }
 }
 
-// Three containers include the document, array and current record.
-// Validate the record at its actual depth before publishing offsets.
-fn portableRecords(doc: string, start: u64, mut fields: dict, mut out: u64[], mut cursor: u64[]) -> u64 {
+// A cache entry describes a fully checked quoted key and its colon in the
+// immutable document. Compare every byte, including escapes and whitespace.
+// Punctuation before the key and whitespace after the colon are parsed anew.
+fn portablePrefix(data: Blob, start: u64, previous: u64, n: u64) -> bool {
+    if n == 0 || start > data.len || previous > data.len { return false }
+    if n > data.len - start || n > data.len - previous { return false }
+    if n >= 8 {
+        // The last word may overlap the preceding one. Both reads stay
+        // inside their validated spans even for unaligned field names.
+        i = 0
+        while i < n - 8 {
+            if scan.little64(data, start + i) != scan.little64(data, previous + i) { return false }
+            i = i + 8
+        }
+        return scan.little64(data, start + n - 8) == scan.little64(data, previous + n - 8)
+    }
+    for i in 0..n {
+        if data[start + i] != data[previous + i] { return false }
+    }
+    return true
+}
+
+// Field values are temporary one-based column numbers. A new spelling
+// needs one lookup, including ignored keys. A repeated spelling needs none.
+fn portableRecord(doc: string, data: Blob, start: u64, fields: dict, mut layout: u64[], mut row: u64[]) -> u64 {
+    i = skip(doc, start + 1)
+    if i < doc.len && doc[i] == '}' { return i + 1 }
+    slot = 0
+    while i < doc.len {
+        column = 0
+        if slot + 2 < layout.len && portablePrefix(data, i, layout[slot], layout[slot + 1]) {
+            column = layout[slot + 2]
+            i = i + layout[slot + 1]
+        } else {
+            key = portableQuoted(doc, i)
+            if key.end == 0 { return 0 }
+            colon = skip(doc, key.end)
+            if colon >= doc.len || doc[colon] != ':' { return 0 }
+            // Every escape shortens the decoded key.
+            if key.size == key.end - i - 2 {
+                plain = slice(doc, i + 1, key.end - 1)
+                column = fields[plain.value]
+            } else {
+                token = slice(doc, i, key.end)
+                decoded = portableUnquote(token.value)
+                if !decoded.ok { return 0 }
+                column = fields[decoded.value]
+            }
+            if slot + 2 < layout.len {
+                layout[slot] = i
+                layout[slot + 1] = colon + 1 - i
+                layout[slot + 2] = column
+            }
+            i = colon + 1
+        }
+        i = skip(doc, i)
+        if column != 0 { row[column - 1] = i }
+        // The document, array and current record already use three levels.
+        stop = portableScan(doc, i, 3)
+        if stop == 0 { return 0 }
+        i = skip(doc, stop)
+        if i >= doc.len { return 0 }
+        if doc[i] == '}' { return i + 1 }
+        if doc[i] != ',' { return 0 }
+        i = skip(doc, i + 1)
+        slot = slot + 3
+    }
+    return 0
+}
+
+fn portableRecords(doc: string, start: u64, fields: dict, mut out: u64[], mut cursor: u64[]) -> u64 {
     if start >= doc.len || doc[start] != '[' { return 0 }
     i = skip(doc, start + 1)
     if i < doc.len && doc[i] == ']' { return i + 1 }
+    if fields.len > out.len { return 0 }
+    data = scan.asBytes(doc)
+    if !data.ok { return 0 }
+    layout = array(32 * 3)
+    row = array(fields.len)
     while i < doc.len {
-        if doc[i] != '{' || fields.len > out.len - cursor[0] { return 0 }
-        end = portableObject(doc, i, 2, false, true, mut fields)
+        base = cursor[0]
+        if doc[i] != '{' || row.len > out.len - base { return 0 }
+        end = portableRecord(doc, data.value, i, fields, mut layout, mut row)
         if end == 0 { return 0 }
-        for j in 0..fields.len {
-            out[cursor[0]] = valueAt(fields, j)
-            cursor[0] = cursor[0] + 1
+        for j in 0..row.len {
+            out[base + j] = row[j]
+            row[j] = 0
         }
-        portableColumns(mut fields)
+        cursor[0] = base + row.len
         i = skip(doc, end)
         if i >= doc.len { return 0 }
         if doc[i] == ']' { return i + 1 }
@@ -284,7 +373,7 @@ fn portableRecords(doc: string, start: u64, mut fields: dict, mut out: u64[], mu
 
 // The last matching key wins, but every superseded value must be valid
 // JSON. Release any preceding rows before reusing the output buffer.
-fn portableTable(doc: string, key: string, mut fields: dict, mut out: u64[], mut cursor: u64[]) -> u64 {
+fn portableTable(doc: string, key: string, fields: dict, mut out: u64[], mut cursor: u64[]) -> u64 {
     pos = skip(doc, 0)
     if pos >= doc.len || doc[pos] != '{' { return 0 }
     i = skip(doc, pos + 1)
@@ -301,7 +390,7 @@ fn portableTable(doc: string, key: string, mut fields: dict, mut out: u64[], mut
             for j in 0..cursor[0] { out[j] = 0 }
             cursor[0] = 0
             result = 0
-            end = portableRecords(doc, i, mut fields, mut out, mut cursor)
+            end = portableRecords(doc, i, fields, mut out, mut cursor)
             if end != 0 { result = 1 + cursor[0] / fields.len }
         }
         if end == 0 { end = portableScan(doc, i, 1) }
@@ -323,13 +412,16 @@ fn portableCounters(doc: string, width: u64, count: u64, used: u64, mut out: u64
     while row < used {
         for j in row..row + count {
             i = out[j]
-            if i == 0 || !digit(doc[i]) { return false }
+            if i == 0 { return false }
+            d = doc[i] - '0'
+            if d > 9 { return false }
             value = 0
-            while digit(doc[i]) {
-                d = doc[i] - '0'
-                if value > (~0 - d) / 10 { return false }
+            while d <= 9 {
+                if value > 1_844_674_407_370_955_161 ||
+                   (value == 1_844_674_407_370_955_161 && d > 5) { return false }
                 value = value * 10 + d
                 i = i + 1
+                d = doc[i] - '0'
             }
             if doc[i] == '.' || doc[i] == 'e' || doc[i] == 'E' { return false }
             out[j] = value
@@ -340,10 +432,17 @@ fn portableCounters(doc: string, width: u64, count: u64, used: u64, mut out: u64
 }
 
 fn portableNumericRows(doc: string, key: string, count: u64, mut fields: dict, mut out: u64[]) -> u64 {
-    portableColumns(mut fields)
-    if fields.len == 0 || count > fields.len { return 0 }
+    if fields.len == 0 || count > fields.len {
+        portableColumns(mut fields)
+        return 0
+    }
+    for i in 0..fields.len {
+        name = keyAt(fields, i)
+        fields[name] = i + 1
+    }
     cursor = array(1)
-    result = portableTable(doc, key, mut fields, mut out, mut cursor)
+    result = portableTable(doc, key, fields, mut out, mut cursor)
+    portableColumns(mut fields)
     if result == 0 || (count != 0 && !portableCounters(doc, fields.len, count, cursor[0], mut out)) {
         for i in 0..cursor[0] { out[i] = 0 }
         return 0

@@ -52,6 +52,8 @@ fn main() {
 
 `rows` validates the complete top-level object. The last matching key must hold an array of objects. Select at least one field. The output contains one source byte offset per field in dictionary insertion order, row by row. A missing field has offset zero. The dictionary retains its keys and resets values to zero. A successful call returns the number of rows **plus one**, including one for an empty array. A malformed document, wrong shape or insufficient output space returns zero. This API lets [Tokens](https://github.com/xcrap/vela-tokens/blob/main/main.vel) avoid reparsing the whole entries array.
 
+The [portable Vela implementation](src/portable.vel) keeps a per-call cache for the first 32 keys of a record. It reuses the column number only when the quoted key, intervening whitespace and colon match byte for byte. It checks every value and reparses changed keys, later columns and escaped spellings as needed. Event generation computes the decoded length while scanning each string.
+
 The [row scanner](src/layout.h) compares the opening brace or preceding separator, whitespace, key and colon together against a previously checked spelling at the same column. A different layout goes through ordinary syntax checks. The scanner can find the end of one to seven decimal digits in a single bounded eight-byte read. It uses this path only for a nonzero first digit followed by digits and a comma or closing brace. Leading zeroes, fractions, exponents, short tails and other spellings go through the ordinary JSON validator.
 
 ## Read unsigned counters

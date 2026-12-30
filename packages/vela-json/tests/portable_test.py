@@ -1,0 +1,88 @@
+"""Portable event descriptors and projected row caches on synthetic documents."""
+import json
+import os
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from native_case import NativeCase, VELA
+
+
+class Portable(NativeCase):
+    def test_string_event_lengths(self):
+        exe = self.build("""
+import json
+fn main() {
+    doc = arg(1)
+    tape = array(doc.len + 1)
+    count = json.events(doc, mut tape)
+    print(count)
+    for i in 0..count * 2 { print(tape[i]) }
+}
+""")
+        if sys.platform == "linux" and os.environ.get("VELA_DRIVER") == "self-hosted":
+            # Event descriptors must not materialize a substring for every key and value.
+            listing = self.base / "events.s"
+            self.run_cmd(VELA, "asm", self.base / "example.vel", "-o", listing)
+            self.assertEqual(listing.read_text().count("bl vc_slice_result"), 0)
+        texts = ["", '"\\\n\t\r\b\f/', "a\x01", "¢", "π", "€", "🌊", "a🌊é\tb"]
+        for ascii_only in (True, False):
+            raw = b"{"
+            expected = [1 + 2 * len(texts), (len(texts) << 8) | ord("{"), 0]
+            for i, key in enumerate(texts):
+                if i:
+                    raw += b", "
+                for tag, text in (("k", key), ('"', texts[-1 - i])):
+                    if tag == '"':
+                        raw += b": "
+                    expected.extend([(len(text.encode()) << 8) | ord(tag), len(raw)])
+                    raw += json.dumps(text, ensure_ascii=ascii_only).encode()
+            doc = (raw + b"}").decode()
+            self.assertEqual(list(map(int, self.run_cmd(exe, doc).stdout.split())), expected)
+        for bad in (r'"\u0000"', r'"\uD800"', r'"\uDC00"', r'"\uD800\u0000"', r'{"a\u010":0}'):
+            self.assertEqual(self.run_cmd(exe, bad).stdout, "0\n")
+
+    def test_column_bytes_and_reset(self):
+        exe = self.build("""
+import json
+fn main() {
+    columns = dict()
+    columns[arg(2)] = 77
+    columns["n"] = 88
+    data = array(8)
+    print(json.numericRows(arg(1), "data", 1, mut columns, mut data))
+    for value in data { print(value) }
+    print(valueAt(columns, 0))
+    print(valueAt(columns, 1))
+}
+""")
+
+        def check(key, rows, expected):
+            doc = '{"data":[' + rows + ']}'
+            got = list(map(int, self.run_cmd(exe, doc, key).stdout.split()))
+            self.assertEqual(got, [*expected, *([0] * (11 - len(expected)))], doc)
+
+        for length in (1, 4, 5, 6, 12, 13, 14, 15, 16, 17, 29, 61):
+            key = "a" * length
+            prefix = '"' + key + '":'
+            first = "{" + prefix + "7}"
+            # Each key prefix includes both quotes and the colon. Exercise
+            # changes in the first, middle and overlapping final words.
+            for pos in {0, length // 2, length - 1}:
+                other = key[:pos] + "b" + key[pos + 1:]
+                changed = '{"' + other + '":8,' + prefix + "9}"
+                check(key, first + "," + changed + "," + first, [4, 7, 0, 9, 0, 7])
+                check(key, first + ',{"' + other + '":8}', [0])
+            check(key, first + ',{' + prefix + '   8}', [3, 7, 0, 8])
+            for bad in (prefix[:-1] + " 8", prefix + "01", prefix + '0,"ignored":[1,]'):
+                check(key, first + ',{' + bad + '}', [0])
+        escaped = r'{"\u0061":1},{"\u0061":2},{"a":0,"\u0061":3}'
+        check("a", escaped, [4, 1, 0, 2, 0, 3])
+        check("a", escaped + r',{"\u0062":4}', [0])
+        check("a", escaped + r',{"\uD800":4}', [0])
+        check("a", escaped + r',{"\u0061":18446744073709551616}', [0])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

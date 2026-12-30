@@ -19,7 +19,8 @@ fn digit(c: u64) -> bool {
 
 fn digits(s: string, start: u64) -> u64 {
     i = start
-    while i < s.len && digit(s[i]) { i = i + 1 }
+    // Unsigned subtraction sends bytes below '0' above nine as well.
+    while i < s.len && s[i] - '0' <= 9 { i = i + 1 }
     if i == start { return 0 }
     return i
 }
