@@ -13,7 +13,7 @@ The workloads, inputs, oracles, schedules, statistics and thresholds are importe
 
 ## Before you start
 
-You need a native Apple Silicon Mac with Xcode, Rust with Cargo, [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24), LLD and the pinned submodules. Fill the locked Cargo cache once, as the [benchmark guide](../README.md) describes. Unset `VELA_DRIVER` or set it to `self-hosted`. The runners refuse other values, `VELA_STAGE`, `VELA_LINKER` and Rosetta.
+The benchmark runners need a native Apple Silicon Mac with Xcode, Python 3.9 or later, Rust with Cargo, [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24), LLD and the pinned submodules. Fill the locked Cargo cache once, as the [benchmark guide](../README.md) describes. Unset `VELA_DRIVER` or set it to `self-hosted`. The runners refuse other values, `VELA_STAGE`, `VELA_LINKER` and Rosetta.
 
 ## Check the answers
 
@@ -69,7 +69,7 @@ Rust tools are shadowed during the Vela build, and an attempt to run one fails i
 
 ## Vector UTF-8 validation
 
-[utf8.s](../../tools/darwin/utf8.s) validates ranges of 19 bytes or more for `readFile`, `scan.asText`, `scan.utf8` and `arg` in programs built on macOS. It gives the same answers as the scalar loops, which still handle shorter ranges. [assembly.py](../../tools/darwin/assembly.py) adds it and stops the build if the shared runtime code it replaces has changed. The bootstrap tools do not use it. A source package without `utf8.s` keeps the scalar loops.
+[utf8.s](../../tools/darwin/utf8.s) validates ranges of 19 bytes or more for `readFile`, `scan.asText`, `scan.utf8` and `arg` in programs built on macOS. It gives the same answers as the scalar loops, which still handle shorter ranges. The [Vela runtime builder](../../tools/darwin/assembly.vel) adds it and stops the build if the shared runtime code it replaces has changed. The bootstrap tools do not use it. A source package without `utf8.s` keeps the scalar loops.
 
 ## Known gaps
 

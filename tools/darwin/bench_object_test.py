@@ -234,15 +234,14 @@ class WithoutRust(Fixture):
         from test_bootstrap import checkout
         root = self.work / "checkout"
         env = checkout(root)
-        # Both builds need utf8.s. Without it the runtime keeps its scalar loops
-        # and the objects differ.
-        for name in ("bench_object.py", ENTRY.name, SOURCE.name, "utf8.s"):
+        # The optional object benchmark uses its own Python test harness.
+        for name in ("bench_object.py", "bench_tools.py", "assembly.py", ENTRY.name, SOURCE.name):
             shutil.copy2(HERE / name, root / "tools/darwin")
         # Reuse the tools of this checkout. hosted.sh rebuilds them from the
         # seed if they do not match the copied sources.
         built = root / ".build/darwin-arm64"
         built.mkdir(parents=True)
-        for name in (*bench_object.SOURCES, "ready"):
+        for name in (*bench_object.SOURCES, "vela-darwin", "vela-host", "ready"):
             shutil.copy2(bench_object.BIN / name, built)
         self.assertEqual(list(root.rglob("*.rs")), [])
 
@@ -255,7 +254,7 @@ class WithoutRust(Fixture):
 
         proc = build()
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertFalse((root / "rust-invoked").exists())
+        self.assertFalse((root / "unexpected-tool").exists())
         self.assertEqual(build(ROOT).returncode, 0)
         for suffix in (".o", ".s", ".json"):
             self.assertEqual((self.work / "checkout.o").with_suffix(suffix).read_bytes(),
@@ -267,7 +266,7 @@ class WithoutRust(Fixture):
         proc = build()
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("tried to run a Rust tool", proc.stderr)
-        self.assertFalse((root / "rust-invoked").exists())
+        self.assertFalse((root / "unexpected-tool").exists())
         self.assertFalse((self.work / "checkout.o").exists())
 
 

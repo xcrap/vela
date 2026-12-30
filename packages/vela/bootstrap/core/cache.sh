@@ -14,8 +14,12 @@ cache_inputs() (
     if [ "$cmd" = test-source ]; then
         cache_sha vela-optimize || exit 1
         if [ "$target" = arm64-apple-darwin ]; then
-            cache_sha "$root"/tools/darwin/*.py "$root"/tools/darwin/*.s \
+            cache_sha vela-darwin "$root"/tools/darwin/bootstrap.sh "$root"/tools/darwin/abi.s \
+                "$root"/tools/darwin/services.s \
                 "$here"/*.s "$root/packages/vela/src/hostsys_darwin.s" || exit 1
+            if [ -f "$root/tools/darwin/utf8.s" ]; then
+                cache_sha "$root/tools/darwin/utf8.s" || exit 1
+            fi
         else
             cache_sha vela-core-link kernel.s || exit 1
         fi

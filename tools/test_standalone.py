@@ -40,7 +40,7 @@ class Distribution(unittest.TestCase):
         root = work / "vela"
         tools = work / "bin"
         tools.mkdir()
-        for name in ("cargo", "rustc", "cc", "gcc", "clang"):
+        for name in ("cargo", "rustc", "cc", "gcc", "clang", "python", "python3"):
             path = tools / name
             path.write_text('#!/bin/sh\necho "$0" >> "$HOME/unexpected"\nexit 1\n')
             path.chmod(0o755)
@@ -49,7 +49,7 @@ class Distribution(unittest.TestCase):
             for tool in TOOLS:
                 (tools / tool).symlink_to(shutil.which(tool))
         else:
-            env["PATH"] += os.pathsep + os.environ["PATH"]
+            env["PATH"] += os.pathsep + "/usr/bin:/bin:/usr/sbin:/sbin"
 
         def invoke(*args):
             result = subprocess.run([root / "vela", *args], env=env, cwd=work, text=True,
@@ -72,8 +72,7 @@ class Distribution(unittest.TestCase):
                "-o", work / "out.wasm")
         self.assertEqual((work / "out.wasm").read_bytes()[:4], b"\0asm")
         del env["VELA_STAGE"]
-        # Exercise the shipped source-test runner without adding Python
-        # to its allowed Linux tools. Only the generator itself needs it.
+        # Only the optional JSON generator below needs Python.
         tests = work / "test suite"
         tests.mkdir()
         (tests / "test_text.vel").write_text(
@@ -82,8 +81,8 @@ class Distribution(unittest.TestCase):
             'if builder.finish(out)? != "42" { fail("builder") } }\n')
         self.assertIn("passed  ", invoke("test", "--changed", tests))
         self.assertIn("unchanged  ", invoke("test", "--changed", tests))
-        if sys.platform == "linux":
-            (tools / "python3").symlink_to(sys.executable)
+        (tools / "python3").unlink()
+        (tools / "python3").symlink_to(sys.executable)
         (tests / "model.vel").write_text("struct Item { count: u64 }\n")
         codec = tests / "codec.vel"
         invoke("derive", "json", tests / "model.vel", "--record", "Item", "-o", codec)

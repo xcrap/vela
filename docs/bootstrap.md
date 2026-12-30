@@ -10,23 +10,22 @@ The [reference host](../packages/vela/bootstrap/reference/host.vel) runs in Vela
 
 ## Rebuild the small compiler
 
-On Apple Silicon, install the Xcode Command Line Tools with `xcode-select --install` if needed. Use `python3 --version` to check for Python 3.9 or later. The [Mac bootstrap](../tools/darwin/bootstrap.py) checks the [pinned assembly seed](../packages/vela/bootstrap/seed/darwin-arm64/README.md), assembles it with Apple’s assembler and uses the resulting compiler to build the Vela sources. Three consecutive generations must produce identical compiler, optimizer and loader assembly. The comparison excludes SDK metadata in Mach-O binaries. On subsequent builds, Python checks the compiler cache, prepares the runtime assembly and invokes Apple’s assembler and linker. Vela compiles and optimizes the program. The executable runs independently.
+On Apple Silicon, install the Xcode Command Line Tools with `xcode-select --install` if needed. Run these commands from the Vela directory.
 
 ```sh
 ./vela bootstrap-core
-./vela test --self-hosted
 ./vela run examples/islands/main.vel
 ```
+
+The [macOS launcher](../tools/darwin/) checks the [pinned compiler and runtime assembly](../packages/vela/bootstrap/seed/darwin-arm64/README.md) and uses Apple’s assembler and linker to start the build. The [Vela build driver](../tools/darwin/main.vel) prepares the runtime assembly and plans each generation of the compiler, optimizer, package loader and driver itself. A [shell adapter](../tools/darwin/bootstrap.sh) runs the system tools and publishes each verified generation under a lock. Three consecutive generations must produce identical assembly. Comparing assembly excludes SDK metadata in Mach-O binaries. Later runs reuse the tools in `.build/darwin-arm64/` until their inputs change.
 
 On Linux ARM64 or x86-64, use the following commands.
 
 ```sh
 ./vela bootstrap-core
-./vela test --self-hosted
 ./vela run examples/async/pool.vel --self-hosted
 ./vela build packages/vela-http/examples/server.vel -o .build/server
 ./vela build packages/vela-http/examples/client.vel --self-hosted -o .build/client
-python3 -B packages/vela/bootstrap/core/selfhost_test.py
 ```
 
 With no installed tools, the first Linux build uses a pinned pair of static executables for the host. The build script copies them to a private directory and checks `SHA256SUMS` before making them executable. The hashes detect accidental changes. Trust comes from the checkout and its history. The seed can be older than the sources. Each seed guide records the revision and independent reproduction steps.
@@ -96,7 +95,9 @@ The hosted runtime and tools use a 224 MiB non-moving arena. Byte allocations of
 
 The compiler implements a subset. Its move checks require a local owner in the same block. Scoped functions use stack environments and cannot escape to workers. The legacy compiler still covers additional expression and ownership rules, numeric syntax, optimization and diagnostic tools. The self-hosted compiler has no C adapter fallback. For the scope of automatic selection see the [Linux guide](linux.md).
 
-Run `./vela test --self-hosted` on Linux to rebuild from the pinned seed and test the tools, hosted runtime and HTTP with the reference driver disabled. For only the isolated build, run `python3 -B packages/vela/bootstrap/core/selfhost_test.py`. It copies only the standalone sources and seed into a fresh directory, verifies corruption rejection, rebuilds from the seed, checks ELF dependencies of the tools and all seven HTTP examples, builds the reactor and pool examples, and runs a UTF-8 client/server loopback. Python runs the tests. The builder itself uses shell utilities and the Vela tools.
+On Apple Silicon, run `sh tools/darwin/test_no_python.sh` from a full checkout to repeat the [macOS build checks](../tools/darwin/test_no_python.sh). The script blocks Python commands while it checks the first run, compiler reuse, reference stages, diagnostics and WebAssembly output. Start from a fresh checkout to include the first build from the seed.
+
+The optional compiler test suites in a full checkout use Python 3. Run `./vela test --self-hosted` on Apple Silicon or Linux to test the standalone compiler. On Linux this rebuilds from the pinned seed and tests the tools, hosted runtime and HTTP with the reference driver disabled. For only the isolated build, run `python3 -B packages/vela/bootstrap/core/selfhost_test.py`. It copies only the standalone sources and seed into a fresh directory, verifies corruption rejection, rebuilds from the seed, checks ELF dependencies of the tools and all seven HTTP examples, builds the reactor and pool examples, and runs a UTF-8 client/server loopback. The Linux builder uses shell utilities and the Vela tools.
 
 Run `tools/linux/test-bootstrap.sh` for the ARM64 check, including the reference compiler. This requires QEMU on x86-64. The module tests exercise production bootstrap sources, compare integer results, check parsed trees and compare ARM64 emitter output. Protocol tests compile and run 19 closed HTTP package programs including HPACK, QPACK and HTTP/3. Set `VELA_DRIVER=legacy` explicitly to compare the same sources against the [legacy compiler](#legacy-compiler). The separate `hosted_test.py` compares the two Vela linkers on that compiler’s output.
 
@@ -120,12 +121,11 @@ Run these commands from a recursive checkout on a supported host. The bootstrap 
 VELA_DRIVER=reference ./vela bootstrap
 VELA_STAGE=1 ./vela check examples/closures.vel --json
 VELA_STAGE=2 ./vela run examples/islands/main.vel
-VELA_DRIVER=reference ./vela test
 ```
 
 The build compares all three assemblies and, on Linux, all three static executables before installing `vela-reference0`, `vela-reference1` and `vela-reference2` in the host build directory. The launcher selects stage 0 when `VELA_DRIVER=reference` is set without a stage. `VELA_STAGE=1` and `VELA_STAGE=2` select the corresponding executable. Changes to reference inputs invalidate the cached stages. A failed rebuild stops the command.
 
-The [isolated Linux test](../packages/vela/bootstrap/reference/reference_test.py) copies the Vela and assembly sources and the seed to a fresh directory, with external compilers and the system linker excluded from the build path. It runs each stage, inspects the ELF headers, builds a WebAssembly library and checks that a broken module leaves the previous compiler untouched. With the pinned HTTP package present, the test also builds a client and server with stage 2, inspects their ELF dependencies and runs them over loopback. On Apple Silicon the system assembler and linker use the SDK and libSystem. Python coordinates the Apple build and the tests.
+To run the reference test suite from a full checkout, use `VELA_DRIVER=reference ./vela test` with Python 3. The [isolated Linux test](../packages/vela/bootstrap/reference/reference_test.py) copies the Vela and assembly sources and the seed to a fresh directory, with external compilers and the system linker excluded from the build path. It runs each stage, inspects the ELF headers, builds a WebAssembly library and checks that a broken module leaves the previous compiler untouched. With the pinned HTTP package present, the test also builds a client and server with stage 2, inspects their ELF dependencies and runs them over loopback. On Apple Silicon both compiler profiles use Apple’s assembler, linker, SDK and libSystem.
 
 ### Compatibility limits
 

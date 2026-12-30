@@ -105,15 +105,16 @@
 <p>The default and reference compilers are written in Vela. The checkout includes a starting compiler, called a seed, so you can build Vela on a machine that has never run it.</p>
 <h2 id="rebuild"><a href="#rebuild">Build and run your first program</a></h2>
 <ul>
-<li><strong>Apple Silicon</strong> uses the Xcode Command Line Tools and Python 3.9 or later. A Python script checks the cached tools, rebuilds them from the <a href="https://github.com/xcrap/vela/tree/main/packages/vela/bootstrap/seed/darwin-arm64">assembly seed</a> when needed and invokes Apple’s assembler and linker. Vela compiles and optimizes your code. The resulting executable runs independently.</li>
-<li><strong>Linux ARM64 and x86-64</strong> need standard shell utilities for file management, locking and comparisons. Vela supplies the assembler and linker. Install Python to run the test suite.</li>
+<li><strong>Apple Silicon</strong> uses the assembler, linker and SDK from the Xcode Command Line Tools. Install them with <code>xcode-select --install</code> if needed.</li>
+<li><strong>Linux ARM64 and x86-64</strong> need standard shell utilities for file management, locking and comparisons. Vela supplies the assembler and linker.</li>
 </ul>
 <p>Run this from the repository root. The first run builds the tools in <code>.build/</code> and then compiles the example.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela run examples/islands/main.vel</code></pre></div>
-<p>You should see <code>Pico rises to 2351 m</code> and <code>Distinct bytes: 14</code>. To rebuild the compiler explicitly and test it, run the following commands.</p>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela bootstrap-core
-./vela test --self-hosted</code></pre></div>
+<p>You should see <code>Pico rises to 2351 m</code> and <code>Distinct bytes: 14</code>. To rebuild the compiler explicitly, run the following command.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela bootstrap-core</code></pre></div>
 <p>By default <code>./vela bootstrap</code> and <code>./vela rebuild</code> perform the same rebuild as <code>./vela bootstrap-core</code>. Set <code>VELA_DRIVER=self-hosted</code> to restrict commands to the standalone compiler. A failed compilation stops the command.</p>
+<h2 id="macos-core"><a href="#macos-core">How the first macOS build works</a></h2>
+<p>The <a href="https://github.com/xcrap/vela/tree/main/tools/darwin">launcher</a> verifies the <a href="https://github.com/xcrap/vela/tree/main/packages/vela/bootstrap/seed/darwin-arm64">pinned compiler and runtime assembly</a>. Apple’s assembler and linker turn that assembly into a starting compiler. Vela prepares the runtime assembly for macOS and builds the compiler, optimizer and package loader. Later runs reuse the tools in <code>.build/darwin-arm64/</code> until their inputs change.</p>
 <h2 id="linux-core"><a href="#linux-core">How the first Linux build works</a></h2>
 <p>The launcher copies the pinned compiler and linker for <a href="https://github.com/xcrap/vela/tree/main/packages/vela/bootstrap/seed/linux-arm64">ARM64</a> or <a href="https://github.com/xcrap/vela/tree/main/packages/vela/bootstrap/seed/linux-x86_64">x86-64</a> into a private directory. It checks the copies against <code>SHA256SUMS</code> before making them executable. The hashes detect accidental changes. Each seed guide explains how to reproduce the binaries independently.</p>
 <p>Later builds can start from the installed <code>vela-core</code> and <code>vela-core-link</code> in <code>.build/</code> on ARM64 or <code>.build/x86_64/</code> on x86-64. Vela writes static ELF executables. On x86-64 the linker translates Vela’s ARM64 instructions and Linux system calls into native x86-64 code at build time. Neither host needs an emulator for native builds.</p>
@@ -131,15 +132,16 @@
 </ul>
 <p>The direct compiler accepts up to 56 explicit files totaling 1 MiB. The hosted loader accepts a combined bundle of up to 2 MiB. The Linux linker accepts up to 16 MiB of assembly. See the <a href="https://github.com/xcrap/vela/blob/main/docs/bootstrap.md">module guide</a> for compiler limits, ownership rules and the separate standalone parser.</p>
 <h2 id="verification"><a href="#verification">How the three builds agree</a></h2>
-<p>Each compiler generation builds the next one from the same sources. Linux compares three generations of assembly and executable bytes for the compiler, package loader, linker, optimizer and link manifest reader before installation. Apple Silicon compares the compiler, optimizer and loader assembly across three generations so SDK metadata in Mach-O files cannot affect the comparison.</p>
+<p>Each compiler generation builds the next one from the same sources. Linux compares three generations of assembly and executable bytes for the compiler, package loader, linker, optimizer and link manifest reader before installation. Apple Silicon compares the assembly for the compiler, optimizer, loader and macOS build driver across three generations so SDK metadata in Mach-O files cannot affect the comparison.</p>
+<p>On Apple Silicon, run <code>sh tools/darwin/test_no_python.sh</code> from a fresh checkout to repeat the <a href="https://github.com/xcrap/vela/blob/main/tools/darwin/test_no_python.sh">macOS build checks</a>. The script blocks Python commands while it tests the first build, compiler reuse, reference stages, diagnostics and WebAssembly output.</p>
+<p>The optional compiler test suites in a full checkout use Python 3. Run <code>./vela test --self-hosted</code> for the standalone compiler or <code>VELA_DRIVER=reference ./vela test</code> for the reference compiler.</p>
 <p>To verify a clean Linux build in isolation, run this test. It starts with the seed and source files, checks that a damaged seed is rejected and runs an HTTP client and server over loopback.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>python3 -B packages/vela/bootstrap/core/selfhost_test.py</code></pre></div>
 <h2 id="reference"><a href="#reference">Use the Vela reference compiler</a></h2>
 <p>Choose the <a href="https://github.com/xcrap/vela/blob/main/packages/vela/bootstrap/reference/host.vel">reference compiler</a> for error recovery and suggested fixes to the entry file. The native tools compile the reference host and its 45 modules into stage 0. Stage 0 rebuilds that graph for stage 1, which repeats the build for stage 2.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>VELA_DRIVER=reference ./vela bootstrap
 VELA_STAGE=1 ./vela check examples/closures.vel --json
-VELA_STAGE=2 ./vela run examples/islands/main.vel
-VELA_DRIVER=reference ./vela test</code></pre></div>
+VELA_STAGE=2 ./vela run examples/islands/main.vel</code></pre></div>
 <p>The builder compares assembly across all three stages and also checks executable bytes on Linux. <code>VELA_DRIVER=reference</code> selects stage 0 unless you specify a stage. Building all 45 modules verifies that they reproduce correctly. Only the passes invoked by the compiler run on your program.</p>
 <h2 id="legacy"><a href="#legacy">Optional legacy compiler</a></h2>
 <p>For the older optimizer or native ARM64 adapters, follow the <a href="https://github.com/xcrap/vela/blob/main/docs/bootstrap.md#legacy-compiler">legacy build instructions</a> and select <code>VELA_DRIVER=legacy</code>.</p>

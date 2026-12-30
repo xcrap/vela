@@ -1,5 +1,7 @@
 """Rebuild and run the standalone compiler from a source-only Mac checkout."""
+from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
 import platform
 import shutil
@@ -11,19 +13,21 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def checkout(root):
-    # No reference compiler, Rust sources, package checkouts or build cache.
+    # Copy just the sources and seed needed for the Apple Silicon tools.
     for pattern in (
         "vela", "tools/linux/selfhost.sh",
-        "tools/darwin/abi.s",
+        "tools/darwin/abi.s", "tools/darwin/host.s", "tools/darwin/bootstrap.sh",
         "tools/darwin/services.s", "tools/darwin/utf8.s",
         "packages/vela/src/hostsys_darwin.s",
-        "tools/darwin/assembly.py", "tools/darwin/bootstrap.py",
+        "tools/darwin/main.vel", "tools/darwin/assembly.vel",
         "packages/vela/bootstrap/reference/*.vel", "packages/vela/bootstrap/wasm/*.vel",
-        "packages/vela/bootstrap/recovery/*.vel", "examples/wasm/math.vel",
+        "packages/vela/bootstrap/recovery/*.vel", "packages/vela/bootstrap/explain/*.vel",
+        "examples/wasm/math.vel",
         "packages/vela/bootstrap/*.vel", "packages/vela/bootstrap/core/*.vel",
         "packages/vela/src/runtime/*.vel", "packages/vela/src/inspect/natives.txt",
         "packages/vela/bootstrap/core/*.s", "packages/vela/bootstrap/core/*.sh",
         "packages/vela/bootstrap/seed/darwin-arm64/vela-core.s.gz",
+        "packages/vela/bootstrap/seed/darwin-arm64/runtime.s.gz",
         "packages/vela/bootstrap/seed/darwin-arm64/SHA256SUMS",
         "examples/hello.vel", "examples/islands/*.vel", "examples/closures.vel",
         "examples/blob_copy.vel", "examples/net/main.vel", "examples/net/workers.vel",
@@ -35,9 +39,9 @@ def checkout(root):
             shutil.copy2(source, dest)
     tools = root / "bin"
     tools.mkdir()
-    for name in ("cargo", "rustc"):
+    for name in ("cargo", "rustc", "python", "python3"):
         blocker = tools / name
-        blocker.write_text('#!/bin/sh\necho "$0" >> "$HOME/rust-invoked"\nexit 1\n')
+        blocker.write_text('#!/bin/sh\necho "$0" >> "$HOME/unexpected-tool"\nexit 1\n')
         blocker.chmod(0o755)
     return dict(PATH=f"{tools}:/usr/bin:/bin:/usr/sbin:/sbin", HOME=str(root),
                 VELA_DRIVER="self-hosted")
@@ -45,26 +49,67 @@ def checkout(root):
 
 @unittest.skipUnless(platform.system() == "Darwin", "requires native Apple Silicon")
 class Standalone(unittest.TestCase):
-    def test_from_seed(self):
+    def setUp(self):
         self.assertEqual(platform.machine(), "arm64")
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        root = Path(temp.name).resolve() / "standalone checkout"
-        env = checkout(root)
+        self.root = Path(temp.name).resolve() / "standalone checkout"
+        self.env = checkout(self.root)
+        self.assertEqual(list(self.root.rglob("*.py")), [])
 
-        def run(*args, status=0):
-            proc = subprocess.run(["./vela", *args], env=env, cwd=root, capture_output=True,
-                                  text=True, timeout=300)
-            self.assertFalse((root / "rust-invoked").exists(), args)
-            self.assertEqual(proc.returncode, status, (args, proc.stdout[-2000:], proc.stderr[-2000:]))
-            return proc.stdout
+    def invoke(self, *args, status=0):
+        proc = subprocess.run(["./vela", *args], env=self.env, cwd=self.root, capture_output=True,
+                              text=True, timeout=300)
+        self.assertFalse((self.root / "unexpected-tool").exists(), args)
+        self.assertEqual(proc.returncode, status, (args, proc.stdout[-2000:], proc.stderr[-2000:]))
+        return proc.stdout
 
+    def test_cache_integrity(self):
+        root, run = self.root, self.invoke
+        seeds = root / "packages/vela/bootstrap/seed/darwin-arm64"
+        # Both invocations start with an empty cache. A second request must
+        # never observe a partially published compiler or miss a helper.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            hello = pool.submit(run, "run", "examples/hello.vel")
+            check = pool.submit(run, "check", "examples/islands/main.vel", "--json")
+            self.assertEqual(hello.result(), "Hello, Vela!\n")
+            self.assertTrue(json.loads(check.result())["ok"])
+
+        tools = root / ".build/darwin-arm64"
+        self.assertRegex((tools / "ready").read_text(), r"^[0-9a-f]{64}\Z")
+        for output in (tools / "vela-host", tools / "vela-darwin", seeds / "runtime.s.gz"):
+            self.assertTrue(output.is_file(), output)
+            run("build", "examples/hello.vel", "-o", output, status=1)
+
+        # A stale source with its original timestamp must invalidate the
+        # cache. If rebuilding fails, keep the last complete generation.
+        bundle = root / "packages/vela/bootstrap/core/bundle.vel"
+        previous = bundle.read_bytes()
+        stamp = bundle.stat()
+        names = ("vela-core", "vela-optimize", "vela-bundle", "vela-darwin", "ready")
+        installed = {name: (tools / name).read_bytes() for name in names}
+        bundle.write_bytes(previous + b"\nfn broken(")
+        os.utime(bundle, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        try:
+            run("run", "examples/hello.vel", status=1)
+            for name in names:
+                self.assertEqual((tools / name).read_bytes(), installed[name], name)
+        finally:
+            bundle.write_bytes(previous)
+        self.assertEqual(run("run", "examples/hello.vel"), "Hello, Vela!\n")
+
+    def test_from_seed(self):
+        root, run, env = self.root, self.invoke, self.env
         self.assertIn("arm64", run("--version"))
-        seed = root / "packages/vela/bootstrap/seed/darwin-arm64/vela-core.s.gz"
-        saved = seed.read_bytes()
-        seed.write_bytes(saved + b"bad")
-        run("bootstrap-core", status=1)
-        seed.write_bytes(saved)
+        seeds = root / "packages/vela/bootstrap/seed/darwin-arm64"
+        for seed in (seeds / "vela-core.s.gz", seeds / "runtime.s.gz"):
+            with self.subTest(seed=seed.name):
+                saved = seed.read_bytes()
+                seed.write_bytes(saved + b"bad")
+                try:
+                    run("bootstrap-core", status=1)
+                finally:
+                    seed.write_bytes(saved)
         run("bootstrap-core")
         env["VELA_DRIVER"] = "reference"
         run("bootstrap")

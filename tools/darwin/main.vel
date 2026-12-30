@@ -1,0 +1,159 @@
+// The Apple build driver. Only these fixed tool names and source paths
+// enter a plan. The host keeps paths supplied by the caller in argv.
+import assembly
+
+fn front() {
+    print("scanner.vel")
+    print("declarations.vel")
+    print("types.vel")
+    print("syntax.vel")
+    print("literals.vel")
+    print("tree.vel")
+    print("position.vel")
+}
+
+fn sources(name: string) {
+    if name == "core" || name == "reference" {
+        if name == "reference" { print("reference/host.vel") }
+        print("core/compiler.vel")
+        if name == "reference" { print("*.vel") }
+        else {
+            front()
+            print("layout.vel")
+        }
+        print("core/linux.vel")
+        print("core/decimal.vel")
+    } else if name == "bundle" {
+        print("core/bundle.vel")
+        print("core/diagnostic.vel")
+        print("core/symbols.vel")
+        print("core/injection.vel")
+    } else if name == "optimize" {
+        print("core/optimize.vel")
+        print("affine.vel")
+        print("alu.vel")
+        print("integers.vel")
+        print("peepholes.vel")
+    } else if name == "darwin" {
+        print("../../../tools/darwin/main.vel")
+        print("../../../tools/darwin/assembly.vel")
+    } else if name == "wasm" {
+        print("wasm/main.vel")
+        print("wasm/loader.vel")
+        print("wasm/writer.vel")
+        print("wasm/binary.vel")
+        front()
+        print("core/decimal.vel")
+    } else if name == "explain" {
+        print("explain/explain.vel")
+        print("scanner.vel")
+        print("core/diagnostic.vel")
+    } else if name == "recover" {
+        print("recovery/recover.vel")
+        print("recovery/spelling.vel")
+    } else { fail("unknown Darwin compiler tool") }
+}
+
+// The seed first compiles the current sources. Compare the next three
+// generations before publishing anything. SDK metadata in linked binaries
+// can change between builds, so compare the complete compiler listings.
+fn compile(compiler: string, name: string, target: string) {
+    print("compile " + compiler + " " + name + " " + target)
+}
+
+fn bootstrap() {
+    previous = "seed"
+    for i in 0..4 {
+        current = "core" + text(i)
+        compile(previous, "core", current)
+        if i > 0 {
+            compile(previous, "bundle", "bundle" + text(i))
+            compile(previous, "optimize", "optimize" + text(i))
+            compile(previous, "darwin", "darwin" + text(i))
+        }
+        if i >= 2 {
+            print("compare core1 " + current)
+            print("compare bundle1 bundle" + text(i))
+            print("compare optimize1 optimize" + text(i))
+            print("compare darwin1 darwin" + text(i))
+        }
+        print("link " + current + " compiler")
+        previous = current
+    }
+    print("link bundle3 compiler")
+    print("link optimize3 linker")
+    print("link darwin3 linker")
+    print("verify")
+    print("install core3 core")
+    print("install bundle3 bundle")
+    print("install optimize3 optimize")
+    print("install darwin3 darwin")
+    print("ready core")
+}
+
+fn reference() {
+    previous = "installed"
+    for i in 0..3 {
+        current = "reference" + text(i)
+        compile(previous, "reference", current)
+        if i > 0 { print("compare reference0 " + current) }
+        print("link " + current + " compiler")
+        previous = current
+    }
+    print("verify")
+    for i in 0..3 {
+        name = "reference" + text(i)
+        print("install " + name + " " + name)
+    }
+    print("ready reference")
+}
+
+fn extra(name: string, available: string) {
+    if !contains(available, ":" + name + ":") {
+        compile("installed", name, name)
+        if name == "explain" { print("link explain linker") }
+        else { print("link " + name + " compiler") }
+        print("verify")
+        print("install " + name + " " + name)
+        print("ready " + name)
+    }
+    print("pin " + name + " " + name)
+}
+
+fn plan(action: string, stage: string, wasm: string, command: string, available: string) {
+    if action != "pin" && action != "recover" && action != "reference" && action != "rebuild" {
+        fail("unknown Darwin build action")
+    }
+    if stage != "" && stage != "vela-reference0" && stage != "vela-reference1" && stage != "vela-reference2" {
+        fail("unknown Darwin reference stage")
+    }
+    if action == "reference" || action == "rebuild" || !contains(available, ":core:") {
+        bootstrap()
+    }
+    if action == "rebuild" { return }
+    if action == "recover" {
+        extra("recover", available)
+        return
+    }
+    if action == "reference" || (stage != "" && !contains(available, ":reference:")) {
+        reference()
+    }
+    if action == "reference" { return }
+    if stage == "" { print("pin core core") }
+    else { print("pin " + assembly.part(stage, 5, stage.len) + " core") }
+    print("pin bundle bundle")
+    print("pin optimize optimize")
+    print("pin darwin darwin")
+    print("pin host host")
+    if command == "explain" { extra("explain", available) }
+    if wasm == "yes" { extra("wasm", available) }
+}
+
+fn main() {
+    mode = arg(1)
+    if mode == "sources" { sources(arg(2)) }
+    else if mode == "plan" { plan(arg(2), arg(3), arg(4), arg(5), arg(6)) }
+    else if mode == "render" { assembly.render(arg(2), arg(3), arg(4) == "vector") }
+    else if mode == "program" { assembly.program(readFile(arg(2))?, arg(3) == "vector") }
+    else { fail("expected sources, plan, render or program") }
+}

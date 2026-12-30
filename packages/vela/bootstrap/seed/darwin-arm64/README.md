@@ -1,37 +1,42 @@
 # Apple Silicon bootstrap seed
 
-The compressed ARM64 assembly in `vela-core.s.gz` was emitted by Vela
-from revision `7a628aa8bf040090c621f92c9d7d16f04f3a9491` on Linux x86-64.
-The [bootstrap](../../../../../tools/darwin/bootstrap.py) checks the compressed
-file against `SHA256SUMS` before decompressing it. Trust comes from the
-reviewed Git revision. The checksum detects accidental changes.
-
-On Apple Silicon, install Python 3.9 or later and the Xcode command line
-tools. Run these commands from the workspace root.
+Install the Xcode Command Line Tools with `xcode-select --install` if needed.
+From the Vela directory, run the following commands.
 
 ```sh
 ./vela bootstrap-core
-./vela test --self-hosted
-gzip -dc packages/vela/bootstrap/seed/darwin-arm64/vela-core.s.gz | less
+./vela run examples/hello.vel
 ```
 
-The system assembler and linker combine the compiler listing with the
-platform assembly adapter. The resulting program compiles the current Vela compiler and
-package loader and optimizer. Three further generations must agree on every assembly
-byte before installation in `.build/darwin-arm64/`. The comparison
-excludes Mach-O metadata supplied by the SDK. No step requires Rust.
+The [launcher](../../../../../tools/darwin/bootstrap.sh) checks two compressed
+assembly listings against `SHA256SUMS` before decompressing them. Trust comes
+from the reviewed Git revision. The checksums detect accidental changes.
+
+- `vela-core.s.gz` is the Vela compiler emitted on Linux x86-64 at revision
+  `7a628aa8bf040090c621f92c9d7d16f04f3a9491`.
+- `runtime.s.gz` is the scalar linker runtime emitted by the
+  [Vela assembly translator](../../../../../tools/darwin/assembly.vel) in this
+  checkout. It lets the compiler and build driver start before the translator
+  itself has been built.
+
+Apple’s assembler and linker combine these listings with the system adapter.
+The [Vela driver](../../../../../tools/darwin/main.vel) then prepares the
+current runtime and plans the compiler, package loader, optimizer and driver
+builds. Three consecutive generations must agree on every assembly byte before
+installation in `.build/darwin-arm64/`. Comparing assembly excludes SDK
+metadata supplied by the linker.
 
 ## Independent reproduction
 
-From the same revision on Linux x86-64, rebuild the Vela compiler from
-the Linux seed and compare its Darwin output with the archived listing.
+On Linux x86-64, rebuild from the Linux seed. The second command compares the
+compiler and runtime listings with the decompressed snapshots.
 
 ```sh
 sh packages/vela/bootstrap/core/build.sh --x86-64 snapshot
-python3 -B tools/darwin/seed.py .build/x86_64/vela-core
+sh tools/darwin/seed.sh .build/x86_64/vela-core
 ```
 
-A newer compiler may legitimately emit a different listing. To refresh
-the seed deliberately, review the new output, rerun the second command
-with `--write`, and verify the new revision on Apple Silicon. Keep the
-assembly archive, checksum and source revision together.
+Newer sources may emit different assembly. To refresh both listings, review
+the changes, rerun the second command with `--write` and verify the build
+on Apple Silicon. Keep both archives, the checksums and the source revision
+together.

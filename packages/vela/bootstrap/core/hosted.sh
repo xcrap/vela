@@ -117,7 +117,8 @@ check_output() {
     if [ -e "$output" ]; then
         for protected in "$bin/vela-free-link" "$bin/vela-explain" "${VELA_LINKER-}" "$bin"/vela-reference[012] "$bin/vela-wasm" "$bin/vela-recover" "$input" "$root/vela" "$build/vela" "$build/vela-bootstrap" "$build/vela-stage2" \
                 "$build/darwin-arm64/vela-core" "$build/darwin-arm64/vela-bundle" \
-                "$here/../seed/darwin-arm64/vela-core.s.gz" "$build/vela-linux" "$build/vela-link" \
+                "$build/darwin-arm64/vela-darwin" "$build/darwin-arm64/vela-host" \
+                "$here/../seed/darwin-arm64/runtime.s.gz" "$here/../seed/darwin-arm64/vela-core.s.gz" "$build/vela-linux" "$build/vela-link" \
                 "$build/vela-core" "$build/vela-core-link" "$build/vela-bundle" "$build/vela-manifest" \
                 "$build/x86_64/vela-manifest" "$build/darwin-arm64/vela-optimize" \
                 "$build/vela-optimize" "$build/x86_64/vela-optimize" \
@@ -221,7 +222,7 @@ case "$cmd" in
         fi ;;
     *) exit 1 ;;
 esac
-darwin=$root/tools/darwin/bootstrap.py
+darwin=$root/tools/darwin/bootstrap.sh
 prepare_linux() {
     if [ "$target" = x86_64-linux-gnu ]; then
         sh "$here/build.sh" --x86-64 "$1"
@@ -243,7 +244,7 @@ publish=
 trap 'rm -rf "$stage"; if [ -n "$publish" ]; then rm -rf -- "$publish"; fi' EXIT
 # Pin one complete generation for the lifetime of this command.
 if [ "$target" = arm64-apple-darwin ]; then
-    python3 -B "$darwin" pin "$stage" "$reference" "$wasm" "$cmd"
+    sh "$darwin" pin "$stage" "$reference" "$wasm" "$cmd"
 else
     (
         flock -s 9
@@ -272,7 +273,7 @@ publish_file() {
     publish=$(mktemp -d -- "$parent/.vela.XXXXXXXX")
     cp "$1" "$publish/program"
     if [ "$target" = arm64-apple-darwin ]; then
-        python3 -c 'import os, sys; os.replace(*sys.argv[1:])' "$publish/program" "$output"
+        "$stage/vela-host" "$publish/program" "$output"
     else
         mv -T -- "$publish/program" "$output"
     fi
@@ -339,7 +340,7 @@ report_failure() {
     if [ "$json" = no ]; then format=--text; fi
     if [ -n "$reference" ] && { [ "$cmd" = check ] || [ "$cmd" = explain ]; } && [ -f "$entry" ] && [ ! -L "$entry" ]; then
         if [ "$target" = arm64-apple-darwin ]; then
-            python3 -B "$darwin" recover "$stage"
+            sh "$darwin" recover "$stage"
         else
             prepare_linux refresh-recover
             ln "$bin/vela-recover" "$stage/vela-recover"
@@ -421,7 +422,7 @@ case "$cmd" in
         exit 0 ;;
 esac
 if [ "$target" = arm64-apple-darwin ]; then
-    python3 -B "$darwin" link "$stage"
+    sh "$darwin" link "$stage"
 elif [ -n "$foreign" ]; then
     python3 -B "$root/tools/linux/native.py" link "$stage" "$manifest" "${output-}"
 else

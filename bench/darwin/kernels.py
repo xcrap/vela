@@ -28,7 +28,7 @@ sys.path.append(str(DARWIN))
 
 import assembly  # noqa: E402
 import bench_object  # noqa: E402
-import bootstrap  # noqa: E402
+import bench_tools as bootstrap  # noqa: E402
 
 
 def load_runner():
@@ -89,8 +89,10 @@ def sources():
     bench += (BENCH / "blood").glob("*.blood")
     tools = [path for suffix in ("py", "c", "s") for path in DARWIN.glob("*." + suffix)
              if not path.stem.startswith("test_") and not path.stem.endswith("_test")]
+    tools += [DARWIN / name for name in ("bootstrap.sh", "main.vel", "assembly.vel")]
     tools += [*assembly.CORE.glob("*.s"), assembly.CORE / "hosted.sh", assembly.DESCRIPTORS,
-              bootstrap.SEED / "SHA256SUMS", bootstrap.SEED / "vela-core.s.gz"]
+              bootstrap.SEED / "SHA256SUMS", bootstrap.SEED / "vela-core.s.gz",
+              bootstrap.SEED / "runtime.s.gz"]
     for paths in bootstrap.SOURCES.values():
         tools += paths
     return ({path.relative_to(BENCH).as_posix(): path for path in sorted(bench)},

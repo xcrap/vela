@@ -6,7 +6,7 @@
 
 ## Install Vela and run your first program
 
-- **macOS on Apple Silicon** — Install the Xcode Command Line Tools with `xcode-select --install` if needed. Run `python3 --version` to check for Python 3.9 or later.
+- **macOS on Apple Silicon** — Install the Xcode Command Line Tools with `xcode-select --install` if needed.
 - **Linux on ARM64 or x86-64** — Use a POSIX shell, GNU coreutils, `grep` and `flock`.
 
 Use Git to download Vela and its packages. Run the example from the `vela` directory.
@@ -96,7 +96,7 @@ The standalone compiler [reuses successful checks and selects changed project te
 
 The [compiler](packages/vela/), [HTTP](https://github.com/xcrap/vela-http), [Web](https://github.com/xcrap/vela-web), [JSON](packages/vela-json/), [SQLite](https://github.com/xcrap/vela-sqlite) and [UI](https://github.com/xcrap/vela-ui) packages share a workspace. Each has its own source and tests. The [applications](apps/README.md) include [Vela Tokens](https://github.com/xcrap/vela-tokens/blob/main/README.md), a local usage and cost dashboard, and a [benchmark viewer](https://github.com/xcrap/vela-dashboard).
 
-On Apple Silicon with the [native adapter toolchain](docs/bootstrap.md#legacy-compiler), scaffold a Web project with routes, templates, SQLite and a supervised native HTTP server.
+The [Web CLI](https://xcrap.github.io/vela/docs/web/#install-and-run) uses Python 3.9 or later. On Apple Silicon, install the [native adapter toolchain](docs/bootstrap.md#legacy-compiler) to try a Web project with routes, templates, SQLite and a supervised native HTTP server.
 
 ```sh
 VELA_DRIVER=legacy ./vela web new .build/notes
@@ -286,7 +286,7 @@ fn main() {
 
 Use `VELA_DRIVER=reference ./vela check FILE --json` to report multiple independent errors in one run. Some include one exact edit, which `./vela fix FILE` prints as a diff and `./vela fix FILE --write` applies. See [errors and fixes](tools/README.md#errors-and-fixes).
 
-The last command starts a local Model Context Protocol server over standard input and output. Select `VELA_DRIVER=legacy` for the full inspection interface, including `vela_explain` and exact edits. It waits for a client. Tools are read-only and never execute a Vela program.
+The optional `fix` and `agent` commands use Python 3.9 or later. The last command starts a local Model Context Protocol server over standard input and output. Select `VELA_DRIVER=legacy` for the full inspection interface, including `vela_explain` and exact edits. It waits for a client. Tools are read-only and never execute a Vela program.
 
 | Tool | Purpose |
 | --- | --- |
@@ -301,7 +301,7 @@ See the [client configuration and examples](tools/README.md) and [project intent
 
 ## Verification
 
-Run `./vela test` for the default compiler or `VELA_DRIVER=reference ./vela test` for the reference compiler. See the [benchmark guide](bench/README.md) for the comparison tools and [Linux x86-64 checks](bench/README.md#native-linux-x86-64).
+The compiler test suites in this checkout use Python 3. Run `./vela test` for the default compiler or `VELA_DRIVER=reference ./vela test` for the reference compiler. See the [benchmark guide](bench/README.md) for the comparison tools and [Linux x86-64 checks](bench/README.md#native-linux-x86-64).
 
 The [latest Linux measurements](bench/results/v0.9-linux-services/README.md) include all nine suites. The programs passed the output checks. Vela won 4 of 27 strict CPU comparisons against both other compilers. On the separate 41-workload elapsed comparison, Vela had the lowest median on three. See the [benchmark archive](bench/README.md) for previous runs.
 

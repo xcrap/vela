@@ -1,4 +1,4 @@
-"""Adapt the shared handwritten ARM64 runtime. Vela emits its own Mach-O assembly."""
+"""Independent assembly reference for tests and native benchmark objects."""
 
 from pathlib import Path
 import re

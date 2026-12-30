@@ -1,6 +1,6 @@
 # Compiler and runtime
 
-Run all commands from the workspace root. The [launcher](../../vela) builds the standalone [compiler](bootstrap/core/compiler.vel) and [package loader](bootstrap/core/bundle.vel) in Vela. Linux ARM64 and x86-64 use a native Vela assembler and linker. Apple Silicon uses the [Darwin bootstrap](../../tools/darwin/bootstrap.py), the system assembler and linker, and Python. See [driver selection](../../docs/linux.md#on-a-linux-host) and [bootstrap](../../docs/bootstrap.md).
+Run all commands from the workspace root. The [launcher](../../vela) builds the standalone [compiler](bootstrap/core/compiler.vel) and [package loader](bootstrap/core/bundle.vel) in Vela. Linux ARM64 and x86-64 use a native Vela assembler and linker. On Apple Silicon, the [macOS build tools](../../tools/darwin/) prepare the runtime assembly in Vela and use the assembler, linker and SDK from the Xcode Command Line Tools. See [driver selection](../../docs/linux.md#on-a-linux-host) and [bootstrap](../../docs/bootstrap.md).
 
 ## Reference compiler
 

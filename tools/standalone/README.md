@@ -2,7 +2,7 @@
 
 Extract the archive to a writable directory and open it in a terminal.
 
-- **macOS on Apple Silicon** — Install the Xcode Command Line Tools with `xcode-select --install` if needed. Check for Python 3.9 or later with `python3 --version`.
+- **macOS on Apple Silicon** — Install the Xcode Command Line Tools with `xcode-select --install` if needed.
 - **Linux on ARM64 or x86-64** — Use a POSIX shell, GNU coreutils, `grep` and `flock`.
 
 ```sh

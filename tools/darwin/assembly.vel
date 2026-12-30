@@ -1,0 +1,203 @@
+// Translate only the shared runtime from ELF syntax to Apple's dialect.
+// Generated Mach-O assembly passes through unchanged except for the exact,
+// loader-reserved scan entry below. In particular, never rewrite literals.
+fn part(s: string, start: u64, end: u64) -> string {
+    value = slice(s, start, end)
+    if !value.ok { fail("invalid assembly span") }
+    return value.value
+}
+
+fn at(s: string, start: u64, word: string) -> bool {
+    if start + word.len > s.len { return false }
+    for i in 0..word.len {
+        if s[start + i] != word[i] { return false }
+    }
+    return true
+}
+
+fn find(s: string, start: u64, word: string) -> u64 {
+    for i in start..s.len {
+        if s[i] == word[0] && at(s, i, word) { return i }
+    }
+    return s.len
+}
+
+// Fail closed if a calling convention or a scalar loop changes under us.
+fn patch(s: string, before: string, after: string) -> string {
+    i = find(s, 0, before)
+    if i == s.len || find(s, i + before.len, before) != s.len {
+        fail("expected exactly one assembly fragment: " + before)
+    }
+    return part(s, 0, i) + after + part(s, i + before.len, s.len)
+}
+
+fn kernel(source: string, vectorMode: bool) -> string {
+    // Keep argc and argv below the collector's stack boundary, and save
+    // envp next to them. On Darwin all three arrive in registers.
+    s = patch(source, ".globl _start\n_start:", ".globl _main\n_main:")
+    s = patch(s, "    mov x10, sp",
+        "    sub sp, sp, #32\n    str x2, [sp, #16]\n    uxtw x0, w0\n    stp x0, x1, [sp]\n    mov x10, sp")
+    s = patch(s, "    add x9, x9, x0, lsl #3\n    ldr x10, [x9, #8]",
+        "    ldr x9, [x9, #8]\n    ldr x10, [x9, x0, lsl #3]")
+    if vectorMode {
+        head = "// surrogate code points and scalars above U+10FFFF.\n.Kvalidate:\n"
+        tail = "    cbz x11, .Kstring\n    ldrb w12, [x10], #1\n"
+        s = patch(s, head + tail, head + "    cmp x11, #19\n    b.hs .Utext\n.Kvalidate_byte:\n" + tail)
+        s = patch(s, "    b.lo .Kvalidate\n", "    b.lo .Kvalidate_byte\n")
+        s = patch(s, "    b .Kvalidate\n", "    b .Kvalidate_byte\n")
+    }
+    return s
+}
+
+fn values(source: string, vectorMode: bool) -> string {
+    if !vectorMode { return source }
+    head = "    mov x2, x1\n    mov x1, x0\n    mov x3, x2\n"
+    tail = ".Vlead:\n    cbz x3, .Vcopy_result\n    ldrb w4, [x0], #1\n"
+    return patch(source, head + tail, head + "    cmp x2, #19\n    b.hs .Uas_text\n" + tail)
+}
+
+fn services(source: string) -> string {
+    start = find(source, 0, "    ldr x10, [x9]")
+    end = find(source, start, ".Shome:")
+    if end == source.len { fail("unexpected environment pointer layout") }
+    return part(source, 0, start) + "    ldr x9, [x9, #16]\n" + part(source, end, source.len)
+}
+
+fn space(c: u64) -> bool { return c == 32 || (c >= 9 && c <= 13) }
+
+fn symbolEnd(s: string, start: u64) -> u64 {
+    i = start
+    while i < s.len {
+        c = s[i]
+        if c != '.' && c != '_' && c - '0' > 9 && (c | 32) - 'a' > 25 { break }
+        i = i + 1
+    }
+    return i
+}
+
+fn rename(line: string, before: string, after: string) -> string {
+    s = line
+    pos = find(s, 0, before)
+    while pos < s.len {
+        s = part(s, 0, pos) + after + part(s, pos + before.len, s.len)
+        pos = find(s, pos + after.len, before)
+    }
+    return s
+}
+
+fn apple(line: string) -> string {
+    s = line
+    if contains(s, ".Ksys_os") { s = rename(s, ".Ksys_os", "_vx_ext_os") }
+    if contains(s, ".Linvalid") { s = rename(s, ".Linvalid", "Lhos_invalid") }
+    left = 0
+    right = s.len
+    while left < right && space(s[left]) { left = left + 1 }
+    while left < right && space(s[right - 1]) { right = right - 1 }
+    op = part(s, left, right)
+    if op == ".bss" { return ".section __DATA,__bss,zerofill" }
+    if op == ".section .rodata" { return ".section __TEXT,__const" }
+    if at(op, 0, "adrp ") {
+        comma = find(s, left, ",")
+        if comma == s.len { return s }
+        start = comma + 1
+        while start < right && space(s[start]) { start = start + 1 }
+        end = symbolEnd(s, start)
+        rest = end
+        while rest < right && space(s[rest]) { rest = rest + 1 }
+        if end > start && (rest == right || at(s, rest, "//")) {
+            return part(s, 0, end) + "@PAGE" + part(s, end, s.len)
+        }
+        return s
+    }
+    if at(op, 0, "svc ") {
+        if op != "svc #0" { fail("unknown system call") }
+        return "    stp x29, x30, [sp, #-16]!\n    bl _vela_darwin_syscall\n    ldp x29, x30, [sp], #16"
+    }
+    if op == "stp x18, x19, [sp, #144]" { return "    stp xzr, x19, [sp, #144]" }
+    if op == "ldp x18, x19, [sp, #144]" { return "    ldp xzr, x19, [sp, #144]" }
+    if op.len > 0 && op[0] != '.' {
+        pos = find(s, 0, ":lo12:")
+        while pos < s.len {
+            end = symbolEnd(s, pos + 6)
+            if end == pos + 6 { break }
+            s = part(s, 0, pos) + part(s, pos + 6, end) + "@PAGEOFF" + part(s, end, s.len)
+            pos = find(s, end + 2, ":lo12:")
+        }
+    }
+    return s
+}
+
+// Buffer lines so the runtime is written in one operation. Each component
+// retains its final LF before the separator, except the per-line OS aliases.
+fn append(mut lines: stringVector, source: string, aliases: bool) {
+    start = 0
+    while start < source.len {
+        end = find(source, start, "\n")
+        line = part(source, start, end)
+        if aliases && at(line, 0, "vc_os") {
+            colon = find(line, 0, ":")
+            if colon < line.len { push(mut lines, "vx_host_" + part(line, 3, colon) + ":") }
+        }
+        push(mut lines, apple(line))
+        start = end + 1
+    }
+    if !aliases && start == source.len { push(mut lines, "") }
+}
+
+fn load(path: string) -> string {
+    data = readFile(path)
+    if !data.ok { fail("cannot read assembly file " + path) }
+    return data.value
+}
+
+fn render(root: string, profile: string, vectorMode: bool) {
+    hosted = profile == "hosted"
+    if !hosted && profile != "compiler" && profile != "linker" { fail("unknown runtime profile") }
+    fast = hosted && vectorMode
+    core = root + "/packages/vela/bootstrap/core/"
+    darwin = root + "/tools/darwin/"
+    lines = stringVector()
+    if hosted {
+        push(mut lines, load(root + "/packages/vela/src/hostsys_darwin.s"))
+        push(mut lines, load(darwin + "services.s"))
+    } else {
+        push(mut lines, "")
+    }
+    append(mut lines, load(core + profile + ".s"), false)
+    append(mut lines, kernel(load(core + "kernel.s"), fast), false)
+    append(mut lines, load(core + "collections.s"), false)
+    append(mut lines, load(core + "io.s"), false)
+    append(mut lines, values(load(core + "values.s"), fast), false)
+    append(mut lines, load(core + "checks.s"), false)
+    if fast { append(mut lines, load(darwin + "utf8.s"), false) }
+    if hosted {
+        append(mut lines, load(core + "files.s"), false)
+        append(mut lines, load(core + "linux.s"), true)
+        append(mut lines, services(load(core + "services.s")), false)
+        append(mut lines, load(core + "reactor.s"), false)
+        append(mut lines, load(core + "jobs.s"), false)
+        append(mut lines, load(core + "pool.s"), false)
+    } else {
+        append(mut lines, ".bss\n.p2align 3\n.Kblobs:\n.Kblobs_end:\n", false)
+    }
+    append(mut lines, load(core + "arena.s"), false)
+    print(joinText(lines, "\n"))
+}
+
+fn listing(source: string, vectorMode: bool) -> string {
+    scan = "\nuser_9600_scan_utf8:\n"
+    if !vectorMode || !contains(source, "\n.Lmanaged_pair_scans:\n") || !contains(source, scan) {
+        return source
+    }
+    return patch(source, scan, scan +
+        "    sub x11, x2, x1\n    cmp x11, #19\n    b.lo .Uscan_body\n    mov x14, x30\n" +
+        "    bl .Uscan\n    mov x30, x14\n    cbz x13, .Uscan_body\n    ret\n.Uscan_body:\n")
+}
+
+fn program(source: string, vectorMode: bool) {
+    s = listing(source, vectorMode)
+    if s.len == 0 { return }
+    // Both the compiler and optimizer terminate each assembly line with LF.
+    if s[s.len - 1] != 10 { fail("unterminated compiler listing") }
+    print(part(s, 0, s.len - 1))
+}

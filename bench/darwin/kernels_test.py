@@ -149,8 +149,10 @@ class Changes(unittest.TestCase):
         self.assertLessEqual(ARCHIVE["environment"]["source_sha256"].keys(), bench.keys())
         self.assertIn("darwin/kernels.py", bench)
         core = "packages/vela/bootstrap/core/"
-        for name in ("tools/darwin/assembly.py", "tools/darwin/bootstrap.py", "tools/darwin/utf8.s",
-                     "tools/darwin/abi.s", "tools/darwin/services.s",
+        for name in ("tools/darwin/assembly.py", "tools/darwin/bench_tools.py", "tools/darwin/utf8.s",
+                     "tools/darwin/abi.s", "tools/darwin/services.s", "tools/darwin/host.s",
+                     "tools/darwin/main.vel", "tools/darwin/assembly.vel", "tools/darwin/bootstrap.sh",
+                     "packages/vela/bootstrap/seed/darwin-arm64/runtime.s.gz",
                      "tools/darwin/bench_object.py", core + "hosted.sh", core + "kernel.s",
                      core + "compiler.vel", core + "optimize.vel"):
             self.assertIn(name, tools)

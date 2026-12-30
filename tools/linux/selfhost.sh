@@ -47,7 +47,7 @@ standalone_bootstrap() {
     [ "$#" = 1 ] || { echo "usage: ./vela $1" >&2; exit 1; }
     if [ "${VELA_DRIVER-}" = reference ] && [ "$1" != bootstrap-core ]; then
         if [ "$system" = Darwin ]; then
-            exec python3 -B "$root/tools/darwin/bootstrap.py" reference
+            exec sh "$root/tools/darwin/bootstrap.sh" reference
         fi
         set --
         if [ "$(uname -m)" = x86_64 ] && [ "${VELA_REFERENCE_ARM64:-0}" != 1 ]; then set -- --x86-64; fi
@@ -55,7 +55,7 @@ standalone_bootstrap() {
         exec sh "$core_dir/build.sh" "$@" reference
     fi
     if [ "$system" = Darwin ]; then
-        exec python3 -B "$root/tools/darwin/bootstrap.py" rebuild
+        exec sh "$root/tools/darwin/bootstrap.sh" rebuild
     fi
     if [ "$(uname -m)" = x86_64 ] && [ "${VELA_REFERENCE_ARM64:-0}" != 1 ]; then
         exec sh "$core_dir/build.sh" --x86-64 rebuild

@@ -38,6 +38,8 @@ on:
       - 'examples/native/**'
       - 'examples/blob_copy.vel'
       - 'examples/closures.vel'
+      - 'examples/bytes.vel'
+      - 'examples/wasm/math.vel'
       - 'examples/hello.vel'
       - 'examples/islands/**'
   workflow_dispatch:
@@ -54,16 +56,25 @@ jobs:
         with:
           persist-credentials: false
           submodules: false
-      - name: Rebuild both compilers without C or Rust sources
+      - name: Build from a clean checkout with Python blocked
         run: |
           test "$(uname -sm)" = "Darwin arm64"
-          VELA_DRIVER=reference ./vela test
+          test ! -e .build/darwin-arm64
+          sh tools/darwin/test_no_python.sh
+      - name: Compare Vela runtime assembly with the independent reference
+        run: python3 -B tools/darwin/test_driver.py
+      - name: Rebuild both compilers without C or Rust sources
+        run: VELA_DRIVER=reference ./vela test
       - name: Check standalone object calls and vector UTF-8 against scalar results
         env:
           VELA_DRIVER: self-hosted
         run: |
           python3 -B tools/darwin/bench_object_test.py
           python3 -B tools/darwin/utf8_test.py
+      - name: Test the standalone archive on Apple Silicon
+        run: |
+          git submodule update --init -- packages/vela-http packages/vela-sqlite packages/vela-ui
+          python3 -B tools/test_standalone.py
 
   linux:
     strategy:

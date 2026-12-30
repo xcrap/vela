@@ -21,12 +21,12 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 from assembly import CORE, listing  # noqa: E402
-from bootstrap import BIN, SEED, SOURCES  # noqa: E402
+from bench_tools import BIN, SEED, SOURCES  # noqa: E402
 
 ROOT = HERE.parents[1]
 ENTRY = HERE / "bench_entry.s"
 CC = ["/usr/bin/clang", "-arch", "arm64"]
-# The runtime sources and flags match bootstrap.link(profile="hosted").
+# The runtime sources and flags match the Vela driver’s hosted profile.
 HELPERS = ("abi.s",)
 STACK = "-Wl,-stack_size,0x2000000"
 SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
@@ -130,7 +130,7 @@ def runtime_digest():
 
 
 def tools():
-    # Take the lock used by bootstrap.prepare to read one generation.
+    # Take the lock used by bootstrap.sh to read one generation.
     with (BIN / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_SH)
         return ({name: sha256((BIN / name).read_bytes()) for name in SOURCES},
@@ -147,7 +147,7 @@ def assemble(text, names, work):
     (work / "exports").write_text("".join(f"_{name}\n" for name in names))
     objects, used = [], set()
     # The hosted listing already embeds services.s. Assemble the same
-    # libSystem adapter and hosted flag used by bootstrap.link.
+    # libSystem adapter and hosted flag used by bootstrap.sh.
     adapter = work / "host.s"
     adapter.write_text(".set VELA_HOSTED, 1\n" + (HERE / "abi.s").read_text())
     for path in (work / "vela.s", adapter):
