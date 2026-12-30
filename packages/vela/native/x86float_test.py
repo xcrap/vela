@@ -272,6 +272,53 @@ class FloatLoops(unittest.TestCase):
         image = self.execute("\n".join(body))
         self.assertEqual(image.count(bytes.fromhex("f2 41 0f 59 c3")), 3)  # mulsd xmm0,xmm11
 
+    def test_promoted_left_and_frame_right(self):
+        for a, b, jump, observe in ((1.1, 0.125, "", False), (-0.0, 0.0, "", False),
+                                     (math.nan, 0.25, "", False), (2.5, 0.75, "", True),
+                                     (2.5, 0.75, "b .load", False)):
+            body = ["stp x29, x30, [sp, #-16]!", "sub sp, sp, #32", "mov x29, sp"]
+            body += load(0, bits(b)) + ["str x0, [x29, #16]"] + load(24, bits(a))
+            body += load(0, bits(7.5)) + load(19, bits(0.1))
+            body += ["cmp x0, #0", jump, "mov x0, x24", ".load:", "ldr x1, [x29, #16]",
+                     "fmov d0, x0", "fmov d1, x1", "fsub d0, d0, d1", "fmov x0, d0"]
+            if observe:
+                body += ["mov x15, x1"]
+            body += ["mov x1, x19", "fmov d0, x0", "fmov d1, x1", "fmul d0, d0, d1",
+                     "fmov x0, d0", "b.eq vc_trap", "fmov x13, d0", "fmov x14, d1"]
+            result = ((7.5 if jump else a) - b) * 0.1
+            expected = [(0, result), (1, 0.1), (13, result), (14, 0.1), (24, a)]
+            if observe:
+                expected += [(15, b)]
+            for reg, value in expected:
+                body += load(27, bits(value)) + [f"cmp x{reg}, x27", "b.ne vc_trap"]
+            body += ["add sp, sp, #32", "ldp x29, x30, [sp], #16"]
+            image = self.execute("\n".join(body))
+            direct = bytes.fromhex("66 41 0f 28 c5 f2 0f 5c 45 10")
+            self.assertEqual(direct in image, not observe)
+
+    def test_interior_register_operands_and_overwrites(self):
+        for rhs, observe in ((25, False), (24, False), (0, False), (25, True)):
+            body = load(0, bits(1.0)) + load(1, bits(5.5)) + load(19, bits(0.1))
+            body += load(24, bits(4.5)) + load(25, bits(0.3))
+            body += ["fmov d0, x0", "fmov d1, x1", "fmul d0, d0, d1", "fmov x0, d0",
+                     "mov x22, x0", "mov x0, x24", f"mov x1, x{rhs}",
+                     "fmov d0, x0", "fmov d1, x1", "fsub d0, d0, d1", "fmov x0, d0"]
+            if observe:
+                body += ["mov x15, x1"]
+            body += ["mov x1, x19", "fmov d0, x0", "fmov d1, x1", "fmul d0, d0, d1",
+                     "fmov x0, d0", "mov x1, x0", "mov x0, x22", "fmov d0, x0",
+                     "fmov d1, x1", "fsub d0, d0, d1", "fmov x0, d0",
+                     "fmov x13, d0", "fmov x14, d1"]
+            product = (4.5 - (0.3 if rhs == 25 else 4.5)) * 0.1
+            expected = [(0, 5.5-product), (1, product), (13, 5.5-product), (14, product), (22, 5.5)]
+            if observe:
+                expected += [(15, 0.3)]
+            for reg, value in expected:
+                body += load(27, bits(value)) + [f"cmp x{reg}, x27", "b.ne vc_trap"]
+            image = self.execute("\n".join(body))
+            direct = bytes.fromhex("66 41 0f 28 c5 f2 41 0f 5c")
+            self.assertEqual(direct in image, bool(rhs) and not observe)
+
     def test_promoted_binary_prefix_and_independent_entries(self):
         for lhs, rhs, jump in ((24, 25, ""), (3, 26, ""), (24, 27, ""),
                                (24, 25, "b .right"), (24, 0, "")):
