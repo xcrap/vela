@@ -130,6 +130,19 @@ fn wordAccess(src: stringVector, i: u64, last: u64, row: u64, stride: u64) -> u6
     return offset
 }
 
+// vc_nonzero2 either returns without writing any register or exits.
+// Keep the full checked divide together, including the sign-bit shift
+// that makes both signs of zero trap before the hardware divide.
+fn checkedFloatDivision(src: stringVector, i: u64, last: u64) -> bool {
+    if i + 6 > last || src[i] != "fmov d0, x0" || src[i+1] != "fmov d1, x1" ||
+       src[i+3] != "bl vc_nonzero2" { return false }
+    if src[i+2] == "lsl x2, x1, #1" {
+        return src[i+4] == "fdiv d0, d0, d1" && src[i+5] == "fmov x0, d0"
+    }
+    return src[i+2] == "lsl x2, x1, #33" && src[i+4] == "fdiv s0, s0, s1" &&
+           src[i+5] == "fmov w0, s0"
+}
+
 // Version a short counted loop over one fixed array. The unsigned guard
 // stop <= len / stride proves i * stride + offset < len without computing
 // an overflowing product. Keep the original loop for partial rows and
@@ -141,11 +154,11 @@ fn bufferLoop(src: stringVector, start: u64, cursor: u64, end: u64, mut dst: str
     exitLabel = done + ":"
     last = start + 1
     checks = 0
-    while last < src.len && last <= start + 240 && src[last] != exitLabel {
+    while last < src.len && last <= start + 512 && src[last] != exitLabel {
         if src[last] == "ldur x2, [x0, #-8]" { checks = checks + 1 }
         last = last + 1
     }
-    if checks < 2 || last >= src.len || last > start + 240 || last <= start + 6 ||
+    if checks < 2 || last >= src.len || last > start + 512 || last <= start + 6 ||
        src[last - 1] != "b " + part(head, 0, head.len - 1) ||
        src[last - 2] != "str x0, [x29, #" + text(cursor * 8) + "]" ||
        src[last - 3] != "add x0, x0, #1" || src[last - 4] != src[start - 2] ||
@@ -168,6 +181,8 @@ fn bufferLoop(src: stringVector, start: u64, cursor: u64, end: u64, mut dst: str
     // counted allocates the stop and cursor after all enclosing locals.
     // Only a row created in this loop can disappear on every exit.
     walk = cursor == end + 1 && row >= cursor
+    division = false
+    usesScratch = false
     buffer = ~0
     i = first
     while i < last {
@@ -197,7 +212,19 @@ fn bufferLoop(src: stringVector, start: u64, cursor: u64, end: u64, mut dst: str
             }
             continue
         }
-        // No calls, frame escapes, nested loops or other users of x2.
+        // X2 normally addresses the row. Borrow the otherwise unused X4
+        // only across a complete check. X3 retains the trip count. No
+        // labels or calls are allowed inside this exact six-word shape
+        // apart from the shared nonzero test.
+        if checkedFloatDivision(src, i, last) {
+            division = true
+            push(mut body, "mov x4, x2")
+            for j in i..i+6 { push(mut body, src[j]) }
+            push(mut body, "mov x2, x4")
+            i = i + 6
+            continue
+        }
+        // No other calls, frame escapes, nested loops or users of x2.
         // Clone only local branches. A break still targets the common exit.
         index = slot(s)
         if index < 160 {
@@ -211,9 +238,12 @@ fn bufferLoop(src: stringVector, start: u64, cursor: u64, end: u64, mut dst: str
         } else if s.len == 0 || s[0] == 'b' || s[0] == '.' || s == "ret" ||
                   at(s, 0, "cb") || at(s, 0, "tb") || contains(s, "x2") || contains(s, "w2") { return }
         if contains(s, "x3") || contains(s, "w3") { walk = false }
+        if contains(s, "x4") || contains(s, "w4") { usesScratch = true }
         push(mut body, s)
         i = i + 1
     }
+    // Spend the larger code budget only on checked floating-point rows.
+    if (division && usesScratch) || (!division && last + 5 > start + 240) { return }
     if buffer == ~0 || written[buffer] != 0 || written[row] != 0 ||
        written[cursor] != 0 || written[end] != 0 { return }
     suffix = part(head, 6, head.len - 1)

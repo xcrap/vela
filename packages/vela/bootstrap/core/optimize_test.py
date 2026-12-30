@@ -301,6 +301,127 @@ fn main() {
         self.assertEqual(asm.count("cinc "), 3)
         self.assertEqual(output, "10\n14\n6\n0\n")
 
+    def test_checked_floating_rows(self):
+        # A long expression exceeds the small integer row budget. Compare
+        # exact output bits, including tiny values and an odd final row.
+        updates = "\n".join("        q = q + x * one" for _ in range(13))
+        base, asm, output = self.verify(f"""
+fn update(mut a: u64[], lo: u64, hi: u64, one: f64) {{
+    for i in lo..hi {{
+        j = i * 4
+        x = fromBits(a[j])
+        y = fromBits(a[j + 1])
+        q = x / y
+{updates}
+        a[j + 2] = floatBits(q)
+        a[j + 3] = floatBits(y / x)
+    }}
+}}
+fn main() {{
+    a = array(36)
+    for i in 0..9 {{
+        j = i * 4
+        a[j] = floatBits(f64(i) + 0.1)
+        a[j + 1] = floatBits(f64(i) + 2.9)
+    }}
+    a[4] = 1
+    update(mut a, 1, 8, 0.1)
+    update(mut a, 8, 9, -1.0)
+    update(mut a, 9, 0, 0.0)
+    for value in a {{ print(value) }}
+}}
+""")
+        self.assertGreater(len(base.split("user_9600_update:")[1].split("ret")[0].splitlines()), 240)
+        self.assertEqual(asm.count("mov x4, x2"), 2)
+        self.assertEqual(asm.count("mov x2, x4"), 2)
+        self.assertIn("b.lo .Lchecked", asm)
+        self.assertEqual(len(output.splitlines()), 36)
+
+    def test_checked_floating_row_traps(self):
+        for size, divisor in ((3, "0.0"), (3, "-0.0"), (2, "1.0")):
+            with self.subTest(size=size, divisor=divisor):
+                _, asm, output = self.verify(f"""
+fn update(mut a: u64[], end: u64, d: f64) {{
+    for i in 0..end {{
+        row = i * 3
+        a[row] = floatBits(1.0 / d)
+        a[row + 2] = a[row]
+    }}
+}}
+fn main() {{
+    a = array({size})
+    print(19)
+    update(mut a, 1, {divisor})
+}}
+""", failure=True)
+                self.assertIn("mov x4, x2", asm)
+                self.assertEqual(output, "19\n")
+
+    def test_float_row_keeps_unknown_calls_checked(self):
+        _, asm, output = self.verify("""
+fn other() { print(3) }
+fn update(mut a: u64[], n: u64, d: f64) {
+    for i in 0..n {
+        row = i * 2
+        a[row] = floatBits(1.0 / d)
+        other()
+        a[row + 1] = a[row]
+    }
+}
+fn main() {
+    a = array(4)
+    update(mut a, 2, 1.0)
+}
+""")
+        self.assertNotIn(".Lrow", asm)
+        self.assertEqual(output, "3\n3\n")
+
+    def test_float_row_single_precision(self):
+        _, asm, output = self.verify("""
+fn update(mut a: u64[], n: u64, d: f32) {
+    for i in 0..n {
+        row = i * 2
+        a[row] = u64(f32Bits(f32(1.0) / d))
+        a[row + 1] = a[row]
+    }
+}
+fn main() {
+    a = array(4)
+    update(mut a, 2, f32(3.0))
+    print(a[3])
+}
+""")
+        self.assertIn("mov x4, x2", asm)
+        self.assertIn("lsl x2, x1, #33", asm)
+        self.assertEqual(int(output), 0x3eaaaaab)
+
+    def test_float_row_rejects_scratch_conflicts_and_partial_guards(self):
+        base, asm, _ = self.verify("""
+fn update(mut a: u64[], n: u64, d: f64) {
+    for i in 0..n {
+        row = i * 2
+        a[row] = floatBits(1.0 / d)
+        a[row + 1] = a[row]
+    }
+}
+fn main() {
+    a = array(4)
+    update(mut a, 2, 1.0)
+}
+""")
+        self.assertIn("mov x4, x2", asm)
+        source = self.work / "altered.s"
+        for before, after in (
+            ("fmov d0, x0", "mov x4, x0\nfmov d0, x0"),
+            ("fmov x0, d0", "fmov x0, d0\nmov x1, x4"),
+            ("lsl x2, x1, #1", "lsl x2, x1, #2"),
+            ("bl vc_nonzero2", "bl vc_nonzero1"),
+        ):
+            with self.subTest(after=after):
+                self.assertIn(before, base)
+                source.write_text(base.replace(before, after, 1))
+                self.assertNotIn(b".Lrow", self.tool(BIN / "vela-optimize", source))
+
     def test_checked_division_and_effects(self):
         for expression in ("(5 + 2) / 0", "7 % 0", "(10 / x) * 0", "u64(-777 % 0)"):
             with self.subTest(expression=expression):
