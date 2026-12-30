@@ -165,6 +165,54 @@ fn main() {
             for length in range(len(prefix) + 1):
                 check('{"items":[' + prefix + '5},' + prefix[:length], [0] * 5)
 
+    def test_repeated_numeric_layout(self):
+        exe = self.build("""
+import json
+fn main() {
+    doc = arg(1)
+    columns = dict()
+    columns["amount"] = 0
+    columns["price"] = 0
+    values = array(6)
+    print(json.numericRows(doc, "items", 1, mut columns, mut values))
+    for value in values { print(value) }
+}
+""")
+        if sys.platform == "linux" and os.environ.get("VELA_DRIVER") == "self-hosted":
+            listing = self.base / "repeat.s"
+            self.run_cmd(VELA, "asm", self.base / "example.vel", "-o", listing)
+            self.assertIn("_json_portableRepeat:", listing.read_text())
+
+        def row(amount="2", price="3.01", padding='"ok"'):
+            return '{"amount":' + amount + ',"price":' + price + ',"padding":' + padding + '}'
+
+        def check(middle, valid=True, amount=2, price=True):
+            doc = '{"items":[' + row("1") + ',' + middle + ',' + row("5") + ']}'
+            expected = [0] * 7
+            if valid:
+                raw = doc.encode()
+                key = b'"price":'
+                first = raw.index(key) + len(key)
+                last = raw.rindex(key) + len(key)
+                offset = raw.index(key, first) + len(key) if price else 0
+                expected = [4, 1, first, amount, offset, 5, last]
+            self.assertEqual(list(map(int, self.run_cmd(exe, doc).stdout.split())), expected, doc)
+
+        for token in ("0", "0.12", "17.3E+4", "1e-09", "1e0", "-1.0", "9" * 40,
+                      '"a\\tb"', "false", '[1,{"π":"a"}]'):
+            check(row(price=token, padding=token))
+        for token in ("01", "+1", "-+0", "1.", "1.-5", "1.+2", "1e", "1E-", "1e+",
+                      "1.0e--1", "1.1e+2.2", "1.e4", "2 4", '["a",]', '"\\q"'):
+            check(row(price=token), False)
+            check(row(padding=token), False)
+        for token in ("01", "+1", "1.0", "1e0", "-0", str(2**64)):
+            check(row(amount=token), False)
+        # Discard partial updates on fallback. No previous offset may
+        # survive a missing column or a repeated key in a different order.
+        check('{"amount":3,"other":2,"padding":1}', amount=3, price=False)
+        check('{"amount":3,"price":1,"amount":9}', amount=9)
+        check(row(amount=str(2**64 - 1)), amount=2**64 - 1)
+
     def test_column_bytes_and_reset(self):
         exe = self.build("""
 import json

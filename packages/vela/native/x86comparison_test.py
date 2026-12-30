@@ -12,12 +12,16 @@ CORE = ROOT / "packages/vela/bootstrap/core"
 
 @unittest.skipUnless(platform.machine() == "x86_64", "requires the x86-64 linker")
 class Comparisons(unittest.TestCase):
-    def execute(self, body, status=0):
+    def execute(self, body, status=0, *, replace=None):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
             kernel = folder / "kernel.s"
             kernel.write_bytes(b"".join((CORE / f"{name}.s").read_bytes() for name in
                                         ("program", "kernel", "collections", "io", "values", "checks")))
+            if replace is not None:
+                runtime = kernel.read_bytes()
+                self.assertEqual(runtime.count(replace[0]), 1)
+                kernel.write_bytes(runtime.replace(*replace))
             source = folder / "probe.s"
             source.write_text(".text\nvc_main:\n" + body + "\n    ret\n")
             exe = folder / "probe"
@@ -247,6 +251,78 @@ class Comparisons(unittest.TestCase):
     cmp x0, x1
     b.ne vc_trap
 """)
+
+    def test_checked_little_word_calls(self):
+        # The last eight bytes are unaligned. Check the indexed word,
+        # live compare flags, offset, remaining length and link register.
+        body = """
+    stp x29, x30, [sp, #-16]!
+    mov x0, #11
+    bl vc_bytes
+    mov x19, x0
+    mov x20, #0
+    mov x1, #42
+    strb w1, [x0, #3]
+    mov x1, #3
+    bl vc_little64
+    b.ne vc_trap
+    b.lo vc_trap
+    cbnz x20, .again
+    mov x20, #1
+    ret
+.again:
+    cmp x0, #42
+    b.ne vc_trap
+    cmp x2, #3
+    b.ne vc_trap
+    cmp x1, #8
+    b.ne vc_trap
+    mov x0, x19
+    mov x1, #1
+    bl vc_little64
+    cmp x0, #672, lsl #12
+    b.ne vc_trap
+    cmp x1, #10
+    b.ne vc_trap
+    cmp x2, #1
+    b.ne vc_trap
+    mov x0, x19
+    mov x1, #1
+    mov x2, #9
+    bl vc_view
+    mov x21, x0
+    mov x1, #1
+    bl vc_little64
+    b.ne vc_trap
+    mov x9, #10752
+    cmp x0, x9
+    b.ne vc_trap
+    ldp x29, x30, [sp], #16
+"""
+        plain = self.execute(body)
+        direct = ".Lmanaged_pair_scans:\n" + body
+        image = self.execute(direct)
+        pattern = bytes.fromhex("48 89 f7 48 89 c6 48 8b 1c 3b")
+        self.assertEqual(image.count(pattern), plain.count(pattern) + 3)
+        for reg, offset in ((19, 4), (19, -1), (21, 2)):
+            self.execute(direct.replace("    ldp x29, x30, [sp], #16",
+                                        f"    mov x0, x{reg}\n    mov x1, #{offset}\n    bl vc_little64"),
+                         status=70)
+
+    def test_little_word_respects_custom_kernel(self):
+        # Same labels and code length, different behavior at the load.
+        self.execute("""
+.Lmanaged_pair_scans:
+    stp x29, x30, [sp, #-16]!
+    mov x0, #8
+    bl vc_bytes
+    mov x1, #0
+    bl vc_little64
+    cmp x0, #42
+    b.ne vc_trap
+    ldp x29, x30, [sp], #16
+""", replace=(b"    ldr x0, [x0, x2]\n    ret\n.Vread_error:",
+              b"    mov x0, #42\n    ret\n.Vread_error:"))
 
     def test_vector_calls_keep_slow_path_and_registers(self):
         for push, load, store in (("vc_push", "ldr x9, [x12, #8]", "49 89 34 f8"),

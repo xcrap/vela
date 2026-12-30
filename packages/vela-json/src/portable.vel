@@ -412,6 +412,84 @@ fn portableRecord(doc: string, data: Blob, start: u64, count: u64, fields: dict,
     return 0
 }
 
+// In a short layout with one occurrence of every projected column,
+// repeating the layout overwrites the entire scratch row. A zero width
+// terminates the first record's cache. Longer records can never match
+// the required closing brace after the last cached member.
+fn portableLayout(layout: u64[], columns: u64) -> u64 {
+    if columns > 32 { return 0 }
+    slot = 0
+    seen = 0
+    while slot < layout.len {
+        width = layout[slot]
+        if width == 0 { break }
+        if width - 8 > 16 { return 0 }
+        column = layout[slot + 1]
+        if column != 0 {
+            bit = 1 << (column - 1)
+            if (seen & bit) != 0 { return 0 }
+            seen = seen | bit
+        }
+        slot = slot + 5
+    }
+    if seen != (1 << columns) - 1 { return 0 }
+    return slot
+}
+
+// The next exact prefix starts with whitespace or a comma. The last
+// field must end immediately before '}'. Those checks also reject a
+// partial number, including any fractional or exponent suffix on a
+// required integer. On any mismatch the caller discards the scratch
+// row and validates the whole record with the ordinary parser.
+fn portableRepeat(doc: string, data: Blob, start: u64, count: u64, limit: u64, layout: u64[], mut row: u64[]) -> u64 {
+    i = start
+    slot = 0
+    while slot < limit {
+        width = layout[slot]
+        if width >= doc.len - i { return 0 }
+        if scan.little64(data, i) != layout[slot + 2] { return 0 }
+        if scan.little64(data, i + width - 8) != layout[slot + 3] { return 0 }
+        if width > 16 && scan.little64(data, i + 8) != layout[slot + 4] { return 0 }
+        i = i + width
+        column = layout[slot + 1] - 1
+        slot = slot + 5
+        c = doc[i]
+        if c - '0' <= 9 {
+            n = scan.integer(doc, i)
+            if n.end == i || (c == '0' && n.end != i + 1) { return 0 }
+            if column < count {
+                row[column] = u64(n.value)
+                i = n.end
+                continue
+            }
+            // Only ignored or offset columns may carry a decimal suffix.
+            // Check each run of digits without materializing a substring.
+            if column < row.len { row[column] = i }
+            i = n.end
+            if i < doc.len && doc[i] == '.' {
+                i = i + 1
+                if i >= doc.len || doc[i] - '0' > 9 { return 0 }
+                fraction = scan.integer(doc, i)
+                if fraction.end == i { return 0 }
+                i = fraction.end
+            }
+            if i < doc.len && (doc[i] | 32) == 'e' {
+                exponent = scan.integer(doc, i + 1)
+                if exponent.end == i + 1 { return 0 }
+                i = exponent.end
+            }
+        } else {
+            if column < count { return 0 }
+            if column < row.len { row[column] = i }
+            if c == '"' { i = stringEnd(doc, i) }
+            else { i = portableScan(doc, i, 3) }
+            if i == 0 { return 0 }
+        }
+    }
+    if i >= doc.len || doc[i] != '}' { return 0 }
+    return i + 1
+}
+
 fn portableRecords(doc: string, start: u64, count: u64, fields: dict, mut out: u64[], mut cursor: u64[]) -> u64 {
     if start >= doc.len || doc[start] != '[' { return 0 }
     i = skip(doc, start + 1)
@@ -421,27 +499,41 @@ fn portableRecords(doc: string, start: u64, count: u64, fields: dict, mut out: u
     if !data.ok { return 0 }
     layout = array(32 * 5)
     row = array(fields.len)
+    limit = 0
     while i < doc.len {
         base = cursor[0]
         if doc[i] != '{' || row.len > out.len - base { return 0 }
-        end = portableRecord(doc, data.value, i, count, fields, mut layout, mut row)
-        if end == 0 { return 0 }
-        for j in 0..row.len {
-            value = row[j]
-            if j < count {
-                if value >> 63 != 0 {
-                    value = ~value
-                } else if value != 0 && doc[value] - '0' <= 9 {
-                    // A valid unsigned counter can exceed the signed range.
-                    wide = scan.unsigned(data.value, value, numberEnd(doc, value))
-                    if !wide.ok { cursor[1] = 1 }
-                    value = wide.value
-                } else {
-                    cursor[1] = 1
-                }
+        end = 0
+        if limit != 0 {
+            end = portableRepeat(doc, data.value, i, count, limit, layout, mut row)
+            if end == 0 {
+                limit = 0
+                for j in 0..row.len { row[j] = 0 }
             }
-            out[base + j] = value
-            row[j] = 0
+        }
+        if end != 0 {
+            for j in 0..row.len { out[base + j] = row[j] }
+        } else {
+            end = portableRecord(doc, data.value, i, count, fields, mut layout, mut row)
+            if end == 0 { return 0 }
+            if base == 0 && count != 0 { limit = portableLayout(layout, row.len) }
+            for j in 0..row.len {
+                value = row[j]
+                if j < count {
+                    if value >> 63 != 0 {
+                        value = ~value
+                    } else if value != 0 && doc[value] - '0' <= 9 {
+                        // A valid unsigned counter can exceed the signed range.
+                        wide = scan.unsigned(data.value, value, numberEnd(doc, value))
+                        if !wide.ok { cursor[1] = 1 }
+                        value = wide.value
+                    } else {
+                        cursor[1] = 1
+                    }
+                }
+                out[base + j] = value
+                row[j] = 0
+            }
         }
         cursor[0] = base + row.len
         i = skip(doc, end)
