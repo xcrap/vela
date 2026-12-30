@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Use explicit paths. A developer checkout can also hold private inputs,
 # benchmark runs, local build caches and uncommitted package changes.
 MAIN = (
-    "LICENSE docs/primer.md docs/derive.md docs/builder.md docs/incremental.md tools/derive.py tools/standalone/vela tools/standalone/README.md "
+    "LICENSE docs/primer.md docs/derive.md docs/builder.md docs/incremental.md docs/taskgroup.md docs/modelcheck.md tools/derive.py tools/standalone/vela tools/standalone/README.md "
     "tools/library/build.sh tools/library/exports.vel tools/library/darwin.sh tools/darwin/bench_entry.s "
     "tools/linux/selfhost.sh tools/linux/bootstrap-link.sh tools/fix.py tools/darwin/abi.s "
     "tools/linux/native.py tools/linux/bridge.py tools/linux/bridge.s tools/linux/adapters.s "
@@ -60,6 +60,12 @@ def bundle(with_native=False):
     inputs = dict(collect(ROOT, commit, MAIN + (NATIVE if with_native else [])))
     # The archive moves tools/standalone/README.md to its root.
     inputs["README.md"] = inputs["README.md"].replace(b"](../../docs/", b"](docs/")
+    # Keep examples local. Point to guides outside the distribution at
+    # the exact revision with which the archive was built.
+    for name in ("docs/taskgroup.md", "docs/modelcheck.md"):
+        for target in ("callbacks.md", "jobs.md", "async.md"):
+            url = f"https://github.com/xcrap/vela/blob/{commit}/docs/{target}"
+            inputs[name] = inputs[name].replace(f"]({target}".encode(), f"]({url}".encode())
     revisions = [f"{commit} vela"]
     for folder, paths in PACKAGES.items():
         pin = git(ROOT, "rev-parse", f"{commit}:{folder}").decode().strip()

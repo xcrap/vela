@@ -39,6 +39,8 @@ fn main() {
 - `net.abort(mut q, key)?` removes a queued job or terminates and reaps a running worker. Explicit cancellation and scope cleanup skip completion callbacks. Cancelling a job cannot undo external effects already committed by the worker.
 - `net.submitWord` takes the same arguments and delivers a `Result<u64>` instead of text. See [typed jobs](typed-jobs.md).
 
+Use [task groups](taskgroup.md) for a set of workers that share a deadline. The group waits for all results or cancels losing workers in a race. Each accepted task has a cleanup callback in the parent.
+
 ## Reuse workers
 
 Call `net.pool(mut q, count)?` before stepping the reactor. Existing submissions and completion callbacks work unchanged. The [pool example](../examples/async/pool.vel) queues two calls to the same provider. Setting the limit to one makes them run in order.

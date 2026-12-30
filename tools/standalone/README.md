@@ -26,7 +26,7 @@ This archive includes the Vela compiler, optimizer, standard library, package so
 
 Ordinary Linux executables are static. On Linux x86-64 the default archive also supports trusted native objects and archives, including socket readiness adapters, with Python 3, GNU `as` and GNU `ld`. SQLite uses this bridge with the system `libsqlite3.so.0` and glibc. It requires no C compiler or SQLite headers. Use `--no-foreign` to exclude native and database links. Request the `--with-native` archive to include the example C source and its ABI header. Compiling a manifest containing C source requires `cc`.
 
-The [incremental guide](../../docs/incremental.md) covers check caching and project tests. The [text builder](../../docs/builder.md) is a Vela module. Generating [JSON readers and writers](../../docs/derive.md) requires Python 3.9 or later. The resulting Vela modules run without Python.
+The [incremental guide](../../docs/incremental.md) covers caller reuse and affected tests. Run `./vela run examples/double_booking.vel` to [check a model](../../docs/modelcheck.md) or `./vela run examples/async/race.vel` to [race two workers](../../docs/taskgroup.md). The [text builder](../../docs/builder.md) is a Vela module. Generating [JSON readers and writers](../../docs/derive.md) requires Python 3.9 or later. The resulting Vela modules run without Python.
 
 Use `VELA_DRIVER=reference ./vela bootstrap` to build and compare three generations of the Vela reference host. Select the last one with `VELA_STAGE=2 ./vela run examples/islands/main.vel`. Both compiler profiles support scalar WebAssembly libraries. Diagnostic recovery works on the entry file. `./vela fix FILE` previews exact edits. Python handles the diff, recheck and publication.
 

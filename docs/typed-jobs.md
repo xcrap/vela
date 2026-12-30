@@ -31,6 +31,10 @@ fn main() {
 - Both must be named functions with static lifetimes. A closure or a function with another signature is rejected at check time with a `type_mismatch` diagnostic that names the expected callback type.
 - Text and typed jobs can share one reactor and one pool. A pooled worker only serves the provider it started with, so a text provider and a word provider never share a process.
 
+## Read the last typed reply
+
+On the standalone compiler, `net.lastWord(q)` returns the most recent `Result<u64>` delivered to this reactor. Before the first word completion it returns `failure("no word reply")`. The value is available to the completion callback and after the step returns. A text job leaves it unchanged. [Task groups](taskgroup.md) use a private reactor to associate the key from each step with that step’s reply.
+
 ## Completion and cancellation
 
 Each submitted key gets **at most one** completion. It gets **exactly one** completion unless it is cancelled:

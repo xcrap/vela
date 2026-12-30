@@ -68,7 +68,7 @@ Use `./vela --help` for the full command list. The optional [VS Code extension](
 
 Try [compile-time dependency injection](#compile-time-dependency-injection), [typed background jobs](docs/typed-jobs.md) or the [experimental WebAssembly library target](docs/wasm.md).
 
-The standalone compiler [reuses successful checks and selects changed project tests](docs/incremental.md). Use `./vela test --changed tests` for source-only tests. Use `--all` when tests depend on external inputs. The [JSON generator](docs/derive.md) creates typed readers and writers from a record declaration. The [text builder](docs/builder.md) appends text and numbers to reusable byte storage.
+After a function body changes, the standalone compiler can [reuse checks for unchanged callers](docs/incremental.md). Use `./vela test --changed tests` to rerun affected source-only tests. Use `--all` when tests depend on external inputs. The [JSON generator](docs/derive.md) creates typed readers and writers from a record declaration. The [text builder](docs/builder.md) appends text and numbers to reusable byte storage.
 
 | Feature | Example |
 | --- | --- |
@@ -79,6 +79,8 @@ The standalone compiler [reuses successful checks and selects changed project te
 | [Compile-time dependency injection](#compile-time-dependency-injection) | Switch between a [live clock](examples/providers/main.vel) and a [fixed test clock](examples/providers/check.vel) without changing the retry logic. |
 | [Callbacks](docs/callbacks.md) | Pass a checked [named handler](examples/handlers.vel) or a scoped closure that borrows local state. |
 | [Network I/O](docs/network.md) | Use nonblocking TCP and UDP sockets, partial reads, deadlines and [worker processes](examples/net/workers.vel). |
+| [Model checking](docs/modelcheck.md) | Find and replay the shortest path to a [double booking](examples/double_booking.vel). |
+| [Task groups](docs/taskgroup.md) | [Collect results or race tasks](examples/async/race.vel) with a shared deadline and cleanup for cancelled work. |
 | [Asynchronous work](docs/async.md) | Dispatch a SQLite query to a [cancellable job](docs/jobs.md) and [resume the HTTP response](examples/async/providers.vel). |
 | [Freestanding Linux](docs/freestanding.md) | Build a static ARM64 executable with [typed kernel calls](examples/freestanding/main.vel) and no libc dependency. |
 | [Missed optimizations](docs/explain.md) | Compare the optimized code for a counted loop and a suggested rewrite with `vela explain`. |
@@ -88,6 +90,8 @@ The standalone compiler [reuses successful checks and selects changed project te
 ./vela run examples/results/main.vel
 ./vela run examples/buffers/main.vel
 ./vela run examples/varint.vel
+./vela run examples/double_booking.vel
+./vela run examples/async/race.vel
 ./vela run examples/async/main.vel
 ./vela run examples/async/providers.vel
 ./vela run examples/async/pool.vel
