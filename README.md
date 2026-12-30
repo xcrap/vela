@@ -82,7 +82,7 @@ The standalone compiler [reuses successful checks and selects changed project te
 | [Asynchronous work](docs/async.md) | Dispatch a SQLite query to a [cancellable job](docs/jobs.md) and [resume the HTTP response](examples/async/providers.vel). |
 | [Freestanding Linux](docs/freestanding.md) | Build a static ARM64 executable with [typed kernel calls](examples/freestanding/main.vel) and no libc dependency. |
 | [Missed optimizations](docs/explain.md) | Compare the optimized code for a counted loop and a suggested rewrite with `vela explain`. |
-| [Native adapters](docs/native.md) | Link trusted C sources and system libraries using a local manifest. |
+| [Native adapters](docs/native.md) | Link trusted C code or [export a static library with a C header](docs/native.md#exporting-a-static-c-library). |
 
 ```sh
 ./vela run examples/results/main.vel

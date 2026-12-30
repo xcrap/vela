@@ -16,6 +16,10 @@ The first run builds the compiler in `.build/`, then prints `Hello, Vela!`. You 
 ./hello
 ```
 
+## Calling Vela from C
+
+On Apple Silicon or Linux x86-64, use `./vela library math.vel --export clamp -o libmath.a` to generate an archive and header. Linux x86-64 also needs Python 3 and GNU binutils for the native bridge and produces a companion linker script. See the [complete C example](https://github.com/xcrap/vela/blob/main/docs/native.md#exporting-a-static-c-library).
+
 ## What’s included
 
 This archive includes the Vela compiler, optimizer, standard library, package sources and verified starting snapshots. Read `REVISION` for the parent commit and package pins. Run `./vela test` to rebuild the compiler, compare three generations and run Islands. Use `./vela --help` for available commands.

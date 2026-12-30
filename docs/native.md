@@ -19,6 +19,53 @@ Run these commands from the repository root. The program prints `Pico`.
 ./vela build examples/native/main.vel --native examples/native/vela.link -o .build/decoder
 ```
 
+## Exporting a static C library
+
+Use `vela library` to call Vela from a C or C++ program on **Linux x86-64** or **Apple Silicon macOS**. The C program supplies `main`. Save this Vela function in `math.vel`.
+
+```vela
+fn clamp(x: i64, low: i64, high: i64) -> i64 {
+    if x < low { return low }
+    if x > high { return high }
+    return x
+}
+```
+
+Choose the entry-file functions to expose. Repeat `--export NAME` for more than one function. The compiler checks their declarations and writes `libmath.a` and `libmath.h`. Linux also gets a matching `libmath.ld` linker script. Use new output paths for each build. Vela refuses to overwrite an existing artifact.
+
+```sh
+./vela library math.vel --export clamp -o libmath.a
+```
+
+The generated header uses `int64_t` for `i64` and `uint64_t` for `u64`. Each C name starts with `vela_`. Save this caller as `main.c` in the same directory.
+
+```c
+#include "libmath.h"
+#include <assert.h>
+
+int main(void) {
+    assert(vela_clamp(-5, 0, 100) == 0);
+    assert(vela_clamp(42, 0, 100) == 42);
+    return 0;
+}
+```
+
+On **Linux x86-64**, the native bridge requires Python 3 and GNU binutils. Give the linker the generated layout script to place the runtime sections.
+
+```sh
+cc main.c libmath.a -Wl,-T,libmath.ld -o demo
+./demo
+```
+
+On **Apple Silicon**, use the Xcode Command Line Tools.
+
+```sh
+cc main.c libmath.a -o demo
+./demo
+```
+
+The first version exports plain functions with zero to six immutable integer arguments and one integer result. Keep strings, buffers, records, callbacks and `Result` inside Vela. Use one Vela library per process and serialize calls. Concurrent or recursive entry from C is unsupported. Linux ARM64 has no library adapter yet.
+
 ## Explicit linking
 
 The [example manifest](../examples/native/vela.link) contains `input decode.c`. Each directive occupies one line. Relative paths resolve beside the manifest. Blank lines and lines beginning with `#` are ignored.
