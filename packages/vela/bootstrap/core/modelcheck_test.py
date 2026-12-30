@@ -1,10 +1,47 @@
 """Check the modelcheck standard module through the selected Vela driver."""
+from collections import deque
 from pathlib import Path
+import random
 import subprocess
 import tempfile
 import unittest
 
 from toolchain import ROOT
+
+
+def reference(graph, bad, limits):
+    """Use complete paths in a FIFO, independently of Vela's parent indices."""
+    max_states, max_edges, max_depth = limits
+    visited = set()
+    edges = 0
+
+    def result(status, reason="None", states=(), actions=()):
+        return " ".join(map(str, (status, reason, len(visited), edges, *states, "/", *actions)))
+
+    if not max_states:
+        return result("Incomplete", "States")
+    visited.add(0)
+    if bad == 0:
+        return result("Violated", states=(0,))
+    frontier = deque([((0,), ())])
+    while frontier:
+        states, actions = frontier.popleft()
+        for action, dest in enumerate(graph[states[-1]]):
+            if edges == max_edges:
+                return result("Incomplete", "Transitions")
+            edges += 1
+            if dest in visited:
+                continue
+            if len(actions) >= max_depth:
+                return result("Incomplete", "Depth")
+            if len(visited) == max_states:
+                return result("Incomplete", "States")
+            visited.add(dest)
+            path = states + (dest,), actions + (action,)
+            if dest == bad:
+                return result("Violated", "None", *path)
+            frontier.append(path)
+    return result("Safe")
 
 
 class ModelCheck(unittest.TestCase):
@@ -16,6 +53,53 @@ class ModelCheck(unittest.TestCase):
                                     text=True, timeout=120)
             self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
             return result.stdout.splitlines()
+
+    def test_generated_graphs(self):
+        # Independent rows encode one edge per action. Include empty
+        # action sets, unreachable bad states, cycles and equal-depth ties.
+        rng = random.Random(733)
+        cases = []
+        calls = []
+        for n in range(1, 13):
+            for width in range(5):
+                graph = [[rng.randrange(n) for _ in range(width)] for _ in range(n)]
+                data = "".join(chr(65 + v) for row in graph for v in row)
+                for bad, limits in (
+                    (n, (n, n * width, n)),
+                    (rng.randrange(n), (n, n * width, n)),
+                    (rng.randrange(n + 1), (rng.randrange(n), n * width, n)),
+                    (rng.randrange(n + 1), (n, rng.randrange(n * width + 1), n)),
+                    (rng.randrange(n + 1), (n, n * width, rng.randrange(n))),
+                ):
+                    cases.append((graph, bad, limits))
+                    calls.append(f'    probe("{data}", {width}, {bad}, {limits[0]}, {limits[1]}, {limits[2]})')
+        output = self.run_model("""
+fn probe(data: string, width: u64, bad: u64, count: u64, edges: u64, depth: u64) {
+    states = vector()
+    actions = vector()
+    limits = modelcheck.Limits(count, edges, depth)
+    r = modelcheck.bounded(0, width, limits, fn[data, width](s, a) {
+        return data[s * width + a] - 'A'
+    }, fn[bad](s) { return s != bad }, mut states, mut actions)
+    status = "Incomplete"
+    if r.status == modelcheck.Status.Safe { status = "Safe" }
+    if r.status == modelcheck.Status.Violated { status = "Violated" }
+    reason = "None"
+    if r.cutoff == modelcheck.Cutoff.States { reason = "States" }
+    if r.cutoff == modelcheck.Cutoff.Transitions { reason = "Transitions" }
+    if r.cutoff == modelcheck.Cutoff.Depth { reason = "Depth" }
+    line = status + " " + reason + " " + text(r.visited) + " " + text(r.transitions)
+    for s in states { line = line + " " + text(s) }
+    line = line + " /"
+    for a in actions { line = line + " " + text(a) }
+    print(line)
+}
+fn main() {
+""" + "\n".join(calls) + "\n}\n")
+        self.assertEqual(len(output), len(cases))
+        for case, got in zip(cases, output):
+            with self.subTest(case=case):
+                self.assertEqual(got, reference(*case))
 
     def test_shortest_witness_and_action_order(self):
         # The first branch is longer. Two later branches reach the same

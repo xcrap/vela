@@ -13,6 +13,8 @@ import taskgroup
 
 fn work(s: string) -> Result<u64> {
     if net.workerId() == 0 { fail("parent executed a worker") }
+    if s == "crash" { fail("worker stopped") }
+    if s == "dynamic" { return failure(s + " error") }
     if s == "reject" { return failure("rejected") }
     if s == "max" { return success(~0) }
     if s == "release" { writeFile(arg(2), "ready")? }
@@ -53,9 +55,74 @@ fn cleanup(key: u64, cancelled: bool) {
     else { print("clean " + text(key)) }
 }
 
+fn never(mut q: Reactor, key: u64, reply: Result<u64>) {
+    fail("blocked worker completed")
+}
+
+fn nested(key: u64, cancelled: bool) {
+    if key == 0 {
+        more = stringVector()
+        push(mut more, "nested")
+        result = taskgroup.raceValue(more, net.now() + 5000, work, cleanup)
+        if !result.ok || result.value != 6 { fail("cleanup lost the released slot") }
+        print("nested")
+    }
+    cleanup(key, cancelled)
+}
+
+fn slots() -> Result<u64> {
+    q = net.reactor()
+    net.limit(mut q, 16)?
+    for i in 0..16 { net.submitWord(mut q, i, "block", ~0, work, never)? }
+    start = net.step(mut q, net.now())
+    if start.error != "timeout" || net.running(q) != 16 { return failure("worker slots leaked") }
+
+    pending = stringVector()
+    push(mut pending, "dynamic")
+    push(mut pending, "block")
+    exhausted = taskgroup.raceValue(pending, net.now() + 50, work, cleanup)
+    if exhausted.error != "timeout" { return failure("missing admission deadline") }
+    net.abort(mut q, 0)?
+    // Exactly one slot is now free. Both the failed worker and a new
+    // group started in its cleanup must be able to use that slot.
+    result = taskgroup.raceValue(pending, net.now() + 5000, work, nested)
+    if result.error != "dynamic error" { return failure("lost original worker error") }
+    return success(net.running(q))
+}
+
 fn main() {
     inputs = stringVector()
     end = net.now() + 5000
+    if arg(1) == "reuse" {
+        // More iterations than there are process slots. The first
+        // reply races live siblings and jobs that never started.
+        push(mut inputs, "max")
+        for i in 0..5 { push(mut inputs, "block") }
+        for i in 0..20 {
+            winner = taskgroup.raceValue(inputs, net.now() + 5000, work, cleanup)?
+            if winner != ~0 { fail("wrong winner") }
+        }
+        print(slots()?)
+        print(taskgroup.raceValue(inputs, net.now() + 5000, work, cleanup)?)
+        return
+    }
+    if arg(1) == "crash" {
+        push(mut inputs, "block")
+        push(mut inputs, "crash")
+        failed = taskgroup.raceValue(inputs, end, work, cleanup)
+        print(failed.error)
+        clear(mut inputs)
+        push(mut inputs, "ok")
+        print(taskgroup.raceValue(inputs, end, work, cleanup)?)
+        return
+    }
+    if arg(1) == "partialTimeout" {
+        push(mut inputs, "ok")
+        push(mut inputs, "block")
+        partial = taskgroup.all(inputs, net.now() + 500, work, done, cleanup)
+        print(partial.error)
+        return
+    }
     if arg(1) == "empty" {
         print(taskgroup.all(inputs, end, work, done, cleanup)?)
         none = taskgroup.race(inputs, end, work, done, cleanup)
@@ -149,12 +216,13 @@ class TaskGroups(unittest.TestCase):
         subprocess.run([ROOT / "vela", "build", source, "--no-foreign", "-o", cls.executable],
                        check=True, timeout=120)
 
-    def invoke(self, case):
+    def invoke(self, case, stderr=""):
         runner = ["qemu-aarch64", "-L", "/"] if EMULATE else []
         marker = self.executable.with_name(case + ".pid")
         result = subprocess.run([*runner, self.executable, case, marker],
                                 text=True, capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, stderr)
         return result.stdout.splitlines()
 
     def test_all(self):
@@ -188,6 +256,19 @@ class TaskGroups(unittest.TestCase):
 
     def test_empty(self):
         self.assertEqual(self.invoke("empty"), ["0", "empty race"])
+
+    def test_fast_winner_slot_exhaustion_and_cleanup_reentry(self):
+        race = ["clean 0", "cancel 1", "cancel 2", "cancel 3", "cancel 4", "cancel 5"]
+        exhausted = ["cancel 0", "cancel 1"]
+        nested = ["clean 0", "nested", "clean 0", "cancel 1", "15"]
+        self.assertEqual(self.invoke("reuse"), race * 20 + exhausted + nested + race + [str(2**64 - 1)])
+
+    def test_worker_exit_cancels_sibling_then_next_scope_works(self):
+        self.assertEqual(self.invoke("crash", "worker stopped\n"), [
+            "cancel 0", "clean 1", "worker ended without a reply", "clean 0", "2"])
+
+    def test_deadline_after_one_delivery(self):
+        self.assertEqual(self.invoke("partialTimeout"), ["0=2", "clean 0", "cancel 1", "timeout"])
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 """Only reuse successful results after resolving all reachable sources."""
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -157,6 +158,98 @@ fn main() {
         slot = hashlib.sha256(b"".join(os.fsencode(v) + b"\0" for v in parts)).hexdigest()
         tools = ROOT / ".build/darwin-arm64" if platform.system() == "Darwin" else BIN
         return tools / "incremental" / slot
+
+    def test_parallel_writers_and_partial_entry(self):
+        # Exercise larger flattened input and manifests spanning multiple
+        # I/O buffers. The marker must never be copied into either cache.
+        marker = "incremental_private_fixture"
+        self.test.write_text("import builder\nimport mid\nfn main() {\n"
+                             "    out = byteVector()\n"
+                             f'    builder.append(mut out, "{marker}")\n'
+                             "    builder.appendU64(mut out, mid.read())\n"
+                             "    print(builder.finish(out)?)\n}\n")
+        source = "fn value() -> u64 { return sample95() }\n" + "".join(
+            f"fn sample{i}() -> u64 {{ return {1000+i} }}\n" for i in range(96))
+        self.leaf.write_text(source)
+        args = ("check", self.test, "--json")
+        cold = self.invoke(*args, incremental="0")
+        self.assertGreater(json.loads(cold.stdout)["functions"], 96)
+        self.assertEqual(self.invoke(*args).stdout, cold.stdout)
+        path = self.cache_path("check", "yes")
+        original = path.read_bytes()
+        self.assertNotIn(marker.encode(), original)
+        self.assertNotIn(b"sample95", original)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            jobs = [pool.submit(self.invoke, *args, incremental=mode)
+                    for mode in ("refresh", "refresh", "trace", "trace")]
+            for job in jobs:
+                result = job.result()
+                self.assertEqual(result.stdout, cold.stdout)
+                self.assertNotIn("cache miss", result.stderr)
+        self.assertEqual(path.read_bytes(), original)
+        for partial in (b"", original[:23], original[:-1]):
+            path.write_bytes(partial)
+            rebuilt = self.invoke(*args)
+            self.assertIn("cache miss", rebuilt.stderr)
+            self.assertIn("reused 0", rebuilt.stderr)
+            self.assertEqual(rebuilt.stdout, cold.stdout)
+            self.assertEqual(path.read_bytes(), original)
+
+        tests = ("test", "--changed", self.test)
+        self.assertIn(marker + "1095", self.invoke(*tests).stdout)
+        test_path = self.cache_path("test-source", "no")
+        self.assertNotIn(marker.encode(), test_path.read_bytes())
+        stamp = self.leaf.stat()
+        for value in ("1096", "true"):
+            self.leaf.write_text(source.replace("1095", value))
+            os.utime(self.leaf, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            self.assertEqual(self.leaf.stat().st_size, stamp.st_size)
+            valid = value != "true"
+            cached = self.invoke(*args, ok=valid)
+            self.assertEqual(cached.stdout, self.invoke(*args, ok=valid, incremental="0").stdout)
+            result = self.invoke(*tests, ok=valid)
+            self.assertNotIn("unchanged", result.stdout)
+            if valid:
+                self.assertRegex(cached.stderr, r"bodies checked 1 reused [1-9]")
+                self.assertIn(marker + value, result.stdout)
+
+    def test_redirected_import(self):
+        # Swap two equally long module names while preserving the original
+        # modification time. The old module must stop affecting both caches.
+        mid = self.work / "mid.vel"
+        other = self.work / "twig.vel"
+        other.write_text("fn value() -> u64 { return 7 }\n")
+        args = ("check", self.test, "--json")
+        tests = ("test", "--changed", self.test)
+        self.invoke(*args)
+        self.assertIn("1\npassed", self.invoke(*tests).stdout)
+        stamp = mid.stat()
+        mid.write_text(mid.read_text().replace("leaf", "twig"))
+        os.utime(mid, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        self.leaf.write_text("broken old import")
+        changed = self.invoke(*args)
+        self.assertIn("cache miss", changed.stderr)
+        self.assertEqual(changed.stdout, self.invoke(*args, incremental="0").stdout)
+        self.assertIn("7\npassed", self.invoke(*tests).stdout)
+        self.leaf.unlink()
+        self.assertIn("cache hit", self.invoke(*args).stderr)
+        self.assertIn("unchanged", self.invoke(*tests).stdout)
+        other.unlink()
+        self.invoke(*args, ok=False)
+        self.invoke(*tests, ok=False)
+
+    def test_forced_failure_clears_previous_success(self):
+        self.test.write_text('fn main() { print(readFile("input.txt")?) }\n')
+        external = self.work / "input.txt"
+        external.write_text("available")
+        args = ("test", "--changed", self.test)
+        self.assertIn("available", self.invoke(*args).stdout)
+        self.assertIn("unchanged", self.invoke(*args).stdout)
+        external.unlink()
+        self.invoke("test", "--all", self.test, ok=False)
+        self.invoke(*args, ok=False)
+        external.write_text("restored")
+        self.assertIn("restored", self.invoke(*args).stdout)
 
     def test_check_integrity_and_modes(self):
         args = ("check", self.test, "--json")

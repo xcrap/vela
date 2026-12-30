@@ -60,7 +60,12 @@ fn bounded(initial: u64, actionCount: u64, limits: Limits,
            mut states: vector, mut actions: vector) -> Report {
     clear(mut states)
     clear(mut actions)
-    if limits.maxStates == 0 { return Report(Status.Incomplete, 0, 0, Cutoff.States) }
+    // The standalone word map and queue double up to 2^22 entries.
+    // Stop before their next growth would trap. This is a representation
+    // limit, not a reservation or guarantee of available memory.
+    stateLimit = limits.maxStates
+    if stateLimit > 4194304 { stateLimit = 4194304 }
+    if stateLimit == 0 { return Report(Status.Incomplete, 0, 0, Cutoff.States) }
     if !invariant(initial) {
         push(mut states, initial)
         return Report(Status.Violated, 1, 0, Cutoff.None)
@@ -89,7 +94,7 @@ fn bounded(initial: u64, actionCount: u64, limits: Limits,
             if depth == limits.maxDepth {
                 return Report(Status.Incomplete, queue.len, transitions, Cutoff.Depth)
             }
-            if queue.len == limits.maxStates {
+            if queue.len == stateLimit {
                 return Report(Status.Incomplete, queue.len, transitions, Cutoff.States)
             }
             seen[next] = 1
