@@ -24,7 +24,7 @@ cd vela
 
 The standalone checker reports the first error with a source position. The symbol map lists declarations and references. Use `VELA_DRIVER=reference` to enable additional diagnostics. The launcher never starts the Rust driver implicitly.
 
-To make a [standalone source archive](tools/standalone/README.md), run `python3 -B tools/standalone.py vela.tar.gz` in a recursive checkout. The archive uses committed sources and pinned package revisions. The default archive includes both Vela compilers, the WebAssembly writer and starting snapshots. It contains no C or Rust sources. Add `--with-native` for the optional x86-64 C adapters.
+To make a [standalone source archive](tools/standalone/README.md), run `python3 -B tools/standalone.py vela.tar.gz` in a recursive checkout. The archive uses committed sources and pinned package revisions. The default archive includes both Vela compilers, the WebAssembly writer and starting snapshots. It contains no C or Rust sources. The default archive supports trusted native objects and SQLite on Linux x86-64. Add `--with-native` for the C example and ABI header.
 
 To reproduce the stable release, add `--branch v0.8.0` to the clone command. This checks out the [release tag](https://github.com/xcrap/vela/tree/v0.8.0) with all 14 pinned repositories.
 
@@ -36,10 +36,12 @@ To update a clean checkout on `main`, run `./tools/update-main.sh`. The [workspa
 | --- | --- |
 | Ordinary `build`, `run`, `check`, `asm`, `brief` and `map` | [Standalone Vela](docs/bootstrap.md#rebuild-the-small-compiler) on Apple Silicon and Linux ARM64 and x86-64. |
 | Check SQLite calls or native declarations | Vela validates the arguments and borrowing rules without loading a library. |
-| Link SQLite or a trusted `--native` manifest on Linux x86-64 | Vela with a [native bridge](docs/native.md). Requires Python, a C compiler and GNU ld. |
+| Link SQLite or a trusted `--native` manifest on Linux x86-64 | Vela with a [native bridge](docs/native.md). Requires Python and GNU binutils. SQLite links the system library. Only explicit C source inputs require a C compiler. |
 | Build scalar [WebAssembly libraries](docs/wasm.md) | The Vela backend emits the binary directly. |
 | Check several errors or preview entry-file edits | `VELA_DRIVER=reference ./vela check FILE --json` or `./vela fix FILE`. The latter uses Python for file operations and diffs. |
-| Use ARM64 native links, the original optimizing backend, `explain` or the old freestanding target | Select `VELA_DRIVER=legacy` explicitly. The retained Rust driver and its native runtime require separate tools. |
+| Build a [freestanding ARM64 program](docs/freestanding.md) from Linux | Add `--target aarch64-linux-freestanding -o EXE` to `build`. Both Linux hosts use Vela’s assembler and linker. |
+| Inspect [loop optimizations](docs/explain.md) | `./vela explain FILE --json` compares actual optimizer output before and after a checked rewrite. |
+| Use ARM64 native links, the original optimizing backend or its assembly ABI | Select `VELA_DRIVER=legacy` explicitly. The retained Rust driver and its native runtime require separate tools. |
 
 Run `./vela bootstrap-core` to reproduce the standalone tools and `./vela test --self-hosted` to exercise them. The [Linux tools](docs/linux.md) produce ordinary static executables with Vela's own assembler and linker. Apple Silicon uses the system assembler, linker, SDK and libSystem.
 
@@ -87,7 +89,7 @@ The standalone compiler [reuses successful checks and selects changed project te
 | [Network I/O](docs/network.md) | Use nonblocking TCP and UDP sockets, partial reads, deadlines and [worker processes](examples/net/workers.vel). |
 | [Asynchronous work](docs/async.md) | Dispatch a SQLite query to a [cancellable job](docs/jobs.md) and [resume the HTTP response](examples/async/providers.vel). |
 | [Freestanding Linux](docs/freestanding.md) | Build a static ARM64 executable with [typed kernel calls](examples/freestanding/main.vel) and no libc dependency. |
-| [Missed optimizations](docs/explain.md) | Ask `vela explain` why a loop kept a check, a call or an allocation, and which source change removes it. |
+| [Missed optimizations](docs/explain.md) | Compare the optimized code for a counted loop and a suggested rewrite with `vela explain`. |
 | [Native adapters](docs/native.md) | Link trusted C sources and system libraries using a local manifest. |
 
 ```sh

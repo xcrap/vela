@@ -1,6 +1,24 @@
 # Missed optimizations
 
-`vela explain` lists places where the optimizer gave up, the reason, and a source change that lets it continue. It is meant for a loop you already know is slow. It never runs or changes the program.
+`./vela explain FILE` checks the program and prints optimization advice. Use `--json` for machine-readable results. Neither command executes the program or edits the source.
+
+## Standalone and Vela reference compilers
+
+The [Vela implementation](../packages/vela/bootstrap/explain/explain.vel) compares the optimizer’s output for the original code and a checked rewrite in a temporary directory. It reports `bounds_check` when a word-array walk removes the indexed load check. It reports `constant_variable` when substituting an unchanged local integer enables affine batching or removes a division and its guard. It considers simple counted loops in the entry file and prints at most 12 remarks. The report is static. Measure any suggested change on the workload that matters to you.
+
+```vela
+fn fold(data: u64[]) -> u64 {
+    result = 5
+    for i in 0..data.len { result = result * 31 ^ data[i] }
+    return result
+}
+```
+
+Save the function in `fold.vel` and run `./vela explain fold.vel --json`. The suggested element loop reads each word without indexing the array.
+
+## Legacy optimizer
+
+The remaining examples use `VELA_DRIVER=legacy`. That backend has its own optimization passes and a wider set of remarks.
 
 ```vela
 fn isLetter(c: u64) -> bool { return c >= 'a' && c <= 'z' }
@@ -21,7 +39,7 @@ fn main() {
 }
 ```
 
-Save this as `report.vel` and run `./vela explain report.vel`.
+Save this as `report.vel` and run `VELA_DRIVER=legacy ./vela explain report.vel`.
 
 ```text
 report.vel:13:24  [call_not_inlined] isLetter is small but stays a call: the inliner does not take a helper with && (loop depth 1)
@@ -64,7 +82,7 @@ An edit marked `same_results` keeps every result if you make it exactly as writt
 
 ## JSON
 
-`./vela explain report.vel --json` prints one object. A program that does not compile gives the same diagnostic as `vela check --json`.
+`VELA_DRIVER=legacy ./vela explain report.vel --json` prints one object. A program that does not compile gives the same diagnostic as `vela check --json`.
 
 - `ok`, `file`, `static` (always `true`) and `notice`.
 - `remarks`, in the order above. Each has `code`, `file`, `line`, `column`, `function`, `loop_depth`, `reason`, `suggestion` and `same_results`. Lines and columns start at one. `same_results` is `true` only for an exact edit that keeps every result, and `false` for the changes listed in the previous section.

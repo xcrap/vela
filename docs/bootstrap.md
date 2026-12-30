@@ -40,7 +40,7 @@ Subsequent builds start with the installed `vela-core` and `vela-core-link`. Eac
 
 On x86-64, building the ARM64 tools or reproducing the x86-64 seed through the independent `--x86-64 from-arm` path requires `qemu-aarch64`. The low-level `build.sh seed` command deliberately uses the independent ARM64 reference compiler for differential testing.
 
-On the self-hosted path, `check` applies the same type, ownership and lowering rules as the build. Use `asm` to print the checked application assembly, or add `-o FILE.s` to save it. Both commands accept libraries without an entry point and stop before linking. The separate runtime is supplied during a build. The standalone tools include a [first-error JSON check and a declaration and reference map](linux.md#self-hosted-tools), filtered text briefs, `map --symbol NAME` and paginated `map --module NAME`. Use the Vela reference compiler for error recovery and entry-file fixes. Optimization reports still require the legacy compiler.
+On the self-hosted path, `check` applies the same type, ownership and lowering rules as the build. Use `asm` to print the checked application assembly, or add `-o FILE.s` to save it. Both commands accept libraries without an entry point and stop before linking. The separate runtime is supplied during a build. The standalone tools include a [first-error JSON check and a declaration and reference map](linux.md#self-hosted-tools), filtered text briefs, `map --symbol NAME` and paginated `map --module NAME`. Use the Vela reference compiler for error recovery and entry-file fixes. The [Vela optimization report](explain.md) compares checked loop alternatives. The legacy backend provides additional remarks.
 
 A brief can show one imported module, a symbol and its callers, or a file in the context of a particular entry point.
 
@@ -125,7 +125,7 @@ The [isolated Linux test](../packages/vela/bootstrap/reference/reference_test.py
 
 ### Compatibility limits
 
-Compiling the reference modules checks their reproducibility. Only passes called by the new compiler run on an application. Optimization reports, the old freestanding backend, native ARM64 links and some recovery rules still need the legacy host. The Vela recovery pass offers conservative edits to the entry file. `fix --write` rechecks a proposed change and leaves it unapplied if new errors appear. The SQLite and external C bridges remain separate native dependencies.
+Compiling the reference modules checks their reproducibility. Only passes called by the new compiler run on an application. The complete legacy optimizer, its assembly ABI, native ARM64 links and some recovery rules still need the legacy host. The Vela recovery pass offers conservative edits to the entry file. `fix --write` rechecks a proposed change and leaves it unapplied if new errors appear. On Linux x86-64 the assembly bridge can link self-contained objects without libc. SQLite requires its system library and glibc. A manifest that names C source still needs a C compiler.
 
 ## Legacy compiler
 

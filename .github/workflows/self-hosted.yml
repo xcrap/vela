@@ -10,7 +10,13 @@ on:
       - 'tools/linux/bootstrap-link.sh'
       - 'tools/linux/bridge*'
       - 'tools/linux/native*.py'
-      - 'tools/linux/adapters.c'
+      - 'tools/linux/adapters.s'
+      - 'tools/standalone.py'
+      - 'tools/standalone/**'
+      - 'tools/test_standalone.py'
+      - 'packages/vela-http'
+      - 'packages/vela-sqlite'
+      - 'packages/vela/bootstrap/explain/**'
       - 'tools/darwin/**'
       - 'packages/vela/bootstrap/*.vel'
       - 'packages/vela/bootstrap/core/**'
@@ -78,6 +84,8 @@ jobs:
           export PATH="$RUNNER_TEMP/standalone"
           ./vela bootstrap
           ./vela run examples/islands/main.vel
+      - name: Fetch pinned libraries for the integration tests
+        run: git submodule update --init -- packages/vela-http packages/vela-sqlite packages/vela-ui
       - name: Reproduce the reference stages and check WebAssembly and repairs
         run: VELA_DRIVER=reference ./vela test
       - name: Check reproduction, loans and inspection
@@ -86,10 +94,13 @@ jobs:
         run: |
           python3 -B packages/vela/bootstrap/core/test.py
           python3 -B packages/vela/bootstrap/core/iteration_test.py
+          python3 -B packages/vela/bootstrap/core/constant_test.py
+          python3 -B packages/vela/bootstrap/core/freestanding_test.py
           python3 -B packages/vela/bootstrap/core/inspection_test.py
           python3 -B packages/vela/bootstrap/core/optimize_test.py
           python3 -B packages/vela/bootstrap/core/native_calls_test.py
           if [ "$(uname -m)" = x86_64 ]; then
             python3 -B tools/linux/bridge_test.py
             python3 -B tools/linux/native_test.py
+            python3 -B tools/test_standalone.py
           fi

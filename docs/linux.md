@@ -20,13 +20,13 @@ The [launcher](../tools/linux/selfhost.sh) selects the [standalone Vela toolchai
 
 The self-hosted compiler has its own type and ownership checks. Unsupported operations fail without an automatic retry. For a local `import NAME` the loader looks beside the entry file for `NAME.vel`. Only a missing sibling allows a search for `packages/NAME/NAME.vel` under that same root. Packages can import other packages or siblings. The standalone loader rejects links in these dependency paths, nonregular files, invalid text, duplicate imports and cycles.
 
-Explicit sysroots, ARM64 native links, the freestanding target and external linker overrides use the legacy driver. Run `./vela bootstrap` for the standalone compiler and `VELA_DRIVER=reference ./vela bootstrap` for the reference stages.
+Both Linux hosts can [cross-build a freestanding ARM64 executable](freestanding.md) with the Vela tools. Explicit sysroots, ARM64 native library links and the GNU linker override still use the legacy driver. Run `./vela bootstrap` for the standalone compiler and `VELA_DRIVER=reference ./vela bootstrap` for the reference stages.
 
 ### Self-hosted tools
 
 A fresh checkout contains a pinned compiler and linker seed for each host. You need shell utilities including `flock`, `sha256sum` and GNU coreutils. Ordinary static builds and rebuilding the tools require no emulator, C or Rust toolchain, system assembler, external linker or Linux SDK. On Linux x86-64, install `qemu-aarch64` (Debian package `qemu-user`) only to run ARM64 tools and applications. Set `VELA_REFERENCE_ARM64=1` to select the ARM64 path on an x86-64 host, including for `bootstrap-core` and `test --self-hosted`.
 
-For trusted native links on x86-64, also provide Python 3.9 or newer, GCC and GNU ld. The SQLite adapter needs the SQLite and SIMDe development headers and SQLite library. On Debian these are in `libsqlite3-dev` and `libsimde-dev`. Use `--no-foreign` to refuse both kinds of links.
+For trusted native links on x86-64, also provide Python 3.9 or newer and GNU binutils. The [SQLite adapter](../packages/vela-sqlite/src/linux-x86_64.s) uses the system SQLite runtime (Debian `libsqlite3-0`) and glibc. No SQLite headers or C compiler are needed. A manifest with explicit `.c` input requires `cc`. Use `--no-foreign` to refuse both kinds of links.
 
 The compiler emits a common ARM64 assembly listing. The [x86-64 linker](../packages/vela/native/x86link.vel) translates those instructions and [Linux calls](../packages/vela/native/x86linux.vel) into x86-64 machine code at build time. The executable runs directly on the CPU. Use `readelf -h` to identify the final target and `objdump -d` to inspect native instructions. The self-hosted `asm` command shows the compiler's input to the linker on both hosts.
 

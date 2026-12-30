@@ -1,10 +1,10 @@
 # Freestanding Linux ARM64
 
-The experimental `aarch64-linux-freestanding` target builds a static ELF executable for the Linux kernel. The output has no dynamic loader, libc, C runtime, Rust library or startup archive. Building the Vela compiler itself still requires the regular host toolchain, including Rust.
+The experimental `aarch64-linux-freestanding` target builds a static ELF executable for the Linux kernel. The output has no dynamic loader, libc, C runtime, Rust library or startup archive. On Linux the standalone and Vela reference compilers build it directly from the pinned Vela tools.
 
 ## Build a program
 
-On Apple Silicon, put Clang and LLVM's `ld.lld` on PATH. The launcher also checks the Homebrew `lld@22` bin directory. On Linux ARM64 the target uses GNU `as` and `ld`. On x86-64 Linux Vela prefers the GNU AArch64 cross tools from `binutils-aarch64-linux-gnu` and can also use Clang with `ld.lld`. These builds need no Linux sysroot or Zig. See [Linux ARM64](linux.md) for ordinary hosted HTTP builds and emulated execution.
+Run these commands on Linux x86-64 or ARM64. The compiler, assembler and linker run natively on the build host. On x86-64, only execution of the resulting ARM64 application requires `qemu-aarch64`.
 
 ```sh
 ./vela check examples/freestanding/main.vel --json
@@ -13,7 +13,7 @@ On Apple Silicon, put Clang and LLVM's `ld.lld` on PATH. The launcher also check
 
 On Linux ARM64, run `.build/echo "Hello from Vela"`. The [example](../examples/freestanding/main.vel) writes the first argument to standard output without a trailing newline. It accepts up to 256 bytes.
 
-The linker receives exactly two objects. The first contains reachable Vela code and any required Vela buffer helpers. The second provides [process entry and the kernel boundary](../packages/vela/src/freestanding.s). Unused sections are discarded. Returning from `main` exits with status zero. Runtime traps print to standard error and exit with status 70.
+The [freestanding linker](../packages/vela/bootstrap/core/freestanding.vel) produces a fixed-address ARM64 ELF executable. It preserves the compiler’s own function symbols and uses the same direct system calls and managed storage as standalone Linux programs. Returning from `main` exits with status zero. Runtime traps print to standard error and exit with status 70.
 
 ## Supported operations
 
@@ -59,14 +59,16 @@ fn reply(fd: u64) -> u64 {
 
 ## Link boundary
 
-The build requires an explicit `-o` destination and rejects `--native` and `--sysroot`. Handwritten external declarations must match a `linuxsys` signature exactly, including mutability. The target exposes no arbitrary syscall number or untyped pointer interface. Programs run with the calling user's operating system permissions.
+The build requires an explicit `-o` destination and rejects `--native` and `--sysroot`. Import the provided `linuxsys` module. The standalone compiler rejects handwritten external declarations, including declarations that match kernel adapters. The target exposes no arbitrary syscall number or untyped pointer interface. Programs run with the calling user's operating system permissions.
 
-For a custom entry point or an independent linker, request the application assembly alone.
+## Legacy assembly interface
+
+For a custom entry point or an independent linker, select `VELA_DRIVER=legacy`. This also selects the old toolchain for cross-compilation from Apple Silicon and for programs with handwritten declarations matching the exact `linuxsys` signatures. It needs Rust and the system linking tools. On Apple Silicon install Clang and LLVM’s `ld.lld`. On Linux ARM64 use GNU binutils, or use `binutils-aarch64-linux-gnu` on x86-64.
 
 ```sh
-./vela asm examples/freestanding/main.vel --no-runtime -o .build/echo.s
+VELA_DRIVER=legacy ./vela asm examples/freestanding/main.vel --no-runtime -o .build/echo.s
 ```
 
 This emits AArch64 ELF functions, traps and byte literals in separate sections. It preserves leading underscores on `_main` and `_vx_ext_*`. It omits process entry, syscall implementations and runtime helpers. The caller must supply every referenced symbol, including any needed `_bzero`, `_vx_sum_bytes`, `_vx_sum_words`, `_vx_sum_bits`, `_write` and `_exit`. As with ordinary `asm`, custom external declarations are allowed for manual linking. The static target's signature checks apply during `build`.
 
-Run `python3 -B packages/vela/tests/freestanding.py` on either host. Native Linux also executes the buffer, reduction, clock, argument, syscall and bounds-trap probes.
+Run `python3 -B packages/vela/bootstrap/core/freestanding_test.py` for the standalone Linux checks. For the historical ABI use `VELA_DRIVER=legacy python3 -B packages/vela/tests/freestanding.py`. Native Linux also executes the buffer, reduction, clock, argument, syscall and bounds-trap probes.

@@ -19,7 +19,7 @@ generations agree, then checks and runs Islands. All build output lives in
 `.build`. Use `./vela --help` for available commands.
 
 On Linux, ordinary builds use a POSIX shell, GNU coreutils, grep and flock.
-The compiler emits and links static executables. Use the optional `--with-native` archive for explicit x86-64 `--native FILE.link` and SQLite links. These adapters require Python 3, GCC and GNU ld. SQLite also requires the SQLite development headers and library.
+Ordinary Linux executables are static. On Linux x86-64 the default archive also supports trusted native objects and archives with Python 3, GNU `as` and GNU `ld`. SQLite uses this bridge with the system `libsqlite3.so.0` and glibc. It requires no C compiler or SQLite headers. Use `--no-foreign` to exclude native and database links. Request the `--with-native` archive to include the example C source and its ABI header. Compiling a manifest containing C source requires `cc`.
 On macOS, install Python 3.9 or later and the Xcode command line tools.
 
 The [incremental guide](../../docs/incremental.md) covers check caching and project tests. The [text builder](../../docs/builder.md) is a Vela module. Generating [JSON readers and writers](../../docs/derive.md) requires Python 3.9 or later. The resulting Vela modules run without Python.
