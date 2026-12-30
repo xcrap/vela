@@ -84,8 +84,8 @@ vc_bytes:
     cbnz x2, .Acarve
     mov x2, #276
     sub x2, x2, x1, lsr #4
-    ldr x2, [x10, x2, lsl #3]
-    cbnz x2, .Amiss
+    ldr x9, [x10, x2, lsl #3]
+    cbnz x9, .Aexact
     // Zero until the slow path has checked capacity. Both stored
     // limits are bounded by capacity, and the sum fits in 32 bits.
     ldr x10, [x10, #2304]
@@ -139,6 +139,25 @@ vc_bytes:
     add x10, x10, #48
     and x0, x0, #0x7fffffffffffffff
     b .Ainstall
+
+// Small bins contain one physical size each. Pop the head without
+// a full register save or a split. The last pop clears the bin bit.
+.Aexact:
+    stp x12, x13, [sp, #-16]!
+    ldr x12, [x9, #8]
+    str x12, [x10, x2, lsl #3]
+    cbnz x12, .Aexact_ready
+    lsr x12, x2, #6
+    add x10, x10, x12, lsl #3
+    ldr x12, [x10, #2240]
+    mov x13, #1
+    lsl x13, x13, x2
+    bic x12, x12, x13
+    str x12, [x10, #2240]
+.Aexact_ready:
+    mov x10, x9
+    ldp x12, x13, [sp], #16
+    b .Aheader
 
 // The previous search ruled out every smaller bin and the tail for
 // this request or larger. The new head is at least 4096 bytes, so it

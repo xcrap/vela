@@ -158,7 +158,11 @@ vc_has:
     ldr x9, [x19, #16]
     cmp x9, x21
     b.ne .Knext
+    // keyAt returns the stored immutable key itself. Other equal
+    // strings still require the full comparison after a hash match.
     ldr x0, [x19]
+    cmp x0, x20
+    b.eq .Kfound
     mov x1, x20
     bl vc_equal
     cbnz x0, .Kfound
@@ -172,6 +176,15 @@ vc_has:
     ldp x19, x20, [sp], #32
     ret
 
+// All three operations need a single lookup. Bit 0 requests an
+// owned copy on insertion. Bit 1 returns the insertion index and
+// leaves an existing value untouched.
+vc_intern:
+    ldur x12, [x0, #-8]
+    tbnz x12, #0, .Kword_intern
+    mov x2, #0
+    mov x12, #2
+    b .Kset_string
 vc_set:
     ldur x12, [x0, #-8]
     tbnz x12, #0, .Kword_set
@@ -190,12 +203,17 @@ vc_set_local:
     mov x21, x2
     bl .Kfind
     cbz x0, .Kinsert
+    ldr x9, [sp, #40]
+    tbnz x9, #1, .Kindex
     str x21, [x0, #8]
+    b .Kdone
+.Kindex:
+    ldr x0, [x0, #32]
     b .Kdone
 .Kinsert:
     mov x22, x1
     ldr x9, [sp, #40]
-    cbz x9, .Kowned_key
+    tbz x9, #0, .Kowned_key
     mov x1, x20
     ldur x2, [x20, #-8]
     bl .Kstring
@@ -238,6 +256,7 @@ vc_set_local:
     add x9, x9, #1
     cmp x9, x10
     b.lo .Kchain
+    sub x0, x10, #1
 .Kdone:
     ldp x21, x22, [sp, #16]
     ldr x30, [sp, #32]
@@ -283,27 +302,6 @@ vc_dict_capacity:
     bl .Kword_reserve
 .Kdict_ready:
     ldr x30, [sp, #8]
-    add sp, sp, #32
-    ret
-
-vc_intern:
-    ldur x12, [x0, #-8]
-    tbnz x12, #0, .Kword_intern
-    stp x0, x1, [sp, #-32]!
-    str x30, [sp, #16]
-    bl .Kfind
-    cbz x0, .Kintern_new
-    ldr x0, [x0, #32]
-    b .Kintern_done
-.Kintern_new:
-    ldp x0, x1, [sp]
-    mov x2, #0
-    bl vc_set
-    ldr x0, [sp]
-    ldr x0, [x0]
-    sub x0, x0, #1
-.Kintern_done:
-    ldr x30, [sp, #16]
     add sp, sp, #32
     ret
 
@@ -398,10 +396,23 @@ vc_intern:
     cbnz x9, vc_trap
     stp x0, x1, [sp, #-32]!
     str x30, [sp, #16]
-    add x0, x1, x1, lsl #1
-    lsl x0, x0, #3
+    add x2, x1, x1, lsl #1
+    lsl x2, x2, #3
+    ldr x1, [x0, #16]
+    mov x0, x2
+    cbz x1, .Kword_allocate
+    // On doubling, the new buckets lie entirely in the zeroed
+    // extension. Retain the byte allocator's 1 MiB mapping threshold.
+    cmp x2, #256, lsl #12
+    b.hs .Kword_allocate
+    bl .Kvector_extend
+    cbz x1, .Kword_allocate
+    mov x5, x1
+    b .Kword_setup
+.Kword_allocate:
     bl vc_bytes
     mov x5, x0
+.Kword_setup:
     ldr x30, [sp, #16]
     ldp x0, x1, [sp], #32
     add x6, x5, x1, lsl #4
@@ -414,9 +425,20 @@ vc_intern:
     str x7, [x0, #32]
     cbz x9, .Kword_ready
     mov x4, #0
+    cmp x5, x8
+    cset x3, eq
+    add x1, x5, x9, lsl #4
 .Kword_reindex:
+    cbnz x3, .Kword_in_place
     ldp x10, x11, [x8], #16
     stp x10, x11, [x5], #16
+    b .Kword_hash
+.Kword_in_place:
+    // The old two 32-bit buckets per key now overlap spare pair
+    // slots. Clear those words before the collector sees them.
+    str xzr, [x1], #8
+    ldr x10, [x8], #16
+.Kword_hash:
     add x4, x4, #1
     eor x12, x10, x10, lsr #32
     eor w12, w12, w12, lsr #16

@@ -199,16 +199,116 @@ vc_main:
     b.lo .lookup
 """, capacity=16384)
 
+    def test_intern_probes_once(self):
+        # The key is a managed string. Keep it alive only through the
+        # dictionary after insertion. A repeated intern must not reset
+        # the value, even when passed a distinct but equal string.
+        runtime = kernel(4096)
+        watched = runtime.replace(".Kfind:\n", ".Kfind:\n    add x25, x25, #1\n")
+        watched = watched.replace("vc_equal:\n", "vc_equal:\n    cmp x0, x1\n    b.eq vc_trap\n")
+        with patch(__name__ + ".kernel", return_value=watched):
+            self.assertEqual(self.probe(f"""
+    bl vc_dict
+    mov x19, x0
+    mov x25, #0
+    mov x20, #0
+.intern_next:
+    mov x0, x20
+    bl vc_number
+    mov x1, x0
+    mov x0, x19
+    bl vc_intern
+    cmp x0, x20
+    b.ne vc_trap
+    add x20, x20, #1
+    cmp x25, x20
+    b.ne vc_trap
+    cmp x20, #10
+    b.lo .intern_next
+    mov x0, #9
+    bl vc_number
+    mov x1, x0
+    mov x0, x19
+    mov x2, #71
+    bl vc_set
+    mov x0, x19
+    mov x1, #9
+    bl vc_key_at
+    mov x1, x0
+    mov x0, x19
+    bl vc_get
+    cmp x0, #71
+    b.ne vc_trap
+    {clear(19)}
+    bl .pressure
+    mov x0, #9
+    bl vc_number
+    mov x1, x0
+    mov x0, x19
+    bl vc_intern
+    cmp x0, #9
+    b.ne vc_trap
+    mov x1, x0
+    mov x0, x19
+    bl vc_value_at
+    cmp x0, #71
+    b.ne vc_trap
+    mov x0, x19
+    mov x1, #9
+    bl vc_key_at
+    bl vc_print
+"""), b"9\n")
+
+    def test_word_map_tail(self):
+        # A map header and the 16-pair backing fit in 480 bytes. The
+        # old 8-pair allocation and a new one cannot coexist here.
+        code = """
+    mov x0, #8
+    bl vc_word_map
+    mov x19, x0
+    ldr x20, [x19, #16]
+    mov x21, #0
+.fill_words:
+    mov x0, x19
+    mov x1, x21
+    add x2, x21, #1
+    bl vc_set
+    add x21, x21, #1
+    cmp x21, #9
+    b.lo .fill_words
+    ldr x9, [x19, #16]
+    cmp x9, x20
+    b.ne vc_trap
+    ldur x9, [x20, #-8]
+    cmp x9, #384
+    b.ne vc_trap
+    // Buckets 4 and 5 were nonzero. They are unused pair slots now.
+    ldr x9, [x20, #144]
+    cbnz x9, vc_trap
+    mov x0, x19
+    mov x1, #7
+    bl vc_get
+    cmp x0, #8
+    b.ne vc_trap
+"""
+        self.probe(code, capacity=480)
+        self.probe(code, capacity=464, status=70)
+
     def test_word_map_collisions(self):
         # Both halves of each key cancel except for 255, so every probe
         # starts in the last bucket even after the map grows. Keep the
         # entire ordered table live where 128 separate entries cannot fit.
-        for reserve in (0, 65):
+        # Reserving eight puts the separator between the original
+        # storage and the tail, forcing a copy on the first growth.
+        for reserve in (0, 8, 65):
             with self.subTest(reserve=reserve):
                 self.probe(f"""
     mov x0, #{reserve}
     bl vc_word_map
     mov x19, x0
+    mov x0, #8
+    bl vc_bytes
+    mov x0, x19
     mov x1, #255
     bl vc_get
     cbnz x0, vc_trap
@@ -273,6 +373,33 @@ vc_main:
     bl vc_has
     cbnz x0, vc_trap
 """, capacity=8192)
+
+    def test_word_map_grows_into_mapping(self):
+        # The arena could hold both capacities, but only the smaller
+        # table is below the 1 MiB threshold for separate mappings.
+        self.probe("""
+    mov x0, #32768
+    bl vc_word_map
+    mov x19, x0
+    mov x20, #0
+.fill_to_mapping:
+    mov x0, x19
+    mov x1, x20
+    add x2, x20, #1
+    bl vc_set
+    cmp x20, #32768
+    add x20, x20, #1
+    b.lo .fill_to_mapping
+    adrp x9, .Amap_count
+    ldr x9, [x9, :lo12:.Amap_count]
+    cmp x9, #1
+    b.ne vc_trap
+    mov x0, x19
+    mov x1, #37
+    bl vc_get
+    cmp x0, #38
+    b.ne vc_trap
+""", capacity=2097152)
 
     def test_mapped_word_map(self):
         # Numeric backing storage may be mapped. Only the map header
@@ -529,6 +656,58 @@ vc_main:
     cmp x9, #42
     b.ne vc_trap
 """, capacity=65536)
+
+    def test_exact_holes_skip_full_spill(self):
+        # Two separated 96-byte gaps. Reuse the first for a vector and
+        # the second for a byte buffer. Only the last pop clears bit 270.
+        runtime = kernel(384)
+        guarded = runtime.replace(".Asave:\n", ".Asave:\n    cbnz x28, vc_trap\n")
+        with patch(__name__ + ".kernel", return_value=guarded):
+            self.probe(f"""
+    mov x28, #0
+    mov x0, #64
+    bl vc_bytes
+    mov x22, x0
+    mov x1, #-1
+    str x1, [x0]
+    mov x0, #8
+    bl vc_bytes
+    mov x19, x0
+    mov x0, #64
+    bl vc_bytes
+    mov x23, x0
+    mov x1, #-1
+    str x1, [x0, #48]
+    mov x0, #8
+    bl vc_bytes
+    mov x20, x0
+    mov x0, #96
+    bl vc_bytes
+    {clear(19, 20)}
+    mov x0, #96
+    bl vc_bytes
+    adrp x21, .Abins
+    add x21, x21, :lo12:.Abins
+    mov x28, #1
+    mov x0, #2
+    bl vc_vector_capacity
+    sub x9, x20, #96
+    cmp x0, x9
+    b.ne vc_trap
+    ldr x9, [x0, #48]
+    cbnz x9, vc_trap
+    ldr x9, [x21, #2272]
+    tbz x9, #14, vc_trap
+    mov x0, #64
+    bl vc_bytes
+    sub x9, x19, #96
+    cmp x0, x9
+    b.ne vc_trap
+    ldr x9, [x0]
+    cbnz x9, vc_trap
+    ldr x9, [x21, #2272]
+    tbnz x9, #14, vc_trap
+""", capacity=384)
 
     def test_bitmap_boundaries(self):
         # Select the only occupied bin on either side of each word edge.
