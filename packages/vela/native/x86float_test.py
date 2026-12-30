@@ -19,10 +19,10 @@ class FloatLoops(unittest.TestCase):
     execute = x86comparison_test.Comparisons.execute
 
     def recurrence(self, carry, seed, steps, initial, factor, mask, extra="", alternate=False, shift=7,
-                   signed=False, subtract=False, intervene=""):
+                   signed=False, subtract=False, intervene="", multiplier=173299, addend=None, keep=False):
         state, value = seed, initial
         for _ in range(steps):
-            state = (state * 173299 + 13) & MASK
+            state = (state * multiplier + (13 if addend is None else addend)) & MASK
             sample = float((state >> shift) & mask)
             previous = value
             delta = (sample - value) * factor
@@ -33,6 +33,12 @@ class FloatLoops(unittest.TestCase):
         if signed:
             converted = min(2**63-1, max(-2**63, int(value))) & MASK
         post = []
+        update = load(1, multiplier) + ["mul x0, x0, x1"]
+        update += ["add x0, x0, #13"] if addend is None else load(1, addend) + ["add x0, x0, x1"]
+        if keep:
+            update.append("mov x7, x1")
+            post += load(27, addend) + ["cmp x7, x27", "b.ne vc_trap"]
+        update = "\n".join(update)
         for reg, expected in ((20, state), (carry, bits(value)), (26, MASK-119), (10, bits(sample)),
                               (6, steps), (0, steps), (1, steps), (2, bits(value)), (3, bits(1.0)),
                               (12, bits(previous)), (8, converted)):
@@ -45,10 +51,7 @@ class FloatLoops(unittest.TestCase):
 .Lrepeat8:
     mov x0, x20
 .interior:
-    movz x1, #{173299 & 65535}
-    movk x1, #2, lsl #16
-    mul x0, x0, x1
-    add x0, x0, #13
+    {update}
     mov x20, x0
     lsr x0, x0, #{shift}
     and x0, x0, #{mask}
@@ -102,6 +105,18 @@ class FloatLoops(unittest.TestCase):
                                                 (MASK, 157, 5e20, .5), (11, 2, 1e30, .25)):
                 code = self.recurrence(carry, seed, count, initial, weight, 4095)
                 self.assertIn(CACHE, code)
+
+    def test_loop_immediates_need_exact_sign_extension_and_dead_x1(self):
+        for factor in (0x7fffffff, 0x80000000, 0xffffffff80000000, 0xffffffff7fffffff):
+            for keep in (False, True):
+                code = self.recurrence(19, MASK - 2, 5, 0.125, 0.25, 4095,
+                                       multiplier=factor, addend=factor, keep=keep)
+                self.assertIn(CACHE, code)
+                immediate = (factor & 0xffffffff).to_bytes(4, "little")
+                fits = factor in (0x7fffffff, 0xffffffff80000000)
+                self.assertEqual(bytes.fromhex("48 69 db") + immediate in code, fits)
+                self.assertEqual(bytes.fromhex("48 81 c3") + immediate in code, fits and not keep)
+                self.assertIn(bytes.fromhex("66 0f ef c0 f2 48 0f 2a c3"), code)
 
     def test_in_place_carry_keeps_operand_order(self):
         for subtract in (False, True):
