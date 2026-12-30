@@ -19,7 +19,7 @@ def checkout(root):
         "packages/vela/src/hostsys_darwin.s",
         "tools/darwin/assembly.py", "tools/darwin/bootstrap.py",
         "packages/vela/bootstrap/*.vel", "packages/vela/bootstrap/core/*.vel",
-        "packages/vela/src/runtime/*.vel",
+        "packages/vela/src/runtime/*.vel", "packages/vela/src/inspect/natives.txt",
         "packages/vela/bootstrap/core/*.s", "packages/vela/bootstrap/core/*.sh",
         "packages/vela/bootstrap/seed/darwin-arm64/vela-core.s.gz",
         "packages/vela/bootstrap/seed/darwin-arm64/SHA256SUMS",
@@ -91,6 +91,11 @@ class Standalone(unittest.TestCase):
         self.assertIn("OK", run("check", entry))
         self.assertTrue(json.loads(run("check", entry, "--json"))["ok"])
         self.assertIn("places.describe", run("brief", entry))
+        self.assertIn("places.describe", run("brief", entry, "--module", "places"))
+        selected = run("brief", "examples/islands/places.vel", "--entry", entry,
+                       "--symbol", "describe")
+        self.assertIn("fn describe(", selected)
+        self.assertIn("used by main", selected)
         self.assertIn("places.describe", run("map", entry))
         symbols = json.loads(run("map", entry, "--json"))["symbols"]
         self.assertIn("places.describe", {item["name"] for item in symbols})
