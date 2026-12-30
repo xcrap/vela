@@ -2823,7 +2823,10 @@ fn counted(s: string, mut p: u64[], loopStart: u64) {
             print("add x0, x0, x1, lsl #3")
             print("ldr x0, [x0]")
         } else {
-            print("bl vc_byte_at")
+            // The loop guards the counter against the saved byte length.
+            // A string cannot be rebound during iteration or hold a tagged view.
+            if sequence == 2 { print("add x0, x0, x1") }
+            else { print("bl vc_byte_at") }
             print("ldrb w0, [x0]")
         }
         store(p, current)

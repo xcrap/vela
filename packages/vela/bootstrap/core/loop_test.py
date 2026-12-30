@@ -5,6 +5,32 @@ import optimize_test
 
 
 class BufferLoops(optimize_test.Optimizer):
+    def test_string_iteration_and_byte_views(self):
+        base, asm, output = self.verify("""
+fn textBytes(s: string) {
+    for c in s {
+        if c == 32 { continue }
+        print(c)
+    }
+    total = 5
+    for c in s { total = total + c }
+    print(total)
+}
+fn subspan(b: u8[]) {
+    for c in b { print(c) }
+}
+fn main() {
+    textBytes("")
+    textBytes("A é")
+    b = [9, 0, 255, 7]
+    subspan(view(b, 1, 2))
+}
+""")
+        self.assertEqual(base.count("bl vc_byte_at"), 1)
+        self.assertEqual(base.count("add x0, x0, x1\nldrb w0, [x0]"), 2)
+        self.assertIn("bl .Ksum_bytes", asm)
+        self.assertEqual(output, "5\n65\n195\n169\n466\n0\n255\n")
+
     def test_pointer_step_through_continue_and_break(self):
         _, asm, output = self.verify("""
 fn change(mut a: u64[], start: u64, stop: u64) {
