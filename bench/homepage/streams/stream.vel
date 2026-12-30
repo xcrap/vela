@@ -2,132 +2,222 @@ import json
 import scan
 import decimal
 
-// The caller has already checked the JSON number grammar. Divide the
-// integer coefficient by 5^places, retaining the remainder until the final
-// round-to-even. Each chunk below fits because 5^18 is less than 2^42.
-fn ratioBits(top: u64, bottom: u64, places: u64) -> u64 {
-    if top == 0 { return 0 }
-    if bottom == 1 { return floatBits(f64(top)) }
-    divisor = bottom << places
-    if top <= (1 << 53) { return floatBits(f64(top) / f64(divisor)) }
-    first = top / bottom
-    if first >= (1 << 53) { return ~0 }
-    // top exceeds 2^53 and bottom is below 2^42, so first is nonzero.
-    exp = floatBits(f64(first)) >> 52
-    shift = 1075 - exp
-    q = first
-    r = top - first * bottom
-    while shift != 0 {
-        chunk = shift
-        if chunk > 22 { chunk = 22 }
-        block = r << chunk
-        part = block / bottom
-        q = (q << chunk) + part
-        r = block - part * bottom
-        shift = shift - chunk
+// Read the coefficient while checking the grammar. The first 19 digits
+// fit in u64. Longer coefficients and exponents use the exact range reader.
+fn number(s: string, data: Blob, at: u64, powers: u64[], mut stats: u64[]) -> u64 {
+    start = at
+    sign = 0
+    if s[at] == '-' {
+        start = at + 1
+        sign = 1 << 63
     }
-    if r + r > bottom || (r + r == bottom && (q & 1) != 0) { q = q + 1 }
-    return ((exp - places - 1) << 52) + q
+    if start >= s.len { fail("expected digit") }
+    n = s[start] - '0'
+    if n > 9 { fail("expected digit") }
+    i = start + 1
+    if n == 0 && i < s.len && s[i] - '0' <= 9 { fail("leading zero") }
+    fraction = 0
+    while true {
+        // The first nondigit sets its high bit in one of the two words.
+        // Earlier digits cannot borrow or carry into that byte. Shift a
+        // short run to the high end, leaving zeroes on the left.
+        while s.len - i >= 8 {
+            word = scan.little64(data, i)
+            invalid = ((word - 0x3030303030303030) | (word + 0x4646464646464646)) & 0x8080808080808080
+            width = 8
+            if invalid != 0 {
+                first = (invalid & (0 - invalid)) >> 7
+                width = ((first * 0x0102030405060708) >> 56) - 1
+                if width == 0 { break }
+                word = word << (64 - width * 8)
+            }
+            // Combine validated digits in pairs, then groups of four
+            // and eight, using 10, 100 and 10000 in the upper lane.
+            pairs = (((word & 0x0f0f0f0f0f0f0f0f) * 2561) >> 8) & 0x00ff00ff00ff00ff
+            groups = ((pairs * 6553601) >> 16) & 0x0000ffff0000ffff
+            n = n * powers[width] + ((groups * 42949672960001) >> 32)
+            i = i + width
+            if width != 8 { break }
+        }
+        if s.len - i < 8 {
+            while i < s.len {
+                digit = s[i] - '0'
+                if digit > 9 { break }
+                n = n * 10 + digit
+                i = i + 1
+            }
+        }
+        if i >= s.len || s[i] != '.' || fraction != 0 { break }
+        fraction = i + 1
+        i = fraction
+    }
+    places = 0
+    digits = i - start
+    if fraction != 0 {
+        if i == fraction { fail("empty fraction") }
+        places = i - fraction
+        digits = digits - 1
+    }
+    bits = 0
+    if i < s.len && (s[i] | 32) == 'e' {
+        i = i + 1
+        if i < s.len && (s[i] == '-' || s[i] == '+') { i = i + 1 }
+        i = json.digits(s, i)
+        if i == 0 { fail("empty exponent") }
+        bits = decimal.bitsRange(s, start, i)
+    } else if digits > 19 {
+        bits = decimal.bitsRange(s, start, i)
+    } else if places == 0 {
+        bits = floatBits(f64(n))
+    } else {
+        bits = decimal.coefficientBits(n, places)
+    }
+    if bits >= 0x7ff0000000000000 { fail("non-finite number") }
+    stats[4] = stats[4] + 1
+    stats[12] = stats[12] + (sign | bits)
+    return i
 }
 
-// The compiler's exact decimal reader handles exponents, long tokens
-// and coefficients outside the narrow division path above.
-fn magnitude(s: string, start: u64, end: u64) -> u64 {
-    if end - start <= 19 {
-        n = 0
-        den = 1
-        places = 0
-        point = false
-        i = start
-        while i < end {
+// FNV-1a runs over the decoded UTF-8 bytes, including every duplicate
+// key. Only an escaped Unicode scalar needs a temporary four-byte buffer.
+const prime = 1099511628211
+
+fn quoted(s: string, data: Blob, start: u64, field: u64, mut stats: u64[]) -> u64 {
+    if start >= s.len || s[start] != '"' { fail("expected string") }
+    h = 14695981039346656037
+    removed = 0
+    i = start + 1
+    while i < s.len {
+        // Use the portable scanner's two subtraction tests to classify
+        // eight bytes. Consume only whole ordinary words. A borrow can
+        // flag later bytes, but cannot hide the first special byte.
+        while s.len - i >= 8 {
+            w = scan.little64(data, i)
+            control = (w ^ 0x0202020202020202) - 0x2121212121212121
+            escape = (w ^ 0x5c5c5c5c5c5c5c5c) - 0x0101010101010101
+            if ((control | escape) & ~w & 0x8080808080808080) != 0 { break }
+            h = ((w & 255) ^ h) * prime
+            h = (((w >> 8) & 255) ^ h) * prime
+            h = (((w >> 16) & 255) ^ h) * prime
+            h = (((w >> 24) & 255) ^ h) * prime
+            h = (((w >> 32) & 255) ^ h) * prime
+            h = (((w >> 40) & 255) ^ h) * prime
+            h = (((w >> 48) & 255) ^ h) * prime
+            h = ((w >> 56) ^ h) * prime
+            i = i + 8
+        }
+        while i < s.len {
             c = s[i]
-            if c == '.' { point = true }
-            else {
-                if c - '0' > 9 { break }
-                n = n * 10 + c - '0'
-                if point {
-                    places = places + 1
-                    den = den * 5
-                }
-            }
+            if (c ^ 2) <= 32 { break }
+            if c == '\\' { break }
+            h = (h ^ c) * prime
             i = i + 1
         }
-        if i == end && (point || end - start <= 18) {
-            bits = ratioBits(n, den, places)
-            if bits != ~0 { return bits }
-        }
-    }
-    raw = slice(s, start, end)
-    b = decimal.bits(raw.value)
-    if b >= 0x7ff0000000000000 { fail("non-finite number") }
-    return b
-}
-
-fn hashed(s: string, start: u64, end: u64, field: u64, mut stats: u64[]) {
-    h = 14695981039346656037
-    for i in start..end { h = (h ^ s[i]) * 1099511628211 }
-    stats[field] = stats[field] + 1
-    stats[field + 6] = stats[field + 6] + (end - start)
-    stats[field + 8] = stats[field + 8] + h
-}
-
-fn quoted(s: string, start: u64, field: u64, mut stats: u64[]) -> u64 {
-    token = json.portableQuoted(s, start)
-    if token.end == 0 { fail("invalid string") }
-    if token.size == token.end - start - 2 {
-        hashed(s, start + 1, token.end - 1, field, mut stats)
-    } else {
-        raw = slice(s, start, token.end)
-        decoded = json.portableUnquote(raw.value)
-        if !decoded.ok { fail(decoded.error) }
-        hashed(decoded.value, 0, decoded.value.len, field, mut stats)
-    }
-    return token.end
-}
-
-// Read each nested value directly from the input. Preserve duplicate
-// keys and hash the decoded bytes of every key and every string.
-fn walk(s: string, at: u64, depth: u64, mut stats: u64[]) -> u64 {
-    if at >= s.len { fail("missing value") }
-    tag = s[at]
-    if tag == '"' { return quoted(s, at, 3, mut stats) }
-    if tag != '[' && tag != '{' {
-        end = json.portableAtom(s, at, tag)
-        if end == 0 { fail("invalid token") }
-        if tag == 't' { stats[5] = stats[5] + 1 }
-        else if tag == 'f' { stats[6] = stats[6] + 1 }
-        else if tag == 'n' { stats[7] = stats[7] + 1 }
-        else {
-            start = at
-            sign = 0
-            if tag == '-' {
-                sign = 1 << 63
-                start = at + 1
-            }
-            stats[4] = stats[4] + 1
-            stats[12] = stats[12] + (sign | magnitude(s, start, end))
-        }
-        return end
-    }
-    if depth >= 128 { fail("too deeply nested") }
-    if tag == '[' { stats[1] = stats[1] + 1 }
-    else { stats[0] = stats[0] + 1 }
-    i = json.skip(s, at + 1)
-    if i < s.len && s[i] == tag + 2 { return i + 1 }
-    while i < s.len {
-        if tag == '{' {
-            i = json.skip(s, quoted(s, i, 2, mut stats))
-            if i >= s.len || s[i] != ':' { fail("expected colon") }
-            i = json.skip(s, i + 1)
-        }
-        i = json.skip(s, walk(s, i, depth + 1, mut stats))
         if i >= s.len { break }
-        if s[i] == tag + 2 { return i + 1 }
-        if s[i] != ',' { fail("expected separator") }
-        i = json.skip(s, i + 1)
+        if s[i] == '"' {
+            stats[field] = stats[field] + 1
+            stats[field + 6] = stats[field + 6] + (i - start - 1 - removed)
+            stats[field + 8] = stats[field + 8] + h
+            return i + 1
+        }
+        if s[i] != '\\' { fail("control byte in string") }
+        end = json.escapedEnd(s, i + 1)
+        if end == 0 { fail("invalid escape") }
+        code = json.portableEscapeCode(s, i + 1)
+        if code < 128 {
+            h = (h ^ code) * prime
+            removed = removed + (end - i - 1)
+        } else {
+            buf = bytes(4)
+            size = json.portableScalar(mut buf, 0, code)
+            for j in 0..size { h = (buf[j] ^ h) * prime }
+            removed = removed + (end - i - size)
+        }
+        i = end
     }
-    fail("incomplete container")
+    fail("incomplete string")
     return 0
+}
+
+// Skip runs of indentation in bounded words. Use the ordinary whitespace
+// scanner for the short tail, tabs and line breaks.
+fn spaces(s: string, data: Blob, start: u64) -> u64 {
+    i = start
+    if i < s.len && s[i] == '\n' { i = i + 1 }
+    while s.len - i >= 8 {
+        word = scan.little64(data, i)
+        if word != 0x2020202020202020 {
+            if (word & 0xffffffff) == 0x20202020 { i = i + 4 }
+            break
+        }
+        i = i + 8
+    }
+    return json.skip(s, i)
+}
+
+// Keep just one closing delimiter per open container. An empty container
+// may close immediately after its opener, but never after a comma.
+fn walk(s: string, data: Blob, powers: u64[], mut stats: u64[]) {
+    frames = bytes(128)
+    depth = 0
+    close = 0
+    i = json.skip(s, 0)
+    while i < s.len {
+        if close == '}' {
+            i = quoted(s, data, i, 2, mut stats)
+            if i < s.len && s[i] <= ' ' { i = json.skip(s, i) }
+            if i >= s.len || s[i] != ':' { fail("expected colon") }
+            i = i + 1
+            if i < s.len && s[i] == ' ' { i = i + 1 }
+            if i < s.len && s[i] <= ' ' { i = spaces(s, data, i) }
+            if i >= s.len { break }
+        }
+        tag = s[i]
+        if tag == '[' || tag == '{' {
+            if depth == frames.len { fail("too deeply nested") }
+            if tag == '[' { stats[1] = stats[1] + 1 }
+            else { stats[0] = stats[0] + 1 }
+            i = i + 1
+            if i < s.len && s[i] <= ' ' { i = spaces(s, data, i) }
+            if i >= s.len { break }
+            if s[i] != tag + 2 {
+                frames[depth] = close
+                depth = depth + 1
+                close = tag + 2
+                continue
+            }
+            i = i + 1
+        } else if tag == '"' {
+            i = quoted(s, data, i, 3, mut stats)
+        } else if tag == 'n' || tag == 't' || tag == 'f' {
+            i = json.portableAtom(s, i, tag)
+            if i == 0 { fail("invalid literal") }
+            if tag == 't' { stats[5] = stats[5] + 1 }
+            else if tag == 'f' { stats[6] = stats[6] + 1 }
+            else { stats[7] = stats[7] + 1 }
+        } else {
+            i = number(s, data, i, powers, mut stats)
+        }
+        // A single value can finish multiple enclosing containers.
+        while true {
+            if i < s.len && s[i] <= ' ' { i = spaces(s, data, i) }
+            if depth == 0 {
+                if i != s.len { fail("trailing data") }
+                return
+            }
+            if i >= s.len { fail("incomplete container") }
+            sep = s[i]
+            i = i + 1
+            if sep == ',' {
+                if i < s.len && s[i] <= ' ' { i = spaces(s, data, i) }
+                break
+            }
+            if sep != close { fail("expected separator") }
+            depth = depth - 1
+            close = frames[depth]
+        }
+    }
+    fail("missing value")
 }
 
 fn hexWord(n: u64) -> string {
@@ -143,10 +233,13 @@ fn main() {
     times = arg(2)
     count = scan.integer(times, 0)
     if count.end != times.len || count.value <= 0 { fail("invalid count") }
+    data = scan.asBytes(doc)?
+    powers = array(9)
+    powers[0] = 1
+    for i in 1..powers.len { powers[i] = powers[i - 1] * 10 }
     stats = array(13)
     for i in 0..u64(count.value) {
-        after = walk(doc, json.skip(doc, 0), 0, mut stats)
-        if json.skip(doc, after) != doc.len { fail("trailing data") }
+        walk(doc, data, powers, mut stats)
     }
     print("iters=" + times + " objs=" + text(stats[0]) + " arrs=" + text(stats[1]) +
         " keys=" + text(stats[2]) + " strs=" + text(stats[3]) + " nums=" + text(stats[4]) +

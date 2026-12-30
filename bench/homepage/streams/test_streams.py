@@ -1,5 +1,6 @@
 """Offline boundary cases for a previously built stream comparison."""
 import itertools
+import json
 from pathlib import Path
 import random
 import subprocess
@@ -63,12 +64,56 @@ class Checks(unittest.TestCase):
                     values.append(("-" if i % 2 else "") + digits[:split] +
                                   ("." + digits[split:] if split < n else ""))
             check("[" + ",".join(values) + "]", DRIVERS)
-            for bad in [b"", b"   ", b"[1,]", b"[+2]", b"[00]", b"[1.]", b"[1e]", b'["\xc0\x80"]',
-                        b'{"a":0 "b":1}', b'{"a":false,}', b'{"a":"\\ud800"}', b'{}[]',
-                        b'["\\u0000"]', b"[1e999]", b"[" * 129 + b"]" * 129]:
+
+            # Shift every special byte across a word boundary. Decode both
+            # key spellings, including duplicates and surrogate pairs.
+            pairs = []
+            for n in range(17):
+                prefix = "A" * n
+                for suffix in ['"', "\\", "\n\r\b\t\f/", "\x01\x7f", "é京🌊", "\U0010ffff"]:
+                    value = prefix + suffix + " !#]" * 4
+                    plain = json.dumps(value, ensure_ascii=False)
+                    escaped = json.dumps(value).replace("/", r"\/")
+                    pairs.extend([plain + ":" + escaped, escaped + ":" + plain])
+            check("{" + ",".join(pairs) + "}", ["vela"])
+            check("[" * 128 + '""' + "]" * 128, ["vela"])
+            check('{"k":[' * 64 + "true" + "]}" * 64, ["vela"])
+            for leaf in ["{}", "[]"]:
+                check("[" * 127 + leaf + "]" * 127, ["vela"])
+            for width in [*range(17), 255, 4097]:
+                gap = "\n" + " " * width + "\t\r"
+                doc = '{"a": [1, {}, [], false], "b": null}'.replace(" ", gap)
+                check(gap + doc + gap, ["vela"])
+
+            # Test the 19-digit cutoff and each short or partial digit
+            # group both at EOF and with a full following word available.
+            for n in range(1, 25):
+                token = ("9876543210" * 3)[:n]
+                for literal in (token, "-0." + token, token + ".123e-2"):
+                    check(literal, ["vela"])
+                    check("[" + literal + ",null,false]", ["vela"])
+
+            malformed = [b"", b"   ", b"[1,]", b"[+2]", b"[00]", b"[1.]", b"[1e]", b'["\xc0\x80"]',
+                         b'{"a":0 "b":1}', b'{"a":false,}', b'{"a":"\\ud800"}', b'{}[]',
+                         b'["\\u0000"]', b"[1e999]", b"[" * 129 + b"]" * 129, b"[{}",
+                         b"[-]", b"1e+", b"-01", b"-.3", b"1.0.0", b"1.e10", b"1_0", b"1e1_2",
+                         b'{"k":}', b'{"x":1]', b"{true:1}", b"null false", b"[,]", b"[1, ]",
+                         b'["\\uDC00"]', b'["\\uD800\\u1234"]', b'["\\uFFFF\\"]',
+                         b'{"k":[' * 64 + b"{}" + b"]}" * 64]
+            for i in range(8):
+                prefix = b"x" * (i + 8)
+                for bad in [b"\x01", b"\x1f", b"\n", b"\\q", b"\\udfff", b"\\u0000"]:
+                    malformed.append(b'["' + prefix + bad + b'abcdefghi"]')
+                for bad in [b"/", b":", b"_", "é".encode()]:
+                    malformed.append(b"[1" + b"2" * i + bad + b"34567891]")
+                malformed.append(b"[0,\n" + b" " * (8 + i) + b"\x0btrue]")
+            malformed.extend([b'{"k": [' + b"\n" + b" " * 4097 + b",null]}",
+                              b"1e+-1", b"1e--1", b"1e2.3", b"1.0E", b"-0e+",
+                              b'["' + b"x" * 4096 + b"\\", b'["' + b"a" * 4095 + b'\\u12"]'])
+            for bad in malformed:
                 data.write_bytes(bad)
                 run = subprocess.run([OUT / "vela-json", data, "1"], capture_output=True, timeout=20)
-                self.assertNotEqual(run.returncode, 0, bad)
+                self.assertEqual(run.returncode, 1, (bad, run.stderr))
                 self.assertNotIn(b"iters=", run.stdout, bad)
 
 
