@@ -97,15 +97,11 @@ fn portableQuoted(s: string, start: u64) -> Quoted {
     if !data.ok { return Quoted(0, 0) }
     removed = 0
     while i < s.len {
-        if s.len - i >= 8 { i = portableOrdinary(data.value, i) }
+        i = portableStringStop(data.value, i)
         if i >= s.len { break }
         c = s[i]
         if c == '"' { return Quoted(i + 1, i - start - 1 - removed) }
         if c < 32 { return Quoted(0, 0) }
-        if c != '\\' {
-            i = i + 1
-            continue
-        }
         end = escapedEnd(s, i + 1)
         if end == 0 { return Quoted(0, 0) }
         if end == i + 12 {
@@ -356,12 +352,12 @@ fn portablePrefix(data: Blob, start: u64, previous: u64, n: u64) -> bool {
     return true
 }
 
-// Stop at the first special byte or short tail. In each little-endian
+// Stop at the first special byte or end of input. In each little-endian
 // word, XOR with 2 permutes the controls and maps the quote to 32.
 // Subtracting 33 marks those bytes. The other subtraction marks a
 // backslash. A borrow can only set extra bits after the first match.
 // Ignore high bytes of the already validated UTF-8 input.
-fn portableOrdinary(data: Blob, start: u64) -> u64 {
+fn portableStringStop(data: Blob, start: u64) -> u64 {
     if start >= data.len { return data.len }
     i = start
     while data.len - i >= 8 {
@@ -377,11 +373,47 @@ fn portableOrdinary(data: Blob, start: u64) -> u64 {
         }
         i = i + 8
     }
+    while i < data.len {
+        c = data[i]
+        if (c ^ 2) <= 32 || c == '\\' { break }
+        i = i + 1
+    }
     return i
 }
 
+// A streaming consumer can fold ordinary bytes without materializing a
+// string. Stop before escapes so the caller can decode and resume with
+// the same state. The offset is unchanged on an empty or missing run.
+struct Scanned {
+    value: u64
+    end: u64
+}
+
+fn portableHashRun(data: Blob, start: u64, seed: u64, factor: u64) -> Scanned {
+    if start >= data.len { return Scanned(seed, start) }
+    stop = portableStringStop(data, start)
+    h = seed
+    for i in start..stop { h = (data[i] ^ h) * factor }
+    return Scanned(h, stop)
+}
+
+// Append every consecutive decimal digit, wrapping modulo 2^64. Callers
+// check leading zeroes, sign and overflow according to the surrounding
+// grammar. A coefficient with at most 19 digits always fits.
+fn portableDigits(s: string, start: u64, seed: u64) -> Scanned {
+    i = start
+    n = seed
+    while i < s.len {
+        digit = s[i] - '0'
+        if digit > 9 { break }
+        n = n * 10 + digit
+        i = i + 1
+    }
+    return Scanned(n, i)
+}
+
 fn portableStringEnd(doc: string, data: Blob, start: u64) -> u64 {
-    i = portableOrdinary(data, start + 1)
+    i = portableStringStop(data, start + 1)
     if i < doc.len && doc[i] == '"' { return i + 1 }
     return stringEnd(doc, start)
 }
@@ -575,7 +607,7 @@ fn portableRepeat(doc: string, data: Blob, start: u64, count: u64, plan: vector,
             if column < count { return 0 }
             if column < row.len { row[column] = i }
             if c == '"' {
-                stop = portableOrdinary(data, i + 1)
+                stop = portableStringStop(data, i + 1)
                 if stop < doc.len && doc[stop] == '"' { i = stop + 1 }
                 else { i = stringEnd(doc, i) }
             // The low four or five bytes must spell the entire literal.
