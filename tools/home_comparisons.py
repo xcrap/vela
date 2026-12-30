@@ -4,6 +4,7 @@ import argparse
 import json
 import sys
 from html import escape
+from hashlib import sha256
 from itertools import permutations
 from math import isfinite
 from pathlib import Path
@@ -14,8 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from bench.homepage import paired as trials
 
-REPORTS = ROOT / "bench/results/v0.9-linux-mixed"
-PRIOR = ROOT / "bench/results/v0.9-linux-simd"
+REPORTS = ROOT / "bench/results/v0.9-linux-vectors"
+PRIOR = ROOT / "bench/results/v0.9-linux-mixed"
 PAIRS = "paired.json"
 SITE = ROOT / "site/benchmarks/lab.json"
 CLI = "search/wall.json"
@@ -99,6 +100,16 @@ def commands(changes):
                 "specific operations. Blood runs bjq and bawk2. The stopwatch includes file access and output.", CLI, tools)
 
 
+STREAMS = [("gsoc-2018", "GSoC 2018"), ("canada", "Canada"), ("citm_catalog", "CITM catalog")]
+RUNTIME = {
+    "nbody": "N-body",
+    "alloc_churn_mixed": "Mixed allocations",
+    "arena_alloc_20k": "20,000 arena records",
+    "nested_map_vec_mut": "Nested collections",
+    "json_parse": "JSON events",
+}
+
+
 def streams():
     primary = read(JSON)
     comparison_file = "streams/paired.json"
@@ -106,7 +117,7 @@ def streams():
     require(primary["binaries_sha256"]["vela"] == previous["binaries_sha256"]["after"], "Vela binary")
     data = primary["rows"]
     rows = []
-    for key, title in [("gsoc-2018", "GSoC 2018"), ("canada", "Canada"), ("citm_catalog", "CITM catalog")]:
+    for key, title in STREAMS:
         row = data[key + ".json"]
         n = row["passes"]
         require(n == (30 if key == "citm_catalog" else 20), key)
@@ -198,14 +209,7 @@ def native_changes():
     runs = read(path)
     order = [["before", "after"], ["after", "before"]] * 6
     require(runs["order"] == order, path)
-    names = {
-        "nbody": "N-body",
-        "alloc_churn_mixed": "Mixed allocations",
-        "arena_alloc_20k": "20,000 arena records",
-        "nested_map_vec_mut": "Nested collections",
-        "json_parse": "JSON events",
-    }
-    require(runs["cases"].keys() == names.keys(), path)
+    require(runs["cases"].keys() == RUNTIME.keys(), path)
     reports = {arm: json.loads((folder / "full.json").read_bytes())
                for arm, folder in (("before", PRIOR), ("after", REPORTS))}
     for arm, full in reports.items():
@@ -213,10 +217,10 @@ def native_changes():
         require(full["samples_per_process"] == 5 and env["vela_driver"] == "self-hosted", arm)
         for key in ("assembly_sha256", "vela_tools_sha256"):
             require(env[key] == full["environment"][key], key)
-        for key in names:
+        for key in RUNTIME:
             require(runs["cases"][key]["checksum"] == full["cases"][key]["checksum"], key)
     rows = []
-    for key, title in names.items():
+    for key, title in RUNTIME.items():
         samples = runs["cases"][key]["samples"]
         require([list(s) for s in samples] == order, key)
         require(all(type(t) is int and t > 0 for sample in samples for t in sample.values()), key)
@@ -245,6 +249,87 @@ def rival_table(rows):
                        f'{value:,.3f}</{tag}></td>')
         out.append('</tr>')
     out.append('</tbody></table></div></details>')
+    return "\n".join(out)
+
+
+def run_summary(pairs, scale, rounds=12):
+    require(len(pairs) == rounds, "pair count")
+    for a, b in pairs:
+        require(type(a) is int and type(b) is int and a > 0 and b > 0, "elapsed time")
+    a, b = [median(column) for column in zip(*pairs)]
+    change = 100 * (b / a - 1)
+    label = f"{change:+.1f}%".replace("-", "−") if abs(change) >= 0.05 else "≈ 0%"
+    count = sum(x > y for x, y in pairs)
+    ticks = []
+    for i, (x, y) in enumerate(pairs, 1):
+        state = "quicker" if x > y else "slower" if x < y else "equal"
+        ticks.append(f'<i class="{state}" title="Pair {i} · {x * scale:.3f} → {y * scale:.3f} ms"></i>')
+    return (f'<span class="repetition"><b>{label}</b>'
+            f'<span class="stripes" aria-hidden="true">{"".join(ticks)}</span>'
+            f'<span>{count} / {rounds}</span></span>')
+
+
+def repeat_rows(group):
+    order = [["before", "after"], ["after", "before"]] * 6
+    if group == "memory":
+        original = read("runtime/paired.json")
+        again = read("runtime/pinned.json")
+        require(again["builds"] == original["builds"] and again["order"] == original["order"] == order,
+                "same runtime workers and order")
+        require(again["cases"].keys() == original["cases"].keys() == RUNTIME.keys(), "runtime inputs")
+        for key, title in RUNTIME.items():
+            first, second = [doc["cases"][key] for doc in (original, again)]
+            require(first["checksum"] == second["checksum"], key)
+            runs = []
+            for row in (first, second):
+                require([list(p) for p in row["samples"]] == order, key)
+                runs.append(run_summary([(p["before"], p["after"]) for p in row["samples"]], 1e-6))
+            yield title, *runs
+    else:
+        parsing = [read(PAIRS), read("media/pinned.json")]
+        for report in parsing:
+            trials.replay(report, PRIOR, REPORTS)
+            require(report["rounds"] == 8, "eight decimal and filter trials")
+        for key, title in [("canada", "Map coordinates"), ("decimals", "Long decimals"), ("filter", "JSON filter")]:
+            runs = []
+            for report in parsing:
+                times = report["rows"][key]["seconds"]
+                pairs = [(round(x * 1e9), round(y * 1e9))
+                         for x, y in zip(times["before"], times["after"], strict=True)]
+                runs.append(run_summary(pairs, 1e-6, rounds=8))
+            yield title, *runs
+        original = read("streams/paired.json")
+        again = read("streams/clocks.json")
+        require(sha256((REPORTS / "streams/paired.json").read_bytes()).hexdigest() == again["paired_sha256"],
+                "same stream workers and inputs")
+        require(original["order"] == order, "stream order")
+        require(again["samples"].keys() == original["rows"].keys(), "stream inputs")
+        for key, title in STREAMS:
+            name = key + ".json"
+            row = original["rows"][name]
+            sample = again["samples"][name]
+            require([list(p) for p in sample] == order, key)
+            scale = 1e-6 / row["passes"]
+            first = list(zip(row["ns"]["before"], row["ns"]["after"], strict=True))
+            second = [(p["before"]["elapsed_ns"], p["after"]["elapsed_ns"]) for p in sample]
+            yield title, run_summary(first, scale), run_summary(second, scale)
+
+
+def repeat_chart(group, base):
+    scope = "runtime workloads" if group == "memory" else "parsing workloads"
+    sources = ([("Runtime", "runtime/pinned.json")] if group == "memory" else
+               [("Decimals and filter", "media/pinned.json"), ("JSON streams", "streams/clocks.json")])
+    out = [f'<details class="rivals rerun"><summary>Check the repeat · {scope}</summary>',
+           '<p>We ran both Vela builds again on one logical CPU. Each strip shows the pairs in order. '
+           'Yellow marks a quicker new build, black a slower one. The percentage compares elapsed medians. '
+           'The count shows how often the new build took less time.</p>',
+           '<div class="trial-head label"><span>Workload</span><span>First run</span><span>One CPU</span></div>']
+    for name, first, second in repeat_rows(group):
+        out.append(f'<div class="trial"><h4>{escape(name)}</h4><div><small>First run</small>{first}</div>'
+                   f'<div><small>One CPU</small>{second}</div></div>')
+    for title, path in sources:
+        out.append(f'<a href="{base}{path}" class="label">{title} samples ↗</a>')
+    out.append('</details>')
     return "\n".join(out)
 
 
@@ -292,6 +377,8 @@ def build_table(groups):
                        f'<b>Time change </b>{label}</span>'
                        f'<span><b>Quicker pairs </b>{pair["improved"]} / {pair["rounds"]}</span></div>')
         out.append(rival_table(rows))
+        if key in ("parsing", "memory"):
+            out.append(repeat_chart(key, base))
         out.append('</section>')
     return "\n".join(out)
 

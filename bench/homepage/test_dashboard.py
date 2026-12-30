@@ -45,6 +45,34 @@ class Dashboard(unittest.TestCase):
                 with patch.object(charts, "read", return_value=data), self.assertRaises(ValueError):
                     charts.native_changes()
 
+    def test_repeat_strips(self):
+        for group, total in (("memory", 5), ("parsing", 6)):
+            rows = list(charts.repeat_rows(group))
+            self.assertEqual(len(rows), total)
+            for i, (_, first, second) in enumerate(rows):
+                rounds = 8 if group == "parsing" and i < 3 else 12
+                for strip in (first, second):
+                    self.assertEqual(strip.count('title="Pair '), rounds)
+                    self.assertIn(f"{strip.count('quicker')} / {rounds}", strip)
+        ties = charts.run_summary([(1, 1)] * 12, 1)
+        self.assertIn("0 / 12", ties)
+        self.assertEqual(ties.count('class="equal"'), 12)
+        for series in ([(1, 2)] * 11, [(1, True)] * 12, [(-1, 2)] * 12):
+            with self.assertRaises(ValueError):
+                charts.run_summary(series, 1)
+
+    def test_repeat_provenance(self):
+        for group, source, field in (("memory", "runtime/pinned.json", "builds"),
+                                     ("parsing", "media/pinned.json", "rounds"),
+                                     ("parsing", "streams/clocks.json", "paired_sha256")):
+            with self.subTest(group=group):
+                data = charts.read(source)
+                data[field] = None
+                original = charts.read
+                with patch.object(charts, "read", lambda path: data if path == source else original(path)):
+                    with self.assertRaises(ValueError):
+                        list(charts.repeat_rows(group))
+
     def test_rival_order_and_timer(self):
         case = charts.read("full.json")["cases"]["nbody"]
         charts.native_medians(case)
