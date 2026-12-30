@@ -6,8 +6,19 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 EXAMPLE = HERE.parents[1] / "examples/providers"
-PATTERNS = json.loads((HERE / "syntaxes/vela.tmLanguage.json").read_text())["patterns"]
+GRAMMAR = json.loads((HERE / "syntaxes/vela.tmLanguage.json").read_text())
+PATTERNS = GRAMMAR["patterns"]
 SNIPPETS = json.loads((HERE / "snippets/vela.json").read_text())
+
+
+class PackedNumbers(unittest.TestCase):
+    def test_packed_types_and_calls(self):
+        primitive = GRAMMAR["repository"]["primitive"]["match"]
+        self.assertEqual(re.findall(primitive, "x: u32[], y: f32[], u32s f32Bits _f32"), ["u32", "f32"])
+        calls = next(p["match"] for p in PATTERNS if p.get("name") == "support.function.vela")
+        for name in ("u32s", "f32s", "f32Bits", "f32FromBits"):
+            with self.subTest(name=name):
+                self.assertEqual(re.findall(calls, f"{name} (v) my_{name}(v) {name}"), [name])
 
 
 class Providers(unittest.TestCase):

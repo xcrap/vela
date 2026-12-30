@@ -1,6 +1,6 @@
 # Vela
 
-**Vela 0.9.0-dev** is a systems programming language that runs natively on Apple Silicon and [GNU/Linux ARM64 and x86-64](docs/linux.md). It infers local types and checks ownership, bounds and fallible calls.
+**Vela 0.9.0-dev** is a systems programming language that runs natively on Apple Silicon and [GNU/Linux ARM64 and x86-64](docs/linux.md). It infers local types and checks ownership, bounds and fallible calls. The [self-hosted compiler](packages/vela/bootstrap/core/compiler.vel) is [written in Vela](tools/source_stats/guide.md#vela-source-lines).
 
 Both Linux targets are experimental. Continuous integration builds and tests Vela on each architecture. See the [Linux guide](docs/linux.md) for limits on linking SQLite and other native libraries.
 

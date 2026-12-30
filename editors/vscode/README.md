@@ -1,6 +1,6 @@
 # Vela for VS Code
 
-The local extension highlights `.vel` files, including imports, service declarations, provider bindings, qualified calls, struct fields, enum cases, type annotations, UTF-8 string escapes and built-ins such as `heap`, `text` and `contains`. It also provides indentation, brackets, comment toggling and 31 snippets. It has no installation dependencies and runs no extension code.
+The local extension highlights `.vel` files, including imports, service declarations, provider bindings, qualified calls, struct fields, enum cases, type annotations, [packed 32-bit numbers and arrays](../../docs/packed.md), UTF-8 string escapes and built-ins such as `heap`, `text` and `contains`. It also provides indentation, brackets, comment toggling and 31 snippets. It has no installation dependencies and runs no extension code.
 
 ## Try it locally
 

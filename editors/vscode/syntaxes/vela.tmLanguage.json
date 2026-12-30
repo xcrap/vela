@@ -130,7 +130,7 @@
     },
     {
       "name": "support.function.vela",
-      "match": "\\b(?:print|bytes|heap|floats|freeze|thaw|snapshot|view|copyBytes|vector|byteVector|stringVector|vectors|byteVectors|swapRow|push|pop|clear|sort|joinText|sqrt|popcount|floatBits|fromBits|text|contains|array|dict|wordMap|keyAt|valueAt|internKey|hasKey|slice|arg|home|files|readFile|writeFile|readBlob|writeBlob|success|failure|fail|escapeHtml|jsonQuote|jsonUnquote|jsonScan|jsonFields|jsonRows|jsonNumericRows|jsonEvents)(?=\\s*\\()"
+      "match": "\\b(?:print|bytes|heap|floats|u32s|f32s|freeze|thaw|snapshot|view|copyBytes|vector|byteVector|stringVector|vectors|byteVectors|swapRow|push|pop|clear|sort|joinText|sqrt|popcount|floatBits|fromBits|f32Bits|f32FromBits|text|contains|array|dict|wordMap|keyAt|valueAt|internKey|hasKey|slice|arg|home|files|readFile|writeFile|readBlob|writeBlob|success|failure|fail|escapeHtml|jsonQuote|jsonUnquote|jsonScan|jsonFields|jsonRows|jsonNumericRows|jsonEvents)(?=\\s*\\()"
     },
     {
       "match": "\\b([A-Za-z_][A-Za-z_0-9]*)\\s*(\\.)\\s*([A-Za-z_][A-Za-z_0-9]*)(?=\\s*\\()",
@@ -172,7 +172,7 @@
         { "name": "punctuation.separator.vela", "match": "," }
       ]
     },
-    "primitive": { "name": "storage.type.vela", "match": "\\b(?:u64|i64|f64|u8|bool|void|string|Blob|dict|wordMap|vector|byteVector|stringVector|vectors|byteVectors|Socket|Reactor|Result|fn)\\b" },
+    "primitive": { "name": "storage.type.vela", "match": "\\b(?:u64|i64|f64|u32|f32|u8|bool|void|string|Blob|dict|wordMap|vector|byteVector|stringVector|vectors|byteVectors|Socket|Reactor|Result|fn)\\b" },
     "annotation": {
       "name": "meta.type.annotation.vela",
       "begin": "(:)|(->)",
