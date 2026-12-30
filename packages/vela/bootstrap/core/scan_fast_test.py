@@ -260,6 +260,61 @@ fn main() {
 }
 """, data, (), ())
 
+    def test_signed_prefix_and_unsigned_span(self):
+        import re
+
+        data = bytearray()
+
+        def append(raw):
+            match = re.match(rb"[+-]?[0-9]+", raw)
+            signed = int(match[0]) if match else 0
+            valid = match is not None and -(1 << 63) <= signed < 1 << 63
+            end = match.end() if valid else 0
+            ok = raw.isdigit() and int(raw) < 1 << 64
+            data.extend((len(raw), end, ok))
+            data.extend((signed if valid else 0).to_bytes(8, "little", signed=True))
+            data.extend((int(raw) if ok else 0).to_bytes(8, "little"))
+            data.extend(b"at:" + raw)
+
+        for raw in (b"", b"+", b"-", b" +6", b"--5", b"+-3", b"8/", b"9:", b"0.2", b"1e5"):
+            append(raw)
+        for limit in (0, 10, 10**18, 1 << 63, 1 << 64):
+            for delta in range(-3, 4):
+                digits = str(max(0, limit + delta)).encode()
+                for sign in (b"", b"+", b"-"):
+                    for zeros in (b"", b"0" * 75):
+                        append(sign + zeros + digits)
+                        append(sign + zeros + digits + b".5")
+        self.compare("""
+import scan
+fn main() {
+    input = readBlob(arg(1))?
+    data = thaw(input)
+    i = 0
+    while i < data.len {
+        n = data[i]
+        end = data[i + 1]
+        ok = data[i + 2] != 0
+        start = i + 19
+        s = scan.asText(view(data, start, n + 3))?
+        value = scan.integer(s, 3)
+        if value.end != 3 + end || u64(value.value) != scan.little64(data, i + 3) {
+            fail("signed prefix at " + text(i))
+        }
+        span = scan.unsigned(view(data, start + 3, n), 0, n)
+        if span.ok != ok || span.value != scan.little64(data, i + 11) {
+            fail("unsigned span at " + text(i))
+        }
+        i = start + 3 + n
+    }
+    missing = scan.integer("1", ~0)
+    if missing.end != ~0 || missing.value != 0 { fail("invalid start") }
+    past = scan.unsigned(data, 0, data.len + 1)
+    if past.ok { fail("invalid stop") }
+    print(i)
+}
+""", data, (), ())
+
     def test_varint_boundaries_and_partial_writes(self):
         data = bytearray()
         rng = random.Random(487)

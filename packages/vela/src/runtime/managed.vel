@@ -8,7 +8,8 @@ struct DecimalPrefix {
 }
 
 fn scanInteger(input: string, start: u64) -> DecimalPrefix {
-    if start >= input.len { return DecimalPrefix(i64(0), start) }
+    stop = input.len
+    if start >= stop { return DecimalPrefix(i64(0), start) }
     lead = input[start]
     negative = lead == '-'
     first = start
@@ -17,12 +18,15 @@ fn scanInteger(input: string, start: u64) -> DecimalPrefix {
     value = 0
     lastDigit = 7
     if negative { lastDigit = 8 }
-    while i < input.len {
+    limit = 922_337_203_685_477_580
+    while i < stop {
         // Unsigned subtraction sends bytes below '0' above nine as well.
         digit = input[i] - '0'
         if digit > 9 { break }
-        if value > 922_337_203_685_477_580 ||
-            (value == 922_337_203_685_477_580 && digit > lastDigit) { return DecimalPrefix(i64(0), start) }
+        // Below the quotient limit, appending any digit is safe.
+        if value >= limit {
+            if value > limit || digit > lastDigit { return DecimalPrefix(i64(0), start) }
+        }
         value = value * 10 + digit
         i = i + 1
     }
@@ -96,10 +100,13 @@ struct DecimalSpan {
 fn scanUnsigned(data: u8[], start: u64, stop: u64) -> DecimalSpan {
     if start >= stop || stop > data.len { return DecimalSpan(0, false) }
     value = 0
+    limit = 1_844_674_407_370_955_161
     for i in start..stop {
         digit = data[i] - '0'
-        if digit > 9 || value > 1_844_674_407_370_955_161 ||
-            (value == 1_844_674_407_370_955_161 && digit > 5) { return DecimalSpan(0, false) }
+        if digit > 9 { return DecimalSpan(0, false) }
+        if value >= limit {
+            if value > limit || digit > 5 { return DecimalSpan(0, false) }
+        }
         value = value * 10 + digit
     }
     return DecimalSpan(value, true)
