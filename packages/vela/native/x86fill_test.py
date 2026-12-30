@@ -83,6 +83,19 @@ class AffineFill(unittest.TestCase):
             # A bad first read or short span must take the ordinary fault path.
             self.assertTrue(BATCH in self.execute(code, status=70))
 
+    def test_aligned_byte_selection_in_wide_fills(self):
+        for shift in (0, 7, 8, 15, 16, 23, 24):
+            with self.subTest(shift=shift):
+                body = stream(9, 16403, MASK-76, 0x1234567887654321, 0x314159265,
+                              shift, header=16412)
+                image = self.execute(body)
+                index = 0 if shift % 8 else shift // 8
+                gather = bytes(range(index, 16, 4)) + bytes([128])*12
+                self.assertIn(gather * 2, image)
+                vector_shift = bytes.fromhex("c5 fd 72 d0") + bytes([shift])
+                self.assertEqual(vector_shift in image, bool(shift % 8))
+                self.check_copy(image.replace(PROBE, PROBE[:-2] + b"\x90\xe9"), 0)
+
     def test_large_unaligned_stream_and_dispatch(self):
         # The threshold counts bytes remaining, not the absolute end index.
         # Verify every residue of the eight-lane path and its full-width state.

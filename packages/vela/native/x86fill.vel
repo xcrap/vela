@@ -117,8 +117,8 @@ fn wideFill(mut out: u8[], at: u64, state: u64, m: u64, c: u64, shift: u64) -> u
     bail = vector()
     p = x86.avx2(mut out, p, mut bail)
     // T^1 through T^8 from one broadcast seed. Only the low 32 bits
-    // influence the selected byte. Each 128-bit half of VPSHUFB
-    // gathers bytes 0,4,8,12 into its low word.
+    // influence the selected byte. VPSHUFB gathers one byte from
+    // each lane. Select aligned bytes directly in the shuffle mask.
     table = x86.op(mut out, p, 0xeb60) // skip three 32-byte constants
     scale = 1
     bias = 0
@@ -128,8 +128,10 @@ fn wideFill(mut out: u8[], at: u64, state: u64, m: u64, c: u64, shift: u64) -> u
         x86.put(mut out, table+lane*4, 4, scale)
         x86.put(mut out, table+32+lane*4, 4, bias)
     }
+    gather = 0x808080800c080400
+    if (shift & 7) == 0 { gather = gather + (shift >> 3) * 0x01010101 }
     for half in 0..2 {
-        x86.put(mut out, table+64+half*16, 8, 0x808080800c080400)
+        x86.put(mut out, table+64+half*16, 8, gather)
         x86.put(mut out, table+72+half*16, 8, 0x8080808080808080)
     }
     // Keep T^8 at full width for the next seed and the observable
@@ -143,7 +145,7 @@ fn wideFill(mut out: u8[], at: u64, state: u64, m: u64, c: u64, shift: u64) -> u
     p = x86control.rel(mut out, p, table)
     p = x86.op(mut out, p, 0xc5fdfe05)       // vpaddd ymm0,ymm0,[bias]
     p = x86control.rel(mut out, p, table+32)
-    p = x86.op(mut out, p, 0xc5fd72d000 | shift)
+    if (shift & 7) != 0 { p = x86.op(mut out, p, 0xc5fd72d000 | shift) }
     p = x86.op(mut out, p, 0xc4e27d0005)     // vpshufb ymm0,ymm0,[mask]
     p = x86control.rel(mut out, p, table+64)
     p = x86.op(mut out, p, 0xc4e37d39c101)   // vextracti128 xmm1,ymm0,1
