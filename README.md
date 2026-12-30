@@ -22,9 +22,9 @@ cd vela
 .build/islands
 ```
 
-The standalone checker reports the first error with a source position. The symbol map lists declarations and references. Set `VELA_DRIVER=self-hosted` to reject any command needing the reference compiler.
+The standalone checker reports the first error with a source position. The symbol map lists declarations and references. Use `VELA_DRIVER=reference` to enable additional diagnostics. The launcher never starts the Rust driver implicitly.
 
-To make a [standalone source archive](tools/standalone/README.md), run `python3 -B tools/standalone.py vela.tar.gz` in a recursive checkout. The archive uses committed sources and pinned package revisions. It includes the Vela optimizer and starting snapshots and omits the Rust reference compiler and benchmark dependencies.
+To make a [standalone source archive](tools/standalone/README.md), run `python3 -B tools/standalone.py vela.tar.gz` in a recursive checkout. The archive uses committed sources and pinned package revisions. The default archive includes both Vela compilers, the WebAssembly writer and starting snapshots. It contains no C or Rust sources. Add `--with-native` for the optional x86-64 C adapters.
 
 To reproduce the stable release, add `--branch v0.8.0` to the clone command. This checks out the [release tag](https://github.com/xcrap/vela/tree/v0.8.0) with all 14 pinned repositories.
 
@@ -37,11 +37,19 @@ To update a clean checkout on `main`, run `./tools/update-main.sh`. The [workspa
 | Ordinary `build`, `run`, `check`, `asm`, `brief` and `map` | [Standalone Vela](docs/bootstrap.md#rebuild-the-small-compiler) on Apple Silicon and Linux ARM64 and x86-64. |
 | Check SQLite calls or native declarations | Vela validates the arguments and borrowing rules without loading a library. |
 | Link SQLite or a trusted `--native` manifest on Linux x86-64 | Vela with a [native bridge](docs/native.md). Requires Python, a C compiler and GNU ld. |
-| Link native adapters on ARM64, build WebAssembly, recover multiple errors, suggest edits or use reference optimizations | The reference compiler requires Rust for a fresh build. Use `VELA_DRIVER=reference ./vela --help` for its commands. |
+| Build scalar [WebAssembly libraries](docs/wasm.md) | The Vela backend emits the binary directly. |
+| Check several errors or preview entry-file edits | `VELA_DRIVER=reference ./vela check FILE --json` or `./vela fix FILE`. The latter uses Python for file operations and diffs. |
+| Use ARM64 native links, the original optimizing backend, `explain` or the old freestanding target | Select `VELA_DRIVER=legacy` explicitly. The retained Rust driver and its native runtime require separate tools. |
 
-Run `./vela bootstrap-core` to reproduce the standalone tools and `./vela test --self-hosted` to exercise them. For ordinary builds the [Linux tools](docs/linux.md) produce static executables with Vela's own assembler and linker. Apple Silicon uses Apple Clang and the system SDK to link the ARM64 assembly and native service adapters.
+Run `./vela bootstrap-core` to reproduce the standalone tools and `./vela test --self-hosted` to exercise them. The [Linux tools](docs/linux.md) produce ordinary static executables with Vela's own assembler and linker. Apple Silicon uses the system assembler, linker, SDK and libSystem.
 
-The [reference bootstrap](docs/bootstrap.md#choose-a-compiler) compiles 45 Vela modules twice and compares the output with its Rust seed. Both stages still share a Rust host. Select stage 2 with `VELA_STAGE=2 ./vela run examples/islands/main.vel`. After bootstrapping, `VELA_DRIVER=reference ./vela rebuild` can reuse the cached host.
+The [reference bootstrap](docs/bootstrap.md#choose-a-compiler) now compiles a Vela host with all 45 reference modules. It uses the standalone code generator. Each generation builds the next one. Linux compares both assembly and executable bytes. macOS compares assembly before SDK linking. Neither compiler requires a C or Rust compiler to rebuild.
+
+```sh
+VELA_DRIVER=reference ./vela bootstrap
+VELA_STAGE=2 ./vela run examples/islands/main.vel
+VELA_DRIVER=reference ./vela test
+```
 
 [main.vel](examples/islands/main.vel) imports [places.vel](examples/islands/places.vel) from the same directory.
 
@@ -258,7 +266,7 @@ fn main() {
 
 Use `VELA_DRIVER=reference ./vela check FILE --json` to report multiple independent errors in one run. Some include one exact edit, which `./vela fix FILE` prints as a diff and `./vela fix FILE --write` applies. See [errors and fixes](tools/README.md#errors-and-fixes).
 
-The last command starts a local Model Context Protocol server over standard input and output. Select `VELA_DRIVER=reference` for the full inspection interface, including `vela_explain` and exact edits. It waits for a client. Tools are read-only and never execute a Vela program.
+The last command starts a local Model Context Protocol server over standard input and output. Select `VELA_DRIVER=legacy` for the full inspection interface, including `vela_explain` and exact edits. It waits for a client. Tools are read-only and never execute a Vela program.
 
 | Tool | Purpose |
 | --- | --- |
@@ -278,9 +286,9 @@ For Linux x86-64 use the [three-language checks and comparisons](bench/README.md
 ```sh
 ./vela test
 VELA_DRIVER=reference ./vela test
-VELA_DRIVER=reference python3 packages/vela-web/framework_tests.py
+VELA_DRIVER=legacy python3 packages/vela-web/framework_tests.py
 ./vela verify --json .build/candidate.json
-VELA_DRIVER=reference python3 bench/suite.py .build/snapshot --repeat-full --repeat-web --repeat-apps
+VELA_DRIVER=legacy python3 bench/suite.py .build/snapshot --repeat-full --repeat-web --repeat-apps
 ```
 
 See the [0.8.0 verification summary](docs/0.8.md#verification) for the audited Mac and Linux comparisons and remaining gaps.
@@ -299,7 +307,7 @@ The [0.7 measurements](bench/results/v0.7-frontend/README.md) cover the 27-modul
 
 ## Implementation and limits
 
-The [reference compiler](packages/vela/src/main.rs) uses Rust, an [assembly scanner](packages/vela/src/scan.s) and backends for [ARM64](packages/vela/src/arm.rs) and [Linux x86-64](packages/vela/src/x86.rs). The reference runtime combines [assembly](packages/vela/src/runtime.s) and [C](packages/vela/src/core.c). Collection element types are fixed. Scoped closures cannot escape their call. The event loop is cooperative, so a blocking callback delays other work. Foreign callers must supply valid pointers and lengths.
+The [legacy compiler](packages/vela/src/main.rs) uses Rust, an [assembly scanner](packages/vela/src/scan.s) and backends for [ARM64](packages/vela/src/arm.rs) and [Linux x86-64](packages/vela/src/x86.rs). The legacy runtime combines [assembly](packages/vela/src/runtime.s) and [C](packages/vela/src/core.c). Collection element types are fixed. Scoped closures cannot escape their call. The event loop is cooperative, so a blocking callback delays other work. Foreign callers must supply valid pointers and lengths.
 
 See [AGENTS.md](AGENTS.md) for the code map and verification rules.
 

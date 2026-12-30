@@ -154,7 +154,7 @@ fn main() {
  <div class="sectionline mono"><span>03 &nbsp; / &nbsp; Compiler</span><span>0.8.0 &nbsp; · &nbsp; Stage 2</span></div>
  <div class="title"><h2>Inside the compiler.</h2><a class="under" href="https://github.com/xcrap/vela/tree/v0.8.0/packages/vela/bootstrap">Explore source <svg><use href="#out"/></svg></a></div>
  <div class="pipeline">
-  <div><div class="big">45<span>.vel</span></div><p>Vela compiles 45 of its own modules. A fresh build of the reference compiler still needs the Rust seed and host.</p></div>
+  <div><div class="big">45<span>.vel</span></div><p>The 0.8.0 reference compiler used Rust. On <a class="under" href="https://github.com/xcrap/vela/blob/main/docs/bootstrap.md#choose-a-compiler">main</a>, Vela rebuilds all 45 modules and the reference host without a C or Rust compiler.</p></div>
   <div class="modules"><div id="map"></div>
     <div class="moduleInfo" aria-live="polite"><h3 id="moduleName"></h3><p id="moduleText"></p></div>
   </div>
@@ -229,7 +229,7 @@ fn main() {
     <article id="change-0.8.0-compiler" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/tree/v0.8.0">v0.8.0 ↗</a></div>
      <h4><a href="#change-0.8.0-compiler">Build HTTP programs with Vela on Linux</a></h4>
-     <p>On experimental Linux x86-64 and ARM64 targets, the self-hosted compiler builds ordinary <code>import http</code> projects natively. The reference compiler rebuilds 45 modules in Vela and still uses a Rust host.</p><a href="https://github.com/xcrap/vela/blob/v0.8.0/docs/0.8.md" class="under">Read the 0.8.0 release notes <svg><use href="#out"/></svg></a>
+     <p>Vela 0.8.0 added native, self-hosted builds for ordinary <code>import http</code> projects on experimental Linux x86-64 and ARM64 targets. Its reference compiler used a Rust host for 45 Vela modules.</p><a href="https://github.com/xcrap/vela/blob/v0.8.0/docs/0.8.md" class="under">Read the 0.8.0 release notes <svg><use href="#out"/></svg></a>
     </article>
     <article id="change-45a795b" data-area="http">
      <div class="sub mono"><span>HTTP</span><a class="hash" href="https://github.com/xcrap/vela-http/commit/45a795b09ecab5e1b88d53e0e5ae6c7ad5aa130e">45a795b ↗</a></div>
@@ -489,7 +489,7 @@ fn main() {
 <footer class="apricot" id="get">
  <div class="wrap">
   <h2 id="build">Run your first program.</h2>
-  <p>Get <a href="https://github.com/xcrap/vela/tree/v0.8.0">Vela 0.8.0</a> with all 14 pinned repositories. Check the <a id="setup" href="https://github.com/xcrap/vela/blob/v0.8.0/README.md#run-a-project">setup for Apple Silicon and experimental Linux ARM64 and x86-64 targets</a>. The reference compiler needs Rust.</p>
+  <p>Get <a href="https://github.com/xcrap/vela/tree/v0.8.0">Vela 0.8.0</a> with all 14 pinned repositories. Check the <a id="setup" href="https://github.com/xcrap/vela/blob/v0.8.0/README.md#run-a-project">setup for Apple Silicon and experimental Linux ARM64 and x86-64 targets</a>. The 0.8.0 reference compiler needs Rust. See the <a href="https://github.com/xcrap/vela#which-compiler-runs">development build</a> for the self-hosted reference compiler.</p>
   <div class="terminal"><pre id="commands">git clone --branch v0.8.0 --recurse-submodules https://github.com/xcrap/vela.git
 cd vela
 ./vela run examples/islands/main.vel</pre><button data-copy="commands" aria-label="Copy clone commands"><svg><use href="#copy"/></svg> Copy</button></div>

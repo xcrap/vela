@@ -7,7 +7,7 @@ The experimental `wasm32-unknown-unknown` target builds a standalone library fro
 ./vela build examples/wasm/math.vel --target wasm32-unknown-unknown -o .build/math.wasm
 ```
 
-The reference compiler writes the binary directly. A fresh build requires Rust on a supported Vela host. Consumers need only a WebAssembly engine with BigInt integration and saturating float-to-integer conversions.
+The [Vela backend](../packages/vela/bootstrap/wasm/main.vel) writes the binary directly with either compiler profile. It uses the native Vela tools from a fresh checkout. Consumers need only a WebAssembly engine with BigInt integration and saturating float-to-integer conversions.
 
 ## Call from JavaScript
 
@@ -46,7 +46,7 @@ Every function defined in the entry file is exported under its Vela name. A libr
 
 ## Supported code
 
-Use scalar locals, arithmetic, shifts, comparisons, short-circuit conditions, `if`, `while`, range loops, direct calls and recursion. A checked enum conversion and `match` can stay inside a function. Signatures use the types in the table. The backend limits each function to 1,000 parameters and 50,000 total Wasm locals including parameters and temporary values.
+Use scalar locals, arithmetic, shifts, comparisons, short-circuit conditions, `if`, `while`, range loops, direct calls and recursion. A checked enum conversion and `match` can stay inside a function. Signatures use the types in the table. A library can span up to 48 files with 1 MiB of source in total. The backend limits each function to 1,000 parameters and 50,000 total Wasm locals including parameters and temporary values.
 
 Integers wrap at 64 bits, including signed minimum divided by −1. Shift counts use their low six bits. Float-to-integer conversions truncate and saturate, with NaN mapping to zero. A constant zero divisor is a compiler error. At runtime a zero divisor, including either sign of floating-point zero, or a failed enum check traps. JavaScript can catch the resulting `WebAssembly.RuntimeError` and call the instance again. Traps currently have no Vela source location.
 

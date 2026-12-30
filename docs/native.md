@@ -31,10 +31,10 @@ The [example manifest](../examples/native/vela.link) contains `input decode.c`. 
 
 Review the manifest and its inputs before use. Native code runs with the program’s permissions. The compiler checks the Vela declarations and loans. The adapter author is responsible for matching the C signatures, respecting bounds and handling lifetimes correctly. Neither `check` nor `map` loads native libraries.
 
-The driver supplies the matching [vela.h](../packages/vela/src/vela.h). On Linux x86-64 the standalone compiler checks declarations and emits the native call sites. The Vela manifest reader checks the directives. Python resolves their paths and packages the Vela-linked program for GCC and GNU ld. The [bridge](../tools/linux/bridge.py) translates calls between Vela and the system ABI. It copies owned results into Vela storage before releasing C ownership. Keep external signatures on one line and use at most twelve arguments. Each process has one Vela runtime. C cannot call back into it concurrently or recursively. Native `Socket` adapters and ARM64 native links still require `VELA_DRIVER=reference`. See [Linux ARM64](linux.md) for cross-compilation and target dependencies. On Apple Silicon macOS, manual linking is also available.
+The driver supplies the matching [vela.h](../packages/vela/src/vela.h). On Linux x86-64 the standalone compiler checks declarations and emits the native call sites. The Vela manifest reader checks the directives. Python resolves their paths and packages the Vela-linked program for GCC and GNU ld. The [bridge](../tools/linux/bridge.py) translates calls between Vela and the system ABI. It copies owned results into Vela storage before releasing C ownership. Keep external signatures on one line and use at most twelve arguments. Each process has one Vela runtime. C cannot call back into it concurrently or recursively. Native `Socket` adapters and ARM64 native links still require `VELA_DRIVER=legacy`. See [Linux ARM64](linux.md) for cross-compilation and target dependencies. On Apple Silicon macOS, manual linking is also available.
 
 ```sh
-VELA_DRIVER=reference ./vela asm examples/native/main.vel -o .build/adapter.s
+VELA_DRIVER=legacy ./vela asm examples/native/main.vel -o .build/adapter.s
 clang -Ipackages/vela/src .build/adapter.s examples/native/decode.c -o .build/adapter
 .build/adapter
 ```

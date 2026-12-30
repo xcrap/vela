@@ -1,7 +1,7 @@
 # Apple Silicon bootstrap seed
 
 The compressed ARM64 assembly in `vela-core.s.gz` was emitted by Vela
-from revision `e0b680d3f83bf929d6ce6b7620beb22acfe06148` on Linux x86-64.
+from revision `4cb5e25ebb29c7da4dde6503ff748fe115eecb78` on Linux x86-64.
 The [bootstrap](../../../../../tools/darwin/bootstrap.py) checks the compressed
 file against `SHA256SUMS` before decompressing it. Trust comes from the
 reviewed Git revision. The checksum detects accidental changes.
@@ -15,8 +15,8 @@ tools. Run these commands from the workspace root.
 gzip -dc packages/vela/bootstrap/seed/darwin-arm64/vela-core.s.gz | less
 ```
 
-Apple Clang assembles the compiler listing and links the small platform
-adapter. The resulting program compiles the current Vela compiler and
+The system assembler and linker combine the compiler listing with the
+platform assembly adapter. The resulting program compiles the current Vela compiler and
 package loader and optimizer. Three further generations must agree on every assembly
 byte before installation in `.build/darwin-arm64/`. The comparison
 excludes Mach-O metadata supplied by the SDK. No step requires Rust.
