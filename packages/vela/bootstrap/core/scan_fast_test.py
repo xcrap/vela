@@ -1,4 +1,4 @@
-"""Differential checks for hosted hex and scan.utf8, including short and tagged inputs."""
+"""Differential checks for hosted byte operations, including short and tagged inputs."""
 from pathlib import Path
 import random
 import shutil
@@ -12,6 +12,10 @@ from toolchain import EMULATE, ROOT, X86
 
 PROGRAM = """
 import scan
+
+fn bytesEqual(a: u8[], b: u8[]) -> bool { return scan.equal(a, b) }
+fn stringsEqual(a: string, b: string) -> bool { return a == b }
+fn smaller(a: string, b: string) -> bool { return a < b }
 
 fn probe(data: u8[], expected: bool, at: u64) {
     if scan.utf8(data, 0, data.len) != expected { fail("view at " + text(at)) }
@@ -50,6 +54,9 @@ GUARD = r"""
 #include <sys/mman.h>
 #include <unistd.h>
 extern uint64_t validate(uint64_t, uint64_t, uint64_t) __asm__("vx_user.scan_utf8");
+extern uint64_t bytes_equal(uint8_t *, uint8_t *) __asm__("vx_user.bytesEqual");
+extern uint64_t strings_equal(uint8_t *, uint8_t *) __asm__("vx_user.stringsEqual");
+extern uint64_t smaller(uint8_t *, uint8_t *) __asm__("vx_user.smaller");
 int main(void) {
     size_t page = sysconf(_SC_PAGESIZE);
     uint8_t *base = mmap(0, page * 3, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -68,6 +75,22 @@ int main(void) {
             p[n - 1] = 0;
             assert(validate(view, 0, n) == 0);
         }
+    }
+    // An unaligned length header followed by exactly n readable bytes.
+    // Present the page boundary on either side of each comparison.
+    uint8_t *b = start + 8;
+    for (uint64_t n = 0; n < 260; n++) {
+        uint8_t *a = start + page - n;
+        memcpy(a - 8, &n, 8);
+        memcpy(b - 8, &n, 8);
+        if (n) memset(a, 'A', n);
+        memset(b, 'A', n+1);
+        assert(bytes_equal(a, b) && bytes_equal(b, a));
+        assert(strings_equal(a, b) && strings_equal(b, a));
+        assert(!smaller(a, b) && !smaller(b, a));
+        uint64_t next = n + 1;
+        memcpy(b - 8, &next, 8);
+        assert(smaller(a, b) && !smaller(b, a));
     }
     assert(munmap(base, page * 3) == 0);
 }
@@ -160,6 +183,52 @@ def cases():
 
 
 class Scan(unittest.TestCase):
+    def test_string_and_byte_comparisons(self):
+        data = bytearray()
+
+        def append(a, b):
+            data.extend(bytes((len(a), len(b), a == b, a < b, b < a)) + a + b)
+
+        for n in range(130):
+            prefix = b'x' * n
+            append(prefix, prefix)
+            append(prefix + b'!', prefix)
+            append(prefix + b'z', prefix + b'a!')
+            append(prefix + '雪'.encode(), prefix + '水'.encode())
+        for size in (7, 8, 9, 15, 16, 17, 63, 64, 65, 127, 128, 129, 199):
+            for i in range(size):
+                a = b'a' * size
+                b = a[:i] + b'b' + b'!' * (size - i - 1)
+                append(a, b)
+                append(b, a)
+        self.compare("""
+import scan
+fn main() {
+    input = readBlob(arg(1))?
+    data = thaw(input)
+    i = 0
+    while i < data.len {
+        m = data[i]
+        n = data[i+1]
+        same = data[i+2] == 1
+        left = scan.asText(view(data, i+5, m))?
+        right = scan.asText(view(data, i+5+m, n))?
+        if (left == right) != same || (left < right) != (data[i+3] == 1) ||
+           (right < left) != (data[i+4] == 1) { fail("string at " + text(i)) }
+        a = scan.asBytes(left)?
+        b = scan.asBytes(right)?
+        if scan.equal(a, b) != same || scan.equal(view(a, 0, m), b) != same {
+            fail("bytes at " + text(i))
+        }
+        i = i+5+m+n
+    }
+    print(i)
+}
+""", data, (
+            "48 0f bc c0 48 c1 e8 03",  # first unequal byte in a word
+            "66 0f db c2 66 0f db cb",  # AND four SSE2 masks
+        ), ())
+
     def test_hex(self):
         data = bytearray()
         for raw, bad in hex_cases():
@@ -190,7 +259,7 @@ class Scan(unittest.TestCase):
         ), UTF8_MASKS)
 
     @unittest.skipUnless(X86 and shutil.which("cc"), "native x86-64 bridge")
-    def test_utf8_guard_pages(self):
+    def test_scan_guard_pages(self):
         # Export the real hosted entry, including its feature dispatch.
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
@@ -199,7 +268,8 @@ class Scan(unittest.TestCase):
             subprocess.run([ROOT / "vela", "build", source, "--self-hosted", "-o", app],
                            cwd=ROOT, timeout=90, check=True)
             subprocess.run([sys.executable, "-B", ROOT / "tools/linux/bridge.py",
-                            app, obj, "--export", "scan_utf8:uuu"], check=True, timeout=30)
+                            app, obj, "--export", "scan_utf8:uuu", "--export", "bytesEqual:uu",
+                            "--export", "stringsEqual:uu", "--export", "smaller:uu"], check=True, timeout=30)
             subprocess.run(["cc", "-O2", obj, "-Xlinker", "-T", "-Xlinker", str(obj) + ".ld",
                             "-x", "c", "-", "-o", host], input=GUARD, text=True, timeout=30, check=True)
             code = host.read_bytes()

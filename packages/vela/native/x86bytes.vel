@@ -8,7 +8,7 @@ import x86
 import x86control
 
 fn index(symbols: dict, mut scans: u64[]) {
-    for k in 0..7 {
+    for k in 0..8 {
         if k == 4 && !hasKey(symbols, ".Lmanaged_pair_scans") { break }
         label = "user_9600_scan_find"
         if k == 1 { label = "user_9600_scan_equal" }
@@ -17,6 +17,7 @@ fn index(symbols: dict, mut scans: u64[]) {
         if k == 4 { label = ".Kcopy" }
         if k == 5 { label = ".Khash" }
         if k == 6 { label = ".Kcompare" }
+        if k == 7 { label = ".Vcompare" }
         at = symbols[label]
         if at >= 320 && at / 4 < scans.len - 1 && (at & 3) == 0 {
             scans[at / 4] = 100 + k
@@ -36,7 +37,8 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     if kind == 100 { return search(mut out, at) }
     if kind == 101 { return equal(mut out, at) }
     if kind == 104 { return forward(mut out, at) }
-    if kind == 105 || kind == 106 { return prefix(kind == 105, mut out, at) }
+    if kind == 105 { return hashPrefix(mut out, at) }
+    if kind == 106 || kind == 107 { return comparePrefix(kind == 107, mut out, at) }
     return sumBlocks(kind == 103, mut out, at)
 }
 
@@ -66,29 +68,74 @@ fn forward(mut out: u8[], at: u64) -> u64 {
     return pos
 }
 
-// Keep the remaining count in RCX through the string dictionary's
-// FNV-1a loop or an equal prefix. Hand the last byte or first mismatch
-// back to the original instructions for the exact flags and scratch
-// registers, even when execution enters in the middle of the loop.
-fn prefix(hash: bool, mut out: u8[], at: u64) -> u64 {
+// At .Kcompare the remaining length is in x9. At .Vcompare x4 is
+// the cursor and x2,x3 are the lengths. Skip equal prefix words only
+// within the shorter input. Leave the first differing byte or the last
+// equal byte for the original loop to set the exact flags and registers.
+fn comparePrefix(order: bool, mut out: u8[], at: u64) -> u64 {
+    p = at
+    empty = 0
+    if order {
+        p = x86.load(mut out, p, 1, 3)         // rcx = right length
+        p = x86.load(mut out, p, 2, 4)         // rdx = cursor
+        p = x86.op(mut out, p, 0x4839f9480f47cf) // cmp rcx,rdi; cmova rcx,rdi
+        p = x86.op(mut out, p, 0x4829d1)       // sub rcx,rdx
+        empty = x86.op(mut out, p, 0x76)       // jbe original
+        p = empty + 1
+    } else {
+        p = x86.load(mut out, p, 1, 9)
+        p = x86.op(mut out, p, 0x31d2)         // xor edx,edx
+    }
+    words = p
+    p = x86.op(mut out, p, 0x4883f908)
+    tail = x86.op(mut out, p, 0x72)            // jb bytes
+    p = x86.op(mut out, tail+1, 0x488b0413)    // mov rax,[rbx+rdx]
+    p = x86.op(mut out, p, 0x48330416)         // xor rax,[rsi+rdx]
+    mismatch = x86.op(mut out, p, 0x75)
+    p = x86.op(mut out, mismatch+1, 0x4883c208) // add rdx,8
+    p = x86.op(mut out, p, 0x4883e90875)       // sub rcx,8; jne words
+    p = x86.put(mut out, p, 1, words-p-1)
+    p = x86.op(mut out, p, 0x48ffca48ffc1)     // dec rdx; inc rcx
+    last = x86.op(mut out, p, 0xeb)
+    p = last+1
+    out[mismatch] = p-mismatch-1
+    p = x86.op(mut out, p, 0x480fbcc048c1e803) // bsf rax,rax; shr rax,3
+    p = x86.op(mut out, p, 0x4801c24829c1)     // add rdx,rax; sub rcx,rax
+    found = x86.op(mut out, p, 0xeb)
+    bytesAt = found+1
+    out[tail] = bytesAt-tail-1
+    p = x86.op(mut out, bytesAt, 0x4883f901)
+    finalByte = x86.op(mut out, p, 0x76)
+    p = x86.op(mut out, finalByte+1, 0x0fb60413) // movzx eax,byte [rbx+rdx]
+    p = x86.op(mut out, p, 0x3a0416)             // cmp al,[rsi+rdx]
+    different = x86.op(mut out, p, 0x75)
+    p = x86.op(mut out, different+1, 0x48ffc248ffc9eb)
+    p = x86.put(mut out, p, 1, bytesAt-p-1)
+    out[last] = p-last-1
+    out[found] = p-found-1
+    out[finalByte] = p-finalByte-1
+    out[different] = p-different-1
+    if order {
+        p = x86.store(mut out, p, 2, 4)
+        out[empty] = p-empty-1
+        return p
+    }
+    p = x86.op(mut out, p, 0x4801d34801d6)   // add rbx,rdx; add rsi,rdx
+    return x86.store(mut out, p, 1, 9)
+}
+
+// Keep the remaining count in RCX through the dictionary FNV-1a loop.
+fn hashPrefix(mut out: u8[], at: u64) -> u64 {
     pos = x86.load(mut out, at, 1, 9)
-    if hash { pos = x86.load(mut out, pos, 2, 10) }
+    pos = x86.load(mut out, pos, 2, 10)
     head = pos
     pos = x86.op(mut out, pos, 0x4883f901) // cmp rcx,1
     last = x86.op(mut out, pos, 0x76)      // jbe finish
     pos = x86.op(mut out, last + 1, 0x0fb606) // movzx eax,byte [rsi]
-    mismatch = 0
-    if hash {
-        pos = x86.op(mut out, pos, 0x4131c5440fafea) // xor r13d,eax; imul r13d,edx
-    } else {
-        pos = x86.op(mut out, pos, 0x3803) // cmp byte [rbx],al
-        mismatch = x86.op(mut out, pos, 0x75)
-        pos = x86.op(mut out, mismatch + 1, 0x48ffc3)
-    }
+    pos = x86.op(mut out, pos, 0x4131c5440fafea) // xor r13d,eax; imul r13d,edx
     pos = x86.op(mut out, pos, 0x48ffc648ffc9eb) // inc rsi; dec rcx; jmp head
     pos = x86.put(mut out, pos, 1, head - pos - 1)
     out[last] = pos - last - 1
-    if !hash { out[mismatch] = pos - mismatch - 1 }
     return x86.store(mut out, pos, 1, 9)
 }
 
@@ -255,9 +302,28 @@ fn equal(mut out: u8[], at: u64) -> u64 {
     pos = pos + 4
     pos = x86.op(mut out, pos, 0x488b4bf8)                   // mov rcx,[rbx-8]
     pos = x86.op(mut out, pos, 0x483b4ef8)                   // cmp rcx,[rsi-8]
-    toDifferent1 = x86.op(mut out, pos, 0x75)                // jne different
-    pos = toDifferent1 + 1
+    toDifferent1 = x86.op(mut out, pos, 0x0f85)                // jne different
+    pos = toDifferent1 + 4
     pos = x86.op(mut out, pos, 0x31d2)                       // xor edx,edx
+    // Reduce four SSE2 comparisons to one branch per complete cache line.
+    // XMM2..4 are caller scratch. Keep the 16-byte and scalar tails below.
+    pos = x86.op(mut out, pos, 0x4883f940)
+    short = x86.op(mut out, pos, 0x72)
+    block = short+1
+    pos = block
+    for lane in 0..4 {
+        pos = x86.op(mut out, pos, 0xf30f6f441300 | (lane << 19) | (lane << 4)) // movdqu xmmN,[rbx+rdx+16*N]
+        pos = x86.op(mut out, pos, 0xf30f6f641600 | (lane << 4)) // movdqu xmm4,[rsi+rdx+16*N]
+        pos = x86.op(mut out, pos, 0x660f74c4 | (lane << 3))     // pcmpeqb xmmN,xmm4
+    }
+    pos = x86.op(mut out, pos, 0x660fdbc2660fdbcb) // pand xmm0,xmm2; pand xmm1,xmm3
+    pos = x86.op(mut out, pos, 0x660fdbc1660fd7c0) // pand xmm0,xmm1; pmovmskb eax,xmm0
+    pos = x86.op(mut out, pos, 0x3dffff0000)
+    unequal = x86.op(mut out, pos, 0x0f85)
+    pos = x86.op(mut out, unequal+4, 0x4883c2404883e940) // add rdx,64; sub rcx,64
+    pos = x86.op(mut out, pos, 0x4883f94073)             // cmp rcx,64; jae block
+    pos = x86.put(mut out, pos, 1, block-pos-1)
+    out[short] = pos-short-1
     again = pos
     pos = x86.op(mut out, pos, 0x4883f910)                   // cmp rcx,16
     toRest2 = x86.op(mut out, pos, 0x72)                     // jb rest
@@ -292,7 +358,8 @@ fn equal(mut out: u8[], at: u64) -> u64 {
     pos = x86.op(mut out, pos, 0x31db)                       // xor ebx,ebx
     pos = x86.op(mut out, pos, 0x41ffa7f0000000)             // jmp [r15+240]
     x86.put(mut out, tagged, 4, pos - tagged - 4)
-    x86.put(mut out, toDifferent1, 1, different - toDifferent1 - 1)
+    x86control.rel(mut out, toDifferent1, different)
+    x86control.rel(mut out, unequal, different)
     x86.put(mut out, toRest2, 1, rest - toRest2 - 1)
     x86.put(mut out, toDifferent3, 1, different - toDifferent3 - 1)
     x86.put(mut out, toAgain4, 1, again - toAgain4 - 1)
