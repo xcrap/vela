@@ -24,6 +24,8 @@ impl Parser<'_> {
             7 => Ty::Struct(self.record_name(word)),
             8 => Ty::Words,
             23 => Ty::Floats,
+            24..=27 => return err(self.peek().pos, "unsupported_type",
+                "u32 and f32 require the standalone compiler"),
             9 => Ty::Bytes,
             10 => Ty::Dict,
             11 => Ty::Vector,

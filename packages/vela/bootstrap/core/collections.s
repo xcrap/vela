@@ -691,15 +691,27 @@ vc_vector_clone:
 
 // Preserve the source and length on the stack across allocation. Resolving
 // the descriptor first lets shared numeric slices copy only their own range.
+vc_array32_clone:
+    mov x2, #2
+    b .Karray_clone
 vc_array_clone:
+    mov x2, #3
+.Karray_clone:
     stp x0, x30, [sp, #-48]!
     bl vc_byte_data
-    stp x0, x1, [sp, #16]
+    // Save the byte extent for the copy, but allocate by element count.
+    lsl x3, x1, x2
+    stp x0, x3, [sp, #16]
     mov x0, x1
+    cmp x2, #2
+    b.eq .Kclone32
     bl vc_array
+    b .Kclone_copy
+.Kclone32:
+    bl vc_array32
+.Kclone_copy:
     str x0, [sp, #32]
     ldp x1, x2, [sp, #16]
-    lsl x2, x2, #3
     bl .Kcopy
     ldr x0, [sp, #32]
     ldr x30, [sp, #8]

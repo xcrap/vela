@@ -366,7 +366,7 @@ fn reserved(name: string) -> bool {
 // Qualifying a sibling declaration must not let it hide a language
 // builtin that the emitter would reject in the entry module.
 fn languageBuiltin(key: string) -> bool {
-    return contains(" u64 i64 f64 pop arg text push heap sqrt dict sort thaw home fail print bytes array slice clear keyAt files " +
+    return contains(" u32 f32 u32s f32s f32Bits f32FromBits u64 i64 f64 pop arg text push heap sqrt dict sort thaw home fail print bytes array slice clear keyAt files " +
         "vector hasKey freeze floats success failure valueAt wordMap vectors swapRow contains joinText popcount fromBits " +
         "snapshot readFile readBlob copyBytes floatBits internKey writeFile writeBlob byteVector escapeHtml byteVectors " +
         "stringVector Blob Result Socket Reactor u8 string bool view ", " " + key + " ")

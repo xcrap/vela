@@ -51,6 +51,18 @@ vc_array:
     stur x9, [x0, #-8]
     ret
 
+// Packed numeric arrays use byte storage but keep a lane count in the
+// length word. Limit the payload to less than 64 MiB before scaling.
+vc_array32:
+    lsr x9, x0, #24
+    cbnz x9, vc_trap
+    stp x0, x30, [sp, #-16]!
+    lsl x0, x0, #2
+    bl vc_bytes
+    ldp x9, x30, [sp], #16
+    stur x9, [x0, #-8]
+    ret
+
 // Copy x2 bytes forward, advancing both addresses. Unaligned loads are
 // valid, but literals and views can end exactly at the last requested byte.
 .Kcopy:

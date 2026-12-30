@@ -1,0 +1,47 @@
+# Packed 32-bit numbers
+
+The standalone native compiler supports unsigned `u32` and IEEE binary32 `f32`. Their arrays store four bytes per element, so a million samples occupy 4,000,000 bytes of payload. Scalar arguments and record fields still use the ordinary Vela calling convention. This layout applies to the array payload and does not define a C or GPU struct layout.
+
+```vela
+struct Mesh { indices: u32[], heights: f32[] }
+
+fn double(mut heights: f32[]) {
+    for mut h in heights { h = h * f32(2.0) }
+}
+
+fn total(heights: f32[]) -> f32 {
+    sum = f32(0.0)
+    for h in heights { sum = sum + h }
+    return sum
+}
+
+fn main() {
+    indices = u32s(3)
+    heights = f32s(3)
+    for i in 0..3 {
+        indices[i] = u32(i)
+        heights[i] = f32(f64(i) + 0.5)
+    }
+    double(mut heights)
+    mesh = Mesh(indices, heights)
+    print(total(view(heights, 1, 2)))
+    print(mesh.indices.len)
+}
+```
+
+This prints `8` and `3`. Save the example as `mesh.vel` and run `./vela run mesh.vel --self-hosted`.
+
+## Conversions and arithmetic
+
+- `u32(n)` checks that a `u64` fits. A literal above 4294967295 reports `integer_range`. A runtime value above that limit stops with `u32 out of range` and status 70. Use `u64(n)` to widen, including for array indices.
+- Unsigned arithmetic wraps modulo 2³². Shift counts are `u64` and use their low five bits.
+- `f32(x)` rounds an `f64` to binary32 with ties to even. Use `f64(x)` to widen. Arithmetic on two `f32` values and `sqrt` of an `f32` each round to binary32. Division by either sign of zero stops the program.
+- `f32Bits(x)` returns a `u32`. `f32FromBits(n)` interprets a `u32` as `f32`. This round trip preserves signed zero and NaN payloads.
+
+## Buffers and views
+
+`u32s(n)` and `f32s(n)` allocate zero-filled fixed arrays with a `u64` count below 2²⁴. Lengths, bounds and view offsets count elements. A zero-length array is valid.
+
+Pass `view(data, start, count)` directly to a shared parameter of the same element type to read a range without copying it. A view cannot outlive the call or overlap a mutable argument. Pass the original array with `mut` to update it.
+
+A record stores its own snapshot of a buffer. Extracting a field gives an independent array. Changing the original or the extracted copy leaves the record unchanged.

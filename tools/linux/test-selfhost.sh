@@ -31,7 +31,7 @@ else
     sh "$core/build.sh" snapshot
 fi
 python3 -B "$core/test.py"
-for suite in modules project constant freestanding decimal lowering records record_buffers pair_return builder local_text prefix_text append_text sum divide overwrite vector_growth word_sort line_lengths scan_fast fast_paths runtime_fast values arena files linux services bundle injection symbols diagnostic iteration inspection incremental modelcheck last_word taskgroup native_calls optimize loop register_loop protocol selfhost; do
+for suite in modules project constant freestanding decimal lowering records record_buffers packed32 pair_return builder local_text prefix_text append_text sum divide overwrite vector_growth word_sort line_lengths scan_fast fast_paths runtime_fast values arena files linux services bundle injection symbols diagnostic iteration inspection incremental modelcheck last_word taskgroup native_calls optimize loop register_loop protocol selfhost; do
     python3 -B "$core/${suite}_test.py"
 done
 python3 -B packages/vela/tests/derive.py

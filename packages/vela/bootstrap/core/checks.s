@@ -64,6 +64,15 @@ vc_check_byte:
     b.hi vc_trap
     ret
 
+vc_check_u32:
+    lsr x9, x0, #32
+    cbnz x9, .Ku32_overflow
+    ret
+.Ku32_overflow:
+    adrp x1, .Ku32_msg
+    add x1, x1, :lo12:.Ku32_msg
+    b .Kdiagnostic
+
 vc_nonzero1:
     cbz x1, vc_trap
     ret
@@ -137,6 +146,11 @@ vc_push_text:
     b .Kcopy
 
 .section .rodata
+.p2align 3
+    .quad .Ku32_msg_end - .Ku32_msg
+.Ku32_msg:
+    .ascii "u32 out of range"
+.Ku32_msg_end:
 .p2align 3
     .quad 6
 .Kindex_msg:

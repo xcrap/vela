@@ -25,6 +25,8 @@ import fingerprint
 // Slots 12 and 13 are the innermost loop's break and continue labels.
 // Kind 10 holds an f64 bit pattern for arithmetic and conversion.
 // Float arrays use 25 for ownership/exclusive access and 26 for reads.
+// u32 and f32 occupy the low half of a scalar word (39, 40). Buffers
+// use four bytes per lane: u32[] owns/reads as 41/42, f32[] as 43/44.
 // Kinds 11..13 are vectors, string vectors and string dictionaries.
 // Their exclusive parameter kinds are 27..29. Constants follow the
 // module and loop tables. Kind 14 is Blob, 15 a transient view and
@@ -176,7 +178,7 @@ fn enumType(t: u64) -> bool { return t >= 250000 && t < 283152 }
 fn recordType(t: u64) -> bool { return t >= 170000 && t < 210000 }
 fn callable(t: u64) -> bool { return t >= 230000 && t < 250000 }
 fn plain(t: u64) -> bool {
-    return t == 1 || t == 2 || t == 3 || t == 7 || t == 10 || t == 14 || enumType(t)
+    return t == 1 || t == 2 || t == 3 || t == 7 || t == 10 || t == 14 || t == 39 || t == 40 || enumType(t)
 }
 
 fn paramKind(p: u64[], t: u64, writable: bool) -> u64 {
@@ -188,6 +190,7 @@ fn paramKind(p: u64[], t: u64, writable: bool) -> u64 {
         if t == 23 { return 24 }
         if t == 4 { return 6 }
         if t == 25 { return 26 }
+        if packedArray(t) { return t + 1 }
         if t == 8 { return 9 }
     }
     return t
@@ -272,6 +275,20 @@ fn parseKind(s: string, mut p: u64[]) -> u64 {
     if take(s, mut p, "string") { return 2 }
     if take(s, mut p, "bool") { return 3 }
     if take(s, mut p, "i64") { return 7 }
+    if take(s, mut p, "u32") {
+        if take(s, mut p, "[") {
+            need(s, mut p, "]")
+            return 41
+        }
+        return 39
+    }
+    if take(s, mut p, "f32") {
+        if take(s, mut p, "[") {
+            need(s, mut p, "]")
+            return 43
+        }
+        return 40
+    }
     if take(s, mut p, "f64") {
         if take(s, mut p, "[") {
             need(s, mut p, "]")
@@ -331,6 +348,10 @@ fn typeName(s: string, p: u64[], t: u64) -> string {
     if t == 22 { return "stringVectors" }
     if t == 23 { return "Reactor" }
     if t == 25 { return "f64[]" }
+    if t == 39 { return "u32" }
+    if t == 40 { return "f32" }
+    if t == 41 { return "u32[]" }
+    if t == 43 { return "f32[]" }
     return "no value"
 }
 
@@ -524,13 +545,21 @@ fn floatLiteral(p: u64[], value: string) -> u64 {
     return bits
 }
 
+// Retain the full magnitude up to and including 2^63, the largest
+// negatable i64 magnitude. Larger values fail every narrowing check.
+// Reserve ~0 for expressions whose value is unknown until runtime.
+fn magnitude(n: u64) -> u64 {
+    if n > (1 << 63) { return (1 << 63) + 1 }
+    return n
+}
+
 fn numberLiteral(mut p: u64[], value: string, register: string) -> u64 {
     if isDecimal(value) {
         loadNumber(floatLiteral(p, value), register)
         return 10
     }
     n = integer(value)
-    p[8186] = n
+    p[8186] = magnitude(n)
     loadNumber(n, register)
     return 1
 }
@@ -975,6 +1004,12 @@ fn sqlCall(s: string, mut p: u64[], position: u64, callee: string) -> u64 {
     return 16777218
 }
 
+fn widenFloat() {
+    print("fmov d0, x0")
+    print("fcvt d0, s0")
+    print("fmov x0, d0")
+}
+
 fn builtin(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
     if p[8189] != 0 {
         if p[8176] != 0 && (callee == "sqlite_query" || callee == "sqlite_exec" ||
@@ -1150,6 +1185,31 @@ fn builtin(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
         print("bl vc_freeze")
         return 14
     }
+    if callee == "u32" {
+        if t == 39 { return t }
+        verifyAt(s, p, start, t, 1)
+        if p[8186] == ~0 { print("bl vc_check_u32") }
+        else if p[8186] > 0xffffffff {
+            rejectAt(p, start, "integer_range", "u32 requires a value from 0 to 4294967295")
+        }
+        return 39
+    }
+    if callee == "f32" {
+        if t == 40 { return t }
+        verifyAt(s, p, start, t, 10)
+        print("fmov d0, x0")
+        print("fcvt s0, d0")
+        print("fmov w0, s0")
+        return 40
+    }
+    if callee == "f32FromBits" {
+        verifyAt(s, p, start, t, 39)
+        return 40
+    }
+    if callee == "f32Bits" {
+        verifyAt(s, p, start, t, 40)
+        return 39
+    }
     if callee == "fromBits" {
         verifyAt(s, p, start, t, 1)
         return 10
@@ -1159,6 +1219,12 @@ fn builtin(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
         return 1
     }
     if callee == "sqrt" {
+        if t == 40 {
+            print("fmov d0, x0")
+            print("fsqrt s0, s0")
+            print("fmov w0, s0")
+            return 40
+        }
         verifyAt(s, p, start, t, 10)
         print("fmov d0, x0")
         print("fsqrt d0, d0")
@@ -1174,6 +1240,10 @@ fn builtin(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
         return 1
     }
     if callee == "f64" {
+        if t == 40 {
+            widenFloat()
+            return 10
+        }
         if t == 10 { return t }
         if t == 1 { print("ucvtf d0, x0") }
         else if t == 7 { print("scvtf d0, x0") }
@@ -1181,7 +1251,7 @@ fn builtin(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
         print("fmov x0, d0")
         return 10
     }
-    if callee == "u64" && enumType(t) { return 1 }
+    if callee == "u64" && (enumType(t) || t == 39) { return 1 }
     if callee == "u64" || callee == "i64" {
         if t == 10 {
             print("fmov d0, x0")
@@ -1202,6 +1272,12 @@ fn builtin(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
         print("bl vc_bytes")
         return 8
     }
+    if callee == "u32s" || callee == "f32s" {
+        verifyAt(s, p, start, t, 1)
+        print("bl vc_array32")
+        if callee == "u32s" { return 41 }
+        return 43
+    }
     if callee == "floats" {
         verifyAt(s, p, start, t, 1)
         print("bl vc_array")
@@ -1213,6 +1289,11 @@ fn builtin(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
         return 4
     }
     if callee == "text" || callee == "print" {
+        if t == 39 { t = 1 }
+        if t == 40 {
+            widenFloat()
+            t = 10
+        }
         if t == 1 {
             // Defer formatting only for a complete fresh assignment. A
             // postfix or binary operator still needs a real string here.
@@ -1303,11 +1384,12 @@ fn pairValue(s: string, mut p: u64[], position: u64) {
 // A record holds a private snapshot. Record copies can share that snapshot.
 // Materialize a separate owner only when the field leaves the record.
 fn fieldSequence(t: u64) -> bool {
-    return t == 4 || t == 8 || t == 25 || t == 11 || t == 12 || t == 16
+    return isArray(t) || t == 11 || t == 12 || t == 16
 }
 
 fn copySequence(t: u64) {
     if t == 4 || t == 25 { print("bl vc_array_clone") }
+    else if packedArray(t) { print("bl vc_array32_clone") }
     else if t == 8 { print("bl vc_freeze") }
     else if t == 16 { print("bl vc_byte_vector_clone") }
     else if t == 11 || t == 12 { print("bl vc_vector_clone") }
@@ -1347,7 +1429,17 @@ fn construct(s: string, mut p: u64[], record: u64, position: u64) -> u64 {
     return record
 }
 
-fn isArray(t: u64) -> bool { return t == 4 || t == 8 || t == 25 }
+fn packedArray(t: u64) -> bool { return t == 41 || t == 43 }
+fn isArray(t: u64) -> bool { return t == 4 || t == 8 || t == 25 || packedArray(t) }
+
+fn elementType(t: u64) -> u64 {
+    if t == 12 { return 2 }
+    if t == 25 { return 10 }
+    if t == 41 { return 39 }
+    if t == 43 { return 40 }
+    if table(t) { return rowKind(t) }
+    return 1
+}
 
 fn table(t: u64) -> bool { return t >= 20 && t <= 22 }
 
@@ -1396,7 +1488,8 @@ fn numericLoan(s: string, mut p: u64[], expected: u64, depth: u64) -> u64 {
         print("mov x2, x0")
         restore(1)
         restore(0)
-        print("bl vc_word_view")
+        if packedArray(expected) { print("bl vc_array32_view") }
+        else { print("bl vc_word_view") }
         return owner
     }
     at = localAt(s, p, key, start)
@@ -1429,7 +1522,7 @@ fn borrow(s: string, mut p: u64[], base: u64, n: u64, callee: string) {
     start = p[0]
     at = 0
     if param == 9 { at = readLoan(s, mut p) }
-    else if (param == 6 || param == 26) && word(s, p) == "view" {
+    else if (param == 6 || param == 26 || param == 42 || param == 44) && word(s, p) == "view" {
         at = numericLoan(s, mut p, localKind(param), 0)
     } else {
         key = name(s, mut p)
@@ -1501,7 +1594,8 @@ fn localKind(t: u64) -> u64 {
     if t == 19 { return 18 }
     if t == 24 { return 23 }
     if t == 26 { return 25 }
-    if exclusive(t) && t >= 27 { return t - 16 }
+    if t == 42 || t == 44 { return t - 1 }
+    if exclusive(t) && t >= 27 && t <= 38 { return t - 16 }
     return t
 }
 
@@ -1684,7 +1778,7 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string, position: u64) -> u
         if p[8179] != 0 && !exclusive(param) && take(s, mut p, "mut") {
             rejectAt(p, p[0], "borrow_mode", "remove mut for this argument")
         }
-        if exclusive(param) || collection(param) || param == 6 || param == 9 || param == 19 || param == 24 || param == 26 {
+        if exclusive(param) || collection(param) || param == 6 || param == 9 || param == 19 || param == 24 || param == 26 || param == 42 || param == 44 {
             borrow(s, mut p, base, n, callee)
         } else if callable(param) {
             p[12000 + 32 * p[8] + n] = 0
@@ -1776,7 +1870,7 @@ fn index(s: string, mut p: u64[], binding: u64) {
         // Read-only parameters can be tagged, unaligned subspans.
         print("bl vc_byte_at")
     } else {
-        if (t == 4 || t == 25) && numericView(p, binding) {
+        if (t == 4 || t == 25 || packedArray(t)) && numericView(p, binding) {
             print("and x2, x0, #0x7fffffffffffffff")
             print("ldur x2, [x2, #-8]")
             viewData(mut p)
@@ -1785,6 +1879,7 @@ fn index(s: string, mut p: u64[], binding: u64) {
         print("b.hs .Lbounds" + text(p[8183]))
         p[8182] = 1
         if t == 4 || t == 25 { print("add x0, x0, x1, lsl #3") }
+        else if packedArray(t) { print("add x0, x0, x1, lsl #2") }
         else { print("add x0, x0, x1") }
     }
 }
@@ -1830,6 +1925,10 @@ fn atom(s: string, mut p: u64[], expected: u64) -> u64 {
     }
     if take(s, mut p, "-") {
         actual = expr(s, mut p, 11)
+        if actual == 40 {
+            print("eor x0, x0, #0x80000000")
+            return 40
+        }
         if actual == 10 {
             print("eor x0, x0, #0x8000000000000000")
             return 10
@@ -1841,6 +1940,10 @@ fn atom(s: string, mut p: u64[], expected: u64) -> u64 {
     if take(s, mut p, "~") {
         inner = expr(s, mut p, 11)
         p[8186] = ~0
+        if inner == 39 {
+            print("eor x0, x0, #0xffffffff")
+            return 39
+        }
         if inner != 1 && inner != 7 { reject(p, "expected integer") }
         print("mvn x0, x0")
         return inner
@@ -1925,11 +2028,9 @@ fn atom(s: string, mut p: u64[], expected: u64) -> u64 {
         p[8186] = ~0
         if t == 13 || t == 17 { print("bl vc_get") }
         else if t == 4 || t == 25 || (collection(t) && t != 16) { print("ldr x0, [x0]") }
+        else if packedArray(t) { print("ldr w0, [x0]") }
         else { print("ldrb w0, [x0]") }
-        if t == 12 { return 2 }
-        if t == 25 { return 10 }
-        if table(t) { return rowKind(t) }
-        return 1
+        return elementType(t)
     }
     load(p, at)
     if pairResult(p, t) && p[1100 + p[at + 2] / 8] == 32 && word(s, p) == "." {
@@ -2029,13 +2130,16 @@ fn prec(op: string) -> u64 {
     return 0
 }
 
-fn floating(p: u64[], op: string) -> u64 {
+fn floating(p: u64[], op: string, t: u64) -> u64 {
+    regs = " d0, d0, d1"
+    if t == 40 { regs = " s0, s0, s1" }
     print("fmov d0, x0")
     print("fmov d1, x1")
     if prec(op) <= 4 {
         // Unordered operands only satisfy !=. Unsigned lower or same
         // and signed greater or equal both exclude the unordered flags.
-        print("fcmp d0, d1")
+        if t == 40 { print("fcmp s0, s1") }
+        else { print("fcmp d0, d1") }
         if op == "==" { print("cset x0, eq") }
         if op == "!=" { print("cset x0, ne") }
         if op == "<" { print("cset x0, lo") }
@@ -2044,20 +2148,31 @@ fn floating(p: u64[], op: string) -> u64 {
         if op == ">=" { print("cset x0, ge") }
         return 3
     }
-    if op == "+" { print("fadd d0, d0, d1") }
-    else if op == "-" { print("fsub d0, d0, d1") }
-    else if op == "*" { print("fmul d0, d0, d1") }
+    if op == "+" { print("fadd" + regs) }
+    else if op == "-" { print("fsub" + regs) }
+    else if op == "*" { print("fmul" + regs) }
     else if op == "/" {
-        print("lsl x2, x1, #1")
+        // Shift away the sign bit so both signs of zero trap.
+        if t == 40 { print("lsl x2, x1, #33") }
+        else { print("lsl x2, x1, #1") }
         print("bl vc_nonzero2")
-        print("fdiv d0, d0, d1")
+        print("fdiv" + regs)
     } else { reject(p, "invalid floating point operator") }
-    print("fmov x0, d0")
-    return 10
+    if t == 40 { print("fmov w0, s0") }
+    else { print("fmov x0, d0") }
+    return t
 }
 
 fn binary(p: u64[], t: u64, op: string) -> u64 {
-    if t == 10 { return floating(p, op) }
+    if t == 10 || t == 40 { return floating(p, op, t) }
+    if t == 39 {
+        // The zero-extended operands compare as unsigned integers.
+        // Narrow arithmetic results, including subtraction, modulo 2^32.
+        if op == "<<" || op == ">>" { print("and x1, x1, #31") }
+        if binary(p, 1, op) == 3 { return 3 }
+        print("and x0, x0, #0xffffffff")
+        return t
+    }
     if op == "==" || op == "!=" {
         if t == 2 || t == 14 { print("bl vc_equal") }
         else {
@@ -2156,8 +2271,6 @@ fn expr(s: string, mut p: u64[], least: u64) -> u64 {
 fn typedExpr(s: string, mut p: u64[], least: u64, expected: u64) -> u64 {
     p[8] = p[8] + 1
     if p[8] > 128 { reject(p, "expression nesting limit") }
-    // ~0 cannot fit an i64, even when negated. It therefore also marks
-    // values without literal provenance, including a real u64 maximum.
     p[8186] = ~0
     prefix = p[504] == p[0] && p[0] < p[1] && s[p[0]] == 34 && p[1] - p[0] <= 18
     t = atom(s, mut p, expected)
@@ -2469,9 +2582,7 @@ fn action(s: string, mut p: u64[]) {
         need(s, mut p, "=")
         right = p[0]
         value = expr(s, mut p, 1)
-        if p[binding + 1] == 12 { verifyAt(s, p, right, value, 2) }
-        else if p[binding + 1] == 25 { verifyAt(s, p, right, value, 10) }
-        else { verifyAt(s, p, right, value, 1) }
+        verifyAt(s, p, right, value, elementType(p[binding + 1]))
         restore(1)
         if collection(p[binding + 1]) {
             save()
@@ -2485,6 +2596,7 @@ fn action(s: string, mut p: u64[]) {
             print("bl vc_check_byte")
             print("strb w0, [x1]")
         }
+        else if packedArray(p[binding + 1]) { print("str w0, [x1]") }
         else { print("str x0, [x1]") }
         return
     }
@@ -2583,6 +2695,7 @@ fn action(s: string, mut p: u64[]) {
         load(p, source)
         if collection(p[source + 1]) { print("ldr x0, [x0, #16]") }
         if byte { print("strb w2, [x0, x1]") }
+        else if packedArray(p[source + 1]) { print("str w2, [x0, x1, lsl #2]") }
         else { print("str x2, [x0, x1, lsl #3]") }
     }
 }
@@ -2644,9 +2757,7 @@ fn counted(s: string, mut p: u64[], loopStart: u64) {
     counter = addLocal(mut p, counterName, 1)
     store(p, counter)
     current = counter
-    if sequence == 12 { current = addLocal(mut p, pos, 2) }
-    else if sequence == 25 { current = addLocal(mut p, pos, 10) }
-    else if source != 0 { current = addLocal(mut p, pos, 1) }
+    if source != 0 { current = addLocal(mut p, pos, elementType(sequence)) }
     if changing {
         p[700 + p[current + 2] / 8] = source
         p[900 + p[current + 2] / 8] = counter
@@ -2671,6 +2782,9 @@ fn counted(s: string, mut p: u64[], loopStart: u64) {
             print("ldr x0, [x0, #16]")
             if sequence == 16 { print("ldrb w0, [x0, x1]") }
             else { print("ldr x0, [x0, x1, lsl #3]") }
+        } else if packedArray(sequence) {
+            if numericView(p, source) { viewData(mut p) }
+            print("ldr w0, [x0, x1, lsl #2]")
         } else if sequence == 4 || sequence == 25 {
             if numericView(p, source) { viewData(mut p) }
             print("add x0, x0, x1, lsl #3")
@@ -2905,6 +3019,8 @@ fn reserved(key: string) -> bool {
     return collectionName(key) || key == "Blob" || key == "Result" || key == "success" ||
            key == "failure" || key == "writeFile" || key == "readBlob" || key == "snapshot" || key == "thaw" ||
            key == "copyBytes" || key == "contains" || key == "writeBlob" || key == "freeze" ||
+           key == "u32" || key == "f32" || key == "u32s" || key == "f32s" ||
+           key == "f32Bits" || key == "f32FromBits" ||
            key == "u64" || key == "i64" || key == "u8" || key == "print" ||
            key == "readFile" || key == "arg" || key == "text" || key == "fail" || key == "array" ||
            key == "f64" || key == "floats" || key == "fromBits" || key == "floatBits" ||
@@ -3250,7 +3366,7 @@ fn constantType(entry: u64) -> u64 { return 16400 + (entry - 11598) / 3 }
 fn loadConstant(mut p: u64[], entry: u64) -> u64 {
     t = p[constantType(entry)]
     value = p[entry+2]
-    if t == 1 { p[8186] = value }
+    if t == 1 { p[8186] = magnitude(value) }
     if t == 2 { address(".Lconstant" + text(value), p[8177] != 0) }
     else { loadNumber(value, "x0") }
     return t

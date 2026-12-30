@@ -274,6 +274,7 @@ fn keywordAtom(
         return Parsed(tree.addNode(mut nodes, mut state, tree.kindBool(), pos, value, 0), depth)
     }
     if types.tokenIs(source, tokens, index, "u64") || types.tokenIs(source, tokens, index, "i64") ||
+        types.tokenIs(source, tokens, index, "u32") || types.tokenIs(source, tokens, index, "f32") ||
         types.tokenIs(source, tokens, index, "f64") || types.tokenIs(source, tokens, index, "dict") {
         state[0] = index + 1
         if !needSymbol(source, tokens, mut state, '(') { return Parsed(0, 0) }

@@ -38,7 +38,8 @@ fn nameAllowed(source: u8[], at: u64, size: u64) -> bool {
     }
     if size == 3 {
         return !(tokenText(source, at, "mut") || tokenText(source, at, "for") || tokenText(source, at, "u64")
-            || tokenText(source, at, "i64") || tokenText(source, at, "f64"))
+            || tokenText(source, at, "i64") || tokenText(source, at, "f64")
+            || tokenText(source, at, "u32") || tokenText(source, at, "f32"))
     }
     if size == 4 {
         return !(tokenText(source, at, "move") || tokenText(source, at, "Blob") || tokenText(source, at, "else")
@@ -67,8 +68,8 @@ struct Reader {
 
 // A type is one word with its kind in the low byte. Besides the kinds below
 // there are 7 for a record, 8 for u64[], 23 for f64[], 19 for a plain Result, 20 for void
-// and 21 and 22 for a plain and a scoped callback. Only kinds up to 7 can be
-// the payload of a Result. Bit 8 wraps the type in Result<>, bit 9 says that
+// and 21 and 22 for a plain and a scoped callback. Kinds 24 and 25 are u32 and f32,
+// 26 and 27 are their buffers. Bit 8 wraps the type in Result<>, bit 9 says that
 // a dot and a second name follow and bit 10 marks a mut input. The upper half
 // holds the token of a record's name or the number of a callback's inputs.
 fn tokenType(source: u8[], tokens: u64[], index: u64) -> u64 {
@@ -79,6 +80,8 @@ fn tokenType(source: u8[], tokens: u64[], index: u64) -> u64 {
         if tokenText(source, at, "u64") { return 1 }
         if tokenText(source, at, "i64") { return 2 }
         if tokenText(source, at, "f64") { return 3 }
+        if tokenText(source, at, "u32") { return 24 }
+        if tokenText(source, at, "f32") { return 25 }
     }
     if size == 4 {
         if tokenText(source, at, "bool") { return 4 }
@@ -126,17 +129,18 @@ fn readType(source: u8[], tokens: u64[], start: u64, marks: u64, mut out: u64[],
             word = word | 512
             index = index + 2
         }
-    } else if kind == 9 || ((kind == 1 || kind == 3) && tokenMark(source, tokens, index) == '[') {
+    } else if kind == 9 || ((kind == 1 || kind == 3 || kind == 24 || kind == 25) && tokenMark(source, tokens, index) == '[') {
         // A plain u64 is a number, but u8 exists only as a buffer.
         if tokenMark(source, tokens, index) != '[' { return Reader(index, used, '[') }
         if tokenMark(source, tokens, index + 1) != ']' { return Reader(index + 1, used, ']') }
         if kind == 1 { kind = 8 }
         if kind == 3 { kind = 23 }
+        if kind == 24 || kind == 25 { kind = kind + 2 }
         index = index + 2
     }
     if wrapped {
         if tokenMark(source, tokens, index) != '>' { return Reader(index, used, '>') }
-        if kind > 7 { return Reader(first, used, 10) }
+        if kind > 7 && kind != 24 && kind != 25 { return Reader(first, used, 10) }
         word = word | 256
         index = index + 1
     }

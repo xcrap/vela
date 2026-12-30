@@ -59,6 +59,14 @@ fn unary(op: string, d: a64args.Arg, n: a64args.Arg) -> u64 {
         if op == "scvtf" { return 0x9e620000 | regs }
         if op == "ucvtf" { return 0x9e630000 | regs }
     }
+    if op == "fcvt" {
+        if d.kind == 'd' && n.kind == 's' { return 0x1e22c000 | regs }
+        if d.kind == 's' && n.kind == 'd' { return 0x1e624000 | regs }
+    }
+    if d.kind == 's' && n.kind == 's' {
+        if op == "fsqrt" { return 0x1e21c000 | regs }
+        if op == "fcmp" { return 0x1e202000 | (n.value << 16) | (d.value << 5) }
+    }
     if d.kind == 'd' && n.kind == 'd' {
         if op == "fsqrt" { return 0x1e61c000 | regs }
         if op == "fcmp" { return 0x1e602000 | (n.value << 16) | (d.value << 5) }
@@ -148,11 +156,12 @@ fn compute(op: string, line: string, d: a64args.Arg, n: a64args.Arg) -> u64 {
         if d.kind == 0x107 { return 0x4fc09000 | regs }
     }
     if d.kind != m.kind { return ~0 }
-    if d.kind == 'd' {
-        if op == "fmul" { return 0x1e600800 | regs }
-        if op == "fadd" { return 0x1e602800 | regs }
-        if op == "fsub" { return 0x1e603800 | regs }
-        if op == "fdiv" { return 0x1e601800 | regs }
+    if d.kind == 'd' || d.kind == 's' {
+        if d.kind == 'd' { regs = regs | 0x400000 }
+        if op == "fmul" { return 0x1e200800 | regs }
+        if op == "fadd" { return 0x1e202800 | regs }
+        if op == "fsub" { return 0x1e203800 | regs }
+        if op == "fdiv" { return 0x1e201800 | regs }
         return ~0
     }
     if d.kind == 0x107 {

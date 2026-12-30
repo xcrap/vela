@@ -31,9 +31,10 @@ fn writeWord(mut out: u8[], at: u64, reg: u64) -> u64 {
 // UCOMISD sets CF for less, ZF for equal and CF, ZF, PF for unordered.
 // Select saved SF/ZF/CF/OF corresponding to ARM N/Z/C/V without disturbing
 // these flags. Unordered satisfies NE but none of EQ, LO, LS, GT or GE.
-fn compare(mut out: u8[], at: u64, left: u64, right: u64) -> u64 {
+fn compare(mut out: u8[], at: u64, left: u64, right: u64, single: bool) -> u64 {
     pos = loadDouble(mut out, at, left)
-    pos = scalar(mut out, pos, 0x66410f2e87, right)
+    if single { pos = scalar(mut out, pos, 0x410f2e87, right) } // UCOMISS
+    else { pos = scalar(mut out, pos, 0x66410f2e87, right) }
     pos = x86.op(mut out, pos, 0xb801000000) // greater  C
     pos = x86.op(mut out, pos, 0xb9800000000f42c1) // below  N
     pos = x86.op(mut out, pos, 0xb9410000000f44c1) // equal  Z C
@@ -531,7 +532,9 @@ fn emit(word: u64, mut out: u8[], at: u64) -> u64 {
     m = (word >> 16) & 31
     unary = word & 0xfffffc00
     binary = word & 0xffe0fc00
-    if (word & 0xffe0fc1f) == 0x1e602000 { return compare(mut out, at, n, m) }
+    if (word & 0xffa0fc1f) == 0x1e202000 {
+        return compare(mut out, at, n, m, (word & 0x400000) == 0)
+    }
     if unary == 0x9e670000 || unary == 0x1e604000 {
         source = n
         if unary == 0x1e604000 { source = source + 32 }
@@ -567,17 +570,37 @@ fn emit(word: u64, mut out: u8[], at: u64) -> u64 {
         pos = x86.op(mut out, pos, 0x660f7ec00fb6c0) // low byte of sum
         return x86.store(mut out, pos, 0, 32 + d)
     }
+    if unary == 0x1e22c000 {
+        pos = scalar(mut out, at, 0xf3410f5a87, n) // CVTSS2SD
+        return storeDouble(mut out, pos, d)
+    }
+    // A scalar S write clears the upper half of the guest D register.
+    if unary == 0x1e624000 || unary == 0x1e21c000 {
+        opcode = 0xf2410f5a87 // CVTSD2SS
+        if unary == 0x1e21c000 { opcode = 0xf3410f5187 } // SQRTSS
+        pos = scalar(mut out, at, opcode, n)
+        pos = x86.op(mut out, pos, 0x660f7ec0) // MOVD EAX,XMM0
+        return x86.store(mut out, pos, 0, 32 + d)
+    }
     if unary == 0x1e61c000 {
         pos = scalar(mut out, at, 0xf2410f5187, n)
         return storeDouble(mut out, pos, d)
     }
     opcode = 0
+    if binary == 0x1e202800 { opcode = 0xf3410f5887 }
+    if binary == 0x1e203800 { opcode = 0xf3410f5c87 }
+    if binary == 0x1e200800 { opcode = 0xf3410f5987 }
+    if binary == 0x1e201800 { opcode = 0xf3410f5e87 }
     if binary == 0x1e602800 { opcode = 0xf2410f5887 }
     if binary == 0x1e603800 { opcode = 0xf2410f5c87 }
     if binary == 0x1e600800 { opcode = 0xf2410f5987 }
     if binary == 0x1e601800 { opcode = 0xf2410f5e87 }
     if opcode == 0 { return 0 }
-    pos = loadDouble(mut out, at, n)
+    pos = at
+    if (binary & 0x400000) == 0 {
+        // MOVSS from memory clears the upper bits, retained by ADDSS etc.
+        pos = scalar(mut out, pos, 0xf3410f1087, n)
+    } else { pos = loadDouble(mut out, pos, n) }
     pos = scalar(mut out, pos, opcode, m)
     return storeDouble(mut out, pos, d)
 }

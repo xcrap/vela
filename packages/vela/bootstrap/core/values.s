@@ -198,6 +198,9 @@ vc_byte_data:
 // view(data, start, count) borrows elements. Resolve the parent first to
 // flatten nested views and check the range against its logical extent.
 // Keep the original allocation rooted even for an empty view at its end.
+vc_array32_view:
+    mov x5, #2
+    b .Vslice
 vc_word_view:
     mov x5, #3
     b .Vslice

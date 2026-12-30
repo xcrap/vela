@@ -99,6 +99,7 @@ jobs:
           VELA_DRIVER: self-hosted
         run: |
           python3 -B packages/vela/bootstrap/core/record_buffers_test.py
+          python3 -B packages/vela/bootstrap/core/packed32_test.py
           python3 -B packages/vela/bootstrap/core/incremental_test.py
           python3 -B packages/vela/bootstrap/core/modelcheck_test.py
           ./vela run examples/properties/main.vel
@@ -163,6 +164,7 @@ jobs:
           VELA_DRIVER: self-hosted
         run: |
           python3 -B packages/vela/bootstrap/core/record_buffers_test.py
+          python3 -B packages/vela/bootstrap/core/packed32_test.py
           python3 -B packages/vela/bootstrap/core/incremental_test.py
           python3 -B packages/vela/bootstrap/core/modelcheck_test.py
           ./vela run examples/properties/main.vel
