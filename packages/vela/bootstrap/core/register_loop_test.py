@@ -85,6 +85,66 @@ fn main() {
         self.assertRegex(asm, r"add (x(?:19|20|21)), \1, #1\nmov x1, x\d+\ncmp \1, x1\nb.lo .Lrepeat")
         self.assertEqual(output.splitlines()[:2], ["0", "0"])
 
+    def test_converted_literals_and_signed_addends(self):
+        _, asm, output = self.verify("""
+fn run(x: i64, seed: i64) -> i64 {
+    v = seed
+    z = (x - i64(16384)) / i64(32)
+    if z < i64(0) { v = v + -z }
+    else { v = v + z }
+    return v
+}
+fn main() {
+    print(u64(run(i64(16383), i64(1))))
+    print(u64(run(i64(16351), i64(1))))
+    print(u64(run(i64(16449), i64(1))))
+    print(u64(run(i64(9223372036854775808), i64(9))))
+}
+""")
+        self.assertIn("sub x0, x0, #4, lsl #12", asm)
+        self.assertIn("asr x0, x2, #5", asm)
+        self.assertIn("neg x1, x1\nadd x0, x", asm)
+        self.assertNotIn("mov x12, x0", asm.partition("vc_main:")[0])
+        self.assertEqual(output.splitlines()[:3], ["1", "2", "3"])
+
+    def test_loop_multiplier_and_stack_forwarding(self):
+        for expr, hoist in (("x = x ^ (x >> 9)", False), ("x = x ^ i", True)):
+            with self.subTest(expr=expr):
+                _, asm, _ = self.verify("""
+fn run(n: u64, seed: u64) -> u64 {
+    x = seed
+    for i in 0..n {
+        x = x * 65539 + 5
+        """ + expr + """
+    }
+    return x
+}
+fn main() {
+    print(run(0, ~0))
+    print(run(1, ~0))
+    print(run(181, ~7))
+}
+""")
+                self.assertEqual("mul x0, x0, x12" in asm, hoist)
+                if hoist:
+                    self.assertRegex(asm, r"movz x12, #3\nmovk x12, #1, lsl #16\n.Lrepeat")
+
+    def test_promoted_variable_is_never_an_immediate(self):
+        _, asm, output = self.verify("""
+fn run(x: u64, y: u64, z: u64) {
+    print(x + y * z)
+    a = y
+    for i in 0..5 { a = a * z + i }
+    print(a)
+}
+fn main() {
+    run(7, 19, 3)
+    run(9, 23, 8)
+}
+""")
+        self.assertNotIn("mul x0, x0, x12", asm)
+        self.assertEqual(output.splitlines()[::2], ["64", "193"])
+
     def test_subtraction_and_nested_scaling(self):
         _, asm, _ = self.verify("""
 fn run(a: u64, b: u64) -> u64 {

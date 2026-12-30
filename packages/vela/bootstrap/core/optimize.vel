@@ -703,6 +703,8 @@ struct Literal {
 
 fn readLiteral(lines: stringVector, start: u64, reg: u64) -> Literal {
     first = lines[start]
+    if first.len <= 10 || !at(first, 0, "movz x") || first[6] != reg ||
+       !at(first, 7, ", #") { return Literal(0, 0) }
     value = number(first, 10, first.len)
     if value > 65535 { return Literal(0, 0) }
     end = start + 1
@@ -798,8 +800,7 @@ fn foldConstants(lines: stringVector, start: u64, mut dst: stringVector) -> u64 
     return i
 }
 
-fn immediate(lines: stringVector, start: u64, mut dst: stringVector) -> u64 {
-    right = readLiteral(lines, start, '1')
+fn immediate(lines: stringVector, right: Literal, mut dst: stringVector) -> u64 {
     i = right.next
     if i == 0 { return 0 }
     op = operation(lines, i)
@@ -855,13 +856,33 @@ fn promotedSource(s: string, prefix: string) -> u64 {
     return ~0
 }
 
+// Explicit integer conversions can leave a literal inside a temporary
+// stack pair. Feed the same immediate planner as a plain right operand.
+// Preserve the register comparison for conditional branch selection.
+fn convertedLiteral(lines: stringVector, i: u64, mut dst: stringVector) -> u64 {
+    if i + 4 >= lines.len || !at(lines[i + 1], 0, "movz x0, #") { return 0 }
+    value = readLiteral(lines, i + 1, '0')
+    j = value.next
+    if j == 0 || j + 2 >= lines.len || lines[j] != "mov x1, x0" ||
+       lines[j + 1] != "ldr x0, [sp], #16" { return 0 }
+    op = operation(lines, j + 2)
+    if op > 22 { return 0 }
+    if op < 13 {
+        end = immediate(lines, Literal(value.value, j + 2), mut dst)
+        if end != 0 { return end }
+    }
+    constant(mut dst, "x1", value.value)
+    return j + 2
+}
+
 fn simplify(lines: stringVector, mut dst: stringVector) {
     i = 0
     while i < lines.len {
         s = lines[i]
         end = 0
         if at(s, 0, "movz x0, #") { end = foldConstants(lines, i, mut dst) }
-        else if at(s, 0, "movz x1, #") { end = immediate(lines, i, mut dst) }
+        else if at(s, 0, "movz x1, #") { end = immediate(lines, readLiteral(lines, i, '1'), mut dst) }
+        else if s == "str x0, [sp, #-16]!" { end = convertedLiteral(lines, i, mut dst) }
         else if s == "mul x0, x0, x1" && i + 2 < lines.len && lines[i + 2] == "add x0, x0, x1" {
             addend = promotedSource(lines[i + 1], "mov x1, x")
             if addend != ~0 {
@@ -1049,6 +1070,29 @@ fn nonzeroDivisor(dst: stringVector) -> bool {
     return at(mask, 0, "and x0, x0, #") && number(mask, 13, mask.len) != ~0
 }
 
+// Move a leading loop multiplier between the entry guard and the
+// back-edge target. x12 is private to stack forwarding inside one block.
+// Require no outstanding use in the entire loop, including nested loops,
+// and no call that could clobber it. Keep the original label on the body.
+fn loopFactor(mut lines: stringVector, label: u64) {
+    if label + 4 >= lines.len || promotedSource(lines[label + 1], "mov x0, x") == ~0 { return }
+    factor = readLiteral(lines, label + 2, '1')
+    end = factor.next
+    if end == 0 || end >= lines.len || lines[end] != "mul x0, x0, x1" { return }
+    for i in end + 1..lines.len {
+        if at(lines[i], 0, "bl") || contains(lines[i], "x12") { return }
+    }
+    head = lines[label]
+    load = lines[label + 1]
+    for i in label + 2..end {
+        s = lines[i]
+        lines[i - 2] = part(s, 0, 6) + "12" + part(s, 7, s.len)
+    }
+    lines[end - 2] = head
+    lines[end - 1] = load
+    lines[end] = "mul x0, x0, x12"
+}
+
 // Keep the entry guard, then compare the incremented cursor directly
 // at the back edge. Recreate any live scratch registers for the body
 // and the exit, including any scalar tail after a guarded block.
@@ -1090,6 +1134,7 @@ fn backEdge(mut dst: stringVector, lines: stringVector, pos: u64) -> bool {
         push(mut dst, "cmp x0, x1")
     }
     push(mut dst, "b.lo " + body)
+    loopFactor(mut dst, i + 5)
     return true
 }
 
@@ -1111,6 +1156,29 @@ fn scaledAdd(lines: stringVector, i: u64, mut dst: stringVector) -> u64 {
     return end + 4
 }
 
+// A promoted left operand stays available while a second local is
+// copied or negated. Keep the result in x0 and the right operand in x1
+// exactly as in the original sequence. Both arms of a conditional
+// negation can then use the same arithmetic and store.
+fn localBinary(lines: stringVector, i: u64, mut dst: stringVector) -> u64 {
+    if i + 5 >= lines.len || lines[i + 1] != "str x0, [sp, #-16]!" { return 0 }
+    left = promotedSource(lines[i], "mov x0, x")
+    right = promotedSource(lines[i + 2], "mov x0, x")
+    if left == ~0 || right == ~0 { return 0 }
+    j = i + 3
+    neg = lines[j] == "neg x0, x0"
+    if neg { j = j + 1 }
+    if j + 2 >= lines.len || lines[j] != "mov x1, x0" ||
+       lines[j + 1] != "ldr x0, [sp], #16" { return 0 }
+    op = operation(lines, j + 2)
+    if op > 2 && !(op >= 7 && op <= 12) { return 0 }
+    push(mut dst, lines[i])
+    push(mut dst, "mov x1, x" + text(right))
+    if neg { push(mut dst, "neg x1, x1") }
+    push(mut dst, lines[j + 2])
+    return j + 3
+}
+
 fn emit(lines: stringVector) {
     dst = stringVector()
     end = 0
@@ -1122,7 +1190,13 @@ fn emit(lines: stringVector) {
         if at(s, 0, "b .Lcore") && i + 1 < lines.len && backEdge(mut dst, lines, i) { continue }
         if at(s, 0, "mov x0, x") {
             skip = scaledAdd(lines, i, mut dst)
+            if skip == 0 { skip = localBinary(lines, i, mut dst) }
             if skip != 0 { continue }
+            // A promoted store has not changed the value in x0.
+            if dst.len != 0 && at(dst[dst.len - 1], 0, "mov x") {
+                home = promotedSource(s, "mov x0, x")
+                if home != ~0 && dst[dst.len - 1] == "mov x" + text(home) + ", x0" { continue }
+            }
         }
         if s == "bl vc_nonzero1" && nonzeroDivisor(dst) { continue }
         if s == "bl vc_nonzero1" && i + 1 < lines.len &&
