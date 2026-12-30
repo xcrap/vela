@@ -158,7 +158,7 @@ not low
 ## Collections and ownership
 
 - `vector` holds `u64`, `stringVector` strings and `byteVector` bytes. `dict` maps strings to `u64` and `wordMap` maps `u64` to `u64`. Read and write all of them, and buffers, with `x[i]` and `x[i] = y`. A missing key reads as zero. Keys cannot be removed.
-- `[1, 2, 3]` is a fixed `u8[]` of bytes and rejects 300. For a list, use `vector()` and `push`. Store an `i64` with `u64(x)`. Keep `f64` values in `floats(n)`, or in a vector with `floatBits(x)`.
+- `[1, 2, 3]` is a fixed `u8[]` of bytes. The standalone compiler accepts `[1, 2, 300]` at check time, but the program traps at runtime because a byte must fit in 0 through 255. For a list, use `vector()` and `push`. Store an `i64` with `u64(x)`. Keep `f64` values in `floats(n)`, or in a vector with `floatBits(x)`.
 - Assign a new collection to a fresh name before you use or pass it. You cannot reassign that name or copy with `b = a`.
 - A function that changes a collection declares `mut`, and the call repeats it. Reading needs no marker. Never write `mut` on a number, string or struct.
 - `b = move a` transfers a collection in the block that created it and invalidates `a`.
