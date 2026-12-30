@@ -1,7 +1,7 @@
 # Apple Silicon bootstrap seed
 
 The compressed ARM64 assembly in `vela-core.s.gz` was emitted by Vela
-from revision `eb73dae3d279fb55050bb54802033b1c46468f33` on Linux x86-64.
+from revision `7a628aa8bf040090c621f92c9d7d16f04f3a9491` on Linux x86-64.
 The [bootstrap](../../../../../tools/darwin/bootstrap.py) checks the compressed
 file against `SHA256SUMS` before decompressing it. Trust comes from the
 reviewed Git revision. The checksum detects accidental changes.
