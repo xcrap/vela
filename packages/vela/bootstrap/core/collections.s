@@ -49,8 +49,10 @@ vc_push:
     str x9, [x0]
     ret
 
-// An ordered dictionary is a vector of entry pointers plus a bucket
-// array of the same capacity. Entries are key, value, hash, next.
+// An ordered string dictionary is a vector of entry pointers plus a
+// bucket array of the same capacity. Entries are key, value, hash,
+// next and index. Header lengths 4 (dict) and 5 (wordMap) select the
+// representation without reserving any key or value as a sentinel.
 vc_dict:
     mov x0, #4
     b vc_array
@@ -61,17 +63,23 @@ vc_key_at:
 vc_value_at:
     mov x2, #8
 .Kentry_at:
-    stp x2, x30, [sp, #-16]!
     ldr x9, [x0]
     cmp x1, x9
     b.hs .Kdict_bounds
-    bl vc_vector_slot
-    ldp x2, x30, [sp], #16
-    ldr x0, [x0]
+    ldur x9, [x0, #-8]
+    ldr x0, [x0, #16]
+    tbnz x9, #0, .Kword_at
+    ldr x0, [x0, x1, lsl #3]
+    ldr x0, [x0, x2]
+    ret
+.Kword_at:
+    add x0, x0, x1, lsl #4
     ldr x0, [x0, x2]
     ret
 
 vc_get:
+    ldur x12, [x0, #-8]
+    tbnz x12, #0, .Kword_get
     stp x29, x30, [sp, #-16]!
     bl .Kfind
     ldp x29, x30, [sp], #16
@@ -81,6 +89,8 @@ vc_get:
     ret
 
 vc_has:
+    ldur x12, [x0, #-8]
+    tbnz x12, #0, .Kword_has
     stp x29, x30, [sp, #-16]!
     bl .Kfind
     ldp x29, x30, [sp], #16
@@ -95,12 +105,6 @@ vc_has:
     stp x19, x20, [sp, #-32]!
     stp x21, x30, [sp, #16]
     mov x20, x1
-    ldur x9, [x0, #-8]
-    cmp x9, #5
-    b.ne .Kstring_hash
-    eor x21, x1, x1, lsr #32
-    b .Kbucket
-.Kstring_hash:
     mov w21, #0x9dc5
     movk w21, #0x811c, lsl #16
     mov w10, #0x193
@@ -115,7 +119,6 @@ vc_has:
     b.ne .Khash
 .Kbucket:
     eor w21, w21, w21, lsr #16
-    ldur x2, [x0, #-8]
     ldr x19, [x0, #24]
     cbz x19, .Kfound
     ldr x9, [x0, #8]
@@ -128,12 +131,6 @@ vc_has:
     cmp x9, x21
     b.ne .Knext
     ldr x0, [x19]
-    cmp x2, #5
-    b.ne .Ksame_text
-    cmp x0, x20
-    b.eq .Kfound
-    b .Knext
-.Ksame_text:
     mov x1, x20
     bl vc_equal
     cbnz x0, .Kfound
@@ -148,6 +145,8 @@ vc_has:
     ret
 
 vc_set:
+    ldur x12, [x0, #-8]
+    tbnz x12, #0, .Kword_set
     stp x19, x20, [sp, #-48]!
     stp x21, x22, [sp, #16]
     str x30, [sp, #32]
@@ -203,8 +202,6 @@ vc_set:
     ldp x19, x20, [sp], #48
     ret
 
-// Word maps share the ordered dictionary representation. Header size
-// distinguishes raw word keys from string keys, even when key == 0.
 vc_word_map:
     mov x1, #5
     b .Kdict_size
@@ -225,6 +222,8 @@ vc_dict_capacity:
     lsl x10, x10, #1
     b .Kcapacity_double
 .Kcapacity_ready:
+    ldur x9, [x0, #-8]
+    tbnz x9, #0, .Kword_size
     str x10, [x0, #8]
     str x0, [sp, #16]
     mov x0, x10
@@ -236,12 +235,18 @@ vc_dict_capacity:
     ldr x9, [sp, #16]
     str x0, [x9, #24]
     mov x0, x9
+    b .Kdict_ready
+.Kword_size:
+    mov x1, x10
+    bl .Kword_reserve
 .Kdict_ready:
     ldr x30, [sp, #8]
     add sp, sp, #32
     ret
 
 vc_intern:
+    ldur x12, [x0, #-8]
+    tbnz x12, #0, .Kword_intern
     stp x0, x1, [sp, #-32]!
     str x30, [sp, #16]
     bl .Kfind
@@ -258,6 +263,132 @@ vc_intern:
 .Kintern_done:
     ldr x30, [sp, #16]
     add sp, sp, #32
+    ret
+
+// A word map stores its ordered key/value pairs and lookup index in
+// one allocation. There are twice as many 32-bit buckets as pairs.
+// A zero index marks an empty bucket, leaving all key values usable.
+// Entries never move except on growth and no operation removes a key.
+//
+// The low bit of x3 distinguishes reads from writes. Interning inserts
+// zero for a missing key and always returns its insertion index.
+.Kword_has:
+    mov x3, #3
+    b .Kword_probe
+.Kword_intern:
+    mov x2, #0
+    mov x3, #2
+    b .Kword_probe
+.Kword_get:
+    mov x3, #1
+    b .Kword_probe
+.Kword_set:
+    mov x3, #0
+.Kword_probe:
+    ldp x5, x6, [x0, #16]
+    cbz x6, .Kword_miss
+    ldr x7, [x0, #32]
+    eor x12, x1, x1, lsr #32
+    eor w12, w12, w12, lsr #16
+    and x12, x12, x7
+.Kword_slot:
+    ldr w4, [x6, x12, lsl #2]
+    cbz x4, .Kword_miss
+    sub x4, x4, #1
+    add x8, x5, x4, lsl #4
+    ldr x9, [x8]
+    eor x9, x9, x1
+    cbz x9, .Kword_hit
+    add x12, x12, #1
+    and x12, x12, x7
+    b .Kword_slot
+.Kword_miss:
+    tbnz x3, #0, .Kword_absent
+    ldp x9, x10, [x0]
+    eor x11, x9, x10
+    cbz x11, .Kword_grow
+    add x8, x5, x9, lsl #4
+    stp x1, x2, [x8]
+    add x4, x9, #1
+    str x4, [x0]
+    str w4, [x6, x12, lsl #2]
+    mov x0, x9
+    ret
+
+.Kword_hit:
+    cbz x3, .Kword_replace
+    tbz x3, #1, .Kword_value
+    tbz x3, #0, .Kword_index
+    mov x0, #1
+    ret
+.Kword_replace:
+    str x2, [x8, #8]
+    ret
+.Kword_value:
+    ldr x0, [x8, #8]
+    ret
+.Kword_index:
+    mov x0, x4
+    ret
+.Kword_absent:
+    mov x0, #0
+    ret
+
+.Kword_grow:
+    stp x0, x1, [sp, #-48]!
+    stp x2, x3, [sp, #16]
+    str x30, [sp, #32]
+    lsl x1, x10, #1
+    cbnz x1, .Kword_double
+    mov x1, #8
+.Kword_double:
+    bl .Kword_reserve
+    ldp x2, x3, [sp, #16]
+    ldr x30, [sp, #32]
+    ldp x0, x1, [sp], #48
+    b .Kword_probe
+
+// x0 = map, x1 = new capacity (power of two, at most 2^22). Keep
+// the old storage rooted in the header across allocation. All three
+// fields in the backing block are integers, never managed pointers.
+.Kword_reserve:
+    lsr x9, x1, #23
+    cbnz x9, vc_trap
+    stp x0, x1, [sp, #-32]!
+    str x30, [sp, #16]
+    add x0, x1, x1, lsl #1
+    lsl x0, x0, #3
+    bl vc_bytes
+    mov x5, x0
+    ldr x30, [sp, #16]
+    ldp x0, x1, [sp], #32
+    add x6, x5, x1, lsl #4
+    lsl x7, x1, #1
+    sub x7, x7, #1
+    ldr x8, [x0, #16]
+    ldr x9, [x0]
+    str x1, [x0, #8]
+    stp x5, x6, [x0, #16]
+    str x7, [x0, #32]
+    cbz x9, .Kword_ready
+    mov x4, #0
+.Kword_reindex:
+    ldp x10, x11, [x8], #16
+    stp x10, x11, [x5], #16
+    add x4, x4, #1
+    eor x12, x10, x10, lsr #32
+    eor w12, w12, w12, lsr #16
+.Kword_reprobe:
+    and x12, x12, x7
+    ldr w11, [x6, x12, lsl #2]
+    cbz x11, .Kword_place
+    add x12, x12, #1
+    b .Kword_reprobe
+.Kword_place:
+    str w4, [x6, x12, lsl #2]
+    cmp x4, x9
+    b.lo .Kword_reindex
+.Kword_ready:
     ret
 
 // JSON projection resets values, preserving keys. Full indexing drops

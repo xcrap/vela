@@ -198,6 +198,140 @@ vc_main:
     b.lo .lookup
 """, capacity=16384)
 
+    def test_word_map_collisions(self):
+        # Both halves of each key cancel except for 255, so every probe
+        # starts in the last bucket even after the map grows. Keep the
+        # entire ordered table live where 128 separate entries cannot fit.
+        for reserve in (0, 65):
+            with self.subTest(reserve=reserve):
+                self.probe(f"""
+    mov x0, #{reserve}
+    bl vc_word_map
+    mov x19, x0
+    mov x1, #255
+    bl vc_get
+    cbnz x0, vc_trap
+    mov x0, x19
+    mov x1, #255
+    bl vc_has
+    cbnz x0, vc_trap
+    mov x20, #0
+.insert_word:
+    orr x21, x20, x20, lsl #32
+    eor x21, x21, #255
+    mov x0, x19
+    mov x1, x21
+    bl vc_intern
+    cmp x0, x20
+    b.ne vc_trap
+    mov x0, x19
+    mov x1, x21
+    mov x2, x20
+    bl vc_set
+    add x20, x20, #1
+    cmp x20, #128
+    b.lo .insert_word
+    {clear(19)}
+    bl .pressure
+    ldr x9, [x19]
+    cmp x9, #128
+    b.ne vc_trap
+    mov x20, #0
+.check_word:
+    orr x21, x20, x20, lsl #32
+    eor x21, x21, #255
+    mov x0, x19
+    mov x1, x20
+    bl vc_key_at
+    cmp x0, x21
+    b.ne vc_trap
+    mov x0, x19
+    mov x1, x20
+    bl vc_value_at
+    cmp x0, x20
+    b.ne vc_trap
+    mov x0, x19
+    mov x1, x21
+    bl vc_has
+    cbz x0, vc_trap
+    mov x0, x19
+    mov x1, x21
+    bl vc_intern
+    cmp x0, x20
+    b.ne vc_trap
+    mov x0, x19
+    mov x1, x21
+    bl vc_get
+    cmp x0, x20
+    b.ne vc_trap
+    add x20, x20, #1
+    cmp x20, #128
+    b.lo .check_word
+    mov x0, x19
+    mov x1, #0
+    bl vc_has
+    cbnz x0, vc_trap
+""", capacity=8192)
+
+    def test_mapped_word_map(self):
+        # Numeric backing storage may be mapped. Only the map header
+        # retains the two arrays while the arena collects repeatedly.
+        self.probe(f"""
+    mov x0, #65536
+    bl vc_word_map
+    mov x19, x0
+    mov x1, #0
+    mov x2, #-1
+    bl vc_set
+    mov x0, x19
+    mov x1, #-1
+    mov x2, #0
+    bl vc_set
+    {clear(19)}
+    bl .pressure
+    mov x0, x19
+    mov x1, #-1
+    bl vc_has
+    cbz x0, vc_trap
+    mov x0, x19
+    mov x1, #0
+    bl vc_get
+    cmn x0, #1
+    b.ne vc_trap
+    {clear()}
+    bl .pressure
+    adrp x9, .Amap_count
+    ldr x9, [x9, :lo12:.Amap_count]
+    cbnz x9, vc_trap
+""")
+
+    def test_word_map_bounds(self):
+        self.probe("mov x0, #4194304\nbl vc_word_map", status=70)
+        for op in ("vc_key_at", "vc_value_at"):
+            self.probe(f"mov x0, #1\nbl vc_word_map\nmov x1, #0\nbl {op}", status=70)
+
+    def test_bulk_zero_recycled_tail(self):
+        # Every 16-byte remainder after a 128-byte span, including the
+        # extra zeroed storage following a whole number of payload words.
+        self.probe("""
+    mov x19, #4064
+    mov x20, #16
+.next_size:
+    mov x0, x19
+    bl vc_bytes
+    add x1, x19, #16
+.check_zero:
+    ldp x2, x3, [x0]
+    cbnz x2, vc_trap
+    cbnz x3, vc_trap
+    stp x19, x19, [x0], #16
+    subs x1, x1, #16
+    b.ne .check_zero
+    add x19, x19, #16
+    subs x20, x20, #1
+    b.ne .next_size
+""", capacity=8192)
+
     def test_cell_roots(self):
         self.assertEqual(self.probe(f"""
     mov x0, #9876

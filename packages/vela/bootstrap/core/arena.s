@@ -211,9 +211,25 @@ vc_bytes:
     // Recycled storage includes the previous contents, alignment
     // padding and possibly old interior headers. Clear all of it.
     sub x9, x20, #16
-    mov x10, x0
+    mov x12, x0
+    cmp x9, #128
+    b.lo .Azero
+.Azero_bulk:
+    stp xzr, xzr, [x12]
+    stp xzr, xzr, [x12, #16]
+    stp xzr, xzr, [x12, #32]
+    stp xzr, xzr, [x12, #48]
+    stp xzr, xzr, [x12, #64]
+    stp xzr, xzr, [x12, #80]
+    stp xzr, xzr, [x12, #96]
+    stp xzr, xzr, [x12, #112]
+    add x12, x12, #128
+    sub x9, x9, #128
+    cmp x9, #128
+    b.hs .Azero_bulk
+    cbz x9, .Arestore
 .Azero:
-    stp xzr, xzr, [x10], #16
+    stp xzr, xzr, [x12], #16
     subs x9, x9, #16
     b.ne .Azero
 
