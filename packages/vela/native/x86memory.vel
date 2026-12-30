@@ -2,15 +2,15 @@ import x86
 
 // RAX holds the address throughout both halves of a pair. This also keeps
 // the second load independent of a first destination that aliases the base.
-// The memory operand uses RCX as the data register and [RAX + offset].
-fn operand(mut out: u8[], at: u64, opcode: u64, offset: u64) -> u64 {
-    bits = opcode << 8
-    if offset == 0 { return x86.op(mut out, at, bits | 8) }
+// Supply ModR/M with mod=00. Neither RAX nor R14 needs a SIB byte.
+fn operand(mut out: u8[], at: u64, opcode: u64, field: u64, offset: u64) -> u64 {
+    bits = (opcode << 8) | field
+    if offset == 0 { return x86.op(mut out, at, bits) }
     if offset + 128 < 256 {
-        pos = x86.op(mut out, at, bits | 0x48)
+        pos = x86.op(mut out, at, bits | 0x40)
         return x86.put(mut out, pos, 1, offset)
     }
-    pos = x86.op(mut out, at, bits | 0x88)
+    pos = x86.op(mut out, at, bits | 0x80)
     return x86.put(mut out, pos, 4, offset)
 }
 
@@ -23,7 +23,7 @@ fn transfer(mut out: u8[], at: u64, reg: u64, offset: u64, scale: u64, read: boo
         if scale == 0 { opcode = 0x0fb6 }
         if scale == 1 { opcode = 0x0fb7 }
         if scale == 2 { opcode = 0x8b }
-        pos = operand(mut out, pos, opcode, offset)
+        pos = operand(mut out, pos, opcode, 8, offset)
         if reg != 31 { pos = x86.store(mut out, pos, 1, reg) }
         return pos
     }
@@ -36,7 +36,38 @@ fn transfer(mut out: u8[], at: u64, reg: u64, offset: u64, scale: u64, read: boo
     if scale == 1 { opcode = 0x6689 }
     if scale == 2 { opcode = 0x89 }
     if release { opcode = opcode - 2 }
-    return operand(mut out, pos, opcode, offset)
+    return operand(mut out, pos, opcode, 8, offset)
+}
+
+// SP stays in R14 and cannot alias a data register. Use its displacement
+// directly, including for a pair. Only banked values need a scratch GPR.
+fn stackTransfer(mut out: u8[], at: u64, reg: u64, offset: u64, read: bool) -> u64 {
+    pos = at
+    host = x86.assigned(reg)
+    if reg == 31 {
+        // XZR stores a literal zero. A discarded load must still touch memory.
+        if !read {
+            pos = operand(mut out, pos, 0x49c7, 6, offset)
+            return x86.put(mut out, pos, 4, 0)
+        }
+        host = 1
+    }
+    banked = host == 0
+    if banked {
+        host = 1
+        if !read { pos = x86.load(mut out, pos, host, reg) }
+    }
+    rex = 0x49 | ((host & 8) >> 1)
+    opcode = (rex << 8) | 0x89
+    if read { opcode = (rex << 8) | 0x8b }
+    if host >= 16 {
+        // MOVQ transfers only the low eight bytes of an XMM home.
+        opcode = 0x66000f7e | (rex << 16)
+        if read { opcode = 0x66000f6e | (rex << 16) }
+    }
+    pos = operand(mut out, pos, opcode, 6 | ((host & 7) << 3), offset)
+    if read && banked { pos = x86.store(mut out, pos, host, reg) }
+    return pos
 }
 
 // Compute the scaled register offset with LEA. Extension precedes scaling.
@@ -102,6 +133,19 @@ fn emit(word: u64, mut out: u8[], at: u64) -> u64 {
             mode = (word >> 10) & 3
             if mode == 2 { return 0 }
         }
+    }
+    if base == 31 && !indexedOffset && scale == 3 && bank == 0 {
+        displacement = delta
+        if mode == 1 { displacement = 0 }
+        end = stackTransfer(mut out, at, dest, displacement, read)
+        if pair {
+            end = stackTransfer(mut out, end, (word >> 10) & 31, displacement + 8, read)
+        }
+        // Both accesses use the old SP. Commit writeback last with LEA.
+        if (mode == 1 || mode == 3) && delta != 0 {
+            end = operand(mut out, end, 0x4d8d, 0x36, delta)
+        }
+        return end
     }
     pos = x86.load(mut out, at, 0, base)
     if indexedOffset {

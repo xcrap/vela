@@ -69,14 +69,14 @@ class AffineFill(unittest.TestCase):
             self.assertTrue(BATCH in self.execute(code, status=70))
 
 
-    def test_short_sums_end_at_unmapped_page(self):
-        # Grow a span backwards from an unmapped boundary. Cover every tail,
-        # including a zero-length pointer on the first unmapped byte.
+    def test_short_sums_between_unmapped_pages(self):
+        # Guard both sides. A partial group may overlap earlier bytes only
+        # if they belong to the span. The empty span may point off the page.
         image = self.execute("""
 .Lmanaged_scans:
     stp x29, x30, [sp, #-16]!
     mov x0, #0
-    mov x1, #8192
+    mov x1, #12288
     mov x2, #3
     mov x3, #34
     mov x4, #-1
@@ -85,7 +85,12 @@ class AffineFill(unittest.TestCase):
     svc #0
     tbnz x0, #63, vc_trap
     mov x19, #4096
-    add x19, x0, x19
+    add x22, x0, x19
+    add x19, x22, x19
+    mov x1, #4096
+    mov x8, #215
+    svc #0
+    cbnz x0, vc_trap
     mov x0, x19
     mov x1, #4096
     mov x8, #215
@@ -126,9 +131,25 @@ class AffineFill(unittest.TestCase):
     strb w5, [x2]
     cmp x20, #193
     b.lo .tail
+    mov x20, #0
+    mov x21, #0
+.head:
+    mov x5, #255
+    strb w5, [x22, x20]
+    add x20, x20, #1
+    add x21, x21, x5
+    mov x0, #0
+    mov x1, x20
+    mov x2, x22
+    bl .Ksum_bytes
+    cmp x0, x21
+    b.ne vc_trap
+    cmp x20, #16
+    b.lo .head
     ldp x29, x30, [sp], #16
 """)
         self.assertTrue(bytes.fromhex("f3 0f 7e 07 66 0f f6 c1") in image)
+        self.assertTrue(bytes.fromhex("48 8b 44 37 f8 8d 0c f5") in image)
 
 
 if __name__ == "__main__":

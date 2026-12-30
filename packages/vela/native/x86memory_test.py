@@ -83,6 +83,27 @@ class Native(unittest.TestCase):
         self.assertEqual(got[33:36], [bits(1.5), bits(-9.0), bits(-9.0)])
         self.assertEqual(got[64], bank[64])
 
+    def test_direct_stack_transfers(self):
+        code = self.code(
+            "stp x29, x30, [sp, #-16]!", "stp x19, x20, [sp, #-16]!",
+            "stp x22, x23, [sp, #-16]!", "sub sp, sp, #256",
+            "stp x4, xzr, [sp, #120]", "ldp x27, x28, [sp, #120]",
+            "str x27, [sp, #128]", "ldp xzr, x5, [sp, #120]",
+            "add sp, sp, #256", "mov x29, #0", "mov x30, #0",
+            "mov x19, #0", "mov x20, #0", "mov x22, #0", "mov x23, #0",
+            "ldp x22, x23, [sp], #16", "ldp x19, x20, [sp], #16",
+            "ldp x29, x30, [sp], #16")
+        bank = [0x8899aabbccdd0000 + i for i in range(65)]
+        bank[31] = SCRATCH + 1024
+        got = run_x86(self.path, code, bank)
+        bank[27], bank[28], bank[5] = bank[4], 0, bank[4]
+        self.assertEqual(got, bank)
+        # Direct GPR and MOVQ stores, with LEA writeback after the pair.
+        self.assertIn(bytes.fromhex("4d 89 4e f0 4d 89 66 f8 4d 8d 76 f0"), code)
+        self.assertIn(bytes.fromhex("66 4d 0f 7e 5e f0 66 4d 0f 7e 66 f8"), code)
+        # The second store needs a 32-bit displacement and a literal zero.
+        self.assertIn(bytes.fromhex("66 49 0f 7e 5e 78 49 c7 86 80 00 00 00 00 00 00 00"), code)
+
     def test_indexed_and_narrow(self):
         code = self.code(
             "str x0, [x1, w2, uxtw #3]", "ldr x5, [x1, #24]",

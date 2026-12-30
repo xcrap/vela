@@ -12,6 +12,7 @@ if [ "$(uname -m)" = x86_64 ] && [ "${VELA_REFERENCE_ARM64:-0}" != 1 ]; then
     python3 -B packages/vela/native/x86linux_test.py
     python3 -B packages/vela/native/x86integer_test.py InPlace
     python3 -B packages/vela/native/x86comparison_test.py
+    python3 -B packages/vela/native/x86memory_test.py
     python3 -B packages/vela/native/x86row_test.py
     python3 -B packages/vela/native/x86loop_test.py
     python3 -B packages/vela/native/x86choose_test.py
