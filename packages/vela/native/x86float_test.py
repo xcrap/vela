@@ -353,6 +353,29 @@ class FloatLoops(unittest.TestCase):
             # The prior result must reach XMM1 before replacing XMM0.
             self.assertTrue(bytes.fromhex("66 0f 28 c8 66 41 0f 28 c3") in image)
 
+    def test_cached_right_copy_across_integer_staging(self):
+        for midway, tail, live in (
+                ("", "mov x1, x0", False), ("", "ldr x1, [x29]", False),
+                ("mov x8, x1", "mov x1, x0", True),
+                ("str x1, [x29]", "mov x1, x0", True),
+                ("b .read", "mov x1, x0", True), ("", "mov x1, x1", True)):
+            body = ["stp x29, x30, [sp, #-16]!", "sub sp, sp, #16", "mov x29, sp"]
+            body += load(0, bits(2.0)) + load(1, bits(3.0)) + load(12, bits(-1.5))
+            body += ["str x12, [x29]", "fmov d0, x0", "fmov d1, x1", "fmul d0, d0, d1",
+                     "fmov x0, d0", "mov x1, x0", "mov x0, x12", "fmov d0, x0", "fmov d1, x1",
+                     "fsub d0, d0, d1", "fmov x0, d0", "mov x8, x0", midway, tail,
+                     ".read:", "fmov x13, d0", "fmov x14, d1", "ldr x9, [x29]"]
+            value = 6.0 if midway == "b .read" or tail == "mov x1, x1" else (
+                -1.5 if tail.startswith("ldr") else -7.5)
+            for reg, expected in ((0, -7.5), (1, value), (13, -7.5), (14, 6.0),
+                                  (8, 6.0 if midway.startswith("mov") else -7.5),
+                                  (9, 6.0 if midway.startswith("str") else -1.5)):
+                body += load(27, bits(expected)) + [f"cmp x{reg}, x27", "b.ne vc_trap"]
+            body += ["add sp, sp, #16", "ldp x29, x30, [sp], #16"]
+            image = self.execute("\n".join(body))
+            copy = bytes.fromhex("f2 0f 59 c1 66 48 0f 7e c6 66 0f 28 c8")
+            self.assertEqual(copy in image, live)
+
     def test_floating_bank_liveness_at_stack_reload(self):
         for suffix, d0, d1 in (("", 8.5, 6.0), ("fmov d0, x0", 8.5, 6.0),
                                ("fmov d0, x0\nfmov d1, x1", 8.5, 2.0),

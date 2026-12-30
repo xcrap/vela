@@ -143,14 +143,19 @@ fn frameGroup(src: u8[], i: u64, scans: u64[]) -> bool {
     return group(word(src, i+2), word(src, i+3), word(src, i+4), word(src, i+5)) == 4
 }
 
-// Inside a validated chain, an intervening copy may still read X1.
-// Stop on any such observation, even if a later group replaces D1.
-fn replacesRight(src: u8[], start: u64, lastRight: u64) -> bool {
-    for i in start..lastRight {
+// X1 and D1 are independent. Follow only straight-line integer
+// staging to a definite X1 overwrite, stopping at any earlier use.
+fn replacesRight(src: u8[], start: u64, limit: u64) -> bool {
+    for i in start..limit {
+        if i >= start+10 { break }
         w = word(src, i)
-        if (w & 0xffc003ff) == 0xf94003a0 { return true } // complete frameGroup
-        if !transfer(w) || (w & 0xffffffe0) == 0xaa0103e0 { return false }
-        if (w & 31) == 1 { return true }
+        if w == 0xf84107e1 { return true } // LDR X1,[SP],#16
+        if transfer(w) {
+            if (w & 0xffffffe0) == 0xaa0103e0 { return false } // MOV Xd,X1
+            if (w & 31) == 1 { return true }
+        } else if (w & 0xff8003e0) == 0xf90003a0 || (w & 0xff8003e0) == 0xf9000040 {
+            if (w & 31) == 1 { return (w & 0x400000) != 0 } // LDR writes, STR reads
+        } else { return false }
     }
     return false
 }
@@ -283,14 +288,12 @@ fn replaced(src: u8[], start: u64, limit: u64) -> u64 {
     return dead
 }
 
-// XMM0 holds all aliases of the most recent result. X1 may be
-// overwritten independently of D1 by an immediate pop or copy.
+// XMM0 holds all aliases of the most recent result. Bit 2 records
+// that X1 can be omitted even when the final D1 must still be written.
 fn emitChain(src: u8[], start: u64, size: u64, limit: u64, mut out: u8[], at: u64) -> u64 {
     end = start+size
     dead = replaced(src, end, limit)
-    if end < limit && (word(src, end) == 0xf84107e1 || word(src, end) == 0xaa0003e1) {
-        dead = dead | 4
-    }
+    if replacesRight(src, end, limit) { dead = dead | 4 }
     return emitCached(src, start, size, 0, false, dead, mut out, at)
 }
 
@@ -396,11 +399,12 @@ fn emitCached(src: u8[], start: u64, size: u64, carry: u64, bounded: bool, dead:
                         resident = 1 << carry
                     }
                     aliases = aliases | (1 << d)
-                    // The last binary operation can read the previous
-                    // result from XMM1 without also copying it to RSI.
-                    if d == 1 && (dead & 4) != 0 && i+6 == end && lastRight == i+3 &&
-                       (word(src, i+1) & 0xffe0ffff) == 0xaa0003e0 {
-                        skipCopy = true
+                    // A binary operation can read the previous result
+                    // from XMM1 if the next staging replaces X1 first.
+                    if d == 1 && i+6 <= end && (word(src, i+1) & 0xffe0ffff) == 0xaa0003e0 &&
+                       word(src, i+2) == 0x9e670000 && word(src, i+3) == 0x9e670021 &&
+                       ((i+6 == end && (dead & 4) != 0) || replacesRight(src, i+6, lastRight)) {
+                        skipCopy = i+6 == end
                     } else if d != 0 { p = copyDouble(d, mut out, p) }
                 } else {
                     if carry != 0 && d == carry { return 0 }
