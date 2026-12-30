@@ -126,6 +126,12 @@ After a function body changes, the standalone compiler can [reuse checks for unc
 
 The [compiler](packages/vela/), [HTTP](https://github.com/xcrap/vela-http), [Web](https://github.com/xcrap/vela-web), [JSON](packages/vela-json/), [SQLite](https://github.com/xcrap/vela-sqlite) and [UI](https://github.com/xcrap/vela-ui) packages share a workspace. Each has its own source and tests. The [applications](apps/README.md) include [Vela Tokens](https://github.com/xcrap/vela-tokens/blob/main/README.md), a local usage and cost dashboard, and a [benchmark viewer](https://github.com/xcrap/vela-dashboard).
 
+[Vela UI](https://github.com/xcrap/vela-ui#run-the-examples) also builds native macOS windows. Vela handles layout, events and animation. AppKit supplies controls and text editing. In a full Apple Silicon checkout with Xcode Command Line Tools and Rust, try the [packing checklist](https://github.com/xcrap/vela-ui/blob/main/desktop/checklist.vel). The launcher selects the legacy compiler for native linking.
+
+```sh
+packages/vela-ui/ui run packages/vela-ui/desktop/checklist.vel
+```
+
 The [Web CLI](https://xcrap.github.io/vela/docs/web/#install-and-run) uses Python 3.9 or later. On Apple Silicon, install the [native adapter toolchain](docs/bootstrap.md#legacy-compiler) to try a Web project with routes, templates, SQLite and a supervised native HTTP server.
 
 ```sh
