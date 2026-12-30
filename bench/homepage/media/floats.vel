@@ -1,0 +1,45 @@
+// The build stages the standalone compiler's exact unsigned decimal converter.
+import decimal
+import scan
+
+// The text reader has a 16 MiB ceiling. Load both corpora as bytes.
+extern fn sizeOfFile(path: string) -> u64
+extern fn loadPart(path: string, mut data: u8[], start: u64) -> u64
+
+fn number(s: u8[], start: u64, stop: u64) -> u64 {
+    i = start
+    sign = 0
+    if s[i] == '-' {
+        sign = 1 << 63
+        i = i + 1
+    }
+    token = scan.asText(view(s, i, stop - i))
+    if !token.ok { fail("bad span") }
+    value = decimal.bits(token.value)
+    if value >= 0x7ff0000000000000 { fail("invalid decimal") }
+    return value | sign
+}
+
+fn main() {
+    data = heap(sizeOfFile(arg(1)))
+    if loadPart(arg(1), mut data, 0) != data.len { fail("short input") }
+    count = 0
+    checksum = 0
+    sum = 0
+    start = 0
+    while start < data.len {
+        end = scan.find(data, start, "\n")
+        stop = end
+        if stop > start && data[stop - 1] == 13 { stop = stop - 1 }
+        if stop > start {
+            value = number(data, start, stop)
+            count = count + 1
+            checksum = checksum ^ value
+            sum = sum + value
+        }
+        start = end + 1
+    }
+    print(count)
+    print(checksum)
+    print(sum)
+}

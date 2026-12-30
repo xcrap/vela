@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Focused checks for the media drivers, validation and report rejection."""
+import argparse
+import copy
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+import zlib
+
+import run
+
+
+class Rejections(unittest.TestCase):
+    def test_bad_stream(self):
+        with tempfile.TemporaryDirectory() as directory:
+            raw = Path(directory) / "raw"
+            stream = Path(directory) / "stream"
+            raw.write_bytes(b"abc")
+            compressed = zlib.compress(b"abc")
+            stream.write_bytes(compressed)
+            self.assertEqual(run.check_stream(stream, raw)["size"], len(compressed))
+            for invalid in (compressed[:-1], compressed + b"junk", zlib.compress(b"abd")):
+                stream.write_bytes(invalid)
+                with self.assertRaises(ValueError):
+                    run.check_stream(stream, raw)
+
+    def test_wrong_report(self):
+        # Fabricated nanoseconds here only exercise the offline replay validator.
+        row = "canada"
+        expected = run.GOLD[row]
+        answers = {lane: expected for lane in run.LANES}
+        samples = []
+        for i in range(run.rounds(row)):
+            order = run.order(i)
+            results = {lane: dict(answer=expected, elapsed_ns=i + 1, cpu_ns=i + 1) for lane in order}
+            samples.append(dict(order=order, results=results))
+        correct = dict(iterations=1, answers=answers, samples=samples, median_ns=run.medians(samples))
+        run.validate_case(row, correct, True)
+        for key, bad in [("cpu_ns", 0), ("elapsed_ns", -3), ("answer", [1, "0", "0"])]:
+            case = copy.deepcopy(correct)
+            case["samples"][0]["results"]["vela"][key] = bad
+            with self.assertRaises(ValueError):
+                run.validate_case(row, case, True)
+        for key, bad in [("order", list(reversed(run.LANES))), ("results", {})]:
+            case = copy.deepcopy(correct)
+            case["samples"][0][key] = bad
+            with self.assertRaises(ValueError):
+                run.validate_case(row, case, True)
+        correct["median_ns"]["blood"] += 1
+        with self.assertRaises(ValueError):
+            run.validate_case(row, correct, True)
+
+    def test_bad_inputs(self):
+        with tempfile.TemporaryDirectory(dir=WORK) as directory:
+            path = Path(directory) / "bad"
+            path.write_bytes(b"1.2.3\n")
+            for lane in ("vela", "rust"):
+                for row in ("canada", "webp", "jpeg"):
+                    cmd = run.command(row, lane)
+                    cmd[-1] = str(path)
+                    p = subprocess.run(cmd, cwd=WORK, capture_output=True, timeout=30)
+                    self.assertGreater(p.returncode, 0, (lane, row, p.stdout, p.stderr))
+
+    def test_float_edges(self):
+        with tempfile.TemporaryDirectory(dir=WORK) as directory:
+            path = Path(directory) / "values"
+            path.write_bytes(b"-0.0\n0.1\n9007199254740993.0\n-2.2250738585072014e-308\n5e-324\n")
+            expected = run.decimal_reference(path)
+            for lane in run.LANES:
+                cmd = run.command("canada", lane)
+                cmd[-1] = str(path)
+                p = run.run(WORK, cmd)
+                self.assertEqual(expected, run.normalize("canada", lane, p.stdout, p.stderr), lane)
+
+
+WORK = run.BUILD
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--work", type=Path, default=WORK)
+    WORK = parser.parse_args().work.resolve()
+    unittest.main(argv=[__file__])

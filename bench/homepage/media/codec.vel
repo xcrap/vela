@@ -1,0 +1,106 @@
+// These calls use the same libdeflate, libjpeg-turbo and libwebp builds as Rust.
+import scan
+
+extern fn sizeOfFile(path: string) -> u64
+extern fn loadPart(path: string, mut data: u8[], start: u64) -> u64
+extern fn beginCodec(mode: u64, mut out: u8[])
+extern fn transform(input: u8[], mut out: u8[]) -> u64
+extern fn closeCodec()
+
+fn number(s: string) -> u64 {
+    n = scan.integer(s, 0)
+    if n.end != s.len || n.value < 1 { fail("bad argument") }
+    return u64(n.value)
+}
+
+fn hash(data: u8[], start: u64) -> u64 {
+    value = start
+    for byte in data { value = (value ^ byte) * 1099511628211 }
+    return value
+}
+
+fn dump(path: string, data: u8[], n: u64) {
+    value = snapshot(data, 0, n)
+    if !value.ok { fail("bad span") }
+    wrote = writeBlob(path, value.value)
+    if !wrote.ok { fail("cannot write dump") }
+}
+
+fn image(mode: u64, rounds: u64, path: string, file: string, mut out: u8[]) {
+    source = readBlob(file)
+    if !source.ok { fail("cannot read input") }
+    input = source.value
+    shape = 0
+    digest = 0
+    for i in 0..rounds {
+        shape = transform(input, mut out)
+        n = (shape >> 32) * (shape & 0xffffffff) * 4
+        if n == 0 || n > out.len { fail("bad image") }
+        if i == 0 {
+            digest = hash(view(out, 0, n), 14695981039346656037)
+            if path != "-" { dump(path, out, n) }
+        }
+    }
+    print(shape >> 32)
+    print(shape & 0xffffffff)
+    print(digest)
+}
+
+fn packed(dir: string, i: u64) -> string {
+    return dir + "/in" + text(i) + ".zz"
+}
+
+// Read every file exactly once before iterating. Each span is one zlib stream.
+fn streams(mode: u64, rounds: u64, dir: string, mut out: u8[]) {
+    n = 0
+    while arg(n + 4) != "" { n = n + 1 }
+    if n == 0 { fail("missing corpus") }
+    raw = array(n + 1)
+    coded = array(n + 1)
+    for i in 0..n {
+        raw[i+1] = raw[i] + sizeOfFile(arg(i + 4))
+        if mode == 0 { coded[i+1] = coded[i] + sizeOfFile(packed(dir, i)) }
+    }
+    files = heap(raw[n])
+    compressed = heap(coded[n] + 1)
+    for i in 0..n {
+        if loadPart(arg(i + 4), mut files, raw[i]) != raw[i+1] - raw[i] { fail("short input") }
+        if mode == 0 {
+            actual = loadPart(packed(dir, i), mut compressed, coded[i])
+            if actual != coded[i+1] - coded[i] { fail("short stream") }
+        }
+    }
+    digest = 14695981039346656037
+    total = 0
+    for r in 0..rounds {
+        total = 0
+        for i in 0..n {
+            length = raw[i+1] - raw[i]
+            written = 0
+            if mode == 0 {
+                written = transform(view(compressed, coded[i], coded[i+1] - coded[i]), mut out)
+                if written != length { fail("bad decoded length") }
+                if r == 0 { digest = hash(view(out, 0, written), digest) }
+            } else {
+                written = transform(view(files, raw[i], length), mut out)
+                if written == 0 { fail("compression failed") }
+                if r == 0 && dir != "-" { dump(packed(dir, i), out, written) }
+            }
+            total = total + written
+        }
+    }
+    print(raw[n])
+    print(total)
+    if mode == 0 { print(digest) }
+}
+
+fn main() {
+    mode = 0
+    if arg(1) != "0" { mode = number(arg(1)) }
+    rounds = number(arg(2))
+    out = heap(67108864)
+    beginCodec(mode, mut out)
+    if mode == 10 || mode == 11 { image(mode, rounds, arg(3), arg(4), mut out) }
+    else { streams(mode, rounds, arg(3), mut out) }
+    closeCodec()
+}
