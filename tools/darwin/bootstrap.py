@@ -35,13 +35,13 @@ def seed():
     return gzip.decompress(data)
 
 
-def link(source, out):
-    # Link through the system SDK. The only C input adapts the bootstrap
-    # runtime's file descriptors, anonymous mappings and exit status.
+def link(source, out, application=False):
+    # Keep application-only services out of the compiler and bundle loader.
     asm = out.with_suffix(".darwin.s")
-    asm.write_text(listing(source.decode("utf-8")), encoding="utf-8")
+    asm.write_text(listing(source.decode("utf-8"), application), encoding="utf-8")
+    extra = ["-DVELA_HOSTED", HERE / "services.c"] if application else []
     subprocess.run(["/usr/bin/clang", "-arch", "arm64", "-O2", "-Wl,-stack_size,0x2000000",
-                    asm, HERE / "abi.s", HERE / "abi.c", "-o", out], check=True)
+                    asm, HERE / "abi.s", HERE / "abi.c", *extra, "-o", out], check=True)
 
 
 def fingerprint():
@@ -107,7 +107,7 @@ def main(args):
         prepare(Path(args[1]))
     elif len(args) == 2 and args[0] == "link":
         stage = Path(args[1])
-        link((stage / "program.s").read_bytes(), stage / "program")
+        link((stage / "program.s").read_bytes(), stage / "program", application=True)
     else:
         raise ValueError("expected rebuild, pin DIR or link DIR")
 

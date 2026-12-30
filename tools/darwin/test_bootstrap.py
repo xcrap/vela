@@ -15,13 +15,17 @@ def checkout(root):
     for pattern in (
         "vela", "tools/linux/selfhost.sh",
         "tools/darwin/abi.c", "tools/darwin/abi.s",
+        "tools/darwin/services.c", "tools/darwin/services.s",
+        "packages/vela/src/hostsys_darwin.s",
         "tools/darwin/assembly.py", "tools/darwin/bootstrap.py",
         "packages/vela/bootstrap/*.vel", "packages/vela/bootstrap/core/*.vel",
         "packages/vela/src/runtime/*.vel",
         "packages/vela/bootstrap/core/*.s", "packages/vela/bootstrap/core/*.sh",
         "packages/vela/bootstrap/seed/darwin-arm64/vela-core.s.gz",
         "packages/vela/bootstrap/seed/darwin-arm64/SHA256SUMS",
-        "examples/hello.vel", "examples/islands/*.vel",
+        "examples/hello.vel", "examples/islands/*.vel", "examples/closures.vel",
+        "examples/blob_copy.vel", "examples/net/main.vel", "examples/net/workers.vel",
+        "examples/async/pool.vel",
     ):
         for source in ROOT.glob(pattern):
             dest = root / source.relative_to(ROOT)
@@ -86,6 +90,31 @@ class Standalone(unittest.TestCase):
         previous = exe.read_bytes()
         run("build", bad, "-o", exe, status=1)
         self.assertEqual(exe.read_bytes(), previous)
+
+        self.assertEqual(run("run", "examples/closures.vel"), "Pico updates\n42\nmissing route\n")
+        data = bytes(range(256)) * 8193  # exceeds the compiler's input limit
+        (root / "dados").write_bytes(data)
+        (root / "cópia").write_bytes(data + b"trailing bytes")
+        copy = ("run", "examples/blob_copy.vel", "--", "dados")
+        self.assertEqual(run(*copy, "cópia"), f"{len(data)}\n")
+        self.assertEqual((root / "cópia").read_bytes(), data)
+        protected = root / "keep"
+        protected.write_bytes(b"keep")
+        (root / "link").symlink_to(protected)
+        run(*copy, "link", status=1)
+        self.assertEqual(protected.read_bytes(), b"keep")
+
+        folder = root / "items"
+        folder.mkdir()
+        names = [f"items/file-{i:04d}" for i in range(400)]
+        for name in reversed(names):
+            (root / name).touch()
+        (folder / "skip").symlink_to(protected)
+        (root / "files.vel").write_text('fn main() { print(files("items")?) }\n')
+        self.assertEqual(run("run", "files.vel").splitlines(), names)
+        self.assertEqual(run("run", "examples/net/main.vel"), "0\n255\n65\n66\n")
+        self.assertEqual(run("run", "examples/net/workers.vel"), "42\n0\n")
+        self.assertEqual(run("run", "examples/async/pool.vel"), "Hello, Pico\nHello, Faial\n")
 
         del env["VELA_DRIVER"]
         self.assertEqual(run("run", "examples/hello.vel", "--self-hosted"), "Hello, Vela!\n")
