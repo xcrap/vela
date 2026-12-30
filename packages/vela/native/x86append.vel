@@ -1,21 +1,30 @@
 // Public: index emit
 // Write pairs of counted values into the unused space of a
-// managed word vector. Growth and the final iteration remain ordinary
+// managed word or byte vector. Growth and the final iteration remain ordinary
 // pushes, including the original call's link register and flag effects.
 import x86
+import x86integer
 import x86row
 import x86control
 
 // Require the entire non-growing arm of vc_push. A different helper,
 // an alternate ABI or a custom runtime must keep the original loop.
-fn pushBody(src: u8[], pos: u64, scans: u64[]) -> bool {
-    if pos < 80 || pos+8 >= scans.len { return false }
-    for i in pos..pos+8 { if scans[i] != 0 { return false } }
+fn pushBody(src: u8[], entry: u64, byte: bool, scans: u64[]) -> bool {
+    pos = entry
+    store = 0xf8227981 // str x1,[x12,x2,lsl #3]
+    if byte {
+        pos = entry+2
+        store = 0x38226981 // strb w1,[x12,x2]
+    }
+    if entry < 80 || pos+8 >= scans.len { return false }
+    for i in entry..pos+8 { if scans[i] != 0 { return false } }
+    if byte && (x86row.word(src, entry) != 0xf103fc3f || // cmp x1,#255 / b.hi invalid
+                x86row.word(src, entry+1) != 0x54000188) { return false }
     return x86row.word(src, pos) == 0xa9403002 &&     // ldp x2,x12,[x0]
            x86row.word(src, pos+1) == 0xeb0c005f &&   // cmp x2,x12
            x86row.word(src, pos+2) == 0x540000c2 &&   // b.hs grow
            x86row.word(src, pos+3) == 0xf940080c &&   // ldr x12,[x0,#16]
-           x86row.word(src, pos+4) == 0xf8227981 &&   // str x1,[x12,x2,lsl #3]
+           x86row.word(src, pos+4) == store &&
            x86row.word(src, pos+5) == 0x91000442 &&   // add x2,x2,#1
            x86row.word(src, pos+6) == 0xf9000002 &&   // str x2,[x0]
            x86row.word(src, pos+7) == 0xd65f03c0
@@ -29,15 +38,44 @@ struct Series {
     counter: u64
     seed: u64
     step: u64
+    mask: u64
+    offset: u64
+}
+
+// Match offset + ((seed + i) & mask). The nonzero mask is also
+// the byte-series discriminator. Every possible value must satisfy
+// vc_push_byte's validation before any store is eligible for batching.
+fn byteSeries(src: u8[], first: u64, length: u64) -> Series {
+    bad = Series(0, 0, 0, 0, 0, 0)
+    if first+16 >= length { return bad }
+    seed = source(src, first+2)
+    counter = source(src, first+3)
+    bits = x86row.word(src, first+5)
+    if !local(seed) || !local(counter) || seed == counter ||
+       x86row.word(src, first+1) != 0xaa0003ec ||
+       x86row.word(src, first+2) != (0xaa0003e0 | (seed << 16)) ||
+       x86row.word(src, first+3) != (0xaa0003e1 | (counter << 16)) ||
+       x86row.word(src, first+4) != 0x8b010000 || (bits & 0xff8003ff) != 0x92000000 ||
+       x86row.word(src, first+6) != 0xaa0003e1 || x86row.word(src, first+7) != 0xaa0c03e0 ||
+       x86row.word(src, first+8) != 0x8b010000 || x86row.word(src, first+9) != 0xaa0003e1 {
+        return bad
+    }
+    offset = (x86row.word(src, first) >> 5) & 65535
+    mask = x86integer.logicalMask(bits, true)
+    if mask == 0 || mask > 255 || offset > 255-mask { return bad }
+    return Series(first+11, counter, seed, 0, mask, offset)
 }
 
 // Recognize either i or seed ^ (i * constant). The multiplier is
 // materialized by one MOVZ and up to three MOVKs in source order.
 fn series(src: u8[], first: u64, length: u64) -> Series {
-    bad = Series(0, 0, 0, 0)
+    bad = Series(0, 0, 0, 0, 0, 0)
+    if (x86row.word(src, first) & 0xffe0001f) == 0xd2800000 {
+        return byteSeries(src, first, length)
+    }
     reg = source(src, first)
     if !local(reg) || x86row.word(src, first) != (0xaa0003e0 | (reg << 16)) { return bad }
-    if x86row.word(src, first+1) == 0xaa0003e1 { return Series(first+3, reg, 0, 1) }
+    if x86row.word(src, first+1) == 0xaa0003e1 { return Series(first+3, reg, 0, 1, 0, 0) }
     if first+15 >= length || x86row.word(src, first+1) != 0xaa0003ec { return bad }
     counter = source(src, first+2)
     if !local(counter) || counter == reg ||
@@ -57,18 +95,17 @@ fn series(src: u8[], first: u64, length: u64) -> Series {
        x86row.word(src, mul+3) != 0xca010000 || x86row.word(src, mul+4) != 0xaa0003e1 {
         return bad
     }
-    return Series(mul+6, counter, reg, step)
+    return Series(mul+6, counter, reg, step, 0, 0)
 }
 
 fn frame(w: u64) -> bool { return (w & 0xffc003ff) == 0xf94003a0 } // ldr x0,[x29,#offset]
 
-fn matches(src: u8[], first: u64, append: u64, scans: u64[]) -> bool {
-    values = series(src, first, scans.len)
+fn matches(src: u8[], first: u64, append: u64, values: Series, scans: u64[]) -> bool {
     pos = values.call
-    if pos == 0 { return false }
+    if pos == 0 || append == 0 { return false }
     for i in first..pos+5 {
         if i == pos {
-            if scans[i] >> 32 != 4 || (scans[i] & 1) != 0 { return false }
+            if scans[i] >> 32 != 4 || ((scans[i] & 1) != 0) != (values.mask != 0) { return false }
         } else if scans[i] != 0 { return false }
     }
     counter = values.counter
@@ -91,13 +128,19 @@ fn matches(src: u8[], first: u64, append: u64, scans: u64[]) -> bool {
 
 fn index(src: u8[], symbols: dict, mut scans: u64[]) {
     if !hasKey(symbols, ".Lmanaged_pair_scans") { return }
-    append = symbols["vc_push"] / 4
-    if !pushBody(src, append, scans) { return }
+    words = symbols["vc_push"] / 4
+    bytes = symbols["vc_push_byte"] / 4
+    if !pushBody(src, words, false, scans) { words = 0 }
+    if !pushBody(src, bytes, true, scans) { bytes = 0 }
+    if words == 0 && bytes == 0 { return }
     for k in 0..symbols.len {
         if !contains(keyAt(symbols, k), ".Lrepeat") { continue }
         first = valueAt(symbols, k) / 4
         if first < 80 || first+8 >= scans.len { continue }
-        if matches(src, first, append, scans) { scans[first] = 14 << 32 }
+        values = series(src, first, scans.len)
+        append = words
+        if values.mask != 0 { append = bytes }
+        if matches(src, first, append, values, scans) { scans[first] = 14 << 32 }
     }
 }
 
@@ -132,6 +175,48 @@ fn products(values: Series, mut out: u8[], at: u64) -> u64 {
     return x86.put(mut out, p, 1, loop-p-1)
 }
 
+// Build eight consecutive byte lanes. PADD[B] wraps independently,
+// so high seed bits and counter overflow cannot affect a masked byte.
+// The range check in byteSeries prevents carries between packed bytes
+// when adding the replicated offset. No partial store crosses the end.
+fn maskedBytes(values: Series, mut out: u8[], at: u64) -> u64 {
+    ones = 0x0101010101010101
+    p = x86.load(mut out, at, 7, values.seed)
+    p = x86.op(mut out, p, 0x01f7400fb6ff)         // edi = (seed + i) & 255
+    p = x86.op(mut out, p, 0x49b8)
+    p = x86.put(mut out, p, 8, ones)
+    p = x86.op(mut out, p, 0x490faff8)             // imul rdi,r8
+    p = x86.op(mut out, p, 0x66480f6ec7)           // xmm0 = repeated starting byte
+    p = x86.op(mut out, p, 0x48b8)
+    p = x86.put(mut out, p, 8, 0x0706050403020100)
+    p = x86.op(mut out, p, 0x66480f6ec8)
+    p = x86.op(mut out, p, 0x660ffcc148b8)         // paddb xmm0,xmm1
+    p = x86.put(mut out, p, 8, 8*ones)
+    p = x86.op(mut out, p, 0x66480f6ec848bf)       // xmm1 = byte stride 8
+    p = x86.put(mut out, p, 8, values.mask*ones)
+    p = x86.op(mut out, p, 0x49b8)
+    p = x86.put(mut out, p, 8, values.offset*ones)
+    loop = p
+    p = x86.op(mut out, p, 0x66480f7ec0)           // movq rax,xmm0
+    p = x86.op(mut out, p, 0x4821f84c01c0)         // (lanes & mask) + offset
+    tail = x86.op(mut out, p, 0x498d4a084c39d977)  // rcx = next / ja partial
+    p = x86.op(mut out, tail+1, 0x498902660ffcc1)  // store / advance all lanes
+    p = x86.op(mut out, p, 0x4989ca72)             // mov r10,rcx / jb loop
+    p = x86.put(mut out, p, 1, loop-p-1)
+    done = x86.op(mut out, p, 0xeb)
+    out[tail] = done-tail
+    // Batch size in RDX is even. The remainder is 2, 4 or 6.
+    two = x86.op(mut out, done+1, 0xf6c20474)
+    p = x86.op(mut out, two+1, 0x41890248c1e820)   // store low dword / shr rax,32
+    p = x86.op(mut out, p, 0x4983c204)
+    out[two] = p-two-1
+    four = x86.op(mut out, p, 0xf6c20274)
+    p = x86.op(mut out, four+1, 0x66418902)        // store low word
+    out[four] = p-four-1
+    out[done] = p-done-1
+    return p
+}
+
 // X0 and X1 are overwritten at the top of every scalar trip. The
 // batch writes only the counter, header count and in-capacity elements.
 // No call or collection can observe an intermediate count. Ordinary
@@ -157,7 +242,9 @@ fn emit(src: u8[], first: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
     short = x86.op(mut out, p, 0x4883e2fe0f84)          // round down to a pair
     p = x86.op(mut out, short+4, 0x4c8b5310)           // r10 = data
     bad = x86.op(mut out, p, 0x4d85d20f8e)              // test r10,r10 / jle
-    p = x86.op(mut out, bad+4, 0x4d8d14ca4d8d1cd2)     // r10 = start, r11 = end
+    // R10 = start, R11 = end in bytes or scaled by the word width.
+    if values.mask != 0 { p = x86.op(mut out, bad+4, 0x4d8d140a4d8d1c12) }
+    else { p = x86.op(mut out, bad+4, 0x4d8d14ca4d8d1cd2) }
     // Do not batch stores that could modify any part of the header.
     p = x86.op(mut out, p, 0x488d4318)                  // rax = header + 24
     clear = x86.op(mut out, p, 0x4939c273)              // start >= header + 24
@@ -179,7 +266,8 @@ fn emit(src: u8[], first: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
         p = slotData+4
         out[after] = p-after-1
     }
-    if values.seed != 0 { p = products(values, mut out, p) }
+    if values.mask != 0 { p = maskedBytes(values, mut out, p) }
+    else if values.seed != 0 { p = products(values, mut out, p) }
     else { p = indices(mut out, p) }
     p = x86.op(mut out, p, 0x4801134801d6)              // count += batch, i += batch
     p = x86.store(mut out, p, 6, counter)

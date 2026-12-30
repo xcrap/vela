@@ -194,6 +194,36 @@ class FloatLoops(unittest.TestCase):
         body += ["add sp, sp, #32", "ldp x29, x30, [sp], #16"]
         self.execute("\n".join(body))
 
+    def test_checked_division_guards_and_return_address(self):
+        guard = bytes.fromhex("48 89 f7 48 01 ff 0f 84")  # double the bits, branch on zero
+        divide = """
+    fmov d0, x0
+    fmov d1, x1
+    lsl x2, x1, #1
+    bl vc_nonzero2
+    fdiv d0, d0, d1
+    fmov x0, d0
+"""
+        for value in (0.0, -0.0):
+            body = "\n".join(load(0, bits(5.0)) + load(1, bits(value))) + divide
+            self.assertTrue(guard in self.execute(body, status=70))
+        custom = (b"vc_nonzero2:\n    cbz x2, vc_trap\n    ret",
+                  b"vc_nonzero2:\n    mov x0, #42\n    b .Kexit")
+        for divisor in (3.0, -7.0, 5e-324, float("inf"), float("nan")):
+            pre = ["stp x29, x30, [sp, #-16]!", "mov x9, #0", "cmp x9, #1"]
+            pre += load(0, bits(5.0)) + load(1, bits(divisor))
+            post = ["cbnz x9, .again", "b.hs vc_trap", "b.pl vc_trap", "fmov x3, d0", "fmov x4, d1"]
+            for dest, expected in ((0, bits(5.0/divisor)), (1, bits(divisor)), (2, bits(divisor) << 1),
+                                   (3, bits(5.0/divisor)), (4, bits(divisor))):
+                post += load(27, expected & MASK) + [f"cmp x{dest}, x27", "b.ne vc_trap"]
+            # RET must run the division again with these fresh D registers.
+            post += ["mov x9, #1"] + load(5, bits(42.0)) + load(6, bits(2.0))
+            post += ["fmov d0, x5", "fmov d1, x6", "ret", ".again:"]
+            post += load(27, bits(21.0)) + ["cmp x0, x27", "b.ne vc_trap", "ldp x29, x30, [sp], #16"]
+            body = "\n".join(pre) + divide + "\n".join(post)
+            self.assertTrue(guard in self.execute(body))
+        self.assertFalse(guard in self.execute(body, status=42, replace=custom))
+
     def test_alternate_entry_and_fallback(self):
         self.assertIn(CACHE, self.recurrence(19, MASK, 7, .125, .375, 255, alternate=True))
         for extra in ("mov x4, x26", "mov x19, x19", "cbnz x26, .skip\n.skip:"):

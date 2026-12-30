@@ -11,6 +11,61 @@ class RuntimeFast(unittest.TestCase):
     probe = arena_test.Arena.probe
 
     @unittest.skipUnless(X86, "requires the x86-64 linker")
+    def test_native_ordered_entries(self):
+        # Trap on any ordinary access while inserting across growth and
+        # batch boundaries. Invalid indices must take the real diagnostic.
+        runtime = arena_test.kernel(16384)
+        guarded = runtime.replace(".Kentry_at:\n", ".Kentry_at:\n    b vc_trap\n")
+        for constructor, convert, tag in (("vc_dict_capacity", "bl vc_number", 4), ("vc_word_map", "", 5)):
+            setup = f".Lmanaged_pair_scans:\n    mov x0, #8\n    bl {constructor}"
+            with patch.object(arena_test, "kernel", return_value=guarded):
+                self.probe(f"""
+    {setup}
+    mov x19, x0
+    mov x20, #0
+.insert_ordered:
+    sub x0, xzr, x20
+    {convert}
+    mov x21, x0
+    mov x0, x19
+    mov x1, x21
+    add x2, x20, #41
+    bl vc_set
+    mov x0, x19
+    mov x1, x20
+    bl vc_key_at
+    b.hs vc_trap
+    b.eq vc_trap
+    b.pl vc_trap
+    b.vs vc_trap
+    cbnz x2, vc_trap
+    cmp x9, #{tag}
+    b.ne vc_trap
+    cmp x0, x21
+    b.ne vc_trap
+    mov x0, x19
+    mov x1, x20
+    bl vc_value_at
+    b.hs vc_trap
+    b.eq vc_trap
+    b.pl vc_trap
+    b.vs vc_trap
+    cmp x2, #8
+    b.ne vc_trap
+    cmp x9, #{tag}
+    b.ne vc_trap
+    sub x0, x0, #41
+    cmp x0, x20
+    b.ne vc_trap
+    add x20, x20, #1
+    cmp x20, #81
+    b.lo .insert_ordered
+""", capacity=16384)
+            for op in ("vc_key_at", "vc_value_at"):
+                for bad in (0, -1):
+                    self.probe(f"{setup}\n    mov x1, #{bad}\n    bl {op}", status=70)
+
+    @unittest.skipUnless(X86, "requires the x86-64 linker")
     def test_native_word_map_probes(self):
         # Every key hashes to the last bucket. Exercise wraparound,
         # growth, replacement, zero values and a missing key. Only

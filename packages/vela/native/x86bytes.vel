@@ -8,7 +8,7 @@ import x86
 import x86control
 
 fn index(symbols: dict, mut scans: u64[]) {
-    for k in 0..17 {
+    for k in 0..19 {
         if k == 4 && !hasKey(symbols, ".Lmanaged_pair_scans") { break }
         label = "user_9600_scan_find"
         if k == 1 { label = "user_9600_scan_equal" }
@@ -29,6 +29,9 @@ fn index(symbols: dict, mut scans: u64[]) {
         if k == 14 { label = ".Kword_has" }
         if k == 15 { label = ".Kword_intern" }
         if k == 16 { label = ".Kentry_batches_v1" }
+        if k == 17 && !hasKey(symbols, ".Kentry_batches_v1") { break }
+        if k == 17 { label = "vc_key_at" }
+        if k == 18 { label = "vc_value_at" }
         at = symbols[label]
         if at >= 320 && at / 4 < scans.len - 1 && (at & 3) == 0 {
             scans[at / 4] = 100 + k
@@ -54,7 +57,35 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     if kind >= 109 && kind <= 111 { return shortKeys(kind, mut out, at) }
     if kind >= 112 && kind <= 115 { return wordProbe(kind, mut out, at) }
     if kind == 116 { return shortKeys(kind, mut out, at) }
+    if kind == 117 || kind == 118 { return orderedEntry(kind == 117, mut out, at) }
     return sumBlocks(kind == 103, mut out, at)
+}
+
+// Keep the runtime bounds diagnostic for any out-of-range index.
+// String dictionaries hold entry pointers. A word map stores its
+// key and value inline in a 16-byte pair, in the same insertion order.
+fn orderedEntry(key: bool, mut out: u8[], at: u64) -> u64 {
+    bounds = x86.op(mut out, at, 0x483b3373)    // index >= count
+    // The checked assembly returns with flags from CMP, X2 holding
+    // the field offset and X9 holding the dictionary header length.
+    p = x86.op(mut out, bounds+1, 0xf5)          // subtraction inverts carry
+    p = x86.save(mut out, p)
+    if key { p = x86.op(mut out, p, 0x31ff) }
+    else { p = x86.op(mut out, p, 0xbf08000000) }
+    p = x86.op(mut out, p, 0x488b43f8488b4b10) // header length and ordered storage
+    p = x86.store(mut out, p, 0, 9)
+    word = x86.op(mut out, p, 0xa80175)         // wordMap has an odd header length
+    p = x86.op(mut out, word+1, 0x488b04f1)     // rax = entries[index]
+    if key { p = x86.op(mut out, p, 0x488b18) }
+    else { p = x86.op(mut out, p, 0x488b5808) }
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    out[word] = p-word-1
+    p = x86.op(mut out, p, 0x4889f048c1e004)   // byte offset of the ordered pair
+    if key { p = x86.op(mut out, p, 0x488b1c01) }
+    else { p = x86.op(mut out, p, 0x488b5c0108) }
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    out[bounds] = p-bounds-1
+    return p
 }
 
 // The runtime has already selected a word map. Keep RBX (header), RSI

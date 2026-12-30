@@ -1,4 +1,4 @@
-"""Counted word-vector loops retain scalar calls, growth and failure paths."""
+"""Counted vector loops retain scalar calls, growth and failure paths."""
 import platform
 import unittest
 
@@ -8,6 +8,7 @@ from x86row_test import load, MASK
 
 APPEND = bytes.fromhex("f3 41 0f 7f 02 66 0f d4 c1 49 83 c2 10")
 PRODUCT = bytes.fromhex("48 89 c1 48 31 f9 49 89 0a 4c 01 c0")
+MASKED = bytes.fromhex("66 48 0f 7e c0 48 21 f8 4c 01 c0")
 DRAIN = bytes.fromhex("f3 41 0f 6f 4a e0 66 0f d4 c1")
 
 
@@ -15,21 +16,24 @@ def expect(reg, value):
     return [*load(5, value & MASK), f"cmp x{reg}, x5", "b.ne vc_trap"]
 
 
-def vector(capacity, values):
-    code = ["stp x29, x30, [sp, #-16]!", f"mov x0, #{capacity}", "bl vc_vector_capacity",
+def vector(capacity, values, *, byte=False):
+    make = "bl vc_byte_vector" if byte else "bl vc_vector_capacity"
+    code = ["stp x29, x30, [sp, #-16]!", f"mov x0, #{capacity}", make,
             "mov x21, x0", "ldr x7, [x21, #16]", f"mov x5, #{len(values)}", "str x5, [x21]"]
     for i, value in enumerate(values):
-        code.extend([*load(5, value & MASK), f"str x5, [x7, #{8 * i}]"])
+        store = f"strb w5, [x7, #{i}]" if byte else f"str x5, [x7, #{8 * i}]"
+        code.extend([*load(5, value & MASK), store])
     code.extend(["mov x27, sp", "mov x28, #0", "mov x24, #77", "mov x12, #123"])
     return code
 
 
-def check_vector(code, length, values):
+def check_vector(code, length, values, *, byte=False):
     code.extend(["mov x4, sp", "cmp x4, x27", "b.ne vc_trap", *expect(24, 77),
                  "ldp x4, x6, [x21]", *expect(4, length), *expect(6, len(values)),
                  "ldr x7, [x21, #16]"])
     for i, value in enumerate(values):
-        code.extend([f"ldr x4, [x7, #{8 * i}]", *expect(4, value)])
+        read = f"ldrb w4, [x7, #{i}]" if byte else f"ldr x4, [x7, #{8 * i}]"
+        code.extend([read, *expect(4, value)])
     code.append("ldp x29, x30, [sp], #16")
     return "\n".join(code)
 
@@ -41,8 +45,9 @@ def product(step, changed=False):
 
 
 def append(start, count, capacity, initial=(), *, alternate=False, changed=False,
-           step=None, seed=MASK-11, frame=False):
-    code = vector(capacity, initial)
+           step=None, seed=MASK-11, frame=False, mask=None, offset=0):
+    byte = mask is not None
+    code = vector(capacity, initial, byte=byte)
     stop = start + count
     code.extend([*load(19, start), *load(20, stop)])
     if frame:
@@ -51,10 +56,17 @@ def append(start, count, capacity, initial=(), *, alternate=False, changed=False
     if step is not None:
         code.extend(load(23, seed))
         value = product(step, changed)
+    if byte:
+        code.extend(load(23, seed))
+        value = [f"movz x0, #{offset}", "mov x12, x0", "mov x0, x23", "mov x1, x19",
+                 "add x0, x0, x1", f"and x0, x0, #{mask}", "mov x1, x0", "mov x0, x12",
+                 "add x0, x0, x1"]
     if alternate:
-        code.extend(["mov x0, x21", "mov x1, #777", "b .inside"])
+        alternate_value = 77 if byte else 777
+        code.extend(["mov x0, x21", f"mov x1, #{alternate_value}", "b .inside"])
     code.extend([".Lrepeat531:", *value, "mov x1, x0",
-                 "ldr x0, [x29, #40]" if frame else "mov x0, x21", ".inside:", "bl vc_push",
+                 "ldr x0, [x29, #40]" if frame else "mov x0, x21", ".inside:",
+                 "bl vc_push_byte" if byte else "bl vc_push",
                  "add x19, x19, #1", "mov x1, x20", "cmp x19, x1", "b.lo .Lrepeat531",
                  "b.ne vc_trap", "b.lo vc_trap", "b.mi vc_trap", "b.vs vc_trap",
                  "cmp x0, x21", "b.ne vc_trap", *expect(1, stop), *expect(19, stop),
@@ -69,11 +81,14 @@ def append(start, count, capacity, initial=(), *, alternate=False, changed=False
         code.extend(expect(23, seed))
         words = list(initial) + [seed + n*step if changed else seed ^ (n*step)
                                  for n in range(start, stop)]
+    if byte:
+        code.extend(expect(23, seed))
+        words = list(initial) + [offset + ((seed+n) & mask) for n in range(start, stop)]
     if alternate:
-        words[len(initial)] = 777
+        words[len(initial)] = alternate_value
     while capacity < len(words):
         capacity = 2 * capacity or 8
-    return check_vector(code, len(words), words + [0] * (capacity - len(words)))
+    return check_vector(code, len(words), words + [0] * (capacity - len(words)), byte=byte)
 
 
 def drain(length, count, *, start=3, alternate=False, changed=False):
@@ -137,6 +152,25 @@ class VectorLoops(unittest.TestCase):
         self.check_loop(append(7, 23, 16, (3, 4), step=33, frame=True, alternate=True), PRODUCT)
         self.check_loop(append(3, 9, 12, step=5, changed=True), PRODUCT, eligible=False)
 
+    def test_masked_byte_append(self):
+        # All partial tails, full blocks, a carry at byte 255, nonzero
+        # initial lengths, and the largest permitted output byte.
+        for n in range(1, 21):
+            with self.subTest(count=n):
+                self.check_loop(append(4, n, 26, (33, 2, 1), mask=255, seed=MASK-9), MASKED)
+        self.check_loop(append(0, 37, 0, mask=7, offset=248), MASKED)
+        self.check_loop(append(MASK-25, 25, 24, mask=60, offset=19, frame=True), MASKED)
+        self.check_loop(append(3, 18, 30, mask=127, offset=121, alternate=True), MASKED)
+
+    def test_masked_byte_validation(self):
+        # Even if the particular range fits, the full expression is
+        # unproven. A later invalid byte still traps at the scalar push.
+        self.check_loop(append(0, 9, 12, mask=15, offset=241, seed=0), MASKED, eligible=False)
+        self.check_loop(append(0, 9, 12, mask=511, seed=0), MASKED, eligible=False)
+        body = append(0, 18, 20, mask=15, offset=241, seed=0)
+        image = self.execute(".Lmanaged_pair_scans:\n" + body, status=70)
+        self.assertNotIn(MASKED, image)
+
     def test_frame_slot_alias(self):
         # The first append overwrites the frame slot holding its own
         # vector address. Subsequent trips must reload the second vector.
@@ -170,6 +204,7 @@ class VectorLoops(unittest.TestCase):
     def test_modified_helper_bodies(self):
         for body, signature, header in ((append(4, 10, 10), APPEND, b"vc_push:\n"),
                                         (append(2, 8, 10, step=3), PRODUCT, b"vc_push:\n"),
+                                        (append(1, 8, 8, mask=7), MASKED, b"vc_push_byte:\n"),
                                         (drain(12, 9), DRAIN, b"vc_pop:\n")):
             # Even an equivalent replacement changes the proven runtime body.
             image = self.execute(".Lmanaged_pair_scans:\n" + body,
