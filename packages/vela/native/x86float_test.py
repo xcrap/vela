@@ -174,6 +174,56 @@ class FloatLoops(unittest.TestCase):
                 direct = bytes.fromhex("f2 0f 10 45 10 f2 0f 59 85 e0 00 00 00")
                 self.assertEqual(direct in image, not observe)
 
+    def test_row_operands_and_forwarded_stores(self):
+        for a, b, jump, observe in ((7.0, 3.25, "", False), (-0.0, 0.0, "", False),
+                                     (1.0, math.nan, "", True), (7.0, 3.25, "b .rhs", False)):
+            # Same displacement, different bases. Change the row pointer
+            # between the operations and immediately reload the result.
+            body = ["stp x29, x30, [sp, #-16]!", "sub sp, sp, #96", "mov x29, sp",
+                    "add x2, x29, #32", "add x6, x29, #64"]
+            body += load(0, bits(a)) + ["str x0, [x29, #8]"]
+            body += load(0, bits(b)) + ["str x0, [x2, #8]"]
+            body += load(0, bits(2.0)) + ["str x0, [x6, #8]", "cmp x2, x6", jump]
+            body += ["ldr x0, [x29, #8]", ".rhs:", "ldr x1, [x2, #8]",
+                     "fmov d0, x0", "fmov d1, x1", "fsub d0, d0, d1", "fmov x0, d0",
+                     "mov x22, x0", "mov x2, x6"]
+            if observe:
+                body += ["mov x15, x1"]
+            body += ["ldr x0, [x29, #8]", "ldr x1, [x2, #8]",
+                     "fmov d0, x0", "fmov d1, x1", "fsub d0, d0, d1", "fmov x0, d0",
+                     "str x0, [x2, #16]", "ldr x0, [x2, #16]", "b.hs vc_trap",
+                     "fmov x13, d0", "fmov x14, d1", "cmp x2, x6", "b.ne vc_trap"]
+            expected = [(22, (2.0 if jump else a)-b), (0, a-2.0), (1, 2.0), (13, a-2.0), (14, 2.0)]
+            if observe:
+                expected += [(15, b)]
+            for reg, value in expected:
+                body += load(27, bits(value)) + [f"cmp x{reg}, x27", "b.ne vc_trap"]
+            body += ["add sp, sp, #96", "ldp x29, x30, [sp], #16"]
+            image = self.execute("\n".join(body))
+            direct = bytes.fromhex("f2 0f 10 45 08 f2 0f 5c 47 08")
+            self.assertEqual(direct in image, not observe)
+            self.assertIn(bytes.fromhex("f2 0f 11 47 10"), image)
+
+    def test_row_access_fallback_and_live_result(self):
+        for base, rhs, store in ((19, "[x2]", "[x2, #16]"),
+                                 (29, "[x2], #8", "[x2], #8"),
+                                 (29, "[x2]", "[x2, #16]")):
+            body = ["stp x29, x30, [sp, #-16]!", "sub sp, sp, #64", "mov x29, sp",
+                    "mov x19, x29", "add x2, x29, #32"]
+            body += load(0, bits(6.0)) + ["str x0, [x29]"]
+            body += load(0, bits(2.0)) + ["str x0, [x2]"]
+            body += [f"ldr x0, [x{base}]", f"ldr x1, {rhs}", "fmov d0, x0", "fmov d1, x1",
+                     "fsub d0, d0, d1", "fmov x0, d0", f"str x0, {store}",
+                     "mov x3, x0", "fmov x13, d0", "fmov x14, d1"]
+            offset, end = (48, 32) if rhs == "[x2]" else (40, 48)
+            body += [f"ldr x4, [x29, #{offset}]", f"add x5, x29, #{end}",
+                     "cmp x2, x5", "b.ne vc_trap"]
+            for reg, value in ((3, 4.0), (4, 4.0), (13, 4.0), (14, 2.0)):
+                body += load(27, bits(value)) + [f"cmp x{reg}, x27", "b.ne vc_trap"]
+            body += ["add sp, sp, #64", "ldp x29, x30, [sp], #16"]
+            image = self.execute("\n".join(body))
+            self.assertNotIn(bytes.fromhex("f2 0f 11 47 10"), image)
+
     def test_adjacent_frame_groups_preserve_partial_results(self):
         body = ["stp x29, x30, [sp, #-16]!", "sub sp, sp, #32", "mov x29, sp"]
         values = (2.125, -1.75, .125)
