@@ -2,6 +2,22 @@
 
 The five tasks cover seven comparisons on [Blood’s homepage](https://github.com/anomalyco/blood/blob/c0fea6666a464cf9c1092e75efa5cd1d2ed9a2d3/site/app/ex_bench_gpu.blood). The JSON array filter runs against both jq and jaq. The TSV sum runs against both mawk and gawk. The three searches run against ripgrep. GNU grep with extended regular expressions also runs on the log. Each task includes Vela, Blood and Rust. The source and folder tasks include the earlier Vela executable from [5945b8a](https://github.com/xcrap/vela/commit/5945b8a64c48dc660f57b0902773c869e9e87144) for a same-host comparison.
 
+## Measurements
+
+The [raw report](wall.json) contains 20 serial rounds per task on Linux x86-64. All 25 preflight commands and all 500 timed commands matched their independent answers. The table gives median elapsed milliseconds per invocation.
+
+| Task | Vela | Blood | Rust | Other commands |
+| --- | ---: | ---: | ---: | --- |
+| Source, 2,315 files | 219.846 | 76.696 | 201.835 | ripgrep 106.038, earlier Vela 729.160 |
+| Folder, 10,000 files | 135.429 | 97.067 | 90.507 | ripgrep 127.837, earlier Vela 117.674 |
+| Regex, 500,000 records | 217.345 | 55.797 | 204.393 | ripgrep 115.445, GNU grep 222.150 |
+| JSON filter, 100,000 events | 202.329 | 47.734 | 45.374 | jq 793.201, jaq 937.497 |
+| TSV sum, 500,000 rows | 82.606 | 81.296 | 99.161 | mawk 219.100, gawk 288.421 |
+
+Against the earlier Vela executable, [the updated source search](https://github.com/xcrap/vela/commit/934ac88) took 69.8% less time by median and finished sooner in 19 of 20 rounds. Its median still exceeded Blood, Rust and ripgrep. Folder counting took 15.1% more time by median and finished sooner in 8 of 20 rounds. The folder task uses a separate counting path whose algorithm did not change. These measurements do not identify the cause of the slowdown. Both percentages compare the two medians.
+
+Vela finished ahead of jq, jaq, mawk and gawk by median. It trailed Blood on all five tasks. Its only lower median than Rust was on the TSV sum, where Blood and Vela were close. The Vela regex command also trailed ripgrep and was close to GNU grep.
+
 ## Work and limits
 
 - Source search prints matching lines with their path and line number. The new Vela code counts line breaks in skipped bytes in windows of at most 64 KiB. A partial trailing line carries across windows. The output buffer joins up to 128 lines and sends individual long lines directly. Folder counting skips the rest of each line after a hit. It reads arbitrary bytes. Vela requires NUL-free UTF-8 only for text it emits.
