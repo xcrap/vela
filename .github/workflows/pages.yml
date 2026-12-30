@@ -3,7 +3,30 @@ name: Publish Vela website
 on:
   push:
     branches: [main]
-    paths: ['site/**']
+    paths:
+      - '.github/workflows/pages.yml'
+      - '.gitmodules'
+      - 'site/**'
+      - 'LICENSE'
+      - 'docs/*.md'
+      - 'examples/**'
+      - 'tools/*install*.py'
+      - 'tools/check_docs.py'
+      - 'tools/install.sh'
+      - 'tools/standalone.py'
+      - 'tools/standalone/**'
+      - 'tools/derive.py'
+      - 'tools/fix.py'
+      - 'tools/darwin/**'
+      - 'tools/linux/**'
+      - 'tools/library/**'
+      - 'packages/vela/bootstrap/**'
+      - 'packages/vela/native/*.vel'
+      - 'packages/vela/src/**'
+      - 'packages/vela-json/src/*.vel'
+      - 'packages/vela-http'
+      - 'packages/vela-sqlite'
+      - 'packages/vela-ui'
   workflow_dispatch:
 
 permissions: {}
@@ -22,12 +45,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: site
+          submodules: false
       - name: Check public entry points
         run: |
           for page in site/{,docs/,changelog/,http/,http/docs/,web/,web/docs/}index.html; do
             test -s "$page" || { echo "Missing or empty $page"; exit 1; }
           done
+      - name: Package the pinned standalone compiler and installer
+        run: |
+          git submodule update --init -- packages/vela-http packages/vela-sqlite packages/vela-ui
+          mkdir -p site/download
+          python3 -B tools/standalone.py site/download/vela.tar.gz
+          python3 -B tools/prepare_install.py site
+      - name: Check public links including generated downloads
+        run: python3 -B tools/check_docs.py
+      - name: Verify the generated installer offline before upload
+        run: VELA_INSTALL_SITE="$PWD/site" python3 -B tools/test_install.py
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: site

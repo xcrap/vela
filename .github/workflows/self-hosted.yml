@@ -15,10 +15,14 @@ on:
       - 'tools/standalone.py'
       - 'tools/standalone/**'
       - 'tools/test_standalone.py'
+      - 'tools/install.sh'
+      - 'tools/prepare_install.py'
+      - 'tools/test_install.py'
       - 'tools/derive.py'
       - 'packages/vela/tests/derive.py'
       - 'packages/vela-http'
       - 'packages/vela-sqlite'
+      - 'packages/vela-ui'
       - 'packages/vela/bootstrap/explain/**'
       - 'tools/darwin/**'
       - 'bench/darwin/**'
@@ -98,6 +102,7 @@ jobs:
         run: |
           git submodule update --init -- packages/vela-http packages/vela-sqlite packages/vela-ui
           python3 -B tools/test_standalone.py
+          python3 -B tools/test_install.py
 
   linux:
     strategy:
@@ -127,6 +132,8 @@ jobs:
           ./vela run examples/islands/main.vel
       - name: Fetch pinned libraries for the integration tests
         run: git submodule update --init -- packages/vela-http packages/vela-sqlite packages/vela-ui
+      - name: Test a fresh offline install
+        run: python3 -B tools/test_install.py
       - name: Reproduce the reference stages and check WebAssembly and repairs
         run: VELA_DRIVER=reference ./vela test
       - name: Test incremental checks, models, properties, providers, JSON derivation and cancellation
