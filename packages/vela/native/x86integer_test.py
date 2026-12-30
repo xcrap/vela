@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 import unittest
 
+import x86comparison_test
+
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -154,6 +156,8 @@ def run_arm(path, code, bank):
 
 @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64", "Linux x86-64")
 class InPlace(unittest.TestCase):
+    execute = x86comparison_test.Comparisons.execute
+
     @classmethod
     def setUpClass(cls):
         cls.temp = tempfile.TemporaryDirectory()
@@ -190,6 +194,82 @@ class InPlace(unittest.TestCase):
                         self.assertEqual(result, bank)
                     if reg not in (6, 16) and length is not None:
                         self.assertEqual(len(code) - len(empty), length)
+
+    def test_constant_groups(self):
+        # Inspect the hot instruction as well as running the translated
+        # program. Try a GPR, a high GPR, an XMM home and a bank slot.
+        for reg in (0, 20, 7, 16):
+            image = self.execute(f"""
+    cmp x0, x0
+    movz x{reg}, #0xface, lsl #32
+    movk x{reg}, #0xabcd, lsl #48
+    movk x{reg}, #0x1234
+    movk x{reg}, #0x5678, lsl #16
+    b.ne vc_trap
+    ubfx x1, x{reg}, #32, #16
+    mov x2, #0xface
+    cmp x1, x2
+    b.ne vc_trap
+    lsr x1, x{reg}, #48
+    mov x2, #0xabcd
+    cmp x1, x2
+    b.ne vc_trap
+""")
+            opcode = {0: "48bb", 20: "49bc"}.get(reg, "48b8")
+            self.assertTrue(bytes.fromhex(opcode + "34127856cefacdab") in image)
+
+    def test_constant_entries(self):
+        # Skip the initial MOVN and enter at each subsequent MOVK.
+        for entry in range(4):
+            jump = "" if entry == 0 else f"b .part{entry}"
+            if entry == 2:
+                jump = "adrp x6, .part2\n    add x6, x6, :lo12:.part2\n    br x6"
+            values = [0xa000c0000b00ffff, 0xa000c0000b000000, 0xa00000000b000000, 0xa000000000000000]
+            expected = values[entry]
+            checks = "".join(f"""
+    ubfx x1, x0, #{shift}, #16
+    mov x2, #{(expected >> shift) & 65535}
+    cmp x1, x2
+    b.ne vc_trap
+""" for shift in range(0, 64, 16))
+            self.execute(f"""
+    mov x0, #0
+    {jump}
+    movn x0, #0
+.part1:
+    movk x0, #0xc000, lsl #32
+.part2:
+    movk x0, #0xb00, lsl #16
+.part3:
+    movk x0, #0xa000, lsl #48
+    {checks}""")
+
+    def test_constant_width_and_fallback(self):
+        self.execute("""
+    movn w0, #0
+    movk w0, #0x1234
+    movk w0, #33
+    lsr x1, x0, #32
+    cbnz x1, vc_trap
+    and x2, x0, #65535
+    cmp x2, #33
+    b.ne vc_trap
+    movn x0, #0
+    movk w0, #11, lsl #16
+    movz x1, #44
+    movk x0, #22
+    cmp x1, #44
+    b.ne vc_trap
+    lsr x2, x0, #16
+    cmp x2, #11
+    b.ne vc_trap
+    movz x0, #1
+    add x0, x0, #5
+    movk x0, #9, lsl #16
+    and x0, x0, #65535
+    cmp x0, #6
+    b.ne vc_trap
+""")
 
 
 @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64"

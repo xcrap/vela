@@ -65,6 +65,10 @@ fn moveWide(w: u64, mut out: u8[], at: u64, wide: bool) -> u64 {
     }
     value = n << (16 * half)
     if kind == 0 { value = ~value }
+    return writeConstant(d, value, wide, mut out, at)
+}
+
+fn writeConstant(d: u64, value: u64, wide: bool, mut out: u8[], at: u64) -> u64 {
     reg = x86.assigned(d)
     if d != 31 && reg != 0 && reg < 16 { return immediate(mut out, at, reg, value, wide) }
     pos = immediate(mut out, at, 0, value, wide)
