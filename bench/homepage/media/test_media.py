@@ -3,6 +3,7 @@
 import argparse
 import copy
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -61,6 +62,32 @@ class Rejections(unittest.TestCase):
                     cmd[-1] = str(path)
                     p = subprocess.run(cmd, cwd=WORK, capture_output=True, timeout=30)
                     self.assertGreater(p.returncode, 0, (lane, row, p.stdout, p.stderr))
+
+    def test_each_decimal(self):
+        for case, filename in run.FLOATS.items():
+            p = run.run(WORK, [*run.command(case, "vela"), "--bits"])
+            lines = p.stdout.splitlines()
+            self.assertEqual(len(lines), run.GOLD[case][0] + 3)
+            with (WORK / filename).open("rb") as f:
+                values = (raw for raw in f if raw.strip())
+                for i, (raw, actual) in enumerate(zip(values, lines[:-3], strict=True), 1):
+                    bits, = struct.unpack("<Q", struct.pack("<d", float(raw)))
+                    self.assertEqual(bits, int(actual), (filename, i, raw))
+            summary = " ".join(lines[-3:])
+            self.assertEqual(run.GOLD[case], run.normalize(case, "vela", summary, p.stderr))
+
+    def test_decimal_ranges(self):
+        with tempfile.TemporaryDirectory(dir=WORK) as directory:
+            path = Path(directory) / "values"
+            cmd = ["bin/vfloats", str(path)]
+            # Empty, CRLF and final unterminated lines share the same source.
+            path.write_bytes(b"\r\n-0.0\r\n\n-2.7E+12\n0.1\n9007199254740993")
+            p = run.run(WORK, cmd)
+            self.assertEqual(run.decimal_reference(path), run.normalize("canada", "vela", p.stdout, p.stderr))
+            for invalid in (b"-", b".", b"2e+", b"1e999", b"1\xff", b"0\x00"):
+                path.write_bytes(b"0.125\n" + invalid + b"\n3.14")
+                p = subprocess.run(cmd, cwd=WORK, capture_output=True, timeout=30)
+                self.assertGreater(p.returncode, 0, (invalid, p.stdout, p.stderr))
 
     def test_float_edges(self):
         with tempfile.TemporaryDirectory(dir=WORK) as directory:

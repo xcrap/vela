@@ -20,7 +20,10 @@ import sys
 import time
 from pathlib import Path
 
-import full
+if __package__:
+    from . import full
+else:
+    import full
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
