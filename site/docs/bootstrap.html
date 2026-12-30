@@ -2,9 +2,9 @@
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Building the Vela compiler with Vela — Vela documentation</title>
-<meta name="description" content="Build and verify Vela 0.9.0-dev on Apple Silicon and Linux. Both the default and reference compilers build from Vela source without Rust."><meta name="theme-color" content="#ff581d">
+<meta name="description" content="Build and verify Vela 0.9.0-dev on Apple Silicon and Linux. Rebuild the Vela compiler and compare three generations."><meta name="theme-color" content="#ff581d">
 <link rel="canonical" href="https://xcrap.github.io/vela/docs/bootstrap.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/bootstrap.html">
-<meta property="og:title" content="Building the Vela compiler with Vela — Vela documentation"><meta property="og:description" content="Build and verify Vela 0.9.0-dev on Apple Silicon and Linux. Both the default and reference compilers build from Vela source without Rust.">
+<meta property="og:title" content="Building the Vela compiler with Vela — Vela documentation"><meta property="og:description" content="Build and verify Vela 0.9.0-dev on Apple Silicon and Linux. Rebuild the Vela compiler and compare three generations.">
 <meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/vela-card.png">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/vela-card.png">
 <link rel="icon" href="../assets/flame.svg">
@@ -102,10 +102,10 @@
 </details>
 </nav>
 <main id="content"><p class="eyebrow">Vela / 0.9.0-dev</p><h1>Building the Vela compiler with Vela</h1>
-<p><strong>You can build Vela without installing Rust.</strong> On <code>main</code>, both the default compiler and the reference compiler are written in Vela. The checkout includes a starting compiler, called a seed, so you can build Vela even on a machine that has never run it.</p>
+<p>The default and reference compilers are written in Vela. The checkout includes a starting compiler, called a seed, so you can build Vela on a machine that has never run it.</p>
 <h2 id="rebuild"><a href="#rebuild">Build and run your first program</a></h2>
 <ul>
-<li><strong>Apple Silicon</strong> needs Python 3.9 or later and the Xcode command line tools. The launcher checks the <a href="https://github.com/xcrap/vela/tree/main/packages/vela/bootstrap/seed/darwin-arm64">assembly seed</a> and builds it with Apple’s assembler, linker and SDK.</li>
+<li><strong>Apple Silicon</strong> uses the Xcode Command Line Tools and Python 3.9 or later. A Python script checks the cached tools, rebuilds them from the <a href="https://github.com/xcrap/vela/tree/main/packages/vela/bootstrap/seed/darwin-arm64">assembly seed</a> when needed and invokes Apple’s assembler and linker. Vela compiles and optimizes your code. The resulting executable runs independently.</li>
 <li><strong>Linux ARM64 and x86-64</strong> need standard shell utilities for file management, locking and comparisons. Vela supplies the assembler and linker. Install Python to run the test suite.</li>
 </ul>
 <p>Run this from the repository root. The first run builds the tools in <code>.build/</code> and then compiles the example.</p>
@@ -142,7 +142,7 @@ VELA_STAGE=2 ./vela run examples/islands/main.vel
 VELA_DRIVER=reference ./vela test</code></pre></div>
 <p>The builder compares assembly across all three stages and also checks executable bytes on Linux. <code>VELA_DRIVER=reference</code> selects stage 0 unless you specify a stage. Building all 45 modules verifies that they reproduce correctly. Only the passes invoked by the compiler run on your program.</p>
 <h2 id="legacy"><a href="#legacy">Optional legacy compiler</a></h2>
-<p>Only the historical driver selected explicitly with <code>VELA_DRIVER=legacy</code> requires Rust, a C compiler and system linking tools. It remains available for comparisons with the older optimizer and for features such as its assembly ABI. See the <a href="https://github.com/xcrap/vela/blob/main/docs/bootstrap.md#legacy-compiler">legacy build instructions</a> for those checks.</p>
+<p>For the older optimizer or native ARM64 adapters, follow the <a href="https://github.com/xcrap/vela/blob/main/docs/bootstrap.md#legacy-compiler">legacy build instructions</a> and select <code>VELA_DRIVER=legacy</code>.</p>
 <p>The <a href="measurements.html">runtime measurements</a> and <a href="../benchmarks/">performance dashboard</a> distinguish the speed of generated programs from the time spent compiling them.</p>
 <nav class="turn" aria-label="Adjacent guides"><a href="tooling.html">← Compiler tools</a><a href="roadmap.html">Roadmap →</a></nav></main>
 <aside>

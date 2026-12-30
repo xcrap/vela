@@ -112,7 +112,7 @@ sudo apt-get install build-essential clang cmake ninja-build make pkg-config \
   libffi-dev robin-map-dev libicu-dev libxml2-dev libxslt1-dev \
   libcurl4-openssl-dev libssl-dev libsqlite3-dev libsodium-dev \
   libqrencode-dev libpng-dev zlib1g-dev ca-certificates curl python3 perl</code></pre></div>
-<p>Expect <code>Linux aarch64</code>. The native Web host links against Vela’s legacy ARM64 assembly interface. Install a current Rust compiler for that <a href="https://github.com/xcrap/vela/blob/main/docs/linux.md#legacy-toolchain">legacy driver</a>. The examples below select it only for commands that compile Web applications.</p>
+<p>Expect <code>Linux aarch64</code>. The native Web host links against Vela’s legacy ARM64 assembly interface. Install the <a href="https://github.com/xcrap/vela/blob/main/docs/linux.md#legacy-toolchain">toolchain for native ARM64 adapters</a> before building the framework. The examples below select it only for commands that compile Web applications.</p>
 <p>Install <code>libpq-dev</code> and <code>libmariadb-dev</code> before the first application build for <a href="database.html">PostgreSQL, MariaDB and MySQL</a>. SQLite is sufficient for the starter.</p>
 <h2 id="install-the-native-libraries" tabindex="-1"><a href="#install-the-native-libraries">Install the native libraries</a></h2>
 <p>Run the <a href="https://github.com/xcrap/vela-web/blob/main/linux/runtime.sh">installer</a> as your build user. It needs a new, absolute prefix with no spaces. The default is <code>$HOME/.local/vela-web</code>.</p>

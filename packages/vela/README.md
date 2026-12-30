@@ -1,6 +1,6 @@
 # Compiler and runtime
 
-Run all commands from the workspace root. The [launcher](../../vela) builds the standalone [compiler](bootstrap/core/compiler.vel) and [package loader](bootstrap/core/bundle.vel) in Vela. Linux ARM64 and x86-64 use a native Vela assembler and linker. Apple Silicon uses the [Darwin bootstrap](../../tools/darwin/bootstrap.py), the system assembler and linker, and Python. These paths do not invoke Rust. See [driver selection](../../docs/linux.md#on-a-linux-host) and [bootstrap](../../docs/bootstrap.md).
+Run all commands from the workspace root. The [launcher](../../vela) builds the standalone [compiler](bootstrap/core/compiler.vel) and [package loader](bootstrap/core/bundle.vel) in Vela. Linux ARM64 and x86-64 use a native Vela assembler and linker. Apple Silicon uses the [Darwin bootstrap](../../tools/darwin/bootstrap.py), the system assembler and linker, and Python. See [driver selection](../../docs/linux.md#on-a-linux-host) and [bootstrap](../../docs/bootstrap.md).
 
 ## Reference compiler
 
@@ -8,7 +8,7 @@ Run all commands from the workspace root. The [launcher](../../vela) builds the 
 
 ## Legacy compiler
 
-The legacy path builds [the Rust driver](src/main.rs) and the target scanner. Apple Silicon uses Apple Clang to assemble and link the program. The [Linux reference launcher](../../tools/linux/driver.sh) uses GCC on ARM64 and x86-64. Select it with `VELA_DRIVER=legacy`.
+The [legacy toolchain](../../docs/bootstrap.md#legacy-compiler) builds [the driver](src/main.rs) and the target scanner. Apple Silicon uses Apple Clang to assemble and link the program. The [Linux reference launcher](../../tools/linux/driver.sh) uses GCC on ARM64 and x86-64. Select it with `VELA_DRIVER=legacy`.
 
 ```sh
 ./vela check examples/islands/main.vel --json
@@ -26,9 +26,9 @@ For a standalone [WebAssembly library](../../docs/wasm.md), the [Wasm backend](s
 
 ## Bootstrap compiler
 
-On Linux, `./vela bootstrap-core` rebuilds the native Vela compiler, package loader and linker from a pinned seed. Run `./vela test --self-hosted` to test them with the reference driver disabled. For the ARM64 reference path, `./vela bootstrap-link` prepares the [Vela assembler and linker](native/main.vel). The [standalone front end](bootstrap/native/main.vel) and [self-compiling subset](bootstrap/core/compiler.vel) can run without the regular Rust host once prepared. See the [rebuild and test commands](../../docs/bootstrap.md#rebuild-the-small-compiler) for their current limits.
+On Linux, `./vela bootstrap-core` rebuilds the native Vela compiler, package loader and linker from a pinned seed. Run `./vela test --self-hosted` to test them with the reference driver disabled. For the ARM64 reference path, `./vela bootstrap-link` prepares the [Vela assembler and linker](native/main.vel). The [standalone front end](bootstrap/native/main.vel) and [self-compiling subset](bootstrap/core/compiler.vel) run independently once prepared. See the [rebuild and test commands](../../docs/bootstrap.md#rebuild-the-small-compiler) for their current limits.
 
-Run `VELA_DRIVER=reference ./vela bootstrap` to build and verify the [45 compiler modules written in Vela](bootstrap/). Use `VELA_STAGE=2 ./vela check examples/islands/main.vel --json` to select the compiler whose Vela modules were rebuilt by stage 1. Both stages link the same Rust host. After the initial bootstrap, `VELA_DRIVER=reference ./vela rebuild` can reuse the checked host and stage 2 to build `.build/vela-rebuilt` without invoking `rustc`. The [bootstrap guide](../../docs/bootstrap.md) maps each module and explains how to compare syntax trees, diagnostics, integer results and assembly with the seed.
+Run `VELA_DRIVER=reference ./vela bootstrap` to build and verify the [45 compiler modules written in Vela](bootstrap/). Use `VELA_STAGE=2 ./vela check examples/islands/main.vel --json` to select the compiler whose Vela modules were rebuilt by stage 1. Each generation builds the next one using the [Vela reference host](bootstrap/reference/host.vel). The [bootstrap guide](../../docs/bootstrap.md) maps each module and explains how to compare syntax trees, diagnostics, integer results and assembly with the seed.
 
 ## Async handlers
 

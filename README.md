@@ -2,51 +2,42 @@
 
 **Vela 0.9.0-dev** is a systems programming language for Apple Silicon and experimental [GNU/Linux ARM64 and x86-64](docs/linux.md) targets. It infers local types and checks ownership, bounds and fallible calls.
 
-[Language guide](#language-guide) · [Examples](examples/) · [Packages](packages/) · [Benchmarks](bench/README.md#native-linux-x86-64) · [Roadmap](docs/roadmap.md) · [Bootstrap](docs/bootstrap.md) · [Count Vela source](tools/source_stats/guide.md)
+<a id="run-a-project"></a>
 
-The current build includes [compile-time dependency injection](#compile-time-dependency-injection), [typed background jobs](docs/typed-jobs.md) and an [experimental WebAssembly library target](docs/wasm.md).
+## Install Vela and run your first program
 
-## Run a project
+- **macOS on Apple Silicon** — Install the Xcode Command Line Tools with `xcode-select --install` if needed. Run `python3 --version` to check for Python 3.9 or later.
+- **Linux on ARM64 or x86-64** — Use a POSIX shell, GNU coreutils, `grep` and `flock`.
 
-The default compiler builds itself from Vela source without Rust. On Apple Silicon, install the Xcode command line tools and Python 3.9 or later. On Linux ARM64 and x86-64, use the [standard shell tools](docs/linux.md#self-hosted-tools). The first command builds the compiler into `.build/`. A basic program needs no package registry.
+Use Git to download Vela and its packages. Run the example from the `vela` directory.
 
 ```sh
 git clone --recurse-submodules https://github.com/xcrap/vela.git
 cd vela
-./vela run examples/islands/main.vel
-./vela brief examples/islands/main.vel
-./vela check examples/islands/main.vel --json
-./vela map examples/islands/main.vel
-./vela asm examples/islands/main.vel -o .build/islands.s
-./vela build examples/islands/main.vel -o .build/islands
-.build/islands
+./vela run examples/hello.vel
 ```
 
-The standalone checker reports the first error with a source position. The symbol map lists declarations and references. Use `VELA_DRIVER=reference` to enable additional diagnostics. The launcher never starts the Rust driver implicitly.
+The first run builds the compiler in `.build/`, then prints `Hello, Vela!`. Here’s the whole [program](examples/hello.vel).
 
-To make a [standalone source archive](tools/standalone/README.md), run `python3 -B tools/standalone.py vela.tar.gz` in a recursive checkout. The archive uses committed sources and pinned package revisions. The default archive includes both Vela compilers, the WebAssembly writer and starting snapshots. It contains no C or Rust sources. The default archive supports trusted native objects and SQLite on Linux x86-64. Add `--with-native` for the C example and ABI header.
+```vela
+fn main() {
+    print("Hello, Vela!")
+}
+```
 
-### Which compiler runs?
-
-| Task | Toolchain |
-| --- | --- |
-| Ordinary `build`, `run`, `check`, `asm`, `brief` and `map` | [Standalone Vela](docs/bootstrap.md#rebuild-the-small-compiler) on Apple Silicon and Linux ARM64 and x86-64. |
-| Check SQLite calls or native declarations | Vela validates the arguments and borrowing rules without loading a library. |
-| Link SQLite or a trusted `--native` manifest on Linux x86-64 | Vela with a [native bridge](docs/native.md). Requires Python and GNU binutils. SQLite links the system library. Only explicit C source inputs require a C compiler. |
-| Build scalar [WebAssembly libraries](docs/wasm.md) | The Vela backend emits the binary directly. |
-| Check several errors or preview entry-file edits | `VELA_DRIVER=reference ./vela check FILE --json` or `./vela fix FILE`. The latter uses Python for file operations and diffs. |
-| Build a [freestanding ARM64 program](docs/freestanding.md) from Linux | Add `--target aarch64-linux-freestanding -o EXE` to `build`. Both Linux hosts use Vela’s assembler and linker. |
-| Inspect [loop optimizations](docs/explain.md) | `./vela explain FILE --json` compares actual optimizer output before and after a checked rewrite. |
-| Use ARM64 native links, the original optimizing backend or its assembly ABI | Select `VELA_DRIVER=legacy` explicitly. The retained Rust driver and its native runtime require separate tools. |
-
-Run `./vela bootstrap-core` to reproduce the standalone tools and `./vela test --self-hosted` to exercise them. The [Linux tools](docs/linux.md) produce ordinary static executables with Vela's own assembler and linker. Apple Silicon uses the system assembler, linker, SDK and libSystem.
-
-The [reference bootstrap](docs/bootstrap.md#choose-a-compiler) now compiles a Vela host with all 45 reference modules. It uses the standalone code generator. Each generation builds the next one. Linux compares both assembly and executable bytes. macOS compares assembly before SDK linking. Neither compiler requires a C or Rust compiler to rebuild.
+Build a native executable once and run it directly.
 
 ```sh
-VELA_DRIVER=reference ./vela bootstrap
-VELA_STAGE=2 ./vela run examples/islands/main.vel
-VELA_DRIVER=reference ./vela test
+./vela build examples/hello.vel -o hello
+./hello
+```
+
+[Language guide](#language-guide) · [Examples](examples/) · [Packages](packages/) · [Benchmarks](bench/README.md#native-linux-x86-64) · [Roadmap](docs/roadmap.md) · [Bootstrap](docs/bootstrap.md) · [Count Vela source](tools/source_stats/guide.md)
+
+## Try a project with modules
+
+```sh
+./vela run examples/islands/main.vel
 ```
 
 [main.vel](examples/islands/main.vel) imports [places.vel](examples/islands/places.vel) from the same directory.
@@ -69,9 +60,11 @@ Pico rises to 2351 m
 Distinct bytes: 14
 ```
 
-The executable runs independently of the compiler. Use `./vela --help` for the full command list. The optional [VS Code extension](editors/vscode/README.md) adds highlighting, indentation and snippets.
+Use `./vela --help` for the full command list. The optional [VS Code extension](editors/vscode/README.md) adds highlighting, indentation and snippets.
 
 ## Explore Vela
+
+Try [compile-time dependency injection](#compile-time-dependency-injection), [typed background jobs](docs/typed-jobs.md) or the [experimental WebAssembly library target](docs/wasm.md).
 
 The standalone compiler [reuses successful checks and selects changed project tests](docs/incremental.md). Use `./vela test --changed tests` for source-only tests. Use `--all` when tests depend on external inputs. The [JSON generator](docs/derive.md) creates typed readers and writers from a record declaration. The [text builder](docs/builder.md) appends text and numbers to reusable byte storage.
 
@@ -103,14 +96,14 @@ The standalone compiler [reuses successful checks and selects changed project te
 
 The [compiler](packages/vela/), [HTTP](https://github.com/xcrap/vela-http), [Web](https://github.com/xcrap/vela-web), [JSON](packages/vela-json/), [SQLite](https://github.com/xcrap/vela-sqlite) and [UI](https://github.com/xcrap/vela-ui) packages share a workspace. Each has its own source and tests. The [applications](apps/README.md) include [Vela Tokens](https://github.com/xcrap/vela-tokens/blob/main/README.md), a local usage and cost dashboard, and a [benchmark viewer](https://github.com/xcrap/vela-dashboard).
 
-On Apple Silicon with the legacy toolchain, scaffold a Web project with routes, templates, SQLite and a supervised native HTTP server.
+On Apple Silicon with the [native adapter toolchain](docs/bootstrap.md#legacy-compiler), scaffold a Web project with routes, templates, SQLite and a supervised native HTTP server.
 
 ```sh
 VELA_DRIVER=legacy ./vela web new .build/notes
 VELA_DRIVER=legacy ./vela web test .build/notes
 ```
 
-For the smaller notebook on either platform, use `./vela web --portable new .build/notebook`. For the concurrent notebook, use `./vela web new .build/concurrent --concurrent` and `./vela web test .build/concurrent --workers 4`. The full Web starter runs on Apple Silicon and [Linux ARM64 with GNUstep](https://github.com/xcrap/vela-web/blob/main/LINUX.md). The [server benchmark](https://github.com/xcrap/vela-web/tree/main/bench) compares its one- and four-worker configurations against Blood and Rust using the same HTTP transport.
+For the smaller notebook on either platform, use `./vela web --portable new .build/notebook`. For the concurrent notebook, use `./vela web new .build/concurrent --concurrent` and `./vela web test .build/concurrent --workers 4`. The full Web starter runs on Apple Silicon and [Linux ARM64 with GNUstep](https://github.com/xcrap/vela-web/blob/main/LINUX.md). The [server benchmark](https://github.com/xcrap/vela-web/tree/main/bench) compares one and four workers using the same HTTP transport.
 
 ## Language guide
 
@@ -289,7 +282,7 @@ fn main() {
 ./vela agent --root "$PWD"
 ```
 
-[The primer](docs/primer.md) is one page on writing Vela for a model that knows Rust, Go or Python. Add it to a project's instructions with `./vela primer >> AGENTS.md`. A brief is the smallest context for editing one file: its declarations, their callers and the signatures available from its imports.
+[The primer](docs/primer.md) summarizes Vela’s syntax and ownership rules in one page. Add it to a project's instructions with `./vela primer >> AGENTS.md`. A brief shows a file’s declarations, their callers and the signatures available from its imports.
 
 Use `VELA_DRIVER=reference ./vela check FILE --json` to report multiple independent errors in one run. Some include one exact edit, which `./vela fix FILE` prints as a diff and `./vela fix FILE --write` applies. See [errors and fixes](tools/README.md#errors-and-fixes).
 
@@ -308,21 +301,15 @@ See the [client configuration and examples](tools/README.md) and [project intent
 
 ## Verification
 
-For Linux x86-64 use the [three-language checks and comparisons](bench/README.md#native-linux-x86-64). On macOS, both Vela profiles use Python 3 and the Apple command line tools. The historical compatibility suite uses Rust when selected with `VELA_DRIVER=legacy`. HTTP interoperability tests use OpenSSL and curl with HTTP/2 and HTTP/3 support. Install llhttp to exercise the portable native Web server. The [benchmark guide](bench/README.md) lists the additional Blood, Rust, C and PHP requirements.
+Run `./vela test` for the default compiler or `VELA_DRIVER=reference ./vela test` for the reference compiler. See the [benchmark guide](bench/README.md) for the comparison tools and [Linux x86-64 checks](bench/README.md#native-linux-x86-64).
 
-```sh
-./vela test
-VELA_DRIVER=reference ./vela test
-VELA_DRIVER=legacy python3 packages/vela-web/framework_tests.py
-./vela verify --json .build/candidate.json
-VELA_DRIVER=legacy python3 bench/suite.py .build/snapshot --repeat-full --repeat-web --repeat-apps
-```
-
-The [latest Linux measurements](bench/results/v0.9-linux-services/README.md) include all nine suites. The programs passed the output checks. Vela beat both Rust and Blood on 4 of 27 strict CPU workloads. On the separate 41-workload elapsed comparison, Vela had the lowest median on three. See the [benchmark archive](bench/README.md) for previous runs.
+The [latest Linux measurements](bench/results/v0.9-linux-services/README.md) include all nine suites. The programs passed the output checks. Vela won 4 of 27 strict CPU comparisons against both other compilers. On the separate 41-workload elapsed comparison, Vela had the lowest median on three. See the [benchmark archive](bench/README.md) for previous runs.
 
 ## Implementation and limits
 
-The [legacy compiler](packages/vela/src/main.rs) uses Rust, an [assembly scanner](packages/vela/src/scan.s) and backends for [ARM64](packages/vela/src/arm.rs) and [Linux x86-64](packages/vela/src/x86.rs). The legacy runtime combines [assembly](packages/vela/src/runtime.s) and [C](packages/vela/src/core.c). Collection element types are fixed. Scoped closures cannot escape their call. The event loop is cooperative, so a blocking callback delays other work. Foreign callers must supply valid pointers and lengths.
+The [default compiler](packages/vela/bootstrap/core/compiler.vel) and [reference driver](packages/vela/bootstrap/reference/host.vel) share Vela’s parser, type checker, optimizer and code generator. See the [bootstrap guide](docs/bootstrap.md) for rebuild instructions. To create a [standalone source archive](tools/standalone/README.md) from the current commit and pinned packages, run `python3 -B tools/standalone.py vela.tar.gz` in a recursive checkout.
+
+Collection element types are fixed. Scoped closures cannot escape their call. The event loop is cooperative, so a blocking callback delays other work. Foreign callers must supply valid pointers and lengths.
 
 Contributors can find the code map and verification rules in [AGENTS.md](AGENTS.md) and checkout maintenance in the [workspace guide](docs/workspace.md).
 

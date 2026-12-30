@@ -131,7 +131,7 @@
 </tbody></table></div>
 <h2 id="install-and-run" tabindex="-1"><a href="#install-and-run">Install and run</a></h2>
 <p>Start with the <a href="../#installation">full Vela checkout</a>. The Web CLI lives in <code>packages/vela-web</code> and uses Python 3.9 or later. This walkthrough runs the full framework with SQLite.</p>
-<p>The framework links native ARM64 adapters using Vela’s legacy assembly interface. Those builds still need a current Rust compiler for the legacy driver. The <a href="../http/">HTTP client and server examples</a> run with the default Vela compiler alone.</p>
+<p>Before building the full framework, install the <a href="https://github.com/xcrap/vela/blob/main/docs/bootstrap.md#legacy-compiler">toolchain for native ARM64 adapters</a>. For a first server using only the default compiler, try the <a href="../http/">HTTP examples</a>.</p>
 <p>On Apple Silicon, use the Xcode Command Line Tools and system SQLite. On GNU/Linux ARM64, complete the <a href="linux.html">native installation</a> through the GNUstep setup. Run the commands from the Vela directory with an unused project name. The <code>VELA_DRIVER=legacy</code> prefix selects the adapter toolchain for that command only.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web --framework new notes
 VELA_DRIVER=legacy ./vela web test notes

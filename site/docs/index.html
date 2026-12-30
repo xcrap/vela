@@ -2,9 +2,9 @@
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vela docs — Language, HTTP and Web</title>
-<meta name="description" content="Learn Vela on ARM64, make HTTP requests and build web applications with examples, commands and API guides."><meta name="theme-color" content="#ff581d">
+<meta name="description" content="Install Vela on Apple Silicon or Linux, run your first program and build a native executable."><meta name="theme-color" content="#ff581d">
 <link rel="canonical" href="https://xcrap.github.io/vela/docs/"><meta property="og:url" content="https://xcrap.github.io/vela/docs/">
-<meta property="og:title" content="Vela docs — Language, HTTP and Web"><meta property="og:description" content="Learn Vela on ARM64, make HTTP requests and build web applications with examples, commands and API guides.">
+<meta property="og:title" content="Vela docs — Language, HTTP and Web"><meta property="og:description" content="Install Vela on Apple Silicon or Linux, run your first program and build a native executable.">
 <meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/vela-card.png">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/vela-card.png">
 <link rel="icon" href="../assets/flame.svg">
@@ -104,20 +104,18 @@
 <main id="content"><p class="eyebrow">Vela / 0.9.0-dev</p><h1>Vela docs</h1>
 <p>Run your first program, <a href="http/">send an HTTP request</a> or <a href="web/">build a web app</a>.</p>
 <h2 id="installation"><a href="#installation">Installation</a></h2>
-<p>Vela includes a starting compiler and builds itself the first time you run it. You don’t need Rust or a separate Vela installation.</p>
 <ul>
-<li><strong>macOS on Apple Silicon</strong> requires Python 3.9 or later and the Xcode Command Line Tools. Run <code>xcode-select --install</code> if the tools are missing.</li>
-<li><strong><a href="linux.html">Linux on ARM64 or x86-64</a></strong> uses a shell, GNU coreutils, <code>grep</code> and <code>flock</code>.</li>
+<li><strong>macOS on Apple Silicon</strong> — Install the Xcode Command Line Tools with <code>xcode-select --install</code> if needed. Run <code>python3 --version</code> to check for Python 3.9 or later.</li>
+<li><strong><a href="linux.html">Linux on ARM64 or x86-64</a></strong> — Use a POSIX shell, GNU coreutils, <code>grep</code> and <code>flock</code>.</li>
 </ul>
-<p>Use Git to get Vela and run the included example.</p>
+<p>Use Git to download Vela and its packages. Run the example from the <code>vela</code> directory.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>git clone --recurse-submodules https://github.com/xcrap/vela.git
 cd vela
 ./vela run examples/hello.vel</code></pre></div>
-<p>The terminal prints <code>Hello, Vela!</code>. Open <a href="https://github.com/xcrap/vela/blob/main/examples/hello.vel">hello.vel</a> to see the entire program.</p>
+<p>The first run builds the compiler in <code>.build/</code>, then prints <code>Hello, Vela!</code>. Open <a href="https://github.com/xcrap/vela/blob/main/examples/hello.vel">hello.vel</a> to see the entire program.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">fn</span> main() {
     <span class="call">print</span>(<span class="string">&quot;Hello, Vela!&quot;</span>)
 }</code></pre></div>
-<p>To try a feature from 0.9, <a href="providers.html">choose a clock at compile time</a> and run the same retry code with a fixed time in tests.</p>
 <h2 id="build-an-executable"><a href="#build-an-executable">Build an executable</a></h2>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela build examples/hello.vel -o hello
 ./hello</code></pre></div>
@@ -129,7 +127,7 @@ cd vela
 
 <h2 id="ecosystem"><a href="#ecosystem">Ecosystem</a></h2>
 <p>Use <a href="http/client.html">Vela HTTP</a> to call an API or <a href="http/server.html">serve a request</a> directly. For an application with <a href="web/http.html">routes and views</a>, <a href="web/database.html">database models</a> and <a href="web/auth.html">accounts</a>, start with <a href="web/">Vela Web</a>.</p>
-<p>See <a href="measurements.html#linux-09">current benchmark results</a> for Vela, Blood and Rust.</p>
+<p>Try <a href="providers.html">compile-time dependency injection</a> to run the same code with a real clock or a fixed time in tests.</p>
 <nav class="turn" aria-label="Adjacent guides"><a href="language.html">Language guide →</a></nav></main>
 <aside><p>On this page</p><a href="#installation">Installation</a>
 <a href="#build-an-executable">Build an executable</a>

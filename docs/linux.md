@@ -16,7 +16,7 @@ The [launcher](../tools/linux/selfhost.sh) selects the [standalone Vela toolchai
 | A hosted ARM64 executable | Use `./vela build FILE.vel --target aarch64-linux-gnu -o OUT` without a sysroot or native link. On x86-64 the self-hosted ARM64 tools require `qemu-aarch64`. |
 | Self-hosted commands only | Set `VELA_DRIVER=self-hosted` to reject commands that require the reference driver. |
 | Reference stages | Use `VELA_DRIVER=reference` or `VELA_STAGE=1` or `2`. |
-| Historical Rust driver | Set `VELA_DRIVER=legacy` explicitly. |
+| [Legacy driver](#legacy-toolchain) | Set `VELA_DRIVER=legacy` explicitly. |
 
 The self-hosted compiler has its own type and ownership checks. Unsupported operations fail without an automatic retry. For a local `import NAME` the loader looks beside the entry file for `NAME.vel`. Only a missing sibling allows a search for `packages/NAME/NAME.vel` under that same root. Packages can import other packages or siblings. The standalone loader rejects links in these dependency paths, nonregular files, invalid text, duplicate imports and cycles.
 
@@ -24,7 +24,7 @@ Both Linux hosts can [cross-build a freestanding ARM64 executable](freestanding.
 
 ### Self-hosted tools
 
-A fresh checkout contains a pinned compiler and linker seed for each host. You need shell utilities including `flock`, `sha256sum` and GNU coreutils. Ordinary static builds and rebuilding the tools require no emulator, C or Rust toolchain, system assembler, external linker or Linux SDK. On Linux x86-64, install `qemu-aarch64` (Debian package `qemu-user`) only to run ARM64 tools and applications. Set `VELA_REFERENCE_ARM64=1` to select the ARM64 path on an x86-64 host, including for `bootstrap-core` and `test --self-hosted`.
+A fresh checkout contains a pinned compiler and linker seed for each host. Use a POSIX shell, GNU coreutils (including `sha256sum`), `grep` and `flock`. Vela supplies the assembler and linker for native builds. On Linux x86-64, install `qemu-aarch64` (Debian package `qemu-user`) only to run ARM64 tools and applications. Set `VELA_REFERENCE_ARM64=1` to select the ARM64 path on an x86-64 host, including for `bootstrap-core` and `test --self-hosted`.
 
 For trusted native links on x86-64, also provide Python 3.9 or newer and GNU binutils. The [SQLite adapter](../packages/vela-sqlite/src/linux-x86_64.s) uses the system SQLite runtime (Debian `libsqlite3-0`) and glibc. No SQLite headers or C compiler are needed. A manifest with explicit `.c` input requires `cc`. Use `--no-foreign` to refuse both kinds of links.
 
@@ -46,11 +46,11 @@ Use `./vela bootstrap-link` to rebuild the Linux ARM64 linker with Vela. The boo
 
 ### Reference compiler
 
-`VELA_DRIVER=reference ./vela bootstrap` builds the [Vela reference host](bootstrap.md#choose-a-compiler) from the standalone tools and compares three generations. `VELA_DRIVER=reference ./vela test` checks it in a fresh directory without any C or Rust sources or compiler tools on the build path. The Python test harness also exercises diagnostic recovery and WebAssembly. Node.js enables engine assertions.
+`VELA_DRIVER=reference ./vela bootstrap` builds the [Vela reference host](bootstrap.md#choose-a-compiler) from the standalone tools and compares three generations. `VELA_DRIVER=reference ./vela test` checks it in a fresh directory using only the Vela tools for compilation and linking. The Python test harness also exercises diagnostic recovery and WebAssembly. Node.js enables engine assertions.
 
 ### Legacy toolchain
 
-The following instructions concern the historical toolchain. Set `VELA_DRIVER=legacy` for these operations. The default launcher never starts Rust in response to an unsupported command.
+The following instructions concern the historical toolchain. Set `VELA_DRIVER=legacy` for these operations. The default launcher reports unsupported commands directly.
 
 Start with a current Rust compiler, GCC (`cc`), glibc development headers and GNU binutils. The [Linux launcher](../tools/linux/driver.sh) builds the assembler scanner and Rust driver in `.build/vela-linux` on first use. The legacy compiler links Vela’s C runtime on x86-64. On ARM64 it selects a runtime from the operations in the program. Use Python 3.9 or later for Web, testing, [legacy compiler bootstrap](bootstrap.md#choose-a-compiler) and agent tools. The networking runtime uses system sockets directly.
 
@@ -114,7 +114,7 @@ For Debian 13 install the dependencies for the features you use.
 | Concurrent Web starter | The same SQLite and llhttp development packages as the native Web listener |
 | TLS integration tests | A configured CA bundle such as `ca-certificates`, `openssl` and a `curl` CLI with HTTP/2 support, plus HTTP/3 support to exercise QUIC |
 
-The HTTP package implements its protocols in Vela, including TLS, HTTP/2 and HTTP/3 over QUIC. The compiler supplies the ARM64 system calls. Building an HTTP program requires no Cargo downloads or transport archive. The integration tests use OpenSSL and curl as independent tools.
+The HTTP package implements its protocols in Vela, including TLS, HTTP/2 and HTTP/3 over QUIC. The compiler supplies the ARM64 system calls. The integration tests use OpenSSL and curl as independent tools.
 
 ```sh
 ./vela check examples/islands/main.vel --json
@@ -142,9 +142,9 @@ For ARM64, the reference driver selects the standalone runtime from the operatio
 )
 ```
 
-Put `--no-foreign` immediately after the source for `build` or `run`. On the reference path it refuses a stale compiler, `--sysroot`, `--native` and services requiring the C runtime. It does not certify the provenance of the compiler executable. The legacy compiler is still built from Rust. For WebAssembly, Darwin or trusted foreign adapters use the corresponding ordinary build command.
+Put `--no-foreign` immediately after the source for `build` or `run`. On the reference path it refuses a stale compiler, `--sysroot`, `--native` and services requiring the C runtime. It does not certify the provenance of the compiler executable. For WebAssembly, Darwin or trusted foreign adapters use the corresponding ordinary build command.
 
-`VELA_DRIVER=legacy ./vela bootstrap-link` uses the prepared Rust compiler host and the default GNU assembler and linker once, then checks two byte-identical rebuilds using the Vela linker. Set `VELA_LINKER` to an absolute path to a trusted existing copy to skip the initial GNU link. The Vela tool accepts the compiler's assembly dialect and produces a Linux ARM64 static PIE directly. It resolves all symbol references, keeps separate read-only, executable and writable segments and emits no dynamic section. It retains all supplied runtime sections. It does not accept object libraries or native manifests. The driver reports unsupported instructions and symbols instead of falling back. On x86-64, building with this tool also needs QEMU. Once installed, the legacy launcher automatically selects this tool for managed ARM64 builds and runs. Set `VELA_LINKER=system` to request GNU binutils. The detached driver uses system tools unless you supply the absolute path explicitly. Run `./vela bootstrap-link` again after editing the assembler sources.
+`VELA_DRIVER=legacy ./vela bootstrap-link` uses the prepared legacy compiler host and the default GNU assembler and linker once, then checks two byte-identical rebuilds using the Vela linker. Set `VELA_LINKER` to an absolute path to a trusted existing copy to skip the initial GNU link. The Vela tool accepts the compiler's assembly dialect and produces a Linux ARM64 static PIE directly. It resolves all symbol references, keeps separate read-only, executable and writable segments and emits no dynamic section. It retains all supplied runtime sections. It does not accept object libraries or native manifests. The driver reports unsupported instructions and symbols instead of falling back. On x86-64, building with this tool also needs QEMU. Once installed, the legacy launcher automatically selects this tool for managed ARM64 builds and runs. Set `VELA_LINKER=system` to request GNU binutils. The detached driver uses system tools unless you supply the absolute path explicitly. Run `./vela bootstrap-link` again after editing the assembler sources.
 
 The [self-hosted compiler](bootstrap.md#rebuild-the-small-compiler) builds the ARM64 linker or its x86-64 counterpart from Vela sources. Run `./vela bootstrap-core` to repeat the native bootstrap. The build compares three successive generations of assembly and executable bytes for the compiler, optimizer, manifest reader, loader and linker.
 
@@ -172,7 +172,7 @@ VELA_DRIVER=self-hosted python3 -B packages/vela-http/tests/h3_endurance.py -v
 
 By default the test sends 256 POSTs, up to 64 per connection. It holds four uploads open until all four response headers arrive, then sends bodies and trailers in reverse stream order. It checks each reply, idle descriptor and worker counts, and request and error metrics on a fresh connection. Set `VELA_HTTP3_ENDURANCE` to change the POST count (minimum 8).
 
-The legacy path rebuilds its Rust seed when any embedded source changes. The seed includes a Rust host, and the [later bootstrap stages](bootstrap.md) still share that host. Copying an existing driver bypasses those freshness checks. Use the launcher for development. The self-hosted runtime handles timers, scheduled sockets, job providers and reusable pools with isolated worker processes. Explicit native links and SQLite can require the general C runtime. Check the resulting binary again after adding dependencies.
+The [legacy compiler](bootstrap.md#legacy-compiler) rebuilds its seed when any embedded source changes. The legacy stages share the same host. Copying an existing driver bypasses those freshness checks. Use the launcher for development. The self-hosted runtime handles timers, scheduled sockets, job providers and reusable pools with isolated worker processes. Explicit native links and SQLite can require the general C runtime. Check the resulting binary again after adding dependencies.
 
 ## Static HTTP executables
 
