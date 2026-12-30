@@ -1,6 +1,12 @@
 #!/bin/sh
 # Pair a Mac checkout with a Codex Cloud computer using its public host key.
 set -eu
+archive=
+if [ "${1-}" = --send-zip ]; then
+    test "$#" = 2 && test -f "$2" || { echo 'Usage: ./tools/mac-cloud.sh --send-zip FILE.zip' >&2; exit 1; }
+    case "$2" in /*) archive=$2 ;; *) archive=$PWD/$2 ;; esac
+    set -- --send-zip
+fi
 cd "$(dirname "$0")/.."
 stop() { echo "$*" >&2; exit 1; }
 test "$(uname -sm)" = 'Darwin arm64' || stop 'Use a native Apple Silicon terminal.'
@@ -11,7 +17,8 @@ usage='First run: ./tools/mac-cloud.sh ENVIRONMENT_ID ED25519_PUBLIC_KEY_BASE64'
 case $# in
     2) target=$1; key=$2 ;;
     0|1)
-        case "${1-}" in ''|--resend|--watch) ;; *) stop "$usage" ;; esac
+        case "${1-}" in ''|--resend|--watch|--send-zip) ;; *) stop "$usage" ;; esac
+        if [ "${1-}" = --send-zip ] && [ -z "$archive" ]; then stop 'Provide a ZIP to send.'; fi
         test -f "$pair" || stop "$usage"
         read -r target key < "$pair" || stop "$usage" ;;
     *) stop "$usage" ;;
@@ -70,7 +77,9 @@ else
     fi
     echo 'Using the Codex desktop SSH profile vela-cloud.'
 fi
-if [ "${1-}" = --watch ]; then
+if [ -n "$archive" ]; then
+    python3 -B bench/mac_queue.py --send-zip "$archive" "$target" "$tmp/config"
+elif [ "${1-}" = --watch ]; then
     ./tools/verify-mac.sh --cloud "$target" --ssh-config "$tmp/config" --watch
 else
     caffeinate -i ./tools/verify-mac.sh --cloud "$target" --ssh-config "$tmp/config" "$@"

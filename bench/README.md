@@ -74,6 +74,8 @@ For a Codex Cloud checkout at `/workspace/vela` with SSH enabled and the `agent`
 
 The launcher saves this pair locally in the ignored `.build/mac-cloud.target` and starts verification. On later runs, `./tools/mac-cloud.sh` updates a clean checkout and runs verification. Use `./tools/mac-cloud.sh --resend` to retry the latest saved summary without updating or measuring. The launcher checks the pinned host key using a temporary SSH config and leaves your SSH settings alone.
 
+To send one reviewed ZIP of up to 64 MiB from a paired Mac, run `./tools/mac-cloud.sh --send-zip ~/Desktop/RESULTS.zip`. Only the specified archive is transferred. The command prints its size, waits up to 60 seconds and reports the verified path in the private Cloud checkout under `.build/mac-inbox/`. The receiver verifies SHA-256 before saving the file and leaves it compressed. This option skips repository updates and verification runs.
+
 If the Mac CLI reports `unexpected argument '--environment-id'`, let the current run finish. The launcher checks the installed CLI and the Codex app bundle for the required option. For older clients, open the Cloud environment details in the Codex desktop app, choose **Set up SSH** and create the profile `vela-cloud` using the command supplied by the app. The launcher can use that profile with the same pinned host key. After the run, update with `./tools/update-main.sh` and use `./tools/mac-cloud.sh --resend` to deliver the saved result.
 
 Alternatively, to deliver results to a private Cloud checkout at `/workspace/vela`, first set up a trusted Codex SSH profile on the Mac. Replace `vela-cloud` with that profile name. The profile must work without interactive prompts.

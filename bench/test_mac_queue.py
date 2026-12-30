@@ -5,6 +5,7 @@ import subprocess
 import shutil
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import Mock, patch
 
 import mac_queue as queue
@@ -47,6 +48,38 @@ class MacQueue(unittest.TestCase):
         Path(".build/mac-cloud.target").write_text("ccarenv_b64_MiXeD sample\n")
         env = dict(os.environ, HOME=str(Path.cwd()), PATH=f"{Path.cwd()}/bin:" + os.environ["PATH"])
         subprocess.run(["sh", "tools/mac-cloud.sh", "--watch"], check=True, env=env)
+
+    def test_archive_delivery(self):
+        source = Path("Vela mac $(touch marker).zip")
+        with zipfile.ZipFile(source, "w") as archive:
+            archive.writestr("STATUS.md", "Example")
+        original = subprocess.run
+        def receiver(cmd, **kwargs):
+            self.assertNotIn(str(source), cmd[-1])
+            self.assertIn("BatchMode=yes", cmd)
+            self.assertEqual(kwargs["timeout"], 60)
+            script = cmd[-1].replace("/workspace/vela", str(Path.cwd()))
+            if partial:
+                kwargs["input"] = kwargs["input"][:-3]
+            return original(["sh", "-c", script], **kwargs)
+        with patch.object(subprocess, "run", side_effect=receiver):
+            partial = False
+            queue.send_zip(self.args, source)
+            partial = True
+            with self.assertRaises(subprocess.CalledProcessError):
+                queue.send_zip(self.args, source)
+        dest, = Path(".build/mac-inbox").iterdir()
+        self.assertEqual(dest.read_bytes(), source.read_bytes())
+        self.assertEqual(dest.stat().st_mode & 0o077, 0)
+        self.assertFalse(Path("marker").exists())
+        with patch.object(subprocess, "run") as process:
+            process.return_value.stdout = b"unconfirmed"
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                queue.send_zip(self.args, source)
+            source.write_bytes(b"bad")
+            with self.assertRaisesRegex(ValueError, "archive"):
+                queue.send_zip(self.args, source)
+            process.assert_called_once()
 
     def test_explicit_repeat_is_distinct(self):
         with patch.object(queue, "head", return_value=self.revision), \

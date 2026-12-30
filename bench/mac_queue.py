@@ -1,5 +1,6 @@
 """Request verification of the published Vela main commit from a paired Mac."""
 from contextlib import contextmanager
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -7,7 +8,9 @@ import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import uuid
+import zipfile
 
 REPO = "https://github.com/xcrap/vela.git"
 BUILD = Path(".build")
@@ -102,5 +105,37 @@ def watch(args, run, resend):
         time.sleep(60)
 
 
+def send_zip(args, source):
+    """Send only the named archive. No local paths enter the remote command."""
+    if not source.is_file() or source.suffix.lower() != ".zip" or not zipfile.is_zipfile(source):
+        raise ValueError("Choose a readable ZIP archive.")
+    with source.open("rb") as file:
+        data = file.read(64 * 1024 * 1024 + 1)
+    if len(data) > 64 * 1024 * 1024:
+        raise ValueError("Archive exceeds 64 MiB. Include only the patch and reports.")
+    digest = hashlib.sha256(data).hexdigest()
+    name = f"Vela-Mac-{digest}.zip"
+    remote = ("set -eu; umask 077; cd /workspace/vela; mkdir -p .build/mac-inbox; "
+              "cd .build/mac-inbox; tmp=$(mktemp .incoming.XXXXXXXX); "
+              "trap 'rm -f \"$tmp\"' EXIT; cat > \"$tmp\"; "
+              'sum=$(sha256sum "$tmp"); '
+              f'test "${{sum%% *}}" = "{digest}"; mv "$tmp" "{name}"; echo {digest}')
+    print(f"Sending {source.name} ({len(data):,} bytes) to the paired Cloud computer. "
+          "Timeout in 60 seconds.", flush=True)
+    reply = subprocess.run(ssh(args, remote), input=data, stdout=subprocess.PIPE,
+                           check=True, timeout=60)
+    if reply.stdout.strip() != digest.encode():
+        raise ValueError("No matching checksum returned by Cloud.")
+    print(f"Verified .build/mac-inbox/{name}", flush=True)
+
+
 if __name__ == "__main__":
-    request()
+    if len(sys.argv) == 1:
+        request()
+    elif len(sys.argv) == 5 and sys.argv[1] == "--send-zip":
+        try:
+            send_zip(SimpleNamespace(cloud=sys.argv[3], ssh_config=sys.argv[4]), Path(sys.argv[2]))
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            sys.exit(f"ZIP transfer failed: {error}")
+    else:
+        sys.exit("Use ./tools/mac-cloud.sh --send-zip FILE.zip")
