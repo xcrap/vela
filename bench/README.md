@@ -12,7 +12,9 @@ Use the [Darwin benchmark runners](darwin/README.md) for standalone builds. The 
 
 ## Native Linux x86-64
 
-The [latest standalone report](results/v0.9-linux-native-loops/README.md) covers floating-point loops, small arrays and conditional increments. A separate 120-pair comparison found a 37.3% CPU reduction for Smooth and 13.8% for Packets compared with ae10793. The Ledger result was inconclusive. Vela beat both rivals on 9 of 27 strict CPU workloads. On the separate 41-workload elapsed comparison, it had lower medians than both on 3. The strict gate failed. The report includes all samples and a comparison with the previous run.
+The [latest standalone report](results/v0.9-linux-packets/README.md) covers direct stack transfers and byte sums on Linux x86-64. In a separate [four-build comparison](results/v0.9-linux-packets/paired/README.md), both changes together reduced median Packets CPU time by 4.5% compared with 127e551. The earlier unpinned result was inconclusive. Vela beat both rivals on 9 of 27 strict CPU workloads. On the separate 41-workload elapsed comparison, it had lower medians than both on 3. The strict gate failed. The report includes all samples and a comparison with the previous run.
+
+The [native loop report](results/v0.9-linux-native-loops/README.md) covers floating-point loops, small arrays and conditional increments. A separate 120-pair comparison found a 37.3% CPU reduction for Smooth and 13.8% for Packets compared with ae10793. The Ledger result was inconclusive. Vela beat both rivals on 9 of 27 strict CPU workloads. On the separate 41-workload elapsed comparison, it had lower medians than both on 3. The strict gate failed. The report includes all samples and a comparison with the previous run.
 
 The [checked indexing report](results/v0.9-linux-indexed/README.md) covers checked byte updates, indexed loops and byte-stream generation. Vela beat both rivals on 8 of 27 strict CPU workloads. On the separate 41-workload elapsed comparison, it had lower medians than both on 2. The strict gate failed. The report includes all samples and a comparison with the previous run.
 
