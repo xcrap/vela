@@ -28,6 +28,31 @@
       }
     },
     {
+      "match": "^\\s*(service)(?=\\s+fn\\s+)",
+      "captures": { "1": { "name": "storage.modifier.vela" } }
+    },
+    {
+      "match": "^\\s*(provide)\\s+([A-Za-z_][A-Za-z_0-9]*)\\s*(=)\\s*([A-Za-z_][A-Za-z_0-9]*)\\b",
+      "captures": {
+        "1": { "name": "keyword.control.provide.vela" },
+        "2": { "name": "entity.name.namespace.vela" },
+        "3": { "name": "keyword.operator.vela" },
+        "4": { "name": "entity.name.namespace.vela" }
+      }
+    },
+    {
+      "name": "meta.provide.vela",
+      "begin": "^\\s*(provide)\\s*\\{",
+      "beginCaptures": { "1": { "name": "keyword.control.provide.vela" } },
+      "end": "\\}",
+      "patterns": [
+        { "include": "#comment" },
+        { "name": "entity.name.namespace.vela", "match": "\\b[A-Za-z_][A-Za-z_0-9]*\\b" },
+        { "name": "keyword.operator.vela", "match": "=" },
+        { "name": "punctuation.separator.vela", "match": "," }
+      ]
+    },
+    {
       "name": "meta.struct.vela",
       "begin": "\\b(struct)\\s+([A-Za-z_][A-Za-z_0-9]*)\\b",
       "beginCaptures": {

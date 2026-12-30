@@ -1,6 +1,6 @@
 # Vela for VS Code
 
-The local extension highlights `.vel` files, including imports, qualified calls, struct fields, enum cases, type annotations, UTF-8 string escapes and built-ins such as `heap`, `text` and `contains`. It also provides indentation, brackets, comment toggling and 27 snippets. It has no installation dependencies and runs no extension code.
+The local extension highlights `.vel` files, including imports, service declarations, provider bindings, qualified calls, struct fields, enum cases, type annotations, UTF-8 string escapes and built-ins such as `heap`, `text` and `contains`. It also provides indentation, brackets, comment toggling and 31 snippets. It has no installation dependencies and runs no extension code.
 
 ## Try it locally
 
@@ -20,6 +20,7 @@ Type a prefix and press **Ctrl+Space** to preview a completion. After inserting 
 | --- | --- |
 | `main`, `fn`, `label` | Program entry, typed function or function returning a formatted string |
 | `import`, `struct` | Sibling module import or record declaration |
+| `service`, `provide` | Required function signature or entry-file binding, as in [the clock example](../../examples/providers/check.vel) |
 | `const`, `enum`, `match` | Named constant, enum declaration or one arm per case |
 | `text`, `contains`, `print` | Numeric formatting, substring check or output |
 | `heap`, `move` | Zero-filled dynamic buffer or ownership transfer |
@@ -27,6 +28,7 @@ Type a prefix and press **Ctrl+Space** to preview a completion. After inserting 
 | `if` | Conditional block |
 | `array`, `count` | Word array and dictionary counter |
 | `read`, `result` | File input and error handling |
+| `readBlob`, `writeBlob` | Binary file input or output |
 | `varint`, `sqlscan` | Variable-length integer or one-pass SQLite read |
 | `capture`, `asyncfn` | Scoped closure or socket event handler |
 | `httpserver`, `httpwshandoff` | Concurrent HTTP server or WebSocket handler |

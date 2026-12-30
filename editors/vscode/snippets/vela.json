@@ -74,6 +74,16 @@
     "body": "import ${1:places}$0",
     "description": "Load a sibling .vel file by its name without the extension."
   },
+  "Declare a service function": {
+    "prefix": "service",
+    "body": "service fn ${1:now}(${2}) -> ${3:u64}$0",
+    "description": "Require an implementation of this function at compile time."
+  },
+  "Provide a service": {
+    "prefix": "provide",
+    "body": "provide ${1:clock} = ${2:fixed}$0",
+    "description": "Bind an imported service to an imported implementation in the entry file."
+  },
   "Struct with two fields": {
     "prefix": "struct",
     "body": ["struct ${1:Island} {", "\t${2:name}: ${3:string}", "\t${4:height}: ${5:u64}", "}$0"]

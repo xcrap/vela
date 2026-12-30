@@ -1,0 +1,11 @@
+import clock
+import fixed
+import retry
+
+provide clock = fixed
+
+fn main() {
+    end = retry.deadline(250)
+    if end != 1250 { fail("unexpected retry deadline") }
+    print(end)
+}

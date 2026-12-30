@@ -59,6 +59,7 @@ class Distribution(unittest.TestCase):
             return result.stdout
 
         self.assertIn("Islands passed", invoke("test"))
+        self.assertEqual(invoke("run", root / "examples/providers/check.vel"), "1250\n")
         self.assertIn("places.describe", invoke("map", root / "examples/islands/main.vel",
                                                 "--module", "places"))
         env["VELA_DRIVER"] = "reference"

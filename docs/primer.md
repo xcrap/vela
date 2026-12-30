@@ -1,6 +1,6 @@
 # Vela for coding models
 
-Vela is a compiled language with `.vel` source files. It looks like a small Rust or Go, but do not assume a feature this page omits. Fragments belong inside a function.
+Vela compiles `.vel` files. Assume only the features shown here. Fragments go inside a function.
 
 ```vela
 struct Point {
@@ -47,10 +47,10 @@ end 2,1
 
 ## Locals and syntax
 
-- The first assignment declares a local and fixes its type: `x = 5`. There is no `let`, `var`, `:=`, `+=`, `++` or type annotation on a local.
+- First assignment fixes a local's type (`x = 5`). No `let`, `var`, `:=`, `+=`, `++` or local type annotations.
 - Write parameter and return types: `fn area(w: u64, h: u64) -> u64`. Every path then needs an explicit `return`. A final `fail(...)` or `while true` does not count.
-- Parameters are read-only. Copy one into a new local to change it.
-- A local ends with the block that first assigned it. A loop variable is read-only and needs an unused name.
+- Copy read-only parameters to locals to change them.
+- Locals end with their declaring block. Loop variables need fresh names and are read-only.
 - Write one statement per line without semicolons. Comments use `//`. Conditions must be `bool`. `&&` and `||` short-circuit, and `!` negates.
 - `for i in a..b` counts up and excludes `b`. `for x in v` takes the name of a string, vector or buffer.
 - `break` exits the nearest loop. `continue` skips to its next step. Return several values in a struct. Define file constants with `const limit = 10`.
@@ -241,6 +241,7 @@ thaw(b: Blob) -> u8[]
 
 ## Modules and tools
 
-- Imports come first. `import places` loads `places.vel` beside the entry file. Call `places.describe(x)` or `places.Island("Pico", 2351)`. Every declaration is visible without `pub`.
+- Imports first. `import places` loads sibling `places.vel`. Call `places.describe(x)` or `places.Island("Pico", 2351)`. No `pub` needed.
+- Declare `service fn now() -> u64` in `clock.vel`. Import `clock` to call `clock.now()`. The entry file imports `clock` and `fixed`, then writes `provide clock = fixed` above `main`. The compiler binds all calls to `fixed.now`. Signatures must match. See `examples/providers/{main,check}.vel`.
 - Standard modules: `json` (read fields), `scan` (parsing), `hex`, `net` (sockets, workers), `http` (client, server), `sqlite` and `ui` (HTML).
-- `./vela run FILE -- a b` runs a program with arguments. `./vela check FILE --json` returns every error with a code and line, some with an exact edit that `./vela fix FILE --write` applies. `./vela brief FILE` lists what a file and its imports offer. Add `--module http` for all signatures of one module. For a slow loop, `./vela explain FILE` names missed optimizations and the edits that allow them.
+- `./vela run FILE -- a b` passes two arguments. `./vela check FILE --json` gives error codes and locations. `./vela fix FILE --write` applies exact edits. `./vela brief FILE` lists declarations and imports. Add `--module http` for all HTTP signatures. `./vela explain FILE` explains missed loop optimizations.

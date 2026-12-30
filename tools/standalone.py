@@ -22,7 +22,7 @@ MAIN = (
     "packages/vela/src/hostsys_darwin.s packages/vela/src/hostsys_linux.s "
     "packages/vela/src/freestanding.s packages/vela/src/inspect/natives.txt "
     "packages/vela/src/runtime/*.vel packages/vela-json/src/*.vel "
-    "examples/islands/*.vel examples/wasm/math.vel examples/hello.vel examples/closures.vel"
+    "examples/islands/*.vel examples/providers/*.vel examples/wasm/math.vel examples/hello.vel examples/closures.vel"
 ).split()
 # Only an explicitly requested C example needs the C ABI header.
 NATIVE = (

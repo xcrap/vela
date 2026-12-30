@@ -85,6 +85,7 @@ The standalone compiler [reuses successful checks and selects changed project te
 | [Constants and enums](#constants-enums-and-match) | Decode a saved status code and handle every case with `match` in [a ferry timetable](examples/enums.vel). |
 | [Owned bytes](docs/bytes.md) | Move a mutable buffer with `return move data` or store immutable bytes in a record using `Blob`. |
 | [Collections](docs/vectors.md) | Grow [vectors](examples/vectors.vel), exchange [rows](examples/rows.vel) and intern [map keys](examples/maps.vel). |
+| [Compile-time dependency injection](#compile-time-dependency-injection) | Switch between a [live clock](examples/providers/main.vel) and a [fixed test clock](examples/providers/check.vel) without changing the retry logic. |
 | [Callbacks](docs/callbacks.md) | Pass a checked [named handler](examples/handlers.vel) or a scoped closure that borrows local state. |
 | [Network I/O](docs/network.md) | Use nonblocking TCP and UDP sockets, partial reads, deadlines and [worker processes](examples/net/workers.vel). |
 | [Asynchronous work](docs/async.md) | Dispatch a SQLite query to a [cancellable job](docs/jobs.md) and [resume the HTTP response](examples/async/providers.vel). |
@@ -171,6 +172,34 @@ fn main() {
 - `match` is a statement that takes an enum and needs one arm for every case. Cases can share an arm, as in `Shared, Mutable { return true }`. A missing case is a compile error. A final `else` arm handles every remaining case. With it, a case added to the enum later is accepted without an error. Prefer listing the cases and use `else` only when any new case would belong there.
 
 Run [the ferry timetable](examples/enums.vel) with `./vela run examples/enums.vel`.
+
+### Compile-time dependency injection
+
+In Vela 0.9, a module can declare the functions it needs from a provider. [clock.vel](examples/providers/clock.vel) declares `service fn now() -> u64` on one line without a body. [retry.vel](examples/providers/retry.vel) imports `clock` and calls `clock.now()`. The entry file chooses which clock the whole program uses.
+
+```vela
+import clock
+import fixed
+import retry
+
+provide clock = fixed
+
+fn main() {
+    print(retry.deadline(250))
+}
+```
+
+[fixed.vel](examples/providers/fixed.vel) returns 1,000 milliseconds. The deadline is always 1,250. The live version imports `live` instead of `fixed` and declares `provide clock = live` to read the system's monotonic clock.
+
+```sh
+./vela run examples/providers/main.vel
+./vela run examples/providers/check.vel
+./vela map examples/providers/check.vel --json
+```
+
+The map shows how `retry.deadline` reaches `fixed.now` through `clock.now`. The compiler resolves that call directly to `fixed.now` with no runtime lookup or generated wrapper.
+
+Only the entry file can bind providers. Import both user modules before the binding. For several services, write `provide { clock = fixed, output = console }`. Each service module needs exactly one provider. Its ordinary functions must match every declared service function by name, argument types, `mut` markers and return type, even for unused functions. Parameter names can differ. You can check a library on its own before choosing a provider.
 
 ### Heap allocation and ownership
 
