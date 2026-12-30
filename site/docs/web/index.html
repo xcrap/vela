@@ -46,6 +46,7 @@
 <a href="../vectors.html">Vectors</a>
 <a href="../typed-results.html">Typed results</a>
 <a href="../callbacks.html">Callbacks</a>
+<a href="../providers.html">Dependency injection</a>
 <p>Runtime</p>
 <a href="../network.html">Networking</a>
 <a href="../async.html">Async I/O</a>
@@ -100,7 +101,7 @@
 <a href="coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.8.0</p><h1>Get started</h1>
+<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / Vela 0.9.0-dev</p><h1>Get started</h1>
 <p>Run a notebook, add your own route and test it over HTTP. Vela Web keeps the router, controllers, models and views in editable <code>.vel</code> files.</p>
 <h2 id="choose-a-starter" tabindex="-1"><a href="#choose-a-starter">Choose a starter</a></h2>
 <p>All three starters run on <strong>macOS on Apple Silicon</strong> and <strong><a href="linux.html">GNU/Linux ARM64</a></strong>. The <a href="portable.html">portable notebook</a> and <a href="portable.html#concurrent-starter">concurrent starter</a> use fewer native libraries.</p>
@@ -129,14 +130,13 @@
 </tr>
 </tbody></table></div>
 <h2 id="install-and-run" tabindex="-1"><a href="#install-and-run">Install and run</a></h2>
-<p>On Apple Silicon, install Rust, the Xcode Command Line Tools and Python 3.9 or later. On Linux, clone the repository first and follow the <a href="linux.html">native installation guide</a> before running the Web commands. The first run builds the compiler. This walkthrough uses the full framework and the system SQLite library.</p>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>git clone --recurse-submodules https://github.com/xcrap/vela.git
-cd vela
-./vela web --framework new notes
-./vela web test notes
+<p>Start with the <a href="../#installation">full Vela checkout</a>. The Web CLI lives in <code>packages/vela-web</code> and uses Python 3.9 or later. This walkthrough runs the full framework with SQLite.</p>
+<p>The framework links native ARM64 adapters using Vela’s legacy assembly interface. Those builds still need a current Rust compiler for the legacy driver. The <a href="../http/">HTTP client and server examples</a> run with the default Vela compiler alone.</p>
+<p>On Apple Silicon, use the Xcode Command Line Tools and system SQLite. On GNU/Linux ARM64, complete the <a href="linux.html">native installation</a> through the GNUstep setup. Run the commands from the Vela directory with an unused project name. The <code>VELA_DRIVER=legacy</code> prefix selects the adapter toolchain for that command only.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web --framework new notes
+VELA_DRIVER=legacy ./vela web test notes
 ./vela web migrate notes
-./vela web serve notes --port 8000</code></pre></div>
-<p>For an existing checkout, run <code>git submodule update --init --recursive</code> from the repository root. Start at <code>./vela web --framework new notes</code> with a fresh directory name.</p>
+VELA_DRIVER=legacy ./vela web serve notes --port 8000</code></pre></div>
 <p>Open <code>http://127.0.0.1:8000/</code> in your browser. Add a note and open its title to see the permalink. Return to <strong>All notes</strong> and choose <strong>View JSON</strong>. On loopback, use synthetic accounts and files. Anyone with local access can read and add notes.</p>
 <h2 id="try-the-api" tabindex="-1"><a href="#try-the-api">Try the API</a></h2>
 <p>Keep the server running and open another terminal. Save a note and then search for its title.</p>
@@ -153,8 +153,8 @@ curl 'http://127.0.0.1:8000/api/notes?q=Capelinhos'</code></pre></div>
     <span class="keyword">return</span> web.<span class="call">html</span>(<span class="number">200</span>, <span class="string">&quot;&lt;h1&gt;Hello &quot;</span> + <span class="call">escapeHtml</span>(name) + <span class="string">&quot;&lt;/h1&gt;&quot;</span>)
 }</code></pre></div>
 <p>The router captures one path segment. <code>escapeHtml</code> keeps the supplied name as text. Stop the server with Ctrl-C and use development mode to rebuild on later Vela edits.</p>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web routes notes
-./vela web dev notes --port 8000</code></pre></div>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>VELA_DRIVER=legacy ./vela web routes notes
+VELA_DRIVER=legacy ./vela web dev notes --port 8000</code></pre></div>
 <p>Visit <code>http://127.0.0.1:8000/hello/Pico</code>. The heading reads <strong>Hello Pico</strong>. Open the <a href="http.html">routing guide</a> for method handling, validation and response types.</p>
 <h2 id="test-your-change" tabindex="-1"><a href="#test-your-change">Test your change</a></h2>
 <p>Append this case to the array in <code>notes/tests.json</code>, separating it from the previous case with a comma.</p>
@@ -164,10 +164,10 @@ curl 'http://127.0.0.1:8000/api/notes?q=Capelinhos'</code></pre></div>
   &quot;status&quot;: 200,
   &quot;contains&quot;: &quot;Hello Pico &amp;amp; Faial&quot;
 }</code></pre></div>
-<p>Run <code>./vela web test notes</code> in a second terminal. The test runner uses its own temporary database and never adds records to your notebook. Learn about <a href="testing.html">JSON assertions, file uploads, browser tests and route coverage</a>.</p>
+<p>Run <code>VELA_DRIVER=legacy ./vela web test notes</code> in a second terminal. The test runner uses its own temporary database and never adds records to your notebook. Learn about <a href="testing.html">JSON assertions, file uploads, browser tests and route coverage</a>.</p>
 <h2 id="where-to-go-next" tabindex="-1"><a href="#where-to-go-next">Where to go next</a></h2>
 <ul>
-<li>Add <a href="tooling.html">a resource and a client</a> to create a database table, six API routes and an offline reference for your app. Run <code>./vela web dev notes --inspect</code> and visit <code>/__vela</code> to see recent requests and ORM query counts.</li>
+<li>Add <a href="tooling.html">a resource and a client</a> to create a database table, six API routes and an offline reference for your app. Run <code>VELA_DRIVER=legacy ./vela web dev notes --inspect</code> and visit <code>/__vela</code> to see recent requests and ORM query counts.</li>
 <li>Start a separate project with <code>./vela web new field-team --teams --typed</code> for <a href="teams.html">invitations, team roles and invoices</a>. Its browser test creates a team and records a payment in a local ledger. It moves no money.</li>
 <li>Use <a href="snapshots.html">SQLite snapshots</a> to rehearse recovery, then read the <a href="deployment.html#switch-between-running-releases">guide to switching releases</a> before deploying behind HTTPS.</li>
 </ul>

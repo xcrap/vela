@@ -46,6 +46,7 @@
 <a href="vectors.html">Vectors</a>
 <a href="typed-results.html">Typed results</a>
 <a href="callbacks.html">Callbacks</a>
+<a href="providers.html">Dependency injection</a>
 <p>Runtime</p>
 <a href="network.html">Networking</a>
 <a href="async.html">Async I/O</a>
@@ -100,10 +101,9 @@
 <a href="web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow">Vela / 0.8.0</p><h1>Projects and packages</h1>
+<main id="content"><p class="eyebrow">Vela / 0.9.0-dev</p><h1>Projects and packages</h1>
 <h2 id="run-a-project"><a href="#run-a-project">Run a project</a></h2>
-<p>On Apple Silicon, install Rust and the Xcode command line tools. On Linux ARM64 or x86-64, follow the <a href="linux.html">native setup</a>. The launcher builds the compiler into <code>.build/</code> the first time you use it. A basic program needs no package registry. The compiler builds the HTTP transport from Vela source.</p>
-<p>HTTP, Web, UI, SQLite and each app have <a href="https://github.com/xcrap/vela/blob/main/docs/workspace.md">independent repositories</a>. For an existing checkout, run <code>git submodule update --init --recursive</code> at the workspace root.</p>
+<p>Follow the <a href="./#installation">setup for your platform and version</a>. The commands below use the 0.9 development branch. On first use, the launcher builds the compiler into <code>.build/</code>. A basic program needs no package registry.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>git clone --recurse-submodules https://github.com/xcrap/vela.git
 cd vela
 ./vela run examples/islands/main.vel
@@ -112,7 +112,7 @@ cd vela
 ./vela asm examples/islands/main.vel -o .build/islands.s
 ./vela build examples/islands/main.vel -o .build/islands
 .build/islands</code></pre></div>
-<p>Run <code>./vela bootstrap</code> to build a second compiler with its <a href="bootstrap.html">scanner written in Vela</a>.</p>
+<p>Run <code>./vela bootstrap</code> to rebuild the <a href="https://github.com/xcrap/vela/blob/main/docs/bootstrap.md">self-hosted compiler</a> from its pinned seed.</p>
 <p><a href="https://github.com/xcrap/vela/blob/main/examples/islands/main.vel">main.vel</a> imports <a href="https://github.com/xcrap/vela/blob/main/examples/islands/places.vel">places.vel</a> from the same directory.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">import</span> places
 
@@ -134,6 +134,10 @@ Distinct bytes: 14</code></pre></div>
 </tr>
 </thead>
 <tbody>
+<tr>
+<td><a href="providers.html">Dependency injection</a></td>
+<td>Switch between a live clock and a fixed clock in <a href="https://github.com/xcrap/vela/tree/main/examples/providers">two entry files</a> that import the same retry module.</td>
+</tr>
 <tr>
 <td><a href="typed-results.html">Typed results</a></td>
 <td>Propagate a failed lookup with <code>?</code> and return a checked record from <a href="https://github.com/xcrap/vela/blob/main/examples/results/main.vel">a catalog</a>.</td>

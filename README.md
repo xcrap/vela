@@ -4,7 +4,7 @@
 
 [Language guide](#language-guide) · [Examples](examples/) · [Packages](packages/) · [Benchmarks](bench/README.md#native-linux-x86-64) · [Roadmap](docs/roadmap.md) · [Bootstrap](docs/bootstrap.md) · [Count Vela source](tools/source_stats/guide.md)
 
-[Vela 0.8.0](docs/0.8.md) is the stable release. It includes [typed background jobs](docs/typed-jobs.md) and an [experimental WebAssembly library target](docs/wasm.md). Development continues on `main`. Each recursive checkout uses the HTTP, Web and other package revisions recorded by the parent.
+The current build includes [compile-time dependency injection](#compile-time-dependency-injection), [typed background jobs](docs/typed-jobs.md) and an [experimental WebAssembly library target](docs/wasm.md).
 
 ## Run a project
 
@@ -25,10 +25,6 @@ cd vela
 The standalone checker reports the first error with a source position. The symbol map lists declarations and references. Use `VELA_DRIVER=reference` to enable additional diagnostics. The launcher never starts the Rust driver implicitly.
 
 To make a [standalone source archive](tools/standalone/README.md), run `python3 -B tools/standalone.py vela.tar.gz` in a recursive checkout. The archive uses committed sources and pinned package revisions. The default archive includes both Vela compilers, the WebAssembly writer and starting snapshots. It contains no C or Rust sources. The default archive supports trusted native objects and SQLite on Linux x86-64. Add `--with-native` for the C example and ABI header.
-
-To reproduce the stable release, add `--branch v0.8.0` to the clone command. This checks out the [release tag](https://github.com/xcrap/vela/tree/v0.8.0) with all 14 pinned repositories.
-
-To update a clean checkout on `main`, run `./tools/update-main.sh`. The [workspace guide](docs/workspace.md) explains how to migrate local work and update one package at a time.
 
 ### Which compiler runs?
 
@@ -322,25 +318,13 @@ VELA_DRIVER=legacy python3 packages/vela-web/framework_tests.py
 VELA_DRIVER=legacy python3 bench/suite.py .build/snapshot --repeat-full --repeat-web --repeat-apps
 ```
 
-See the [0.8.0 verification summary](docs/0.8.md#verification) for the audited Mac and Linux comparisons and remaining gaps.
-
-The [0.8.0-rc.6 Linux results](bench/results/v0.8-linux-rc6/README.md) include all eight native runs with the 45-module compiler.
-
-The [0.8.0-rc.5 Linux results](bench/results/v0.8-linux-rc5/README.md) include all six native runs with the 44-module compiler.
-
-The [0.9 development results](bench/results/v0.9-linux-self-hosted/README.md) measure the standalone compiler on Linux x86-64. The programs passed the output checks. Vela did not meet the strict performance gate against Blood and Rust. The report includes all 27 CPU comparisons and 41 descriptive elapsed medians.
-
-The [0.8.0-rc.4 Linux results](bench/results/v0.8-linux-rc4/README.md) compare the 43-module compiler with optimized Blood and Rust on 13 kernels, six applications and 41 pinned workloads.
-
-The [0.8.0-rc.3 Linux results](bench/results/v0.8-linux-rc3/README.md) include all six native runs with the 41-module compiler. The [0.8.0-rc.2 Linux results](bench/results/v0.8-linux-rc2/README.md) include all six comparison runs and the alternating Tokens and Expenses comparisons with [RC1](bench/results/v0.8-linux-rc1/README.md).
-
-The [0.7 measurements](bench/results/v0.7-frontend/README.md) cover the 27-module compiler, both service-dispatch experiments and two runs of the 41 workloads. The [shared syntax tree](bench/results/v0.7-tree/README.md) lowered the cost of checking and compiling large programs. The [21-module follow-up](bench/results/v0.6-trees/README.md) covers the operator tree and reference-transfer changes. The [performance dashboard](site/benchmarks/) presents the [20-module compiler report](bench/results/v0.6-bootstrap/README.md). It compares stage 1 with the previous build and the Rust seed and includes two application passes and four passes over all 41 Blood workloads. The [compiler and worker report](bench/results/v0.6-compiler/README.md) covers the 13-module bootstrap, paired server builds, application CPU and all 41 Blood workloads. The [earlier 0.6 performance update](bench/results/v0.6-parser/README.md) lists wins, losses and inconclusive comparisons and includes a paired comparison with the [previous 0.6 build](bench/results/v0.6-throughput/README.md). See the direct comparisons with [Blood](bench/results/v0.6-bootstrap/blood.md) and [Rust](bench/results/v0.6-bootstrap/rust.md) for individual CPU and elapsed-time results. A strict win requires a statistically significant reduction of at least 3% in median CPU time. The [41 Blood workloads](bench/upstream/full/README.md) use a separate elapsed-time measurement and check the published answers.
+The [latest Linux measurements](bench/results/v0.9-linux-services/README.md) include all nine suites. The programs passed the output checks. Vela beat both Rust and Blood on 4 of 27 strict CPU workloads. On the separate 41-workload elapsed comparison, Vela had the lowest median on three. See the [benchmark archive](bench/README.md) for previous runs.
 
 ## Implementation and limits
 
 The [legacy compiler](packages/vela/src/main.rs) uses Rust, an [assembly scanner](packages/vela/src/scan.s) and backends for [ARM64](packages/vela/src/arm.rs) and [Linux x86-64](packages/vela/src/x86.rs). The legacy runtime combines [assembly](packages/vela/src/runtime.s) and [C](packages/vela/src/core.c). Collection element types are fixed. Scoped closures cannot escape their call. The event loop is cooperative, so a blocking callback delays other work. Foreign callers must supply valid pointers and lengths.
 
-See [AGENTS.md](AGENTS.md) for the code map and verification rules.
+Contributors can find the code map and verification rules in [AGENTS.md](AGENTS.md) and checkout maintenance in the [workspace guide](docs/workspace.md).
 
 ## License
 

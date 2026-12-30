@@ -20,6 +20,7 @@ SECTIONS = (
             ("vectors", "Vectors"),
             ("typed-results", "Typed results"),
             ("callbacks", "Callbacks"),
+            ("providers", "Dependency injection"),
         )),
         ("Runtime", (
             ("network", "Networking"),

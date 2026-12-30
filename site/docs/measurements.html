@@ -2,9 +2,9 @@
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Benchmark data — Vela documentation</title>
-<meta name="description" content="Elapsed time and application CPU data from two Vela benchmark runs."><meta name="theme-color" content="#ff581d">
+<meta name="description" content="Compare Vela 0.9 development builds with Blood and Rust on Linux x86-64 and explore historical Apple Silicon results."><meta name="theme-color" content="#ff581d">
 <link rel="canonical" href="https://xcrap.github.io/vela/docs/measurements.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/measurements.html">
-<meta property="og:title" content="Benchmark data — Vela documentation"><meta property="og:description" content="Elapsed time and application CPU data from two Vela benchmark runs.">
+<meta property="og:title" content="Benchmark data — Vela documentation"><meta property="og:description" content="Compare Vela 0.9 development builds with Blood and Rust on Linux x86-64 and explore historical Apple Silicon results.">
 <meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/vela-card.png">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/vela-card.png">
 <link rel="icon" href="../assets/flame.svg">
@@ -46,6 +46,7 @@
 <a href="vectors.html">Vectors</a>
 <a href="typed-results.html">Typed results</a>
 <a href="callbacks.html">Callbacks</a>
+<a href="providers.html">Dependency injection</a>
 <p>Runtime</p>
 <a href="network.html">Networking</a>
 <a href="async.html">Async I/O</a>
@@ -100,7 +101,22 @@
 <a href="web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow">Vela / 0.6.0-dev</p><h1>Benchmark data</h1>
+<main id="content"><p class="eyebrow">Vela / 0.9.0-dev</p><h1>Benchmark data</h1>
+<h2 id="linux-09"><a href="#linux-09">Linux x86-64 · 0.9 development</a></h2>
+<p>All workloads passed their output checks. Vela won against both Rust and Blood on 4 of 27 CPU workloads (<code>fib</code>, <code>lcg</code>, <code>vec_index_write</code>, <code>tcp</code>). The strict gate requires a win in every comparison. Each win needs at least a 3% reduction in median CPU time and a statistically significant paired result.</p>
+<p>The separate elapsed-time comparison recorded lower medians for Vela than both rivals on 3 of 41 workloads (<code>blake3_16mb</code>, <code>vec_index_write</code>, <code>utf8_validate_16mb</code>). In <code>vec_index_write</code> the optimizer eliminates redundant stores and executes only the final 4,096 of four million writes.</p>
+<p>These selected medians are in milliseconds. One run on a shared Intel Xeon Platinum 8573C used the self-hosted Vela compiler, Blood 0.0.24 and Rust 1.101.0. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-services/README.md">full Linux report</a> includes every sample, the exact compiler versions, and all losses and inconclusive results.</p>
+<div class="table" tabindex="0"><table><thead><tr><th>Workload</th><th>Clock</th><th>Vela</th><th>Blood</th><th>Rust</th></tr></thead><tbody>
+<tr><td>Ledger</td><td>CPU</td><td>15.670</td><td>6.573</td><td>7.507</td></tr>
+<tr><td>Tokens</td><td>CPU</td><td>2.446</td><td>1.977</td><td>2.296</td></tr>
+<tr><td>Large Tokens</td><td>CPU</td><td>69.561</td><td>13.880</td><td>16.139</td></tr>
+<tr><td>Mixed allocations</td><td>Elapsed</td><td>179.186</td><td>38.550</td><td>39.818</td></tr>
+<tr><td>JSON parsing</td><td>Elapsed</td><td>20.824</td><td>4.391</td><td>26.210</td></tr>
+<tr><td>Particles</td><td>Elapsed</td><td>125.935</td><td>129.175</td><td>114.480</td></tr>
+<tr><td>UTF-8 validation</td><td>Elapsed</td><td>1.482</td><td>2.022</td><td>1.571</td></tr>
+<tr><td>N-body</td><td>Elapsed</td><td>1202.512</td><td>97.115</td><td>139.882</td></tr>
+</tbody></table></div>
+<h2 id="apple-archive"><a href="#apple-archive">Apple Silicon · 0.6 archive</a></h2>
 <p>The <a href="../benchmarks/">performance dashboard</a> compares the 20-module compiler build with Rust and Blood. It includes all four elapsed-time runs, both CPU runs, compiler timings and a JSON download. Select “Only unresolved” to find workloads where Vela missed a win in any run.</p>
 <p>The historical tables and CSV downloads below cover the earlier <code>v0.6-parallel</code> build. The Vela 0.6.0-dev medians were measured on Apple M4 Pro, macOS 27.2.1, with Blood 0.0.24 and Rust 1.98.1. The <a href="../#benchmarks">homepage charts</a> cover a separate Linux x86-64 preview. All times are in milliseconds. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.6-parallel/README.md">full 0.6.0-dev report</a> includes the other suites and raw data.</p>
  <h2 id="elapsed"><a href="#elapsed">Elapsed time</a></h2><p>All 41 checksums matched on both runs. Vela had the lowest elapsed time on 36 workloads in the first run and 37 in the repeat, with 36 in common. Across <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.6-parallel/README.md#four-complete-passes">all four passes</a>, 36 workloads led every time. The table shows the first two passes. Each cell is the median of six process medians, with five calls per process. Startup, compilation and input preparation are excluded.</p><p>Some workloads call native libraries. In <code>vec_index_write</code>, Vela removes overwritten stores and performs only the last 4,096 of four million writes.</p>
@@ -209,7 +225,9 @@
 <tr><td>fanout</td><td>2</td><td>4.564</td><td>6.729</td><td>5.622</td><td>win</td><td>win</td></tr></tbody></table></div>
  <p>A <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.6-parallel/integrated/README.md">separate run with the updated HTTP and Web packages</a> recorded 15 of 20 application wins in both passes. The charts and downloads above use the original comparison.</p>
 <nav class="turn" aria-label="Adjacent guides"><a href="roadmap.html">← Roadmap</a><a href="../">Vela home →</a></nav></main>
-<aside><p>On this page</p><a href="#elapsed">Elapsed time</a>
+<aside><p>On this page</p><a href="#linux-09">Linux x86-64 · 0.9</a>
+<a href="#apple-archive">Apple Silicon · 0.6</a>
+<a href="#elapsed">Elapsed time</a>
 <a href="#cpu">Application CPU time</a>
 <a class="source" href="../benchmarks/">Performance dashboard</a></aside>
 </div></body></html>

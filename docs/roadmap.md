@@ -12,11 +12,13 @@ Vela targets Apple Silicon and, experimentally, GNU/Linux ARM64 and x86-64. Star
 
 The last example needs SQLite. It runs a query in a child process, resumes a waiting TCP connection and checks the HTTP response.
 
-## Removing the Rust dependency
+## Self-hosted compiler
 
 The default compiler on `main` now rebuilds from Vela on Linux ARM64, Linux x86-64 and Apple Silicon. The [bootstrap guide](bootstrap.md) describes the seeds for each host. Linux uses Vela's ELF linker. Apple Silicon needs Python, the Apple assembler, linker and SDK for the Mach-O build. To test a project without any reference compiler fallback, run `VELA_DRIVER=self-hosted ./vela run FILE.vel`.
 
 The Vela loader can now inspect SQLite calls and native declarations, validate their arguments and show project symbols. The compiler tracks loans on loop sources and rejects conflicting changes. The standalone optimizer now batches eligible integer recurrences and promotes locals to registers. The Vela loader supports paginated module maps. On Linux x86-64, an assembly bridge links objects and archives, calls SQLite and registers [native sockets](native.md#watching-a-native-driver-socket) with the reactor. SQLite still requires its system library. The reference host now rebuilds through three generations in Vela. The scalar WebAssembly backend and entry-file diagnostic recovery also run in Vela. Both Linux hosts build freestanding ARM64 programs with the Vela linker. The Vela optimization reporter compares checked loop rewrites. Remaining work includes ARM64 native and SQLite linking, additional optimization reports, cross-file recovery and compatibility with the legacy external assembly ABI. `VELA_DRIVER=legacy` selects the Rust driver for compatibility and differential testing.
+
+[Compile-time dependency injection](../README.md#compile-time-dependency-injection) lets entry files choose providers for the entire program. The loader checks service signatures and emits direct calls.
 
 ## HTTP and Web support
 
@@ -40,7 +42,7 @@ The [HTTP package](https://github.com/xcrap/vela-http/blob/main/README.md) suppo
 - **Web workers.** The [portable server](https://github.com/xcrap/vela-web/blob/main/native/README.md) reserves 72 KiB for SQLite pages and [66 KiB for pooled allocations](https://github.com/xcrap/vela-sqlite/blob/main/README.md#native-web-workers) per worker. Each request still opens a fresh database connection.
 - **Data processing.** [Numeric row projection](../packages/vela-json/README.md#read-unsigned-counters) validates unsigned counters while preserving source offsets for decimal prices. The JSON reader matches separators and keys together across rows. The SQLite encoder checks short fields in overlapping eight-byte groups before escaping. The [Blood ports](../bench/upstream/full/README.md) include a more compact hash table and direct evaluation of literal children in expression trees.
 
-- **Stable in 0.8.** [Loop exits](loop-control.md), [nested scalar records](nested-records.md), [float buffers](float-buffers.md), [borrowed byte views](byte-views.md) and [typed background jobs](typed-jobs.md) are ready to try. The compiler can inline small nontrapping floating-point functions. [WebAssembly libraries](wasm.md) support scalar exports with no host imports.
+- **Language features.** [Loop exits](loop-control.md), [nested scalar records](nested-records.md), [float buffers](float-buffers.md), [borrowed byte views](byte-views.md) and [typed background jobs](typed-jobs.md) are ready to try. The compiler can inline small nontrapping floating-point functions. [WebAssembly libraries](wasm.md) support scalar exports with no host imports.
 
 ## Remaining work
 

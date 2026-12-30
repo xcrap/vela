@@ -46,6 +46,7 @@
 <a href="vectors.html">Vectors</a>
 <a href="typed-results.html">Typed results</a>
 <a href="callbacks.html" aria-current="page">Callbacks</a>
+<a href="providers.html">Dependency injection</a>
 <p>Runtime</p>
 <a href="network.html">Networking</a>
 <a href="async.html">Async I/O</a>
@@ -100,7 +101,7 @@
 <a href="web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow">Vela / 0.8.0</p><h1>Checked callbacks</h1>
+<main id="content"><p class="eyebrow">Vela / 0.9.0-dev</p><h1>Checked callbacks</h1>
 <p>A function parameter can declare the type of a handler. Pass the handler’s name or a directly imported name such as <code>pages.show</code>. Run <a href="https://github.com/xcrap/vela/blob/main/examples/handlers.vel">the example</a> with <code>./vela run examples/handlers.vel</code>.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">fn</span> dispatch(handler: <span class="keyword">fn</span>(<span class="call">string</span>) -&gt; <span class="call">Result</span>, request: <span class="call">string</span>) -&gt; <span class="call">Result</span> {
     <span class="keyword">return</span> handler(request)
@@ -133,7 +134,7 @@
 <p>A scoped callback takes two machine words, the entry address and a pointer to a private stack environment. Invocations append this pointer after the declared arguments. A named handler ignores that trailing argument. Each captured value uses one word in the caller's existing stack budget. The originating call keeps text alive, and returning a captured string follows ordinary ownership rules. Creating a closure requires no heap allocation.</p>
 <p>Run <a href="https://github.com/xcrap/vela/blob/main/examples/closures.vel">the feed controller</a> with <code>./vela run examples/closures.vel</code>. The <a href="https://github.com/xcrap/vela/blob/main/packages/vela/tests/closures.py">native tests</a> cover typed results, callback forwarding, wide argument lists, captures and rejected escapes. The <a href="https://github.com/xcrap/vela/blob/main/packages/vela/tests/lifetimes.py">allocation harness</a> checks that captured text returned through two calls survives replacement of the original binding.</p>
 
-<nav class="turn" aria-label="Adjacent guides"><a href="typed-results.html">← Typed results</a><a href="network.html">Networking →</a></nav></main>
+<nav class="turn" aria-label="Adjacent guides"><a href="typed-results.html">← Typed results</a><a href="providers.html">Dependency injection →</a></nav></main>
 <aside><p>On this page</p><a href="#scoped-captures">Scoped captures</a>
 <a class="source" href="https://github.com/xcrap/vela/blob/main/docs/callbacks.md">View on GitHub ↗</a></aside>
 </div></body></html>

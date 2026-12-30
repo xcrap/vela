@@ -18,21 +18,19 @@ const time=ns=>(ns/1e6).toFixed(ns<1e6?4:3);
 const ratio=row=>Math.min(row.ns[1],row.ns[2])/row.ns[0];
 const gap=r=>100*(1-Math.min(ratio(r),1/ratio(r)));
 const leads=row=>row.vs.every(v=>v==='lower'||v==='win');
-let suite='full',run=0,choice=suites.full.picks[0];
+let suite='full',choice=suites.full.picks[0];
 const ids=()=>Object.keys(DATA[suite]);
-const row=k=>DATA[suite][k][run];
-const currentRun=()=>run?'Run B':'Run A';
+const row=k=>DATA[suite][k];
 function buttons(){
   const cfg=suites[suite],keys=ids();
   $$('[data-suite]').forEach(b=>pressed(b,b.dataset.suite===suite));
-  $$('[data-run]').forEach(b=>pressed(b,+b.dataset.run===run));
-  const count=keys.filter(k=>DATA[suite][k].every(leads)).length;
+  const count=keys.filter(k=>leads(row(k))).length;
   $('#number').innerHTML=count+'<span> / '+keys.length+'</span>';
-  $('#what').textContent=suite==='full'?'Lowest median in both runs':'Strict wins in both runs';
+  $('#what').textContent=suite==='full'?'Lowest elapsed median':'Strict wins over both';
   $('#max').textContent=digits(keys.length);
   $('#plotTitle').textContent='Time gap to the faster rival · %';
   $('#methodText').textContent=cfg.note;
-  $('#clock').textContent=cfg.clock+' · '+currentRun()+' · ms';
+  $('#clock').textContent=cfg.clock+' · '+DATA.version+' · ms';
   $('#all').innerHTML='View all '+keys.length+' results '+icon('out');
   const strip=$('#strip');
   if(strip.dataset.suite!==suite){
@@ -140,7 +138,6 @@ function showSamples(enabled){
 $('#samples').onclick=()=>showSamples(true);
 $('#median').onclick=()=>showSamples(false);
 $$('[data-suite]').forEach(b=>b.onclick=()=>{suite=b.dataset.suite;choice=suites[suite].picks[0];buttons()});
-$$('[data-run]').forEach(b=>b.onclick=()=>{run=+b.dataset.run;buttons()});
 buttons();
 
 const modal=$('#modal');
@@ -172,12 +169,11 @@ $('#all').onclick=()=>{
     if(!list.children.length)list.innerHTML='<p>No matching results.</p>';
   }
   field.oninput=filter;filter();
-  show(suites[suite].label+' · '+currentRun());field.focus();
+  show(suites[suite].label+' · '+DATA.version);field.focus();
 };
 $('#download').onclick=()=>{
-  const header='version,revision,suite,clock,run,case,vela_ns,blood_ns,rust_ns,vs_blood,vs_rust';
-  const lines=ids().flatMap(k=>DATA[suite][k].map((r,i)=>
-    [DATA.version,DATA.revision,suite,suites[suite].clock,i?'B':'A',k,...r.ns,...r.vs].join(',')));
+  const header='version,revision,suite,clock,case,vela_ns,blood_ns,rust_ns,vs_blood,vs_rust';
+  const lines=ids().map(k=>[DATA.version,DATA.revision,suite,suites[suite].clock,k,...row(k).ns,...row(k).vs].join(','));
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([[header,...lines].join('\r\n')+'\r\n'],{type:'text/csv'}));
   a.download='vela-'+DATA.version+'-'+suite+'.csv';a.click();

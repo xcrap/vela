@@ -46,6 +46,7 @@
 <a href="vectors.html">Vectors</a>
 <a href="typed-results.html">Typed results</a>
 <a href="callbacks.html">Callbacks</a>
+<a href="providers.html">Dependency injection</a>
 <p>Runtime</p>
 <a href="network.html" aria-current="page">Networking</a>
 <a href="async.html">Async I/O</a>
@@ -100,7 +101,7 @@
 <a href="web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow">Vela / 0.8.0</p><h1>Socket I/O and worker processes</h1>
+<main id="content"><p class="eyebrow">Vela / 0.9.0-dev</p><h1>Socket I/O and worker processes</h1>
 <p>Run <a href="https://github.com/xcrap/vela/blob/main/examples/net/main.vel">the fragmented echo example</a> and <a href="https://github.com/xcrap/vela/blob/main/examples/net/workers.vel">the worker example</a> with the normal launcher.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela run examples/net/main.vel
 ./vela run examples/net/workers.vel</code></pre></div>
@@ -193,7 +194,7 @@
 </ul>
 <p>This is a process API for isolation and bounded concurrency. It assumes the parent owns child reaping. Do not fork from a threaded native host. Other native file descriptors and process privileges can be inherited. Workers provide no sandbox. For a client or server using <code>import http</code>, see the <a href="http/">Vela HTTP guides</a>. For HTTPS and HTTP/3 through a native link, see the <a href="https://github.com/xcrap/vela/blob/main/examples/transport/README.md">explicit libcurl adapter</a>.</p>
 
-<nav class="turn" aria-label="Adjacent guides"><a href="callbacks.html">← Callbacks</a><a href="async.html">Async I/O →</a></nav></main>
+<nav class="turn" aria-label="Adjacent guides"><a href="providers.html">← Dependency injection</a><a href="async.html">Async I/O →</a></nav></main>
 <aside><p>On this page</p><a href="#one-owner-per-socket">One owner per socket</a>
 <a href="#asynchronous-handlers">Asynchronous handlers</a>
 <a href="#bounded-concurrency">Bounded concurrency</a>

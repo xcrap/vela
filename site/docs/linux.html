@@ -2,9 +2,9 @@
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Linux — Vela documentation</title>
-<meta name="description" content="Learn Vela with examples from the native compiler and standard library."><meta name="theme-color" content="#ff581d">
+<meta name="description" content="Run Vela 0.9 on Linux ARM64 and x86-64 with standard shell tools. Build a static executable, inspect the output and choose optional tools for native libraries."><meta name="theme-color" content="#ff581d">
 <link rel="canonical" href="https://xcrap.github.io/vela/docs/linux.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/linux.html">
-<meta property="og:title" content="Linux — Vela documentation"><meta property="og:description" content="Learn Vela with examples from the native compiler and standard library.">
+<meta property="og:title" content="Linux — Vela documentation"><meta property="og:description" content="Run Vela 0.9 on Linux ARM64 and x86-64 with standard shell tools. Build a static executable, inspect the output and choose optional tools for native libraries.">
 <meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/vela-card.png">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/vela-card.png">
 <link rel="icon" href="../assets/flame.svg">
@@ -46,6 +46,7 @@
 <a href="vectors.html">Vectors</a>
 <a href="typed-results.html">Typed results</a>
 <a href="callbacks.html">Callbacks</a>
+<a href="providers.html">Dependency injection</a>
 <p>Runtime</p>
 <a href="network.html">Networking</a>
 <a href="async.html">Async I/O</a>
@@ -100,80 +101,43 @@
 <a href="web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow">Vela / 0.8.0</p><h1>Linux</h1>
-<p>Vela builds and runs natively on Linux ARM64 and x86-64. Both targets are experimental. The self-hosted compiler and linker produce static executables for the host. Apple Silicon can cross-compile for Linux ARM64.</p>
+<main id="content"><p class="eyebrow">Vela / 0.9.0-dev</p><h1>Linux</h1>
+<p>On Linux ARM64 and x86-64, ordinary Vela builds use a POSIX shell, GNU coreutils (including <code>sha256sum</code>), <code>grep</code> and <code>flock</code>. Both Linux targets are experimental. The compiler builds itself from Vela source and includes its own assembler and linker. No Rust or C compiler is required.</p>
+<p>Start with <a href="./#installation">Installation</a>. Run the commands below from the Vela directory.</p>
 <h2 id="on-a-linux-host"><a href="#on-a-linux-host">On a Linux host</a></h2>
-<p>On Linux ARM64, plain <code>build</code>, <code>run</code>, <code>check</code> and <code>asm</code> use the <a href="bootstrap.html#linux-core">self-hosted Vela tools</a>. On Linux x86-64, an <code>import http</code> in the entry file, a sibling module or a project-local package selects the native x86-64 Vela tools. The launcher follows transitive imports. Other projects default to the general x86-64 compiler.</p>
-<p>For a local <code>import NAME</code>, the loader checks for <code>NAME.vel</code> beside the entry file. Only a missing sibling allows a search for <code>packages/NAME/NAME.vel</code> under that same root. The standalone loader rejects symbolic links in these dependency paths.</p>
-<p>Native builds need shell utilities including <code>flock</code> and <code>sha256sum</code>. The compiler and linker start from the pinned seed for the host. They require no C or Rust toolchain, emulator, external assembler or linker. Add <code>--self-hosted</code> immediately after the source to select this subset. With default settings <code>--no-foreign</code> also selects it for a build or run. Unsupported operations fail without an automatic retry.</p>
-<p>The self-hosted <code>asm</code> command shows the common ARM64 assembly input. On x86-64 the Vela linker translates it to native instructions at build time. Check the final machine with <code>readelf -h</code>. To build for ARM64 on x86-64, install <code>qemu-aarch64</code> from Debian’s <code>qemu-user</code> and select <code>--target aarch64-linux-gnu</code>. Set <code>VELA_REFERENCE_ARM64=1</code> to exercise the ARM64 bootstrap and test suite under QEMU.</p>
-<p>Set <code>VELA_DRIVER=self-hosted</code> to refuse any command requiring the reference compiler. Run <code>./vela test --self-hosted</code> to rebuild from the pinned seed and test the Vela tools, runtime and hosted HTTP. Reactors, job providers and reusable pools run with the standalone runtime. OpenSSL enables the TLS resumption tests. Install <code>aioquic</code> and <code>pylsqpack</code> as well to test HTTP/3 request trailers and sustained duplex streaming.</p>
-<p>Use <code>./vela check FILE.vel --self-hosted --json</code> for a first diagnostic or <code>./vela map FILE.vel --self-hosted --json</code> for a declaration and reference map. Add <code>--symbol NAME</code> to inspect callers and affected declarations. The map can omit inferred type relationships. The default JSON commands use the reference compiler for the full index, error recovery and suggested edits.</p>
-<p>Set <code>VELA_DRIVER=reference</code> for the general compiler. SQLite imports also select it, even through other modules. Native links and SQLite can require C.</p>
-<p>Start with a current Rust compiler, GCC (<code>cc</code>), glibc development headers and GNU binutils. The <a href="https://github.com/xcrap/vela/blob/main/tools/linux/driver.sh">Linux launcher</a> builds the assembler scanner and Rust driver in <code>.build/vela-linux</code> on first use. Reference x86-64 builds link the language’s C runtime. On ARM64 the reference compiler selects a runtime from the operations in the program. Use Python 3.9 or later for Web, testing, <a href="bootstrap.html">scanner bootstrap</a> and agent tools. The networking runtime uses system sockets directly.</p>
-<p>On x86-64, add SIMDe headers and SQLite development files. Debian provides <code>libsimde-dev</code> and <code>libsqlite3-dev</code>. Run <code>./vela bootstrap</code> and <code>./vela test</code> to check your build. The <a href="https://github.com/xcrap/vela/blob/main/docs/linux.md">native guide</a> explains the x86-64 backend and its limits.</p>
-<p>On Linux x86-64, set <code>VELA_REFERENCE_ARM64=1</code> alongside <code>VELA_DRIVER=reference</code> only when targeting ARM64 with the reference compiler. On Debian install <code>binutils-aarch64-linux-gnu</code> for assembly and linking, and <code>qemu-user</code> for execution. Programs that need the ARM64 C runtime also require <code>gcc-aarch64-linux-gnu</code> and <code>libc6-dev-arm64-cross</code>.</p>
-<p>On x86-64, <code>./vela test</code> covers the native backend. The separate <code>./vela test --arm64</code> runs the hosted dependency checks, static and standalone ELF audits, and HTTP integration suites under QEMU. Install Python packages <code>h2</code>, <code>cryptography</code> and <code>aioquic</code> to include independent peers. The test scripts also use OpenSSL and curl. To exercise only the hosted build boundary run <code>python3 -B packages/vela/tests/hosted_http.py</code>. It prepares the seed, blocks C and Rust compiler commands, builds all seven examples and checks for a loader, required libraries, unresolved symbols, relocations and writable code. The same test builds with a copy of the compiler and only the target assembler and linker on <code>PATH</code>.</p>
-<p>The general compiler path refreshes the Rust seed when embedded sources change. The later <a href="bootstrap.html">bootstrap stages</a> also use a Rust host. For a hosted Linux HTTP binary linked with GNU binutils, <code>readelf -lW -dW -rW</code> should show a PIE flag with no interpreter, required libraries or relocations. The <a href="https://github.com/xcrap/vela/blob/main/docs/linux.md">Linux build guide</a> includes the exact checks.</p>
-<p>The ARM64 reference driver’s standalone runtime covers directory discovery, JSON, clocks, sorting, nested vectors and direct TCP and UDP sockets, and isolated process workers. On the reference path, place <code>--no-foreign</code> immediately after the source to refuse native services, manifests, sysroots and automatic reference compiler rebuilds. The general compiler binary still contains Rust.</p>
-<p>To prepare the ARM64 reference path, run <code>./vela bootstrap-link</code> to build the Vela assembler and linker. It compares two byte-identical rebuilds. The first assembly uses GNU binutils unless you supply an existing trusted linker. Once installed, the Linux launcher selects the Vela tool automatically for managed builds. Set <code>VELA_LINKER</code> to an absolute path to select a trusted copy explicitly.</p>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela bootstrap-link
-./vela run examples/islands/main.vel --no-foreign
-./vela build packages/vela-http/examples/secure.vel --no-foreign -o .build/secure</code></pre></div>
-<p>The ARM64 linker emits a Linux ARM64 static PIE with separate read-only, executable and writable segments and no dynamic section. It accepts compiler output for the standalone hosted runtime. It rejects unsupported instructions or unresolved labels. The x86-64 cross host uses QEMU to run the linker. Set <code>VELA_LINKER=system</code> to use GNU binutils for a managed build.</p>
-<p>The following instructions cover ARM64. For Debian 13 install the dependencies for the features you use.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela run examples/islands/main.vel
+./vela build examples/islands/main.vel -o islands
+./islands</code></pre></div>
+<p>The first command builds the tools in <code>.build/</code> from the included compiler and linker snapshots. Both runs print <code>Pico rises to 2351 m</code> and <code>Distinct bytes: 14</code>. The resulting <code>islands</code> executable is static and runs independently on the same architecture.</p>
+<p>The same commands work for ordinary <a href="http/">HTTP</a> programs. Try the <a href="providers.html">dependency injection example</a> with <code>./vela run examples/providers/check.vel</code> to see a test clock selected at compile time.</p>
+<h2 id="check-and-inspect"><a href="#check-and-inspect">Check and inspect a program</a></h2>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela check examples/islands/main.vel --json
+./vela brief examples/islands/main.vel
+./vela map examples/islands/main.vel --json --symbol main
+./vela asm examples/islands/main.vel -o .build/islands.s</code></pre></div>
+<p><code>check</code> reports the first error with its location. <code>brief</code> summarizes the file and its imports. <code>map</code> shows declarations and references. For additional entry-file diagnostics, run <code>VELA_DRIVER=reference ./vela check FILE.vel --json</code>. Both compiler profiles are written in Vela.</p>
+<p>For <code>import places</code>, Vela looks for <code>places.vel</code> beside the entry file. If that file is missing it tries <code>packages/places/places.vel</code> under the same directory. Symlinks in those paths, duplicate imports and cycles are rejected.</p>
+<p>Seeing ARM64 instructions on x86-64 is expected. The <code>asm</code> command shows the common input to Vela’s linker. The x86-64 linker translates it to native machine code at build time. If you have GNU binutils, use <code>readelf -h islands</code> to confirm the machine type or <code>objdump -d islands</code> to inspect the final instructions.</p>
+<h2 id="optional-tools"><a href="#optional-tools">Optional tools by task</a></h2>
 <div class="table" tabindex="0"><table><thead>
-<tr>
-<th>Feature</th>
-<th>Additional requirements</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><a href="web/portable.html">Portable Web</a> with a native listener</td>
-<td><code>libsqlite3-dev</code> and <code>libllhttp-dev</code></td>
-</tr>
-<tr>
-<td><a href="http/">HTTP</a> clients, direct and concurrent servers, WebSockets and compression</td>
-<td>No extra libraries. For HTTPS and WSS clients, configure a supported certificate or CA bundle with <code>http.defaultTrust</code> or <code>http.trust</code>.</td>
-</tr>
-<tr>
-<td>Concurrent Web starter</td>
-<td>The same SQLite and llhttp development packages as the native Web listener</td>
-</tr>
-<tr>
-<td>TLS integration tests</td>
-<td>A configured CA bundle such as <code>ca-certificates</code>, <code>openssl</code> and a <code>curl</code> CLI with HTTP/2 support, plus HTTP/3 support to exercise QUIC</td>
-</tr>
-</tbody>
-</table></div><p>The HTTP package implements its protocols in Vela, including TLS, HTTP/2 and HTTP/3 over QUIC. The compiler supplies the ARM64 system calls. Building an HTTP program requires no Cargo downloads or transport archive. The integration tests use OpenSSL and curl as independent tools.</p>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela check examples/islands/main.vel --json
-./vela run examples/net/main.vel
-./vela build examples/net/workers.vel -o .build/worker
-.build/worker
-./vela run examples/native/main.vel --native examples/native/vela.link
-./vela web test packages/vela-web/example --native --workers 4
-./vela test</code></pre></div>
-<p>On a native ARM64 host, the Linux test command checks guarded allocations and binary data, then runs socket, worker, reactor, job, HTTP and Web tests. The Web suite checks the native parser, worker reuse and isolation, and one- and four-worker examples. Check the output for skips when optional test tools are unavailable. The complete macOS suite and CPU comparisons remain separate. The Linux <code>asm</code> command emits ELF assembly for inspection. Use <code>build</code> or <code>run</code> for the selected runtime, entry wrapper and package link flags.</p>
-<h2 id="concurrent-web-starter"><a href="#concurrent-web-starter">Concurrent Web starter</a></h2>
-<p>Create a <a href="web/portable.html#concurrent-starter">portable notebook</a> with 1 to 32 isolated application processes. The HTTP process owns the loopback listener. Each application process handles one request at a time and uses SQLite. Run the server from the app directory so it can find its templates. The last two arguments select four workers and a 5,000 ms handler timeout.</p>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela web new .build/notes --concurrent
-./vela web test .build/notes --workers 4
-./vela web migrate .build/notes
-./vela web build .build/notes -o .build/notes-server
-(cd .build/notes &amp;&amp; ../notes-server 0 &quot;$PWD/storage/app.sqlite3&quot; 4 5000)</code></pre></div>
-<p>The same <code>web build</code> command works for existing portable apps on a Linux host. Without the concurrent marker or flag, it builds the single-process llhttp worker. For accounts, uploads and supervised releases, install the <a href="web/linux.html">full framework runtime</a> and run <code>./vela web --framework new APP</code> on the ARM64 host.</p>
+<tr><th>Task</th><th>What you need</th></tr>
+</thead><tbody>
+<tr><td>Run HTTP clients and servers</td><td>Vela includes the transport. Configure a trusted certificate or CA bundle for HTTPS and WSS clients.</td></tr>
+<tr><td>Link SQLite on x86-64</td><td>Python 3.9 or newer, GNU binutils, glibc and the SQLite runtime (<code>libsqlite3-0</code> on Debian). The adapter needs no SQLite headers.</td></tr>
+<tr><td>Link a <a href="native.html">native manifest</a> on x86-64</td><td>Python 3.9 or newer and GNU binutils. Add <code>cc</code> only when the manifest includes C source.</td></tr>
+<tr><td>Build a hosted ARM64 program on x86-64</td><td>Use <code>--target aarch64-linux-gnu</code> with <code>qemu-aarch64</code> (Debian’s <code>qemu-user</code>) to run the ARM64 tools. The <a href="#freestanding">freestanding target</a> builds directly on either Linux host.</td></tr>
+<tr><td>Run the full compiler test suite from the repository</td><td>Python and ELF inspection tools. OpenSSL enables TLS resumption checks. Add <code>aioquic</code> and <code>pylsqpack</code> for the HTTP/3 trailer and endurance tests.</td></tr>
+</tbody></table></div>
+<p>You can check SQLite and native declarations without linking a library. To require a standalone executable, put <code>--no-foreign</code> immediately after the source file in a <code>build</code> or <code>run</code> command.</p>
+<p>ARM64 SQLite and native links, explicit sysroots and system linker overrides still require the <a href="https://github.com/xcrap/vela/blob/main/docs/linux.md#legacy-toolchain">legacy toolchain</a> in the full repository. Select it explicitly with <code>VELA_DRIVER=legacy</code>. The default launcher never switches to it automatically.</p>
 <h2 id="freestanding"><a href="#freestanding">Freestanding Linux ARM64</a></h2>
-<p>Build a static ELF executable without libc, the C runtime or a Rust library. The compiler still needs Rust. The <a href="https://github.com/xcrap/vela/blob/main/examples/freestanding/main.vel">echo example</a> reads one argument and writes its bytes to standard output.</p>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela build examples/freestanding/main.vel --target aarch64-linux-freestanding -o .build/echo
-./vela asm examples/freestanding/main.vel --no-runtime -o .build/echo.s</code></pre></div>
-<p>On Apple Silicon, put Clang and <code>ld.lld</code> on your path. Native Linux uses GNU <code>as</code> and <code>ld</code>. Run <code>.build/echo "Hello"</code> on Linux ARM64. The assembly command emits functions, traps and literals for manual linking.</p>
+<p>Both Linux hosts can build a static ARM64 executable directly with Vela. The <a href="https://github.com/xcrap/vela/blob/main/examples/freestanding/main.vel">echo example</a> writes its first argument to standard output.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela check examples/freestanding/main.vel --json
+./vela build examples/freestanding/main.vel --target aarch64-linux-freestanding -o .build/echo</code></pre></div>
+<p>On Linux ARM64, run <code>.build/echo "Hello"</code>. On x86-64, only execution of this ARM64 binary requires <code>qemu-aarch64</code>.</p>
 <p>Use <code>import linuxsys</code> for checked byte ranges, sockets, worker processes and clocks. Use <code>osTime</code> for monotonic deadlines and <code>osRealtime</code> for UTC timestamps. Both write a 16-byte Linux timespec. The <a href="https://github.com/xcrap/vela/blob/main/docs/freestanding.md">target guide</a> lists supported operations. The <code>net</code> runtime still requires the GNU/Linux target.</p>
-<p>The ordinary <code>import http</code> API also builds for <code>aarch64-linux-freestanding</code>. The output contains the reachable Vela code and the compiler’s assembly runtime. Run the static checks on Linux ARM64 to build the HTTP examples, inspect each ELF file and exchange a JSON request over loopback.</p>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>python3 -B packages/vela-http/tests/static_api.py</code></pre></div>
-<p>On Apple Silicon, put Clang and <code>ld.lld</code> on your path. Use <code>--build-only</code> to cross-compile and inspect the examples. Copy the directory to a Linux ARM64 checkout and use <code>--run-only</code> with that directory to repeat the checks and run the pair.</p>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela build packages/vela-http/examples/secure.vel --target aarch64-linux-freestanding -o .build/secure-static
-python3 -B packages/vela-http/tests/static_api.py --build-only .build/http-static</code></pre></div>
+<p>In the full repository, the ordinary <code>import http</code> API can also produce a freestanding executable. The output contains the reachable Vela code and the compiler’s assembly runtime.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela build packages/vela-http/examples/secure.vel --target aarch64-linux-freestanding -o .build/secure-static</code></pre></div>
 <h3 id="datagrams-and-stream-pairs"><a href="#datagrams-and-stream-pairs">Datagrams and stream pairs</a></h3>
 <p>For an IPv4 UDP reply, keep the 16-byte address from <code>linuxsys.osRecvFrom</code> and pass it to <code>linuxsys.osSendTo</code>. A zero-length packet still has a sender. The kernel discards any bytes that do not fit. This example reserves one extra byte so it can reject packets larger than 1,350 bytes.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">import</span> linuxsys
@@ -187,34 +151,34 @@ python3 -B packages/vela-http/tests/static_api.py --build-only .build/http-stati
     <span class="keyword">return</span> linuxsys.<span class="call">osSendTo</span>(fd, data, n, peer)
 }</code></pre></div>
 <p>For a local stream, <code>linuxsys.osSocketPair(mut fds)</code> writes two 32-bit file descriptors into an eight-byte buffer. Both are nonblocking and close on exec. Use <code>linuxsys.osShutdown(fd, 1)</code> to finish sending while continuing to read. Close both descriptors with <code>linuxsys.osClose</code> when done.</p>
-<h2 id="from-macos"><a href="#from-macos">From macOS</a></h2>
-<p>Install GNU AArch64 binutils for the hosted HTTP examples. Use Zig for cross-builds that require the C runtime. The default Zig glibc target handles core programs, networking, callbacks and trusted adapters.</p>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela build examples/islands/main.vel --target aarch64-linux-gnu -o .build/islands-linux
-./vela build examples/net/main.vel --target aarch64-linux-gnu -o .build/echo-linux
-./vela build examples/native/main.vel --target aarch64-linux-gnu --native examples/native/vela.link -o .build/adapter-linux</code></pre></div>
-<p>An explicit <code>--sysroot</code> supplies ARM64 headers and shared libraries for SQLite and the native Web listener. Use a trusted directory populated from the target system. For example, extract the above Debian development packages plus their runtime packages into one directory, preserving symlinks. Supply the target directory itself, one level above <code>usr/</code>. Place the option after <code>--target</code> and before any <a href="native.html">native manifest</a>.</p>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>sdk=/path/to/arm64-sysroot
-./vela build packages/vela-web/example/main.vel --target aarch64-linux-gnu --sysroot &quot;$sdk&quot; -o .build/notes-linux
-./vela web build packages/vela-web/example --target aarch64-linux-gnu --sysroot &quot;$sdk&quot; -o .build/server-linux</code></pre></div>
-<p>The first binary runs the application's command-line handler. The second runs the persistent <a href="https://github.com/xcrap/vela-web/blob/main/native/README.md">loopback listener</a>. Run it on Linux as <code>./server-linux 0 /path/to/migrated.sqlite3</code>. Port zero prints a dynamically assigned port. Use the same migrations as the application and keep shared libraries installed on the Linux host. The server executable contains no database or migration runner.</p>
-<p>The hosted HTTP server uses aarch64-linux-gnu-as and aarch64-linux-gnu-ld without a sysroot. The concurrent Web starter also needs the Web libraries from the target sysroot.</p>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela build packages/vela-http/examples/secure.vel --target aarch64-linux-gnu -o .build/tls-linux
-./vela web build packages/vela-web/example --concurrent --target aarch64-linux-gnu --sysroot &quot;$sdk&quot; -o .build/notes-concurrent</code></pre></div>
-<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela/src/linux.rs">Linux backend</a> keeps Zig's compiler and libc headers. The supplied sysroot extends the search with <code>usr/include/aarch64-linux-gnu</code>, <code>usr/include</code>, <code>usr/lib/aarch64-linux-gnu</code>, <code>usr/lib64</code> and <code>usr/lib</code>. A sysroot build uses Zig's glibc 2.38 target for Debian 13 library references. Deploy with compatible glibc and the matching target libraries. Vela leaves system libraries in the SDK and expects them on the target. An incomplete SDK or failed link leaves an existing executable intact.</p>
-<h2 id="reproduce-the-execution-checks"><a href="#reproduce-the-execution-checks">Reproduce the execution checks</a></h2>
-<p>On macOS, run the ELF checks and prepare a fresh directory of test programs with a disposable notebook database.</p>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>python3 packages/vela/tests/linux.py
-python3 tools/linux/prepare.py --sysroot &quot;$sdk&quot; .build/linux-tests</code></pre></div>
-<p>Copy the prepared directory to a Linux ARM64 environment with the runtime libraries and loopback enabled. Run <code>sh linux-tests/check.sh</code>. The <a href="https://github.com/xcrap/vela/blob/main/tools/linux/check.sh">checks</a> cover UTF-8 output, callbacks, owned rows, sockets, process workers, an external adapter, SQLite inserts, wide arguments, floating-point formatting, live HTTP requests and a 404 response. The probe uses an ephemeral loopback port and a copy of the bundled database.</p>
-<p>Verified in an isolated Debian 13 ARM64 virtual machine with kernel 6.12.117, Rust 1.98.1, GCC 14.2, SQLite 3.46.1, llhttp 9.2.1 and curl 8.14.1. The Linux driver built from source inside the guest. The standard Web bridge and native Web server with one and four workers each passed 12 notebook cases. The concurrent starter passed the same 12 cases with four handlers. The guest built and ran the HTTP package from source, serving HTTP/1.1, HTTP/2, HTTP/3 and secure WebSockets on loopback. Parallel handler tests ran on all three protocols. HTTP/2 and HTTP/3 each passed a separate test that requires two handlers to overlap on one connection.</p>
-<p>The HTTP/2 test opens two streams with a Python client. The HTTP/3 test checks curl’s transfer and connection IDs. Both use a pair of handlers that must run together to complete a request. Another test delivers an HTTP/3 request before the client’s SETTINGS frame.</p>
-<p>The cross-build tests used Zig 0.17.1. These were execution checks. The benchmark reports measure macOS.</p>
+<h2 id="concurrent-web-starter"><a href="#concurrent-web-starter">Concurrent Web starter on ARM64</a></h2>
+<p>This optional <a href="web/portable.html">Web project</a> uses the full repository and the legacy ARM64 native bridge. Follow the <a href="https://github.com/xcrap/vela/blob/main/docs/linux.md#legacy-toolchain">legacy setup</a> first. On Debian 13 the listener requires <code>libsqlite3-dev</code> and <code>libllhttp-dev</code>. The commands below keep the legacy setting inside a subshell.</p>
+<p>Create a <a href="web/portable.html#concurrent-starter">portable notebook</a> with 1 to 32 isolated application processes. The HTTP process owns the loopback listener. Each application process handles one request at a time and uses SQLite. Run the server from the app directory so it can find its templates. The last two arguments select four workers and a 5,000 ms handler timeout.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>(
+export VELA_DRIVER=legacy
+./vela web new .build/notes --concurrent
+./vela web test .build/notes --workers 4
+./vela web migrate .build/notes
+./vela web build .build/notes -o .build/notes-server
+(cd .build/notes &amp;&amp; ../notes-server 0 &quot;$PWD/storage/app.sqlite3&quot; 4 5000)
+)</code></pre></div>
 
+<p>For accounts, uploads and supervised releases, see the <a href="web/linux.html">full framework runtime</a>.</p>
+<h2 id="from-macos"><a href="#from-macos">Legacy cross-builds from macOS</a></h2>
+<p>On the 0.9 development branch, Linux cross-compilation from Apple Silicon uses the <a href="https://github.com/xcrap/vela/blob/main/docs/linux.md#from-macos">legacy driver</a> in the full repository.</p>
+<p>For a hosted HTTP server, use GNU AArch64 binutils or Clang with LLVM’s <code>ld.lld</code>. This example needs no sysroot.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">VELA_DRIVER=legacy ./vela build packages/vela-http/examples/secure.vel --target aarch64-linux-gnu -o .build/tls-linux</code></pre></div>
+<p>Cross-builds that use the C runtime require Zig. SQLite and the native Web listener also need an ARM64 sysroot with the target headers and libraries. Deploy the executable with matching runtime libraries on the Linux host.</p>
+<h2 id="reproduce-the-execution-checks"><a href="#reproduce-the-execution-checks">Reproduce the execution checks</a></h2>
+<p>From the full 0.9 repository on Linux, run <code>./vela test</code> for the standalone compiler, runtime and HTTP checks. Run <code>VELA_DRIVER=reference ./vela test</code> for the reference compiler. See the <a href="https://github.com/xcrap/vela/blob/main/docs/linux.md#verify-an-ordinary-hosted-http-build">HTTP verification guide</a> for ELF inspection and loopback tests.</p>
+<p>The <a href="https://github.com/xcrap/vela/blob/main/docs/linux.md#reproduce-the-execution-checks">historical macOS-to-Linux checks</a> cover the legacy cross-build, a disposable notebook database, callbacks, networking and the native adapter. They are separate from ordinary Linux builds.</p>
 <nav class="turn" aria-label="Adjacent guides"><a href="native.html">← Native adapters</a><a href="tooling.html">Compiler tools →</a></nav></main>
 <aside><p>On this page</p><a href="#on-a-linux-host">On a Linux host</a>
-<a href="#concurrent-web-starter">Concurrent Web starter</a>
+<a href="#check-and-inspect">Check and inspect</a>
+<a href="#optional-tools">Optional tools</a>
 <a href="#freestanding">Freestanding Linux ARM64</a>
-<a href="#from-macos">From macOS</a>
-<a href="#reproduce-the-execution-checks">Reproduce the execution checks</a>
+<a href="#concurrent-web-starter">Concurrent Web starter</a>
+<a href="#from-macos">Legacy cross-builds</a>
+<a href="#reproduce-the-execution-checks">Execution checks</a>
 <a class="source" href="https://github.com/xcrap/vela/blob/main/docs/linux.md">View on GitHub ↗</a></aside>
 </div></body></html>

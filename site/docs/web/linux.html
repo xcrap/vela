@@ -46,6 +46,7 @@
 <a href="../vectors.html">Vectors</a>
 <a href="../typed-results.html">Typed results</a>
 <a href="../callbacks.html">Callbacks</a>
+<a href="../providers.html">Dependency injection</a>
 <p>Runtime</p>
 <a href="../network.html">Networking</a>
 <a href="../async.html">Async I/O</a>
@@ -100,19 +101,19 @@
 <a href="coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / 0.8.0</p><h1>Linux ARM64</h1>
+<main id="content"><p class="eyebrow"><a href="../../web/">Vela Web</a> / Vela 0.9.0-dev</p><h1>Linux ARM64</h1>
 <p>Run the full framework on native GNU/Linux ARM64. The reference host is <strong>Debian 13 on AArch64</strong> with glibc 2.38 or newer and a mounted <code>/proc</code> filesystem. The supervisor uses <code>/proc/self/exe</code> to replace workers. Applications use the same Vela controllers, models, templates and jobs on Linux and Apple Silicon. Each process runs a native executable. Python handles the management commands.</p>
-<p>For a smaller notebook without the GNUstep dependencies, see <a href="portable.html">Portable Web</a>. The <a href="../linux.html">compiler guide</a> explains the separate Linux cross-build workflow. Build full framework releases on the target operating system. Linux x86-64 and musl are unsupported.</p>
+<p>For a smaller notebook without the GNUstep dependencies, see <a href="portable.html">Portable Web</a>. The <a href="../linux.html">compiler guide</a> explains the separate Linux cross-build workflow. Build full framework releases on the target operating system. The full Web framework requires ARM64 and glibc. Ordinary <a href="../http/">Vela HTTP programs</a> also run on Linux x86-64.</p>
 <h2 id="prepare-debian" tabindex="-1"><a href="#prepare-debian">Prepare Debian</a></h2>
-<p>Install a current Rust compiler as described in the <a href="../linux.html">Vela toolchain guide</a>. From a Vela checkout, check the machine type and install the native build dependencies.</p>
+<p>Use the <a href="../#installation">full Vela checkout</a> and Python 3.9 or later. The following packages support the framework’s native host and adapters. Ordinary Vela programs use the <a href="../linux.html#on-a-linux-host">standard Linux tools</a>.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>uname -sm
 sudo apt-get update
 sudo apt-get install build-essential clang cmake ninja-build make pkg-config \
   libffi-dev robin-map-dev libicu-dev libxml2-dev libxslt1-dev \
   libcurl4-openssl-dev libssl-dev libsqlite3-dev libsodium-dev \
-  libqrencode-dev libpng-dev zlib1g-dev ca-certificates curl python3 perl
-./vela run examples/islands/main.vel</code></pre></div>
-<p>Expect <code>Linux aarch64</code>. Install <code>libpq-dev</code> and <code>libmariadb-dev</code> before the first application build for <a href="database.html">PostgreSQL, MariaDB and MySQL</a>. SQLite is sufficient for the starter.</p>
+  libqrencode-dev libpng-dev zlib1g-dev ca-certificates curl python3 perl</code></pre></div>
+<p>Expect <code>Linux aarch64</code>. The native Web host links against Vela’s legacy ARM64 assembly interface. Install a current Rust compiler for that <a href="https://github.com/xcrap/vela/blob/main/docs/linux.md#legacy-toolchain">legacy driver</a>. The examples below select it only for commands that compile Web applications.</p>
+<p>Install <code>libpq-dev</code> and <code>libmariadb-dev</code> before the first application build for <a href="database.html">PostgreSQL, MariaDB and MySQL</a>. SQLite is sufficient for the starter.</p>
 <h2 id="install-the-native-libraries" tabindex="-1"><a href="#install-the-native-libraries">Install the native libraries</a></h2>
 <p>Run the <a href="https://github.com/xcrap/vela-web/blob/main/linux/runtime.sh">installer</a> as your build user. It needs a new, absolute prefix with no spaces. The default is <code>$HOME/.local/vela-web</code>.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>sh packages/vela-web/linux/runtime.sh
@@ -151,22 +152,22 @@ export PATH=&quot;$HOME/.local/vela-web-v1/bin:$PATH&quot;</code></pre></div>
 <h2 id="run-a-full-application" tabindex="-1"><a href="#run-a-full-application">Run a full application</a></h2>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>app=.build/team-notes
 ./vela web --framework new &quot;$app&quot; --typed --teams
-./vela web routes &quot;$app&quot;
-./vela web test &quot;$app&quot;
+VELA_DRIVER=legacy ./vela web routes &quot;$app&quot;
+VELA_DRIVER=legacy ./vela web test &quot;$app&quot;
 ./vela web migrate &quot;$app&quot;
-./vela web serve &quot;$app&quot; --port 8000</code></pre></div>
+VELA_DRIVER=legacy ./vela web serve &quot;$app&quot; --port 8000</code></pre></div>
 <p>Open <code>http://127.0.0.1:8000/</code> and try the <a href="teams.html">team workflow</a> with synthetic accounts. Stop with Ctrl-C. The first build compiles the native adapters. Later builds reuse object files in <code>.build/web-objects</code>.</p>
 <p>Use <code>--framework</code> before <code>new</code> to select this starter explicitly. Without a compatible <code>gnustep-config</code> and Clang on PATH a plain <code>web new</code> on Linux creates the portable notebook. Existing portable projects keep their <code>.vela-portable</code> marker.</p>
 <h2 id="check-a-release" tabindex="-1"><a href="#check-a-release">Check a release</a></h2>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>./vela web release &quot;$app&quot; -o .build/team-release
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>VELA_DRIVER=legacy ./vela web release &quot;$app&quot; -o .build/team-release
 ldd .build/team-release/server
 .build/team-release/web routes</code></pre></div>
 <p>Check that all shared libraries resolve on the deployment host. Keep the same runtime prefix, including its library paths, accessible to the application account. For production choose a dedicated prefix that the service cannot modify. Install matching client libraries for the databases you use. Bundles also need <code>/usr/bin/python3</code> version 3.9 or later.</p>
 <p>Follow <a href="deployment.html">Running a release</a> to create the key, migrate persistent data and serve behind a trusted HTTPS proxy. On Linux, <code>web service:plan</code> generates a Caddyfile and three systemd user services. Review the files as the intended application account. The command leaves installation and activation to the operator.</p>
 <h2 id="check-the-framework" tabindex="-1"><a href="#check-the-framework">Check the framework</a></h2>
 <p>Run as an ordinary user. Install <code>libllhttp-dev</code> for the smaller notebooks in the complete package suite. The <a href="../http/concurrent.html#build-and-test">concurrent HTTP transport</a> compiles from Vela source with the application. Configure the <a href="testing.html#framework-ci">integration fixtures</a> for strict runs.</p>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>python3 -B -W error packages/vela-web/ci.py --framework -v
-python3 -B -W error packages/vela-web/ci.py --framework --require-integrations -v</code></pre></div>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0" role="group" aria-label="Terminal example"><code>VELA_DRIVER=legacy python3 -B -W error packages/vela-web/ci.py --framework -v
+VELA_DRIVER=legacy python3 -B -W error packages/vela-web/ci.py --framework --require-integrations -v</code></pre></div>
 <p>The strict run fails on skipped checks. It exercises worker failure and replacement, TLS proxies, private database processes, Redis, browser clients and local provider fixtures. Check the <a href="coverage.html">coverage table</a> for what still needs verification in a deployment.</p>
 
 <nav class="turn" aria-label="Adjacent guides"><a href="./">← Get started</a><a href="portable.html">Portable Web →</a></nav></main>

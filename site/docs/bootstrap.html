@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Building part of Vela with Vela — Vela documentation</title>
-<meta name="description" content="Learn Vela with examples from the native compiler and standard library."><meta name="theme-color" content="#ff581d">
+<title>Building the Vela compiler with Vela — Vela documentation</title>
+<meta name="description" content="Build and verify Vela 0.9.0-dev on Apple Silicon and Linux. Both the default and reference compilers build from Vela source without Rust."><meta name="theme-color" content="#ff581d">
 <link rel="canonical" href="https://xcrap.github.io/vela/docs/bootstrap.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/bootstrap.html">
-<meta property="og:title" content="Building part of Vela with Vela — Vela documentation"><meta property="og:description" content="Learn Vela with examples from the native compiler and standard library.">
+<meta property="og:title" content="Building the Vela compiler with Vela — Vela documentation"><meta property="og:description" content="Build and verify Vela 0.9.0-dev on Apple Silicon and Linux. Both the default and reference compilers build from Vela source without Rust.">
 <meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/vela-card.png">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/vela-card.png">
 <link rel="icon" href="../assets/flame.svg">
@@ -46,6 +46,7 @@
 <a href="vectors.html">Vectors</a>
 <a href="typed-results.html">Typed results</a>
 <a href="callbacks.html">Callbacks</a>
+<a href="providers.html">Dependency injection</a>
 <p>Runtime</p>
 <a href="network.html">Networking</a>
 <a href="async.html">Async I/O</a>
@@ -100,57 +101,49 @@
 <a href="web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow">Vela / 0.8.0</p><h1>Building part of Vela with Vela</h1>
-<p>For native Linux ARM64 and x86-64 builds without a C or Rust toolchain, see the <a href="#linux-core">self-hosted Linux subset</a>.</p>
-<p>The <a href="https://github.com/xcrap/vela/blob/main/docs/bootstrap.md#choose-a-compiler">development branch</a> rebuilds the reference host in Vela without a C or Rust compiler. On Linux, both hosts can also <a href="https://github.com/xcrap/vela/blob/main/docs/freestanding.md">build freestanding ARM64 programs</a> using Vela’s assembler and linker. On Linux x86-64, <a href="https://github.com/xcrap/vela/blob/main/docs/native.md">SQLite and native object links</a> use GNU binutils without a C compiler. SQLite programs still use the system SQLite library and glibc.</p>
-<p>The instructions below describe the stable 0.8.0 release.</p>
-<p>The 0.8.0 general seed compiler uses Rust and an assembly scanner. It compiles 45 Vela modules for stage 1. Stage 1 recompiles those modules for stage 2. The modules handle real programs, from scanning source text to writing ARM64 instructions.</p>
-<p>On Apple Silicon or native GNU/Linux ARM64 or x86-64, install the <a href="projects.html#run-a-project">build dependencies</a> and Python 3.9 or later. Run these commands from the repository root.</p>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela bootstrap
-VELA_STAGE=1 ./vela check examples/islands/main.vel --json
-VELA_STAGE=2 ./vela run examples/islands/main.vel
-VELA_STAGE=2 python3 -B packages/vela/tests/bootstrap_programs.py</code></pre></div>
-<p>The launcher checks for changes before running either stage. Set <code>VELA_STAGE=1</code> for the first build or <code>VELA_STAGE=2</code> for the rebuild. The default is the independent seed. Running <code>./vela bootstrap</code> forces a rebuild.</p>
-<h2 id="rebuild">Rebuild with the cached host</h2>
-<p>After a successful bootstrap you can change the Vela compiler modules and rebuild them without running <code>rustc</code> or compiling C sources.</p>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela rebuild
-.build/vela-rebuilt check examples/islands/main.vel --json</code></pre></div>
-<p>The verified stage 2 rebuilds the modules. The new compiler builds them again. All three compilers must agree on assembly for the modules and reference programs before the separate output is replaced. The installed stages stay unchanged.</p>
-<p>The cycle checks hashes of the host inputs, cached native objects and starting compiler. Run <code>./vela bootstrap</code> when the cache is missing or stale. A clean checkout needs Rust to build the general compiler. The cycle needs Python, the platform assembler and linker via <code>cc</code>, and GNU binutils on Linux.</p>
-<h2 id="linux-core">Self-compiling Linux subset</h2>
-<p>Linux ARM64 and x86-64 have native compilers, package loaders and linkers written in Vela. The compiler checks types and ownership for nested records, enum matches, scoped callbacks and floating-point arrays. It emits instructions for <code>sqrt</code> and <code>popcount</code> and checks signed literals in typed results. The runtime supports HTTP, reactors, timers and reusable pools. Assembly implements the kernel interface. On x86-64 the Vela linker lowers the shared assembly to x86-64 machine code and Linux system calls during the build.</p>
-<p>On both hosts <code>import http</code> selects the native tools, including through sibling modules and project-local packages. See <a href="linux.html#on-a-linux-host">Linux builds</a> for project selection, explicit targets and the reference compiler.</p>
-<p>The first build verifies private copies of the pinned seed for the host. Later builds can start from the installed Vela pair. The script compares three generations of all three executables and their assembly. Shell utilities handle files, locks and comparisons. Native builds require no emulator, C or Rust toolchain, system assembler or external linker. The seed guides give independent reproduction steps for <a href="https://github.com/xcrap/vela/tree/main/packages/vela/bootstrap/seed/linux-arm64">ARM64</a> and <a href="https://github.com/xcrap/vela/tree/main/packages/vela/bootstrap/seed/linux-x86_64">x86-64</a>.</p>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code data-lang="sh">./vela bootstrap-core
-./vela test --self-hosted
-./vela check packages/vela-http/examples/server.vel
-./vela asm packages/vela-http/examples/server.vel -o .build/server.s
-./vela build packages/vela-http/examples/server.vel -o .build/server
-python3 -B packages/vela/bootstrap/core/selfhost_test.py</code></pre></div>
-<p>The direct compiler accepts 48 explicit inputs up to 1 MiB in total. The hosted loader resolves siblings and packages and emits a bundle of up to 2 MiB. The linker accepts assembly files up to 16 MiB. Hosted programs use a bounded arena and sparse byte mappings. This subset has its own ownership and type checks. Full-language diagnostics, optimization and other targets still use the general compiler. See the <a href="https://github.com/xcrap/vela/blob/main/docs/bootstrap.md">bootstrap guide</a> for the standalone tests and remaining limits.</p>
-<p>The separate standalone parser uses the regular bootstrap scanner, declarations and syntax modules. Build it with <code>VELA_LINKER="$PWD/.build/vela-link" packages/vela/bootstrap/native/build.sh</code> and run <code>packages/vela/bootstrap/native/test.sh</code>. It checks project structure and call arity and exports syntax trees. The full compiler still uses Rust for type checking, lowering and code generation.</p>
-<h2 id="modules">Which parts run in Vela?</h2>
+<main id="content"><p class="eyebrow">Vela / 0.9.0-dev</p><h1>Building the Vela compiler with Vela</h1>
+<p><strong>You can build Vela without installing Rust.</strong> On <code>main</code>, both the default compiler and the reference compiler are written in Vela. The checkout includes a starting compiler, called a seed, so you can build Vela even on a machine that has never run it.</p>
+<h2 id="rebuild"><a href="#rebuild">Build and run your first program</a></h2>
 <ul>
-<li>The driver parses options for <code>asm</code>, <code>build</code>, <code>run</code>, <code>check</code>, <code>map</code> and <code>explain</code>. The host still loads manifests and runs commands.</li>
-<li>The frontend scans tokens, decodes literals, parses declarations, types, expressions and statements, and computes diagnostic locations and JSON escapes.</li>
-<li>Vela writes the syntax tree as plain words, five per node. The Rust seed writes the same layout, so both compilers read one kind of tree and nothing is converted.</li>
-<li>Vela resolves the module of every call. It checks the types of names, literals, operators, indexed reads, ordinary call arguments, nested scalar fields and result fields, numeric conversions and <code>?</code> from the tree, folds constants and picks the first error.</li>
-<li>Vela checks record and enum constructors and plans direct, external and callback arguments using the live scope. The plan includes mutation markers, storage, exclusive loans and argument widths.</li>
-<li>Vela checks enum coverage and plans dispatch and counted loops. When <code>?</code> propagates a failure, Vela chooses which values to preserve across cleanup and how to initialize the destination payload.</li>
-<li>Vela plans reference transfers for text, blobs, records and checked results. It acquires each new reference before releasing an old one, so two fields can safely exchange values.</li>
-<li>Vela checks buffer, collection, socket and reactor constructors. It plans bindings and indexed writes, checks local moves and iteration loans and chooses which owners to release when leaving a scope.</li>
-<li>Vela checks byte-view loans, numeric rules and nested record layouts. It plans typed returns, folds integers, checks which arithmetic expressions are safe to inline and plans temporary storage for local text.</li>
-<li>Vela checks local and scoped callback calls with value arguments. It plans vector fills and drains, dictionary copies and indexed word sums. Unsupported operations keep their checked loops.</li>
-<li>The branch planner replaces short, side-effect-free conditionals with selects when safe. The affine loop planner calculates how 64 iterations update a small set of values. Unsupported loops retain the original checked operations.</li>
-<li>The backend computes live intervals, assigns registers, schedules floating-point operations and lays out stack frames. It writes function prologues and epilogues, integer constants, arithmetic, comparisons, branches, guards, scalar loads and stores, buffer clears and literal data. It also writes floating-point conversions, square roots, paired SIMD instructions and population counts.</li>
+<li><strong>Apple Silicon</strong> needs Python 3.9 or later and the Xcode command line tools. The launcher checks the <a href="https://github.com/xcrap/vela/tree/main/packages/vela/bootstrap/seed/darwin-arm64">assembly seed</a> and builds it with Apple’s assembler, linker and SDK.</li>
+<li><strong>Linux ARM64 and x86-64</strong> need standard shell utilities for file management, locking and comparisons. Vela supplies the assembler and linker. Install Python to run the test suite.</li>
 </ul>
-<p>Both stages still link the same Rust host. It loads modules, evaluates arguments, handles overloaded operations, builds the intermediate representation, emits cleanup and handles much of ARM64 code generation. The <a href="https://github.com/xcrap/vela/blob/main/docs/bootstrap.md">module guide</a> links each Vela source to its responsibility.</p>
-<p>The Linux subset can rebuild itself from a clean checkout and compile hosted applications including HTTP servers without C or Rust. The general compiler still needs self-hosted implementations of its remaining type and ownership checks, lowering, optimizations and target backends.</p>
-<h2 id="verification">How the three builds agree</h2>
-<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela/bootstrap/check.py">bootstrap checks</a> compare scanner boundaries, syntax trees, errors and generated code against the seed. The builder checks every module against the seed before linking stage 2. Stage 2 must reproduce that assembly again. All three compilers must agree on Islands, Expenses, Tokens and the 41-workload program. The launcher installs the new compiler only after the checks pass.</p>
-<p>The final command compares checks, symbol maps, assembly and expected errors across repository programs. The <a href="measurements.html">runtime measurements</a> cover the generated executables. Compiler speed is measured separately.</p>
-
-<p>The <a href="../benchmarks/">performance dashboard</a> keeps earlier compiler CPU measurements separate from the runtime of the generated programs.</p>
+<p>Run this from the repository root. The first run builds the tools in <code>.build/</code> and then compiles the example.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela run examples/islands/main.vel</code></pre></div>
+<p>You should see <code>Pico rises to 2351 m</code> and <code>Distinct bytes: 14</code>. To rebuild the compiler explicitly and test it, run the following commands.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela bootstrap-core
+./vela test --self-hosted</code></pre></div>
+<p>By default <code>./vela bootstrap</code> and <code>./vela rebuild</code> perform the same rebuild as <code>./vela bootstrap-core</code>. Set <code>VELA_DRIVER=self-hosted</code> to restrict commands to the standalone compiler. A failed compilation stops the command.</p>
+<h2 id="linux-core"><a href="#linux-core">How the first Linux build works</a></h2>
+<p>The launcher copies the pinned compiler and linker for <a href="https://github.com/xcrap/vela/tree/main/packages/vela/bootstrap/seed/linux-arm64">ARM64</a> or <a href="https://github.com/xcrap/vela/tree/main/packages/vela/bootstrap/seed/linux-x86_64">x86-64</a> into a private directory. It checks the copies against <code>SHA256SUMS</code> before making them executable. The hashes detect accidental changes. Each seed guide explains how to reproduce the binaries independently.</p>
+<p>Later builds can start from the installed <code>vela-core</code> and <code>vela-core-link</code> in <code>.build/</code> on ARM64 or <code>.build/x86_64/</code> on x86-64. Vela writes static ELF executables. On x86-64 the linker translates Vela’s ARM64 instructions and Linux system calls into native x86-64 code at build time. Neither host needs an emulator for native builds.</p>
+<p>Try checking, inspecting and building an HTTP server. The first two commands stop before linking.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela check packages/vela-http/examples/server.vel
+./vela asm packages/vela-http/examples/server.vel -o .build/server.s
+./vela build packages/vela-http/examples/server.vel -o .build/server</code></pre></div>
+<p>See <a href="linux.html#on-a-linux-host">Linux builds</a> for target selection and <a href="native.html">native adapters</a> for external dependencies. On Linux x86-64, SQLite programs use the system SQLite library and glibc. A project that includes C source needs a C compiler.</p>
+<h2 id="modules"><a href="#modules">Which parts run in Vela?</a></h2>
+<p>Both compilers share the Vela parser, type checker, optimizer, code generator and native tools.</p>
+<ul>
+<li>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela/bootstrap/core/bundle.vel">package loader</a> resolves sibling imports and project-local packages. It keeps reachable standard library functions, including callbacks.</li>
+<li>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela/bootstrap/core/compiler.vel">compiler</a> checks types, ownership and mutation, then lowers records, enum matches, scoped functions, byte views and result propagation into instructions.</li>
+<li>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela/bootstrap/core/optimize.vel">optimizer</a> keeps local values in registers and can combine 64 iterations of a wrapping integer recurrence. A guard checks the remaining count. The original loop handles the tail.</li>
+</ul>
+<p>The direct compiler accepts up to 56 explicit files totaling 1 MiB. The hosted loader accepts a combined bundle of up to 2 MiB. The Linux linker accepts up to 16 MiB of assembly. See the <a href="https://github.com/xcrap/vela/blob/main/docs/bootstrap.md">module guide</a> for compiler limits, ownership rules and the separate standalone parser.</p>
+<h2 id="verification"><a href="#verification">How the three builds agree</a></h2>
+<p>Each compiler generation builds the next one from the same sources. Linux compares three generations of assembly and executable bytes for the compiler, package loader, linker, optimizer and link manifest reader before installation. Apple Silicon compares the compiler, optimizer and loader assembly across three generations so SDK metadata in Mach-O files cannot affect the comparison.</p>
+<p>To verify a clean Linux build in isolation, run this test. It starts with the seed and source files, checks that a damaged seed is rejected and runs an HTTP client and server over loopback.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>python3 -B packages/vela/bootstrap/core/selfhost_test.py</code></pre></div>
+<h2 id="reference"><a href="#reference">Use the Vela reference compiler</a></h2>
+<p>Choose the <a href="https://github.com/xcrap/vela/blob/main/packages/vela/bootstrap/reference/host.vel">reference compiler</a> for error recovery and suggested fixes to the entry file. The native tools compile the reference host and its 45 modules into stage 0. Stage 0 rebuilds that graph for stage 1, which repeats the build for stage 2.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>VELA_DRIVER=reference ./vela bootstrap
+VELA_STAGE=1 ./vela check examples/closures.vel --json
+VELA_STAGE=2 ./vela run examples/islands/main.vel
+VELA_DRIVER=reference ./vela test</code></pre></div>
+<p>The builder compares assembly across all three stages and also checks executable bytes on Linux. <code>VELA_DRIVER=reference</code> selects stage 0 unless you specify a stage. Building all 45 modules verifies that they reproduce correctly. Only the passes invoked by the compiler run on your program.</p>
+<h2 id="legacy"><a href="#legacy">Optional legacy compiler</a></h2>
+<p>Only the historical driver selected explicitly with <code>VELA_DRIVER=legacy</code> requires Rust, a C compiler and system linking tools. It remains available for comparisons with the older optimizer and for features such as its assembly ABI. See the <a href="https://github.com/xcrap/vela/blob/main/docs/bootstrap.md#legacy-compiler">legacy build instructions</a> for those checks.</p>
+<p>The <a href="measurements.html">runtime measurements</a> and <a href="../benchmarks/">performance dashboard</a> distinguish the speed of generated programs from the time spent compiling them.</p>
 <nav class="turn" aria-label="Adjacent guides"><a href="tooling.html">← Compiler tools</a><a href="roadmap.html">Roadmap →</a></nav></main>
 <aside>
 <a class="source" href="https://github.com/xcrap/vela/blob/main/docs/bootstrap.md">View on GitHub ↗</a></aside>

@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Vela 0.8.0 roadmap — Vela documentation</title>
+<title>Vela 0.9 roadmap — Vela documentation</title>
 <meta name="description" content="Learn Vela with examples from the native compiler and standard library."><meta name="theme-color" content="#ff581d">
 <link rel="canonical" href="https://xcrap.github.io/vela/docs/roadmap.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/roadmap.html">
-<meta property="og:title" content="Vela 0.8.0 roadmap — Vela documentation"><meta property="og:description" content="Learn Vela with examples from the native compiler and standard library.">
+<meta property="og:title" content="Vela 0.9 roadmap — Vela documentation"><meta property="og:description" content="Learn Vela with examples from the native compiler and standard library.">
 <meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/vela-card.png">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/vela-card.png">
 <link rel="icon" href="../assets/flame.svg">
@@ -46,6 +46,7 @@
 <a href="vectors.html">Vectors</a>
 <a href="typed-results.html">Typed results</a>
 <a href="callbacks.html">Callbacks</a>
+<a href="providers.html">Dependency injection</a>
 <p>Runtime</p>
 <a href="network.html">Networking</a>
 <a href="async.html">Async I/O</a>
@@ -100,7 +101,7 @@
 <a href="web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow">Vela / 0.8.0</p><h1>Vela 0.8.0 roadmap</h1>
+<main id="content"><p class="eyebrow">Vela / 0.9.0-dev</p><h1>Vela 0.9 roadmap</h1>
 <p>Vela targets Apple Silicon and, experimentally, GNU/Linux ARM64 and x86-64. Start with the <a href="./">language guide</a> and <a href="linux.html">Linux setup</a>. The following examples exercise the compiler and runtime directly.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela run examples/blobs.vel
 ./vela run examples/closures.vel
@@ -153,10 +154,11 @@
 <li><strong>Web workers.</strong> The <a href="https://github.com/xcrap/vela-web/blob/main/native/README.md">portable server</a> reserves 72 KiB for SQLite pages and <a href="https://github.com/xcrap/vela-sqlite/blob/main/README.md#native-web-workers">66 KiB for pooled allocations</a> per worker. Each request still opens a fresh database connection.</li>
 <li><strong>Data processing.</strong> <a href="https://github.com/xcrap/vela/blob/main/packages/vela-json/README.md#read-unsigned-counters">Numeric row projection</a> validates unsigned counters while preserving source offsets for decimal prices. The JSON reader matches separators and keys together across rows. The SQLite encoder checks short fields in overlapping eight-byte groups before escaping. The <a href="https://github.com/xcrap/vela/blob/main/bench/upstream/full/README.md">Blood ports</a> include a more compact hash table and direct evaluation of literal children in expression trees.</li>
 </ul>
-<p>Vela 0.8 adds <a href="language.html">loop control, float buffers and nested scalar records</a>, <a href="bytes.html#byte-views">borrowed byte ranges</a>, <a href="jobs.html#word-results">typed jobs</a> and <a href="language.html#webassembly">experimental WebAssembly libraries</a>.</p>
+<p>Vela supports <a href="language.html">loop control, float buffers and nested scalar records</a>, <a href="bytes.html#byte-views">borrowed byte ranges</a>, <a href="jobs.html#word-results">typed jobs</a> and <a href="language.html#webassembly">experimental WebAssembly libraries</a>.</p>
+<p>The <a href="bootstrap.html">default and reference compilers</a> now rebuild from Vela. The module loader checks <a href="providers.html">service contracts</a> and resolves each call to the provider selected by the entry file.</p>
 <h2 id="remaining-work"><a href="#remaining-work">Remaining work</a></h2>
 <ol>
-<li><strong>Compiler.</strong> Extend the Vela checker to mutable calls, callbacks and statement bodies. Track ownership through control-flow joins. Move cleanup emission, specialized ARM64 instructions and the rest of the driver into Vela. Rebuild the general compiler without a cached Rust host. Expand self-hosted JSON checks and symbol maps to cover error recovery, suggested edits and inferred types.</li>
+<li><strong>Compiler.</strong> Expand diagnostic recovery and inferred type information. Extend the range of loops the optimizer can prove safe and keep bounds and ownership checks on every fallback path.</li>
 <li><strong>Applications.</strong> Use the <a href="../benchmarks/">CPU results</a> to distinguish startup, file I/O and network wakeups from actual processing. Keep a fresh connection per request for the <a href="https://github.com/xcrap/vela-web/blob/main/bench/README.md">notebook comparison</a>. Test connection reuse separately, with the same changes in all three languages.</li>
 <li><strong>Linux.</strong> Port the remaining account and deployment adapters. Recheck failure isolation and timeouts on Linux, then measure that host separately from macOS. Test ARM64 and x86-64 separately.</li>
 <li><strong>Numerical code.</strong> To close the <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.6-parallel/README.md#largest-remaining-elapsed-time-gaps">n-body gap</a>, measure the remaining time spent moving values between SIMD lanes and testing denominators. The compiler already groups independent square roots and divisions in pairs and schedules them ahead of their consumers. Preserve binary64 rounding, reduction order and all checks. Keep the ordinary loop when independence is uncertain.</li>

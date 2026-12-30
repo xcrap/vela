@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#ff581d">
 <title>Vela — Write it plain. Run it native.</title>
-<meta name="description" content="Explore Vela, a systems language with inferred types, explicit ownership and bounds checks. Compare two benchmark runs against Blood and Rust.">
+<meta name="description" content="Explore Vela, a systems language with inferred types, explicit ownership and bounds checks. Compare native Linux results against Blood and Rust.">
 <link rel="canonical" href="https://xcrap.github.io/vela/">
 <meta property="og:url" content="https://xcrap.github.io/vela/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Vela">
 <meta property="og:title" content="Vela — Write it plain. Run it native.">
-<meta property="og:description" content="Explore Vela, a systems language with inferred types, explicit ownership and bounds checks. Compare two benchmark runs against Blood and Rust.">
+<meta property="og:description" content="Explore Vela, a systems language with inferred types, explicit ownership and bounds checks. Compare native Linux results against Blood and Rust.">
 <meta property="og:image" content="https://xcrap.github.io/vela/vela-card.png">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
@@ -19,7 +19,7 @@
 <meta property="og:image:alt" content="Vela’s layered white flame on orange beside the words “Write it plain. Run it native.”">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Vela — Write it plain. Run it native.">
-<meta name="twitter:description" content="Explore Vela, a systems language with inferred types, explicit ownership and bounds checks. Compare two benchmark runs against Blood and Rust.">
+<meta name="twitter:description" content="Explore Vela, a systems language with inferred types, explicit ownership and bounds checks. Compare native Linux results against Blood and Rust.">
 <meta name="twitter:image" content="https://xcrap.github.io/vela/vela-card.png">
 <link rel="icon" href="assets/flame.svg">
 <link rel="preload" href="assets/fonts/waka-sans-1.0.7.woff2" as="font" type="font/woff2" crossorigin>
@@ -48,7 +48,7 @@
     <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
   </g>
 </svg></a>
-  <a class="version mono" href="changelog/#v0.8.0">0.8.0 STABLE</a>
+  <a class="version mono" href="changelog/#v0.9.0-dev">0.9.0-DEV</a>
   <nav id="nav" aria-label="Main"><a href="#benchmarks">Benchmarks</a><a href="#language">Language</a><a href="#compiler">Compiler</a><a href="#ecosystem">Ecosystem</a><a href="changelog/">Changelog</a><a href="docs/">Docs <svg><use href="#out"/></svg></a></nav>
   <a class="repo" href="https://github.com/xcrap/vela"><svg class="icon gh" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path stroke="none" fill="currentColor" d="M12 .8a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2.23c-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.72.08-.7.08-.7 1.16.08 1.76 1.19 1.76 1.19 1.02 1.76 2.69 1.25 3.34.95.1-.74.4-1.25.73-1.54-2.56-.29-5.25-1.28-5.25-5.69 0-1.26.45-2.29 1.19-3.1-.12-.3-.52-1.48.11-3.06 0 0 .97-.31 3.16 1.18a11 11 0 0 1 5.78 0c2.19-1.49 3.16-1.18 3.16-1.18.63 1.58.23 2.76.11 3.06.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.15v3.23c0 .31.21.67.79.56A11.5 11.5 0 0 0 12 .8Z"/></svg> GitHub <svg><use href="#out"/></svg></a>
   <button class="menu" aria-label="Toggle menu" aria-controls="nav" aria-expanded="false"><svg><use href="#hamburger"/></svg></button>
@@ -60,7 +60,7 @@
    <div class="actions"><a class="pill" href="#get">Get Vela <svg><use href="#arrow"/></svg></a><a href="#language"><svg><use href="#code"/></svg> See the code</a></div>
   </div>
   <div class="visual" id="visuals">
-   <div class="plane" aria-hidden="true"><i></i><i></i><i></i><i></i><span class="mono">FIG. 01</span><span class="mono">V / 08</span></div>
+   <div class="plane" aria-hidden="true"><i></i><i></i><i></i><i></i><span class="mono">FIG. 01</span><span class="mono">V / 09</span></div>
    <div class="sculpt">
     <div class="floor"></div><div class="fallback"><svg xmlns="http://www.w3.org/2000/svg" viewBox="290 161 378 480" width="378" height="476" aria-hidden="true" >
 
@@ -75,7 +75,7 @@
 </div>
 <main>
 <section id="benchmarks" class="wrap">
- <div class="sectionline mono"><span>01 &nbsp; / &nbsp; Benchmarks</span><span>Linux x86-64 &nbsp; · &nbsp; 0.8.0-rc.6</span></div>
+ <div class="sectionline mono"><span>01 &nbsp; / &nbsp; Benchmarks</span><span>Linux x86-64 &nbsp; · &nbsp; 0.9.0-dev</span></div>
  <div class="title"><h2>Performance, measured.</h2><button class="under" id="method">How we measure <span class="info">i</span></button></div>
  <div class="board">
   <div class="toolbar">
@@ -84,7 +84,7 @@
     <button data-suite="kernels" aria-pressed="false">Kernels <small>13</small></button>
     <button data-suite="apps" aria-pressed="false">Apps <small>6</small></button>
    </div>
-   <div class="switch" role="group" aria-label="Benchmark run"><button data-run="0" aria-pressed="true">Run A</button><button data-run="1" aria-pressed="false">Run B</button></div>
+   <a class="under" href="docs/measurements.html#linux-09">Full report <svg><use href="#arrow"/></svg></a>
   </div>
   <div class="overview">
    <div class="total" aria-live="polite"><div id="number"></div><div id="what"></div></div>
@@ -151,10 +151,10 @@ fn main() {
 </section>
 </div>
 <section class="wrap" id="compiler">
- <div class="sectionline mono"><span>03 &nbsp; / &nbsp; Compiler</span><span>0.8.0 &nbsp; · &nbsp; Stage 2</span></div>
- <div class="title"><h2>Inside the compiler.</h2><a class="under" href="https://github.com/xcrap/vela/tree/v0.8.0/packages/vela/bootstrap">Explore source <svg><use href="#out"/></svg></a></div>
+ <div class="sectionline mono"><span>03 &nbsp; / &nbsp; Compiler</span><span>0.9.0-dev &nbsp; · &nbsp; Reference</span></div>
+ <div class="title"><h2>Inside the compiler.</h2><a class="under" href="https://github.com/xcrap/vela/tree/main/packages/vela/bootstrap">Explore source <svg><use href="#out"/></svg></a></div>
  <div class="pipeline">
-  <div><div class="big">45<span>.vel</span></div><p>The 0.8.0 reference compiler used Rust. On <a class="under" href="https://github.com/xcrap/vela/blob/main/docs/bootstrap.md#choose-a-compiler">main</a>, Vela rebuilds all 45 modules and the reference host without a C or Rust compiler.</p></div>
+  <div><div class="big">45<span>.vel</span></div><p>Vela builds its own compiler. The reference build includes these 45 modules. <a class="under" href="docs/bootstrap.html">See how it works</a>.</p></div>
   <div class="modules"><div id="map"></div>
     <div class="moduleInfo" aria-live="polite"><h3 id="moduleName"></h3><p id="moduleText"></p></div>
   </div>
@@ -168,15 +168,15 @@ fn main() {
  </div></div>
 </section>
 <section class="wrap" id="changelog" aria-labelledby="changeName">
- <div class="sectionline mono"><span>05 &nbsp; / &nbsp; Releases</span><span>Language &amp; packages</span></div>
+ <div class="sectionline mono"><span>05 &nbsp; / &nbsp; Updates</span><span>Language &amp; packages</span></div>
  <div class="title"><h2 id="changeName">Changelog.</h2><a class="under expandHistory" href="changelog/">Full history <svg><use href="#out"/></svg></a></div>
  <div id="updates" class="journal">
  <div class="archiveRule">
   <div class="tabs areas" role="group" aria-label="Filter changes">
-   <button data-filter="all" aria-pressed="true">All <small>38</small></button>
-<button data-filter="language" aria-pressed="false">Language <small>29</small></button>
-<button data-filter="http" aria-pressed="false">HTTP <small>5</small></button>
-<button data-filter="web" aria-pressed="false">Web <small>4</small></button>
+   <button data-filter="all" aria-pressed="true">All <small>37</small></button>
+<button data-filter="language" aria-pressed="false">Language <small>30</small></button>
+<button data-filter="http" aria-pressed="false">HTTP <small>4</small></button>
+<button data-filter="web" aria-pressed="false">Web <small>3</small></button>
   </div>
   <label class="findNote">
    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
@@ -187,8 +187,8 @@ fn main() {
   <aside class="versions">
    <div class="sub mono"><span>Versions</span><output id="found" aria-live="polite"></output></div>
    <div class="timeline" role="group" aria-label="Select a version">
-    <a href="#v0.8.0">
-        <span>0.8.0</span><small>Latest</small>
+    <a href="#v0.9.0-dev">
+        <span>0.9.0-dev</span><small>Main</small>
        </a>
     <a href="#v0.8.0-rc.6">
         <span>0.8.0-rc.6</span><small>Preview</small>
@@ -220,26 +220,21 @@ fn main() {
    </div>
   </aside>
   <div class="releases">
-   <section class="release" id="v0.8.0" aria-labelledby="heading-v0.8.0">
+   <section class="release" id="v0.9.0-dev" aria-labelledby="heading-v0.9.0-dev">
        <div class="releaseHead">
-        <h3 id="heading-v0.8.0"><a href="#v0.8.0">0.8.0</a></h3>
-        <a class="status mono" href="https://github.com/xcrap/vela/tree/v0.8.0" aria-label="View stable 0.8.0 source">Stable ↗</a>
-        <time datetime="2026-12-29" class="mono">29 Dec 2026</time>
+        <h3 id="heading-v0.9.0-dev"><a href="#v0.9.0-dev">0.9.0-dev</a></h3>
+        <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
+        <time datetime="2026-12-30" class="mono">30 Dec 2026</time>
        </div>
-    <article id="change-0.8.0-compiler" data-area="language">
-     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/tree/v0.8.0">v0.8.0 ↗</a></div>
-     <h4><a href="#change-0.8.0-compiler">Build HTTP programs with Vela on Linux</a></h4>
-     <p>Vela 0.8.0 added native, self-hosted builds for ordinary <code>import http</code> projects on experimental Linux x86-64 and ARM64 targets. Its reference compiler used a Rust host for 45 Vela modules.</p><a href="https://github.com/xcrap/vela/blob/v0.8.0/docs/0.8.md" class="under">Read the 0.8.0 release notes <svg><use href="#out"/></svg></a>
+    <article id="change-1921e08" data-area="language">
+     <div class="sub mono"><span>Language</span><a class="hash" href="https://github.com/xcrap/vela/commit/1921e08fea61b13b11a026cf297f26c30f69f505">1921e08 ↗</a></div>
+     <h4><a href="#change-1921e08">Choose dependencies at compile time</a></h4>
+     <p>Declare a contract with <code>service fn</code> and choose its implementation in the entry file with <code>provide</code>. The compiler checks every signature and emits direct calls. Tests can use a fixed clock without changing the code they exercise.</p><a href="docs/providers.html" class="under">Try dependency injection <svg><use href="#arrow"/></svg></a>
     </article>
-    <article id="change-45a795b" data-area="http">
-     <div class="sub mono"><span>HTTP</span><a class="hash" href="https://github.com/xcrap/vela-http/commit/45a795b09ecab5e1b88d53e0e5ae6c7ad5aa130e">45a795b ↗</a></div>
-     <h4><a href="#change-45a795b">Stream requests and responses over HTTP/3</a></h4>
-     <p>HTTP/3 handlers can read request trailers. A new endurance test sends concurrent streaming requests and checks the responses as connections change.</p><a href="docs/http/concurrent.html" class="under">Run the endurance tests <svg><use href="#out"/></svg></a>
-    </article>
-    <article id="change-c339af3" data-area="web">
-     <div class="sub mono"><span>Web</span><a class="hash" href="https://github.com/xcrap/vela-web/commit/c339af3831b0d2fc6c68264ec31d3fd8024326f7">c339af3 ↗</a></div>
-     <h4><a href="#change-c339af3">Keep search in sync across related models</a></h4>
-     <p>When a child record changes, Web can refresh its parent’s search entry. Imports and joined updates can also queue changes to the index.</p><a href="docs/web/database.html#refresh-search-after-child-writes" class="under">Configure parent updates <svg><use href="#out"/></svg></a>
+    <article id="change-6b290ff" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/6b290ff466200fdfdb52c97af1e13436eb8502a8">6b290ff ↗</a></div>
+     <h4><a href="#change-6b290ff">Reduce work inside counted loops</a></h4>
+     <p>The optimizer compares an updated loop counter directly with its bound. It preserves the initial check for an empty range. The runtime can reuse small allocations and grow word maps in place.</p><a href="docs/measurements.html#linux-09" class="under">See the Linux measurements <svg><use href="#arrow"/></svg></a>
     </article>
    </section>
    <section class="release" id="v0.8.0-rc.6" aria-labelledby="heading-v0.8.0-rc.6">
@@ -489,17 +484,10 @@ fn main() {
 <footer class="apricot" id="get">
  <div class="wrap">
   <h2 id="build">Run your first program.</h2>
-  <p>Get <a href="https://github.com/xcrap/vela/tree/v0.8.0">Vela 0.8.0</a> with all 14 pinned repositories. Check the <a id="setup" href="https://github.com/xcrap/vela/blob/v0.8.0/README.md#run-a-project">setup for Apple Silicon and experimental Linux ARM64 and x86-64 targets</a>. The 0.8.0 reference compiler needs Rust. See the <a href="https://github.com/xcrap/vela#which-compiler-runs">development build</a> for the self-hosted reference compiler.</p>
-  <div class="terminal"><pre id="commands">git clone --branch v0.8.0 --recurse-submodules https://github.com/xcrap/vela.git
+  <p>Try Vela 0.9 on Apple Silicon or Linux. The compiler builds itself on first use. Check the <a id="setup" href="docs/#installation">setup for your platform</a>.</p>
+  <div class="terminal"><pre id="commands">git clone --recurse-submodules https://github.com/xcrap/vela.git
 cd vela
-./vela run examples/islands/main.vel</pre><button data-copy="commands" aria-label="Copy clone commands"><svg><use href="#copy"/></svg> Copy</button></div>
-  <details class="refresh">
-   <summary>Switch an existing checkout to 0.8.0</summary>
-   <p>Save local work in the parent and each package first. These commands check out the release tag and its <a href="https://github.com/xcrap/vela/blob/v0.8.0/docs/workspace.md">14 pinned revisions</a>. Development continues on <code>main</code>.</p>
-   <div class="terminal"><pre id="refreshCommands">git fetch origin tag v0.8.0 &amp;&amp;
-git switch --detach v0.8.0 &amp;&amp;
-git submodule update --init --recursive</pre><button data-copy="refreshCommands" aria-label="Copy update commands"><svg><use href="#copy"/></svg> Copy</button></div>
-  </details>
+./vela run examples/hello.vel</pre><button data-copy="commands" aria-label="Copy clone commands"><svg><use href="#copy"/></svg> Copy</button></div>
   <div class="end"><a class="brand" href="#top" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
 
   <g fill="currentColor" fill-rule="evenodd">
@@ -514,18 +502,18 @@ git submodule update --init --recursive</pre><button data-copy="refreshCommands"
 </footer>
 <dialog id="modal" aria-labelledby="modalHeading"><div class="dialogtop"><h3 id="modalHeading"></h3><button id="close" aria-label="Close dialog">×</button></div><div id="body"></div></dialog>
 <template id="about">
- <p>Two independent runs compared <a href="https://github.com/xcrap/vela/commit/f8f2e688bf094e1d3f8bd748ed0693a31ec89489">Vela 0.8.0-rc.6</a> (stage 2), Blood 0.0.24 and Rust 1.101.0 on Linux x86-64. All three used optimized native builds.</p>
- <h4>Workloads</h4><p>Each row compares elapsed medians. A lower value is a descriptive lead for that run. Timing noise can change the order.</p>
+ <p>One run compared the <a href="https://github.com/xcrap/vela/commit/c423acbbaf9bd4f6e4448b252e0a55aef929f534">self-hosted Vela 0.9 development compiler</a>, Blood 0.0.24 and Rust 1.101.0 on Linux x86-64. All three used optimized native builds.</p>
+ <h4>Workloads</h4><p>Each row compares elapsed medians. A lower value is a descriptive lead for that run. Timing noise can change the order. The BLAKE3 row uses a stock C provider. Vela eliminates redundant stores in vec_index_write, performing only the last 4,096 of four million writes.</p>
  <h4>Kernels and apps</h4><p>The 13 kernels use 24 rounds of thread CPU time. The six apps use 30 rounds of child CPU time, including startup. A strict win requires at least a 3% margin and a significant paired sign test. A small or uncertain difference is inconclusive.</p>
- <h4>Reading the chart</h4><p>Each column shows the gap between Vela and the faster rival as a percentage of the slower of those two times. The scale runs from 0 to 100%. Orange marks a lead against both rivals for the chosen run, using the suite’s own rule. The large count requires a lead in both runs.</p>
- <p>In the sample view, each dot represents one round or process median. A vertical tick marks the overall median. The download contains both sets of medians and verdicts for the selected suite. See the <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.8-linux-rc6/README.md">original samples and replay instructions</a> or explore <a href="benchmarks/">earlier Apple Silicon results</a>.</p>
+ <h4>Reading the chart</h4><p>Each column shows the gap between Vela and the faster rival as a percentage of the slower of those two times. The scale runs from 0 to 100%. Orange marks a lead against both rivals for the chosen run, using the suite’s own rule. The count includes only leads against both rivals.</p>
+ <p>In the sample view, each dot represents one round or process median. A vertical tick marks the overall median. The download contains the medians and verdicts for the selected suite. See the <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-services/README.md">original samples and replay instructions</a> or explore <a href="benchmarks/">earlier Apple Silicon results</a>.</p>
 </template>
 <script src="assets/home/shared.js"></script>
 <script src="assets/home/motion.js"></script>
 <script src="assets/home/changelog.js"></script>
 <script src="assets/cast.js"></script>
 <script src="assets/kinetic.js"></script>
-<script src="assets/home/rc6.js"></script>
+<script src="assets/home/benchmarks.js"></script>
 <script src="assets/home/modules.js"></script>
-<script src="assets/home/main.js"></script>
+<script src="assets/home/main.js?v=09"></script>
 </body></html>

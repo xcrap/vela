@@ -46,6 +46,7 @@
 <a href="vectors.html">Vectors</a>
 <a href="typed-results.html">Typed results</a>
 <a href="callbacks.html">Callbacks</a>
+<a href="providers.html">Dependency injection</a>
 <p>Runtime</p>
 <a href="network.html">Networking</a>
 <a href="async.html">Async I/O</a>
@@ -100,11 +101,15 @@
 <a href="web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow">Vela / 0.8.0</p><h1>Vela docs</h1>
+<main id="content"><p class="eyebrow">Vela / 0.9.0-dev</p><h1>Vela docs</h1>
 <p>Run your first program, <a href="http/">send an HTTP request</a> or <a href="web/">build a web app</a>.</p>
 <h2 id="installation"><a href="#installation">Installation</a></h2>
-<p>On macOS, install Rust and the Xcode Command Line Tools. On <a href="linux.html">Linux ARM64 or x86-64</a>, install Rust, GCC, glibc development headers and GNU binutils. On x86-64, include SIMDe headers. The launcher builds the compiler on first use.</p>
-<p>HTTP, Web, UI, SQLite and each app have <a href="https://github.com/xcrap/vela/blob/main/docs/workspace.md">independent repositories</a>. To update a clean checkout on <code>main</code>, run <code>./tools/update-main.sh</code> at the workspace root.</p>
+<p>Vela includes a starting compiler and builds itself the first time you run it. You don’t need Rust or a separate Vela installation.</p>
+<ul>
+<li><strong>macOS on Apple Silicon</strong> requires Python 3.9 or later and the Xcode Command Line Tools. Run <code>xcode-select --install</code> if the tools are missing.</li>
+<li><strong><a href="linux.html">Linux on ARM64 or x86-64</a></strong> uses a shell, GNU coreutils, <code>grep</code> and <code>flock</code>.</li>
+</ul>
+<p>Use Git to get Vela and run the included example.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>git clone --recurse-submodules https://github.com/xcrap/vela.git
 cd vela
 ./vela run examples/hello.vel</code></pre></div>
@@ -112,6 +117,7 @@ cd vela
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">fn</span> main() {
     <span class="call">print</span>(<span class="string">&quot;Hello, Vela!&quot;</span>)
 }</code></pre></div>
+<p>To try a feature from 0.9, <a href="providers.html">choose a clock at compile time</a> and run the same retry code with a fixed time in tests.</p>
 <h2 id="build-an-executable"><a href="#build-an-executable">Build an executable</a></h2>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela build examples/hello.vel -o hello
 ./hello</code></pre></div>
@@ -123,7 +129,7 @@ cd vela
 
 <h2 id="ecosystem"><a href="#ecosystem">Ecosystem</a></h2>
 <p>Use <a href="http/client.html">Vela HTTP</a> to call an API or <a href="http/server.html">serve a request</a> directly. For an application with <a href="web/http.html">routes and views</a>, <a href="web/database.html">database models</a> and <a href="web/auth.html">accounts</a>, start with <a href="web/">Vela Web</a>.</p>
-<p>Open the <a href="../benchmarks/">performance dashboard</a> to compare Vela, Blood and Rust on real applications, web servers and all 41 Blood workloads.</p>
+<p>See <a href="measurements.html#linux-09">current benchmark results</a> for Vela, Blood and Rust.</p>
 <nav class="turn" aria-label="Adjacent guides"><a href="language.html">Language guide →</a></nav></main>
 <aside><p>On this page</p><a href="#installation">Installation</a>
 <a href="#build-an-executable">Build an executable</a>

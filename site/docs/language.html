@@ -46,6 +46,7 @@
 <a href="vectors.html">Vectors</a>
 <a href="typed-results.html">Typed results</a>
 <a href="callbacks.html">Callbacks</a>
+<a href="providers.html">Dependency injection</a>
 <p>Runtime</p>
 <a href="network.html">Networking</a>
 <a href="async.html">Async I/O</a>
@@ -100,7 +101,7 @@
 <a href="web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow">Vela / 0.8.0</p><h1>Language guide</h1>
+<main id="content"><p class="eyebrow">Vela / 0.9.0-dev</p><h1>Language guide</h1>
 <h2 id="strings-and-structs"><a href="#strings-and-structs">Strings and structs</a></h2>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">struct</span> User {
     name: <span class="call">string</span>
@@ -231,6 +232,7 @@
 <li>Single quotes denote a byte value of type <code>u64</code>. Write <code>'A'</code>, <code>'\n'</code> or <code>'\xFF'</code>. See <a href="https://github.com/xcrap/vela/blob/main/examples/bytes.vel">byte iteration</a>.</li>
 </ul>
 
+<p>In <a href="providers.html">Vela 0.9 development builds</a>, an imported module can declare <code>service fn now() -&gt; u64</code>. The entry file chooses its implementation with <code>provide clock = fixed</code>, and calls to <code>clock.now()</code> resolve to <code>fixed.now()</code> throughout the program.</p>
 <h2 id="webassembly"><a href="#webassembly">WebAssembly libraries</a></h2>
 <p>Build a library for a browser or Node.js with the experimental <code>wasm32-unknown-unknown</code> target. It exports functions from the entry file and requires no host imports. Use scalar arguments and results. Strings, buffers, callbacks, files and printing are unavailable.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela build examples/wasm/math.vel --target wasm32-unknown-unknown -o .build/math.wasm</code></pre></div>

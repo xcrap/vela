@@ -46,6 +46,7 @@
 <a href="vectors.html">Vectors</a>
 <a href="typed-results.html">Typed results</a>
 <a href="callbacks.html">Callbacks</a>
+<a href="providers.html">Dependency injection</a>
 <p>Runtime</p>
 <a href="network.html">Networking</a>
 <a href="async.html">Async I/O</a>
@@ -100,7 +101,9 @@
 <a href="web/coverage.html">Platform support</a>
 </details>
 </nav>
-<main id="content"><p class="eyebrow">Vela / 0.8.0</p><h1>Compiler tools</h1>
+<main id="content"><p class="eyebrow">Vela / 0.9.0-dev</p><h1>Compiler tools</h1>
+<p>On <code>main</code>, Vela builds itself. You can build, run and test programs without installing Rust. The first command builds the tools in <code>.build/</code> from the starting compiler included in the checkout.</p>
+<p>On Apple Silicon, use Python 3.9 or later and the Xcode command line tools. On Linux ARM64 and x86-64, ordinary builds use <a href="https://github.com/xcrap/vela/blob/main/docs/linux.md#self-hosted-tools">standard shell tools</a> and Vela’s own assembler and linker.</p>
 <h2 id="coding-agents"><a href="#coding-agents">Coding agents</a></h2>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela primer
 ./vela brief examples/islands/places.vel
@@ -126,7 +129,7 @@
 </tr>
 <tr>
 <td><code>vela_check</code></td>
-<td>Get every independent error with a code, file, line, column and an exact fix or a hint</td>
+<td>Get a diagnostic with a code and source position. The reference driver can report additional errors and suggested fixes.</td>
 </tr>
 <tr>
 <td><code>vela_map</code></td>
@@ -167,8 +170,9 @@
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela map examples/islands/main.vel --json
 ./vela map examples/islands/main.vel --symbol places.describe</code></pre></div>
 <h2 id="missed-optimizations"><a href="#missed-optimizations">Missed optimizations</a></h2>
-<p><code>vela explain</code> lists the places where the optimizer gave up on a loop, the reason and a source change that lets it continue. Use it on a loop you already know is slow. It never runs or changes the program.</p>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela explain report.vel</code></pre></div>
+<p><code>vela explain</code> checks simple counted loops in the entry file. The default and reference drivers compare generated code before and after a proposed edit. They can suggest walking an array by element or substituting an unchanged integer. The command never runs or changes the program.</p>
+<p>The following example uses the legacy optimizer, which also reports missed opportunities to inline a call.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>VELA_DRIVER=legacy ./vela explain report.vel</code></pre></div>
 <div class="snippet"><div class="caption"><span>Output</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>report.vel:13:24  [call_not_inlined] isLetter is small but stays a call: the inliner does not take a helper with &amp;&amp; (loop depth 1)
                   try: in isLetter, write `if !(c &gt;= &#x27;a&#x27;) { return false }` and `return c &lt;= &#x27;z&#x27;` in place of `return c &gt;= &#x27;a&#x27; &amp;&amp; c &lt;= &#x27;z&#x27;`
 report.vel:5:48  [bounds_check] data[i] is checked on every pass, although i always stays below data.len (loop depth 1)
@@ -181,8 +185,10 @@ Static information from the optimizer, not a profile. Measure before and after a
 </ul>
 <p>The <a href="https://github.com/xcrap/vela/blob/main/docs/explain.md">full guide</a> lists every remark, its cause and the JSON fields.</p>
 <h2 id="errors-and-fixes"><a href="#errors-and-fixes">Errors and fixes</a></h2>
-<p><code>check</code> continues after an error and lists up to 20 of them, by file and position. It stays quiet about what follows from an earlier error, such as uses of a name whose value has no known type.</p>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>$ ./vela check four.vel
+<p><code>./vela check FILE --json</code> reports the first error. For up to 20 diagnostics, use <code>VELA_DRIVER=reference ./vela check FILE --json</code>. This driver also runs in Vela.</p>
+<p><code>./vela fix FILE</code> previews suggested edits as a diff. Add <code>--write</code> to apply them to the entry file after a successful recheck. This command uses Python for file operations and diffs.</p>
+<p>The example below shows the older compiler’s diagnostic format.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>$ VELA_DRIVER=legacy ./vela check four.vel
 four.vel:6:5 [syntax_error] Vela declares and assigns a local the same way: size = 16
       let size = 16
       ^
@@ -196,22 +202,28 @@ four.vel:11:11 [unknown_name] undefined name &#x27;totl&#x27;
             ^
   hint: Check the declaration, spelling and enclosing block.
 3 errors, 2 with an exact fix. Preview: vela fix four.vel</code></pre></div>
-<p>A fix is exact only if the corrected program cannot check and mean something else. Everything else is a hint. <code>./vela fix FILE</code> prints those edits as a diff and changes nothing. Add <code>--write</code> to apply them to the entry and its imports. The command then lists what still needs a decision. It writes either every file or none.</p>
+<p>A fix is exact only if the corrected program cannot check and mean something else. Everything else is a hint. <code>VELA_DRIVER=legacy ./vela fix FILE</code> prints those edits as a diff and changes nothing. Add <code>--write</code> to apply them to the entry and its imports. The command then lists what still needs a decision. It writes either every file or none.</p>
 <p>With <code>--json</code>, the fields at the top level describe the error that the compiler met first and <code>diagnostics</code> holds all of them. Codes are stable. To apply a <code>fix</code> yourself, remove <code>remove</code> characters at the error&#x27;s line and column and insert <code>insert</code>. A fix that belongs somewhere else has its own <code>line</code> and <code>column</code>. Positions refer to the file as it is now, so apply the last one first.</p>
-<p>Fixes cover missing or extra <code>mut</code> at a call, a missing <code>move</code>, <code>?</code> or <code>return</code> and a missing import. They also cover habits from other languages, such as <code>let x = 1</code>, <code>x += 1</code>, <code>/* note */</code>, <code>;</code>, <code>println!</code> and <code>items.push(x)</code>. A misspelled name is corrected only if it is long, occurs once and differs by two swapped letters, a doubled letter or a capital. So <code>conuter</code> becomes <code>counter</code>, while <code>startY</code> beside <code>startX</code> gets a hint.</p>
+<p>Legacy fixes cover missing or extra <code>mut</code> at a call, a missing <code>move</code>, <code>?</code> or <code>return</code> and a missing import. They also cover habits from other languages, such as <code>let x = 1</code>, <code>x += 1</code>, <code>/* note */</code>, <code>;</code>, <code>println!</code> and <code>items.push(x)</code>. A misspelled name is corrected only if it is long, occurs once and differs by two swapped letters, a doubled letter or a capital. So <code>conuter</code> becomes <code>counter</code>, while <code>startY</code> beside <code>startX</code> gets a hint.</p>
 <h2 id="failed-runtime-checks"><a href="#failed-runtime-checks">Failed runtime checks</a></h2>
-<p>A program that fails a check while running prints where, and stops with status 70. An index error also shows the index and the length. A byte that does not fit shows its value.</p>
+<p>The legacy runtime reports the source location of a failed check and stops with status 70. An index error also shows the index and the length. A byte that does not fit shows its value.</p>
 <div class="snippet"><div class="caption"><span>Output</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>runtime error: byte index out of bounds at crash.vel:2:16 (index 40, length 12)</code></pre></div>
 <p>The file is named as you gave it to the compiler, and imported files are relative to it. A sum over a byte range is checked once before the loop, so it shows only the place. Checks inside the runtime, such as a bad <code>keyAt</code> index, vector growth or a failed allocation, print their message without a place. So does <code>pop</code> in a loop that only adds up the popped values.</p>
 <h2 id="verification"><a href="#verification">Verification</a></h2>
-<p>On macOS, the tests use Python 3, Rust and Apple Clang. Install Python’s <code>aioquic</code> package for the optional HTTP/3 interoperability checks. Install llhttp to exercise the portable native Web server. The <a href="https://github.com/xcrap/vela/blob/main/bench/README.md">benchmark guide</a> lists the additional Blood, Rust, C and PHP requirements.</p>
+<p>Run the compiler tests with Python 3 from a recursive checkout. The first command tests the default compiler. The second tests the Vela reference driver. Neither suite needs Rust.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela test
-python3 packages/vela-web/framework_tests.py
-./vela verify --json .build/candidate.json
-python3 bench/suite.py .build/snapshot --repeat-full --repeat-web --repeat-apps</code></pre></div>
-<p>The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.6-parallel/README.md">0.6.0-dev performance update</a> lists wins, losses and inconclusive comparisons and includes a paired comparison with the <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.6-bulk/README.md">previous 0.6.0-dev build</a>. See the direct comparisons with <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.6-parallel/blood.md">Blood</a> and <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.6-parallel/rust.md">Rust</a> for individual CPU and elapsed-time results. A strict win requires a statistically significant reduction of at least 3% in median CPU time. The <a href="https://github.com/xcrap/vela/blob/main/bench/upstream/full/README.md">41 Blood workloads</a> use a separate elapsed-time measurement and check the published answers.</p>
+VELA_DRIVER=reference ./vela test</code></pre></div>
+<p>Optional Linux interoperability checks use OpenSSL for TLS and the Python packages <code>aioquic</code> and <code>pylsqpack</code> for HTTP/3. The portable native Web server uses <code>llhttp</code>.</p>
+<p>On Linux x86-64, <code>verify</code> runs the tests and then compares Vela with Rust and Blood. This comparison needs the rival compilers. See the <a href="https://github.com/xcrap/vela/blob/main/bench/README.md#native-linux-x86-64">benchmark guide</a> for Cargo, Clang and other dependencies.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela verify --json .build/candidate.json</code></pre></div>
+<p>To reproduce the historical Web tests and Apple Silicon comparison suite, select the Rust-based legacy driver explicitly. The <a href="https://github.com/xcrap/vela/blob/main/bench/README.md">benchmark guide</a> also covers the C and PHP comparisons.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>VELA_DRIVER=legacy python3 packages/vela-web/framework_tests.py
+VELA_DRIVER=legacy python3 bench/suite.py .build/snapshot --repeat-full --repeat-web --repeat-apps</code></pre></div>
+<p>The <a href="measurements.html#linux-09">0.9 results</a> separate strict CPU comparisons from descriptive elapsed times. The report includes all samples and instructions for replaying the results.</p>
 <h2 id="implementation-and-limits"><a href="#implementation-and-limits">Implementation and limits</a></h2>
-<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela/src/main.rs">bootstrap compiler</a> uses Rust, an <a href="https://github.com/xcrap/vela/blob/main/packages/vela/src/scan.s">assembly scanner</a> and a <a href="https://github.com/xcrap/vela/blob/main/packages/vela/src/arm.rs">direct ARM64 backend</a>. The runtime combines <a href="https://github.com/xcrap/vela/blob/main/packages/vela/src/runtime.s">assembly</a> and <a href="https://github.com/xcrap/vela/blob/main/packages/vela/src/core.c">C</a>. Collection element types are fixed. Scoped closures cannot escape their call. The event loop is cooperative, so a blocking callback delays other work. Foreign callers must supply valid pointers and lengths.</p>
+<p>The <a href="https://github.com/xcrap/vela/blob/main/packages/vela/bootstrap/core/compiler.vel">default compiler</a> and <a href="https://github.com/xcrap/vela/blob/main/packages/vela/bootstrap/reference/host.vel">reference driver</a> share Vela’s parser, type checker, optimizer and code generator. Run <code>./vela bootstrap</code> to rebuild the default tools or <code>VELA_DRIVER=reference ./vela bootstrap</code> to reproduce all three reference stages. See <a href="bootstrap.html">Bootstrap</a> for the checks on each generation.</p>
+<p>Only the explicitly selected <code>VELA_DRIVER=legacy</code> toolchain uses the <a href="https://github.com/xcrap/vela/blob/main/packages/vela/src/main.rs">historical Rust driver</a>.</p>
+<p>Collection element types are fixed. Scoped closures cannot escape their call. The event loop is cooperative, so a blocking callback delays other work. Foreign callers must supply valid pointers and lengths.</p>
 <p>See <a href="https://github.com/xcrap/vela/blob/main/AGENTS.md">AGENTS.md</a> for the code map and verification rules.</p>
 
 <nav class="turn" aria-label="Adjacent guides"><a href="linux.html">← Linux ARM64</a><a href="bootstrap.html">Bootstrap →</a></nav></main>
