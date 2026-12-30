@@ -102,8 +102,8 @@
  <div id="updates" class="journal">
  <div class="archiveRule">
   <div class="tabs areas" role="group" aria-label="Filter changes">
-   <button data-filter="all" aria-pressed="true">All <small>42</small></button>
-<button data-filter="language" aria-pressed="false">Language <small>35</small></button>
+   <button data-filter="all" aria-pressed="true">All <small>45</small></button>
+<button data-filter="language" aria-pressed="false">Language <small>38</small></button>
 <button data-filter="http" aria-pressed="false">HTTP <small>4</small></button>
 <button data-filter="web" aria-pressed="false">Web <small>3</small></button>
   </div>
@@ -155,6 +155,21 @@
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
         <time datetime="2026-12-30" class="mono">30 Dec 2026</time>
        </div>
+    <article id="change-3465dac" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/3465dac29c6a54fb20286cd80b7f63ff88ee1fcb">3465dac ↗</a></div>
+     <h4><a href="#change-3465dac">Fill eight bytes at a time and batch vector operations</a></h4>
+     <p>Large byte fills can now use AVX2 on x86-64. Counted vector loops can append indices in pairs or add four popped words together. The JSON reader checks repeated layouts and scans ordinary strings eight bytes at a time.</p><a href="../docs/measurements.html#linux-09" class="under">See the measurements <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-f8bd319" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/f8bd3196d7cf6fd40beeaa2c36d69fd3ac39cd3a">f8bd319 ↗</a></div>
+     <h4><a href="#change-f8bd319">Call a Vela function from C</a></h4>
+     <p>The library command creates a static archive and a matching C header. Choose the functions to export by name. Each can take up to six 64-bit integers and return one signed or unsigned word.</p><a href="../docs/native.html" class="under">Build a library <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-52e6579" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/52e6579acc985a3611c5a3e365727a60715a03cd">52e6579 ↗</a></div>
+     <h4><a href="#change-52e6579">Return pairs in registers and reuse byte storage</a></h4>
+     <p>A function can return two integer fields and an error pointer in registers. On Linux, large file reads can fill the destination directly and the allocator can clear and reuse a dead byte mapping.</p><a href="../docs/bootstrap.html" class="under">Explore the compiler <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
     <article id="change-9192449" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/9192449fbfdbf8f23d2cd27b7de859012762c7ba">9192449 ↗</a></div>
      <h4><a href="#change-9192449">Move stack values directly and sum the last few bytes together</a></h4>

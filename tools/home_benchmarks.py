@@ -11,9 +11,9 @@ sys.path.insert(0, str(ROOT / "bench"))
 from audit import check, cpu_time
 from replay_native import replay
 
-SOURCE = ROOT / "bench/results/v0.9-linux-packets"
+SOURCE = ROOT / "bench/results/v0.9-linux-five-rounds"
 OUTPUT = ROOT / "site/assets/home/benchmarks.js"
-REVISION = "9192449fbfdbf8f23d2cd27b7de859012762c7ba"
+REVISION = "3465dac29c6a54fb20286cd80b7f63ff88ee1fcb"
 LANGUAGES = ("vela", "blood", "rust")
 ELAPSED = {"lead": "lower", "tie": "equal", "behind": "higher"}
 

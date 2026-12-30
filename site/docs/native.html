@@ -113,6 +113,31 @@
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela check examples/native/main.vel --json
 ./vela run examples/native/main.vel --native examples/native/vela.link
 ./vela build examples/native/main.vel --native examples/native/vela.link -o .build/decoder</code></pre></div>
+<h2 id="exporting-a-static-c-library"><a href="#exporting-a-static-c-library">Exporting a static C library</a></h2>
+<p>Use <code>vela library</code> to call Vela from a C or C++ program on <strong>Linux x86-64</strong> or <strong>Apple Silicon macOS</strong>. The C program supplies <code>main</code>. Save this Vela function in <code>math.vel</code>.</p>
+<pre><code class="language-vela">fn clamp(x: i64, low: i64, high: i64) -&gt; i64 {
+    if x &lt; low { return low }
+    if x &gt; high { return high }
+    return x
+}</code></pre>
+<p>Choose the entry-file functions to expose. Repeat <code>--export NAME</code> for more than one function. The compiler checks their declarations and writes <code>libmath.a</code> and <code>libmath.h</code>. Linux also gets a matching <code>libmath.ld</code> linker script. Use new output paths for each build. Vela refuses to overwrite an existing artifact.</p>
+<pre><code class="language-sh">./vela library math.vel --export clamp -o libmath.a</code></pre>
+<p>The generated header uses <code>int64_t</code> for <code>i64</code> and <code>uint64_t</code> for <code>u64</code>. Each C name starts with <code>vela_</code>. Save this caller as <code>main.c</code> in the same directory.</p>
+<pre><code class="language-c">#include "libmath.h"
+#include &lt;assert.h&gt;
+
+int main(void) {
+    assert(vela_clamp(-5, 0, 100) == 0);
+    assert(vela_clamp(42, 0, 100) == 42);
+    return 0;
+}</code></pre>
+<p>On <strong>Linux x86-64</strong>, the native bridge requires Python 3 and GNU binutils. Give the linker the generated layout script to place the runtime sections.</p>
+<pre><code class="language-sh">cc main.c libmath.a -Wl,-T,libmath.ld -o demo
+./demo</code></pre>
+<p>On <strong>Apple Silicon</strong>, use the Xcode Command Line Tools.</p>
+<pre><code class="language-sh">cc main.c libmath.a -o demo
+./demo</code></pre>
+<p>The first version exports plain functions with zero to six immutable integer arguments and one integer result. Keep strings, buffers, records, callbacks and <code>Result</code> inside Vela. Use one Vela library per process and serialize calls. Concurrent or recursive entry from C is unsupported. Linux ARM64 has no library adapter yet.</p>
 <h2 id="explicit-linking"><a href="#explicit-linking">Explicit linking</a></h2>
 <p>The <a href="https://github.com/xcrap/vela/blob/main/examples/native/vela.link">example manifest</a> contains <code>input decode.c</code>. Each directive occupies one line. Relative paths resolve beside the manifest. Blank lines and lines beginning with <code>#</code> are ignored.</p>
 <div class="table" tabindex="0"><table><thead>

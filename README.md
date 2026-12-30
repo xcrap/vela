@@ -305,7 +305,7 @@ See the [client configuration and examples](tools/README.md) and [project intent
 
 The compiler test suites in this checkout use Python 3. Run `./vela test` for the default compiler or `VELA_DRIVER=reference ./vela test` for the reference compiler. See the [benchmark guide](bench/README.md) for the comparison tools and [Linux x86-64 checks](bench/README.md#native-linux-x86-64).
 
-The [latest Linux measurements](bench/results/v0.9-linux-packets/README.md) cover all nine suites. The programs passed the output checks. Vela beat both other compilers on 9 of 27 strict CPU workloads. It had the lowest median on 3 of 41 workloads in the separate elapsed-time comparison. The strict performance gate still fails. See the [benchmark archive](bench/README.md) for previous runs.
+The [latest Linux measurements](bench/results/v0.9-linux-five-rounds/README.md) cover all nine suites. The programs passed the output checks. Vela beat both other compilers on 9 of 27 strict CPU workloads. It had the lowest median on 3 of 41 workloads in the separate elapsed-time comparison. The strict performance gate still fails. See the [benchmark archive](bench/README.md) for previous runs.
 
 ## Implementation and limits
 
