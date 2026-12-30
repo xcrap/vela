@@ -449,6 +449,20 @@ class FloatLoops(unittest.TestCase):
             copy = bytes.fromhex("f2 0f 59 c1 66 48 0f 7e c6 66 0f 28 c8")
             self.assertEqual(copy in image, live)
 
+    def test_dead_rhs_keeps_the_left_nan_payload(self):
+        for op in ("fadd", "fsub", "fmul", "fdiv"):
+            for lhs, rhs in ((0x7ff8000000000031, 0xfff8000000000072),
+                             (0xfff8000000000072, 0x7ff8000000000031)):
+                body = load(0, rhs) + load(1, bits(1.0)) + load(12, lhs)
+                body += ["fmov d0, x0", "fmov d1, x1", "fmul d0, d0, d1", "fmov x0, d0",
+                         "mov x1, x0", "mov x0, x12", "fmov d0, x0", "fmov d1, x1",
+                         f"{op} d0, d0, d1", "fmov x0, d0", "fmov d0, x0", "fmov d1, x1",
+                         "cmp x0, x12", "b.ne vc_trap"]
+                body += load(27, rhs) + ["cmp x1, x27", "b.ne vc_trap"]
+                image = self.execute("\n".join(body))
+                opcode = {"fadd": "58", "fsub": "5c", "fmul": "59", "fdiv": "5e"}[op]
+                self.assertIn(bytes.fromhex(f"66 49 0f 6e c8 f2 0f {opcode} c8"), image)
+
     def test_finish_in_dead_rhs_preserves_order_and_live_bank(self):
         for lhs, store, read in (
                 (12, "str x0, [x29, #200]", "ldr x15, [x29, #200]"),
