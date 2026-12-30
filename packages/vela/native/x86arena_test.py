@@ -9,7 +9,7 @@ from x86comparison_test import CORE, LINKER
 
 CONSTRUCTOR = bytes.fromhex("49 89 5e f0 4d 89 5e f8")
 PAIR = bytes.fromhex("49 c7 02 31 00 00 00 49 c7 42 08 03 00 00 00")
-FAST = bytes.fromhex("66 0f ef c0 f3 0f 7f 03 f3 41 0f 7f 44 12 ef")
+FAST = bytes.fromhex("89 da d1 ea b8 12 01 00 00 29 d0 48 8b 04 c1")
 
 
 @unittest.skipUnless(platform.machine() == "x86_64", "requires the x86-64 linker")
@@ -51,7 +51,7 @@ class SmallArrays(unittest.TestCase):
             matched = marker and pair and exact and carve and not changed
             self.assertEqual(PAIR in image, matched)
             ends = bytes.fromhex("f3 0f 7f 03 f3 0f 7f 44 13 f0 83 ea 20 76")
-            self.assertEqual(ends in image, matched)
+            self.assertEqual(image.count(ends), int(marker) + int(matched) * (3 if wrappers else 1))
             self.assertEqual(image.count(CONSTRUCTOR), 2 if matched and wrappers else 0)
             self.assertEqual(bytes.fromhex("31 c0 f3 48 ab 49 89 f8 48 89 d7") in image,
                              marker and not changed)
@@ -421,8 +421,9 @@ class SmallArrays(unittest.TestCase):
         self.execute("    mov x0, #0", changed=True)
 
     def test_padding_headers_and_registers(self):
-        for count in range(5):
+        for count in range(15):
             size = (count * 8 + 32) & ~15
+            dirty = "\n".join(f"    stp x1, x2, [x19, #{i}]" for i in range(16, size, 16))
             zeroes = "\n".join(f"    ldr x7, [x0, #{i}]\n    cbnz x7, vc_trap"
                                for i in range(0, size - 16, 8))
             with self.subTest(count=count):
@@ -432,8 +433,10 @@ class SmallArrays(unittest.TestCase):
     mov x1, #17
     mov x2, #18
     mov x10, #123
-    stp x1, x2, [x19, #16]
-    stp x1, x2, [x19, #32]
+{dirty}
+    add x4, x19, #{size}
+    adrp x5, .Adirty_end
+    str x4, [x5, :lo12:.Adirty_end]
     str x1, [x19, #{size}]
     adrp x20, .Alimit
     mov x3, #{size}
@@ -469,24 +472,26 @@ class SmallArrays(unittest.TestCase):
 """)
 
     def test_exact_hole_before_tail(self):
-        self.execute("""
-    mov x0, #2
+        for count in range(1, 14, 2):
+            size = (count * 8 + 32) & ~15
+            self.execute(f"""
+    mov x0, #{count - 1}
     bl vc_array
     mov x19, x0
     sub x1, x0, #16
-    mov x2, #48
+    mov x2, #{size}
     stp x2, xzr, [x1]
-    str x2, [x0, #24]
+    str x2, [x0, #{size-24}]
     adrp x3, .Abins
     add x3, x3, :lo12:.Abins
-    str x1, [x3, #2184]
-    mov x0, #3
+    str x1, [x3, #{8*(276 - size//16)}]
+    mov x0, #{count}
     bl vc_array
     cmp x0, x19
     b.ne vc_trap
-    ldr x4, [x0, #24]
+    ldr x4, [x0, #{size-24}]
     cbnz x4, vc_trap
-    ldr x4, [x3, #2184]
+    ldr x4, [x3, #{8*(276 - size//16)}]
     cbnz x4, vc_trap
 """)
 

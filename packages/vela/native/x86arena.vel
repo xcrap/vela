@@ -163,20 +163,35 @@ fn clearBlocks(mut out: u8[], at: u64) -> u64 {
     return p
 }
 
-// A zero to three word array has an extent of 32 or 48 including the
-// physical header, logical length, payload and mandatory spare byte.
-// Fall through to vc_array unchanged if either size has an exact hole,
-// a split is cached, or reserving the tail could invoke collection.
+// RBX is the payload. EDX is its aligned length, including padding.
+fn clearSmall(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x660fefc0)    // pxor xmm0,xmm0
+    // The aligned payload is at least 16 bytes. Clear both ends,
+    // coincident for the smallest extent. Only loop over the middle.
+    p = x86.op(mut out, p, 0xf30f7f03)         // movdqu [rbx],xmm0
+    p = x86.op(mut out, p, 0xf30f7f4413f0)     // movdqu [rbx+rdx-16],xmm0
+    ends = x86.op(mut out, p, 0x83ea2076)      // sub edx,32 / jbe done
+    loop = ends+1
+    p = x86.op(mut out, loop, 0xf30f7f0413)    // movdqu [rbx+rdx],xmm0
+    p = x86.op(mut out, p, 0x83ea1075)         // sub edx,16 / jne loop
+    p = x86.put(mut out, p, 1, loop-p-1)
+    out[ends] = p-ends-1
+    return p
+}
+
+// Below 128 payload bytes the allocator always clears, even after
+// collection rewinds the tail. Each two word counts share one bin.
+// Leave exact holes, cached splits and collection to vc_array.
 fn emit(symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
-    large = x86.op(mut out, at, 0x4883fb030f87) // cmp rbx,3 / ja
+    large = x86.op(mut out, at, 0x4883fb0d0f87) // cmp rbx,13 / ja
     p = x86.op(mut out, large+4, 0x488d0d) // lea rcx,[bins]
     p = x86control.rel(mut out, p, bss + (symbols[".Abins"] & 0xffffffff))
-    p = x86.op(mut out, p, 0x488b8188080000) // bin 273: extent 48
-    p = x86.op(mut out, p, 0x480b8190080000) // bin 274: extent 32
-    p = x86.op(mut out, p, 0x480b8198080000) // cached split
+    p = x86.op(mut out, p, 0x89dad1ea)           // edx = length / 2
+    p = x86.op(mut out, p, 0xb81201000029d0)     // eax = 274 - edx
+    p = x86.op(mut out, p, 0x488b04c1)           // exact bin head
+    p = x86.op(mut out, p, 0x480b8198080000)     // cached split
     holes = x86.op(mut out, p, 0x0f85)
-    p = x86.op(mut out, holes+4, 0x89da83e202) // edx = length & 2
-    p = x86.op(mut out, p, 0x8d14d520000000) // edx = 32 + edx * 8
+    p = x86.op(mut out, holes+4, 0xc1e20483c220) // extent = (edx + 2) * 16
     p = x86.op(mut out, p, 0x4c8d15) // lea r10,[used]
     p = x86control.rel(mut out, p, bss + (symbols[".Kused"] & 0xffffffff))
     p = x86.op(mut out, p, 0x4d8b1a498d0413) // r11 = used, rax = used + extent
@@ -189,12 +204,10 @@ fn emit(symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0x49891249895a08)
     p = x86.store(mut out, p, 3, 9) // vc_array returns the word count in x9
     p = x86.op(mut out, p, 0x498d5a10) // rbx = payload
-    // Clear both ends of the payload even on rewound, dirty storage.
-    // These stores coincide for extent 32 and are adjacent for extent 48.
-    p = x86.op(mut out, p, 0x660fefc0f30f7f03)
-    p = x86.op(mut out, p, 0xf3410f7f4412ef) // [r10 + rdx - 17]
-    // .Ainstall compares the payload extent against 128. Both sizes
-    // give N=1 and Z=C=V=0. All other guest registers are unchanged.
+    p = x86.op(mut out, p, 0x83ea11) // remove allocated bit and header
+    p = clearSmall(mut out, p)
+    // .Ainstall compares the payload extent against 128. All these
+    // sizes give N=1 and Z=C=V=0. Other guest registers are unchanged.
     p = x86.op(mut out, p, 0xb882000000)
     p = x86.store(mut out, p, 0, 64)
     p = x86.op(mut out, p, 0x41ffa7f0000000) // return via x30
@@ -289,17 +302,7 @@ fn vectorPair(symbols: dict, bss: u64, kind: u64, mut out: u8[], at: u64) -> u64
     p = x86.op(mut out, p, 0xf348ab4c89df)       // rep stosq / restore rdi
     cleared = x86.op(mut out, p, 0xeb)
     out[small] = cleared-small
-    p = x86.op(mut out, cleared+1, 0x660fefc0)    // pxor xmm0,xmm0
-    // The aligned payload is at least 16 bytes. Clear both ends,
-    // coincident for the smallest extent. Only loop over the middle.
-    p = x86.op(mut out, p, 0xf30f7f03)         // movdqu [rbx],xmm0
-    p = x86.op(mut out, p, 0xf30f7f4413f0)     // movdqu [rbx+rdx-16],xmm0
-    ends = x86.op(mut out, p, 0x83ea2076)      // sub edx,32 / jbe done
-    loop = ends+1
-    p = x86.op(mut out, loop, 0xf30f7f0413)    // movdqu [rbx+rdx],xmm0
-    p = x86.op(mut out, p, 0x83ea1075)         // sub edx,16 / jne loop
-    p = x86.put(mut out, p, 1, loop-p-1)
-    out[ends] = p-ends-1
+    p = clearSmall(mut out, cleared+1)
     // The final compare in both clearing loops sees fewer than 128 bytes.
     out[cleared] = p-cleared-1
     p = x86.op(mut out, p, 0xb882000000)
