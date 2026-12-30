@@ -1,0 +1,39 @@
+fn refill(mut xs: vector) -> u64 {
+    clear(mut xs)
+    for i in 0..96 { push(mut xs, i + 133) }
+    return 17
+}
+fn reload(mut xs: byteVector) -> u64 {
+    clear(mut xs)
+    for i in 0..97 { push(mut xs, (i + 11) & 255) }
+    return 19
+}
+fn drop(mut xs: vector) -> u64 {
+    clear(mut xs)
+    return 1
+}
+fn main() {
+    xs = vector(1)
+    bs = byteVector(1)
+    if arg(1) == "empty" { print(xs[0]) }
+    push(mut xs, 88)
+    push(mut bs, 12)
+    if arg(1) == "outside" { print(bs[~0]) }
+    if arg(1) == "clear" { xs[0] = drop(mut xs) }
+    xs[0] = refill(mut xs)
+    bs[0] = reload(mut bs)
+    print(xs[0] + xs[1] + xs[95])
+    print(bs[0] + bs[1] + bs[96])
+    clear(mut xs)
+    clear(mut bs)
+    for i in 0..1024 {
+        push(mut xs, 13 * i)
+        push(mut bs, (i + 7) & 255)
+    }
+    total = 0
+    for i in 0..4194304 {
+        k = (i * 197 + 41) & 1023
+        total = total + xs[k] + bs[k]
+    }
+    print(total)
+}
