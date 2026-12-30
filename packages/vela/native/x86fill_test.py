@@ -198,9 +198,6 @@ class AffineFill(unittest.TestCase):
     b.lo .head
     ldp x29, x30, [sp], #16
 """)
-        # For lengths 16..32 two in-range loads overlap by 32-length
-        # bytes. The last vector must discard precisely those bytes.
-        self.assertTrue(bytes.fromhex("f3 0f 6f 4f f0 66 0f db ca") in image)
         self.assertTrue(bytes.fromhex("f3 0f 7e 07 66 0f f6 c1") in image)
         self.assertTrue(bytes.fromhex("48 8b 44 37 f8 8d 0c f5") in image)
 

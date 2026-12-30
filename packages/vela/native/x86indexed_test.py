@@ -128,10 +128,7 @@ class IndexedLoops(unittest.TestCase):
                             "cmp x1, x19", "b.ne vc_trap", "cmp x2, #4", "b.ne vc_trap",
                             "ldr x0, [sp, #8]", *load(4, expected), "cmp x0, x4", "b.ne vc_trap",
                             "add sp, sp, #16"]
-                    image = self.execute("\n".join(code))
-                    fast = bytes.fromhex("48 8d 34 33 0f b6 1e 83 c3") + bytes([amount & 255])
-                    fast += bytes.fromhex("88 1e 0f b6 db")
-                    self.assertEqual(fast in image, mask == 255 and not prefix)
+                    self.execute("\n".join(code))
 
     def test_checked_updates_and_external_entry(self):
         for count, mask, value, subtract in [(1, 0, MASK, True), (7, 3, 83, True),

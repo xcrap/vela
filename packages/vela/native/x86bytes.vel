@@ -438,28 +438,7 @@ fn wideSum(mut out: u8[], at: u64) -> u64 {
 // Only after a full group can we read the last eight bytes and shift
 // away the overlap. Shorter spans must not read before their start.
 fn sumByteTail(mut out: u8[], at: u64) -> u64 {
-    // RSI is now in 0..63. For 16..32, sum the first and last 16
-    // bytes in parallel. Mask off exactly the overlap in the last
-    // vector using a window on sixteen zeros followed by sixteen ones.
-    // XMM2 holds X3, which the common nonempty exit rewrites.
-    other = x86.op(mut out, at, 0x8d46f083f81077) // unsigned n-16 > 16
-    mask = x86.op(mut out, other+1, 0x488d05)
-    q = x86.op(mut out, mask+4, 0xf30f6f1430) // movdqu xmm2,[rax+rsi]
-    q = x86.op(mut out, q, 0xf30f6f074801f7) // movdqu xmm0,[rdi] / advance
-    q = x86.op(mut out, q, 0xf30f6f4ff0)     // movdqu xmm1,[rdi-16]
-    q = x86.op(mut out, q, 0x660fdbca660fefd2) // pand xmm1,xmm2 / pxor xmm2,xmm2
-    q = x86.op(mut out, q, 0x660ff6c2660ff6ca) // psadbw against zero
-    q = x86.op(mut out, q, 0x660fd4c10f12c8)   // paddq / movhlps
-    q = x86.op(mut out, q, 0x660fd4c1)
-    q = x86.op(mut out, q, 0x66480f7ec04801c3) // add both sums to the seed
-    finish = x86.op(mut out, q, 0x31f6e9)
-    table = finish+4
-    x86control.rel(mut out, mask, table-16)
-    for i in 0..4 {
-        x86.put(mut out, table+8*i, 8, 0-(i >> 1))
-    }
-    out[other] = table+32-other-1
-    full = x86.op(mut out, table+32, 0x4883fe0873) // cmp rsi,8 / jae groups
+    full = x86.op(mut out, at, 0x4883fe0873) // cmp rsi,8 / jae groups
     none = x86.op(mut out, full+1, 0x4885f674) // exact multiple of 64
     loop = none+1
     p = x86.op(mut out, loop, 0x0fb6074801c3) // movzx eax,[rdi] / add rbx,rax
@@ -486,7 +465,6 @@ fn sumByteTail(mut out: u8[], at: u64) -> u64 {
     out[none] = p-none-1
     out[done] = p-done-1
     out[end] = p-end-1
-    x86control.rel(mut out, finish, p)
     p = x86.op(mut out, p, 0x0fb647ff)         // last byte in x3, as in the managed loop
     return x86.store(mut out, p, 0, 3)
 }
