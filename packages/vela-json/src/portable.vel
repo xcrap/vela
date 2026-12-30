@@ -1,14 +1,19 @@
+// Scalars other than strings have the same grammar in all traversals.
+fn portableAtom(s: string, start: u64, c: u64) -> u64 {
+    if c == 'n' { return wordEnd(s, start, "null") }
+    if c == 't' { return wordEnd(s, start, "true") }
+    if c == 'f' { return wordEnd(s, start, "false") }
+    return numberEnd(s, start)
+}
+
 // Scan one token at the exact byte offset. Whitespace belongs to the caller
 // except inside a collection. A scalar may appear within 128 containers.
 fn portableScan(s: string, start: u64, depth: u64) -> u64 {
     if depth > 128 || start >= s.len { return 0 }
     c = s[start]
     if c == '"' { return stringEnd(s, start) }
-    if c == 'n' { return wordEnd(s, start, "null") }
-    if c == 't' { return wordEnd(s, start, "true") }
-    if c == 'f' { return wordEnd(s, start, "false") }
     object = c == '{'
-    if !object && c != '[' { return numberEnd(s, start) }
+    if !object && c != '[' { return portableAtom(s, start, c) }
     if depth == 128 { return 0 }
     close = ']'
     if object { close = '}' }
@@ -210,7 +215,7 @@ fn portableEvent(doc: string, start: u64, depth: u64, mut tape: u64[], mut curso
             end = token.end
             size = token.size
         } else {
-            end = portableScan(doc, start, depth)
+            end = portableAtom(doc, start, tag)
             if tag != 't' && tag != 'f' && tag != 'n' {
                 tag = '0'
                 size = end - start
@@ -223,6 +228,9 @@ fn portableEvent(doc: string, start: u64, depth: u64, mut tape: u64[], mut curso
         return end
     }
     if depth >= 128 { return 0 }
+    // Reserve this header. Only publish its final count after all children
+    // succeed, keeping the count in a local across scalar events.
+    members = 0
     tape[head] = tag
     tape[head + 1] = start
     cursor[0] = head + 2
@@ -239,18 +247,25 @@ fn portableEvent(doc: string, start: u64, depth: u64, mut tape: u64[], mut curso
             tape[index] = (key.size << 8) | 'k'
             tape[index + 1] = i
             cursor[0] = index + 2
-            i = skip(doc, key.end)
+            i = key.end
+            if i < doc.len && doc[i] != ':' { i = skip(doc, i) }
             if i >= doc.len || doc[i] != ':' { return 0 }
-            i = skip(doc, i + 1)
+            i = i + 1
+            if i < doc.len && doc[i] <= ' ' { i = skip(doc, i) }
         }
         end = portableEvent(doc, i, depth + 1, mut tape, mut cursor)
-        if end == 0 { return 0 }
-        tape[head] = tape[head] + 256
-        i = skip(doc, end)
+        if end == 0 || end >= doc.len { return 0 }
+        members = members + 1
+        i = end
+        if doc[i] <= ' ' { i = skip(doc, i) }
         if i >= doc.len { return 0 }
-        if doc[i] == close { return i + 1 }
+        if doc[i] == close {
+            tape[head] = (members << 8) | tag
+            return i + 1
+        }
         if doc[i] != ',' { return 0 }
-        i = skip(doc, i + 1)
+        i = i + 1
+        if i < doc.len && doc[i] <= ' ' { i = skip(doc, i) }
     }
     return 0
 }
@@ -273,9 +288,9 @@ fn portableColumns(mut fields: dict) {
     }
 }
 
-// A cache entry describes a fully checked quoted key and its colon in the
-// immutable document. Compare every byte, including escapes and whitespace.
-// Punctuation before the key and whitespace after the colon are parsed anew.
+// Include the opening brace or preceding separator, the quoted key and
+// the colon in one checked span. Compare every byte of the immutable
+// document, including escapes and whitespace. Never cache the value.
 fn portablePrefix(data: Blob, start: u64, previous: u64, n: u64) -> bool {
     if n == 0 || start > data.len || previous > data.len { return false }
     if n > data.len - start || n > data.len - previous { return false }
@@ -298,8 +313,7 @@ fn portablePrefix(data: Blob, start: u64, previous: u64, n: u64) -> bool {
 // Field values are temporary one-based column numbers. A new spelling
 // needs one lookup, including ignored keys. A repeated spelling needs none.
 fn portableRecord(doc: string, data: Blob, start: u64, fields: dict, mut layout: u64[], mut row: u64[]) -> u64 {
-    i = skip(doc, start + 1)
-    if i < doc.len && doc[i] == '}' { return i + 1 }
+    i = start
     slot = 0
     while i < doc.len {
         column = 0
@@ -307,6 +321,15 @@ fn portableRecord(doc: string, data: Blob, start: u64, fields: dict, mut layout:
             column = layout[slot + 2]
             i = i + layout[slot + 1]
         } else {
+            prefix = i
+            if slot != 0 {
+                i = skip(doc, i)
+                if i >= doc.len { return 0 }
+                if doc[i] == '}' { return i + 1 }
+                if doc[i] != ',' { return 0 }
+            }
+            i = skip(doc, i + 1)
+            if slot == 0 && i < doc.len && doc[i] == '}' { return i + 1 }
             key = portableQuoted(doc, i)
             if key.end == 0 { return 0 }
             colon = skip(doc, key.end)
@@ -322,22 +345,22 @@ fn portableRecord(doc: string, data: Blob, start: u64, fields: dict, mut layout:
                 column = fields[decoded.value]
             }
             if slot + 2 < layout.len {
-                layout[slot] = i
-                layout[slot + 1] = colon + 1 - i
+                layout[slot] = prefix
+                layout[slot + 1] = colon + 1 - prefix
                 layout[slot + 2] = column
             }
             i = colon + 1
         }
-        i = skip(doc, i)
+        if i < doc.len && doc[i] <= ' ' { i = skip(doc, i) }
+        if i >= doc.len { return 0 }
         if column != 0 { row[column - 1] = i }
         // The document, array and current record already use three levels.
-        stop = portableScan(doc, i, 3)
-        if stop == 0 { return 0 }
-        i = skip(doc, stop)
-        if i >= doc.len { return 0 }
-        if doc[i] == '}' { return i + 1 }
-        if doc[i] != ',' { return 0 }
-        i = skip(doc, i + 1)
+        c = doc[i]
+        if c == '"' { i = stringEnd(doc, i) }
+        else if c == '{' || c == '[' { i = portableScan(doc, i, 3) }
+        else { i = portableAtom(doc, i, c) }
+        if i == 0 { return 0 }
+        if i < doc.len && doc[i] == '}' { return i + 1 }
         slot = slot + 3
     }
     return 0

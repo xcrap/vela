@@ -25,7 +25,11 @@ fn main() {
             # Event descriptors must not materialize a substring for every key and value.
             listing = self.base / "events.s"
             self.run_cmd(VELA, "asm", self.base / "example.vel", "-o", listing)
-            self.assertEqual(listing.read_text().count("bl vc_slice_result"), 0)
+            asm = listing.read_text()
+            self.assertEqual(asm.count("bl vc_slice_result"), 0)
+            # Event traversal dispatches scalars directly. The full recursive
+            # validator must not be reachable from an events-only program.
+            self.assertEqual(asm.count("_json_portableScan:"), 0)
         texts = ["", '"\\\n\t\r\b\f/', "a\x01", "¢", "π", "€", "🌊", "a🌊é\tb"]
         for ascii_only in (True, False):
             raw = b"{"
@@ -42,6 +46,44 @@ fn main() {
             self.assertEqual(list(map(int, self.run_cmd(exe, doc).stdout.split())), expected)
         for bad in (r'"\u0000"', r'"\uD800"', r'"\uDC00"', r'"\uD800\u0000"', r'{"a\u010":0}'):
             self.assertEqual(self.run_cmd(exe, bad).stdout, "0\n")
+
+    def test_event_and_projection_separators(self):
+        exe = self.build("""
+import json
+fn main() {
+    doc = arg(1)
+    tape = array(doc.len + 1)
+    count = json.events(doc, mut tape)
+    print(count)
+    columns = dict()
+    columns["n"] = 0
+    data = array(2)
+    print(json.numericRows(doc, "rows", 1, mut columns, mut data))
+    for value in data { print(value) }
+}
+""")
+
+        def events(value):
+            if isinstance(value, dict):
+                return 1 + len(value) + sum(map(events, value.values()))
+            if isinstance(value, list):
+                return 1 + sum(map(events, value))
+            return 1
+
+        # Warm the prefix cache with a valid row. Change the separator
+        # and an ignored value independently, using Python as the oracle.
+        for gap in (",", " ,\n", "\t, ", " ", ",,", ",\f"):
+            for value in ("true", "false", "null", "-12.3e+4", '[1,{"π":"x"}]',
+                          "01", "nul", "2e", "falseX", "[1,]"):
+                row = '{"n":7' + gap + '"extra" : ' + value + " }"
+                doc = '{"rows":[{"n":1,"extra":0},' + row + ']}'
+                try:
+                    parsed = json.loads(doc)
+                except json.JSONDecodeError:
+                    expected = [0] * 4
+                else:
+                    expected = [events(parsed), 3] + [r["n"] for r in parsed["rows"]]
+                self.assertEqual(list(map(int, self.run_cmd(exe, doc).stdout.split())), expected, doc)
 
     def test_column_bytes_and_reset(self):
         exe = self.build("""
@@ -63,11 +105,11 @@ fn main() {
             got = list(map(int, self.run_cmd(exe, doc, key).stdout.split()))
             self.assertEqual(got, [*expected, *([0] * (11 - len(expected)))], doc)
 
-        for length in (1, 4, 5, 6, 12, 13, 14, 15, 16, 17, 29, 61):
+        for length in (1, 3, 4, 5, 6, 11, 12, 13, 14, 15, 16, 17, 29, 61):
             key = "a" * length
             prefix = '"' + key + '":'
             first = "{" + prefix + "7}"
-            # Each key prefix includes both quotes and the colon. Exercise
+            # The prefix includes a separator, both quotes and the colon. Exercise
             # changes in the first, middle and overlapping final words.
             for pos in {0, length // 2, length - 1}:
                 other = key[:pos] + "b" + key[pos + 1:]
