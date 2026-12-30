@@ -254,6 +254,49 @@ fn suffixRows(src: stringVector, start: u64, first: u64, last: u64, row: u64) ->
     return none
 }
 
+// Expand only short, zero-based walks with a known number of pairs.
+// Count the original instructions before removing guards or spills.
+// Even the last byte displacement must fit an unshifted ADD immediate.
+fn fixedRows(src: stringVector, start: u64, last: u64, inner: SuffixRows, n: u64, stride: u64) -> bool {
+    if inner.first == 0 || n < 2 || n > 8 || n*stride > 512 || start < 11 ||
+       src[start-11] != "movz x0, #0" { return false }
+    work = inner.step-inner.first-18
+    return (last-start-work)*n + work*n*(n-1)/2 <= 4608
+}
+
+// Each address comes from wordAccess and has an offset within one row.
+// The ordinary row lowering still removes balanced stack operations.
+fn rowSection(body: stringVector, first: u64, last: u64, mut section: stringVector) {
+    lines = stringVector()
+    for i in first..last { push(mut lines, body[i]) }
+    emitRow(lines, mut section)
+}
+
+fn shiftedRow(section: stringVector, delta: u64, mut dst: stringVector) {
+    for s in section {
+        if at(s, 0, "ldr x0, [x2, #") || at(s, 0, "ldr x1, [x2, #") || at(s, 0, "str x0, [x2, #") {
+            offset = number(s, 14, s.len-1)
+            push(mut dst, part(s, 0, 14) + text(delta + offset) + "]")
+        } else if at(s, 0, "add x0, x2, #") {
+            push(mut dst, "add x0, x2, #" + text(delta + number(s, 13, s.len)))
+        } else { push(mut dst, s) }
+    }
+}
+
+fn expandRows(body: stringVector, first: u64, last: u64, n: u64, bytesPerRow: u64, mut dst: stringVector) {
+    before = stringVector()
+    pairs = stringVector()
+    after = stringVector()
+    rowSection(body, 0, first, mut before)
+    rowSection(body, first, last, mut pairs)
+    rowSection(body, last, body.len, mut after)
+    for i in 0..n {
+        shiftedRow(before, i*bytesPerRow, mut dst)
+        for j in i+1..n { shiftedRow(pairs, j*bytesPerRow, mut dst) }
+        shiftedRow(after, i*bytesPerRow, mut dst)
+    }
+}
+
 // Version a short counted loop over one fixed array. The unsigned guard
 // stop <= len / stride proves i * stride + offset < len without computing
 // an overflowing product. Keep the original loop for partial rows and
@@ -299,6 +342,9 @@ fn bufferLoop(src: stringVector, start: u64, cursor: u64, end: u64, mut dst: str
     inner = SuffixRows(0, 0, 0)
     if walk && bound != 0 { inner = suffixRows(src, start, first, last, row) }
     if inner.first == 0 && last + 5 > start + 512 { return }
+    expand = fixedRows(src, start, last, inner, bound, stride)
+    pairStart = 0
+    pairEnd = 0
     suffix = part(head, 6, head.len - 1)
     active = row
     i = first
@@ -306,20 +352,26 @@ fn bufferLoop(src: stringVector, start: u64, cursor: u64, end: u64, mut dst: str
         // X3 includes the current outer row. Save its address in X13
         // while walking the suffix with an independent count in X5.
         if i == inner.first {
-            push(mut body, "sub x5, x3, #1")
-            push(mut body, "cbz x5, .Lpaired" + suffix)
-            push(mut body, "mov x13, x2")
-            push(mut body, ".Lpair" + suffix + ":")
-            push(mut body, "add x2, x2, #" + text(stride * 8))
+            pairStart = body.len
+            if !expand {
+                push(mut body, "sub x5, x3, #1")
+                push(mut body, "cbz x5, .Lpaired" + suffix)
+                push(mut body, "mov x13, x2")
+                push(mut body, ".Lpair" + suffix + ":")
+                push(mut body, "add x2, x2, #" + text(stride * 8))
+            }
             active = inner.row
             i = i+18
             continue
         }
         if i == inner.step {
-            push(mut body, "sub x5, x5, #1")
-            push(mut body, "cbnz x5, .Lpair" + suffix)
-            push(mut body, "mov x2, x13")
-            push(mut body, ".Lpaired" + suffix + ":")
+            pairEnd = body.len
+            if !expand {
+                push(mut body, "sub x5, x5, #1")
+                push(mut body, "cbnz x5, .Lpair" + suffix)
+                push(mut body, "mov x2, x13")
+                push(mut body, ".Lpaired" + suffix + ":")
+            }
             active = row
             i = i+6
             continue
@@ -384,7 +436,7 @@ fn bufferLoop(src: stringVector, start: u64, cursor: u64, end: u64, mut dst: str
         push(mut body, s)
         i = i + 1
     }
-    // Spend the larger code budget only on checked floating-point rows.
+    // Reserve larger bodies for checked divisions and nested walks.
     if inner.first != 0 && !walk { return }
     if (division && usesScratch) || (!division && inner.first == 0 && last + 5 > start + 240) { return }
     if buffer == ~0 || written[buffer] != 0 || written[row] != 0 ||
@@ -402,6 +454,14 @@ fn bufferLoop(src: stringVector, start: u64, cursor: u64, end: u64, mut dst: str
         push(mut dst, "cmp x2, x1")
     }
     push(mut dst, "b.lo .Lchecked" + suffix)
+    if expand {
+        push(mut dst, loadBuffer)
+        push(mut dst, ".Lfixed" + suffix + ":")
+        expandRows(body, pairStart, pairEnd, bound, stride*8, mut dst)
+        push(mut dst, "b " + done)
+        push(mut dst, ".Lchecked" + suffix + ":")
+        return
+    }
     // After both guards the trip count is positive and all rows fit.
     // When only addressing uses the indices, compute the first address
     // once and keep the remaining count in x3, including on continue.
@@ -853,11 +913,7 @@ fn allocate(lines: stringVector, mut locations: u64[], mut slots: u64[], mut pla
         if count == 0 { break }
         // The busiest loop words benefit from x19..x21 integer homes
         // on both targets. Keep short-lived leaf locals caller-saved.
-        // Checked floating loops prefer the temporaries whose x86
-        // homes are XMM registers. Leave one integer home for the base.
-        preferInteger = saved < 3
-        if guardedFloat { preferInteger = saved == 0 }
-        if temporary < free && !(counted && preferInteger && count >= 3) {
+        if temporary < free && !(counted && !guardedFloat && saved < 3 && count >= 3) {
             locations[best] = 6 + temporary
             temporary = temporary + 1
         } else {
@@ -866,6 +922,17 @@ fn allocate(lines: stringVector, mut locations: u64[], mut slots: u64[], mut pla
             saved = saved + 1
         }
         uses[best] = 0
+    }
+    // Checked floating leaf loops benefit most from keeping the busiest
+    // operands in XMM registers. X6..X11 were assigned first. Rotate the
+    // saved range to prefer X22..X26 too, without growing the prologue.
+    if guardedFloat && leaf && counted && saved > 3 {
+        width = saved
+        if width > 8 { width = 8 }
+        for i in 0..high {
+            reg = locations[i]
+            if reg >= 19 && reg < 19+width { locations[i] = 19 + (reg-19+3) % width }
+        }
     }
     while high > 0 && locations[high - 1] != 0 { high = high - 1 }
     plan[0] = (saved + 1) / 2
@@ -1444,7 +1511,24 @@ fn localMask(lines: stringVector, i: u64, mut dst: stringVector) -> bool {
     return true
 }
 
-// Forwarded floating expressions save the left operand in X12.
+// For a pure arithmetic right operand the original promoted local stays
+// live. Read it directly at the pop, avoiding a round trip through X12.
+fn delayedFloat(lines: stringVector, i: u64, end: u64, dst: stringVector) -> u64 {
+    if dst.len == 0 || end+1 >= lines.len || lines[end] != "ldr x0, [sp], #16" ||
+       lines[end+1] != "fmov d0, x0" || lines[end-1] != "mov x1, x0" ||
+       promotedSource(lines[i+1], "mov x0, x") == ~0 { return ~0 }
+    home = promotedSource(dst[dst.len-1], "mov x0, x")
+    if home == ~0 { return ~0 }
+    for j in i+2..end-1 {
+        s = lines[j]
+        if s != "fmov d0, x0" && s != "fmov d1, x1" && s != "fmov x0, d0" &&
+           s != "fmul d0, d0, d1" && s != "fadd d0, d0, d1" && s != "fsub d0, d0, d1" &&
+           s != "fsqrt d0, d0" && promotedSource(s, "mov x1, x") == ~0 { return ~0 }
+    }
+    return home
+}
+
+// Other forwarded floating expressions save the left operand in X12.
 // Load it there directly if the next independent operand replaces X0.
 // Require adjacent instructions so a branch cannot bypass the save.
 fn stageFloat(lines: stringVector, i: u64, end: u64, mut dst: stringVector) -> bool {
@@ -1558,6 +1642,14 @@ fn emit(lines: stringVector) {
             if end != 0 {
                 saved = part(s, 4, 6)
                 if end > i + 1 {
+                    if saved == "x0" {
+                        home = delayedFloat(lines, i, end, dst)
+                        if home != ~0 {
+                            pop(mut dst)
+                            saved = "x" + text(home)
+                            continue
+                        }
+                    }
                     if saved != "x0" || !stageFloat(lines, i, end, mut dst) {
                         push(mut dst, "mov x12, " + saved)
                     }

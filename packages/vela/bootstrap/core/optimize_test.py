@@ -391,6 +391,60 @@ fn main() {
             _, asm, _ = self.verify(variant)
             self.assertNotIn(".Lpair", asm)
 
+    def test_fixed_pair_rows_and_partial_tail(self):
+        source = """
+fn update(mut a: u64[], d: f64) {
+    for i in 0..4 {
+        row = i * 3
+        x = fromBits(a[row])
+        y = fromBits(a[row + 1])
+        for j in i + 1..4 {
+            other = j * 3
+            z = fromBits(a[other + 1])
+            x = x - y * z * d
+            a[other + 2] = floatBits(fromBits(a[other + 2]) + x / d)
+        }
+        a[row] = floatBits(x)
+    }
+}
+fn main() {
+    a = array(12)
+    for k in 0..a.len { a[k] = floatBits(f64(k) - 2.25) }
+    update(mut a, 0.1)
+    for word in a { print(word) }
+}
+"""
+        _, asm, output = self.verify(source)
+        fast = asm.split(".Lfixed", 1)[1].split(".Lchecked", 1)[0]
+        self.assertEqual(fast.count("bl vc_nonzero2"), 6)
+        self.assertNotIn(".Lbounds", fast)
+        self.assertNotIn("cbnz", fast)
+        self.assertIn("add x0, x2, #88", fast)
+        self.assertEqual(len(output.splitlines()), 12)
+        for bad in (source.replace("array(12)", "array(11)"),
+                    source.replace("mut a, 0.1", "mut a, -0.0")):
+            _, asm, _ = self.verify(bad, failure=True)
+            self.assertIn(".Lfixed", asm)
+        for slower in (source.replace("0..4", "1..4"),
+                       source.replace("..4", "..9").replace("array(12)", "array(27)")):
+            _, asm, _ = self.verify(slower)
+            self.assertNotIn(".Lfixed", asm)
+            self.assertIn(".Lpair", asm)
+
+    def test_promoted_float_operand_does_not_need_x12(self):
+        _, asm, output = self.verify("""
+fn step(a: f64, b: f64, c: f64, d: f64) -> f64 {
+    x = a
+    for i in 0..11 { x = x - b * c * d }
+    return x
+}
+fn main() { print(floatBits(step(0.125, -1.0, 0.1, 0.2))) }
+""")
+        body = asm.split("fmul d0, d0, d1", 2)[2].split("fsub d0, d0, d1", 1)[0]
+        self.assertIn("mov x1, x0\nmov x0, x", body)
+        self.assertNotIn("x12", body)
+        self.assertTrue(output.strip().isdigit())
+
     def test_row_store_partial_row_keeps_bounds_failure(self):
         _, asm, output = self.verify("""
 fn update(mut a: u64[], hi: u64, n: u64) {

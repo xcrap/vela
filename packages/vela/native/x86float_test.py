@@ -276,6 +276,38 @@ class FloatLoops(unittest.TestCase):
             self.assertEqual(direct in image, not observe)
             self.assertIn(bytes.fromhex("f2 0f 11 47 10"), image)
 
+    def test_promoted_and_banked_left_with_guarded_row(self):
+        for lhs in (7, 20, 27):
+            for jump, live in (("", False), ("b .rhs", False), ("", True)):
+                a, b = 2.25, -0.5
+                body = ["stp x29, x30, [sp, #-16]!", "sub sp, sp, #256", "mov x29, sp", "mov x2, sp"]
+                body += load(lhs, bits(a)) + load(0, bits(b)) + ["str x0, [x2, #240]"]
+                body += load(0, bits(1.0)) + [jump, f"mov x0, x{lhs}", ".rhs:", "ldr x1, [x2, #240]",
+                        "fmov d0, x0", "fmov d1, x1", "fsub d0, d0, d1", "fmov x0, d0", "mov x24, x0"]
+                if live:
+                    body += ["mov x15, x1", "fmov x14, d1"]
+                body += ["mov x0, x24", "mov x1, x24", "fmov d0, x0", "fmov d1, x1",
+                         "fmul d0, d0, d1", "fmov x0, d0"]
+                diff = (1.0 if jump else a)-b
+                for reg, value in [(0, diff*diff), (24, diff), (lhs, a)] + ([(15, b), (14, b)] if live else []):
+                    body += load(28, bits(value)) + [f"cmp x{reg}, x28", "b.ne vc_trap"]
+                image = self.execute("\n".join(body + ["add sp, sp, #256", "ldp x29, x30, [sp], #16"]))
+                self.assertEqual(bytes.fromhex("f2 0f 5c 87 f0 00 00 00") in image, not live)
+
+    def test_direct_accumulator_needs_independent_next_expression(self):
+        for lhs, rhs in ((23, 24), (0, 24), (1, 24), (23, 1)):
+            body = load(22, bits(8.0)) + load(23, bits(1.25)) + load(24, bits(0.5))
+            body += ["mov x0, x23", "mov x1, x24", "fmov d0, x0", "fmov d1, x1",
+                     "fmul d0, d0, d1", "fmov x0, d0", "mov x1, x0", "mov x0, x22",
+                     "fmov d0, x0", "fmov d1, x1", "fsub d0, d0, d1", "fmov x0, d0", "mov x22, x0",
+                     f"mov x0, x{lhs}", f"mov x1, x{rhs}", "fmov d0, x0", "fmov d1, x1",
+                     "fmul d0, d0, d1", "fmov x0, d0"]
+            values = {0: 7.375, 1: 0.625, 23: 1.25, 24: 0.5}
+            for reg, expected in ((22, 7.375), (0, values[lhs]*values[rhs]), (1, values[rhs])):
+                body += load(28, bits(expected)) + [f"cmp x{reg}, x28", "b.ne vc_trap"]
+            image = self.execute("\n".join(body))
+            self.assertEqual(bytes.fromhex("f2 44 0f 5c d8") in image, lhs == 23 and rhs == 24)
+
     def test_row_access_fallback_and_live_result(self):
         for base, rhs, store in ((19, "[x2]", "[x2, #16]"),
                                  (29, "[x2], #8", "[x2], #8"),

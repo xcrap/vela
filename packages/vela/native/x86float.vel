@@ -190,13 +190,18 @@ fn independentRight(w: u64) -> bool {
     return (w & 0xffe0ffff) == 0xaa0003e1 && ((w >> 16) & 31) != 0
 }
 
-// Accept a register or a frame slot for the second operand.
+// The second operand can be a register, frame slot or guarded row.
+// Row reads also admit integer and bank homes for the left operand.
 fn registerGroup(src: u8[], i: u64, scans: u64[]) -> bool {
     if i+6 >= scans.len { return false }
     lhs = word(src, i)
     rhs = word(src, i+1)
-    if (lhs & 0xffe0ffff) != 0xaa0003e0 || x86.assigned((lhs >> 16) & 31) < 16 ||
-       (!independentRight(rhs) && (rhs & 0xffc003ff) != 0xf94003a1) { return false }
+    if (lhs & 0xffe0ffff) != 0xaa0003e0 { return false }
+    m = (lhs >> 16) & 31
+    if (rhs & 0xffc003ff) == 0xf9400041 {
+        if m < 2 || m > 28 { return false }
+    } else if x86.assigned(m) < 16 ||
+              (!independentRight(rhs) && (rhs & 0xffc003ff) != 0xf94003a1) { return false }
     return group(word(src, i+2), word(src, i+3), word(src, i+4), word(src, i+5)) == 4
 }
 
@@ -206,11 +211,11 @@ fn registerGroup(src: u8[], i: u64, scans: u64[]) -> bool {
 // A truncating conversion terminates the chain since it may alter XMM0.
 fn chain(src: u8[], start: u64, scans: u64[], size: u64) -> u64 {
     if size == 2 && word(src, start) == 0x9e670000 { return size }
-    // Paired frame loads take two additional words per expression.
-    // Give them more room without widening the register-loop matcher.
+    // Paired operand loads and copies take two extra words per
+    // expression. Give them room without widening the loop matcher.
     limit = start + 48
     frame = size == 6 && (word(src, start) & 0xffc003ff) == 0xf94003a0
-    if frame { limit = start + 64 }
+    if size == 6 { limit = start + 64 }
     end = start + size
     i = end
     while i < limit && i + 4 < scans.len && i <= end + 8 {
@@ -354,6 +359,28 @@ fn savedRoot(src: u8[], i: u64, end: u64, aliases: u64) -> bool {
            group(word(src, i+5), word(src, i+6), word(src, i+7), word(src, i+8)) == 4
 }
 
+// MOV X1,X0 / MOV X0,Xm / binary / MOV Xm,X0. Update the left
+// operand in place when the next expression independently replaces
+// both operands and D registers, or the final copy has dead scratch.
+fn accumulator(src: u8[], i: u64, end: u64, stop: u64, dead: u64) -> u64 {
+    if i+6 >= stop { return 0 }
+    read = word(src, i+1)
+    m = (read >> 16) & 31
+    host = x86.assigned(m)
+    if (read & 0xffe0ffff) != 0xaa0003e0 || host < 16 || word(src, i+6) != (0xaa0003e0 | m) ||
+       group(word(src, i+2), word(src, i+3), word(src, i+4), word(src, i+5)) != 4 { return 0 }
+    if i+6 == end {
+        if (dead & 7) != 7 { return 0 }
+    } else {
+        if i+13 > end { return 0 }
+        lhs = word(src, i+7)
+        if (lhs & 0xffe0ffff) != 0xaa0003e0 || ((lhs >> 16) & 31) < 2 ||
+           !independentRight(word(src, i+8)) || word(src, i+8) == 0xaa0103e1 ||
+           group(word(src, i+9), word(src, i+10), word(src, i+11), word(src, i+12)) != 4 { return 0 }
+    }
+    return host-16
+}
+
 // Within a checked loop, XMM15 also holds a loop-carried local. Track
 // copies through integer temporaries until the next assignment. Ordinary
 // register writes still occur, including all visible copies at loop exit.
@@ -377,26 +404,48 @@ fn emitCached(src: u8[], start: u64, size: u64, carry: u64, bounded: bool, dead:
     // Only a validated registerGroup begins with a copy. A frame
     // operand may stay in memory if neither X1 nor D1 escapes.
     if (word(src, start) & 0xffe0ffff) == 0xaa0003e0 {
-        left = x86.assigned((word(src, start) >> 16) & 31)
+        source = (word(src, start) >> 16) & 31
+        left = x86.assigned(source)
         i = i+1
         rhs = word(src, i)
-        if (rhs & 0xffc003ff) == 0xf94003a1 {
+        if (rhs & 0xffc003ff) == 0xf94003a1 || (rhs & 0xffc003ff) == 0xf9400041 {
+            base = 5 // RBP for the frame, RDI for the row
+            if (rhs & 0xffc003ff) == 0xf9400041 { base = 7 }
+            if left == 0 {
+                p = x86.op(mut out, p, 0xf2410f1087) // movsd xmm0,[r15+8*source]
+                p = x86.put(mut out, p, 4, source*8)
+                aliases = 1
+                left = 3
+            }
             b = ((rhs >> 10) & 4095) * 8
-            if lastRight > i+2 && replacesRight(src, i+5, lastRight) {
-                p = copyToScalar(left, 0, mut out, p)
+            if (lastRight > i+2 && replacesRight(src, i+5, lastRight)) ||
+               (i+5 == end && (dead & 6) == 6) {
+                if aliases == 0 { p = copyToScalar(left, 0, mut out, p) }
                 opcode = 0xf20000 | binaryOpcode(word(src, i+3))
-                p = x86memory.operand(mut out, p, opcode, 5, b)
+                p = x86memory.operand(mut out, p, opcode, base, b)
                 aliases = 1
                 left = 3
                 i = i+5
             } else {
-                p = x86memory.operand(mut out, p, 0x488b, 0x35, b)
+                p = x86memory.operand(mut out, p, 0x488b, 0x30 | base, b)
                 i = i+1
             }
         }
     }
     while i < end {
         first = word(src, i)
+        if carry == 0 && (aliases & 1) != 0 && first == 0xaa0003e1 {
+            reg = accumulator(src, i, end, start+size, dead)
+            if reg != 0 {
+                p = x86.op(mut out, p, 0xf2)
+                if reg >= 8 { p = x86.op(mut out, p, 0x44) }
+                p = x86.op(mut out, p, (binaryOpcode(word(src, i+4)) << 8) | 0xc0 | ((reg & 7) << 3))
+                if i+6 == end { return p }
+                aliases = 0
+                i = i+7
+                continue
+            }
+        }
         if carry == 0 && (aliases & 1) != 0 && (first == 0xaa0003ec || first == 0x9e670000) {
             next = i
             if stagedPair(src, i, end) {
