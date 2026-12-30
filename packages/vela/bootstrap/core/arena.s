@@ -288,6 +288,18 @@ vc_bytes:
 .Acheck:
     cmp x10, x11
     b.hi .Aholes
+    // Repeated medium requests can reuse resident pages by rewinding
+    // a dead tail. Probe once when the previous arena fits one such
+    // request plus at most 64 KiB of other blocks. Bound the work even
+    // if the previous payload is live and must be traced in full.
+    cmp x20, #64, lsl #12
+    b.lo .Aextend
+    cmp x20, #512, lsl #12
+    b.hi .Aextend
+    subs x12, x9, x20
+    b.lo .Aextend
+    cmp x12, #16, lsl #12
+    b.ls .Acollect
 .Aextend:
     str x10, [x21]
     add x0, x23, x9

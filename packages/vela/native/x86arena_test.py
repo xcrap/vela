@@ -15,7 +15,7 @@ FAST = bytes.fromhex("48 81 fb fc 01 00 00 0f 83")
 @unittest.skipUnless(platform.machine() == "x86_64", "requires the x86-64 linker")
 class SmallArrays(unittest.TestCase):
     def execute(self, body, *, marker=True, capacity=4096, status=0, changed=False,
-                pair=True, exact=True, carve=True, wrappers=True, bound=True):
+                pair=True, exact=True, carve=True, wrappers=True, bound=True, collector=True):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
             kernel = folder / "kernel.s"
@@ -36,6 +36,10 @@ class SmallArrays(unittest.TestCase):
                 runtime = runtime.replace("ldr x10, [x10, #2216]", "ldr x10, [x10, #2224]")
             if not bound:
                 runtime = runtime.replace("cmp x0, #4064", "cmp x0, #4048")
+            if not collector:
+                runtime = runtime.replace("lsr x11, x6, #7", "lsr x11, x6, #6")
+                runtime = runtime.replace("and x2, x2, #0x7fffffffffffffff", "mov x2, x2")
+                runtime = runtime.replace("mov x14, #276", "mov x14, #275")
             if not wrappers:
                 runtime = runtime.replace(".Kpair_ready:\n", ".Kpair_ready:\n    mov x0, x0\n")
             kernel.write_text(runtime)
@@ -50,6 +54,10 @@ class SmallArrays(unittest.TestCase):
             self.assertEqual(result.returncode, status, result.stderr)
             image = exe.read_bytes()
             arena = marker and exact and carve and not changed
+            self.assertEqual(bytes.fromhex("41 89 13 49 83 c3 04 41 81 c2 80 00 00 00") in image, arena and collector)
+            self.assertEqual(bytes.fromhex("48 8b 3b 48 0f ba f7 3f 48 39 c7 72") in image, arena and collector)
+            self.assertEqual(bytes.fromhex("4c 8b 1c c1 4c 89 02 4c 89 5a 08") in image,
+                             arena and collector)
             arrays = arena and bound
             self.assertEqual(FAST in image, arrays)
             matched = arena and pair
@@ -632,7 +640,140 @@ class SmallArrays(unittest.TestCase):
     cbnz x1, vc_trap
 """, capacity=4096)
 
+    def test_medium_rewind(self):
+        # The second extent is well below the ordinary soft limit.
+        # A dead buffer should be reused, including its dirty last word.
+        self.execute("""
+    mov x0, #32768
+    bl vc_array
+    mov x1, #17
+    str x1, [x0]
+    add x2, x0, #64, lsl #12
+    stur x1, [x2, #-8]
+    mov x2, #0
+    mov x0, #32768
+    bl vc_array
+    adrp x3, .Karena
+    add x3, x3, :lo12:.Karena
+    add x3, x3, #16
+    cmp x0, x3
+    b.ne vc_trap
+    ldr x1, [x0]
+    cbnz x1, vc_trap
+    add x2, x0, #64, lsl #12
+    ldur x1, [x2, #-8]
+    cbnz x1, vc_trap
+""", capacity=8 << 20)
+
+    def test_medium_live_interior_owner(self):
+        # The only reference to the buffer is a tagged interior address
+        # in a live child. Exercise the final index entry of a large block.
+        self.execute("""
+    mov x0, #32768
+    bl vc_array
+    add x1, x0, #64, lsl #12
+    sub x1, x1, #1
+    mov x2, #77
+    strb w2, [x1]
+    orr x1, x1, #0x8000000000000000
+    mov x0, #3
+    bl vc_array
+    mov x19, x0
+    str x1, [x19, #16]
+    mov x1, #0
+    mov x0, #32768
+    bl vc_array
+    ldr x1, [x19, #16]
+    and x1, x1, #0x7fffffffffffffff
+    ldrb w2, [x1]
+    cmp x2, #77
+    b.ne vc_trap
+    cmp x0, x1
+    b.ls vc_trap
+""", capacity=8 << 20)
+
+    def test_medium_live_mapped_child(self):
+        # With a mapping, values outside the ordinary arena may be
+        # pointers too. Keep this interior pointer only in the array.
+        self.execute("""
+    mov x0, #32768
+    bl vc_array
+    mov x19, x0
+    mov x0, #1048576
+    bl vc_bytes
+    add x1, x0, #33
+    mov x2, #79
+    strb w2, [x1]
+    str x1, [x19]
+    mov x1, #0
+    mov x0, #32768
+    bl vc_array
+    ldr x1, [x19]
+    ldrb w2, [x1]
+    cmp x2, #79
+    b.ne vc_trap
+""", capacity=8 << 20)
+
+    def test_collector_invalid_extent(self):
+        for size in (16, -16):
+            # A large 32-bit physical size could wrap if added to the
+            # second block offset at the wrong width.
+            self.execute(f"""
+    mov x0, #32
+    bl vc_bytes
+    mov x0, #32
+    bl vc_bytes
+    mov x2, #{size}
+    stur w2, [x0, #-16]
+    mov x0, #4064
+    bl vc_bytes
+""", status=70)
+
+    def test_free_chain(self):
+        # Cross a bitmap word boundary and the exact/large transition.
+        # The second insertion into a bin leaves its bitmap untouched.
+        for size in (32, 3392, 3408, 4080, 4096, 8192):
+            index = 276 - size // 16 if size < 4096 else 32 - size.bit_length()
+            flags = "hs" if size < 4096 else "lo"
+            self.execute(f"""
+    adrp x27, .Abins
+    add x27, x27, :lo12:.Abins
+    adrp x13, .Karena
+    add x13, x13, :lo12:.Karena
+    mov x12, #{size}
+    bl .Afree
+    b.{flags} vc_trap
+    cmp x14, #{index}
+    b.ne vc_trap
+    mov x1, #1
+    lsl x1, x1, #{index % 64}
+    ldr x2, [x27, #{2240 + 8 * (index // 64)}]
+    cmp x1, x2
+    b.ne vc_trap
+    mov x3, x13
+    add x13, x13, x12
+    mov x16, #88
+    mov x17, #99
+    bl .Afree
+    b.{flags} vc_trap
+    cmp x15, x3
+    b.ne vc_trap
+    cmp x16, #88
+    b.ne vc_trap
+    cmp x17, #99
+    b.ne vc_trap
+    ldr x4, [x27, #{8 * index}]
+    cmp x4, x13
+    b.ne vc_trap
+    ldp x5, x6, [x4]
+    cmp x5, x12
+    b.ne vc_trap
+    cmp x6, x3
+    b.ne vc_trap
+""", capacity=16384)
+
     def test_fallbacks(self):
+        self.execute("    mov x0, #2\n    bl vc_array", collector=False)
         self.execute("    mov x0, #64\n    bl vc_bytes", bound=False)
         self.execute("    mov x0, #2\n    bl vc_array", marker=False)
         self.execute("    mov x0, #-1\n    bl vc_array", status=70)

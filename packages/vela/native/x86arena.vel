@@ -139,6 +139,145 @@ fn arrayBody(src: u8[], symbols: dict, scans: u64[], entry: u64, packed: bool) -
            x86row.word(src, entry+7) == 0xd65f03c0
 }
 
+// These prefixes return to the original compare, which supplies the
+// guest flags and handles empty ranges and every exceptional case.
+fn collector(src: u8[], symbols: dict, mut scans: u64[]) {
+    i = symbols[".Ablock"] / 4
+    if i >= 80 && i+17 < scans.len && scans[i] == 0 && symbols[".Aroots"] == (i+17)*4 &&
+       x86row.word(src, i) == 0xeb0400bf && x86row.word(src, i+1) == 0x54000200 &&
+       x86row.word(src, i+2) == 0xb8656ae9 && x86row.word(src, i+3) == 0x927ced29 &&
+       x86row.word(src, i+4) == 0xf100813f && (x86row.word(src, i+5) & 0xff00001f) == 0x54000003 &&
+       x86row.word(src, i+6) == 0x8b0900aa && x86row.word(src, i+7) == 0xeb04015f &&
+       (x86row.word(src, i+8) & 0xff00001f) == 0x54000008 &&
+       x86row.word(src, i+9) == 0xeb0a00df && x86row.word(src, i+10) == 0x540000a2 &&
+       x86row.word(src, i+11) == 0xd347fccb && x86row.word(src, i+12) == 0xb82b7b25 &&
+       x86row.word(src, i+13) == 0x910200c6 && x86row.word(src, i+14) == 0x17fffffb &&
+       x86row.word(src, i+15) == 0xaa0a03e5 && x86row.word(src, i+16) == 0x17fffff0 {
+        scans[i] = (11 << 32) | 7
+    }
+    i = symbols[".Ascan"] / 4
+    if i >= 80 && i+38 < scans.len && scans[i] == 0 &&
+       x86row.word(src, i) == 0xeb01001f && x86row.word(src, i+1) == 0x54000482 &&
+       x86row.word(src, i+2) == 0xf8408402 && x86row.word(src, i+3) == 0xb4ffffa2 &&
+       x86row.word(src, i+4) == 0x9240f842 && x86row.word(src, i+5) == 0xeb17005f &&
+       x86row.word(src, i+6) == 0x54000403 && x86row.word(src, i+7) == 0xeb18005f &&
+       x86row.word(src, i+8) == 0x540003c2 && x86row.word(src, i+38) == 0xb4fffb51 {
+        scans[i] = (11 << 32) | 8
+    }
+}
+
+// Build the 128-byte lookup table in a single pass. Validate every
+// physical extent before indexing it, using a wide sum to catch a
+// corrupt size. On failure replay the original checks from offset 0.
+fn blockIndex(mut out: u8[], at: u64) -> u64 {
+    p = x86.load(mut out, at, 2, 5)
+    p = x86.load(mut out, p, 10, 6)
+    p = x86.load(mut out, p, 1, 4)
+    partial = x86.op(mut out, p, 0x4c09d275)           // start only at x5 = x6 = 0
+    empty = x86.op(mut out, partial+1, 0x4885c974)
+    large = x86.op(mut out, empty+1, 0x4881f90000000e77)
+    p = x86.load(mut out, large+1, 0, 23)
+    p = x86.load(mut out, p, 11, 25)
+    top = x86.op(mut out, p, 0x66480f6ec7)            // save x2
+    p = x86.op(mut out, top, 0x8b3c1083e7f0)          // extent = header & -16
+    small = x86.op(mut out, p, 0x83ff2072)
+    p = x86.op(mut out, small+1, 0x66480f6ecf)        // remember final extent
+    over = x86.op(mut out, p, 0x4801d74839cf77)       // end > used
+    next = x86.op(mut out, over+1, 0x4139fa73)
+    chunk = next+1
+    p = x86.op(mut out, chunk, 0x4189134983c304)      // *index++ = start
+    p = x86.op(mut out, p, 0x4181c280000000)          // chunk += 128
+    p = x86.op(mut out, p, 0x4139fa72)
+    p = x86.put(mut out, p, 1, chunk-p-1)
+    out[next] = p-next-1
+    p = x86.op(mut out, p, 0x89fa39ca72)              // start = end
+    p = x86.put(mut out, p, 1, top-p-1)
+    p = x86.store(mut out, p, 2, 5)
+    p = x86.store(mut out, p, 10, 6)
+    p = x86.op(mut out, p, 0x66480f7ecf)
+    p = x86.store(mut out, p, 7, 9)
+    p = x86.store(mut out, p, 2, 10)
+    p = x86.op(mut out, p, 0x49c1ea0749ffca)
+    p = x86.store(mut out, p, 10, 11)
+    out[small] = p-small-1
+    out[over] = p-over-1
+    p = x86.op(mut out, p, 0x66480f7ec7)
+    out[partial] = p-partial-1
+    out[empty] = p-empty-1
+    out[large] = p-large-1
+    return p
+}
+
+// Without mappings only an address in [arena, used) can be a root.
+// Strip the view bit and leave the first possible pointer unconsumed.
+fn skipWords(mut out: u8[], at: u64) -> u64 {
+    p = x86.load(mut out, at, 0, 17)
+    mapped = x86.op(mut out, p, 0x4885c075)
+    empty = x86.op(mut out, mapped+1, 0x4839f373)
+    p = x86.load(mut out, empty+1, 0, 23)
+    top = x86.load(mut out, p, 1, 24)
+    p = x86.op(mut out, top, 0x488b3b480fbaf73f)
+    p = x86.op(mut out, p, 0x4839c77205)
+    hit = x86.op(mut out, p, 0x4839cf72)
+    p = x86.op(mut out, hit+1, 0x4883c3084839f372)
+    p = x86.put(mut out, p, 1, top-p-1)
+    out[mapped] = p-mapped-1
+    out[empty] = p-empty-1
+    out[hit] = p-hit-1
+    return p
+}
+
+// Match the whole free-list insertion, including the bitmap update and
+// the branch that skips it when the chain was already nonempty.
+fn freeBody(src: u8[], i: u64, scans: u64[]) -> bool {
+    if i < 80 || i+16 >= scans.len || scans[i] != 0 { return false }
+    return x86row.word(src, i) == 0xd280228e && x86row.word(src, i+1) == 0xcb4c11ce &&
+           x86row.word(src, i+2) == 0xf140059f && x86row.word(src, i+3) == 0x54000043 &&
+           x86row.word(src, i+4) == 0x5ac0118e && x86row.word(src, i+5) == 0xf86e7b6f &&
+           x86row.word(src, i+6) == 0xa9003dac && x86row.word(src, i+7) == 0xf82e7b6d &&
+           x86row.word(src, i+8) == 0xb500010f && x86row.word(src, i+9) == 0xd346fdd0 &&
+           x86row.word(src, i+10) == 0x8b100f70 && x86row.word(src, i+11) == 0xf9446211 &&
+           x86row.word(src, i+12) == 0xd280002f && x86row.word(src, i+13) == 0x9ace21ef &&
+           x86row.word(src, i+14) == 0xaa0f0231 && x86row.word(src, i+15) == 0xf9046211 &&
+           x86row.word(src, i+16) == 0xd65f03c0
+}
+
+// R8 = physical extent, RDX = block, RCX = bins. Keep the final guest
+// register values and NZCV, including x16/x17 on a nonempty chain.
+fn insertFree(mut out: u8[], at: u64) -> u64 {
+    // All arena extents are nonzero and fit in 32 bits. Leave an
+    // out-of-contract zero low word to the ordinary CLZ lowering.
+    slow = x86.op(mut out, at, 0x4585c00f84)
+    p = x86.op(mut out, slow+4, 0x4981f800100000f5) // cmp r8,4096 / cmc
+    p = x86.save(mut out, p)
+    large = x86.op(mut out, p, 0x72)                 // carry = no borrow
+    p = x86.op(mut out, large+1, 0x4489c2c1ea04)
+    p = x86.op(mut out, p, 0xb81401000029d0eb)      // eax = 276 - size/16
+    p = x86.put(mut out, p, 1, 7)
+    out[large] = p-large-1
+    p = x86.op(mut out, p, 0x410fbdc083f01f)        // clz w12
+    p = x86.store(mut out, p, 0, 14)
+    p = x86.load(mut out, p, 2, 13)
+    p = x86.load(mut out, p, 1, 27)
+    p = x86.op(mut out, p, 0x4c8b1cc14c8902)        // old = bins[index], block.size = x12
+    p = x86.op(mut out, p, 0x4c895a08488914c1)      // block.next = old, bins[index] = block
+    linked = x86.op(mut out, p, 0x4d85db75)
+    p = x86.op(mut out, linked+1, 0xc1e8064c8d14c1) // bitmap word address minus 2240
+    p = x86.store(mut out, p, 10, 16)
+    p = x86.load(mut out, p, 1, 14)
+    p = x86.op(mut out, p, 0x41bb01000000)
+    p = x86.op(mut out, p, 0x49d3e3)                // bit = 1 << (index & 63)
+    p = x86.op(mut out, p, 0x498b82c0080000)
+    p = x86.op(mut out, p, 0x4c09d8)
+    p = x86.op(mut out, p, 0x498982c0080000)
+    p = x86.store(mut out, p, 0, 17)
+    out[linked] = p-linked-1
+    p = x86.store(mut out, p, 11, 15)
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    x86control.rel(mut out, slow, p)
+    return p
+}
+
 fn index(src: u8[], symbols: dict, mut scans: u64[]) {
     if !hasKey(symbols, ".Lmanaged_pair_scans") || !hasKey(symbols, ".Aword_tail_v1") ||
        symbols[".Aword_tail_v1"] != symbols[".Afast"] { return }
@@ -163,6 +302,9 @@ fn index(src: u8[], symbols: dict, mut scans: u64[]) {
        x86row.word(src, block+16) == 0xd65f03c0 {
         scans[block] = (11 << 32) | 1
         if !exactBody(src, symbols, scans) || !carveBody(src, symbols, scans) { return }
+        collector(src, symbols, mut scans)
+        free = symbols[".Afree"] / 4
+        if freeBody(src, free, scans) { scans[free] = (11 << 32) | 9 }
         entry = symbols["vc_array"] / 4
         if arrayBody(src, symbols, scans, entry, false) &&
            smallRequest(src, symbols, scans, symbols[".Kwords_allocate"] / 4) {
@@ -283,6 +425,9 @@ fn installPair(kind: u64, mut out: u8[], at: u64) -> u64 {
 // A miss falls through to the original word array (0), pair probe (2),
 // word vector (3), byte vector (4), bytes (5) or packed array (6).
 fn emit(symbols: dict, bss: u64, kind: u64, mut out: u8[], at: u64) -> u64 {
+    if kind == 7 { return blockIndex(mut out, at) }
+    if kind == 8 { return skipWords(mut out, at) }
+    if kind == 9 { return insertFree(mut out, at) }
     p = at
     if kind == 0 { p = x86.op(mut out, p, 0x4881fbfc010000) } // words >= 508
     else if kind == 6 { p = x86.op(mut out, p, 0x4881fbf8030000) } // lanes >= 1016
