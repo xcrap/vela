@@ -317,6 +317,34 @@ class FloatLoops(unittest.TestCase):
 """ + "\n".join(post))
             self.assertEqual(bytes.fromhex("f2 0f 10 45 00 f2 0f 51 c8") in image, offset == 0)
 
+    def test_result_copy_needs_independent_overwrite(self):
+        for jump, reload in (("", "mov x0, x22"), ("b .copy", "mov x0, x22"),
+                             ("", "mov x0, x0"), ("", "b .read")):
+            pre = load(0, bits(5.5)) + load(1, bits(3.0))
+            pre += ["fmov d0, x1", "fmov d1, x0", jump, "fmov d0, x0", "fmov d1, x1",
+                    "fsub d0, d0, d1", "fmov x0, d0", ".copy:", "mov x22, x0", reload,
+                    ".read:", "fmov x3, d0", "fmov x4, d1"]
+            result = 5.5 if jump else 2.5
+            for dest, value in ((0, result), (22, result), (1, 3.0),
+                                (3, 3.0 if jump else result), (4, 5.5 if jump else 3.0)):
+                pre += load(27, bits(value)) + [f"cmp x{dest}, x27", "b.ne vc_trap"]
+            image = self.execute("\n".join(pre))
+            self.assertEqual(bytes.fromhex("f3 44 0f 7e d8") in image, reload == "mov x0, x22")
+
+    def test_checked_division_forwards_result_and_keeps_cold_return(self):
+        body = ["stp x29, x30, [sp, #-16]!", "mov x9, #0", "cmp x9, #1"] + load(0, bits(5.0))
+        for divisor in (0.0, -0.0, 3.0):
+            code = body + load(1, bits(divisor))
+            code += ["fmov d0, x0", "fmov d1, x1", "lsl x2, x1, #1", "bl vc_nonzero2",
+                     "fdiv d0, d0, d1", "fmov x0, d0", "mov x22, x0", "mov x0, x9",
+                     "b.hs vc_trap", "cbnz x0, .again", "fmov x3, d0", "fmov x4, d1"]
+            for dest, value in ((3, 5.0/3.0), (4, 3.0), (22, 5.0/3.0)):
+                code += load(27, bits(value)) + [f"cmp x{dest}, x27", "b.ne vc_trap"]
+            code += load(5, bits(4.0)) + ["mov x9, #1", "fmov d0, x5", "cmp x9, #2", "ret", ".again:"]
+            code += load(27, bits(4.0/3.0)) + ["cmp x22, x27", "b.ne vc_trap", "ldp x29, x30, [sp], #16"]
+            image = self.execute("\n".join(code), status=0 if divisor else 70)
+            self.assertIn(bytes.fromhex("f2 41 0f 11 87 00 01 00 00 f3 44 0f 7e d8"), image)
+
     def test_checked_division_guards_and_return_address(self):
         guard = bytes.fromhex("48 89 f7 48 01 ff 0f 84")  # double the bits, branch on zero
         divide = """
@@ -371,6 +399,8 @@ class FloatLoops(unittest.TestCase):
                 if entry != "b .binary":
                     post += ["ldur x5, [sp, #-16]", "cmp x5, x3", "b.ne vc_trap"]
                 post += ["add sp, sp, #64", "ldp x29, x30, [sp], #16", "ret"]
+                if op == "fsub":
+                    post = ["str x0, [x29, #56]", "ldr x0, [x29, #56]"] + post
                 body = "\n".join(pre) + f"""
     str x0, [sp, #-16]!
     {index}
@@ -409,6 +439,7 @@ class FloatLoops(unittest.TestCase):
 """
                 image = self.execute(body, status=42 if entry == "outside" else 0)
                 self.assertTrue(bytes.fromhex("f2 0f 10 0c f3 4d 8d 76 10") in image)
+                self.assertEqual(bytes.fromhex("f2 0f 11 45 38") in image, op == "fsub")
 
     def test_alternate_entry_and_fallback(self):
         self.assertIn(CACHE, self.recurrence(19, MASK, 7, .125, .375, 255, alternate=True))

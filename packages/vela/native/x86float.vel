@@ -221,6 +221,29 @@ fn copyDouble(d: u64, mut out: u8[], at: u64) -> u64 {
     return x86.op(mut out, p, 0x0f7ec0 | ((host & 7) << 3))
 }
 
+// A group normally ends with FMOV X0,D0. Include one result copy if
+// the very next instruction replaces X0 without first reading it.
+fn resultCopy(w: u64) -> bool {
+    if (w & 0xffc003ff) == 0xf90003a0 { return true } // STR X0,[FP,#disp]
+    return (w & 0xffffffe0) == 0xaa0003e0 && (w & 31) >= 2 && (w & 31) <= 28
+}
+
+fn forward(src: u8[], end: u64, scans: u64[]) -> bool {
+    if end+2 >= scans.len || scans[end] != 0 || scans[end+1] != 0 ||
+       word(src, end-1) != 0x9e660000 || !resultCopy(word(src, end)) { return false }
+    next = word(src, end+1)
+    return (next & 0xffc003ff) == 0xf94003a0 ||
+           ((next & 0xffe0ffff) == 0xaa0003e0 && next != 0xaa0003e0)
+}
+
+fn result(w: u64, mut out: u8[], at: u64) -> u64 {
+    if (w & 0xffc003ff) == 0xf90003a0 {
+        return x86memory.operand(mut out, at, 0xf20f11, 5, ((w >> 10) & 4095) * 8)
+    }
+    // Both FMOV X0,D0 and a promoted MOV Xd,X0 encode Rd in bits 0..4.
+    return copyDouble(w & 31, mut out, at)
+}
+
 // Bits 0 and 1 mark D0 and D1 overwritten before use. Follow only
 // integer copies, frame accesses and the compiler's stack push/pop.
 // Any branch, call, D read or unknown operation ends the proof.
@@ -255,6 +278,8 @@ fn emitCached(src: u8[], start: u64, size: u64, carry: u64, bounded: bool, dead:
     resident = 0
     if carry != 0 { resident = 1 << carry }
     end = start + size
+    last = word(src, end-1)
+    if resultCopy(last) { end = end-1 }
     lastRight = 0
     for j in start..end {
         if word(src, j) == 0x9e670021 { lastRight = j }
@@ -404,7 +429,7 @@ fn emitCached(src: u8[], start: u64, size: u64, carry: u64, bounded: bool, dead:
         aliases = 1
     }
     if (dead & 1) == 0 { p = storeDouble(mut out, p, 0) }
-    return copyDouble(0, mut out, p)
+    return result(last, mut out, p)
 }
 
 

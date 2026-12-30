@@ -7,6 +7,7 @@ import unittest
 
 from x86comparison_test import CORE, LINKER
 
+CONSTRUCTOR = bytes.fromhex("49 89 5e f0 4d 89 5e f8")
 PAIR = bytes.fromhex("49 c7 02 31 00 00 00 49 c7 42 08 03 00 00 00")
 FAST = bytes.fromhex("66 0f ef c0 f3 0f 7f 03 f3 41 0f 7f 44 12 ef")
 
@@ -14,7 +15,7 @@ FAST = bytes.fromhex("66 0f ef c0 f3 0f 7f 03 f3 41 0f 7f 44 12 ef")
 @unittest.skipUnless(platform.machine() == "x86_64", "requires the x86-64 linker")
 class SmallArrays(unittest.TestCase):
     def execute(self, body, *, marker=True, capacity=4096, status=0, changed=False,
-                pair=True, exact=True, carve=True):
+                pair=True, exact=True, carve=True, wrappers=True):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
             kernel = folder / "kernel.s"
@@ -33,6 +34,8 @@ class SmallArrays(unittest.TestCase):
                 runtime = runtime.replace("str x12, [x10, #2240]", "str x12, [x10, #2248]")
             if not carve:
                 runtime = runtime.replace("ldr x10, [x10, #2216]", "ldr x10, [x10, #2224]")
+            if not wrappers:
+                runtime = runtime.replace(".Kpair_ready:\n", ".Kpair_ready:\n    mov x0, x0\n")
             kernel.write_text(runtime)
             source = folder / "probe.s"
             source.write_text(".text\n.Lmanaged_pair_scans:\nvc_main:\n"
@@ -45,7 +48,9 @@ class SmallArrays(unittest.TestCase):
             self.assertEqual(result.returncode, status, result.stderr)
             image = exe.read_bytes()
             self.assertEqual(FAST in image, marker)
-            self.assertEqual(PAIR in image, marker and pair and exact and carve and not changed)
+            matched = marker and pair and exact and carve and not changed
+            self.assertEqual(PAIR in image, matched)
+            self.assertEqual(image.count(CONSTRUCTOR), 2 if matched and wrappers else 0)
             self.assertEqual(bytes.fromhex("31 c0 f3 48 ab 49 89 f8 48 89 d7") in image,
                              marker and not changed)
 
@@ -257,6 +262,96 @@ class SmallArrays(unittest.TestCase):
     b.ne vc_trap
     cmp x13, #37
     b.ne vc_trap
+""", capacity=16384)
+
+    def test_vector_constructors(self):
+        for name, width in (("vc_vector_capacity", 8), ("vc_byte_vector", 1)):
+            for n in (1, 2, 112 // width, 4015 // width):
+                extent = (n * width + 80) & -16
+                for dirty in (False, True):
+                    setup = """
+    add x4, x19, #4096
+    str x4, [x20, #2312]
+    mov x5, x19
+.poison:
+    stp x4, x4, [x5], #16
+    cmp x5, x4
+    b.lo .poison
+""" if dirty else ""
+                    flags = "b.hs vc_trap\n    b.pl vc_trap"
+                    if not dirty and n*width >= 112:
+                        flags = "b.lo vc_trap\n    b.mi vc_trap"
+                    with self.subTest(name=name, n=n, dirty=dirty):
+                        self.execute(f"""
+    adrp x19, .Karena
+    add x19, x19, :lo12:.Karena
+    adrp x20, .Abins
+    add x20, x20, :lo12:.Abins
+    {setup}
+    mov x3, #{extent}
+    str x3, [x20, #2304]
+    mov x21, sp
+    mov x2, #99
+    mov x12, #35
+    mov x0, #{n}
+    bl {name}
+    {flags}
+    b.eq vc_trap
+    b.vs vc_trap
+    mov x4, sp
+    cmp x4, x21
+    b.ne vc_trap
+    ldp x5, x6, [sp, #-16]
+    cmp x5, #{n}
+    b.ne vc_trap
+    cmp x6, x30
+    b.ne vc_trap
+    cmp x9, x5
+    b.ne vc_trap
+    cmp x2, #99
+    b.ne vc_trap
+    cmp x12, #35
+    b.ne vc_trap
+    add x4, x19, #16
+    cmp x0, x4
+    b.ne vc_trap
+    cmp x1, x0
+    b.ne vc_trap
+    ldp x5, x6, [x0]
+    cbnz x5, vc_trap
+    cmp x6, x9
+    b.ne vc_trap
+    ldr x5, [x0, #16]
+    add x6, x19, #64
+    cmp x5, x6
+    b.ne vc_trap
+    add x4, x19, x3
+.check_data:
+    ldp x6, x7, [x5], #16
+    cbnz x6, vc_trap
+    cbnz x7, vc_trap
+    cmp x5, x4
+    b.lo .check_data
+""")
+
+    def test_constructor_fallbacks(self):
+        self.execute("    mov x0, #0", wrappers=False)
+        self.execute("    mov x0, #-1\n    bl vc_vector_capacity", status=70)
+        for name, width in (("vc_vector_capacity", 8), ("vc_byte_vector", 1)):
+            # An empty vector has no backing storage. The next request
+            # is just too large for a pair and uses the ordinary helpers.
+            self.execute(f"""
+    mov x0, #0
+    bl {name}
+    ldp x4, x5, [x0, #8]
+    cbnz x4, vc_trap
+    cbnz x5, vc_trap
+    mov x0, #{4016//width}
+    bl {name}
+    ldp x4, x5, [x0, #8]
+    cmp x4, #{4016//width}
+    b.ne vc_trap
+    cbz x5, vc_trap
 """, capacity=16384)
 
     def test_pair_fallback(self):

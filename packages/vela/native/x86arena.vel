@@ -75,6 +75,37 @@ fn pairBody(src: u8[], symbols: dict, scans: u64[]) -> bool {
            4*(header+9+x86control.signedBits(install, 26)) == symbols[".Ainstall"]
 }
 
+// Only bypass a constructor when its nonempty, successful pair path
+// is intact, including the shared wrapper epilogue and spill layout.
+fn constructor(src: u8[], symbols: dict, scans: u64[], entry: u64, words: bool) -> bool {
+    spill = entry+1
+    ready = symbols[".Kpair_ready"] / 4
+    if words { spill = entry+3 }
+    if entry < 80 || spill+3 >= scans.len || ready < 80 || ready+4 >= scans.len ||
+       scans[entry] != 0 { return false }
+    empty = x86row.word(src, entry)
+    if (empty & 0xff00001f) != 0xb4000000 ||
+       4*(entry+x86control.signedBits(empty >> 5, 19)) != symbols["vc_vector"] { return false }
+    size = 0xaa0003e9 // mov x9,x0
+    if words {
+        limit = x86row.word(src, entry+2)
+        if x86row.word(src, entry+1) != 0xd357fc09 || (limit & 0xff00001f) != 0xb5000009 ||
+           4*(entry+2+x86control.signedBits(limit >> 5, 19)) != symbols[".Kallocation_error"] {
+            return false
+        }
+        size = 0xd37df009 // lsl x9,x0,3
+    }
+    call = x86row.word(src, spill+2)
+    hit = x86row.word(src, spill+3)
+    return x86row.word(src, spill) == 0xa9bf7be0 && x86row.word(src, spill+1) == size &&
+           (call & 0xfc000000) == 0x94000000 &&
+           4*(spill+2+x86control.signedBits(call, 26)) == symbols[".Kvector_pair"] &&
+           (hit & 0xff00001f) == 0xb5000000 && spill+3+x86control.signedBits(hit >> 5, 19) == ready &&
+           x86row.word(src, ready) == 0xd100c001 && x86row.word(src, ready+1) == 0xa8c17be9 &&
+           x86row.word(src, ready+2) == 0xa9008029 && x86row.word(src, ready+3) == 0xaa0103e0 &&
+           x86row.word(src, ready+4) == 0xd65f03c0
+}
+
 fn index(src: u8[], symbols: dict, mut scans: u64[]) {
     if !hasKey(symbols, ".Lmanaged_pair_scans") || !hasKey(symbols, ".Aword_tail_v1") ||
        symbols[".Aword_tail_v1"] != symbols[".Afast"] { return }
@@ -107,6 +138,10 @@ fn index(src: u8[], symbols: dict, mut scans: u64[]) {
         if pairBody(src, symbols, scans) && exactBody(src, symbols, scans) &&
            carveBody(src, symbols, scans) {
             scans[symbols[".Kvector_pair"] / 4] = (11 << 32) | 2
+            words = symbols["vc_vector_capacity"] / 4
+            bytes = symbols["vc_byte_vector"] / 4
+            if constructor(src, symbols, scans, words, true) { scans[words] = (11 << 32) | 3 }
+            if constructor(src, symbols, scans, bytes, false) { scans[bytes] = (11 << 32) | 4 }
         }
     }
 }
@@ -169,14 +204,25 @@ fn emit(symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
     return p
 }
 
-// Reserve both blocks from a hole or the tail. Every miss
-// falls through to .Kvector_pair with all guest state intact. The
-// constructor writes capacity and data before any possible collection.
-fn vectorPair(symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
-    p = x86.load(mut out, at, 2, 9)              // rdx = byte count
-    p = x86.op(mut out, p, 0x4881fab00f0000)
-    large = x86.op(mut out, p, 0x0f83)           // >= 4016
-    p = x86.op(mut out, large+4, 0x8d525083e2f0) // edx = (bytes + 80) & -16
+// Reserve both blocks from a hole or the tail. A miss falls through
+// to the original pair probe (2), word (3) or byte (4) constructor.
+fn vectorPair(symbols: dict, bss: u64, kind: u64, mut out: u8[], at: u64) -> u64 {
+    p = at
+    if kind == 2 {
+        p = x86.load(mut out, p, 2, 9)              // rdx = byte count
+        p = x86.op(mut out, p, 0x4881fab00f0000)
+    } else {
+        // Unsigned n-1 excludes zero and large requests before scaling.
+        p = x86.op(mut out, p, 0x488d53ff)
+        if kind == 3 { p = x86.op(mut out, p, 0x4881faf5010000) } // n-1 >= 501
+        else { p = x86.op(mut out, p, 0x4881faaf0f0000) }        // n-1 >= 4015
+    }
+    large = x86.op(mut out, p, 0x0f83)
+    p = large+4
+    if kind == 3 { p = x86.op(mut out, p, 0x8d14dd50000000) }
+    else if kind == 4 { p = x86.op(mut out, p, 0x8d5350) }
+    else { p = x86.op(mut out, p, 0x8d5250) }
+    p = x86.op(mut out, p, 0x83e2f0) // edx = (bytes + 80) & -16
     p = x86.op(mut out, p, 0x488d0d)
     p = x86control.rel(mut out, p, bss + (symbols[".Abins"] & 0xffffffff))
     p = x86.op(mut out, p, 0x488b8198080000)     // cached minimum extent
@@ -216,13 +262,18 @@ fn vectorPair(symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
     out[carved] = p-carved-1
     out[linked] = p-linked-1
     out[popped] = p-popped-1
+    if kind != 2 {
+        // The wrapper leaves capacity and the original link below SP.
+        p = x86.load(mut out, p, 11, 30)
+        p = x86.op(mut out, p, 0x49895ef04d895ef8)
+    }
     p = x86.op(mut out, p, 0x31c0)
     p = x86.op(mut out, p, 0x49c70231000000)     // extent 48 | allocated
     p = x86.op(mut out, p, 0x49c7420803000000)   // length 3
     p = x86.op(mut out, p, 0x4989421049894228)   // count and padding
     p = x86.op(mut out, p, 0x83ea408d4211)       // edx = payload, eax = extent | 1
     p = x86.op(mut out, p, 0x49894230)           // store size
-    p = x86.op(mut out, p, 0x480fbaf33f)         // btr rbx,63
+    if kind == 2 { p = x86.op(mut out, p, 0x480fbaf33f) } // btr rbx,63
     p = x86.op(mut out, p, 0x49895a38)           // store logical capacity
     p = x86.op(mut out, p, 0x498d5a40)           // rbx = buffer payload
     // Large, untouched BSS needs no stores. Match the flags from
@@ -248,6 +299,14 @@ fn vectorPair(symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0xb882000000)
     p = x86.store(mut out, p, 0, 64)
     out[fresh] = p-fresh-1
+    if kind != 2 {
+        // Complete .Kpair_ready after clearing. Keep the saved NZCV,
+        // restore x9 to logical capacity and return the header in x0/x1.
+        p = x86.op(mut out, p, 0x488d73d0498b46f0) // rsi = header, rax = capacity
+        p = x86.store(mut out, p, 0, 9)
+        p = x86.op(mut out, p, 0x4889460848895e10)
+        p = x86.op(mut out, p, 0x4889f3)
+    }
     p = x86.op(mut out, p, 0x41ffa7f0000000)     // return via x30
     x86control.rel(mut out, large, p)
     x86control.rel(mut out, rebin, p)

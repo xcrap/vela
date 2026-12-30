@@ -354,6 +354,61 @@ class Comparisons(unittest.TestCase):
                 plain = self.execute(short.replace("mov x21, #-1", "mov x21, #2"))
                 self.assertTrue(bytes.fromhex("4c 89 ee 4c 89 cb 48 8b 7b f8") in plain)
 
+    def test_indexed_store_keeps_addresses_and_suffixes(self):
+        # Compute X12 in one scaled LEA. Every interior instruction
+        # remains independently reachable with the caller's own values.
+        signature = bytes.fromhex("4c 8d 04 f3")
+        for entry in range(5):
+            for source in (19, 20, 25, 28):
+                slot = (8, 0, 24, 24, 8)[entry]
+                value = "x3" if entry >= 3 else f"x{source}"
+                jump = f"b .part{entry}" if entry else ""
+                body = f"""
+    sub sp, sp, #32
+    mov x3, sp
+    mov x0, x3
+    mov x1, #1
+    add x12, x3, #24
+    mov x{source}, #37
+    {"add x1, x3, #8" if entry == 4 else ""}
+    cmp x3, x3
+    {jump}
+    add x0, x0, x1, lsl #3
+.part1:
+    mov x12, x0
+.part2:
+    mov x0, x{source}
+.part3:
+    mov x1, x12
+.part4:
+    str x0, [x1]
+    b.ne vc_trap
+    b.lo vc_trap
+    b.mi vc_trap
+    b.vs vc_trap
+    add x4, x3, #{slot}
+    cmp x1, x4
+    b.ne vc_trap
+    {"add x4, x3, #24" if entry == 4 else ""}
+    cmp x12, x4
+    b.ne vc_trap
+    cmp x0, {value}
+    b.ne vc_trap
+    ldr x5, [x3, #{slot}]
+    cmp x5, {value}
+    b.ne vc_trap
+    cmp x{source}, #37
+    b.ne vc_trap
+    add sp, sp, #32
+"""
+                with self.subTest(entry=entry, source=source):
+                    self.assertIn(signature, self.execute(body))
+        for change in (body.replace("lsl #3", "lsl #2"),
+                       body.replace("mov x0, x28", "mov x0, x12"),
+                       body.replace("mov x1, x12", "mov x1, x0"),
+                       body.replace("str x0, [x1]", "str x3, [x1]")):
+            self.assertNotIn(signature, self.execute(change))
+
     def test_consecutive_checked_reads(self):
         # The guard covers the largest index and rejects spans that wrap.
         # An invalid range must still execute the successful prefix, then
