@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Package the committed Vela toolchain without the Rust reference compiler."""
+import argparse
+import gzip
+import io
+from pathlib import Path, PurePosixPath
+import subprocess
+import tarfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+# Use explicit paths. A developer checkout can also hold private inputs,
+# benchmark runs, local build caches and uncommitted package changes.
+MAIN = (
+    "LICENSE docs/primer.md tools/standalone/vela tools/standalone/README.md "
+    "tools/linux/selfhost.sh tools/linux/native.py tools/linux/bridge.py "
+    "tools/linux/bridge.s tools/linux/adapters.c tools/darwin/abi.c tools/darwin/abi.s "
+    "tools/darwin/services.c tools/darwin/services.s tools/darwin/bootstrap.py "
+    "tools/darwin/assembly.py packages/vela/bootstrap/core/*.vel "
+    "packages/vela/bootstrap/core/*.s packages/vela/bootstrap/core/*.sh "
+    "packages/vela/bootstrap/seed packages/vela/native/*.vel "
+    "packages/vela/src/hostsys_darwin.s packages/vela/src/hostsys_linux.s "
+    "packages/vela/src/freestanding.s packages/vela/src/vela.h "
+    "packages/vela/src/runtime/*.vel packages/vela-json/src/*.vel "
+    "examples/islands/*.vel examples/native/main.vel examples/native/decode.c "
+    "examples/native/vela.link examples/hello.vel examples/closures.vel"
+).split()
+MAIN.extend("packages/vela/bootstrap/" + name + ".vel" for name in
+            "scanner declarations types syntax literals tree position layout affine".split())
+MAIN.extend("packages/vela/src/runtime/" + name for name in
+            "text.c x86_values.c utf8.c x86_utf8.c utf8_pack.c simd.h encoding.c".split())
+PACKAGES = {
+    "packages/vela-http": ["LICENSE", "src/*.vel", "pure/*.vel"],
+    "packages/vela-sqlite": ["LICENSE", "src/sqlite.c", "src/rows.h", "src/output.h", "src/ahead.h"],
+    "packages/vela-ui": ["LICENSE", "src/ui.vel"],
+}
+
+
+def git(repo, *args):
+    return subprocess.check_output(["git", "-C", repo, *args])
+
+
+def collect(repo, commit, paths, prefix=""):
+    data = git(repo, "archive", "--format=tar", commit, "--", *paths)
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as source:
+        for member in source:
+            if member.isdir():
+                continue
+            path = PurePosixPath(member.name)
+            if (not member.isfile() or path.is_absolute() or ".." in path.parts
+                    or path.suffix == ".rs" or path.name.startswith("Cargo.")):
+                raise ValueError(f"unexpected standalone input {path}")
+            name = prefix + member.name
+            yield name.removeprefix("tools/standalone/"), source.extractfile(member).read()
+
+
+def bundle():
+    commit = git(ROOT, "rev-parse", "HEAD").decode().strip()
+    inputs = dict(collect(ROOT, commit, MAIN))
+    revisions = [f"{commit} vela"]
+    for folder, paths in PACKAGES.items():
+        pin = git(ROOT, "rev-parse", f"{commit}:{folder}").decode().strip()
+        inputs.update(collect(ROOT / folder, pin, paths, folder + "/"))
+        revisions.append(f"{pin} {folder}")
+    inputs["REVISION"] = ("\n".join(revisions) + "\n").encode()
+    return inputs
+
+
+def write(files, output):
+    # No timestamps, local ownership or working-tree permission bits.
+    with gzip.GzipFile(filename="", fileobj=output, mode="wb", mtime=0) as compressed:
+        with tarfile.open(fileobj=compressed, mode="w") as archive:
+            for name, content in sorted(files.items()):
+                entry = tarfile.TarInfo("vela/" + name)
+                entry.mode = 0o755 if name == "vela" else 0o644
+                entry.size = len(content)
+                archive.addfile(entry, io.BytesIO(content))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path, help="new .tar.gz output path")
+    args = parser.parse_args()
+    files = bundle()
+    with args.archive.open("xb") as stream:
+        write(files, stream)
+    print(f"Packaged {len(files)} files in {args.archive}")
