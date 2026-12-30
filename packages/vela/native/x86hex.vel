@@ -1,0 +1,172 @@
+// Public: index emit
+// AVX2 implementations of the two hosted hex operations. Only the
+// managed bundler owns the hex_ prefix. Keep the ordinary function for
+// short or overlapping ranges, size errors and unsupported CPUs.
+import x86
+import x86control
+
+fn code(addr: u64, count: u64) -> bool {
+    return addr >= 320 && addr / 4 < count - 1 && (addr & 3) == 0
+}
+
+fn index(symbols: dict, mut scans: u64[]) {
+    if !hasKey(symbols, ".Lmanaged_pair_scans") { return }
+    decode = symbols["user_9600_hex_decode"]
+    encode = symbols["user_9600_hex_encode"]
+    alloc = symbols["vc_bytes"]
+    // Bit 32 identifies hex. Nonzero low bits give the word index of
+    // the allocator for encode. Decode writes to its borrowed buffer.
+    if code(decode, scans.len) { scans[decode / 4] = 1 << 32 }
+    if code(encode, scans.len) && code(alloc, scans.len) {
+        scans[encode / 4] = (1 << 32) | (alloc / 4)
+    }
+}
+
+fn checkDecode(mut out: u8[], at: u64, mut bail: vector) -> u64 {
+    p = x86.op(mut out, at, 0x4885f60f88) // tagged destination
+    push(mut bail, p)
+    p = x86.op(mut out, p + 4, 0x488b43f848d1e8) // rax = text.len / 2
+    p = x86.op(mut out, p, 0x0f82) // odd text length
+    push(mut bail, p)
+    p = x86.op(mut out, p + 4, 0x483b46f80f85) // wrong output length
+    push(mut bail, p)
+    p = x86.op(mut out, p + 4, 0x4883f8200f82) // fewer than 32 bytes
+    push(mut bail, p)
+    // The last vector may overlap the previous one. Require disjoint
+    // input and output before reading part of the source twice.
+    p = x86.op(mut out, p + 4, 0x4889da4829f2)
+    p = x86.op(mut out, p, 0x4839c20f82) // src - dst < output.len
+    push(mut bail, p)
+    p = x86.op(mut out, p + 4, 0x4889f24829da)
+    p = x86.op(mut out, p, 0x483b53f80f82) // dst - src < text.len
+    push(mut bail, p)
+    return p + 4
+}
+
+// vc_bytes makes a fresh, length-prefixed, NUL-terminated allocation.
+// Its only writer produces ASCII. No validation or defensive copy is
+// necessary. Keep the original tagged argument rooted in x1 (RSI) over
+// the call and save the native return address on the host stack.
+fn allocate(mut out: u8[], at: u64, target: u64) -> u64 {
+    p = x86.op(mut out, at, 0x41ffb7f0000000) // push x30
+    p = x86.op(mut out, p, 0x4c89d6) // rsi = r10
+    p = x86.op(mut out, p, 0x490fbaf23f) // strip tag from r10
+    p = x86.op(mut out, p, 0x498b5af84801db) // rbx = 2 * len
+    p = x86control.remember(mut out, p, 5)
+    p = x86.op(mut out, p, 0xe9)
+    p = x86control.rel(mut out, p, target)
+    p = x86.op(mut out, p, 0x418f87f0000000) // pop x30
+    p = x86.op(mut out, p, 0x480fbaf63f) // btr rsi,63
+    p = x86.op(mut out, p, 0x488b4ef87303) // rcx = logical length, jnc plain
+    p = x86.op(mut out, p, 0x488b36) // rsi = view address
+    return x86.op(mut out, p, 0x4889df) // rdi = result
+}
+
+// Reorder qwords 0,2,1,3 so lane-local unpack produces consecutive
+// digits in each store. RSI and RDI are the input and output bases.
+fn digits(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0xc4e3fd000406d8) // vpermq [rsi+rax]
+    p = x86.op(mut out, p, 0xc5f571d004) // hi = bytes >> 4
+    p = x86.op(mut out, p, 0xc4c175dbc8) // hi &= 15
+    p = x86.op(mut out, p, 0xc4c17ddbc0) // lo = bytes & 15
+    p = x86.op(mut out, p, 0xc4e23500c9) // hi = alphabet[hi]
+    p = x86.op(mut out, p, 0xc4e23500c0) // lo = alphabet[lo]
+    p = x86.op(mut out, p, 0xc5f560d0) // unpacklo hi,lo
+    p = x86.op(mut out, p, 0xc5f568c8) // unpackhi hi,lo
+    p = x86.op(mut out, p, 0xc5fe7f1447) // [rdi+rax*2]
+    return x86.op(mut out, p, 0xc5fe7f4c4720) // [rdi+rax*2+32]
+}
+
+// Same classification as runtime/x86_bytes.h. High nibbles select a
+// bias that maps digits to 0..9 and both cases of letters to 10..15.
+// For low nibble 0 only '0' is valid, 1..6 admit letters, 7..9 digits
+// only. A..F and high-bit bytes get limit zero but never map to zero.
+fn pairs(mut out: u8[], at: u64) -> u64 {
+    p = at
+    for i in 0..2 {
+        if i == 0 { p = x86.op(mut out, p, 0xc5fe6f0446) } // [rsi+rax*2]
+        else { p = x86.op(mut out, p, 0xc5fe6f444620) } // [rsi+rax*2+32]
+        p = x86.op(mut out, p, 0xc5f571d004) // high = bytes >> 4
+        p = x86.op(mut out, p, 0xc4c175dbc8) // high &= 15
+        p = x86.op(mut out, p, 0xc4e23500c9) // bias[high]
+        p = x86.op(mut out, p, 0xc5f5fcc8) // digit = bytes + bias
+        p = x86.op(mut out, p, 0xc4e22d00c0) // limit[bytes]
+        p = x86.op(mut out, p, 0xc5f5d8c0) // saturating digit - limit
+        p = x86.op(mut out, p, 0xc5c5ebf8) // errors |= excess
+        p = x86.op(mut out, p, 0xc4c27504d3 | (i << 3)) // 16*hi + lo
+    }
+    p = x86.op(mut out, p, 0xc5ed67d3) // pack words to bytes
+    p = x86.op(mut out, p, 0xc4e3fd00d2d8) // restore qword order
+    return x86.op(mut out, p, 0xc5fe7f1407) // [rdi+rax]
+}
+
+fn tables(mut out: u8[], at: u64, encode: bool) -> u64 {
+    p = x86.op(mut out, at, 0x0f)
+    if encode {
+        p = x86.op(mut out, p, 0x3031323334353637)
+        return x86.op(mut out, p, 0x3839616263646566)
+    }
+    // Bias: lift controls 0..15, subtract '0', 'A'-10 or 'a'-10.
+    p = x86.op(mut out, p, 0x100000d0c900a900)
+    p = x86.put(mut out, p, 8, 0)
+    // Limits, followed by little-endian [16,1] pair weights.
+    p = x86.put(mut out, p, 8, 0x090f0f0f0f0f0f00)
+    p = x86.put(mut out, p, 8, 0x0909)
+    return x86.op(mut out, p, 0x1001)
+}
+
+fn emit(alloc: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
+    encode = alloc != 0
+    bail = vector()
+    p = x86.op(mut out, at, 0x4989da) // r10 = x0 across CPUID
+    if encode {
+        p = x86.op(mut out, p, 0x4889d8480fbaf03f) // untagged descriptor
+        // Leave errors, including multiplication overflow, to managed
+        // code when twice the length exceeds the 1 GiB allocator limit.
+        p = x86.op(mut out, p, 0x488178f800000020)
+        p = x86.op(mut out, p, 0x0f87)
+        push(mut bail, p)
+        p = x86.op(mut out, p + 4, 0x488378f8200f82)
+        push(mut bail, p)
+        p = p + 4
+    } else { p = checkDecode(mut out, p, mut bail) }
+    p = x86.avx2(mut out, p, mut bail)
+    if encode {
+        p = allocate(mut out, p, x86control.target(alloc, offsets))
+    } else {
+        p = x86.op(mut out, p, 0x4889f74c89d6) // rdi = output, rsi = text
+        p = x86.op(mut out, p, 0x488b4ff8) // rcx = output.len
+    }
+    p = x86.sync(mut out, p, true)
+    table = x86.op(mut out, p, 0x4c8d15)
+    p = x86.op(mut out, table + 4, 0xc4427d7802) // mask
+    p = x86.op(mut out, p, 0xc4427d5a4a01) // alphabet or bias
+    if !encode {
+        p = x86.op(mut out, p, 0xc4427d5a5211) // limit
+        p = x86.op(mut out, p, 0xc4427d795a21) // weights
+        p = x86.op(mut out, p, 0xc5c5efff) // errors = 0
+    }
+    // Clamp the final start to len - 32. Even for a one-byte tail,
+    // both the entire load and the entire store are in range.
+    loop = x86.op(mut out, p, 0x488d51e031c0) // rdx = len - 32, rax = 0
+    if encode { p = digits(mut out, loop) }
+    else { p = pairs(mut out, loop) }
+    done = x86.op(mut out, p, 0x4839d00f84)
+    p = x86.op(mut out, done + 4, 0x4883c0204839d0) // i += 32
+    p = x86.op(mut out, p, 0x480f47c2e9) // cmova rax,rdx
+    p = x86control.rel(mut out, p, loop)
+    x86control.rel(mut out, done, p)
+    if !encode {
+        p = x86.op(mut out, p, 0xc4e27d17ff) // vptest errors,errors
+        p = x86.op(mut out, p, 0xb8010000007404) // return true if zero
+        p = x86.op(mut out, p, 0x31c0f3aa) // false, clear entire output
+    }
+    p = x86.op(mut out, p, 0xc5f877) // vzeroupper
+    p = x86.sync(mut out, p, false)
+    if !encode { p = x86.store(mut out, p, 0, 0) }
+    p = x86.op(mut out, p, 0x41ffa7f0000000) // return via x30
+    x86control.rel(mut out, table, p)
+    p = tables(mut out, p, encode)
+    for i in 0..bail.len { x86control.rel(mut out, bail[i], p) }
+    return x86.op(mut out, p, 0x4c89d3) // restore x0 and fall through
+}

@@ -384,6 +384,8 @@ fn main() {
             ("import http\nfn main() { http.quic.init() }", {}),
             ("import linuxsys\nfn main() { linuxsys.osCellGet(1) }", {}),
             ("fn main() { linuxsys_osCellGet(1) }", {}),
+            ("fn hex_encode() {}\nfn main() {}", {}),
+            ("import a\nfn main() {}", {"a": "fn hex_decode() {}"}),
             ("fn scan_asText() {}\nfn main() {}", {}),
             ("import a\nfn main() {}", {"a": "fn scan_coreFloat() {}"}),
             ("import a\nfn main() {}", {"a": "fn print() {}"}),

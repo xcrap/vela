@@ -1,25 +1,69 @@
-// Public: index emit
+// Public: index emit lines
 // Search sixteen candidate starts at a time with baseline x86-64 SSE2.
 // For lengths 1..32, select the earliest lane matching both endpoints,
 // then verify the entire needle. A failed candidate advances one byte,
 // preserving overlapping matches. Larger needles use the linear KMP path.
-// Tagged views use the original Vela routines with their logical lengths.
+// Search and equality defer tagged views to their managed versions.
 import x86
+import x86control
 
 fn index(symbols: dict, mut scans: u64[]) {
-    for k in 0..2 {
+    for k in 0..4 {
         label = "user_9600_scan_find"
         if k == 1 { label = "user_9600_scan_equal" }
+        if k == 2 { label = ".Ksum_words" }
+        if k == 3 { label = ".Ksum_bytes" }
         at = symbols[label]
         if at >= 320 && at / 4 < scans.len - 1 && (at & 3) == 0 {
             scans[at / 4] = 100 + k
         }
     }
+    // Tag 2 carries the word index of the managed array allocator.
+    if !hasKey(symbols, ".Lmanaged_pair_scans") { return }
+    entry = symbols["user_9600_scan_lineLengths"]
+    alloc = symbols["vc_array"]
+    if entry >= 320 && entry / 4 < scans.len - 1 && (entry & 3) == 0 &&
+       alloc >= 320 && alloc / 4 < scans.len - 1 && (alloc & 3) == 0 {
+        scans[entry / 4] = (2 << 32) | (alloc / 4)
+    }
 }
 
 fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     if kind == 100 { return search(mut out, at) }
-    return equal(mut out, at)
+    if kind == 101 { return equal(mut out, at) }
+    return sumBlocks(kind == 103, mut out, at)
+}
+
+// x0 (RBX) is the wrapping seed, x1 (RSI) the remaining elements and
+// x2 (RDI) the checked span. XMM2..3 hold caller scratch x3..4. Sum
+// unaligned 64-byte blocks with two independent SSE2 accumulators.
+// PSADBW against zero widens each group of eight bytes to one word.
+fn sumBlocks(byte: bool, mut out: u8[], at: u64) -> u64 {
+    count = 8
+    if byte { count = 64 }
+    pos = x86.op(mut out, at, 0x4883fe00 | count) // cmp rsi,count
+    tail = x86.op(mut out, pos, 0x72)             // jb scalar
+    pos = x86.op(mut out, tail + 1, 0x660fefc0)   // pxor xmm0,xmm0
+    pos = x86.op(mut out, pos, 0x660fefc9)        // pxor xmm1,xmm1
+    if byte { pos = x86.op(mut out, pos, 0x660fefdb) }
+    block = pos
+    for i in 0..4 {
+        pos = x86.op(mut out, pos, 0xf30f6f5700 | (16 * i)) // movdqu xmm2,[rdi+offset]
+        if byte { pos = x86.op(mut out, pos, 0x660ff6d3) }  // psadbw xmm2,xmm3
+        pos = x86.op(mut out, pos, 0x660fd4c2 | ((i & 1) << 3)) // paddq xmm0/1,xmm2
+    }
+    pos = x86.op(mut out, pos, 0x4883c740)         // add rdi,64
+    pos = x86.op(mut out, pos, 0x4883ee00 | count) // sub rsi,count
+    pos = x86.op(mut out, pos, 0x4883fe00 | count) // cmp rsi,count
+    pos = x86.op(mut out, pos, 0x73)               // jae block
+    pos = x86.put(mut out, pos, 1, block - pos - 1)
+    pos = x86.op(mut out, pos, 0x660fd4c1)         // paddq xmm0,xmm1
+    pos = x86.op(mut out, pos, 0x0f12c8)           // movhlps xmm1,xmm0
+    pos = x86.op(mut out, pos, 0x660fd4c1)         // paddq xmm0,xmm1
+    pos = x86.op(mut out, pos, 0x66480f7ec0)       // movq rax,xmm0
+    pos = x86.op(mut out, pos, 0x4801c3)           // add rbx,rax
+    out[tail] = pos - tail - 1
+    return pos
 }
 
 fn search(mut out: u8[], at: u64) -> u64 {
@@ -162,4 +206,117 @@ fn equal(mut out: u8[], at: u64) -> u64 {
     x86.put(mut out, toDifferent6, 1, different - toDifferent6 - 1)
     x86.put(mut out, toRest7, 1, rest - toRest7 - 1)
     return pos
+}
+
+// Compare two unaligned vectors. RCX is the cursor, R11 the last
+// safe block start. XMM0 holds sixteen copies of LF. XMM2..4 are
+// caller scratch. No vector load touches the scalar tail.
+fn lineBlock(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0xf30f6f09)     // xmm1 = [rcx]
+    p = x86.op(mut out, p, 0xf30f6f5110)    // xmm2 = [rcx+16]
+    p = x86.op(mut out, p, 0x660f74c8)      // pcmpeqb xmm1,xmm0
+    return x86.op(mut out, p, 0x660f74d0)   // pcmpeqb xmm2,xmm0
+}
+
+fn lineSetup(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0xb80a0a0a0a)
+    p = x86.op(mut out, p, 0x660f6ec0)      // movd xmm0,eax
+    p = x86.op(mut out, p, 0x660f70c000)    // pshufd xmm0,xmm0,0
+    return x86.op(mut out, p, 0x4c8d5fe0)   // r11 = end - 32
+}
+
+// Each equal byte contributes 255. Accumulate in 64-bit lanes (the
+// input is at most 1 GiB) and divide only once, without requiring POPCNT.
+fn countLines(mut out: u8[], at: u64) -> u64 {
+    p = lineSetup(mut out, at)
+    p = x86.op(mut out, p, 0x660fefdb)      // pxor xmm3,xmm3
+    block = x86.op(mut out, p, 0x660fefe4)  // pxor xmm4,xmm4
+    p = lineBlock(mut out, block)
+    p = x86.op(mut out, p, 0x660ff6cc)      // psadbw xmm1,xmm4
+    p = x86.op(mut out, p, 0x660ff6d4)      // psadbw xmm2,xmm4
+    p = x86.op(mut out, p, 0x660fd4ca)      // paddq xmm1,xmm2
+    p = x86.op(mut out, p, 0x660fd4d9)      // paddq xmm3,xmm1
+    p = x86.op(mut out, p, 0x4883c120)      // rcx += 32
+    p = x86.op(mut out, p, 0x4c39d976)      // cmp rcx,r11 / jbe block
+    p = x86.put(mut out, p, 1, block - p - 1)
+    p = x86.op(mut out, p, 0x0f12cb)        // movhlps xmm1,xmm3
+    p = x86.op(mut out, p, 0x660fd4d9)
+    p = x86.op(mut out, p, 0x66480f7ed8)    // movq rax,xmm3
+    p = x86.op(mut out, p, 0x31d2bbff000000)
+    p = x86.op(mut out, p, 0x48f7f34889c3)  // rbx = sum / 255
+    tail = p
+    last = x86.op(mut out, p, 0x4839f974)   // cmp rcx,rdi / je last
+    p = x86.op(mut out, last + 1, 0x80390a7503)
+    p = x86.op(mut out, p, 0x48ffc3)        // increment for LF
+    p = x86.op(mut out, p, 0x48ffc1eb)
+    p = x86.put(mut out, p, 1, tail - p - 1)
+    out[last] = p - last - 1
+    p = x86.op(mut out, p, 0x807fff0a7403)  // last byte is LF?
+    return x86.op(mut out, p, 0x48ffc3)     // count unterminated line
+}
+
+// RAX = delimiter or exclusive end, R8 = current line start, R10 = row.
+// Keep the original argument in RSI for the managed fallback on mismatch.
+fn storeLine(mut out: u8[], at: u64, mut bail: vector) -> u64 {
+    p = x86.op(mut out, at, 0x4c3b53f80f83) // cmp r10,[rbx-8] / jae fallback
+    push(mut bail, p)
+    p = x86.op(mut out, p + 4, 0x4c29c0)    // rax -= r8
+    p = x86.op(mut out, p, 0x4a8904d3)      // [rbx+r10*8] = rax
+    p = x86.op(mut out, p, 0x4d8d440001)    // r8 += rax + 1
+    return x86.op(mut out, p, 0x49ffc2)     // ++r10
+}
+
+fn lines(alloc: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
+    // Resolve a tagged view as in vc_byte_data. The ordinary function
+    // handles empty inputs and any range shorter than a full block.
+    p = x86.op(mut out, at, 0x4889d9480fbaf13f)
+    p = x86.op(mut out, p, 0x488b79f87303)  // logical length
+    p = x86.op(mut out, p, 0x488b09)        // view address
+    small = x86.op(mut out, p, 0x4883ff200f82)
+    p = x86.op(mut out, small + 4, 0x4889de4801cf) // rsi = owner, rdi = end
+    p = countLines(mut out, p)
+    // vc_array checks its word limit and roots x1 (the original input)
+    // over collection. Both x1 and x2 survive. Save x30 on the host stack.
+    p = x86.op(mut out, p, 0x41ffb7f0000000)
+    p = x86control.remember(mut out, p, 5)
+    p = x86.op(mut out, p, 0xe9)
+    p = x86control.rel(mut out, p, x86control.target(alloc, offsets))
+    p = x86.op(mut out, p, 0x418f87f0000000)
+    p = x86.op(mut out, p, 0x4889f1480fbaf13f)
+    p = x86.op(mut out, p, 0x7303488b09)    // rcx = resolved data
+    p = x86.op(mut out, p, 0x4989c84531d2)  // r8 = rcx, r10 = 0
+    bail = vector()
+    block = lineSetup(mut out, p)
+    p = lineBlock(mut out, block)
+    p = x86.op(mut out, p, 0x660fd7d1)      // pmovmskb edx,xmm1
+    p = x86.op(mut out, p, 0x660fd7c2)      // pmovmskb eax,xmm2
+    advance = x86.op(mut out, p, 0xc1e01009c274) // edx |= eax << 16 / jz
+    matchAt = advance + 1
+    p = x86.op(mut out, matchAt, 0x0fbcc24801c8) // rax = rcx + bsf(edx)
+    p = storeLine(mut out, p, mut bail)
+    p = x86.op(mut out, p, 0x8d42ff21c275)  // edx &= edx - 1 / jnz match
+    p = x86.put(mut out, p, 1, matchAt - p - 1)
+    out[advance] = p - advance - 1
+    p = x86.op(mut out, p, 0x4883c120)
+    p = x86.op(mut out, p, 0x4c39d976)
+    p = x86.put(mut out, p, 1, block - p - 1)
+    // At end, emit only a nonempty suffix. Otherwise test the next byte.
+    tail = p
+    read = x86.op(mut out, p, 0x4839f972)   // cmp rcx,rdi / jb read
+    done = x86.op(mut out, read + 1, 0x4c39c174) // cmp rcx,r8 / je done
+    write = x86.op(mut out, done + 1, 0xeb)
+    out[read] = write - read
+    skip = x86.op(mut out, write + 1, 0x80390a75)
+    out[write] = skip - write
+    p = x86.op(mut out, skip + 1, 0x4889c8) // rax = rcx
+    p = storeLine(mut out, p, mut bail)
+    out[skip] = p - skip - 1
+    p = x86.op(mut out, p, 0x48ffc14839f976) // ++rcx / cmp rcx,rdi / jbe tail
+    p = x86.put(mut out, p, 1, tail - p - 1)
+    out[done] = p - done - 1
+    p = x86.op(mut out, p, 0x41ffa7f0000000) // return via x30
+    for i in 0..bail.len { x86control.rel(mut out, bail[i], p) }
+    p = x86.op(mut out, p, 0x4889f3)        // restore x0
+    x86control.rel(mut out, small, p)
+    return p
 }

@@ -144,3 +144,25 @@ fn cc(cond: u64) -> u64 {
     if cond < 8 { return 5 ^ (cond & 1) }
     return 4 ^ (cond & 1)
 }
+
+// Require AVX2 and OS support for XMM/YMM state. Record each rel32
+// fallback. CPUID clobbers RAX, RBX, RCX and RDX. On success EBX has
+// leaf 7 flags and R11D has the low half of XCR0 for wider probes.
+fn avx2(mut out: u8[], at: u64, mut bail: vector) -> u64 {
+    p = op(mut out, at, 0x31c00fa283f807) // max standard leaf
+    p = op(mut out, p, 0x0f82)
+    push(mut bail, p)
+    p = op(mut out, p + 4, 0xb8010000000fa2)
+    p = op(mut out, p, 0x81e100000018) // AVX + OSXSAVE
+    p = op(mut out, p, 0x81f9000000180f85)
+    push(mut bail, p)
+    p = op(mut out, p + 4, 0x31c90f01d04189c3) // XGETBV
+    p = op(mut out, p, 0x83e00683f806) // XMM and YMM state
+    p = op(mut out, p, 0x0f85)
+    push(mut bail, p)
+    p = op(mut out, p + 4, 0xb80700000031c9) // CPUID 7,0
+    p = op(mut out, p, 0x0fa2f7c320000000)
+    p = op(mut out, p, 0x0f84)
+    push(mut bail, p)
+    return p + 4
+}

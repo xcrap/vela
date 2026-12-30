@@ -2,16 +2,20 @@
 import x86
 import x86decimal
 import x86bytes
+import x86hex
 
 fn index(symbols: dict, mut scans: u64[]) {
     if !hasKey(symbols, ".Lmanaged_scans") && !hasKey(symbols, ".Lmanaged_pair_scans") { return }
     x86decimal.index(symbols, mut scans)
     x86bytes.index(symbols, mut scans)
+    x86hex.index(symbols, mut scans)
     address = symbols["user_9600_scan_utf8"]
     if address >= 320 && address / 4 < scans.len { scans[address / 4] = 1 }
 }
 
-fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
+fn emit(kind: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
+    if kind >> 32 == 2 { return x86bytes.lines(kind & 0xffffffff, offsets, mut out, at) }
+    if kind >> 32 == 1 { return x86hex.emit(kind & 0xffffffff, offsets, mut out, at) }
     if kind >= 256 { return x86decimal.emit(kind, mut out, at) }
     if kind >= 100 { return x86bytes.emit(kind, mut out, at) }
     return utf8(mut out, at)
@@ -138,18 +142,9 @@ fn utf8(mut out: u8[], at: u64) -> u64 {
     small = x86.op(mut out, p, 0x4983f8400f82)
     // Check both CPU features and kernel save/restore support. All
     // unsupported cases fall through to the ordinary managed function.
-    p = x86.op(mut out, small + 4, 0x31c00fa283f807) // max standard leaf
-    oldCPU = x86.op(mut out, p, 0x0f82)
-    p = x86.op(mut out, oldCPU + 4, 0xb8010000000fa2)
-    p = x86.op(mut out, p, 0x81e100000018) // AVX + OSXSAVE
-    noAVX = x86.op(mut out, p, 0x81f9000000180f85)
-    p = x86.op(mut out, noAVX + 4, 0x31c90f01d04189c3) // XGETBV
-    p = x86.op(mut out, p, 0x83e00683f806) // XMM and YMM state
-    noYMM = x86.op(mut out, p, 0x0f85)
-    p = x86.op(mut out, noYMM + 4, 0xb80700000031c9) // CPUID 7,0
-    p = x86.op(mut out, p, 0x0fa2f7c320000000)
-    noAVX2 = x86.op(mut out, p, 0x0f84)
-    table = x86.op(mut out, noAVX2 + 4, 0x4c8d15)
+    bail = vector()
+    p = x86.avx2(mut out, small + 4, mut bail)
+    table = x86.op(mut out, p, 0x4c8d15)
     p = x86.op(mut out, table + 4, 0x81e300000140) // AVX512F + BW
     noWide = x86.op(mut out, p, 0x81fb000001400f85)
     p = x86.op(mut out, noWide + 4, 0x4181e3e0000000)
@@ -172,9 +167,6 @@ fn utf8(mut out: u8[], at: u64) -> u64 {
     bind(mut out, table, p)
     p = tables(mut out, p)
     bind(mut out, small, p)
-    bind(mut out, oldCPU, p)
-    bind(mut out, noAVX, p)
-    bind(mut out, noYMM, p)
-    bind(mut out, noAVX2, p)
+    for i in 0..bail.len { bind(mut out, bail[i], p) }
     return x86.sync(mut out, p, false)
 }

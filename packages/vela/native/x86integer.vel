@@ -99,7 +99,7 @@ fn extend(mut out: u8[], at: u64, kind: u64) -> u64 {
 // A two-address operation can use its destination in place. CMP is
 // the flag-only form of SUBS and leaves both operands intact. Retain
 // the scratch path for shifts, extensions, carries and partial words.
-fn direct(w: u64, mut out: u8[], at: u64) -> u64 {
+fn direct(w: u64, saveFlags: bool, mut out: u8[], at: u64) -> u64 {
     d = w & 31
     n = (w >> 5) & 31
     left = x86.assigned(n)
@@ -132,7 +132,7 @@ fn direct(w: u64, mut out: u8[], at: u64) -> u64 {
         if compare { opcode = 0x39 }
         pos = x86.registers(mut out, pos, opcode, right, left)
     }
-    if flags {
+    if flags && saveFlags {
         if subtract { pos = x86.op(mut out, pos, 0xf5) }
         pos = x86.save(mut out, pos)
     }
@@ -141,7 +141,7 @@ fn direct(w: u64, mut out: u8[], at: u64) -> u64 {
 
 // ADD/SUB, their flag-setting forms, and ADC/SBC. AArch64 subtraction
 // reports no borrow in C, whereas x86 reports borrow in CF.
-fn arithmetic(w: u64, mut out: u8[], at: u64, wide: bool) -> u64 {
+fn arithmetic(w: u64, saveFlags: bool, mut out: u8[], at: u64, wide: bool) -> u64 {
     subtract = (w & 0x40000000) != 0
     flags = (w & 0x20000000) != 0
     literal = (w & 0x1f800000) == 0x11000000
@@ -192,7 +192,7 @@ fn arithmetic(w: u64, mut out: u8[], at: u64, wide: bool) -> u64 {
         pos = size(mut out, pos, wide)
         pos = x86.op(mut out, pos, op)
     }
-    if flags {
+    if flags && saveFlags {
         if subtract { pos = x86.op(mut out, pos, 0xf5) }
         pos = x86.save(mut out, pos)
     }
@@ -390,10 +390,10 @@ fn emit(word: u64, mut out: u8[], at: u64) -> u64 {
     if group == 0x11000000 || (word & 0x1f200000) == 0x0b000000 ||
        (word & 0x1fe00000) == 0x0b200000 || (word & 0x1fe0fc00) == 0x1a000000 {
         if wide {
-            end = direct(word, mut out, at)
+            end = direct(word, true, mut out, at)
             if end != 0 { return end }
         }
-        return arithmetic(word, mut out, at, wide)
+        return arithmetic(word, true, mut out, at, wide)
     }
     if group == 0x12000000 || (word & 0x1f000000) == 0x0a000000 {
         return logical(word, mut out, at, wide)
