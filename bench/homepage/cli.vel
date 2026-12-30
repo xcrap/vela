@@ -50,33 +50,70 @@ fn countLines(data: u8[], needle: string) -> u64 {
     return hits
 }
 
-// Count intervening line breaks without storing an index of all lines.
-fn lineBreaks(data: u8[]) -> u64 {
-    total = 0
-    for byte in data {
-        if byte == '\n' { total = total + 1 }
+struct Gap { first: u64, breaks: u64 }
+
+// Count only skipped bytes, bounding the temporary line index even on dense input.
+fn gap(data: u8[], begin: u64, end: u64) -> Gap {
+    at = begin
+    first = begin
+    count = 0
+    while at < end {
+        size = end - at
+        if size > 65536 { size = 65536 }
+        lengths = scan.lineLengths(view(data, at, size))
+        at = at + size
+        // A nonempty tail is a line but does not advance the line number.
+        if data[at - 1] == '\n' {
+            count = count + lengths.len
+            first = at
+        } else {
+            count = count + lengths.len - 1
+            if lengths.len > 1 { first = at - lengths[lengths.len - 1] }
+        }
     }
-    return total
+    return Gap(first, count)
+}
+
+fn flush(mut lines: stringVector) {
+    if lines.len != 0 {
+        print(joinText(lines, "\n"))
+        clear(mut lines)
+    }
+}
+
+fn emit(mut lines: stringVector, row: string) {
+    if row.len > 65536 {
+        flush(mut lines)
+        print(row)
+    } else {
+        push(mut lines, row)
+        if lines.len >= 128 { flush(mut lines) }
+    }
 }
 
 fn printLines(path: string, data: u8[], needle: string) -> Result {
     at = scan.find(data, 0, needle)
     if at == data.len { return success("") }
+    lines = stringVector()
     prefix = path + ":"
     next = 0
     line = 1
     while at < data.len {
-        // Each gap is visited once. No bytes after the last hit need counting.
-        line = line + lineBreaks(view(data, next, at - next))
-        start = at
-        while start > next && data[start - 1] != '\n' { start = start - 1 }
+        position = gap(data, next, at)
+        line = line + position.breaks
+        start = position.first
         stop = scan.find(data, at + needle.len, "\n")
-        value = scan.asText(view(data, start, stop - start))?
-        print(prefix + text(line) + ":" + value)
+        value = scan.asText(view(data, start, stop - start))
+        if !value.ok {
+            flush(mut lines)
+            return failure(value.error)
+        }
+        emit(mut lines, prefix + text(line) + ":" + value.value)
         next = stop + 1
         line = line + 1
         at = scan.find(data, next, needle)
     }
+    flush(mut lines)
     return success("")
 }
 

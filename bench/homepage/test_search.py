@@ -42,6 +42,14 @@ class SearchTest(unittest.TestCase):
         self.assert_lines(b"", "match")
         self.assert_lines(b"\n" * 65536, "match")
 
+    def test_chunk_tails_and_buffer_order(self):
+        for size in (65535, 65536, 65537, 131072):
+            self.assert_lines(b"match\r\n" * 129 + b"x" * size + b"match\n\nmatch", "match")
+            self.assert_lines(b"x" * size + b"\nmatch", "match")
+        actual = self.search(b"match\nmatch\xff", "match")
+        self.assertNotEqual(actual.returncode, 0)
+        self.assertEqual(actual.stdout, b"sample:1:match\n")
+
     def test_utf8_and_binary_gaps(self):
         self.assert_lines("São\nSão São\nPico\n___São".encode(), "São")
         self.assert_lines(b"\xff\x00\nmatch\n\xff", "match")
