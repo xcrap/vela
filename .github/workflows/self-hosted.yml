@@ -78,6 +78,14 @@ jobs:
           python3 -B tools/library/test_library.py
           python3 -B tools/darwin/bench_object_test.py
           python3 -B tools/darwin/utf8_test.py
+      - name: Test incremental checking, model traces and task cancellation
+        env:
+          VELA_DRIVER: self-hosted
+        run: |
+          python3 -B packages/vela/bootstrap/core/incremental_test.py
+          python3 -B packages/vela/bootstrap/core/modelcheck_test.py
+          python3 -B packages/vela/bootstrap/core/last_word_test.py
+          python3 -B packages/vela/bootstrap/core/taskgroup_test.py
       - name: Test the standalone archive on Apple Silicon
         run: |
           git submodule update --init -- packages/vela-http packages/vela-sqlite packages/vela-ui
@@ -113,6 +121,14 @@ jobs:
         run: git submodule update --init -- packages/vela-http packages/vela-sqlite packages/vela-ui
       - name: Reproduce the reference stages and check WebAssembly and repairs
         run: VELA_DRIVER=reference ./vela test
+      - name: Test incremental checking, model traces and task cancellation
+        env:
+          VELA_DRIVER: self-hosted
+        run: |
+          python3 -B packages/vela/bootstrap/core/incremental_test.py
+          python3 -B packages/vela/bootstrap/core/modelcheck_test.py
+          python3 -B packages/vela/bootstrap/core/last_word_test.py
+          python3 -B packages/vela/bootstrap/core/taskgroup_test.py
       - name: Check reproduction, loans and inspection
         env:
           VELA_DRIVER: self-hosted
