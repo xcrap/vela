@@ -363,6 +363,37 @@ fn main() {
         self.assertIn("b.lo .Lchecked", asm)
         self.assertEqual(output, "17\n")
 
+    def test_nested_float_operands_and_checked_division(self):
+        for divisor in ("4.0", "0.0", "-0.0"):
+            _, asm, output = self.verify(f"""
+fn ratio(a: f64, b: f64) -> f64 {{ return a / (b * sqrt(b)) }}
+fn main() {{ print(23)
+    print(floatBits(ratio(-3.0, {divisor}))) }}
+""", failure=divisor != "4.0")
+            body = asm.split("user_9600_ratio:")[1].split("ret")[0]
+            self.assertNotIn("str x0, [sp, #-16]!", body)
+            self.assertIn("bl vc_nonzero2", body)
+            self.assertEqual(output, "23\n13823799056213737472\n" if divisor == "4.0" else "23\n")
+
+    def test_delayed_float_load_needs_an_unchanged_source(self):
+        probe = self.work / "probe.s"
+        for barrier in ("", "str x1, [x29, #24]", "mov x29, x0", "bl user_other", ".Lalternate:"):
+            probe.write_text(f"""vc_main:
+ldr x0, [x29, #24]
+str x0, [sp, #-16]!
+ldr x0, [x29, #48]
+mov x12, x0
+{barrier or 'fmov d0, x0'}
+fsqrt d0, d0
+fmov x0, d0
+mov x1, x0
+ldr x0, [sp], #16
+ret
+""")
+            asm = self.tool(BIN / "vela-optimize", probe).decode()
+            self.assertEqual("str x0, [sp, #-16]!" in asm, bool(barrier))
+            self.assertEqual("mov x1, x0\nldr x0, [x29, #24]" in asm, not barrier)
+
     def test_checked_floating_rows(self):
         # A long expression exceeds the small integer row budget. Compare
         # exact output bits, including tiny values and an odd final row.

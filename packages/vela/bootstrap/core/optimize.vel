@@ -1364,6 +1364,39 @@ fn stageFloat(lines: stringVector, i: u64, end: u64, mut dst: stringVector) -> b
     return true
 }
 
+fn floatSource(s: string) -> bool {
+    return (at(s, 0, "ldr x0, ") && slot(s) < 160) || promotedSource(s, "mov x0, x") != ~0
+}
+
+// A nested expression may already use X12. Delay its outer left
+// operand until the pop if the right is pure and starts by replacing
+// X0. Only compiler locals are stable here, never a borrowed row.
+fn reloadFloat(mut dst: stringVector) -> bool {
+    n = dst.len
+    if n < 6 || dst[n-1] != "mov x1, x0" || dst[n-2] != "fmov x0, d0" { return false }
+    i = n-2
+    while i > 1 && n-i <= 24 {
+        i = i-1
+        s = dst[i]
+        if s == "str x0, [sp, #-16]!" {
+            left = dst[i-1]
+            first = i+1
+            if promotedSource(dst[first], "mov x12, x") != ~0 { first = first+1 }
+            if !floatSource(left) || !floatSource(dst[first]) { return false }
+            for j in i+1..n { dst[j-2] = dst[j] }
+            dst[n-2] = left
+            pop(mut dst)
+            return true
+        }
+        if !floatSource(s) && promotedSource(s, "mov x12, x") == ~0 &&
+           s != "mov x12, x0" && s != "mov x0, x12" && s != "mov x1, x0" &&
+           s != "fmov d0, x0" && s != "fmov d1, x1" && s != "fmov x0, d0" &&
+           s != "fsqrt d0, d0" && s != "fmul d0, d0, d1" &&
+           s != "fadd d0, d0, d1" && s != "fsub d0, d0, d1" { break }
+    }
+    return false
+}
+
 fn emit(lines: stringVector) {
     dst = stringVector()
     end = 0
@@ -1444,6 +1477,7 @@ fn emit(lines: stringVector) {
             if target != saved { push(mut dst, "mov " + target + ", " + saved) }
             continue
         }
+        if s == "ldr x0, [sp], #16" && reloadFloat(mut dst) { continue }
         push(mut dst, s)
     }
     if dst.len != 0 { print(joinText(dst, "\n")) }
