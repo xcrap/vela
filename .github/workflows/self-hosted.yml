@@ -13,6 +13,10 @@ on:
       - 'tools/darwin/**'
       - 'packages/vela/bootstrap/*.vel'
       - 'packages/vela/bootstrap/core/**'
+      - 'packages/vela/bootstrap/reference/**'
+      - 'packages/vela/bootstrap/recovery/**'
+      - 'packages/vela/bootstrap/wasm/**'
+      - 'tools/fix.py'
       - 'packages/vela/bootstrap/seed/**'
       - 'packages/vela/native/*.vel'
       - 'packages/vela/src/hostsys_linux.s'
@@ -42,10 +46,11 @@ jobs:
         with:
           persist-credentials: false
           submodules: false
-      - name: Rebuild without Rust and run the standalone compiler
+      - name: Rebuild both compilers without C or Rust sources
         run: |
           test "$(uname -sm)" = "Darwin arm64"
           python3 -B tools/darwin/test_bootstrap.py
+          VELA_DRIVER=reference python3 -B packages/vela/tests/wasm.py
 
   linux:
     strategy:
@@ -73,6 +78,8 @@ jobs:
           export PATH="$RUNNER_TEMP/standalone"
           ./vela bootstrap
           ./vela run examples/islands/main.vel
+      - name: Reproduce the reference stages and check WebAssembly and repairs
+        run: VELA_DRIVER=reference ./vela test
       - name: Check reproduction, loans and inspection
         env:
           VELA_DRIVER: self-hosted
