@@ -145,6 +145,46 @@ class VectorLoops(unittest.TestCase):
         image = self.execute(".Lmanaged_pair_scans:\n" + body)
         self.assertEqual(signature in image, eligible)
 
+    def test_checked_vector_addresses(self):
+        for byte in (False, True):
+            with self.subTest(byte=byte):
+                helper = "vc_byte_slot" if byte else "vc_vector_slot"
+                address = "48 8d 1c 33" if byte else "48 8d 1c f3"
+                signature = bytes.fromhex("48 8b 5b 10 " + address + " 48 8d 05")
+                code = vector(3, (31, 72, 94), byte=byte)
+                read = "ldrb w4, [x0]" if byte else "ldr x4, [x0]"
+                code.extend(["mov x0, x21", "mov x1, #1", "mov x2, #68", f"bl {helper}",
+                             "cbnz x28, .checked", "b.hs vc_trap", "b.eq vc_trap",
+                             "b.pl vc_trap", "b.vs vc_trap", *expect(9, 3), *expect(1, 1),
+                             *expect(2, 68), read, *expect(4, 72),
+                             "mov x28, #1", "ret", ".checked:"])
+                body = check_vector(code, 3, (31, 72, 94), byte=byte)
+                self.check_loop(body, signature)
+                # Same spelling and semantics, different instruction sequence.
+                header = (helper + ":\n").encode()
+                image = self.execute(".Lmanaged_pair_scans:\n" + body,
+                                     replace=(header, header + b"    mov x0, x0\n"))
+                self.assertNotIn(signature, image)
+                for values, index in (((), 0), ((42,), 1), ((42,), MASK)):
+                    code = vector(1, values, byte=byte)
+                    code.extend(["mov x0, x21", *load(1, index), f"bl {helper}"])
+                    self.execute(".Lmanaged_pair_scans:\n" + "\n".join(code), status=70)
+
+    def test_slot_after_growth_and_clear(self):
+        for byte in (False, True):
+            helper = "vc_byte_slot" if byte else "vc_vector_slot"
+            push = "vc_push_byte" if byte else "vc_push"
+            code = vector(1, (13,), byte=byte)
+            # Force a backing allocation to change between successive probes.
+            code.extend(["mov x0, x21", "mov x1, #0", f"bl {helper}",
+                         "mov x0, x21", "mov x1, #42", f"bl {push}",
+                         "mov x0, x21", "mov x1, #1", f"bl {helper}",
+                         "strb w1, [x0]" if byte else "str x1, [x0]"])
+            body = check_vector(code, 2, (13, 1), byte=byte)
+            self.execute(".Lmanaged_pair_scans:\n" + body)
+            code.extend(["str xzr, [x21]", "mov x0, x21", "mov x1, #0", f"bl {helper}"])
+            self.execute(".Lmanaged_pair_scans:\n" + "\n".join(code), status=70)
+
     def test_append_capacity_and_growth(self):
         for start, count, capacity, initial in ((2, 1, 1, ()), (4, 17, 0, ()),
                                                  (0, 40, 4, (5, 6, 9)), (7, 9, 12, (3,)),

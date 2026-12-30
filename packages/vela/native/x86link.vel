@@ -203,6 +203,22 @@ fn byteTarget(src: u8[], symbols: dict, scans: u64[]) -> u64 {
     return target
 }
 
+// Only inline the complete checked address helper. A similarly named
+// symbol in a different runtime must not select the managed vector layout.
+fn slotTarget(src: u8[], target: u64, trap: u64, limit: u64, byte: bool) -> u64 {
+    i = target / 4
+    if i < 80 || i+5 >= limit || (target & 3) != 0 || trap < 320 { return 0 }
+    branch = instruction(src, i+2)
+    add = 0x8b010c00
+    if byte { add = 0x8b010000 }
+    if instruction(src, i) != 0xf9400009 || instruction(src, i+1) != 0xeb09003f ||
+       (branch & 0xff00001f) != 0x54000002 ||
+       4*(i+2+x86control.signedBits(branch >> 5, 19)) != trap ||
+       instruction(src, i+3) != 0xf9400800 || instruction(src, i+4) != add ||
+       instruction(src, i+5) != 0xd65f03c0 { return 0 }
+    return target
+}
+
 // Keep each call intact as the fallback for an unproven case. A custom
 // kernel without the managed runtime keeps every original call.
 fn managedCalls(src: u8[], symbols: dict, mut scans: u64[]) {
@@ -214,7 +230,9 @@ fn managedCalls(src: u8[], symbols: dict, mut scans: u64[]) {
     popWords = symbols["vc_pop"]
     popBytes = symbols["vc_pop_byte"]
     vectors = hasKey(symbols, ".Kgrow_vector") && words >= 320 && bytes >= 320 && bytes != words
-    if !vectors && little == 0 && get == 0 { return }
+    slot = slotTarget(src, symbols["vc_vector_slot"], symbols["vc_trap"], scans.len-1, false)
+    byteSlot = slotTarget(src, symbols["vc_byte_slot"], symbols["vc_trap"], scans.len-1, true)
+    if !vectors && little == 0 && get == 0 && slot == 0 && byteSlot == 0 { return }
     for i in 80..scans.len - 2 {
         w = instruction(src, i)
         if (w & 0xfc000000) != 0x94000000 || scans[i] != 0 { continue }
@@ -228,6 +246,13 @@ fn managedCalls(src: u8[], symbols: dict, mut scans: u64[]) {
                 }
             }
             if !overwritten(src, i + 1, scans.len - 1) { scans[i] = scans[i] | 1 }
+            continue
+        }
+        if (target == slot || target == byteSlot) && target != 0 {
+            tag = 25 << 32
+            if target == byteSlot { tag = tag | 1 }
+            if !overwritten(src, i+1, scans.len-1) { tag = tag | 2 }
+            scans[i] = tag
             continue
         }
         if !vectors { continue }
@@ -255,6 +280,24 @@ fn resumeAt(next: u64, dest: u64, mut out: u8[], at: u64) -> u64 {
 
 fn resume(next: u64, mut out: u8[], at: u64) -> u64 {
     return resumeAt(next, next, mut out, at)
+}
+
+// Read the current count and backing pointer on every access. On a
+// miss the ordinary call still receives the original X0 and X1.
+fn slotAddress(tag: u64, next: u64, mut out: u8[], at: u64) -> u64 {
+    outside = x86.op(mut out, at, 0x488b034839c673) // rax = count / cmp rsi,rax / jae slow
+    p = outside+1
+    if (tag & 2) != 0 {
+        p = x86.op(mut out, p, 0xf5) // ARM carry is no borrow
+        p = x86.save(mut out, p)
+    }
+    p = x86.store(mut out, p, 0, 9)
+    p = x86.op(mut out, p, 0x488b5b10) // rbx = current data
+    if (tag & 1) != 0 { p = x86.op(mut out, p, 0x488d1c33) }
+    else { p = x86.op(mut out, p, 0x488d1cf3) }
+    p = resume(next, mut out, p)
+    out[outside] = p-outside-1
+    return p
 }
 
 // Untagged vc_byte_at returns an address. Only fold an exact LDRB W0,[X0]
@@ -642,6 +685,7 @@ fn stackedBinary(src: u8[], i: u64, n: u64, offsets: u64[], mut out: u8[], at: u
 }
 
 fn specialize(src: u8[], i: u64, tag: u64, offsets: u64[], symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
+    if tag >> 32 == 25 { return slotAddress(tag, offsets[i+1], mut out, at) }
     if tag >> 32 == 24 {
         p = x86integer.address(0x8b010c0c, mut out, at) // ADD X12,X0,X1,LSL #3
         p = x86.load(mut out, p, 3, (instruction(src, i+2) >> 16) & 31)
