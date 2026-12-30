@@ -1,6 +1,6 @@
 # Packed 32-bit numbers
 
-The standalone native compiler supports unsigned `u32` and IEEE binary32 `f32`. Their arrays store four bytes per element, so a million samples occupy 4,000,000 bytes of payload. Scalar arguments and record fields still use the ordinary Vela calling convention. This layout applies to the array payload and does not define a C or GPU struct layout.
+The standalone native compiler supports unsigned `u32` and IEEE binary32 `f32`. Their arrays store four bytes per element, so a million samples occupy 4,000,000 bytes of payload. Scalar `u32` and `f32` arguments follow Vela’s 64-bit calling convention. A record field of either type occupies one eight-byte slot. The four-byte layout applies to the array payload and does not define a C or GPU struct layout.
 
 ```vela
 struct Mesh { indices: u32[], heights: f32[] }
@@ -40,7 +40,7 @@ This prints `8` and `3`. Save the example as `mesh.vel` and run `./vela run mesh
 
 ## Buffers and views
 
-`u32s(n)` and `f32s(n)` allocate zero-filled fixed arrays with a `u64` count below 2²⁴. Lengths, bounds and view offsets count elements. A zero-length array is valid.
+`u32s(n)` and `f32s(n)` allocate zero-filled fixed arrays. The `u64` count can range from zero to 16,777,215 (2²⁴ − 1), subject to available memory. Lengths, bounds and view offsets count elements.
 
 Pass `view(data, start, count)` directly to a shared parameter of the same element type to read a range without copying it. A view cannot outlive the call or overlap a mutable argument. Pass the original array with `mut` to update it.
 

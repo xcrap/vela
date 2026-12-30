@@ -229,7 +229,7 @@ byteVector() -> byteVector
 stringVector() -> stringVector
 push(mut v: vector, x: u64)  // or byteVector, stringVector
 pop(mut v: vector) -> u64
-sort(mut v: vector)  // any vector or buffer, ascending, unsigned or by bytes
+sort(mut v: vector)  // vector, stringVector, byteVector, u8[] or u64[], ascending
 clear(mut v: vector)
 joinText(parts: stringVector, separator: string) -> string
 dict() -> dict
