@@ -11,8 +11,7 @@ struct Part {
     table: Vec<[u64; 256]>,
 }
 
-fn term(mut s: &[u8], bit: u64, table: &mut [[u64; 256]]) -> usize {
-    let mut width = 0;
+fn term(mut s: &[u8], mut width: usize, bit: u64, table: &mut [[u64; 256]]) -> usize {
     while !s.is_empty() {
         let class = if s[0] == b'[' {
             let close = s.iter().position(|&b| b == b']').unwrap_or_else(|| fail("open class"));
@@ -59,12 +58,13 @@ impl Part {
             let mut width = 0;
             for (j, option) in tail.split(|&c| c == b'|').enumerate() {
                 if j >= 64 || option.is_empty() { fail("bad alternative") }
-                let size = term(&[&s[..i], option].concat(), 1 << j, &mut table);
+                let base = term(&s[..i], 0, 1 << j, &mut table);
+                let size = term(option, base, 1 << j, &mut table);
                 if width != 0 && size != width { fail("alternatives differ in width") }
                 width = size;
             }
             width
-        } else { term(s, 1, &mut table) };
+        } else { term(s, 0, 1, &mut table) };
         if width == 0 { fail("empty expression") }
         table.truncate(width);
         Self { literal, table }

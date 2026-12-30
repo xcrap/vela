@@ -160,11 +160,12 @@ def expected(data, rel):
                                   if expression.search(line)).decode()
     words, counts = [], []
     for path in tree_files(rel("source")):
-        for n, line in enumerate(Path(path).read_bytes().decode().split("\n"), 1):
-            if NEEDLE_SOURCE in line:
-                words.append("%s:%d:%s\n" % (path, n, line))
+        with Path(path).open("rb") as source:
+            for n, line in enumerate(source, 1):
+                if NEEDLE_SOURCE.encode() in line:
+                    words.append("%s:%d:%s\n" % (path, n, line.removesuffix(b"\n").decode()))
     for path in tree_files(rel("tree")):
-        hits = sum(NEEDLE_FOLDER in line for line in Path(path).read_bytes().decode().split("\n"))
+        hits = sum(NEEDLE_FOLDER.encode() in line for line in Path(path).read_bytes().split(b"\n"))
         if hits:
             counts.append("%s:%d\n" % (path, hits))
     out["source"] = "".join(words)
@@ -377,7 +378,8 @@ def main():
                 entry[name] = f"blocked: {path.name} missing or not executable"
                 failed = True
                 continue
-            report["binaries_sha256"]["baseline" if name == "baseline" else path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+            key = "baseline" if name == "baseline" else path.name
+            report["binaries_sha256"][key] = hashlib.sha256(path.read_bytes()).hexdigest()
             result = run_cmd(cmd, cwd)
             got = result.stdout.decode()
             ok = result.returncode == 0 and matches(row, got, want[row])

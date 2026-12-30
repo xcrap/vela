@@ -8,9 +8,9 @@ fn plain(c: u64) -> bool {
     return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-' || c == '_' || c == '=' || c == ':' || c == '/' || c == ' '
 }
 
-fn term(s: string, bit: u64, mut table: u64[]) -> u64 {
+fn term(s: string, start: u64, bit: u64, mut table: u64[]) -> u64 {
     i = 0
-    width = 0
+    width = start
     while i < s.len {
         begin = i
         if s[i] == '[' {
@@ -61,7 +61,7 @@ fn compile(s: string, mut table: u64[]) -> Result<Part> {
     while i < s.len && s[i] != '(' { i = i + 1 }
     if i == s.len {
         if i == 0 { return failure("empty expression") }
-        return success(Part(literal, term(s, 1, mut table)))
+        return success(Part(literal, term(s, 0, 1, mut table)))
     }
     if s[s.len - 1] != ')' { return failure("expected final group") }
     head = slice(s, 0, i)?
@@ -73,7 +73,8 @@ fn compile(s: string, mut table: u64[]) -> Result<Part> {
         while i < s.len - 1 && s[i] != '|' { i = i + 1 }
         if bit == 0 || i == begin { return failure("bad alternative") }
         option = slice(s, begin, i)?
-        size = term(head + option, bit, mut table)
+        base = term(head, 0, bit, mut table)
+        size = term(option, base, bit, mut table)
         if width != 0 && width != size { return failure("alternatives differ in width") }
         width = size
         bit = bit << 1

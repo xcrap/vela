@@ -1,4 +1,5 @@
 """Focused checks for bench/homepage/run.py. Reads no clocks and builds nothing."""
+from collections import Counter
 import hashlib
 import os
 import subprocess
@@ -36,7 +37,7 @@ class HomepageTest(unittest.TestCase):
                 want = run.expected(Path("data"), lambda n: os.path.join("data", n))
             finally:
                 os.chdir(prev)
-        self.assertTrue(want["filter"] and want["source"] and want["folder"])
+        self.assertTrue(all(want[row] for row in run.ROWS))
         # Lines with two needles count once, as grep -c does.
         self.assertNotIn(":0\n", want["folder"])
         self.assertTrue(any(l.startswith("data/source/tail.txt:1:") for l in want["source"].splitlines()))
@@ -49,6 +50,25 @@ class HomepageTest(unittest.TestCase):
         self.assertFalse(run.matches("filter", "2\n1", "2\n1\n"))
         self.assertFalse(run.matches("column", "1\r\n", "1\n"))
         self.assertFalse(run.matches("source", "a:1:pub fn\na:1:pub fn\n", "a:1:pub fn\n"))
+
+    def test_line_integrity(self):
+        for row in ("source", "regex", "folder"):
+            for actual in ("x", "x\r\n", "x\n\n", "x\u2028"):
+                self.assertFalse(run.matches(row, actual, "x\n"))
+        self.assertTrue(run.matches("source", "./b\n./a\n", "a\nb\n"))
+        self.assertFalse(run.matches("regex", "b\na\n", "a\nb\n"))
+
+    def test_balanced_rival_orders(self):
+        for n in (3, 4, 5):
+            orders = run.orders_for(range(n))
+            pairs = Counter()
+            for order in orders:
+                self.assertEqual(sorted(order), list(range(n)))
+                pairs.update(zip(order, order[1:]))
+            self.assertEqual(len(pairs), n * (n - 1))
+            self.assertEqual(len(set(pairs.values())), 1)
+            for column in zip(*orders):
+                self.assertEqual(Counter(column), Counter({i: len(orders) // n for i in range(n)}))
 
     def test_declines_to_clear_unowned_data(self):
         with tempfile.TemporaryDirectory() as d:

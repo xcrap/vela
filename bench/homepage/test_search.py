@@ -1,4 +1,5 @@
 """Check the Vela literal search against byte-by-byte line splitting, without timing."""
+import random
 import subprocess
 import tempfile
 import unittest
@@ -49,6 +50,23 @@ class SearchTest(unittest.TestCase):
         actual = self.search(b"match\nmatch\xff", "match")
         self.assertNotEqual(actual.returncode, 0)
         self.assertEqual(actual.stdout, b"sample:1:match\n")
+
+    def test_count_bytes_and_reject_invalid_needles(self):
+        path = self.work / "sample"
+        for body in (b"", b"xyxy\n\n", b"\xff\x00xy\nxyx\nxy", b"xx\n\ry", b"xy" * 32768):
+            path.write_bytes(body)
+            count = sum(b"xy" in line for line in body.split(b"\n"))
+            expected = b"sample:%d\n" % count if count else b""
+            self.assertEqual(subprocess.check_output([self.exe, "count", path.name, "xy"],
+                                                     cwd=self.work), expected)
+        for needle in ("", "a\nb"):
+            self.assertNotEqual(self.search(b"a\nb\n", needle).returncode, 0)
+
+    def test_random_newlines_and_utf8(self):
+        rng = random.Random(351)
+        body = "".join(rng.choices("xyø🚲\n\n\r", k=80000)).encode()
+        for needle in ("ø", "x🚲", "yy", "\r"):
+            self.assert_lines(body, needle)
 
     def test_utf8_and_binary_gaps(self):
         self.assert_lines("São\nSão São\nPico\n___São".encode(), "São")
