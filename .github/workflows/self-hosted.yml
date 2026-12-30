@@ -7,6 +7,9 @@ on:
       - '.github/workflows/self-hosted.yml'
       - 'vela'
       - 'tools/linux/selfhost.sh'
+      - 'tools/linux/bridge*'
+      - 'tools/linux/native*.py'
+      - 'tools/linux/adapters.c'
       - 'tools/darwin/**'
       - 'packages/vela/bootstrap/*.vel'
       - 'packages/vela/bootstrap/core/**'
@@ -20,7 +23,7 @@ on:
       - 'packages/vela/src/hostsys_darwin.s'
       - 'examples/net/**'
       - 'examples/async/pool.vel'
-      - 'examples/native/main.vel'
+      - 'examples/native/**'
       - 'examples/blob_copy.vel'
       - 'examples/closures.vel'
       - 'examples/hello.vel'
@@ -77,3 +80,9 @@ jobs:
           python3 -B packages/vela/bootstrap/core/test.py
           python3 -B packages/vela/bootstrap/core/iteration_test.py
           python3 -B packages/vela/bootstrap/core/inspection_test.py
+          python3 -B packages/vela/bootstrap/core/optimize_test.py
+          python3 -B packages/vela/bootstrap/core/native_calls_test.py
+          if [ "$(uname -m)" = x86_64 ]; then
+            python3 -B tools/linux/bridge_test.py
+            python3 -B tools/linux/native_test.py
+          fi

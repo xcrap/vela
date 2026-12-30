@@ -80,7 +80,8 @@ class Standalone(unittest.TestCase):
             self.assertEqual(select(VELA_DRIVER="reference"), "reference")
             self.assertEqual(select(VELA_STAGE="1"), "reference")
             self.assertEqual(select("--target", "aarch64-linux-gnu", "--sysroot", "sdk"), "reference")
-            self.assertEqual(select("--module", "other", command="map"), "reference")
+            self.assertEqual(select("--module", "other", command="map"), "hosted")
+            self.assertEqual(select("--module", "other", "--offset", "1", "--json", command="map"), "hosted")
             self.assertEqual(select("--entry", "other.vel", command="brief"), "reference")
             service.write_bytes(b"// service\r\n\timport\thttp// transport\r\n")
             self.assertEqual(select(), "hosted")
@@ -89,7 +90,9 @@ class Standalone(unittest.TestCase):
             (package / "service.vel").write_text("import sqlite\n")
             self.assertEqual(select(), "hosted")
             service.unlink()
-            self.assertEqual(select(), "reference")
+            native = "hosted" if os.uname().machine == "x86_64" else "reference"
+            self.assertEqual(select(VELA_REFERENCE_ARM64="1"), "reference")
+            self.assertEqual(select(), native)
             self.assertEqual(select("--self-hosted"), "hosted")
             for command in ("check", "map", "brief"):
                 self.assertEqual(select(command=command), "hosted")
@@ -100,11 +103,12 @@ class Standalone(unittest.TestCase):
             self.assertEqual(select(), "hosted")
             service.write_text("import http\n")
             self.assertEqual(select(VELA_DRIVER="reference"), "reference")
-            self.assertEqual(select("--native", "test.link"), "reference")
+            self.assertEqual(select("--native", "test.link"), native)
+            self.assertEqual(select("--native", "test.link", VELA_REFERENCE_ARM64="1"), "reference")
             self.assertEqual(select(VELA_STAGE="2"), "reference")
             service.write_text("import sqlite")
             entry.write_text("import http\nimport other\n")
-            self.assertEqual(select(), "reference")
+            self.assertEqual(select(), native)
             self.assertEqual(select("--self-hosted"), "hosted")
             self.assertEqual(select("--no-foreign"), "hosted")
             service.unlink()
@@ -158,7 +162,7 @@ class Standalone(unittest.TestCase):
             else:
                 with executables(output, ["client", "server"]) as programs:
                     loopback(programs)
-            tools = [build / name for name in ("vela-core", "vela-core-link", "vela-bundle")]
+            tools = [build / name for name in ("vela-core", "vela-core-link", "vela-bundle", "vela-manifest", "vela-optimize")]
             first = [path.read_bytes() for path in tools]
             for tool in tools:
                 audit(self, tool, MACHINE)
@@ -292,8 +296,11 @@ class Standalone(unittest.TestCase):
             self.assertEqual(hit["symbol"]["callers"], ["main"])
             self.assertEqual(hit["impact"], ["main"])
             self.assertIn(b"fn helper.score(", run("map", main, "--symbol", "helper.score").stdout)
-            for args in (("map", main, "--module", "helper"), ("build", main, "--native", "x.link")):
-                self.assertIn(b"VELA_DRIVER=self-hosted", run(*args, ok=False).stderr)
+            self.assertIn(b"fn helper.score(", run("map", main, "--module", "helper").stdout)
+            # This checkout has no Python or C tools for native links.
+            run("build", main, "--native", "x.link", ok=False)
+            self.assertEqual(exe.read_bytes(), before)
+            self.assertIn(b"VELA_DRIVER=self-hosted", run("fix", main, ok=False).stderr)
             del env["VELA_DRIVER"]
             run("asm", main, "--self-hosted", "-o", exe, ok=False)
             valid = main.read_bytes()

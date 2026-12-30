@@ -15,18 +15,29 @@ fi
 cmd=$1
 input=$2
 shift 2
-case "${1-}" in --no-foreign|--self-hosted) shift ;; esac
-for option in "$@"; do
-    case "$option" in
-        --) break ;;
-        --native|--sysroot) echo "The standalone compiler excludes --native and --sysroot" >&2; exit 1 ;;
-    esac
-done
+foreign=
+manifest=
+case "${1-}" in --self-hosted) shift ;; esac
+case "$cmd:${1-}" in
+    build:--no-foreign|run:--no-foreign) shift ;;
+    build:--native|run:--native)
+        [ -n "${2-}" ] || { echo "expected a trusted .link manifest" >&2; exit 1; }
+        foreign=--native
+        manifest=$2
+        shift 2 ;;
+    build:--sqlite|run:--sqlite) foreign=--sqlite; shift ;;
+    native-object:*) foreign=--native ;;
+esac
+if [ -n "$foreign" ] && [ "$target" != x86_64-linux-gnu ]; then
+    echo "Standalone native links require Linux x86-64" >&2
+    exit 1
+fi
 if [ "${1-}" = --target ] && [ "$#" -ge 2 ]; then
     if [ "$target" = arm64-apple-darwin ] || [ "$2" = arm64-apple-darwin ]; then
         echo "Apple Silicon standalone builds use the host target" >&2
         exit 1
     fi
+    [ -z "$foreign" ] || { echo "Standalone native links use the host target" >&2; exit 1; }
     target=$2
     shift 2
 fi
@@ -54,7 +65,9 @@ check_output() {
         for protected in "$input" "$root/vela" "$build/vela" "$build/vela-bootstrap" "$build/vela-stage2" \
                 "$build/darwin-arm64/vela-core" "$build/darwin-arm64/vela-bundle" \
                 "$here/../seed/darwin-arm64/vela-core.s.gz" "$build/vela-linux" "$build/vela-link" \
-                "$build/vela-core" "$build/vela-core-link" "$build/vela-bundle" \
+                "$build/vela-core" "$build/vela-core-link" "$build/vela-bundle" "$build/vela-manifest" \
+                "$build/x86_64/vela-manifest" "$build/darwin-arm64/vela-optimize" \
+                "$build/vela-optimize" "$build/x86_64/vela-optimize" \
                 "$build/x86_64/vela-core" "$build/x86_64/vela-core-link" "$build/x86_64/vela-bundle" \
                 "$here/../seed/linux-arm64/vela-core" "$here/../seed/linux-arm64/vela-core-link" \
                 "$here/../seed/linux-x86_64/vela-core" "$here/../seed/linux-x86_64/vela-core-link"; do
@@ -72,6 +85,10 @@ check_output() {
     fi
 }
 case "$cmd" in
+    native-object)
+        [ "$#" -ge 1 ] || exit 1
+        output=$1
+        shift ;;
     build)
         if [ "$#" = 0 ]; then
             default=yes
@@ -103,8 +120,10 @@ case "$cmd" in
     brief)
         if [ "$#" != 0 ]; then echo "usage: ./vela brief FILE [--self-hosted]" >&2; exit 1; fi ;;
     map)
+        module=
+        offset=
         usage() {
-            echo "usage: ./vela map FILE --self-hosted [--symbol NAME] [[--limit N] --json]" >&2
+            echo "usage: ./vela map FILE [--self-hosted] [--module NAME [--offset N] | --symbol NAME] [[--limit BYTES] --json]" >&2
             exit 1
         }
         while [ "$#" -gt 0 ]; do
@@ -113,6 +132,15 @@ case "$cmd" in
                 --symbol)
                     [ -z "$symbol" ] && [ -n "${2-}" ] || usage
                     symbol=$2
+                    shift ;;
+                --module)
+                    [ -z "$module" ] && [ -n "${2-}" ] || usage
+                    module=$2
+                    shift ;;
+                --offset)
+                    [ -z "$offset" ] || usage
+                    case "${2-}" in ''|*[!0-9]*) usage ;; esac
+                    offset=$2
                     shift ;;
                 --limit)
                     [ -z "$limit" ] || usage
@@ -123,7 +151,9 @@ case "$cmd" in
             esac
             shift
         done
-        [ "$json" = yes ] || [ -z "$limit" ] || usage ;;
+        [ -z "$symbol" ] || [ -z "$module" ] || usage
+        [ -z "$offset" ] || [ -n "$module" ] || usage
+        [ "$json" = yes ] || [ -z "$limit$offset" ] || usage ;;
     run)
         if [ "${1-}" = -- ]; then shift
         elif [ "$#" != 0 ]; then echo "usage: ./vela run FILE [--self-hosted] [-- ARGS...]" >&2; exit 1
@@ -145,7 +175,7 @@ if [ "$target" = arm64-apple-darwin ]; then
 else
     (
         flock -s 9
-        for tool in vela-core vela-core-link vela-bundle; do ln "$bin/$tool" "$stage/$tool"; done
+        for tool in vela-core vela-core-link vela-bundle vela-manifest vela-optimize; do ln "$bin/$tool" "$stage/$tool"; done
     ) 9<"$bin/vela-core.lock"
 fi
 run_tool() {
@@ -171,7 +201,8 @@ publish_file() {
         mv -T -- "$publish/program" "$output"
     fi
 }
-mode=--hosted
+mode=${foreign:---hosted}
+if [ "$cmd" = native-object ] && [ "$#" -gt 0 ]; then mode=--inspect; fi
 case "$cmd" in check|map|brief) mode=--check ;; asm) mode=--inspect ;; esac
 # Resolve the directory chosen by the caller once. Leave the entry leaf
 # and every import below this root to the loader's no-follow checks.
@@ -198,12 +229,18 @@ if [ "$json" = yes ]; then
     elif [ -n "$symbol" ]; then
         run_tool "$stage/vela-bundle" --symbol "$symbol" "$root" "$entry" "$limit"
     else
-        run_tool "$stage/vela-bundle" --map "$root" "$entry" "$limit"
+        run_tool "$stage/vela-bundle" --map "$root" "$entry" "$limit" "$module" "$offset"
     fi
     exit 0
 fi
 run_tool "$stage/vela-bundle" "$mode" "$root" "$entry" >"$stage/program.vel"
+if [ "$mode" = --sqlite ]; then mode=--native; fi
 run_tool "$stage/vela-core" "$mode" "$stage/program.vel" >"$stage/program.s"
+case "$cmd" in
+    build|run|asm|native-object)
+        run_tool "$stage/vela-optimize" "$stage/program.s" >"$stage/optimized.s"
+        mv "$stage/optimized.s" "$stage/program.s" ;;
+esac
 # Type checking, ownership analysis and lowering run together. Buffer the
 # assembly so a failed check never prints a partial program.
 case "$cmd" in
@@ -211,11 +248,14 @@ case "$cmd" in
         if [ -n "$symbol" ]; then
             run_tool "$stage/vela-bundle" --text-symbol "$symbol" "$root" "$entry"
         else
-            run_tool "$stage/vela-bundle" --text "$root" "$entry"
+            run_tool "$stage/vela-bundle" --text "$root" "$entry" "" "$module"
         fi
         exit 0 ;;
     brief) run_tool "$stage/vela-bundle" --brief "$root" "$entry"; exit 0 ;;
     check) printf 'OK  %s\n' "$input"; exit 0 ;;
+    native-object)
+        python3 -B "$root/tools/linux/native.py" object "$stage" "$output" "$@"
+        exit 0 ;;
     asm)
         if [ -z "$output" ]; then cat "$stage/program.s"; exit 0; fi
         publish_file "$stage/program.s"
@@ -223,6 +263,8 @@ case "$cmd" in
 esac
 if [ "$target" = arm64-apple-darwin ]; then
     python3 -B "$darwin" link "$stage"
+elif [ -n "$foreign" ]; then
+    python3 -B "$root/tools/linux/native.py" link "$stage" "$manifest" "${output-}"
 else
     sh "$here/runtime.sh" >"$stage/kernel.s"
     run_tool "$stage/vela-core-link" "$stage/program.s" -o "$stage/program" --kernel "$stage/kernel.s"

@@ -29,7 +29,7 @@ esac
 # again after obtaining it, since another process may have just rebuilt.
 if [ "$*" = refresh ]; then
     fresh=yes
-    for tool in "$core" "$link" "$bin/vela-bundle" "$bin/vela-core.ready"; do
+    for tool in "$core" "$link" "$bin/vela-bundle" "$bin/vela-manifest" "$bin/vela-optimize" "$bin/vela-core.ready"; do
         if [ ! -f "$tool" ]; then fresh=no; fi
     done
     for input in "$here"/*.vel "$here"/*.s "$here/build.sh" "$here"/../*.vel "$native"/*.vel; do
@@ -155,15 +155,19 @@ for generation in updated one two three; do
     # The pinned ARM64 seed predates recoverable source reads in the loader.
     # Only the compiler and linker are used to start the next generation.
     if [ "$generation" != updated ]; then
+        compile_source "$previous" "$here/optimize.vel" "$stage/$generation-optimize" linker "$here/../affine.vel"
+        compile_source "$previous" "$here/manifest.vel" "$stage/$generation-manifest" linker
         compile_source "$previous" "$here/bundle.vel" "$stage/$generation-bundle" compiler "$here/diagnostic.vel" "$here/symbols.vel"
     fi
     previous=$stage/$generation
     link=$stage/$generation-link
 done
-for suffix in "" ".s" "-link" "-link.s" "-bundle" "-bundle.s"; do
+for suffix in "" ".s" "-link" "-link.s" "-bundle" "-bundle.s" "-manifest" "-manifest.s" "-optimize" "-optimize.s"; do
     cmp "$stage/one$suffix" "$stage/two$suffix"
     cmp "$stage/two$suffix" "$stage/three$suffix"
 done
+mv "$stage/three-optimize" "$bin/vela-optimize"
+mv "$stage/three-manifest" "$bin/vela-manifest"
 mv "$stage/three-bundle" "$bin/vela-bundle"
 mv "$stage/three-link" "$bin/vela-core-link"
 mv "$stage/three" "$core"

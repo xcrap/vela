@@ -19,7 +19,7 @@ CALL = """    stp x29, x30, [sp, #-16]!
     ldp x29, x30, [sp], #16"""
 
 
-def runtime(application):
+def runtime(profile):
     kernel = (CORE / "kernel.s").read_text()
     for before, after in (
         (".globl _start\n_start:", ".globl _main\n_main:"),
@@ -29,11 +29,11 @@ def runtime(application):
         if kernel.count(before) != 1:
             raise ValueError("unexpected kernel entry or argument layout")
         kernel = kernel.replace(before, after)
-    yield (CORE / ("hosted.s" if application else "compiler.s")).read_text()
+    yield (CORE / (profile + ".s")).read_text()
     yield kernel
     for name in ("collections", "io", "values", "checks"):
         yield (CORE / (name + ".s")).read_text()
-    if application:
+    if profile == "hosted":
         yield (CORE / "files.s").read_text()
         # Shared Vela descriptors carry their length in the preceding word.
         # Export the same entry points that linux.sh supplies to Vela code.
@@ -76,9 +76,9 @@ def apple(source):
             yield line
 
 
-def listing(source, application=False):
+def listing(source, profile="compiler"):
     # Never rewrite user literals. Only the handwritten runtime uses ELF syntax.
     prefix = ""
-    if application:
+    if profile == "hosted":
         prefix = DESCRIPTORS.read_text() + "\n" + Path(__file__).with_name("services.s").read_text()
-    return prefix + "\n" + "\n".join(apple("\n".join(runtime(application)))) + "\n" + source
+    return prefix + "\n" + "\n".join(apple("\n".join(runtime(profile)))) + "\n" + source

@@ -1,6 +1,7 @@
 // A deliberately small closed bootstrap language. This compiler must
 // accept its own source. Its ARM64 listing targets the Vela Linux linker
-// or the Darwin assembler. No foreign calls or user-supplied assembly.
+// or the Darwin assembler. The explicit native mode accepts only checked
+// call signatures. Source files cannot supply assembly.
 //
 import scanner
 import declarations
@@ -850,21 +851,100 @@ fn copyCall(s: string, mut p: u64[]) -> u64 {
     return 3
 }
 
-// A native adapter can be checked without loading it. Only --check and
-// --check-json accept these calls. Neither mode publishes code for linking.
-fn sqlCheck(s: string, mut p: u64[], position: u64) -> u64 {
+// The native linker replaces each self-jump with a transfer to its ABI
+// bridge. Only the Vela compiler describes the verified argument layout.
+fn nativeStub(target: string) {
+    print(".text")
+    print(target + ":")
+    print("b " + target)
+}
+
+fn nativeCode(t: u64) -> string {
+    if t == 0 { return "v" }
+    if t == 1 || t == 7 { return "u" }
+    if t == 2 { return "s" }
+    if t == 8 || t == 9 { return "b" }
+    if t == 4 { return "W" }
+    if t == 6 { return "w" }
+    if t == 16777218 { return "r" }
+    if t == 16777217 { return "c" }
+    fail("unsupported native type")
+    return ""
+}
+
+fn nativeLabel(p: u64[], base: u64, key: string) -> string {
+    signature = nativeCode(p[base + 2])
+    for i in 0..p[base + 1] {
+        t = p[base + 3 + i]
+        if t == 8 { signature = signature + "B" }
+        else { signature = signature + nativeCode(t) }
+    }
+    return "vx_native_" + signature + "_" + piece(key, 12, key.len)
+}
+
+fn nativeArgument(mut p: u64[], t: u64) {
+    // Literals may lack a terminator. An arena copy always has a spare
+    // NUL byte. Only tagged views need copying for byte array arguments.
+    if t == 2 { print("bl vc_freeze") }
+    if t == 9 {
+        plain = label(mut p)
+        print("tbz x0, #63, " + plain)
+        print("bl vc_freeze")
+        print(plain + ":")
+    }
+}
+
+// The bridge transfers the payload in x0 and a copied error string in
+// x1, using a null error on success. Wrap both in an ordinary Vela Result.
+fn nativeResult(mut p: u64[], t: u64) {
+    if !resultType(t) { return }
+    successLabel = label(mut p)
+    done = label(mut p)
+    print("cbz x1, " + successLabel)
+    print("mov x0, x1")
+    if t == 16777218 { print("bl vc_failure") }
+    else {
+        print("mov x1, #0")
+        print("bl vc_failure_value")
+    }
+    print("b " + done)
+    print(successLabel + ":")
+    print("bl vc_success")
+    print(done + ":")
+}
+
+// Four SQL operations each have five possible arities. Slot 8175 records
+// the set of imported adapters so each gets just one label after the code.
+fn sqlLabel(mode: u64, count: u64) -> string {
+    return "vx_sql_" + text(mode) + "_" + text(count)
+}
+
+fn sqlCall(s: string, mut p: u64[], position: u64, callee: string) -> u64 {
     count = 0
     while !take(s, mut p, ")") {
         if count != 0 { need(s, mut p, ",") }
         start = p[0]
         t = expr(s, mut p, 1)
         verifyAt(s, p, start, t, 2)
+        if p[8176] == 2 {
+            nativeArgument(mut p, 2)
+            save()
+        }
         count = count + 1
     }
     if count < 2 || count > 6 {
         rejectAt(p, position, "arity", "expected a database path, SQL and up to four text bindings")
     }
-    print("b vc_trap")
+    if p[8176] == 2 {
+        mode = 0
+        if callee == "sqlite_query" { mode = 1 }
+        if callee == "sqlite_batch" { mode = 2 }
+        if callee == "sqlite_scan" { mode = 3 }
+        p[8175] = p[8175] | (1 << (mode * 5 + count - 2))
+        for i in 0..count { restore(count - 1 - i) }
+        print("bl " + sqlLabel(mode, count))
+        nativeResult(mut p, 16777218)
+    } else { print("b vc_trap") }
     return 16777218
 }
 
@@ -872,7 +952,7 @@ fn builtin(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
     if p[8189] != 0 {
         if p[8176] != 0 && (callee == "sqlite_query" || callee == "sqlite_exec" ||
                            callee == "sqlite_scan" || callee == "sqlite_batch") {
-            return sqlCheck(s, mut p, position)
+            return sqlCall(s, mut p, position, callee)
         }
         if callee == "net_reactor" {
             need(s, mut p, ")")
@@ -1451,6 +1531,8 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string, position: u64) -> u
         return builtin(s, mut p, callee, position)
     }
     if callee == "main" { reject(p, "cannot call main") }
+    native = p[8176] == 2 && !callable(base) && (p[base + 35] & 1) != 0 &&
+             same(callee, 0, "vx_external_")
     locals = p[3]
     n = 0
     while n < p[base + 1] {
@@ -1470,6 +1552,7 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string, position: u64) -> u
             p[12000 + 32 * p[8] + n] = 0
             checkedValue(s, mut p, param)
         }
+        if native { nativeArgument(mut p, param) }
         save()
         n = n + 1
     }
@@ -1486,6 +1569,9 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string, position: u64) -> u
             print("ldr x16, [x15]")
         } else { print("ldr x16, [x29, #" + text(p[binding + 2]) + "]") }
         print("blr x16")
+    } else if native {
+        print("bl " + nativeLabel(p, base, callee))
+        nativeResult(mut p, p[base + 2])
     } else if (p[base + 35] & 1) != 0 {
         // Never lower an unapproved adapter, including during inspection.
         if linux.linuxExtern(callee, p, base) {
@@ -2522,8 +2608,8 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
     need(s, mut p, "fn")
     start = p[0]
     key = name(s, mut p)
-    native = external && p[8176] != 0 && same(key, 0, "unavailable_extern_linuxsys_")
-    if native && key == "unavailable_extern_linuxsys_main" {
+    native = external && p[8176] != 0 && same(key, 0, "vx_external_")
+    if native && key == "vx_external_main" {
         rejectAt(p, start, "extern_link", "main must be a Vela function")
     }
     if !emit && member(s, p, p[14], key, false) != 0 { reject(p, "duplicate function") }
@@ -2550,6 +2636,7 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
         if local(s, p, id) != 0 { reject(p, "duplicate parameter") }
         need(s, mut p, ":")
         t = kind(s, mut p)
+        if native && t == 18 && p[8176] == 2 { reject(p, "native Socket adapters require the reference runtime") }
         if native && t == 18 && !writable {
             rejectAt(p, pos, "extern_type", "use mut Socket for a native readiness adapter")
         }
@@ -2583,6 +2670,10 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
             // precisely than to its declaration. Keep the first forbidden
             // signature so even an unused declaration fails before success.
             if p[8178] == 0 { p[8178] = base }
+        }
+        if native && p[8176] == 2 {
+            if n > 12 { reject(p, "native adapters accept up to 12 parameters") }
+            if emit { nativeStub(nativeLabel(p, base, key)) }
         }
         p[base + 35] = p[base + 35] | 1
         return
@@ -2776,9 +2867,13 @@ fn main() {
     onlySyntax = mode == "--syntax"
     if onlySyntax { first = first + 1 }
     if mode == "--check" || mode == "--check-json" { p[8176] = 1 }
+    if mode == "--native" {
+        if p[8177] != 0 { fail("native adapter bridge requires Linux") }
+        p[8176] = 2
+    }
     if mode == "--inspect-json" || mode == "--check-json" { p[8179] = 1 }
-    inspect = mode == "--inspect" || p[8179] != 0 || p[8176] != 0
-    if mode == "--hosted" || inspect {
+    inspect = mode == "--inspect" || p[8179] != 0 || p[8176] == 1
+    if mode == "--hosted" || mode == "--native" || inspect {
         first = first + 1
         p[8189] = 1
     }
@@ -2816,6 +2911,9 @@ fn main() {
         owner = 9600 + 8 * i
         if p[owner + 6] != 2 { fail("unreferenced module") }
         definitions(src, mut p, owner, true)
+    }
+    for i in 0..20 {
+        if (p[8175] & (1 << i)) != 0 { nativeStub(sqlLabel(i / 5, 2 + i % 5)) }
     }
     if p[8178] != 0 {
         external = p[8178]

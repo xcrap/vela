@@ -20,6 +20,7 @@ SOURCES = {
     "vela-core": [CORE / "compiler.vel", *(CORE.parent / (s + ".vel") for s in FRONT),
                   CORE / "linux.vel", CORE / "decimal.vel"],
     "vela-bundle": [CORE / (s + ".vel") for s in ("bundle", "diagnostic", "symbols")],
+    "vela-optimize": [CORE / "optimize.vel", CORE.parent / "affine.vel"],
 }
 
 
@@ -35,11 +36,11 @@ def seed():
     return gzip.decompress(data)
 
 
-def link(source, out, application=False):
-    # Keep application-only services out of the compiler and bundle loader.
+def link(source, out, profile="compiler"):
+    # Keep application-only services out of the bootstrap tools.
     asm = out.with_suffix(".darwin.s")
-    asm.write_text(listing(source.decode("utf-8"), application), encoding="utf-8")
-    extra = ["-DVELA_HOSTED", HERE / "services.c"] if application else []
+    asm.write_text(listing(source.decode("utf-8"), profile), encoding="utf-8")
+    extra = ["-DVELA_HOSTED", HERE / "services.c"] if profile == "hosted" else []
     subprocess.run(["/usr/bin/clang", "-arch", "arm64", "-O2", "-Wl,-stack_size,0x2000000",
                     asm, HERE / "abi.s", HERE / "abi.c", *extra, "-o", out], check=True)
 
@@ -67,13 +68,16 @@ def rebuild(stage):
     for step in range(4):
         outputs = {name: compile_with(compiler, name) for name in SOURCES}
         if step >= 2 and prior != outputs:
-            raise ValueError("Darwin compiler or loader failed to reproduce its assembly")
+            raise ValueError("Darwin bootstrap tools failed to reproduce their assembly")
         prior = outputs
         compiler = stage / f"compiler-{step}"
         link(outputs["vela-core"], compiler)
     link(prior["vela-bundle"], stage / "vela-bundle")
+    # Generated assembly can exceed the compiler's 2 MiB source limit.
+    link(prior["vela-optimize"], stage / "vela-optimize", profile="linker")
     compiler.rename(stage / "vela-core")
-    print("Verified three identical generations of Vela compiler and loader assembly", file=sys.stderr)
+    print("Verified three identical generations of Vela compiler, loader and optimizer assembly",
+          file=sys.stderr)
 
 
 def prepare(destination=None):
@@ -107,7 +111,7 @@ def main(args):
         prepare(Path(args[1]))
     elif len(args) == 2 and args[0] == "link":
         stage = Path(args[1])
-        link((stage / "program.s").read_bytes(), stage / "program", application=True)
+        link((stage / "program.s").read_bytes(), stage / "program", profile="hosted")
     else:
         raise ValueError("expected rebuild, pin DIR or link DIR")
 

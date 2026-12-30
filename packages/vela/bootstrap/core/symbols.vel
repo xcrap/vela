@@ -424,15 +424,38 @@ fn imports(module: string, modules: stringVector, index: dict, human: bool) -> s
     return "[" + joinText(list, ",") + "]"
 }
 
-fn byteLimit(s: string) -> u64 {
-    if s == "" { return ~0 }
+fn number(s: string, fallback: u64) -> u64 {
+    if s == "" { return fallback }
     limit = 0
     for c in s {
         d = c - '0'
-        if d > 9 || limit > (~0 - d) / 10 { fail("invalid byte limit") }
+        if d > 9 || limit > (~0 - d) / 10 { fail("invalid map limit or offset") }
         limit = limit * 10 + d
     }
     return limit
+}
+
+// Offsets count visible declarations, including internal ones. Always
+// include the first requested item, even if it exceeds the byte limit.
+fn modulePage(out: string, desc: string, items: stringVector, first: u64, end: u64, limit: u64) {
+    start = number(arg(6), 0)
+    total = 0
+    size = 0
+    pageItems = stringVector()
+    for i in first..end {
+        item = items[i]
+        if item == "" { continue }
+        total = total + 1
+        if total <= start { continue }
+        size = size + item.len + 1
+        if size <= limit || pageItems.len == 0 { push(mut pageItems, item) }
+    }
+    next = ""
+    if start < total && start + pageItems.len < total {
+        next = ",\"next\":" + text(start + pageItems.len)
+    }
+    print(out + "\"modules\":[" + desc + "],\"symbols\":[" + joinText(pageItems, ",") +
+          "],\"total\":" + text(total) + next + "}")
 }
 
 // An unlimited map uses import preorder. A byte-limited map prioritizes
@@ -440,7 +463,7 @@ fn byteLimit(s: string) -> u64 {
 // The limit covers module and symbol items, excluding the envelope.
 fn page(files: stringVector, modules: stringVector, index: dict, http: bool, order: vector,
         items: stringVector, ranges: u64[], out: string) {
-    limit = byteLimit(arg(4))
+    limit = number(arg(4), ~0)
     listed = stringVector()
     omitted = stringVector()
     included = stringVector()
@@ -462,6 +485,10 @@ fn page(files: stringVector, modules: stringVector, index: dict, http: bool, ord
             key = diagnostic.quote(moduleName(module, files[0], http))
             desc = "{\"name\":" + key + ",\"file\":" + diagnostic.quote(file) +
                 ",\"imports\":" + imports(module, modules, index, false) + "}"
+            if arg(5) != "" {
+                modulePage(out, desc, items, ranges[i*2], ranges[i*2+1], limit)
+                return
+            }
             size = desc.len + 1
             count = 0
             for k in ranges[i*2]..ranges[i*2+1] {
@@ -641,7 +668,7 @@ fn show(files: stringVector, modules: stringVector, index: dict, http: bool,
         if brief {
             if i == 0 { print("# " + file) }
             else { print("\n# " + name + " (" + file + ")") }
-        } else {
+        } else if arg(5) == "" {
             print(name + "  " + file)
             deps = imports(module, modules, index, true)
             if deps != "" { print("  imports " + plain(deps, 4000)) }
@@ -669,7 +696,28 @@ fn report(files: stringVector, inputs: stringVector, modules: stringVector,
     brief = arg(1) == "--brief"
     human = brief || arg(1) == "--text" || arg(1) == "--text-symbol"
     single = arg(1) == "--symbol" || arg(1) == "--text-symbol"
-    capped = single && arg(5) != ""
+    // Keep every visible label for cross-module edges. Restrict only
+    // the output order and declaration formatting to the requested file.
+    selected = ~0
+    if !single && arg(5) != "" {
+        for i in 0..order.len {
+            if moduleName(modules[order[i]], files[0], http) == arg(5) {
+                selected = order[i]
+                break
+            }
+        }
+        if selected == ~0 {
+            message = "no module '" + plain(arg(5), 100) + "' in this program"
+            if !human {
+                print("{\"ok\":false,\"code\":\"unknown_module\",\"message\":" +
+                      diagnostic.quote(message) + ",\"suggestions\":[]}")
+            }
+            fail(message)
+        }
+        clear(mut order)
+        push(mut order, selected)
+    }
+    capped = (single && arg(5) != "") || (selected != ~0 && arg(4) != "")
     wanted = arg(2)
     found = 0
     labels = stringVector()
@@ -719,7 +767,7 @@ fn report(files: stringVector, inputs: stringVector, modules: stringVector,
     push(mut items, "")
     out = "{\"ok\":true,\"subset\":\"declarations-and-references\","
     for i in 1..labels.len {
-        if labels[i] == "" {
+        if labels[i] == "" || (selected != ~0 && meta[i*10+4] != selected) {
             push(mut items, "")
             continue
         }

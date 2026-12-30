@@ -53,6 +53,37 @@ fn internal() {}
         self.assertIn(report["symbol"]["signature"], symbol)
         self.assertEqual(report["impact"], ["local", "main"])
 
+    def test_map_module(self):
+        text = self.inspect("map", "--module", "tools").stdout
+        self.assertIn("fn tools.internal()", text)
+        self.assertIn("  called by local\n", text)
+        self.assertNotIn("fn local()", text)
+        whole = json.loads(self.inspect("map", "--json").stdout)
+        tools = json.loads(self.inspect("map", "--module", "tools", "--json").stdout)
+        self.assertEqual(tools["modules"], whole["modules"][1:])
+        self.assertEqual(tools["symbols"], whole["symbols"][2:])
+        self.assertEqual(tools["total"], 4)
+        self.assertNotIn("next", tools)
+        for offset in range(5):
+            page = json.loads(self.inspect("map", "--limit", "0", "--json", "--offset",
+                                           str(offset), "--module", "tools").stdout)
+            self.assertEqual(page["total"], 4)
+            self.assertEqual(page["symbols"], tools["symbols"][offset:offset + 1])
+            self.assertEqual(page.get("next"), offset + 1 if offset < 3 else None)
+        entry = json.loads(self.inspect("map", "--module", "main", "--offset", "1", "--json").stdout)
+        self.assertEqual(entry["symbols"], whole["symbols"][1:2])
+        self.assertEqual(entry["modules"], whole["modules"][:1])
+
+    def test_map_module_errors(self):
+        unknown = json.loads(self.inspect("map", "--module", "tool", "--json", status=1).stdout)
+        self.assertEqual(unknown["code"], "unknown_module")
+        for args in (("--offset", "1", "--json"), ("--module", "tools", "--offset", "1"),
+                     ("--module", "tools", "--symbol", "local"),
+                     ("--module", "tools", "--module", "main"),
+                     ("--module", "tools", "--offset", "-1", "--json"),
+                     ("--module", "tools", "--offset", str(2**64), "--json")):
+            self.assertEqual(self.inspect("map", *args, status=1).stdout, "")
+
     def test_brief(self):
         result = self.inspect("brief").stdout
         self.assertIn("fn local() -> u64  // line 2", result)

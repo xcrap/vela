@@ -65,6 +65,27 @@ class Standalone(unittest.TestCase):
         seed.write_bytes(saved)
         run("bootstrap-core")
 
+        # Generated assembly has the linker's 16 MiB limit, even though
+        # the compiler and bundle loader take at most 2 MiB of source.
+        optimizer = root / ".build/darwin-arm64/vela-optimize"
+        large = root / "large.s"
+        comment = b"//" + b" " * (16 * 1024 * 1024 - 3) + b"\n"
+        large.write_bytes(comment)
+        self.assertEqual(subprocess.check_output([optimizer, large], cwd=root, env=env, timeout=30),
+                         comment)
+        with large.open("ab") as stream:
+            stream.write(b"\n")
+        failed = subprocess.run([optimizer, large], cwd=root, env=env, capture_output=True, timeout=30)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn(b"input exceeds 16 MiB", failed.stderr)
+
+        # One block of 64 updates followed by a single scalar iteration.
+        loop = root / "loop.vel"
+        loop.write_text("fn main() {\n    total = 3\n    for i in 0..65 { total = total + 2 }\n"
+                        "    print(total)\n}\n")
+        self.assertIn("b.lo .Lscalar", run("asm", loop))
+        self.assertEqual(run("run", loop), "133\n")
+
         entry = "examples/islands/main.vel"
         expected = "Pico rises to 2351 m\nDistinct bytes: 14\n"
         self.assertIn("OK", run("check", entry))

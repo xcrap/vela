@@ -1,0 +1,47 @@
+// Parse only an explicitly selected native link manifest. Emit one
+// normalized directive per line. The host resolves paths relative to the
+// manifest and passes each argument separately to the native linker.
+fn space(c: u64) -> bool { return c == 32 || (c >= 9 && c <= 13) }
+
+fn library(name: string) -> bool {
+    for c in name {
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') { continue }
+        if c != '_' && c != '+' && c != '-' && c != '.' { return false }
+    }
+    return name.len != 0
+}
+
+fn item(s: string, start: u64, stop: u64, line: u64) -> bool {
+    begin = start
+    end = stop
+    while begin < end && space(s[begin]) { begin = begin + 1 }
+    if begin == end || s[begin] == '#' { return false }
+    while space(s[end - 1]) { end = end - 1 }
+    split = begin
+    while split < end && !space(s[split]) { split = split + 1 }
+    directive = slice(s, begin, split)
+    key = directive.value
+    while split < end && space(s[split]) { split = split + 1 }
+    operand = slice(s, split, end)
+    value = operand.value
+    if value.len == 0 || (key != "input" && key != "include" && !(key == "library" && library(value))) {
+        fail(arg(1) + ":" + text(line) + ": expected input PATH, include DIR or library NAME")
+    }
+    print(key + " " + value)
+    return key != "include"
+}
+
+fn main() {
+    data = readFile(arg(1))?
+    start = 0
+    line = 1
+    found = false
+    for i in 0..data.len + 1 {
+        if i == data.len || data[i] == 10 {
+            if item(data, start, i, line) { found = true }
+            start = i + 1
+            line = line + 1
+        }
+    }
+    if !found { fail("empty native link manifest") }
+}
