@@ -1,0 +1,33 @@
+name: Standalone Vela on Apple Silicon
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/self-hosted.yml'
+      - 'vela'
+      - 'tools/linux/selfhost.sh'
+      - 'tools/darwin/**'
+      - 'packages/vela/bootstrap/*.vel'
+      - 'packages/vela/bootstrap/core/**'
+      - 'packages/vela/bootstrap/seed/darwin-arm64/**'
+      - 'examples/hello.vel'
+      - 'examples/islands/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bootstrap:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Rebuild without Rust and run the standalone compiler
+        run: |
+          test "$(uname -sm)" = "Darwin arm64"
+          python3 -B tools/darwin/test_bootstrap.py
