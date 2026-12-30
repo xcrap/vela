@@ -2,87 +2,87 @@
 .docs-search[hidden]{display:none}
 .docs-search{
   display:inline-flex;align-items:center;justify-content:center;flex:none;gap:8px;
-  height:40px;padding:0 12px;color:var(--ink);font-size:15px;line-height:1;
-  background:transparent;border:1px solid #14131180;border-radius:22px
+  height:41px;padding:0 12px;color:var(--ink);font-size:15px;line-height:1;
+  background:transparent;border:1px solid var(--line)
 }
-.docs-search kbd{font:13px var(--mono);letter-spacing:0;margin-left:10px}
+.docs-search kbd{font:11px var(--mono);letter-spacing:0;margin-left:10px;padding:4px 6px;background:var(--rule)}
 .docs-search:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
 html:has(#docs-search-dialog[open]){overflow:hidden}
 #docs-search-dialog{
   --inset:22px;
   margin:clamp(20px,12svh,140px) auto auto;padding:0;width:min(640px,92vw);
-  max-width:none;max-height:76dvh;border:1px solid #17161525;border-radius:17px;
-  color:var(--ink);background:#fffcf8;box-shadow:0 30px 90px #17161542;
+  max-width:none;max-height:76dvh;border:1px solid var(--ink);
+  color:var(--ink);background:var(--paper);box-shadow:7px 7px 0 var(--ink);
   overscroll-behavior:contain
 }
 #docs-search-dialog[open]{display:flex;flex-direction:column}
-#docs-search-dialog::backdrop{background:#19151180}
+#docs-search-dialog::backdrop{background:#0c0c0b80}
 #docs-search-dialog button{background:transparent;border:none}
-#docs-search-dialog button:focus-visible{outline:2px solid var(--link);outline-offset:2px}
+#docs-search-dialog button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .search-field{
   display:flex;align-items:center;gap:14px;padding:12px var(--inset);
-  border-bottom:1px solid var(--line)
+  background:var(--accent);border-bottom:1px solid var(--ink)
 }
 .search-field>svg{width:24px;height:24px;flex:none}
-.search-field:focus-within>svg{color:var(--link)}
+.search-field:focus-within>svg{color:var(--ink)}
 #docs-query{
   flex:1;min-width:0;font:inherit;font-size:19px;letter-spacing:-.03em;
   background:none;color:inherit;border:0;padding:5px 0;outline:none
 }
-#docs-query::placeholder{color:#70685f;opacity:1}
+#docs-query::placeholder{color:var(--muted);opacity:1}
 #docs-query::-webkit-search-cancel-button{display:none}
 #docs-search-dialog .search-close{
-  display:grid;place-items:center;flex:none;border-radius:50%;
+  display:grid;place-items:center;flex:none;
   width:36px;height:36px;padding:0;margin-right:-7px
 }
 .search-groups{display:flex;gap:6px;padding:16px var(--inset) 0}
 #docs-search-dialog .search-groups button{
-  font-size:14px;font-weight:510;padding:4px 13px;border:1px solid var(--line);border-radius:18px
+  font-size:14px;font-weight:510;padding:4px 13px;border:1px solid var(--line)
 }
 #docs-search-dialog .search-groups [aria-pressed=true]{color:#fff;background:var(--ink);border-color:var(--ink)}
-.search-summary{font-size:14px;color:#625b53;margin:14px var(--inset) 8px}
+.search-summary{font-size:14px;color:var(--muted);margin:14px var(--inset) 8px}
 #docs-results{
   overflow-y:auto;overscroll-behavior:contain;max-height:46dvh;scroll-padding:4px;
   margin:0 8px 8px;scrollbar-width:thin
 }
 #docs-results a{
-  display:block;border-radius:9px;padding:11px calc(var(--inset) - 8px);
+  display:block;border-top:1px solid var(--rule);padding:11px calc(var(--inset) - 8px);
   font-size:17px;font-weight:550;line-height:1.35;overflow-wrap:anywhere;letter-spacing:-.025em
 }
 #docs-results small{
-  display:block;color:var(--link);font-size:13px;font-weight:500;
+  display:block;color:var(--muted);font:11px var(--mono);text-transform:uppercase;
   letter-spacing:-.01em;margin-bottom:3px
 }
 #docs-results span{
-  display:block;font-size:14px;font-weight:420;color:#514b44;margin-top:3px;letter-spacing:-.01em
+  display:block;font-size:14px;font-weight:420;color:var(--muted);margin-top:3px;letter-spacing:-.01em
 }
-#docs-results mark{background:#ffcfac;color:var(--ink);font-weight:550;border-radius:2px}
-#docs-results [aria-selected=true]{background:#ffe9da;box-shadow:inset 3px 0 var(--accent)}
+#docs-results mark{background:var(--accent);color:var(--ink);font-weight:600}
+#docs-results [aria-selected=true]{background:#ffda0029;box-shadow:inset 4px 0 var(--ink)}
 .search-help{
   display:flex;align-items:center;gap:22px;padding:13px var(--inset);
-  border-top:1px solid var(--line);color:#625b53;font-size:13px
+  border-top:1px solid var(--line);color:var(--muted);font-size:13px
 }
 .search-help kbd{
   display:inline-block;padding:0 5px;color:var(--ink);border:1px solid #d5cec5;
-  border-radius:4px;text-align:center;font:12px/1.6 var(--mono);margin-right:2px
+  text-align:center;font:12px/1.6 var(--mono);margin-right:2px
 }
 @media(hover:hover) and (pointer:fine){
-  .docs-search:hover{background:#ffffff30}
+  .docs-search:hover{background:var(--accent)}
   #docs-search-dialog .search-close:hover,
   #docs-search-dialog .search-groups [aria-pressed=false]:hover,
-  #docs-results a:hover{background:#fff0e5}
+  #docs-results a:hover{background:var(--rule)}
 }
 @media(max-width:850px){
-  .docs-search{padding:0;width:42px;height:42px}
+  .docs-search{padding:0;width:42px;height:42px;border:0}
   .docs-search span,.docs-search kbd{display:none}
 }
 @media(max-width:620px),(max-height:560px){
-  #docs-search-dialog{--inset:15px;width:96vw;max-height:90dvh;margin-top:3svh}
+  #docs-search-dialog{--inset:15px;width:92vw;max-height:90dvh;margin-top:3svh}
   .search-field{padding-block:8px;gap:9px}
   .search-field>svg{width:19px;height:19px}
   #docs-query{font-size:16px}
   .search-groups{gap:4px;padding-top:12px}
-  #docs-search-dialog .search-groups button{padding:6px 12px}
+  #docs-search-dialog .search-groups button{padding:6px 9px}
   .search-summary{margin-block:9px 5px}
   .search-help{display:none}
   #docs-results{max-height:55dvh}
@@ -91,4 +91,9 @@ html:has(#docs-search-dialog[open]){overflow:hidden}
   #docs-results [aria-selected=true],#docs-search-dialog .search-groups [aria-pressed=true]{
     outline:2px solid Highlight;outline-offset:-2px
   }
+}
+
+@media (prefers-reduced-motion:no-preference){
+  #docs-search-dialog[open]{animation:search-open .22s var(--ease)}
+  @keyframes search-open{from{transform:translateY(-8px);opacity:0}}
 }

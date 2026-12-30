@@ -1,114 +1,154 @@
 /* One set of links serves the sticky sidebar and the mobile guide list. */
+.docs-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--paper);
+  border-bottom: 1px solid var(--ink);
+}
 .docs-header .wrap {
   display: grid;
   grid-template-columns: auto auto minmax(0, 1fr) auto auto;
   align-items: center;
+  height: var(--top);
+  font-size: 16px;
+  font-weight: 560;
+  letter-spacing: -.025em;
 }
-.docs-header .docs-sections {
-  margin: 0 clamp(26px, 4vw, 72px);
-  gap: clamp(18px, 2.2vw, 38px);
+.logo svg {display: block; width: clamp(93px,7vw,118px); height: auto}
+.docs {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: 16px;
+  font: 400 13px var(--mono);
+  letter-spacing: .03em;
+  text-transform: uppercase;
+}
+.docs::before {content: '//'; font: 600 22px var(--display)}
+.docs-sections {
+  display: flex;
+  margin: 0 clamp(20px,4vw,70px);
+  gap: clamp(18px,2.2vw,38px);
   align-self: stretch;
 }
 .docs-sections a {
   display: flex;
   align-items: center;
-  height: 100%;
   position: relative;
+  isolation: isolate;
 }
-.docs-sections a[aria-current] {font-weight: 650}
-.docs-sections a[aria-current]::after {
+.docs-sections a::after {
   content: "";
   position: absolute;
-  bottom: 0;
-  inset-inline: 0;
-  height: 3px;
-  background: currentColor;
+  z-index: -1;
+  bottom: 38%;
+  inset-inline: -4px;
+  height: .58em;
+  transform-origin: left;
+  transform: scaleX(0);
+  background: var(--accent);
 }
-.docs-header .docs-repo {margin-left: clamp(18px, 2.5vw, 40px); white-space: nowrap}
+.docs-sections a[aria-current] {font-weight: 650}
+.docs-sections a[aria-current]::after {transform: scaleX(1)}
+.docs-repo {
+  margin-left: clamp(16px,2.3vw,42px);
+  white-space: nowrap;
+  height: 41px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border: 1px solid;
+  padding-inline: 16px;
+}
+.docs-repo span {
+  font-size: 0;
+  width: 11px;
+  height: 11px;
+  border-top: 1.5px solid;
+  border-right: 1.5px solid;
+  background: linear-gradient(135deg, transparent 44%, currentColor 45% 55%, transparent 56%);
+}
 .docs-menu {display: none}
-.docs-header + .layout {
-  grid-template-columns: clamp(204px, 17.5%, 265px) minmax(0, 1fr) 16%;
-  column-gap: 4.7%;
-}
-#docs-guides {
-  padding: 34px 6px 45px 5px;
-  scroll-padding: 18px;
-  overscroll-behavior: contain;
-}
-#docs-guides details {border-bottom: 1px solid var(--line)}
-#docs-guides details[open] {padding-bottom: 18px}
+#docs-guides {scroll-padding: 18px}
+#docs-guides details {border-top: 1px solid var(--line)}
+#docs-guides details:first-child {border-top: 2px solid var(--ink)}
+#docs-guides details:last-child {border-bottom: 1px solid var(--line)}
+#docs-guides details[open] {padding-bottom: 22px}
 #docs-guides summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 3px 14px 0;
+  padding: 14px 0;
   cursor: pointer;
-  font-size: 17px;
-  font-weight: 610;
-  letter-spacing: -.025em;
-  line-height: 1.4;
+  font-size: 18px;
+  font-weight: 640;
+  letter-spacing: -.03em;
+  line-height: 1.25;
   list-style: none;
 }
 #docs-guides summary::-webkit-details-marker {display: none}
 #docs-guides summary::after {
   content: "";
-  width: 7px;
-  height: 7px;
-  margin-right: 4px;
-  border-right: 1.6px solid currentColor;
-  border-bottom: 1.6px solid currentColor;
-  transform: rotate(-45deg);
+  width: 14px;
+  height: 14px;
+  margin-right: 3px;
+  background: linear-gradient(currentColor 0 0) 50% / 100% 2px no-repeat,
+              linear-gradient(currentColor 0 0) 50% / 2px 100% no-repeat;
 }
-#docs-guides [open] summary::after {transform: translateY(-2px) rotate(45deg)}
-#docs-guides p {margin: 20px 0 5px; font-size: 11px}
+#docs-guides [open] summary::after {transform: rotate(45deg)}
+#docs-guides p {margin: 21px 0 7px; color: var(--muted); font-size: 11px}
 #docs-guides summary + p {margin-top: 5px}
 #docs-guides a {
-  position: relative;
-  padding: 6px 6px 6px 14px;
+  padding: 7px 8px 7px 13px;
   border-left: 1px solid var(--line);
   overflow-wrap: anywhere;
 }
 #docs-guides a[aria-current] {
-  border-color: var(--accent);
-  background: #ffede2;
-  border-radius: 0 5px 5px 0;
+  border-color: var(--ink);
+  background: var(--accent);
+  font-weight: 620;
+  padding-right: 25px;
 }
-#docs-guides a[aria-current]::before {
+#docs-guides a[aria-current]::after {
+  content: "";
   position: absolute;
-  inset: 0 auto 0 -1px;
-  width: 3px;
-  height: auto;
-  transform: none;
+  inset: 50% 11px auto auto;
+  background: var(--ink);
+  width: 7px;
+  height: 7px;
+  transform: translateY(-50%);
 }
 @media (hover: hover) {
-  #docs-guides summary:hover {color: var(--link)}
-  #docs-guides a:hover {border-color: var(--accent)}
-  .docs-header .docs-sections a:hover {text-decoration: none; background: #ffffff10}
+  #docs-guides a:not([aria-current]):hover {border-color: var(--ink); background: var(--rule)}
+  #docs-guides summary:hover::after {background-color: var(--accent)}
+  .docs-sections a:hover::after {transform: scaleX(1)}
+  .docs-repo:hover {background: var(--ink); color: var(--paper); border-color: var(--ink)}
 }
-@media (max-width: 1090px) {
-  .docs-header + .layout {grid-template-columns: clamp(190px, 24%, 225px) minmax(0, 1fr)}
+@media (prefers-reduced-motion: no-preference) {
+  .docs-sections a::after, .docs-repo span {transition: transform .32s var(--ease)}
+  .docs-repo:hover span {transform: translate(2px,-2px)}
 }
 @media (max-width: 760px) {
-  .docs-header {
-    background: linear-gradient(var(--accent) 65px, #fffcf8 65px);
-    border-bottom: 1px solid var(--line);
-  }
   .docs-header .wrap {
     height: auto;
+    font-size: 14px;
     grid-template-rows: 65px 48px;
     grid-template-columns: auto auto 1fr auto auto;
   }
-  .docs-header .docs-sections {
+  .logo svg {width: 84px}
+  .docs {margin-left: 10px; gap: 7px; font-size: 11px}
+  .docs::before {font-size: 18px}
+  .docs-sections {
     grid-area: 2 / 1 / 3 / -1;
-    justify-self: start;
     margin: 0;
     gap: clamp(14px, 5vw, 28px);
+    border-top: 1px solid var(--line);
   }
-  .docs-header .docs-sections a {display: flex}
-  .docs-header .docs-sections a[aria-current]::after {background: var(--accent)}
-  .docs-header .docs-search {grid-area: 1 / 4}
-  .docs-header .docs-repo {grid-area: 1 / 5; margin-left: 12px}
-  .docs-header .docs-menu {
+  .docs-sections a::after {bottom: 28%}
+  .docs-search {grid-area: 1 / 4}
+  .docs-repo {grid-area: 1 / 5; margin-left: 10px; border: 0; gap: 5px; padding: 0 0 0 3px}
+  .docs-menu {
     grid-area: 2 / 1 / 3 / -1;
     justify-self: end;
     display: flex;
@@ -118,12 +158,11 @@
     padding: 0;
     border: 0;
     background: transparent;
-    font-weight: 570;
+    font-weight: 580;
     font-size: 14px;
   }
-  .docs-menu[aria-expanded="true"] {color: var(--link)}
+  .docs-menu[aria-expanded=true] svg {background: var(--accent)}
   #docs-guides {
-    display: block;
     position: static;
     max-height: none;
     padding: 12px 0 0;
@@ -133,15 +172,15 @@
   #docs-guides[data-mobile="open"] {
     position: fixed;
     z-index: 1;
-    inset: 114px 0 0;
+    inset: var(--top) 0 0;
     overflow-y: auto;
-    background: #fffcf8;
-    padding: 8px 5% max(36px, env(safe-area-inset-bottom));
+    background: var(--paper);
+    padding: 18px 5% max(36px, env(safe-area-inset-bottom));
   }
   html:has(#docs-guides[data-mobile="open"]) {overflow: hidden}
   #docs-guides a {padding-block: 11px; font-size: 16px}
 }
 @media (max-width: 355px) {
-  .docs-header .docs-repo {display: none}
-  .docs-header .docs-sections {gap: 12px}
+  .docs-repo {display: none}
+  .docs-sections {gap: 12px}
 }

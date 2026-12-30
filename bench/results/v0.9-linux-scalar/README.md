@@ -2,6 +2,8 @@
 
 The [self-hosted compiler at 3720c16](https://github.com/xcrap/vela/commit/3720c168814bf828e8af9d0bc6c5404f255b4900) built all nine suites. The five Vela tool hashes match across every report. Measurements ran serially on a shared Intel Xeon Platinum 8573C with Rust 1.101.0 and Blood 0.0.24.
 
+> This snapshot predates a compiler fix. A variable multiplier in `base + index * factor` could be mistaken for a literal. [184c178](https://github.com/xcrap/vela/commit/184c1789c03f6bcb4a4120d0f0c8a74667754ef0) corrects the error. See the [subsequent run](../v0.9-linux-periods/README.md) for measurements with that fix. The samples below are unchanged.
+
 ## Results
 
 The strict performance gate failed. Across 27 CPU workloads Vela recorded 6 wins, 7 inconclusive and 14 losses against Rust and 6 wins, 6 inconclusive and 15 losses against Blood. It beat both rivals on `fib`, `lcg`, `vec_index_write`, `tcp`.

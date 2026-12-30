@@ -12,7 +12,9 @@ Use the [Darwin benchmark runners](darwin/README.md) for standalone builds. The 
 
 ## Native Linux x86-64
 
-The [latest standalone report](results/v0.9-linux-scalar/README.md) covers scalar loops, floating-point operations, memory allocation, dictionaries and JSON event parsing. Vela beat both rivals on 4 of 27 strict CPU workloads. On the separate 41-workload elapsed comparison, it had lower medians than both on 6. The strict gate failed. The report includes all samples and a comparison with the previous run.
+The [latest standalone report](results/v0.9-linux-periods/README.md) covers periodic sums, signed arithmetic, short searches and dictionary lookups. It includes the fix for variable multipliers. Vela beat both rivals on 7 of 27 strict CPU workloads. On the separate 41-workload elapsed comparison, it had lower medians than both on 4. The strict gate failed. The report includes all samples and a comparison with the previous run.
+
+The [scalar loop report](results/v0.9-linux-scalar/README.md) covers scalar loops, floating-point operations, memory allocation, dictionaries and JSON event parsing. Vela beat both rivals on 4 of 27 strict CPU workloads. On the separate 41-workload elapsed comparison, it had lower medians than both on 6. The strict gate failed. The report includes all samples and a comparison with the previous run.
 
 The [dependency injection report](results/v0.9-linux-services/README.md) covers the 0.9 build with compile-time dependency injection, updated loop code, allocation, JSON and string comparisons. Vela beat both rivals on 4 of 27 strict CPU workloads. On the separate 41-workload elapsed comparison, it had lower medians than both on 3. The strict gate failed. The report includes all samples and a comparison with the previous run.
 

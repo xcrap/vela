@@ -1,0 +1,194 @@
+'use strict';
+const suites={
+  full:{label:'Workloads',clock:'Elapsed time',note:'Median of six process medians. Elapsed times are descriptive.',
+    picks:['utf8_validate_16mb','particles','closure_hof_chain','hex_decode','arena_alloc_20k','f64_parse_and_fmt']},
+  kernels:{label:'Kernels',clock:'Thread CPU',note:'24 rounds per kernel. Strict wins require a 3% margin and a paired sign test.',
+    picks:['strings','modules','counts','packets','heap','window']},
+  apps:{label:'Apps',clock:'Child CPU',note:'30 rounds per app, including startup. Strict wins require a 3% margin and a paired sign test.',
+    picks:['ledger','tokens','expenses','balance','textstat','manifest']}
+};
+const titles={utf8_validate_16mb:'UTF-8 validation',closure_hof_chain:'Closure chain',f64_parse_and_fmt:'Float parsing & formatting',
+ arena_alloc_20k:'Arena allocation',textstat:'Text statistics',zstd_decompress:'Zstandard decode',
+ json_parse:'JSON parsing',hex_decode:'Hex decode',hex_encode:'Hex encode',fib:'Fibonacci',lcg:'LCG',nbody:'N-body',
+ sha256_16mb:'SHA-256 · 16 MB',blake3_16mb:'BLAKE3 · 16 MB',ast_enum_fold:'AST enum fold',u64_to_str:'u64 to string',
+ str_to_u64:'String to u64',bytes_eq:'Byte equality',vec_sum_i64:'Vector sum · i64',str_split_lines:'Split lines',
+ map_str_insert:'Map string insert',interner_100k:'String interning',str_push:'String push',str_join:'String join'};
+const title=k=>titles[k]||k.replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
+const time=ns=>(ns/1e6).toFixed(ns<1e6?4:3);
+const ratio=row=>Math.min(row.ns[1],row.ns[2])/row.ns[0];
+const gap=r=>100*(1-Math.min(ratio(r),1/ratio(r)));
+const leads=row=>row.vs.every(v=>v==='lower'||v==='win');
+let suite='full',choice=suites.full.picks[0];
+const ids=()=>Object.keys(DATA[suite]);
+const row=k=>DATA[suite][k];
+function buttons(){
+  const cfg=suites[suite],keys=ids();
+  $$('[data-suite]').forEach(b=>pressed(b,b.dataset.suite===suite));
+  const count=keys.filter(k=>leads(row(k))).length;
+  $('#number').innerHTML=count+'<span> / '+keys.length+'</span>';
+  reveal($('#number'),{duration:380,offset:10});
+  $('#what').textContent=suite==='full'?'Lowest elapsed median':'Strict wins over both';
+  $('#max').textContent=digits(keys.length);
+  $('#plotTitle').textContent='Time gap to the faster rival · %';
+  $('#methodText').textContent=cfg.note;
+  $('#clock').textContent=cfg.clock+' · '+DATA.version+' · ms';
+  $('#all').innerHTML='View all '+keys.length+' results '+icon('out');
+  const strip=$('#strip');
+  if(strip.dataset.suite!==suite){
+    strip.replaceChildren();
+    strip.dataset.suite=suite;
+    reveal(strip,{offset:0,side:true});
+    for(const k of keys){
+      const b=document.createElement('button');
+      b.dataset.key=k;
+      b.onclick=()=>select(k);
+      b.style.setProperty('--order',keys.indexOf(k));
+      b.onpointerenter=()=>readout(k);
+      b.onpointerleave=()=>readout(choice);
+      b.onkeydown=e=>{
+        const i=keys.indexOf(k),jump={Home:0,End:keys.length-1,ArrowRight:(i+1)%keys.length,ArrowLeft:(i+keys.length-1)%keys.length};
+        if(!(e.key in jump))return;
+        e.preventDefault();
+        select(keys[jump[e.key]]);
+        strip.children[jump[e.key]].focus();
+      };
+      strip.append(b);
+    }
+  }
+
+  [...strip.children].forEach(b=>{
+    const k=b.dataset.key,r=row(k),v=gap(r);
+    b.classList.toggle('won',leads(r));
+    b.style.setProperty('--h',v+'%');
+    b.title=title(k)+' · '+time(r.ns[0])+' ms · '+r.vs[0]+' vs Blood, '+r.vs[1]+' vs Rust';
+    b.setAttribute('aria-label',b.title);
+  });
+  select(choice);
+}
+function readout(k){
+  $('#focusName').textContent=digits(ids().indexOf(k)+1)+' / '+title(k)+' · '+gap(row(k)).toFixed(1)+'%';
+}
+function select(k){
+  choice=k;
+  const r=row(k),keys=ids();
+  const picks=[...suites[suite].picks];
+  if(!picks.includes(k))picks[picks.length-1]=k;
+  const list=$('#list');
+  if(list.dataset.keys!==picks.join('|')){
+    list.dataset.keys=picks.join('|');
+    list.replaceChildren();
+    picks.forEach(id=>{
+      const b=document.createElement('button');b.dataset.key=id;b.onclick=()=>select(id);list.append(b);
+    });
+  }
+  [...list.children].forEach(b=>{
+    const id=b.dataset.key;
+    pressed(b,id===k);
+    b.innerHTML=title(id)+(id===k?icon('arrow'):'');
+  });
+  $$('#strip button').forEach(b=>{
+    pressed(b,b.dataset.key===k);
+    b.tabIndex=b.dataset.key===k?0:-1;
+  });
+  readout(k);
+  $('#idx').textContent=digits(keys.indexOf(k)+1)+' / '+keys.length;
+  const heading=$('#caseName');
+  if(heading.textContent!==title(k)){
+    heading.textContent=title(k);
+    reveal(heading,{duration:310,offset:6});
+  }
+  const max=Math.max(...r.ns);
+  const labels=['Vela','Blood','Rust'];
+  if(!$('#bars').children.length)$('#bars').innerHTML=labels.map(l=>'<div class="bar"><strong>'+l+'</strong><i aria-hidden="true"><b></b></i><span></span></div>').join('');
+  $$('#bars .bar').forEach((el,i)=>{
+    el.querySelector('b').style.width=(100*r.ns[i]/max)+'%';
+    el.querySelector('span').textContent=time(r.ns[i])+' ms';
+  });
+  const high=Math.max(...r.points.flat());
+  const info=$('#sampleInfo');
+  info.textContent='Each dot represents one sample. The vertical line marks the median.';
+  const samples=$('#observations');
+  samples.replaceChildren();
+  r.points.forEach((xs,i)=>{
+    const line=document.createElement('div');line.className='bar';
+    line.innerHTML='<strong>'+labels[i]+'</strong><i></i><span>'+xs.length+' values</span>';
+    const track=line.querySelector('i');
+    xs.forEach((x,j)=>{
+      const dot=document.createElement('em');
+      dot.className='dot';dot.style.left=100*x/high+'%';dot.style.top=17+13*(j%6)+'%';
+      dot.title=labels[i]+' · '+digits(j+1)+' · '+time(x)+' ms';
+      dot.style.setProperty('--order',j);
+      dot.onpointerenter=dot.onclick=()=>{info.textContent=dot.title};
+      track.append(dot);
+    });
+    const tick=document.createElement('b');
+    tick.style.left=100*r.ns[i]/high+'%';tick.title='Median · '+time(r.ns[i])+' ms';
+    track.append(tick);
+    line.querySelector('span').textContent=time(r.ns[i])+' ms';
+    line.setAttribute('aria-label',labels[i]+' · '+xs.length+' values, median '+time(r.ns[i])+' ms');
+    samples.append(line);
+  });
+  const axis=document.createElement('div');axis.className='axis mono';
+  axis.innerHTML='<span>0</span><span>'+r.points[0].length+' samples</span><span>'+time(high)+' ms</span>';
+  samples.append(axis);
+  $('#finding').innerHTML=r.vs.map((v,i)=>{
+    const pct=(r.ns[0]/r.ns[i+1]-1)*100;
+    const desc=suite==='full'?(pct===0?'Same median':(Math.abs(pct)<.05?'<0.1':Math.abs(pct).toFixed(1))+'% '+(pct<0?'less':'more')+' time'):
+      ({win:'Strict win',loss:'Strict loss',inconclusive:'Inconclusive'})[v];
+    return '<span>'+desc+' vs '+labels[i+1]+'</span>';
+  }).join('');
+}
+function showSamples(enabled){
+  pressed($('#samples'),enabled);pressed($('#median'),!enabled);
+  $('#sampleInfo').hidden=!enabled;$('#observations').hidden=!enabled;$('#bars').hidden=enabled;
+}
+$('#samples').onclick=()=>showSamples(true);
+$('#median').onclick=()=>showSamples(false);
+$$('[data-suite]').forEach(b=>b.onclick=()=>{suite=b.dataset.suite;choice=suites[suite].picks[0];buttons()});
+buttons();
+
+function step(direction){
+  const keys=ids();
+  select(keys[(keys.indexOf(choice)+direction+keys.length)%keys.length]);
+}
+$('#prev').onclick=()=>step(-1);
+$('#next').onclick=()=>step(1);
+const modal=$('#modal');
+function show(name){
+  $('#modalHeading').textContent=name;
+  modal.showModal();modal.scrollTop=0;
+}
+$('#close').onclick=()=>modal.close();
+modal.onclick=e=>{if(e.target===modal){
+  const b=modal.getBoundingClientRect();
+  if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)modal.close();
+}};
+$('#method').onclick=()=>{
+  $('#body').replaceChildren($('#about').content.cloneNode(true));
+  show('How we measure');
+};
+$('#all').onclick=()=>{
+  $('#body').innerHTML='<input type="search" placeholder="Find a result…" aria-label="Filter results"><div class="thead"><span>Median · ms</span><span>Vela</span><span>Blood</span><span>Rust</span></div><div class="results"></div>';
+  const list=$('#body .results'),field=$('#body input');
+  function filter(){
+    list.replaceChildren();
+    const query=field.value.trim().toLowerCase();
+    for(const k of ids().filter(k=>(title(k)+' '+k).toLowerCase().includes(query))){
+      const b=document.createElement('button');
+      b.innerHTML='<span>'+title(k)+'</span>'+row(k).ns.map(n=>'<span>'+time(n)+'</span>').join('');
+      b.onclick=()=>{select(k);modal.close();$('#caseName').scrollIntoView({block:'center'})};
+      pressed(b,k===choice);list.append(b);
+    }
+    if(!list.children.length)list.innerHTML='<p>No matching results.</p>';
+  }
+  field.oninput=filter;filter();
+  show(suites[suite].label+' · '+DATA.version);field.focus();
+};
+$('#download').onclick=()=>{
+  const header='version,revision,suite,clock,case,vela_ns,blood_ns,rust_ns,vs_blood,vs_rust';
+  const lines=ids().map(k=>[DATA.version,DATA.revision,suite,suites[suite].clock,k,...row(k).ns,...row(k).vs].join(','));
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([[header,...lines].join('\r\n')+'\r\n'],{type:'text/csv'}));
+  a.download='vela-'+DATA.version+'-'+suite+'.csv';a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+};

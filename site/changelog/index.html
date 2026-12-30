@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#ff581d">
+<meta name="theme-color" content="#ffda00">
 <title>Changelog — Vela</title>
 <meta name="description" content="Explore Vela changes by version, language and package.">
 <link rel="canonical" href="https://xcrap.github.io/vela/changelog/">
@@ -16,7 +16,7 @@
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Vela’s layered white flame on orange beside the words “Write it plain. Run it native.”">
+<meta property="og:image:alt" content="A racing yacht in yellow and black beside “Write it plain. Run it native.”">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Changelog — Vela">
 <meta name="twitter:description" content="Explore Vela changes by version, language and package.">
@@ -26,6 +26,7 @@
 <link rel="stylesheet" href="../assets/home/style.css">
 <link rel="stylesheet" href="../assets/home/motion.css">
 <link rel="stylesheet" href="../assets/home/changelog.css">
+<link rel="stylesheet" href="../assets/poster/pages.css">
 </head>
 <body class="archive" id="top">
 <a class="skip" href="#updates">Skip to updates</a>
@@ -85,11 +86,11 @@
     <g transform="matrix(.86 .36 -.86 .36 260 20)">
      <path d="M20 20H238V238H20Z" fill="none" stroke="#dac6b3" stroke-width="1.5"/>
      <path d="M20 50h218M20 205h218" fill="none" stroke="#dac6b3"/>
-     <g transform="translate(77 60) scale(.275)" color="#ff581d"><svg xmlns="http://www.w3.org/2000/svg" viewBox="290 161 378 480" width="378" height="476" aria-hidden="true" >
+     <g transform="translate(77 60) scale(.275)" color="#ffda00"><svg xmlns="http://www.w3.org/2000/svg" viewBox="290 161 378 480" width="378" height="476" aria-hidden="true" >
 
   <g fill="currentColor" fill-rule="evenodd">
     <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/></g></svg></g>
-     <path d="M31 34h36M205 34h20M31 221h20M189 221h36" stroke="#ff581d" stroke-width="5"/>
+     <path d="M31 34h36M205 34h20M31 221h20M189 221h36" stroke="#ffda00" stroke-width="5"/>
      <path d="M75 34h22M59 221h55" stroke="#151310" stroke-width="5"/>
     </g>
    </g>
@@ -101,8 +102,8 @@
  <div id="updates" class="journal">
  <div class="archiveRule">
   <div class="tabs areas" role="group" aria-label="Filter changes">
-   <button data-filter="all" aria-pressed="true">All <small>37</small></button>
-<button data-filter="language" aria-pressed="false">Language <small>30</small></button>
+   <button data-filter="all" aria-pressed="true">All <small>39</small></button>
+<button data-filter="language" aria-pressed="false">Language <small>32</small></button>
 <button data-filter="http" aria-pressed="false">HTTP <small>4</small></button>
 <button data-filter="web" aria-pressed="false">Web <small>3</small></button>
   </div>
@@ -154,6 +155,16 @@
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
         <time datetime="2026-12-30" class="mono">30 Dec 2026</time>
        </div>
+    <article id="change-e0d57df" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/e0d57dfa62d032d06efeed1524242dd6fd733117">e0d57df ↗</a></div>
+     <h4><a href="#change-e0d57df">Reuse a complete cycle in repeating sums</a></h4>
+     <p>On Linux x86-64, Vela can prove that a masked counter produces the same sequence of terms on every cycle. It sums one cycle, scales that contribution and runs the final iterations normally. Short string searches and dictionary lookups also take fewer instructions.</p><a href="../docs/measurements.html#linux-09" class="under">Compare the results <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-184c178" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/184c1789c03f6bcb4a4120d0f0c8a74667754ef0">184c178 ↗</a></div>
+     <h4><a href="#change-184c178">Keep variable multipliers in scaled additions</a></h4>
+     <p>Vela now distinguishes a register from a literal when optimizing <code>base + index * factor</code>. Earlier development builds could substitute a constant for a variable factor.</p>
+    </article>
     <article id="change-1921e08" data-area="language">
      <div class="sub mono"><span>Language</span><a class="hash" href="https://github.com/xcrap/vela/commit/1921e08fea61b13b11a026cf297f26c30f69f505">1921e08 ↗</a></div>
      <h4><a href="#change-1921e08">Choose dependencies at compile time</a></h4>

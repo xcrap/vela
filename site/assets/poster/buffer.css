@@ -1,0 +1,204 @@
+/* The controlled diagram shares its edges with the page's twelve-column grid. */
+#language .trace {
+  --pad: clamp(20px, 2.8vw, 56px);
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  border-block: 1px solid;
+}
+.trace button:focus-visible {outline: 2px solid currentColor; outline-offset: -5px; z-index: 1}
+.trace .terminal {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  position: relative;
+  padding: calc(var(--pad) + 1.65em) 0 var(--pad);
+}
+.trace-file {position: absolute; top: var(--pad); left: var(--pad); display: flex; align-items: center; gap: .9em}
+.trace-file::before {content: ''; width: .68em; height: .68em; background: var(--sun)}
+.trace .copy {top: calc(var(--pad) - 12px); right: calc(var(--pad) - 10px); padding: 12px 10px}
+.trace #program {font-size: clamp(14px, 1.26vw, 24px); white-space: normal; margin: 1em 0 0}
+.trace-row {
+  display: block;
+  width: 100%;
+  text-align: left;
+  white-space: pre;
+  position: relative;
+  padding: 0 var(--pad);
+  min-height: 1.7em;
+  line-height: 1.7;
+  transition: background-color .22s, color .22s;
+}
+.trace-row::before {
+  content: attr(data-line);
+  display: inline-block;
+  color: #a29f95;
+  width: 3.2em;
+  font-size: .73em;
+  letter-spacing: 0;
+  vertical-align: .08em;
+}
+button.trace-row:hover {background: #ffffff19}
+button.trace-row[aria-pressed=true] {background: var(--sun); color: var(--ink)}
+.trace-row[aria-pressed=true]::before,.trace-row[aria-pressed=true] mark {color: inherit}
+button.trace-row::after {
+  content: '';
+  position: absolute;
+  right: var(--pad);
+  top: 50%;
+  border: .29em solid transparent;
+  border-left: .48em solid;
+  opacity: 0;
+  transform: translate(-.5em,-50%);
+  transition: opacity .25s, transform .35s var(--ease);
+}
+button.trace-row:is(:hover,[aria-pressed=true])::after {opacity: 1; transform: translate(.3em,-50%)}
+.trace-view {
+  min-width: 0;
+  padding: calc(var(--pad) * .75) var(--pad) var(--pad);
+  background: linear-gradient(90deg, var(--hair) 1px, transparent 1px) left / calc(100% / 7) 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.trace-meta,.trace-meta div,.trace-owner,.trace-owner div,.trace-transfer {display: flex; align-items: center}
+.trace-meta,.trace-owner {justify-content: space-between}
+.trace-meta button {min-width: 4em; min-height: 34px; text-transform: uppercase; border: 1px solid}
+.trace-meta button + button {border-left: none}
+.trace-meta button:hover {background: var(--sun)}
+.trace-meta button[aria-pressed=true] {color: var(--paper); background: var(--ink); border-color: var(--ink)}
+.trace-memory {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0,1fr));
+  margin-top: calc(var(--pad) * .65);
+  background: var(--sun);
+  position: relative;
+}
+.trace-memory::before,.trace-memory::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  width: 13px;
+  height: 13px;
+  background: linear-gradient(currentColor 0 0) center / 100% 2px no-repeat, linear-gradient(currentColor 0 0) center / 2px 100% no-repeat;
+  pointer-events: none;
+}
+.trace-memory::before {left: -7px; top: -7px}
+.trace-memory::after {right: -7px; bottom: -7px}
+.trace-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: relative;
+  padding: 9% 0 11%;
+  transition: background-color .25s, color .25s;
+}
+.trace-cell + .trace-cell {border-left: 1px solid #13130938}
+.trace-cell .mono {align-self: flex-start; margin-left: 12%}
+.trace-cell strong {
+  font: 600 clamp(60px, 7.6vw, 150px)/.93 Poster, sans-serif;
+  letter-spacing: -.025em;
+  margin-bottom: .14em;
+  transition: transform .42s var(--ease);
+}
+.trace-cell code {font-size: clamp(14px, 1.3vw, 25px)}
+.trace-cell[aria-pressed=true] {background: var(--ink); color: var(--sun)}
+.trace-cell:hover strong {transform: translateY(-.06em)}
+.trace-cell::after {
+  content: '';
+  height: .33em;
+  background: currentColor;
+  position: absolute;
+  inset: auto 0 0;
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform .35s var(--ease);
+}
+.trace-cell:hover::after {transform: none}
+.trace-owner {padding: calc(.54 * var(--pad)) 0; gap: .9em}
+.trace-owner div {justify-content: flex-end; gap: .8em; width: 74%}
+.trace-owner code {font-size: clamp(14px,1.3vw,25px); padding: .1em .45em; transition: background .3s}
+.trace-owner code:not(.holds) {color: #67665f}
+.trace-owner .holds {background: var(--sun)}
+.trace-transfer {width: 28%; position: relative}
+.trace-transfer::before {content:''; flex:1; height:2px; background:var(--ink); margin-right:-.16em}
+.trace-transfer::after {
+  content: '';
+  width: .64em;
+  height: .64em;
+  background: var(--ink);
+  position: absolute;
+  left: 0;
+  transition: left .7s var(--ease);
+}
+.transferred .trace-transfer::after {left: calc(100% - 1.4em)}
+.trace-caption {display: flex; align-items: flex-start; gap: var(--pad); padding-top: calc(var(--pad)*.65); border-top: 1px solid}
+.trace-index {font: 600 clamp(56px,6.1vw,120px)/.92 Poster,sans-serif; min-width: 1.02em; letter-spacing: -.04em}
+.trace-steps {display: grid}
+.trace-steps > div {grid-area: 1/1; visibility: hidden}
+.trace-steps .show {visibility: visible}
+.trace-caption h3 {margin: 0 0 .18em; line-height: 1.15}
+.trace-caption p {font-size: clamp(16px,1.38vw,26px); max-width: 43ch; line-height: 1.35}
+.trace-caption code {font-size: .91em; line-height: inherit}
+.trace-live {position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%)}
+.trace-controls {
+  grid-column: 1/-1;
+  display: grid;
+  grid-template-columns: 2fr 8fr 1fr 1fr;
+  border-top: 1px solid;
+  font-weight: 570;
+}
+.trace-controls button {
+  min-height: clamp(55px, 5.3vw, 100px);
+  display: flex;
+  position: relative;
+  gap: .9em;
+  align-items: center;
+  justify-content: center;
+  border-right: 1px solid var(--ink);
+  transition: background-color .28s, color .28s;
+}
+.trace-controls button[aria-disabled=true] {color: #98978d; cursor: default}
+.trace-controls .trace-next {border: none}
+.trace-controls svg {width: 1.35em; height: 1.35em}
+.trace-back svg {transform: rotate(180deg)}
+.trace-controls .trace-play {background: var(--sun)}
+.trace-play:not(.replay) svg {fill: currentColor; stroke: none}
+.trace-nav {display:grid; grid-template-columns: repeat(4,1fr)}
+.trace-nav button[aria-pressed=true],.trace-controls .trace-play:hover {background: var(--ink); color: var(--paper)}
+.trace-nav button[aria-pressed=true] .mono {color: var(--sun)}
+.trace-controls button:hover:not(.trace-play,[aria-pressed=true],[aria-disabled=true]) {background: var(--sun)}
+.trace-next[aria-disabled=false]:hover svg {transform: translateX(13%)}
+.trace-back[aria-disabled=false]:hover svg {transform: translateX(-13%) rotate(180deg)}
+@media (max-width: 950px) {
+  #language .trace {grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr)}
+  .trace-controls button {gap: .5em}
+  .trace .trace-row {padding-inline: 5%}
+  button.trace-row::after {right: 5%}
+  .trace-nav .mono {font-size: 10px}
+  .trace-caption {gap: .85em}
+}
+@media (max-width: 720px) {
+  #language .trace {grid-template-columns: minmax(0, 1fr); --pad: 5vw}
+  .trace #program {font-size: clamp(13px,3.55vw,18px); margin: .4em 0 0}
+  .trace-view {background-size: 25% 100%}
+  .trace-meta button {min-width: 44px}
+  .trace-cell strong {font-size: 16vw}
+  .trace-index {font-size: 13vw}
+  .trace-caption {padding-top: 4vw}
+  .trace-controls {grid-template-columns: 2fr 1fr 1fr}
+  .trace-controls button {min-height: 48px}
+  .trace-nav {grid-area: 1/1/2/-1; border-bottom: 1px solid}
+  .trace-nav button {flex-direction: column; font-size: 14px; gap: 1px; padding-block: 8px}
+  .trace-nav button:last-child {border: none}
+}
+@media (prefers-reduced-motion:no-preference) {
+  @keyframes traceIn {
+    from {opacity: .3; transform: translateY(.6em); clip-path: inset(0 0 100%)}
+    to {opacity: 1; transform: none; clip-path: inset(-5%)}
+  }
+  .trace-steps .show {animation: traceIn .42s var(--ease)}
+  .arrive .trace-cell {animation: traceIn .54s var(--ease) backwards}
+  .arrive .trace-cell:nth-child(2) {animation-delay: .06s}
+  .arrive .trace-cell:nth-child(3) {animation-delay: .12s}
+  .arrive .trace-cell:nth-child(4) {animation-delay: .18s}
+}
