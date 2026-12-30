@@ -1,12 +1,13 @@
 // Public: candidate emit
 // Specialize short scalar loops without changing alternate entry points.
-// Only forward internal edges and one final backward edge are allowed.
+// Allow forward internal edges, one shared bounds exit and a final back edge.
 import x86
 import x86control
 import x86integer
 import x86row
 import x86choose
 import x86period
+import x86indexed
 
 fn jump(w: u64) -> bool { return (w & 0xfc000000) == 0x14000000 }
 fn zero(w: u64) -> bool { return (w & 0xfe000000) == 0xb4000000 }
@@ -29,8 +30,8 @@ fn candidate(src: u8[], first: u64, scans: u64[]) -> u64 {
 
 fn divide(w: u64) -> bool { return (w & 0xffe0fc00) == 0x9ac00800 }
 
-// Reject SP/XZR except for explicit aliases. RAX and RDX stay free
-// for products and three-address arithmetic.
+// Reject SP/XZR except for the exact stack transfers in x86indexed.
+// RAX stays free for products and three-address arithmetic.
 fn operands(w: u64) -> u64 {
     d = 1 << (w & 31)
     n = 1 << ((w >> 5) & 31)
@@ -46,10 +47,10 @@ fn operands(w: u64) -> u64 {
         if acc != 31 { return d | n | m | (1 << acc) }
         return d | n | m
     }
-    if divide(w) || select(w) || (w & 0xffe0fc00) == 0x9bc07c00 ||
+    if (w & 0xffe0fc00) == 0x8a000000 || divide(w) || select(w) || (w & 0xffe0fc00) == 0x9bc07c00 ||
        (w & 0xbfe0fc00) == 0x8b000000 || (w & 0xffe0f000) == 0x8b000000 ||
        (w & 0xffe00000) == 0x8b400000 { return d | n | m }
-    return 0
+    return x86indexed.operands(w)
 }
 
 // Conditions consume only a directly preceding CMP. Its flags are live
@@ -58,15 +59,25 @@ fn operands(w: u64) -> u64 {
 fn plan(src: u8[], first: u64, last: u64, mut homes: u64[]) -> bool {
     flags = x86row.condition(x86row.word(src, last))
     mask = 0
+    product = false
     for i in first..last+1 {
         w = x86row.word(src, i)
         if x86row.condition(w) || select(w) {
             if i == first || !compare(x86row.word(src, i-1)) { return false }
         }
         if compare(w) && !flags { return false }
+        if divide(w) || (w & 0xffe0fc00) == 0x9bc07c00 { product = true }
         if i != last && (jump(w) || x86row.condition(w) || zero(w)) {
             dest = target(w, i)
-            if dest <= i || dest > last { return false }
+            if dest <= i { return false }
+            if dest > last {
+                // A failed unsigned check leaves via a shared stub with
+                // the exact registers and flags at the original branch.
+                if (w & 0xff00001f) != 0x54000002 || dest >= src.len / 4 ||
+                   (homes[32] != 0 && dest != homes[32]) { return false }
+                homes[32] = dest
+                continue
+            }
             next = x86row.word(src, dest)
             if x86row.condition(next) || select(next) || x86row.insert(next) { return false }
         }
@@ -86,8 +97,11 @@ fn plan(src: u8[], first: u64, last: u64, mut homes: u64[]) -> bool {
         if (mask & (1 << g)) == 0 { continue }
         host = x86.assigned(g)
         if host == 0 || host >= 16 {
-            if count == 4 || (count == 3 && (mask & (1 << 29)) != 0) { return false }
-            host = (0x51ba >> (4 * count)) & 15 // R10, R11, RCX, saved RBP
+            // Checked memory loops may also borrow RDX. Neither UMULH
+            // nor UDIV may be present, and no other pass may use RDX.
+            if count == 5 || (count == 4 && (product || homes[32] == 0)) ||
+               (count == 3 && (mask & (1 << 29)) != 0) { return false }
+            host = (0x251ba >> (4 * count)) & 15 // R10, R11, RCX, saved RBP, RDX
             count = count + 1
         }
         homes[g] = host + 1
@@ -127,6 +141,7 @@ fn arithmetic(w: u64, homes: u64[], mut out: u8[], at: u64) -> u64 {
     d = homes[w & 31] - 1
     n = homes[(w >> 5) & 31] - 1
     m = homes[(w >> 16) & 31] - 1
+    if x86indexed.operands(w) != 0 { return x86indexed.memory(w, mut out, at) }
     if x86row.copy(w) { return copyReg(m, d, mut out, at) }
     if x86row.compare(w) { return x86.registers(mut out, at, 0x39, m, n) }
     if compare(w) {
@@ -191,6 +206,7 @@ fn arithmetic(w: u64, homes: u64[], mut out: u8[], at: u64) -> u64 {
     p = copyReg(n, d, mut out, p)
     opcode = 1
     if w >> 30 == 3 { opcode = 0x29 }
+    if (w & 0xffe0fc00) == 0x8a000000 { opcode = 0x21 }
     return x86.registers(mut out, p, opcode, m, d)
 }
 
@@ -199,7 +215,7 @@ fn arithmetic(w: u64, homes: u64[], mut out: u8[], at: u64) -> u64 {
 // CMP flags. No local edge may enter between the branch and NEG.
 fn conditionalNeg(src: u8[], first: u64, i: u64, last: u64) -> u64 {
     other = target(x86row.word(src, i), i)
-    if other < i+3 { return 0 }
+    if other < i+3 || other > last { return 0 }
     tail = x86row.word(src, other-1)
     if !jump(tail) { return 0 }
     end = target(tail, other-1)
@@ -227,15 +243,35 @@ fn conditionalNeg(src: u8[], first: u64, i: u64, last: u64) -> u64 {
     return neg
 }
 
-// Preserve each guest register at the unique exit. An external jump
+fn leave(homes: u64[], flags: bool, dest: u64, mut out: u8[], at: u64) -> u64 {
+    p = at
+    if flags {
+        p = x86.op(mut out, p, 0xf5) // CMP sets CF on borrow, ARM C means no borrow
+        p = x86.save(mut out, p)
+    }
+    p = x86row.exchange(homes, mut out, p, true)
+    if homes[31] >= 4 { p = x86.op(mut out, p, 0x5d) }
+    p = x86.op(mut out, p, 0xe9)
+    return x86control.rel(mut out, p, dest)
+}
+
+// Preserve each guest register at both exits. An external jump
 // into the original body still uses the normal register convention.
 fn emit(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
-    homes = array(32)
+    homes = array(33)
     if !plan(src, first, last, mut homes) { return 0 }
     p = at
-    if homes[31] == 4 { p = x86.op(mut out, p, 0x55) }
+    if homes[31] >= 4 { p = x86.op(mut out, p, 0x55) }
     p = x86row.exchange(homes, mut out, p, false)
-    cycle = x86period.plan(src, first, last, homes)
+    fault = 0
+    cycle = 0
+    if homes[32] != 0 {
+        if homes[32] >= offsets.len - 1 { return 0 }
+        over = x86.op(mut out, p, 0xe9)
+        fault = over + 4
+        p = leave(homes, true, offsets[homes[32]], mut out, fault)
+        x86control.rel(mut out, over, p)
+    } else { cycle = x86period.plan(src, first, last, homes) }
     if cycle != 0 { p = x86period.begin(cycle, mut out, p) }
     loc = array(last - first + 2)
     skip = 0
@@ -245,7 +281,15 @@ fn emit(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
         loc[i - first] = p
         w = x86row.word(src, i)
         if i <= skip || x86row.insert(w) { continue }
-        if (w & 0xff800000) == 0x92000000 {
+        if w == 0x8b010c00 {
+            folded = x86indexed.fold(src, first, i, last, homes, mut out, p)
+            if folded != 0 {
+                skip = (folded >> 32) - 1
+                p = folded & 0xffffffff
+                continue
+            }
+        }
+        if homes[31] < 5 && (w & 0xff800000) == 0x92000000 {
             choice = x86choose.emit(src, first, i, last, homes, mut out, p)
             if choice != 0 {
                 skip = (choice >> 32) - 1
@@ -304,16 +348,12 @@ fn emit(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
         w = x86row.word(src, i)
         if loc[i-first] == loc[i+1-first] { continue }
         if jump(w) || zero(w) || x86row.condition(w) {
-            x86control.rel(mut out, loc[i+1-first] - 4, loc[target(w, i)-first])
+            dest = target(w, i)
+            edge = fault
+            if dest <= last { edge = loc[dest-first] }
+            x86control.rel(mut out, loc[i+1-first] - 4, edge)
         }
     }
     if cycle != 0 { p = x86period.finish(cycle, loc[0], mut out, p) }
-    if x86row.condition(x86row.word(src, last)) {
-        p = x86.op(mut out, p, 0xf5) // CMP sets CF on borrow, ARM C means no borrow
-        p = x86.save(mut out, p)
-    }
-    p = x86row.exchange(homes, mut out, p, true)
-    if homes[31] == 4 { p = x86.op(mut out, p, 0x5d) }
-    p = x86.op(mut out, p, 0xe9)
-    return x86control.rel(mut out, p, offsets[last+1])
+    return leave(homes, x86row.condition(x86row.word(src, last)), offsets[last+1], mut out, p)
 }

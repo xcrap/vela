@@ -1,0 +1,171 @@
+// Public: index emit
+// Batch a stream of bytes extracted from a wrapping affine recurrence.
+// Leave all ordinary instructions in place for small buffers, other
+// entry points, the final iterations, views and failed range checks.
+import x86
+import x86row
+import x86integer
+import x86control
+
+// The two calls must implement the managed checks. Verify the complete
+// successful path for untagged buffers and byte-sized values. A custom
+// kernel with different behavior must keep its calls.
+fn checks(src: u8[], get: u64, check: u64, scans: u64[]) -> bool {
+    if get < 80 || get + 10 >= scans.len || check < 80 || check + 3 >= scans.len { return false }
+    for i in get..get+10 { if scans[i] != 0 { return false } }
+    for i in check..check+3 { if scans[i] != 0 { return false } }
+    return x86row.word(src, get) == 0x9240f802 && x86row.word(src, get+1) == 0xf85f8043 &&
+           x86row.word(src, get+2) == 0xeb03003f && x86row.word(src, get+3) == 0x54000063 &&
+           x86row.word(src, get+6) == 0xb6f80040 && x86row.word(src, get+8) == 0x8b010000 &&
+           x86row.word(src, get+9) == 0xd65f03c0 &&
+           x86row.word(src, check) == 0xf103fc1f &&
+           (x86row.word(src, check+1) & 0xff00001f) == 0x54000008 &&
+           x86row.word(src, check+2) == 0xd65f03c0
+}
+
+fn calls(w: u64, at: u64, dest: u64) -> bool {
+    return (w & 0xfc000000) == 0x94000000 && at + x86control.signedBits(w, 26) == dest
+}
+
+fn literalEnd(src: u8[], at: u64) -> u64 {
+    w = x86row.word(src, at)
+    if !x86row.moveZero(w) || (w & 31) != 1 { return 0 }
+    for i in at+1..at+4 {
+        part = x86row.word(src, i)
+        if !x86row.insert(part) || (part & 31) != 1 { return i }
+    }
+    return at+4
+}
+
+fn literal(src: u8[], start: u64, end: u64) -> u64 {
+    value = 0
+    for i in start..end {
+        w = x86row.word(src, i)
+        shift = ((w >> 21) & 3) * 16
+        value = (value & ~(65535 << shift)) | (((w >> 5) & 65535) << shift)
+    }
+    return value
+}
+
+fn local(r: u64) -> bool { return r >= 19 && r <= 28 }
+fn fromReg(r: u64) -> u64 { return 0xaa0003e0 | (r << 16) }
+
+// Match the entire checked for-mut-item loop. The item read is dead
+// before the store. Only the state, index and memory carry across trips.
+// The caller has already checked there is room for the longest sequence.
+fn plan(src: u8[], first: u64, get: u64, check: u64) -> u64 {
+    buffer = (x86row.word(src, first+1) >> 16) & 31
+    item = x86row.word(src, first+4) & 31
+    state = (x86row.word(src, first+5) >> 16) & 31
+    if !local(buffer) || !local(item) || !local(state) || buffer == item ||
+       buffer == state || state == item { return 0 }
+    if x86row.word(src, first) != 0xaa0003e1 || x86row.word(src, first+1) != fromReg(buffer) ||
+       !calls(x86row.word(src, first+2), first+2, get) || x86row.word(src, first+3) != 0x39400000 ||
+       x86row.word(src, first+4) != (0xaa0003e0 | item) ||
+       x86row.word(src, first+5) != fromReg(state) { return 0 }
+    product = literalEnd(src, first+6)
+    if product == 0 || x86row.word(src, product) != 0x9b017c00 { return 0 }
+    add = product + 1
+    if (x86row.word(src, add) & 0xffc003ff) != 0x91000000 {
+        add = literalEnd(src, add)
+        if add == 0 || x86row.word(src, add) != 0x8b010000 { return 0 }
+    }
+    shift = x86row.word(src, add+2)
+    if x86row.word(src, add+1) != (0xaa0003e0 | state) ||
+       (shift & 0xffc0ffff) != 0xd340fc00 || ((shift >> 16) & 63) > 24 ||
+       x86row.word(src, add+3) != 0x92401c00 || x86row.word(src, add+4) != (0xaa0003e0 | item) ||
+       !calls(x86row.word(src, add+5), add+5, check) || x86row.word(src, add+6) != 0xaa0003e2 { return 0 }
+    counter = (x86row.word(src, add+7) >> 16) & 31
+    limit = (x86row.word(src, add+13) >> 16) & 31
+    used = (1 << buffer) | (1 << item) | (1 << state)
+    if !local(counter) || !local(limit) || counter == limit ||
+       (used & ((1 << counter) | (1 << limit))) != 0 { return 0 }
+    if x86row.word(src, add+7) != fromReg(counter) || x86row.word(src, add+8) != 0xaa0003e1 ||
+       x86row.word(src, add+9) != fromReg(buffer) || x86row.word(src, add+10) != 0x38216802 ||
+       x86row.word(src, add+11) != (0x91000400 | (counter << 5)) ||
+       x86row.word(src, add+12) != (0xaa0003e0 | counter) ||
+       x86row.word(src, add+13) != (fromReg(limit) | 1) || x86row.word(src, add+14) != 0xeb01001f ||
+       x86row.word(src, add+15) != (0x54000003 | (((first-add-15) & 0x7ffff) << 5)) { return 0 }
+    return add
+}
+
+fn index(src: u8[], symbols: dict, mut scans: u64[]) {
+    get = symbols["vc_byte_at"] / 4
+    check = symbols["vc_check_byte"] / 4
+    if !checks(src, get, check, scans) { return }
+    for k in 0..symbols.len {
+        if !contains(keyAt(symbols, k), ".Lrepeat") { continue }
+        first = valueAt(symbols, k) / 4
+        if first < 80 || first + 31 >= scans.len { continue }
+        add = plan(src, first, get, check)
+        if add == 0 { continue }
+        plain = true
+        for i in first..add+16 {
+            if scans[i] != 0 { plain = false }
+        }
+        if plain { scans[first] = (9 << 32) | add }
+    }
+}
+
+// For T(x) = m*x + c, composition gives T^(k+1)(x) =
+// (m*m_k)*x + (m*c_k+c). The first three stores need only low
+// 32 bits because the selected byte lies entirely within them.
+// Keep the fourth state at full width for the next group and tail.
+fn emit(src: u8[], first: u64, add: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
+    buffer = (x86row.word(src, first+1) >> 16) & 31
+    state = x86row.word(src, add+1) & 31
+    counter = x86row.word(src, add+12) & 31
+    limit = (x86row.word(src, add+13) >> 16) & 31
+    shift = (x86row.word(src, add+2) >> 16) & 63
+    product = literalEnd(src, first+6)
+    m = literal(src, first+6, product)
+    c = (x86row.word(src, add) >> 10) & 4095
+    if add > product+1 { c = literal(src, product+1, add) }
+    // R10 base, R11 index, RCX count, RAX running state.
+    p = x86.load(mut out, at, 10, buffer)
+    p = x86.load(mut out, p, 11, counter)
+    p = x86.load(mut out, p, 1, limit)
+    view = x86.op(mut out, p, 0x4d85d20f8e) // tagged or null base
+    mismatch = x86.op(mut out, view+4, 0x4939db0f85) // first read must use the write index
+    beyond = x86.op(mut out, mismatch+4, 0x493b4af80f87) // limit > [base-8]
+    empty = x86.op(mut out, beyond+4, 0x4c29d90f86) // limit <= index
+    short = x86.op(mut out, empty+4, 0x4883f9040f86)
+    p = x86.load(mut out, short+4, 0, state)
+    m2 = m*m
+    c2 = m*c+c
+    // RSI and RDI are overwritten on every path through the scalar tail.
+    p = x86integer.immediate(mut out, p, 6, m2*m2, true)
+    body = x86integer.immediate(mut out, p, 7, m2*c2+c2, true)
+    p = body
+    scale = m
+    bias = c
+    for lane in 0..4 {
+        if lane == 3 {
+            p = x86.op(mut out, p, 0x480fafc64801f8) // imul rax,rsi / add rax,rdi
+            p = x86.op(mut out, p, 0x89c2)
+        } else {
+            p = x86.op(mut out, p, 0x69d0) // imul edx,eax,scale
+            p = x86.put(mut out, p, 4, scale)
+            p = x86.op(mut out, p, 0x81c2)
+            p = x86.put(mut out, p, 4, bias)
+            scale = m*scale
+            bias = m*bias+c
+        }
+        p = x86.op(mut out, p, 0xc1ea00 | shift)
+        p = x86.op(mut out, p, 0x4388541a00 | lane) // [r10+r11+lane] = dl
+    }
+    p = x86.op(mut out, p, 0x4983c3044883e904)
+    p = x86.op(mut out, p, 0x4883f9040f87)
+    p = x86control.rel(mut out, p, body)
+    p = x86.store(mut out, p, 0, state)
+    p = x86.store(mut out, p, 11, counter)
+    // The last one to four checked iterations reproduce the item's value,
+    // return link, temporary registers and compare flags at loop exit.
+    p = x86.op(mut out, p, 0x4c89db)
+    x86control.rel(mut out, view, p)
+    x86control.rel(mut out, mismatch, p)
+    x86control.rel(mut out, beyond, p)
+    x86control.rel(mut out, empty, p)
+    x86control.rel(mut out, short, p)
+    return p
+}

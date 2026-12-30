@@ -12,6 +12,7 @@ import x86linux
 import x86scan
 import x86row
 import x86loop
+import x86fill
 
 fn instruction(src: u8[], i: u64) -> u64 {
     p = i * 4
@@ -261,6 +262,7 @@ fn constant(src: u8[], i: u64, n: u64, mut out: u8[], at: u64) -> u64 {
 }
 
 fn specialize(src: u8[], i: u64, tag: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
+    if tag >> 32 == 9 { return x86fill.emit(src, i, tag & 0xffffffff, offsets, mut out, at) }
     if tag >> 32 == 8 { return x86loop.emit(src, i, tag & 0xffffffff, offsets, mut out, at) }
     if tag >> 32 == 7 { return constant(src, i, tag & 0xffffffff, mut out, at) }
     if tag >> 32 == 6 {
@@ -286,6 +288,7 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
     x86scan.index(symbols, mut scans)
     vectorCalls(src, symbols, mut scans)
     rows(src, symbols, offsets, mut scans, mut scratch)
+    x86fill.index(src, symbols, mut scans)
     // Export matching transition helpers for C adapters. Keep their code
     // in the image so the bridge never duplicates a register assignment.
     spill = x86linux.emit(mut scratch, 320)

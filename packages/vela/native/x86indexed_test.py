@@ -1,0 +1,141 @@
+"""Checked word loads can share an address, including in a register loop."""
+import platform
+import unittest
+
+import x86comparison_test
+from x86row_test import load, MASK
+
+# LEA RBX,[RBX+RSI*8] then restore guest SP without reloading the saved word.
+FOLD = bytes.fromhex("48 8d 1c f3 49 83 c6 10")
+# A second identical check lets the linker subtract the memory operand in place.
+REUSE = bytes.fromhex("4c 2b 2b")
+DIRECT = bytes.fromhex("49 89 d8 4c 89 0b")
+
+
+def probe(length, iterations, mask, addend, subtract=True, destination=21, entry="", self_add=False):
+    """Build a checked update with a changing index and five non-GPR locals."""
+    words = [MASK - 5, 19, 0x8000000000000000, 0, 177]
+    body = ["sub sp, sp, #64", "mov x25, sp", "add x25, x25, #8"]
+    body += load(0, length) + ["stur x0, [x25, #-8]"]
+    for i, value in enumerate(words):
+        body += load(0, value) + [f"str x0, [x25, #{8*i}]"]
+    initial = MASK - 16
+    body += load(21, initial) + load(24, mask) + load(19, addend)
+    body += load(22, 0) + load(20, 0) + load(28, iterations)
+    op = "sub" if subtract else "add"
+    body.append(f"""
+    {entry}
+.Lrepeat21:
+    mov x0, x20
+    mov x1, x24
+    and x0, x0, x1
+    mov x26, x0
+.body:
+    mov x0, x21
+    str x0, [sp, #-16]!
+    mov x1, x26
+    mov x0, x25
+    ldur x2, [x0, #-8]
+    cmp x1, x2
+    b.hs .bad
+    add x0, x0, x1, lsl #3
+    ldr x0, [x0]
+    mov x1, x0
+    ldr x0, [sp], #16
+    {op} x0, x0, x1
+    mov x1, x{21 if self_add else 19}
+    add x0, x0, x1
+    mov x{destination}, x0
+    mov x1, x26
+    mov x0, x25
+    ldur x2, [x0, #-8]
+    cmp x1, x2
+    b.hs .bad
+    add x0, x0, x1, lsl #3
+    mov x12, x0
+    mov x0, x19
+    mov x1, x12
+    str x0, [x1]
+    mov x0, x22
+    mov x1, x21
+    add x0, x0, x1
+    mov x22, x0
+    add x20, x20, #1
+    mov x1, x28
+    cmp x20, x1
+    b.lo .Lrepeat21
+""")
+    total = initial
+    score = 0
+    for i in range(iterations):
+        slot = i & mask
+        before = total
+        if slot >= length:
+            break
+        rhs = total if self_add else addend
+        value = (total + (-words[slot] if subtract else words[slot]) + rhs) & MASK
+        if destination == 26:
+            slot = value
+            if slot >= length:
+                break
+        else:
+            total = value
+        words[slot] = addend
+        score = (score + total) & MASK
+    failed = slot >= length
+    if failed:
+        body += ["b vc_trap", ".bad:", "b.lo vc_trap", "cmp x0, x25", "b.ne vc_trap",
+                 "cmp x1, x26", "b.ne vc_trap"]
+        if destination == 21:
+            body += ["ldr x0, [sp], #16", "cmp x0, x21", "b.ne vc_trap"]
+    else:
+        body += ["b.ne vc_trap", "b.lo vc_trap", "b .ok", ".bad:", "b vc_trap", ".ok:"]
+    body += ["mov x0, sp", "add x0, x0, #8", "cmp x0, x25", "b.ne vc_trap",
+             "ldur x0, [x0, #-24]"]
+    for reg, value in [(0, before), (2, length), (20, i if failed else iterations),
+                       (21, total), (22, score), (26, slot), (28, iterations)]:
+        body += load(4, value) + [f"cmp x{reg}, x4", "b.ne vc_trap"]
+    for i, value in enumerate(words):
+        body += load(4, value) + [f"ldr x0, [x25, #{8*i}]", "cmp x0, x4", "b.ne vc_trap"]
+    body.append("add sp, sp, #64")
+    return "\n".join(body)
+
+
+@unittest.skipUnless(platform.machine() == "x86_64", "requires the x86-64 linker")
+class IndexedLoops(unittest.TestCase):
+    execute = x86comparison_test.Comparisons.execute
+
+    def test_checked_updates_and_external_entry(self):
+        for count, mask, value, subtract in [(1, 0, MASK, True), (7, 3, 83, True),
+                                             (27, 1, 0, False), (50, 3, MASK-7, True)]:
+            for entry in ("", "mov x26, #0\n    b .body"):
+                image = self.execute(probe(4, count, mask, value, subtract, entry=entry))
+                self.assertIn(FOLD, image)
+                self.assertIn(DIRECT, image)
+                if subtract:
+                    self.assertIn(REUSE, image)
+
+    def test_failure_after_writes_preserves_sp_and_registers(self):
+        for length in (0, 1, 3):
+            image = self.execute(probe(length, 11, 3, 43))
+            self.assertIn(FOLD, image)
+
+    def test_second_operand_needs_old_accumulator(self):
+        image = self.execute(probe(4, 17, 3, 5, self_add=True))
+        self.assertIn(DIRECT, image)
+        self.assertNotIn(REUSE, image)
+
+    def test_store_preserves_live_address(self):
+        source = probe(4, 17, 3, 5)
+        image = self.execute(source.replace("mov x0, x22", "mov x0, x1\n    mov x0, x22"))
+        self.assertIn(REUSE, image)
+        self.assertNotIn(DIRECT, image)
+
+    def test_changed_index_must_check_again(self):
+        image = self.execute(probe(4, 9, 3, 42, destination=26))
+        self.assertIn(FOLD, image)
+        self.assertNotIn(REUSE, image)
+
+
+if __name__ == "__main__":
+    unittest.main()

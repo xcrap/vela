@@ -5,6 +5,52 @@ import optimize_test
 
 
 class RegisterLoops(optimize_test.Optimizer):
+    def test_byte_update_keeps_one_bounds_check_and_wraps(self):
+        for op, expected in (("+", "3"), ("-", "253")):
+            with self.subTest(op=op):
+                _, asm, output = self.verify("""
+fn run(n: u64, size: u64) {
+    buf = heap(size)
+    for i in 0..n {
+        at = i & (size - 1)
+        buf[at] = (buf[at] """ + op + """ 3) & 255
+    }
+    for value in buf { print(value) }
+}
+fn main() {
+    run(0, 0)
+    run(513, 2)
+}
+""")
+                self.assertEqual(output.splitlines(), [expected, "0"])
+                self.assertEqual(asm.count("b.hs .Lbounds"), 1)
+                self.assertNotIn("bl vc_check_byte", asm)
+                self.assertRegex(asm, r"sub x1, x\d+, #1\nand x0, x0, x1")
+
+    def test_byte_update_requires_same_index_owner_and_mask(self):
+        for expr in ("(a[j] + 1) & 255", "(b[i] + 1) & 255", "a[i] + 256", "(a[i] - 1) & 511"):
+            with self.subTest(expr=expr):
+                _, asm, _ = self.verify("""
+fn main() {
+    a = heap(1)
+    b = heap(0)
+    i = 0
+    j = 1
+    a[i] = """ + expr + """
+    print(a[i])
+}
+""", failure=True)
+                self.assertIn("bl vc_check_byte", asm)
+        self.verify("""
+fn main() {
+    a = heap(3)
+    for i in 0..4 {
+        a[i] = (a[i] + 17) & 255
+        print(a[i])
+    }
+}
+""", failure=True)
+
     def test_field_expressions_with_wrapping_and_empty_ranges(self):
         _, asm, output = self.verify("""
 struct State { a: u64, b: u64, c: u64 }

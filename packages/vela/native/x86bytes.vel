@@ -292,6 +292,30 @@ fn wideSum(mut out: u8[], at: u64) -> u64 {
     return p
 }
 
+// Fold any remaining complete eight-byte groups with SSE2. MOVQ clears
+// the upper half, so PSADBW against zero leaves the sum in the low lane.
+// The final scalar loop reads exactly the remaining bytes. The caller
+// already handled zero length, so [rdi-1] always belongs to the span.
+fn sumByteTail(mut out: u8[], at: u64) -> u64 {
+    small = x86.op(mut out, at, 0x4883fe0872) // cmp rsi,8 / jb scalar
+    chunk = x86.op(mut out, small+1, 0x660fefc9)
+    p = x86.op(mut out, chunk, 0xf30f7e07)     // movq xmm0,[rdi]
+    p = x86.op(mut out, p, 0x660ff6c1)         // psadbw xmm0,xmm1
+    p = x86.op(mut out, p, 0x66480f7ec04801c3) // movq rax,xmm0 / add rbx,rax
+    p = x86.op(mut out, p, 0x4883c7084883ee08)
+    p = x86.op(mut out, p, 0x4883fe0873)
+    p = x86.put(mut out, p, 1, chunk-p-1)
+    out[small] = p-small-1
+    end = x86.op(mut out, p, 0x4885f674)       // no scalar bytes left
+    loop = end+1
+    p = x86.op(mut out, loop, 0x0fb6074801c3) // movzx eax,[rdi] / add rbx,rax
+    p = x86.op(mut out, p, 0x48ffc748ffce75)
+    p = x86.put(mut out, p, 1, loop-p-1)
+    out[end] = p-end-1
+    p = x86.op(mut out, p, 0x0fb647ff)         // last byte in x3, as in the managed loop
+    return x86.store(mut out, p, 0, 3)
+}
+
 // x0 (RBX) is the wrapping seed, x1 (RSI) the remaining elements and
 // x2 (RDI) the checked span. XMM2..3 hold caller scratch x3..4. Sum
 // unaligned 64-byte blocks with two independent SSE2 accumulators.
@@ -300,12 +324,19 @@ fn sumBlocks(byte: bool, mut out: u8[], at: u64) -> u64 {
     count = 8
     if byte { count = 64 }
     pos = at
-    if !byte { pos = wideSum(mut out, pos) }
+    empty = 0
+    if byte {
+        empty = x86.op(mut out, pos, 0x4885f60f84)
+        pos = empty + 4
+    } else { pos = wideSum(mut out, pos) }
     pos = x86.op(mut out, pos, 0x4883fe00 | count) // cmp rsi,count
     tail = x86.op(mut out, pos, 0x72)             // jb scalar
     pos = x86.op(mut out, tail + 1, 0x660fefc0)   // pxor xmm0,xmm0
     pos = x86.op(mut out, pos, 0x660fefc9)        // pxor xmm1,xmm1
-    if byte { pos = x86.op(mut out, pos, 0x660fefdb) }
+    if byte {
+        pos = x86.load(mut out, pos, 1, 4) // XMM3 holds x4 outside this block
+        pos = x86.op(mut out, pos, 0x660fefdb)
+    }
     block = pos
     for i in 0..4 {
         pos = x86.op(mut out, pos, 0xf30f6f5700 | (16 * i)) // movdqu xmm2,[rdi+offset]
@@ -322,7 +353,12 @@ fn sumBlocks(byte: bool, mut out: u8[], at: u64) -> u64 {
     pos = x86.op(mut out, pos, 0x660fd4c1)         // paddq xmm0,xmm1
     pos = x86.op(mut out, pos, 0x66480f7ec0)       // movq rax,xmm0
     pos = x86.op(mut out, pos, 0x4801c3)           // add rbx,rax
+    if byte { pos = x86.store(mut out, pos, 1, 4) }
     out[tail] = pos - tail - 1
+    if byte {
+        pos = sumByteTail(mut out, pos)
+        x86control.rel(mut out, empty, pos)
+    }
     return pos
 }
 

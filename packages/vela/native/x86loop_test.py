@@ -7,6 +7,9 @@ from x86row_test import load, MASK
 
 # The register loop saves flags once on normal fallthrough after JB.
 EXIT = bytes.fromhex("f5 9c 41 8f 87 00 02 00 00")
+# CMC and PUSHF alone can appear in the ordinary CMP translation.
+# Also require the writeback of guest x11 from RDX and the RBP pop.
+FIFTH = bytes.fromhex("66 4c 0f 6e d2 5d e9")
 DIV = bytes.fromhex("31 d2 48 f7 f6 48 89 c7 48 89 d3")
 
 
@@ -28,6 +31,77 @@ class ScalarLoops(unittest.TestCase):
     b.lo vc_trap
     {after}
 """)
+
+    def test_bounds_exit_restores_all_five_spills_flags_and_frame(self):
+        image = self.execute("""
+    sub sp, sp, #16
+    mov x0, #1
+    str x0, [sp]
+    mov x0, #255
+    str x0, [sp, #8]
+    mov x29, #91
+    mov x7, #0
+    mov x8, #2
+    mov x9, #7
+    add x10, sp, #8
+    mov x11, #80
+.Lrepeat181:
+    add x11, x11, #1
+    and x1, x7, x9
+    mov x0, x10
+    ldur x2, [x0, #-8]
+    cmp x1, x2
+    b.hs .bad
+    add x0, x0, x1
+    mov x1, x0
+    ldrb w0, [x0]
+    add x0, x0, #3
+    and x0, x0, #255
+    strb w0, [x1]
+    add x7, x7, #1
+    cmp x7, x8
+    b.lo .Lrepeat181
+    b vc_trap
+.bad:
+    b.ne vc_trap
+    b.lo vc_trap
+    cmp x0, x10
+    b.ne vc_trap
+    cmp x1, #1
+    b.ne vc_trap
+    cmp x2, #1
+    b.ne vc_trap
+    cmp x7, #1
+    b.ne vc_trap
+    cmp x8, #2
+    b.ne vc_trap
+    cmp x9, #7
+    b.ne vc_trap
+    cmp x11, #82
+    b.ne vc_trap
+    cmp x29, #91
+    b.ne vc_trap
+    ldr x0, [sp, #8]
+    cmp x0, #2
+    b.ne vc_trap
+    add sp, sp, #16
+""")
+        self.assertEqual(image.count(FIFTH), 2)
+
+    def test_high_product_never_shares_fifth_spill(self):
+        image = self.counted("""
+    cmp x7, x8
+    b.hs .bad
+    umulh x9, x9, x10
+    add x11, x11, #1
+""", "mov x9, #5\nmov x10, #1\nmov x11, #7", """
+    cmp x11, #12
+    b.eq .done
+.bad:
+    b vc_trap
+.done:
+""")
+        self.assertEqual(image.count(FIFTH), 0)
 
     def test_multiway_join_and_external_entry(self):
         for start in ("", "b .odd"):

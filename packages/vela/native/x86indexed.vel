@@ -1,0 +1,139 @@
+// Public: operands memory fold
+// The checked index sequences emitted for byte and word arrays use x0,
+// x1 and x2 (RBX, RSI and RDI). The guest stack pointer stays in R14.
+import x86
+import x86row
+import x86control
+
+fn operands(w: u64) -> u64 {
+    if w == 0xf85f8002 { return 5 } // ldur x2, [x0, #-8]
+    if w == 0xf9400000 || w == 0x39400000 { return 1 } // load [x0]
+    if w == 0xf9000020 || w == 0x39000020 { return 3 } // store [x1]
+    if w == 0xf81f0fe0 || w == 0xf84107e0 { return 1 } // push or pop x0
+    if w == 0xf84107e1 { return 2 } // pop x1
+    return 0
+}
+
+fn memory(w: u64, mut out: u8[], at: u64) -> u64 {
+    if w == 0xf85f8002 { return x86.op(mut out, at, 0x488b7bf8) }
+    if w == 0xf9400000 { return x86.op(mut out, at, 0x488b1b) }
+    if w == 0x39400000 { return x86.op(mut out, at, 0x0fb61b) }
+    if w == 0xf9000020 { return x86.op(mut out, at, 0x48891e) }
+    if w == 0x39000020 { return x86.op(mut out, at, 0x881e) }
+    if w == 0xf81f0fe0 { return x86.op(mut out, at, 0x4983ee1049891e) }
+    if w == 0xf84107e0 { return x86.op(mut out, at, 0x498b1e4983c610) }
+    if w == 0xf84107e1 { return x86.op(mut out, at, 0x498b364983c610) }
+    return 0
+}
+
+// A direct read of a local outside the three scratch registers.
+fn source(w: u64, dest: u64) -> u64 {
+    if !x86row.copy(w) || (w & 31) != dest { return 0 }
+    reg = (w >> 16) & 31
+    if reg < 3 || reg == 31 { return 0 }
+    return reg
+}
+
+fn check(w: u64, i: u64, target: u64) -> bool {
+    return (w & 0xff00001f) == 0x54000002 && i + x86control.signedBits(w >> 5, 19) == target
+}
+
+// Require one linear body. Jumps into the ordinary copy still execute it.
+// No side exit may reach this region without first executing the push.
+fn linear(src: u8[], first: u64, last: u64, target: u64) -> bool {
+    if target <= last { return false }
+    for i in first..last {
+        w = x86row.word(src, i)
+        if (w & 0xfc000000) == 0x14000000 || (w & 0xfe000000) == 0xb4000000 { return false }
+        if x86row.condition(w) && !check(w, i, target) { return false }
+    }
+    return true
+}
+
+fn combine(w: u64) -> bool { return (w & 0xbfffffff) == 0x8b010000 }
+
+// A register operand and the checked word at [RBX].
+fn access(op: u64, reg: u64, mut out: u8[], at: u64) -> u64 {
+    out[at] = 0x48 | ((reg & 8) >> 1)
+    out[at+1] = op
+    out[at+2] = 3 | ((reg & 7) << 3)
+    return at+3
+}
+
+// After the checked read, an optional addition or subtraction and a save
+// may precede a second checked address calculation. Identical base and
+// index registers are insufficient if the save replaces either of them.
+// Only register arithmetic intervenes, so the length cannot have changed.
+fn reuse(src: u8[], i: u64, last: u64, homes: u64[], base: u64, index: u64, mut out: u8[], at: u64) -> u64 {
+    j = i + 5
+    if j + 7 >= last { return 0 }
+    rhs = source(x86row.word(src, j), 1)
+    if rhs != 0 {
+        if !combine(x86row.word(src, j+1)) { return 0 }
+        j = j+2
+    }
+    if j + 7 >= last { return 0 }
+    save = x86row.word(src, j)
+    d = save & 31
+    if (save & 0xffffffe0) != 0xaa0003e0 || d < 3 || d == 31 || d == base || d == index { return 0 }
+    for n in 0..4 {
+        if x86row.word(src, j+1+n) != x86row.word(src, i-5+n) { return 0 }
+    }
+    if !check(x86row.word(src, j+5), j+5, homes[32]) || x86row.word(src, j+6) != 0x8b010c00 { return 0 }
+
+    // Update the original local directly only if the optional second
+    // operand does not need its old value. Otherwise accumulate in RAX.
+    lhs = source(x86row.word(src, i-7), 0)
+    acc = 0
+    p = at
+    if d == lhs && rhs != d { acc = homes[d]-1 }
+    else { p = x86.registers(mut out, p, 0x89, homes[lhs]-1, 0) }
+    opcode = 3
+    if x86row.word(src, i+4) == 0xcb010000 { opcode = 0x2b }
+    p = access(opcode, acc, mut out, p)
+    if rhs != 0 {
+        op = 1
+        if x86row.word(src, j-1) == 0xcb010000 { op = 0x29 }
+        p = x86.registers(mut out, p, op, homes[rhs]-1, acc)
+    }
+    if acc == 0 { p = x86.registers(mut out, p, 0x89, 0, homes[d]-1) }
+
+    // A following store can use [RBX] directly when both scratch copies
+    // are overwritten immediately. The address itself still reaches x12.
+    next = j+7
+    if next+5 < last {
+        value = source(x86row.word(src, next+1), 0)
+        if value != 0 && x86row.word(src, next) == 0xaa0003ec &&
+           x86row.word(src, next+2) == 0xaa0c03e1 && x86row.word(src, next+3) == 0xf9000020 &&
+           source(x86row.word(src, next+4), 0) != 0 && source(x86row.word(src, next+5), 1) != 0 {
+            p = x86.registers(mut out, p, 0x89, 3, 8)
+            p = access(0x89, homes[value]-1, mut out, p)
+            next = next+4
+        }
+    }
+    return (next << 32) | p
+}
+
+// Forward the left operand of an arithmetic expression across a checked
+// word load. The first check still runs with the guest SP decremented and
+// the saved word in memory. Until the pop, there are only reads.
+fn fold(src: u8[], first: u64, i: u64, last: u64, homes: u64[], mut out: u8[], at: u64) -> u64 {
+    if i < first+7 || i+4 >= last || !linear(src, first, last, homes[32]) { return 0 }
+    lhs = source(x86row.word(src, i-7), 0)
+    index = source(x86row.word(src, i-5), 1)
+    base = source(x86row.word(src, i-4), 0)
+    if lhs == 0 || index == 0 || base == 0 ||
+       x86row.word(src, i-6) != 0xf81f0fe0 || x86row.word(src, i-3) != 0xf85f8002 ||
+       x86row.word(src, i-2) != 0xeb02003f || !check(x86row.word(src, i-1), i-1, homes[32]) ||
+       x86row.word(src, i) != 0x8b010c00 || x86row.word(src, i+1) != 0xf9400000 ||
+       x86row.word(src, i+2) != 0xaa0003e1 || x86row.word(src, i+3) != 0xf84107e0 ||
+       !combine(x86row.word(src, i+4)) { return 0 }
+    p = x86.op(mut out, at, 0x488d1cf34983c610)
+    shared = reuse(src, i, last, homes, base, index, mut out, p)
+    if shared != 0 { return shared }
+    p = x86.op(mut out, p, 0x488b33)
+    p = x86.registers(mut out, p, 0x89, homes[lhs]-1, 3)
+    if x86row.word(src, i+4) == 0xcb010000 { p = x86.op(mut out, p, 0x4829f3) }
+    else { p = x86.op(mut out, p, 0x4801f3) }
+    return ((i+5) << 32) | p
+}
