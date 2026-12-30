@@ -1,0 +1,135 @@
+{
+  "cpus": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "pairs": 12,
+  "cases": {
+    "ledger": {
+      "input_sha256": "d578494d56dc6c58f8d70ea22ee74b03f0808d6917445aff34897003d09bd555",
+      "output": "entries 300007\ncredits 150001\ndebits 150005\nnet_cents 23000\n",
+      "binary_sha256": [
+        "e57e307c07cec3eaf3c5b49f50bbaa56251abe9bd298fde4a75d84f357dcfb07",
+        "72f3ac37f571d41733924e686bb6630c5aca3cadf1943f159c5a0ed359286453"
+      ],
+      "cpu_ns": [
+        [
+          43891000,
+          22056000
+        ],
+        [
+          104637000,
+          34855000
+        ],
+        [
+          51795000,
+          30055000
+        ],
+        [
+          19901000,
+          16404000
+        ],
+        [
+          17201000,
+          14060000
+        ],
+        [
+          12986000,
+          13963000
+        ],
+        [
+          24256000,
+          13037000
+        ],
+        [
+          13879000,
+          13358000
+        ],
+        [
+          43505000,
+          80436000
+        ],
+        [
+          7829000,
+          9280000
+        ],
+        [
+          11900000,
+          17007000
+        ],
+        [
+          13894000,
+          12679000
+        ]
+      ]
+    },
+    "tokens": {
+      "input_sha256": "582550c396e49cda6473ad6989a868bae1674b73fabaf8ffe1d0271297075735",
+      "output": "models 1009\nmessages 19036\ntokens 13448278031\ncost_usd 352.029497\n",
+      "binary_sha256": [
+        "496f46085007e73945c4d3f97a6a42ebf9809c1df6148220d3dc621b35421421",
+        "1b52fc9e0a5779169c7c01ae7f881204118c52d7f8b95103e057426e6a987703"
+      ],
+      "cpu_ns": [
+        [
+          1704000,
+          1659000
+        ],
+        [
+          1144000,
+          896000
+        ],
+        [
+          3751000,
+          2060000
+        ],
+        [
+          6063000,
+          1937000
+        ],
+        [
+          1956000,
+          1982000
+        ],
+        [
+          1415000,
+          850000
+        ],
+        [
+          1949000,
+          644000
+        ],
+        [
+          2282000,
+          3808000
+        ],
+        [
+          2153000,
+          3252000
+        ],
+        [
+          2287000,
+          781000
+        ],
+        [
+          1019000,
+          2320000
+        ],
+        [
+          2170000,
+          3891000
+        ]
+      ]
+    }
+  },
+  "revisions": [
+    "fada08d9c69996a9bf21ab79e845e3979b49616b",
+    "4d119d7f482480d8e3cbf764fc6f6c0a1c072c5b+f4ec6e7f01004996ac895e7c2fa377f26a867711c290905fbcf7f663412a96b6"
+  ],
+  "order": "old then new for even pairs; alternate; same CPU for both",
+  "process": "fresh process per sample including startup; process user + system CPU via wait4",
+  "warmup": "one checked invocation per binary and workload, not timed in comparison; no filesystem cache flush"
+}
