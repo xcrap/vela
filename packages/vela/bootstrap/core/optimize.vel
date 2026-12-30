@@ -965,6 +965,65 @@ fn divideLiteral(mut dst: stringVector, op: string, quotient: bool) -> bool {
     return true
 }
 
+// Only skip the zero check for a forced set bit, or a masked value
+// plus a positive bias. Both parsed operands fit in five decimal digits,
+// so their sum cannot wrap back to zero.
+fn nonzeroDivisor(dst: stringVector) -> bool {
+    n = dst.len
+    if n < 3 || dst[n - 1] != "mov x0, x12" || dst[n - 2] != "mov x1, x0" { return false }
+    op = dst[n - 3]
+    value = number(op, 13, op.len)
+    if value == ~0 || value == 0 { return false }
+    if at(op, 0, "orr x0, x0, #") { return true }
+    if n < 4 || !at(op, 0, "add x0, x0, #") { return false }
+    mask = dst[n - 4]
+    return at(mask, 0, "and x0, x0, #") && number(mask, 13, mask.len) != ~0
+}
+
+// Keep the entry guard, then compare the incremented cursor directly
+// at the back edge. Recreate any live scratch registers for the body
+// and the exit, including any scalar tail after a guarded block.
+fn backEdge(mut dst: stringVector, lines: stringVector, pos: u64) -> bool {
+    branch = lines[pos]
+    after = lines[pos + 1]
+    n = dst.len
+    if n < 9 || dst[n - 2] != "add x0, x0, #1" || !at(after, 0, ".Lcore") { return false }
+    cursor = promotedSource(dst[n - 3], "mov x0, x")
+    if cursor == ~0 || dst[n - 1] != "mov x" + text(cursor) + ", x0" { return false }
+    head = part(branch, 2, branch.len) + ":"
+    i = n - 9
+    while dst[i] != head {
+        if i == 0 || n - i >= 96 { return false }
+        i = i - 1
+    }
+    limit = promotedSource(dst[i + 1], "mov x0, x")
+    exit = dst[i + 5]
+    if limit == ~0 || limit == cursor || dst[i + 2] != "mov x1, x0" ||
+       dst[i + 3] != dst[n - 3] || dst[i + 4] != "cmp x0, x1" ||
+       !at(exit, 0, "b.hs .Lcore") || part(exit, 5, exit.len) + ":" != after { return false }
+    body = ".Lrepeat" + part(branch, 8, branch.len)
+    dst[i + 1] = "mov x1, x" + text(limit)
+    dst[i + 2] = dst[i + 3]
+    dst[i + 3] = "cmp x0, x1"
+    dst[i + 4] = exit
+    dst[i + 5] = body + ":"
+    // x19..21 have integer homes on both targets. Increment in place
+    // and avoid a copy only when x0 is dead on both edges.
+    reg = "x" + text(cursor)
+    if cursor >= 19 && cursor <= 21 && overwritesResult(dst, i + 6) && overwritesResult(lines, pos + 1) {
+        dst[n - 3] = "add " + reg + ", " + reg + ", #1"
+        dst[n - 2] = dst[i + 1]
+        dst[n - 1] = "cmp " + reg + ", x1"
+    } else {
+        dst[n - 3] = "add x0, " + reg + ", #1"
+        dst[n - 2] = dst[n - 1]
+        dst[n - 1] = dst[i + 1]
+        push(mut dst, "cmp x0, x1")
+    }
+    push(mut dst, "b.lo " + body)
+    return true
+}
+
 fn emit(lines: stringVector) {
     dst = stringVector()
     end = 0
@@ -973,6 +1032,8 @@ fn emit(lines: stringVector) {
     for i in 0..lines.len {
         if i < skip { continue }
         s = lines[i]
+        if at(s, 0, "b .Lcore") && i + 1 < lines.len && backEdge(mut dst, lines, i) { continue }
+        if s == "bl vc_nonzero1" && nonzeroDivisor(dst) { continue }
         if s == "bl vc_nonzero1" && i + 1 < lines.len &&
            divideLiteral(mut dst, lines[i + 1], i + 2 < lines.len && lines[i + 2] == "mov x0, x2") {
             skip = i + 2

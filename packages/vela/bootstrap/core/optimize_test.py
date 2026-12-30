@@ -85,6 +85,80 @@ fn main() { print(run(91, 178)) }
         self.assertLess(asm.count("[x29,"), base.count("[x29,"))
         self.assertLess(asm.count("str x0, [sp,"), base.count("str x0, [sp,"))
 
+    def test_promoted_back_edge_and_early_exits(self):
+        _, asm, output = self.verify("""
+fn fold(lo: u64, hi: u64) -> u64 {
+    x = 1
+    for i in lo..hi {
+        if i & 3 == 2 { continue }
+        if i == 31 { break }
+        x = x * x + i
+    }
+    return x
+}
+fn main() {
+    print(fold(3, 3))
+    print(fold(4, 3))
+    print(fold(7, 8))
+    print(fold(0, 100))
+    print(fold(~0 - 4, ~0))
+}
+""")
+        self.assertIn("b.lo .Lrepeat", asm)
+        self.assertEqual(output.splitlines()[:3], ["1", "1", "8"])
+
+    def test_counter_in_place_when_result_is_dead(self):
+        _, asm, output = self.verify("""
+fn fold(n: u64) -> u64 {
+    x = 97
+    for i in 0..n { x = (x + i) % ((i & 15) + 7) }
+    return x
+}
+fn main() {
+    print(fold(0))
+    print(fold(103))
+}
+""")
+        self.assertRegex(asm, r"add (x(?:19|20|21)), \1, #1\nmov x1, x\d+\ncmp \1, x1\nb.lo .Lrepeat")
+        x = 97
+        for i in range(103):
+            x = (x + i) % ((i & 15) + 7)
+        self.assertEqual(output, f"97\n{x}\n")
+
+    def test_loop_with_address_taken_keeps_general_back_edge(self):
+        _, asm, output = self.verify("""
+fn apply(f: scoped fn() -> u64) -> u64 { return f() }
+fn fold(n: u64) -> u64 {
+    x = 1
+    for i in 0..n { x = apply(fn[x]() { return x * x + 1 }) }
+    return x
+}
+fn main() { print(fold(3)) }
+""")
+        self.assertNotIn(".Lrepeat", asm)
+        self.assertEqual(output, "26\n")
+
+    def test_proven_nonzero_and_wrapping_divisors(self):
+        base, asm, output = self.verify("""
+fn run(x: u64, d: u64) {
+    print(x % ((d & 255) + 1))
+    print(x / (d | 1))
+}
+fn main() {
+    run(~0, 0)
+    run(~0, ~0)
+}
+""")
+        self.assertEqual(base.count("bl vc_nonzero1"), 2)
+        self.assertNotIn("bl vc_nonzero1", asm)
+        self.assertEqual(output.splitlines(), ["0", str(2**64 - 1), "255", "1"])
+        for expr in ("d + 1", "(d & 254) - 254", "(d & 255) - 255", "(d & 18446744073709551614) + 2"):
+            _, asm, _ = self.verify(f"""
+fn run(d: u64) {{ print(7 % ({expr})) }}
+fn main() {{ run(~0) }}
+""", failure=True)
+            self.assertIn("bl vc_nonzero1", asm)
+
     def test_closure_and_wide_call_keep_addressable_words(self):
         _, asm, output = self.verify("""
 fn call(f: scoped fn() -> u64) -> u64 { return f() }
