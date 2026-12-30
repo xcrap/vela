@@ -12,12 +12,12 @@ ROOT = Path(__file__).resolve().parents[1]
 # Use explicit paths. A developer checkout can also hold private inputs,
 # benchmark runs, local build caches and uncommitted package changes.
 MAIN = (
-    "LICENSE docs/primer.md docs/derive.md docs/builder.md docs/incremental.md docs/taskgroup.md docs/modelcheck.md tools/derive.py tools/standalone/vela tools/standalone/README.md "
+    "LICENSE docs/primer.md docs/macos-app.md docs/derive.md docs/builder.md docs/incremental.md docs/taskgroup.md docs/modelcheck.md tools/derive.py tools/standalone/vela tools/standalone/README.md "
     "tools/library/build.sh tools/library/exports.vel tools/library/darwin.sh tools/darwin/bench_entry.s "
     "tools/linux/selfhost.sh tools/linux/bootstrap-link.sh tools/fix.py tools/darwin/abi.s "
     "tools/linux/native.py tools/linux/bridge.py tools/linux/bridge.s tools/linux/adapters.s "
     "examples/freestanding/main.vel examples/double_booking.vel examples/async/race.vel "
-    "tools/darwin/services.s tools/darwin/utf8.s tools/darwin/host.s tools/darwin/sqlite.s "
+    "tools/darwin/services.s tools/darwin/utf8.s tools/darwin/host.s tools/darwin/app.sh tools/darwin/sqlite.s "
     "tools/darwin/bootstrap.sh tools/darwin/main.vel tools/darwin/assembly.vel "
     "packages/vela/bootstrap/*.vel packages/vela/bootstrap/core/*.s packages/vela/bootstrap/core/*.sh "
     "packages/vela/bootstrap/seed packages/vela/native/*.vel "

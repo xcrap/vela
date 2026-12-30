@@ -164,6 +164,12 @@ fn main() {
         self.assertEqual(self.invoke("vela", "run", source.name).stdout, "Hello, Vela!\n")
         self.invoke("vela", "build", source.name, "-o", "hello")
         self.assertEqual(self.invoke("./hello").stdout, "Hello, Vela!\n")
+        self.assertIn("vela app FILE", self.invoke("vela", "--help").stdout)
+        self.assertIn("--resource", self.invoke("vela", "app", "--help").stdout)
+        if sys.platform == "darwin":
+            self.invoke("vela", "app", source.name, "--name", "Hello", "--id", "org.example.hello",
+                        "-o", "Hello.app")
+            self.assertEqual(self.invoke("./Hello.app/Contents/MacOS/Hello").stdout, "Hello, Vela!\n")
 
         # A second valid archive with the same contents simulates an update.
         other = self.project / "update.tar.gz"

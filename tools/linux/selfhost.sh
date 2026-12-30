@@ -162,6 +162,7 @@ if [ "${VELA_LINKER+x}" ]; then
     esac
 fi
 case "${1-}" in
+    app) shift; exec sh "$root/tools/darwin/app.sh" "$@" ;;
     library) shift; exec sh "$root/tools/library/build.sh" "$@" ;;
     --version|-V)
         [ "$#" = 1 ] || return 0
@@ -176,6 +177,7 @@ vela 0.9.0-dev · standalone compiler
 
   vela run FILE [-- ARGS...]          Build and run a program
   vela build FILE [-o EXE]            Build an executable
+  vela app FILE --name NAME --id IDENTIFIER -o PATH.app [--resource FILE]...  (Apple Silicon)
   vela library FILE --export NAME -o LIB.a  Export a static library and C header
   vela derive json FILE --record NAME -o OUTPUT.vel
       [--rename FIELD=KEY]... [--omit-empty FIELD]...
