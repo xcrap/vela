@@ -85,8 +85,20 @@ struct Quoted {
 fn portableQuoted(s: string, start: u64) -> Quoted {
     if start >= s.len || s[start] != '"' { return Quoted(0, 0) }
     i = start + 1
+    // Short fields usually end before a byte view pays for itself.
+    while i < s.len && i - start <= 12 {
+        c = s[i]
+        if c == '"' { return Quoted(i + 1, i - start - 1) }
+        if c < 32 { return Quoted(0, 0) }
+        if c == '\\' { break }
+        i = i + 1
+    }
+    data = scan.asBytes(s)
+    if !data.ok { return Quoted(0, 0) }
     removed = 0
     while i < s.len {
+        if s.len - i >= 8 { i = portableOrdinary(data.value, i) }
+        if i >= s.len { break }
         c = s[i]
         if c == '"' { return Quoted(i + 1, i - start - 1 - removed) }
         if c < 32 { return Quoted(0, 0) }
@@ -177,28 +189,50 @@ fn portableUnquote(s: string) -> Result {
     return scan.asText(out)
 }
 
-// The managed map ABI has already cleared the index or zeroed the
-// projection. Validate first so a malformed object never publishes keys.
+// The managed map ABI starts with an empty index or zeroed projection.
+// On failure restore that state, including after a trailing-data error.
 fn portableFields(doc: string, start: u64, complete: bool, projected: bool, mut fields: dict) -> u64 {
-    return portableObject(doc, start, 0, complete, projected, mut fields)
+    end = portableObject(doc, start, projected, mut fields)
+    if end == 0 || (complete && skip(doc, end) != doc.len) {
+        resetDict(mut fields, projected)
+        return 0
+    }
+    return end
 }
 
-fn portableObject(doc: string, start: u64, depth: u64, complete: bool, projected: bool, mut fields: dict) -> u64 {
+// Validate each nested value just once. The last spelling of a duplicate
+// key wins, whether the spelling uses escapes or literal UTF-8 bytes.
+fn portableObject(doc: string, start: u64, projected: bool, mut fields: dict) -> u64 {
     pos = skip(doc, start)
     if pos >= doc.len || doc[pos] != '{' { return 0 }
-    limit = portableScan(doc, pos, depth)
-    if limit == 0 || (complete && skip(doc, limit) != doc.len) { return 0 }
     i = skip(doc, pos + 1)
-    while i < limit - 1 {
-        end = stringEnd(doc, i)
-        token = slice(doc, i, end)
-        key = portableUnquote(token.value)
-        i = skip(doc, skip(doc, end) + 1)
-        if !projected || hasKey(fields, key.value) { fields[key.value] = i }
-        i = skip(doc, portableScan(doc, i, depth + 1))
-        if i < limit - 1 { i = skip(doc, i + 1) }
+    if i < doc.len && doc[i] == '}' { return i + 1 }
+    while i < doc.len {
+        token = portableQuoted(doc, i)
+        if token.end == 0 { return 0 }
+        colon = skip(doc, token.end)
+        if colon >= doc.len || doc[colon] != ':' { return 0 }
+        value = skip(doc, colon + 1)
+        end = portableScan(doc, value, 1)
+        if end == 0 { return 0 }
+        key = ""
+        if token.size == token.end - i - 2 {
+            plain = slice(doc, i + 1, token.end - 1)
+            key = plain.value
+        } else {
+            raw = slice(doc, i, token.end)
+            decoded = portableUnquote(raw.value)
+            if !decoded.ok { return 0 }
+            key = decoded.value
+        }
+        if !projected || hasKey(fields, key) { fields[key] = value }
+        i = skip(doc, end)
+        if i >= doc.len { return 0 }
+        if doc[i] == '}' { return i + 1 }
+        if doc[i] != ',' { return 0 }
+        i = skip(doc, i + 1)
     }
-    return limit
+    return 0
 }
 
 // Reserve each container's descriptor in preorder. Only open containers
@@ -314,14 +348,15 @@ fn portablePrefix(data: Blob, start: u64, previous: u64, n: u64) -> bool {
     return true
 }
 
-// Both row paths have checked the opening quote. In each little-endian
+// Stop at the first special byte or short tail. In each little-endian
 // word, XOR with 2 permutes the controls and maps the quote to 32.
 // Subtracting 33 marks those bytes. The other subtraction marks a
 // backslash. A borrow can only set extra bits after the first match.
 // Ignore high bytes of the already validated UTF-8 input.
-fn portableStringEnd(doc: string, data: Blob, start: u64) -> u64 {
-    i = start + 1
-    while doc.len - i >= 8 {
+fn portableOrdinary(data: Blob, start: u64) -> u64 {
+    if start >= data.len { return data.len }
+    i = start
+    while data.len - i >= 8 {
         w = scan.little64(data, i)
         special = (w ^ 0x0202020202020202) - 0x2121212121212121
         escape = (w ^ 0x5c5c5c5c5c5c5c5c) - 0x0101010101010101
@@ -330,12 +365,16 @@ fn portableStringEnd(doc: string, data: Blob, start: u64) -> u64 {
             // Shift the first flag to bit zero of its byte. Multiplication
             // puts its one-based position in the high byte.
             first = (stop & (0 - stop)) >> 7
-            end = i + ((first * 0x0102030405060708) >> 56)
-            if doc[end - 1] == '"' { return end }
-            break
+            return i + ((first * 0x0102030405060708) >> 56) - 1
         }
         i = i + 8
     }
+    return i
+}
+
+fn portableStringEnd(doc: string, data: Blob, start: u64) -> u64 {
+    i = portableOrdinary(data, start + 1)
+    if i < doc.len && doc[i] == '"' { return i + 1 }
     return stringEnd(doc, start)
 }
 
