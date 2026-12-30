@@ -346,6 +346,7 @@ fn main() {
 struct Reply {
     name: string
     length: u64
+    data: u8[]
 }
 fn count(left: u8[], right: u8[]) -> u64 { return left.len + right.len }
 fn main() {
@@ -353,14 +354,17 @@ fn main() {
     for i in 0..b.len { b[i] = 0xfe + i }
     for i in 3..1 { fail("descending") }
     for i in 1..1 { fail("empty") }
-    reply = Reply("bytes", count(b, b))
+    reply = Reply("bytes", count(b, b), b)
+    b[1] = 0
+    saved = reply.data
     print(reply.name)
     print(reply.length)
+    print(saved[1])
     print(b[1])
 }
 """)
         app = self.compile(self.core, path, "valid")
-        self.assertEqual(self.invoke(app), b"bytes\n4\n255\n")
+        self.assertEqual(self.invoke(app), b"bytes\n4\n255\n0\n")
         for i, body in enumerate(("b = heap(1)\nb[0] = 256", "b = bytes(2)\nb[2] = 0",
                                   "b = heap(18446744073709551615)\nprint(b.len)")):
             with self.subTest(body=body):
@@ -382,7 +386,8 @@ fn main() {
             "fn bad(mut a: u8[], b: u8[]) {}\nfn main() { x = heap(1)\nbad(mut x, x) }",
             "fn bad(a: u8[], mut b: u8[]) {}\nfn main() { x = heap(1)\nbad(x, mut x) }",
             "struct A { n: u64 n: u64 }\nfn main() {}",
-            "struct A { n: u8[] }\nfn main() {}",
+            "struct A { n: u8[] }\nfn main() { a = A(array(1)) }",
+            "struct A { n: dict }\nfn main() {}",
             "struct A { n: u64 }\nfn main() { a = A(false) }",
             "struct A { n: u64 }\nfn main() { a = A(1)\nprint(a.x) }",
         ):
