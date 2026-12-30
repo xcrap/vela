@@ -53,10 +53,10 @@ case "$cmd:${1-}" in
     build:--sqlite|run:--sqlite|asm:--sqlite) foreign=--sqlite; shift ;;
     native-object:*) foreign=--native ;;
 esac
-if [ -n "$foreign" ] && [ "$target" != x86_64-linux-gnu ]; then
-    echo "Standalone native links require Linux x86-64" >&2
-    exit 1
-fi
+case "$target:$foreign" in
+    *:|x86_64-linux-gnu:*|arm64-apple-darwin:--sqlite) ;;
+    *) echo "Standalone native links require Linux x86-64" >&2; exit 1 ;;
+esac
 if [ "$cmd:${1-}:${2-}" = build:--target:wasm32-unknown-unknown ]; then
     shift 2
     wasm=yes
@@ -390,7 +390,7 @@ if [ "$cmd" = explain ] || [ "$json" = yes ] || { [ -n "$reference" ] && [ "$cmd
     exit 0
 fi
 run_tool "$stage/vela-bundle" "$mode" "$root" "$entry" >"$stage/program.vel"
-if [ "$mode" = --sqlite ]; then mode=--native; fi
+if [ "$mode" = --sqlite ] && [ "$target" = x86_64-linux-gnu ]; then mode=--native; fi
 if [ "$cmd" = test-source ] && [ "$target" != arm64-apple-darwin ]; then
     sh "$here/runtime.sh" >"$stage/kernel.s"
 fi
@@ -434,7 +434,7 @@ case "$cmd" in
         exit 0 ;;
 esac
 if [ "$target" = arm64-apple-darwin ]; then
-    sh "$darwin" link "$stage"
+    sh "$darwin" link "$stage" "$foreign"
 elif [ -n "$foreign" ]; then
     python3 -B "$root/tools/linux/native.py" link "$stage" "$manifest" "${output-}"
 else

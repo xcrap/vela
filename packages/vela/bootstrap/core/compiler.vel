@@ -939,7 +939,7 @@ fn sqlCall(s: string, mut p: u64[], position: u64, callee: string) -> u64 {
         start = p[0]
         t = expr(s, mut p, 1)
         verifyAt(s, p, start, t, 2)
-        if p[8176] == 2 {
+        if p[8176] >= 2 {
             nativeArgument(mut p, 2)
             save()
         }
@@ -948,14 +948,22 @@ fn sqlCall(s: string, mut p: u64[], position: u64, callee: string) -> u64 {
     if count < 2 || count > 6 {
         rejectAt(p, position, "arity", "expected a database path, SQL and up to four text bindings")
     }
-    if p[8176] == 2 {
+    if p[8176] >= 2 {
         mode = 0
         if callee == "sqlite_query" { mode = 1 }
         if callee == "sqlite_batch" { mode = 2 }
         if callee == "sqlite_scan" { mode = 3 }
-        p[8175] = p[8175] | (1 << (mode * 5 + count - 2))
         for i in 0..count { restore(count - 1 - i) }
-        print("bl " + sqlLabel(mode, count))
+        if p[8176] == 3 {
+            // Darwin passes frozen Vela strings in x0..x5 directly to
+            // the trusted adapter. The Linux bridge uses per-arity stubs.
+            print("mov x6, #" + text(count))
+            print("mov x7, #" + text(mode))
+            print("bl vx_sql")
+        } else {
+            p[8175] = p[8175] | (1 << (mode * 5 + count - 2))
+            print("bl " + sqlLabel(mode, count))
+        }
         nativeResult(mut p, 16777218)
     } else { print("b vc_trap") }
     return 16777218
@@ -3004,7 +3012,7 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
     need(s, mut p, "fn")
     start = p[0]
     key = name(s, mut p)
-    native = external && p[8176] != 0 && same(key, 0, "vx_external_")
+    native = external && (p[8176] == 1 || p[8176] == 2) && same(key, 0, "vx_external_")
     if native && key == "vx_external_main" {
         rejectAt(p, start, "extern_link", "main must be a Vela function")
     }
@@ -3361,9 +3369,13 @@ fn compile() {
         if p[8177] != 0 { fail("native adapter bridge requires Linux") }
         p[8176] = 2
     }
+    if mode == "--sqlite" {
+        if p[8177] == 0 { fail("direct SQLite adapter requires Darwin") }
+        p[8176] = 3
+    }
     if mode == "--inspect-json" || mode == "--check-json" { p[8179] = 1 }
     inspect = mode == "--inspect" || p[8179] != 0 || p[8176] == 1
-    if mode == "--hosted" || mode == "--test-plan" || mode == "--native" || inspect {
+    if mode == "--hosted" || mode == "--test-plan" || mode == "--native" || mode == "--sqlite" || inspect {
         first = first + 1
         p[8189] = 1
     }

@@ -1,5 +1,9 @@
 """Cross-check the Vela driver against the independent benchmark and seed tools."""
+import json
+import os
 from pathlib import Path
+import platform
+import sqlite3
 import shutil
 import subprocess
 import tempfile
@@ -84,6 +88,64 @@ class DarwinDriver(unittest.TestCase):
         self.assertEqual(self.invoke("plan", "recover", "", "no", "", ready), b"pin recover recover\n")
         self.invoke("plan", "pin", "vela-reference3", "no", "check", "", reject=True)
         self.invoke("plan", "pin", "vela-reference2\ninstall bad core", "no", "build", ready, reject=True)
+
+    def test_trusted_sqlite_lowering(self):
+        # Exercise the Darwin emitter on a Linux host too. No SDK or
+        # external database is needed to verify the adapter boundary.
+        tools = ROOT / ".build"
+        if platform.system() == "Darwin":
+            tools /= "darwin-arm64"
+        elif platform.machine() == "x86_64":
+            tools /= "x86_64"
+        source = self.work / "database.vel"
+        bundled = self.work / "program.vel"
+        calls = []
+        expected = []
+        for mode, name in enumerate(("exec", "query", "batch", "scan")):
+            for count in range(2, 7):
+                params = ", ".join(['"text"'] * count)
+                calls.append(f"    sqlite.{name}({params})?")
+                expected.append(f"mov x6, #{count}\nmov x7, #{mode}\nbl vx_sql\n")
+        source.write_text("import sqlite\nfn main() {\n" + "\n".join(calls) + "\n}\n")
+        loader = [tools / "vela-bundle", "--sqlite", ROOT, source]
+        bundled.write_bytes(subprocess.check_output(loader, cwd=ROOT, timeout=30))
+        driver = [tools / "vela-core", "--darwin"]
+        listing = subprocess.check_output([*driver, "--sqlite", bundled], cwd=ROOT, timeout=30, text=True)
+        for sequence in expected:
+            self.assertIn(sequence, listing)
+        self.assertEqual(listing.count("bl vx_sql\n"), 20)
+        self.assertNotIn("vx_sql_", listing)
+        # A general native bridge and user externs must remain unavailable.
+        source.write_text("import sqlite\nextern fn extra() -> u64\nfn main() {}\n")
+        bundled.write_text("extern fn vx_external_extra() -> u64\nfn main() {}\n")
+        for args in ([*driver, "--native", bundled], loader, [*driver, "--sqlite", bundled]):
+            proc = subprocess.run(args, cwd=ROOT, capture_output=True, timeout=30)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertTrue(proc.stderr)
+
+    @unittest.skipUnless((ROOT / "apps/vela-tokens/report.vel").is_file(), "needs the tokens submodule")
+    @unittest.skipUnless(platform.system() == "Darwin" or platform.machine() == "x86_64",
+                         "requires a standalone SQLite adapter")
+    def test_tokens_synthetic_home(self):
+        home = self.work / "synthetic home"
+        db = home / ".local/share/opencode/opencode.db"
+        db.parent.mkdir(parents=True)
+        record = {"role": "assistant", "modelID": "demo", "tokens": {"input": 7, "output": 3}}
+        conn = sqlite3.connect(db)
+        try:
+            with conn:
+                conn.execute("CREATE TABLE message(data TEXT)")
+                conn.execute("INSERT INTO message VALUES (?)", (json.dumps(record),))
+        finally:
+            conn.close()
+        env = dict(PATH=os.environ["PATH"], HOME=str(home), VELA_DRIVER="self-hosted")
+        report = subprocess.check_output(
+            [ROOT / "vela", "tokens", "--home", home, "--offline", "--json", "-c", "opencode"],
+            cwd=home, env=env, text=True, timeout=120)
+        result = json.loads(report)
+        self.assertEqual(result["unreadableFiles"], 0)
+        self.assertEqual(result["totalTokens"], 10)
+        self.assertEqual(result["entries"][0]["model"], "demo")
 
     def test_runtime_bytes(self):
         for profile in ("compiler", "linker", "hosted"):

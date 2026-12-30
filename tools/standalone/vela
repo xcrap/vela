@@ -38,6 +38,9 @@ vela 0.9.0-dev · standalone source distribution
   vela library FILE --export NAME -o LIB.a
   vela run FILE [-- ARGS...]
   vela asm FILE [-o FILE.s]
+
+On Apple Silicon and Linux x86-64, build, run and asm detect import sqlite
+automatically. To select the SQLite adapter explicitly, use --sqlite after FILE.
 HELP
         exit 0 ;;
 esac

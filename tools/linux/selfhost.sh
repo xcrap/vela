@@ -43,6 +43,19 @@ project_imports() (
     echo ordinary
 )
 
+# Only ordinary host builds may opt into the trusted SQLite adapter.
+# A target override, --no-foreign or a native manifest has its own rules.
+sqlite_host() {
+    case "$1:$2" in
+        build:|build:-o|run:|run:--|asm:|asm:-o) ;;
+        *) return 1 ;;
+    esac
+    case "$system:$(uname -m):${VELA_REFERENCE_ARM64:-0}" in
+        Linux:x86_64:0|Darwin:arm64:*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 standalone_bootstrap() {
     [ "$#" = 1 ] || { echo "usage: ./vela $1" >&2; exit 1; }
     if [ "${VELA_DRIVER-}" = reference ] && [ "$1" != bootstrap-core ]; then
@@ -122,16 +135,12 @@ case "${1-}" in
     bootstrap-core) standalone_bootstrap "$@" ;;
     check|map|brief|explain|asm|build|run)
         if [ "${3-}" = --self-hosted ]; then
-            case "$system:$(uname -m):${VELA_REFERENCE_ARM64:-0}:$1:${4-}" in
-                Linux:x86_64:0:build:|Linux:x86_64:0:build:-o|Linux:x86_64:0:run:|Linux:x86_64:0:run:--|Linux:x86_64:0:asm:|Linux:x86_64:0:asm:-o)
-                    # An explicit host selection still allows the trusted SQLite package.
-                    if [ "$(project_imports "$2")" = sqlite ]; then
-                        operation=$1
-                        entry=$2
-                        shift 3
-                        exec sh "$core_dir/hosted.sh" "$operation" "$entry" --sqlite "$@"
-                    fi ;;
-            esac
+            if sqlite_host "$1" "${4-}" && [ "$(project_imports "$2")" = sqlite ]; then
+                operation=$1
+                entry=$2
+                shift 3
+                exec sh "$core_dir/hosted.sh" "$operation" "$entry" --sqlite "$@"
+            fi
             exec sh "$core_dir/hosted.sh" "$@"
         fi ;;
 esac
@@ -184,6 +193,8 @@ vela 0.9.0-dev · standalone compiler
   vela bench | verify                 Linux x86-64 comparisons against Rust and Blood
 
 Use --self-hosted after FILE to require this compiler.
+On Apple Silicon and Linux x86-64, build, run and asm detect import sqlite
+automatically. To select the SQLite adapter explicitly, use --sqlite after FILE.
 VELA_DRIVER=reference selects the Vela reference stages (VELA_STAGE=0, 1 or 2).
 Use --target wasm32-unknown-unknown -o FILE.wasm for a WebAssembly library.
 On Linux, use --target aarch64-linux-freestanding -o EXE for a static ARM64 executable.
@@ -210,7 +221,7 @@ HELP
         fi
         exec python3 -B "$root/bench/run.py" "$@" ;;
     tokens)
-        [ "$system:$(uname -m):${VELA_REFERENCE_ARM64:-0}" = Linux:x86_64:0 ] || return 0
+        [ -f "$root/apps/vela-tokens/report.vel" ] && sqlite_host run -- || return 0
         shift
         exec sh "$core_dir/hosted.sh" run "$root/apps/vela-tokens/report.vel" --sqlite -- "$@" ;;
     web)
@@ -219,11 +230,13 @@ HELP
     agent) shift; exec python3 "$root/tools/agent.py" "$@" ;;
     brief|map|explain) ;;
     check|asm)
+        if [ "$1:${3-}" = asm:--sqlite ]; then exec sh "$core_dir/hosted.sh" "$@"; fi
         if [ "$#" != 2 ]; then
             case "$1:${3-}" in check:--json|asm:-o) ;; *) return 0 ;; esac
         fi ;;
     build|run)
         case "${3-}" in
+            --sqlite) exec sh "$core_dir/hosted.sh" "$@" ;;
             --native)
                 if [ "$system:$(uname -m):${VELA_REFERENCE_ARM64:-0}" = Linux:x86_64:0 ]; then
                     exec sh "$core_dir/hosted.sh" "$@"
@@ -254,16 +267,14 @@ esac
 [ "$#" -ge 2 ] || return 0
 # Checks inspect native signatures without invoking an adapter.
 case "$1" in check|map|brief|explain) exec sh "$core_dir/hosted.sh" "$@" ;; esac
-# The x86-64 bridge can link the existing SQLite adapter without Rust.
 # The --sqlite loader mode still rejects every user extern declaration.
 if [ "$(project_imports "$2")" = sqlite ]; then
-    case "$system:$(uname -m):${VELA_REFERENCE_ARM64:-0}:$1:${3-}" in
-        Linux:x86_64:0:build:|Linux:x86_64:0:build:-o|Linux:x86_64:0:run:|Linux:x86_64:0:run:--|Linux:x86_64:0:asm:|Linux:x86_64:0:asm:-o)
-            operation=$1
-            entry=$2
-            shift 2
-            exec sh "$core_dir/hosted.sh" "$operation" "$entry" --sqlite "$@" ;;
-    esac
+    if sqlite_host "$1" "${3-}"; then
+        operation=$1
+        entry=$2
+        shift 2
+        exec sh "$core_dir/hosted.sh" "$operation" "$entry" --sqlite "$@"
+    fi
     [ "${VELA_DRIVER-default}" = self-hosted ] || return 0
 fi
 exec sh "$core_dir/hosted.sh" "$@"

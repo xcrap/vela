@@ -36,11 +36,19 @@ if [ "$action" = link ]; then
     if [ -f "$here/utf8.s" ]; then mode=vector; fi
     "$driver" render "$root" hosted "$mode" > "$work/app.s"
     "$driver" program "$dest/program.s" "$mode" >> "$work/app.s"
+    # The adapter needs local arena and string helpers. Assemble it in the
+    # hosted runtime's translation unit only when the program calls it.
+    if [ "${3-}" = --sqlite ] && grep -qx 'bl vx_sql' "$dest/program.s"; then
+        cat "$here/sqlite.s" >> "$work/app.s"
+        set -- -lsqlite3
+    else
+        set --
+    fi
     printf '.set VELA_HOSTED, 1\n' > "$work/abi.s"
     cat "$here/abi.s" >> "$work/abi.s"
     assemble "$work/abi.s" "$work/abi.o"
     assemble "$work/app.s" "$work/app.o"
-    link "$dest/program" "$work/app.o" "$work/abi.o"
+    link "$dest/program" "$work/app.o" "$work/abi.o" "$@"
     exit 0
 fi
 
@@ -68,7 +76,7 @@ fingerprint() (
         packages/vela/bootstrap/seed/darwin-arm64/SHA256SUMS \
         packages/vela/bootstrap/seed/darwin-arm64/vela-core.s.gz \
         packages/vela/bootstrap/seed/darwin-arm64/runtime.s.gz
-    for file in tools/darwin/utf8.s packages/vela/bootstrap/*.vel \
+    for file in tools/darwin/utf8.s tools/darwin/sqlite.s packages/vela/bootstrap/*.vel \
             packages/vela/bootstrap/core/*.vel packages/vela/bootstrap/reference/*.vel \
             packages/vela/bootstrap/wasm/*.vel packages/vela/bootstrap/recovery/*.vel \
             packages/vela/bootstrap/explain/*.vel; do
