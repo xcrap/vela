@@ -4,20 +4,20 @@
 
 GitHub’s [language chart](https://github.com/github-linguist/linguist/blob/main/docs/overrides.md) counts bytes in languages that Linguist recognizes. It currently leaves out `.vel` files. Most Python here runs tests and benchmarks. The [compiler](../../packages/vela/bootstrap/core/compiler.vel) is written in Vela.
 
-At [`54074e7`](https://github.com/xcrap/vela/tree/54074e72083452c8e5481bd5ad043354baf8b9ec), the parent repository contained **36,009 lines of Vela**. These counts include only `.vel` files. The last two rows are totals.
+At [`d3d18e7`](https://github.com/xcrap/vela/tree/d3d18e72691981ece2a3d16c0635611ddf3b3fef), the parent repository contained **36,410 lines of Vela**. These counts include only `.vel` files. The last two rows are totals.
 
 | Scope | Files | Lines | Excluding blanks and comment-only lines |
 | --- | ---: | ---: | ---: |
-| Compiler and code generators | 96 | 26,119 | 22,878 |
+| Compiler and code generators | 96 | 26,520 | 23,195 |
 | Runtime | 17 | 2,228 | 1,938 |
-| **Compiler and runtime** | **113** | **28,347** | **24,816** |
-| **Entire parent repository** | **239** | **36,009** | **31,556** |
+| **Compiler and runtime** | **113** | **28,748** | **25,133** |
+| **Entire parent repository** | **239** | **36,410** | **31,873** |
 
 Run the [line counter](../source-lines.sh) from the workspace root for the current commit or reproduce the snapshot. It ignores uncommitted changes and submodule contents. A line with code followed by a `//` comment still counts as code.
 
 ```sh
 ./tools/source-lines.sh
-./tools/source-lines.sh 54074e7
+./tools/source-lines.sh d3d18e7
 ```
 
 For syntax highlighting, use the [Vela extension for VS Code](../../editors/vscode/README.md).

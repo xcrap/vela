@@ -63,4 +63,16 @@ The report includes the commands, execution order, raw seconds and median for ev
 
 ## Scope
 
-Seven other homepage rows remain outside this harness. The regular-expression row needs a matching engine, the GSoC row needs its external JSON input and stream driver, and the decimal row needs its input and float parser. Compression and decompression need a codec and the Silesia corpus. JPEG and WebP need their respective decoders and image fixtures. The report lists each as blocked.
+The [Blood homepage](https://github.com/anomalyco/blood/blob/c0fea6666a464cf9c1092e75efa5cd1d2ed9a2d3/site/app/ex_bench_gpu.blood) shows 21 rows across seven categories. This runner covers four tasks from two of them. Its comparison programs and files differ from some of the ones on the homepage. Timings from this runner cannot reproduce the homepage ratios.
+
+| Category | Coverage here | Missing comparison |
+| --- | --- | --- |
+| Grep | Source search and folder counts with one worker | Regular expressions over a 50 MB log and matched runs against ripgrep |
+| Tools | JSON filtering and a TSV column sum | Runs against jq, jaq, gawk and mawk |
+| JSON | The [separate parser benchmark](../upstream/full/vela/documents.vel) builds an event tape for 20,000 generated objects | Streaming `gsoc-2018.json`, `canada.json` and `citm_catalog.json` against simdjson On Demand with parser reuse |
+| Zlib | The upstream suite measures Zstandard decompression separately | Compression at levels 1, 6 and 9 and decompression against libdeflate |
+| Floats | The upstream suite times parsing and formatting together | Coordinate and long-decimal parsing against fast_float |
+| Images | No image tasks | 4K JPEG and lossless WebP decoding with matching pixel output |
+| Size | No module size comparison | Gzipped WebAssembly with six workloads against Rust, including the wasm-opt variant |
+
+The runner reports seven individual blocked tasks in its JSON. The table also covers homepage rows outside that list. See [Blood’s benchmark definitions](https://github.com/anomalyco/blood-benchmarks#scoreboard) and [WebAssembly size comparison](https://github.com/anomalyco/blood/blob/c0fea6666a464cf9c1092e75efa5cd1d2ed9a2d3/bench/wasm/README.md#size) for the corresponding measurements.

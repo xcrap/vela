@@ -14,9 +14,13 @@ In GitHub Actions, select [Apple Silicon comparisons](https://github.com/xcrap/v
 
 ## Native Linux x86-64
 
-The [latest standalone report](results/v0.9-linux-native-arithmetic/README.md) covers checked array access, floating-point arithmetic and vector allocation. Vela beat both Rust and Blood on 8 of 27 strict CPU workloads. The strict performance gate failed. In a separate comparison, Vela recorded lower elapsed medians than both on 6 of 41 workloads. The [paired trials](results/v0.9-linux-native-arithmetic/paired/README.md) compare Vela builds on the same host.
+The [Blood homepage coverage table](homepage/README.md#scope) lists four command-line tasks and the remaining comparisons, including the three simdjson streams.
 
-The [previous standalone report](results/v0.9-linux-scopes/README.md) compares the self-hosted compiler before and after five rounds of optimization. Vela beat both rivals on 10 of 27 strict CPU workloads. On the separate 41-workload elapsed comparison, it had lower medians than both on 5. The strict gate failed. See the [paired tests](results/v0.9-linux-scopes/paired/README.md) for individual experiments.
+The [latest standalone report](results/v0.9-linux-ten-rounds/README.md) covers ten rounds of work on checked loops, floating-point code and allocation. Vela beat both Rust and Blood on 10 of 27 strict CPU workloads. The strict performance gate failed. In a separate comparison, Vela recorded lower elapsed medians than both on 5 of 41 workloads. See the [preceding five rounds](results/v0.9-linux-compiler-scans/README.md) for the earlier paired measurements and strict kernel results.
+
+The [arithmetic and vector report](results/v0.9-linux-native-arithmetic/README.md) covers checked array access, floating-point arithmetic and vector allocation. Vela beat both Rust and Blood on 8 of 27 strict CPU workloads. The strict performance gate failed. In a separate comparison, Vela recorded lower elapsed medians than both on 6 of 41 workloads. The [paired trials](results/v0.9-linux-native-arithmetic/paired/README.md) compare Vela builds on the same host.
+
+The [scopes report](results/v0.9-linux-scopes/README.md) compares the self-hosted compiler before and after five rounds of optimization. Vela beat both rivals on 10 of 27 strict CPU workloads. On the separate 41-workload elapsed comparison, it had lower medians than both on 5. The strict gate failed. See the [paired tests](results/v0.9-linux-scopes/paired/README.md) for individual experiments.
 
 The [previous five rounds](results/v0.9-linux-five-rounds/README.md) compares the self-hosted compiler before and after five rounds of optimization. Vela beat both rivals on 9 of 27 strict CPU workloads. On the separate 41-workload elapsed comparison, it had lower medians than both on 3. The strict gate failed. See the [paired tests](results/v0.9-linux-five-rounds/paired/README.md) for individual experiments.
 
