@@ -1,5 +1,6 @@
 // Rust port of bench/homepage/cli.vel. Standard library only.
-// Modes: filter FILE LIMIT, sum FILE, words DIR NEEDLE, count DIR NEEDLE.
+// Modes: filter FILE LIMIT, sum FILE, words DIR NEEDLE, count DIR NEEDLE, regex FILE PATTERN.
+mod pattern;
 use std::io::{BufWriter, Write};
 use std::process::exit;
 
@@ -152,11 +153,11 @@ fn lines(path: &str, src: &[u8], needle: &[u8], counts: bool, out: &mut impl Wri
     let (mut start, mut line, mut hits) = (0usize, 1u64, 0u64);
     while start < src.len() {
         let Some(at) = find(src, start, needle) else { break };
-        for i in start..at {
-            if src[i] == b'\n' { line += 1; start = i + 1 }
-        }
         let stop = src[at..].iter().position(|&b| b == b'\n').map_or(src.len(), |k| at + k);
         if !counts {
+            for i in start..at {
+                if src[i] == b'\n' { line += 1; start = i + 1 }
+            }
             out.write_all(path.as_bytes()).unwrap();
             write!(out, ":{line}:").unwrap();
             out.write_all(&src[start..stop]).unwrap();
@@ -200,6 +201,7 @@ fn main() {
         "filter" => select_rows(&read(&arg(2)), number(arg(3).as_bytes(), 0), &mut out),
         "sum" => writeln!(out, "{}", column(&read(&arg(2)))).unwrap(),
         m @ ("words" | "count") => search(&arg(2), arg(3).as_bytes(), m == "count", &mut out),
-        _ => fail("usage: cli filter|sum|words|count ..."),
+        "regex" => pattern::select(&read(&arg(2)), &arg(3), &mut out),
+        _ => fail("usage: cli filter|sum|words|count|regex ..."),
     }
 }

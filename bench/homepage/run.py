@@ -12,6 +12,7 @@ import itertools
 import json
 import os
 import platform
+import re
 import shutil
 import statistics
 import subprocess
@@ -24,20 +25,14 @@ import full
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 RUST_FLAGS = ["--edition=2021", "-C", "panic=abort", "-C", "opt-level=3", "-C", "target-cpu=native"]
-ROWS = ("filter", "column", "source", "folder")
+ROWS = ("filter", "column", "source", "folder", "regex")
+REGEX = "svc-(0[0-9]|1[0-5]).*ms=[89][0-9]{2}"
+RIVALS = {"filter": ("jq", "jaq"), "column": ("mawk", "gawk"), "source": ("rg",),
+          "folder": ("rg",), "regex": ("rg", "grep")}
+ENV = {"LC_ALL": "C", "BGREP_NO_CACHE": "1", "RIPGREP_CONFIG_PATH": ""}
 NEEDLE_SOURCE = "pub fn"
 NEEDLE_FOLDER = "NEEDLE_A"
 LIMIT = 500
-# Homepage rows that cannot be matched offline here. See README.md.
-BLOCKED = {
-    "regex": "needs a matching regular-expression implementation",
-    "gsoc": "needs the GSoC 2018 JSON document and stream driver",
-    "compression": "needs zlib/libdeflate native adapter and the Silesia corpus",
-    "decompression": "needs zlib/libdeflate native adapter and the Silesia corpus",
-    "decimal": "needs a C++ float parser adapter and the canada.json data set",
-    "jpeg": "needs libjpeg-turbo native adapter and generated images",
-    "webp": "needs libwebp native adapter and generated images",
-}
 
 
 class Rng:
@@ -115,6 +110,7 @@ def generate(data, scale="smoke", source=None):
     else:
         fixture_filter(data / "array.json", 3000)
         fixture_column(data / "rows.tsv", 5000)
+        full.log(data / "log50m.txt", 2000)
         fixture_tree(data / "tree", 60, NEEDLE_FOLDER, 4, "leaf")
         if source is None:
             fixture_tree(data / "source", 40, NEEDLE_SOURCE, 3, "item")
@@ -158,13 +154,17 @@ def expected(data, rel):
     out["filter"] = "".join("%d\n" % o["id"] for o in doc if o["status"] >= LIMIT)
     total = sum(int(line.split("\t")[2]) for line in (data / "rows.tsv").read_text().splitlines())
     out["column"] = "%d\n" % (total % (1 << 64))
+    expression = re.compile(REGEX.encode("ascii"))
+    with (data / "log50m.txt").open("rb") as log:
+        out["regex"] = b"".join(line.removesuffix(b"\n") + b"\n" for line in log
+                                  if expression.search(line)).decode()
     words, counts = [], []
     for path in tree_files(rel("source")):
-        for n, line in enumerate(Path(path).read_text().split("\n"), 1):
+        for n, line in enumerate(Path(path).read_bytes().decode().split("\n"), 1):
             if NEEDLE_SOURCE in line:
                 words.append("%s:%d:%s\n" % (path, n, line))
     for path in tree_files(rel("tree")):
-        hits = sum(NEEDLE_FOLDER in line for line in Path(path).read_text().split("\n"))
+        hits = sum(NEEDLE_FOLDER in line for line in Path(path).read_bytes().decode().split("\n"))
         if hits:
             counts.append("%s:%d\n" % (path, hits))
     out["source"] = "".join(words)
@@ -177,6 +177,7 @@ def commands(row, exe, rel):
         "filter": [exe, "filter", rel("array.json"), str(LIMIT)],
         "column": [exe, "sum", rel("rows.tsv")],
         "source": [exe, "words", rel("source"), NEEDLE_SOURCE],
+        "regex": [exe, "regex", rel("log50m.txt"), REGEX],
         "folder": [exe, "count", rel("tree"), NEEDLE_FOLDER],
     }[row]
 
@@ -187,13 +188,14 @@ def blood_commands(row, bin_dir, rel):
         "filter": [tool("bjq"), "-r", ".[] | select(.status >= %d) | .id" % LIMIT, rel("array.json")],
         "column": [tool("bawk2"), "-F", "\\t", '{s+=$3} END{printf "%.0f\\n", s}', rel("rows.tsv")],
         "source": [tool("bgrep"), "-j1", "-n", NEEDLE_SOURCE, rel("source")],
+        "regex": [tool("bgrep"), "-j1", REGEX, rel("log50m.txt")],
         "folder": [tool("bgrep"), "-j1", "-c", NEEDLE_FOLDER, rel("tree")],
     }[row]
 
 
 def normalize(row, text):
     """Search tools may walk in any order; grep -c style tools may list zero counts."""
-    lines = text.splitlines()
+    lines = text.removesuffix("\n").split("\n") if text else []
     if row == "folder":
         lines = [l for l in lines if not l.endswith(":0")]
     if row in ("source", "folder"):
@@ -201,21 +203,25 @@ def normalize(row, text):
     return lines
 
 
-def build(out):
+def build(out, rows):
     exe = {}
     log = {}
-    vela = out / "vela-cli"
-    check = subprocess.run([str(ROOT / "vela"), "check", str(HERE / "cli.vel"), "--json"],
-                           capture_output=True, text=True)
-    if check.returncode or not json.loads(check.stdout).get("ok"):
-        log["vela"] = check.stdout + check.stderr
-    else:
-        r = subprocess.run([str(ROOT / "vela"), "build", str(HERE / "cli.vel"), "-o", str(vela)],
+    for name in ("cli", "regex"):
+        if not any((row == "regex") == (name == "regex") for row in rows):
+            continue
+        source = HERE / (name + ".vel")
+        dest = out / ("vela-" + name)
+        check = subprocess.run([ROOT / "vela", "check", source, "--json"], cwd=ROOT,
+                               capture_output=True, text=True)
+        if check.returncode or not json.loads(check.stdout).get("ok"):
+            log[name] = check.stdout + check.stderr
+            continue
+        r = subprocess.run([ROOT / "vela", "build", source, "-o", dest], cwd=ROOT,
                            capture_output=True, text=True)
         if r.returncode == 0:
-            exe["vela"] = str(vela)
+            exe[name] = str(dest)
         else:
-            log["vela"] = r.stdout + r.stderr
+            log[name] = r.stdout + r.stderr
     rust = out / "rust-cli"
     rustc = shutil.which("rustc") or shutil.which("rustc", path=str(Path.home() / ".cargo/bin"))
     if rustc:
@@ -234,20 +240,30 @@ def build(out):
 
 
 def run_cmd(cmd, cwd):
-    return subprocess.run(cmd, cwd=cwd, capture_output=True, timeout=60)
+    return subprocess.run(cmd, cwd=cwd, env={**os.environ, **ENV}, capture_output=True, timeout=60)
 
 
 def matches(row, got, want):
     if row in ("source", "folder"):
-        return normalize(row, got) == normalize(row, want)
+        return (not got or got.endswith("\n")) and normalize(row, got) == normalize(row, want)
     return got == want
+
+
+def orders_for(names):
+    names = list(names)
+    n = len(names)
+    if n <= 3:
+        return list(itertools.permutations(names))
+    # Williams design. Rotate the zig-zag order, and include its reverse
+    # for odd n. Each position and ordered pair of neighbors is balanced.
+    base = [(j + 1) // 2 if j % 2 else -j // 2 for j in range(n)]
+    orders = [tuple(names[(i + j) % n] for j in base) for i in range(n)]
+    return orders + [turn[::-1] for turn in orders] if n % 2 else orders
 
 
 def measure(row, cmds, cwd, want, rounds):
     samples = {name: [] for name in cmds}
-    # All six orders give each implementation the same number of first,
-    # middle and last positions, and balance which one ran immediately before it.
-    orders = list(itertools.permutations(cmds))
+    orders = orders_for(cmds)
     order = []
     for r in range(rounds):
         turn = orders[r % len(orders)]
@@ -270,6 +286,8 @@ def main():
     ap.add_argument("--out", default=".build/homepage-run", help="fresh work directory, relative to the Vela root")
     ap.add_argument("--blood-bin", default=os.environ.get("BLOOD_HOMEPAGE_BIN", ""),
                     help="directory with Blood's bjq, bawk2 and bgrep builds")
+    ap.add_argument("--rivals", action="store_true", help="check the selected tasks against local tools on PATH")
+    ap.add_argument("--baseline", type=Path, help="also check a previous Vela CLI on source and folder")
     ap.add_argument("--json", help="write the correctness report here")
     ap.add_argument("--wall", help="also write descriptive elapsed times here (not a verdict)")
     ap.add_argument("--rounds", "--repeat", type=int, default=12)
@@ -310,31 +328,56 @@ def main():
     finally:
         os.chdir(prev)
 
-    exe, log, versions = build(out)
-    impls = {name: (lambda row, e=e: commands(row, e, rel)) for name, e in exe.items()}
+    exe, log, versions = build(out, rows)
     blood_dir = Path(args.blood_bin).resolve() if args.blood_bin else None
     if blood_dir:
-        impls["blood"] = lambda row: blood_commands(row, blood_dir, rel)
         manifest = blood_dir / "build.txt"
         versions["blood"] = manifest.read_text().splitlines() if manifest.is_file() else ["caller-supplied binaries"]
 
-    report = {"rows": {}, "blocked": BLOCKED, "build_errors": log, "toolchains": versions,
+    report = {"environment": ENV, "rows": {}, "build_errors": log, "toolchains": versions,
               "scale": args.scale, "source": "supplied" if args.source_dir else "generated",
               "fixtures": fixtures(data), "binaries_sha256": {}}
     checked = {}
     failed = bool(log)
     for row in rows:
-        entry = {"expected_lines": len(want[row].splitlines()),
+        entry = {"expected_lines": want[row].count("\n"), "expected_bytes": len(want[row].encode()),
                  "expected_sha256": hashlib.sha256(want[row].encode()).hexdigest()}
         checked[row] = {}
-        for name, make in impls.items():
-            cmd = make(row)
+        cmds = {}
+        if row == "regex":
+            if "regex" in exe:
+                cmds["vela"] = [exe["regex"], rel("log50m.txt"), REGEX]
+        elif "cli" in exe:
+            cmds["vela"] = commands(row, exe["cli"], rel)
+        if "rust" in exe:
+            cmds["rust"] = commands(row, exe["rust"], rel)
+        if blood_dir:
+            cmds["blood"] = blood_commands(row, blood_dir, rel)
+        if args.baseline and row in ("source", "folder"):
+            cmds["baseline"] = commands(row, str(args.baseline.resolve()), rel)
+        if args.rivals:
+            for name in RIVALS[row]:
+                binary = shutil.which(name)
+                if binary is None:
+                    entry[name] = "blocked: missing from PATH"
+                    failed = True
+                    continue
+                binary = os.path.abspath(binary)
+                if name not in versions:
+                    flags = ["-W", "version"] if name == "mawk" else ["--version"]
+                    version = run_cmd([binary, *flags], cwd)
+                    versions[name] = (version.stdout + version.stderr).decode().splitlines()[0]
+                argv = blood_commands(row, ".", rel)[1:]
+                if name == "grep":
+                    argv = ["-E", REGEX, rel("log50m.txt")]
+                cmds[name] = [binary, *argv]
+        for name, cmd in cmds.items():
             path = Path(cmd[0])
             if not path.is_file() or not os.access(path, os.X_OK):
                 entry[name] = f"blocked: {path.name} missing or not executable"
                 failed = True
                 continue
-            report["binaries_sha256"][path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+            report["binaries_sha256"]["baseline" if name == "baseline" else path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
             result = run_cmd(cmd, cwd)
             got = result.stdout.decode()
             ok = result.returncode == 0 and matches(row, got, want[row])
@@ -344,12 +387,10 @@ def main():
             else:
                 entry[name] = f"FAIL status={result.returncode} {result.stderr[-400:]!r}"
                 failed = True
-        if "blood" not in impls:
+        if not blood_dir:
             entry["blood"] = "blocked: no --blood-bin or BLOOD_HOMEPAGE_BIN"
         report["rows"][row] = entry
         print(row, " ".join("%s=%s" % (k, v) for k, v in entry.items() if not k.startswith("expected")), flush=True)
-    for row, why in BLOCKED.items():
-        print(row, "blocked:", why)
     for language, reason in log.items():
         print(f"{language} build failed: {reason}", file=sys.stderr)
     if args.wall and not failed:

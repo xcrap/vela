@@ -1,0 +1,98 @@
+import scan
+
+// One fixed-width part on either side of .* . Each table cell holds the
+// alternatives still possible for this byte at this position.
+struct Part { literal: string, width: u64 }
+
+fn plain(c: u64) -> bool {
+    return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-' || c == '_' || c == '=' || c == ':' || c == '/' || c == ' '
+}
+
+fn term(s: string, bit: u64, mut table: u64[]) -> u64 {
+    i = 0
+    width = 0
+    while i < s.len {
+        begin = i
+        if s[i] == '[' {
+            i = i + 1
+            while i < s.len && s[i] != ']' { i = i + 1 }
+            if i >= s.len || i == begin + 1 { fail("bad character class") }
+        } else if !plain(s[i]) { fail("unsupported expression") }
+        end = i + 1
+        i = end
+        copies = 1
+        if i < s.len && s[i] == '{' {
+            if i + 2 >= s.len || s[i + 1] < '1' || s[i + 1] > '9' || s[i + 2] != '}' { fail("bad repeat") }
+            copies = s[i + 1] - '0'
+            i = i + 3
+        }
+        if width + copies > 64 { fail("expression too wide") }
+        if s[begin] == '[' {
+            begin = begin + 1
+            end = end - 1
+        }
+        while begin < end {
+            low = s[begin]
+            high = low
+            begin = begin + 1
+            if begin < end && s[begin] == '-' {
+                if begin + 1 >= end { fail("bad range") }
+                high = s[begin + 1]
+                begin = begin + 2
+            }
+            if !plain(low) || !plain(high) || high < low { fail("bad range") }
+            for c in low..high + 1 {
+                for j in width..width + copies {
+                    index = j * 256 + c
+                    table[index] = table[index] | bit
+                }
+            }
+        }
+        width = width + copies
+    }
+    return width
+}
+
+fn compile(s: string, mut table: u64[]) -> Result<Part> {
+    prefix = 0
+    while prefix < s.len && plain(s[prefix]) { prefix = prefix + 1 }
+    literal = slice(s, 0, prefix)?
+    i = 0
+    while i < s.len && s[i] != '(' { i = i + 1 }
+    if i == s.len {
+        if i == 0 { return failure("empty expression") }
+        return success(Part(literal, term(s, 1, mut table)))
+    }
+    if s[s.len - 1] != ')' { return failure("expected final group") }
+    head = slice(s, 0, i)?
+    width = 0
+    bit = 1
+    while i < s.len - 1 {
+        begin = i + 1
+        i = begin
+        while i < s.len - 1 && s[i] != '|' { i = i + 1 }
+        if bit == 0 || i == begin { return failure("bad alternative") }
+        option = slice(s, begin, i)?
+        size = term(head + option, bit, mut table)
+        if width != 0 && width != size { return failure("alternatives differ in width") }
+        width = size
+        bit = bit << 1
+    }
+    return success(Part(literal, width))
+}
+
+fn find(data: u8[], start: u64, part: Part, table: u64[]) -> u64 {
+    literal = part.literal
+    at = scan.find(data, start, literal)
+    while at + part.width <= data.len {
+        mask = 0xffffffffffffffff
+        i = literal.len
+        while i < part.width && mask != 0 {
+            mask = mask & table[i * 256 + data[at + i]]
+            i = i + 1
+        }
+        if mask != 0 { return at }
+        at = scan.find(data, at + 1, literal)
+    }
+    return data.len
+}

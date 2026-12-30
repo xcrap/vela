@@ -10,6 +10,17 @@ def numbers(x, y, n):
         yield i, x * 32719 + y
 
 
+def log(path, count=500000):
+    words = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu".split()
+    with path.open("w", encoding="ascii") as output:
+        for i, (_, r) in enumerate(numbers(7, 11, count)):
+            level = ("ERROR", "WARN", "DEBUG")[r % 20] if r % 20 < 3 else "INFO"
+            extra = " NEEDLE_A" if i % 997 == 0 else ""
+            output.write(f"2026-12-10T12:{(i // 60) % 60:02d}:{i % 60:02d}Z level={level} "
+                         f"svc=svc-{r % 32:02d} host=node-{r % 128:03d} req={i % 10000000:07d} "
+                         f"ms={r % 900 + 1:03d} trace={r:08x} msg={words[r % 12]}{extra}\n")
+
+
 def events(path):
     levels = ("info", "warn", "error", "debug")
     with path.open("w", encoding="ascii") as output:
@@ -62,7 +73,9 @@ def source(root):
 def generate(root, synthetic_source):
     events(root / "array.json")
     table(root / "rows.tsv")
+    log(root / "log50m.txt")
     for filename, digest in {
+        "log50m.txt": "5cd8bb327d8124c941add4ff761722957628528ea7ac02b142b62b2ff62663a4",
         "array.json": "5953804a64bacc258fb5e09f4c6d46663cb25acbdb90eca970b05aaf0f0a4edc",
         "rows.tsv": "104747f84fcbf0f2d9f101d50854434ea1bf41c8648735b8bb92fba322ac0a65",
     }.items():

@@ -1,0 +1,60 @@
+import output
+import http
+import pattern
+import scan
+
+// For fixed-width parts, the earliest left hit leaves the most room
+// for a right hit on this line. Both search cursors only move forward.
+fn regex(data: u8[], expr: string) -> Result {
+    bytes = scan.asBytes(expr)?
+    split = scan.find(bytes, 0, ".*")
+    if split == expr.len { return failure("expected .* between two expressions") }
+    first = array(64 * 256)
+    last = array(64 * 256)
+    left = pattern.compile(slice(expr, 0, split)?, mut first)?
+    right = pattern.compile(slice(expr, split + 2, expr.len)?, mut last)?
+    lines = stringVector()
+    at = pattern.find(data, 0, left, first)
+    tail = 0
+    while at < data.len {
+        if tail < at + left.width { tail = pattern.find(data, at + left.width, right, last) }
+        if tail == data.len { break }
+        end = scan.find(data, at, "\n")
+        if tail < end {
+            begin = at
+            while begin > 0 && data[begin - 1] != '\n' { begin = begin - 1 }
+            value = scan.asText(view(data, begin, end - begin))
+            if !value.ok {
+                output.flush(mut lines)
+                return failure(value.error)
+            }
+            output.emit(mut lines, value.value)
+        }
+        at = pattern.find(data, end + 1, left, first)
+    }
+    output.flush(mut lines)
+    return success("")
+}
+
+// readBlob caps a file at 16 MiB. The local asset API pins a regular
+// file descriptor so repeated reads refer to the same file.
+fn logSearch(file: string, expr: string) -> Result {
+    length = http.assetSize(file)?
+    if length > 67108864 { return failure("log exceeds 64 MiB") }
+    data = heap(length)
+    chunk = heap(1048576)
+    at = 0
+    while at < length {
+        count = http.readAssetInto(file, at, mut chunk)?
+        if count == 0 || !copyBytes(mut data, at, chunk, 0, count) { return failure("short read") }
+        at = at + count
+    }
+    return regex(data, expr)
+}
+
+fn main() {
+    file = http.openAsset(arg(1))?
+    result = logSearch(file, arg(2))
+    http.closeAsset(file)?
+    if !result.ok { fail(result.error) }
+}

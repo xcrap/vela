@@ -1,0 +1,16 @@
+fn flush(mut lines: stringVector) {
+    if lines.len != 0 {
+        print(joinText(lines, "\n"))
+        clear(mut lines)
+    }
+}
+
+fn emit(mut lines: stringVector, row: string) {
+    if row.len > 65536 {
+        flush(mut lines)
+        print(row)
+    } else {
+        push(mut lines, row)
+        if lines.len >= 128 { flush(mut lines) }
+    }
+}

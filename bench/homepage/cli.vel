@@ -1,5 +1,6 @@
 import json
 import scan
+import output
 
 fn number(s: string, start: u64) -> u64 {
     v = scan.integer(s, start)
@@ -74,23 +75,6 @@ fn gap(data: u8[], begin: u64, end: u64) -> Gap {
     return Gap(first, count)
 }
 
-fn flush(mut lines: stringVector) {
-    if lines.len != 0 {
-        print(joinText(lines, "\n"))
-        clear(mut lines)
-    }
-}
-
-fn emit(mut lines: stringVector, row: string) {
-    if row.len > 65536 {
-        flush(mut lines)
-        print(row)
-    } else {
-        push(mut lines, row)
-        if lines.len >= 128 { flush(mut lines) }
-    }
-}
-
 fn printLines(path: string, data: u8[], needle: string) -> Result {
     at = scan.find(data, 0, needle)
     if at == data.len { return success("") }
@@ -105,15 +89,15 @@ fn printLines(path: string, data: u8[], needle: string) -> Result {
         stop = scan.find(data, at + needle.len, "\n")
         value = scan.asText(view(data, start, stop - start))
         if !value.ok {
-            flush(mut lines)
+            output.flush(mut lines)
             return failure(value.error)
         }
-        emit(mut lines, prefix + text(line) + ":" + value.value)
+        output.emit(mut lines, prefix + text(line) + ":" + value.value)
         next = stop + 1
         line = line + 1
         at = scan.find(data, next, needle)
     }
-    flush(mut lines)
+    output.flush(mut lines)
     return success("")
 }
 
