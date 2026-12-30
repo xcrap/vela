@@ -5,8 +5,8 @@ import unittest
 import x86comparison_test
 from x86row_test import load, MASK
 
-# LEA RBX,[RBX+RSI*8] then restore guest SP without reloading the saved word.
-FOLD = bytes.fromhex("48 8d 1c f3 49 83 c6 10")
+# MOV [R14-16],R13 keeps the actual spill without changing SP on success.
+FOLD = bytes.fromhex("4d 89 6e f0")
 # A second identical check lets the linker subtract the memory operand in place.
 REUSE = bytes.fromhex("4c 2b 2b")
 DIRECT = bytes.fromhex("49 89 d8 4c 89 0b")
@@ -147,6 +147,67 @@ class IndexedLoops(unittest.TestCase):
         for length in (0, 1, 3):
             image = self.execute(probe(length, 11, 3, 43))
             self.assertIn(FOLD, image)
+
+    def test_spill_aliases_the_header_before_the_check(self):
+        for length in (0, 1):
+            # The push changes an out-of-range access into an in-range
+            # one, or vice versa. A bounds exit must expose the pushed SP.
+            code = f"""
+    sub sp, sp, #32
+    add x25, sp, #8
+    mov x0, #{1-length}
+    str x0, [sp]
+    mov x0, #46
+    str x0, [sp, #8]
+    add sp, sp, #16
+    mov x21, #{length}
+    mov x26, #0
+    mov x7, #0
+    mov x8, #1
+.Lrepeat43:
+    mov x0, x21
+    str x0, [sp, #-16]!
+    mov x1, x26
+    mov x0, x25
+    ldur x2, [x0, #-8]
+    cmp x1, x2
+    b.hs .bad
+    add x0, x0, x1, lsl #3
+    ldr x0, [x0]
+    mov x1, x0
+    ldr x0, [sp], #16
+    add x0, x0, x1
+    add x7, x7, #1
+    cmp x7, x8
+    b.lo .Lrepeat43
+    b.ne vc_trap
+    cmp x0, #47
+    b.ne vc_trap
+    b .done
+.bad:
+    b.lo vc_trap
+    b.ne vc_trap
+    cmp x0, x25
+    b.ne vc_trap
+    mov x0, sp
+    add x0, x0, #8
+    cmp x0, x25
+    b.ne vc_trap
+    ldr x0, [sp], #16
+    cbnz x0, vc_trap
+.done:
+    cmp x7, #{length}
+    b.ne vc_trap
+    mov x0, sp
+    sub x0, x0, #8
+    cmp x0, x25
+    b.ne vc_trap
+    ldur x0, [x25, #-8]
+    cmp x0, x21
+    b.ne vc_trap
+    add sp, sp, #16
+"""
+            self.assertIn(FOLD, self.execute(code))
 
     def test_second_operand_needs_old_accumulator(self):
         image = self.execute(probe(4, 17, 3, 5, self_add=True))

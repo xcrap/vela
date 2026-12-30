@@ -131,23 +131,37 @@ fn updateByte(src: u8[], i: u64, last: u64, mut out: u8[], at: u64) -> u64 {
     return ((i+6) << 32) | p
 }
 
-// Forward the left operand of an arithmetic expression across a checked
-// word load. The first check still runs with the guest SP decremented and
-// the saved word in memory. Until the pop, there are only reads.
-fn fold(src: u8[], first: u64, i: u64, last: u64, homes: u64[], mut out: u8[], at: u64) -> u64 {
-    if i+4 >= last || !linear(src, first, last, homes[32]) { return 0 }
-    if x86row.word(src, i) == 0x8b010000 { return updateByte(src, i, last, mut out, at) }
-    if i < first+7 { return 0 }
+// Match from the first move through the pop and arithmetic. Nothing
+// between push and pop can read SP. The only exit in that span is the
+// checked branch, which gets its own stack adjustment on failure.
+fn fold(src: u8[], first: u64, start: u64, last: u64, homes: u64[], fault: u64, mut out: u8[], at: u64) -> u64 {
+    if x86row.word(src, start) == 0x8b010000 {
+        if !linear(src, first, last, homes[32]) { return 0 }
+        return updateByte(src, start, last, mut out, at)
+    }
+    i = start+7
+    if i+4 >= last || x86row.word(src, start+1) != 0xf81f0fe0 ||
+       !linear(src, first, last, homes[32]) { return 0 }
     lhs = source(x86row.word(src, i-7), 0)
     index = source(x86row.word(src, i-5), 1)
     base = source(x86row.word(src, i-4), 0)
     if lhs == 0 || index == 0 || base == 0 ||
-       x86row.word(src, i-6) != 0xf81f0fe0 || x86row.word(src, i-3) != 0xf85f8002 ||
+       x86row.word(src, i-3) != 0xf85f8002 ||
        x86row.word(src, i-2) != 0xeb02003f || !check(x86row.word(src, i-1), i-1, homes[32]) ||
        x86row.word(src, i) != 0x8b010c00 || x86row.word(src, i+1) != 0xf9400000 ||
        x86row.word(src, i+2) != 0xaa0003e1 || x86row.word(src, i+3) != 0xf84107e0 ||
        !combine(x86row.word(src, i+4)) { return 0 }
-    p = x86.op(mut out, at, 0x488d1cf34983c610)
+    // A spill may alias the array header or data. Store before the
+    // length read, even when the operand itself can stay in a register.
+    p = x86.registers(mut out, at, 0x89, homes[lhs]-1, 14)
+    out[p-1] = out[p-1] & 127 // [r14+disp8]
+    p = x86.op(mut out, p, 0xf0)
+    p = x86.registers(mut out, p, 0x89, homes[index]-1, 6)
+    p = x86.registers(mut out, p, 0x89, homes[base]-1, 3)
+    p = x86.op(mut out, p, 0x488b7bf84839fe) // mov rdi,[rbx-8] / cmp rsi,rdi
+    p = x86.op(mut out, p, 0x0f83)
+    p = x86control.rel(mut out, p, fault-4)
+    p = x86.op(mut out, p, 0x488d1cf3)
     shared = reuse(src, i, last, homes, base, index, mut out, p)
     if shared != 0 { return shared }
     p = x86.op(mut out, p, 0x488b33)

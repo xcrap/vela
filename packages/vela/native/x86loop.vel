@@ -333,7 +333,9 @@ fn emit(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
     if homes[32] != 0 {
         if homes[32] >= offsets.len - 1 { return 0 }
         over = x86.op(mut out, p, 0xe9)
-        fault = over + 4
+        // The extra entry is for a failed check with a deferred push.
+        // LEA preserves the comparison flags consumed by leave.
+        fault = x86.op(mut out, over+4, 0x4d8d76f0) // lea r14,[r14-16]
         p = leave(homes, true, offsets[homes[32]], mut out, fault)
         x86control.rel(mut out, over, p)
     } else { cycle = x86period.plan(src, first, last, homes) }
@@ -346,8 +348,8 @@ fn emit(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
         loc[i - first] = p
         w = x86row.word(src, i)
         if i <= skip || x86row.insert(w) { continue }
-        if w == 0x8b010c00 || w == 0x8b010000 {
-            folded = x86indexed.fold(src, first, i, last, homes, mut out, p)
+        if (w & 0xffe0ffff) == 0xaa0003e0 || w == 0x8b010000 {
+            folded = x86indexed.fold(src, first, i, last, homes, fault, mut out, p)
             if folded != 0 {
                 skip = (folded >> 32) - 1
                 p = folded & 0xffffffff
