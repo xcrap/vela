@@ -135,6 +135,54 @@ fn main() {
         result = self.invoke(source)
         self.assertEqual(result.stdout, "3\n4.5\n12\n13\n14\n3.5\n4.5\n3\n12\n3.5\n13\n4.5\n")
 
+    def test_numeric_fields_lend_without_copying(self):
+        source = """
+struct Mesh { indices: u32[], heights: f32[], counts: u64[], weights: f64[] }
+fn read(a: u32[], b: f32[], c: u64[], d: f64[]) {
+    print(a[0])
+    print(b[1])
+    print(c[1])
+    print(d[0])
+}
+fn forward(m: Mesh) {
+    read(m.indices, m.heights, m.counts, m.weights)
+    read(view(m.indices, 1, 1), view(m.heights, 1, 2),
+         view(view(m.counts, 1, 2), 0, 2), view(m.weights, 1, 1))
+}
+fn main() {
+    a = u32s(3)
+    b = f32s(3)
+    c = array(3)
+    d = floats(3)
+    for i in 0..3 {
+        a[i] = u32(10 + i)
+        b[i] = f32(f64(i) + 0.5)
+        c[i] = 20 + i
+        d[i] = f64(i) + 1.5
+    }
+    m = Mesh(a, b, c, d)
+    forward(m)
+}
+"""
+        self.assertEqual(self.invoke(source).stdout, "10\n1.5\n21\n1.5\n11\n2.5\n22\n2.5\n")
+        # Only the constructor snapshots its inputs. Calls borrow all four fields.
+        asm = self.invoke(source, "asm").stdout
+        self.assertEqual(asm.count("bl vc_array32_clone"), 2)
+        self.assertEqual(asm.count("bl vc_array_clone"), 2)
+
+    def test_reject_mutable_and_mismatched_field_loans(self):
+        for kind in ("u32", "f32", "u64", "f64"):
+            for call in ("edit(mut row.a)", "read(row.b)", "read(view(row.b, 0, 0))"):
+                with self.subTest(kind=kind, call=call):
+                    source = f"""
+struct Row {{ a: {kind}[], b: u8[] }}
+fn edit(mut data: {kind}[]) {{}}
+fn read(data: {kind}[]) {{}}
+fn bad(row: Row) {{ {call} }}
+"""
+                    result = self.invoke(source, "check", status=1)
+                    self.assertEqual(json.loads(result.stdout)["code"], "type_mismatch")
+
     def test_reject_implicit_conversion_and_invalid_loans(self):
         cases = [
             ("fn main() { a = f32s(1)\na[0] = 1.0 }", "type_mismatch"),

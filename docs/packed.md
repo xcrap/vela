@@ -24,7 +24,7 @@ fn main() {
     }
     double(mut heights)
     mesh = Mesh(indices, heights)
-    print(total(view(heights, 1, 2)))
+    print(total(view(mesh.heights, 1, 2)))
     print(mesh.indices.len)
 }
 ```
@@ -44,4 +44,4 @@ This prints `8` and `3`. Save the example as `mesh.vel` and run `./vela run mesh
 
 Pass `view(data, start, count)` directly to a shared parameter of the same element type to read a range without copying it. A view cannot outlive the call or overlap a mutable argument. Pass the original array with `mut` to update it.
 
-A record stores its own snapshot of a buffer. Extracting a field gives an independent array. Changing the original or the extracted copy leaves the record unchanged.
+A record stores its own snapshot of a buffer. A shared call such as `total(mesh.heights)` or `total(view(mesh.heights, 1, 2))` borrows that snapshot directly. This also works for `u64[]` and `f64[]` fields. For mutation, extract the field into a local variable first. Changing the original array or the extracted copy leaves the record unchanged.

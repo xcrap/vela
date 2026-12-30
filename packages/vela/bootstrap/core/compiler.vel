@@ -1475,6 +1475,18 @@ fn socketCall(key: string) -> bool {
            key == "net_dispatch" || key == "net_spawn" || key == "net_readBatch"
 }
 
+fn loadField(s: string, mut p: u64[], record: u64) -> u64 {
+    key = name(s, mut p)
+    field = find(s, p, key, record + 2, p[record + 1], 2)
+    if field == 0 { reject(p, "unknown field " + key) }
+    print("ldr x0, [x0, #" + text((field - record - 2) * 4) + "]")
+    return p[field + 1]
+}
+
+fn sharedNumeric(param: u64) -> bool {
+    return param == 6 || param == 26 || param == 42 || param == 44
+}
+
 // Only a shared numeric argument accepts a view. Return the original
 // binding so that overlapping mutable arguments are still rejected.
 fn numericLoan(s: string, mut p: u64[], expected: u64, depth: u64) -> u64 {
@@ -1495,8 +1507,15 @@ fn numericLoan(s: string, mut p: u64[], expected: u64, depth: u64) -> u64 {
     }
     at = localAt(s, p, key, start)
     if at == 0 { rejectAt(p, start, "buffer_argument", "expected array owner") }
-    verifyAt(s, p, start, p[at + 1], expected)
+    actual = p[at + 1]
     load(p, at)
+    // The immutable snapshot stays private for the duration of a shared
+    // call. An ordinary field extraction still produces a fresh owner.
+    if recordType(actual) && take(s, mut p, ".") {
+        start = p[0]
+        actual = loadField(s, mut p, actual)
+    }
+    verifyAt(s, p, start, actual, expected)
     return at
 }
 
@@ -1523,7 +1542,7 @@ fn borrow(s: string, mut p: u64[], base: u64, n: u64, callee: string) {
     start = p[0]
     at = 0
     if param == 9 { at = readLoan(s, mut p) }
-    else if (param == 6 || param == 26 || param == 42 || param == 44) && word(s, p) == "view" {
+    else if sharedNumeric(param) {
         at = numericLoan(s, mut p, localKind(param), 0)
     } else {
         key = name(s, mut p)
@@ -1779,7 +1798,7 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string, position: u64) -> u
         if p[8179] != 0 && !exclusive(param) && take(s, mut p, "mut") {
             rejectAt(p, p[0], "borrow_mode", "remove mut for this argument")
         }
-        if exclusive(param) || collection(param) || param == 6 || param == 9 || param == 19 || param == 24 || param == 26 || param == 42 || param == 44 {
+        if exclusive(param) || collection(param) || sharedNumeric(param) || param == 9 || param == 19 || param == 24 {
             borrow(s, mut p, base, n, callee)
         } else if callable(param) {
             p[12000 + 32 * p[8] + n] = 0
@@ -2093,11 +2112,7 @@ fn postfix(s: string, mut p: u64[], original: u64) -> u64 {
                     t = t - 16777216
                 }
             } else if recordType(t) {
-                keyName = name(s, mut p)
-                field = find(s, p, keyName, t + 2, p[t + 1], 2)
-                if field == 0 { reject(p, "unknown field " + keyName) }
-                print("ldr x0, [x0, #" + text((field - t - 2) * 4) + "]")
-                t = p[field + 1]
+                t = loadField(s, mut p, t)
                 // A length read never hands a mutable alias to the caller.
                 if fieldSequence(t) && word(s, p) != "." { copySequence(t) }
             } else {
