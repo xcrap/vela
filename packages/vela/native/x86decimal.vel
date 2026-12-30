@@ -34,11 +34,12 @@ fn prefix(mut out: u8[], at: u64, mut bail: vector, mut ends: vector) -> u64 {
     p = x86.op(mut out, p, 0x8d8846464646)     // lea ecx,[rax+0x46464646]
     p = x86.op(mut out, p, 0x2d3030303009c1)   // sub eax,0x30303030 / or ecx,eax
     full = x86.op(mut out, p, 0xf7c18080808074)
-    // A partial first group must begin with a digit. Share the
-    // variable-width suffix below, starting with a zero magnitude.
+    // A partial first group must begin with a digit. Seed the result
+    // directly from that byte and resume the suffix at the second lane.
     invalid = x86.op(mut out, full+1, 0x3c090f87)
     push(mut bail, invalid)
-    partial = x86.op(mut out, invalid+4, 0x89c231c0eb) // edx = eax, eax = 0
+    p = x86.op(mut out, invalid+4, 0x89c20fb6c2) // mov edx,eax / movzx eax,dl
+    partial = x86.op(mut out, p, 0x49ffc2eb)      // inc r10 / jmp lane 2
     out[full] = partial - full
     // Each product combines adjacent lanes into the higher lane.
     // 10*a+b fits a byte and 100*ab+cd fits a halfword.
@@ -52,11 +53,11 @@ fn prefix(mut out: u8[], at: u64, mut bail: vector, mut ends: vector) -> u64 {
     // Only inspect a lane after validating all lower ones. A non-digit
     // may borrow from later bytes, which must then be ignored.
     for i in 0..4 {
+        if i == 1 { out[partial] = p - partial - 1 }
         if i != 0 { p = x86.op(mut out, p, 0xc1ea08) }
         end = x86.op(mut out, p, 0x80fa090f87) // cmp dl,9 / ja delimiter
         push(mut ends, end)
         p = end + 4
-        if i == 0 { out[partial] = p - partial - 1 }
         p = x86.op(mut out, p, 0x0fb6ca)       // movzx ecx,dl
         p = x86.op(mut out, p, 0x8d04808d0441) // eax = 2*(5*eax) + ecx
         p = x86.op(mut out, p, 0x49ffc2)

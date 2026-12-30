@@ -278,6 +278,12 @@ fn main() {
 
         for raw in (b"", b"+", b"-", b" +6", b"--5", b"+-3", b"8/", b"9:", b"0.2", b"1e5"):
             append(raw)
+        # Terminate in every lane of either packed group. Bytes after the
+        # first delimiter may look like digits or borrow into later lanes.
+        for n in range(10):
+            for sign in (b"", b"+", b"-"):
+                for tail in (b"", b"/987", b":123", b"\n999", "雪9".encode()):
+                    append(sign + b"903516284"[:n] + tail)
         for limit in (0, 10, 10**18, 1 << 63, 1 << 64):
             for delta in range(-3, 4):
                 digits = str(max(0, limit + delta)).encode()
@@ -313,7 +319,7 @@ fn main() {
     if past.ok { fail("invalid stop") }
     print(i)
 }
-""", data, (), ())
+""", data, ("89 c2 0f b6 c2 49 ff c2 eb",), ())
 
     def test_varint_boundaries_and_partial_writes(self):
         data = bytearray()
