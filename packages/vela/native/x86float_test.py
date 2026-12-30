@@ -449,6 +449,31 @@ class FloatLoops(unittest.TestCase):
             copy = bytes.fromhex("f2 0f 59 c1 66 48 0f 7e c6 66 0f 28 c8")
             self.assertEqual(copy in image, live)
 
+    def test_finish_in_dead_rhs_preserves_order_and_live_bank(self):
+        for lhs, store, read in (
+                (12, "str x0, [x29, #200]", "ldr x15, [x29, #200]"),
+                (24, "str x0, [x2]", "ldr x15, [x2]"),
+                (12, "mov x27, x0", "mov x15, x27"),
+                (24, "mov x20, x0", "mov x15, x20"),
+                (12, "mov x25, x0", "mov x15, x25")):
+            for a, b, replace in ((7.25, 1.5, True), (-0.0, 0.0, True),
+                                  (math.nan, -1.0, True), (7.25, 1.5, False)):
+                pre = ["stp x29, x30, [sp, #-16]!", "sub sp, sp, #224", "mov x29, sp", "mov x2, sp"]
+                pre += load(0, bits(b)) + load(1, bits(2.0)) + load(lhs, bits(a))
+                body = ["cmp x2, x29", "fmov d0, x0", "fmov d1, x1", "fmul d0, d0, d1",
+                        "fmov x0, d0", "mov x1, x0", f"mov x0, x{lhs}", "fmov d0, x0",
+                        "fmov d1, x1", "fsub d0, d0, d1", "fmov x0, d0", store, f"mov x0, x{lhs}"]
+                if replace:
+                    body += ["mov x1, x0", "fmov d0, x0", "fmov d1, x1"]
+                body += [read, "b.ne vc_trap", "fmov x13, d0", "fmov x14, d1"]
+                result = a - b * 2.0
+                for reg, value in ((15, result), (0, a), (1, a if replace else b*2.0),
+                                   (13, a if replace else result), (14, a if replace else b*2.0)):
+                    body += load(28, bits(value)) + [f"cmp x{reg}, x28", "b.ne vc_trap"]
+                image = self.execute("\n".join(pre + body + ["add sp, sp, #224", "ldp x29, x30, [sp], #16"]))
+                move = "66 49 0f 6e c8" if lhs == 12 else "66 41 0f 28 cd"
+                self.assertEqual(bytes.fromhex(move + " f2 0f 5c c8") in image, replace)
+
     def test_floating_bank_liveness_at_stack_reload(self):
         for suffix, d0, d1 in (("", 8.5, 6.0), ("fmov d0, x0", 8.5, 6.0),
                                ("fmov d0, x0\nfmov d1, x1", 8.5, 2.0),
@@ -475,7 +500,10 @@ class FloatLoops(unittest.TestCase):
 """ + "\n".join(post)
             image = self.execute(body)
             # A popped X1 does not replace D1. A branch ends the proof.
-            self.assertTrue(bytes.fromhex("f2 0f 59 c1 66 0f 28 c8") in image)
+            staged = bytes.fromhex("f2 0f 59 c1 66 0f 28 c8")
+            direct = bytes.fromhex("f2 0f 59 c1 66 49 0f 6e c8 f2 0f 5c c8 66 48 0f 7e cb")
+            self.assertEqual(staged in image, d1 == 6.0)
+            self.assertEqual(direct in image, d1 == 2.0)
             d0_store = bytes.fromhex("f2 0f 5c c1 f2 41 0f 11 87")
             self.assertEqual(d0_store in image, not suffix.startswith("fmov d0"))
             d1_store = bytes.fromhex("f2 41 0f 11 8f 08 01 00 00 f2 0f 5c c1")

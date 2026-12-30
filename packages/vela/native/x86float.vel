@@ -241,19 +241,19 @@ fn binaryOpcode(w: u64) -> u64 {
     return 0x0f58
 }
 
-fn copyDouble(d: u64, mut out: u8[], at: u64) -> u64 {
+fn copyDouble(d: u64, xmm: u64, mut out: u8[], at: u64) -> u64 {
     host = x86.assigned(d)
     if host == 0 {
-        p = x86.op(mut out, at, 0xf2410f1187) // movsd [r15+8*d],xmm0
+        p = x86.op(mut out, at, 0xf2410f1187 | (xmm << 3)) // movsd [r15+8*d],xmm
         return x86.put(mut out, p, 4, d * 8)
     }
     if host < 16 {
         p = x86.op(mut out, at, 0x66)
-        return x86.registers(mut out, p, 0x0f7e, 0, host)
+        return x86.registers(mut out, p, 0x0f7e, xmm, host)
     }
     p = x86.op(mut out, at, 0xf3)
     if host >= 24 { p = x86.op(mut out, p, 0x44) }
-    return x86.op(mut out, p, 0x0f7ec0 | ((host & 7) << 3))
+    return x86.op(mut out, p, 0x0f7ec0 | ((host & 7) << 3) | xmm)
 }
 
 // A group normally ends with FMOV X0,D0. Include one result copy if
@@ -280,14 +280,18 @@ fn forward(src: u8[], end: u64, scans: u64[]) -> bool {
 }
 
 fn result(w: u64, mut out: u8[], at: u64) -> u64 {
+    return resultFrom(w, 0, mut out, at)
+}
+
+fn resultFrom(w: u64, xmm: u64, mut out: u8[], at: u64) -> u64 {
     if (w & 0xffc003ff) == 0xf90003a0 {
-        return x86memory.operand(mut out, at, 0xf20f11, 5, ((w >> 10) & 4095) * 8)
+        return x86memory.operand(mut out, at, 0xf20f11, 5 | (xmm << 3), ((w >> 10) & 4095) * 8)
     }
     if (w & 0xffc003ff) == 0xf9000040 {
-        return x86memory.operand(mut out, at, 0xf20f11, 7, ((w >> 10) & 4095) * 8)
+        return x86memory.operand(mut out, at, 0xf20f11, 7 | (xmm << 3), ((w >> 10) & 4095) * 8)
     }
     // Both FMOV X0,D0 and a promoted MOV Xd,X0 encode Rd in bits 0..4.
-    return copyDouble(w & 31, mut out, at)
+    return copyDouble(w & 31, xmm, mut out, at)
 }
 
 // Bits 0 and 1 mark D0 and D1 overwritten before use. Follow only
@@ -316,11 +320,11 @@ fn emitChain(src: u8[], start: u64, size: u64, limit: u64, mut out: u8[], at: u6
     return emitCached(src, start, size, 0, false, dead, mut out, at)
 }
 
-fn copyToLeft(host: u64, mut out: u8[], at: u64) -> u64 {
+fn copyToScalar(host: u64, xmm: u64, mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, at, 0x66)
-    if host < 16 { return x86.registers(mut out, p, 0x0f6e, 0, host) }
+    if host < 16 { return x86.registers(mut out, p, 0x0f6e, xmm, host) }
     if host >= 24 { p = x86.op(mut out, p, 0x41) }
-    return x86.op(mut out, p, 0x0f28c0 | (host & 7)) // movapd xmm0,xmmN
+    return x86.op(mut out, p, 0x0f28c0 | (xmm << 3) | (host & 7)) // movapd
 }
 
 // Within a checked loop, XMM15 also holds a loop-carried local. Track
@@ -352,7 +356,7 @@ fn emitCached(src: u8[], start: u64, size: u64, carry: u64, bounded: bool, dead:
         if (rhs & 0xffc003ff) == 0xf94003a1 {
             b = ((rhs >> 10) & 4095) * 8
             if lastRight > i+2 && replacesRight(src, i+5, lastRight) {
-                p = copyToLeft(left, mut out, p)
+                p = copyToScalar(left, 0, mut out, p)
                 opcode = 0xf20000 | binaryOpcode(word(src, i+3))
                 p = x86memory.operand(mut out, p, opcode, 5, b)
                 aliases = 1
@@ -379,7 +383,7 @@ fn emitCached(src: u8[], start: u64, size: u64, carry: u64, bounded: bool, dead:
                 // frameRoot leaves the original in XMM0 until the
                 // binary operation. SQRTSD rounds independently.
                 p = x86.op(mut out, p, 0xf20f51c8) // sqrtsd xmm1,xmm0
-                p = copyDouble(save & 31, mut out, p)
+                p = copyDouble(save & 31, 0, mut out, p)
                 if i+12 != end || (dead & 4) == 0 { p = x86.op(mut out, p, 0x66480f7ece) }
                 if i+9 == lastRight && (dead & 2) == 0 { p = scalar(mut out, p, 0xf2410f118f, 1) }
                 p = x86.op(mut out, p, 0xf20000c1 | (binaryOpcode(word(src, i+10)) << 8))
@@ -397,7 +401,7 @@ fn emitCached(src: u8[], start: u64, size: u64, carry: u64, bounded: bool, dead:
                 i = i+6
             } else {
                 if same {
-                    p = copyDouble(1, mut out, p)
+                    p = copyDouble(1, 0, mut out, p)
                     aliases = 3
                 } else { p = x86memory.operand(mut out, p, 0x488b, 0x30 | base, b) }
                 i = i+2
@@ -424,7 +428,7 @@ fn emitCached(src: u8[], start: u64, size: u64, carry: u64, bounded: bool, dead:
                        word(src, i+2) == 0x9e670000 && word(src, i+3) == 0x9e670021 &&
                        ((i+6 == end && (dead & 4) != 0) || replacesRight(src, i+6, lastRight)) {
                         skipCopy = i+6 == end
-                    } else if d != 0 { p = copyDouble(d, mut out, p) }
+                    } else if d != 0 { p = copyDouble(d, 0, mut out, p) }
                 } else {
                     if carry != 0 && d == carry { return 0 }
                     aliases = aliases & ~(1 << d)
@@ -472,19 +476,30 @@ fn emitCached(src: u8[], start: u64, size: u64, carry: u64, bounded: bool, dead:
                 opcode = binaryOpcode(word(src, i+2))
                 p = x86.op(mut out, p, 0xf2440000f8 | (opcode << 8))
                 p = x86.op(mut out, p, 0x66410f28c7) // movapd xmm0,xmm15
-                p = copyDouble(carry, mut out, p)
+                p = copyDouble(carry, 0, mut out, p)
                 resident = 1 << carry
                 aliases = 1 | resident
                 left = 3
                 i = i+5
                 continue
             }
+            // The previous result already supplies the right operand
+            // in XMM0. When neither D slot escapes, do the final binary
+            // operation in XMM1 and write its result directly. Preserve
+            // operand order even for addition and multiplication.
+            if carry == 0 && (dead & 3) == 3 && i+4 == end &&
+               second == 0x9e670021 && (aliases & 3) == 2 {
+                p = copyToScalar(left, 1, mut out, p)
+                opcode = binaryOpcode(word(src, i+2))
+                p = x86.op(mut out, p, 0xf20000c8 | (opcode << 8))
+                return resultFrom(last, 1, mut out, p)
+            }
             if second == 0x9e670021 && (aliases & 2) != 0 {
                 p = x86.op(mut out, p, 0x660f28c8) // movapd xmm1,xmm0
             }
             if (aliases & 1) == 0 {
                 if (resident & 1) != 0 { p = x86.op(mut out, p, 0x66410f28c7) } // xmm0 = xmm15
-                else { p = copyToLeft(left, mut out, p) }
+                else { p = copyToScalar(left, 0, mut out, p) }
             }
             if second == 0x9e780000 || second == 0x9e790000 {
                 if (dead & 1) == 0 { p = storeDouble(mut out, p, 0) }
