@@ -445,6 +445,9 @@ fn catalog(s: string, file: u64, owner: u64, hosted: bool, mut modules: stringVe
            mut meta: u64[], mut index: dict, mut names: stringVector) {
     module = modules[owner]
     i = skip(s, 0)
+    // Hosted builtins contribute declarations even for an empty entry.
+    // Check the user's own source before adding them to the program.
+    if module == "" && i == s.len { fail("issue 0 empty expected a function") }
     imports = true
     while i < s.len {
         head = identifier(s, i)
@@ -742,7 +745,7 @@ fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[]
             call = mark(s, spans[i+2]) == '('
             if !call && !local && alias == 0 {
                 typeId = index[owner + "." + key]
-                if typeId != 0 && meta[typeId+3] == 'e' {
+                if typeId != 0 && (meta[typeId+3] == 'e' || meta[typeId+3] == 'c') {
                     enqueue(typeId, mut meta)
                     edit(span, typeId, mut meta, mut edits)
                 }
@@ -840,6 +843,11 @@ fn emitStatic(id: u64, depth: u64, inputs: stringVector, names: stringVector, mu
     while i < meta[id+7] {
         target = edits[i+1]
         if target != 0 && (edits[i] >> 32) != meta[id+8] {
+            // Flattening must not turn a forward reference in a constant
+            // into a valid declaration. Other modules are independent.
+            if kind == 'c' && meta[target+3] == 'c' && meta[id+4] == meta[target+4] && target >= id {
+                fail("declare the referenced constant above this constant")
+            }
             emitStatic(target, depth+1, inputs, names, mut meta, edits)
         }
         i = i + 2

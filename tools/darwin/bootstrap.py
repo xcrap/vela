@@ -104,8 +104,10 @@ def extra_sources(name):
     if name == "wasm":
         return [*(boot / "wasm" / (f + ".vel") for f in ("main", "loader", "writer", "binary")),
                 *(boot / (s + ".vel") for s in FRONT[:-1]), CORE / "decimal.vel"]
+    if name == "explain":
+        return [boot / "explain/explain.vel", boot / "scanner.vel", CORE / "diagnostic.vel"]
     if name == "recover":
-        return [boot / "recovery/recover.vel"]
+        return [boot / "recovery/recover.vel", boot / "recovery/spelling.vel"]
     raise ValueError("unknown compiler tool")
 
 
@@ -132,7 +134,7 @@ def additional(name, stamp, force=False):
                 raise ValueError("Darwin reference compiler did not reproduce its assembly")
             prior = data
             compiler = stage / output
-            link(data, compiler)
+            link(data, compiler, profile="linker" if name == "explain" else "compiler")
         (stage / "stamp").write_text(digest.hexdigest())
         ready.unlink(missing_ok=True)
         for output in names:
@@ -142,7 +144,7 @@ def additional(name, stamp, force=False):
         print("Verified three identical generations of Vela reference assembly", file=sys.stderr)
 
 
-def prepare(destination=None, reference="", wasm=False, recover=False):
+def prepare(destination=None, reference="", wasm=False, recover=False, explain=False):
     BIN.mkdir(parents=True, exist_ok=True)
     ready = BIN / "ready"
     with (BIN / "lock").open("a") as lock:
@@ -171,6 +173,9 @@ def prepare(destination=None, reference="", wasm=False, recover=False):
             for name in SOURCES:
                 src = reference if name == "vela-core" and reference else name
                 os.link(BIN / src, destination / name)
+            if explain:
+                additional("explain", stamp)
+                os.link(BIN / "vela-explain", destination / "vela-explain")
             if wasm:
                 additional("wasm", stamp)
                 os.link(BIN / "vela-wasm", destination / "vela-wasm")
@@ -183,8 +188,9 @@ def main(args):
         prepare()
     elif args == ["reference"]:
         prepare(reference="vela-reference0")
-    elif len(args) == 4 and args[0] == "pin":
-        prepare(Path(args[1]), args[2], args[3] == "yes")
+    elif len(args) in (4, 5) and args[0] == "pin":
+        prepare(Path(args[1]), args[2], args[3] == "yes",
+                explain=len(args) == 5 and args[4] == "explain")
     elif len(args) == 2 and args[0] == "recover":
         prepare(Path(args[1]), recover=True)
     elif len(args) == 2 and args[0] == "link":

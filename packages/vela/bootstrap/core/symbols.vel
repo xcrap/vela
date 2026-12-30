@@ -206,11 +206,51 @@ fn readType(s: string, mut p: u64[], labels: stringVector, edits: u64[], depth: 
     return name
 }
 
-fn constant(s: string, start: u64, stop: u64, name: string, human: bool) -> string {
-    begin = skip(s, start)
-    if begin >= stop || s[begin] != '=' { fail("missing constant value") }
-    i = skip(s, begin + 1)
-    begin = i
+fn constantStart(id: u64, s: string, meta: u64[]) -> u64 {
+    start = meta[id+8]
+    key = word(s, start)
+    begin = skip(s, start + key.len)
+    if begin >= meta[id+2] || s[begin] != '=' { fail("missing constant value") }
+    return skip(s, begin+1)
+}
+
+// Follow a direct alias to its original typed value. Keep graph edges at
+// each declaration so map still distinguishes an alias from a literal.
+fn original(id: u64, inputs: stringVector, meta: u64[], edits: u64[]) -> u64 {
+    current = id
+    for depth in 0..128 {
+        k = meta[current+6]
+        end = meta[current+7]
+        if k < end && (edits[k] >> 32) == meta[current+8] { k = k+2 }
+        if k == end || meta[edits[k+1]+3] != 'c' { return current }
+        if constantStart(current, inputs[meta[current]], meta) != edits[k] >> 32 { return current }
+        current = edits[k+1]
+    }
+    fail("constant alias depth limit")
+    return 0
+}
+
+fn enumSize(id: u64, s: string, meta: u64[]) -> u64 {
+    i = meta[id+8]
+    key = word(s, i)
+    i = skip(s, skip(s, i+key.len)+1)
+    n = 0
+    while i < meta[id+2] && s[i] != '}' {
+        part = word(s, i)
+        n = n+1
+        i = skip(s, i+part.len)
+        if i < meta[id+2] && s[i] == ',' { i = skip(s, i+1) }
+    }
+    return n
+}
+
+fn constant(id: u64, inputs: stringVector, labels: stringVector, meta: u64[], edits: u64[], human: bool) -> string {
+    name = labels[id/10]
+    definition = original(id, inputs, meta, edits)
+    s = inputs[meta[definition]]
+    stop = meta[definition+2]
+    begin = constantStart(definition, s, meta)
+    i = begin
     while i < stop {
         if i+1 < stop && s[i] == '/' && s[i+1] == '/' { break }
         if s[i] == 34 || s[i] == 39 {
@@ -228,11 +268,13 @@ fn constant(s: string, start: u64, stop: u64, name: string, human: bool) -> stri
     ty = ""
     if raw.len != 0 {
         if raw[0] == 34 { ty = "string" }
+        else if raw[0] == 39 { ty = "u64" }
         else if raw == "true" || raw == "false" { ty = "bool" }
         else if raw[0] - '0' <= 9 || raw[0] == '-' {
             ty = "u64"
             if raw[0] == '-' { ty = "i64" }
-            if contains(raw, ".") { ty = "f64" }
+            if contains(raw, ".") || ((contains(raw, "e") || contains(raw, "E")) &&
+               !contains(raw, "0x") && !contains(raw, "0X")) { ty = "f64" }
             if contains(raw, "_") {
                 parts = stringVector()
                 from = 0
@@ -247,19 +289,50 @@ fn constant(s: string, start: u64, stop: u64, name: string, human: bool) -> stri
             }
         }
     }
-    if human { return "const " + name + " = " + raw }
+    signature = raw
+    if marker(raw, 0, "i64(") && raw[raw.len-1] == ')' {
+        ty = "i64"
+        raw = diagnostic.part(raw, 4, raw.len-1)
+    }
+    k = meta[definition+6]
+    while k < meta[definition+7] {
+        target = edits[k+1]
+        k = k+2
+        if meta[target+3] != 'e' || labels[target/10] == "" || ty != "" { continue }
+        at = begin
+        for j in 0..3 {
+            key = word(s, at)
+            after = skip(s, at+key.len)
+            if after >= stop || s[after] != '.' {
+                if key == "len" {
+                    ty = "u64"
+                    raw = text(enumSize(target, inputs[meta[target]], meta))
+                } else {
+                    ty = labels[target/10]
+                    raw = ty + "." + key
+                }
+                signature = raw
+                break
+            }
+            at = skip(s, after+1)
+        }
+        break
+    }
+    title = "const " + name + " = " + signature
+    if human { return title }
     note = ""
     if ty != "" { note = ",\"type\":" + diagnostic.quote(ty) }
-    return "\"kind\":\"const\",\"signature\":" + diagnostic.quote("const " + name + " = " + raw) +
+    return "\"kind\":\"const\",\"signature\":" + diagnostic.quote(title) +
         note + ",\"value\":" + diagnostic.quote(raw)
 }
 
-fn header(id: u64, s: string, labels: stringVector, meta: u64[], edits: u64[], human: bool) -> string {
+fn header(id: u64, inputs: stringVector, labels: stringVector, meta: u64[], edits: u64[], human: bool) -> string {
     kind = meta[id+3]
+    if kind == 'c' { return constant(id, inputs, labels, meta, edits, human) }
+    s = inputs[meta[id]]
     name = labels[id/10]
     baseName = word(s, meta[id+8])
     end = meta[id+8] + baseName.len
-    if kind == 'c' { return constant(s, end, meta[id+2], name, human) }
     p = array(3)
     p[0] = skip(s, end)
     p[1] = meta[id+6]
@@ -918,6 +991,7 @@ fn reach(inputs: stringVector, meta: u64[], edits: u64[], labels: stringVector, 
         id = valueAt(included, head) * 10
         head = head + 1
         if id == 0 { continue }
+        if meta[id+3] == 'c' { id = original(id, inputs, meta, edits) }
         end = meta[id+2]
         if meta[id+3] == 'f' {
             s = inputs[meta[id]]
@@ -1005,7 +1079,7 @@ fn brief(files: stringVector, inputs: stringVector, modules: stringVector, index
         owner = modules[meta[id+4]]
         source = inputs[meta[id]]
         file = path(owner, files[meta[id]], http)
-        title = plain(header(id, source, display, meta, edits, true), 4000)
+        title = plain(header(id, inputs, display, meta, edits, true), 4000)
         uses = dict()
         collectUses(target, links, values, ids, natives, mut uses)
         reach(inputs, meta, edits, labels, mut uses)
@@ -1034,7 +1108,7 @@ fn brief(files: stringVector, inputs: stringVector, modules: stringVector, index
                 if dep == 0 { push(mut dependencies, nativeItem(operations[natives[key]])) }
                 else {
                     s = inputs[meta[dep]]
-                    sig = plain(header(dep, s, display, meta, edits, true), 4000)
+                    sig = plain(header(dep, inputs, display, meta, edits, true), 4000)
                     push(mut dependencies, item(sig, 0, note(s, meta[dep+1]), ""))
                 }
             }
@@ -1053,7 +1127,7 @@ fn brief(files: stringVector, inputs: stringVector, modules: stringVector, index
             pos = next[pos]
             item = ids[key]*10
             if item == 0 { print(operations[natives[key]]) }
-            else { print(plain(header(item, inputs[meta[item]], display, meta, edits, true), 4000)) }
+            else { print(plain(header(item, inputs, display, meta, edits, true), 4000)) }
         }
         return
     }
@@ -1139,7 +1213,7 @@ fn brief(files: stringVector, inputs: stringVector, modules: stringVector, index
                 }
                 line = lines[i]
                 if marker(file, 0, "@std/") { line = 0 }
-                title = plain(header(id, s, display, meta, edits, true), 4000)
+                title = plain(header(id, inputs, display, meta, edits, true), 4000)
                 callers = ""
                 if own { callers = users(i, links, values, ids, meta, inputs, modules, files, http, lines, 24) }
                 value = item(title, line, note(s, meta[id+1]), callers)
@@ -1198,8 +1272,7 @@ fn brief(files: stringVector, inputs: stringVector, modules: stringVector, index
             }
             count = count + 1
             if count > 400 { continue }
-            s = inputs[meta[id]]
-            title = plain(header(id, s, display, meta, edits, true), 4000)
+            title = plain(header(id, inputs, display, meta, edits, true), 4000)
             if !marker(file, 0, "@std/") {
                 title = title + "  // line " + text(lines[i])
             }
@@ -1226,14 +1299,14 @@ fn brief(files: stringVector, inputs: stringVector, modules: stringVector, index
             count = count+1
             if count <= 400 {
                 s = inputs[meta[id]]
-                sig = plain(header(id, s, display, meta, edits, true), 4000)
+                sig = plain(header(id, inputs, display, meta, edits, true), 4000)
                 push(mut types, item(sig, 0, note(s, meta[id+1]), ""))
             }
             continue
         }
         if !extra { print("\n# types reached through signatures") }
         extra = true
-        print(plain(header(id, inputs[meta[id]], display, meta, edits, true), 4000))
+        print(plain(header(id, inputs, display, meta, edits, true), 4000))
     }
     if structured {
         if count > 0 { push(mut parts, briefSection("types", "", "", types, "", count-types.len, 0)) }
@@ -1376,7 +1449,7 @@ fn report(files: stringVector, inputs: stringVector, modules: stringVector,
         }
         if single && i != found { continue }
         if human {
-            title = plain(header(id, s, labels, meta, edits, true), 4000)
+            title = plain(header(id, inputs, labels, meta, edits, true), 4000)
             title = plain(path(module, files[file], http), 4096) + ":" + text(line) + ":" + text(column) +
                 "  " + title + details(i, links, values)
             if single {
@@ -1391,7 +1464,7 @@ fn report(files: stringVector, inputs: stringVector, modules: stringVector,
         }
         item = "{\"name\":" + diagnostic.quote(labels[i]) + ",\"file\":" +
             diagnostic.quote(path(module, files[file], http)) + ",\"line\":" + text(line) +
-            ",\"column\":" + text(column) + "," + header(id, s, labels, meta, edits, false) + "," +
+            ",\"column\":" + text(column) + "," + header(id, inputs, labels, meta, edits, false) + "," +
             edges(i, links, values, capped) + "}"
         if single {
             n = impact(i, labels, mut links, mut values)

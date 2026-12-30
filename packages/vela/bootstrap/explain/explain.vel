@@ -1,0 +1,470 @@
+// Compare the checked program with independently checked alternatives.
+// The scanner identifies exact candidate edits, never optimization results.
+// Report an edit only when the two optimizer listings prove the change.
+import scanner
+import diagnostic
+
+fn name(s: string) -> bool {
+    return s.len > 0 && ((s[0] | 32)-'a' < 26 || s[0] == '_')
+}
+
+fn starts(s: string, a: u64, prefix: string) -> bool {
+    if a+prefix.len > s.len { return false }
+    for i in 0..prefix.len {
+        if s[a+i] != prefix[i] { return false }
+    }
+    return true
+}
+
+// Each word keeps its byte span and preceding line-break flag. The
+// compiler already accepted this syntax. Do not recover from malformed
+// input or attempt to interpret comments, quotes or escapes ourselves.
+fn scan(s: string, mut words: stringVector, mut offsets: vector, mut functions: dict) {
+    data = heap(s.len)
+    for i in 0..s.len { data[i] = s[i] }
+    raw = array(2*s.len + 2)
+    batch = scanner.vela_scan_batch(data, 0, mut raw)
+    if (raw[batch.words-2] & ~(1 << 63)) != s.len { fail("explain: source changed after checking") }
+    push(mut words, "")
+    push(mut offsets, 0)
+    depth = 0
+    for j in 0..batch.words/2-1 {
+        a = raw[2*j] & ~(1 << 63)
+        t = diagnostic.part(s, a, a + raw[2*j+1])
+        i = words.len
+        if depth == 0 && words[i-1] == "fn" && name(t) { functions[t] = i }
+        if t == "{" { depth = depth+1 }
+        if t == "}" {
+            if depth == 0 { fail("explain: source changed after checking") }
+            depth = depth-1
+        }
+        push(mut words, t)
+        push(mut offsets, raw[2*j])
+    }
+    if depth != 0 { fail("explain: source changed after checking") }
+    for j in 0..12 {
+        push(mut words, "")
+        push(mut offsets, s.len)
+    }
+}
+
+fn offset(at: vector, i: u64) -> u64 { return at[i] & ~(1 << 63) }
+
+fn endAt(w: stringVector, at: vector, i: u64) -> u64 {
+    word = w[i]
+    return offset(at,i) + word.len
+}
+
+fn natural(t: string) -> bool {
+    if t.len == 0 || t[0]-'0' > 9 { return false }
+    hex = starts(t,0,"0x") || starts(t,0,"0X")
+    for i in 0..t.len {
+        if t[i]-'0' < 10 || t[i] == '_' { continue }
+        if !hex || (i != 1 && (t[i] | 32)-'a' >= 6) { return false }
+    }
+    return true
+}
+
+// One edit per function. This lets a change in a function's optimized
+// loop be attributed to exactly one source change. Require a single
+// counted loop with one straight-line scalar update and no early exits.
+// Each record is [function token, loop token, edit token, kind, value].
+// The final word indexes either the literal definition or the collection.
+fn candidate(w: stringVector, at: vector, first: u64, stop: u64, mut plans: vector) {
+    loop = 0
+    seen = dict()
+    literals = dict()
+    for i in first..stop {
+        t = w[i]
+        if t == "fn" || t == "while" || t == "break" || t == "continue" || t == "match" { return }
+        if t == "for" {
+            if loop != 0 { return }
+            loop = i
+        }
+        if name(t) {
+            seen[t] = seen[t]+1
+            if loop == 0 && w[i+1] == "=" && natural(w[i+2]) && at[i+3] >> 63 != 0 &&
+                (w[i+3] == "for" || (name(w[i+3]) && w[i+4] == "=")) &&
+                (w[i-1] == "{" || at[i] >> 63 != 0) { literals[t] = i+2 }
+        }
+    }
+    if loop == 0 || !name(w[loop+1]) || w[loop+2] != "in" || w[loop+3] != "0" || w[loop+4] != ".." { return }
+    limit = loop+5
+    body = loop+6
+    buffer = w[limit]
+    if w[body] == "." && w[body+1] == "len" { body = body+2 }
+    if w[body] != "{" || !name(w[body+1]) || w[body+2] != "=" { return }
+    last = body+3
+    while last < stop && w[last] != "}" {
+        t = w[last]
+        if name(t) {
+            if w[last+1] == "(" || t == "return" || t == "mut" || t == "move" { return }
+        } else if !natural(t) && t != "+" && t != "-" && t != "*" && t != "/" && t != "%" &&
+                t != "^" && t != "&" && t != "|" && t != "(" && t != ")" && t != "[" && t != "]" { return }
+        last = last+1
+    }
+    if last >= stop { return }
+    edit = 0
+    kind = 0
+    value = 0
+    if body == loop+8 {
+        // Restrict the walk edit to a read whose index has no other use
+        // and whose owner is not mentioned anywhere else in the update.
+        index = w[loop+1]
+        if seen[index] != 2 || w[body+1] == buffer { return }
+        for i in body+3..last {
+            if w[i] == buffer {
+                if edit != 0 || w[i+1] != "[" || w[i+2] != index || w[i+3] != "]" { return }
+                edit = i
+                kind = 3
+                value = limit
+            }
+        }
+    } else {
+        // A fresh numeric binding used only once can be substituted
+        // without changing evaluation order, wraparound or ownership.
+        for i in body+3..last {
+            t = w[i]
+            if literals[t] == 0 || seen[t] != 2 { continue }
+            if edit != 0 { return }
+            if w[i-1] == "/" || w[i-1] == "%" {
+                kind = 2
+            } else if w[i-1] == "*" || w[i+1] == "*" { kind = 1 }
+            else { return }
+            edit = i
+            value = literals[t]
+        }
+    }
+    if edit == 0 { return }
+    push(mut plans, first)
+    push(mut plans, loop)
+    push(mut plans, edit)
+    push(mut plans, kind)
+    push(mut plans, value)
+}
+
+// The loader renames imported declarations and prunes bundled internals.
+// Match each entry function to its checked spelling token for token. Do
+// not report positions in generated code or guess across renamed calls.
+fn plan(w: stringVector, at: vector, functions: dict, flat: stringVector, loaded: dict, mut plans: vector) {
+    for i in 0..functions.len {
+        key = keyAt(functions, i)
+        a = functions[key]
+        b = loaded[key]
+        if b == 0 || w[a-2] == "extern" { continue }
+        j = a
+        level = 0
+        while j < w.len-12 && b+j-a < flat.len-12 && w[j] == flat[b+j-a] {
+            if w[j] == "{" { level = level+1 }
+            if w[j] == "}" {
+                level = level-1
+                if level == 0 {
+                    candidate(w, at, a, j, mut plans)
+                    break
+                }
+            }
+            j = j+1
+        }
+    }
+}
+
+fn item(w: stringVector) -> string {
+    choice = "x"
+    used = dict()
+    for i in 0..w.len { used[w[i]] = 1 }
+    n = 0
+    while hasKey(used, choice) {
+        choice = "item" + text(n)
+        n = n+1
+    }
+    return choice
+}
+
+fn rewritten(flatSource: string, w: stringVector, flat: stringVector, at: vector, loaded: dict,
+             plans: vector, fresh: string) -> string {
+    pieces = stringVector()
+    cursor = 0
+    for j in 0..plans.len / 5 {
+        k = j*5
+        id = plans[k]
+        delta = loaded[w[id]] - id
+        edit = plans[k+2] + delta
+        value = w[plans[k+4]]
+        if plans[k+3] == 3 {
+            loop = plans[k+1] + delta
+            push(mut pieces, diagnostic.part(flatSource, cursor, offset(at,loop)))
+            push(mut pieces, "for " + fresh + " in " + value)
+            push(mut pieces, diagnostic.part(flatSource, endAt(flat,at,loop+7), offset(at,edit)))
+            push(mut pieces, fresh)
+            cursor = endAt(flat,at,edit+3)
+        } else {
+            push(mut pieces, diagnostic.part(flatSource, cursor, offset(at,edit)))
+            push(mut pieces, value)
+            cursor = endAt(flat,at,edit)
+        }
+    }
+    push(mut pieces, diagnostic.part(flatSource, cursor, flatSource.len))
+    return joinText(pieces, "")
+}
+
+// The core allocates each head label immediately before its loop exit.
+// A lowered comparison in an if can also branch with b.hs, but does not
+// have the back edge immediately preceding the corresponding exit.
+fn loopExits(s: string, mut exits: dict) {
+    a = 0
+    while a < s.len {
+        if starts(s,a,"b .Lcore") {
+            end = a+8
+            n = 0
+            while end < s.len && s[end]-'0' < 10 {
+                n = n*10 + s[end]-'0'
+                end = end+1
+            }
+            if end > a+8 && end < s.len && s[end] == 10 {
+                key = ".Lcore" + text(n+1) + ":"
+                if starts(s,end+1,key) { exits[key] = 1 }
+            }
+        }
+        while a < s.len && s[a] != 10 { a = a+1 }
+        a = a+1
+    }
+}
+
+// Inspect the optimizer output before the architecture-specific linker.
+// Record facts inside counted loops, including direct call edges. Only
+// the original listing establishes reachability and caller depth.
+fn inspect(s: string, functions: dict, mut facts: u64[], mut calls: vector, original: bool) {
+    owner = 0
+    a = 0
+    depth = 0
+    exits = stringVector()
+    back = dict()
+    loopExits(s, mut back)
+    while a < s.len {
+        b = a
+        while b < s.len && s[b] != 10 { b = b+1 }
+        if starts(s,a,"user_9600_") || starts(s,a,"vc_main:") {
+            if starts(s,a,"vc_main:") { owner = functions["main"] }
+            else { owner = functions[diagnostic.part(s,a+10,b-1)] }
+            depth = 0
+            clear(mut exits)
+            if owner != 0 { facts[owner] = 1 }
+        } else if owner != 0 {
+            if depth != 0 && starts(s,a,".Lcore") && diagnostic.part(s,a,b) == exits[depth-1] {
+                depth = depth-1
+            }
+            if starts(s,a,"b.hs .Lcore") {
+                target = diagnostic.part(s,a+5,b) + ":"
+                if hasKey(back, target) {
+                    if exits.len == depth { push(mut exits, target) }
+                    else { exits[depth] = target }
+                    depth = depth+1
+                }
+            }
+            if original && starts(s,a,"bl user_9600_") {
+                called = functions[diagnostic.part(s, a+13,b)]
+                if called != 0 {
+                    push(mut calls, owner)
+                    push(mut calls, called)
+                    push(mut calls, depth)
+                }
+            }
+            if depth > 0 {
+                mask = facts[owner] | 64
+                if starts(s,a,"b.lo .Lscalar") { mask = mask | 2 }
+                if starts(s,a,"udiv ") { mask = mask | 4 }
+                if starts(s,a,"b.hs .Lbounds") { mask = mask | 8 }
+                if starts(s,a,"bl .Ksum_") || starts(s,a,"b.lo .Lchecked") ||
+                    starts(s,a,".Lrow") || starts(s,a,"bl vc_byte_at") { mask = mask | 16 }
+                if starts(s,a,"bl vc_nonzero1") { mask = mask | 32 }
+                facts[owner] = mask
+            }
+        }
+        a = b+1
+    }
+}
+
+// Depth 0 means unreachable, 1 means reachable without a surrounding
+// counted loop. Reject recursive/deep paths instead of inventing a depth.
+fn reachable(functions: dict, calls: vector, mut depths: u64[]) -> bool {
+    if functions["main"] == 0 {
+        for i in 0..functions.len { depths[valueAt(functions,i)] = 1 }
+    } else { depths[functions["main"]] = 1 }
+    for pass in 0..65 {
+        changed = false
+        for i in 0..calls.len/3 {
+            origin = depths[calls[3*i]]
+            target = calls[3*i+1]
+            depth = origin + calls[3*i+2]
+            if origin > 0 && depth > depths[target] {
+                depths[target] = depth
+                changed = true
+            }
+        }
+        if !changed { return true }
+    }
+    return false
+}
+
+fn proven(kind: u64, before: u64, after: u64) -> bool {
+    if (before & after & 64) == 0 { return false }
+    if kind == 1 { return (before & 2) == 0 && (after & 2) != 0 }
+    if kind == 2 { return (before & 36) == 36 && (after & 36) == 0 }
+    return (before & 24) == 8 && (after & 24) == 0
+}
+
+fn place(source: string, pos: u64, json: bool) -> string {
+    line = 1
+    column = 1
+    for i in 0..pos {
+        if source[i] == 10 || source[i] == 13 {
+            if source[i] != 10 || i == 0 || source[i-1] != 13 { line = line+1 }
+            column = 1
+        } else if (source[i] & 192) != 128 { column = column+1 }
+    }
+    if json { return "\"line\":" + text(line) + ",\"column\":" + text(column) }
+    return text(line) + ":" + text(column)
+}
+
+// Preserve printable Unicode path components in the terminal. Strip
+// controls, line separators and formatting characters from display only.
+fn hidden(c: u64) -> bool {
+    return c < 32 || c-127 < 33 || c == 173 || c-0x600 < 6 || c == 0x61c ||
+        c == 0x6dd || c == 0x70f || c-0x890 < 2 || c == 0x8e2 || c == 0x180e ||
+        c-0x200b < 5 || c-0x2028 < 7 || c-0x2060 < 16 || c == 0xfeff ||
+        c-0xfff9 < 3 || c == 0x110bd || c == 0x110cd || c-0x13430 < 16 ||
+        c-0x1bca0 < 4 || c-0x1d173 < 8 || c == 0xe0001 || c-0xe0020 < 96
+}
+
+fn safe(path: string) -> string {
+    result = stringVector()
+    i = 0
+    while i < path.len {
+        start = i
+        i = i+1
+        while i < path.len && (path[i] & 192) == 128 { i = i+1 }
+        c = path[start]
+        if i != start+1 {
+            c = c & (127 >> (i-start))
+            for j in start+1..i { c = (c << 6) | (path[j] & 63) }
+        }
+        if hidden(c) { push(mut result, "�") }
+        else { push(mut result, diagnostic.part(path,start,i)) }
+    }
+    return joinText(result, "")
+}
+
+fn remark(source: string, w: stringVector, at: vector, plans: vector, k: u64,
+          depth: u64, fresh: string, json: bool) -> string {
+    file = arg(6)
+    owner = w[plans[k]]
+    loop = plans[k+1]
+    target = plans[k+2]
+    variable = w[target]
+    literal = w[plans[k+4]]
+    code = "constant_variable"
+    reason = "The loop uses " + variable + " as a variable. Using its literal enables a 64-step affine update."
+    suggestion = "write " + literal + " in place of " + variable + " in this loop"
+    pos = offset(at,loop)
+    if plans[k+3] == 2 {
+        pos = offset(at,target)
+        reason = "The loop keeps a divisor check and unsigned division. Both disappear with the literal."
+    } else if plans[k+3] == 3 {
+        code = "bounds_check"
+        index = w[loop+1]
+        access = variable + "[" + index + "]"
+        pos = offset(at,target+2)
+        reason = access + " is checked on every pass, although " + index + " always stays below " + variable + ".len"
+        suggestion = "write `for " + fresh + " in " + variable + "` in place of " +
+            "`for " + index + " in 0.." + variable + ".len` and " + fresh + " in place of " + access
+    }
+    if json {
+        return "{\"code\":" + diagnostic.quote(code) + ",\"file\":" + diagnostic.quote(file) + "," +
+            place(source,pos,true) + ",\"function\":" + diagnostic.quote(owner) + ",\"loop_depth\":" + text(depth) +
+            ",\"reason\":" + diagnostic.quote(reason) + ",\"suggestion\":" + diagnostic.quote(suggestion) + ",\"same_results\":true}"
+    }
+    return safe(file) + ":" + place(source,pos,false) + "  [" + code + "] " + reason +
+        " (loop depth " + text(depth) + ")\n  try: " + suggestion
+}
+
+fn report(source: string, w: stringVector, at: vector, functions: dict, plans: vector, fresh: string) {
+    json = arg(1) == "--json"
+    notice = "Static information from the optimizer, not a profile. Compares affine updates, literal divisors and checked word reads in single counted loops in the entry file. Depth counts direct calls inside counted loops. Measure before and after a change."
+    shown = stringVector()
+    omitted = 0
+    if plans.len > 0 {
+        before = array(w.len)
+        after = array(w.len)
+        depths = array(w.len)
+        calls = vector()
+        original = readFile(arg(4))
+        if !original.ok { fail("explain: expected an optimized listing") }
+        inspect(original.value, functions, mut before, mut calls, true)
+        trial = readFile(arg(5))
+        if trial.ok { inspect(trial.value, functions, mut after, mut calls, false) }
+        else { notice = notice + " The trial did not compile. No change was verified." }
+        bounded = reachable(functions, calls, mut depths)
+        if !bounded { notice = notice + " Recursive or deep calls prevent a bounded depth ranking. Remarks withheld." }
+        // Keep only the best 12 by descending depth, then the documented
+        // code order, then source order. Count every proved opportunity.
+        best = array(12)
+        total = 0
+        for i in 0..plans.len/5 {
+            k = 5*i
+            id = plans[k]
+            if !bounded || depths[id] == 0 || !proven(plans[k+3],before[id],after[id]) { continue }
+            scored = (depths[id] << 32) + (1 << 30) - k
+            if plans[k+3] == 3 { scored = scored - (1 << 29) }
+            total = total+1
+            for j in 0..12 {
+                if scored > best[j] {
+                    previous = best[j]
+                    best[j] = scored
+                    scored = previous
+                }
+            }
+        }
+        if total > 12 { omitted = total-12 }
+        for j in 0..total-omitted {
+            k = (0-best[j]) & ((1 << 29)-1)
+            push(mut shown, remark(source,w,at,plans,k,depths[plans[k]],fresh,json))
+        }
+    }
+    if json {
+        print("{\"ok\":true,\"file\":" + diagnostic.quote(arg(6)) + ",\"static\":true,\"notice\":" +
+              diagnostic.quote(notice) + ",\"remarks\":[" + joinText(shown,",") + "],\"omitted\":" + text(omitted) + "}")
+    } else {
+        if shown.len == 0 { print("No remarks for " + safe(arg(6)) + ".") }
+        else { print(joinText(shown,"\n")) }
+        if omitted != 0 { print(text(omitted) + " more not shown") }
+        print(notice)
+    }
+}
+
+fn main() {
+    source = readFile(arg(2))?
+    flatSource = readFile(arg(3))?
+    w = stringVector()
+    at = vector()
+    functions = dict()
+    flat = stringVector()
+    positions = vector()
+    loaded = dict()
+    scan(source, mut w, mut at, mut functions)
+    scan(flatSource, mut flat, mut positions, mut loaded)
+    plans = vector()
+    plan(w,at,functions,flat,loaded,mut plans)
+    fresh = item(w)
+    if arg(1) == "--plan" {
+        copy = heap(source.len)
+        for i in 0..source.len { copy[i] = source[i] }
+        writeBlob(arg(5), freeze(copy))?
+        if plans.len > 0 {
+            trial = rewritten(flatSource,w,flat,positions,loaded,plans,fresh)
+            data = heap(trial.len)
+            for i in 0..trial.len { data[i] = trial[i] }
+            writeBlob(arg(4), freeze(data))?
+        }
+    } else if arg(1) == "--json" || arg(1) == "--text" { report(source,w,at,functions,plans,fresh) }
+    else { fail("explain: invalid mode") }
+}

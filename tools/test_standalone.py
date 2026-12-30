@@ -89,6 +89,17 @@ class Distribution(unittest.TestCase):
         self.assertIn("fn decode(", codec.read_text())
         self.assertIn("OK", invoke("check", codec))
         if sys.platform == "linux" and platform.machine() == "x86_64":
+            # Build the cross-target executable without an emulator or
+            # system linker. Its runtime is exercised by freestanding_test.
+            target = work / "arm64"
+            invoke("build", root / "examples/freestanding/main.vel", "--target",
+                   "aarch64-linux-freestanding", "-o", target)
+            self.assertEqual(target.read_bytes()[16:20], b"\x02\0\xb7\0")
+            for tool in ("as", "ld"):
+                (tools / tool).symlink_to(shutil.which(tool))
+            sql = work / "sql.vel"
+            sql.write_text('import sqlite\nfn main() { print(sqlite.query(":memory:", "select ? as v", "Pico")?) }\n')
+            self.assertEqual(invoke("run", sql), '[{"v":"Pico"}]\n')
             extended = work / "native.tgz"
             subprocess.run([sys.executable, "-B", ROOT / "tools/standalone.py", "--with-native", extended],
                            check=True)

@@ -22,7 +22,7 @@ core=$bin/vela-core
 link=$bin/vela-core-link
 mkdir -p "$bin"
 case "$*" in
-    rebuild|snapshot|seed|refresh|from-arm|reference|refresh-reference|refresh-wasm|refresh-recover)
+    rebuild|snapshot|seed|refresh|from-arm|reference|refresh-reference|refresh-wasm|refresh-recover|refresh-explain|refresh-free-link)
         exec 9>"$bin/vela-core.lock"
         flock 9 ;;
 esac
@@ -43,6 +43,7 @@ fi
 # Each has its own freshness marker. A failed stage leaves the installed
 # generation alone, and no reader can pin a mix of generations.
 extra=
+profile_name=compiler
 action=$*
 case "$*" in
     reference|refresh-reference)
@@ -54,9 +55,20 @@ case "$*" in
         set -- "$wasm/main.vel" "$wasm/loader.vel" "$wasm/writer.vel" "$wasm/binary.vel"
         for name in scanner declarations types syntax literals tree position; do set -- "$@" "$here/../$name.vel"; done
         set -- "$@" "$here/decimal.vel" ;;
+    refresh-explain)
+        extra=explain
+        profile_name=linker
+        set -- "$here/../explain/explain.vel" "$here/../scanner.vel" "$here/diagnostic.vel" ;;
+    refresh-free-link)
+        extra=free-link
+        profile_name=linker
+        set -- "$here/freestanding.vel"
+        for name in assembler elf layout encode expand a64args a64mem a64simd; do
+            set -- "$@" "$native/$name.vel"
+        done ;;
     refresh-recover)
         extra=recover
-        set -- "$here/../recovery/recover.vel" ;;
+        set -- "$here/../recovery/recover.vel" "$here/../recovery/spelling.vel" ;;
 esac
 stage=$(mktemp -d "$bin/core.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
@@ -114,7 +126,7 @@ if [ -n "$extra" ]; then
     # Compare digests as well as file lists. A changed or removed module
     # invalidates the reference even if Git restored an older timestamp.
     sha256sum "$core" "$link" "$here/build.sh" "$@" >"$stage/inputs"
-    (cd "$stage" && sha256sum compiler-runtime.s) >>"$stage/inputs"
+    (cd "$stage" && sha256sum "$profile_name-runtime.s") >>"$stage/inputs"
     if [ "$action" != reference ] && cmp -s "$stamp" "$stage/inputs"; then
         if [ "$extra" = reference ]; then
             if [ -x "${dest}0" ] && [ -x "${dest}1" ] && [ -x "${dest}2" ]; then exit 0; fi
@@ -135,7 +147,7 @@ if [ -n "$extra" ]; then
     else
         entry=$1
         shift
-        compile_source "$core" "$entry" "$stage/extra" compiler "$@"
+        compile_source "$core" "$entry" "$stage/extra" "$profile_name" "$@"
         mv "$stage/extra" "$dest"
     fi
     mv "$stage/inputs" "$stamp"

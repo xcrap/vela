@@ -35,9 +35,10 @@ class Recovery(unittest.TestCase):
         return data
 
     def test_multiple_independent_errors(self):
-        for case in ("four", "let", "references", "ownership", "one bad binding", "methods", "result", "compound"):
+        for case, (source, expected) in PROGRAMS.items():
+            if expected is None:
+                continue
             with self.subTest(case=case):
-                source, expected = PROGRAMS[case]
                 report = self.report(source)
                 rows = report["diagnostics"]
                 self.assertIn({k: v for k, v in report.items() if k not in ("ok", "diagnostics")}, rows)
@@ -53,7 +54,9 @@ class Recovery(unittest.TestCase):
     def test_preview_write_and_recheck(self):
         noise = "// Maß 🌊 ; ' /*\r\n"
         for case in ("block comment", "annotated let", "closed range near max", "step down",
-                     "add mut", "move", "single quotes", "middle semicolon", "join", "float"):
+                     "add mut", "move", "single quotes", "middle semicolon", "join", "float",
+                     "signature mut", "swapped letters", "doubled letter", "letter case",
+                     "function name", "field name", "type name", "case name"):
             with self.subTest(case=case):
                 old, new = (noise + s.replace("\n", "\r\n") + noise for s in KINDS[case])
                 rows = self.report(old)["diagnostics"]
@@ -81,13 +84,26 @@ class Recovery(unittest.TestCase):
                      "let n: u64 = 1e-1\n  print(n)",
                      "b = heap(1)\n  c = b\n  print(b[0])",
                      "for i in 0..=18446744073709551615 { print(i) }",
-                     "counter = 1\n  print(conuter)"):
+                     "counter = 1 // conuter\n  print(conuter)",
+                     "counter = 1\n  counters = 2\n  print(conuter)"):
             with self.subTest(body=body):
                 source = f"fn main() {{\n  {body}\n}}\n"
                 rows = self.report(source)["diagnostics"]
                 self.assertFalse(any("fix" in r for r in rows))
                 self.vela("fix", self.entry.name, "--write")
                 self.assertEqual(self.entry.read_text(), source)
+
+    def test_signature_edit_requires_every_loan(self):
+        declaration = "fn fill(b: u8[]) { b[0] = 4 }\n"
+        for calls in ("", "fill(b)", "fill(mut b)\nfill(b)", "fill(mut b)\napply(fill)"):
+            with self.subTest(calls=calls):
+                source = declaration + "fn apply(f: fn(u8[])) {}\nfn main() {\nb = heap(1)\n" + calls + "\n}\n"
+                rows = self.report(source)["diagnostics"]
+                self.assertFalse(any("fix" in r for r in rows))
+        main = "fn main() {\nb = heap(1)\nfill(mut b)\nfill(mut b)\n}\n"
+        source = main + declaration
+        rows = self.report(source)["diagnostics"]
+        self.assertEqual(apply(source, rows), main + declaration.replace("fill(b:", "fill(mut b:"))
 
     def test_exact_edits_preserve_unresolved_name(self):
         rows = self.report(FOUR)["diagnostics"]

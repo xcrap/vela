@@ -1,0 +1,68 @@
+// Fixed-address ARM64 Linux executable. Only consume assembler.link's
+// in-memory static image. Its code uses PC-relative references and its
+// data uses label differences, so a 64 KiB-aligned bias preserves both.
+import assembler
+import layout
+
+fn field(image: u8[], at: u64, width: u64) -> u64 {
+    value = 0
+    for i in 0..width { value = value | (image[at + i] << (8 * i)) }
+    return value
+}
+
+fn relocate(mut image: u8[], at: u64) {
+    value = field(image, at, 8)
+    layout.put(mut image, at, 8, 0x400000 + value)
+}
+
+fn executable(mut image: u8[]) {
+    if field(image, 16, 2) != 3 || field(image, 18, 2) != 183 ||
+       field(image, 54, 2) != 56 || field(image, 58, 2) != 64 {
+        fail("unexpected static ARM64 image")
+    }
+    layout.put(mut image, 16, 2, 2)
+    relocate(mut image, 24)
+    programs = field(image, 32, 8)
+    count = field(image, 56, 2)
+    for i in 0..count {
+        at = programs + i * 56
+        kind = field(image, at, 4)
+        if kind == 0x6474e551 { continue } // GNU_STACK
+        if kind != 1 { fail("unexpected program header") }
+        relocate(mut image, at + 16)
+        relocate(mut image, at + 24)
+    }
+
+    // Keep file offsets, including NOBITS, independent of load addresses.
+    // The local and public names are those of the standalone compiler.
+    sections = field(image, 40, 8)
+    entries = field(image, 60, 2)
+    for i in 1..entries {
+        at = sections + i * 64
+        kind = field(image, at + 4, 4)
+        if (field(image, at + 8, 8) & 2) != 0 { relocate(mut image, at + 16) }
+        if kind == 2 {
+            symbols = field(image, at + 24, 8)
+            size = field(image, at + 32, 8)
+            if field(image, at + 56, 8) != 24 || size % 24 != 0 {
+                fail("unexpected symbol table")
+            }
+            for j in 1..size / 24 {
+                pos = symbols + j * 24
+                index = field(image, pos + 6, 2)
+                if index == 0 || index >= entries { fail("undefined assembly symbol") }
+                relocate(mut image, pos + 8)
+            }
+        }
+    }
+}
+
+fn main() {
+    symbols = dict()
+    bases = array(3)
+    sizes = array(3)
+    src = assembler.source()?
+    out = assembler.link(src, mut symbols, mut bases, mut sizes)
+    executable(mut out)
+    writeBlob(arg(3), freeze(out))?
+}

@@ -100,6 +100,14 @@ class Diagnostics(unittest.TestCase):
                     'fn main() {\r\n    http.wsHandoff("São", @handler)?\r\n}\r\n',
                     "callback_target", "Vela function")
 
+    def test_empty_entry(self):
+        for text in ("", "  \t\n", "// no declarations\r\n  "):
+            self.entry.write_text(text)
+            failed = self.invoke(self.bundle, "--inspect-json", ROOT, self.entry, status=1)
+            self.error.write_bytes(failed.stderr)
+            reply = json.loads(self.invoke(self.bundle, "--problem", self.entry, self.error).stdout)
+            self.assertEqual((reply["code"], reply["line"], reply["column"]), ("empty", 1, 1))
+
     def test_raw_offsets(self):
         for text, code in (
             ('fn main() { print("São")\nprint(@missing()) }', "unknown_function"),

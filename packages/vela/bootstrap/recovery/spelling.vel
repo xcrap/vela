@@ -1,0 +1,317 @@
+// A correction is possible only for an unresolved identifier in the
+// rejected entry file. Imports may bring in other declarations. Leave those
+// programs to the checker until recovery can see all their source files.
+fn letter(c: u64) -> bool { return (c | 32) - 'a' < 26 || c == '_' }
+fn name(s: string) -> bool { return s.len != 0 && letter(s[0]) }
+
+// Count the written form even in comments and strings. The scanner omits
+// those regions, but a second use anywhere suggests an intentional name.
+fn once(s: string, wrong: string) -> bool {
+    seen = false
+    i = 0
+    while i < s.len {
+        begin = i
+        i = i+1
+        if !letter(s[begin]) && s[begin]-'0' > 9 { continue }
+        while i < s.len && (letter(s[i]) || s[i]-'0' < 10) { i = i+1 }
+        if i-begin != wrong.len { continue }
+        j = 0
+        while j < wrong.len && s[begin+j] == wrong[j] { j = j+1 }
+        if j != wrong.len { continue }
+        if seen { return false }
+        seen = true
+    }
+    return seen
+}
+
+fn sameCaseFold(a: string, b: string) -> bool {
+    if a.len != b.len { return false }
+    for i in 0..a.len {
+        if (a[i] | 32) != (b[i] | 32) { return false }
+    }
+    return true
+}
+
+fn inner(a: string, i: u64) -> bool {
+    return i+2 < a.len && a[i]-'a' < 26 && a[i+1]-'a' < 26
+}
+
+fn doubled(longer: string, shorter: string, i: u64) -> bool {
+    if !inner(longer, i) || longer[i] != longer[i-1] { return false }
+    for j in i..shorter.len {
+        if longer[j+1] != shorter[j] { return false }
+    }
+    return true
+}
+
+// Only inner lowercase transpositions, doubled letters and differences
+// in case after the first letter. In particular x and X, start1 and start2,
+// and names with different suffixes are distinct identifiers.
+fn slip(a: string, b: string) -> bool {
+    if a.len < 6 || b.len < 6 || a[0] != b[0] || a == b { return false }
+    if sameCaseFold(a, b) { return true }
+    i = 1
+    while i < a.len && i < b.len && a[i] == b[i] { i = i+1 }
+    if a.len == b.len+1 { return doubled(a, b, i) }
+    if b.len == a.len+1 { return doubled(b, a, i) }
+    if a.len != b.len || !inner(a, i) || a[i] != b[i+1] || a[i+1] != b[i] { return false }
+    for j in i+2..a.len {
+        if a[j] != b[j] { return false }
+    }
+    return true
+}
+
+// A second name within two edits makes an inner-letter repair ambiguous,
+// even if that other name would not itself be an exact repair. Track only
+// the five reachable diagonals and one sentinel on either side. An adjacent
+// transposition looks back two rows on the same diagonal.
+fn near(a: string, b: string, mut cells: u64[]) -> bool {
+    if a.len > b.len+2 || b.len > a.len+2 { return false }
+    for i in 0..21 { cells[i] = 3 }
+    older = 0
+    previous = 7
+    row = 14
+    for i in 0..a.len+1 {
+        begin = 0
+        if i > 2 { begin = i-2 }
+        stop = i+3
+        if stop > b.len+1 { stop = b.len+1 }
+        cells[row+begin+2-i] = 3
+        best = 3
+        for j in begin..stop {
+            k = j+3-i
+            value = i+j
+            if i != 0 && j != 0 {
+                value = cells[previous+k]
+                if a[i-1] != b[j-1] { value = value+1 }
+                if cells[previous+k+1]+1 < value { value = cells[previous+k+1]+1 }
+                if cells[row+k-1]+1 < value { value = cells[row+k-1]+1 }
+                if i > 1 && j > 1 && a[i-1] == b[j-2] && a[i-2] == b[j-1] &&
+                    cells[older+k]+1 < value { value = cells[older+k]+1 }
+            }
+            cells[row+k] = value
+            if value < best { best = value }
+        }
+        if best > 2 { return false }
+        cells[row+stop+3-i] = 3
+        free = older
+        older = previous
+        previous = row
+        row = free
+    }
+    return cells[previous+b.len+3-a.len] <= 2
+}
+
+// Store the enclosing block for every token and one declaration per name.
+// Repeated bindings (even in unrelated scopes) are deliberately ineligible.
+fn declarations(w: stringVector, mut scope: u64[], mut declared: dict) -> bool {
+    owner = 0
+    for i in 8..w.len-10 {
+        t = w[i]
+        if t == "import" { return false }
+        scope[i] = owner
+        if owner == 0 && (t == "fn" || t == "enum" || t == "struct") && name(w[i+1]) {
+            owner = i
+            continue
+        }
+        if t == "{" {
+            owner = i
+            continue
+        }
+        if t == "}" {
+            if w[owner] != "{" { return false }
+            owner = scope[owner]
+            if w[owner] != "{" { owner = 0 }
+            continue
+        }
+        if !name(t) { continue }
+        if w[i-1] == "fn" || w[i-1] == "struct" || w[i-1] == "const" || w[i-1] == "enum" ||
+           w[i+1] == ":" || w[i+1] == "=" || w[i+1] == ":=" || w[i+1] == "in" ||
+           (w[owner] == "{" && w[scope[owner]] == "enum") {
+            if hasKey(declared, t) { declared[t] = ~0 }
+            else { declared[t] = i }
+        }
+    }
+    return owner == 0
+}
+
+fn encloses(scope: u64[], ancestor: u64, pos: u64) -> bool {
+    p = scope[pos]
+    while p != 0 {
+        if p == ancestor { return true }
+        p = scope[p]
+    }
+    return false
+}
+
+// A qualified use may only be corrected against the actual record or
+// enum. Do not select an identically spelled field from some other type.
+fn member(w: stringVector, scope: u64[], declared: dict, useAt: u64, target: u64, field: bool) -> bool {
+    owner = scope[scope[target]]
+    if owner == 0 || declared[w[owner+1]] != owner+1 { return false }
+    receiver = w[useAt-2]
+    if !field { return w[owner] == "enum" && receiver == w[owner+1] }
+    if w[owner] != "struct" || w[target+1] != ":" { return false }
+    local = declared[receiver]
+    if local == 0 || local >= useAt || !encloses(scope, scope[local], useAt) { return false }
+    if w[local+2] != w[owner+1] { return false }
+    return w[local+1] == ":" || (w[local+1] == "=" && w[local+3] == "(")
+}
+
+// Count top-level arguments or record fields. A malformed or excessively
+// long argument list is insufficient evidence for changing the callee.
+fn arity(w: stringVector, open: u64) -> u64 {
+    fields = w[open] == "{"
+    if !fields && w[open] != "(" { return ~0 }
+    depth = 0
+    count = 0
+    first = true
+    for i in open+1..w.len-10 {
+        if i-open > 512 { return ~0 }
+        t = w[i]
+        if t == "\n" { continue }
+        if fields {
+            if t == "}" { return count }
+            if t == ":" { count = count+1 }
+            if t == "{" { return ~0 }
+            continue
+        }
+        if t == "{" || t == "}" { return ~0 }
+        if depth == 0 {
+            if t == ")" { return count }
+            if t == "," {
+                if first { return ~0 }
+                first = true
+                continue
+            }
+            if first {
+                count = count+1
+                first = false
+            }
+        }
+        if t == "(" || t == "[" { depth = depth+1 }
+        if t == ")" || t == "]" {
+            if depth == 0 { return ~0 }
+            depth = depth-1
+        }
+    }
+    return ~0
+}
+
+// A new local cannot be the intended binding in its own initializer.
+fn initialized(w: stringVector, target: u64, useAt: u64) -> bool {
+    depth = 0
+    for i in target+2..useAt {
+        t = w[i]
+        if depth == 0 && (t == "\n" || t == ";") { return true }
+        if t == "(" || t == "[" { depth = depth+1 }
+        if t == ")" || t == "]" {
+            if depth == 0 { return false }
+            depth = depth-1
+        }
+    }
+    return false
+}
+
+fn visible(code: string, w: stringVector, scope: u64[], declared: dict, useAt: u64, target: u64) -> bool {
+    before = w[target-1]
+    if code == "unknown_field" || code == "unknown_case" {
+        return member(w, scope, declared, useAt, target, code == "unknown_field")
+    }
+    if code == "unknown_type" { return before == "struct" || before == "enum" }
+    if code == "unknown_function" {
+        if w[target] == "main" || (before != "fn" && before != "struct") { return false }
+        args = arity(w, useAt+1)
+        return args != ~0 && args == arity(w, target+1)
+    }
+    if before == "const" { return scope[target] == 0 }
+    param = w[scope[target]] == "fn" && w[target+1] == ":"
+    local = w[scope[target]] == "{" && w[target+1] == "="
+    if target >= useAt || !encloses(scope, scope[target], useAt) { return false }
+    return param || (local && initialized(w, target, useAt))
+}
+
+// Built-ins may compete with a declaration, but are never spelling edits.
+fn builtins(mut reserved: dict) {
+    list = "print text heap array floats bytes dict wordMap vector byteVector stringVector vectors byteVectors " +
+        "swapRow sort clear joinText push pop hasKey keyAt valueAt contains slice success failure fail readFile " +
+        "writeFile readBlob writeBlob files home arg freeze thaw snapshot view internKey copyBytes sqrt popcount " +
+        "floatBits fromBits escapeHtml jsonQuote u64 i64 f64 bool string u8 Blob Socket Reactor Result "
+    start = 0
+    for i in 0..list.len {
+        if list[i] == ' ' {
+            key = slice(list, start, i)
+            if key.ok { reserved[key.value] = 1 }
+            start = i+1
+        }
+    }
+}
+
+fn correction(code: string, w: stringVector, scope: u64[], declared: dict,
+              reserved: dict, useAt: u64) -> string {
+    wrong = w[useAt]
+    if hasKey(declared, wrong) || hasKey(reserved, wrong) { return "" }
+    best = ""
+    for i in 0..declared.len {
+        candidate = keyAt(declared, i)
+        target = valueAt(declared, i)
+        if target == ~0 || !slip(wrong, candidate) || hasKey(reserved, candidate) { continue }
+        if best == "" || sameCaseFold(wrong, candidate) { best = candidate }
+    }
+    if best == "" { return "" }
+    folded = sameCaseFold(wrong, best)
+    cells = array(21)
+    for i in 0..declared.len {
+        key = keyAt(declared, i)
+        if key == best { continue }
+        if sameCaseFold(wrong, key) || (!folded && near(wrong, key, mut cells)) { return "" }
+    }
+    if code == "unknown_function" || code == "unknown_type" {
+        for i in 0..reserved.len {
+            key = keyAt(reserved, i)
+            if sameCaseFold(wrong, key) || (!folded && near(wrong, key, mut cells)) { return "" }
+        }
+    }
+    if !visible(code, w, scope, declared, useAt, declared[best]) { return "" }
+    return best
+}
+
+// Diagnostics for fields, cases and parameter types point at the receiver
+// or binding. The proposed replacement covers the identifier two tokens on.
+// Exhausting the work budget leaves the original diagnostics untouched.
+fn refine(s: string, w: stringVector, at: vector, names: dict, mut spans: vector, mut rows: stringVector) {
+    if names["import"] != 0 || spans.len == 0 { return }
+    scope = array(w.len)
+    declared = dict()
+    reserved = dict()
+    budget = 400000
+    bytesLeft = 8388608
+    for n in 0..spans.len/3 {
+        r = 3*n
+        if spans[r+2] != 0 || rows[r+2] != "" { continue }
+        code = rows[r]
+        i = spans[r]
+        if code == "unknown_field" || code == "unknown_case" {
+            if w[i+1] != "." { continue }
+            i = i+2
+        } else if code == "unknown_type" {
+            if w[i+1] != ":" { continue }
+            i = i+2
+        } else if code != "unknown_name" && code != "unknown_function" { continue }
+        wrong = w[i]
+        if wrong.len < 6 || wrong.len > 128 || !name(wrong) { continue }
+        if reserved.len == 0 {
+            if !declarations(w, mut scope, mut declared) { return }
+            builtins(mut reserved)
+        }
+        if declared.len+reserved.len > budget || s.len > bytesLeft { return }
+        budget = budget-declared.len-reserved.len
+        replacement = correction(code, w, scope, declared, reserved, i)
+        if replacement == "" { continue }
+        bytesLeft = bytesLeft-s.len
+        if !once(s, wrong) { continue }
+        spans[r+1] = at[i]
+        spans[r+2] = at[i]+wrong.len
+        rows[r+2] = replacement
+    }
+}

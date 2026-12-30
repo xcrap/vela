@@ -14,6 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 MAIN = (
     "LICENSE docs/primer.md docs/derive.md docs/builder.md docs/incremental.md tools/derive.py tools/standalone/vela tools/standalone/README.md "
     "tools/linux/selfhost.sh tools/linux/bootstrap-link.sh tools/fix.py tools/darwin/abi.s "
+    "tools/linux/native.py tools/linux/bridge.py tools/linux/bridge.s tools/linux/adapters.s "
+    "examples/freestanding/main.vel "
     "tools/darwin/services.s tools/darwin/bootstrap.py tools/darwin/assembly.py "
     "packages/vela/bootstrap/*.vel packages/vela/bootstrap/core/*.s packages/vela/bootstrap/core/*.sh "
     "packages/vela/bootstrap/seed packages/vela/native/*.vel "
@@ -22,17 +24,13 @@ MAIN = (
     "packages/vela/src/runtime/*.vel packages/vela-json/src/*.vel "
     "examples/islands/*.vel examples/wasm/math.vel examples/hello.vel examples/closures.vel"
 ).split()
-# Explicit host adapters are useful to existing users but are not part of
-# either compiler. Keep them out of the default source distribution.
+# Only an explicitly requested C example needs the C ABI header.
 NATIVE = (
-    "tools/linux/native.py tools/linux/bridge.py tools/linux/bridge.s tools/linux/adapters.c "
     "packages/vela/src/vela.h examples/native/main.vel examples/native/decode.c examples/native/vela.link"
 ).split()
-NATIVE.extend("packages/vela/src/runtime/" + name for name in
-              "text.c x86_values.c utf8.c x86_utf8.c utf8_pack.c simd.h encoding.c".split())
 PACKAGES = {
     "packages/vela-http": ["LICENSE", "src/*.vel", "pure/*.vel"],
-    "packages/vela-sqlite": ["LICENSE", "src/sqlite.c", "src/rows.h", "src/output.h", "src/ahead.h"],
+    "packages/vela-sqlite": ["LICENSE", "src/linux-x86_64.s"],
     "packages/vela-ui": ["LICENSE", "src/ui.vel"],
 }
 
@@ -62,8 +60,6 @@ def bundle(with_native=False):
     inputs["README.md"] = inputs["README.md"].replace(b"](../../docs/", b"](docs/")
     revisions = [f"{commit} vela"]
     for folder, paths in PACKAGES.items():
-        if not with_native and folder == "packages/vela-sqlite":
-            continue
         pin = git(ROOT, "rev-parse", f"{commit}:{folder}").decode().strip()
         inputs.update(collect(ROOT / folder, pin, paths, folder + "/"))
         revisions.append(f"{pin} {folder}")
@@ -87,7 +83,7 @@ def write(files, output):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path, help="new .tar.gz output path")
-    parser.add_argument("--with-native", action="store_true", help="include optional Linux C adapters")
+    parser.add_argument("--with-native", action="store_true", help="include the optional C adapter example and header")
     args = parser.parse_args()
     files = bundle(args.with_native)
     with args.archive.open("xb") as stream:

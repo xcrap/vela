@@ -24,6 +24,7 @@ if [ "$cmd" = propose ]; then
     set -- --json
 fi
 wasm=no
+freestanding=no
 reference=
 if [ "${VELA_DRIVER-}" = reference ]; then
     case "${VELA_STAGE:-0}" in
@@ -49,7 +50,7 @@ case "$cmd:${1-}" in
         foreign=--native
         manifest=$2
         shift 2 ;;
-    build:--sqlite|run:--sqlite) foreign=--sqlite; shift ;;
+    build:--sqlite|run:--sqlite|asm:--sqlite) foreign=--sqlite; shift ;;
     native-object:*) foreign=--native ;;
 esac
 if [ -n "$foreign" ] && [ "$target" != x86_64-linux-gnu ]; then
@@ -71,6 +72,17 @@ elif [ "${1-}" = --target ] && [ "$#" -ge 2 ]; then
     [ -z "$foreign" ] || { echo "Standalone native links use the host target" >&2; exit 1; }
     target=$2
     shift 2
+    if [ "$target" = aarch64-linux-freestanding ]; then
+        if [ "$cmd" != build ] || [ "$#" != 2 ] || [ "$1" != -o ] || [ -z "$2" ] || [ "${VELA_LINKER+x}" ]; then
+            echo "Freestanding builds require an explicit -o FILE and exclude --native, --sysroot and VELA_LINKER" >&2
+            exit 1
+        fi
+        # Select tools by host architecture. The freestanding linker
+        # consumes the common ARM64 listing on either Linux host.
+        freestanding=yes
+        target=aarch64-linux-gnu
+        if [ "$arch" = x86_64 ] && [ "${VELA_REFERENCE_ARM64:-0}" != 1 ]; then target=x86_64-linux-gnu; fi
+    fi
 fi
 case "$target" in
     x86_64-linux-gnu)
@@ -103,7 +115,7 @@ check_output() {
         exit 1
     fi
     if [ -e "$output" ]; then
-        for protected in "${VELA_LINKER-}" "$bin"/vela-reference[012] "$bin/vela-wasm" "$bin/vela-recover" "$input" "$root/vela" "$build/vela" "$build/vela-bootstrap" "$build/vela-stage2" \
+        for protected in "$bin/vela-free-link" "$bin/vela-explain" "${VELA_LINKER-}" "$bin"/vela-reference[012] "$bin/vela-wasm" "$bin/vela-recover" "$input" "$root/vela" "$build/vela" "$build/vela-bootstrap" "$build/vela-stage2" \
                 "$build/darwin-arm64/vela-core" "$build/darwin-arm64/vela-bundle" \
                 "$here/../seed/darwin-arm64/vela-core.s.gz" "$build/vela-linux" "$build/vela-link" \
                 "$build/vela-core" "$build/vela-core-link" "$build/vela-bundle" "$build/vela-manifest" \
@@ -154,9 +166,9 @@ case "$cmd" in
             echo "usage: ./vela asm FILE [--self-hosted] [-o FILE]" >&2
             exit 1
         fi ;;
-    check)
+    check|explain)
         if [ "$#" = 1 ] && [ "$1" = --json ]; then json=yes
-        elif [ "$#" != 0 ]; then echo "usage: ./vela check FILE --self-hosted [--json]" >&2; exit 1
+        elif [ "$#" != 0 ]; then echo "usage: ./vela $cmd FILE [--self-hosted] [--json]" >&2; exit 1
         fi ;;
     brief|map)
         module=
@@ -222,6 +234,8 @@ if [ "$target" = arm64-apple-darwin ]; then
 else
     prepare_linux refresh
     if [ -n "$reference" ]; then prepare_linux refresh-reference; fi
+    if [ "$cmd" = explain ]; then prepare_linux refresh-explain; fi
+    if [ "$freestanding" = yes ]; then prepare_linux refresh-free-link; fi
     if [ "$wasm" = yes ]; then prepare_linux refresh-wasm; fi
 fi
 stage=$(mktemp -d "$bin/hosted.XXXXXXXX")
@@ -229,11 +243,13 @@ publish=
 trap 'rm -rf "$stage"; if [ -n "$publish" ]; then rm -rf -- "$publish"; fi' EXIT
 # Pin one complete generation for the lifetime of this command.
 if [ "$target" = arm64-apple-darwin ]; then
-    python3 -B "$darwin" pin "$stage" "$reference" "$wasm"
+    python3 -B "$darwin" pin "$stage" "$reference" "$wasm" "$cmd"
 else
     (
         flock -s 9
         ln "$bin/${reference:-vela-core}" "$stage/vela-core"
+        if [ "$cmd" = explain ]; then ln "$bin/vela-explain" "$stage/vela-explain"; fi
+        if [ "$freestanding" = yes ]; then ln "$bin/vela-free-link" "$stage/vela-free-link"; fi
         if [ "$wasm" = yes ]; then ln "$bin/vela-wasm" "$stage/vela-wasm"; fi
         for tool in vela-core-link vela-bundle vela-manifest vela-optimize; do ln "$bin/$tool" "$stage/$tool"; done
     ) 9<"$bin/vela-core.lock"
@@ -273,7 +289,10 @@ reference_plan() {
 }
 mode=${foreign:---hosted}
 if [ "$cmd" = native-object ] && [ "$#" -gt 0 ]; then mode=--inspect; fi
-case "$cmd" in check|map|brief) mode=--check ;; asm) mode=--inspect ;; esac
+case "$cmd" in
+    check|map|brief) mode=--check ;;
+    asm) if [ -z "$foreign" ]; then mode=--inspect; fi ;;
+esac
 if [ -n "$reference" ]; then
     if [ "$wasm" = yes ]; then
         [ "$(reference_plan build "$input" --target wasm32-unknown-unknown -o "$output")" = --wasm ] || exit 1
@@ -318,7 +337,7 @@ esac
 report_failure() {
     format=
     if [ "$json" = no ]; then format=--text; fi
-    if [ -n "$reference" ] && [ "$cmd" = check ] && [ -f "$entry" ] && [ ! -L "$entry" ]; then
+    if [ -n "$reference" ] && { [ "$cmd" = check ] || [ "$cmd" = explain ]; } && [ -f "$entry" ] && [ ! -L "$entry" ]; then
         if [ "$target" = arm64-apple-darwin ]; then
             python3 -B "$darwin" recover "$stage"
         else
@@ -333,7 +352,7 @@ report_failure() {
     fi
     if [ "$json" = yes ]; then cat "$stage/primary"; else cat "$stage/error" >&2; fi
 }
-if [ "$json" = yes ] || { [ -n "$reference" ] && [ "$cmd" = check ]; }; then
+if [ "$cmd" = explain ] || [ "$json" = yes ] || { [ -n "$reference" ] && [ "$cmd" = check ]; }; then
     # Keep compiler output private until a complete check succeeds. On
     # failure replay the loader to translate the token into source space.
     if ! run_tool "$stage/vela-bundle" --inspect-json "$root" "$entry" >"$stage/program.vel" 2>"$stage/error"; then
@@ -348,7 +367,9 @@ if [ "$json" = yes ] || { [ -n "$reference" ] && [ "$cmd" = check ]; }; then
         report_failure
         exit 1
     fi
-    if [ "$cmd" = check ]; then
+    if [ "$cmd" = explain ]; then
+        . "$here/explain.sh"
+    elif [ "$cmd" = check ]; then
         cache_store
         if [ "$json" = yes ]; then tail -n 1 "$stage/program.s"; else printf 'OK  %s\n' "$input"; fi
     elif [ "$cmd" = brief ]; then
@@ -398,7 +419,9 @@ elif [ -n "$foreign" ]; then
     python3 -B "$root/tools/linux/native.py" link "$stage" "$manifest" "${output-}"
 else
     if [ "$cmd" != test-source ]; then sh "$here/runtime.sh" >"$stage/kernel.s"; fi
-    run_tool "${VELA_LINKER-$stage/vela-core-link}" "$stage/program.s" -o "$stage/program" --kernel "$stage/kernel.s"
+    linker=${VELA_LINKER-$stage/vela-core-link}
+    if [ "$freestanding" = yes ]; then linker=$stage/vela-free-link; fi
+    run_tool "$linker" "$stage/program.s" -o "$stage/program" --kernel "$stage/kernel.s"
 fi
 chmod 700 "$stage/program"
 if [ "$cmd" = test-source ]; then

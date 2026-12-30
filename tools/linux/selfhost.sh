@@ -91,6 +91,8 @@ standalone_tests() {
     if [ "${VELA_DRIVER-}" = reference ]; then
         python3 -B "$root/packages/vela/bootstrap/reference/reference_test.py"
         python3 -B "$root/packages/vela/bootstrap/recovery/recovery_test.py"
+        python3 -B "$root/packages/vela/bootstrap/recovery/spelling_test.py"
+        python3 -B "$root/packages/vela/bootstrap/explain/explain_test.py"
         python3 -B "$root/packages/vela/tests/wasm.py"
         python3 -B "$root/packages/vela/bootstrap/wasm/wasm_test.py"
         if [ "$system" = Darwin ]; then exec python3 -B "$root/tools/darwin/test_bootstrap.py"; fi
@@ -105,7 +107,7 @@ standalone_tests() {
 # even when the caller normally selects that driver or a numbered stage.
 case "${1-}" in
     test) if [ "${2-}" = --self-hosted ]; then export VELA_DRIVER=self-hosted; fi ;;
-    check|map|brief|asm|build|run)
+    check|map|brief|explain|asm|build|run)
         if [ "${3-}" = --self-hosted ]; then export VELA_DRIVER=self-hosted; fi ;;
 esac
 if [ "${VELA_DRIVER-}" = legacy ]; then return 0; fi
@@ -118,10 +120,10 @@ case "${1-}" in
         exec python3 -B "$root/tools/fix.py" "$@" ;;
     derive) shift; exec python3 -B "$root/tools/derive.py" "$@" ;;
     bootstrap-core) standalone_bootstrap "$@" ;;
-    check|map|brief|asm|build|run)
+    check|map|brief|explain|asm|build|run)
         if [ "${3-}" = --self-hosted ]; then
             case "$system:$(uname -m):${VELA_REFERENCE_ARM64:-0}:$1:${4-}" in
-                Linux:x86_64:0:build:|Linux:x86_64:0:build:-o|Linux:x86_64:0:run:|Linux:x86_64:0:run:--)
+                Linux:x86_64:0:build:|Linux:x86_64:0:build:-o|Linux:x86_64:0:run:|Linux:x86_64:0:run:--|Linux:x86_64:0:asm:|Linux:x86_64:0:asm:-o)
                     # An explicit host selection still allows the trusted SQLite package.
                     if [ "$(project_imports "$2")" = sqlite ]; then
                         operation=$1
@@ -167,6 +169,7 @@ vela 0.9.0-dev · standalone compiler
   vela derive json FILE --record NAME -o OUTPUT.vel
   vela check FILE [--json]            Check a program or library
   vela fix FILE [--write]             Preview or apply checked entry-file edits
+  vela explain FILE [--json]          Inspect optimization opportunities
   vela asm FILE [-o FILE.s]           Emit the ARM64 assembly listing
   vela brief FILE [--module NAME | --symbol NAME] [--entry FILE] [--json]
   vela map FILE [--module NAME [--offset N] | --symbol NAME] [[--limit BYTES] --json]
@@ -180,6 +183,7 @@ vela 0.9.0-dev · standalone compiler
 Use --self-hosted after FILE to require this compiler.
 VELA_DRIVER=reference selects the Vela reference stages (VELA_STAGE=0, 1 or 2).
 Use --target wasm32-unknown-unknown -o FILE.wasm for a WebAssembly library.
+On Linux, use --target aarch64-linux-freestanding -o EXE for a static ARM64 executable.
 HELP
         exit 0 ;;
     primer) [ "$#" = 1 ] || return 0; exec cat "$root/docs/primer.md" ;;
@@ -210,7 +214,7 @@ HELP
         shift
         exec python3 "$root/packages/vela-web/cli.py" "$@" ;;
     agent) shift; exec python3 "$root/tools/agent.py" "$@" ;;
-    brief|map) ;;
+    brief|map|explain) ;;
     check|asm)
         if [ "$#" != 2 ]; then
             case "$1:${3-}" in check:--json|asm:-o) ;; *) return 0 ;; esac
@@ -227,6 +231,9 @@ HELP
                 [ "$system" = Linux ] || return 0
                 exec sh "$core_dir/hosted.sh" "$@" ;;
             --target)
+                if [ "$system:$1:${4-}" = Linux:build:aarch64-linux-freestanding ]; then
+                    exec sh "$core_dir/hosted.sh" "$@"
+                fi
                 if [ "$1:${4-}" = build:wasm32-unknown-unknown ]; then
                     exec sh "$core_dir/hosted.sh" "$@"
                 fi
@@ -243,12 +250,12 @@ HELP
 esac
 [ "$#" -ge 2 ] || return 0
 # Checks inspect native signatures without invoking an adapter.
-case "$1" in check|map|brief) exec sh "$core_dir/hosted.sh" "$@" ;; esac
+case "$1" in check|map|brief|explain) exec sh "$core_dir/hosted.sh" "$@" ;; esac
 # The x86-64 bridge can link the existing SQLite adapter without Rust.
 # The --sqlite loader mode still rejects every user extern declaration.
 if [ "$(project_imports "$2")" = sqlite ]; then
     case "$system:$(uname -m):${VELA_REFERENCE_ARM64:-0}:$1:${3-}" in
-        Linux:x86_64:0:build:|Linux:x86_64:0:build:-o|Linux:x86_64:0:run:|Linux:x86_64:0:run:--)
+        Linux:x86_64:0:build:|Linux:x86_64:0:build:-o|Linux:x86_64:0:run:|Linux:x86_64:0:run:--|Linux:x86_64:0:asm:|Linux:x86_64:0:asm:-o)
             operation=$1
             entry=$2
             shift 2

@@ -1,6 +1,8 @@
 // Recover additional diagnostics from an entry file already rejected by
 // the standalone compiler. This tool cannot accept a program. It can write
 // a proposed edit to a fresh file, never to the source; the driver rechecks.
+import spelling
+
 fn part(s: string, a: u64, b: u64) -> string {
     result = slice(s, a, b)
     if !result.ok { fail("invalid source span") }
@@ -226,7 +228,24 @@ fn inferred(w: stringVector, i: u64, names: dict) -> u64 {
 }
 
 fn standard(t: string) -> bool {
-    return t == "http" || t == "net" || t == "scan" || t == "json" || t == "hex" || t == "ui" || t == "sqlite"
+    return t == "http" || t == "net" || t == "scan" || t == "json" || t == "hex" || t == "ui" ||
+        t == "sqlite" || t == "linuxsys"
+}
+
+// Use the loader's checked read, sibling precedence and two lookup
+// locations. Never probe a name suggested by the spelling pass.
+fn absent(module: string) -> bool {
+    entry = arg(1)
+    last = 0
+    for i in 0..entry.len {
+        if entry[i] == '/' { last = i+1 }
+    }
+    dir = part(entry, 0, last)
+    path = dir + module + ".vel"
+    sibling = readFile(path)
+    if sibling.ok || sibling.error != path + ": No such file or directory" { return false }
+    packaged = readFile(dir + "packages/" + module + "/" + module + ".vel")
+    return !packaged.ok
 }
 
 // Collect declarations first, including parameters of functions called
@@ -235,10 +254,19 @@ fn standard(t: string) -> bool {
 fn index(w: stringVector, mut names: dict) {
     current = ""
     record = ""
+    enumeration = ""
     for i in 8..w.len-10 {
         t = w[i]
         if t == "struct" { record = w[i+1] }
-        if t == "}" { record = "" }
+        if t == "enum" && w[i+2] == "{" { enumeration = w[i+1] }
+        if t == "}" {
+            record = ""
+            enumeration = ""
+        }
+        if enumeration != "" && name(t) && w[i-1] != "enum" && t != "enum" {
+            names["case/" + enumeration + "/" + t] = i
+            names["enum/" + enumeration] = names["enum/" + enumeration]+1
+        }
         if record != "" && name(t) && w[i+1] == ":" { names["field/" + record + "/" + t] = 1 }
         if t == "fn" || t == "def" || t == "struct" || t == "strcut" || t == "enum" ||
             (current == "" && (t == "const" || t == "let")) {
@@ -246,6 +274,7 @@ fn index(w: stringVector, mut names: dict) {
         }
         if t == "fn" || t == "def" {
             current = w[i+1] + "/"
+            names["declarations/" + current] = names["declarations/" + current]+1
             j = i+3
             while j < w.len - 10 && w[j] != ")" && !boundary(w[j]) && j-i < 256 {
                 if name(w[j]) && w[j+1] == ":" {
@@ -269,7 +298,12 @@ fn index(w: stringVector, mut names: dict) {
                 names["result/" + w[i+1]] = kind
             }
         }
-        if name(t) { names["last/" + current + t] = i }
+        if name(t) {
+            names["last/" + current + t] = i
+            if w[i+1] == "[" && w[i+3] == "]" && w[i+4] == "=" {
+                names["writes/" + current + t] = 1
+            }
+        }
         if t == "import" && name(w[i+1]) {
             if names["import/" + w[i+1]] == 0 { names["import/" + w[i+1]] = i }
             names["import"] = i
@@ -284,6 +318,17 @@ fn index(w: stringVector, mut names: dict) {
             names["assigned/" + current + t] = names["assigned/" + current + t] + 1
             if w[i+3] == "." || w[i+3] == "(" { names["type/" + current + t] = i+2 }
         }
+    }
+    // A signature change is exact only for an unambiguous declaration
+    // with an explicit mutable loan at every use. A callback reference,
+    // shared call, or malformed argument prevents the edit.
+    for i in 8..w.len-10 {
+        t = w[i]
+        if !name(t) || names["declarations/" + t + "/"] != 1 || w[i-1] == "fn" || w[i-1] == "def" { continue }
+        if w[i-1] != "." && w[i+1] == "(" && w[i+2] == "mut" && name(w[i+3]) &&
+            (w[i+4] == ")" || w[i+4] == ",") {
+            names["lent/" + t + "/"] = 1
+        } else { names["shared/" + t + "/"] = 1 }
     }
 }
 
@@ -514,7 +559,7 @@ fn ownership(w: stringVector, at: vector, i: u64, current: string, names: dict, 
     if p == 0 || w[p+2] == "&" || w[p-1] == "move" { return }
     if w[p-1] == "mut" && start == i && (kind == 2 || kind == 5) {
         issue(mut spans, mut rows, i, "borrow_mode", "add mut for parameter '" + w[p] + "'", at[i], at[i], "mut ")
-    } else if w[p-1] != "mut" && start != i && names["written/" + f + "/" + w[p]] == 0 {
+    } else if w[p-1] != "mut" && start != i && names["writes/" + f + "/" + w[p]] == 0 {
         issue(mut spans, mut rows, i, "borrow_mode", "this parameter is read-only", at[start], at[i], "")
     }
 }
@@ -533,6 +578,10 @@ fn expression(w: stringVector, at: vector, i: u64, current: string, mut names: d
         return
     }
     if prev == "." || prev == "::" { return }
+    if next == "." && names["enum/" + t] != 0 && name(w[i+2]) && names["case/" + t + "/" + w[i+2]] == 0 {
+        problem(mut spans, mut rows, i, "unknown_case", "unknown case '" + w[i+2] + "' of " + t)
+        return
+    }
     if next == "." && kind != 0 {
         field = w[i+2]
         record = w[names["type/" + current + t]]
@@ -573,7 +622,10 @@ fn expression(w: stringVector, at: vector, i: u64, current: string, mut names: d
         ownership(w, at, i, current, names, mut spans, mut rows)
         if kind == 4 && next == "[" && w[i+3] == "]" && w[i+4] == "=" && names["written/" + current + t] == 0 {
             names["written/" + current + t] = 1
-            problem(mut spans, mut rows, i, "read_only", "cannot modify a read-only parameter")
+            p = names["parameter/" + current]
+            if names["lent/" + current] != 0 && names["shared/" + current] == 0 && w[p] == t && names["imports"] == 0 {
+                issue(mut spans, mut rows, i, "read_only", "every call lends '" + t + "' with mut", at[p], at[p], "mut ")
+            } else { problem(mut spans, mut rows, i, "read_only", "cannot modify a read-only parameter") }
         }
         if kind == 10 && prev == "if" && next == "{" && names["boolean/" + current + t] == 0 &&
             names["unwrap/" + current + t] != 0 && names["last/" + current + t] == i {
@@ -593,6 +645,22 @@ fn expression(w: stringVector, at: vector, i: u64, current: string, mut names: d
         } else { problem(mut spans, mut rows, i, "unknown_name", "undefined name '" + t + "'") }
     }
 }
+
+fn decimalInteger(t: string) -> bool {
+    return t.len < 16 && integer(t) && !contains(t, "x") && !contains(t, "X")
+}
+
+// For a literal diagnostic, the expression that supplied the conflicting
+// type and the particular operand to convert can be at different places.
+fn floatFix(w: stringVector, at: vector, where: u64, value: u64, mut spans: vector, mut rows: stringVector) {
+    if decimalInteger(w[value]) {
+        pos = endAt(w, at, value)
+        issue(mut spans, mut rows, where, "type_mismatch", "use a floating-point literal", pos, pos, ".0")
+    } else { problem(mut spans, mut rows, where, "type_mismatch", "expected f64, found u64") }
+}
+
+fn product(op: string) -> bool { return op == "*" || op == "/" || op == "%" }
+fn binary(op: string) -> bool { return op == "+" || op == "-" || product(op) }
 
 fn arithmetic(w: stringVector, at: vector, i: u64, current: string,
               mut names: dict, mut spans: vector, mut rows: stringVector) {
@@ -616,15 +684,70 @@ fn arithmetic(w: stringVector, at: vector, i: u64, current: string,
                 problem(mut spans, mut rows, i+2, "type_mismatch", "convert the full expression with text(...)")
             }
         }
-    } else if names[current + left] == 8 && integer(right) {
-        pos = at[i+1]+right.len
-        if right.len < 16 && !contains(right, "x") && !contains(right, "X") {
-            issue(mut spans, mut rows, i+1, "type_mismatch", "use a floating-point literal", pos, pos, ".0")
+        return
+    }
+    if w[i+2] == "(" {
+        if right == "i64" || right == "f64" { kind = scalar(right) }
+        else { kind = names["result/" + right] }
+    }
+    where = i+1
+    if right == "(" && binary(w[i+3]) && integer(w[i+4]) && w[i+5] == ")" {
+        kind = names[current + w[i+2]]
+        where = i+3
+    } else if !product(op) && product(w[i+2]) && integer(w[i+3]) {
+        where = i+2
+    }
+    lhs = names[current + left]
+    standalone = w[i-2] == "(" || w[i-2] == "=" || w[i-2] == "if" || w[i-2] == "return"
+    if integer(left) {
+        lhs = 7
+        if product(w[i-2]) { lhs = names[current + w[i-3]] }
+    }
+    if lhs == 8 && integer(right) {
+        floatFix(w, at, i+1, i+1, mut spans, mut rows)
+    } else if lhs == 7 && (kind == 9 || kind == 8) {
+        if !standalone || !integer(left) {
+            problem(mut spans, mut rows, where, "type_mismatch", "use matching numeric types")
+        } else if kind == 8 { floatFix(w, at, where, i-1, mut spans, mut rows) }
+        else if left.len < 19 {
+            issue(mut spans, mut rows, where, "type_mismatch", "make the signed operand explicit",
+                at[i-1], at[i-1]+left.len, "i64(" + left + ")")
         }
-    } else if integer(left) && (kind == 9 || (right == "i64" && w[i+2] == "(")) && left.len < 19 &&
-        (w[i-2] == "(" || w[i-2] == "=" || w[i-2] == "if" || w[i-2] == "return") {
-        issue(mut spans, mut rows, i+1, "type_mismatch", "make the signed operand explicit",
-            at[i-1], at[i-1]+left.len, "i64(" + left + ")")
+    } else if (lhs == 9 || lhs == 8) && kind == 7 {
+        problem(mut spans, mut rows, where, "type_mismatch", "use matching numeric types")
+    }
+}
+
+// Only diagnose coverage when every top-level arm was recognizable.
+// Ignore inner blocks, including nested matches. Stop if malformed input
+// would require an unbounded scan beyond the local statement.
+fn missingCase(w: stringVector, start: u64, subject: string, names: dict) -> bool {
+    seen = dict()
+    depth = 1
+    j = start+3
+    while j < w.len-10 && j-start < 4096 {
+        t = w[j]
+        if t == "{" { depth = depth+1 }
+        else if t == "}" {
+            depth = depth-1
+            if depth == 0 { return seen.len < names["enum/" + subject] }
+        } else if depth == 1 && t != "\n" {
+            if names["case/" + subject + "/" + t] == 0 || w[j+1] != "{" { return false }
+            seen[t] = 1
+        }
+        j = j+1
+    }
+    return false
+}
+
+fn literalArgument(w: stringVector, at: vector, i: u64, names: dict, mut spans: vector, mut rows: stringVector) {
+    if w[i-1] != "(" || (w[i+1] != ")" && w[i+1] != ",") || w[i-3] == "." || !integer(w[i]) { return }
+    p = names["parameter/" + w[i-2] + "/"]
+    if p == 0 { return }
+    kind = w[p+2]
+    if kind == "f64" && w[p+3] != "[" { floatFix(w, at, i, i, mut spans, mut rows) }
+    if names["enum/" + kind] != 0 {
+        problem(mut spans, mut rows, i, "type_mismatch", "expected " + kind + ", found u64")
     }
 }
 
@@ -650,6 +773,39 @@ fn arm(s: string, w: stringVector, at: vector, i: u64, subject: string,
     }
 }
 
+fn transposed(t: string, keyword: string) -> bool {
+    if t.len != keyword.len { return false }
+    found = false
+    j = 0
+    while j < t.len {
+        if t[j] != keyword[j] {
+            if found || j+1 == t.len || t[j] != keyword[j+1] || t[j+1] != keyword[j] { return false }
+            found = true
+            j = j+1
+        }
+        j = j+1
+    }
+    return found
+}
+
+// Resume after a malformed header or unsupported nested declaration,
+// without treating its body as part of the outer function's scope.
+fn resume(w: stringVector, start: u64) -> u64 {
+    depth = 0
+    i = start+1
+    while i < w.len-10 && i-start < 4096 {
+        if w[i] == "{" { depth = depth+1 }
+        if w[i] == "}" {
+            if depth == 0 { return i }
+            depth = depth-1
+            if depth == 0 { return i+1 }
+        }
+        if depth == 0 && w[i] == "\n" { return i }
+        i = i+1
+    }
+    return i
+}
+
 fn analyze(s: string, w: stringVector, at: vector, mut names: dict, mut spans: vector, mut rows: stringVector) {
     nl = newline(s)
     current = ""
@@ -661,13 +817,21 @@ fn analyze(s: string, w: stringVector, at: vector, mut names: dict, mut spans: v
     result = 0
     parentheses = 0
     badArm = false
+    skip = 0
+    imports = 0
     for i in 8..w.len-10 {
+        if i < skip { continue }
         t = w[i]
         prev = w[i-1]
         next = w[i+1]
         a = at[i]
         b = a + t.len
         if t == "fn" || t == "def" {
+            if depth != 0 && boundary(prev) && name(next) && lineStart(s,a) < a {
+                problem(mut spans, mut rows, i, "syntax_error", "declare named functions at module scope")
+                skip = resume(w, i)
+                continue
+            }
             if depth != 0 { problem(mut spans, mut rows, i, "syntax_error", "check the preceding closing braces") }
             current = next + "/"
             result = names["result/" + next]
@@ -689,6 +853,12 @@ fn analyze(s: string, w: stringVector, at: vector, mut names: dict, mut spans: v
             continue
         }
         if t == "\n" { continue }
+        if prev == "\n" && parentheses == 0 && (head || (depth == 0 && current != "" && w[i-2] == ")")) &&
+            (t == "return" || t == "if" || t == "for" || t == "while" || (name(t) && (next == "=" || next == "("))) {
+            problem(mut spans, mut rows, i, "syntax_error", "expected an opening brace before this statement")
+            depth = depth+1
+            head = false
+        }
         if parentheses != 0 && prev == "\n" && t == "print" && next == "(" && w[i-2] == ")" {
             problem(mut spans, mut rows, i, "syntax_error", "check the preceding closing parenthesis")
             parentheses = 0
@@ -723,14 +893,43 @@ fn analyze(s: string, w: stringVector, at: vector, mut names: dict, mut spans: v
             problem(mut spans, mut rows, i, "invalid_character", "unexpected character")
             continue
         }
+        if current != "" && depth > 0 && boundary(prev) && names[current+t] == 0 &&
+            ((transposed(t, "while") && name(next)) || (prev == "}" && transposed(t, "else") && next == "{")) {
+            problem(mut spans, mut rows, i, "syntax_error", "check the control-flow keyword")
+            skip = resume(w, i)
+            continue
+        }
+        if prev == "if" && t == "let" && name(next) && w[i+2] == "=" {
+            problem(mut spans, mut rows, i, "syntax_error", "bind the value before the condition")
+            skip = resume(w, i)
+            head = false
+            continue
+        }
+        if t == "?" && w[i+2] == ":" {
+            problem(mut spans, mut rows, i, "syntax_error", "use if and else instead of a conditional expression")
+            continue
+        }
+        if t == "|" && prev == "=" && name(next) && w[i+2] == "|" {
+            problem(mut spans, mut rows, i, "syntax_error", "write a Vela closure with fn")
+            continue
+        }
+        if t == "." && (prev == ")" || prev == "]") && name(next) {
+            problem(mut spans, mut rows, i, "syntax_error", "Assign the part before it to a local first")
+            continue
+        }
+        if name(t) && next == "=" && names["result/" + w[i+2]] == 10 && w[i+3] == "(" &&
+            w[i+5] == ")" && finish(w[i+6]) && names["assigned/" + current+t] == 1 {
+            names["unwrap/" + current + t] = at[i+5]+1
+            names["boolean/" + current + t] = names["boolResult/" + w[i+2]]
+        }
         if boundary(prev) && name(t) && declaration(s, w, at, i, current, mut names, mut spans, mut rows) {
-            if next == "=" && names["result/" + w[i+2]] == 10 && w[i+3] == "(" && w[i+5] == ")" && finish(w[i+6]) {
-                names["unwrap/" + current + t] = at[i+5]+1
-                names["boolean/" + current + t] = names["boolResult/" + w[i+2]]
-            }
             continue
         }
         if depth == 0 {
+            if t == "import" && name(next) && !standard(next) && names["import/" + next] == i && imports < 128 {
+                imports = imports+1
+                if absent(next) { problem(mut spans, mut rows, i+1, "missing_module", "cannot load module '" + next + "'") }
+            }
             if t == "return" {
                 problem(mut spans, mut rows, i, "syntax_error", "return must be inside a function")
             } else if t == "import" && name(next) && names["import/" + next] != i &&
@@ -753,11 +952,24 @@ fn analyze(s: string, w: stringVector, at: vector, mut names: dict, mut spans: v
             matchDepth = depth+1
             subject = w[names["type/" + current + next]]
             badArm = false
+            if integer(next) || names[current + next] >= 6 {
+                problem(mut spans, mut rows, i+1, "match_type", "match requires an enum value")
+            } else if names["enum/" + subject] != 0 && missingCase(w, i, subject, names) {
+                problem(mut spans, mut rows, i, "missing_case", "match does not cover every case of " + subject)
+            }
         } else if matchDepth == depth && !badArm {
+            if names["enum/" + subject] != 0 && name(t) && boundary(prev) && next == "{" &&
+                t != "_" && t != "else" && names["case/" + subject + "/" + t] == 0 {
+                problem(mut spans, mut rows, i, "unknown_case", "unknown case '" + t + "' of " + subject)
+            }
             arm(s, w, at, i, subject, mut spans, mut rows)
             if t == "=>" && next != "{" && next != "return" && next != "print" { badArm = true }
         }
         if t == "for" || t == "if" || t == "while" { continue }
+        if prev == "return" && finish(next) && result == 7 && (t == "true" || t == "false") {
+            problem(mut spans, mut rows, i, "type_mismatch", "expected u64, found bool")
+        }
+        if digit(t[0]) { literalArgument(w, at, i, names, mut spans, mut rows) }
         if name(t) && boundary(prev) && depth == 1 && result == 7 && names[current+t] == 7 &&
             (next == "*" || next == "+" || next == "-") && integer(w[i+2]) &&
             (w[i+3] == "}" || (w[i+3] == "\n" && w[i+4] == "}")) {
@@ -1017,11 +1229,16 @@ fn covered(primary: string, rows: stringVector) -> bool {
             contains(primary, "unsupported conversion to text") || contains(primary, "expected len") ||
             contains(primary, "unterminated") || contains(primary, "unsupported declaration ") ||
             contains(primary, "duplicate import ") || contains(primary, "module not imported ") ||
+            contains(primary, "cannot load module ") ||
             contains(primary, "unknown field ") || contains(primary, "expected identifier") ||
             contains(primary, "invalid source span") || contains(primary, "unexpected control byte")
     }
     for i in 0..rows.len / 3 {
         if contains(primary, "\"code\":" + quote(rows[i*3])) { return true }
+        // A call before the definition reports the unexpected loan first.
+        // Once the body is seen, both errors have one signature correction.
+        if rows[i*3] == "read_only" && rows[i*3+2] == "mut " &&
+            contains(primary, "\"code\":\"borrow_mode\",\"message\":\"remove mut for this argument\"") { return true }
     }
     return false
 }
@@ -1050,10 +1267,14 @@ fn main() {
     }
     index(words, mut names)
     analyze(s, words, at, mut names, mut spans, mut rows)
+    if words.len == 18 && contains(primary, "\"code\":\"empty\"") {
+        problem(mut spans, mut rows, 0, "empty", "expected a function")
+    }
     if spans.len == 0 || !covered(primary, rows) {
         if !plain { print(primary) }
         return
     }
+    spelling.refine(s, words, at, names, mut spans, mut rows)
     validate(s, mut spans, mut rows)
     if arg(3) != "" {
         changed = propose(s, spans, rows)

@@ -566,7 +566,7 @@ fn literalLength(value: string) -> u64 {
     return n
 }
 
-fn stringLiteral(value: string, symbol: string, darwin: bool) {
+fn stringData(value: string, symbol: string, darwin: bool) {
     if darwin { print(".section __TEXT,__const") }
     else { print(".section .rodata") }
     print(".p2align 3")
@@ -587,6 +587,10 @@ fn stringLiteral(value: string, symbol: string, darwin: bool) {
         }
     }
     print(".text")
+}
+
+fn stringLiteral(value: string, symbol: string, darwin: bool) {
+    stringData(value, symbol, darwin)
     address(symbol, darwin)
 }
 
@@ -1782,11 +1786,17 @@ fn atom(s: string, mut p: u64[], expected: u64) -> u64 {
         return called
     }
     at = localAt(s, p, key, start)
+    if at == 0 {
+        entry = constant(s, p, owner, key)
+        if entry != 0 { return loadConstant(mut p, entry) }
+    }
     if at == 0 && take(s, mut p, ".") {
         ownType = member(s, p, owner, key, true)
         if enumType(ownType) { return caseValue(s, mut p, ownType) }
         dependency = imported(s, p, key)
         callee = name(s, mut p)
+        entry = constant(s, p, dependency, callee)
+        if entry != 0 { return loadConstant(mut p, entry) }
         depType = member(s, p, dependency, callee, true)
         if enumType(depType) && take(s, mut p, ".") { return caseValue(s, mut p, depType) }
         need(s, mut p, "(")
@@ -1794,13 +1804,7 @@ fn atom(s: string, mut p: u64[], expected: u64) -> u64 {
         p[8186] = ~0
         return called
     }
-    if at == 0 {
-        entry = constant(s, p, owner, key)
-        if entry == 0 { rejectAt(p, start, "unknown_name", "unknown variable " + key) }
-        p[8186] = p[entry + 2]
-        loadNumber(p[entry + 2], "x0")
-        return p[16400 + (entry - 11598) / 3]
-    }
+    if at == 0 { rejectAt(p, start, "unknown_name", "unknown variable " + key) }
     t = p[at + 1]
     if take(s, mut p, "[") {
         index(s, mut p, at)
@@ -2962,14 +2966,84 @@ fn constant(s: string, p: u64[], owner: u64, key: string) -> u64 {
     return 0
 }
 
+// A scalar constant holds its immediate bits. A string keeps the original
+// token offset, so all aliases and loads can share one immutable literal.
+// Only u64 has the provenance of an unsigned literal in a signed context.
+fn constantType(entry: u64) -> u64 { return 16400 + (entry - 11598) / 3 }
+
+fn loadConstant(mut p: u64[], entry: u64) -> u64 {
+    t = p[constantType(entry)]
+    value = p[entry+2]
+    if t == 1 { p[8186] = value }
+    if t == 2 { address(".Lconstant" + text(value), p[8177] != 0) }
+    else { loadNumber(value, "x0") }
+    return t
+}
+
+// Keep the declaration identity of enum values even through an imported
+// constant. This accepts the bundle's qualified labels and explicit modules.
 fn readConstant(s: string, mut p: u64[], owner: u64, emit: bool) {
     start = p[0]
     key = name(s, mut p)
     need(s, mut p, "=")
+    signed = take(s, mut p, "i64")
+    if signed { need(s, mut p, "(") }
     negative = take(s, mut p, "-")
+    pos = p[0]
     value = word(s, p)
-    if value.len == 0 || (!digit(value[0]) && value[0] != 39) { reject(p, "expected numeric constant") }
+    if value.len == 0 { reject(p, "expected constant") }
     advance(s, mut p)
+    t = 1
+    bits = 0
+    if digit(value[0]) || value[0] == 39 {
+        if isDecimal(value) {
+            t = 10
+            bits = floatLiteral(p, value)
+        } else { bits = integer(value) }
+    } else if value == "true" || value == "false" {
+        t = 3
+        if value == "true" { bits = 1 }
+    } else if value[0] == 34 {
+        t = 2
+        bits = pos
+        if emit { stringData(value, ".Lconstant" + text(pos), p[8177] != 0) }
+    } else {
+        source = owner
+        target = value
+        if word(s, p) == "." && !enumType(member(s, p, owner, target, true)) {
+            source = imported(s, p, value)
+            advance(s, mut p)
+            target = name(s, mut p)
+        }
+        if take(s, mut p, ".") {
+            base = member(s, p, source, target, true)
+            if !enumType(base) { rejectAt(p, pos, "constant_value", "expected enum " + target) }
+            if take(s, mut p, "len") { bits = p[base+1] }
+            else {
+                t = base
+                bits = caseIndex(s, mut p, base)
+            }
+        } else {
+            other = constant(s, p, source, target)
+            if other == 0 { rejectAt(p, pos, "constant_value", "expected a previously declared constant") }
+            t = p[constantType(other)]
+            bits = p[other+2]
+        }
+    }
+    if negative {
+        if t == 10 { bits = bits ^ (1 << 63) }
+        else {
+            if t != 1 && t != 7 { rejectAt(p, pos, "type_mismatch", "expected numeric constant") }
+            if t == 1 && bits > (1 << 63) { reject(p, "signed constant out of range") }
+            t = 7
+            bits = 0-bits
+        }
+    }
+    if signed {
+        need(s, mut p, ")")
+        if t != 1 && t != 7 { rejectAt(p, pos, "type_mismatch", "expected integer constant") }
+        t = 7
+    }
     if emit { return }
     if p[11597] >= 128 || constant(s, p, owner, key) != 0 || reserved(key) ||
        member(s, p, owner, key, true) != 0 || member(s, p, owner, key, false) != 0 {
@@ -2978,19 +3052,8 @@ fn readConstant(s: string, mut p: u64[], owner: u64, emit: bool) {
     at = 11598 + 3 * p[11597]
     p[at] = start
     p[at + 1] = owner
-    if isDecimal(value) {
-        p[16400 + p[11597]] = 10
-        p[at + 2] = floatLiteral(p, value)
-        if negative { p[at + 2] = p[at + 2] | (1 << 63) }
-    } else {
-        p[16400 + p[11597]] = 1
-        p[at + 2] = integer(value)
-        if negative {
-            if p[at + 2] > (1 << 63) { reject(p, "signed constant out of range") }
-            p[16400 + p[11597]] = 7
-            p[at + 2] = 0 - p[at + 2]
-        }
-    }
+    p[at + 2] = bits
+    p[constantType(at)] = t
     p[11597] = p[11597] + 1
 }
 
