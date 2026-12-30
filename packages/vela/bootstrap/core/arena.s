@@ -91,6 +91,7 @@ vc_bytes:
     add x10, x10, :lo12:.Abins
     ldr x2, [x10, #2200]
     cbnz x2, .Acarve
+.Aprobe:
     mov x2, #276
     sub x2, x2, x1, lsr #4
     ldr x9, [x10, x2, lsl #3]
@@ -179,8 +180,10 @@ vc_bytes:
 // fits any fast request. Slide it forward only within the same class,
 // preserving its chain and bitmap bit. Other cases repeat the search.
 .Acarve:
+    // A smaller request may still fit the tail or an exact bin.
+    // Neither can change this large bin or make a closer fit appear.
     cmp x1, x2
-    b.lo .Amiss
+    b.lo .Aprobe
     ldr x9, [x10, #2208]
     ldr x10, [x10, #2216]
     ldr x2, [x9]

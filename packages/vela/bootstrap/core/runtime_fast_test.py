@@ -9,6 +9,59 @@ import arena_test
 class RuntimeFast(unittest.TestCase):
     probe = arena_test.Arena.probe
 
+    def test_dictionary_batches_survive_collection(self):
+        # A reserved 256-key dictionary fits here only if entries share
+        # storage. Reprobe by value after collection and reset all values
+        # without losing keys, insertion order or the final partial batch.
+        self.assertEqual(self.probe(f"""
+    mov x0, #256
+    bl vc_dict_capacity
+    mov x19, x0
+    mov x20, #0
+.fill_dict:
+    mov x0, x20
+    bl vc_number
+    mov x1, x0
+    mov x0, x19
+    add x2, x20, #1
+    bl vc_set
+    add x20, x20, #1
+    cmp x20, #255
+    b.lo .fill_dict
+    {arena_test.clear(19)}
+    bl .pressure
+    mov x20, #0
+.check_dict:
+    mov x0, x20
+    bl vc_number
+    mov x21, x0
+    mov x0, x19
+    mov x1, x21
+    bl vc_intern
+    cmp x0, x20
+    b.ne vc_trap
+    mov x0, x19
+    mov x1, x21
+    bl vc_get
+    sub x0, x0, #1
+    cmp x0, x20
+    b.ne vc_trap
+    add x20, x20, #1
+    cmp x20, #255
+    b.lo .check_dict
+    mov x0, x19
+    mov x1, #1
+    bl vc_reset_dict
+    mov x0, x19
+    mov x1, #254
+    bl vc_value_at
+    cbnz x0, vc_trap
+    mov x0, x19
+    mov x1, #254
+    bl vc_key_at
+    bl vc_print
+""", capacity=25600), b"254\n")
+
     def test_read_modify_write_short_keys(self):
         # A distinct but equal temporary must hit without another probe.
         # The arena stores the original immutable key, never the temporary.

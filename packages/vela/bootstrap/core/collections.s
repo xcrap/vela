@@ -283,31 +283,58 @@ vc_set_local:
     bl .Kstring
     mov x20, x0
 .Kowned_key:
-    mov x0, #5
+    // Entries share an array in batches of 1, 1, 2, 4, ... up to 64.
+    // Allocate on demand even for a large capacity hint. A new batch
+    // starts at zero, at each power of two below 64, and at every
+    // multiple of 64. Otherwise the previous entry has a free successor.
+    ldp x9, x10, [x19]
+    ldp x11, x12, [x19, #16]
+    sub x13, x9, #1
+    tst x9, #63
+    b.eq .Kentry_batch
+    and x14, x9, x13
+    cbz x14, .Kentry_batch
+    ldr x0, [x11, x13, lsl #3]
+    add x0, x0, #40
+    b .Kappend_entry
+.Kentry_batch:
+    mov x0, #64
+    cmp x9, x0
+    csel x0, x9, x0, lo
+    cbnz x0, .Kbatch_size
+    mov x0, #1
+.Kbatch_size:
+    add x0, x0, x0, lsl #2
     bl vc_array
-    ldr x9, [x19]
+    ldp x9, x10, [x19]
+    ldp x11, x12, [x19, #16]
+.Kappend_entry:
     str x9, [x0, #32]
     stp x20, x21, [x0]
     str x22, [x0, #16]
+    cmp x9, x10
+    b.hs .Kgrow_dict
+    str x0, [x11, x9, lsl #3]
+    add x13, x9, #1
+    str x13, [x19]
+    sub x10, x10, #1
+    and x10, x22, x10
+    ldr x13, [x12, x10, lsl #3]
+    str x13, [x0, #24]
+    str x0, [x12, x10, lsl #3]
+    mov x0, x9
+    b .Kdone
+.Kgrow_dict:
     mov x1, x0
     mov x0, x19
-    ldr x20, [x19, #8]
     bl vc_push
     ldr x0, [x19, #8]
-    cmp x0, x20
-    b.eq .Klink_last
     // Capacity doubled. Rebuild only the bucket chains, keeping both
     // entry addresses and insertion order intact.
     add x0, x0, #1
     bl vc_array
     str x0, [x19, #24]
     mov x9, #0
-    b .Klink
-.Klink_last:
-    ldr x0, [x19, #24]
-    ldr x9, [x19]
-    sub x9, x9, #1
-.Klink:
     ldp x10, x11, [x19]
     sub x11, x11, #1
     ldr x12, [x19, #16]

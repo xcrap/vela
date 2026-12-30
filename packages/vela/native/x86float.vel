@@ -190,6 +190,8 @@ fn emitCached(src: u8[], start: u64, size: u64, carry: u64, bounded: bool, mut o
     }
     p = at
     aliases = 0
+    left = 3 // RBX
+    right = 1 // XMM1
     i = start
     while i < end {
         first = word(src, i)
@@ -211,7 +213,20 @@ fn emitCached(src: u8[], start: u64, size: u64, carry: u64, bounded: bool, mut o
                 } else {
                     if carry != 0 && d == carry { return 0 }
                     aliases = aliases & ~(1 << d)
-                    p = x86integer.emit(first, mut out, p)
+                    // A binary group always overwrites X0. Read its last
+                    // copy directly from the source GPR. X1 may be bypassed
+                    // only if both it and D1 are overwritten before use.
+                    host = x86.assigned(source)
+                    binary = copy && source != 31 && i+4 < end &&
+                             word(src, i+1) == 0x9e670000 && word(src, i+2) == 0x9e670021
+                    if binary && d == 0 && host != 0 && host < 16 {
+                        left = host
+                    } else if binary && d == 1 && host >= 16 && lastRight > i+2 &&
+                              word(src, i+5) == 0xaa0003e1 {
+                        right = host-16
+                    } else {
+                        p = x86integer.emit(first, mut out, p)
+                    }
                 }
             }
             i = i + 1
@@ -228,7 +243,10 @@ fn emitCached(src: u8[], start: u64, size: u64, carry: u64, bounded: bool, mut o
             }
             if (aliases & 1) == 0 {
                 if (resident & 1) != 0 { p = x86.op(mut out, p, 0x66410f28c7) } // xmm0 = xmm15
-                else { p = x86.op(mut out, p, 0x66480f6ec3) } // movq xmm0,rbx
+                else {
+                    p = x86.op(mut out, p, 0x66)
+                    p = x86.registers(mut out, p, 0x0f6e, 0, left)
+                }
             }
             if second == 0x9e780000 || second == 0x9e790000 {
                 p = storeDouble(mut out, p, 0)
@@ -240,16 +258,21 @@ fn emitCached(src: u8[], start: u64, size: u64, carry: u64, bounded: bool, mut o
                 p = x86.op(mut out, p, 0xf20f51c0)
                 i = i + 3
             } else {
-                if (aliases & 2) == 0 {
+                if right == 1 && (aliases & 2) == 0 {
                     if (resident & 2) != 0 { p = x86.op(mut out, p, 0x66410f28cf) } // xmm1 = xmm15
                     else { p = x86.op(mut out, p, 0x66480f6ece) } // movq xmm1,rsi
                 }
                 if i + 1 == lastRight { p = x86.store(mut out, p, 6, 33) }
                 third = word(src, i+2)
-                if third == 0x1e612800 { p = x86.op(mut out, p, 0xf20f58c1) }
-                if third == 0x1e613800 { p = x86.op(mut out, p, 0xf20f5cc1) }
-                if third == 0x1e610800 { p = x86.op(mut out, p, 0xf20f59c1) }
-                if third == 0x1e611800 { p = x86.op(mut out, p, 0xf20f5ec1) }
+                opcode = 0x0f58c0
+                if third == 0x1e613800 { opcode = 0x0f5cc0 }
+                if third == 0x1e610800 { opcode = 0x0f59c0 }
+                if third == 0x1e611800 { opcode = 0x0f5ec0 }
+                p = x86.op(mut out, p, 0xf2)
+                if right >= 8 { p = x86.op(mut out, p, 0x41) }
+                p = x86.op(mut out, p, opcode | (right & 7))
+                left = 3
+                right = 1
                 i = i + 4
             }
         }

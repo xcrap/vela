@@ -99,6 +99,40 @@ class FloatLoops(unittest.TestCase):
         image = self.recurrence(19, MASK, 1, .125, .5, MASK-1, shift=0)
         self.assertIn(CACHE, image)
 
+    def test_promoted_operand_and_overwritten_copies(self):
+        for reg in (3, 22, 26):
+            for observe in (False, True):
+                a, b, scale, acc = 1.1, -3.25, .6, 4.25
+                product = a * b * scale
+                pre = load(0, bits(a)) + load(1, bits(b)) + load(reg, bits(scale)) + load(12, bits(acc))
+                post = ["fmov x13, d0", "fmov x14, d1"]
+                for dest, value in ((0, acc - product), (1, product), (13, acc - product),
+                                    (14, product), (reg, scale), (12, acc)):
+                    post += load(27, bits(value)) + [f"cmp x{dest}, x27", "b.ne vc_trap"]
+                if observe:
+                    post += [f"cmp x15, x{reg}", "b.ne vc_trap"]
+                code = self.execute("\n".join(pre) + f"""
+    fmov d0, x0
+    fmov d1, x1
+    fmul d0, d0, d1
+    fmov x0, d0
+    mov x1, x{reg}
+    fmov d0, x0
+    fmov d1, x1
+    fmul d0, d0, d1
+    fmov x0, d0
+    {"mov x15, x1" if observe else ""}
+    mov x1, x0
+    mov x0, x12
+    fmov d0, x0
+    fmov d1, x1
+    fsub d0, d0, d1
+    fmov x0, d0
+""" + "\n".join(post))
+                direct = {3: "f2 0f 59 c2", 22: "f2 41 0f 59 c3", 26: "f2 41 0f 59 c7"}[reg]
+                self.assertEqual(bytes.fromhex(direct) in code, not observe)
+                self.assertTrue(bytes.fromhex("66 49 0f 6e c0") in code)  # movq xmm0,r8
+
     def test_alternate_entry_and_fallback(self):
         self.assertIn(CACHE, self.recurrence(19, MASK, 7, .125, .375, 255, alternate=True))
         for extra in ("mov x4, x26", "mov x19, x19", "cbnz x26, .skip\n.skip:"):

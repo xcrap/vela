@@ -797,6 +797,48 @@ vc_main:
     b.ne vc_trap
 """, capacity=65536)
 
+    def test_small_request_during_large_hole_splits(self):
+        # A pinned block separates the large hole from 96 bytes of
+        # tail space. Pin the final 32 bytes to turn the first 64 into
+        # an exact hole instead. Neither case disturbs the large bin.
+        runtime = kernel(65536)
+        watched = runtime.replace(".Asave:\n", ".Asave:\n    cbnz x24, vc_trap\n")
+        for exact in (False, True):
+            pin = """
+    mov x0, #32
+    bl vc_bytes
+    mov x0, #8
+    bl vc_bytes
+    mov x20, x0
+""" if exact else "mov x20, #0"
+            with self.subTest(exact=exact), patch(__name__ + ".kernel", return_value=watched):
+                self.probe(f"""
+    mov x24, #0
+    mov x0, #65376
+    bl vc_bytes
+    mov x21, x0
+    mov x0, #8
+    bl vc_bytes
+    mov x19, x0
+    {pin}
+    {clear(19, 20)}
+    mov x0, #224
+    bl vc_bytes
+    mov x0, #224
+    bl vc_bytes
+    add x21, x0, #256
+    mov x24, #1
+    mov x0, #32
+    bl vc_bytes
+    add x9, x19, #32
+    cmp x0, x9
+    b.ne vc_trap
+    mov x0, #224
+    bl vc_bytes
+    cmp x0, x21
+    b.ne vc_trap
+""", capacity=65536)
+
     def test_exact_holes_skip_full_spill(self):
         # Two separated 96-byte gaps. Reuse the first for a vector and
         # the second for a byte buffer. Only the last pop clears bit 270.

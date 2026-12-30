@@ -104,6 +104,22 @@ class Native(unittest.TestCase):
         # The second store needs a 32-bit displacement and a literal zero.
         self.assertIn(bytes.fromhex("66 49 0f 7e 5e 78 49 c7 86 80 00 00 00 00 00 00 00"), code)
 
+    def test_frame_pointer_displacements_and_alias(self):
+        code = self.code(
+            "str x0, [x29]", "ldr x1, [x29]",
+            "stur x22, [x29, #-8]", "ldur x27, [x29, #-8]",
+            "str xzr, [x29, #128]", "ldr x23, [x29, #128]",
+            "stp x0, x4, [x29, #120]", "ldp x29, x5, [x29, #120]")
+        bank = [0x8899aabbccdd0000 + i for i in range(65)]
+        bank[29] = SCRATCH + 1024
+        got = run_x86(self.path, code, bank)
+        bank[1] = bank[29] = bank[0]
+        bank[27], bank[23], bank[5] = bank[22], 0, bank[4]
+        self.assertEqual(got, bank)
+        # RBP needs a displacement even for the first slot.
+        self.assertIn(bytes.fromhex("48 89 5d 00 48 8b 75 00"), code)
+        self.assertIn(bytes.fromhex("66 4c 0f 7e 5d f8"), code)
+
     def test_indexed_and_narrow(self):
         code = self.code(
             "str x0, [x1, w2, uxtw #3]", "ldr x5, [x1, #24]",
