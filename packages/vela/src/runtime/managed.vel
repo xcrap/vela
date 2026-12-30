@@ -111,36 +111,40 @@ struct VarintSpan {
 }
 
 fn readVarint(data: u8[], start: u64, stop: u64) -> VarintSpan {
-    miss = VarintSpan(0, 0)
-    if start >= stop || stop > data.len { return miss }
-    value = 0
-    shift = 0
-    for i in start..stop {
+    if start >= stop || stop > data.len { return VarintSpan(0, 0) }
+    first = data[start]
+    if first < 128 { return VarintSpan(first, start + 1) }
+    value = first & 127
+    shift = 7
+    for i in start + 1..stop {
         b = data[i]
-        if shift == 63 && b > 1 { return miss }
+        if shift == 63 && b > 1 { return VarintSpan(0, 0) }
         value = value | ((b & 127) << shift)
         if b < 128 { return VarintSpan(value, i + 1) }
         shift = shift + 7
     }
-    return miss
+    return VarintSpan(0, 0)
 }
 
-// Check the complete extent before touching even the first byte.
 fn writeVarint(mut data: u8[], start: u64, value: u64) -> u64 {
-    length = 1
+    if start >= data.len { return 0 }
+    if value < 128 {
+        data[start] = value
+        return start + 1
+    }
+    // A u64 uses at most ten bytes. Only near the end do we need to
+    // check the exact extent before writing the first byte.
+    space = data.len - start
+    if space < 10 && (value >> (space * 7)) != 0 { return 0 }
+    i = start
     rest = value
     while rest >= 128 {
-        length = length + 1
-        rest = rest >> 7
-    }
-    if start > data.len || length > data.len - start { return 0 }
-    rest = value
-    for i in start..start + length - 1 {
         data[i] = 128 | (rest & 127)
         rest = rest >> 7
+        i = i + 1
     }
-    data[start + length - 1] = rest
-    return start + length
+    data[i] = rest
+    return i + 1
 }
 
 fn equalBytes(a: u8[], b: u8[]) -> bool {

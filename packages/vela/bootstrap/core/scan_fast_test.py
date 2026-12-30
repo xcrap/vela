@@ -229,6 +229,62 @@ fn main() {
             "66 0f db c2 66 0f db cb",  # AND four SSE2 masks
         ), ())
 
+    def test_varint_boundaries_and_partial_writes(self):
+        data = bytearray()
+        rng = random.Random(487)
+        values = [0, 1, (1 << 64) - 1]
+        for bits in range(7, 64, 7):
+            values.extend(((1 << bits) - 1, 1 << bits, (1 << bits) + 1))
+        values.extend(rng.getrandbits(rng.randrange(1, 65)) for _ in range(500))
+        for value in values:
+            data.extend(value.to_bytes(8, "little"))
+            width = max(1, (value.bit_length() + 6) // 7)
+            data.append(width)
+            for i in range(width):
+                data.append(((value >> (7 * i)) & 127) | (128 if i + 1 < width else 0))
+        self.compare("""
+import scan
+
+fn main() {
+    input = readBlob(arg(1))?
+    data = thaw(input)
+    i = 0
+    while i < data.len {
+        value = scan.little64(data, i)
+        n = data[i + 8]
+        start = i + 9
+        pair = scan.varint(view(data, start, n), 0, n)
+        if pair.end != n || pair.value != value { fail("round trip") }
+        for space in 0..12 {
+            dst = heap(space + 1)
+            for mut x in dst { x = 85 }
+            end = scan.putVarint(mut dst, 1, value)
+            if space < n {
+                if end != 0 { fail("short buffer") }
+            } else if end != 1 + n { fail("wrong length") }
+            for j in 0..dst.len {
+                expected = 85
+                if end != 0 && j > 0 && j < end { expected = data[start + j - 1] }
+                if dst[j] != expected { fail("unexpected write") }
+            }
+        }
+        for stop in 0..n {
+            short = scan.varint(data, start, start + stop)
+            if short.end != 0 || short.value != 0 { fail("truncated") }
+        }
+        i = start + n
+    }
+    bad = [128,128,128,128,128,128,128,128,128,2,0]
+    overflow = scan.varint(bad, 0, bad.len)
+    if overflow.end != 0 || overflow.value != 0 { fail("overflow") }
+    bad[9] = 0
+    padded = scan.varint(bad, 0, bad.len)
+    if padded.end != 10 || padded.value != 0 { fail("padded zero") }
+    if scan.putVarint(mut bad, ~0, 17) != 0 { fail("offset overflow") }
+    print(i)
+}
+""", data, (), ())
+
     def test_hex(self):
         data = bytearray()
         for raw, bad in hex_cases():
