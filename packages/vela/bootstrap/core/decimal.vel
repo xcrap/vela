@@ -1,4 +1,4 @@
-// Public: bits bitsRange coefficientBits
+// Public: bits bitsRange coefficientBits blockBits
 
 // Little-endian base 2^32 integers. Word zero holds the limb count.
 // factor and addend fit in one limb, so carry and product fit in u64.
@@ -371,7 +371,8 @@ fn estimate(n: u64, biased: u64) -> u64 {
         product = product << 1
     }
     // Interpolation loses < 2*(1+1) units, then multiplication
-    // loses < 2*(4+1). Discarded digits add < 2^64 / 10^18
+    // loses < 2*(4+1). Even if the estimate just undershoots a
+    // power of two, discarded digits add < (2^64 + 10) / 10^18
     // normalized units. Even after shifting into the subnormal range,
     // the total error is less than 32 units of the retained product.
     // The biased exponent here is 1200 instead of binary64's 1023.
@@ -390,14 +391,26 @@ fn estimate(n: u64, biased: u64) -> u64 {
     return lower | (1 << 63)
 }
 
+// A zero shift means the answer is known or that the full precision
+// comparison is needed (~0). Otherwise compare the tail with the
+// binary fraction (hi * 2^64 + lo) / 2^shift.
+struct Boundary {
+    answer: u64
+    hi: u64
+    lo: u64
+    shift: u64
+}
+
 // Compare n and its decimal tail with the midpoint after multiplying
 // both by 10^places. The midpoint becomes odd * 5^places / 2^shift.
 // Use two words when the numerator fits, and divide only far enough
 // to distinguish the input. Otherwise ask for the full limb comparison.
-fn midpoint(value: string, cut: u64, end: u64, n: u64, places: u64, lower: u64) -> u64 {
+fn boundary(n: u64, places: u64, lower: u64) -> Boundary {
     exponent = lower >> 52
     shift = 1076 - exponent - places
-    if places > 31 || shift == 0 || shift > 64 || exponent == 0 { return ~0 }
+    if places > 31 || shift == 0 || shift > 80 || exponent == 0 {
+        return Boundary(~0, 0, 0, 0)
+    }
     odd = ((lower & 0xfffffffffffff) << 1) + (1 << 53) + 1
     power = places
     if power > 27 {
@@ -409,18 +422,29 @@ fn midpoint(value: string, cut: u64, end: u64, n: u64, places: u64, lower: u64) 
     factor = five(power)
     hi = upper(odd, factor)
     lo = odd * factor
-    whole = hi
+    whole = 0
     if shift < 64 {
-        if hi >> shift != 0 { return lower }
+        if hi >> shift != 0 { return Boundary(lower, 0, 0, 0) }
         whole = (hi << (64 - shift)) | (lo >> shift)
+        hi = 0
+        lo = lo & ((1 << shift) - 1)
+    } else {
+        whole = hi >> (shift - 64)
+        hi = hi & ((1 << (shift - 64)) - 1)
     }
-    if n < whole { return lower }
-    if n > whole { return lower + 1 }
+    if n < whole { return Boundary(lower, 0, 0, 0) }
+    if n > whole { return Boundary(lower + 1, 0, 0, 0) }
+    return Boundary(lower, hi, lo, shift)
+}
 
-    // For wide remainders, cancel one power of two per digit and
-    // use the upper half to extract the next digit without overflow.
-    remaining = lo
-    if shift < 64 { remaining = lo & ((1 << shift) - 1) }
+// For wide remainders, cancel one power of two per digit and
+// use the upper half to extract the next digit without overflow.
+fn midpoint(value: string, cut: u64, end: u64, n: u64, places: u64, lower: u64) -> u64 {
+    side = boundary(n, places, lower)
+    shift = side.shift
+    if shift == 0 { return side.answer }
+    if shift > 64 { return ~0 }
+    remaining = side.lo
     i = cut
     while i < end && shift > 60 {
         highWord = (remaining >> 32) * 5 + (((remaining & 0xffffffff) * 5) >> 32)
@@ -440,6 +464,59 @@ fn midpoint(value: string, cut: u64, end: u64, n: u64, places: u64, lower: u64) 
         if digit < next { return lower }
         if digit > next { return lower + 1 }
         remaining = product & mask
+        i = i + 1
+    }
+    if remaining != 0 { return lower }
+    return lower + (lower & 1)
+}
+
+// Convert a validated unsigned coefficient followed by blocks of sixteen
+// digits, with the last block padded on the right with zeroes. The
+// decimal exponent applies to the coefficient before the blocks.
+// For a nonempty tail the coefficient must have 19 significant digits.
+// Return ~0 if the original spelling is needed for an exact comparison.
+fn blockBits(n: u64, power: i64, tail: u64[], count: u64) -> u64 {
+    if n >= 10000000000000000000 || count > tail.len { return ~0 }
+    if count != 0 && n < 1000000000000000000 { return ~0 }
+    if n == 0 || power < -342 { return 0 }
+    if power > 308 { return 0x7ff0000000000000 }
+    if count == 0 && power <= 0 && power >= -19 {
+        return coefficientBits(n, u64(-power))
+    }
+    result = estimate(n, u64(power + 360))
+    if result >> 63 == 0 { return result }
+    lower = result & 0x7fffffffffffffff
+    side = boundary(n, u64(-power), lower)
+    if side.shift == 0 { return side.answer }
+    // A positive shift leaves a nonzero remainder because the
+    // numerator is odd. With no tail the input is below the tie.
+    if count == 0 { return lower }
+
+    // Bring an initial 65..80-bit fraction into one word by emitting
+    // sixteen digits. Multiplying by 5^16 cancels sixteen denominator bits.
+    i = 0
+    remaining = 0
+    if side.shift <= 64 {
+        remaining = side.lo << (64 - side.shift)
+    } else {
+        shift = side.shift - 16
+        hi = side.hi * 152587890625 + upper(side.lo, 152587890625)
+        lo = side.lo * 152587890625
+        first = hi
+        if shift < 64 { first = (hi << (64 - shift)) | (lo >> shift) }
+        if tail[0] < first { return lower }
+        if tail[0] > first { return lower + 1 }
+        remaining = lo << (64 - shift)
+        i = 1
+    }
+    // With the denominator fixed at 2^64 the high word is the next
+    // block and the low word is the new remainder.
+    while i < count {
+        next = upper(remaining, 10000000000000000)
+        block = tail[i]
+        if block < next { return lower }
+        if block > next { return lower + 1 }
+        remaining = remaining * 10000000000000000
         i = i + 1
     }
     if remaining != 0 { return lower }

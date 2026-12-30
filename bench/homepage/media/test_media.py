@@ -89,6 +89,30 @@ class Rejections(unittest.TestCase):
                 p = subprocess.run(cmd, cwd=WORK, capture_output=True, timeout=30)
                 self.assertGreater(p.returncode, 0, (invalid, p.stdout, p.stderr))
 
+    def test_checked_digit_blocks(self):
+        with tempfile.TemporaryDirectory(dir=WORK) as directory:
+            path = Path(directory) / "blocks"
+            cmd = ["bin/vfloats", str(path), "--bits"]
+            values = [b".5", b"4.", b"0.0000000000000000000000000001", b"-1.2_3e+0_2",
+                      b"1234567890123456789.0", b"9.9999999999999999999e-000000000010"]
+            for width in range(1, 105):
+                digits = (b"1234567890" * 11)[:width]
+                values.extend((b"1." + digits, b"-98." + digits + b"E-12"))
+            path.write_bytes(b"\r\n".join(values))
+            lines = run.run(WORK, cmd).stdout.splitlines()
+            self.assertEqual(len(lines), len(values) + 3)
+            for raw, actual in zip(values, lines[:-3], strict=True):
+                bits, = struct.unpack("<Q", struct.pack("<d", float(raw)))
+                self.assertEqual(bits, int(actual), raw)
+
+            # Even digits too distant to affect rounding must be checked.
+            token = b"8." + b"2" * 68 + b"e+04"
+            for at in (0, 1, 2, 19, 20, 35, 36, 51, 52, 67, 68, 69, 70, 71, 72, 73):
+                for c in (b"\0", b"\xff", b"x"):
+                    path.write_bytes(b"1.0\n" + token[:at] + c + token[at+1:] + b"\n3.0")
+                    p = subprocess.run(cmd, cwd=WORK, capture_output=True, timeout=30)
+                    self.assertGreater(p.returncode, 0, (at, c, p.stdout, p.stderr))
+
     def test_float_edges(self):
         with tempfile.TemporaryDirectory(dir=WORK) as directory:
             path = Path(directory) / "values"

@@ -185,6 +185,31 @@ fn main() {
 """ + calls + "}")
         self.assertEqual(got, [BAD] + [reference(f"{v}e-{p}") for v in values for p in range(20)])
 
+    def test_block_bits(self):
+        # Terminating midpoint expansions, the two tails one decimal
+        # unit away and shifts on both sides of 64. Use both tie parities.
+        calls = ["fn main() {", "tail = array(5)"]
+        want = []
+        for power in (20, 40, 60, 80, 90, 92, 94, 95, 96):
+            for odd in ((1 << 53) + 1, (1 << 53) + 3):
+                for offset in (-1, 0, 1):
+                    digits = str(odd * 5 ** power * 10 ** 8 + offset)
+                    prefix, tail = digits[:19], digits[19:]
+                    exponent = len(tail) - power - 8
+                    for j in range(0, len(tail), 16):
+                        block = int(tail[j:j+16].ljust(16, "0"))
+                        calls.append(f"tail[{j//16}] = {block}")
+                    count = (len(tail) + 15) // 16
+                    calls.append(f"print(decimal.blockBits({prefix}, {exponent}, tail, {count}))")
+                    want.append(reference(f"{digits}e-{power+8}"))
+        calls.extend(("print(decimal.blockBits(12, -1, tail, 0))",
+                      "print(decimal.blockBits(1, -999, tail, 0))",
+                      "print(decimal.blockBits(3, i64(309), tail, 0))",
+                      "print(decimal.blockBits(12, -1, tail, 1))",
+                      "print(decimal.blockBits(1000000000000000000, -1, tail, 6))",
+                      "print(decimal.blockBits(10000000000000000000, -1, tail, 0))", "}"))
+        self.assertEqual(self.probe("\n".join(calls)), want + [reference("1.2"), 0, INF, BAD, BAD, BAD])
+
     def test_power_table(self):
         # Derive exponents and normalized significands independently
         # with integers, including all residues between table entries.

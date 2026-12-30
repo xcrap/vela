@@ -6,23 +6,84 @@ import scan
 extern fn sizeOfFile(path: string) -> u64
 extern fn loadPart(path: string, mut data: u8[], start: u64) -> u64
 
-fn number(s: string, start: u64, stop: u64) -> u64 {
+// A very long token, a separator or an unusual spelling can always go
+// through the compiler's full grammar. This also rejects non-ASCII input.
+fn full(data: u8[], start: u64, stop: u64) -> u64 {
+    token = scan.asText(view(data, start, stop - start))
+    if !token.ok { fail("invalid decimal") }
+    return decimal.bits(token.value)
+}
+
+fn magnitude(data: u8[], start: u64, stop: u64, powers: u64[], mut tail: u64[]) -> u64 {
+    n = 0
     i = start
-    sign = 0
-    if s[i] == '-' {
-        sign = 1 << 63
+    while i < stop && i - start < 19 {
+        digit = data[i] - '0'
+        if digit > 9 { break }
+        n = n * 10 + digit
         i = i + 1
     }
-    value = decimal.bitsRange(s, i, stop)
-    if value >= 0x7ff0000000000000 { fail("invalid decimal") }
-    return value | sign
+    if i == start { return full(data, start, stop) }
+    if i == stop { return floatBits(f64(n)) }
+    if data[i] != '.' { return full(data, start, stop) }
+    fraction = i + 1
+    end = stop
+    power = i64(0)
+    if stop - start > 20 {
+        // Only a short exponent can begin in the last word. The first
+        // non-digit sets a high bit in one of these two tests. Earlier
+        // digits cannot carry or borrow into the first non-digit.
+        word = scan.little64(data, stop - 8)
+        invalid = ((word - 0x3030303030303030) | (word + 0x4646464646464646)) & 0x8080808080808080
+        if invalid != 0 {
+            first = (invalid & (0 - invalid)) >> 7
+            end = stop - 9 + ((first * 0x0102030405060708) >> 56)
+            if end <= fraction || (data[end] | 32) != 'e' { return full(data, start, stop) }
+            at = end + 1
+            negative = at < stop && data[at] == '-'
+            if negative || (at < stop && data[at] == '+') { at = at + 1 }
+            exponent = scan.unsigned(data, at, stop)
+            if !exponent.ok { return full(data, start, stop) }
+            power = i64(exponent.value)
+            if negative { power = -power }
+        }
+    }
+
+    // One point and at most 19 digits fit an unsigned coefficient.
+    // Every span must be validated in full, including a short last block.
+    i = end
+    if i > start + 20 { i = start + 20 }
+    if i <= fraction { return full(data, start, stop) }
+    digits = scan.unsigned(data, fraction, i)
+    if !digits.ok { return full(data, start, stop) }
+    places = i - fraction
+    n = n * powers[places] + digits.value
+    if i == stop { return decimal.coefficientBits(n, places) }
+
+    count = 0
+    while i < end {
+        if count == tail.len { return full(data, start, stop) }
+        limit = i + 16
+        if limit > end { limit = end }
+        block = scan.unsigned(data, i, limit)
+        if !block.ok { return full(data, start, stop) }
+        tail[count] = block.value * powers[16 - (limit - i)]
+        count = count + 1
+        i = limit
+    }
+    power = power - i64(places)
+    result = decimal.blockBits(n, power, tail, count)
+    if result == ~0 { return full(data, start, stop) }
+    return result
 }
 
 fn main() {
     data = heap(sizeOfFile(arg(1)))
     if loadPart(arg(1), mut data, 0) != data.len { fail("short input") }
-    // Validate the file once. All tokens use offsets in the same string.
-    input = scan.asText(data)?
+    powers = array(20)
+    powers[0] = 1
+    for i in 1..20 { powers[i] = powers[i - 1] * 10 }
+    tail = array(5)
     audit = arg(2) == "--bits"
     count = 0
     checksum = 0
@@ -33,7 +94,14 @@ fn main() {
         stop = end
         if stop > start && data[stop - 1] == 13 { stop = stop - 1 }
         if stop > start {
-            value = number(input, start, stop)
+            sign = 0
+            if data[start] == '-' {
+                sign = 1 << 63
+                start = start + 1
+            }
+            bits = magnitude(data, start, stop, powers, mut tail)
+            if bits >= 0x7ff0000000000000 { fail("invalid decimal") }
+            value = bits | sign
             if audit { print(value) }
             count = count + 1
             checksum = checksum ^ value
