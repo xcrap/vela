@@ -1,0 +1,163 @@
+"""Small allocations, decimal widths and bounded forward copies."""
+import random
+import unittest
+from unittest.mock import patch
+
+import arena_test
+
+
+class RuntimeFast(unittest.TestCase):
+    probe = arena_test.Arena.probe
+
+    def test_small_allocations_skip_full_spill(self):
+        # Warm the limit, then trap if any of the three calls enters
+        # the full register save. The total stays below capacity / 8.
+        runtime = arena_test.kernel(4096)
+        self.assertIn(".Asave:\n", runtime)
+        guarded = runtime.replace(".Asave:\n", ".Asave:\n    cbnz x28, vc_trap\n")
+        with patch.object(arena_test, "kernel", return_value=guarded):
+            self.probe("""
+    mov x28, #0
+    mov x0, #8
+    bl vc_bytes
+    mov x0, #8
+    bl vc_bytes
+    mov x28, #1
+    mov x0, #8
+    bl vc_array
+    mov x0, #-1
+    bl vc_number
+    bl vc_success
+""")
+
+    def test_decimal_widths(self):
+        # Both sides of every bit-count and decimal-width transition.
+        values = {0, 2**64 - 1}
+        for base, count in ((2, 64), (10, 20)):
+            for i in range(count):
+                values.update(base**i + delta for delta in (-1, 0, 1))
+        rng = random.Random(187)
+        numbers = sorted(values) + [rng.getrandbits(64) for _ in range(512)]
+        table = "".join(f".quad {n}\n" for n in numbers)
+        output = self.probe(f"""
+    .section .rodata
+    .p2align 3
+.numbers:
+    {table}
+    .text
+    adrp x19, .numbers
+    add x19, x19, :lo12:.numbers
+    mov x20, #{len(numbers)}
+.next_number:
+    ldr x0, [x19], #8
+    bl vc_number
+    ldur x9, [x0, #-8]
+    ldrb w9, [x0, x9]
+    cbnz w9, vc_trap
+    bl vc_print
+    subs x20, x20, #1
+    b.ne .next_number
+""")
+        self.assertEqual(output, b"".join(f"{n}\n".encode() for n in numbers))
+
+    def test_scratch_roots_and_reused_tail(self):
+        # The four allocator scratch registers are the only roots.
+        # Cycle between bytes and words and dirty the entire last chunk.
+        registers = (1, 2, 9, 10)
+        keep = "".join(f"""
+    mov x0, #8
+    bl vc_bytes
+    mov x{reg}, x0
+    mov x3, #{reg}
+    str x3, [x0]
+""" for reg in registers)
+        check = "".join(f"""
+    ldr x3, [x{reg}]
+    cmp x3, #{reg}
+    b.ne vc_trap
+""" for reg in registers)
+        self.probe(f"""
+    {keep}
+    {arena_test.clear(*registers)}
+    mov x19, #500
+.next_block:
+    mov x0, #16
+    bl vc_bytes
+    ldp x3, x4, [x0]
+    cbnz x3, vc_trap
+    cbnz x4, vc_trap
+    ldp x3, x4, [x0, #16]
+    cbnz x3, vc_trap
+    cbnz x4, vc_trap
+    stp x19, x19, [x0]
+    stp x19, x19, [x0, #16]
+    mov x0, #16
+    bl .Kwords_allocate
+    ldp x3, x4, [x0]
+    cbnz x3, vc_trap
+    cbnz x4, vc_trap
+    stp x19, x19, [x0]
+    subs x19, x19, #1
+    b.ne .next_block
+    {check}
+""")
+
+    def test_hard_limit_after_collection(self):
+        # After the first collection 4064 bytes are live. The growth
+        # allowance is 128 bytes, but only one 32-byte block fits.
+        self.probe("""
+    mov x0, #4032
+    bl vc_bytes
+    mov x19, x0
+    mov x0, #0
+    bl vc_array
+    mov x20, x0
+    mov x0, #1
+    bl vc_bytes
+""", status=70)
+
+    def test_forward_overlap(self):
+        # Unaligned destination one byte before the source. Check both
+        # sentinels and every possible remainder after word copies.
+        self.probe("""
+    mov x0, #36
+    bl vc_bytes
+    mov x19, x0
+    mov x20, #0
+.next_length:
+    mov x3, #0
+.fill:
+    strb w3, [x19, x3]
+    add x3, x3, #1
+    cmp x3, #36
+    b.lo .fill
+    add x0, x19, #1
+    add x1, x19, #2
+    mov x2, x20
+    bl .Kcopy
+    sub x3, x0, x19
+    sub x3, x3, #1
+    cmp x3, x20
+    b.ne vc_trap
+    mov x3, #0
+.verify:
+    ldrb w4, [x19, x3]
+    mov x5, x3
+    cbz x3, .unchanged
+    cmp x3, x20
+    b.hi .unchanged
+    add x5, x5, #1
+.unchanged:
+    cmp x4, x5
+    b.ne vc_trap
+    add x3, x3, #1
+    cmp x3, #36
+    b.lo .verify
+    add x20, x20, #1
+    cmp x20, #34
+    b.lo .next_length
+""")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

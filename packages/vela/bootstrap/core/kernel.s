@@ -51,15 +51,31 @@ vc_array:
     stur x9, [x0, #-8]
     ret
 
-// Copy x2 bytes, advancing the destination in x0.
+// Copy x2 bytes forward, advancing both addresses. Unaligned loads are
+// valid, but literals and views can end exactly at the last requested byte.
 .Kcopy:
-    cbz x2, .Kcopied
-.Kcopy_byte:
+    cmp x2, #8
+    b.lo .Kcopy_tail
+.Kcopy_word:
+    ldr x9, [x1], #8
+    str x9, [x0], #8
+    sub x2, x2, #8
+    cmp x2, #8
+    b.hs .Kcopy_word
+.Kcopy_tail:
+    tbz x2, #2, .Kcopy_two
+    ldr w9, [x1], #4
+    str w9, [x0], #4
+.Kcopy_two:
+    tbz x2, #1, .Kcopy_one
+    ldrh w9, [x1], #2
+    strh w9, [x0], #2
+.Kcopy_one:
+    tbz x2, #0, .Kcopied
     ldrb w9, [x1], #1
     strb w9, [x0], #1
-    subs x2, x2, #1
-    b.ne .Kcopy_byte
 .Kcopied:
+    mov x2, #0
     ret
 
 // Return an immutable copy of the range at x1 with byte length x2.
@@ -141,24 +157,69 @@ vc_equal:
     mov x0, #0
     ret
 
+.section .rodata
+.p2align 3
+.Kpowers:
+    .quad 0, 10, 100, 1000, 10000, 100000, 1000000, 10000000
+    .quad 100000000, 1000000000, 10000000000, 100000000000
+    .quad 1000000000000, 10000000000000, 100000000000000
+    .quad 1000000000000000, 10000000000000000, 100000000000000000
+    .quad 1000000000000000000, 10000000000000000000
+.Kpairs:
+    .ascii "0001020304050607080910111213141516171819"
+    .ascii "2021222324252627282930313233343536373839"
+    .ascii "4041424344454647484950515253545556575859"
+    .ascii "6061626364656667686970717273747576777879"
+    .ascii "8081828384858687888990919293949596979899"
+
+.text
 vc_number:
-    sub sp, sp, #32
-    str x30, [sp]
-    add x1, sp, #32
-    mov x2, #0
-    mov x9, #10
+    // For bit counts 0..64, floor(bits * 1233 / 4096) equals
+    // floor(bits * log10(2)). One comparison gives the exact width.
+    // Threshold zero at index zero gives even zero a single digit.
+    stp x12, x30, [sp, #-16]!
+    mov x1, x0
+    clz x9, x0
+    mov x2, #64
+    sub x9, x2, x9
+    mov x2, #1233
+    mul x9, x9, x2
+    lsr x9, x9, #12
+    adrp x2, .Kpowers
+    add x2, x2, :lo12:.Kpowers
+    ldr x2, [x2, x9, lsl #3]
+    cmp x0, x2
+    cset x2, hs
+    add x2, x9, x2
+    mov x0, x2
+    bl .Kallocate
+    // Both allocators preserve x1 (value) and x2 (digit count).
+    // Write directly into the final string, two digits per division.
+    add x2, x0, x2
+    adrp x12, .Kpairs
+    add x12, x12, :lo12:.Kpairs
+    mov x9, #100
+    cmp x1, x9
+    b.lo .Knumber_leading
 .Kdigit:
-    udiv x10, x0, x9
-    msub x11, x10, x9, x0
-    add w11, w11, #48
-    sub x1, x1, #1
-    strb w11, [x1]
-    add x2, x2, #1
-    mov x0, x10
-    cbnz x0, .Kdigit
-    bl .Kstring
-    ldr x30, [sp]
-    add sp, sp, #32
+    udiv x10, x1, x9
+    msub x11, x10, x9, x1
+    ldrh w11, [x12, x11, lsl #1]
+    strh w11, [x2, #-2]!
+    mov x1, x10
+    cmp x1, x9
+    b.hs .Kdigit
+.Knumber_leading:
+    cmp x1, #10
+    b.lo .Ksingle
+    ldrh w11, [x12, x1, lsl #1]
+    strh w11, [x0]
+    b .Kformatted
+.Ksingle:
+    add w11, w1, #48
+    strb w11, [x0]
+.Kformatted:
+    ldp x12, x30, [sp], #16
     ret
 
 vc_print:

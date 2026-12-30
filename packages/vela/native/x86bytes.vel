@@ -1,0 +1,165 @@
+// Public: index emit
+// Search sixteen candidate starts at a time with baseline x86-64 SSE2.
+// For lengths 1..32, select the earliest lane matching both endpoints,
+// then verify the entire needle. A failed candidate advances one byte,
+// preserving overlapping matches. Larger needles use the linear KMP path.
+// Tagged views use the original Vela routines with their logical lengths.
+import x86
+
+fn index(symbols: dict, mut scans: u64[]) {
+    for k in 0..2 {
+        label = "user_9600_scan_find"
+        if k == 1 { label = "user_9600_scan_equal" }
+        at = symbols[label]
+        if at >= 320 && at / 4 < scans.len - 1 && (at & 3) == 0 {
+            scans[at / 4] = 100 + k
+        }
+    }
+}
+
+fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
+    if kind == 100 { return search(mut out, at) }
+    return equal(mut out, at)
+}
+
+fn search(mut out: u8[], at: u64) -> u64 {
+    pos = x86.op(mut out, at, 0x4885db0f88) // test rbx,rbx / js fallback
+    tagged = pos
+    pos = pos + 4
+    pos = x86.op(mut out, pos, 0x488b4ff8)                   // mov rcx, [rdi-8]
+    pos = x86.op(mut out, pos, 0x4883f920)                   // cmp rcx, 32
+    toFallback1 = x86.op(mut out, pos, 0x0f87)               // ja fallback
+    pos = toFallback1 + 4
+    pos = x86.op(mut out, pos, 0x4885c9)                     // test rcx,rcx
+    toFallback2 = x86.op(mut out, pos, 0x0f84)               // jz fallback
+    pos = toFallback2 + 4
+    pos = x86.op(mut out, pos, 0x4c8b43f8)                   // mov r8,[rbx-8]
+    pos = x86.op(mut out, pos, 0x4929c8)                     // sub r8,rcx
+    toMiss3 = x86.op(mut out, pos, 0x0f82)                   // jb miss
+    pos = toMiss3 + 4
+    pos = x86.op(mut out, pos, 0x49ffc0)                     // inc r8
+    pos = x86.op(mut out, pos, 0x4c39c6)                     // cmp rsi,r8
+    toMiss4 = x86.op(mut out, pos, 0x0f83)                   // jae miss
+    pos = toMiss4 + 4
+    pos = x86.op(mut out, pos, 0x4c8d5c0bff)                 // lea r11,[rbx+rcx-1]
+    pos = x86.op(mut out, pos, 0x0fb607)                     // movzx eax,byte ptr [rdi]
+    pos = x86.op(mut out, pos, 0x69c001010101)               // imul eax,eax,0x01010101
+    pos = x86.op(mut out, pos, 0x660f6ec0)                   // movd xmm0,eax
+    pos = x86.op(mut out, pos, 0x660f70c000)                 // pshufd xmm0,xmm0,0
+    pos = x86.op(mut out, pos, 0x0fb6440fff)                 // movzx eax,byte ptr [rdi+rcx-1]
+    pos = x86.op(mut out, pos, 0x69c001010101)               // imul eax,eax,0x01010101
+    pos = x86.op(mut out, pos, 0x660f6ec8)                   // movd xmm1,eax
+    pos = x86.op(mut out, pos, 0x660f70c900)                 // pshufd xmm1,xmm1,0
+    candidates = pos
+    pos = x86.op(mut out, pos, 0x4c89c0)                     // mov rax,r8
+    pos = x86.op(mut out, pos, 0x4829f0)                     // sub rax,rsi
+    pos = x86.op(mut out, pos, 0x4883f810)                   // cmp rax,16
+    toTail5 = x86.op(mut out, pos, 0x72)                     // jb tail
+    pos = toTail5 + 1
+    pos = x86.op(mut out, pos, 0xf30f6f1433)                 // movdqu xmm2,[rbx+rsi]
+    pos = x86.op(mut out, pos, 0xf3410f6f1c33)               // movdqu xmm3,[r11+rsi]
+    pos = x86.op(mut out, pos, 0x660f74d0)                   // pcmpeqb xmm2,xmm0
+    pos = x86.op(mut out, pos, 0x660f74d9)                   // pcmpeqb xmm3,xmm1
+    pos = x86.op(mut out, pos, 0x660fdbd3)                   // pand xmm2,xmm3
+    pos = x86.op(mut out, pos, 0x660fd7d2)                   // pmovmskb edx,xmm2
+    pos = x86.op(mut out, pos, 0x85d2)                       // test edx,edx
+    toFirst6 = x86.op(mut out, pos, 0x75)                    // jnz first
+    pos = toFirst6 + 1
+    pos = x86.op(mut out, pos, 0x4883c610)                   // add rsi,16
+    toCandidates7 = x86.op(mut out, pos, 0xeb)               // jmp block
+    pos = toCandidates7 + 1
+    first = pos
+    pos = x86.op(mut out, pos, 0x0fbcd2)                     // bsf edx,edx
+    pos = x86.op(mut out, pos, 0x4801d6)                     // add rsi,rdx
+    verify = pos
+    pos = x86.op(mut out, pos, 0x4c8d1433)                   // lea r10,[rbx+rsi]
+    pos = x86.op(mut out, pos, 0x31d2)                       // xor edx,edx
+    byteLoop = pos
+    pos = x86.op(mut out, pos, 0x410fb60412)                 // movzx eax, byte ptr [r10+rdx]
+    pos = x86.op(mut out, pos, 0x3a0417)                     // cmp al, byte ptr [rdi+rdx]
+    toAdvance8 = x86.op(mut out, pos, 0x75)                  // jne advance
+    pos = toAdvance8 + 1
+    pos = x86.op(mut out, pos, 0x48ffc2)                     // inc rdx
+    pos = x86.op(mut out, pos, 0x4839ca)                     // cmp rdx,rcx
+    toByteloop9 = x86.op(mut out, pos, 0x72)                 // jb loop
+    pos = toByteloop9 + 1
+    pos = x86.op(mut out, pos, 0x4889f3)                     // mov rbx,rsi
+    pos = x86.op(mut out, pos, 0x41ffa7f0000000)             // jmp [r15+240]
+    advance = pos
+    pos = x86.op(mut out, pos, 0x48ffc6)                     // inc rsi
+    toCandidates10 = x86.op(mut out, pos, 0xeb)              // jmp block
+    pos = toCandidates10 + 1
+    tail = pos
+    pos = x86.op(mut out, pos, 0x4885c0)                     // test rax,rax
+    toVerify11 = x86.op(mut out, pos, 0x75)                  // jnz verify
+    pos = toVerify11 + 1
+    miss = pos
+    pos = x86.op(mut out, pos, 0x488b5bf8)                   // mov rbx,[rbx-8]
+    pos = x86.op(mut out, pos, 0x41ffa7f0000000)             // jmp [r15+240]
+    x86.put(mut out, tagged, 4, pos - tagged - 4)
+    x86.put(mut out, toFallback1, 4, pos - toFallback1 - 4)
+    x86.put(mut out, toFallback2, 4, pos - toFallback2 - 4)
+    x86.put(mut out, toMiss3, 4, miss - toMiss3 - 4)
+    x86.put(mut out, toMiss4, 4, miss - toMiss4 - 4)
+    x86.put(mut out, toTail5, 1, tail - toTail5 - 1)
+    x86.put(mut out, toFirst6, 1, first - toFirst6 - 1)
+    x86.put(mut out, toCandidates7, 1, candidates - toCandidates7 - 1)
+    x86.put(mut out, toAdvance8, 1, advance - toAdvance8 - 1)
+    x86.put(mut out, toByteloop9, 1, byteLoop - toByteloop9 - 1)
+    x86.put(mut out, toCandidates10, 1, candidates - toCandidates10 - 1)
+    x86.put(mut out, toVerify11, 1, verify - toVerify11 - 1)
+    return pos
+}
+
+fn equal(mut out: u8[], at: u64) -> u64 {
+    pos = x86.op(mut out, at, 0x4889d84809f00f88) // (rbx | rsi) has tag bit
+    tagged = pos
+    pos = pos + 4
+    pos = x86.op(mut out, pos, 0x488b4bf8)                   // mov rcx,[rbx-8]
+    pos = x86.op(mut out, pos, 0x483b4ef8)                   // cmp rcx,[rsi-8]
+    toDifferent1 = x86.op(mut out, pos, 0x75)                // jne different
+    pos = toDifferent1 + 1
+    pos = x86.op(mut out, pos, 0x31d2)                       // xor edx,edx
+    again = pos
+    pos = x86.op(mut out, pos, 0x4883f910)                   // cmp rcx,16
+    toRest2 = x86.op(mut out, pos, 0x72)                     // jb rest
+    pos = toRest2 + 1
+    pos = x86.op(mut out, pos, 0xf30f6f0413)                 // movdqu xmm0,[rbx+rdx]
+    pos = x86.op(mut out, pos, 0xf30f6f0c16)                 // movdqu xmm1,[rsi+rdx]
+    pos = x86.op(mut out, pos, 0x660f74c1)                   // pcmpeqb xmm0,xmm1
+    pos = x86.op(mut out, pos, 0x660fd7c0)                   // pmovmskb eax,xmm0
+    pos = x86.op(mut out, pos, 0x3dffff0000)                 // cmp eax,65535
+    toDifferent3 = x86.op(mut out, pos, 0x75)                // jne different
+    pos = toDifferent3 + 1
+    pos = x86.op(mut out, pos, 0x4883c210)                   // add rdx,16
+    pos = x86.op(mut out, pos, 0x4883e910)                   // sub rcx,16
+    toAgain4 = x86.op(mut out, pos, 0xeb)                    // jmp again
+    pos = toAgain4 + 1
+    rest = pos
+    pos = x86.op(mut out, pos, 0x4885c9)                     // test rcx,rcx
+    toSame5 = x86.op(mut out, pos, 0x74)                     // je same
+    pos = toSame5 + 1
+    pos = x86.op(mut out, pos, 0x0fb60413)                   // movzx eax,byte ptr [rbx+rdx]
+    pos = x86.op(mut out, pos, 0x3a0416)                     // cmp al,[rsi+rdx]
+    toDifferent6 = x86.op(mut out, pos, 0x75)                // jne different
+    pos = toDifferent6 + 1
+    pos = x86.op(mut out, pos, 0x48ffc2)                     // inc rdx
+    pos = x86.op(mut out, pos, 0x48ffc9)                     // dec rcx
+    toRest7 = x86.op(mut out, pos, 0xeb)                     // jmp rest
+    pos = toRest7 + 1
+    same = pos
+    pos = x86.op(mut out, pos, 0xbb01000000)                 // mov ebx,1
+    pos = x86.op(mut out, pos, 0x41ffa7f0000000)             // jmp [r15+240]
+    different = pos
+    pos = x86.op(mut out, pos, 0x31db)                       // xor ebx,ebx
+    pos = x86.op(mut out, pos, 0x41ffa7f0000000)             // jmp [r15+240]
+    x86.put(mut out, tagged, 4, pos - tagged - 4)
+    x86.put(mut out, toDifferent1, 1, different - toDifferent1 - 1)
+    x86.put(mut out, toRest2, 1, rest - toRest2 - 1)
+    x86.put(mut out, toDifferent3, 1, different - toDifferent3 - 1)
+    x86.put(mut out, toAgain4, 1, again - toAgain4 - 1)
+    x86.put(mut out, toSame5, 1, same - toSame5 - 1)
+    x86.put(mut out, toDifferent6, 1, different - toDifferent6 - 1)
+    x86.put(mut out, toRest7, 1, rest - toRest7 - 1)
+    return pos
+}

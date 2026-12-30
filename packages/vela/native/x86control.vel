@@ -98,13 +98,14 @@ fn entry(mut out: u8[], at: u64, bank: u64, start: u64) -> u64 {
     // frames use an independent stack so they never alias language data.
     pos = x86.op(mut out, at, 0x4c8d3d)
     pos = rel(mut out, pos, bank)
-    pos = x86.store(mut out, pos, 4, 31)
+    pos = x86.access(mut out, pos, 4, 31, 0x89)
     pos = x86.op(mut out, pos, 0x498da700000100)
     pos = x86.op(mut out, pos, 0x488d05)
     pos = rel(mut out, pos, 0)
     pos = x86.store(mut out, pos, 0, 65)
     pos = x86.op(mut out, pos, 0xb802020000)
     pos = x86.store(mut out, pos, 0, 64)
+    pos = x86.sync(mut out, pos, false)
     pos = x86.op(mut out, pos, 0xe9)
     return rel(mut out, pos, start)
 }

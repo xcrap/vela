@@ -44,15 +44,18 @@ def run_x86(path, code, bank=None, scratch=b""):
 
 PROBE = """
 import encode
+import x86
 IMPORTS
 
 fn main() {
     src = readFile(arg(1))?
     count = 0
     for c in src { if c == 10 { count = count + 1 } }
-    data = heap(264 * count)
+    data = heap(264 * (count + 2))
+    filled = x86.sync(mut data, 8, false)
+    x86.put(mut data, 4, 4, filled - 8)
     start = 0
-    at = 0
+    at = 264
     for i in 0..src.len {
         if src[i] == 10 {
             line = slice(src, start, i)?
@@ -69,6 +72,8 @@ fn main() {
             start = i + 1
         }
     }
+    spilled = x86.sync(mut data, at + 8, true)
+    x86.put(mut data, at + 4, 4, spilled - at - 8)
     writeBlob(arg(2), freeze(data))?
 }
 """
@@ -90,13 +95,14 @@ class Translator:
         kernel.write_bytes(b"".join((core / (f + ".s")).read_bytes() for f in
                                     ("program", "kernel", "collections", "io", "values", "checks")))
         asm = self.dir / "probe.s"
-        asm.write_bytes(self.run(ROOT / ".build/vela-core", main, *sources))
+        native = ROOT / ".build/x86_64"
+        asm.write_bytes(self.run(native / "vela-core", main, *sources))
         self.probe = self.dir / "probe"
-        self.run(ROOT / ".build/vela-core-link", asm, "-o", self.probe, "--kernel", kernel)
+        self.run(native / "vela-core-link", asm, "-o", self.probe, "--kernel", kernel)
         self.probe.chmod(0o700)
 
     def run(self, *args):
-        run = subprocess.run(["qemu-aarch64", "-L", "/", *args], capture_output=True, timeout=30)
+        run = subprocess.run(args, capture_output=True, timeout=30)
         if run.returncode:
             raise AssertionError(run.stderr.decode())
         return run.stdout
@@ -112,7 +118,8 @@ class Translator:
         arm, x86 = bytearray(), bytearray()
         for at in range(0, len(raw), 264):
             size = struct.unpack_from("<I", raw, at + 4)[0]
-            arm.extend(raw[at:at+4])
+            if 0 < at < len(raw) - 264:
+                arm.extend(raw[at:at+4])
             x86.extend(raw[at+8:at+8+size])
         return bytes(arm), bytes(x86)
 

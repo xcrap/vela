@@ -56,6 +56,8 @@
     jmp *%rax
 
 .Lleave:
+    call vx_spill
+.Lleave_bank:
     mov (%r15), %rax
     movb $0, .Lbusy(%rip)
     add $8, %rsp
@@ -99,8 +101,10 @@
     mov %rdx, 16(%r15)
     lea 1f(%rip), %rax
     mov %rax, 240(%r15)
+    call vx_fill
     jmp vx_copy
 1:
+    call vx_spill
     ret
 
 .Linvalid:

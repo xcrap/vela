@@ -109,7 +109,7 @@ fn signals(mut out: u8[], at: u64, submit: u64, result: u64) -> u64 {
     p = x86.op(mut out, at, 0x4885d2) // test rdx, rdx
     restore = x86.op(mut out, p, 0x0f84)
     bind(mut out, restore, submit)
-    p = x86.load(mut out, restore + 4, 11, 9)
+    p = x86.access(mut out, restore + 4, 11, 9, 0x8b)
     p = x86.store(mut out, p, 11, 66)
     // Construct a private action. SA_RESTORER is required by x86-64.
     // Preserve the mask and flags, including the absence of SA_RESTART.
@@ -125,7 +125,7 @@ fn signals(mut out: u8[], at: u64, submit: u64, result: u64) -> u64 {
     p = jump(mut out, p, result)
     // R15 is permanent. No guest registers, stack or flags are changed.
     bind(mut out, handler, p)
-    p = x86.load(mut out, p, 0, 66)
+    p = x86.access(mut out, p, 0, 66, 0x8b)
     p = x86.op(mut out, p, 0xc70001000000c3) // mov dword [rax], 1 / ret
     bind(mut out, trampoline, p)
     p = x86.op(mut out, p, 0xb80f0000000f05) // rt_sigreturn
@@ -136,19 +136,20 @@ fn signals(mut out: u8[], at: u64, submit: u64, result: u64) -> u64 {
 // instructions. Linux preserves argument registers in the source ABI.
 // Only x0 changes in the register bank, including negative errno values.
 fn emit(mut out: u8[], at: u64) -> u64 {
-    p = x86.load(mut out, at, 0, 8)
+    p = x86.sync(mut out, at, true)
+    p = x86.access(mut out, p, 0, 8, 0x8b)
     p = x86.op(mut out, p, 0x483d16010000) // cmp rax, 278
     beyond = x86.op(mut out, p, 0x0f87)
     table = x86.op(mut out, beyond + 4, 0x4c8d1d) // lea r11, [rip + numbers]
     p = x86.op(mut out, table + 4, 0x410fb70443) // movzx eax, word [r11 + rax*2]
     p = x86.op(mut out, p, 0x3dffff0000)
     missing = x86.op(mut out, p, 0x0f84)
-    p = x86.load(mut out, missing + 4, 7, 0) // rdi
-    p = x86.load(mut out, p, 6, 1)           // rsi
-    p = x86.load(mut out, p, 2, 2)           // rdx
-    p = x86.load(mut out, p, 10, 3)          // r10
-    p = x86.load(mut out, p, 8, 4)           // r8
-    p = x86.load(mut out, p, 9, 5)           // r9
+    p = x86.access(mut out, missing + 4, 7, 0, 0x8b) // rdi
+    p = x86.access(mut out, p, 6, 1, 0x8b)           // rsi
+    p = x86.access(mut out, p, 2, 2, 0x8b)           // rdx
+    p = x86.access(mut out, p, 10, 3, 0x8b)          // r10
+    p = x86.access(mut out, p, 8, 4, 0x8b)           // r8
+    p = x86.access(mut out, p, 9, 5, 0x8b)           // r9
     p = x86.op(mut out, p, 0x3d01010000)     // openat
     open = x86.op(mut out, p, 0x0f84)
     p = x86.op(mut out, open + 4, 0x83f805)   // fstat
@@ -163,7 +164,8 @@ fn emit(mut out: u8[], at: u64) -> u64 {
     submit = x86.op(mut out, ordinary + 4, 0x4d87c2) // xchg r10, r8
     bind(mut out, ordinary, submit)
     result = x86.op(mut out, submit, 0x0f05)
-    p = x86.store(mut out, result, 0, 0)
+    p = x86.access(mut out, result, 0, 0, 0x89)
+    p = x86.sync(mut out, p, false)
     p = x86.op(mut out, p, 0xc3)
     bind(mut out, beyond, p)
     bind(mut out, missing, p)

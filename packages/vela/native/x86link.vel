@@ -9,16 +9,53 @@ import x86integer
 import x86memory
 import x86float
 import x86linux
+import x86scan
+
+fn instruction(src: u8[], i: u64) -> u64 {
+    p = i * 4
+    return src[p] | (src[p+1] << 8) | (src[p+2] << 16) | (src[p+3] << 24)
+}
+
+// Lower a common compare and its immediate consumer together. CMP saves
+// NZCV for later consumers, and the save itself leaves host flags intact.
+// Keep the independent entry at i+1 for any branch to the consumer alone.
+fn comparison(src: u8[], i: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
+    if i + 2 >= offsets.len - 1 { return at }
+    next = instruction(src, i + 1)
+    set = (next & 0xffff0fff) == 0x9a9f07e0
+    branch = (next & 0xff000010) == 0x54000000
+    if !set && !branch { return at }
+    cond = next & 15
+    if set { cond = ((next >> 12) & 15) ^ 1 }
+    if cond >= 14 { return at }
+    // Restore the x86 borrow convention after CMC, then use x86's
+    // equality, unsigned, sign, overflow or signed predicate directly.
+    pos = x86.op(mut out, at, 0xf5)
+    cc = (0xefcd6710982354 >> (4 * cond)) & 15
+    if set {
+        pos = x86.op(mut out, pos, 0x0f90c3 | (cc << 8)) // setcc bl
+        pos = x86.op(mut out, pos, 0x0fb6db)             // movzx ebx,bl
+    } else {
+        dest = i + 1 + x86control.signedBits(next >> 5, 19)
+        pos = x86.op(mut out, pos, 0x0f80 | cc)
+        pos = x86control.rel(mut out, pos, x86control.target(dest, offsets))
+    }
+    pos = x86.op(mut out, pos, 0xe9)
+    return x86control.rel(mut out, pos, offsets[i + 2])
+}
 
 fn lower(src: u8[], i: u64, offsets: u64[], data: u64, mut out: u8[], at: u64) -> u64 {
-    p = i * 4
-    word = src[p] | (src[p+1] << 8) | (src[p+2] << 16) | (src[p+3] << 24)
+    word = instruction(src, i)
     end = x86control.emit(word, i, offsets, data, mut out, at)
     if end == 0 { end = x86memory.emit(word, mut out, at) }
     if end == 0 { end = x86integer.emit(word, mut out, at) }
     if end == 0 { end = x86float.emit(word, mut out, at) }
     if end <= at || end - at > 256 {
-        fail("unsupported native instruction " + text(word) + " at " + text(p))
+        fail("unsupported native instruction " + text(word) + " at " + text(i * 4))
+    }
+    // 64-bit CMP with immediate or an unshifted register.
+    if (word & 0xff80001f) == 0xf100001f || (word & 0xffe0fc1f) == 0xeb00001f {
+        return comparison(src, i, offsets, mut out, end)
     }
     return end
 }
@@ -47,11 +84,19 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
     // displacements, so forward references cannot change these lengths.
     scratch = heap(8192)
     offsets = array(sizes[0] / 4 + 1)
-    pos = x86linux.emit(mut scratch, 320)
-    first = pos
+    scans = array(offsets.len)
+    x86scan.index(symbols, mut scans)
+    // Export matching transition helpers for C adapters. Keep their code
+    // in the image so the bridge never duplicates a register assignment.
+    spill = x86linux.emit(mut scratch, 320)
+    fill = x86.sync(mut scratch, spill, true) + 1
+    first = x86.sync(mut scratch, fill, false) + 1
+    pos = first
     for i in 80..offsets.len - 1 {
         offsets[i] = pos
-        pos = pos + lower(src, i, offsets, 0, mut scratch, 0)
+        prefix = 0
+        if scans[i] != 0 { prefix = x86scan.emit(scans[i], offsets, mut scratch, 0) }
+        pos = pos + lower(src, i, offsets, 0, mut scratch, prefix)
         if pos > 268435456 { fail("native code too large") }
     }
     offsets[offsets.len - 1] = pos
@@ -65,13 +110,23 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
     lengths[2] = bank + 65536
     names = dict()
     nativeSymbols(symbols, offsets, bases[1], pos, mut names)
+    if hasKey(names, ".Kx86spill") || hasKey(names, ".Kx86fill") { fail("reserved native symbol") }
+    names[".Kx86spill"] = spill
+    names[".Kx86fill"] = fill
     areas = array(3)
     out = elf.allocate(names, lengths, mut areas)
     out[18] = 62
     if areas[1] + bases[2] != areas[2] { fail("inconsistent native data layout") }
-    if x86linux.emit(mut out, 320) != first { fail("unstable syscall layout") }
+    if x86linux.emit(mut out, 320) != spill { fail("unstable syscall layout") }
+    if x86.sync(mut out, spill, true) + 1 != fill || x86.sync(mut out, fill, false) + 1 != first {
+        fail("unstable register layout")
+    }
+    out[fill - 1] = 0xc3
+    out[first - 1] = 0xc3
     for i in 80..offsets.len - 1 {
-        end = lower(src, i, offsets, areas[1], mut out, offsets[i])
+        at = offsets[i]
+        if scans[i] != 0 { at = x86scan.emit(scans[i], offsets, mut out, at) }
+        end = lower(src, i, offsets, areas[1], mut out, at)
         if end != offsets[i + 1] { fail("unstable native instruction size") }
         x86.put(mut out, areas[1] + 4*i, 4, offsets[i])
     }

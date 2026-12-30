@@ -88,16 +88,24 @@ def exports(names, main, functions):
     # borrowed host data across a return. Each process owns one runtime.
     yield f'.set vx_args, .Limage + {names[".Kargs"]}'
     yield f'.set vx_copy, .Limage + {names[".Kstring"]}'
+    yield '.text'
+    for action in ('spill', 'fill'):
+        # Older images already keep all words in the bank.
+        offset = names.get('.Kx86' + action)
+        if offset is None:
+            yield f'vx_{action}:\nret'
+        else:
+            yield f'.set vx_{action}, .Limage + {offset}'
     yield Path(__file__).with_suffix('.s').read_text()
     if main:
         yield '.globl main\n.type main,@function\nmain:'
         yield 'lea 1f(%rip), %rax\njmp .Lenter\n1:'
-        yield 'call .Larguments'
+        yield 'call .Larguments\ncall vx_fill'
         yield 'lea .Lcleanup(%rip), %rax\nmov %rax, 240(%r15)'
         yield f'jmp .Limage + {names["vc_main"]}'
         yield '.Lcleanup:\nlea .Ldone(%rip), %rax\nmov %rax, 240(%r15)'
         yield f'jmp .Limage + {names["vc_socket_cleanup"]}'
-        yield '.Ldone:\nmovq $0, (%r15)\njmp .Lleave'
+        yield '.Ldone:\ncall vx_spill\nmovq $0, (%r15)\njmp .Lleave_bank'
     for signature in functions:
         match = re.fullmatch(r'([A-Za-z_][A-Za-z_0-9]*):(u{0,6}|w)', signature)
         if not match:
@@ -111,6 +119,7 @@ def exports(names, main, functions):
             yield 'cmp %rsi, -8(%rdi)\njne .Linvalid'
         for i, register in enumerate(REGS[:len(args)]):
             yield f'mov %{register}, {8*i}(%r15)'
+        yield 'call vx_fill'
         yield f'jmp .Limage + {names["user_9600_" + name]}'
 
 
@@ -129,7 +138,7 @@ def imports(names):
             result, args, symbol = native.groups()
         else:
             raise ValueError("unsupported native signature " + name)
-        yield f'.Limport{pos}:'
+        yield f'.Limport{pos}:\ncall vx_spill'
         words = []
         for i, typ in enumerate(args):
             words.append((i, False))
@@ -149,9 +158,9 @@ def imports(names):
         if extra:
             yield f'add ${extra}, %rsp'
         if result == 'v':
-            yield 'jmp *240(%r15)'
+            yield 'call vx_fill\njmp *240(%r15)'
         elif result == 'u':
-            yield 'mov %rax, (%r15)\njmp *240(%r15)'
+            yield 'mov %rax, (%r15)\ncall vx_fill\njmp *240(%r15)'
         else:
             yield from owned(result, pos)
 
@@ -182,7 +191,7 @@ def owned(result, pos):
     else:
         for index in ([0, 8] if result == 'r' else [8] if result == 'c' else [0]):
             yield f'mov {index}(%rsp), %rdi\ntest %rdi, %rdi\njz 1f\ncall vx_release@PLT\n1:'
-    yield 'mov 16(%rsp), %r11\nadd $32, %rsp\njmp *%r11'
+    yield 'call vx_fill\nmov 16(%rsp), %r11\nadd $32, %rsp\njmp *%r11'
 
 
 def build(source, obj, *, main=False, functions=()):

@@ -1,0 +1,106 @@
+// Public: index emit
+// Positive magnitudes through INT64_MAX fit in one checked multiply/add
+// per digit. The portable parser handles the wider unsigned range, signed
+// minimum, invalid input and overflow. Its arguments survive every bailout.
+import x86
+import x86control
+
+fn index(symbols: dict, mut scans: u64[]) {
+    alloc = symbols["vc_array"]
+    if alloc < 320 || alloc / 4 >= scans.len - 1 || (alloc & 3) != 0 { return }
+    for i in 0..2 {
+        label = "user_9600_scan_integer"
+        if i == 1 { label = "user_9600_scan_unsigned" }
+        at = symbols[label]
+        if at >= 320 && at / 4 < scans.len - 1 && (at & 3) == 0 {
+            scans[at / 4] = alloc | i
+        }
+    }
+}
+
+// Save both words and LR on the Vela stack across the ordinary allocation.
+// After the last digit no source pointer is needed. No allocation can take
+// place until then. This preserves the normal arena and collection rules.
+fn pair(alloc: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
+    pos = x86.op(mut out, at, 0x4983ee20)       // sub r14,32
+    pos = x86.op(mut out, pos, 0x498906)       // [sp] = rax
+    pos = x86.op(mut out, pos, 0x4d895608)     // [sp+8] = r10
+    pos = x86.load(mut out, pos, 1, 30)
+    pos = x86.op(mut out, pos, 0x49894e10)     // [sp+16] = lr
+    pos = x86.op(mut out, pos, 0xbb02000000)   // ebx = 2
+    pos = x86control.remember(mut out, pos, 5)
+    pos = x86.op(mut out, pos, 0xe9)
+    pos = x86control.rel(mut out, pos, offsets[alloc / 4])
+    pos = x86.op(mut out, pos, 0x498b06488903) // [rbx] = [sp]
+    pos = x86.op(mut out, pos, 0x498b460848894308)
+    pos = x86.op(mut out, pos, 0x498b4e10)
+    pos = x86.store(mut out, pos, 1, 30)
+    pos = x86.op(mut out, pos, 0x4983c620)
+    return x86.op(mut out, pos, 0xffe1)        // jmp rcx
+}
+
+// RBX = text/byte base, RSI = start, RDI = exclusive stop for scan.unsigned.
+// R10 advances only after a digit. R11 is the validated exclusive limit.
+fn emit(kind: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
+    unsigned = (kind & 1) != 0
+    bail = vector()
+    pos = x86.op(mut out, at, 0x4989f2)        // mov r10,rsi
+    if unsigned {
+        // A tagged byte view carries its own data and length descriptor.
+        pos = x86.op(mut out, pos, 0x4885db0f88)
+        push(mut bail, pos)
+        pos = pos + 4
+    }
+    pos = x86.op(mut out, pos, 0x4c8b5bf8)    // mov r11,[rbx-8]
+    if unsigned {
+        pos = x86.op(mut out, pos, 0x4c39df0f87) // stop > len
+        push(mut bail, pos)
+        pos = x86.op(mut out, pos + 4, 0x4989fb)
+    }
+    pos = x86.op(mut out, pos, 0x4d39da0f83)   // start >= limit
+    push(mut bail, pos)
+    pos = pos + 4
+    if !unsigned {
+        pos = x86.op(mut out, pos, 0x0fb60c33) // movzx ecx,[rbx+rsi]
+        pos = x86.op(mut out, pos, 0x80f92b74) // '+'
+        plus = pos
+        pos = x86.op(mut out, pos + 1, 0x80f92d75)
+        digit = pos
+        out[plus] = digit - plus
+        pos = x86.op(mut out, pos + 1, 0x49ffc2)
+        pos = x86.op(mut out, pos, 0x4d39da0f83)
+        push(mut bail, pos)
+        pos = pos + 4
+        out[digit] = pos - digit - 1
+    }
+    // Require one digit before accepting a delimiter.
+    pos = x86.op(mut out, pos, 0x420fb60413)   // movzx eax,[rbx+r10]
+    pos = x86.op(mut out, pos, 0x83e83083f8090f87)
+    push(mut bail, pos)
+    pos = pos + 4
+    next = pos
+    pos = x86.op(mut out, pos, 0x49ffc24d39da74)
+    done = pos
+    pos = x86.op(mut out, pos + 1, 0x420fb60c13)
+    pos = x86.op(mut out, pos, 0x83e93083f9090f87)
+    delimiter = pos
+    if unsigned { push(mut bail, delimiter) }
+    pos = x86.op(mut out, pos + 4, 0x486bc00a0f80) // imul rax,rax,10 / jo
+    push(mut bail, pos)
+    pos = x86.op(mut out, pos + 4, 0x4801c80f80)   // add rax,rcx / jo
+    push(mut bail, pos)
+    pos = x86.op(mut out, pos + 4, 0xeb)
+    out[pos] = (next - pos - 1) & 255
+    pos = pos + 1
+    out[done] = pos - done - 1
+    if unsigned {
+        pos = x86.op(mut out, pos, 0x41ba01000000) // ok = true
+    } else {
+        x86control.rel(mut out, delimiter, pos)
+        pos = x86.op(mut out, pos, 0x803c332d7503) // negative sign
+        pos = x86.op(mut out, pos, 0x48f7d8)       // neg rax
+    }
+    pos = pair(kind & ~3, offsets, mut out, pos)
+    for i in 0..bail.len { x86control.rel(mut out, bail[i], pos) }
+    return pos
+}

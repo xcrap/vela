@@ -31,6 +31,36 @@ class Native(unittest.TestCase):
     def code(self, *lines):
         return self.tool.compile(lines)[1]
 
+    def test_register_assignment(self):
+        # Exercise GPR, XMM and bank operands in both directions. Exclude
+        # only the explicit fill/spill wrappers from the code shape check.
+        seed = [0x8899aabbccdd0000 + i for i in range(65)]
+        lines = ["mov x0, x19", "mov x6, x0", "mov x12, x6",
+                 "movk w12, #0x1234, lsl #16", "mov x26, x12",
+                 "movk x26, #0xfedc, lsl #48", "mov x27, x26",
+                 "mov x1, x27", "mov x29, x1", "mov sp, x29"]
+        got = run_x86(self.path, self.code(*lines), seed)
+        seed[0] = seed[6] = seed[19]
+        seed[12] = 0x12340013
+        seed[1] = seed[26] = seed[27] = seed[29] = seed[31] = 0xfedc000012340013
+        self.assertEqual(got, seed)
+        plain = self.code()
+        body = self.code("mov x0, x19", "mov x1, x0", "mov x19, x1")
+        self.assertEqual(len(body) - len(plain), 9)
+
+    def test_in_place_and_compare(self):
+        code = self.code(
+            "mov x19, #0", "mov x20, #-1", "movz x21, #0x8000, lsl #48",
+            "subs x19, x19, x20", "cset x1, lo", "cmp x21, x20", "cset x2, lt",
+            "add x19, x19, #4095", "sub sp, sp, #128", "cmp sp, #0",
+            "cset x0, eq", "add x20, x20, xzr", "sub x21, xzr, x21")
+        bank = [0] * 65
+        bank[31] = 128
+        got = run_x86(self.path, code, bank)
+        self.assertEqual(got[:3], [1, 1, 1])
+        self.assertEqual(got[19:22], [4096, MASK, SIGN])
+        self.assertEqual(got[31], 0)
+
     def test_stack_and_pairs(self):
         code = self.code(
             "stp x0, x30, [sp, #-512]!", "ldp x4, x5, [sp], #496",

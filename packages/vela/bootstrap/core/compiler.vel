@@ -444,6 +444,7 @@ fn addLocal(mut p: u64[], start: u64, t: u64) -> u64 {
     p[at + 1] = t
     p[at + 2] = p[3] * 8
     p[512 + p[3]] = p[7]
+    // A nonzero entry marks local storage (fixed bytes or a private record).
     p[1100 + p[3]] = 0
     p[3] = p[3] + 1
     return at
@@ -1231,6 +1232,9 @@ fn construct(s: string, mut p: u64[], record: u64) -> u64 {
         i = i + 1
     }
     need(s, mut p, ")")
+    // The cursor must still be here at binding time. A containing call
+    // or a field projection can return shared storage instead.
+    p[501] = p[0]
     return record
 }
 
@@ -2074,8 +2078,29 @@ fn copyField(p: u64[], binding: u64, parent: u64, t: u64, at: u64) {
     print("mov x0, x1")
 }
 
-// Assignment to a field replaces the complete value. A prior copy
-// pointing to the same arena allocation must keep its original fields.
+// Inspect the whole remaining scope, including later loop iterations.
+// A bare occurrence could rebind the local or publish the entire record.
+// Selecting a field can only publish a child, which we still copy on write.
+fn fieldsOnly(s: string, mut p: u64[], key: string) -> bool {
+    start = p[0]
+    end = p[1]
+    depth = 1
+    while p[0] < p[1] {
+        c = s[p[0]]
+        if c == '}' {
+            depth = depth - 1
+            if depth == 0 { break }
+        }
+        if c == '{' { depth = depth + 1 }
+        occurrence = p[1] - p[0] == key.len && same(s, p[0], key)
+        advance(s, mut p)
+        if occurrence && !take(s, mut p, ".") { break }
+    }
+    p[0] = start
+    p[1] = end
+    return depth == 0
+}
+
 fn replaceField(s: string, mut p: u64[], binding: u64) {
     t = p[binding + 1]
     if !recordType(t) || p[binding + 2] / 8 < p[6] { reject(p, "expected local record") }
@@ -2095,8 +2120,13 @@ fn replaceField(s: string, mut p: u64[], binding: u64) {
         need(s, mut p, "=")
         checkedValue(s, mut p, p[at + 1])
     }
-    copyField(p, binding, 0, t, at)
-    store(p, binding)
+    if p[1100 + p[binding + 2] / 8] != 0 {
+        print("ldr x1, [x29, #" + text(p[binding + 2]) + "]")
+        print("str x0, [x1, #" + text((at - t - 2) * 4) + "]")
+    } else {
+        copyField(p, binding, 0, t, at)
+        store(p, binding)
+    }
 }
 
 fn standaloneCall(s: string, mut p: u64[], owner: u64, key: string, start: u64) {
@@ -2201,8 +2231,12 @@ fn action(s: string, mut p: u64[]) {
         checkedValue(s, mut p, t)
     } else { t = expr(s, mut p, 1) }
     if t == 0 || t == 15 || callable(t) || (ownerType(t) && !fresh) { reject(p, "expected owned value") }
-    if binding == 0 { binding = addLocal(mut p, start, t) }
-    else {
+    if binding == 0 {
+        binding = addLocal(mut p, start, t)
+        if recordType(t) && p[501] == p[0] && fieldsOnly(s, mut p, key) {
+            p[1100 + p[binding + 2] / 8] = 1
+        }
+    } else {
         slot = p[binding + 2] / 8
         // The loop uses a snapshot of the original length. Even immutable
         // text and Blob sources cannot be replaced during iteration.
@@ -2698,6 +2732,9 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
     p[8187] = 0
     if key == "main" {
         p[8187] = 1
+        // A raw bootstrap unit may define scan_* itself. Only a hosted
+        // entry has the module loader’s reserved runtime names.
+        if p[8189] != 0 { print(".Lmanaged_scans:") }
         print("vc_main:")
     }
     else { print(symbol(p, p[14], key) + ":") }

@@ -69,7 +69,7 @@ class Core(unittest.TestCase):
         if X86:
             entry = src / "x86link.vel"
             modules.extend(src / (m + ".vel") for m in
-                           "x86 x86control x86integer x86memory x86float x86linux".split())
+                           "x86 x86control x86integer x86memory x86float x86linux x86scan x86decimal x86bytes".split())
         initial_linker = self.link.read_bytes()
         for n in range(3):
             previous = compiler

@@ -34,16 +34,68 @@
     .skip 65536
 
 .text
-// Preserve the caller's full register state before using scratch. Word
-// arrays and records may contain pointers, so always keep them scannable.
+// A small request cannot require a separate mapping. Try the contiguous
+// tail without spilling every collector root. Restore the four scratch
+// registers before entering the ordinary allocator, even on a miss.
 .Kwords_allocate:
+    cmp x0, #4064
+    b.lo .Afast
+.Awords:
     stp x0, x1, [sp, #-256]!
     mov x1, #0
     b .Asave
 vc_bytes:
 .Kallocate:
+    cmp x0, #4064
+    b.lo .Afast
     stp x0, x1, [sp, #-256]!
     mov x1, #1
+    b .Asave
+
+.Afast:
+    stp x1, x2, [sp, #-32]!
+    stp x9, x10, [sp, #16]
+    add x1, x0, #32
+    and x1, x1, #-16
+    // Keep exact-size holes ahead of the tail, as in .Aready.
+    adrp x10, .Abins
+    add x10, x10, :lo12:.Abins
+    mov x2, #276
+    sub x2, x2, x1, lsr #4
+    ldr x2, [x10, x2, lsl #3]
+    cbnz x2, .Amiss
+    // Zero until the slow path has checked capacity. Both stored
+    // limits are bounded by capacity, and the sum fits in 32 bits.
+    ldr x10, [x10, #2304]
+    adrp x9, .Kused
+    ldr x2, [x9, :lo12:.Kused]
+    add x2, x2, x1
+    cmp x2, x10
+    b.hi .Amiss
+    str x2, [x9, :lo12:.Kused]
+    sub x2, x2, x1
+    adrp x10, .Karena
+    add x10, x10, :lo12:.Karena
+    add x10, x10, x2
+    orr x9, x1, #1
+    stp x9, x0, [x10]
+    add x0, x10, #16
+    // Collection can rewind the tail into previously used storage.
+    sub x1, x1, #16
+.Aclear:
+    stp xzr, xzr, [x10, #16]!
+    subs x1, x1, #16
+    b.ne .Aclear
+    ldp x9, x10, [sp, #16]
+    ldp x1, x2, [sp], #32
+    ret
+.Amiss:
+    ldp x9, x10, [sp, #16]
+    ldp x1, x2, [sp], #32
+    b .Awords
+
+// Preserve the caller's full register state before using scratch. Word
+// arrays and records may contain pointers, so always keep them scannable.
 .Asave:
     stp x2, x3, [sp, #16]
     stp x4, x5, [sp, #32]
@@ -112,6 +164,7 @@ vc_bytes:
     cbnz x11, .Acheck
     // Use one eighth of the arena before the first collection.
     lsr x11, x22, #3
+    str x11, [x27, #2304]
 .Acheck:
     cmp x10, x11
     b.hi .Aholes
@@ -464,8 +517,12 @@ vc_bytes:
     sub x4, x4, x23
     str x4, [x21]
     // Allow another 1/32 of the arena at the tail before trying all
-    // bins again. The hard physical bound is checked independently.
+    // bins again. Clamp the cached limit for the small bump path.
     add x9, x4, x22, lsr #5
+    cmp x9, x22
+    b.ls .Alimit_ready
+    mov x9, x22
+.Alimit_ready:
     str x9, [x27, #2304]
     cbz x19, .Amap_try
     b .Aholes

@@ -35,12 +35,72 @@ fn access(mut out: u8[], at: u64, host: u64, guest: u64, opcode: u64) -> u64 {
     return put(mut out, at + 3, 4, guest * 8)
 }
 
+// All branches, callbacks and internal calls share this assignment. Keep
+// the accumulator, operand, scratch and most used promoted locals in GPRs.
+// RAX, RCX, RDX, R10, R11 and XMM0..1 remain scratch for the emitters.
+// The low halves of XMM2..15 hold more locals and arguments using SSE2.
+// An unassigned register (including the link register) lives in the bank.
+fn assigned(guest: u64) -> u64 {
+    if guest == 0 { return 3 }  // RBX
+    if guest == 1 { return 6 }  // RSI
+    if guest == 2 { return 7 }  // RDI
+    if guest == 12 { return 8 }
+    if guest == 19 { return 9 }
+    if guest == 20 { return 12 }
+    if guest == 21 { return 13 }
+    if guest == 29 { return 5 } // RBP
+    if guest == 31 { return 14 }
+    if guest >= 3 && guest <= 11 { return 16 + guest - 1 }
+    if guest >= 22 && guest <= 26 { return 16 + guest - 11 }
+    return 0
+}
+
+// REX.W op /r with register operands, in ModRM reg and r/m order.
+fn registers(mut out: u8[], at: u64, opcode: u64, reg: u64, rm: u64) -> u64 {
+    out[at] = 0x48 | ((reg & 8) >> 1) | ((rm & 8) >> 3)
+    pos = op(mut out, at + 1, opcode)
+    out[pos] = 0xc0 | ((reg & 7) << 3) | (rm & 7)
+    return pos + 1
+}
+
 fn load(mut out: u8[], at: u64, host: u64, guest: u64) -> u64 {
-    return access(mut out, at, host, guest, 0x8b)
+    reg = assigned(guest)
+    if reg == 0 { return access(mut out, at, host, guest, 0x8b) }
+    if reg < 16 { return registers(mut out, at, 0x89, reg, host) }
+    out[at] = 0x66
+    return registers(mut out, at + 1, 0x0f7e, reg, host)
 }
 
 fn store(mut out: u8[], at: u64, host: u64, guest: u64) -> u64 {
-    return access(mut out, at, host, guest, 0x89)
+    reg = assigned(guest)
+    if reg == 0 { return access(mut out, at, host, guest, 0x89) }
+    if reg < 16 { return registers(mut out, at, 0x89, host, reg) }
+    out[at] = 0x66
+    return registers(mut out, at + 1, 0x0f6e, reg, host)
+}
+
+// Restore the memory ABI only at host boundaries. MOVQ accesses one
+// eight-byte slot even when it is not aligned for a packed SIMD move.
+fn sync(mut out: u8[], at: u64, spill: bool) -> u64 {
+    pos = at
+    for guest in 0..32 {
+        reg = assigned(guest)
+        if reg == 0 { continue }
+        if reg < 16 {
+            opcode = 0x8b
+            if spill { opcode = 0x89 }
+            pos = access(mut out, pos, reg, guest, opcode)
+        } else {
+            opcode = 0x0f6e
+            if spill { opcode = 0x0f7e }
+            out[pos] = 0x66
+            out[pos + 1] = 0x49 | ((reg & 8) >> 1)
+            pos = op(mut out, pos + 2, opcode)
+            out[pos] = 0x87 | ((reg & 7) << 3)
+            pos = put(mut out, pos + 1, 4, guest * 8)
+        }
+    }
+    return pos
 }
 
 // Preserve NZCV across unrelated instructions. Carry follows the source

@@ -22,14 +22,16 @@ fn size(mut out: u8[], at: u64, wide: bool) -> u64 {
 
 fn immediate(mut out: u8[], at: u64, host: u64, n: u64, wide: bool) -> u64 {
     if !wide || n <= 0xffffffff {
-        pos = x86.op(mut out, at, 0xb8 + host)
+        pos = at
+        if host >= 8 { pos = x86.op(mut out, pos, 0x41) }
+        pos = x86.op(mut out, pos, 0xb8 + (host & 7))
         return x86.put(mut out, pos, 4, n)
     }
     if n >= 0xffffffff80000000 {
-        pos = x86.op(mut out, at, 0x48c7c0 + host)
+        pos = x86.registers(mut out, at, 0xc7, 0, host)
         return x86.put(mut out, pos, 4, n)
     }
-    pos = x86.op(mut out, at, 0x48b8 + host)
+    pos = x86.op(mut out, at, 0x48b8 + ((host >> 3) << 8) + (host & 7))
     return x86.put(mut out, pos, 8, n)
 }
 
@@ -42,6 +44,15 @@ fn moveWide(w: u64, mut out: u8[], at: u64, wide: bool) -> u64 {
     if kind == 3 && d != 31 {
         // MOVK only replaces the selected halfword. The W form also
         // clears the high word, independently of the preserved half.
+        if x86.assigned(d) != 0 {
+            pos = x86.load(mut out, at, 0, d)
+            shift = 16 * half
+            pos = immediate(mut out, pos, 1, ~(65535 << shift), wide)
+            pos = x86.op(mut out, pos, 0x4821c8)
+            pos = immediate(mut out, pos, 1, n << shift, wide)
+            pos = x86.op(mut out, pos, 0x4809c8)
+            return result(mut out, pos, d)
+        }
         pos = x86.op(mut out, at, 0x6641c787)
         pos = x86.put(mut out, pos, 4, 8 * d + 2 * half)
         pos = x86.put(mut out, pos, 2, n)
@@ -54,6 +65,8 @@ fn moveWide(w: u64, mut out: u8[], at: u64, wide: bool) -> u64 {
     }
     value = n << (16 * half)
     if kind == 0 { value = ~value }
+    reg = x86.assigned(d)
+    if d != 31 && reg != 0 && reg < 16 { return immediate(mut out, at, reg, value, wide) }
     pos = immediate(mut out, at, 0, value, wide)
     return result(mut out, pos, d)
 }
@@ -81,6 +94,49 @@ fn extend(mut out: u8[], at: u64, kind: u64) -> u64 {
     if kind == 5 { return x86.op(mut out, at, 0x480fbfc9) }
     if kind == 6 { return x86.op(mut out, at, 0x4863c9) }
     return at
+}
+
+// A two-address operation can use its destination in place. CMP is
+// the flag-only form of SUBS and leaves both operands intact. Retain
+// the scratch path for shifts, extensions, carries and partial words.
+fn direct(w: u64, mut out: u8[], at: u64) -> u64 {
+    d = w & 31
+    n = (w >> 5) & 31
+    left = x86.assigned(n)
+    if left == 0 || left >= 16 { return 0 }
+    subtract = (w & 0x40000000) != 0
+    flags = (w & 0x20000000) != 0
+    compare = flags && subtract && d == 31
+    if !compare && (d != n || (flags && d == 31)) { return 0 }
+    pos = at
+    if (w & 0x1f800000) == 0x11000000 {
+        value = (w >> 10) & 4095
+        if (w & 0x400000) != 0 { value = value << 12 }
+        group = 0
+        if subtract { group = 5 }
+        if compare { group = 7 }
+        if value <= 127 {
+            pos = x86.registers(mut out, pos, 0x83, group, left)
+            pos = x86.put(mut out, pos, 1, value)
+        } else {
+            pos = x86.registers(mut out, pos, 0x81, group, left)
+            pos = x86.put(mut out, pos, 4, value)
+        }
+    } else {
+        if (w & 0x1fe0fc00) != 0x0b000000 || n == 31 { return 0 }
+        m = (w >> 16) & 31
+        right = x86.assigned(m)
+        if m == 31 || right == 0 || right >= 16 { return 0 }
+        opcode = 0x01
+        if subtract { opcode = 0x29 }
+        if compare { opcode = 0x39 }
+        pos = x86.registers(mut out, pos, opcode, right, left)
+    }
+    if flags {
+        if subtract { pos = x86.op(mut out, pos, 0xf5) }
+        pos = x86.save(mut out, pos)
+    }
+    return pos
 }
 
 // ADD/SUB, their flag-setting forms, and ADC/SBC. AArch64 subtraction
@@ -172,6 +228,12 @@ fn logical(w: u64, mut out: u8[], at: u64, wide: bool) -> u64 {
     kind = (w >> 29) & 3
     // ORR Rd, ZR, Rm is the usual register move.
     if (w & 0x7fe0ffe0) == 0x2a0003e0 {
+        if wide && d != 31 && m != 31 {
+            from = x86.assigned(m)
+            to = x86.assigned(d)
+            if from != 0 && from < 16 { return x86.store(mut out, at, from, d) }
+            if to != 0 && to < 16 { return x86.load(mut out, at, to, m) }
+        }
         pos = source(mut out, at, 0, m)
         if !wide { pos = x86.op(mut out, pos, 0x89c0) }
         return result(mut out, pos, d)
@@ -327,6 +389,10 @@ fn emit(word: u64, mut out: u8[], at: u64) -> u64 {
     if group == 0x12800000 { return moveWide(word, mut out, at, wide) }
     if group == 0x11000000 || (word & 0x1f200000) == 0x0b000000 ||
        (word & 0x1fe00000) == 0x0b200000 || (word & 0x1fe0fc00) == 0x1a000000 {
+        if wide {
+            end = direct(word, mut out, at)
+            if end != 0 { return end }
+        }
         return arithmetic(word, mut out, at, wide)
     }
     if group == 0x12000000 || (word & 0x1f000000) == 0x0a000000 {
