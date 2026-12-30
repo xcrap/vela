@@ -207,8 +207,8 @@
  <div id="updates" class="journal">
  <div class="archiveRule">
   <div class="tabs areas" role="group" aria-label="Filter changes">
-   <button data-filter="all" aria-pressed="true">All <small>50</small></button>
-<button data-filter="language" aria-pressed="false">Language <small>43</small></button>
+   <button data-filter="all" aria-pressed="true">All <small>55</small></button>
+<button data-filter="language" aria-pressed="false">Language <small>48</small></button>
 <button data-filter="http" aria-pressed="false">HTTP <small>4</small></button>
 <button data-filter="web" aria-pressed="false">Web <small>3</small></button>
   </div>
@@ -260,6 +260,31 @@
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
         <time datetime="2026-12-30" class="mono">30 Dec 2026</time>
        </div>
+    <article id="change-9ca894b" data-area="language">
+     <div class="sub mono"><span>Language</span><a class="hash" href="https://github.com/xcrap/vela/commit/9ca894b9213f9c05d6d6d68f08e5907f39471810">9ca894b ↗</a></div>
+     <h4><a href="#change-9ca894b">Store 32-bit numbers in packed arrays</a></h4>
+     <p>Use <code>u32</code> for unsigned values and <code>f32</code> for single-precision calculations. Their arrays store four bytes per element. A borrowed range keeps its element type.</p><a href="docs/language.html#strings-and-structs" class="under">Try the particle example <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-d867a45" data-area="language">
+     <div class="sub mono"><span>Libraries</span><a class="hash" href="https://github.com/xcrap/vela/commit/d867a4529d734f5bda1fef9d493d2bc910535e4e">d867a45 ↗</a></div>
+     <h4><a href="#change-d867a45">Pass buffers from C and Swift</a></h4>
+     <p>A generated header can accept a pointer and an element count for a byte or word array. Exports returning <code>Result&lt;u64&gt;</code> report a status and write the output only on success. Concurrent callers take turns.</p><a href="docs/native.html#exporting-a-static-c-library" class="under">Call a Vela library <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-67ae978" data-area="language">
+     <div class="sub mono"><span>Language</span><a class="hash" href="https://github.com/xcrap/vela/commit/67ae9788b2abcae68a965cbf3b7859a662bf8446">67ae978 ↗</a></div>
+     <h4><a href="#change-67ae978">Keep arrays and vectors in records</a></h4>
+     <p>A record keeps its own copy when you assign a buffer. Nested records can now use up to 32 words in total. Pass a read-only range to a function with <code>view(data, start, count)</code>.</p><a href="docs/language.html#strings-and-structs" class="under">Read the ownership rules <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-197759a" data-area="language">
+     <div class="sub mono"><span>macOS</span><a class="hash" href="https://github.com/xcrap/vela/commit/197759a8d557d6228068c69e2821242dc1eed41b">197759a ↗</a></div>
+     <h4><a href="#change-197759a">Build a local macOS app</a></h4>
+     <p>On Apple Silicon, <code>vela app</code> bundles an executable, its metadata and resources in a locally signed <code>.app</code>. Distribution still needs signing and notarization.</p><a href="https://github.com/xcrap/vela/blob/main/docs/macos-app.md" class="under">Package an app <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-8c3db36" data-area="language">
+     <div class="sub mono"><span>SQLite</span><a class="hash" href="https://github.com/xcrap/vela/commit/8c3db36eccb08a753579a9d674884af858d9d11b">8c3db36 ↗</a></div>
+     <h4><a href="#change-8c3db36">Use system SQLite on Apple Silicon</a></h4>
+     <p>The standalone compiler links SQLite for programs that import it. Bind values separately from the SQL, read rows as JSON or run a batch on one connection.</p><a href="docs/native.html#sqlite" class="under">Try an in-memory database <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
     <article id="change-e6d10ee" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/e6d10ee646b0beef2f73245633970fad5586cde1">e6d10ee ↗</a></div>
      <h4><a href="#change-e6d10ee">Check adjacent array reads together</a></h4>

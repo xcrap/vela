@@ -124,7 +124,7 @@
 <tr>
 <td>Binary data</td>
 <td><a href="bytes.html#owned-binary-fields">Immutable blobs</a> in records and <code>Result&lt;Blob&gt;</code>, <a href="bytes.html#binary-files">binary file I/O</a>, owned buffer returns and checked byte ranges</td>
-<td>A mutable <code>u8[]</code> can be borrowed or transferred. Only immutable binary values can be stored in fields or results.</td>
+<td>A mutable <code>u8[]</code> can be borrowed or transferred. Standalone records can own <a href="language.html#strings-and-structs">array and vector snapshots</a> and travel inside a <code>Result</code>.</td>
 </tr>
 <tr>
 <td>Handlers</td>
@@ -157,7 +157,7 @@
 <li><strong>Web workers.</strong> The <a href="https://github.com/xcrap/vela-web/blob/main/native/README.md">portable server</a> reserves 72 KiB for SQLite pages and <a href="https://github.com/xcrap/vela-sqlite/blob/main/README.md#native-web-workers">66 KiB for pooled allocations</a> per worker. Each request still opens a fresh database connection.</li>
 <li><strong>Data processing.</strong> <a href="https://github.com/xcrap/vela/blob/main/packages/vela-json/README.md#read-unsigned-counters">Numeric row projection</a> validates unsigned counters while preserving source offsets for decimal prices. The JSON reader matches separators and keys together across rows. The SQLite encoder checks short fields in overlapping eight-byte groups before escaping. The <a href="https://github.com/xcrap/vela/blob/main/bench/upstream/full/README.md">Blood ports</a> include a more compact hash table and direct evaluation of literal children in expression trees.</li>
 </ul>
-<p>Vela supports <a href="language.html">loop control, float buffers and nested scalar records</a>, <a href="bytes.html#byte-views">borrowed byte ranges</a>, <a href="jobs.html#word-results">typed jobs</a> and <a href="language.html#webassembly">experimental WebAssembly libraries</a>.</p>
+<p>Vela supports <a href="language.html">loop control, packed numeric arrays and records with array and vector fields</a>, <a href="bytes.html#byte-views">borrowed byte ranges</a>, <a href="jobs.html#word-results">typed jobs</a> and <a href="language.html#webassembly">experimental WebAssembly libraries</a>.</p>
 <p>The <a href="bootstrap.html">default and reference compilers</a> now rebuild from Vela. The module loader checks <a href="providers.html">service contracts</a> and resolves each call to the provider selected by the entry file.</p>
 <h2 id="remaining-work"><a href="#remaining-work">Remaining work</a></h2>
 <ol>
@@ -172,7 +172,7 @@
 <ol>
 <li><strong>Numbers.</strong> Add constant tables and shortest round-trip decimal formatting. The compiler now inlines small nontrapping floating-point functions.</li>
 <li><strong>Data types.</strong> Extend nested records to managed fields and check mutable record parameters.</li>
-<li><strong>Parallel code.</strong> Extend views to other element types and check disjoint writes in parallel loops.</li>
+<li><strong>Parallel code.</strong> Check disjoint mutable ranges for parallel loops.</li>
 </ol>
 <h2 id="language-requests-from-http-and-web"><a href="#language-requests-from-http-and-web">Language requests from HTTP and Web</a></h2>
 <ul>

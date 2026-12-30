@@ -64,7 +64,36 @@ cc main.c libmath.a -o demo
 ./demo
 ```
 
-The first version exports plain functions with zero to six immutable integer arguments and one integer result. Keep strings, buffers, records, callbacks and `Result` inside Vela. Use one Vela library per process and serialize calls. Concurrent or recursive entry from C is unsupported. Linux ARM64 has no library adapter yet.
+The generated C signature has up to six argument slots. Each `u64` or `i64` takes one slot. A shared `u8[]` or `u64[]` takes two, a pointer and an element count. For a `Result<u64>` return, reserve the final slot for an output pointer. The caller receives a status code. Only success writes the output. Plain integer returns keep their usual C type.
+
+Use a single Vela library per process. Calls from different threads are serialized. Recursive entry is unsupported. Return a failure for recoverable conditions. Runtime traps still stop the process. Linux ARM64 has no library adapter yet. See [C and Swift examples](library.md).
+
+On Apple Silicon, `vela app` packages a Vela executable, bundle metadata and resources in a local `.app`. It uses ad hoc signing. Distribution signing, notarization and the app’s user interface remain separate steps. See [macOS app packaging](macos-app.md).
+
+## SQLite
+
+On Apple Silicon, `import sqlite` links the system SQLite library with the Xcode Command Line Tools. The standalone compiler selects the adapter automatically. Keep using `vela run` or `vela build`. This support is specific to SQLite. Custom C adapters on Apple Silicon still use the legacy compiler.
+
+Save this as `items.vel`. The bound value contains an apostrophe. It stays separate from the SQL text.
+
+```vela
+import sqlite
+
+fn main() {
+    sql = "CREATE TABLE items(label TEXT); INSERT INTO items VALUES (?); SELECT label FROM items"
+    print(sqlite.batch(":memory:", sql, "O'Brien")?)
+}
+```
+
+Run `vela run items.vel`. The result is `[{"label":"O'Brien"}]`. All three statements use the same in-memory database for the duration of this call.
+
+- `sqlite.exec` runs one statement without returned rows. It can create a database file.
+- `sqlite.query` opens an existing database read-only and returns a JSON array. `sqlite.scan` does the same with a small page cache for sequential reads. Both collect the complete result in memory.
+- `sqlite.batch` runs several statements on one connection. Only the final statement can return rows and it must be read-only. Add `BEGIN` and `COMMIT` for atomic writes. Earlier committed changes survive a later error.
+
+Each call accepts a path, SQL text and up to four text bindings. Handle its `Result` or propagate the error with `?`. Use unique column aliases and JSON-compatible values. Each call closes its own connection. Use a file path for data that must survive between calls.
+
+On [Linux x86-64](linux.md), install the system SQLite runtime and the native bridge prerequisites. SQLite on Linux ARM64 still needs the legacy compiler.
 
 ## Explicit linking
 
@@ -80,7 +109,7 @@ On Linux x86-64, a self-contained object or archive can link as a static PIE. If
 
 Review the manifest and its inputs before use. Native code runs with the program’s permissions. The compiler checks the Vela declarations and loans. The adapter author is responsible for matching the C signatures, respecting bounds and handling lifetimes correctly. Neither `check` nor `map` loads native libraries.
 
-The driver supplies the matching [vela.h](../packages/vela/src/vela.h). On Linux x86-64 the standalone compiler checks declarations and emits the native call sites. The Vela manifest reader checks the directives. Python resolves their paths. GNU `as` and `ld` assemble the [native adapter](../tools/linux/adapters.s) and link objects and archives directly. A manifest containing a `.c` file explicitly selects `cc`. The [bridge](../tools/linux/bridge.py) translates calls between Vela and the system ABI. It copies owned results into Vela storage before releasing C ownership. Keep external signatures on one line and use at most twelve arguments. Each process has one Vela runtime. C cannot call back into it concurrently or recursively. ARM64 native links still require `VELA_DRIVER=legacy`. See [Linux ARM64](linux.md) for cross-compilation and target dependencies. On Apple Silicon macOS, manual linking is also available.
+The driver supplies the matching [vela.h](../packages/vela/src/vela.h). On Linux x86-64 the standalone compiler checks declarations and emits the native call sites. The Vela manifest reader checks the directives. Python resolves their paths. GNU `as` and `ld` assemble the [native adapter](../tools/linux/adapters.s) and link objects and archives directly. A manifest containing a `.c` file explicitly selects `cc`. The [bridge](../tools/linux/bridge.py) translates calls between Vela and the system ABI. It copies owned results into Vela storage before releasing C ownership. Keep external signatures on one line and use at most twelve arguments. Each process has one Vela runtime. C cannot call back into it concurrently or recursively. General ARM64 native links still require `VELA_DRIVER=legacy`. See [Linux ARM64](linux.md) for cross-compilation and target dependencies. On Apple Silicon macOS, manual linking is also available.
 
 ```sh
 VELA_DRIVER=legacy ./vela asm examples/native/main.vel -o .build/adapter.s

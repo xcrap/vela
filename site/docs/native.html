@@ -140,7 +140,27 @@ int main(void) {
 <p>On <strong>Apple Silicon</strong>, use the Xcode Command Line Tools.</p>
 <pre><code class="language-sh">cc main.c libmath.a -o demo
 ./demo</code></pre>
-<p>The first version exports plain functions with zero to six immutable integer arguments and one integer result. Keep strings, buffers, records, callbacks and <code>Result</code> inside Vela. Use one Vela library per process and serialize calls. Concurrent or recursive entry from C is unsupported. Linux ARM64 has no library adapter yet.</p>
+<p>The generated C signature has up to six argument slots. Each <code>u64</code> or <code>i64</code> takes one slot. A shared <code>u8[]</code> or <code>u64[]</code> takes two, a pointer and an element count. For a <code>Result&lt;u64&gt;</code> return, reserve the final slot for an output pointer. The caller receives a status code. Only success writes the output. Plain integer returns keep their usual C type.</p>
+<p>Use a single Vela library per process. Calls from different threads are serialized. Recursive entry is unsupported. Return a failure for recoverable conditions. Runtime traps still stop the process. Linux ARM64 has no library adapter yet. <a href="https://github.com/xcrap/vela/blob/main/docs/library.md">C and Swift examples</a></p>
+<p>On Apple Silicon, <code>vela app</code> packages a Vela executable, bundle metadata and resources in a local <code>.app</code>. It uses ad hoc signing. Distribution signing, notarization and the app’s user interface remain separate steps. <a href="https://github.com/xcrap/vela/blob/main/docs/macos-app.md">Build an app bundle</a></p>
+<h2 id="sqlite"><a href="#sqlite">SQLite</a></h2>
+<p>On Apple Silicon, <code>import sqlite</code> links the system SQLite library with the Xcode Command Line Tools. The standalone compiler selects the adapter automatically. Custom C adapters on Apple Silicon still use the legacy compiler.</p>
+<p>Save this as <code>items.vel</code>. The bound value contains an apostrophe. It stays separate from the SQL text.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>import sqlite
+
+<span class="keyword">fn</span> main() {
+    sql = &quot;CREATE TABLE items(label TEXT); INSERT INTO items VALUES (?); SELECT label FROM items&quot;
+    <span class="call">print</span>(sqlite.batch(&quot;:memory:&quot;, sql, &quot;O'Brien&quot;)?)
+}</code></pre></div>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>vela run items.vel</code></pre></div>
+<p>The result is <code>[{&quot;label&quot;:&quot;O&apos;Brien&quot;}]</code>. All three statements use the same in-memory database for the duration of this call.</p>
+<ul>
+<li><code>sqlite.exec</code> runs one statement without returned rows. It can create a database file.</li>
+<li><code>sqlite.query</code> opens an existing database read-only and returns a JSON array. <code>sqlite.scan</code> does the same with a small page cache for sequential reads. Both collect the complete result in memory.</li>
+<li><code>sqlite.batch</code> runs several statements on one connection. Only the final statement can return rows and it must be read-only. Add <code>BEGIN</code> and <code>COMMIT</code> for atomic writes. Earlier committed changes survive a later error.</li>
+</ul>
+<p>Each call accepts a path, SQL text and up to four text bindings. Handle its <code>Result</code> or propagate the error with <code>?</code>. Use unique column aliases and JSON-compatible values. Each call closes its own connection. Use a file path for data that must survive between calls.</p>
+<p>On <a href="linux.html">Linux x86-64</a>, install the system SQLite runtime and the native bridge prerequisites. SQLite on Linux ARM64 still needs the legacy compiler.</p>
 <h2 id="explicit-linking"><a href="#explicit-linking">Explicit linking</a></h2>
 <p>The <a href="https://github.com/xcrap/vela/blob/main/examples/native/vela.link">example manifest</a> contains <code>input decode.c</code>. Each directive occupies one line. Relative paths resolve beside the manifest. Blank lines and lines beginning with <code>#</code> are ignored.</p>
 <div class="table" tabindex="0"><table><thead>
@@ -164,7 +184,7 @@ int main(void) {
 </tr>
 </tbody>
 </table></div><p>Review the manifest and its inputs before use. Native code runs with the program’s permissions. The compiler checks the Vela declarations and loans. The adapter author is responsible for matching the C signatures, respecting bounds and handling lifetimes correctly. Neither <code>check</code> nor <code>map</code> loads native libraries.</p>
-<p>The driver supplies the matching <a href="https://github.com/xcrap/vela/blob/main/packages/vela/src/vela.h">vela.h</a>. On Linux x86-64, use <code>--native</code> for <code>run</code> and <code>build</code>. Both Vela compiler profiles link object files and archives using Python 3, GNU <code>as</code> and GNU <code>ld</code>. Supplying a C source file explicitly requires a C compiler. ARM64 native links still require <code>VELA_DRIVER=legacy</code>. See <a href="linux.html">Linux ARM64</a> for cross-compilation and target dependencies. On Apple Silicon macOS, manual linking is also available.</p>
+<p>The driver supplies the matching <a href="https://github.com/xcrap/vela/blob/main/packages/vela/src/vela.h">vela.h</a>. On Linux x86-64, use <code>--native</code> for <code>run</code> and <code>build</code>. Both Vela compiler profiles link object files and archives using Python 3, GNU <code>as</code> and GNU <code>ld</code>. Supplying a C source file explicitly requires a C compiler. General ARM64 native links still require <code>VELA_DRIVER=legacy</code>. See <a href="linux.html">Linux ARM64</a> for cross-compilation and target dependencies. On Apple Silicon macOS, manual linking is also available.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>VELA_DRIVER=legacy ./vela asm examples/native/main.vel -o .build/adapter.s
 clang -Ipackages/vela/src .build/adapter.s examples/native/decode.c -o .build/adapter
 .build/adapter</code></pre></div>
@@ -220,7 +240,9 @@ net.schedule(mut q, mut slot, id, writing, deadline, 0, onReady)?</code></pre></
 <p>Vela takes ownership immediately. Bind the buffer to a fresh local or return the call directly. The scope frees the allocation automatically. Use <code>return move name</code> to transfer an existing heap allocation. To keep immutable bytes inside records or checked results, use a <a href="bytes.html#owned-binary-fields">Blob</a>.</p>
 
 <nav class="turn" aria-label="Adjacent guides"><a href="taskgroup.html">← Task groups</a><a href="linux.html">Linux ARM64 →</a></nav></main>
-<aside><p>On this page</p><a href="#explicit-linking">Explicit linking</a>
+<aside><p>On this page</p><a href="#exporting-a-static-c-library">Exporting a static C library</a>
+<a href="#sqlite">SQLite</a>
+<a href="#explicit-linking">Explicit linking</a>
 <a href="#arm64-calling-convention">ARM64 calling convention</a>
 <a href="#driver-readiness">Watching a native driver socket</a>
 <a href="#return-values">Return values</a>

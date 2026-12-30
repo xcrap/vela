@@ -126,7 +126,9 @@ if s[0] == 'v' { print("n = " + text(3)) }
 
 ## Structs and enums
 
-Fields can be `u64`, `i64`, `f64`, `bool`, `string`, `Blob` or an enum, up to eight fields and eight words per struct. Construct by position: `Point(1, -2)`. Assignment copies. A field may hold a struct of numbers, bools and enums: `box.point.x = 2`. Structs cannot nest deeper, hold a collection, go into one, or be compared or printed whole. For a list of records, keep one vector per field. To find a record by name, store its position first: `rows[name] = v.len`, then `push`. To update a struct in a function, return a new one.
+Construct a struct in field order. Assigning a struct copies its value, so changing a local field leaves the original intact. Parameters are read-only. The standalone compiler accepts up to 32 words after counting the fields of any nested record. The inner record can contain numbers, booleans and enums. Use `box.point.x` to read or update a nested field. An outer field can own an array, `vector`, `stringVector` or `byteVector`. The constructor and field assignment save a private copy. Use `items = row.items` to get an independent buffer for editing, then `row.items = items` to replace the field. Read `row.items.len` without copying. For a list of records, keep one vector per field. To update a record in a function, return a new one. See [record ownership](nested-records.md).
+
+Use `u32s(n)` and `f32s(n)` for zero-filled arrays of four-byte elements. Convert explicitly with `u32(x)` or `f32(x)`. In a call such as `total(view(data, 1, 2))`, the callee borrows two elements starting at index one. A numeric view keeps the element type and must go to a read-only parameter. See [packed arrays](packed.md).
 
 An enum has plain cases without data. Write a case as `Tone.Low`, compare with `==`, and get its number with `u64(tone)`. `Tone(n)` stops the program if `n` is not below `Tone.len`. `match` is a statement that must cover every case. Arms use bare names, and a comma lets cases share one.
 
@@ -163,7 +165,7 @@ not low
 - A function that changes a collection declares `mut`, and the call repeats it. Reading needs no marker. Never write `mut` on a number, string or struct.
 - `b = move a` transfers a collection in the block that created it and invalidates `a`.
 - Return a `heap`, `array` or `floats` buffer with `return move data`. Other collections cannot be returned, so the caller passes one to fill.
-- `f(view(data, start, count))` lends part of a `u8[]` or `Blob` to a shared `u8[]` parameter without copying. A bad range traps. Use only in calls.
+- Pass `view(data, start, count)` to a shared `u8[]`, `u32[]`, `f32[]`, `u64[]` or `f64[]` parameter. Both offsets and lengths count elements. A view keeps its source alive without copying the data. An empty view at the end is valid. An invalid range stops execution before the call. A `Blob` also works as the source for a byte view. Use `snapshot` to keep an owned copy of a byte range.
 
 ```vela error=borrow_mode
 v = vector()
@@ -220,6 +222,8 @@ heap(n: u64) -> u8[]  // zeroed
 bytes(n: constant) -> u8[]
 array(n: u64) -> u64[]  // zeroed
 floats(n: u64) -> f64[]  // 0.0, see docs/float-buffers.md
+u32s(n: u64) -> u32[]
+f32s(n: u64) -> f32[]
 vector() -> vector
 byteVector() -> byteVector
 stringVector() -> stringVector

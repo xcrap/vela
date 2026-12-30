@@ -16,7 +16,7 @@ The last example needs SQLite. It runs a query in a child process, resumes a wai
 
 The default compiler on `main` now rebuilds from Vela on Linux ARM64, Linux x86-64 and Apple Silicon. The [bootstrap guide](bootstrap.md) describes the seeds for each host. Linux uses Vela's ELF linker. On Apple Silicon, Vela prepares the runtime assembly and uses Apple’s assembler, linker and SDK to build Mach-O executables. To test a project without any reference compiler fallback, run `VELA_DRIVER=self-hosted ./vela run FILE.vel`.
 
-The Vela loader can now inspect SQLite calls and native declarations, validate their arguments and show project symbols. The compiler tracks loans on loop sources and rejects conflicting changes. The standalone optimizer now batches eligible integer recurrences and promotes locals to registers. The Vela loader supports paginated module maps. On Linux x86-64, an assembly bridge links objects and archives, calls SQLite and registers [native sockets](native.md#watching-a-native-driver-socket) with the reactor. SQLite still requires its system library. The reference host now rebuilds through three generations in Vela. The scalar WebAssembly backend and entry-file diagnostic recovery also run in Vela. Both Linux hosts build freestanding ARM64 programs with the Vela linker. The Vela optimization reporter compares checked loop rewrites. Remaining work includes ARM64 native and SQLite linking, additional optimization reports, cross-file recovery and compatibility with the legacy external assembly ABI. `VELA_DRIVER=legacy` selects the Rust driver for compatibility and differential testing.
+The Vela loader can now inspect SQLite calls and native declarations, validate their arguments and show project symbols. The compiler tracks loans on loop sources and rejects conflicting changes. The standalone optimizer now batches eligible integer recurrences and promotes locals to registers. The Vela loader supports paginated module maps. On Linux x86-64, an assembly bridge links objects and archives, calls SQLite and registers [native sockets](native.md#watching-a-native-driver-socket) with the reactor. SQLite still requires its system library. The reference host now rebuilds through three generations in Vela. The scalar WebAssembly backend and entry-file diagnostic recovery also run in Vela. Both Linux hosts build freestanding ARM64 programs with the Vela linker. The Vela optimization reporter compares checked loop rewrites. On Apple Silicon, the standalone tools now support [SQLite](native.md#sqlite). Remaining work includes general ARM64 native links, standalone SQLite on Linux ARM64, additional optimization reports, cross-file recovery and compatibility with the legacy external assembly ABI. `VELA_DRIVER=legacy` selects the Rust driver for compatibility and differential testing.
 
 [Compile-time dependency injection](../README.md#compile-time-dependency-injection) lets entry files choose providers for the entire program. The loader checks service signatures and emits direct calls.
 
@@ -24,7 +24,7 @@ The Vela loader can now inspect SQLite calls and native declarations, validate t
 
 | Area | Available | Current boundary |
 | --- | --- | --- |
-| Binary data | [Immutable blobs](bytes.md#owned-binary-fields) in records and `Result<Blob>`, [binary file I/O](bytes.md#binary-files), owned buffer returns and checked byte ranges | A mutable `u8[]` can be borrowed or transferred. Only immutable binary values can be stored in fields or results. |
+| Binary data | [Immutable blobs](bytes.md#owned-binary-fields) in records and `Result<Blob>`, [binary file I/O](bytes.md#binary-files), owned buffer returns and checked byte ranges | A mutable `u8[]` can be borrowed or transferred. Standalone records can own [array and vector snapshots](nested-records.md) and travel inside a `Result`. |
 | Handlers | [Named callbacks and scoped closures](callbacks.md), typed results and stack arguments beyond eight words | Closures can capture text, numbers, booleans and enums during a synchronous call. Deferred callbacks require static function references. |
 | Async I/O | [Nonblocking TCP and UDP](network.md), a [reactor](async.md) for sockets and timers, deadlines and cancellation | A reactor handles up to 256 registrations. A blocking callback stalls the event loop. |
 | Blocking work | [Background jobs](jobs.md) with completion callbacks and parked connections | A job gets its own process by default. Opt into up to 16 reusable workers with `net.pool`. Native state may persist across jobs for one provider. |
@@ -42,7 +42,7 @@ The [HTTP package](https://github.com/xcrap/vela-http/blob/main/README.md) suppo
 - **Web workers.** The [portable server](https://github.com/xcrap/vela-web/blob/main/native/README.md) reserves 72 KiB for SQLite pages and [66 KiB for pooled allocations](https://github.com/xcrap/vela-sqlite/blob/main/README.md#native-web-workers) per worker. Each request still opens a fresh database connection.
 - **Data processing.** [Numeric row projection](../packages/vela-json/README.md#read-unsigned-counters) validates unsigned counters while preserving source offsets for decimal prices. The JSON reader matches separators and keys together across rows. The SQLite encoder checks short fields in overlapping eight-byte groups before escaping. The [Blood ports](../bench/upstream/full/README.md) include a more compact hash table and direct evaluation of literal children in expression trees.
 
-- **Language features.** [Loop exits](loop-control.md), [nested scalar records](nested-records.md), [float buffers](float-buffers.md), [borrowed byte views](byte-views.md) and [typed background jobs](typed-jobs.md) are ready to try. The compiler can inline small nontrapping floating-point functions. [WebAssembly libraries](wasm.md) support scalar exports with no host imports.
+- **Language features.** [Loop exits](loop-control.md), [records with array and vector fields](nested-records.md), [packed 32-bit buffers](packed.md), [float buffers](float-buffers.md), [borrowed byte views](byte-views.md) and [typed background jobs](typed-jobs.md) are ready to try. The compiler can inline small nontrapping floating-point functions. [WebAssembly libraries](wasm.md) support scalar exports with no host imports.
 
 ## Remaining work
 
@@ -59,7 +59,7 @@ Porting a larger program to Vela exposed these gaps. With the shared syntax tree
 
 1. **Small additions.** Add constant tables of `u64` and `f64` values, and the shortest decimal text that reads back as the same `f64`. Today `text(2.9)` prints `2.8999999999999999`.
 2. **Data types.** Support nested fields with managed values and functions that change records passed with `mut`.
-3. **Later.** Extend byte views to other element types and check disjoint mutable ranges for parallel loops.
+3. **Later.** Check disjoint mutable ranges for parallel loops.
 
 ## Language requests from HTTP and Web
 

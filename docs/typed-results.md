@@ -25,10 +25,10 @@ Run `./vela run examples/results/main.vel` to try the [example](../examples/resu
 - Use `.ok` to check a stored result before using `.value`. A successful result has an empty `.error`. On failure the inactive value contains zero numbers, false booleans, empty strings and the first case of an enum, including in struct fields. A call returning a result must be handled or explicitly propagated.
 - Result strings and struct fields follow ordinary Vela value semantics. Copying a result preserves its text even after reassigning the original. Propagation releases temporaries and locals before transferring the owned error. It never converts the success payload.
 - `./vela map examples/results/main.vel --json` shows imported record names in signatures and type dependencies. The index normalizes `Result<string>` to `Result`.
-- Nested results, mutable buffer and dictionary payloads, and result fields inside a struct are unsupported. Native adapters use the [two-string Result ABI or a checked word](native.md) for `Result` and `Result<u64>` respectively.
+- Standalone record payloads can hold [array and vector snapshots](nested-records.md). These fields are empty on failure. Direct mutable buffer and dictionary payloads, nested results and result fields inside a struct are unsupported. Native adapters use the [two-string Result ABI or a checked word](native.md) for `Result` and `Result<u64>` respectively.
 
 ## Internal calling convention
 
-The compiler uses one word per payload field followed by a string containing the error. A function can return a result containing an eight-field record in nine registers. A result passed to another function uses one argument word per field plus its error word. Arguments after the first eight words use the stack. No heap box is allocated for a result.
+The legacy compiler uses one word per payload field followed by a string containing the error. A function can return a result containing an eight-field record in nine registers. A result passed to another function uses one argument word per field plus its error word. Arguments after the first eight words use the stack. No heap box is allocated for a result.
 
 Run `python3 packages/vela/tests/typed_results.py` and `python3 packages/vela/tests/lifetimes.py` for the native ABI, diagnostics, module indexing and guarded allocation checks.

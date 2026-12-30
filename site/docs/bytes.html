@@ -128,7 +128,7 @@
 <li>Declare <code>-&gt; u8[]</code> for <code>heap(n)</code> and <code>-&gt; u64[]</code> for <code>array(n)</code>. Return a fresh allocation directly, forward another function's owned return or write <code>return move data</code> for an owned local. The caller takes the allocation and length without copying.</li>
 <li>Bind the result to a fresh name. The owner releases the allocation when leaving the scope, including on early return. A move invalidates the previous name.</li>
 <li>Parameters are borrowed. A callee cannot return a borrowed parameter, a stack array or a buffer under iteration. A trusted <a href="native.html">native adapter</a> can return owned bytes using the documented allocator contract.</li>
-<li>Store binary data in records and typed results as an immutable <code>Blob</code>. Mutable buffer loans and <a href="vectors.html">growable vectors</a> cannot escape into a field.</li>
+<li>Store immutable bytes as a <code>Blob</code>. The standalone compiler also supports <a href="language.html#strings-and-structs">private snapshots of arrays and vectors</a> in records.</li>
 </ul>
 <h2 id="owned-binary-fields"><a href="#owned-binary-fields">Owned binary fields</a></h2>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">struct</span> Packet {
@@ -147,7 +147,7 @@
 <li>Assigning, passing or returning a Blob shares its storage by reference count. It can be a field or the payload of a checked result. A failed result carries an empty Blob and an error string.</li>
 <li>Read a local with <code>.len</code>, indexing or iteration. Equality compares every byte, including embedded zeroes. A named Blob or a field can be passed directly as a shared <code>u8[]</code> argument, including to <code>net.write</code> and <code>hex.encode</code>.</li>
 <li><code>scan.asText(packet.body)</code> validates NUL-free UTF-8. On success a whole immutable Blob can share storage with the returned text. The text remains valid after the Blob goes out of scope. Mutable buffers and borrowed byte views still copy.</li>
-<li><code>copy = thaw(packet.body)</code> allocates an independent mutable heap buffer. Vela rejects attempts to write through an immutable Blob. Mutable <code>u8[]</code> still uses the two-word buffer ABI. It cannot itself be a field or result payload.</li>
+<li><code>copy = thaw(packet.body)</code> allocates an independent mutable heap buffer. Vela rejects attempts to write through an immutable Blob. A standalone record can hold a private <code>u8[]</code> snapshot. To return it in a <code>Result</code>, use that record as the payload.</li>
 </ul>
 <h2 id="binary-files"><a href="#binary-files">Binary files</a></h2>
 <p><code>readBlob(path: string) -&gt; Result&lt;Blob&gt;</code> reads through EOF into an immutable value. An empty file gives a successful result with length zero. NUL and invalid UTF-8 bytes pass through unchanged. Use <code>readFile</code> when you need validated text.</p>

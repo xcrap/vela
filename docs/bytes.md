@@ -29,7 +29,7 @@ This prints `42` and `34320a00`. Try the [buffer example](../examples/buffers/ma
 - Bind the result to a fresh name. The owner releases the allocation when leaving the scope, including on early return. A move invalidates the previous name.
 - Pass part of a buffer or Blob without copying as `view(data, start, count)`. See [byte views](byte-views.md).
 - Parameters are borrowed. A callee cannot return a borrowed parameter, a stack array or a buffer under iteration. A trusted [native adapter](native.md) can return owned bytes using the documented allocator contract.
-- Store binary data in records and typed results as an immutable `Blob`. Mutable buffer loans and [growable vectors](vectors.md) cannot escape into a field.
+- Store immutable bytes as a `Blob`. The standalone compiler also supports [private snapshots of arrays and vectors](nested-records.md) in records.
 
 ## Owned binary fields
 
@@ -52,7 +52,7 @@ fn decode(data: u8[], count: u64) -> Result<Packet> {
 - Assigning, passing or returning a Blob shares its storage by reference count. It can be a field or the payload of a checked result. A failed result carries an empty Blob and an error string.
 - Read a local with `.len`, indexing or iteration. Equality compares every byte, including embedded zeroes. A named Blob or a field can be passed directly as a shared `u8[]` argument, including to `net.write` and `hex.encode`.
 - `scan.asText(packet.body)` validates NUL-free UTF-8. On success a whole immutable Blob can share storage with the returned text. The text remains valid after the Blob goes out of scope. Mutable buffers and borrowed byte views still copy.
-- `copy = thaw(packet.body)` allocates an independent mutable heap buffer. Vela rejects attempts to write through an immutable Blob. Mutable `u8[]` still uses the two-word buffer ABI. It cannot itself be a field or result payload.
+- `copy = thaw(packet.body)` allocates an independent mutable heap buffer. Vela rejects attempts to write through an immutable Blob. A standalone record can hold a private `u8[]` snapshot. To return it in a `Result`, use that record as the payload.
 
 ## Binary files
 

@@ -12,7 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 # Use explicit paths. A developer checkout can also hold private inputs,
 # benchmark runs, local build caches and uncommitted package changes.
 MAIN = (
-    "LICENSE docs/primer.md docs/library.md docs/macos-app.md docs/derive.md docs/builder.md docs/incremental.md docs/taskgroup.md docs/modelcheck.md tools/derive.py tools/standalone/vela tools/standalone/README.md "
+    "LICENSE docs/primer.md docs/library.md docs/macos-app.md docs/nested-records.md docs/packed.md "
+    "docs/derive.md docs/builder.md docs/incremental.md docs/taskgroup.md docs/modelcheck.md tools/derive.py tools/standalone/vela tools/standalone/README.md "
     "tools/library/build.sh tools/library/exports.vel tools/library/entries.vel tools/library/darwin.sh tools/darwin/bench_entry.s "
     "tools/linux/selfhost.sh tools/linux/bootstrap-link.sh tools/fix.py tools/darwin/abi.s "
     "tools/linux/native.py tools/linux/bridge.py tools/linux/bridge.s tools/linux/adapters.s "

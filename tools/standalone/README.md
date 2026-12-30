@@ -20,9 +20,13 @@ The first run builds the compiler in `.build/`, then prints `Hello, Vela!`. You 
 
 On Apple Silicon or Linux x86-64, use `./vela library math.vel --export clamp -o libmath.a` to generate an archive and header. Linux x86-64 also needs Python 3 and GNU binutils for the native bridge and produces a companion linker script. See the [complete C example](https://github.com/xcrap/vela/blob/main/docs/native.md#exporting-a-static-c-library).
 
+On Apple Silicon, `vela app` packages a Vela executable, bundle metadata and resources in a local `.app`. It uses ad hoc signing. Distribution signing, notarization and the app’s user interface remain separate steps. See [macOS app packaging](https://github.com/xcrap/vela/blob/main/docs/macos-app.md).
+
 ## What’s included
 
 This archive includes the Vela compiler, optimizer, standard library, package sources and verified starting snapshots. Read `REVISION` for the parent commit and package pins. Run `./vela test` to rebuild the compiler, compare three generations and run Islands. Use `./vela --help` for available commands.
+
+On Apple Silicon, `import sqlite` links the system SQLite library using the Xcode Command Line Tools. Use `./vela run` or `./vela build` as usual. See the [SQLite example](https://github.com/xcrap/vela/blob/main/docs/native.md#sqlite).
 
 Ordinary Linux executables are static. On Linux x86-64 the default archive also supports trusted native objects and archives, including socket readiness adapters, with Python 3, GNU `as` and GNU `ld`. SQLite uses this bridge with the system `libsqlite3.so.0` and glibc. It requires no C compiler or SQLite headers. Use `--no-foreign` to exclude native and database links. Request the `--with-native` archive to include the example C source and its ABI header. Compiling a manifest containing C source requires `cc`.
 

@@ -125,7 +125,7 @@
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela check packages/vela-http/examples/server.vel
 ./vela asm packages/vela-http/examples/server.vel -o .build/server.s
 ./vela build packages/vela-http/examples/server.vel -o .build/server</code></pre></div>
-<p>See <a href="linux.html#on-a-linux-host">Linux builds</a> for target selection and <a href="native.html">native adapters</a> for external dependencies. On Linux x86-64, SQLite programs use the system SQLite library and glibc. A project that includes C source needs a C compiler.</p>
+<p>See <a href="linux.html#on-a-linux-host">Linux builds</a> for target selection and <a href="native.html">native adapters</a> for external dependencies. On Apple Silicon, the standalone compiler links <a href="native.html#sqlite">SQLite</a> from the macOS SDK. On Linux x86-64, SQLite programs use the system SQLite library and glibc. A project that includes C source needs a C compiler.</p>
 <h2 id="modules"><a href="#modules">Which parts run in Vela?</a></h2>
 <p>Both compilers share the Vela parser, type checker, optimizer, code generator and native tools.</p>
 <ul>

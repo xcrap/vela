@@ -26,7 +26,7 @@ This prints `1103` and `1`. Run `./vela run examples/vectors.vel` for a [byte an
 - Indexes start at zero and must be less than `v.len`. Reading and writing use `v[i]` and `v[i] = x`. Byte writes and appends require values from 0 to 255. An invalid constant is diagnosed when the compiler can prove the error. A failed runtime check or allocation exits with status 70.
 - `for x in v` borrows the vector for reading. `for mut x in v` gives exclusive access through the current element. Both prevent resizing during iteration.
 - Parameters of type `vector` and `byteVector` borrow the collection. Mark both sides of a mutable borrow with `mut`. Use `next = move v` in the declaring block to transfer ownership. The original name becomes invalid. Scope exit and early return free the current allocation once.
-- Vectors are distinct from fixed-length `u64[]` and `u8[]` buffers. Vectors cannot be returned, placed in fields or passed directly to a native adapter in this version.
+- Vectors are distinct from fixed-length `u64[]` and `u8[]` buffers. The standalone compiler can store a [snapshot in a record](nested-records.md) and return that record. Direct vector returns and vector parameters at the native adapter boundary are unsupported.
 
 ## Code generation
 

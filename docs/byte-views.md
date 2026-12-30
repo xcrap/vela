@@ -20,7 +20,11 @@ fn main() {
 
 This prints `9` and `0506`.
 
-## Rules
+## Numeric views
+
+Use `u32s(n)` and `f32s(n)` for zero-filled arrays of four-byte elements. Convert explicitly with `u32(x)` or `f32(x)`. In a call such as `total(view(data, 1, 2))`, the callee borrows two elements starting at index one. A numeric view keeps the element type and must go to a read-only parameter. A range is checked against its parent view. For example, a two-element view of a `u32[]` spans eight bytes. See [an example with records](nested-records.md#a-packed-buffer-in-a-record).
+
+## Byte view rules
 
 - The source is a named `u8[]`, a named `Blob` or a `Blob` field. `start` and `count` are `u64` expressions.
 - A view is valid only as an argument for a shared `u8[]` parameter, either of a Vela function or a built-in operation such as `hex.encode`, `scan.find` or the source of `copyBytes`. Use `snapshot(data, start, count)?` to keep the bytes as an owned `Blob`.
