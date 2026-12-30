@@ -1,4 +1,4 @@
-"""Link trusted C inputs with the Vela-generated x86-64 image.
+"""Link trusted native inputs with the Vela-generated x86-64 image.
 
 Only the host selects files and starts programs. The manifest grammar,
 function signatures, code generation, assembler and ELF writer run in Vela.
@@ -6,6 +6,7 @@ function signatures, code generation, assembler and ELF writer run in Vela.
 from pathlib import Path
 import os
 import platform
+import struct
 import subprocess
 import sys
 
@@ -13,6 +14,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 CORE = ROOT / "packages/vela/bootstrap/core"
 SRC = ROOT / "packages/vela/src"
+SQLITE = ROOT / "packages/vela-sqlite/src/linux-x86_64.s"
 
 
 def manifest_args(tool, filename, output):
@@ -39,7 +41,7 @@ def manifest_args(tool, filename, output):
             raise ValueError("expected a C source, object or static archive")
     if output and Path(output).exists() and any(os.path.samefile(output, p) for p in [path, *inputs]):
         raise ValueError("output conflicts with a native input")
-    return [*includes, *inputs, *libraries]
+    return includes, inputs, libraries
 
 
 def bridge(stage, obj, exports=()):
@@ -57,16 +59,82 @@ def bridge(stage, obj, exports=()):
     subprocess.run([sys.executable, "-B", HERE / "bridge.py", image, obj, *args], check=True)
 
 
+def assemble(source, dest, *definitions):
+    flags = [opt for name in definitions for opt in ("--defsym", name + "=1")]
+    subprocess.run(["as", "--64", *flags, source, "-o", dest], check=True)
+
+
+def direct_entry(program):
+    """A static PIE needs more than _start when the object requires loader work."""
+    header = struct.Struct("<IIQQQQQQ")
+    with program.open("rb") as stream:
+        elf = stream.read(64)
+        if elf[:7] != b"\x7fELF\x02\x01\x01" or elf[16:20] != b"\x03\x00\x3e\x00":
+            return False
+        offset, = struct.unpack_from("<Q", elf, 32)
+        size, count = struct.unpack_from("<HH", elf, 54)
+        if size != header.size:
+            return False
+        stream.seek(offset)
+        segments = stream.read(count * size)
+        for kind, _, start, _, _, length, _, _ in header.iter_unpack(segments):
+            if kind in (3, 7):  # PT_INTERP, PT_TLS
+                return False
+            if kind == 2:  # PT_DYNAMIC
+                stream.seek(start)
+                for tag, value in struct.iter_unpack("<QQ", stream.read(length)):
+                    if not tag:
+                        break
+                    # Dynamic dependencies, relocations (including RELR and
+                    # PLT), and initialization/finalization routines.
+                    if tag == 1 or (value and tag in (2, 8, 12, 13, 18, 27, 28, 33, 35)):
+                        return False
+    return True
+
+
 def link(stage, manifest, output):
-    extras = manifest_args(stage / "vela-manifest", manifest, output) if manifest else []
+    includes, inputs, libraries = (manifest_args(stage / "vela-manifest", manifest, output)
+                                   if manifest else ([], [], []))
     obj = stage / "program.o"
     bridge(stage, obj)
     sql = any(line.startswith(b"vx_sql_") for line in (stage / "program.s").read_bytes().splitlines())
-    flags = ["-DVELA_SQLITE", "-lsqlite3"] if sql else []
-    subprocess.run(["cc", "-O3", "-march=native", "-ffunction-sections", "-fdata-sections",
-                    "-I", SRC, obj, HERE / "adapters.c", *extras, *flags, "-lm",
-                    "-Xlinker", "-T", "-Xlinker", str(obj) + ".ld", "-Wl,--gc-sections",
-                    "-o", stage / "program"], check=True)
+    if sql:
+        sql_object = stage / "sqlite.o"
+        assemble(SQLITE, sql_object)
+        inputs.append(sql_object)
+        libraries.append("-l:libsqlite3.so.0")
+
+    program = stage / "program"
+    adapter = stage / "adapters.o"
+    source = HERE / "adapters.s"
+    script = str(obj) + ".ld"
+    if any(item.suffix == ".c" for item in inputs):
+        # Only a manifest explicitly containing user C source opts into cc.
+        assemble(source, adapter)
+        subprocess.run(["cc", "-O3", "-march=native", "-ffunction-sections", "-fdata-sections",
+                        "-I", SRC, *includes, obj, adapter, *inputs, *libraries, "-lm",
+                        "-Xlinker", "-T", "-Xlinker", script, "-Wl,--gc-sections",
+                        "-o", program], check=True)
+        return
+
+    flags = ["ld", "-pie", "-z", "text", "-z", "noexecstack", "--gc-sections",
+             "-T", script, "-o", program]
+    if not libraries:
+        # Let ld resolve archive members before deciding whether the selected
+        # objects are self-contained. No input is executed during this check.
+        assemble(source, adapter, "VELA_ENTRY", "VELA_STATIC")
+        probe = subprocess.run([*flags, "--no-dynamic-linker", "-static", obj, adapter, *inputs],
+                               stderr=subprocess.PIPE)
+        if probe.returncode == 0 and direct_entry(program):
+            sys.stderr.buffer.write(probe.stderr)
+            return
+
+    # Foreign objects can use the system allocator, TLS, constructors and
+    # buffered I/O. Use the glibc entry ABI without compiler startup objects.
+    assemble(source, adapter, "VELA_ENTRY")
+    subprocess.run([*flags, "--dynamic-linker", "/lib64/ld-linux-x86-64.so.2",
+                    "-z", "relro", "-z", "now", "--as-needed", obj, adapter, *inputs,
+                    *libraries, "-l:libm.so.6", "-l:libc.so.6"], check=True)
 
 
 def main(args):

@@ -92,9 +92,10 @@ def environment(langs=LANGS):
         subprocess.run(["sh", ROOT / "packages/vela/bootstrap/core/build.sh", "--x86-64", "refresh"],
                        check=True)
         extra.update(**compiler_info(), cc=version("cc", "--version"),
-                     sqlite_adapter_flags=["-O3", "-march=native", "-ffunction-sections", "-fdata-sections"])
+                     sqlite_assembler=version("as", "--version"), sqlite_linker=version("ld", "--version"),
+                     sqlite_adapter_flags=["--64"])
         sources.extend(ROOT / "tools/linux" / name
-                       for name in ("native.py", "adapters.c", "bridge.py", "bridge.s"))
+                       for name in ("native.py", "adapters.s", "bridge.py", "bridge.s"))
     elif LINUX_X86:
         extra.update(cc=version("cc", "--version"),
                      vela_cc_flags=["-O3", "-march=native", "-ffp-contract=off", "-fno-strict-aliasing"])

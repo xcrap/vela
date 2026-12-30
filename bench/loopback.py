@@ -71,7 +71,7 @@ def http_build(apps, source, work, check):
             extras = ["-D" + lang.upper() + "_CLIENT", source / "main.c", lib]
         exe = binaries[lang] = work / lang
         subprocess.run(["cc", *C_FLAGS, "-I", apps.COMPILER, "-I", work,
-                        *client, LINUX / "adapters.c", *extras, *LINK, "-o", exe], check=True)
+                        *client, LINUX / "adapters.s", *extras, *LINK, "-o", exe], check=True)
         builds[lang] = {"build_wall_ns": None if check else time.perf_counter_ns() - start,
                         "executable_bytes": exe.stat().st_size, "sha256": apps.sha(exe),
                         "client_object_sha256": apps.sha(obj)}
@@ -118,7 +118,7 @@ def environment(suite, source, http):
              *source.glob("main.*"), *source.glob("blood/*.blood"), *CORE.glob("*.vel"),
              *CORE.glob("*.sh")]
     if http:
-        files += [source / "counter.vel", LINUX / "native.py", LINUX / "adapters.c",
+        files += [source / "counter.vel", LINUX / "native.py", LINUX / "adapters.s",
                   LINUX / "bridge.py", LINUX / "bridge.s",
                   *(ROOT / "packages/vela-http/pure").glob("*.vel")]
         env.update(c_flags=C_FLAGS, link_flags=LINK,

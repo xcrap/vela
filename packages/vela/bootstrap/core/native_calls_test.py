@@ -114,7 +114,7 @@ vx_count vx_ext_sumPair(const uint8_t *data, uint64_t len) {
 """)
         exe = self.work / "program"
         subprocess.run(["cc", "-O2", "-I", ROOT / "packages/vela/src", obj, adapter,
-                        tools / "adapters.c", "-Xlinker", "-T", "-Xlinker", str(obj) + ".ld",
+                        tools / "adapters.s", "-Xlinker", "-T", "-Xlinker", str(obj) + ".ld",
                         "-lm", "-o", exe], check=True)
         result = subprocess.run([exe], capture_output=True, text=True, timeout=10)
         self.assertEqual((result.returncode, result.stdout, result.stderr),

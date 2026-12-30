@@ -202,7 +202,7 @@ def build(source, obj, *, main=False, functions=()):
         folder = Path(work)
         (folder / 'image').write_bytes(data)
         (folder / 'bridge.s').write_text('\n'.join(asm)+'\n')
-        subprocess.run(['cc', '-c', 'bridge.s', '-o', 'bridge.o'], cwd=folder, check=True)
+        subprocess.run(['as', '--64', 'bridge.s', '-o', 'bridge.o'], cwd=folder, check=True)
         obj.write_bytes((folder / 'bridge.o').read_bytes())
         Path(str(obj) + '.ld').write_text(script(const, bss))
 

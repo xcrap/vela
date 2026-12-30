@@ -1,11 +1,14 @@
-"""Probe the Vela x86-64 native bridge with a small independent C caller."""
+"""Exercise the Vela x86-64 native bridge and the native string ABI."""
+import ctypes
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import tempfile
 import unittest
 
 import bridge
+import native
 
 ROOT = Path(__file__).resolve().parents[2]
 CORE = ROOT / "packages/vela/bootstrap/core"
@@ -130,17 +133,19 @@ class Bridge(unittest.TestCase):
         exe = self.work / 'program'
         opts = ['-DLIBRARY'] if library else []
         subprocess.run(['cc', '-O2', '-I', ROOT / 'packages/vela/src', *opts, 'host.c', obj,
-                        Path(__file__).with_name('adapters.c').resolve(), '-Wl,--gc-sections',
+                        Path(__file__).with_name('adapters.s').resolve(), '-Wl,--gc-sections',
                         '-Xlinker', '-T', '-Xlinker', str(obj)+'.ld', '-o', exe],
                        cwd=self.work, check=True)
         segments = subprocess.check_output(['readelf', '-lW', exe], text=True)
         self.assertNotIn('RWE', segments)
         return exe
 
+    @unittest.skipUnless(shutil.which("cc"), "C caller requires cc")
     def test_application(self):
         out = subprocess.check_output([self.executable(), 'Olá', 'err'], timeout=10)
         self.assertEqual(out, "Olá\nerror\nbuffer!\nflushed".encode())
 
+    @unittest.skipUnless(shutil.which("cc"), "C caller requires cc")
     def test_library(self):
         subprocess.run([self.executable(library=True)], check=True, timeout=10)
 
@@ -151,6 +156,52 @@ class Bridge(unittest.TestCase):
         self.image.write_bytes(data)
         with self.assertRaisesRegex(ValueError, 'invalid Vela native import'):
             self.executable()
+
+    def test_text_adapters(self):
+        class Result(ctypes.Structure):
+            _fields_ = [("value", ctypes.c_void_p), ("error", ctypes.c_void_p)]
+
+        def contents(ptr):
+            length = ctypes.c_uint64.from_address(ptr - 8).value
+            return ctypes.string_at(ptr, length + 1)
+
+        valid = [b"", b"ascii", "\x7f\u0080\u07ff\u0800\ud7ff\ue000\uffff\U00010000\U0010ffff".encode()]
+        invalid = [b"\x00", b"a\x00b", b"\x80", b"\xc0\x80", b"\xc2", b"\xe0\x9f\xbf",
+                   b"\xed\xa0\x80", b"\xf0\x8f\xbf\xbf", b"\xf4\x90\x80\x80",
+                   b"\xf5\x80\x80\x80", b"\xf0\x9f\x8c", b"\xe2.\x80"]
+        for mode in ("static", "host"):
+            obj = self.work / (mode + ".o")
+            lib = self.work / (mode + ".so")
+            definitions = ["VELA_STATIC"] if mode == "static" else []
+            native.assemble(Path(__file__).with_name("adapters.s"), obj, *definitions)
+            libs = [] if mode == "static" else ["-l:libc.so.6"]
+            subprocess.run(["ld", "-shared", "--no-undefined", obj, *libs, "-o", lib], check=True)
+            api = ctypes.CDLL(str(lib))
+            api.vx_utf8.argtypes = api.vx_ok.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
+            api.vx_error.argtypes = [ctypes.c_char_p]
+            api.vx_ok.restype = api.vx_error.restype = Result
+            api.vx_retain.argtypes = api.vx_release.argtypes = [ctypes.c_void_p]
+            api.vx_retain.restype = api.vx_release.restype = None
+            for data in valid + invalid:
+                with self.subTest(mode=mode, data=data):
+                    source = ctypes.create_string_buffer(data)
+                    self.assertEqual(api.vx_utf8(source, len(data)), int(data in valid))
+                    pair = api.vx_ok(source, len(data))
+                    source[0] = 0  # The result owns a separate copy.
+                    api.vx_retain(pair.value)
+                    api.vx_release(pair.value)
+                    self.assertEqual(contents(pair.value), data + b"\0" if data in valid else b"\0")
+                    self.assertEqual(contents(pair.error), b"\0" if data in valid
+                                     else b"expected NUL-free UTF-8 text\0")
+                    api.vx_release(pair.value)
+                    api.vx_release(pair.error)
+            for message in (None, b"", b"\xff", b"fault"):
+                pair = api.vx_error(message)
+                self.assertEqual(contents(pair.value), b"\0")
+                self.assertEqual(contents(pair.error), b"fault\0" if message == b"fault"
+                                 else b"operation failed\0")
+                api.vx_release(pair.value)
+                api.vx_release(pair.error)
 
 
 if __name__ == "__main__":
