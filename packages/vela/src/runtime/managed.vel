@@ -100,13 +100,10 @@ struct DecimalSpan {
 fn scanUnsigned(data: u8[], start: u64, stop: u64) -> DecimalSpan {
     if start >= stop || stop > data.len { return DecimalSpan(0, false) }
     value = 0
-    limit = 1_844_674_407_370_955_161
     for i in start..stop {
         digit = data[i] - '0'
-        if digit > 9 { return DecimalSpan(0, false) }
-        if value >= limit {
-            if value > limit || digit > 5 { return DecimalSpan(0, false) }
-        }
+        if digit > 9 || value > 1_844_674_407_370_955_161 ||
+            (value == 1_844_674_407_370_955_161 && digit > 5) { return DecimalSpan(0, false) }
         value = value * 10 + digit
     }
     return DecimalSpan(value, true)
