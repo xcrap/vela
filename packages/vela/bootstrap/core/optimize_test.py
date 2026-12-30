@@ -245,6 +245,51 @@ fn main() { print(effect() * 0) }
 """)
         self.assertEqual(output, "99\n0\n")
 
+    def test_inline_guarded_arithmetic_and_forward_calls(self):
+        values = [0, 1, 36, 37, 38, 4095, 1 << 63, 2**64 - 1]
+        calls = "".join(f"    print(run({n}))\n" for n in values)
+        before, asm, output = self.verify("""
+fn run(v: u64) -> u64 {
+    return 17 + amount(v) + adjust(v) + amount(v)
+}
+fn amount(x: u64) -> u64 {
+    if x < 37 { return 73 }
+    return (x * 9 + 51) / 100
+}
+fn adjust(x: u64) -> u64 { return (x ^ 23) * 3 }
+fn main() {
+""" + calls + "}")
+        self.assertIn("bl user_9600_amount", before)
+        self.assertNotIn("bl user_9600_amount", asm)
+        self.assertNotIn("bl user_9600_adjust", asm)
+        self.assertIn("user_9600_amount:", asm)
+        mask = 2**64 - 1
+        expected = []
+        for n in values:
+            amount = 73 if n < 37 else ((n * 9 + 51) & mask) // 100
+            expected.append((17 + amount * 2 + (n ^ 23) * 3) & mask)
+        self.assertEqual(list(map(int, output.split())), expected)
+
+    def test_inline_keeps_guarded_traps_and_effects(self):
+        _, asm, output = self.verify("""
+fn guarded(n: u64) -> u64 {
+    if n < 3 { return 17 }
+    return n / 0
+}
+fn show(n: u64) -> u64 {
+    print(n)
+    return n + 4
+}
+fn main() {
+    print(show(11))
+    print(guarded(2))
+    print(guarded(3))
+}
+""", failure=True)
+        self.assertIn("bl user_9600_show", asm)
+        self.assertIn("bl user_9600_guarded", asm)
+        self.assertEqual(output, "11\n15\n17\n")
+
     def test_preserve_traps(self):
         for expression in ("arr[i]", "10 / (3 - i)"):
             with self.subTest(expression=expression):

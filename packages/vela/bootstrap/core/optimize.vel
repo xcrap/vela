@@ -819,7 +819,7 @@ fn forward(lines: stringVector, first: u64) -> u64 {
     for i in first + 1..lines.len {
         s = lines[i]
         if at(s, 0, "ldr x") && (at(s, 6, ", [sp], #16") || at(s, 7, ", [sp], #16")) { return i }
-        if i > first + 16 || s.len == 0 || s[0] == 'b' || s[0] == '.' || s == "ret" ||
+        if i > first + 24 || s.len == 0 || s[0] == 'b' || s[0] == '.' || s == "ret" ||
            at(s, 0, "cb") || at(s, 0, "tb") || contains(s, "sp") || contains(s, "x12") { break }
     }
     return 0
@@ -902,9 +902,9 @@ fn divisor(dst: stringVector) -> u64 {
     return value
 }
 
-// Keep the dividend and divisor in x0 and x1 for a possible MSUB.
+// Keep the dividend and divisor in x0 and x1 unless only the quotient is used.
 // Zero and signed non-powers of two keep their original checked path.
-fn divideLiteral(mut dst: stringVector, op: string) -> bool {
+fn divideLiteral(mut dst: stringVector, op: string, quotient: bool) -> bool {
     signed = op == "sdiv x2, x0, x1"
     if !signed && op != "udiv x2, x0, x1" { return false }
     d = divisor(dst)
@@ -942,6 +942,14 @@ fn divideLiteral(mut dst: stringVector, op: string) -> bool {
     // than 2^k. Otherwise use one extra bit and fold the implicit high
     // bit into the average of the dividend and the high product.
     extra = d - r >= (1 << k)
+    // An even divisor lets us halve the input and divisor first.
+    // The reciprocal stays unchanged. Its rounding error for d/2
+    // is below d/2 < 2^k, sufficient for a 63-bit input at shift k-1.
+    if extra && quotient && (d & 1) == 0 {
+        push(mut dst, "lsr x0, x0, #1")
+        k = k - 1
+        extra = false
+    }
     if extra {
         q = q + q
         if r + r >= d { q = q + 1 }
@@ -965,7 +973,8 @@ fn emit(lines: stringVector) {
     for i in 0..lines.len {
         if i < skip { continue }
         s = lines[i]
-        if s == "bl vc_nonzero1" && i + 1 < lines.len && divideLiteral(mut dst, lines[i + 1]) {
+        if s == "bl vc_nonzero1" && i + 1 < lines.len &&
+           divideLiteral(mut dst, lines[i + 1], i + 2 < lines.len && lines[i + 2] == "mov x0, x2") {
             skip = i + 2
             continue
         }
@@ -1032,8 +1041,97 @@ fn optimize(src: stringVector) {
     emit(reduced)
 }
 
+// Inline only whole unary integer expressions from the private emitter.
+// Match the frame and both returns exactly. An optional early return may
+// select a literal because the other arm cannot trap or have an effect.
+// x0 still holds the argument. x1..x3 are scratch at an ordinary call.
+fn leafReturn(src: stringVector, i: u64) -> bool {
+    return i + 2 < src.len && src[i] == "add sp, sp, #1280" &&
+           src[i + 1] == "ldp x29, x30, [sp], #16" && src[i + 2] == "ret"
+}
+
+fn leaf(src: stringVector, mut body: stringVector) -> bool {
+    if src.len < 9 || src[1] != "stp x29, x30, [sp, #-16]!" ||
+       src[2] != "sub sp, sp, #1280" || src[3] != "mov x29, sp" ||
+       src[4] != "str x0, [x29, #0]" { return false }
+    i = 5
+    cond = ~0
+    bound = 0
+    result = 0
+    if at(src[i], 0, ".Lcore") {
+        if src.len < 20 || src[6] != "ldr x0, [x29, #0]" || !at(src[7], 0, "movz x1, #") ||
+           src[8] != "cmp x0, x1" || !at(src[10], 0, "cbz x0, .Lcore") ||
+           !at(src[11], 0, "movz x0, #") || !leafReturn(src, 12) { return false }
+        branch = src[10]
+        if src[15] != part(branch, 8, branch.len) + ":" { return false }
+        cond = comparison(src[9])
+        limit = src[7]
+        value = src[11]
+        bound = number(limit, 10, limit.len)
+        result = number(value, 10, value.len)
+        if cond == ~0 || bound > 4095 || result > 65535 { return false }
+        push(mut body, "mov x3, x0")
+        i = 16
+    }
+    if src[i] != "ldr x0, [x29, #0]" { return false }
+    i = i + 1
+    while i + 1 < src.len && body.len < 12 && at(src[i], 0, "movz x1, #") {
+        op = operation(src, i + 1)
+        if op > 12 || (op >= 4 && op <= 6) { return false }
+        push(mut body, src[i])
+        if op == 3 {
+            // A successful plan proves a nonzero constant and replaces
+            // the entire check and divide before any caller sees it.
+            if !divideLiteral(mut body, src[i + 2], true) { return false }
+            push(mut body, src[i + 3])
+            i = i + 4
+        } else {
+            push(mut body, src[i + 1])
+            i = i + 2
+        }
+    }
+    if !leafReturn(src, i) { return false }
+    if cond != ~0 {
+        push(mut body, "movz x1, #" + text(result))
+        push(mut body, "cmp x3, #" + text(bound))
+        push(mut body, "csel x0, x1, x0, " + condition(cond))
+    }
+    return body.len <= 20
+}
+
+// Keep just the first 32 lines per candidate while indexing forward
+// references. The original definitions remain for indirect callers.
+fn leaves(input: string, mut index: dict, mut code: stringVector) {
+    src = stringVector()
+    body = stringVector()
+    for pos in 0..input.len {
+        if input[pos] != 'u' || (pos != 0 && input[pos - 1] != 10) || !at(input, pos, "user_") { continue }
+        clear(mut src)
+        clear(mut body)
+        begin = pos
+        while begin < input.len && src.len < 32 {
+            end = begin
+            while end < input.len && input[end] != 10 { end = end + 1 }
+            line = part(input, begin, end)
+            if line == ".text" { break }
+            push(mut src, line)
+            begin = end + 1
+        }
+        if leaf(src, mut body) {
+            name = src[0]
+            index["bl " + part(name, 0, name.len - 1)] = code.len + 1
+            for i in 0..body.len { push(mut code, body[i]) }
+            push(mut code, "")
+        }
+    }
+}
+
 fn main() {
     input = readFile(arg(1))?
+    index = dict()
+    code = stringVector()
+    leaves(input, mut index, mut code)
+    budget = 0
     src = stringVector()
     begin = 0
     while begin < input.len {
@@ -1043,9 +1141,24 @@ fn main() {
         if at(line, 0, "user_") || line == "vc_main:" {
             optimize(src)
             clear(mut src)
+            budget = 32
+        }
+        begin = end + 1
+        if budget != 0 && src.len >= 2 && at(line, 0, "bl user_") &&
+           src[src.len - 2] == "str x0, [sp, #-16]!" && src[src.len - 1] == "ldr x0, [sp], #16" {
+            start = index[line]
+            if start != 0 {
+                pop(mut src)
+                pop(mut src)
+                for j in start - 1..code.len {
+                    if code[j] == "" { break }
+                    push(mut src, code[j])
+                }
+                budget = budget - 1
+                continue
+            }
         }
         push(mut src, line)
-        begin = end + 1
     }
     optimize(src)
 }
