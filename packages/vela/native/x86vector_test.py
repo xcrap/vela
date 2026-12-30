@@ -8,6 +8,7 @@ from x86row_test import load, MASK
 
 APPEND = bytes.fromhex("f3 41 0f 7f 02 66 0f d4 c1 49 83 c2 10")
 PRODUCT = bytes.fromhex("48 89 c1 48 31 f9 49 89 0a 4c 01 c0")
+RAMP = bytes.fromhex("f3 41 0f 7f 02 66 0f fc c1 49 89 ca 72")
 MASKED = bytes.fromhex("66 48 0f 7e c0 48 21 f8 4c 01 c0")
 DRAIN = bytes.fromhex("f3 41 0f 6f 4a e0 66 0f d4 c1")
 
@@ -56,7 +57,9 @@ def append(start, count, capacity, initial=(), *, alternate=False, changed=False
     if step is not None:
         code.extend(load(23, seed))
         value = product(step, changed)
-    if byte:
+    if byte and seed is None:
+        value = ["mov x0, x19", f"and x0, x0, #{mask}"]
+    elif byte:
         code.extend(load(23, seed))
         value = [f"movz x0, #{offset}", "mov x12, x0", "mov x0, x23", "mov x1, x19",
                  "add x0, x0, x1", f"and x0, x0, #{mask}", "mov x1, x0", "mov x0, x12",
@@ -82,8 +85,9 @@ def append(start, count, capacity, initial=(), *, alternate=False, changed=False
         words = list(initial) + [seed + n*step if changed else seed ^ (n*step)
                                  for n in range(start, stop)]
     if byte:
-        code.extend(expect(23, seed))
-        words = list(initial) + [offset + ((seed+n) & mask) for n in range(start, stop)]
+        if seed is not None:
+            code.extend(expect(23, seed))
+        words = list(initial) + [offset + (((seed or 0)+n) & mask) for n in range(start, stop)]
     if alternate:
         words[len(initial)] = alternate_value
     while capacity < len(words):
@@ -157,10 +161,24 @@ class VectorLoops(unittest.TestCase):
         # initial lengths, and the largest permitted output byte.
         for n in range(1, 21):
             with self.subTest(count=n):
-                self.check_loop(append(4, n, 26, (33, 2, 1), mask=255, seed=MASK-9), MASKED)
+                self.check_loop(append(4, n, 26, (33, 2, 1), mask=255, seed=MASK-9), RAMP)
         self.check_loop(append(0, 37, 0, mask=7, offset=248), MASKED)
         self.check_loop(append(MASK-25, 25, 24, mask=60, offset=19, frame=True), MASKED)
         self.check_loop(append(3, 18, 30, mask=127, offset=121, alternate=True), MASKED)
+
+    def test_byte_index_append(self):
+        for count in range(1, 36):
+            with self.subTest(count=count):
+                body = append(253, count, 42, (14, 21, 33), seed=None, mask=255)
+                self.check_loop(body, RAMP)
+        self.check_loop(append(1, 279, 0, seed=None, mask=255), RAMP)
+        self.check_loop(append(MASK-31, 31, 31, seed=None, mask=255, frame=True), RAMP)
+        self.check_loop(append(3, 19, 20, seed=None, mask=60, alternate=True), MASKED)
+        self.check_loop(append(0, 7, 9, seed=None, mask=511), MASKED, eligible=False)
+        body = append(251, 10, 12, seed=None, mask=511)
+        image = self.execute(".Lmanaged_pair_scans:\n" + body, status=70)
+        self.assertNotIn(MASKED, image)
+        self.assertNotIn(RAMP, image)
 
     def test_masked_byte_validation(self):
         # Even if the particular range fits, the full expression is

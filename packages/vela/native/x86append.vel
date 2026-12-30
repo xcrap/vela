@@ -7,7 +7,7 @@ import x86integer
 import x86row
 import x86control
 
-// Require the entire non-growing arm of vc_push. A different helper,
+// Require the entire non-growing arm of each push. A different helper,
 // an alternate ABI or a custom runtime must keep the original loop.
 fn pushBody(src: u8[], entry: u64, byte: bool, scans: u64[]) -> bool {
     pos = entry
@@ -66,8 +66,8 @@ fn byteSeries(src: u8[], first: u64, length: u64) -> Series {
     return Series(first+11, counter, seed, 0, mask, offset)
 }
 
-// Recognize either i or seed ^ (i * constant). The multiplier is
-// materialized by one MOVZ and up to three MOVKs in source order.
+// Besides the offset form, recognize i, i & mask, or seed ^ (i * constant).
+// The multiplier uses one MOVZ and up to three MOVKs in source order.
 fn series(src: u8[], first: u64, length: u64) -> Series {
     bad = Series(0, 0, 0, 0, 0, 0)
     if (x86row.word(src, first) & 0xffe0001f) == 0xd2800000 {
@@ -75,8 +75,15 @@ fn series(src: u8[], first: u64, length: u64) -> Series {
     }
     reg = source(src, first)
     if !local(reg) || x86row.word(src, first) != (0xaa0003e0 | (reg << 16)) { return bad }
-    if x86row.word(src, first+1) == 0xaa0003e1 { return Series(first+3, reg, 0, 1, 0, 0) }
-    if first+15 >= length || x86row.word(src, first+1) != 0xaa0003ec { return bad }
+    next = x86row.word(src, first+1)
+    if next == 0xaa0003e1 { return Series(first+3, reg, 0, 1, 0, 0) }
+    if (next & 0xff8003ff) == 0x92000000 {
+        mask = x86integer.logicalMask(next, true)
+        if first+9 >= length || mask == 0 || mask > 255 ||
+           x86row.word(src, first+2) != 0xaa0003e1 { return bad }
+        return Series(first+4, reg, 0, 0, mask, 0)
+    }
+    if first+15 >= length || next != 0xaa0003ec { return bad }
     counter = source(src, first+2)
     if !local(counter) || counter == reg ||
        x86row.word(src, first+2) != (0xaa0003e0 | (counter << 16)) ||
@@ -175,24 +182,34 @@ fn products(values: Series, mut out: u8[], at: u64) -> u64 {
     return x86.put(mut out, p, 1, loop-p-1)
 }
 
-// Build eight consecutive byte lanes. PADD[B] wraps independently,
-// so high seed bits and counter overflow cannot affect a masked byte.
+// If every bit survives masking then offset must be zero. Assemble
+// the upper eight lanes by advancing a copy of the lower eight.
+// Store entire SSE2 vectors directly, then up to one more quadword.
+fn byteRamp(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x660ffcc8660f6cc1) // paddb xmm1,xmm0 / punpcklqdq
+    p = x86.op(mut out, p, 0xb810101010)
+    p = x86.op(mut out, p, 0x660f6ec8)
+    p = x86.op(mut out, p, 0x660f70c900)          // xmm1 = byte stride 16
+    loop = p
+    tail = x86.op(mut out, p, 0x498d4a104c39d977) // rcx = next / ja partial
+    p = x86.op(mut out, tail+1, 0xf3410f7f02)     // movdqu [r10],xmm0
+    p = x86.op(mut out, p, 0x660ffcc14989ca72)    // advance lanes / jb loop
+    p = x86.put(mut out, p, 1, loop-p-1)
+    out[tail] = p-tail-1
+    short = x86.op(mut out, p, 0xf6c20874)        // test dl,8 / jz
+    p = x86.op(mut out, short+1, 0x66410fd602)    // movq [r10],xmm0
+    p = x86.op(mut out, p, 0x4983c208)
+    p = x86.op(mut out, p, 0x660f73d808)          // psrldq xmm0,8
+    out[short] = p-short-1
+    return x86.op(mut out, p, 0x66480f7ec0)       // rax = up to six bytes
+}
+
 // The range check in byteSeries prevents carries between packed bytes
-// when adding the replicated offset. No partial store crosses the end.
-fn maskedBytes(values: Series, mut out: u8[], at: u64) -> u64 {
+// when adding the replicated offset. Partial stores use the low bits
+// of the original even batch size, so neither loop needs a padded tail.
+fn byteGroups(values: Series, mut out: u8[], at: u64) -> u64 {
     ones = 0x0101010101010101
-    p = x86.load(mut out, at, 7, values.seed)
-    p = x86.op(mut out, p, 0x01f7400fb6ff)         // edi = (seed + i) & 255
-    p = x86.op(mut out, p, 0x49b8)
-    p = x86.put(mut out, p, 8, ones)
-    p = x86.op(mut out, p, 0x490faff8)             // imul rdi,r8
-    p = x86.op(mut out, p, 0x66480f6ec7)           // xmm0 = repeated starting byte
-    p = x86.op(mut out, p, 0x48b8)
-    p = x86.put(mut out, p, 8, 0x0706050403020100)
-    p = x86.op(mut out, p, 0x66480f6ec8)
-    p = x86.op(mut out, p, 0x660ffcc148b8)         // paddb xmm0,xmm1
-    p = x86.put(mut out, p, 8, 8*ones)
-    p = x86.op(mut out, p, 0x66480f6ec848bf)       // xmm1 = byte stride 8
+    p = x86.op(mut out, at, 0x48bf)
     p = x86.put(mut out, p, 8, values.mask*ones)
     p = x86.op(mut out, p, 0x49b8)
     p = x86.put(mut out, p, 8, values.offset*ones)
@@ -203,17 +220,41 @@ fn maskedBytes(values: Series, mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, tail+1, 0x498902660ffcc1)  // store / advance all lanes
     p = x86.op(mut out, p, 0x4989ca72)             // mov r10,rcx / jb loop
     p = x86.put(mut out, p, 1, loop-p-1)
-    done = x86.op(mut out, p, 0xeb)
-    out[tail] = done-tail
-    // Batch size in RDX is even. The remainder is 2, 4 or 6.
-    two = x86.op(mut out, done+1, 0xf6c20474)
+    out[tail] = p-tail-1
+    return p
+}
+
+// Build eight consecutive byte lanes. PADDB wraps independently,
+// so high seed bits and counter overflow cannot affect a masked byte.
+fn maskedBytes(values: Series, mut out: u8[], at: u64) -> u64 {
+    ones = 0x0101010101010101
+    p = at
+    if values.seed == 0 {
+        p = x86.op(mut out, p, 0x400fb6fe)          // edi = i & 255
+    } else {
+        p = x86.load(mut out, p, 7, values.seed)
+        p = x86.op(mut out, p, 0x01f7400fb6ff)     // edi = (seed + i) & 255
+    }
+    p = x86.op(mut out, p, 0x49b8)
+    p = x86.put(mut out, p, 8, ones)
+    p = x86.op(mut out, p, 0x490faff8)             // imul rdi,r8
+    p = x86.op(mut out, p, 0x66480f6ec7)           // xmm0 = repeated starting byte
+    p = x86.op(mut out, p, 0x48b8)
+    p = x86.put(mut out, p, 8, 0x0706050403020100)
+    p = x86.op(mut out, p, 0x66480f6ec8)
+    p = x86.op(mut out, p, 0x660ffcc148b8)         // paddb xmm0,xmm1
+    p = x86.put(mut out, p, 8, 8*ones)
+    p = x86.op(mut out, p, 0x66480f6ec8)           // xmm1 = byte stride 8
+    if values.mask == 255 { p = byteRamp(mut out, p) }
+    else { p = byteGroups(values, mut out, p) }
+    // Batch size in RDX is even. The remainder is 0, 2, 4 or 6.
+    two = x86.op(mut out, p, 0xf6c20474)
     p = x86.op(mut out, two+1, 0x41890248c1e820)   // store low dword / shr rax,32
     p = x86.op(mut out, p, 0x4983c204)
     out[two] = p-two-1
     four = x86.op(mut out, p, 0xf6c20274)
     p = x86.op(mut out, four+1, 0x66418902)        // store low word
     out[four] = p-four-1
-    out[done] = p-done-1
     return p
 }
 

@@ -169,6 +169,8 @@ class RuntimeFast(unittest.TestCase):
             operation("get", i, i+35 if i in (2, 3) else i+7, i < 5)
         runtime = arena_test.kernel(4096)
         guarded = runtime.replace(".Kfind:\n", ".Kfind:\n    cbnz x25, vc_trap\n")
+        # A stale hint must branch directly to the full native probe.
+        guarded = guarded.replace(".Kupdate_string:\n", ".Kupdate_string:\n    cbnz x25, vc_trap\n")
         with patch.object(arena_test, "kernel", return_value=guarded):
             self.probe("\n".join(data + code))
 
@@ -283,7 +285,7 @@ class RuntimeFast(unittest.TestCase):
     def test_reused_key_storage_and_reset(self):
         # Same address, same length, differing bytes at every offset.
         # A reset must discard the previous entry even for the same key.
-        self.probe("""
+        body = """
     bl vc_dict
     mov x19, x0
     sub sp, sp, #32
@@ -339,7 +341,17 @@ class RuntimeFast(unittest.TestCase):
     cmp x0, #1
     b.ne vc_trap
     add sp, sp, #32
-""", capacity=32768)
+"""
+        self.probe(body, capacity=32768)
+        if X86:
+            # vc_set_local must still copy on insertion when the native
+            # miss skips the second hint check. Remove the version marker
+            # separately to exercise the old, ordinary miss path as well.
+            runtime = arena_test.kernel(32768)
+            guarded = runtime.replace(".Kupdate_string:\n", ".Kupdate_string:\n    b vc_trap\n")
+            for code in (guarded, runtime.replace(".Kentry_batches_v1:", "")):
+                with patch.object(arena_test, "kernel", return_value=code):
+                    self.probe(".Lmanaged_pair_scans:\n" + body, capacity=32768)
 
     def test_ordinary_write_after_hash_collision(self):
         # Both keys hash to 1103204420 under 32-bit FNV-1a. A second

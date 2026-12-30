@@ -224,6 +224,69 @@ class FloatLoops(unittest.TestCase):
             self.assertTrue(guard in self.execute(body))
         self.assertFalse(guard in self.execute(body, status=42, replace=custom))
 
+    def test_checked_stack_operand_and_alternate_entries(self):
+        for op, result in (("fadd", 7.5), ("fsub", 2.5), ("fmul", 12.5), ("fdiv", 2.0)):
+            for entry in ("", "b .read", "b .pop", "b .binary", "outside"):
+                pre = ["stp x29, x30, [sp, #-16]!", "sub sp, sp, #64", "mov x29, sp",
+                       "add x19, x29, #16", "mov x2, #2", "stur x2, [x19, #-8]"]
+                pre += load(3, bits(5.0)) + load(4, bits(2.5)) + ["str x4, [x19, #8]", "mov x0, x3"]
+                index = "mov x1, x21"
+                if op in ("fsub", "fdiv"):
+                    pre += [f"mov x21, #{1 if entry == 'outside' else 0}"]
+                    index = "mov x0, x21\n    add x0, x0, #1\n    mov x1, x0"
+                else:
+                    pre += [f"mov x21, #{2 if entry == 'outside' else 1}"]
+                if entry.startswith("b "):
+                    pre += ["cmp x21, x2", "mov x1, x4"]
+                    if entry != "b .binary":
+                        pre += ["str x0, [sp, #-16]!", "add x0, x19, #8"]
+                    pre += [entry]
+                post = ["b.hs vc_trap", "b.pl vc_trap", "mov x5, sp", "cmp x5, x29", "b.ne vc_trap",
+                        "fmov x6, d0", "fmov x7, d1", "cmp x7, x4", "b.ne vc_trap",
+                        "cmp x1, x4", "b.ne vc_trap", "cmp x2, #2", "b.ne vc_trap"]
+                post += load(27, bits(result)) + ["cmp x0, x27", "b.ne vc_trap", "cmp x6, x27", "b.ne vc_trap"]
+                if entry != "b .binary":
+                    post += ["ldur x5, [sp, #-16]", "cmp x5, x3", "b.ne vc_trap"]
+                post += ["add sp, sp, #64", "ldp x29, x30, [sp], #16", "ret"]
+                body = "\n".join(pre) + f"""
+    str x0, [sp, #-16]!
+    {index}
+    mov x0, x19
+    ldur x2, [x0, #-8]
+    cmp x1, x2
+    b.hs .outside
+    add x0, x0, x1, lsl #3
+.read:
+    ldr x0, [x0]
+    mov x1, x0
+.pop:
+    ldr x0, [sp], #16
+.binary:
+    fmov d0, x0
+    fmov d1, x1
+    {op} d0, d0, d1
+    fmov x0, d0
+""" + "\n".join(post) + """
+.outside:
+    b.ne vc_trap
+    cmp x0, x19
+    b.ne vc_trap
+    cmp x1, #2
+    b.ne vc_trap
+    cmp x2, #2
+    b.ne vc_trap
+    ldr x5, [sp], #16
+    cmp x5, x3
+    b.ne vc_trap
+    mov x5, sp
+    cmp x5, x29
+    b.ne vc_trap
+    mov x0, #42
+    b .Kexit
+"""
+                image = self.execute(body, status=42 if entry == "outside" else 0)
+                self.assertTrue(bytes.fromhex("f2 0f 10 0c f3 4d 8d 76 10") in image)
+
     def test_alternate_entry_and_fallback(self):
         self.assertIn(CACHE, self.recurrence(19, MASK, 7, .125, .375, 255, alternate=True))
         for extra in ("mov x4, x26", "mov x19, x19", "cbnz x26, .skip\n.skip:"):

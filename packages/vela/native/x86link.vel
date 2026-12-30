@@ -478,7 +478,44 @@ fn indexArgs(src: u8[], i: u64, n: u64, mut out: u8[], at: u64) -> u64 {
     return x86.op(mut out, pos, 0x488b7bf8) // mov rdi,[rbx-8]
 }
 
+// A pushed left operand, a checked indexed read, then a pop and binary
+// operation. The two intervening memory accesses are both reads, so the
+// saved operand can stay in XMM0 even if a read aliases the stack slot.
+fn stackedSpan(src: u8[], i: u64, scans: u64[]) -> u64 {
+    if i+14 >= scans.len || scans[i] != 0 || instruction(src, i) != 0xf81f0fe0 { return 0 }
+    args = indexSpan(src, i+1, scans)
+    if args == 0 { return 0 }
+    check = i+1+args
+    if check+10 >= scans.len || instruction(src, check) != 0xeb02003f ||
+       (instruction(src, check+1) & 0xff00001f) != 0x54000002 ||
+       instruction(src, check+2) != 0x8b010c00 || instruction(src, check+3) != 0xf9400000 ||
+       instruction(src, check+4) != 0xaa0003e1 || instruction(src, check+5) != 0xf84107e0 { return 0 }
+    for j in check..check+10 { if scans[j] != 0 { return 0 } }
+    // Let the regular floating-point pass keep longer chains intact.
+    if instruction(src, check+6) != 0x9e670000 || instruction(src, check+7) != 0x9e670021 ||
+       floatSpan(src, check+6, scans) != 4 { return 0 }
+    return args+11
+}
+
+fn stackedBinary(src: u8[], i: u64, n: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
+    // Preserve the actual store and decremented SP on the bounds exit.
+    // Index staging uses integer scratch registers and XMM2..15 homes.
+    p = x86.op(mut out, at, 0x66480f6ec3) // movq xmm0,rbx
+    p = x86memory.emit(0xf81f0fe0, mut out, p)
+    p = indexArgs(src, i+1, n-11, mut out, p)
+    p = comparison(src, i+n-10, offsets, mut out, p)
+    p = x86.op(mut out, p, 0xf20f100cf3) // movsd xmm1,[rbx+8*rsi]
+    p = x86.op(mut out, p, 0x4d8d7610) // lea r14,[r14+16]
+    opcode = x86float.binaryOpcode(instruction(src, i+n-2))
+    p = x86.op(mut out, p, 0xf20000c1 | (opcode << 8))
+    p = x86.op(mut out, p, 0x66480f7ece) // movq rsi,xmm1
+    p = x86.store(mut out, p, 6, 33)
+    p = x86float.storeDouble(mut out, p, 0)
+    return x86float.copyDouble(0, mut out, p)
+}
+
 fn specialize(src: u8[], i: u64, tag: u64, offsets: u64[], symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
+    if tag >> 32 == 21 { return stackedBinary(src, i, tag & 0xffffffff, offsets, mut out, at) }
     if tag >> 32 == 20 { return divide(i, offsets, mut out, at) }
     if tag >> 32 == 19 { return indexArgs(src, i, tag & 0xffffffff, mut out, at) }
     if tag >> 32 == 17 {
@@ -558,6 +595,10 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
             } else {
                 span = indexSpan(src, i, scans)
                 if span != 0 { scans[i] = (19 << 32) | span }
+                else {
+                    span = stackedSpan(src, i, scans)
+                    if span != 0 { scans[i] = (21 << 32) | span }
+                }
             }
         }
         prefix = 0
@@ -609,7 +650,7 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
         at = offsets[i]
         if scans[i] != 0 { at = specialize(src, i, scans[i], offsets, symbols, areas[2], mut out, at) }
         kind = scans[i] >> 32
-        if kind == 6 || kind == 7 || kind == 13 || kind == 17 || kind == 19 || kind == 20 {
+        if kind == 6 || kind == 7 || kind == 13 || kind == 17 || kind == 19 || kind == 20 || kind == 21 {
             if at != offsets[i + (scans[i] & 0xffffffff)] { fail("unstable native group size") }
         } else if at >= pos {
             tail = lower(src, i, offsets, areas[1], mut out, at)
