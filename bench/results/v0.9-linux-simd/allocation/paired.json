@@ -1,0 +1,320 @@
+{
+  "builds": {
+    "before": {
+      "environment": {
+        "assembly_sha256": "fe39a55665a9fc155c0e7907269910fe65a7c4d2f56b6bda00335b24bcf79bb1",
+        "formatter": "std::to_chars",
+        "blake3_c": "1.8.9",
+        "blake3_provider": "1.8.9 (stock C)",
+        "zstd": "1.6.0 (zstd-sys, stock x86-64 decoder with assembly)",
+        "vela_driver": "self-hosted",
+        "vela_tools_sha256": {
+          "vela-core": "24558f2956a1b26ccc0c1a8a95b358ec84c20189b0d5113468e66e48a080a2ef",
+          "vela-core-link": "ced4efcd44058b2a861c0aa1ea01c17084028215d767802fa4524481ffe45129",
+          "vela-optimize": "cde8c5f33f34aa275b96ff68d1c080a64650d3d1f78efdf7da42a6f6709d8396",
+          "vela-bundle": "d75af81d1c2daf812b369463c644b6884f7c76174ca28537ff80f5f827065b9e",
+          "vela-manifest": "af48b44b16db74865c8aceaaff35bc6431604ddf70cf3f02bcb888dc1ab0a2da"
+        },
+        "runtime_flags": [],
+        "cc_flags": [
+          "-O3",
+          "-march=native"
+        ],
+        "cc": "cc (Debian 14.2.0-19) 14.2.0",
+        "cxx": "c++ (Debian 14.2.0-19) 14.2.0",
+        "sha256_provider": "OpenSSL 3.5.7"
+      },
+      "sha256": "8383eca41135442d7b2edfa2d91d2467a57380df0b6595dfc22ce929d6f129c4"
+    },
+    "after": {
+      "environment": {
+        "assembly_sha256": "2afda366d4d838087ba6d6b25194ddf4aa4c767e702f839b980160df0d497ed9",
+        "formatter": "std::to_chars",
+        "blake3_c": "1.8.9",
+        "blake3_provider": "1.8.9 (stock C)",
+        "zstd": "1.6.0 (zstd-sys, stock x86-64 decoder with assembly)",
+        "vela_driver": "self-hosted",
+        "vela_tools_sha256": {
+          "vela-core": "fd1e510d9f33f41343649356157b871144eedfbd1f513ca9f832174d78240732",
+          "vela-core-link": "bd70cf566d7d376e1b9d593eedbab519419e7ac8240fea3ef075a92a594a38fa",
+          "vela-optimize": "cde8c5f33f34aa275b96ff68d1c080a64650d3d1f78efdf7da42a6f6709d8396",
+          "vela-bundle": "d75af81d1c2daf812b369463c644b6884f7c76174ca28537ff80f5f827065b9e",
+          "vela-manifest": "af48b44b16db74865c8aceaaff35bc6431604ddf70cf3f02bcb888dc1ab0a2da"
+        },
+        "runtime_flags": [],
+        "cc_flags": [
+          "-O3",
+          "-march=native"
+        ],
+        "cc": "cc (Debian 14.2.0-19) 14.2.0",
+        "cxx": "c++ (Debian 14.2.0-19) 14.2.0",
+        "sha256_provider": "OpenSSL 3.5.7"
+      },
+      "sha256": "5d4e3783f59c0ab3a5e9d0b6c2e6fabe36b77e21c0a338d49d36152cd11d13c2"
+    }
+  },
+  "order": [
+    [
+      "before",
+      "after"
+    ],
+    [
+      "after",
+      "before"
+    ],
+    [
+      "before",
+      "after"
+    ],
+    [
+      "after",
+      "before"
+    ],
+    [
+      "before",
+      "after"
+    ],
+    [
+      "after",
+      "before"
+    ],
+    [
+      "before",
+      "after"
+    ],
+    [
+      "after",
+      "before"
+    ],
+    [
+      "before",
+      "after"
+    ],
+    [
+      "after",
+      "before"
+    ],
+    [
+      "before",
+      "after"
+    ],
+    [
+      "after",
+      "before"
+    ]
+  ],
+  "cases": {
+    "alloc_churn_mixed": {
+      "checksum": "9191024116632253036",
+      "samples": [
+        {
+          "before": 153072782,
+          "after": 187717063
+        },
+        {
+          "after": 164009781,
+          "before": 196136210
+        },
+        {
+          "before": 175193192,
+          "after": 206561237
+        },
+        {
+          "after": 168778169,
+          "before": 168571873
+        },
+        {
+          "before": 197726265,
+          "after": 211242449
+        },
+        {
+          "after": 171648675,
+          "before": 168671400
+        },
+        {
+          "before": 177989057,
+          "after": 173954679
+        },
+        {
+          "after": 175004915,
+          "before": 199839408
+        },
+        {
+          "before": 203969176,
+          "after": 178453771
+        },
+        {
+          "after": 166052344,
+          "before": 261621210
+        },
+        {
+          "before": 183355836,
+          "after": 170360877
+        },
+        {
+          "after": 204928360,
+          "before": 156772315
+        }
+      ]
+    },
+    "arena_alloc_20k": {
+      "checksum": "4157623800711223101",
+      "samples": [
+        {
+          "before": 1353429,
+          "after": 1900096
+        },
+        {
+          "after": 2264278,
+          "before": 2185529
+        },
+        {
+          "before": 3703582,
+          "after": 3706272
+        },
+        {
+          "after": 4660476,
+          "before": 5338531
+        },
+        {
+          "before": 4658113,
+          "after": 2051286
+        },
+        {
+          "after": 1520301,
+          "before": 1479821
+        },
+        {
+          "before": 2194913,
+          "after": 2149825
+        },
+        {
+          "after": 1998376,
+          "before": 5253533
+        },
+        {
+          "before": 2860441,
+          "after": 1342613
+        },
+        {
+          "after": 1986563,
+          "before": 2471301
+        },
+        {
+          "before": 3072091,
+          "after": 2203136
+        },
+        {
+          "after": 2483050,
+          "before": 1832274
+        }
+      ]
+    },
+    "nested_map_vec_mut": {
+      "checksum": "11007074721065753643",
+      "samples": [
+        {
+          "before": 39095829,
+          "after": 63831567
+        },
+        {
+          "after": 48904980,
+          "before": 56364454
+        },
+        {
+          "before": 49515015,
+          "after": 43855326
+        },
+        {
+          "after": 27276836,
+          "before": 54303995
+        },
+        {
+          "before": 43070608,
+          "after": 34388032
+        },
+        {
+          "after": 32886849,
+          "before": 32704824
+        },
+        {
+          "before": 30638315,
+          "after": 43101133
+        },
+        {
+          "after": 52283185,
+          "before": 47145607
+        },
+        {
+          "before": 49814948,
+          "after": 46319836
+        },
+        {
+          "after": 47508556,
+          "before": 48477223
+        },
+        {
+          "before": 72835922,
+          "after": 56092622
+        },
+        {
+          "after": 58599267,
+          "before": 39318377
+        }
+      ]
+    },
+    "json_parse": {
+      "checksum": "6145850015119858939",
+      "samples": [
+        {
+          "before": 19096591,
+          "after": 18370002
+        },
+        {
+          "after": 18863339,
+          "before": 25866530
+        },
+        {
+          "before": 28347858,
+          "after": 25840171
+        },
+        {
+          "after": 26024235,
+          "before": 26133004
+        },
+        {
+          "before": 32094680,
+          "after": 21793314
+        },
+        {
+          "after": 19431629,
+          "before": 22050463
+        },
+        {
+          "before": 21435402,
+          "after": 18848836
+        },
+        {
+          "after": 20283138,
+          "before": 19174500
+        },
+        {
+          "before": 20195445,
+          "after": 24696940
+        },
+        {
+          "after": 23180464,
+          "before": 38062716
+        },
+        {
+          "before": 21376884,
+          "after": 19689480
+        },
+        {
+          "after": 19112525,
+          "before": 27957977
+        }
+      ]
+    }
+  }
+}

@@ -1,5 +1,5 @@
 'use strict';
-const reports = 'https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-decimal/';
+const reports = 'https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-simd/';
 const categories = document.getElementById('groups');
 const results = document.getElementById('results');
 const format = new Intl.NumberFormat('en-US', {maximumFractionDigits: 3});
@@ -87,6 +87,19 @@ function rowChart(parent,row,n,alternate,size) {
   }
 }
 
+function arrowKeys(container) {
+  [...container.children].forEach((button,i) => {
+    button.onkeydown = event => {
+      const index = {ArrowRight:i+1,ArrowLeft:i-1,Home:0,End:container.children.length-1}[event.key];
+      if (index === undefined) return;
+      event.preventDefault();
+      const neighbor = container.children[(index + container.children.length) % container.children.length];
+      neighbor.focus();
+      neighbor.click();
+    };
+  });
+}
+
 function render(groups) {
   let selected, alternate = false;
   function show(next) {
@@ -130,25 +143,56 @@ function render(groups) {
       if (i !== selected) show(i);
       history.replaceState(null,'','#'+group.id);
     };
-    button.onkeydown = event => {
-      const index = {ArrowRight:i+1,ArrowLeft:i-1,Home:0,End:groups.length-1}[event.key];
-      if (index === undefined) return;
-      event.preventDefault();
-      const neighbor = categories.children[(index + groups.length) % groups.length];
-      neighbor.focus();
-      neighbor.click();
-    };
   });
+  arrowKeys(categories);
   const fromHash = () => groups.findIndex(g=>'#'+g.id === location.hash);
   window.addEventListener('hashchange',()=> { if (fromHash()>=0) show(fromHash()); });
   show(fromHash()>=0 ? fromHash() : groups.findIndex(g=>g.id === 'json'));
 }
 
+// The generated rows and notes remain visible without JavaScript.
+function prepareBuilds() {
+  const picker = document.getElementById('pair-picker');
+  const sets = [...document.querySelectorAll('.pair-set')];
+  const selectSet = active => {
+    sets.forEach((section,i) => {
+      section.hidden = section !== active;
+      picker.children[i].setAttribute('aria-pressed',String(section === active));
+    });
+  };
+  picker.className = 'switch';
+  sets.forEach(section => {
+    const button = item(picker,'button','',section.querySelector('h3').textContent);
+    button.setAttribute('aria-controls',section.id);
+    button.onclick = () => {
+      selectSet(section);
+      history.replaceState(null,'','#'+section.id);
+    };
+  });
+  arrowKeys(picker);
+  const switchSet = () => {
+    const requested = sets.find(section => location.hash === '#'+section.id);
+    if (requested) selectSet(requested);
+    if (requested || location.hash === '#builds') {
+      document.getElementById('builds').scrollIntoView();
+    }
+  };
+  selectSet(sets.find(section => location.hash === '#'+section.id) || sets[0]);
+  window.addEventListener('hashchange',switchSet);
+  return switchSet;
+}
+
+const showBuilds = prepareBuilds();
+
 fetch('lab.json').then(response=>{
   if (!response.ok) throw Error(response.statusText);
   return response.json();
-}).then(render).catch(()=>{
+}).then(groups=>{
+  render(groups);
+  showBuilds();
+}).catch(()=>{
   results.textContent = 'The charts could not load. ';
   item(results,'a','','Open the measured results ↗').href =
-    'https://github.com/xcrap/vela/tree/main/bench/results/v0.9-linux-decimal';
+    'https://github.com/xcrap/vela/tree/main/bench/results/v0.9-linux-simd';
+  showBuilds();
 });

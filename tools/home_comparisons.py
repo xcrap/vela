@@ -3,6 +3,7 @@
 import argparse
 import json
 import sys
+from html import escape
 from math import isfinite
 from pathlib import Path
 from statistics import median
@@ -12,8 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from bench.homepage import paired as trials
 
-REPORTS = ROOT / "bench/results/v0.9-linux-decimal"
-PRIOR = ROOT / "bench/results/v0.9-linux-homepage"
+REPORTS = ROOT / "bench/results/v0.9-linux-simd"
+PRIOR = ROOT / "bench/results/v0.9-linux-decimal"
 PAIRS = "paired.json"
 SITE = ROOT / "site/benchmarks/lab.json"
 CLI = "search/wall.json"
@@ -182,6 +183,83 @@ def sizes():
                  SIZE, rows)
 
 
+def native_changes():
+    path = "allocation/paired.json"
+    runs = read(path)
+    order = [["before", "after"], ["after", "before"]] * 6
+    require(runs["order"] == order, path)
+    names = {
+        "alloc_churn_mixed": "Mixed allocations",
+        "arena_alloc_20k": "20,000 arena records",
+        "nested_map_vec_mut": "Nested collections",
+        "json_parse": "JSON events",
+    }
+    require(runs["cases"].keys() == names.keys(), path)
+    for arm, folder in (("before", PRIOR), ("after", REPORTS)):
+        full = json.loads((folder / "full.json").read_bytes())
+        env = runs["builds"][arm]["environment"]
+        require(full["samples_per_process"] == 5 and env["vela_driver"] == "self-hosted", arm)
+        for key in ("assembly_sha256", "vela_tools_sha256"):
+            require(env[key] == full["environment"][key], key)
+        for key in names:
+            require(runs["cases"][key]["checksum"] == full["cases"][key]["checksum"], key)
+    rows = []
+    for key, title in names.items():
+        samples = runs["cases"][key]["samples"]
+        require([list(s) for s in samples] == order, key)
+        require(all(type(t) is int and t > 0 for sample in samples for t in sample.values()), key)
+        pair = paired(path, [s["before"] for s in samples], [s["after"] for s in samples], 1e-6)
+        rows.append((title, pair))
+    return rows
+
+
+def build_table(groups):
+    by_id = {group["id"]: group["rows"] for group in groups}
+    def pairs(key):
+        return [(r["name"], r["paired"]) for r in by_id[key] if "paired" in r]
+
+    # jq and jaq share the same two Vela executables and samples.
+    filters = pairs("tools")
+    require(len(filters) == 2 and filters[0][1] == filters[1][1], "shared filter")
+    sections = [
+        ("parsing", "Parsing", pairs("floats") + [("JSON filter", filters[0][1])] + pairs("json"),
+         "Elapsed time per file, or per complete traversal for the three JSON streams. Includes file loading and startup."),
+        ("memory", "Memory", native_changes(),
+         "Each process reports the median of five passes. The clock excludes startup and fixture setup. "
+         "Each task includes work beyond allocation."),
+        ("search", "Search", pairs("grep"),
+         "The search algorithms are unchanged. Both builds ran in the same rotation as Rust, Blood and ripgrep."),
+    ]
+    require([len(rows) for _, _, rows, _ in sections] == [6, 4, 2], "pair coverage")
+    base = f"https://github.com/xcrap/vela/blob/main/bench/results/{REPORTS.name}/"
+    out = []
+    for key, title, rows, note in sections:
+        out.append(f'<section class="pair-set" id="{key}"><h3>{title}</h3>')
+        out.append(f'<p>{note}</p>')
+        out.append('<div class="build-row label" aria-hidden="true"><span>Workload ↗</span>'
+                   '<span>Before</span><span>After</span><span>Time change</span><span>Quicker pairs</span></div>')
+        # Share a zero line and use one scale for both sides in a group.
+        cap = max(50, max(abs(100 * (p["after"] / p["before"] - 1)) for _, p in rows))
+        for name, pair in rows:
+            change = 100 * (pair["after"] / pair["before"] - 1)
+            label = f"{change:+.1f}%".replace("-", "−") if abs(change) >= 0.05 else "≈ 0%"
+            side = "less" if change < 0 else "more"
+            out.append(f'<div class="build-row"><a href="{base}{pair["report"]}">{escape(name)} ↗</a>'
+                       f'<span><b>Before </b>{pair["before"]:,.3f} ms</span>'
+                       f'<span><b>After </b>{pair["after"]:,.3f} ms</span>'
+                       f'<span class="change {side}"><i aria-hidden="true" style="--span:{50 * abs(change)/cap:.3f}%"></i>'
+                       f'<b>Time change </b>{label}</span>'
+                       f'<span><b>Quicker pairs </b>{pair["improved"]} / {pair["rounds"]}</span></div>')
+        out.append('</section>')
+    return "\n".join(out)
+
+
+def with_builds(html, groups):
+    start, end = "<!-- measured builds -->", "<!-- end measured builds -->"
+    require(html.count(start) == html.count(end) == 1, "build markers")
+    return html[:html.index(start)+len(start)] + "\n" + build_table(groups) + "\n" + html[html.index(end):]
+
+
 def render():
     report = read(PAIRS)
     trials.replay(report, PRIOR, REPORTS)
@@ -203,8 +281,11 @@ if __name__ == "__main__":
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     output = render()
+    page = SITE.with_name("index.html")
+    html = with_builds(page.read_text(), json.loads(output))
     if args.check:
-        if SITE.read_text() != output:
+        if SITE.read_text() != output or page.read_text() != html:
             raise SystemExit("Stale comparison board, run tools/home_comparisons.py")
     else:
         SITE.write_text(output)
+        page.write_text(html)

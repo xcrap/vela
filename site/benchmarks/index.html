@@ -34,7 +34,7 @@
  <h1>Bench<span>marks.</span></h1></div>
  <div class="spec"><div aria-hidden="true" class="register">+ &nbsp; + &nbsp; +</div>
  <p>How does Vela compare with Blood, Rust and specialist tools on the same inputs?</p>
- <a href="#method" class="label">Read the method ↓</a></div>
+ <a href="#builds" class="label">Compare Vela builds ↓</a></div>
 </div>
 </div></header>
 <main id="explore" class="wrap">
@@ -42,17 +42,54 @@
 <div id="groups" aria-label="Benchmark suite" role="group"><button id="grep">Grep</button><button id="tools">Tools</button><button id="json">JSON</button><button id="zlib">Zlib</button><button id="floats">Floats</button><button id="images">Images</button><button id="size">Size</button></div>
 <div id="results"><p class="loading">Loading results…</p>
 <noscript><style>#groups,.loading{display:none}</style><p>Enable JavaScript for charts or <a href="lab.json">download the results</a>.</p></noscript></div>
+<section id="builds" aria-labelledby="builds-title">
+ <div class="panel-head">
+  <div>
+   <div class="label">Matched runs &nbsp; / &nbsp; Linux x86-64</div>
+   <h2 id="builds-title">Before &amp; after.</h2>
+   <p>We ran <a href="https://github.com/xcrap/vela/commit/c65a3706170fa4803eea57f8f12e3ef30cc72c3e">the previous Vela build</a> and <a href="https://github.com/xcrap/vela/commit/0c3a7cf89b8ca84ef35ba3534d1d584842dfd364">the new build</a> on identical inputs. A negative change means less time. The last column counts pairs in which the new build took less time.</p>
+  </div>
+  <div id="pair-picker" role="group" aria-label="Compare Vela builds"></div>
+ </div>
+ <!-- measured builds -->
+<section class="pair-set" id="parsing"><h3>Parsing</h3>
+<p>Elapsed time per file, or per complete traversal for the three JSON streams. Includes file loading and startup.</p>
+<div class="build-row label" aria-hidden="true"><span>Workload ↗</span><span>Before</span><span>After</span><span>Time change</span><span>Quicker pairs</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-simd/paired.json">Map coordinates ↗</a><span><b>Before </b>35.816 ms</span><span><b>After </b>26.461 ms</span><span class="change less"><i aria-hidden="true" style="--span:26.119%"></i><b>Time change </b>−26.1%</span><span><b>Quicker pairs </b>8 / 8</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-simd/paired.json">Long decimals ↗</a><span><b>Before </b>468.304 ms</span><span><b>After </b>294.696 ms</span><span class="change less"><i aria-hidden="true" style="--span:37.072%"></i><b>Time change </b>−37.1%</span><span><b>Quicker pairs </b>7 / 8</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-simd/paired.json">JSON filter ↗</a><span><b>Before </b>92.188 ms</span><span><b>After </b>73.611 ms</span><span class="change less"><i aria-hidden="true" style="--span:20.151%"></i><b>Time change </b>−20.2%</span><span><b>Quicker pairs </b>8 / 8</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-simd/streams/paired.json">GSoC 2018 ↗</a><span><b>Before </b>13.879 ms</span><span><b>After </b>12.231 ms</span><span class="change less"><i aria-hidden="true" style="--span:11.875%"></i><b>Time change </b>−11.9%</span><span><b>Quicker pairs </b>9 / 12</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-simd/streams/paired.json">Canada ↗</a><span><b>Before </b>30.632 ms</span><span><b>After </b>19.355 ms</span><span class="change less"><i aria-hidden="true" style="--span:36.814%"></i><b>Time change </b>−36.8%</span><span><b>Quicker pairs </b>12 / 12</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-simd/streams/paired.json">CITM catalog ↗</a><span><b>Before </b>8.672 ms</span><span><b>After </b>4.675 ms</span><span class="change less"><i aria-hidden="true" style="--span:46.085%"></i><b>Time change </b>−46.1%</span><span><b>Quicker pairs </b>12 / 12</span></div>
+</section>
+<section class="pair-set" id="memory"><h3>Memory</h3>
+<p>Each process reports the median of five passes. The clock excludes startup and fixture setup. Each task includes work beyond allocation.</p>
+<div class="build-row label" aria-hidden="true"><span>Workload ↗</span><span>Before</span><span>After</span><span>Time change</span><span>Quicker pairs</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-simd/allocation/paired.json">Mixed allocations ↗</a><span><b>Before </b>180.672 ms</span><span><b>After </b>174.480 ms</span><span class="change less"><i aria-hidden="true" style="--span:3.428%"></i><b>Time change </b>−3.4%</span><span><b>Quicker pairs </b>6 / 12</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-simd/allocation/paired.json">20,000 arena records ↗</a><span><b>Before </b>2.666 ms</span><span><b>After </b>2.101 ms</span><span class="change less"><i aria-hidden="true" style="--span:21.206%"></i><b>Time change </b>−21.2%</span><span><b>Quicker pairs </b>7 / 12</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-simd/allocation/paired.json">Nested collections ↗</a><span><b>Before </b>47.811 ms</span><span><b>After </b>46.914 ms</span><span class="change less"><i aria-hidden="true" style="--span:1.877%"></i><b>Time change </b>−1.9%</span><span><b>Quicker pairs </b>7 / 12</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-simd/allocation/paired.json">JSON events ↗</a><span><b>Before </b>23.958 ms</span><span><b>After </b>19.986 ms</span><span class="change less"><i aria-hidden="true" style="--span:16.579%"></i><b>Time change </b>−16.6%</span><span><b>Quicker pairs </b>10 / 12</span></div>
+</section>
+<section class="pair-set" id="search"><h3>Search</h3>
+<p>The search algorithms are unchanged. Both builds ran in the same rotation as Rust, Blood and ripgrep.</p>
+<div class="build-row label" aria-hidden="true"><span>Workload ↗</span><span>Before</span><span>After</span><span>Time change</span><span>Quicker pairs</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-simd/search/wall.json">Source code ↗</a><span><b>Before </b>212.492 ms</span><span><b>After </b>213.790 ms</span><span class="change more"><i aria-hidden="true" style="--span:0.611%"></i><b>Time change </b>+0.6%</span><span><b>Quicker pairs </b>10 / 20</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-simd/search/wall.json">Whole folder ↗</a><span><b>Before </b>144.299 ms</span><span><b>After </b>133.661 ms</span><span class="change less"><i aria-hidden="true" style="--span:7.372%"></i><b>Time change </b>−7.4%</span><span><b>Quicker pairs </b>13 / 20</span></div>
+</section>
+<!-- end measured builds -->
+ <div class="caption"><span>Median elapsed time · milliseconds</span><a href="../docs/measurements.html#paired-search">All paired results ↗</a></div>
+</section>
 <section id="method">
  <div><p class="label">Field notes &nbsp; / &nbsp; 01–03</p><h2>Method.</h2></div>
  <div class="notes">
  <h3>01 &nbsp; Same machine, shared inputs</h3>
  <p>We ran optimized Vela 0.9.0-dev, Blood 0.0.24 and Rust 1.101.0 programs one at a time on a shared AMD EPYC 9V74 running Linux. We used the tasks on <a href="https://github.com/anomalyco/blood/blob/c0fea6666a464cf9c1092e75efa5cd1d2ed9a2d3/site/app/ex_bench_gpu.blood#L130-L159">Blood’s benchmark page</a> and reran the programs here. Hardware, tool versions and measurement boundaries affect the results.</p>
  <h3>02 &nbsp; Reading the bars</h3>
- <p>Each row starts at zero and ends at its largest value. Times are medians, including process startup and input handling. The samples view shows the spread. Expand a comparison to see how much more (+) or less (−) time or space the Vela build used relative to each other program. Small gaps can reverse on another run. The two CLI tasks each have two specialist comparisons. We show them separately and use the same underlying samples.</p>
- <p>Expand the change in Vela’s time to compare the previous build with this one. The bars show each build’s median, and the count shows how often the new one finished first. We alternate which version runs first for decimals, streaming JSON and the JSON filter. Those trials use separate samples from the main charts. Source and folder search include both versions in the same run.</p>
+ <p>In the comparison charts, each row starts at zero and ends at its largest value. Times are medians, including process startup and input handling. The samples view shows the spread. Expand a comparison to see how much more (+) or less (−) time or space the Vela build used relative to each other program. Small gaps can reverse on another run. The two CLI tasks each have two specialist comparisons. We show them separately and use the same underlying samples.</p>
+ <p>Expand the change in Vela’s time to compare the previous build with this one. The bars show each build’s median. In the before-and-after chart, the center line marks zero change. Yellow extends left when a task took less time. Black extends right when it took more. We alternate which version runs first for decimals, streaming JSON and the JSON filter. Those trials use separate samples from the main charts. Source and folder search include both versions in the same run. The four memory workloads alternate both versions over twelve pairs and measure the median of five passes inside each process.</p>
  <h3>03 &nbsp; What the results cover</h3>
  <p>Some programs call external libraries. Their labels identify the adapter. The size comparison counts the entire compressed module. These observations are separate from our <a href="../docs/measurements.html#linux-09">strict CPU tests</a>, which require a repeatable advantage of at least 3% against each rival.</p>
- <div class="links label"><a href="https://github.com/xcrap/vela/tree/main/bench/homepage">Run the tests ↗</a><a href="https://github.com/xcrap/vela/tree/main/bench/results/v0.9-linux-decimal">Raw data ↗</a></div>
+ <div class="links label"><a href="https://github.com/xcrap/vela/tree/main/bench/homepage">Run the tests ↗</a><a href="https://github.com/xcrap/vela/tree/main/bench/results/v0.9-linux-simd">Raw data ↗</a></div>
  </div>
 </section>
 </main>
