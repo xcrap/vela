@@ -36,6 +36,11 @@ fn main() {
     print(beyond.end)
     last = scan.integer("-24", 0)
     print(last.value)
+    tail = "123456789"
+    for i in 0..tail.len + 1 {
+        hit = number(tail, i)
+        print(text(hit.value) + " " + text(hit.end - i))
+    }
 }
 """)
         cases = ["", " ", "+", "-", "-0", " +1", "3.14", "--7", "１２",
@@ -54,9 +59,13 @@ fn main() {
         for value in range(10_000):
             sign = ("", "+", "-")[value % 3]
             cases.append(f"{sign}{value:04d}:" if value % 2 else f"{sign}{value:04d}7:")
-        for pos in range(4):
-            for bad in ("/", ":", "q", "é", "🌊"):
-                cases.extend(sign + "1" * pos + bad + "7890" for sign in ("", "-", "+"))
+        # A borrow after subtracting packed ASCII zeroes can alter the
+        # higher lanes. Stop at the first non-digit in either group.
+        for pos in range(8):
+            for bad in ("/", ":", "q", "é", "🌊", "\x01", "\x7f"):
+                cases.extend(sign + "1" * pos + bad + "78901234" for sign in ("", "-", "+"))
+        for value in range(10_000):
+            cases.append(f"-9999{value:04d}:" if value % 2 else f"+0000{value:04d}7:")
         rng = random.Random(127)
         # Exercise every stop position and many terminators in the 8-byte load.
         for n in range(24):
@@ -74,12 +83,15 @@ fn main() {
             else:
                 expected.append("0 0")
         expected.extend([str(2**64 - 1), "-24"])
+        expected.extend(f"{'123456789'[i:] or '0'} {9-i}" for i in range(10))
         self.assertEqual(self.run_cmd(exe, path).stdout.splitlines(), expected)
         if (sys.platform == "linux" and platform.machine() == "x86_64"
                 and os.environ.get("VELA_DRIVER") == "self-hosted"):
             # Ensure the test reached the pairwise multiply, not only
             # the ordinary parser.
-            self.assertTrue(bytes.fromhex("69 c0 01 0a 00 00 c1 e8 08 25 ff 00 ff 00") in exe.read_bytes())
+            image = exe.read_bytes()
+            self.assertIn(bytes.fromhex("69 c0 01 0a 00 00 c1 e8 08 25 ff 00 ff 00"), image)
+            self.assertIn(bytes.fromhex("42 8b 14 13 81 ea 30 30 30 30"), image)
 
     def test_scan_types_and_index(self):
         src = self.base / "example.vel"

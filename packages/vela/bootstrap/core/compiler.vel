@@ -1619,6 +1619,9 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string, position: u64) -> u
     locals = p[3]
     n = 0
     while n < p[base + 1] {
+        if p[0] < s.len && s[p[0]] == ')' {
+            rejectAt(p, p[0], "arity", "too few arguments for " + callee)
+        }
         if n != 0 { need(s, mut p, ",") }
         param = p[base + 3 + n]
         if n >= 32 { param = p[p[283152 + (base - 20000) / 36] + n - 32] }
@@ -1640,7 +1643,12 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string, position: u64) -> u
         save()
         n = n + 1
     }
-    need(s, mut p, ")")
+    if !take(s, mut p, ")") {
+        if p[0] < s.len && (s[p[0]] == ',' || n == 0) {
+            rejectAt(p, p[0], "arity", "too many arguments for " + callee)
+        }
+        reject(p, "expected )")
+    }
     if n <= 12 {
         while n > 0 {
             n = n - 1

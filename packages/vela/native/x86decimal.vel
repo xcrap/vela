@@ -23,27 +23,48 @@ fn index(symbols: dict, mut scans: u64[]) {
     }
 }
 
-// Combine the first four digits into a magnitude in 0..9999. The
-// scalar path immediately after this block handles short spans and
-// partial groups. Leave R10 on the last digit for the checked loop.
-fn firstFour(mut out: u8[], at: u64) -> u64 {
+// Use only complete four-byte loads. The first eight digits always fit
+// in 32 bits. Return the jump to the checked loop for longer prefixes.
+fn prefix(mut out: u8[], at: u64, mut bail: vector, mut ends: vector) -> u64 {
     p = x86.op(mut out, at, 0x4c89da4c29d2)    // rdx = limit - start
-    short = x86.op(mut out, p, 0x4883fa0472)   // cmp rdx,4 / jb scalar
-    p = x86.op(mut out, short + 1, 0x428b0413) // mov eax,[rbx+r10]
+    short = x86.op(mut out, p, 0x4883fa040f82)
+    p = x86.op(mut out, short + 4, 0x428b0413) // mov eax,[rbx+r10]
     // A digit neither borrows on subtracting '0' nor carries on adding
     // 0x46. Thus the first non-digit always sets at least one high bit.
     p = x86.op(mut out, p, 0x8d8846464646)     // lea ecx,[rax+0x46464646]
     p = x86.op(mut out, p, 0x2d3030303009c1)   // sub eax,0x30303030 / or ecx,eax
-    partial = x86.op(mut out, p, 0xf7c18080808075)
+    full = x86.op(mut out, p, 0xf7c18080808074)
+    // A partial first group must begin with a digit. Share the
+    // variable-width suffix below, starting with a zero magnitude.
+    invalid = x86.op(mut out, full+1, 0x3c090f87)
+    push(mut bail, invalid)
+    partial = x86.op(mut out, invalid+4, 0x89c231c0eb) // edx = eax, eax = 0
+    out[full] = partial - full
     // Each product combines adjacent lanes into the higher lane.
     // 10*a+b fits a byte and 100*ab+cd fits a halfword.
     p = x86.op(mut out, partial + 1, 0x69c0010a0000) // 1 + (10 << 8)
     p = x86.op(mut out, p, 0xc1e80825ff00ff00)       // shr eax,8 / and eax,0x00ff00ff
     p = x86.op(mut out, p, 0x69c001006400)           // 1 + (100 << 16)
-    p = x86.op(mut out, p, 0xc1e8104983c203eb)       // shr eax,16 / add r10,3 / jmp
-    out[short] = p - short
-    out[partial] = p - partial
-    return p
+    p = x86.op(mut out, p, 0xc1e8104983c204)         // shr eax,16 / add r10,4
+    narrow = x86.op(mut out, p, 0x4883fa0872)        // remaining < 8
+    p = x86.op(mut out, narrow+1, 0x428b1413)        // mov edx,[rbx+r10]
+    p = x86.op(mut out, p, 0x81ea30303030)
+    // Only inspect a lane after validating all lower ones. A non-digit
+    // may borrow from later bytes, which must then be ignored.
+    for i in 0..4 {
+        if i != 0 { p = x86.op(mut out, p, 0xc1ea08) }
+        end = x86.op(mut out, p, 0x80fa090f87) // cmp dl,9 / ja delimiter
+        push(mut ends, end)
+        p = end + 4
+        if i == 0 { out[partial] = p - partial - 1 }
+        p = x86.op(mut out, p, 0x0fb6ca)       // movzx ecx,dl
+        p = x86.op(mut out, p, 0x8d04808d0441) // eax = 2*(5*eax) + ecx
+        p = x86.op(mut out, p, 0x49ffc2)
+    }
+    out[narrow] = p - narrow - 1
+    jump = x86.op(mut out, p, 0xeb)
+    x86control.rel(mut out, short, jump+1)
+    return jump
 }
 
 // RBX = text/byte base, RSI = start, RDI = exclusive stop for scan.unsigned.
@@ -68,6 +89,7 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     pos = x86.op(mut out, pos, 0x4d39da0f83)   // start >= limit
     push(mut bail, pos)
     pos = pos + 4
+    ends = vector()
     group = 0
     if !unsigned {
         pos = x86.op(mut out, pos, 0x0fb60c33) // movzx ecx,[rbx+rsi]
@@ -78,7 +100,7 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
         push(mut bail, pos)
         pos = pos + 4
         out[digit] = pos - digit - 1
-        group = firstFour(mut out, pos)
+        group = prefix(mut out, pos, mut bail, mut ends)
         pos = group + 1
     }
     // Require one digit before accepting a delimiter.
@@ -87,8 +109,9 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     push(mut bail, pos)
     pos = pos + 4
     next = pos
-    if !unsigned { out[group] = next - group - 1 }
-    pos = x86.op(mut out, pos, 0x49ffc24d39da74)
+    pos = x86.op(mut out, pos, 0x49ffc2)
+    if !unsigned { out[group] = pos - group - 1 }
+    pos = x86.op(mut out, pos, 0x4d39da74)
     done = pos
     pos = x86.op(mut out, pos + 1, 0x420fb60c13)
     pos = x86.op(mut out, pos, 0x83e93083f9090f87)
@@ -106,6 +129,7 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
         pos = x86.op(mut out, pos, 0x41ba01000000) // ok = true
     } else {
         x86control.rel(mut out, delimiter, pos)
+        for i in 0..ends.len { x86control.rel(mut out, ends[i], pos) }
         pos = x86.op(mut out, pos, 0x4889c148f7d9)     // rcx = -rax
         pos = x86.op(mut out, pos, 0x803c332d480f44c1) // cmp [rbx+rsi],'-' / cmove rax,rcx
     }
