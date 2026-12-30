@@ -297,6 +297,25 @@ fn copiedTest(src: u8[], first: u64, i: u64, last: u64, homes: u64[], mut out: u
     return ((i+2) << 32) | arithmetic(test, homes, mut out, at)
 }
 
+// An arithmetic sign mask followed by ADD with a logical right shift
+// biases a negative dividend by 2^k-1 before division. Form that candidate
+// with LEA only for signed disp32. Preserve the biased temporary itself.
+fn signBias(src: u8[], first: u64, i: u64, last: u64, homes: u64[], mut out: u8[], at: u64) -> u64 {
+    if i+1 >= last { return 0 }
+    w = x86row.word(src, i)
+    n = (w >> 5) & 31
+    d = w & 31
+    add = x86row.word(src, i+1)
+    bits = (add >> 10) & 63
+    if n == d || bits < 33 || (add & ~0xfc00) != (0x8b400000 | (d << 16) | (n << 5) | d) ||
+       entered(src, first, i, i+1) { return 0 }
+    from = homes[n]-1
+    dest = homes[d]-1
+    p = x86integer.lea(dest, from, 4, 0, (1 << (64-bits))-1, mut out, at)
+    p = x86.registers(mut out, p, 0x85, from, from)
+    return x86.registers(mut out, p, 0x0f49, dest, from)
+}
+
 // A conditional negation can have identical copies on both arms before
 // the NEG, and identical straight-line code after. The copies preserve
 // CMP flags. No local edge may enter between the branch and NEG.
@@ -375,6 +394,14 @@ fn emit(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
             if folded != 0 {
                 skip = (folded >> 32) - 1
                 p = folded & 0xffffffff
+                continue
+            }
+        }
+        if (w & 0xfffffc00) == 0x937ffc00 {
+            biased = signBias(src, first, i, last, homes, mut out, p)
+            if biased != 0 {
+                skip = i+1
+                p = biased
                 continue
             }
         }

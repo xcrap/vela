@@ -209,6 +209,33 @@ class ScalarLoops(unittest.TestCase):
                 signature = bytes.fromhex(f"4d {opcode} e1 4c 89 cb")
                 self.assertEqual(signature in image, not (extra or branch))
 
+    def test_signed_bias_retains_adjusted_word(self):
+        for bits in (1, 3, 31, 32, 63):
+            for value in (0, 7, -1, -8, -(1 << 63), (1 << 63)-1):
+                adjusted = value + ((1 << bits)-1 if value < 0 else 0)
+                final = adjusted >> bits
+                body = f"""
+    asr x2, x0, #63
+    add x2, x0, x2, lsr #{64-bits}
+    asr x0, x2, #{bits}"""
+                check = load(4, adjusted & MASK) + ["cmp x2, x4", "b.ne vc_trap"]
+                check += load(4, final & MASK) + ["cmp x0, x4", "b.ne vc_trap"]
+                image = self.counted(body, "\n".join(load(0, value & MASK)), "\n".join(check), 1)
+                self.assertEqual(bytes.fromhex("48 85 db 48 0f 49 fb") in image, bits <= 31)
+
+    def test_signed_bias_preserves_entry_and_original_operand(self):
+        image = self.counted("""
+    b .enter
+    asr x2, x0, #63
+.enter:
+    add x2, x0, x2, lsr #61
+""", "mov x0, #17\nmov x2, #-1", "cmp x2, #24\nb.ne vc_trap", 1)
+        self.assertNotIn(bytes.fromhex("48 85 db 48 0f 49 fb"), image)
+        self.counted("""
+    asr x0, x0, #63
+    add x0, x0, x0, lsr #61
+""", "mov x0, #-85", "cmp x0, #6\nb.ne vc_trap", 1)
+
     def test_multiway_join_and_external_entry(self):
         for start in ("", "b .odd"):
             image = self.counted("""
