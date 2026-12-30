@@ -213,14 +213,19 @@ fn rewritten(flatSource: string, w: stringVector, flat: stringVector, at: vector
 fn loopExits(s: string, mut exits: dict) {
     a = 0
     while a < s.len {
-        if starts(s,a,"b .Lcore") {
-            end = a+8
+        // The optimizer can move the increment and compare to the
+        // bottom. The repeat label keeps the original head number.
+        digits = 0
+        if starts(s,a,"b .Lcore") { digits = a+8 }
+        else if starts(s,a,"b.lo .Lrepeat") { digits = a+13 }
+        if digits != 0 {
+            end = digits
             n = 0
             while end < s.len && s[end]-'0' < 10 {
                 n = n*10 + s[end]-'0'
                 end = end+1
             }
-            if end > a+8 && end < s.len && s[end] == 10 {
+            if end > digits && end < s.len && s[end] == 10 {
                 key = ".Lcore" + text(n+1) + ":"
                 if starts(s,end+1,key) { exits[key] = 1 }
             }
