@@ -120,6 +120,74 @@ class Rows(unittest.TestCase):
         self.assertNotIn(BACKEDGE, self.loop("mov x0, x3", expected=1))
         self.assertNotIn(BACKEDGE, self.loop("cmp x0, x0\nb.eq .Ldone", after=".Ldone:\nnop"))
 
+    def test_load_coalescing(self):
+        image = self.loop("""
+    mov x20, x0
+    movz x0, #9
+    mov x0, x20
+""")
+        direct = bytes.fromhex("4c 8b a7 80 00 00 00")  # mov r12,[rdi+128]
+        self.assertIn(direct, image)
+        image = self.loop("""
+    mov x1, x21
+    sub x0, x0, x1
+    mov x20, x0
+    movz x0, #7
+""", before="movz x21, #9", after="cmp x1, #9\nb.ne vc_trap\nadd x20, x20, #2\ncbnz x20, vc_trap")
+        self.assertIn(direct, image)
+        # Destination still needed as an operand, or an edge enters the copy.
+        self.assertNotIn(direct, self.loop("""
+    mov x1, x20
+    add x0, x0, x1
+    mov x20, x0
+    movz x0, #7
+""", before="movz x20, #11", after="cmp x20, #18\nb.ne vc_trap"))
+        self.assertNotIn(direct, self.loop("""
+    mov x20, x0
+    add x0, x0, #3
+""", expected=10))
+        self.assertNotIn(direct, self.loop("""
+    tbz x0, #63, .assign
+    ldr x0, [x2, #128]
+.assign:
+    mov x20, x0
+    movz x0, #7
+"""))
+
+    def guarded(self, limit=16, cold="mov x1, x20", first=-1, second=14,
+                last="mov x0, x20", check=None):
+        # Both outcomes must preserve scratch registers and rebound values.
+        body = ["sub sp, sp, #32", "mov x2, sp", "mov x3, #1", "mov x1, #7"]
+        body += load(20, first) + load(21, second)
+        body += [".Lrow93:", "str x20, [x2]", "str x21, [x2, #8]"]
+        for reg in (20, 21):
+            adjust = cold if reg == 20 else "mov x1, x21"
+            body += [f"mov x0, x{reg}", f"tbz x0, #63, .positive{reg}",
+                     "movz x0, #0", adjust, "sub x0, x0, x1", f"mov x{reg}, x0",
+                     f".positive{reg}:", f"mov x0, x{reg}", f"movz x1, #{limit}",
+                     "cmp x0, x1", f"b.lo .next{reg}", f"sub x{reg}, x{reg}, #1",
+                     f".next{reg}:"]
+        body += [last, "str x0, [x2]", "add x2, x2, #16", "sub x3, x3, #1",
+                 "cbnz x3, .Lrow93", f"cmp x1, #{limit}", "b.ne vc_trap"]
+        for reg, value in [(20, first), (21, second)]:
+            v = abs(value)
+            if reg == 20 and check is not None:
+                v = check
+            body += load(4, v - int(v >= limit)) + [f"cmp x{reg}, x4", "b.ne vc_trap"]
+        body += ["add sp, sp, #32"]
+        return self.execute("\n".join(body))
+
+    def test_combine_unsigned_and_sign_guards(self):
+        combined = bytes.fromhex("4c 89 e3 4c 09 eb be 10 00 00 00 48 39 f3 0f 82")
+        for a, b in [(1, 15), (-1, 2), (0, -17), (16, 16), (-(1 << 63), 5), (7, 16)]:
+            self.assertIn(combined, self.guarded(first=a, second=b))
+        # OR can mix different low bits even when both values are in range.
+        self.assertNotIn(combined[:6], self.guarded(limit=15, first=1, second=14))
+        # Do not speculate when a conditional path observes the old threshold
+        # register, or the common successor reads the temporary.
+        self.assertNotIn(combined, self.guarded(cold="mov x1, x1", check=MASK-6))
+        self.assertNotIn(combined, self.guarded(last="mov x20, x20"))
+
     def test_bank_and_excess_pressure(self):
         image = self.loop("""
     mov x22, x0
