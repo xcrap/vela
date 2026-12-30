@@ -173,7 +173,10 @@ fn clearSmall(mut out: u8[], at: u64) -> u64 {
     ends = x86.op(mut out, p, 0x83ea2076)      // sub edx,32 / jbe done
     loop = ends+1
     p = x86.op(mut out, loop, 0xf30f7f0413)    // movdqu [rbx+rdx],xmm0
-    p = x86.op(mut out, p, 0x83ea1075)         // sub edx,16 / jne loop
+    // For an odd number of middle blocks, the last store overlaps
+    // the already cleared first block without crossing the header.
+    p = x86.op(mut out, p, 0xf30f7f4413f0)     // movdqu [rbx+rdx-16],xmm0
+    p = x86.op(mut out, p, 0x83ea2077)         // sub edx,32 / ja loop
     p = x86.put(mut out, p, 1, loop-p-1)
     out[ends] = p-ends-1
     return p
@@ -302,20 +305,9 @@ fn vectorPair(symbols: dict, bss: u64, kind: u64, mut out: u8[], at: u64) -> u64
     p = x86.op(mut out, p, 0x89d1c1e90331c0)     // rcx = words, eax = 0
     p = x86.op(mut out, p, 0xf348ab4c89df)       // rep stosq / restore rdi
     cleared = x86.op(mut out, p, 0xeb)
-    // A dirty 128..240 byte payload needs only one to three complete
-    // 64-byte chunks from the end. Keep 16..64 bytes at
-    // the front for clearSmall, including when the size divides by 64.
     out[medium] = cleared-medium
-    loop = x86.op(mut out, cleared+1, 0x660fefc0) // pxor xmm0,xmm0
-    p = x86.op(mut out, loop, 0x83ea40)           // sub edx,64
-    p = x86.op(mut out, p, 0xf30f7f0413)          // movdqu [rbx+rdx],xmm0
-    for i in 1..4 {
-        p = x86.op(mut out, p, 0xf30f7f441300 | (i << 4))
-    }
-    p = x86.op(mut out, p, 0x83fa4077)           // cmp edx,64 / ja loop
-    p = x86.put(mut out, p, 1, loop-p-1)
-    out[small] = p-small-1
-    p = clearSmall(mut out, p)
+    out[small] = cleared-small
+    p = clearSmall(mut out, cleared+1)
     // The final compare in both clearing loops sees fewer than 128 bytes.
     out[cleared] = p-cleared-1
     p = x86.op(mut out, p, 0xb882000000)
