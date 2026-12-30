@@ -71,7 +71,7 @@ fn moduleName(path: string) -> string {
 
 fn standard(name: string) -> bool {
     return name == "http" || name == "linuxsys" || name == "json" || name == "net" ||
-        name == "builder" || name == "scan" || name == "hex" || name == "sqlite" || name == "ui"
+        name == "modelcheck" || name == "taskgroup" || name == "builder" || name == "scan" || name == "hex" || name == "sqlite" || name == "ui"
 }
 
 fn privateModule(name: string) -> bool {
@@ -199,7 +199,7 @@ fn package(root: string, module: string, mut files: stringVector, mut modules: s
     } else if module == "~managed" || module == "~format" || module == "~services" ||
               module == "~sockets" || module == "~reactor" || module == "~jobs" {
         push(mut files, runtime + part(module, 1, module.len) + ".vel")
-    } else if module == "builder" || module == "scan" || module == "net" {
+    } else if module == "modelcheck" || module == "taskgroup" || module == "builder" || module == "scan" || module == "net" {
         push(mut files, runtime + module + ".vel")
     } else if module == "ui" {
         push(mut files, root + "/packages/vela-ui/src/ui.vel")

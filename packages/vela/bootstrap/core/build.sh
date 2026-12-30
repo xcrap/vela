@@ -48,7 +48,7 @@ action=$*
 case "$*" in
     reference|refresh-reference)
         extra=reference
-        set -- "$here/../reference/host.vel" "$here/compiler.vel" "$here"/../*.vel "$here/linux.vel" "$here/decimal.vel" ;;
+        set -- "$here/../reference/host.vel" "$here/compiler.vel" "$here"/../*.vel "$here/linux.vel" "$here/decimal.vel" "$here/fingerprint.vel" ;;
     refresh-wasm)
         extra=wasm
         wasm=$here/../wasm
@@ -105,7 +105,7 @@ front="scanner declarations types syntax literals tree position layout"
 build_compiler() {
     set -- "$1" "$here/compiler.vel" "$2" compiler
     for module in $front; do set -- "$@" "$here/../$module.vel"; done
-    compile_source "$@" "$here/linux.vel" "$here/decimal.vel"
+    compile_source "$@" "$here/linux.vel" "$here/decimal.vel" "$here/fingerprint.vel"
 }
 build_linker() {
     entry=main
@@ -175,7 +175,7 @@ case "$*" in
         [ "$target" = arm64 ] || { echo "Use --x86-64 from-arm" >&2; exit 1; }
         link=$bin/vela-link
         test -x "$link" || { echo "Run ./vela bootstrap-link first." >&2; exit 1; }
-        cp "$here/compiler.vel" "$here/linux.vel" "$here/decimal.vel" "$stage/"
+        cp "$here/compiler.vel" "$here/linux.vel" "$here/decimal.vel" "$here/fingerprint.vel" "$stage/"
         for module in $front; do cp "$here/../$module.vel" "$stage/"; done
         "$bin/vela-linux" check "$stage/compiler.vel" --json
         VELA_LINKER="$link" "$bin/vela-linux" build "$stage/compiler.vel" --no-foreign -o "$stage/start" ;;

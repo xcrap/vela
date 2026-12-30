@@ -15,7 +15,7 @@ BIN = ROOT / ".build/darwin-arm64"
 FRONT = ("scanner", "declarations", "types", "syntax", "literals", "tree", "position", "layout")
 SOURCES = {
     "vela-core": [CORE / "compiler.vel", *(CORE.parent / (s + ".vel") for s in FRONT),
-                  CORE / "linux.vel", CORE / "decimal.vel"],
+                  CORE / "linux.vel", CORE / "decimal.vel", CORE / "fingerprint.vel"],
     "vela-bundle": [CORE / (s + ".vel") for s in ("bundle", "diagnostic", "symbols", "injection")],
     "vela-optimize": [CORE / "optimize.vel", *(CORE.parent / (s + ".vel") for s in
                                              ("affine", "alu", "integers", "peepholes"))],
@@ -26,7 +26,7 @@ def extra_sources(name):
     boot = CORE.parent
     if name == "reference":
         return [boot / "reference/host.vel", CORE / "compiler.vel", *sorted(boot.glob("*.vel")),
-                CORE / "linux.vel", CORE / "decimal.vel"]
+                CORE / "linux.vel", CORE / "decimal.vel", CORE / "fingerprint.vel"]
     if name == "wasm":
         return [*(boot / "wasm" / (f + ".vel") for f in ("main", "loader", "writer", "binary")),
                 *(boot / (s + ".vel") for s in FRONT[:-1]), CORE / "decimal.vel"]

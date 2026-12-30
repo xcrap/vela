@@ -11,6 +11,7 @@ import position
 import linux
 import decimal
 import layout
+import fingerprint
 
 // State: cursor, token end, label counter, local count, function count,
 // result type, parameter count and block depth. The locals at 16 take
@@ -2892,6 +2893,106 @@ fn nativeKind(t: u64, output: u64) -> bool {
     return layout.vela_native_type(tag, 0, output) != 0
 }
 
+// For one resolved check entry, the first pass has already parsed every
+// declaration and balanced every body. Bind the entire ordered interface
+// to one digest. Replace only a complete function body with a zero byte
+// (outside the source alphabet) so adjacent declarations cannot join.
+// Spans come from the compiler token cursor, including strings and comments.
+// Extern declarations have no body. Every header is checked on both passes.
+fn bodySlot(base: u64) -> u64 { return 352784 + (base - 20000) / 36 * 3 }
+
+fn projectSource(s: string, p: u64[], mut projection: u8[]) -> u64 {
+    cursor = 0
+    size = 0
+    for i in 0..p[4] {
+        slot = 352784 + i * 3
+        if p[slot] == 0 || p[slot + 2] != 0 { continue }
+        for j in cursor..p[slot] {
+            projection[size] = s[j]
+            size = size + 1
+        }
+        projection[size] = 0
+        size = size + 1
+        cursor = p[slot + 1]
+    }
+    for j in cursor..s.len {
+        projection[size] = s[j]
+        size = size + 1
+    }
+    return size
+}
+
+fn checkPlan(s: string, mut p: u64[], file: string) {
+    previous = ""
+    saved = sourceText(file)
+    if saved.ok { previous = saved.value }
+    projection = heap(s.len)
+    size = projectSource(s, p, mut projection)
+    count = 0
+    for i in 0..p[4] {
+        if p[352784 + i * 3] != 0 { count = count + 1 }
+    }
+    key = "cache " + fingerprint.of(projection, size)
+    print(key)
+    stride = key.len + 1
+    valid = previous.len == (count + 1) * stride && same(previous, 0, key + "\n")
+    pos = stride
+    reused = 0
+    for i in 0..p[4] {
+        slot = 352784 + i * 3
+        if p[slot] == 0 { continue }
+        n = p[slot + 1] - p[slot]
+        for j in 0..n { projection[j] = s[p[slot] + j] }
+        digest = "cache " + fingerprint.of(projection, n)
+        print(digest)
+        if valid && same(previous, pos, digest + "\n") {
+            p[slot + 2] = 1
+            reused = reused + 1
+        }
+        pos = pos + stride
+    }
+    print("bodies checked " + text(count - reused) + " reused " + text(reused))
+}
+
+// Test selection runs after a successful full lowering. Starting from
+// main, follow every identifier that names a declared function, even
+// when it occurs as a callback value. Shadowing can only add work.
+// The emitter can insert implicit calls into scan and net (sort,
+// formatting and cleanup), so keep both families as roots.
+fn testDigest(s: string, mut p: u64[]) -> string {
+    queue = array(p[4])
+    tail = 0
+    for i in 0..p[4] {
+        base = 20000 + 36 * i
+        start = p[base]
+        if matches(s, start, "main") || same(s, start, "scan_") || same(s, start, "net_") {
+            queue[tail] = base
+            tail = tail + 1
+            p[bodySlot(base) + 2] = 1
+        }
+    }
+    head = 0
+    while head < tail {
+        slot = bodySlot(queue[head])
+        head = head + 1
+        if p[slot] == 0 { continue }
+        p[1] = p[slot]
+        while p[1] < p[slot + 1] {
+            advance(s, mut p)
+            if !letter(s[p[0]]) { continue }
+            target = member(s, p, 9600, word(s, p), false)
+            if target != 0 && p[bodySlot(target) + 2] == 0 {
+                queue[tail] = target
+                tail = tail + 1
+                p[bodySlot(target) + 2] = 1
+            }
+        }
+    }
+    projection = heap(s.len)
+    size = projectSource(s, p, mut projection)
+    return fingerprint.of(projection, size)
+}
+
 fn header(s: string, mut p: u64[], base: u64, emit: bool) {
     external = take(s, mut p, "extern")
     need(s, mut p, "fn")
@@ -2979,15 +3080,23 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
         p[base + 35] = p[base + 35] | 1
         return
     }
+    slot = bodySlot(base)
     if !emit {
+        p[slot] = p[0]
         need(s, mut p, "{")
         depth = 1
         while depth > 0 {
             if p[0] == p[p[14] + 2] { reject(p, "unterminated function") }
             if s[p[0]] == 123 { depth = depth + 1 }
             if s[p[0]] == 125 { depth = depth - 1 }
+            if depth == 0 { p[slot + 1] = p[1] }
             advance(s, mut p)
         }
+        return
+    }
+    if p[slot + 2] != 0 && p[0] == p[slot] {
+        p[1] = p[slot + 1]
+        advance(s, mut p)
         return
     }
     print(".text")
@@ -3225,7 +3334,7 @@ fn sourceText(path: string) -> Result { return success(readFile(path)?) }
 
 fn compile() {
     // One offset per function followed by the extra scalar argument types.
-    p = array(352784)
+    p = array(352784 + 3 * 4096)
     s = ""
     first = 1
     if arg(1) == "--darwin" {
@@ -3248,9 +3357,14 @@ fn compile() {
     }
     if mode == "--inspect-json" || mode == "--check-json" { p[8179] = 1 }
     inspect = mode == "--inspect" || p[8179] != 0 || p[8176] == 1
-    if mode == "--hosted" || mode == "--native" || inspect {
+    if mode == "--hosted" || mode == "--test-plan" || mode == "--native" || inspect {
         first = first + 1
         p[8189] = 1
+    }
+    manifest = ""
+    if p[8176] == 1 && arg(first) == "--reuse" {
+        manifest = arg(first + 1)
+        first = first + 2
     }
     limit = 1048576
     if p[8189] != 0 { limit = 2097152 }
@@ -3283,6 +3397,7 @@ fn compile() {
     }
     src = s
     visit(src, mut p, 9600)
+    if manifest != "" && p[15] == 1 { checkPlan(src, mut p, manifest) }
     if !inspect && member(src, p, 9600, "main", false) == 0 { fail("missing main") }
     for i in 0..p[15] {
         owner = 9600 + 8 * i
@@ -3297,5 +3412,6 @@ fn compile() {
         p[14] = p[external + 35] >> 1
         rejectAt(p, p[external], "check", "unsupported external declaration")
     }
+    if mode == "--test-plan" && p[15] == 1 { print("// test-input " + testDigest(src, mut p)) }
     if p[8179] != 0 { print("{\"ok\":true,\"functions\":" + text(p[4]) + "}") }
 }

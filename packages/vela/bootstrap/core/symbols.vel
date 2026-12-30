@@ -44,7 +44,8 @@ fn path(module: string, file: string, http: bool) -> string {
     if module == "" { return file }
     if module[0] == '@' { return "@std/http/" + diagnostic.part(module, 1, module.len) + ".vel" }
     if module == "linuxsys" && http { return "@std/http/linuxsys.vel" }
-    if module == "builder" || module == "http" || module == "linuxsys" || module == "scan" || module == "net" ||
+    if module == "modelcheck" || module == "taskgroup" ||
+       module == "builder" || module == "http" || module == "linuxsys" || module == "scan" || module == "net" ||
        module == "json" || module == "ui" || module == "hex" || module == "sqlite" { return "@std/" + module + ".vel" }
     return file
 }

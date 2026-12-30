@@ -1,0 +1,45 @@
+// Public: all race
+// A task's key is its zero-based position in inputs. Completions run in
+// the parent and may inspect the reactor but must not modify it.
+import net
+
+// Keep the reactor in its own scope. Returning here drains resources,
+// including queued tasks and live workers, before any cleanup callback.
+fn collect(inputs: stringVector, deadline: u64, first: bool, mut accepted: u64[],
+           run: fn(string) -> Result<u64>, complete: fn(mut Reactor, u64, Result<u64>)) -> Result<u64> {
+    q = net.reactor()
+    for key in 0..inputs.len {
+        // The group owns the deadline. A timeout ends the whole wait,
+        // rather than delivering an expired job as the winner of a race.
+        net.submitWord(mut q, key, inputs[key], ~0, run, complete)?
+        accepted[0] = key + 1
+    }
+    for i in 0..inputs.len {
+        if net.now() >= deadline { return failure("timeout") }
+        key = net.step(mut q, deadline)?
+        if net.pending(q) != inputs.len - i - 1 { return failure("task group modified") }
+        if first { return success(key) }
+    }
+    return success(inputs.len)
+}
+
+fn execute(inputs: stringVector, deadline: u64, first: bool, run: fn(string) -> Result<u64>,
+           complete: fn(mut Reactor, u64, Result<u64>), cleanup: fn(u64)) -> Result<u64> {
+    accepted = array(1)
+    outcome = collect(inputs, deadline, first, mut accepted, run, complete)
+    for key in 0..accepted[0] { cleanup(key) }
+    return outcome
+}
+
+// Deliver every reply, including failures, then return the task count.
+fn all(inputs: stringVector, deadline: u64, run: fn(string) -> Result<u64>,
+       complete: fn(mut Reactor, u64, Result<u64>), cleanup: fn(u64)) -> Result<u64> {
+    return execute(inputs, deadline, false, run, complete, cleanup)
+}
+
+// Deliver the first reply, cancel the rest, then return the winner's key.
+fn race(inputs: stringVector, deadline: u64, run: fn(string) -> Result<u64>,
+        complete: fn(mut Reactor, u64, Result<u64>), cleanup: fn(u64)) -> Result<u64> {
+    if inputs.len == 0 { return failure("empty race") }
+    return execute(inputs, deadline, true, run, complete, cleanup)
+}

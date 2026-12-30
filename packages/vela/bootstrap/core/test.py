@@ -1,4 +1,5 @@
 """Rebuild the bootstrap subset and run code without external build tools."""
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -11,7 +12,7 @@ from toolchain import BIN, EMULATE, MACHINE, ROOT, X86
 
 HERE = Path(__file__).resolve().parent
 FRONT = [HERE.parent / (module + ".vel") for module in
-         "scanner declarations types syntax literals tree position layout".split()] + [HERE / "linux.vel", HERE / "decimal.vel"]
+         "scanner declarations types syntax literals tree position layout".split()] + [HERE / "linux.vel", HERE / "decimal.vel", HERE / "fingerprint.vel"]
 
 
 class Core(unittest.TestCase):
@@ -75,6 +76,21 @@ class Core(unittest.TestCase):
             self.assertNotIn(kind, (2, 3))
             self.assertNotEqual(flags & 3, 3)
         return output
+
+    def test_check_fingerprints(self):
+        source = self.work / "fingerprints.vel"
+        source.write_text("""import fingerprint
+
+fn main() {
+    input = heap(1025)
+    for i in 0..1025 { input[i] = i & 255 }
+    for n in 0..1026 { print(fingerprint.of(input, n)) }
+}
+""")
+        probe = self.compile(self.core, source, "digest", HERE / "fingerprint.vel")
+        data = bytes(range(256)) * 5
+        self.assertEqual(self.invoke(probe).decode().splitlines(),
+                         [hashlib.sha256(data[:n]).hexdigest() for n in range(1026)])
 
     def test_self_reproduction(self):
         compiler = self.core

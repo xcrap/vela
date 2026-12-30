@@ -9,7 +9,7 @@ import tempfile
 
 
 VELA = Path(__file__).resolve().parents[1] / "vela"
-STANDARD = {"builder", "hex", "http", "json", "linuxsys", "net", "scan", "sqlite", "ui"}
+STANDARD = {"builder", "hex", "http", "json", "linuxsys", "modelcheck", "net", "scan", "sqlite", "taskgroup", "ui"}
 WRITERS = {"string": "json.quote", "bool": "writeBool", "i64": "text", "u64": "text"}
 
 # json.index validates every token before these readers see a value offset.

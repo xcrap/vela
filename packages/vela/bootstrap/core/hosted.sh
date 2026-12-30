@@ -333,6 +333,13 @@ fi
 case "$cmd" in
     check|test-source) . "$here/cache.sh" ;;
 esac
+compile_program() {
+    if [ "$cmd" = check ] && [ -n "${cache_file-}" ]; then
+        run_tool "$stage/vela-core" "$1" --reuse "$stage/previous" "$stage/program.vel"
+    else
+        run_tool "$stage/vela-core" "$1" "$stage/program.vel"
+    fi
+}
 # Recovery can only annotate a failed check. Missing or unsupported
 # inputs always retain the primary diagnostic, never a successful check.
 report_failure() {
@@ -362,7 +369,7 @@ if [ "$cmd" = explain ] || [ "$json" = yes ] || { [ -n "$reference" ] && [ "$cmd
         exit 1
     fi
     if [ "$cmd" = check ]; then cache_lookup; fi
-    if ! run_tool "$stage/vela-core" --check-json "$stage/program.vel" >"$stage/program.s" 2>"$stage/error"; then
+    if ! compile_program --check-json >"$stage/program.s" 2>"$stage/error"; then
         run_tool "$stage/vela-bundle" --diagnose "$stage/error" "$root" "$entry" >"$stage/primary" ||
             run_tool "$stage/vela-bundle" --problem "$entry" "$stage/error" >"$stage/primary"
         report_failure
@@ -388,7 +395,7 @@ if [ "$cmd" = test-source ] && [ "$target" != arm64-apple-darwin ]; then
     sh "$here/runtime.sh" >"$stage/kernel.s"
 fi
 case "$cmd" in check|test-source) cache_lookup ;; esac
-run_tool "$stage/vela-core" "$mode" "$stage/program.vel" >"$stage/program.s"
+compile_program "$mode" >"$stage/program.s"
 case "$cmd" in
     build|run|asm|native-object|test-source)
         run_tool "$stage/vela-optimize" "$stage/program.s" >"$stage/optimized.s"

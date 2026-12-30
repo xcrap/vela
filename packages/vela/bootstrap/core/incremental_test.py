@@ -1,12 +1,14 @@
 """Only reuse successful results after resolving all reachable sources."""
+import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import subprocess
 import tempfile
 import unittest
 
-from toolchain import ROOT
+from toolchain import BIN, ROOT
 
 
 class Incremental(unittest.TestCase):
@@ -48,6 +50,58 @@ class Incremental(unittest.TestCase):
             self.assertNotIn("cache hit", failed.stderr)
         self.leaf.unlink()
         self.invoke(*args, ok=False)
+
+    def test_body_edits(self):
+        for options in ((), ("--json",)):
+            with self.subTest(options=options):
+                args = ("check", self.test, *options)
+                self.leaf.write_text("fn value() -> u64 { return 1 }\n")
+                first = self.invoke(*args)
+                self.assertRegex(first.stderr, r"bodies checked [1-9][0-9]* reused 0")
+                self.assertNotIn("cache ", first.stdout)
+                self.leaf.write_text("fn value() -> u64 { return 12345 }\n")
+                changed = self.invoke(*args)
+                self.assertEqual(changed.stdout, first.stdout)
+                self.assertRegex(changed.stderr, r"bodies checked 1 reused [1-9]")
+                self.assertIn("cache hit", self.invoke(*args).stderr)
+                self.leaf.write_text("fn value() -> u64 { return false }\n")
+                for _ in range(2):
+                    self.invoke(*args, ok=False)
+                # Reverting the failed edit restores the last successful hit.
+                self.leaf.write_text("fn value() -> u64 { return 12345 }\n")
+                self.assertIn("cache hit", self.invoke(*args).stderr)
+                # A signature edit must recheck the caller, even when its
+                # own body and the other declarations have not changed.
+                self.leaf.write_text("fn value() -> bool { return false }\n")
+                self.invoke(*args, ok=False)
+
+    def test_check_integrity_and_modes(self):
+        args = ("check", self.test, "--json")
+        first = self.invoke(*args)
+        parts = ("check", "yes", self.work.resolve(), self.test.resolve())
+        slot = hashlib.sha256(b"".join(os.fsencode(v) + b"\0" for v in parts)).hexdigest()
+        tools = ROOT / ".build/darwin-arm64" if platform.system() == "Darwin" else BIN
+        path = tools / "incremental" / slot
+        lines = path.read_text().splitlines()
+        self.assertRegex(lines[0], r"^[0-9a-f]{64}$")
+        self.assertRegex(lines[1], r"^[0-9a-f]{64} [0-9]+$")
+        self.assertGreater(len(lines), 3)
+        for line in lines[2:]:
+            self.assertRegex(line, r"^cache [0-9a-f]{64}$")
+        # A damaged manifest cannot authorize any reuse, even if most
+        # of its body digests are intact and the interface still matches.
+        path.write_text("\n".join(lines[:-1] + [lines[-2]]) + "\n")
+        self.leaf.write_text("fn value() -> u64 { return 2 }\n")
+        rebuilt = self.invoke(*args)
+        self.assertRegex(rebuilt.stderr, r"bodies checked [1-9][0-9]* reused 0")
+        original = path.read_bytes()
+        self.leaf.write_text("fn value() -> u64 { return 3 }\n")
+        self.assertEqual(self.invoke(*args, incremental="0").stdout, first.stdout)
+        self.assertEqual(path.read_bytes(), original)
+        refreshed = self.invoke(*args, incremental="refresh")
+        self.assertNotIn("bodies checked", refreshed.stderr)
+        self.assertNotEqual(path.read_bytes(), original)
+        self.assertIn("cache hit", self.invoke(*args).stderr)
 
     def test_changed_selection(self):
         cmd = ("test", "--changed", ".")

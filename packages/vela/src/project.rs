@@ -204,6 +204,8 @@ impl Loader {
                 include_str!("../../vela-json/src/portable.vel"),
             )),
             Some("@std/builder.vel") => Some(include_str!("runtime/builder.vel")),
+            Some("@std/modelcheck.vel") => Some(include_str!("runtime/modelcheck.vel")),
+            Some("@std/taskgroup.vel") => Some(include_str!("runtime/taskgroup.vel")),
             Some("@std/scan.vel") => Some(include_str!("runtime/scan.vel")),
             Some("@std/ui.vel") => Some(include_str!("../../vela-ui/src/ui.vel")),
             Some("@std/net.vel") => Some(include_str!("runtime/net.vel")),
