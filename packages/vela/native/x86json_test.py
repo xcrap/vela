@@ -1,0 +1,105 @@
+"""Check the managed JSON SSE2 entry points against portable Vela and Python."""
+from pathlib import Path
+import platform
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "tools"))
+from native_case import NativeCase, VELA
+
+LINK = ROOT / ".build/x86_64/vela-core-link"
+RUNTIME = ROOT / "packages/vela/bootstrap/core/runtime.sh"
+MASK = (1 << 64) - 1
+SOURCE = """
+import json
+
+fn probe(doc: string, raw: Blob, at: u64) {
+    seed = 0xff0123456789abcd + at
+    run = json.portableHashRun(raw, at, seed, at * 313)
+    n = json.portableDigits(doc, at, seed)
+    print(json.skip(doc, at))
+    print(n.value)
+    print(n.end)
+    print(json.portableStringStop(raw, at))
+    print(run.value)
+    print(run.end)
+}
+
+fn main() {
+    doc = readFile(arg(1))?
+    raw = readBlob(arg(2))?
+    for i in 0..raw.len + 2 { probe(doc, raw, i) }
+    probe(doc, raw, ~0)
+}
+"""
+
+
+def expected(doc, raw, at):
+    seed = (0xff0123456789abcd + at) & MASK
+    pos = at
+    while pos < len(doc) and doc[pos] in b" \n\t\r":
+        pos += 1
+    n, stop = seed, at
+    while stop < len(doc) and 48 <= doc[stop] <= 57:
+        n = (10 * n + doc[stop] - 48) & MASK
+        stop += 1
+    h, end = seed, at
+    while end < len(raw) and raw[end] >= 32 and raw[end] not in (34, 92):
+        h = ((h ^ raw[end]) * (at * 313)) & MASK
+        end += 1
+    return pos, n, stop, min(len(raw), end), h, end
+
+
+@unittest.skipUnless(platform.machine() == "x86_64", "requires the x86-64 linker")
+class JsonScans(NativeCase):
+    def test_native_and_portable(self):
+        src = self.base / "probe.vel"
+        src.write_text(SOURCE)
+        asm = self.run_cmd(VELA, "asm", src, "--self-hosted").stdout
+        kernel = self.base / "kernel.s"
+        kernel.write_text(self.run_cmd("sh", RUNTIME).stdout)
+        doc_path = self.base / "input.txt"
+        raw_path = self.base / "input.bin"
+        # Test both gates independently. Renaming every JSON symbol
+        # leaves all other managed optimizations available.
+        versions = {"native": asm, "portable": asm.replace("user_9600_json_", "user_9600_slow_"),
+                    "unmarked": asm.replace(".Lmanaged_pair_scans", ".Lother_scans")}
+        for name, listing in versions.items():
+            native = name == "native"
+            program = self.base / "probe.s"
+            program.write_text(listing)
+            exe = self.base / name
+            self.run_cmd(LINK, program, "-o", exe, "--kernel", kernel)
+            exe.chmod(0o700)
+            image = exe.read_bytes()
+            for code in ("66 0f da ca 66 0f 74 c8", "66 0f f8 c2 66 0f 6f c8",
+                         "66 0f 74 f4 66 0f eb ce"):
+                self.assertEqual(bytes.fromhex(code) in image, native, code)
+            for width in [0, 1, 7, 8, 15, 16, 17, 31, 32, 33, 65]:
+                # Run from every alignment, including starts on UTF-8
+                # continuation bytes, past EOF and at the wrapping limit.
+                doc = (b"1234567890" * 7 + b"a" + b" \n\r\t" * 17 + b"\x0b" +
+                       bytes(range(1, 128)) + "🌊京".encode() + b"7" * width)
+                raw = (b"A" * 50 + b'"' + b"z" * 50 + b"\\" + b"X" * 50 + b"\x1f" +
+                       bytes(range(256)) + b"b" * width)
+                if width == 0:
+                    doc = raw = b""
+                doc_path.write_bytes(doc)
+                raw_path.write_bytes(raw)
+                values = list(map(int, self.run_cmd(exe, doc_path, raw_path).stdout.split()))
+                for row, at in enumerate([*range(len(raw) + 2), MASK]):
+                    self.assertEqual(tuple(values[6*row:6*row+6]), expected(doc, raw, at),
+                                     (name, width, at))
+                self.assertEqual(len(values), (len(raw) + 3) * 6)
+
+    def test_reserved_identifiers(self):
+        src = self.base / "probe.vel"
+        for name in ("skip", "portableHashRun", "portableStringStop", "portableDigits"):
+            src.write_text(f"fn json_{name}() -> u64 {{ return 1 }}\nfn main() {{ print(42) }}\n")
+            error = self.run_cmd(VELA, "check", src, "--self-hosted", status=1).stderr
+            self.assertIn("reserved identifier", error)
+
+
+if __name__ == "__main__":
+    unittest.main()

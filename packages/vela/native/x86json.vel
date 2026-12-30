@@ -1,0 +1,149 @@
+// Public: index emit
+// Only the managed pair ABI has the standard JSON helpers below. The
+// bundler reserves both the json module and its flattened json_ prefix.
+import x86
+import x86control
+
+const ordinary = 120
+const hashed = 121
+const digits = 122
+const space = 123
+
+fn index(symbols: dict, mut scans: u64[]) {
+    if !hasKey(symbols, ".Lmanaged_pair_scans") || !hasKey(symbols, ".Vtext_error") { return }
+    for kind in ordinary..space+1 {
+        name = "portableStringStop"
+        if kind == hashed { name = "portableHashRun" }
+        if kind == digits { name = "portableDigits" }
+        if kind == space { name = "skip" }
+        address = symbols["user_9600_json_" + name]
+        if address >= 320 && (address & 3) == 0 && address / 4 < scans.len - 1 {
+            scans[address / 4] = kind
+        }
+    }
+}
+
+// Broadcast an unsigned byte into an SSE2 register with MOVD and PSHUFD.
+fn repeatByte(mut out: u8[], at: u64, reg: u64, byte: u64) -> u64 {
+    p = x86.op(mut out, at, 0xb8)
+    p = x86.put(mut out, p, 4, byte * 0x01010101)
+    p = x86.op(mut out, p, 0x660f6ec0 | (reg << 3))
+    return x86.op(mut out, p, 0x660f70c000 | (reg * 9 << 8))
+}
+
+// A set bit marks a stop. PMINUB compares unsigned bytes, so all
+// multibyte UTF-8 bytes pass through the string scan unmodified.
+fn blockMask(kind: u64, mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0xf30f6f0433)          // movdqu xmm0,[rbx+rsi]
+    if kind == digits {
+        p = x86.op(mut out, p, 0x660ff8c2)         // subtract '0' modulo 256
+        p = x86.op(mut out, p, 0x660f6fc8660fdacb) // xmm1 = min(xmm0,9)
+        p = x86.op(mut out, p, 0x660f74c1)         // equal iff digit
+    } else if kind == space {
+        p = x86.op(mut out, p, 0x660f6fc8660f74ca) // space
+        p = x86.op(mut out, p, 0x660f6ff0660f74f3) // tab
+        p = x86.op(mut out, p, 0x660febce)
+        p = x86.op(mut out, p, 0x660f6ff0660f74f4) // LF
+        p = x86.op(mut out, p, 0x660febce660f74c5) // CR
+        p = x86.op(mut out, p, 0x660febc1)
+    } else {
+        p = x86.op(mut out, p, 0x660f6fc8660fdaca) // min(byte,31)
+        p = x86.op(mut out, p, 0x660f74c8)         // controls
+        p = x86.op(mut out, p, 0x660f6fe8660f74eb) // quotes
+        p = x86.op(mut out, p, 0x660f74c4)         // backslashes
+        p = x86.op(mut out, p, 0x660febc5660febc1)
+    }
+    p = x86.op(mut out, p, 0x660fd7c0)             // pmovmskb eax,xmm0
+    if kind == space || kind == digits { return x86.op(mut out, p, 0x35ffff0000) }
+    return x86.op(mut out, p, 0x85c0)
+}
+
+// R10..RSI is the checked run. Fold every byte in source order. The
+// hash seed and multiplier are arguments. All arithmetic wraps at 64 bits.
+fn reduce(kind: u64, mut out: u8[], at: u64) -> u64 {
+    empty = x86.op(mut out, at, 0x4939f273)         // cmp r10,rsi / jae
+    loop = empty + 1
+    p = x86.op(mut out, loop, 0x420fb60c13)         // ecx = byte [rbx+r10]
+    if kind == digits {
+        p = x86.op(mut out, p, 0x488d3cbf)          // rdi *= 5
+        p = x86.op(mut out, p, 0x488d7c79d0)        // rdi = 2*rdi + rcx - '0'
+    } else {
+        p = x86.op(mut out, p, 0x4831cf490faffb)    // xor rdi,rcx / imul rdi,r11
+    }
+    p = x86.op(mut out, p, 0x49ffc24939f272)        // ++r10 / cmp r10,rsi / jb
+    p = x86.put(mut out, p, 1, loop - p - 1)
+    out[empty] = p - empty - 1
+    return x86.op(mut out, p, 0x4889fb)              // value in x0, end already in x1
+}
+
+// RBX = input, RSI = offset, RDI = optional seed, XMM2 = optional factor.
+// Preserve all arguments on fallback. Only full unaligned 16-byte loads
+// are allowed. The scalar tail also handles the last byte of a page.
+fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
+    tagged = x86.op(mut out, at, 0x4885db0f88)
+    p = x86.op(mut out, tagged + 4, 0x488b53f8)     // length
+    outside = x86.op(mut out, p, 0x4839d60f83)       // start >= length
+    p = outside + 4
+    direct = 0
+    if kind == space {
+        direct = x86.op(mut out, p, 0x803c33200f87) // no whitespace at this offset
+        p = direct + 4
+    }
+    if kind == hashed || kind == digits { p = x86.op(mut out, p, 0x4989f2) }
+    if kind == hashed { p = x86.load(mut out, p, 11, 3) }
+    if kind == digits {
+        p = repeatByte(mut out, p, 2, '0')
+        p = repeatByte(mut out, p, 3, 9)
+    } else if kind == space {
+        p = repeatByte(mut out, p, 2, 32)
+        p = repeatByte(mut out, p, 3, 9)
+        p = repeatByte(mut out, p, 4, 10)
+        p = repeatByte(mut out, p, 5, 13)
+    } else {
+        p = repeatByte(mut out, p, 2, 31)
+        p = repeatByte(mut out, p, 3, '"')
+        p = repeatByte(mut out, p, 4, '\\')
+    }
+    block = p
+    p = x86.op(mut out, p, 0x4889d04829f0)          // remaining length
+    short = x86.op(mut out, p, 0x4883f81072)
+    p = blockMask(kind, mut out, short + 1)
+    hit = x86.op(mut out, p, 0x75)
+    p = x86.op(mut out, hit + 1, 0x4883c610eb)
+    p = x86.put(mut out, p, 1, block - p - 1)
+    out[hit] = p - hit - 1
+    special = x86.op(mut out, p, 0x0fbcc04801c6eb) // bsf eax,eax / rsi += rax
+    out[short] = special - short
+    p = special + 1
+    if kind == space {
+        p = x86.op(mut out, p, 0x49bb)
+        p = x86.put(mut out, p, 8, 0x100002600)     // bits 9, 10, 13, 32
+    }
+    tail = p
+    end = x86.op(mut out, p, 0x4839d673)
+    p = x86.op(mut out, end + 1, 0x0fb60433)
+    extra = 0
+    if kind == space {
+        extra = x86.op(mut out, p, 0x3c2077)
+        p = x86.op(mut out, extra + 1, 0x490fa3c373) // bt r11,rax / jnc
+    } else if kind == digits {
+        p = x86.op(mut out, p, 0x2c303c0977)
+    } else {
+        extra = x86.op(mut out, p, 0x3c5c74)
+        p = x86.op(mut out, extra + 1, 0x34023c2076) // (byte ^ 2) <= 32
+    }
+    stop = p
+    p = x86.op(mut out, stop + 1, 0x48ffc6eb)
+    p = x86.put(mut out, p, 1, tail - p - 1)
+    out[special] = p - special - 1
+    out[end] = p - end - 1
+    out[stop] = p - stop - 1
+    if extra != 0 { out[extra] = p - extra - 1 }
+    if direct != 0 { x86control.rel(mut out, direct, p) }
+    if kind == hashed || kind == digits { p = reduce(kind, mut out, p) }
+    else { p = x86.op(mut out, p, 0x4889f3) }
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    x86control.rel(mut out, tagged, p)
+    x86control.rel(mut out, outside, p)
+    return p
+}
