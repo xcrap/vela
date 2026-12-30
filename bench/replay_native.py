@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay one or more Linux x86-64 reports from the same three-language suite."""
+"""Replay native reports from the same three-language suite."""
 import argparse
 from collections import Counter
 from itertools import permutations
@@ -78,7 +78,13 @@ def upstream(report):
 
 def replay(report):
     env = report["environment"]
-    check(env["architecture"] == "x86_64" and env["os"].startswith("Linux"), "host")
+    linux = env["architecture"] == "x86_64" and env["os"].startswith("Linux")
+    darwin = (env["architecture"] == "arm64" and env["os"].startswith("macOS ")
+              and env.get("vela_driver") == "self-hosted"
+              and set(env.get("vela_tools_sha256", {})) == {"vela-core", "vela-bundle", "vela-optimize"}
+              and ("checksums" in report or report.get("primary_clock") == "cpu_ns")
+              and isinstance(report["strict_pass"], bool))
+    check(linux or darwin, "host")
     cases = report["cases"]
     if report["strict_pass"] is None:
         check(report["metric"] == "median of per-process median elapsed ns", "elapsed clock")

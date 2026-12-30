@@ -1,0 +1,53 @@
+// Return every byte that text() writes for an unsigned number. The timed
+// kernel only folds the length and the two end digits, so it cannot see a
+// wrong digit in between. upstream_decimal.c checks these results.
+
+// Part 0, 1 or 2 is a group of eight bytes, first byte lowest. Bytes past
+// the end are zero. Part 3 is the length. This text never leaves the
+// function, so the compiler keeps it in a stack slot like the timed kernel.
+fn vela_decimal_local(x: u64, part: u64) -> u64 {
+    s = text(x)
+    if part == 3 { return s.len }
+    word = 0
+    for i in 0..8 {
+        at = part * 8 + i
+        if at < s.len { word = word | (s[at] << (i * 8)) }
+    }
+    return word
+}
+
+// A returned text escapes, so the runtime allocates it in the arena.
+fn digits(x: u64) -> string {
+    s = text(x)
+    return s
+}
+
+fn vela_decimal_arena(x: u64, part: u64) -> u64 {
+    s = digits(x)
+    if part == 3 { return s.len }
+    word = 0
+    for i in 0..8 {
+        at = part * 8 + i
+        if at < s.len { word = word | (s[at] << (i * 8)) }
+    }
+    return word
+}
+
+// Read the digits back into a number.
+fn vela_decimal_parse(x: u64) -> u64 {
+    s = text(x)
+    n = 0
+    for i in 0..s.len { n = n * 10 + (s[i] - '0') }
+    return n
+}
+
+// The loop of the timed kernel, folding every byte instead of the ends.
+fn vela_decimal_fold(data: u64[]) -> u64 {
+    acc = 0
+    for i in 0..data.len {
+        s = text(data[i])
+        acc = (acc ^ s.len) * 0x100000001b3
+        for j in 0..s.len { acc = (acc ^ s[j]) * 0x100000001b3 }
+    }
+    return acc
+}

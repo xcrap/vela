@@ -1,0 +1,232 @@
+// Vector UTF-8 validation for hosted Apple Silicon programs, using the
+// lookup method of Keiser and Lemire, "Validating UTF-8 In Less Than One
+// Instruction Per Byte". Three nibble tables classify each adjacent pair
+// of bytes. A bit survives only if all three nibbles agree on the error.
+// kernel.s and values.s keep their scalar loops for short ranges.
+.section .rodata
+.p2align 4
+// Bits: 1 stray continuation, 2 missing continuation, 4 C0 and C1, 8 E0,
+// 16 F0, 32 ED, 64 F4, 128 two continuations in a row. F5 to FF set both
+// F0 and F4, which together exclude every continuation.
+.Utables:
+    // High nibble of the previous byte. The first row accepts NUL. The
+    // second gives NUL the E0 bit. After E0 that bit already excludes
+    // everything but A0 to BF, and those are stray after a NUL.
+    .byte 1, 1, 1, 1, 1, 1, 1, 1, 128, 128, 128, 128, 6, 2, 42, 82
+    .byte 9, 1, 1, 1, 1, 1, 1, 1, 128, 128, 128, 128, 6, 2, 42, 82
+    // Low nibble of the previous byte.
+    .byte 159, 135, 131, 131, 195, 211, 211, 211
+    .byte 211, 211, 211, 211, 211, 243, 211, 211
+    // High nibble of the current byte.
+    .byte 10, 10, 10, 10, 10, 10, 10, 10, 157, 205, 229, 229, 10, 10, 10, 10
+    // Largest last three bytes that need nothing after the range.
+    .byte 255, 255, 255, 255, 255, 255, 255, 255
+    .byte 255, 255, 255, 255, 255, 239, 223, 191
+
+.text
+// v0 holds 16 bytes. v1, v2 and v3 hold the bytes 1, 2 and 3 places
+// earlier. Collect errors in v24. Two continuations in a row are right
+// exactly when the byte two back is E0 or more, or the one three back is
+// F0 or more. Saturation leaves bit 7 set only in those cases.
+.macro utf8_classify
+    ushr v4.16b, v1.16b, #4
+    and v1.16b, v1.16b, v20.16b
+    ushr v5.16b, v0.16b, #4
+    tbl v4.16b, {v16.16b}, v4.16b
+    tbl v1.16b, {v17.16b}, v1.16b
+    tbl v5.16b, {v18.16b}, v5.16b
+    uqsub v2.16b, v2.16b, v21.16b
+    uqsub v3.16b, v3.16b, v22.16b
+    and v4.16b, v4.16b, v1.16b
+    orr v2.16b, v2.16b, v3.16b
+    and v4.16b, v4.16b, v5.16b
+    bcax v4.16b, v4.16b, v2.16b, v23.16b
+    orr v24.16b, v24.16b, v4.16b
+.endm
+
+// Overlapping loads carry the history across vectors without shuffles.
+.macro utf8_vector at
+    ldr q0, [x10, #\at]
+    ldur q1, [x10, #\at - 1]
+    ldur q2, [x10, #\at - 2]
+    ldur q3, [x10, #\at - 3]
+    utf8_classify
+.endm
+
+// x1 = start, x2 = byte count, at least 19. That is one vector and its
+// three bytes of history. w12 = smallest accepted byte, 1 to reject NUL
+// or 0 to allow it. Return x0 = 1 for valid UTF-8 and 0 otherwise.
+// Every load stays inside the range. Change only x0, x10, x11, x13, the
+// flags, v0 to v6 and v16 to v24, so x1 and x2 still describe the range.
+.Uvalidate:
+    add x11, x1, x2
+    cmp x2, #32
+    b.hs .Uwide
+    ldr q0, [x1]
+    ldur q1, [x11, #-16]
+    mov x10, x1
+    smin v0.16b, v0.16b, v1.16b
+    b .Uascii_last
+.Uwide:
+    mov x10, x1
+// Everything before x10 is valid here and ends with a whole character. A
+// signed minimum of at least w12 means only ASCII, and no rejected NUL.
+.Uascii_next:
+    sub x13, x11, x10
+    cmp x13, #64
+    b.lo .Uascii_tail
+.Uascii:
+    ldp q0, q1, [x10]
+    ldp q2, q3, [x10, #32]
+    smin v0.16b, v0.16b, v1.16b
+    smin v2.16b, v2.16b, v3.16b
+    smin v0.16b, v0.16b, v2.16b
+    sminv b0, v0.16b
+    smov w0, v0.b[0]
+    cmp w0, w12
+    b.lt .Umixed
+    add x10, x10, #64
+    sub x13, x13, #64
+    cmp x13, #64
+    b.hs .Uascii
+.Uascii_tail:
+    // Look again at up to 64 bytes ending at the limit, without going
+    // back past the start. Any bytes before x10 are known to be ASCII.
+    sub x13, x11, #64
+    cmp x13, x1
+    csel x13, x13, x1, hi
+    ldp q0, q1, [x13]
+    ldp q2, q3, [x11, #-32]
+    smin v0.16b, v0.16b, v1.16b
+    smin v2.16b, v2.16b, v3.16b
+    smin v0.16b, v0.16b, v2.16b
+.Uascii_last:
+    sminv b0, v0.16b
+    smov w0, v0.b[0]
+    cmp w0, w12
+    b.lt .Umixed
+    mov x0, #1
+    ret
+
+.Umixed:
+    adrp x13, .Utables
+    add x13, x13, :lo12:.Utables
+    ldr q16, [x13, x12, lsl #4]
+    ldp q17, q18, [x13, #32]
+    ldr q19, [x13, #64]
+    movi v20.16b, #15
+    movi v21.16b, #96
+    movi v22.16b, #112
+    movi v23.16b, #127
+    movi v24.16b, #0
+    cmp x10, x1
+    b.ne .Umixed_next
+    // Nothing precedes the first vector. Pretend that it follows spaces
+    // instead of reading outside the range.
+    ldr q0, [x10], #16
+    movi v6.16b, #32
+    ext v1.16b, v6.16b, v0.16b, #15
+    ext v2.16b, v6.16b, v0.16b, #14
+    ext v3.16b, v6.16b, v0.16b, #13
+    utf8_classify
+.Umixed_next:
+    sub x13, x11, x10
+    cmp x13, #256
+    b.lo .Umixed_tail
+.Umixed_loop:
+    .irp at, 0, 16, 32, 48, 64, 80, 96, 112
+    utf8_vector \at
+    .endr
+    // Return to the short loop only after 128 bytes of ASCII, so that
+    // text with a few accents does not keep switching between the two.
+    ldr q6, [x10, #128]
+    .irp at, 128, 144, 160, 176, 192, 208, 224, 240
+    utf8_vector \at
+    smin v6.16b, v6.16b, v0.16b
+    .endr
+    umaxv b0, v24.16b
+    sminv b6, v6.16b
+    umov w0, v0.b[0]
+    smov w13, v6.b[0]
+    cbnz w0, .Uinvalid
+    add x10, x10, #256
+    cmp w13, w12
+    b.ge .Uascii_next
+    sub x13, x11, x10
+    cmp x13, #256
+    b.hs .Umixed_loop
+.Umixed_tail:
+    subs x13, x13, #16
+    b.lo .Umixed_last
+.Umixed_vector:
+    utf8_vector 0
+    add x10, x10, #16
+    subs x13, x13, #16
+    b.hs .Umixed_vector
+.Umixed_last:
+    // Classify the last vector again in place of a partial one. Then
+    // reject a character cut off by the end, and a NUL in the last byte,
+    // which no later vector has seen as its previous byte.
+    sub x10, x11, #16
+    utf8_vector 0
+    ldr q0, [x10]
+    uqsub v0.16b, v0.16b, v19.16b
+    orr v24.16b, v24.16b, v0.16b
+    ldrb w13, [x10, #15]
+    umaxv b0, v24.16b
+    umov w0, v0.b[0]
+    cmp w13, w12
+    ccmp w0, #0, #0, hs
+    cset x0, eq
+    ret
+.Uinvalid:
+    mov x0, #0
+    ret
+
+// .Kvalidate comes here for x11 >= 19 bytes at x10, also held in x2 and
+// x1. Use only the registers of its scalar loop and leave the same way.
+.Utext:
+    mov x14, x30
+    mov x12, #1
+    bl .Uvalidate
+    mov x30, x14
+    cbnz x0, .Kstring
+    b .Kbad_utf8
+
+// vc_as_text comes here with x2 >= 19 bytes at x1. Its frame already
+// holds x30. The scalar loop leaves x11 to x13 alone, so keep them.
+.Uas_text:
+    stp x11, x12, [sp, #-32]!
+    str x13, [sp, #16]
+    mov x12, #1
+    bl .Uvalidate
+    ldr x13, [sp, #16]
+    ldp x11, x12, [sp], #32
+    cbnz x0, .Vcopy_result
+    b .Vtext_error
+
+// scan.utf8(data, start, stop) calls this before its Vela body, with
+// x11 = stop - start and at least 19. Return x13 = 1 and the answer in x0,
+// or x13 = 0 with x0 to x2 unchanged. The body then handles a start beyond
+// the stop or a stop beyond the data. A tagged view carries its own length
+// and address, as in vc_byte_data. NUL is valid here.
+.Uscan:
+    mov x13, #0
+    cmp x1, x2
+    b.hi .Uscan_return
+    and x9, x0, #0x7fffffffffffffff
+    ldur x10, [x9, #-8]
+    cmp x2, x10
+    b.hi .Uscan_return
+    tbz x0, #63, .Uscan_plain
+    ldr x9, [x9]
+.Uscan_plain:
+    stp x29, x30, [sp, #-16]!
+    add x1, x9, x1
+    mov x2, x11
+    mov x12, #0
+    bl .Uvalidate
+    ldp x29, x30, [sp], #16
+    mov x13, #1
+.Uscan_return:
+    ret

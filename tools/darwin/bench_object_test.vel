@@ -1,0 +1,100 @@
+// Exports for bench_object_test.c. Each function returns a value that the
+// C side computes again on its own.
+
+fn t_none() -> u64 { return 0x8000000000000001 }
+
+fn t_one(a: u64) -> u64 { return ~a }
+
+fn t_two(a: u64, b: u64) -> u64 { return a - b }
+
+// Unequal odd factors make any swapped argument visible.
+fn t_six(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    return a + b * 3 + c * 5 + d * 7 + e * 11 + f * 13
+}
+
+fn t_fold(data: u64[]) -> u64 {
+    acc = data.len
+    for i in 0..data.len { acc = acc * 31 + data[i] }
+    return acc
+}
+
+fn t_at(data: u64[]) -> u64 { return data[3] }
+
+// The library has no process arguments and no environment.
+fn t_context(i: u64) -> u64 {
+    a = arg(i)
+    h = home()
+    return a.len + h.len
+}
+
+// Each step drops one 32 KiB word array.
+fn t_words(steps: u64) -> u64 {
+    total = 0
+    for i in 0..steps {
+        block = array(4096)
+        block[i & 4095] = i + 1
+        total = total + block[i & 4095] + block[(i + 1) & 4095]
+    }
+    return total
+}
+
+fn garbage(n: u64) -> u64 {
+    size = 0
+    for i in 0..n {
+        label = "temporary " + text(i)
+        size = size + label.len
+    }
+    return size
+}
+
+// The dictionary, its keys, the strings and the word array are only
+// reachable from this frame while garbage() fills the arena many times.
+fn t_live(n: u64, noise: u64) -> u64 {
+    names = stringVector()
+    seen = dict()
+    words = array(n)
+    for i in 0..n {
+        name = "live " + text(i * 7919)
+        push(mut names, name)
+        seen[name] = i + 1
+        words[i] = i * i
+    }
+    size = garbage(noise)
+    score = 0
+    for i in 0..n {
+        name = names[i]
+        score = score * 31 + seen[name] + words[i] + name.len
+    }
+    return score + size
+}
+
+// Buffers of 1 MiB and more use separate mappings.
+fn t_mapped(steps: u64) -> u64 {
+    keep = heap(1048576)
+    keep[7] = 9
+    total = 0
+    for i in 0..steps {
+        data = heap(2097152)
+        data[i] = 5
+        total = total + data[i] + data[i + 1]
+    }
+    return total + keep[7]
+}
+
+fn t_deep(n: u64, seed: u64) -> u64 {
+    if n == 0 { return garbage(seed) }
+    name = "level " + text(n)
+    below = t_deep(n - 1, seed)
+    return below + name.len
+}
+
+fn t_float(n: u64) -> u64 {
+    x = 1.0
+    for i in 0..n { x = x * 1.5 - 0.25 }
+    return floatBits(x)
+}
+
+fn t_fail(a: u64) -> u64 {
+    if a == 1 { fail("stopped in Vela") }
+    return a
+}

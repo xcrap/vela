@@ -17,10 +17,76 @@ ARG = """    ldr x9, [x9, #8]
 CALL = """    stp x29, x30, [sp, #-16]!
     bl _vela_darwin_syscall
     ldp x29, x30, [sp], #16"""
+# utf8.s takes ranges of at least 19 bytes in hosted programs. Shorter ones
+# keep the scalar loops below. Match the lines that set up their registers,
+# because utf8.s relies on them. The bootstrap tools stay entirely scalar.
+# Source packages copy files by name. One without utf8.s keeps every scalar
+# loop, which gives the same answers.
+UTF8 = Path(__file__).with_name("utf8.s")
+KERNEL_UTF8 = (
+    ("""// surrogate code points and scalars above U+10FFFF.
+.Kvalidate:
+    cbz x11, .Kstring
+    ldrb w12, [x10], #1
+""", """// surrogate code points and scalars above U+10FFFF.
+.Kvalidate:
+    cmp x11, #19
+    b.hs .Utext
+.Kvalidate_byte:
+    cbz x11, .Kstring
+    ldrb w12, [x10], #1
+"""),
+    ("    b.lo .Kvalidate\n", "    b.lo .Kvalidate_byte\n"),
+    ("    b .Kvalidate\n", "    b .Kvalidate_byte\n"),
+)
+VALUES_UTF8 = (("""    mov x2, x1
+    mov x1, x0
+    mov x3, x2
+.Vlead:
+    cbz x3, .Vcopy_result
+    ldrb w4, [x0], #1
+""", """    mov x2, x1
+    mov x1, x0
+    mov x3, x2
+    cmp x2, #19
+    b.hs .Uas_text
+.Vlead:
+    cbz x3, .Vcopy_result
+    ldrb w4, [x0], #1
+"""),)
+# The loader reserves this name for scan.utf8. Its Vela body still handles
+# short and invalid ranges, as it does in the x86-64 linker.
+SCAN_UTF8 = "\nuser_9600_scan_utf8:\n"
+SCAN_UTF8_ENTRY = SCAN_UTF8 + """    sub x11, x2, x1
+    cmp x11, #19
+    b.lo .Uscan_body
+    mov x14, x30
+    bl .Uscan
+    mov x30, x14
+    cbz x13, .Uscan_body
+    ret
+.Uscan_body:
+"""
+
+
+def replace(text, edits):
+    for before, after in edits:
+        if text.count(before) != 1:
+            raise ValueError("unexpected UTF-8 validation code in the shared runtime")
+        text = text.replace(before, after)
+    return text
+
+
+def vector_utf8(profile):
+    return profile == "hosted" and UTF8.is_file()
 
 
 def runtime(profile):
     kernel = (CORE / "kernel.s").read_text()
+    values = (CORE / "values.s").read_text()
+    if vector_utf8(profile):
+        kernel = replace(kernel, KERNEL_UTF8)
+        values = replace(values, VALUES_UTF8)
     for before, after in (
         (".globl _start\n_start:", ".globl _main\n_main:"),
         ("    mov x10, sp", ENTRY),
@@ -31,8 +97,12 @@ def runtime(profile):
         kernel = kernel.replace(before, after)
     yield (CORE / (profile + ".s")).read_text()
     yield kernel
-    for name in ("collections", "io", "values", "checks"):
+    for name in ("collections", "io"):
         yield (CORE / (name + ".s")).read_text()
+    yield values
+    yield (CORE / "checks.s").read_text()
+    if vector_utf8(profile):
+        yield UTF8.read_text()
     if profile == "hosted":
         yield (CORE / "files.s").read_text()
         # Shared Vela descriptors carry their length in the preceding word.
@@ -81,4 +151,6 @@ def listing(source, profile="compiler"):
     prefix = ""
     if profile == "hosted":
         prefix = DESCRIPTORS.read_text() + "\n" + Path(__file__).with_name("services.s").read_text()
+        if vector_utf8(profile) and "\n.Lmanaged_pair_scans:\n" in source and SCAN_UTF8 in source:
+            source = replace(source, ((SCAN_UTF8, SCAN_UTF8_ENTRY),))
     return prefix + "\n" + "\n".join(apple("\n".join(runtime(profile)))) + "\n" + source

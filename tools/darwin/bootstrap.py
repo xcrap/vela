@@ -64,6 +64,8 @@ def link(source, out, profile="compiler"):
 def fingerprint():
     digest = hashlib.sha256()
     files = [HERE / name for name in ("bootstrap.py", "assembly.py", "abi.s", "services.s")]
+    if (HERE / "utf8.s").is_file():
+        files.append(HERE / "utf8.s")
     files += list(CORE.glob("*.s")) + [SEED / "SHA256SUMS", SEED / "vela-core.s.gz"]
     for sources in SOURCES.values():
         files.extend(sources)

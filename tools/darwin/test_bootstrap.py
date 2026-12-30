@@ -15,7 +15,7 @@ def checkout(root):
     for pattern in (
         "vela", "tools/linux/selfhost.sh",
         "tools/darwin/abi.s",
-        "tools/darwin/services.s",
+        "tools/darwin/services.s", "tools/darwin/utf8.s",
         "packages/vela/src/hostsys_darwin.s",
         "tools/darwin/assembly.py", "tools/darwin/bootstrap.py",
         "packages/vela/bootstrap/reference/*.vel", "packages/vela/bootstrap/wasm/*.vel",

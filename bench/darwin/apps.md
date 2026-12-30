@@ -1,0 +1,91 @@
+# Standalone applications on Apple Silicon
+
+[apps.py](apps.py) builds the apps with the self-hosted compiler and compares them with Blood and Rust. The inputs, edge cases, answers, 30-round schedule and thresholds come from [apps/bench.py](../../apps/bench.py). [apps_cases.py](apps_cases.py) adds a Ledger oracle and more malformed inputs.
+
+```sh
+python3 -B bench/darwin/apps_test.py
+python3 -B bench/darwin/apps.py --check
+python3 -B bench/darwin/apps.py --strict --json .build/darwin-apps.json
+```
+
+Use a fresh report path. Run the last command alone on an idle machine. `--only ledger` selects one app. Exit 2 means that a comparison missed the strict gate or that an app was skipped.
+
+## Coverage
+
+| App | Standalone build | Inputs checked in every language |
+| --- | --- | --- |
+| Textstat | yes | 11 shared, 480 more around UTF-8 boundaries |
+| Ledger | yes | 18 shared, 1,804 more |
+| Manifest | yes | 14 shared |
+| Tokens | yes | 14 shared |
+| Balance | no, `sqlite.scan requires vx_sql` | 10 shared, in Blood and Rust only |
+| Expenses | no, `sqlite.query requires vx_sql` | 17 shared, in Blood and Rust only |
+
+`vx_sql` is the C adapter in the SQLite package. The standalone path links it with `tools/linux/native.py` on Linux x86-64 only. On the Mac, `hosted.sh` refuses `--sqlite` and the `--native` code generator refuses the target. `check` accepts both programs. The runner records them as skipped with the compiler's message. Any other build failure stops the run.
+
+[replay_native.py](../replay_native.py) does not accept these reports. It requires a Linux x86-64 host. It also requires all six apps, so four measured apps fail even without the host check. Finally, it expects the strict result to follow from the measured verdicts alone, while a skip forces it to false. The runner calls the same replay functions on the measured apps before it writes a report.
+
+## Where the instructions go
+
+These are diagnostic counts, not timings. They come from the generated listings, debugger breakpoints with counts and the retired instruction counter. They describe the runtime before vector UTF-8 validation. Each figure is the growth between two input sizes, so startup is excluded. The counter also includes kernel work such as page faults.
+
+| App | Instructions per byte | Main sources |
+| --- | --- | --- |
+| Ledger | 86 (594 per line) | 52 per digit, 56 to allocate and fill a result per line |
+| Textstat | 75 | two `vc_byte_at` calls per byte |
+| Manifest | 104 | 32 `skip` and 12 `stringEnd` calls per 85-byte package, no allocation |
+| Tokens | 205 | 98 `digit` and 75 `skip` calls and 37 allocations per 179-byte entry |
+
+### 1. A heap record for each parsed integer
+
+`scan.integer` returns a two-word record. Each call allocates 48 bytes, exactly one per line. The full fixture writes 14.4 MB of arena for 2 MB of input. It stays below the first collection at 28 MiB, so collection plays no part in that result.
+
+**Proposal.** Return records of up to two scalar words in registers and keep the fields in local slots.
+**Preconditions.** The callee is known and constructs the record in each return. The caller binds it to one local, only reads its fields and never stores, passes, captures or returns it.
+**Fallback.** Allocate the ordinary record. The callable ABI does not change for callbacks.
+
+### 2. Fifty-two instructions per digit
+
+The loop in `scanInteger` reloads the string length twice per digit, checks the index after the loop guard has proved it, builds the same 64-bit limit twice and turns each comparison into a boolean before it branches.
+
+**Proposal.** Propagate copies, branch on conditions directly, and drop a bounds check that a dominating `i < s.len` already covers. Move constants out of the loop.
+**Preconditions.** The string is immutable, and neither the index nor the string changes between the guard and the access. No call sits between a comparison and its branch.
+**Fallback.** Emit the current check.
+
+The library loop can also accept its first 18 digits without the overflow test, because 18 digits always fit. From the 19th digit on, leading zeros included, it has to use the current test.
+
+### 3. Byte loops over strings call a helper
+
+`for byte in data` calls `vc_byte_at` for strings. That helper checks for a tagged view and repeats the bounds check. Ordinary `data[i]` on the same string is already inline.
+
+**Proposal.** Keep the base and length in registers and load the byte directly.
+**Preconditions.** The value is a string, which is immutable and never a tagged view. The loop owns its counter. For `u8[]`, test the tag once before the loop and require that nothing in the body can replace the buffer.
+**Fallback.** Call `vc_byte_at`.
+
+### 4. Allocation slows down after the first collection
+
+The most recent record is still live when a collection starts. It sits at the top of the arena, so the tail cannot move back. Everything below it becomes one large hole. Once the tail reaches its new limit, each small request searches 266 empty bins before it finds that hole. This costs about 1,400 instructions per allocation. With two-byte lines it starts after about 764,600 records. A debugger run saw one hole taken for 760,000 lines and 428 for 765,000. The 300,007-line fixture never gets there, but larger ledgers and other programs that allocate small values do.
+
+**Proposal.** Keep a bitmap of occupied bins in five words, and jump to the next set bit.
+**Preconditions.** `.Ainsert` sets the bit, `.Aremove` clears it when a bin empties and the sweep clears all of them.
+**Fallback.** A request that finds no bit continues to the bump path or a collection, as it does now.
+
+### 5. Reading a file touches each byte twice
+
+`readFile` fills a static buffer, validates it in `vc_as_text`, then copies it. The scalar loop took six instructions per ASCII byte. [utf8.s](../../tools/darwin/utf8.s) now validates ranges of 19 bytes or more on macOS. The extra buffer and the copy remain.
+
+The static buffer also limits input to 16 MiB. Larger files fail with `File too large`. The reference compiler, Blood and Rust have no such limit.
+
+**Proposal.** For a regular file, allocate its size plus one byte, read and validate in place, and return that allocation.
+**Preconditions.** `fstat` reports a regular file, and the probe byte confirms that it did not grow.
+**Fallback.** Use the current buffer for pipes and for files that change size.
+
+### 6. JSON keys are copied twice
+
+Tokens has nine keys per entry. `portableObject` slices each key and `portableUnquote` slices it again. With their results that makes 36 of the 37 allocations. Each value is also scanned twice, once with its object and once by itself.
+
+**Proposal.** Compare the raw key bytes with the requested names, as `keyMatches` does for a single field. Keep the end of each value from the first scan.
+**Preconditions.** The key contains no backslash and the scan has accepted it.
+**Fallback.** Unquote the key as today.
+
+Text formatting is not a bottleneck here. Ledger formats four numbers and makes eight writes per process, one for each line and one for each line feed.

@@ -18,6 +18,7 @@ on:
       - 'packages/vela-sqlite'
       - 'packages/vela/bootstrap/explain/**'
       - 'tools/darwin/**'
+      - 'bench/darwin/**'
       - 'packages/vela/bootstrap/*.vel'
       - 'packages/vela/bootstrap/core/**'
       - 'packages/vela/bootstrap/reference/**'
@@ -57,6 +58,12 @@ jobs:
         run: |
           test "$(uname -sm)" = "Darwin arm64"
           VELA_DRIVER=reference ./vela test
+      - name: Check standalone object calls and vector UTF-8 against scalar results
+        env:
+          VELA_DRIVER: self-hosted
+        run: |
+          python3 -B tools/darwin/bench_object_test.py
+          python3 -B tools/darwin/utf8_test.py
 
   linux:
     strategy:
