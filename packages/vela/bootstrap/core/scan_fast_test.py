@@ -36,9 +36,11 @@ fn main() {
 """
 
 
+# The runtime also includes the AVX2 word sum. Mask every OSXSAVE
+# check, including the sum, so disabled paths cannot issue wide loads.
 UTF8_MASKS = (("avx512bw", "f7 c1 02 00 00 00", 1),
               ("avx2", "81 e3 00 00 01 40", 1),
-              ("scalar", "81 e1 00 00 00 18", 1))
+              ("scalar", "81 e1 00 00 00 18", 2))
 
 
 GUARD = r"""
@@ -168,7 +170,7 @@ class Scan(unittest.TestCase):
         self.compare(HEX_PROGRAM, data, (
             "c4 e3 fd 00 04 06 d8",  # vpermq encode
             "c4 c2 75 04 d3",        # vpmaddubsw decode
-        ), (("scalar", "81 e1 00 00 00 18", 2),))
+        ), (("scalar", "81 e1 00 00 00 18", 3),))
 
     def test_utf8(self):
         data = bytearray()

@@ -92,6 +92,40 @@ fn prefix(hash: bool, mut out: u8[], at: u64) -> u64 {
     return x86.store(mut out, pos, 1, 9)
 }
 
+// Amortize the CPU and OS feature probe over at least 64 KiB. R10
+// holds the wrapping seed across CPUID. Only YMM0..3 are temporary,
+// matching the scratch registers used by the SSE2 reduction below.
+fn wideSum(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x4881fe00200000) // cmp rsi,8192
+    small = x86.op(mut out, p, 0x0f82)
+    p = x86.op(mut out, small + 4, 0x4989da) // mov r10,rbx
+    bail = vector()
+    p = x86.avx2(mut out, p, mut bail)
+    p = x86.op(mut out, p, 0xc5fdefc0c5f5efc9) // vpxor ymm0/1
+    p = x86.op(mut out, p, 0xc5edefd2c5e5efdb) // vpxor ymm2/3
+    block = p
+    p = x86.op(mut out, p, 0xc5fdd407) // vpaddq ymm0,ymm0,[rdi]
+    p = x86.op(mut out, p, 0xc5f5d44f20)
+    p = x86.op(mut out, p, 0xc5edd45740)
+    p = x86.op(mut out, p, 0xc5e5d45f60)
+    p = x86.op(mut out, p, 0x4881c780000000) // advance 128 bytes
+    p = x86.op(mut out, p, 0x4883ee104883fe10) // sub rsi,16 / cmp rsi,16
+    p = x86.op(mut out, p, 0x73)
+    p = x86.put(mut out, p, 1, block - p - 1)
+    p = x86.op(mut out, p, 0xc5fdd4c2c5f5d4cb) // fold four sums into one
+    p = x86.op(mut out, p, 0xc5fdd4c1)
+    p = x86.op(mut out, p, 0xc4e37d39c101) // vextracti128 xmm1,ymm0,1
+    p = x86.op(mut out, p, 0xc5f9d4c1)
+    p = x86.op(mut out, p, 0xc5f173d808) // vpsrldq xmm1,xmm0,8
+    p = x86.op(mut out, p, 0xc5f9d4c1) // fold the last two lanes
+    p = x86.op(mut out, p, 0xc4e1f97ec0c5f877) // vmovq rax,xmm0 / vzeroupper
+    p = x86.op(mut out, p, 0x4901c2) // add r10,rax
+    for i in 0..bail.len { x86control.rel(mut out, bail[i], p) }
+    p = x86.op(mut out, p, 0x4c89d3) // mov rbx,r10
+    x86control.rel(mut out, small, p)
+    return p
+}
+
 // x0 (RBX) is the wrapping seed, x1 (RSI) the remaining elements and
 // x2 (RDI) the checked span. XMM2..3 hold caller scratch x3..4. Sum
 // unaligned 64-byte blocks with two independent SSE2 accumulators.
@@ -99,7 +133,9 @@ fn prefix(hash: bool, mut out: u8[], at: u64) -> u64 {
 fn sumBlocks(byte: bool, mut out: u8[], at: u64) -> u64 {
     count = 8
     if byte { count = 64 }
-    pos = x86.op(mut out, at, 0x4883fe00 | count) // cmp rsi,count
+    pos = at
+    if !byte { pos = wideSum(mut out, pos) }
+    pos = x86.op(mut out, pos, 0x4883fe00 | count) // cmp rsi,count
     tail = x86.op(mut out, pos, 0x72)             // jb scalar
     pos = x86.op(mut out, tail + 1, 0x660fefc0)   // pxor xmm0,xmm0
     pos = x86.op(mut out, pos, 0x660fefc9)        // pxor xmm1,xmm1

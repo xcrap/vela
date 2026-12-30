@@ -64,6 +64,23 @@ fn main() {
         self.assertEqual(asm.count("bl .Ksum_bytes"), 2)
         self.assertEqual(int(output), sum(range(1, 129)) + sum(range(3, 132)) - 1)
 
+    def test_long_word_sums_across_dispatch_and_tail_boundaries(self):
+        _, asm, output = self.verify("""
+fn main() {
+    a = array(8300)
+    for i in 0..a.len { a[i] = ~i * 11400714819323198485 }
+    for start in 0..4 {
+        for n in 8190..8226 {
+            total = ~n
+            for i in start..start + n { total = total + a[i] }
+            print(total)
+        }
+    }
+}
+""")
+        self.assertIn("bl .Ksum_words", asm)
+        self.assertEqual(len(output.splitlines()), 144)
+
     def test_checked_fallback(self):
         for kind, setup, arg, stop in (
             ("u64", "array(17)", "a", "~0"),
