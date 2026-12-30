@@ -11,15 +11,21 @@ Both Linux targets are experimental. Continuous integration builds and tests Vel
 - **macOS on Apple Silicon** — Install the Xcode Command Line Tools with `xcode-select --install` if needed.
 - **Linux on ARM64 or x86-64** — Use a POSIX shell, GNU coreutils, `grep` and `flock`.
 
-Use Git to download Vela and its packages. Run the example from the `vela` directory.
+[Inspect the installer](https://xcrap.github.io/vela/install.sh) or run it in a terminal. It detects your platform and verifies the compiler archive with SHA-256. You’ll need `curl`, `sh`, `tar` with gzip and either `sha256sum` or `shasum`.
 
 ```sh
-git clone --recurse-submodules https://github.com/xcrap/vela.git
-cd vela
-./vela run examples/hello.vel
+curl -fsSL https://xcrap.github.io/vela/install.sh | sh
 ```
 
-The first run builds the compiler in `.build/`, then prints `Hello, Vela!`. Here’s the whole [program](examples/hello.vel).
+The installer puts the launcher in `~/.local/bin/vela` and Vela’s files under `~/.local/share/vela/`. If your shell can’t find `vela`, run this once in the current terminal.
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+To keep that setting, add the same line to `~/.zshrc` for Zsh or `~/.bashrc` for interactive Bash on Linux. The installer leaves your shell files unchanged.
+
+Save this as `hello.vel` in any writable folder, even outside a Vela checkout.
 
 ```vela
 fn main() {
@@ -27,11 +33,27 @@ fn main() {
 }
 ```
 
-Build a native executable once and run it directly.
+```sh
+vela run hello.vel
+```
+
+The first run builds the compiler, then prints `Hello, Vela!`. To build a native executable and run it directly, use these commands.
 
 ```sh
-./vela build examples/hello.vel -o hello
+vela build hello.vel -o hello
 ./hello
+```
+
+### Manual download or full checkout
+
+For a standalone compiler, download the [compiler archive](https://xcrap.github.io/vela/download/vela.tar.gz) and [SHA-256 checksum](https://xcrap.github.io/vela/download/vela.tar.gz.sha256). [Verify and extract the archive](https://xcrap.github.io/vela/docs/#source) in a writable directory.
+
+For all packages, examples and development tools, clone the [full project](https://github.com/xcrap/vela) with its submodules. The remaining `./vela` commands in this guide run from that checkout.
+
+```sh
+git clone --recurse-submodules https://github.com/xcrap/vela.git
+cd vela
+./vela run examples/hello.vel
 ```
 
 [Language guide](#language-guide) · [Examples](examples/) · [Packages](packages/) · [Benchmarks](bench/README.md#native-linux-x86-64) · [Roadmap](docs/roadmap.md) · [Bootstrap](docs/bootstrap.md) · [Count Vela source](tools/source_stats/guide.md)

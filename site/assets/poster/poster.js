@@ -23,12 +23,12 @@ function listenForReveals(){
       const el=entry.target;
       if(el.matches('.links,.stepnav,#map')){
         [...el.children].forEach((child,i)=>reveal(child,{delay:40*i,duration:470,offset:8}));
-      }else if(el.matches('.line,.archiveRule,.install .terminal,.total,.reference')){
+      }else if(el.matches('.line,.archiveRule,.total,.reference')){
         reveal(el,{side:true,offset:0,duration:620});
       }else reveal(el,{delay:el.matches('h1,h2')?55:0,duration:620});
     }
   },{rootMargin:'0px 0px -3% 0px'});
-  $$('.line,.heading h2,.total,.plot,.reference,.selection,.compare,#map,.moduleInfo,.links,.archiveRule,.timeline,.releaseHead,.install .terminal,.install p,footer').forEach(el=>observer.observe(el));
+  $$('.line,.heading h2,.total,.plot,.reference,.selection,.compare,#map,.moduleInfo,.links,.archiveRule,.timeline,.releaseHead,footer').forEach(el=>observer.observe(el));
 }
 document.addEventListener('focusin',event=>{
   for(const [el,player] of playing)if(el.contains(event.target))player.cancel();

@@ -1,0 +1,74 @@
+/* One platform choice, one command. The yellow pointer marks the active OS. */
+.install{border:2px solid;--inset:clamp(22px,3.8vw,72px);--tip:clamp(10px,1vw,18px)}
+#os-label{display:flex;align-items:center;justify-content:center;gap:1.35em;padding:2.1em var(--inset) 0;font-size:clamp(12px,.97vw,18px);letter-spacing:.11em}
+#os-label:before,#os-label:after{content:'';height:1px;flex:1;background:#0c0c0b38}
+.os-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));position:relative}
+.os-tabs:before{content:'';position:absolute;inset:22% auto 22% 50%;background:#0c0c0b38;width:1px}
+.os-tabs button{display:flex;align-items:center;justify-content:center;gap:.55em;position:relative;padding:1em .45em 1.15em;font-size:clamp(27px,2.38vw,46px);font-weight:620;letter-spacing:-.05em;line-height:1.1}
+.os-tabs img{width:1.64em;height:1.64em}
+.os-tabs span{text-align:left}
+.os-tabs small{display:block;font-size:clamp(11px,.88vw,17px);margin-top:.55em}
+.os-tabs button>*{transition:opacity .2s,transform .28s var(--ease)}
+.os-tabs button[aria-selected=false]>*{opacity:.62}
+.os-tabs button:hover>*{opacity:1}
+.os-tabs button:hover img{transform:translateY(-3px)}
+.os-tabs button:focus-visible{outline-offset:-6px}
+.os-tabs button:after{content:'';position:absolute;bottom:calc(-1 * var(--tip));height:calc(1.38 * var(--tip));width:calc(4.5 * var(--tip));background:var(--sun);clip-path:polygon(0 0,100% 0,100% 28%,72% 28%,50% 100%,28% 28%,0 28%);transform:scaleX(0);transition:transform .28s var(--ease)}
+.os-tabs button[aria-selected=true]:after{transform:none}
+.install-shell{color:var(--paper);background:var(--ink)}
+.install-shell ::selection{background:var(--sun);color:var(--ink)}
+.shell-head,.shell-head a,.install [data-copy],.path-command,.install-links{display:flex;align-items:center}
+.shell-head{padding:1.4em var(--inset);border-bottom:1px solid #ffffff3d;font-size:clamp(12px,.94vw,17px)}
+.shell-dots{width:.82em;height:.82em;background:var(--sun);border-radius:50%;box-shadow:1.44em 0 #f4f3ef99,2.88em 0 #f4f3ef55;margin-right:4em}
+.shell-name{color:#f4f3efab}
+.shell-head a{gap:.65em;margin-left:auto}
+.shell-head a:hover{color:var(--sun)}
+.install [data-copy]{justify-content:center;gap:.72em;min-width:8.3em;padding:0 1em;text-transform:uppercase;min-height:44px;letter-spacing:.03em;transition:background .2s,color .2s}
+.shell-head button{margin-left:2.1em;background:var(--sun);color:var(--ink)}
+.shell-head button:hover{background:var(--paper)}
+.shell-head button:focus-visible{outline-color:var(--sun)}
+.install [data-copy] svg{width:1.25em;height:1.25em}
+.shell-command{display:flex;gap:.78em;padding:1.3em var(--inset) .55em;font:400 clamp(18px,2.05vw,39px)/1.45 Plex,monospace}
+.shell-command span{color:var(--sun);user-select:none}
+.shell-command code,.path-command code{overflow-wrap:anywhere;min-width:0;text-wrap:balance}
+.os-help{display:grid;color:#c1c0b9;padding:0 var(--inset) 2.4em;line-height:1.55}
+.os-help p{grid-area:1/1}
+.os-help [aria-hidden=true]{visibility:hidden}
+.os-help code{color:var(--paper)}
+.install-path{display:flex;gap:1.3em;padding:1.65em var(--inset);position:relative;background:repeating-linear-gradient(-45deg,#0c0c0b16 0 1px,transparent 1px 5px) right/6% 100% no-repeat}
+.install-path>div{min-width:0;padding-right:4%}
+.path-marker{display:grid;place-items:center;flex:none;width:1.45em;height:1.45em;font-size:1.1em;font-weight:720;background:var(--sun)}
+.install-path p{line-height:1.5}
+.install-path p:last-child{font-size:.92em;color:#51514d}
+.path-command{gap:1.4em;margin:.48em 0}
+.path-command code{font-size:clamp(15px,1.31vw,25px)}
+.path-command button{border:1px solid;font-size:clamp(12px,.88vw,16px)}
+.path-command button:hover{background:var(--ink);color:var(--paper)}
+.install-links{gap:2.4em;padding:1.55em 0;flex-wrap:wrap}
+.install-links a:last-child{margin-left:auto}
+@media(max-width:820px){
+  .install [data-copy]{min-width:7.6em}
+  .shell-command{font-size:2.37vw}
+  .install-links{gap:1.35em}
+  .install-path{background-size:2.6% 100%}
+}
+@media(max-width:660px){
+  .install{--inset:5vw}
+  #os-label{padding-top:1.65em;gap:1em;font-size:11px}
+  .os-tabs button{flex-direction:column;gap:.42em;font-size:24px;padding:.9em .2em 1.1em}
+  .os-tabs span{text-align:center}
+  .os-tabs small{margin-top:.5em;font-size:10px}
+  .shell-head{font-size:11px;padding-block:1.3em 1em}
+  .shell-name{display:none}
+  .shell-head button{margin-left:1.25em}
+  .shell-command{font-size:clamp(15px,3.95vw,18px);padding-top:1.4em;gap:.52em}
+  .os-help{font-size:14px;padding-block:.4em 1.7em}
+  .install-path{padding-block:1.4em;display:block;background-position:left top;background-size:100% 7px}
+  .install-path>div{padding-right:0}
+  .path-marker{float:left;margin-right:.65em}
+  .path-command{flex-wrap:wrap;gap:.5em;margin-block:.8em}
+  .path-command code{font-size:14px}
+  .install-links{display:grid;grid-template-columns:1fr auto;gap:1.5em .65em;font-size:clamp(13px,3.5vw,16px)}
+  .install-links a:last-child{margin-left:0}
+}
+@media(prefers-reduced-motion:reduce){.os-tabs button:hover img{transform:none}}

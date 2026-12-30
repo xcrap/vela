@@ -80,9 +80,9 @@ h1 span+span{margin-left:calc(.76 * var(--u))}
 h2{font-size:calc(.8 * var(--u));line-height:.94}
 h2 em{font-style:normal;background:linear-gradient(transparent 62%,var(--sun) 62%)}
 
-.split,.install{display:grid;grid-template-columns:1fr 1fr}
+.split{display:grid;grid-template-columns:1fr 1fr}
 .terminal,.steps{padding:calc(.43 * var(--u))}
-.steps p,.install p{font-size:clamp(16px,1.5vw,26px);max-width:40ch}
+.steps p{font-size:clamp(16px,1.5vw,26px);max-width:40ch}
 .terminal{position:relative;background:var(--ink);color:var(--paper)}
 .copy{position:absolute;top:1.2em;right:1.2em;gap:.7em}
 pre,code{font-size:1em;text-transform:none;letter-spacing:-.035em;line-height:1.5}
@@ -96,9 +96,6 @@ summary::after{content:'+';float:right}
 [open] summary::after{content:'−'}
 
 h3{font-weight:590;font-size:clamp(22px,2.45vw,49px);letter-spacing:-.044em}
-.install{grid-template-columns:4fr 8fr;gap:3vw}
-.install pre{white-space:pre-wrap;overflow-wrap:anywhere}
-.install .terminal{padding-top:3em}
 footer{padding:3em 0;border-top:2px solid;gap:2em}
 footer .brand{margin-right:auto}
 @media(max-width:1050px){
@@ -120,7 +117,6 @@ footer .brand{margin-right:auto}
   .opening p{font-size:15px}
   .actions{font-size:13px}.cta{gap:.6em}
 
-  .install{grid-template-columns:1fr 1.6fr}
   .rail a{grid-column:2/5}.rail a+a{grid-column:5/8}
 }
 @media(max-width:720px){
@@ -153,11 +149,10 @@ footer .brand{margin-right:auto}
   .chapter{margin-bottom:13vw}
   .heading{align-items:flex-start;flex-direction:column;gap:1em;margin:8vw 0 5vw}
   h2{font-size:10vw}
-  .split,.install{grid-template-columns:1fr}
+  .split{grid-template-columns:1fr}
   .terminal,.steps{padding:5vw}
   .bytes{font-size:16vw}
   .terminal{font-size:3.65vw}
-  .install .terminal{padding-top:3em}
   footer{gap:1em;flex-wrap:wrap}
   footer .brand{width:100%;margin-bottom:1em}
   footer .textlink{margin-left:auto}
@@ -182,16 +177,12 @@ a,button,input,summary{touch-action:manipulation}
 :target{scroll-margin-block-start:1rem}
 a,button,input{border-radius:0}
 button:active,.cta:active,.textlink:active{translate:0 1px}
-#language .steps,#language .terminal,.install>*{min-width:0}
+#language .steps,#language .terminal{min-width:0}
 #language pre{overflow:auto}
 #language .split:not(.trace) .terminal{padding-top:3em}
 #language .steps details{padding-block:.3em}
 #language .steps p{padding-bottom:.8em}
 #language :is(.bytes,.steps){min-width:0}
-.install p{max-width:36ch;align-self:center}
-.install .terminal{padding-top:3.75em}
-.install pre{font-size:clamp(14px,1.15vw,24px)}
-.install .terminal:before{content:'Terminal';position:absolute;top:1.24em;color:var(--sun);text-transform:uppercase;font:400 clamp(10px,.87vw,16px)/1.2 Plex,monospace;letter-spacing:.025em}
 footer a:not(.brand):hover{text-decoration:underline;text-underline-offset:.25em}
 @media(min-width:871px) and (max-width:980px){
   header{gap:1.2vw;font-size:13px}
@@ -199,9 +190,6 @@ footer a:not(.brand):hover{text-decoration:underline;text-underline-offset:.25em
   .edition{font-size:9px}
 }
 @media(max-width:720px){
-  .install p{max-width:none}
-  .install{gap:6vw}
-  .install .terminal{padding-top:4.5em}
   footer{gap:1.2em;justify-content:space-between}
   footer .textlink{margin:0}
 }

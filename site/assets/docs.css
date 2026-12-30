@@ -175,6 +175,7 @@ h2 {
   gap: .4em;
 }
 h2::before {
+  flex: none;
   content: counter(chapter, decimal-leading-zero);
   content: counter(chapter, decimal-leading-zero) / "";
   font: 400 12px/1.5 var(--mono);
@@ -235,6 +236,7 @@ code {
 }
 .copyCode.done::after {display: none}
 pre {margin: 0; padding: 22px; overflow: auto; tab-size: 4; line-height: 1.5; scrollbar-color: #76766f var(--ink)}
+pre.setup-command {white-space: pre-wrap; overflow-wrap: anywhere; text-wrap: balance}
 pre:focus-visible, .table:focus-visible {outline-offset: -3px}
 pre code {font-size: 15px; line-height: 1.65; padding: 0; background: transparent}
 .snippet ::selection {color: var(--ink); background: var(--accent)}

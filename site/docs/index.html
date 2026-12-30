@@ -111,20 +111,33 @@
 <li><strong>macOS on Apple Silicon</strong> — Install the Xcode Command Line Tools with <code>xcode-select --install</code> if needed.</li>
 <li><strong><a href="linux.html">Linux on ARM64 or x86-64</a></strong> — Use a POSIX shell, GNU coreutils, <code>grep</code> and <code>flock</code>.</li>
 </ul>
-<p>Use Git to download Vela and its packages. Run the example from the <code>vela</code> directory.</p>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>git clone --recurse-submodules https://github.com/xcrap/vela.git
-cd vela
-./vela run examples/hello.vel</code></pre></div>
-<p>The first run builds the compiler in <code>.build/</code>, then prints <code>Hello, Vela!</code>. Open <a href="https://github.com/xcrap/vela/blob/main/examples/hello.vel">hello.vel</a> to see the entire program.</p>
+<p><a href="../install.sh">Inspect the installer</a> or run the command below. It detects your platform and checks the archive against the SHA-256 digest in the script. You’ll need <code>curl</code>, <code>sh</code>, <code>tar</code> with gzip and either <code>sha256sum</code> or <code>shasum</code>.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre class="setup-command" tabindex="0"><code>curl -fsSL https://<wbr>xcrap.github.io/<wbr>vela/<wbr>install.sh | sh</code></pre></div>
+<p>The launcher lives at <code>~/.local/bin/vela</code>. Compiler files go under <code>~/.local/share/vela/</code>. If your shell reports <code>vela: command not found</code>, add the launcher directory to your PATH for this session.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre class="setup-command" tabindex="0"><code>export PATH="$HOME/<wbr>.local/bin:$PATH"</code></pre></div>
+<p>The installer leaves your shell files unchanged. To keep the setting for future sessions, add the same line to <code>~/.zshrc</code> for Zsh on macOS or <code>~/.bashrc</code> for interactive Bash on Linux. For Fish, run <code>fish_add_path "$HOME/.local/bin"</code> instead.</p>
+<h2 id="hello"><a href="#hello">Run your first program</a></h2>
+<p>Save this program as <code>hello.vel</code> in any writable folder. You can work outside the Vela repository.</p>
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">fn</span> main() {
     <span class="call">print</span>(<span class="string">&quot;Hello, Vela!&quot;</span>)
 }</code></pre></div>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>vela run hello.vel</code></pre></div>
+<p>The first run builds the compiler, then prints <code>Hello, Vela!</code>. Later runs reuse the compiler.</p>
 <h2 id="build-an-executable"><a href="#build-an-executable">Build an executable</a></h2>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela build examples/hello.vel -o hello
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>vela build hello.vel -o hello
 ./hello</code></pre></div>
-<p>The executable runs independently of the compiler. To read the generated assembly, run <code>./vela asm examples/hello.vel -o hello.s</code>.</p>
+<p>The executable runs independently of the compiler. To read the generated assembly, run <code>vela asm hello.vel -o hello.s</code>.</p>
+<h2 id="source"><a href="#source">Manual download or full checkout</a></h2>
+<p>For a standalone compiler, download the <a href="../download/vela.tar.gz">compiler archive</a> and <a href="../download/vela.tar.gz.sha256">SHA-256 checksum</a> to the same writable directory. In that directory, verify the download with <code>shasum -a 256 -c vela.tar.gz.sha256</code> on macOS or <code>sha256sum -c vela.tar.gz.sha256</code> on Linux. Continue only if the result is <code>OK</code>.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>tar -xzf vela.tar.gz
+cd vela
+./vela run examples/hello.vel</code></pre></div>
+<p>For all packages, examples and development tools, clone the <a href="https://github.com/xcrap/vela">full project</a> in a separate directory. Run the <code>./vela</code> commands in the other guides from this checkout.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre class="setup-command" tabindex="0"><code>git clone --recurse-submodules https://github.com/xcrap/vela.git
+cd vela
+./vela run examples/hello.vel</code></pre></div>
 <h2 id="pass-an-argument"><a href="#pass-an-argument">Pass an argument</a></h2>
-<p>Use <code>--</code> to separate launcher options from program arguments. The <a href="https://github.com/xcrap/vela/blob/main/examples/bytes.vel">bytes example</a> counts ASCII digits.</p>
+<p>In the full checkout, use <code>--</code> to separate launcher options from program arguments. The <a href="https://github.com/xcrap/vela/blob/main/examples/bytes.vel">bytes example</a> counts ASCII digits.</p>
 <div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela run examples/bytes.vel -- Vela64</code></pre></div>
 <p>The result is <code>2</code>. Read the <a href="language.html">language guide</a> to learn how strings, buffers and control flow work.</p>
 
@@ -133,7 +146,9 @@ cd vela
 <p>Try <a href="providers.html">compile-time dependency injection</a> to run the same code with a real clock or a fixed time in tests.</p>
 <nav class="turn" aria-label="Adjacent guides"><a href="language.html">Language guide →</a></nav></main>
 <aside><p>On this page</p><a href="#installation">Installation</a>
+<a href="#hello">Run your first program</a>
 <a href="#build-an-executable">Build an executable</a>
+<a href="#source">Manual download or full checkout</a>
 <a href="#pass-an-argument">Pass an argument</a>
 <a href="#ecosystem">Ecosystem</a>
 <a class="source" href="https://github.com/xcrap/vela/blob/main/README.md">View on GitHub ↗</a></aside>

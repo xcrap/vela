@@ -154,6 +154,11 @@ def check_search(pages, guides, reference, expect):
 
 def check():
     files = {p.relative_to(SITE).as_posix() for p in SITE.rglob("*") if p.is_file()}
+    # Pages stages these together. A partial set must still fail validation.
+    generated = {"install.sh", "download/vela.tar.gz", "download/vela.tar.gz.sha256"}
+    if files.isdisjoint(generated) and all(Path(__file__).with_name(name).is_file()
+                                           for name in ("install.sh", "prepare_install.py")):
+        files.update(generated)
     pages = {name: Page(name) for name in sorted(files) if name.endswith(".html")}
     guides = {name for name in pages if name.startswith("docs/")}
     errors = set()

@@ -4,7 +4,7 @@ Vela builds and runs natively on Linux ARM64 and x86-64. Both targets are experi
 
 Native library support differs by architecture. On x86-64, SQLite and explicit native links use a bridge that requires Python and GNU binutils. On ARM64 they still require the legacy driver. Apple Silicon can cross-compile for Linux ARM64.
 
-The instructions below cover hosted builds. See [Freestanding Linux ARM64](freestanding.md) for the standalone target and kernel API.
+Use the [installer](../README.md#install-vela-and-run-your-first-program) to run `vela` in your own projects. Run the following `./vela` commands from a [full checkout](../README.md#manual-download-or-full-checkout). See [Freestanding Linux ARM64](freestanding.md) for the standalone target and kernel API.
 
 ## On a Linux host
 
