@@ -111,9 +111,59 @@ class JsonScans(NativeCase):
                                      (name, width, at))
                 self.assertEqual(len(values), (len(raw) + 3) * 8)
 
+    def test_tokens(self):
+        # Keep every fast entry paired with its unmodified portable body.
+        # Probe both successful and failing starts, including an explicit
+        # atom tag which may differ from the actual byte in the source.
+        src = self.base / "probe.vel"
+        src.write_text("""
+import json
+
+fn probe(doc: string, i: u64) {
+    token = json.portableQuoted(doc, i)
+    print(token.end)
+    print(token.size)
+    print(json.stringEnd(doc, i))
+    print(json.numberEnd(doc, i))
+    print(json.portableAtom(doc, i, 't'))
+    print(json.portableAtom(doc, i, 'n'))
+    print(json.portableAtom(doc, i, 'f'))
+    print(json.portableAtom(doc, i, '0'))
+}
+
+fn main() {
+    doc = readFile(arg(1))?
+    for i in 0..doc.len + 2 { probe(doc, i) }
+    probe(doc, ~0)
+}
+""")
+        asm = self.run_cmd(VELA, "asm", src, "--self-hosted").stdout
+        kernel = self.base / "kernel.s"
+        kernel.write_text(self.run_cmd("sh", RUNTIME).stdout)
+        for label, listing in (("fast", asm), ("slow", asm.replace("user_9600_json_", "user_9600_slow_"))):
+            program = self.base / "probe.s"
+            program.write_text(listing)
+            exe = self.base / label
+            self.run_cmd(LINK, program, "-o", exe, "--kernel", kernel)
+            exe.chmod(0o700)
+            for code in ("48 8d 5e 01 4c 29 d6 48 ff ce", "81 3c 33 74 72 75 65"):
+                self.assertEqual(bytes.fromhex(code) in exe.read_bytes(), label == "fast", code)
+        path = self.base / "input.txt"
+        tokens = ['"京🌊"', r'"☀\u2600\\"', r'"\ud83c\udf0a"', r'"\u0000"', r'"\ud800"',
+                  '"\t"', '"a\n"', '"', "1e", "0e+4", "-01", "-0", "00.1", "3.4e-9", "2.E", "0.",
+                  "123456789" * 10, "null", "true", "false", "True", "false!", "truth", "nulL", "eurt", "llun", "slafe"]
+        for n in range(34):
+            tokens.extend(['"' + 'x'*n + end for end in ('"', '\\n"', '\x1f"', '\\q"')])
+        for doc in ["|".join(tokens), "", "true", "false", "fals", "nul", "0", "1", "1e", "-3",
+                    *['"' + 'a'*n + '"' for n in (0, 1, 7, 8, 15, 16, 17, 47, 64)], '"' + 'x'*84]:
+            path.write_text(doc)
+            want = self.run_cmd(self.base / "slow", path).stdout
+            self.assertEqual(self.run_cmd(self.base / "fast", path).stdout, want, doc[:40])
+
     def test_reserved_identifiers(self):
         src = self.base / "probe.vel"
-        for name in ("skip", "portableHashRun", "portableStringStop", "portableDigits", "portableFixed"):
+        for name in ("skip", "portableHashRun", "portableStringStop", "portableDigits", "portableFixed",
+                     "portableQuoted", "stringEnd", "numberEnd", "portableAtom"):
             src.write_text(f"fn json_{name}() -> u64 {{ return 1 }}\nfn main() {{ print(42) }}\n")
             error = self.run_cmd(VELA, "check", src, "--self-hosted", status=1).stderr
             self.assertIn("reserved identifier", error)

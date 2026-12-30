@@ -9,15 +9,23 @@ const hashed = 121
 const digits = 122
 const space = 123
 const fixed = 124
+const quoted = 125
+const stringEnd = 126
+const numberEnd = 127
+const atom = 128
 
 fn index(symbols: dict, mut scans: u64[]) {
     if !hasKey(symbols, ".Lmanaged_pair_scans") || !hasKey(symbols, ".Vtext_error") { return }
-    for kind in ordinary..fixed+1 {
+    for kind in ordinary..atom+1 {
         name = "portableStringStop"
         if kind == hashed { name = "portableHashRun" }
         if kind == digits { name = "portableDigits" }
         if kind == space { name = "skip" }
         if kind == fixed { name = "portableFixed" }
+        if kind == quoted { name = "portableQuoted" }
+        if kind == stringEnd { name = "stringEnd" }
+        if kind == numberEnd { name = "numberEnd" }
+        if kind == atom { name = "portableAtom" }
         address = symbols["user_9600_json_" + name]
         if address >= 320 && (address & 3) == 0 && address / 4 < scans.len - 1 {
             scans[address / 4] = kind
@@ -160,15 +168,92 @@ fn magnitude(mut out: u8[], at: u64) -> u64 {
     return p
 }
 
+// A portableAtom caller supplies an explicit tag in RDI. Check the
+// complete spelling at the offset, including the first byte. RCX holds
+// the number of readable bytes. A mismatch resumes the portable helper.
+fn literal(tag: u64, spelling: u64, mut misses: vector, mut out: u8[], at: u64) -> u64 {
+    size = 4
+    if tag == 'f' { size = 5 }
+    next = x86.op(mut out, at, 0x4883ff0075 | (tag << 8))
+    small = x86.op(mut out, next + 1, 0x4883f9000f82 | (size << 16))
+    p = x86.op(mut out, small + 4, 0x813c33) // cmp dword [rbx+rsi], spelling
+    p = x86.put(mut out, p, 4, spelling)
+    wrong = x86.op(mut out, p, 0x0f85)
+    p = wrong + 4
+    if tag == 'f' {
+        tail = x86.op(mut out, p, 0x807c3304650f85)
+        push(mut misses, tail)
+        p = tail + 4
+    }
+    p = x86.op(mut out, p, 0x488d5e00 | size)
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    out[next] = p - next - 1
+    push(mut misses, small)
+    push(mut misses, wrong)
+    return p
+}
+
+// The common integer scan only needs a byte position, even for long
+// magnitudes. Commit the position after excluding fractions and
+// exponents. Leave the original arguments untouched for all fallbacks.
+fn scalar(kind: u64, mut out: u8[], at: u64) -> u64 {
+    tagged = x86.op(mut out, at, 0x4885db0f88)
+    p = x86.op(mut out, tagged + 4, 0x488b53f8)
+    outside = x86.op(mut out, p, 0x4839d60f83)
+    p = outside + 4
+    misses = vector()
+    if kind == atom {
+        p = x86.op(mut out, p, 0x4889d14829f1) // rcx = length - start
+        p = literal('t', 0x65757274, mut misses, mut out, p)
+        p = literal('n', 0x6c6c756e, mut misses, mut out, p)
+        p = literal('f', 0x736c6166, mut misses, mut out, p)
+    }
+    p = x86.op(mut out, p, 0x0fb604334c8d5601) // eax = first, r10 = start + 1
+    bad = x86.op(mut out, p, 0x2c303c0977)
+    zero = x86.op(mut out, bad + 1, 0x84c074)
+    loop = zero + 1
+    end = x86.op(mut out, loop, 0x4939d273)
+    p = x86.op(mut out, end + 1, 0x420fb60413)
+    delimiter = x86.op(mut out, p, 0x8d48d083f90977)
+    p = x86.op(mut out, delimiter + 1, 0x49ffc2eb)
+    p = x86.put(mut out, p, 1, loop - p - 1)
+    // A leading zero consumes only that digit, even before another digit.
+    out[zero] = p - zero - 1
+    zeroEnd = x86.op(mut out, p, 0x4939d273)
+    p = x86.op(mut out, zeroEnd + 1, 0x420fb60413)
+    out[delimiter] = p - delimiter - 1
+    fraction = x86.op(mut out, p, 0x3c2e74)
+    exponent = x86.op(mut out, fraction + 1, 0x0c203c6574)
+    p = exponent + 1
+    out[end] = p - end - 1
+    out[zeroEnd] = p - zeroEnd - 1
+    p = x86.op(mut out, p, 0x4c89d3)
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    for miss in misses { x86control.rel(mut out, miss, p) }
+    out[bad] = p - bad - 1
+    out[fraction] = p - fraction - 1
+    out[exponent] = p - exponent - 1
+    x86control.rel(mut out, outside, p)
+    x86control.rel(mut out, tagged, p)
+    return p
+}
+
 // RBX = input, RSI = offset, RDI = optional seed, XMM2 = optional factor.
 // Preserve all arguments on fallback. Only full unaligned 16-byte loads
 // are allowed. The scalar tail also handles the last byte of a page.
 fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     if kind == fixed { return magnitude(mut out, at) }
+    if kind == atom || kind == numberEnd { return scalar(kind, mut out, at) }
     tagged = x86.op(mut out, at, 0x4885db0f88)
     p = x86.op(mut out, tagged + 4, 0x488b53f8)     // length
     outside = x86.op(mut out, p, 0x4839d60f83)       // start >= length
     p = outside + 4
+    token = kind == quoted || kind == stringEnd
+    notQuote = 0
+    if token {
+        notQuote = x86.op(mut out, p, 0x803c33220f85)
+        p = x86.op(mut out, notQuote + 4, 0x4989f248ffc6) // save start and step past quote
+    }
     direct = 0
     single = 0
     last = 0
@@ -237,6 +322,24 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
         x86control.rel(mut out, direct, p)
         x86control.rel(mut out, single, p)
         x86control.rel(mut out, last, p)
+    }
+    if token {
+        // A quote after an ordinary span completes the entire token.
+        // On escapes, controls or EOF restore the start for the full parser.
+        limit = x86.op(mut out, p, 0x4839d673)
+        other = x86.op(mut out, limit + 1, 0x803c332275)
+        p = x86.op(mut out, other + 1, 0x488d5e01)    // end = position + 1
+        if kind == quoted {
+            p = x86.op(mut out, p, 0x4c29d648ffce)    // decoded bytes = position - start - 1
+        }
+        p = x86.op(mut out, p, 0x41ffa7f0000000)
+        out[limit] = p - limit - 1
+        out[other] = p - other - 1
+        p = x86.op(mut out, p, 0x4c89d6)             // rsi = original start
+        x86control.rel(mut out, notQuote, p)
+        x86control.rel(mut out, tagged, p)
+        x86control.rel(mut out, outside, p)
+        return p
     }
     if kind == hashed || kind == digits { p = reduce(kind, mut out, p) }
     else { p = x86.op(mut out, p, 0x4889f3) }

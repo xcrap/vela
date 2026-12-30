@@ -246,11 +246,15 @@ fn portableEvents(doc: string, mut tape: u64[]) -> u64 {
     limit = 128
     if doc.len < limit { limit = doc.len }
     frames = array(limit)
+    // Keep the open container in locals. Save its count in the reserved
+    // slot only when a child needs these locals, or the container ends.
+    head = 0
+    header = 0
     depth = 0
     used = 0
     i = skip(doc, 0)
     while i < doc.len {
-        if depth != 0 && (tape[frames[depth - 1]] & 255) == '{' {
+        if depth != 0 && (header & 255) == '{' {
             if tape.len - used < 2 { break }
             key = portableQuoted(doc, i)
             if key.end == 0 { break }
@@ -269,13 +273,18 @@ fn portableEvents(doc: string, mut tape: u64[]) -> u64 {
             if depth == limit { break }
             tape[used] = tag
             tape[used + 1] = i
-            frames[depth] = used
             used = used + 2
             i = i + 1
             if i < doc.len && doc[i] <= ' ' { i = skip(doc, i) }
             if i >= doc.len { break }
             // Only a freshly opened container may close without a value.
             if doc[i] != tag + 2 {
+                if depth != 0 {
+                    frames[depth] = head
+                    tape[head] = header
+                }
+                head = used - 2
+                header = tag
                 depth = depth + 1
                 continue
             }
@@ -304,12 +313,15 @@ fn portableEvents(doc: string, mut tape: u64[]) -> u64 {
         while depth != 0 && i < doc.len {
             if doc[i] <= ' ' { i = skip(doc, i) }
             if i >= doc.len { break }
-            head = frames[depth - 1]
-            header = tape[head]
-            tape[head] = header + 256
+            header = header + 256
             if doc[i] != (header & 255) + 2 { break }
+            tape[head] = header
             i = i + 1
             depth = depth - 1
+            if depth != 0 {
+                head = frames[depth]
+                header = tape[head]
+            }
         }
         if depth == 0 {
             if skip(doc, i) == doc.len { return used / 2 }

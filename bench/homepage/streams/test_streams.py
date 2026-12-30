@@ -55,6 +55,12 @@ class Checks(unittest.TestCase):
                             "123456789012345678", "12345678901234567.8", "18446744073709551615",
                             "3.1415926535897932384626433832795028841971"]:
                 check("[" + literal + "]", ["vela"])
+            for position in range(1, 19):
+                for n in range(9007199254740990, 9007199254740996):
+                    raw = str(n).zfill(position + 1)
+                    token = raw[:-position] + "." + raw[-position:]
+                    check("[" + token + "]", ["vela"])
+            check(r'["\ud83c\udf0a\u0080\u2600",{"\u00e9":"\u20ac\u03a9"}]', ["vela"])
             rng = random.Random(37)
             values = []
             for n in range(1, 19):

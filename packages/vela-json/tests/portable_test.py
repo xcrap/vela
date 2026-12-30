@@ -185,6 +185,33 @@ fn main() {
         for bad in (r'"\u0000"', r'"\uD800"', r'"\uDC00"', r'"\uD800\u0000"', r'{"a\u010":0}'):
             self.assertEqual(self.run_cmd(exe, bad).stdout, "0\n")
 
+    def test_resume_event_counts(self):
+        exe = self.build("""
+import json
+fn main() {
+    doc = arg(1)
+    tape = array(doc.len + 1)
+    count = json.events(doc, mut tape)
+    print(count)
+    for i in 0..count {
+        tag = tape[2*i] & 255
+        if tag == '[' || tag == '{' {
+            print(tape[2*i+1])
+            print(tape[2*i] >> 8)
+        }
+    }
+}
+""")
+        # Save a partially counted parent, return through several siblings,
+        # and distinguish empty children from a continuation after a comma.
+        doc = '[1,{"a":[true,[],{},5],"a":{},"b":[[0],null]},[],2]'
+        sizes = [4, 3, 4, 0, 0, 0, 2, 1, 0]
+        offsets = [i for i, c in enumerate(doc) if c in "[{"]
+        expected = [18] + [n for pair in zip(offsets, sizes, strict=True) for n in pair]
+        self.assertEqual(list(map(int, self.run_cmd(exe, doc).stdout.split())), expected)
+        for end in range(len(doc)):
+            self.assertEqual(self.run_cmd(exe, doc[:end]).stdout, "0\n", end)
+
     def test_event_stack_and_rollback(self):
         exe = self.build("""
 import json
