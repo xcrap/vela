@@ -114,6 +114,7 @@ def build(name, language, work, *, check=False):
     cwd = ROOT
     env = os.environ.copy()
     if language == "vela":
+        env.setdefault("VELA_DRIVER", "reference")
         cmd = ["./vela", "build", src / "main.vel", "-o", exe]
     elif language == "blood":
         # Blood writes package-local metadata. Isolate that store in the temporary tree.

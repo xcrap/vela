@@ -17,9 +17,9 @@ import sys
 import tempfile
 
 if __package__:
-    from .native_host import CPU, LINUX_X86, LINK, RUNTIME_FLAGS, cpu_name, runtime_object
+    from .native_host import CPU, LINUX_X86, LINK, RUNTIME_FLAGS, cpu_name, reference_env, runtime_object
 else:
-    from native_host import CPU, LINUX_X86, LINK, RUNTIME_FLAGS, cpu_name, runtime_object
+    from native_host import CPU, LINUX_X86, LINK, RUNTIME_FLAGS, cpu_name, reference_env, runtime_object
 
 BENCH = Path(__file__).resolve().parent
 ROOT = BENCH.parent
@@ -36,7 +36,8 @@ BLOOD_FLAGS = ["--release", "--opt", "3", "--emit", "staticlib"]
 
 
 def run(*args, cwd=ROOT, capture=False, **variables):
-    result = subprocess.run(args, cwd=cwd, env={**os.environ, **variables}, check=True,
+    env = reference_env() if args[0] == "./vela" else os.environ
+    result = subprocess.run(args, cwd=cwd, env={**env, **variables}, check=True,
                             stdout=subprocess.PIPE if capture else None, text=True)
     return result.stdout.strip() if capture else None
 

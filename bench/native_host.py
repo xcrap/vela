@@ -1,4 +1,5 @@
 """Host settings shared by native benchmark builds."""
+import os
 from pathlib import Path
 import platform
 import subprocess
@@ -9,6 +10,14 @@ CPU = ["-O3", "-march=native" if LINUX_X86 else "-mcpu=native"]
 RUNTIME_FLAGS = ["-ffp-contract=off", "-fno-strict-aliasing", "-fPIE",
                  "-ffunction-sections", "-fdata-sections", "-DVX_server"]
 LINK = ["-Wl,--gc-sections", "-lm"]
+
+
+def reference_env():
+    # The comparison drivers link C-callable Vela libraries. The standalone
+    # dialect is input to Vela's linker and has a different calling convention.
+    if os.environ.get("VELA_DRIVER") == "self-hosted":
+        raise ValueError("the native comparison harness requires the reference compiler ABI")
+    return dict(os.environ, VELA_DRIVER="reference")
 
 
 def cpu_name():

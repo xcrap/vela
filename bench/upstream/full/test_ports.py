@@ -1,5 +1,6 @@
 """Small independent differential cases for the Vela benchmark ports."""
 import ctypes as c
+import os
 from pathlib import Path
 import random
 import struct
@@ -62,7 +63,8 @@ class Ports(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         asm, path = Path(tmp.name) / "port.s", Path(tmp.name) / "port.dylib"
-        subprocess.run([ROOT / "vela", "asm", HERE / "vela" / (name + ".vel"), "-o", asm], check=True)
+        subprocess.run([ROOT / "vela", "asm", HERE / "vela" / (name + ".vel"), "-o", asm],
+                       check=True, env={"VELA_DRIVER": "reference", **os.environ})
         subprocess.run(["clang", "-dynamiclib", asm, HERE / "native/timer.c", "-o", path], check=True)
         return c.CDLL(str(path))
 

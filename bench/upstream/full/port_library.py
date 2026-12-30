@@ -1,5 +1,6 @@
 """Build the real ports as shared libraries for the scalar reference tests."""
 import ctypes as c
+import os
 from pathlib import Path
 import platform
 import subprocess
@@ -13,7 +14,7 @@ def load_port(directory, name, *functions):
     base = Path(directory) / name
     assembly = base.with_suffix(".s")
     subprocess.run([ROOT / "vela", "asm", HERE / "vela" / (name + ".vel"), "-o", assembly],
-                   cwd=ROOT, check=True)
+                   cwd=ROOT, check=True, env={"VELA_DRIVER": "reference", **os.environ})
     timer = HERE / "native/timer.c"
     if sys.platform == "linux" and platform.machine() == "x86_64":
         # Linux assembly references a separately compiled hosted runtime.

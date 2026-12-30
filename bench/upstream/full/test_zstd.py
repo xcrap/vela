@@ -74,7 +74,7 @@ class Provider(unittest.TestCase):
         asm = folder / "binary.s"
         library = folder / "unpack.dylib"
         subprocess.run([build.ROOT / "vela", "asm", build.HERE / "vela/binary.vel",
-                        "-o", asm], check=True)
+                        "-o", asm], check=True, env=build.reference_env())
         objects = []
         sources = [native / "timer.c", *build.blake3_sources(b3)]
         if build.LINUX_X86:

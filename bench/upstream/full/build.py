@@ -18,7 +18,7 @@ else:
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.path.insert(0, str(ROOT / "bench"))
-from native_host import CPU, LINUX_X86, LINK, RUNTIME_FLAGS, cpu_name, runtime_object
+from native_host import CPU, LINUX_X86, LINK, RUNTIME_FLAGS, cpu_name, reference_env, runtime_object
 sys.path.pop(0)
 
 MANIFEST = HERE / "rust/Cargo.toml"
@@ -88,7 +88,8 @@ def build_vela(folder):
     b3, b3label = blake3_build.prepare(crate, folder)
     includes = ["-I", ROOT / "packages/vela/src", "-I", b3]
     assembly = folder / "program.s"
-    subprocess.run([ROOT / "vela", "asm", HERE / "vela/main.vel", "-o", assembly], check=True)
+    subprocess.run([ROOT / "vela", "asm", HERE / "vela/main.vel", "-o", assembly],
+                   check=True, env=reference_env())
     lib = blake3_sources(b3)
     native = HERE / "native"
     objects = []
