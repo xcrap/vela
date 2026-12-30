@@ -32,6 +32,33 @@ class Reference(unittest.TestCase):
         for symbol in (b"__libc_start_main", b"rust_eh_personality", b"__rust_alloc"):
             self.assertNotIn(symbol, data)
 
+    @unittest.skipUnless((ROOT / "packages/vela-http/src/http.vel").is_file(),
+                         "requires the pinned HTTP package")
+    def test_reference_http(self):
+        # Exercise the same source-only boundary as the ordinary compiler,
+        # including a real request and response from the last generation.
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core"))
+        try:
+            from selfhost_test import Standalone, MACHINE, audit, executables, loopback
+        finally:
+            sys.path.pop(0)
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work) / "reference http"
+            env = dict(Standalone().checkout(root), VELA_DRIVER="reference", VELA_STAGE="2")
+            self.assertFalse(any(f.suffix in (".rs", ".h", ".c") for f in root.rglob("*")))
+            out = root / "out"
+            out.mkdir()
+            for name in ("server", "client"):
+                source = root / "packages/vela-http/examples" / (name + ".vel")
+                subprocess.run([root / "vela", "build", source, "-o", out / name],
+                               env=env, cwd=root, check=True, timeout=300)
+                audit(self, out / name, MACHINE)
+            if X86:
+                loopback(out)
+            else:
+                with executables(out, ["client", "server"]) as programs:
+                    loopback(programs)
+
     def test_isolated_stages(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -47,7 +74,8 @@ class Reference(unittest.TestCase):
             (tools / "qemu-aarch64").symlink_to(shutil.which("qemu-aarch64"))
         boot = "packages/vela/bootstrap/"
         seed = boot + ("seed/linux-x86_64/" if X86 else "seed/linux-arm64/")
-        for pattern in ("vela", "tools/linux/selfhost.sh", boot + "**/*.vel", boot + "core/*.sh",
+        for pattern in ("vela", "tools/linux/selfhost.sh", "tools/linux/bootstrap-link.sh",
+                        boot + "**/*.vel", boot + "core/*.sh",
                         boot + "core/*.s", seed + "*", "packages/vela/native/*.vel",
                         "packages/vela/src/runtime/*.vel", "packages/vela/src/hostsys_linux.s",
                         "packages/vela/src/inspect/natives.txt", "packages/vela/src/freestanding.s",
@@ -77,6 +105,18 @@ class Reference(unittest.TestCase):
             self.assertEqual(driver.read_bytes(), original)
             env["VELA_STAGE"] = str(stage)
             self.assertIn(b"Pico rises to 2351 m", invoke("run", "examples/islands/main.vel"))
+        if not X86:
+            invoke("bootstrap-link")
+            linker = inv / "vela-link"
+            self.assert_static(linker)
+            installed = linker.read_bytes()
+            env["VELA_LINKER"] = str(linker)
+            self.assertIn(b"Pico rises", invoke("run", "examples/islands/main.vel"))
+            invoke("build", "examples/islands/main.vel", "-o", linker, status=1)
+            env["VELA_LINKER"] = "relative"
+            invoke("bootstrap-link", status=1)
+            self.assertEqual(installed, linker.read_bytes())
+            del env["VELA_LINKER"]
         app = root / "program.vel"
         args = ", ".join(f"x{i}: u64" for i in range(160))
         values = ", ".join(str(i) for i in range(160))

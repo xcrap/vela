@@ -7,8 +7,7 @@ bootstrap=packages/vela/bootstrap
 
 export VELA_REFERENCE_ARM64=1 QEMU_LD_PREFIX=/
 ./vela bootstrap-link
-export VELA_LINKER="$root/.build/vela-link"
-sh "$bootstrap/native/build.sh"
+VELA_LINKER="$root/.build/vela-link" sh "$bootstrap/native/build.sh"
 sh "$bootstrap/native/test.sh"
 
 # Both use the hosted entry ABI. The core compiler has its own kernel and
@@ -26,11 +25,19 @@ for name in ("vela-link", "vela-front"):
     print(f"Verified standalone ARM64 ELF for {name}")
 PY
 
-sh "$bootstrap/core/build.sh" seed
+if [ "${VELA_DRIVER-}" = legacy ]; then
+    # Retain the independent historical comparison when requested.
+    sh "$bootstrap/core/build.sh" seed
+    compare=$root/.build/vela-linux
+    unset VELA_DRIVER
+else
+    VELA_DRIVER=reference ./vela bootstrap
+    compare=$root/vela
+fi
 sh "$bootstrap/core/build.sh" rebuild
 python3 -B "$bootstrap/core/test.py"
-VELA_COMPARE_SEED="$root/.build/vela-linux" python3 -B "$bootstrap/core/modules_test.py"
-VELA_COMPARE_SEED="$root/.build/vela-linux" python3 -B "$bootstrap/core/project_test.py"
+VELA_COMPARE_SEED="$compare" python3 -B "$bootstrap/core/modules_test.py"
+VELA_COMPARE_SEED="$compare" python3 -B "$bootstrap/core/project_test.py"
 python3 -B "$bootstrap/core/protocol_test.py"
 for suite in decimal lowering values arena files linux services bundle diagnostic symbols selfhost; do
     python3 -B "$bootstrap/core/${suite}_test.py"

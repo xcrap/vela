@@ -40,6 +40,21 @@ class Core(unittest.TestCase):
             cls.runner = ["qemu-aarch64", "-L", "/"]
         cls.env = dict(os.environ, PATH=str(empty))
 
+    def compare_env(self):
+        # The detached historical compiler needs only an emulator. When
+        # comparing the Vela stages, allow the launcher's shell tools in
+        # a separate directory. Keep the core execution path isolated.
+        if os.environ.get("VELA_COMPARE_SEED") != str(ROOT / "vela"):
+            return self.env
+        tools = self.work / "compare-tools"
+        if not tools.exists():
+            tools.mkdir()
+            for name in ("sh cat chmod cmp cp dirname flock grep head ln mkdir mktemp "
+                         "mv rm sha256sum tail touch uname").split():
+                (tools / name).symlink_to(shutil.which(name))
+        return dict(self.env, PATH=str(tools) + os.pathsep + self.env["PATH"],
+                    VELA_DRIVER="reference", VELA_STAGE="2", VELA_REFERENCE_ARM64="1")
+
     def invoke(self, *args, status=0):
         proc = subprocess.run([*self.runner, *args], env=self.env, cwd=self.work,
                               capture_output=True, timeout=30)

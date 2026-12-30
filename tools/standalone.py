@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # benchmark runs, local build caches and uncommitted package changes.
 MAIN = (
     "LICENSE docs/primer.md docs/derive.md docs/builder.md docs/incremental.md tools/derive.py tools/standalone/vela tools/standalone/README.md "
-    "tools/linux/selfhost.sh tools/fix.py tools/darwin/abi.s "
+    "tools/linux/selfhost.sh tools/linux/bootstrap-link.sh tools/fix.py tools/darwin/abi.s "
     "tools/darwin/services.s tools/darwin/bootstrap.py tools/darwin/assembly.py "
     "packages/vela/bootstrap/*.vel packages/vela/bootstrap/core/*.s packages/vela/bootstrap/core/*.sh "
     "packages/vela/bootstrap/seed packages/vela/native/*.vel "

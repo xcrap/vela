@@ -1,6 +1,6 @@
 #!/bin/sh
-# The standalone compiler never calls the reference driver. Linux builds
-# use Vela's ELF linker. Apple Silicon uses the platform assembler and SDK.
+# Both Vela compiler profiles use the Vela ELF linker on Linux.
+# Apple Silicon uses the platform assembler and SDK.
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 root=$(CDPATH= cd -P -- "$here/../../../.." && pwd -P)
@@ -80,6 +80,16 @@ case "$target" in
     arm64-apple-darwin) bin=$build/darwin-arm64 ;;
     *) echo "Unsupported self-hosted target $target" >&2; exit 1 ;;
 esac
+if [ "${VELA_LINKER+x}" ]; then
+    case "$target:$cmd:$foreign:$wasm:$VELA_LINKER" in
+        aarch64-linux-gnu:build::no:/*|aarch64-linux-gnu:run::no:/*) ;;
+        *) echo "VELA_LINKER requires a Linux ARM64 build and an absolute Vela linker path" >&2; exit 1 ;;
+    esac
+    if [ ! -f "$VELA_LINKER" ] || [ ! -x "$VELA_LINKER" ]; then
+        echo "VELA_LINKER must name an executable file" >&2
+        exit 1
+    fi
+fi
 default=no
 json=no
 symbol=
@@ -93,7 +103,7 @@ check_output() {
         exit 1
     fi
     if [ -e "$output" ]; then
-        for protected in "$bin"/vela-reference[012] "$bin/vela-wasm" "$bin/vela-recover" "$input" "$root/vela" "$build/vela" "$build/vela-bootstrap" "$build/vela-stage2" \
+        for protected in "${VELA_LINKER-}" "$bin"/vela-reference[012] "$bin/vela-wasm" "$bin/vela-recover" "$input" "$root/vela" "$build/vela" "$build/vela-bootstrap" "$build/vela-stage2" \
                 "$build/darwin-arm64/vela-core" "$build/darwin-arm64/vela-bundle" \
                 "$here/../seed/darwin-arm64/vela-core.s.gz" "$build/vela-linux" "$build/vela-link" \
                 "$build/vela-core" "$build/vela-core-link" "$build/vela-bundle" "$build/vela-manifest" \
@@ -388,7 +398,7 @@ elif [ -n "$foreign" ]; then
     python3 -B "$root/tools/linux/native.py" link "$stage" "$manifest" "${output-}"
 else
     if [ "$cmd" != test-source ]; then sh "$here/runtime.sh" >"$stage/kernel.s"; fi
-    run_tool "$stage/vela-core-link" "$stage/program.s" -o "$stage/program" --kernel "$stage/kernel.s"
+    run_tool "${VELA_LINKER-$stage/vela-core-link}" "$stage/program.s" -o "$stage/program" --kernel "$stage/kernel.s"
 fi
 chmod 700 "$stage/program"
 if [ "$cmd" = test-source ]; then

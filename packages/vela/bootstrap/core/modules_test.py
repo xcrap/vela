@@ -59,7 +59,7 @@ class Modules(core_test.Core):
         # input acceptance with a separately prepared reference driver.
         if os.environ.get("VELA_COMPARE_SEED"):
             checked = subprocess.run([os.environ["VELA_COMPARE_SEED"], "check", source, "--json"],
-                                     env=self.env, cwd=self.work, capture_output=True, timeout=30)
+                                     env=self.compare_env(), cwd=self.work, capture_output=True, timeout=30)
             self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
             self.assertTrue(json.loads(checked.stdout)["ok"])
         return self.compile(self.core, source, module)

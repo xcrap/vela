@@ -101,6 +101,13 @@ standalone_tests() {
     fi
     exec sh "$root/tools/linux/test-selfhost.sh"
 }
+# An explicit self-hosted command never enters the legacy toolchain,
+# even when the caller normally selects that driver or a numbered stage.
+case "${1-}" in
+    test) if [ "${2-}" = --self-hosted ]; then export VELA_DRIVER=self-hosted; fi ;;
+    check|map|brief|asm|build|run)
+        if [ "${3-}" = --self-hosted ]; then export VELA_DRIVER=self-hosted; fi ;;
+esac
 if [ "${VELA_DRIVER-}" = legacy ]; then return 0; fi
 case "${1-}" in
     test)
@@ -132,10 +139,17 @@ case "${VELA_DRIVER-default}" in
 esac
 case "${VELA_STAGE:-0}" in
     0) ;;
-    1|2) export VELA_DRIVER=reference ;;
+    1|2) if [ "${VELA_DRIVER-}" != self-hosted ]; then export VELA_DRIVER=reference; fi ;;
     *) echo "Use VELA_STAGE=0, 1 or 2" >&2; exit 1 ;;
 esac
-if [ "${VELA_LINKER+x}" ]; then return 0; fi
+if [ "${VELA_LINKER+x}" ]; then
+    case "$system:${1-}" in
+        Linux:build|Linux:run|Linux:bootstrap-link)
+            # VELA_LINKER historically selects the ARM64 Vela ELF linker.
+            export VELA_REFERENCE_ARM64=1 ;;
+        *) return 0 ;;
+    esac
+fi
 case "${1-}" in
     --version|-V)
         [ "$#" = 1 ] || return 0
@@ -158,6 +172,7 @@ vela 0.9.0-dev · standalone compiler
   vela map FILE [--module NAME [--offset N] | --symbol NAME] [[--limit BYTES] --json]
   vela primer                         Print the language guide
   vela bootstrap | rebuild            Reproduce the standalone tools
+  vela bootstrap-link                 Reproduce the Linux ARM64 Vela linker
   vela test                           Test the standalone toolchain
   vela test --changed|--all [PATH...] Run deterministic Vela test files
   vela bench | verify                 Linux x86-64 comparisons against Rust and Blood
@@ -168,6 +183,10 @@ Use --target wasm32-unknown-unknown -o FILE.wasm for a WebAssembly library.
 HELP
         exit 0 ;;
     primer) [ "$#" = 1 ] || return 0; exec cat "$root/docs/primer.md" ;;
+    bootstrap-link)
+        [ "$system" = Linux ] && [ "$#" = 1 ] || return 0
+        export VELA_REFERENCE_ARM64=1
+        exec sh "$root/tools/linux/bootstrap-link.sh" "$root" ;;
     bootstrap|rebuild) standalone_bootstrap "$@" ;;
     test)
         case "${2-}" in --changed|--all) shift; source_tests "$@" ;; esac

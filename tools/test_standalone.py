@@ -63,13 +63,14 @@ class Distribution(unittest.TestCase):
                                                 "--module", "places"))
         env["VELA_DRIVER"] = "reference"
         invoke("rebuild")
+        del env["VELA_DRIVER"]  # Stage selection alone activates the Vela reference.
         for stage in ("0", "1", "2"):
             env["VELA_STAGE"] = stage
             self.assertIn("Pico rises", invoke("run", root / "examples/islands/main.vel"))
         invoke("build", root / "examples/wasm/math.vel", "--target", "wasm32-unknown-unknown",
                "-o", work / "out.wasm")
         self.assertEqual((work / "out.wasm").read_bytes()[:4], b"\0asm")
-        del env["VELA_DRIVER"], env["VELA_STAGE"]
+        del env["VELA_STAGE"]
         # Exercise the shipped source-test runner without adding Python
         # to its allowed Linux tools. Only the generator itself needs it.
         tests = work / "test suite"

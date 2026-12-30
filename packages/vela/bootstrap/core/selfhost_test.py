@@ -82,6 +82,9 @@ class Standalone(unittest.TestCase):
             self.assertEqual(select(), "hosted")
             self.assertEqual(select(VELA_DRIVER="reference"), "reference")
             self.assertEqual(select(VELA_STAGE="1"), "reference")
+            self.assertEqual(select(VELA_STAGE="2", VELA_DRIVER="self-hosted"), "hosted")
+            for driver in ("legacy", "reference"):
+                self.assertEqual(select("--self-hosted", VELA_DRIVER=driver), "hosted")
             self.assertEqual(select("--target", "aarch64-linux-gnu", "--sysroot", "sdk"), "reference")
             self.assertEqual(select("--module", "other", command="map"), "hosted")
             self.assertEqual(select("--module", "other", "--offset", "1", "--json", command="map"), "hosted")

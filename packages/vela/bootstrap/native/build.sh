@@ -5,13 +5,16 @@
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 root=$(CDPATH= cd -- "$here/../../../.." && pwd)
-driver=${1:-"$root/.build/vela-linux"}
+default_driver=$root/vela
+if [ "${VELA_DRIVER-}" = legacy ]; then default_driver=$root/.build/vela-linux; fi
+driver=${1:-"$default_driver"}
 out=${2:-"$root/.build/vela-front"}
 case "$driver" in
     /*) ;;
     *) driver="$PWD/$driver" ;;
 esac
-: "${VELA_LINKER:?set VELA_LINKER to the absolute path of a verified Vela linker}"
+export VELA_REFERENCE_ARM64=1
+mkdir -p "$root/.build"
 stage=$(mktemp -d "$root/.build/front.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 for module in scanner declarations types syntax literals tree names position; do

@@ -104,11 +104,11 @@ The standalone compiler [reuses successful checks and selects changed project te
 
 The [compiler](packages/vela/), [HTTP](https://github.com/xcrap/vela-http), [Web](https://github.com/xcrap/vela-web), [JSON](packages/vela-json/), [SQLite](https://github.com/xcrap/vela-sqlite) and [UI](https://github.com/xcrap/vela-ui) packages share a workspace. Each has its own source and tests. The [applications](apps/README.md) include [Vela Tokens](https://github.com/xcrap/vela-tokens/blob/main/README.md), a local usage and cost dashboard, and a [benchmark viewer](https://github.com/xcrap/vela-dashboard).
 
-On Apple Silicon with the reference toolchain, scaffold a Web project with routes, templates, SQLite and a supervised native HTTP server.
+On Apple Silicon with the legacy toolchain, scaffold a Web project with routes, templates, SQLite and a supervised native HTTP server.
 
 ```sh
-./vela web new .build/notes
-./vela web test .build/notes
+VELA_DRIVER=legacy ./vela web new .build/notes
+VELA_DRIVER=legacy ./vela web test .build/notes
 ```
 
 For the smaller notebook on either platform, use `./vela web --portable new .build/notebook`. For the concurrent notebook, use `./vela web new .build/concurrent --concurrent` and `./vela web test .build/concurrent --workers 4`. The full Web starter runs on Apple Silicon and [Linux ARM64 with GNUstep](https://github.com/xcrap/vela-web/blob/main/LINUX.md). The [server benchmark](https://github.com/xcrap/vela-web/tree/main/bench) compares its one- and four-worker configurations against Blood and Rust using the same HTTP transport.
@@ -281,7 +281,7 @@ See the [client configuration and examples](tools/README.md) and [project intent
 
 ## Verification
 
-For Linux x86-64 use the [three-language checks and comparisons](bench/README.md#native-linux-x86-64). On macOS, the standalone tests use Python 3 and Apple Clang. The full reference suite also requires Rust. HTTP interoperability tests use OpenSSL and curl with HTTP/2 and HTTP/3 support. Install llhttp to exercise the portable native Web server. The [benchmark guide](bench/README.md) lists the additional Blood, Rust, C and PHP requirements.
+For Linux x86-64 use the [three-language checks and comparisons](bench/README.md#native-linux-x86-64). On macOS, both Vela profiles use Python 3 and the Apple command line tools. The historical compatibility suite uses Rust when selected with `VELA_DRIVER=legacy`. HTTP interoperability tests use OpenSSL and curl with HTTP/2 and HTTP/3 support. Install llhttp to exercise the portable native Web server. The [benchmark guide](bench/README.md) lists the additional Blood, Rust, C and PHP requirements.
 
 ```sh
 ./vela test

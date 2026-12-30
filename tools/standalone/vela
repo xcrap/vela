@@ -3,11 +3,12 @@
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 case "${VELA_DRIVER-}" in
-    reference) ;;
-    *) export VELA_DRIVER=self-hosted ;;
+    reference|self-hosted|default) ;;
+    '') export VELA_DRIVER=default ;;
+    *) echo "Use VELA_DRIVER=reference or self-hosted with this distribution" >&2; exit 1 ;;
 esac
 case "${1-}" in
-    --version|-V|primer|bootstrap|rebuild|bootstrap-core|build|run|asm|map|brief|check|derive|fix)
+    --version|-V|primer|bootstrap-link|bootstrap|rebuild|bootstrap-core|build|run|asm|map|brief|check|derive|fix)
         . "$root/tools/linux/selfhost.sh" ;;
     test)
         case "${2-}" in --changed|--all) . "$root/tools/linux/selfhost.sh" ;; esac
@@ -23,6 +24,7 @@ Distinct bytes: 14' ] || { echo "unexpected Islands output" >&2; exit 1; }
         cat <<'HELP'
 vela 0.9.0-dev · standalone source distribution
   vela bootstrap | rebuild | test
+  vela bootstrap-link  (Linux ARM64)
   vela test --changed|--all [PATH...]
   vela primer
   vela derive json FILE --record NAME -o OUTPUT.vel
