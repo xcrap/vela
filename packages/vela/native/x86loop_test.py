@@ -131,6 +131,56 @@ class ScalarLoops(unittest.TestCase):
                 f"cmp x0, #{result}\nb.ne vc_trap\ncmp x1, #{literal}\nb.ne vc_trap", 1)
             self.assertNotIn(bytes.fromhex("48 81 eb 29 00 00 00"), image)
 
+    def test_copy_before_compare_requires_two_replacements(self):
+        for limit in (1, 127, 128, 4095):
+            signature = bytes.fromhex("49 83 f9") + bytes([limit]) if limit < 128 else (
+                bytes.fromhex("49 81 f9") + limit.to_bytes(4, "little"))
+            for value in (0, limit, MASK):
+                code = f"""
+    mov x0, x19
+    cmp x0, #{limit}
+    b.ne .other
+    mov x0, x21
+    b .done
+.other:
+    mov x0, x20
+.done:"""
+                init = load(19, value) + ["mov x20, #20", "mov x21, #21"]
+                for live in (False, True):
+                    expected = 21 if value == limit else (value if live else 20)
+                    check = load(4, expected) + ["cmp x0, x4", "b.ne vc_trap"]
+                    body = code.replace("mov x0, x20", "mov x1, x20") if live else code
+                    image = self.counted(body, "\n".join(init), "\n".join(check))
+                    self.assertEqual(signature in image, not live)
+
+        # A local edge into CMP must compare the old temporary.
+        body = "b .cmp\n" + code.replace("cmp x0", ".cmp:\ncmp x0")
+        self.counted(body, "mov x0, #4095\nmov x19, #0\nmov x20, #20\nmov x21, #21",
+                     "cmp x0, #21\nb.ne vc_trap", 1)
+
+    def test_shift_choice_does_not_duplicate_the_test_copy(self):
+        code = """
+    mov x0, x19
+.mask:
+    and x0, x0, #1
+    cbnz x0, .right
+    mov x0, x19
+    lsr x0, x0, #1
+    mov x19, x0
+    b .done
+.right:
+    mov x0, x19
+    add x0, x0, x0, lsl #1
+    add x0, x0, #1
+    mov x19, x0
+.done:"""
+        select = bytes.fromhex("4b 8d 44 49 01 4c 89 cb 48 c1 eb 01 48 0f 42 d8")
+        for extra, expected in (("", 2), ("mov x0, #1\nb .mask\n", 13)):
+            image = self.counted(extra + code, "mov x19, #4", f"cmp x19, #{expected}\nb.ne vc_trap", 1)
+            if not extra:
+                self.assertIn(select, image)
+                self.assertNotIn(bytes.fromhex("4c 89 cb") + select, image)
+
     def test_multiway_join_and_external_entry(self):
         for start in ("", "b .odd"):
             image = self.counted("""
