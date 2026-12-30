@@ -534,18 +534,20 @@ fn portableLayout(data: Blob, layout: u64[], columns: u64, mut plan: vector) -> 
             if (seen & bit) != 0 { return false }
             seen = seen | bit
         }
-        // A descriptor stores the shift for a short prefix in the low
-        // byte, then the width and one-based projection column. The
-        // ordinary parser retains its original layout for changed rows.
+        // A short prefix and its one-based column fit in one word.
+        // Shift off the bytes after the colon, which belong to the value.
         head = layout[slot + 2]
-        shift = 0
         if width < 8 {
             if data.len - head < 8 { return false }
-            shift = 8 * (8 - width)
-            head = scan.little64(data, head) << shift
+            head = scan.little64(data, head) << (8 * (8 - width))
         }
-        push(mut plan, shift | (width << 8) | (column << 16))
-        push(mut plan, head)
+        descriptor = width | (column << 8)
+        if width <= 6 {
+            push(mut plan, descriptor | head)
+        } else {
+            push(mut plan, descriptor)
+            push(mut plan, head)
+        }
         if width > 8 { push(mut plan, layout[slot + 3]) }
         if width > 16 { push(mut plan, layout[slot + 4]) }
         slot = slot + 5
@@ -563,44 +565,53 @@ fn portableRepeat(doc: string, data: Blob, start: u64, count: u64, plan: vector,
     slot = 0
     while slot < plan.len {
         descriptor = plan[slot]
-        width = (descriptor >> 8) & 255
-        // Leave a word for the value, so all word reads below, including
-        // the first load for four- to seven-byte prefixes, are bounded.
+        width = descriptor & 255
+        // Leave a word for the value and bound every prefix load.
         if width + 8 > doc.len - i { return 0 }
-        if (scan.little64(data, i) << (descriptor & 63)) != plan[slot + 1] { return 0 }
-        slot = slot + 2
-        if width > 8 {
-            if scan.little64(data, i + width - 8) != plan[slot] { return 0 }
+        head = scan.little64(data, i)
+        slot = slot + 1
+        if width <= 6 {
+            if head << (8 * (8 - width)) != (descriptor & ~65535) { return 0 }
+        } else {
+            if width == 7 { head = head << 8 }
+            if head != plan[slot] { return 0 }
             slot = slot + 1
-            if width > 16 {
-                if scan.little64(data, i + 8) != plan[slot] { return 0 }
+            if width > 8 {
+                if scan.little64(data, i + width - 8) != plan[slot] { return 0 }
                 slot = slot + 1
+                if width > 16 {
+                    if scan.little64(data, i + 8) != plan[slot] { return 0 }
+                    slot = slot + 1
+                }
             }
         }
         i = i + width
-        column = (descriptor >> 16) - 1
+        column = ((descriptor >> 8) & 255) - 1
         c = doc[i]
         if c - '0' <= 9 {
-            n = scan.integer(doc, i)
-            if n.end == i || (c == '0' && n.end != i + 1) { return 0 }
+            n = portableDigits(doc, i, 0)
+            if c == '0' && n.end != i + 1 { return 0 }
             if column < count {
-                row[column] = u64(n.value)
+                // All 19-digit magnitudes fit. Let the full parser check
+                // 20-digit values against the unsigned limit.
+                if n.end - i > 19 { return 0 }
+                row[column] = n.value
                 i = n.end
                 continue
             }
-            // Only ignored or offset columns may carry a decimal suffix.
+            // Ignored numbers and source offsets have no magnitude limit.
             if column < row.len { row[column] = i }
             i = n.end
             if i < doc.len && doc[i] == '.' {
-                i = i + 1
-                if i >= doc.len || doc[i] - '0' > 9 { return 0 }
-                fraction = scan.integer(doc, i)
-                if fraction.end == i { return 0 }
+                fraction = portableDigits(doc, i + 1, 0)
+                if fraction.end == i + 1 { return 0 }
                 i = fraction.end
             }
             if i < doc.len && (doc[i] | 32) == 'e' {
-                exponent = scan.integer(doc, i + 1)
-                if exponent.end == i + 1 { return 0 }
+                i = i + 1
+                if i < doc.len && (doc[i] == '+' || doc[i] == '-') { i = i + 1 }
+                exponent = portableDigits(doc, i, 0)
+                if exponent.end == i { return 0 }
                 i = exponent.end
             }
         } else {

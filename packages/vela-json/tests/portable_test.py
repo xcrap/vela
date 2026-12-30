@@ -365,6 +365,20 @@ fn main() {
         check('{"amount":3,"price":1,"amount":9}', amount=9)
         check(row(amount=str(2**64 - 1)), amount=2**64 - 1)
 
+        # Up to 19 digits fit a word without an overflow test. Longer
+        # counters must take the checked path even if the low bits fit.
+        for value in (10**18, 10**19 - 1, 10**19, 2**64 - 2):
+            check(row(amount=str(value)), amount=value)
+        for value in (2**64 + 9, 10**20, 2**128 + 1):
+            check(row(amount=str(value)), False)
+        # An ignored field and a source offset only consume the grammar.
+        for size in (1, 7, 8, 15, 16, 17, 31, 32, 63, 64):
+            part = "7" * size
+            token = part + "." + part + "e+" + part
+            check(row(price=token, padding=token))
+            check(row(price=token[:-1] + "+"), False)
+            check(row(padding=part + "e--" + part), False)
+
     def test_short_prefixes_and_literal_tails(self):
         exe = self.build("""
 import json
