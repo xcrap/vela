@@ -1039,7 +1039,8 @@ fn builtin(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
     }
     if collectionName(callee) { return containers(s, mut p, callee) }
     if callee == "copyBytes" { return copyCall(s, mut p) }
-    if callee == "view" || callee == "snapshot" {
+    byteView = callee == "view" || (p[8189] != 0 && callee == "scan_byteView")
+    if byteView || callee == "snapshot" {
         owner = readLoan(s, mut p)
         commaArg(s, mut p, 1)
         commaArg(s, mut p, 1)
@@ -1047,7 +1048,7 @@ fn builtin(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
         print("mov x2, x0")
         restore(1)
         restore(0)
-        if callee == "view" {
+        if byteView {
             print("bl vc_view")
             p[8188] = owner
             return 15

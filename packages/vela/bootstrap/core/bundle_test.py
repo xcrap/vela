@@ -172,6 +172,8 @@ fn main() { print(escapeHtml(arg(1))) }
         for symbol in ("coreFloat", "coreSigned", "coreHtml", "sortWords", "sortBytes"):
             self.assertEqual(flat.count(f"fn scan_{symbol}("), 1)
         self.assertIn("print(scan_coreHtml(arg(1)))", flat)
+        self.assertIn("scan_asText(scan_byteView(output, 0, at))", flat)
+        self.assertIn("scan_asText(scan_byteView(output, 0, next))", flat)
         self.assertNotIn("fn http_send(", flat)
 
     def test_dead_user_code_is_checked(self):
@@ -391,6 +393,8 @@ fn main() {
             ("import a\nfn main() {}", {"a": "fn scan_coreFloat() {}"}),
             ("import a\nfn main() {}", {"a": "fn print() {}"}),
             ("fn main() { scan_asText(0) }", {}),
+            ("fn main() { scan_byteView(0, 0, 0) }", {}),
+            ("import scan\nfn main() { scan.byteView(0, 0, 0) }", {}),
             ("fn main() { resetDict(0) }", {}),
             ("import json\nfn main() { json.bootstrapFields(0) }", {}),
             ("import scan\nfn main() { scan.coreFloat(0) }", {}),

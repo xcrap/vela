@@ -347,7 +347,7 @@ fn flatName(module: string, name: string) -> string {
     }
     if module == "~managed" {
         if name == "encodeHtml" { return "scan_coreHtml" }
-        if name == "sortWords" || name == "sortBytes" { return "scan_" + name }
+        if name == "sortWords" || name == "sortBytes" || name == "byteView" { return "scan_" + name }
         return "scan_private_" + name
     }
     if module == "" { return name }
@@ -829,6 +829,11 @@ fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[]
         if following == '(' && key == "sort" { enqueue(index["~services.sortStrings"], mut meta) }
         if following == '(' && key == "files" { target = fileTarget(s, spans, i, n, index) }
         if following == '(' && key == "escapeHtml" { target = index["~managed.encodeHtml"] }
+        // The two implicit hosted helpers view only byte buffers. Keep their
+        // calls distinct from public views, which can also borrow word arrays.
+        if following == '(' && key == "view" && (owner == "~format" || owner == "~managed") {
+            target = index["~managed.byteView"]
+        }
         if following == '(' && key.len > 4 && key[0] == 'j' {
             helper = jsonTarget(key)
             if helper != "" {
@@ -1087,6 +1092,7 @@ fn main() {
         if module == "scan" || module == "hex" { intern("~managed", mut modules, mut index) }
         owner = owner + 1
     }
+    if hosted && !mapping { primitives("~managed", "byteView", mut meta, mut index, mut names) }
     if hasKey(index, "+~managed") {
         // Use the canonical scan record for both explicit annotations and
         // inferred results. The runtime's records carry the same fields.
