@@ -14,8 +14,8 @@ import taskgroup
 fn work(s: string) -> Result<u64> {
     if net.workerId() == 0 { fail("parent executed a worker") }
     if s == "reject" { return failure("rejected") }
-    if s == "slow" {
-        writeFile(arg(2), text(net.workerId()))?
+    if s == "slow" || s == "block" {
+        if s == "slow" { writeFile(arg(2), text(net.workerId()))? }
         socket = net.socket()
         net.bind(mut socket, "127.0.0.1", 0)?
         net.wait(mut socket, false, net.now() + 60000)?
@@ -30,13 +30,13 @@ fn work(s: string) -> Result<u64> {
     return success(s.len)
 }
 
-fn done(mut q: Reactor, key: u64, reply: Result<u64>) {
+fn done(key: u64, reply: Result<u64>) {
     if net.workerId() != 0 { fail("worker ran completion") }
     if reply.ok { print(text(key) + "=" + text(reply.value)) }
     else { print(text(key) + "!" + reply.error) }
 }
 
-fn cleanup(key: u64) {
+fn cleanup(key: u64, cancelled: bool) {
     if net.workerId() != 0 { fail("worker ran cleanup") }
     if arg(1) == "race" {
         marker = readFile(arg(2))
@@ -44,7 +44,8 @@ fn cleanup(key: u64) {
         status = files("/proc/" + marker.value)
         if status.ok { fail("loser still alive or unreaped") }
     }
-    print("clean " + text(key))
+    if cancelled { print("cancel " + text(key)) }
+    else { print("clean " + text(key)) }
 }
 
 fn main() {
@@ -56,10 +57,30 @@ fn main() {
         print(none.error)
         return
     }
+    if arg(1) == "rejection" {
+        push(mut inputs, "reject")
+        for i in 0..5 { push(mut inputs, "block") }
+        print(taskgroup.race(inputs, end, work, done, cleanup)?)
+        return
+    }
     if arg(1) == "race" {
         push(mut inputs, "slow")
         push(mut inputs, "fast")
         print(taskgroup.race(inputs, end, work, done, cleanup)?)
+        return
+    }
+    if arg(1) == "scoped" {
+        push(mut inputs, "Hi")
+        label = "reply " + arg(1)
+        expected = 2
+        count = taskgroup.all(inputs, end, work, fn[label, expected](key, reply) {
+            if !reply.ok || reply.value != expected { fail("unexpected result") }
+            print(label + text(key))
+        }, fn[label](key, cancelled) {
+            if cancelled { fail("lost reply") }
+            print(label + " done")
+        })?
+        print(count)
         return
     }
     if arg(1) == "timeout" {
@@ -107,11 +128,18 @@ class TaskGroups(unittest.TestCase):
         self.assertEqual(lines[3:], ["clean 0", "clean 1", "clean 2", "3"])
 
     def test_race_reaps_before_cleanup(self):
-        self.assertEqual(self.invoke("race"), ["1=4", "clean 0", "clean 1", "1"])
+        self.assertEqual(self.invoke("race"), ["1=4", "cancel 0", "clean 1", "1"])
+
+    def test_failure_wins_and_cancels_running_and_queued_siblings(self):
+        self.assertEqual(self.invoke("rejection"), [
+            "0!rejected", "clean 0", "cancel 1", "cancel 2", "cancel 3", "cancel 4", "cancel 5", "0"])
 
     def test_deadline_and_partial_admission(self):
-        self.assertEqual(self.invoke("timeout"), ["clean 0", "timeout"])
-        self.assertEqual(self.invoke("invalid"), ["clean 0", "job input exceeds 65536 bytes"])
+        self.assertEqual(self.invoke("timeout"), ["cancel 0", "timeout"])
+        self.assertEqual(self.invoke("invalid"), ["cancel 0", "job input exceeds 65536 bytes"])
+
+    def test_scoped_parent_callbacks(self):
+        self.assertEqual(self.invoke("scoped"), ["reply scoped0", "reply scoped done", "1"])
 
     def test_empty(self):
         self.assertEqual(self.invoke("empty"), ["0", "empty race"])

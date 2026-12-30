@@ -75,13 +75,16 @@ class Incremental(unittest.TestCase):
                 self.leaf.write_text("fn value() -> bool { return false }\n")
                 self.invoke(*args, ok=False)
 
+    def cache_path(self, command, json_mode):
+        parts = (command, json_mode, self.work.resolve(), self.test.resolve())
+        slot = hashlib.sha256(b"".join(os.fsencode(v) + b"\0" for v in parts)).hexdigest()
+        tools = ROOT / ".build/darwin-arm64" if platform.system() == "Darwin" else BIN
+        return tools / "incremental" / slot
+
     def test_check_integrity_and_modes(self):
         args = ("check", self.test, "--json")
         first = self.invoke(*args)
-        parts = ("check", "yes", self.work.resolve(), self.test.resolve())
-        slot = hashlib.sha256(b"".join(os.fsencode(v) + b"\0" for v in parts)).hexdigest()
-        tools = ROOT / ".build/darwin-arm64" if platform.system() == "Darwin" else BIN
-        path = tools / "incremental" / slot
+        path = self.cache_path("check", "yes")
         lines = path.read_text().splitlines()
         self.assertRegex(lines[0], r"^[0-9a-f]{64}$")
         self.assertRegex(lines[1], r"^[0-9a-f]{64} [0-9]+$")
@@ -117,6 +120,53 @@ class Incremental(unittest.TestCase):
         for _ in range(2):
             self.assertIn("retry", self.invoke("test", "--changed", self.test, ok=False).stderr)
         self.assertIn("passed  ", self.invoke("test", "--changed", self.other, incremental="0").stdout)
+
+    def test_shared_module_selection(self):
+        self.other.write_text("import leaf\nfn main() { print(leaf.second()) }\n")
+        source = ("fn value() -> u64 { return 1 }\n"
+                  "fn second() -> u64 { return 2 }\n"
+                  "fn unused() -> u64 { return 3 }\n")
+        self.leaf.write_text(source)
+        cmd = ("test", "--changed", ".")
+        self.assertEqual(self.invoke(*cmd).stdout.count("passed  "), 2)
+        source = source.replace("return 1", "return 1234")
+        self.leaf.write_text(source)
+        changed = self.invoke(*cmd)
+        self.assertIn("1234\npassed  ./test_first_test.vel", changed.stdout)
+        self.assertIn("unchanged  ./other_test.vel", changed.stdout)
+        self.assertIn("test inputs unchanged  ./other_test.vel", changed.stderr)
+        self.assertEqual(self.invoke(*cmd).stderr.count("cache hit"), 2)
+        source = source.replace("return 2", "return 47")
+        self.leaf.write_text(source)
+        changed = self.invoke(*cmd)
+        self.assertIn("47\npassed  ./other_test.vel", changed.stdout)
+        self.assertIn("unchanged  ./test_first_test.vel", changed.stdout)
+        self.leaf.write_text(source.replace("return 3", "return 222"))
+        self.assertEqual(self.invoke(*cmd).stdout.count("unchanged  "), 2)
+        self.leaf.write_text(source.replace("return 3", "return true"))
+        for _ in range(2):
+            failed = self.invoke(*cmd, ok=False)
+            self.assertNotIn("unchanged  ", failed.stdout)
+
+    def test_callback_dependency(self):
+        self.test.write_text("import leaf\n"
+                             "fn apply(f: fn(u64) -> u64, n: u64) -> u64 { return f(n) }\n"
+                             "fn main() { print(apply(leaf.plus, 10)) }\n")
+        source = "fn plus(n: u64) -> u64 { return n + 4 }\nfn unused() -> u64 { return 2 }\n"
+        self.leaf.write_text(source)
+        cmd = ("test", "--changed", self.test)
+        self.assertIn("14\npassed  ", self.invoke(*cmd).stdout)
+        self.leaf.write_text(source.replace("+ 4", "+ 7"))
+        self.assertIn("17\npassed  ", self.invoke(*cmd).stdout)
+        self.leaf.write_text(source.replace("+ 4", "+ 7").replace("return 2", "return 22"))
+        self.assertIn("unchanged  ", self.invoke(*cmd).stdout)
+        self.assertIn("passed  ", self.invoke("test", "--all", self.test).stdout)
+        path = self.cache_path("test-source", "no")
+        lines = path.read_text().splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertRegex(lines[1], r"^[0-9a-f]{64} [0-9a-f]{64}$")
+        path.write_text("0" * 64 + "\n" + lines[1] + "\n")
+        self.assertIn("17\npassed  ", self.invoke(*cmd).stdout)
 
     def test_no_tests_or_bad_path(self):
         (self.work / "empty").mkdir()

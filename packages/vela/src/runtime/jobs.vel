@@ -5,6 +5,7 @@ import net
 import sockets
 import scan
 
+extern fn jobReply(q: u64[]) -> Result<u64>
 extern fn jobInput(q: u64[], slot: u64) -> string
 extern fn jobRun(q: u64[], slot: u64, input: string) -> Result
 extern fn jobRunWord(q: u64[], slot: u64, input: string) -> Result<u64>
@@ -13,6 +14,13 @@ extern fn jobFinishWord(mut q: u64[], slot: u64, value: u64, error: string)
 extern fn poolTrim(id: u64, keep: u64)
 extern fn poolTake(q: u64[], slot: u64, mut s: u8[]) -> u64
 extern fn poolStore(q: u64[], slot: u64, mut s: u8[]) -> u64
+
+// Word 4104 is outside the scheduler slots. It holds the immutable
+// Result already produced for the last typed completion on this owner.
+fn jobLastWord(q: u64[]) -> Result<u64> {
+    if q[4104] == 0 { return failure("no word reply") }
+    return jobReply(q)
+}
 
 fn jobRunning(q: u64[]) -> u64 { return q[5] }
 

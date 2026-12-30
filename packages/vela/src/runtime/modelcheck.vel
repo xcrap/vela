@@ -1,13 +1,23 @@
-// Public: Status, Report, check
+// Public: Status, Cutoff, Limits, Report, check, bounded
 
-// Safe requires exhaustion of the reachable graph. Incomplete means the
-// budget prevented admission of a state whose invariant is still unknown.
+// Safe requires exhaustion of the reachable graph. Incomplete means that
+// one of the limits prevented exploration of a state or transition.
 enum Status { Safe, Violated, Incomplete }
+enum Cutoff { None, States, Transitions, Depth }
+
+// Each limit is inclusive. The initial state counts as one at depth zero.
+// Use ~0 for a limit that should not constrain a smaller search.
+struct Limits {
+    maxStates: u64
+    maxTransitions: u64
+    maxDepth: u64
+}
 
 struct Report {
     status: Status
     visited: u64
     transitions: u64
+    cutoff: Cutoff
 }
 
 // The discovery index of each parent is smaller than the child's index.
@@ -38,12 +48,22 @@ fn witness(last: u64, queue: vector, parents: vector, incoming: vector,
 fn check(initial: u64, actionCount: u64, maxStates: u64,
          step: scoped fn(u64, u64) -> u64, invariant: scoped fn(u64) -> bool,
          mut states: vector, mut actions: vector) -> Report {
+    limits = Limits(maxStates, ~0, ~0)
+    return bounded(initial, actionCount, limits, step, invariant, mut states, mut actions)
+}
+
+// Process one breadth-first layer at a time. Even at the depth limit,
+// probe all outgoing edges until finding a previously unknown successor.
+// A closed graph can be proved safe exactly at any of the three limits.
+fn bounded(initial: u64, actionCount: u64, limits: Limits,
+           step: scoped fn(u64, u64) -> u64, invariant: scoped fn(u64) -> bool,
+           mut states: vector, mut actions: vector) -> Report {
     clear(mut states)
     clear(mut actions)
-    if maxStates == 0 { return Report(Status.Incomplete, 0, 0) }
+    if limits.maxStates == 0 { return Report(Status.Incomplete, 0, 0, Cutoff.States) }
     if !invariant(initial) {
         push(mut states, initial)
-        return Report(Status.Violated, 1, 0)
+        return Report(Status.Violated, 1, 0, Cutoff.None)
     }
     queue = vector()
     parents = vector()
@@ -52,17 +72,25 @@ fn check(initial: u64, actionCount: u64, maxStates: u64,
     seen[initial] = 1
     push(mut queue, initial)
     head = 0
+    depth = 0
+    layerEnd = 1
     transitions = 0
     while head < queue.len {
         state = queue[head]
         for action in 0..actionCount {
+            if transitions == limits.maxTransitions {
+                return Report(Status.Incomplete, queue.len, transitions, Cutoff.Transitions)
+            }
             next = step(state, action)
             transitions = transitions + 1
             if seen[next] != 0 { continue }
             // A full budget can still prove safety if all edges lead to
             // previously admitted states. Never silently skip a new one.
-            if queue.len == maxStates {
-                return Report(Status.Incomplete, queue.len, transitions)
+            if depth == limits.maxDepth {
+                return Report(Status.Incomplete, queue.len, transitions, Cutoff.Depth)
+            }
+            if queue.len == limits.maxStates {
+                return Report(Status.Incomplete, queue.len, transitions, Cutoff.States)
             }
             seen[next] = 1
             push(mut parents, head)
@@ -70,10 +98,14 @@ fn check(initial: u64, actionCount: u64, maxStates: u64,
             push(mut queue, next)
             if !invariant(next) {
                 witness(queue.len - 1, queue, parents, incoming, mut states, mut actions)
-                return Report(Status.Violated, queue.len, transitions)
+                return Report(Status.Violated, queue.len, transitions, Cutoff.None)
             }
         }
         head = head + 1
+        if head == layerEnd {
+            layerEnd = queue.len
+            depth = depth + 1
+        }
     }
-    return Report(Status.Safe, queue.len, transitions)
+    return Report(Status.Safe, queue.len, transitions, Cutoff.None)
 }

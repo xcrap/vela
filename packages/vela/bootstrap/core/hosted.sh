@@ -395,7 +395,12 @@ if [ "$cmd" = test-source ] && [ "$target" != arm64-apple-darwin ]; then
     sh "$here/runtime.sh" >"$stage/kernel.s"
 fi
 case "$cmd" in check|test-source) cache_lookup ;; esac
-compile_program "$mode" >"$stage/program.s"
+if [ "$cmd" = test-source ] && [ -n "${cache_file-}" ]; then
+    compile_program --test-plan >"$stage/program.s"
+    cache_test_plan
+else
+    compile_program "$mode" >"$stage/program.s"
+fi
 case "$cmd" in
     build|run|asm|native-object|test-source)
         run_tool "$stage/vela-optimize" "$stage/program.s" >"$stage/optimized.s"

@@ -67,6 +67,88 @@ fn main() {
                                   "false", "true", "1", "2", "0", "0",
                                   "true", "false", "2", "4", "0", "0"])
 
+    def test_exact_limits_and_cycles_at_last_depth(self):
+        # The reachable graph is 0 -> {1, 2} -> 3, with self-loops at 3.
+        # All eight edges must be explored, including those at depth two.
+        output = self.run_model("""
+fn advance(s: u64, a: u64) -> u64 {
+    if s == 0 { return a + 1 }
+    return 3
+}
+fn holds(s: u64) -> bool { return true }
+fn run(limits: modelcheck.Limits, reason: modelcheck.Cutoff) {
+    states = vector()
+    actions = vector()
+    r = modelcheck.bounded(0, 2, limits, advance, holds, mut states, mut actions)
+    if r.cutoff != reason { fail("unexpected cutoff") }
+    if reason == modelcheck.Cutoff.None {
+        if r.status != modelcheck.Status.Safe { fail("closed graph") }
+    } else {
+        if r.status != modelcheck.Status.Incomplete { fail("premature proof") }
+    }
+    if states.len != 0 || actions.len != 0 { fail("unexpected trace") }
+    print(r.visited)
+    print(r.transitions)
+}
+fn main() {
+    run(modelcheck.Limits(4, 8, 2), modelcheck.Cutoff.None)
+    run(modelcheck.Limits(4, 7, 2), modelcheck.Cutoff.Transitions)
+    run(modelcheck.Limits(4, 8, 1), modelcheck.Cutoff.Depth)
+    run(modelcheck.Limits(3, 8, 2), modelcheck.Cutoff.States)
+    run(modelcheck.Limits(3, 8, 1), modelcheck.Cutoff.Depth)
+}
+""")
+        self.assertEqual(output, ["4", "8", "4", "7", "3", "3", "3", "3", "3", "3"])
+
+    def test_zero_and_maximum_limits(self):
+        output = self.run_model("""
+fn stay(s: u64, a: u64) -> u64 {
+    if a >= 7 { fail("transition over budget") }
+    return s
+}
+fn holds(s: u64) -> bool { return true }
+fn main() {
+    states = vector()
+    actions = vector()
+    empty = modelcheck.bounded(0, 1, modelcheck.Limits(0, 0, 0),
+        stay, holds, mut states, mut actions)
+    print(empty.cutoff == modelcheck.Cutoff.States)
+    none = modelcheck.bounded(0, 0, modelcheck.Limits(1, 0, 0),
+        stay, holds, mut states, mut actions)
+    print(none.status == modelcheck.Status.Safe)
+    blocked = modelcheck.bounded(0, 1, modelcheck.Limits(1, 0, 0),
+        stay, holds, mut states, mut actions)
+    print(blocked.cutoff == modelcheck.Cutoff.Transitions)
+    loop = modelcheck.bounded(0, 1, modelcheck.Limits(1, 1, 0),
+        stay, holds, mut states, mut actions)
+    print(loop.status == modelcheck.Status.Safe)
+    wide = modelcheck.bounded(0, ~0, modelcheck.Limits(~0, 7, ~0),
+        stay, holds, mut states, mut actions)
+    print(wide.cutoff == modelcheck.Cutoff.Transitions)
+    print(wide.visited)
+    print(wide.transitions)
+}
+""")
+        self.assertEqual(output, ["true"] * 5 + ["1", "7"])
+
+    def test_violation_on_last_permitted_transition(self):
+        output = self.run_model("""
+fn main() {
+    states = vector()
+    actions = vector()
+    for depth in 1..3 {
+        limits = modelcheck.Limits(3, 2, depth)
+        r = modelcheck.bounded(0, 1, limits, fn[](s, a) { return s + 1 },
+            fn[](s) { return s < 2 }, mut states, mut actions)
+        print(r.status == modelcheck.Status.Violated)
+        print(r.cutoff == modelcheck.Cutoff.Depth)
+        print(states.len)
+        print(actions.len)
+    }
+}
+""")
+        self.assertEqual(output, ["false", "true", "0", "0", "true", "false", "3", "2"])
+
     def test_initial_state(self):
         output = self.run_model("""
 fn main() {

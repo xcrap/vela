@@ -321,7 +321,7 @@ fn jobBridge(suffix: string, result: string, kind: string) -> string {
 
 fn adapter(module: string, key: string) -> bool {
     if module == "~jobs" {
-        return contains(" jobInput jobRun jobRunWord jobFinish jobFinishWord poolTrim poolTake poolStore ", " " + key + " ")
+        return contains(" jobReply jobInput jobRun jobRunWord jobFinish jobFinishWord poolTrim poolTake poolStore ", " " + key + " ")
     }
     if module == "~reactor" {
         return contains(" reactorWait reactorClear reactorInvoke reactorReply reactorInstall jobInstall jobInstallWord ", " " + key + " ")
@@ -399,6 +399,7 @@ fn define(module: string, key: string, kind: u64, mut meta: u64[], mut index: di
     if module == "~services" && key == "clockMilliseconds" { alias = "net.now" }
     if module == "~sockets" { alias = socketAlias(key) }
     if module == "~reactor" { alias = reactorAlias(key) }
+    if module == "~jobs" && key == "jobLastWord" { alias = "net.lastWord" }
     if module == "~jobs" && key == "jobLimit" { alias = "net.limit" }
     if module == "~jobs" && key == "jobRunning" { alias = "net.running" }
     if module == "~jobs" && key == "jobPool" { alias = "net.pool" }

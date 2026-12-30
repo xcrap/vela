@@ -4,6 +4,8 @@
 # ordered interface and a previous successful check.
 cache_file=
 cache_key=
+previous_test=
+test_digest=
 cache_sha() {
     if [ "$target" = arm64-apple-darwin ]; then shasum -a 256 "$@"
     else sha256sum "$@"; fi
@@ -40,12 +42,18 @@ cache_restore() {
     cat >"$stage/result" || return 1
     sum=$(cache_digest result) || return 1
     [ "$checksum" = "${sum%% *}" ] || return 1
-    IFS=' ' read -r stored count <"$stage/result" || return 1
-    case "$count" in ''|*[!0-9]*) return 1 ;; esac
+    IFS=' ' read -r stored value <"$stage/result" || return 1
+    if [ "$cmd" = test-source ]; then
+        case "$value" in ''|*[!0-9a-f]*) return 1 ;; esac
+        [ "${#value}" = 64 ] || return 1
+        previous_test=$value
+    else
+        case "$value" in ''|*[!0-9]*) return 1 ;; esac
+    fi
     if [ "$stored" = "$cache_key" ]; then
         if [ "${VELA_INCREMENTAL-}" = trace ]; then echo "cache hit  $input" >&2; fi
         if [ "$cmd" = test-source ]; then printf 'unchanged  %s\n' "$input"
-        elif [ "$json" = yes ]; then printf '{"ok":true,"functions":%s}\n' "$count"
+        elif [ "$json" = yes ]; then printf '{"ok":true,"functions":%s}\n' "$value"
         else printf 'OK  %s\n' "$input"; fi
         exit 0
     fi
@@ -79,17 +87,36 @@ cache_lookup() {
     fi
     if [ "${VELA_INCREMENTAL-}" = trace ]; then echo "cache miss  $input" >&2; fi
 }
+# Only consult reachability after the compiler has successfully checked
+# and lowered every function. Invalid unused bodies still fail the test.
+cache_test_plan() {
+    line=$(tail -n 1 "$stage/program.s" | grep -E '^// test-input [0-9a-f]{64}$') || {
+        cache_file=
+        return 0
+    }
+    test_digest=${line##* }
+    if [ "$test_digest" = "$previous_test" ]; then
+        # The new full-input key can now take the exact hit path as well.
+        cache_store
+        if [ "${VELA_INCREMENTAL-}" = trace ]; then echo "test inputs unchanged  $input" >&2; fi
+        printf 'unchanged  %s\n' "$input"
+        exit 0
+    fi
+}
 cache_store() {
     [ -n "$cache_file" ] || return 0
-    count=0
-    if [ "$json" = yes ]; then
+    value=0
+    if [ "$cmd" = test-source ]; then
+        [ -n "$test_digest" ] || return 0
+        value=$test_digest
+    elif [ "$json" = yes ]; then
         response=$(tail -n 1 "$stage/program.s") || return 0
-        count=${response##*:}
-        count=${count%\}}
-        case "$count" in ''|*[!0-9]*) return 0 ;; esac
-        [ "$response" = "{\"ok\":true,\"functions\":$count}" ] || return 0
+        value=${response##*:}
+        value=${value%\}}
+        case "$value" in ''|*[!0-9]*) return 0 ;; esac
+        [ "$response" = "{\"ok\":true,\"functions\":$value}" ] || return 0
     fi
-    printf '%s %s\n' "$cache_key" "$count" >"$stage/result" || return 0
+    printf '%s %s\n' "$cache_key" "$value" >"$stage/result" || return 0
     if [ "$cmd" = check ]; then
         if [ "${VELA_INCREMENTAL-}" = trace ]; then
             grep -E '^bodies checked [0-9]+ reused [0-9]+$' "$stage/program.s" >&2 || :

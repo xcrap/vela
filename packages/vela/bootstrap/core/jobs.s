@@ -65,4 +65,23 @@ vc_jobFinishWord:
     ldr x16, [x10, #56]
     cbz x16, vc_trap
     ldp x0, x30, [sp], #32
+    // Keep a single GC-visible reference per reactor. A text completion
+    // must never be readable as a word. Slot word 7 is the job kind.
+    ldr x11, [x9, #56]
+    cmp x11, #2
+    b.ne .Jdeliver
+    add x10, x0, #8, lsl #12
+    str x2, [x10, #64]
+.Jdeliver:
     br x16
+
+// Only jobLastWord may read this cell after checking it is populated.
+vc_jobReply:
+    ldur x9, [x0, #-8]
+    mov x10, #4105
+    cmp x9, x10
+    b.ne vc_trap
+    add x10, x0, #8, lsl #12
+    ldr x0, [x10, #64]
+    cbz x0, vc_trap
+    ret

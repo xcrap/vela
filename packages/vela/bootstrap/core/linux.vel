@@ -36,6 +36,7 @@ fn linuxExtern(name: string, p: u64[], at: u64) -> bool {
     if name == "linuxsys_poolTake" || name == "linuxsys_poolStore" { return signature(p, at, 1, "618") }
     if name == "linuxsys_jobInstall" { return jobAdapter(p, at, 16777218) }
     if name == "linuxsys_jobInstallWord" { return jobAdapter(p, at, 16777217) }
+    if name == "linuxsys_jobReply" { return signature(p, at, 16777217, "6") }
     if name == "linuxsys_jobInput" { return signature(p, at, 2, "61") }
     if name == "linuxsys_jobRun" { return signature(p, at, 16777218, "612") }
     if name == "linuxsys_jobRunWord" { return signature(p, at, 16777217, "612") }

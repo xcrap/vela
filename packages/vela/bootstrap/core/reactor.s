@@ -8,7 +8,7 @@
 .text
 vc_reactor_new:
     stp x29, x30, [sp, #-16]!
-    mov x0, #4104                  // header + 256 slots of 16 words
+    mov x0, #4105                  // header + 256 slots + last word reply
     bl vc_array
     adrp x9, .Ridentity
     ldr x10, [x9, :lo12:.Ridentity]
@@ -26,7 +26,7 @@ vc_reactor_new:
 .macro reactor_slot
     cbz x0, vc_trap
     ldur x9, [x0, #-8]
-    mov x10, #4104
+    mov x10, #4105
     cmp x9, x10
     b.ne vc_trap
     sub x9, x1, #8
