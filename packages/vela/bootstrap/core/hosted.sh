@@ -170,6 +170,7 @@ case "$cmd" in
         [ -z "$symbol" ] || [ -z "$module" ] || usage
         [ -z "$offset" ] || [ -n "$module" ] || usage
         [ "$json" = yes ] || [ -z "$limit$offset" ] || usage ;;
+    test-source) [ "$#" = 0 ] || exit 1 ;;
     run)
         if [ "${1-}" = -- ]; then shift
         elif [ "$#" != 0 ]; then echo "usage: ./vela run FILE [--self-hosted] [-- ARGS...]" >&2; exit 1
@@ -237,6 +238,9 @@ if [ "$cmd" = brief ] && [ -n "$program" ]; then
 else
     case "$input" in */*) source_path "$input"; entry=$source_file ;; esac
 fi
+case "$cmd" in
+    check|test-source) . "$here/cache.sh" ;;
+esac
 if [ "$json" = yes ]; then
     # Keep compiler output private until a complete check succeeds. On
     # failure replay the loader to translate the token into source space.
@@ -244,12 +248,14 @@ if [ "$json" = yes ]; then
         run_tool "$stage/vela-bundle" --problem "$entry" "$stage/error"
         exit 1
     fi
+    if [ "$cmd" = check ]; then cache_lookup; fi
     if ! run_tool "$stage/vela-core" --check-json "$stage/program.vel" >"$stage/program.s" 2>"$stage/error"; then
         run_tool "$stage/vela-bundle" --diagnose "$stage/error" "$root" "$entry" ||
             run_tool "$stage/vela-bundle" --problem "$entry" "$stage/error"
         exit 1
     fi
     if [ "$cmd" = check ]; then
+        cache_store
         tail -n 1 "$stage/program.s"
     elif [ -n "$symbol" ]; then
         run_tool "$stage/vela-bundle" --symbol "$symbol" "$root" "$entry" "$limit"
@@ -260,9 +266,13 @@ if [ "$json" = yes ]; then
 fi
 run_tool "$stage/vela-bundle" "$mode" "$root" "$entry" >"$stage/program.vel"
 if [ "$mode" = --sqlite ]; then mode=--native; fi
+if [ "$cmd" = test-source ] && [ "$target" != arm64-apple-darwin ]; then
+    sh "$here/runtime.sh" >"$stage/kernel.s"
+fi
+case "$cmd" in check|test-source) cache_lookup ;; esac
 run_tool "$stage/vela-core" "$mode" "$stage/program.vel" >"$stage/program.s"
 case "$cmd" in
-    build|run|asm|native-object)
+    build|run|asm|native-object|test-source)
         run_tool "$stage/vela-optimize" "$stage/program.s" >"$stage/optimized.s"
         mv "$stage/optimized.s" "$stage/program.s" ;;
 esac
@@ -277,7 +287,7 @@ case "$cmd" in
         fi
         exit 0 ;;
     brief) run_tool "$stage/vela-bundle" --brief "$root" "$entry" "$symbol" "$module" "$home_file"; exit 0 ;;
-    check) printf 'OK  %s\n' "$input"; exit 0 ;;
+    check) cache_store; printf 'OK  %s\n' "$input"; exit 0 ;;
     native-object)
         python3 -B "$root/tools/linux/native.py" object "$stage" "$output" "$@"
         exit 0 ;;
@@ -291,11 +301,15 @@ if [ "$target" = arm64-apple-darwin ]; then
 elif [ -n "$foreign" ]; then
     python3 -B "$root/tools/linux/native.py" link "$stage" "$manifest" "${output-}"
 else
-    sh "$here/runtime.sh" >"$stage/kernel.s"
+    if [ "$cmd" != test-source ]; then sh "$here/runtime.sh" >"$stage/kernel.s"; fi
     run_tool "$stage/vela-core-link" "$stage/program.s" -o "$stage/program" --kernel "$stage/kernel.s"
 fi
 chmod 700 "$stage/program"
-if [ "$cmd" = run ]; then
+if [ "$cmd" = test-source ]; then
+    run_tool "$stage/program"
+    cache_store
+    printf 'passed  %s\n' "$input"
+elif [ "$cmd" = run ]; then
     run_tool "$stage/program" "$@"
 else
     publish_file "$stage/program"

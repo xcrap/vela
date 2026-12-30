@@ -24,6 +24,8 @@ are needed for explicit `--native FILE.link` links on x86-64. SQLite also
 needs the SQLite and SIMDe development headers and SQLite library.
 On macOS, install Python 3.9 or later and the Xcode command line tools.
 
+The [incremental guide](../../docs/incremental.md) covers check caching and project tests. The [text builder](../../docs/builder.md) is a Vela module. Generating [JSON readers and writers](../../docs/derive.md) requires Python 3.9 or later. The resulting Vela modules run without Python.
+
 This is a development build. WebAssembly, error recovery, automatic fixes,
 native links on ARM64, the Web project CLI and reference optimization
 reports are outside this archive. See the [project](https://github.com/xcrap/vela)

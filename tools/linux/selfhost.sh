@@ -22,7 +22,7 @@ project_imports() (
         imports=$(grep -aEo -m 128 '^[[:blank:]]*import[[:blank:]]+[a-zA-Z_][a-zA-Z_0-9]*' <"$file") || [ "$?" = 1 ] || exit 1
         for name in $imports; do
             case "$name" in
-                import|net|json|linuxsys|ui|scan|hex) continue ;;
+                import|net|json|linuxsys|ui|scan|builder|hex) continue ;;
                 sqlite) echo sqlite; exit 0 ;;
                 http) continue ;;
             esac
@@ -53,6 +53,31 @@ standalone_bootstrap() {
     fi
     exec sh "$core_dir/build.sh" rebuild
 }
+# Only cache tests whose outcome is determined by their Vela sources.
+# Plain "vela test" and "verify" always exercise the complete compiler.
+source_tests() {
+    selection=$1
+    shift
+    if [ "$selection" = --all ]; then export VELA_INCREMENTAL=refresh; fi
+    if [ "$#" = 0 ]; then set -- .; fi
+    for item do
+        if [ -d "$item" ]; then
+            found=no
+            for file in "$item"/*.vel; do
+                [ -f "$file" ] || continue
+                case "${file##*/}" in test_*.vel|*_test.vel) ;; *) continue ;; esac
+                found=yes
+                sh "$core_dir/hosted.sh" test-source "$file"
+            done
+            if [ "$found" = no ]; then echo "No Vela tests in $item" >&2; exit 1; fi
+        else
+            case "$item" in *.vel) ;; *) echo "Expected a Vela test or directory" >&2; exit 1 ;; esac
+            sh "$core_dir/hosted.sh" test-source "$item"
+        fi
+    done
+    exit 0
+}
+
 standalone_tests() {
     if [ "$system" = Darwin ]; then
         exec python3 -B "$root/tools/darwin/test_bootstrap.py"
@@ -62,6 +87,7 @@ standalone_tests() {
 case "${1-}" in
     test)
         if [ "$#" = 2 ] && [ "$2" = --self-hosted ]; then standalone_tests; fi ;;
+    derive) shift; exec python3 -B "$root/tools/derive.py" "$@" ;;
     bootstrap-core) standalone_bootstrap "$@" ;;
     check|map|brief|asm|build|run)
         if [ "${3-}" = --self-hosted ]; then
@@ -101,6 +127,7 @@ vela 0.9.0-dev · standalone compiler
 
   vela run FILE [-- ARGS...]          Build and run a program
   vela build FILE [-o EXE]            Build an executable
+  vela derive json FILE --record NAME -o OUTPUT.vel
   vela check FILE [--json]            Check a program or library
   vela asm FILE [-o FILE.s]           Emit the ARM64 assembly listing
   vela brief FILE [--module NAME | --symbol NAME] [--entry FILE]
@@ -108,6 +135,7 @@ vela 0.9.0-dev · standalone compiler
   vela primer                         Print the language guide
   vela bootstrap | rebuild            Reproduce the standalone tools
   vela test                           Test the standalone toolchain
+  vela test --changed|--all [PATH...] Run deterministic Vela test files
   vela bench | verify                 Linux x86-64 comparisons against Rust and Blood
 
 Use --self-hosted after FILE to require this compiler.
@@ -116,7 +144,10 @@ HELP
         exit 0 ;;
     primer) [ "$#" = 1 ] || return 0; exec cat "$root/docs/primer.md" ;;
     bootstrap|rebuild) standalone_bootstrap "$@" ;;
-    test) [ "$#" = 1 ] || return 0; standalone_tests ;;
+    test)
+        case "${2-}" in --changed|--all) shift; source_tests "$@" ;; esac
+        [ "$#" = 1 ] || return 0
+        standalone_tests ;;
     bench|verify)
         [ "$system:$(uname -m):${VELA_REFERENCE_ARM64:-0}" = Linux:x86_64:0 ] || return 0
         export VELA_DRIVER=self-hosted

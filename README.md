@@ -67,6 +67,8 @@ The executable runs independently of the compiler. Use `./vela --help` for the f
 
 ## Explore Vela
 
+The standalone compiler [reuses successful checks and selects changed project tests](docs/incremental.md). Use `./vela test --changed tests` for source-only tests. Use `--all` when tests depend on external inputs. The [JSON generator](docs/derive.md) creates typed readers and writers from a record declaration. The [text builder](docs/builder.md) appends text and numbers to reusable byte storage.
+
 | Feature | Example |
 | --- | --- |
 | [Typed results](docs/typed-results.md) | Propagate a failed lookup with `?` and return a checked record from [a catalog](examples/results/main.vel). |

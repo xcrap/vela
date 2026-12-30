@@ -61,6 +61,23 @@ class Distribution(unittest.TestCase):
         self.assertIn("Islands passed", invoke("test"))
         self.assertIn("places.describe", invoke("map", root / "examples/islands/main.vel",
                                                 "--module", "places"))
+        # Exercise the shipped source-test runner without adding Python
+        # to its allowed Linux tools. Only the generator itself needs it.
+        tests = work / "test suite"
+        tests.mkdir()
+        (tests / "test_text.vel").write_text(
+            'import builder\nfn main() { out = byteVector(8)\n'
+            'builder.appendU64(mut out, 42)\n'
+            'if builder.finish(out)? != "42" { fail("builder") } }\n')
+        self.assertIn("passed  ", invoke("test", "--changed", tests))
+        self.assertIn("unchanged  ", invoke("test", "--changed", tests))
+        if sys.platform == "linux":
+            (tools / "python3").symlink_to(sys.executable)
+        (tests / "model.vel").write_text("struct Item { count: u64 }\n")
+        codec = tests / "codec.vel"
+        invoke("derive", "json", tests / "model.vel", "--record", "Item", "-o", codec)
+        self.assertIn("fn decode(", codec.read_text())
+        self.assertIn("OK", invoke("check", codec))
         if sys.platform == "linux" and platform.machine() == "x86_64":
             env["PATH"] += os.pathsep + os.environ["PATH"]
             example = root / "examples/native"

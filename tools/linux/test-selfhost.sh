@@ -20,9 +20,10 @@ else
     sh "$core/build.sh" snapshot
 fi
 python3 -B "$core/test.py"
-for suite in modules project decimal lowering records scan_fast fast_paths runtime_fast values arena files linux services bundle symbols diagnostic iteration inspection native_calls optimize loop protocol selfhost; do
+for suite in modules project decimal lowering records pair_return builder local_text scan_fast fast_paths runtime_fast values arena files linux services bundle symbols diagnostic iteration inspection incremental native_calls optimize loop protocol selfhost; do
     python3 -B "$core/${suite}_test.py"
 done
+python3 -B packages/vela/tests/derive.py
 for suite in managed_services managed_sockets managed_workers; do
     python3 -B "packages/vela/tests/$suite.py"
 done

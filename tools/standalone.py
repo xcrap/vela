@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Use explicit paths. A developer checkout can also hold private inputs,
 # benchmark runs, local build caches and uncommitted package changes.
 MAIN = (
-    "LICENSE docs/primer.md tools/standalone/vela tools/standalone/README.md "
+    "LICENSE docs/primer.md docs/derive.md docs/builder.md docs/incremental.md tools/derive.py tools/standalone/vela tools/standalone/README.md "
     "tools/linux/selfhost.sh tools/linux/native.py tools/linux/bridge.py "
     "tools/linux/bridge.s tools/linux/adapters.c tools/darwin/abi.c tools/darwin/abi.s "
     "tools/darwin/services.c tools/darwin/services.s tools/darwin/bootstrap.py "
@@ -57,6 +57,8 @@ def collect(repo, commit, paths, prefix=""):
 def bundle():
     commit = git(ROOT, "rev-parse", "HEAD").decode().strip()
     inputs = dict(collect(ROOT, commit, MAIN))
+    # The archive moves tools/standalone/README.md to its root.
+    inputs["README.md"] = inputs["README.md"].replace(b"](../../docs/", b"](docs/")
     revisions = [f"{commit} vela"]
     for folder, paths in PACKAGES.items():
         pin = git(ROOT, "rev-parse", f"{commit}:{folder}").decode().strip()
