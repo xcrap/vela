@@ -480,14 +480,23 @@ fn portableRecord(doc: string, data: Blob, start: u64, count: u64, fields: dict,
 // repeating the layout overwrites the entire scratch row. A zero width
 // terminates the first record's cache. Longer records can never match
 // the required closing brace after the last cached member.
-fn portableLayout(layout: u64[], columns: u64) -> u64 {
+fn portableLayout(data: Blob, mut layout: u64[], columns: u64) -> u64 {
     if columns > 32 { return 0 }
     slot = 0
     seen = 0
     while slot < layout.len {
         width = layout[slot]
         if width == 0 { break }
-        if width - 8 > 16 { return 0 }
+        if width > 24 { return 0 }
+        if width < 8 {
+            // Keep the original offset for portableRecord on fallback.
+            // Compare only the prefix, masking off all bytes of the value.
+            origin = layout[slot + 2]
+            if data.len - origin < 8 { return 0 }
+            mask = (1 << (width * 8)) - 1
+            layout[slot + 3] = scan.little64(data, origin) & mask
+            layout[slot + 4] = mask
+        }
         column = layout[slot + 1]
         if column != 0 {
             bit = 1 << (column - 1)
@@ -511,9 +520,14 @@ fn portableRepeat(doc: string, data: Blob, start: u64, count: u64, limit: u64, l
     while slot < limit {
         width = layout[slot]
         if width >= doc.len - i { return 0 }
-        if scan.little64(data, i) != layout[slot + 2] { return 0 }
-        if scan.little64(data, i + width - 8) != layout[slot + 3] { return 0 }
-        if width > 16 && scan.little64(data, i + 8) != layout[slot + 4] { return 0 }
+        if width < 8 {
+            if doc.len - i < 8 { return 0 }
+            if (scan.little64(data, i) & layout[slot + 4]) != layout[slot + 3] { return 0 }
+        } else {
+            if scan.little64(data, i) != layout[slot + 2] { return 0 }
+            if width > 8 && scan.little64(data, i + width - 8) != layout[slot + 3] { return 0 }
+            if width > 16 && scan.little64(data, i + 8) != layout[slot + 4] { return 0 }
+        }
         i = i + width
         column = layout[slot + 1] - 1
         slot = slot + 5
@@ -580,7 +594,7 @@ fn portableRecords(doc: string, start: u64, count: u64, fields: dict, mut out: u
         } else {
             end = portableRecord(doc, data.value, i, count, fields, mut layout, mut row)
             if end == 0 { return 0 }
-            if base == 0 && count != 0 { limit = portableLayout(layout, row.len) }
+            if base == 0 && count != 0 { limit = portableLayout(data.value, mut layout, row.len) }
             for j in 0..row.len {
                 value = row[j]
                 if j < count {
@@ -645,7 +659,7 @@ fn portableTable(doc: string, key: string, count: u64, fields: dict, mut out: u6
     return 0
 }
 
-fn portableNumericRows(doc: string, key: string, count: u64, mut fields: dict, mut out: u64[]) -> u64 {
+fn portableProjection(doc: string, key: string, topLevel: bool, count: u64, mut fields: dict, mut out: u64[]) -> u64 {
     if fields.len == 0 || count > fields.len {
         portableColumns(mut fields)
         return 0
@@ -655,13 +669,31 @@ fn portableNumericRows(doc: string, key: string, count: u64, mut fields: dict, m
         fields[name] = i + 1
     }
     cursor = array(2)
-    result = portableTable(doc, key, count, fields, mut out, mut cursor)
+    result = 0
+    if topLevel {
+        end = portableRecords(doc, skip(doc, 0), count, fields, mut out, mut cursor)
+        if end != 0 && cursor[1] == 0 && skip(doc, end) == doc.len {
+            result = 1 + cursor[0] / fields.len
+        }
+    } else {
+        result = portableTable(doc, key, count, fields, mut out, mut cursor)
+    }
     portableColumns(mut fields)
     if result == 0 {
         for i in 0..cursor[0] { out[i] = 0 }
         return 0
     }
     return result
+}
+
+// Read an array directly, with the same depth budget and checks as an
+// array wrapped in a single object. Offsets refer to the original input.
+fn portableNumericArray(doc: string, count: u64, mut fields: dict, mut out: u64[]) -> u64 {
+    return portableProjection(doc, "", true, count, mut fields, mut out)
+}
+
+fn portableNumericRows(doc: string, key: string, count: u64, mut fields: dict, mut out: u64[]) -> u64 {
+    return portableProjection(doc, key, false, count, mut fields, mut out)
 }
 
 fn portableRows(doc: string, key: string, mut fields: dict, mut out: u64[]) -> u64 {

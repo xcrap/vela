@@ -28,15 +28,16 @@ fn selectRows(s: string, limit: u64) {
     fields = dict()
     fields["id"] = 0
     fields["status"] = 0
-    // numericRows selects an array by key. Each object containing both
-    // required integer fields occupies at least 19 bytes, even without spaces.
-    doc = "{\"rows\":" + s + "}"
-    output = array(2 * (s.len / 19 + 1))
-    after = json.numericRows(doc, "rows", 2, mut fields, mut output)
+    // Each object containing both required integer fields occupies at
+    // least 19 bytes, even without spaces. Validate before emitting any IDs.
+    values = array(2 * (s.len / 19 + 1))
+    after = json.portableNumericArray(s, 2, mut fields, mut values)
     if after == 0 { fail("bad rows") }
+    lines = stringVector()
     for i in 0..after - 1 {
-        if output[2 * i + 1] >= limit { print(output[2 * i]) }
+        if values[2 * i + 1] >= limit { output.emit(mut lines, text(values[2 * i])) }
     }
+    output.flush(mut lines)
 }
 
 // Skip the rest of each matching line so repeated matches count once.
