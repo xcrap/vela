@@ -321,6 +321,8 @@ fn main() {
 """)
         fast = asm.split(".Lrow", 1)[1].split(".Lchecked", 1)[0]
         self.assertNotIn("[sp", fast)
+        self.assertIn("ldr x12, [x2, #8]", fast)
+        self.assertNotIn("ldr x0, [x2, #8]\nmov x12, x0", fast)
         for offset in (8, 16, 24):
             self.assertIn(f"str x0, [x2, #{offset}]", fast)
         self.assertEqual(len(output.splitlines()), 12)

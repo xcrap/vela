@@ -264,6 +264,13 @@ fn forward(src: u8[], end: u64, scans: u64[]) -> bool {
     if end+2 >= scans.len || scans[end] != 0 || scans[end+1] != 0 ||
        word(src, end-1) != 0x9e660000 || !resultCopy(word(src, end)) { return false }
     next = word(src, end+1)
+    // A staged left operand may precede the X0 overwrite. Only
+    // skip a plain X12 assignment independent of the old X0.
+    if (next & 0xffc003ff) == 0xf94003ac || (next & 0xffc003ff) == 0xf940004c ||
+       ((next & 0xffe0ffff) == 0xaa0003ec && next != 0xaa0003ec) {
+        if end+3 >= scans.len || scans[end+2] != 0 { return false }
+        next = word(src, end+2)
+    }
     return (next & 0xffc003ff) == 0xf94003a0 || (next & 0xffc003ff) == 0xf9400040 ||
            ((next & 0xffe0ffff) == 0xaa0003e0 && next != 0xaa0003e0)
 }

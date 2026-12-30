@@ -247,7 +247,8 @@ class FloatLoops(unittest.TestCase):
                 body += ["mov x15, x1"]
             body += ["ldr x0, [x29, #8]", "ldr x1, [x2, #8]",
                      "fmov d0, x0", "fmov d1, x1", "fsub d0, d0, d1", "fmov x0, d0",
-                     "str x0, [x2, #16]", "ldr x0, [x2, #16]", "b.hs vc_trap",
+                     "str x0, [x2, #16]", "ldr x12, [x2, #16]", "ldr x0, [x2, #16]", "b.hs vc_trap",
+                     "cmp x12, x0", "b.ne vc_trap",
                      "fmov x13, d0", "fmov x14, d1", "cmp x2, x6", "b.ne vc_trap"]
             expected = [(22, (2.0 if jump else a)-b), (0, a-2.0), (1, 2.0), (13, a-2.0), (14, 2.0)]
             if observe:
@@ -270,7 +271,8 @@ class FloatLoops(unittest.TestCase):
             body += load(0, bits(2.0)) + ["str x0, [x2]"]
             body += [f"ldr x0, [x{base}]", f"ldr x1, {rhs}", "fmov d0, x0", "fmov d1, x1",
                      "fsub d0, d0, d1", "fmov x0, d0", f"str x0, {store}",
-                     "mov x3, x0", "fmov x13, d0", "fmov x14, d1"]
+                     "mov x12, x0", "ldr x0, [x29]", "mov x3, x12",
+                     "fmov x13, d0", "fmov x14, d1"]
             offset, end = (48, 32) if rhs == "[x2]" else (40, 48)
             body += [f"ldr x4, [x29, #{offset}]", f"add x5, x29, #{end}",
                      "cmp x2, x5", "b.ne vc_trap"]

@@ -1335,6 +1335,19 @@ fn localMask(lines: stringVector, i: u64, mut dst: stringVector) -> bool {
     return true
 }
 
+// Forwarded floating expressions save the left operand in X12.
+// Load it there directly if the next independent operand replaces X0.
+// Require adjacent instructions so a branch cannot bypass the save.
+fn stageFloat(lines: stringVector, i: u64, end: u64, mut dst: stringVector) -> bool {
+    if dst.len == 0 || end+1 >= lines.len || lines[end] != "ldr x0, [sp], #16" ||
+       lines[end+1] != "fmov d0, x0" || promotedSource(lines[i+1], "mov x0, x") == ~0 { return false }
+    prev = dst[dst.len-1]
+    if promotedSource(prev, "mov x0, x") == ~0 && !at(prev, 0, "ldr x0, [x2, #") &&
+       !at(prev, 0, "ldr x0, [x29, #") { return false }
+    dst[dst.len-1] = part(prev, 0, 4) + "x12" + part(prev, 6, prev.len)
+    return true
+}
+
 fn emit(lines: stringVector) {
     dst = stringVector()
     end = 0
@@ -1399,7 +1412,9 @@ fn emit(lines: stringVector) {
             if end != 0 {
                 saved = part(s, 4, 6)
                 if end > i + 1 {
-                    push(mut dst, "mov x12, " + saved)
+                    if saved != "x0" || !stageFloat(lines, i, end, mut dst) {
+                        push(mut dst, "mov x12, " + saved)
+                    }
                     saved = "x12"
                 }
                 continue
