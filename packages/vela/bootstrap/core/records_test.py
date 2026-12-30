@@ -91,8 +91,11 @@ fn main() {
     print(alias.x)
 }
 """, b"3\n9\nsecond\n3\n7\n8\n")
-        # Pair and Box constructors, one inner copy and two shared Pair updates.
-        self.assertEqual(asm.count("bl vc_array\n"), 5)
+        # Pair and Box constructors, one inner copy and the shared p update.
+        # The private payload copy for alias stays in its own stack slot.
+        self.assertEqual(asm.count("bl vc_array\n"), 4)
+        self.assertNotIn("bl vc_box_pair_result\n", asm)
+        self.assertNotIn("bl vc_success\n", asm)
 
 
 def load_tests(loader, tests, pattern):
