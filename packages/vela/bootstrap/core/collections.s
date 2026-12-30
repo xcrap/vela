@@ -258,6 +258,8 @@ vc_set_local:
     ldrh w14, [x1]
     cmp w13, w14
     b.eq .Kupdate_hit
+// Native short-key insertion shares these flags and the batch layout.
+.Kentry_batches_v1:
 .Kset_string:
     stp x19, x20, [sp, #-48]!
     stp x21, x22, [sp, #16]

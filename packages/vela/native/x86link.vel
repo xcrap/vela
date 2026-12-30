@@ -339,8 +339,11 @@ fn append(tag: u64, next: u64, mut out: u8[], at: u64) -> u64 {
 fn floatSpan(src: u8[], i: u64, scans: u64[]) -> u64 {
     if i + 4 >= scans.len || scans[i] != 0 { return 0 }
     first = instruction(src, i)
-    if first != 0x9e670000 && first != 0x9e620000 && first != 0x9e630000 { return 0 }
-    n = x86float.group(first, instruction(src, i+1), instruction(src, i+2), instruction(src, i+3))
+    n = 0
+    if (first & 0xffc003ff) == 0xf94003a0 && x86float.frameGroup(src, i, scans) { n = 6 }
+    else if first == 0x9e670000 || first == 0x9e620000 || first == 0x9e630000 {
+        n = x86float.group(first, instruction(src, i+1), instruction(src, i+2), instruction(src, i+3))
+    }
     if n != 0 { n = x86float.chain(src, i, scans, n) }
     for j in 1..n {
         if scans[i+j] != 0 { return 0 }

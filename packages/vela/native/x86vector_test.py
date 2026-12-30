@@ -7,6 +7,7 @@ from x86row_test import load, MASK
 
 
 APPEND = bytes.fromhex("f3 41 0f 7f 02 66 0f d4 c1 49 83 c2 10")
+PRODUCT = bytes.fromhex("48 89 c1 48 31 f9 49 89 0a 4c 01 c0")
 DRAIN = bytes.fromhex("f3 41 0f 6f 4a e0 66 0f d4 c1")
 
 
@@ -33,14 +34,27 @@ def check_vector(code, length, values):
     return "\n".join(code)
 
 
-def append(start, count, capacity, initial=(), *, alternate=False, changed=False):
+def product(step, changed=False):
+    return ["mov x0, x23", "mov x12, x0", "mov x0, x19", *load(1, step),
+            "mul x0, x0, x1", "mov x1, x0", "mov x0, x12",
+            "add x0, x0, x1" if changed else "eor x0, x0, x1"]
+
+
+def append(start, count, capacity, initial=(), *, alternate=False, changed=False,
+           step=None, seed=MASK-11, frame=False):
     code = vector(capacity, initial)
     stop = start + count
     code.extend([*load(19, start), *load(20, stop)])
+    if frame:
+        code.extend(["sub sp, sp, #48", "mov x29, sp", "str x21, [x29, #40]"])
+    value = ["add x0, x19, #1" if changed else "mov x0, x19"]
+    if step is not None:
+        code.extend(load(23, seed))
+        value = product(step, changed)
     if alternate:
         code.extend(["mov x0, x21", "mov x1, #777", "b .inside"])
-    code.extend([".Lrepeat531:", "add x0, x19, #1" if changed else "mov x0, x19",
-                 "mov x1, x0", "mov x0, x21", ".inside:", "bl vc_push",
+    code.extend([".Lrepeat531:", *value, "mov x1, x0",
+                 "ldr x0, [x29, #40]" if frame else "mov x0, x21", ".inside:", "bl vc_push",
                  "add x19, x19, #1", "mov x1, x20", "cmp x19, x1", "b.lo .Lrepeat531",
                  "b.ne vc_trap", "b.lo vc_trap", "b.mi vc_trap", "b.vs vc_trap",
                  "cmp x0, x21", "b.ne vc_trap", *expect(1, stop), *expect(19, stop),
@@ -48,7 +62,13 @@ def append(start, count, capacity, initial=(), *, alternate=False, changed=False
                  "ldr x4, [x21, #16]", "cmp x12, x4", "b.ne vc_trap",
                  # Return once through the link left by the last push.
                  "cbnz x28, .checked", "mov x28, #1", "sub x19, x19, #1", "ret", ".checked:"])
+    if frame:
+        code.extend(["ldr x4, [x29, #40]", "cmp x4, x21", "b.ne vc_trap", "add sp, sp, #48"])
     words = list(initial) + [n + changed for n in range(start, stop)]
+    if step is not None:
+        code.extend(expect(23, seed))
+        words = list(initial) + [seed + n*step if changed else seed ^ (n*step)
+                                 for n in range(start, stop)]
     if alternate:
         words[len(initial)] = 777
     while capacity < len(words):
@@ -106,6 +126,29 @@ class VectorLoops(unittest.TestCase):
             with self.subTest(start=start, count=count, capacity=capacity):
                 self.check_loop(append(start, count, capacity, initial), APPEND)
 
+    def test_product_append(self):
+        for start, count, capacity, step in ((4, 1, 0, 0), (0, 19, 3, 73),
+                                              (11, 13, 16, 0xabcd1234),
+                                              (MASK-18, 18, 22, MASK-2),
+                                              (13, 9, 8, 1 << 63)):
+            for frame in (True, False):
+                with self.subTest(start=start, step=step, frame=frame):
+                    self.check_loop(append(start, count, capacity, step=step, frame=frame), PRODUCT)
+        self.check_loop(append(7, 23, 16, (3, 4), step=33, frame=True, alternate=True), PRODUCT)
+        self.check_loop(append(3, 9, 12, step=5, changed=True), PRODUCT, eligible=False)
+
+    def test_frame_slot_alias(self):
+        # The first append overwrites the frame slot holding its own
+        # vector address. Subsequent trips must reload the second vector.
+        code = vector(8, ())
+        code.extend(["mov x0, #8", "bl vc_vector_capacity", "mov x23, x0",
+                     "ldr x29, [x21, #16]", "str x21, [x29]", "mov x19, #0", "mov x20, #5",
+                     ".Lrepeat712:", *product(1), "mov x1, x0", "ldr x0, [x29]", "bl vc_push",
+                     "add x19, x19, #1", "mov x1, x20", "cmp x19, x1", "b.lo .Lrepeat712",
+                     "ldr x4, [x21]", *expect(4, 1), "ldr x4, [x23]", *expect(4, 4),
+                     "ldr x4, [x29]", "cmp x4, x23", "b.ne vc_trap", "ldp x29, x30, [sp], #16"])
+        self.check_loop("\n".join(code), PRODUCT)
+
     def test_drain_wrap_and_clear(self):
         for length, count in ((1, 1), (12, 11), (20, 20), (35, 29)):
             with self.subTest(length=length, count=count):
@@ -126,6 +169,7 @@ class VectorLoops(unittest.TestCase):
 
     def test_modified_helper_bodies(self):
         for body, signature, header in ((append(4, 10, 10), APPEND, b"vc_push:\n"),
+                                        (append(2, 8, 10, step=3), PRODUCT, b"vc_push:\n"),
                                         (drain(12, 9), DRAIN, b"vc_pop:\n")):
             # Even an equivalent replacement changes the proven runtime body.
             image = self.execute(".Lmanaged_pair_scans:\n" + body,

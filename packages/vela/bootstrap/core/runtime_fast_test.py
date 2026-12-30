@@ -84,6 +84,39 @@ class RuntimeFast(unittest.TestCase):
     cbnz x20, .check_word_map
 """, capacity=8192)
 
+    @unittest.skipUnless(X86, "requires the x86-64 linker")
+    def test_native_string_entry_batches(self):
+        # Distinct keys 2 and 3 have equal FNV-1a hashes. Neither their
+        # collision nor an equal key at another address needs a fallback.
+        # Index 3 fits a batch. Key 5 is too long for the bounded probe.
+        keys = [b"", b"x", b"abcda03fd209", b"abcd5d18a202",
+                b"\0" * 16, b"\0" * 17, b"abcda03fd209", b"abcd5d18a202"]
+        data = ["    .section .rodata"]
+        for i, key in enumerate(keys):
+            data += ["    .p2align 3", f"    .quad {len(key)}", f".key{i}:"]
+            if key:
+                data.append("    .byte " + ", ".join(map(str, key)))
+        code = ["    .text", ".Lmanaged_pair_scans:", "    bl vc_dict", "    mov x19, x0"]
+        def operation(op, key, value, native):
+            code.extend([f"    mov x25, #{int(native)}", "    mov x0, x19",
+                         f"    adrp x1, .key{key}", f"    add x1, x1, :lo12:.key{key}",
+                         f"    mov x2, #{value}", f"    bl vc_{op}"])
+            if op != "set":
+                code.extend([f"    cmp x0, #{value}", "    b.ne vc_trap"])
+        for i in range(6):
+            operation("intern", i, i, i == 3)
+            operation("get", i, 0, i < 5)
+            operation("set", i, i+7, i < 5)
+        for i in (6, 7):
+            operation("intern", i, i-4, True)
+            operation("set", i, i+31, True)
+        for i in range(6):
+            operation("get", i, i+35 if i in (2, 3) else i+7, i < 5)
+        runtime = arena_test.kernel(4096)
+        guarded = runtime.replace(".Kfind:\n", ".Kfind:\n    cbnz x25, vc_trap\n")
+        with patch.object(arena_test, "kernel", return_value=guarded):
+            self.probe("\n".join(data + code))
+
     def test_dictionary_batches_survive_collection(self):
         # A reserved 256-key dictionary fits here only if entries share
         # storage. Reprobe by value after collection and reset all values

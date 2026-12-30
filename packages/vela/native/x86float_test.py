@@ -133,6 +133,67 @@ class FloatLoops(unittest.TestCase):
                 self.assertEqual(bytes.fromhex(direct) in code, not observe)
                 self.assertTrue(bytes.fromhex("66 49 0f 6e c0") in code)  # movq xmm0,r8
 
+    def test_frame_operands_and_live_right_input(self):
+        for jump in ("", "b .second"):
+            for observe in (False, True):
+                a, b, scale, acc = 1.1, -3.25, .6, 4.25
+                product = (acc if jump else a) * b * scale
+                pre = ["stp x29, x30, [sp, #-16]!", "sub sp, sp, #256", "mov x29, sp"]
+                pre += load(0, bits(a)) + ["str x0, [x29, #16]"]
+                pre += load(0, bits(b)) + ["str x0, [x29, #224]"]
+                pre += load(22, bits(scale)) + load(12, bits(acc)) + ["mov x0, x12"]
+                post = ["fmov x13, d0", "fmov x14, d1"]
+                for dest, value in ((0, acc - product), (1, product), (13, acc - product), (14, product)):
+                    post += load(27, bits(value)) + [f"cmp x{dest}, x27", "b.ne vc_trap"]
+                if observe:
+                    post += load(27, bits(b)) + ["cmp x15, x27", "b.ne vc_trap"]
+                post += ["add sp, sp, #256", "ldp x29, x30, [sp], #16"]
+                image = self.execute("\n".join(pre) + f"""
+    {jump}
+    ldr x0, [x29, #16]
+.second:
+    ldr x1, [x29, #224]
+    fmov d0, x0
+    fmov d1, x1
+    fmul d0, d0, d1
+    fmov x0, d0
+    {"mov x15, x1" if observe else ""}
+    mov x1, x22
+    fmov d0, x0
+    fmov d1, x1
+    fmul d0, d0, d1
+    fmov x0, d0
+    mov x1, x0
+    mov x0, x12
+    fmov d0, x0
+    fmov d1, x1
+    fsub d0, d0, d1
+    fmov x0, d0
+""" + "\n".join(post))
+                direct = bytes.fromhex("f2 0f 10 45 10 f2 0f 59 85 e0 00 00 00")
+                self.assertEqual(direct in image, not observe)
+
+    def test_adjacent_frame_groups_preserve_partial_results(self):
+        body = ["stp x29, x30, [sp, #-16]!", "sub sp, sp, #32", "mov x29, sp"]
+        values = (2.125, -1.75, .125)
+        for i, value in enumerate(values):
+            body += load(0, bits(value)) + [f"str x0, [x29, #{i*8}]"]
+        body += ["cmp x0, #0"]
+        for i in range(len(values)):
+            if i:
+                body += ["mov x12, x0"]
+            body += [f"ldr x0, [x29, #{i*8}]", f"ldr x1, [x29, #{i*8}]",
+                     "fmov d0, x0", "fmov d1, x1", "fmul d0, d0, d1", "fmov x0, d0"]
+            if i:
+                body += ["mov x1, x0", "mov x0, x12", "fmov d0, x0", "fmov d1, x1",
+                         "fadd d0, d0, d1", "fmov x0, d0"]
+        body += ["b.eq vc_trap", "fmov x13, d0", "fmov x14, d1"]
+        a, b, c = (x*x for x in values)
+        for reg, expected in ((0, a+b+c), (12, a+b), (1, c), (13, a+b+c), (14, c)):
+            body += load(27, bits(expected)) + [f"cmp x{reg}, x27", "b.ne vc_trap"]
+        body += ["add sp, sp, #32", "ldp x29, x30, [sp], #16"]
+        self.execute("\n".join(body))
+
     def test_alternate_entry_and_fallback(self):
         self.assertIn(CACHE, self.recurrence(19, MASK, 7, .125, .375, 255, alternate=True))
         for extra in ("mov x4, x26", "mov x19, x19", "cbnz x26, .skip\n.skip:"):

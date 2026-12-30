@@ -1,5 +1,6 @@
 import x86
 import x86integer
+import x86memory
 
 // The compiler uses scalar doubles and the low eight SIMD bytes of a D
 // register. Use SSE2 and integer operations available on baseline x86-64.
@@ -132,8 +133,17 @@ fn transfer(w: u64) -> bool {
     return (w & 0xffe0ffe0) == 0xaa0003e0 || (w & 0xff800000) == 0xd2800000
 }
 
+// The compiler stages two frame operands through X0 and X1. Accept
+// only non-updating 64-bit loads followed by a whole binary group.
+fn frameGroup(src: u8[], i: u64, scans: u64[]) -> bool {
+    if i+6 >= scans.len || (word(src, i) & 0xffc003ff) != 0xf94003a0 ||
+       (word(src, i+1) & 0xffc003ff) != 0xf94003a1 { return false }
+    return group(word(src, i+2), word(src, i+3), word(src, i+4), word(src, i+5)) == 4
+}
+
 // Extend only through whole scalar groups separated by integer copies
-// or MOVZ. The linker retains independent entries at every interior word.
+// or MOVZ. Only frame-based chains can include further frame loads.
+// The linker retains independent entries at every interior word.
 // A truncating conversion terminates the chain since it may alter XMM0.
 fn chain(src: u8[], start: u64, scans: u64[], size: u64) -> u64 {
     if size == 2 && word(src, start) == 0x9e670000 { return size }
@@ -145,6 +155,11 @@ fn chain(src: u8[], start: u64, scans: u64[], size: u64) -> u64 {
             i = i + 1
             continue
         }
+        if size == 6 && frameGroup(src, i, scans) {
+            end = i+6
+            i = end
+            continue
+        }
         if w != 0x9e670000 { break }
         n = group(w, word(src, i+1), word(src, i+2), word(src, i+3))
         if n == 0 { break }
@@ -153,6 +168,13 @@ fn chain(src: u8[], start: u64, scans: u64[], size: u64) -> u64 {
         i = end
     }
     return end - start
+}
+
+fn binaryOpcode(w: u64) -> u64 {
+    if w == 0x1e613800 { return 0x0f5c }
+    if w == 0x1e610800 { return 0x0f59 }
+    if w == 0x1e611800 { return 0x0f5e }
+    return 0x0f58
 }
 
 fn copyDouble(d: u64, mut out: u8[], at: u64) -> u64 {
@@ -195,6 +217,26 @@ fn emitCached(src: u8[], start: u64, size: u64, carry: u64, bounded: bool, mut o
     i = start
     while i < end {
         first = word(src, i)
+        if (first & 0xffc003ff) == 0xf94003a0 {
+            // X0 is overwritten by the result. X1 may also stay in
+            // memory if the next copy replaces it and a later binary
+            // group replaces D1. Otherwise materialize X1 as usual.
+            a = ((first >> 10) & 4095) * 8
+            b = ((word(src, i+1) >> 10) & 4095) * 8
+            p = x86memory.operand(mut out, p, 0xf20f10, 5, a) // movsd xmm0,[rbp+a]
+            aliases = 1
+            resident = resident & ~3
+            if lastRight > i+3 && (word(src, i+6) & 0xffe0ffff) == 0xaa0003e1 &&
+               word(src, i+6) != 0xaa0103e1 {
+                opcode = 0xf20000 | binaryOpcode(word(src, i+4))
+                p = x86memory.operand(mut out, p, opcode, 5, b)
+                i = i+6
+            } else {
+                p = x86memory.operand(mut out, p, 0x488b, 0x35, b) // mov rsi,[rbp+b]
+                i = i+2
+            }
+            continue
+        }
         if transfer(first) {
             d = first & 31
             if d != 31 {
@@ -264,10 +306,7 @@ fn emitCached(src: u8[], start: u64, size: u64, carry: u64, bounded: bool, mut o
                 }
                 if i + 1 == lastRight { p = x86.store(mut out, p, 6, 33) }
                 third = word(src, i+2)
-                opcode = 0x0f58c0
-                if third == 0x1e613800 { opcode = 0x0f5cc0 }
-                if third == 0x1e610800 { opcode = 0x0f59c0 }
-                if third == 0x1e611800 { opcode = 0x0f5ec0 }
+                opcode = (binaryOpcode(third) << 8) | 0xc0
                 p = x86.op(mut out, p, 0xf2)
                 if right >= 8 { p = x86.op(mut out, p, 0x41) }
                 p = x86.op(mut out, p, opcode | (right & 7))

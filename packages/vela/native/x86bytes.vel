@@ -8,7 +8,7 @@ import x86
 import x86control
 
 fn index(symbols: dict, mut scans: u64[]) {
-    for k in 0..16 {
+    for k in 0..17 {
         if k == 4 && !hasKey(symbols, ".Lmanaged_pair_scans") { break }
         label = "user_9600_scan_find"
         if k == 1 { label = "user_9600_scan_equal" }
@@ -28,6 +28,7 @@ fn index(symbols: dict, mut scans: u64[]) {
         if k == 13 { label = ".Kword_set" }
         if k == 14 { label = ".Kword_has" }
         if k == 15 { label = ".Kword_intern" }
+        if k == 16 { label = ".Kentry_batches_v1" }
         at = symbols[label]
         if at >= 320 && at / 4 < scans.len - 1 && (at & 3) == 0 {
             scans[at / 4] = 100 + k
@@ -50,8 +51,9 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     if kind == 105 { return hashPrefix(mut out, at) }
     if kind == 106 || kind == 107 { return comparePrefix(kind == 107, mut out, at) }
     if kind == 108 { return shortSearch(mut out, at) }
-    if kind >= 109 && kind <= 111 { return shortKeys(kind != 109, mut out, at) }
+    if kind >= 109 && kind <= 111 { return shortKeys(kind, mut out, at) }
     if kind >= 112 && kind <= 115 { return wordProbe(kind, mut out, at) }
+    if kind == 116 { return shortKeys(kind, mut out, at) }
     return sumBlocks(kind == 103, mut out, at)
 }
 
@@ -138,16 +140,47 @@ fn shortSearch(mut out: u8[], at: u64) -> u64 {
     return p
 }
 
-// RBX = dictionary, RSI = key, RDI = value on writes. Only the current
-// managed table has the extra word at buckets[capacity]. Never retain
-// the caller's key. On a write miss, the normal runtime owns insertion.
-fn shortKeys(write: bool, mut out: u8[], at: u64) -> u64 {
+// A batch starts at zero, powers of two below 64 and multiples of 64.
+// At any other index, the preceding entry has a free successor. Keep
+// temporary copies, batch allocation and growth in the ordinary runtime.
+// RBX, RSI, RDI and R8 (operation flags) remain intact on every fallback.
+fn appendEntry(mut out: u8[], at: u64) -> u64 {
+    localKey = x86.op(mut out, at, 0x41f6c00175) // x12 bit 0 requests a copy
+    p = x86.op(mut out, localKey+1, 0x488b0b)  // rcx = count
+    full = x86.op(mut out, p, 0x483b4b0873)
+    boundary = x86.op(mut out, full+1, 0xf6c13f74)
+    power = x86.op(mut out, boundary+1, 0x488d51ff4885ca74)
+    p = x86.op(mut out, power+1, 0x4c8b5b10)   // ordered entries
+    p = x86.op(mut out, p, 0x4d8b54cbf8)        // r10 = entries[count-1]
+    p = x86.op(mut out, p, 0x4983c2284d8914cb) // entries[count] = r10 + 40
+    p = x86.op(mut out, p, 0x49893249897a08)   // key, value
+    p = x86.op(mut out, p, 0x4989421049894a20) // hash, insertion index
+    p = x86.op(mut out, p, 0x4c8b5b18488b5308) // buckets and capacity
+    p = x86.op(mut out, p, 0x48ffca4821c2)     // bucket = hash & (capacity-1)
+    p = x86.op(mut out, p, 0x498b04d349894218) // entry.next = buckets[bucket]
+    p = x86.op(mut out, p, 0x4d8914d3)         // buckets[bucket] = entry
+    p = x86.op(mut out, p, 0x488d4101488903)   // ++count
+    p = x86.op(mut out, p, 0x4889cb)           // return insertion index
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    out[localKey] = p-localKey-1
+    out[full] = p-full-1
+    out[boundary] = p-boundary-1
+    out[power] = p-power-1
+    return p
+}
+
+// RBX = dictionary, RSI = key, RDI = value on writes. A write first
+// checks the last-read hint. On a miss .Kset_string (kind 116) probes
+// the full chain, as does a read, and may append an already owned key.
+fn shortKeys(kind: u64, mut out: u8[], at: u64) -> u64 {
+    hint = kind == 110 || kind == 111
+    insert = kind == 116
     p = x86.op(mut out, at, 0x48837bf804)        // four-word string dictionary
     other = x86.op(mut out, p, 0x0f85)
     p = x86.op(mut out, other+4, 0x488b4ef8)     // rcx = key length
     longKey = x86.op(mut out, p, 0x4883f9100f87)
     p = longKey+4
-    if !write {
+    if !hint {
         p = x86.op(mut out, p, 0xb8c59d1c8131d2) // eax = FNV-1a basis, edx = 0
         empty = x86.op(mut out, p, 0x4885c974)
         hash = empty + 1
@@ -162,12 +195,12 @@ fn shortKeys(write: bool, mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0x4c8b53084c8b5b18)  // r10 = capacity, r11 = buckets
     noTable = x86.op(mut out, p, 0x4d85db0f84)
     p = noTable+4
-    if !write { p = x86.op(mut out, p, 0x49ffca4921c2) } // (capacity-1) & hash
+    if !hint { p = x86.op(mut out, p, 0x49ffca4921c2) } // (capacity-1) & hash
     probe = x86.op(mut out, p, 0x4f8b14d3)      // r10 = buckets[r10]
     noEntry = x86.op(mut out, probe, 0x4d85d20f84)
     p = noEntry+4
     differentHash = 0
-    if !write {
+    if !hint {
         differentHash = x86.op(mut out, p, 0x4939421075)
         p = differentHash+1
     }
@@ -184,7 +217,13 @@ fn shortKeys(write: bool, mut out: u8[], at: u64) -> u64 {
     tailDiff = x86.op(mut out, p, 0x4c3b5c0ef875)
     p = tailDiff+1
     out[same] = p-same-1
-    if write {
+    if insert {
+        replace = x86.op(mut out, p, 0x41f6c00274) // x12 bit 1 preserves the value
+        p = x86.op(mut out, replace+1, 0x498b5a20) // return insertion index
+        p = x86.op(mut out, p, 0x41ffa7f0000000)
+        out[replace] = p-replace-1
+    }
+    if hint || insert {
         p = x86.op(mut out, p, 0x49897a084c89d3) // [r10+8] = rdi / rbx = r10
     } else {
         p = x86.op(mut out, p, 0x4c8b5b18488b5308)
@@ -195,14 +234,15 @@ fn shortKeys(write: bool, mut out: u8[], at: u64) -> u64 {
     out[length] = p-length-1
     out[headDiff] = p-headDiff-1
     out[tailDiff] = p-tailDiff-1
-    if !write {
+    if !hint {
         out[differentHash] = p-differentHash-1
         p = x86.op(mut out, p, 0x4d8b5218e9)     // follow collision chain
         p = x86control.rel(mut out, p, probe)
     }
-    x86control.rel(mut out, noTable, p)
     x86control.rel(mut out, noEntry, p)
-    if !write {
+    if insert { p = appendEntry(mut out, p) }
+    x86control.rel(mut out, noTable, p)
+    if kind == 109 {
         p = x86.op(mut out, p, 0x31db89c6)       // rbx = 0 / esi = hash
         p = x86.op(mut out, p, 0x41ffa7f0000000)
     }
