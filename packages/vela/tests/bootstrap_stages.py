@@ -33,7 +33,7 @@ class Stages(unittest.TestCase):
                 f = root / name
                 f.write_text("#!/bin/sh\n" + contents + "\n")
                 f.chmod(0o700)
-            script("vela", "exit 17")
+            script("vela", 'test "$VELA_DRIVER:$VELA_STAGE:$1" = reference:0:bootstrap || exit 18\nexit 17')
             script("seed", "exit 0")
             for name in ("vela-bootstrap", "vela-stage2"):
                 script(name, "exit 0")
@@ -41,7 +41,7 @@ class Stages(unittest.TestCase):
                 return subprocess.run(["sh", "-ec",
                     'root=$1; build=$1; driver=$1/seed; . "$2"; echo "$driver"',
                     "select", root, FRONT / "select.sh"], capture_output=True,
-                    env={**os.environ, "VELA_STAGE": stage}, text=True)
+                    env={**os.environ, "VELA_STAGE": stage, "VELA_DRIVER": "default"}, text=True)
             for stage, expected in (("0", "seed"), ("1", "vela-bootstrap"), ("2", "vela-stage2")):
                 self.assertEqual(select(stage).stdout.strip(), str(root / expected))
             self.assertNotEqual(select("3").returncode, 0)

@@ -3,6 +3,7 @@ import argparse
 import datetime
 import hashlib
 import json
+import os
 from pathlib import Path
 import platform
 import random
@@ -93,7 +94,8 @@ def main():
         DRIVERS.clear()
         DRIVERS.update({"previous": previous, name: current})
     else:
-        subprocess.run([ROOT / "vela", "bootstrap"], cwd=ROOT, check=True)
+        subprocess.run([ROOT / "vela", "bootstrap"], cwd=ROOT, check=True,
+                       env=dict(os.environ, VELA_DRIVER="reference"))
     hashes = drivers()
     rng = random.Random(ORDER_SEED)
     with tempfile.TemporaryDirectory() as work:

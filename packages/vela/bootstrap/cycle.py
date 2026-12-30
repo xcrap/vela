@@ -54,4 +54,4 @@ if __name__ == "__main__":
     try:
         rebuild(modules.ROOT / ".build")
     except (OSError, KeyError, ValueError, subprocess.CalledProcessError) as error:
-        raise SystemExit(f"vela rebuild: {error}. Run ./vela bootstrap to refresh the host.")
+        raise SystemExit(f"vela rebuild: {error}. Run VELA_DRIVER=reference ./vela bootstrap to refresh the host.")
