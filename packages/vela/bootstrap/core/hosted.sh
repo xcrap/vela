@@ -406,6 +406,13 @@ case "$cmd" in
     brief) run_tool "$stage/vela-bundle" --brief "$root" "$entry" "$symbol" "$module" "$home_file"; exit 0 ;;
     check) cache_store; printf 'OK  %s\n' "$input"; exit 0 ;;
     native-object)
+        # Libraries go through the same module loader and reserved-name
+        # checks as applications. The bridge supplies a stub entry if there
+        # is no main, so mark the managed ABI here for exported functions.
+        # Leave raw assembly and bootstrap units outside this path.
+        if [ "$#" -gt 0 ]; then
+            printf '\n.text\n.Lmanaged_pair_scans:\n' >>"$stage/program.s"
+        fi
         python3 -B "$root/tools/linux/native.py" object "$stage" "$output" "$@"
         exit 0 ;;
     asm)

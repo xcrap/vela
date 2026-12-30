@@ -57,6 +57,50 @@ class Native(unittest.TestCase):
         self.assertNotIn("TEXTREL", image)
         return image
 
+    def test_bundled_exports_use_the_managed_runtime(self):
+        # A library has no main function to mark the loader's runtime ABI.
+        # Exercise the native entry from a real C caller, including a long
+        # unaligned span, a nonzero seed, wraparound and the last word.
+        src = self.work / "total.vel"
+        src.write_text("""
+fn total(data: u64[]) -> u64 {
+    sum = 29
+    for i in 0..data.len { sum = sum + data[i] }
+    return sum
+}
+""")
+        obj = self.work / "total.o"
+        command = ["sh", ROOT / "packages/vela/bootstrap/core/hosted.sh",
+                   "native-object", src, obj, "total:w"]
+        subprocess.run(command, cwd=ROOT, env=self.env, check=True, timeout=90)
+        listing = obj.with_suffix(".s").read_text()
+        self.assertIn("bl .Ksum_words", listing)
+        self.assertEqual(listing.count(".Lmanaged_pair_scans:"), 1)
+        self.assertIn(bytes.fromhex("c5 fd d4 07 c5 f5 d4 4f 20"), obj.read_bytes())
+        subprocess.run(["cc", obj, "-Xlinker", "-T", "-Xlinker", str(obj) + ".ld",
+                        "-x", "c", "-", "-o", self.output], text=True, check=True, input="""
+#include <assert.h>
+#include <stdint.h>
+extern uint64_t total(const uint64_t *, uint64_t) __asm__("vx_user.total");
+int main(void) {
+    _Alignas(32) uint64_t words[8230];
+    uint64_t expected = 29;
+    for (unsigned n = 0; n < 8228; n++) {
+        words[0] = n;
+        if (n <= 17 || n >= 8190) assert(total(words + 1, n) == expected);
+        words[n + 1] = UINT64_MAX - n * 79;
+        expected += words[n + 1];
+    }
+}
+""")
+        subprocess.run([self.output], check=True, timeout=10)
+        # A user function cannot impersonate a built-in scan in this mode.
+        src.write_text("fn scan_utf8(x: u64) -> u64 { return x }")
+        attempt = subprocess.run([*command[:-1], "scan_utf8:u"], cwd=ROOT, env=self.env,
+                                 capture_output=True, timeout=90)
+        self.assertNotEqual(attempt.returncode, 0)
+        self.assertIn(b"reserved identifier", attempt.stderr)
+
     def test_objects_and_archives(self):
         self.without_cc()
         obj = self.adapter("""
