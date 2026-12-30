@@ -488,33 +488,37 @@ fn portableRecord(doc: string, data: Blob, start: u64, count: u64, fields: dict,
 // repeating the layout overwrites the entire scratch row. A zero width
 // terminates the first record's cache. Longer records can never match
 // the required closing brace after the last cached member.
-fn portableLayout(data: Blob, mut layout: u64[], columns: u64) -> u64 {
-    if columns > 32 { return 0 }
+fn portableLayout(data: Blob, layout: u64[], columns: u64, mut plan: vector) -> bool {
+    if columns > 32 { return false }
     slot = 0
     seen = 0
     while slot < layout.len {
         width = layout[slot]
         if width == 0 { break }
-        if width > 24 { return 0 }
-        if width < 8 {
-            // Keep the original offset for portableRecord on fallback.
-            // Compare only the prefix, masking off all bytes of the value.
-            origin = layout[slot + 2]
-            if data.len - origin < 8 { return 0 }
-            mask = (1 << (width * 8)) - 1
-            layout[slot + 3] = scan.little64(data, origin) & mask
-            layout[slot + 4] = mask
-        }
+        if width > 24 { return false }
         column = layout[slot + 1]
         if column != 0 {
             bit = 1 << (column - 1)
-            if (seen & bit) != 0 { return 0 }
+            if (seen & bit) != 0 { return false }
             seen = seen | bit
         }
+        // A descriptor stores the shift for a short prefix in the low
+        // byte, then the width and one-based projection column. The
+        // ordinary parser retains its original layout for changed rows.
+        head = layout[slot + 2]
+        shift = 0
+        if width < 8 {
+            if data.len - head < 8 { return false }
+            shift = 8 * (8 - width)
+            head = scan.little64(data, head) << shift
+        }
+        push(mut plan, shift | (width << 8) | (column << 16))
+        push(mut plan, head)
+        if width > 8 { push(mut plan, layout[slot + 3]) }
+        if width > 16 { push(mut plan, layout[slot + 4]) }
         slot = slot + 5
     }
-    if seen != (1 << columns) - 1 { return 0 }
-    return slot
+    return seen == (1 << columns) - 1
 }
 
 // The next exact prefix starts with whitespace or a comma. The last
@@ -522,23 +526,27 @@ fn portableLayout(data: Blob, mut layout: u64[], columns: u64) -> u64 {
 // partial number, including any fractional or exponent suffix on a
 // required integer. On any mismatch the caller discards the scratch
 // row and validates the whole record with the ordinary parser.
-fn portableRepeat(doc: string, data: Blob, start: u64, count: u64, limit: u64, layout: u64[], mut row: u64[]) -> u64 {
+fn portableRepeat(doc: string, data: Blob, start: u64, count: u64, plan: vector, mut row: u64[]) -> u64 {
     i = start
     slot = 0
-    while slot < limit {
-        width = layout[slot]
-        if width >= doc.len - i { return 0 }
-        if width < 8 {
-            if doc.len - i < 8 { return 0 }
-            if (scan.little64(data, i) & layout[slot + 4]) != layout[slot + 3] { return 0 }
-        } else {
-            if scan.little64(data, i) != layout[slot + 2] { return 0 }
-            if width > 8 && scan.little64(data, i + width - 8) != layout[slot + 3] { return 0 }
-            if width > 16 && scan.little64(data, i + 8) != layout[slot + 4] { return 0 }
+    while slot < plan.len {
+        descriptor = plan[slot]
+        width = (descriptor >> 8) & 255
+        // Leave a word for the value, so all word reads below, including
+        // the first load for four- to seven-byte prefixes, are bounded.
+        if width + 8 > doc.len - i { return 0 }
+        if (scan.little64(data, i) << (descriptor & 63)) != plan[slot + 1] { return 0 }
+        slot = slot + 2
+        if width > 8 {
+            if scan.little64(data, i + width - 8) != plan[slot] { return 0 }
+            slot = slot + 1
+            if width > 16 {
+                if scan.little64(data, i + 8) != plan[slot] { return 0 }
+                slot = slot + 1
+            }
         }
         i = i + width
-        column = layout[slot + 1] - 1
-        slot = slot + 5
+        column = (descriptor >> 16) - 1
         c = doc[i]
         if c - '0' <= 9 {
             n = scan.integer(doc, i)
@@ -549,7 +557,6 @@ fn portableRepeat(doc: string, data: Blob, start: u64, count: u64, limit: u64, l
                 continue
             }
             // Only ignored or offset columns may carry a decimal suffix.
-            // Check each run of digits without materializing a substring.
             if column < row.len { row[column] = i }
             i = n.end
             if i < doc.len && doc[i] == '.' {
@@ -567,8 +574,19 @@ fn portableRepeat(doc: string, data: Blob, start: u64, count: u64, limit: u64, l
         } else {
             if column < count { return 0 }
             if column < row.len { row[column] = i }
-            if c == '"' { i = portableStringEnd(doc, data, i) }
-            else { i = portableScan(doc, i, 3) }
+            if c == '"' {
+                stop = portableOrdinary(data, i + 1)
+                if stop < doc.len && doc[stop] == '"' { i = stop + 1 }
+                else { i = stringEnd(doc, i) }
+            // The low four or five bytes must spell the entire literal.
+            // The next exact prefix or closing brace checks its boundary.
+            } else if c == 't' && (scan.little64(data, i) & 0xffffffff) == 0x65757274 {
+                i = i + 4
+            } else if c == 'f' && (scan.little64(data, i) & 0xffffffffff) == 0x65736c6166 {
+                i = i + 5
+            } else if c == 'n' && (scan.little64(data, i) & 0xffffffff) == 0x6c6c756e {
+                i = i + 4
+            } else { i = portableScan(doc, i, 3) }
             if i == 0 { return 0 }
         }
     }
@@ -584,16 +602,17 @@ fn portableRecords(doc: string, start: u64, count: u64, fields: dict, mut out: u
     data = scan.asBytes(doc)
     if !data.ok { return 0 }
     layout = array(32 * 5)
+    plan = vector()
     row = array(fields.len)
-    limit = 0
+    repeats = false
     while i < doc.len {
         base = cursor[0]
         if doc[i] != '{' || row.len > out.len - base { return 0 }
         end = 0
-        if limit != 0 {
-            end = portableRepeat(doc, data.value, i, count, limit, layout, mut row)
+        if repeats {
+            end = portableRepeat(doc, data.value, i, count, plan, mut row)
             if end == 0 {
-                limit = 0
+                repeats = false
                 for j in 0..row.len { row[j] = 0 }
             }
         }
@@ -602,7 +621,7 @@ fn portableRecords(doc: string, start: u64, count: u64, fields: dict, mut out: u
         } else {
             end = portableRecord(doc, data.value, i, count, fields, mut layout, mut row)
             if end == 0 { return 0 }
-            if base == 0 && count != 0 { limit = portableLayout(data.value, mut layout, row.len) }
+            if base == 0 && count != 0 { repeats = portableLayout(data.value, layout, row.len, mut plan) }
             for j in 0..row.len {
                 value = row[j]
                 if j < count {
@@ -622,6 +641,11 @@ fn portableRecords(doc: string, start: u64, count: u64, fields: dict, mut out: u
             }
         }
         cursor[0] = base + row.len
+        // The next two bytes are usually the separator and opening brace.
+        if doc.len - end >= 2 && doc[end] == ',' && doc[end + 1] == '{' {
+            i = end + 1
+            continue
+        }
         i = skip(doc, end)
         if i >= doc.len { return 0 }
         if doc[i] == ']' { return i + 1 }

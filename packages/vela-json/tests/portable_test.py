@@ -365,6 +365,39 @@ fn main() {
         check('{"amount":3,"price":1,"amount":9}', amount=9)
         check(row(amount=str(2**64 - 1)), amount=2**64 - 1)
 
+    def test_short_prefixes_and_literal_tails(self):
+        exe = self.build("""
+import json
+fn main() {
+    columns = dict()
+    columns[arg(2)] = 0
+    columns["x"] = 0
+    data = array(6)
+    print(json.numericRows(arg(1), "data", 2, mut columns, mut data))
+    for value in data { print(value) }
+}
+""")
+
+        # Check prefixes at the cutoffs for each of the three word reads.
+        # The value immediately after a short key may change in every byte.
+        for size in (0, 1, 2, 3, 4, 5, 11, 12, 13, 19, 20, 21):
+            key = "a" * size
+            row = '{"' + key + '":1,"x":2,"ok":true}'
+
+            def check(middle, good):
+                doc = '{"data":[' + row + "," + middle + "," + row + ']}'
+                got = list(map(int, self.run_cmd(exe, doc, key).stdout.split()))
+                self.assertEqual(got, [4, 1, 2, 98765, 2, 1, 2] if good else [0] * 7, doc)
+
+            changed = row.replace(":1,", ":98765,")
+            for literal in ("true", "false", "null"):
+                check(changed.replace("true", literal), True)
+                check(changed.replace("true", literal + "0"), False)
+                check(changed.replace("true", literal[:-1] + "X"), False)
+            check(changed.replace(',"x"', ' "x"'), False)
+            if size:
+                check(changed.replace('a":', 'b":'), False)
+
     def test_column_bytes_and_reset(self):
         exe = self.build("""
 import json

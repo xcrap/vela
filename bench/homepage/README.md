@@ -24,6 +24,7 @@ Run from the [Vela workspace root](../../README.md) with Python 3, Vela's build 
 
 ```sh
 python3 -B bench/homepage/test_run.py
+python3 -B bench/homepage/test_filter.py
 python3 -B bench/homepage/test_search.py
 python3 -B bench/homepage/test_regex.py
 python3 -B bench/homepage/run.py
@@ -63,7 +64,9 @@ The [full generator](full.py) follows Blood's [CLI corpus generator](https://git
 
 The source fixture is synthetic by default. To use the actual Blood 0.0.24 compiler, add `--source-dir .build/homepage-blood/compiler`. The runner copies this UTF-8 tree into the work directory before checking any command. The source directory must be free of symbolic links. Record which source tree was used when sharing results. The historical homepage chart used an earlier compiler tree. Both search tasks here use a single worker, including the folder count.
 
-The [Vela program](cli.vel) wraps the input array in an object for `json.numericRows`, then filters the two numeric columns. The column scan combines `scan.lineLengths` and `scan.find`. Source search uses `scan.find` to locate literal matches. It counts line breaks in 64 KiB windows of skipped bytes and buffers up to 128 lines of output. It needs no per-file line index. The count task reads binary files and skips to the end of each matching line. The [Rust program](cli.rs) uses a task-specific JSON scanner, a column scan, first-byte search, recursive traversal and buffered output. It builds with `rustc --edition=2021 -C panic=abort -C opt-level=3 -C target-cpu=native`. These programs cover the specified fixture formats. Blood's tools also parse a general query, program or pattern.
+The [Vela program](cli.vel) passes the original array to the [portable JSON scanner](../../packages/vela-json/src/portable.vel). This avoids two copies of the input that were needed to wrap it in an object. The scanner validates every value, including ignored fields, and reads both unsigned counters in each row. When keys and separators repeat, it checks their bytes in groups of up to eight. Changed layouts and short tails use the ordinary parser. The filter prints matching IDs in batches of up to 128 lines after validating the whole document.
+
+The column scan combines `scan.lineLengths` and `scan.find`. Source search uses `scan.find` to locate literal matches. It counts line breaks in 64 KiB windows of skipped bytes and buffers up to 128 lines of output. It needs no per-file line index. The count task reads binary files and skips to the end of each matching line. The [Rust program](cli.rs) uses a task-specific JSON scanner, a column scan, first-byte search, recursive traversal and buffered output. It builds with `rustc --edition=2021 -C panic=abort -C opt-level=3 -C target-cpu=native`. These programs cover the specified fixture formats. Blood's tools also parse a general query, program or pattern.
 
 Python computes all five expected outputs from the input files. Filter and column outputs must match exactly. Searches can traverse files in different orders, so the checker sorts lines and removes a leading `./`. It also removes zero-count folder entries. A line containing the needle twice counts once. Reports include executable and fixture hashes, counts and toolchain details.
 
