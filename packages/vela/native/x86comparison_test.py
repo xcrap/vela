@@ -354,6 +354,104 @@ class Comparisons(unittest.TestCase):
                 plain = self.execute(short.replace("mov x21, #-1", "mov x21, #2"))
                 self.assertTrue(bytes.fromhex("4c 89 ee 4c 89 cb 48 8b 7b f8") in plain)
 
+    def test_repeated_checked_address_after_push(self):
+        # The push can replace the array header or the element being read.
+        # Keep distinct exits, including the SP and header on the second.
+        prefix = bytes.fromhex("48 8d 14 f3 4d 8d 76 f0 49 89 16 48 8b 7b f8")
+        for form in ("short", "offset", "header", "element", "first", "second", "suffix", "other"):
+            index = "mov x1, x21"
+            value = 1
+            base = "add x19, x29, #16"
+            expected = "cmp x0, #37"
+            length = "cmp x2, #3"
+            jump = ""
+            if form == "offset":
+                index = "mov x0, x21\n    add x0, x0, #2\n    mov x1, x0"
+                value = -1
+            elif form in ("header", "second"):
+                base = "sub x19, x29, #8"
+                length = "cmp x2, x23"
+                if form == "second":
+                    value = -2
+            elif form == "element":
+                base = "sub x19, x29, #24"
+                expected = "cmp x0, x23"
+            elif form == "first":
+                value = 3
+            elif form == "suffix":
+                jump = "str x23, [sp, #-16]!\n    b .second"
+            elif form == "other":
+                expected = "cmp x0, #99"
+            body = f"""
+    stp x29, x30, [sp, #-16]!
+    sub sp, sp, #64
+    mov x29, sp
+    {base}
+    mov x21, #{value}
+    mov x22, #0
+    mov x3, #{-1 if form == "second" else 3}
+    stur x3, [x19, #-8]
+    mov x4, #37
+    str x4, [x19, #8]
+    mov x4, #99
+    str x4, [x19]
+    add x23, x19, #8
+    {jump}
+    {index}
+    mov x0, x19
+    ldur x2, [x0, #-8]
+    cmp x1, x2
+    b.hs .first_exit
+    add x0, x0, x1, lsl #3
+    str x0, [sp, #-16]!
+.second:
+    {"mov x1, x22" if form == "other" else index}
+    mov x0, x19
+    ldur x2, [x0, #-8]
+    cmp x1, x2
+    b.hs .second_exit
+    add x0, x0, x1, lsl #3
+    ldr x0, [x0]
+    b.hs vc_trap
+    {expected}
+    b.ne vc_trap
+    {length}
+    b.ne vc_trap
+    cmp x1, #{0 if form == "other" else 1}
+    b.ne vc_trap
+    ldr x4, [sp], #16
+    cmp x4, x23
+    b.ne vc_trap
+    mov x4, sp
+    cmp x4, x29
+    b.ne vc_trap
+    add sp, sp, #64
+    ldp x29, x30, [sp], #16
+    ret
+.first_exit:
+    b.ne vc_trap
+    mov x4, sp
+    cmp x4, x29
+    b.ne vc_trap
+    mov x0, #41
+    b .Kexit
+.second_exit:
+    b.lo vc_trap
+    cmp x0, x19
+    b.ne vc_trap
+    sub x23, x19, #16
+    cmp x2, x23
+    b.ne vc_trap
+    ldr x4, [sp]
+    cmp x4, x23
+    b.ne vc_trap
+    mov x0, #42
+    b .Kexit
+"""
+            with self.subTest(form=form):
+                image = self.execute(body, status={"first": 41, "second": 42}.get(form, 0))
+                self.assertEqual(prefix in image, form != "other")
+
     def test_indexed_reads_and_independent_load_entries(self):
         for byte in (False, True):
             add = "add x0, x0, x1" + ("" if byte else ", lsl #3")

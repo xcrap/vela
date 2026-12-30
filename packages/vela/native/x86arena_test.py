@@ -13,7 +13,8 @@ FAST = bytes.fromhex("66 0f ef c0 f3 0f 7f 03 f3 41 0f 7f 44 12 ef")
 
 @unittest.skipUnless(platform.machine() == "x86_64", "requires the x86-64 linker")
 class SmallArrays(unittest.TestCase):
-    def execute(self, body, *, marker=True, capacity=4096, status=0, changed=False, pair=True):
+    def execute(self, body, *, marker=True, capacity=4096, status=0, changed=False,
+                pair=True, exact=True, carve=True):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
             kernel = folder / "kernel.s"
@@ -28,6 +29,10 @@ class SmallArrays(unittest.TestCase):
                                           ".Azero_bulk:\n    stp x2, xzr, [x12]")
             if not pair:
                 runtime = runtime.replace("add x1, x9, #80", "add x1, x9, #96")
+            if not exact:
+                runtime = runtime.replace("str x12, [x10, #2240]", "str x12, [x10, #2248]")
+            if not carve:
+                runtime = runtime.replace("ldr x10, [x10, #2216]", "ldr x10, [x10, #2224]")
             kernel.write_text(runtime)
             source = folder / "probe.s"
             source.write_text(".text\n.Lmanaged_pair_scans:\nvc_main:\n"
@@ -40,7 +45,7 @@ class SmallArrays(unittest.TestCase):
             self.assertEqual(result.returncode, status, result.stderr)
             image = exe.read_bytes()
             self.assertEqual(FAST in image, marker)
-            self.assertEqual(PAIR in image, marker and pair and not changed)
+            self.assertEqual(PAIR in image, marker and pair and exact and carve and not changed)
             self.assertEqual(bytes.fromhex("31 c0 f3 48 ab 49 89 f8 48 89 d7") in image,
                              marker and not changed)
 
@@ -122,6 +127,137 @@ class SmallArrays(unittest.TestCase):
     cmp x5, #99
     b.ne vc_trap
 """)
+
+    def test_pair_exact_chain(self):
+        self.execute("    mov x0, #0", exact=False)
+        for index in (21, 63, 64, 127, 128, 191, 192, 255, 256, 270, 271):
+            extent = (276 - index) * 16
+            bitmap = 2240 + 8 * (index // 64)
+            # Two dirty holes. Preserve other bits even on the last pop.
+            with self.subTest(index=index):
+                self.execute(f"""
+    adrp x19, .Karena
+    add x19, x19, :lo12:.Karena
+    adrp x20, .Abins
+    add x20, x20, :lo12:.Abins
+    mov x21, #{extent}
+    add x22, x19, x21
+    stp x21, x22, [x19]
+    stp x21, xzr, [x22]
+    str x21, [x19, #64]
+    str x21, [x22, #{extent-8}]
+    str x19, [x20, #{index*8}]
+    mov x23, #-1
+    str x23, [x20, #{bitmap}]
+    add x24, x22, x21
+    str x24, [x20, #2312]
+    mov x9, #{extent-80}
+    mov x0, x9
+    bl .Kvector_pair
+    b.hs vc_trap
+    add x4, x19, #64
+    cmp x0, x4
+    b.ne vc_trap
+    ldr x5, [x0]
+    cbnz x5, vc_trap
+    ldr x5, [x20, #{index*8}]
+    cmp x5, x22
+    b.ne vc_trap
+    ldr x5, [x20, #{bitmap}]
+    cmp x5, x23
+    b.ne vc_trap
+    mov x0, x9
+    bl .Kvector_pair
+    b.hs vc_trap
+    add x4, x22, #64
+    cmp x0, x4
+    b.ne vc_trap
+    ldur x5, [x24, #-8]
+    cbnz x5, vc_trap
+    ldr x5, [x20, #{index*8}]
+    cbnz x5, vc_trap
+    ldr x5, [x20, #{bitmap}]
+    mov x4, #1
+    lsl x4, x4, #{index%64}
+    eor x4, x4, x23
+    cmp x4, x5
+    b.ne vc_trap
+    adrp x4, .Kused
+    ldr x4, [x4, :lo12:.Kused]
+    cbnz x4, vc_trap
+""", capacity=8192)
+
+    def test_pair_cached_split(self):
+        self.execute("    mov x0, #0", carve=False)
+        # 4288 - 192 lands exactly at the bin floor. The next request
+        # would change classes and must return zero without a write.
+        self.execute("""
+    adrp x19, .Karena
+    add x19, x19, :lo12:.Karena
+    adrp x20, .Abins
+    add x20, x20, :lo12:.Abins
+    mov x21, #4288
+    add x22, x19, x21
+    stp x21, x22, [x19]
+    mov x23, #4096
+    stp x23, xzr, [x22]
+    str x21, [x19, #64]
+    str x21, [x19, #184]
+    add x24, x22, x23
+    str x24, [x20, #2312]
+    mov x25, #8384
+    adrp x26, .Kused
+    str x25, [x26, :lo12:.Kused]
+    add x27, x20, #152
+    str x19, [x27]
+    str x27, [x20, #2208]
+    str x23, [x20, #2216]
+    mov x28, #524288
+    str x28, [x20, #2240]
+    mov x9, #112
+    mov x12, #35
+    mov x13, #37
+    // Below the cached minimum, the empty exact bin and full tail miss.
+    mov x4, #208
+    str x4, [x20, #2200]
+    mov x0, x9
+    bl .Kvector_pair
+    cbnz x0, vc_trap
+    mov x4, #192
+    str x4, [x20, #2200]
+    mov x0, x9
+    bl .Kvector_pair
+    b.hs vc_trap
+    add x4, x19, #64
+    cmp x0, x4
+    b.ne vc_trap
+    ldr x5, [x0]
+    cbnz x5, vc_trap
+    ldr x5, [x0, #120]
+    cbnz x5, vc_trap
+    mov x0, x9
+    bl .Kvector_pair
+    cbnz x0, vc_trap
+    add x4, x19, #192
+    ldr x5, [x27]
+    cmp x5, x4
+    b.ne vc_trap
+    ldp x5, x6, [x4]
+    cmp x5, x23
+    b.ne vc_trap
+    cmp x6, x22
+    b.ne vc_trap
+    ldr x5, [x20, #2240]
+    cmp x5, x28
+    b.ne vc_trap
+    ldr x5, [x26, :lo12:.Kused]
+    cmp x5, x25
+    b.ne vc_trap
+    cmp x12, #35
+    b.ne vc_trap
+    cmp x13, #37
+    b.ne vc_trap
+""", capacity=16384)
 
     def test_pair_fallback(self):
         self.execute("    mov x0, #0", pair=False)

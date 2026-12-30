@@ -120,6 +120,30 @@ class Native(unittest.TestCase):
         self.assertIn(bytes.fromhex("48 89 5d 00 48 8b 75 00"), code)
         self.assertIn(bytes.fromhex("66 4c 0f 7e 5d f8"), code)
 
+    def test_direct_word_transfers(self):
+        # X20 lives in R12, which needs a SIB. X21 lives in R13, which
+        # needs a displacement even when zero. X12 and X19 use R8/R9.
+        code = self.code(
+            "str x0, [x1]", "ldr x2, [x1]",
+            "str x19, [x21]", "ldr x4, [x21]",
+            "stur x22, [x12, #-9]", "ldur x27, [x12, #-9]",
+            "str x27, [x19, #128]", "ldr x5, [x20, #128]",
+            "str xzr, [x19, #128]", "ldr x6, [x19, #128]",
+            "stp x0, x22, [x12, #16]", "ldp x7, x12, [x12, #16]",
+            "str x0, [x21]", "ldr x21, [x21]")
+        bank = [0x8899aabbccdd0000 + i for i in range(65)]
+        for base in (1, 12, 19, 20, 21):
+            bank[base] = SCRATCH + 1024
+        got = run_x86(self.path, code, bank)
+        bank[2] = bank[7] = bank[21] = bank[0]
+        bank[4] = bank[19]
+        bank[5] = bank[12] = bank[27] = bank[22]
+        bank[6] = 0
+        self.assertEqual(got, bank)
+        self.assertIn(bytes.fromhex("48 89 1e 48 8b 3e"), code)
+        self.assertIn(bytes.fromhex("4d 89 4d 00"), code)
+        self.assertIn(bytes.fromhex("66 4d 0f 7e 58 f7"), code)
+
     def test_indexed_and_narrow(self):
         code = self.code(
             "str x0, [x1, w2, uxtw #3]", "ldr x5, [x1, #24]",

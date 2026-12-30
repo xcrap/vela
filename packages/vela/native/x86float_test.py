@@ -194,6 +194,67 @@ class FloatLoops(unittest.TestCase):
         body += ["add sp, sp, #32", "ldp x29, x30, [sp], #16"]
         self.execute("\n".join(body))
 
+    def test_long_frame_chain_keeps_final_accumulator_in_registers(self):
+        body = ["stp x29, x30, [sp, #-16]!", "sub sp, sp, #32", "mov x29, sp"]
+        factors = (1.1, -3.25, .6)
+        starts = (-4.2, 1.0, 7.5)
+        scale = .03125
+        body += load(22, bits(scale))
+        for i, (factor, initial) in enumerate(zip(factors, starts)):
+            body += load(0, bits(factor)) + [f"str x0, [x29, #{i*8}]"]
+            body += load(23+i, bits(initial))
+        for i in range(len(factors)):
+            body += [f"mov x0, x{23+i}", "mov x12, x0",
+                     f"ldr x0, [x29, #{i*8}]", f"ldr x1, [x29, #{i*8}]",
+                     "fmov d0, x0", "fmov d1, x1", "fmul d0, d0, d1", "fmov x0, d0",
+                     "mov x1, x22", "fmov d0, x0", "fmov d1, x1", "fmul d0, d0, d1",
+                     "fmov x0, d0", "mov x1, x0", "mov x0, x12", "fmov d0, x0",
+                     "fmov d1, x1", "fsub d0, d0, d1", "fmov x0, d0", f"mov x{23+i}, x0"]
+        body += ["fmov x13, d0", "fmov x14, d1"]
+        products = [x*x*scale for x in factors]
+        results = [a-b for a, b in zip(starts, products)]
+        expected = [(0, results[-1]), (1, products[-1]), (12, starts[-1]),
+                    (13, results[-1]), (14, products[-1]), *enumerate(results, 23)]
+        for reg, value in expected:
+            body += load(27, bits(value)) + [f"cmp x{reg}, x27", "b.ne vc_trap"]
+        body += ["add sp, sp, #32", "ldp x29, x30, [sp], #16"]
+        image = self.execute("\n".join(body))
+        self.assertEqual(image.count(bytes.fromhex("f2 41 0f 59 c3")), 3)  # mulsd xmm0,xmm11
+
+    def test_promoted_binary_prefix_and_independent_entries(self):
+        for lhs, rhs, jump in ((24, 25, ""), (3, 26, ""), (24, 27, ""),
+                               (24, 25, "b .right"), (24, 0, "")):
+            a, b, acc = 1.1, -3.25, 4.25
+            pre = load(0, bits(2.0)) + load(lhs, bits(a)) + load(22, bits(acc))
+            if rhs:
+                pre += load(rhs, bits(b))
+            product = (2.0 if jump else a) * (b if rhs else a)
+            post = ["fmov x13, d0", "fmov x14, d1"]
+            for dest, value in ((0, acc-product), (1, product), (13, acc-product),
+                                (14, product), (lhs, a), (22, acc)):
+                post += load(28, bits(value)) + [f"cmp x{dest}, x28", "b.ne vc_trap"]
+            image = self.execute("\n".join(pre) + f"""
+    {jump}
+    mov x0, x{lhs}
+.right:
+    mov x1, x{rhs}
+    fmov d0, x0
+    fmov d1, x1
+    fmul d0, d0, d1
+    fmov x0, d0
+    mov x1, x0
+    mov x0, x22
+    fmov d0, x0
+    fmov d1, x1
+    fsub d0, d0, d1
+    fmov x0, d0
+""" + "\n".join(post))
+            if rhs in (25, 26):
+                direct = "66 41 0f 28 c5 f2 41 0f 59 c6" if lhs == 24 else "66 0f 28 c2 f2 41 0f 59 c7"
+                self.assertTrue(bytes.fromhex(direct) in image)
+            # The prior result must reach XMM1 before replacing XMM0.
+            self.assertTrue(bytes.fromhex("66 0f 28 c8 66 41 0f 28 c3") in image)
+
     def test_checked_division_guards_and_return_address(self):
         guard = bytes.fromhex("48 89 f7 48 01 ff 0f 84")  # double the bits, branch on zero
         divide = """

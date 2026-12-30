@@ -39,9 +39,9 @@ fn transfer(mut out: u8[], at: u64, reg: u64, offset: u64, scale: u64, read: boo
     return operand(mut out, pos, opcode, 8, offset)
 }
 
-// Address a stack or frame slot directly. Only banked values need a
-// scratch GPR. Base is the host register for SP (R14) or FP (RBP).
-fn stackTransfer(mut out: u8[], at: u64, base: u64, reg: u64, offset: u64, read: bool) -> u64 {
+// Use the assigned host base directly. Only banked values need a
+// scratch GPR. The caller excludes bases that need a SIB byte.
+fn directTransfer(mut out: u8[], at: u64, base: u64, reg: u64, offset: u64, read: bool) -> u64 {
     pos = at
     prefix = 0x48 | (base >> 3)
     host = x86.assigned(reg)
@@ -135,16 +135,17 @@ fn emit(word: u64, mut out: u8[], at: u64) -> u64 {
             if mode == 2 { return 0 }
         }
     }
-    // A first load into FP would change the address of the second.
-    // Keep writeback and that alias on the general address path.
-    frame = base == 29 && ((!pair && mode == 0) || (pair && mode == 2 && (!read || dest != 29)))
-    if (base == 31 || frame) && !indexedOffset && scale == 3 && bank == 0 {
-        host = x86.assigned(base)
+    // Keep the address in a scratch register when the first load
+    // changes a pair's base. Only SP has direct writeback support.
+    host = x86.assigned(base)
+    direct = host != 0 && host < 16 && (host & 7) != 4
+    stable = (!pair && mode == 0) || (pair && mode == 2 && (!read || dest != base))
+    if direct && (base == 31 || stable) && !indexedOffset && scale == 3 && bank == 0 {
         displacement = delta
         if mode == 1 { displacement = 0 }
-        end = stackTransfer(mut out, at, host, dest, displacement, read)
+        end = directTransfer(mut out, at, host, dest, displacement, read)
         if pair {
-            end = stackTransfer(mut out, end, host, (word >> 10) & 31, displacement + 8, read)
+            end = directTransfer(mut out, end, host, (word >> 10) & 31, displacement + 8, read)
         }
         // Both accesses use the old SP. Commit writeback last with LEA.
         if (mode == 1 || mode == 3) && delta != 0 {

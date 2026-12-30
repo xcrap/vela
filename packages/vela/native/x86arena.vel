@@ -5,6 +5,50 @@ import x86
 import x86row
 import x86control
 
+// Only pop from the exact chain when the index formula, link and
+// bitmap operations still match the managed runtime.
+fn exactBody(src: u8[], symbols: dict, scans: u64[]) -> bool {
+    probe = symbols[".Aprobe"] / 4
+    pop = symbols[".Aexact"] / 4
+    if probe < 80 || probe+3 >= scans.len || pop < 80 || pop+13 >= scans.len { return false }
+    hit = x86row.word(src, probe+3)
+    done = x86row.word(src, pop+13)
+    return x86row.word(src, probe) == 0xd2802282 && x86row.word(src, probe+1) == 0xcb411042 &&
+           x86row.word(src, probe+2) == 0xf8627949 && (hit & 0xff00001f) == 0xb5000009 &&
+           probe+3+x86control.signedBits(hit >> 5, 19) == pop &&
+           x86row.word(src, pop) == 0xa9bf37ec && x86row.word(src, pop+1) == 0xf940052c &&
+           x86row.word(src, pop+2) == 0xf822794c && x86row.word(src, pop+3) == 0xb500010c &&
+           x86row.word(src, pop+4) == 0xd346fc4c && x86row.word(src, pop+5) == 0x8b0c0d4a &&
+           x86row.word(src, pop+6) == 0xf944614c && x86row.word(src, pop+7) == 0xd280002d &&
+           x86row.word(src, pop+8) == 0x9ac221ad && x86row.word(src, pop+9) == 0x8a2d018c &&
+           x86row.word(src, pop+10) == 0xf904614c && x86row.word(src, pop+11) == 0xaa0903ea &&
+           x86row.word(src, pop+12) == 0xa8c137ec && (done & 0xfc000000) == 0x14000000 &&
+           4*(pop+13+x86control.signedBits(done, 26)) == symbols[".Aheader"]
+}
+
+// The split shortcut is valid only for a cached large-bin head that
+// stays in the same class. Check its threshold, links and floor.
+fn carveBody(src: u8[], symbols: dict, scans: u64[]) -> bool {
+    probe = symbols[".Aprobe"] / 4
+    cut = symbols[".Acarve"] / 4
+    if probe < 82 || probe >= scans.len || cut < 80 || cut+15 >= scans.len { return false }
+    active = x86row.word(src, probe-1)
+    small = x86row.word(src, cut+1)
+    done = x86row.word(src, cut+15)
+    return x86row.word(src, probe-2) == 0xf9444d42 && (active & 0xff00001f) == 0xb5000002 &&
+           probe-1+x86control.signedBits(active >> 5, 19) == cut &&
+           x86row.word(src, cut) == 0xeb02003f && (small & 0xff00001f) == 0x54000003 &&
+           cut+1+x86control.signedBits(small >> 5, 19) == probe &&
+           x86row.word(src, cut+2) == 0xf9445149 && x86row.word(src, cut+3) == 0xf944554a &&
+           x86row.word(src, cut+4) == 0xf9400122 && x86row.word(src, cut+5) == 0xa9bf37ec &&
+           x86row.word(src, cut+6) == 0xa940344c && x86row.word(src, cut+7) == 0xcb01018c &&
+           x86row.word(src, cut+8) == 0xeb0a019f && x86row.word(src, cut+9) == 0x540000e3 &&
+           x86row.word(src, cut+10) == 0x8b01004a && x86row.word(src, cut+11) == 0xa900354c &&
+           x86row.word(src, cut+12) == 0xf900012a && x86row.word(src, cut+13) == 0xaa0203ea &&
+           x86row.word(src, cut+14) == 0xa8c137ec && (done & 0xfc000000) == 0x14000000 &&
+           4*(cut+15+x86control.signedBits(done, 26)) == symbols[".Aheader"]
+}
+
 // Check the pair probe's request bound, spill layout and transfer to
 // the common allocator. Require the tagged two-block layout as well.
 fn pairBody(src: u8[], symbols: dict, scans: u64[]) -> bool {
@@ -60,7 +104,8 @@ fn index(src: u8[], symbols: dict, mut scans: u64[]) {
     if x86row.word(src, block+8) == 0x9102018c && x86row.word(src, block+9) == 0xd1020129 &&
        x86row.word(src, block+10) == 0xf102013f && x86row.word(src, block+11) == 0x54fffea2 {
         scans[block] = (11 << 32) | 1
-        if pairBody(src, symbols, scans) {
+        if pairBody(src, symbols, scans) && exactBody(src, symbols, scans) &&
+           carveBody(src, symbols, scans) {
             scans[symbols[".Kvector_pair"] / 4] = (11 << 32) | 2
         }
     }
@@ -124,7 +169,7 @@ fn emit(symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
     return p
 }
 
-// Reserve both blocks directly from the contiguous tail. Every miss
+// Reserve both blocks from a hole or the tail. Every miss
 // falls through to .Kvector_pair with all guest state intact. The
 // constructor writes capacity and data before any possible collection.
 fn vectorPair(symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
@@ -134,19 +179,44 @@ fn vectorPair(symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, large+4, 0x8d525083e2f0) // edx = (bytes + 80) & -16
     p = x86.op(mut out, p, 0x488d0d)
     p = x86control.rel(mut out, p, bss + (symbols[".Abins"] & 0xffffffff))
-    p = x86.op(mut out, p, 0x4189d341c1eb04)     // r11d = extent / 16
+    p = x86.op(mut out, p, 0x488b8198080000)     // cached minimum extent
+    disabled = x86.op(mut out, p, 0x4885c074)
+    smaller = x86.op(mut out, disabled+1, 0x4839c272)
+    // A cached search ruled out a closer fit. Slide the head forward
+    // without changing its bin bit, next link or the contiguous tail.
+    p = x86.op(mut out, smaller+1, 0x4c8b99a0080000) // r11 = bin address
+    p = x86.op(mut out, p, 0x4d8b13498b02)       // r10 = head, rax = size
+    p = x86.op(mut out, p, 0x4829d0)             // remainder
+    p = x86.op(mut out, p, 0x483b81a8080000)     // compare with class floor
+    rebin = x86.op(mut out, p, 0x0f82)
+    p = x86.op(mut out, rebin+4, 0x49890412498b4208)
+    p = x86.op(mut out, p, 0x4989441208)
+    p = x86.op(mut out, p, 0x498d0412498903)     // bin head = r10 + extent
+    carved = x86.op(mut out, p, 0xeb)
+    out[disabled] = carved-disabled
+    out[smaller] = carved-smaller
+    p = x86.op(mut out, carved+1, 0x4189d341c1eb04)     // r11d = extent / 16
     p = x86.op(mut out, p, 0xb8140100004429d8)   // eax = 276 - r11d
-    p = x86.op(mut out, p, 0x488b04c1)           // exact bin
-    p = x86.op(mut out, p, 0x480b8198080000)     // or cached split
-    holes = x86.op(mut out, p, 0x0f85)
-    p = x86.op(mut out, holes+4, 0x4c8d15)
+    p = x86.op(mut out, p, 0x4c8b14c14d85d2)     // r10 = exact bin head
+    tail = x86.op(mut out, p, 0x74)
+    p = x86.op(mut out, tail+1, 0x4d8b5a084c891cc1) // head = head.next
+    linked = x86.op(mut out, p, 0x4d85db75)
+    // Memory BTR indexes the full five-word bitmap with the bin number.
+    p = x86.op(mut out, linked+1, 0x480fb381c0080000)
+    popped = x86.op(mut out, p, 0xeb)
+    out[tail] = popped-tail
+    p = x86.op(mut out, popped+1, 0x4c8d15)
     p = x86control.rel(mut out, p, bss + (symbols[".Kused"] & 0xffffffff))
     p = x86.op(mut out, p, 0x4d8b1a498d0413)     // r11 = used, rax = new end
     p = x86.op(mut out, p, 0x483b8100090000)     // cmp rax,[rcx+2304]
     full = x86.op(mut out, p, 0x0f87)
     p = x86.op(mut out, full+4, 0x4989024c8d15)  // commit used / lea r10,[arena]
     p = x86control.rel(mut out, p, bss + (symbols[".Karena"] & 0xffffffff))
-    p = x86.op(mut out, p, 0x4d01da31c0)         // r10 = header, eax = 0
+    p = x86.op(mut out, p, 0x4d01da)             // r10 = header
+    out[carved] = p-carved-1
+    out[linked] = p-linked-1
+    out[popped] = p-popped-1
+    p = x86.op(mut out, p, 0x31c0)
     p = x86.op(mut out, p, 0x49c70231000000)     // extent 48 | allocated
     p = x86.op(mut out, p, 0x49c7420803000000)   // length 3
     p = x86.op(mut out, p, 0x4989421049894228)   // count and padding
@@ -180,7 +250,7 @@ fn vectorPair(symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
     out[fresh] = p-fresh-1
     p = x86.op(mut out, p, 0x41ffa7f0000000)     // return via x30
     x86control.rel(mut out, large, p)
-    x86control.rel(mut out, holes, p)
+    x86control.rel(mut out, rebin, p)
     x86control.rel(mut out, full, p)
     return p
 }
