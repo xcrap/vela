@@ -67,5 +67,13 @@ fi
 grep -q '"diagnostics":' "$work/error"
 grep -q '"code":"unknown_name"' "$work/error"
 # Check even invocations whose failure a caller might have ignored.
+# An edit to one function must not invalidate an unchanged caller.
+sample="$work/one edit.vel"
+printf 'fn n() -> u64 { return 1 }\nfn main() { print(n()) }\n' >"$sample"
+./vela check "$sample" --json >"$work/first"
+printf 'fn n() -> u64 { return 12000 }\nfn main() { print(n()) }\n' >"$sample"
+VELA_INCREMENTAL=trace ./vela check "$sample" --json >"$work/next" 2>"$work/trace"
+grep -Eq '^bodies checked 1 reused [1-9][0-9]*$' "$work/trace"
+cmp "$work/first" "$work/next"
 test ! -e "$VELA_INVOCATIONS"
 echo "Compiler bootstrap, cached builds, diagnostics and WebAssembly passed without Python"

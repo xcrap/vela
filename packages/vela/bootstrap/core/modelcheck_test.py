@@ -149,6 +149,77 @@ fn main() {
 """)
         self.assertEqual(output, ["false", "true", "0", "0", "true", "false", "3", "2"])
 
+    def test_replay_tampering_and_labels(self):
+        output = self.run_model("""
+fn advance(s: u64, a: u64) -> u64 {
+    if a >= 2 { fail("bad action reached the model") }
+    return s + a + 1
+}
+fn holds(s: u64) -> bool { return s < 3 }
+fn actionName(a: u64) -> string {
+    if a == 0 { return "歩く" }
+    return "跳ぶ"
+}
+fn main() {
+    states = vector()
+    actions = vector()
+    report = modelcheck.check(0, 2, 8, advance, holds, mut states, mut actions)
+    print(report.status == modelcheck.Status.Violated)
+    print(modelcheck.replay(0, 2, advance, holds, states, actions))
+    print(modelcheck.formatTrace(states, actions)?)
+    prefix = "étape "
+    print(modelcheck.formatLabeledTrace(states, actions,
+        fn[prefix](s) { return prefix + text(s) }, actionName)?)
+    print(modelcheck.replay(7, 2, advance, holds, states, actions))
+    actions[0] = ~0
+    print(modelcheck.replay(0, 2, advance, holds, states, actions))
+    actions[0] = 1
+    print(modelcheck.replay(0, 2, advance, holds, states, actions))
+    actions[0] = 0
+    states[1] = 2
+    print(modelcheck.replay(0, 2, advance, holds, states, actions))
+    states[1] = 1
+    states[2] = 4
+    print(modelcheck.replay(0, 2, advance, holds, states, actions))
+    states[2] = 3
+    print(modelcheck.replay(0, 2, advance, fn[](s) { return s < 4 }, states, actions))
+    print(modelcheck.replay(0, 2, advance, fn[](s) { return s < 1 }, states, actions))
+    print(modelcheck.replay(0, 2, advance, holds, states, actions))
+}
+""")
+        self.assertEqual(output, ["true", "true", "0 --[0]--> 1 --[1]--> 3",
+                                  "étape 0 --[歩く]--> étape 1 --[跳ぶ]--> étape 3"]
+                         + ["false"] * 7 + ["true"])
+
+    def test_trace_shape_and_single_state(self):
+        output = self.run_model("""
+fn forbidden(s: u64, a: u64) -> u64 {
+    fail("invalid trace called the model")
+    return s
+}
+fn rejects(s: u64) -> bool { return false }
+fn main() {
+    states = vector()
+    actions = vector()
+    empty = modelcheck.formatTrace(states, actions)
+    print(empty.ok)
+    print(modelcheck.replay(~0, 0, forbidden, rejects, states, actions))
+    push(mut states, ~0)
+    print(modelcheck.replay(~0, 0, forbidden, rejects, states, actions))
+    print(modelcheck.formatTrace(states, actions)?)
+    push(mut states, 0)
+    extra = modelcheck.formatTrace(states, actions)
+    print(extra.ok)
+    print(modelcheck.replay(~0, 0, forbidden, rejects, states, actions))
+    push(mut actions, 0)
+    push(mut actions, 1)
+    short = modelcheck.formatTrace(states, actions)
+    print(short.ok)
+    print(modelcheck.replay(~0, 0, forbidden, rejects, states, actions))
+}
+""")
+        self.assertEqual(output, ["false", "false", "true", str(2**64 - 1)] + ["false"] * 4)
+
     def test_initial_state(self):
         output = self.run_model("""
 fn main() {

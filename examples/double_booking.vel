@@ -1,0 +1,42 @@
+// Two people each see a free seat and try to book it.
+// Bits 0 and 1 mean "saw free". Bits 2 and 3 record bookings.
+import modelcheck
+
+fn reserve(state: u64, action: u64) -> u64 {
+    if action < 2 {
+        if (state & 12) == 0 { return state | (1 << action) }
+    } else if (state & (1 << (action - 2))) != 0 {
+        return state | (1 << action)
+    }
+    return state
+}
+
+fn reserveOnce(state: u64, action: u64) -> u64 {
+    // Check and book in a single transition.
+    if action >= 2 && (state & 12) != 0 { return state }
+    return reserve(state, action)
+}
+
+fn oneSeat(state: u64) -> bool { return (state & 12) != 12 }
+
+fn describe(state: u64) -> string { return text(state) }
+
+fn label(action: u64) -> string {
+    if action == 0 { return "A checks" }
+    if action == 1 { return "B checks" }
+    if action == 2 { return "A books" }
+    return "B books"
+}
+
+fn main() {
+    states = vector()
+    actions = vector()
+    bug = modelcheck.check(0, 4, 16, reserve, oneSeat, mut states, mut actions)
+    if bug.status != modelcheck.Status.Violated { fail("expected double booking") }
+    if !modelcheck.replay(0, 4, reserve, oneSeat, states, actions) { fail("invalid path") }
+    print(modelcheck.formatLabeledTrace(states, actions, describe, label)?)
+
+    fixed = modelcheck.check(0, 4, 16, reserveOnce, oneSeat, mut states, mut actions)
+    if fixed.status != modelcheck.Status.Safe { fail("safety unconfirmed") }
+    print("One booking at most across " + text(fixed.visited) + " reachable states.")
+}

@@ -1,38 +1,56 @@
-// Public: all race
+// Public: all race allValues raceValue
 // A task's key is its zero-based position in inputs. Both callbacks
 // run in the parent and can borrow the caller's scoped captures.
 import net
 
+enum Mode { All, Race, AllValues, RaceValue }
+
 // Keep the reactor private. Only this named handler is registered.
 // The caller receives the reply synchronously after net.step returns.
 fn received(mut q: Reactor, key: u64, reply: Result<u64>) {}
+fn ignore(key: u64, reply: Result<u64>) {}
 
 // Keep the reactor in its own scope. Returning here drains resources,
 // including queued tasks and live workers, before any cleanup callback.
-fn collect(inputs: stringVector, deadline: u64, first: bool, mut delivered: byteVector,
+fn collect(inputs: stringVector, deadline: u64, mode: Mode, mut delivered: byteVector, mut values: vector,
            run: fn(string) -> Result<u64>, complete: scoped fn(u64, Result<u64>)) -> Result<u64> {
+    first = mode == Mode.Race || mode == Mode.RaceValue
+    if first && inputs.len == 0 { return failure("empty race") }
     q = net.reactor()
     for key in 0..inputs.len {
         // The deadline belongs to the group. An expired job must never
         // win a race by delivering a timeout as its reply.
         net.submitWord(mut q, key, inputs[key], ~0, run, received)?
         push(mut delivered, 0)
+        if mode == Mode.AllValues { push(mut values, 0) }
     }
     for i in 0..inputs.len {
         if net.now() >= deadline { return failure("timeout") }
         key = net.step(mut q, deadline)?
+        // A ready descriptor can win the poll at the deadline.
+        if net.now() >= deadline { return failure("timeout") }
         reply = net.lastWord(q)
+        if first {
+            // The winner's callback must never overlap a losing worker.
+            for other in 0..inputs.len {
+                if other != key { net.abort(mut q, other)? }
+            }
+        }
         delivered[key] = 1
-        complete(key, reply)
+        if mode == Mode.RaceValue { return reply }
+        if mode == Mode.AllValues {
+            if !reply.ok { return failure(reply.error) }
+            values[key] = reply.value
+        } else { complete(key, reply) }
         if first { return success(key) }
     }
     return success(inputs.len)
 }
 
-fn execute(inputs: stringVector, deadline: u64, first: bool, run: fn(string) -> Result<u64>,
+fn execute(inputs: stringVector, deadline: u64, mode: Mode, mut values: vector, run: fn(string) -> Result<u64>,
            complete: scoped fn(u64, Result<u64>), cleanup: scoped fn(u64, bool)) -> Result<u64> {
     delivered = byteVector()
-    outcome = collect(inputs, deadline, first, mut delivered, run, complete)
+    outcome = collect(inputs, deadline, mode, mut delivered, mut values, run, complete)
     // Every accepted task has exactly one entry. Errors from workers
     // count as delivered replies, while aborted tasks have no reply.
     for key in 0..delivered.len { cleanup(key, delivered[key] == 0) }
@@ -42,12 +60,30 @@ fn execute(inputs: stringVector, deadline: u64, first: bool, run: fn(string) -> 
 // Deliver every reply, including failures, then return the task count.
 fn all(inputs: stringVector, deadline: u64, run: fn(string) -> Result<u64>,
        complete: scoped fn(u64, Result<u64>), cleanup: scoped fn(u64, bool)) -> Result<u64> {
-    return execute(inputs, deadline, false, run, complete, cleanup)
+    unused = vector()
+    return execute(inputs, deadline, Mode.All, mut unused, run, complete, cleanup)
 }
 
-// Deliver the first reply, cancel the rest, then return the winner's key.
+// Cancel the other tasks before delivering the first reply and returning its key.
 fn race(inputs: stringVector, deadline: u64, run: fn(string) -> Result<u64>,
         complete: scoped fn(u64, Result<u64>), cleanup: scoped fn(u64, bool)) -> Result<u64> {
-    if inputs.len == 0 { return failure("empty race") }
-    return execute(inputs, deadline, true, run, complete, cleanup)
+    unused = vector()
+    return execute(inputs, deadline, Mode.Race, mut unused, run, complete, cleanup)
+}
+
+// Append values in input order only when every task succeeds. An error
+// cancels unfinished work and leaves the caller's vector unchanged.
+fn allValues(inputs: stringVector, deadline: u64, run: fn(string) -> Result<u64>,
+             mut out: vector, cleanup: scoped fn(u64, bool)) -> Result<u64> {
+    values = vector()
+    count = execute(inputs, deadline, Mode.AllValues, mut values, run, ignore, cleanup)?
+    for key in 0..count { push(mut out, values[key]) }
+    return success(count)
+}
+
+// Return the first worker's reply, including a failure, after cancellation.
+fn raceValue(inputs: stringVector, deadline: u64, run: fn(string) -> Result<u64>,
+             cleanup: scoped fn(u64, bool)) -> Result<u64> {
+    unused = vector()
+    return execute(inputs, deadline, Mode.RaceValue, mut unused, run, ignore, cleanup)
 }

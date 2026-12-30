@@ -16,7 +16,7 @@ MAIN = (
     "tools/library/build.sh tools/library/exports.vel tools/library/darwin.sh tools/darwin/bench_entry.s "
     "tools/linux/selfhost.sh tools/linux/bootstrap-link.sh tools/fix.py tools/darwin/abi.s "
     "tools/linux/native.py tools/linux/bridge.py tools/linux/bridge.s tools/linux/adapters.s "
-    "examples/freestanding/main.vel "
+    "examples/freestanding/main.vel examples/double_booking.vel examples/async/race.vel "
     "tools/darwin/services.s tools/darwin/utf8.s tools/darwin/host.s "
     "tools/darwin/bootstrap.sh tools/darwin/main.vel tools/darwin/assembly.vel "
     "packages/vela/bootstrap/*.vel packages/vela/bootstrap/core/*.s packages/vela/bootstrap/core/*.sh "

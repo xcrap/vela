@@ -2977,9 +2977,15 @@ fn testDigest(s: string, mut p: u64[]) -> string {
         head = head + 1
         if p[slot] == 0 { continue }
         p[1] = p[slot]
+        dot = false
         while p[1] < p[slot + 1] {
             advance(s, mut p)
-            if !letter(s[p[0]]) { continue }
+            // The one-file bundle already replaced qualified calls and
+            // callbacks with flat identifiers. A single dot selects a
+            // field or case. A range's two dots can precede a real call.
+            field = dot
+            dot = s[p[0]] == '.' && p[1] == p[0] + 1
+            if field || !letter(s[p[0]]) { continue }
             target = member(s, p, 9600, word(s, p), false)
             if target != 0 && p[bodySlot(target) + 2] == 0 {
                 queue[tail] = target

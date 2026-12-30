@@ -75,6 +75,83 @@ class Incremental(unittest.TestCase):
                 self.leaf.write_text("fn value() -> bool { return false }\n")
                 self.invoke(*args, ok=False)
 
+    def test_check_diagnostics_match_cold(self):
+        # The closing braces in the comment and string are not boundaries.
+        # Both a closure and an unused function require full checks on edits.
+        source = """const base = 41
+struct Box { n: u64 }
+fn use(f: scoped fn(u64) -> u64) -> u64 { return f(1) }
+fn unused() -> u64 {
+    print("} São {") // }
+    return base
+}
+fn outer() -> u64 {
+    n = Box(base)
+    delta = n.n
+    return use(fn[delta](i) { return delta + i })
+}
+fn main() { print(outer()) }
+"""
+        args = ("check", self.test, "--json")
+        self.test.write_text(source)
+        first = self.invoke(*args)
+        for old, new in (("41", "40"), ("delta + i", "delta - i"),
+                         ("return base", "return 43")):
+            source = source.replace(old, new)
+            self.test.write_text(source)
+            changed = self.invoke(*args)
+            self.assertEqual(changed.stdout, first.stdout)
+            self.assertEqual(changed.stdout, self.invoke(*args, incremental="0").stdout)
+            if old == "41":
+                self.assertIn("reused 0", changed.stderr)
+            else:
+                self.assertRegex(changed.stderr, r"bodies checked 1 reused [1-9]")
+        for old, new in (("delta - i", "delta - x"), ("return 43", "return true"),
+                         ("n: u64", "n: bool"), ("40", "false"),
+                         ("delta - i", "delta +"), ("return 43", 'print("oops)')):
+            with self.subTest(edit=new):
+                self.test.write_text(source.replace(old, new))
+                cold = self.invoke(*args, ok=False, incremental="0")
+                cached = self.invoke(*args, ok=False)
+                self.assertFalse(json.loads(cold.stdout)["ok"])
+                self.assertEqual(cached.stdout, cold.stdout)
+
+    def test_renamed_reference(self):
+        source = """fn left() -> u64 { return 7 }
+fn next() -> u64 { return 8 }
+fn route() -> u64 { return left() }
+fn main() { print(route()) }
+"""
+        args = ("test", "--changed", self.test)
+        self.test.write_text(source)
+        self.assertIn("7\npassed", self.invoke(*args).stdout)
+        source = source.replace("return left", "return next")
+        self.test.write_text(source)
+        self.assertIn("8\npassed", self.invoke(*args).stdout)
+        self.test.write_text(source.replace("return 7", "return 6"))
+        self.assertIn("unchanged", self.invoke(*args).stdout)
+        self.test.write_text(source.replace("return 8", "return 5"))
+        self.assertIn("5\npassed", self.invoke(*args).stdout)
+
+    def test_unrelated_field_name(self):
+        # A field whose name is also an unrelated function is not a call.
+        source = """struct Box { amount: u64 }
+fn amount() -> u64 { return 9 }
+fn limit() -> u64 { return 1 }
+fn main() {
+    b = Box(5)
+    for i in 0..limit() { print(b.amount) }
+}
+"""
+        args = ("test", "--changed", self.test)
+        self.test.write_text(source)
+        self.assertIn("5\npassed", self.invoke(*args).stdout)
+        source = source.replace("return 9", "return 6")
+        self.test.write_text(source)
+        self.assertIn("unchanged", self.invoke(*args).stdout)
+        self.test.write_text(source.replace("return 1", "return 2"))
+        self.assertIn("5\n5\npassed", self.invoke(*args).stdout)
+
     def cache_path(self, command, json_mode):
         parts = (command, json_mode, self.work.resolve(), self.test.resolve())
         slot = hashlib.sha256(b"".join(os.fsencode(v) + b"\0" for v in parts)).hexdigest()

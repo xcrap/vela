@@ -1,0 +1,24 @@
+// Each worker has its own process. Cleanup runs in the parent after
+// every worker in the group has exited, including cancelled siblings.
+import net
+import taskgroup
+
+fn size(payload: string) -> Result<u64> {
+    return success(payload.len)
+}
+
+fn cleanup(key: u64, cancelled: bool) {
+    if cancelled { print("Cancelled task " + text(key)) }
+}
+
+fn main() {
+    islands = stringVector()
+    push(mut islands, "Pico")
+    push(mut islands, "Terceira")
+    sizes = vector()
+    taskgroup.allValues(islands, net.now() + 5000, size, mut sizes, cleanup)?
+    print("In order: " + text(sizes[0]) + ", " + text(sizes[1]))
+
+    winner = taskgroup.raceValue(islands, net.now() + 5000, size, cleanup)?
+    print("First result: " + text(winner))
+}

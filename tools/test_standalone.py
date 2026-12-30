@@ -64,6 +64,14 @@ class Distribution(unittest.TestCase):
                      "tools/library/darwin.sh", "tools/darwin/bench_entry.s"):
             self.assertTrue((root / path).is_file(), path)
         self.assertEqual(invoke("run", root / "examples/providers/check.vel"), "1250\n")
+        trace = invoke("run", root / "examples/double_booking.vel")
+        self.assertIn("0 --[A checks]--> 1 --[B checks]--> 3 --[A books]--> 7 --[B books]--> 15", trace)
+        self.assertIn("8 reachable states", trace)
+        race = invoke("run", root / "examples/async/race.vel").splitlines()
+        self.assertIn(race, [
+            ["In order: 4, 8", "Cancelled task 0", "First result: 8"],
+            ["In order: 4, 8", "Cancelled task 1", "First result: 4"],
+        ])
         self.assertIn("places.describe", invoke("map", root / "examples/islands/main.vel",
                                                 "--module", "places"))
         env["VELA_DRIVER"] = "reference"

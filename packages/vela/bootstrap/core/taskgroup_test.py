@@ -14,6 +14,8 @@ import taskgroup
 fn work(s: string) -> Result<u64> {
     if net.workerId() == 0 { fail("parent executed a worker") }
     if s == "reject" { return failure("rejected") }
+    if s == "max" { return success(~0) }
+    if s == "release" { writeFile(arg(2), "ready")? }
     if s == "slow" || s == "block" {
         if s == "slow" { writeFile(arg(2), text(net.workerId()))? }
         socket = net.socket()
@@ -30,20 +32,23 @@ fn work(s: string) -> Result<u64> {
     return success(s.len)
 }
 
+fn checkReaped() {
+    marker = readFile(arg(2))
+    if !marker.ok { fail("missing worker") }
+    status = files("/proc/" + marker.value)
+    if status.ok { fail("loser still alive or unreaped") }
+}
+
 fn done(key: u64, reply: Result<u64>) {
     if net.workerId() != 0 { fail("worker ran completion") }
+    if arg(1) == "race" { checkReaped() }
     if reply.ok { print(text(key) + "=" + text(reply.value)) }
     else { print(text(key) + "!" + reply.error) }
 }
 
 fn cleanup(key: u64, cancelled: bool) {
     if net.workerId() != 0 { fail("worker ran cleanup") }
-    if arg(1) == "race" {
-        marker = readFile(arg(2))
-        if !marker.ok { fail("missing worker") }
-        status = files("/proc/" + marker.value)
-        if status.ok { fail("loser still alive or unreaped") }
-    }
+    if arg(1) == "race" || arg(1) == "winner" { checkReaped() }
     if cancelled { print("cancel " + text(key)) }
     else { print("clean " + text(key)) }
 }
@@ -67,6 +72,36 @@ fn main() {
         push(mut inputs, "slow")
         push(mut inputs, "fast")
         print(taskgroup.race(inputs, end, work, done, cleanup)?)
+        return
+    }
+    if arg(1) == "values" || arg(1) == "failedValues" || arg(1) == "expiredValues" {
+        out = vector()
+        push(mut out, 77)
+        if arg(1) == "values" {
+            push(mut inputs, "fast")
+            push(mut inputs, "release")
+            push(mut inputs, "max")
+            push(mut inputs, "")
+        } else {
+            push(mut inputs, "block")
+            push(mut inputs, "reject")
+            if arg(1) == "expiredValues" { end = 0 }
+        }
+        size = taskgroup.allValues(inputs, end, work, mut out, cleanup)
+        if size.ok { print(size.value) } else { print(size.error) }
+        for value in out { print(value) }
+        return
+    }
+    if arg(1) == "winner" || arg(1) == "failedWinner" {
+        if arg(1) == "winner" {
+            push(mut inputs, "slow")
+            push(mut inputs, "fast")
+        } else {
+            push(mut inputs, "block")
+            push(mut inputs, "reject")
+        }
+        result = taskgroup.raceValue(inputs, end, work, cleanup)
+        if result.ok { print(result.value) } else { print(result.error) }
         return
     }
     if arg(1) == "scoped" {
@@ -140,6 +175,16 @@ class TaskGroups(unittest.TestCase):
 
     def test_scoped_parent_callbacks(self):
         self.assertEqual(self.invoke("scoped"), ["reply scoped0", "reply scoped done", "1"])
+
+    def test_ordered_values_append_only_after_success(self):
+        self.assertEqual(self.invoke("values"), [
+            "clean 0", "clean 1", "clean 2", "clean 3", "4", "77", "4", "7", str(2**64 - 1), "0"])
+        self.assertEqual(self.invoke("failedValues"), ["cancel 0", "clean 1", "rejected", "77"])
+        self.assertEqual(self.invoke("expiredValues"), ["cancel 0", "cancel 1", "timeout", "77"])
+
+    def test_race_value_propagates_first_worker_result(self):
+        self.assertEqual(self.invoke("winner"), ["cancel 0", "clean 1", "4"])
+        self.assertEqual(self.invoke("failedWinner"), ["cancel 0", "clean 1", "rejected"])
 
     def test_empty(self):
         self.assertEqual(self.invoke("empty"), ["0", "empty race"])

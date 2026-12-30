@@ -1,4 +1,4 @@
-// Public: Status, Cutoff, Limits, Report, check, bounded
+// Public: Status, Cutoff, Limits, Report, check, bounded, replay, formatTrace, formatLabeledTrace
 
 // Safe requires exhaustion of the reachable graph. Incomplete means that
 // one of the limits prevented exploration of a state or transition.
@@ -108,4 +108,49 @@ fn bounded(initial: u64, actionCount: u64, limits: Limits,
         }
     }
     return Report(Status.Safe, queue.len, transitions, Cutoff.None)
+}
+
+fn traceShape(states: vector, actions: vector) -> bool {
+    return states.len > 0 && actions.len == states.len - 1
+}
+
+// Verify a counterexample without exploring other paths. Every prefix
+// must satisfy the invariant and each action must reach the next state.
+// Replay verifies the failure. The breadth-first search proves minimality.
+fn replay(initial: u64, actionCount: u64,
+          step: scoped fn(u64, u64) -> u64, invariant: scoped fn(u64) -> bool,
+          states: vector, actions: vector) -> bool {
+    if !traceShape(states, actions) { return false }
+    if states[0] != initial { return false }
+    for i in 0..actions.len {
+        action = actions[i]
+        if action >= actionCount || !invariant(states[i]) { return false }
+        if step(states[i], action) != states[i + 1] { return false }
+    }
+    return !invariant(states[actions.len])
+}
+
+// Render a path with one label per state and per action. Check its shape
+// before invoking any callback. Use replay to check the model semantics.
+fn formatLabeledTrace(states: vector, actions: vector,
+                      stateLabel: scoped fn(u64) -> string,
+                      actionLabel: scoped fn(u64) -> string) -> Result {
+    if !traceShape(states, actions) {
+        return failure("a trace needs one more state than action")
+    }
+    parts = stringVector()
+    push(mut parts, stateLabel(states[0]))
+    for i in 0..actions.len {
+        push(mut parts, " --[")
+        push(mut parts, actionLabel(actions[i]))
+        push(mut parts, "]--> ")
+        push(mut parts, stateLabel(states[i + 1]))
+    }
+    return success(joinText(parts, ""))
+}
+
+// Use unsigned decimal labels for both states and actions.
+fn formatTrace(states: vector, actions: vector) -> Result {
+    return formatLabeledTrace(states, actions, fn[](s) { return text(s) },
+                              fn[](a) { return text(a) })
 }
