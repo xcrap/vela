@@ -1,0 +1,19 @@
+import scan
+
+fn main() {
+    input = readFile(arg(1))?
+    checksum = 0
+    count = 0
+    for repeat in 0..8 {
+        i = 0
+        while i < input.len {
+            number = scan.integer(input, i)
+            if number.end == i { fail("missing number") }
+            checksum = checksum + u64(number.value)
+            count = count + 1
+            i = number.end + 1
+        }
+    }
+    print(count)
+    print(checksum)
+}
