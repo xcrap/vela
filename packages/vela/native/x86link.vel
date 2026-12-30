@@ -11,6 +11,7 @@ import x86float
 import x86linux
 import x86scan
 import x86row
+import x86loop
 
 fn instruction(src: u8[], i: u64) -> u64 {
     p = i * 4
@@ -109,6 +110,14 @@ fn nativeSymbols(symbols: dict, offsets: u64[], data: u64, entry: u64, mut names
 fn rows(src: u8[], symbols: dict, offsets: u64[], mut scans: u64[], mut scratch: u8[]) {
     for k in 0..symbols.len {
         label = keyAt(symbols, k)
+        if contains(label, ".Lrepeat") || contains(label, ".Lfields") {
+            start = valueAt(symbols, k) / 4
+            end = x86loop.candidate(src, start, scans)
+            if end != 0 && x86loop.emit(src, start, end, offsets, mut scratch, 0) > 0 {
+                scans[start] = (8 << 32) | end
+            }
+            continue
+        }
         if !contains(label, ".Lrow") { continue }
         first = valueAt(symbols, k) / 4
         last = x86row.candidate(src, first, scans)
@@ -210,6 +219,7 @@ fn floatSpan(src: u8[], i: u64, scans: u64[]) -> u64 {
     first = instruction(src, i)
     if first != 0x9e670000 && first != 0x9e620000 && first != 0x9e630000 { return 0 }
     n = x86float.group(first, instruction(src, i+1), instruction(src, i+2), instruction(src, i+3))
+    if n != 0 { n = x86float.chain(src, i, scans, n) }
     for j in 1..n {
         if scans[i+j] != 0 { return 0 }
     }
@@ -251,9 +261,10 @@ fn constant(src: u8[], i: u64, n: u64, mut out: u8[], at: u64) -> u64 {
 }
 
 fn specialize(src: u8[], i: u64, tag: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
+    if tag >> 32 == 8 { return x86loop.emit(src, i, tag & 0xffffffff, offsets, mut out, at) }
     if tag >> 32 == 7 { return constant(src, i, tag & 0xffffffff, mut out, at) }
     if tag >> 32 == 6 {
-        return x86float.fused(instruction(src, i), instruction(src, i+1), instruction(src, i+2), mut out, at)
+        return x86float.emitChain(src, i, tag & 0xffffffff, mut out, at)
     }
     if tag >> 32 == 5 { return removeLast((tag & 1) != 0, offsets[i + 1], mut out, at) }
     if tag >> 32 == 4 { return append(tag, offsets[i + 1], mut out, at) }

@@ -9,6 +9,167 @@ import arena_test
 class RuntimeFast(unittest.TestCase):
     probe = arena_test.Arena.probe
 
+    def test_read_modify_write_short_keys(self):
+        # A distinct but equal temporary must hit without another probe.
+        # The arena stores the original immutable key, never the temporary.
+        # Use unaligned lengths, embedded zeroes and unequal padding.
+        runtime = arena_test.kernel(16384)
+        guarded = runtime.replace(".Kfind:\n", ".Kfind:\n    cbnz x25, vc_trap\n")
+        with patch.object(arena_test, "kernel", return_value=guarded):
+            for constructor in ("bl vc_dict", "mov x0, #8\n    bl vc_dict_capacity"):
+                self.probe(f"""
+    mov x25, #0
+    {constructor}
+    mov x19, x0
+    sub sp, sp, #64
+    add x20, sp, #9
+    add x21, sp, #41
+    mov x22, #0
+.each_length:
+    stur x22, [x20, #-8]
+    stur x22, [x21, #-8]
+    mov x9, #42
+    str x9, [x20]
+    str x9, [x21]
+    str x9, [x20, #8]
+    str x9, [x21, #8]
+    mov x0, x19
+    mov x1, x20
+    mov x2, #1
+    bl vc_set_local
+    mov x0, x19
+    mov x1, x20
+    bl vc_get
+    cmp x0, #1
+    b.ne vc_trap
+    mov x9, #99
+    strb w9, [x21, x22]
+    mov x25, #1
+    mov x0, x19
+    mov x1, x21
+    mov x2, #2
+    bl vc_set_local
+    mov x25, #0
+    mov x0, x19
+    mov x1, x20
+    bl vc_get
+    cmp x0, #2
+    b.ne vc_trap
+    add x22, x22, #1
+    cmp x22, #17
+    b.lo .each_length
+    add sp, sp, #64
+    ldr x0, [x19]
+    cmp x0, #17
+    b.ne vc_trap
+""", capacity=16384)
+
+    def test_reused_key_storage_and_reset(self):
+        # Same address, same length, differing bytes at every offset.
+        # A reset must discard the previous entry even for the same key.
+        self.probe("""
+    bl vc_dict
+    mov x19, x0
+    sub sp, sp, #32
+    add x20, sp, #8
+    mov x21, #1
+.next_length:
+    mov x0, x19
+    mov x1, #0
+    bl vc_reset_dict
+    stur x21, [x20, #-8]
+    stp xzr, xzr, [x20]
+    mov x0, x19
+    mov x1, x20
+    mov x2, #55
+    bl vc_set_local
+    mov x22, #0
+.each_byte:
+    mov x0, x19
+    mov x1, x20
+    bl vc_get
+    cmp x0, #55
+    b.ne vc_trap
+    mov x9, #1
+    strb w9, [x20, x22]
+    mov x0, x19
+    mov x1, x20
+    mov x2, #33
+    bl vc_set_local
+    strb wzr, [x20, x22]
+    add x22, x22, #1
+    cmp x22, x21
+    b.lo .each_byte
+    ldr x0, [x19]
+    sub x0, x0, #1
+    cmp x0, x21
+    b.ne vc_trap
+    mov x0, x19
+    mov x1, x20
+    bl vc_get
+    cmp x0, #55
+    b.ne vc_trap
+    add x21, x21, #1
+    cmp x21, #17
+    b.lo .next_length
+    mov x0, x19
+    mov x1, #0
+    bl vc_reset_dict
+    mov x0, x19
+    mov x1, x20
+    mov x2, #33
+    bl vc_set_local
+    ldr x0, [x19]
+    cmp x0, #1
+    b.ne vc_trap
+    add sp, sp, #32
+""", capacity=32768)
+
+    def test_ordinary_write_after_hash_collision(self):
+        # Both keys hash to 1103204420 under 32-bit FNV-1a. A second
+        # key differing only in the middle byte of 17 also needs a
+        # complete comparison, beyond the two-word fast path.
+        for a, b in (("abcda03fd209", "abcd5d18a202"),
+                     ("12345678xabcdefgh", "12345678yabcdefgh")):
+            self.probe(f"""
+    .section .rodata
+    .p2align 3
+    .quad {len(a)}
+.first_key:
+    .ascii "{a}"
+    .p2align 3
+    .quad {len(b)}
+.second_key:
+    .ascii "{b}"
+    .text
+    bl vc_dict
+    mov x19, x0
+    adrp x20, .first_key
+    add x20, x20, :lo12:.first_key
+    adrp x21, .second_key
+    add x21, x21, :lo12:.second_key
+    mov x1, x20
+    mov x2, #5
+    bl vc_set
+    mov x0, x19
+    mov x1, x20
+    bl vc_get
+    mov x0, x19
+    mov x1, x21
+    mov x2, #9
+    bl vc_set
+    mov x0, x19
+    mov x1, x20
+    bl vc_get
+    cmp x0, #5
+    b.ne vc_trap
+    mov x0, x19
+    mov x1, x21
+    bl vc_get
+    cmp x0, #9
+    b.ne vc_trap
+""")
+
     def test_small_allocations_skip_full_spill(self):
         # Warm the limit, then trap if any of the three calls enters
         # the full register save. The total stays below capacity / 8.

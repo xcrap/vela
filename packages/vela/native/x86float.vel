@@ -1,4 +1,5 @@
 import x86
+import x86integer
 
 // The compiler uses scalar doubles and the low eight SIMD bytes of a D
 // register. Use SSE2 and integer operations available on baseline x86-64.
@@ -122,32 +123,116 @@ fn group(first: u64, second: u64, third: u64, fourth: u64) -> u64 {
     return 0
 }
 
-fn fused(first: u64, second: u64, third: u64, mut out: u8[], at: u64) -> u64 {
+fn word(src: u8[], i: u64) -> u64 {
+    p = i * 4
+    return src[p] | (src[p+1] << 8) | (src[p+2] << 16) | (src[p+3] << 24)
+}
+
+fn transfer(w: u64) -> bool {
+    return (w & 0xffe0ffe0) == 0xaa0003e0 || (w & 0xff800000) == 0xd2800000
+}
+
+// Extend only through whole scalar groups separated by integer copies
+// or MOVZ. The linker retains independent entries at every interior word.
+// A truncating conversion terminates the chain since it may alter XMM0.
+fn chain(src: u8[], start: u64, scans: u64[], size: u64) -> u64 {
+    if size == 2 && word(src, start) == 0x9e670000 { return size }
+    end = start + size
+    i = end
+    while i < start + 48 && i + 4 < scans.len && i <= end + 8 {
+        w = word(src, i)
+        if transfer(w) {
+            i = i + 1
+            continue
+        }
+        if w != 0x9e670000 { break }
+        n = group(w, word(src, i+1), word(src, i+2), word(src, i+3))
+        if n == 0 { break }
+        end = i + n
+        if n == 2 { break }
+        i = end
+    }
+    return end - start
+}
+
+fn copyDouble(d: u64, mut out: u8[], at: u64) -> u64 {
+    host = x86.assigned(d)
+    if host == 0 {
+        p = x86.op(mut out, at, 0xf2410f1187) // movsd [r15+8*d],xmm0
+        return x86.put(mut out, p, 4, d * 8)
+    }
+    if host < 16 {
+        p = x86.op(mut out, at, 0x66)
+        return x86.registers(mut out, p, 0x0f7e, 0, host)
+    }
+    p = x86.op(mut out, at, 0xf3)
+    if host >= 24 { p = x86.op(mut out, p, 0x44) }
+    return x86.op(mut out, p, 0x0f7ec0 | ((host & 7) << 3))
+}
+
+// XMM0 holds all aliases of the most recent result. Write copies eagerly
+// except X0, whose next use can consume the result directly. Only the last
+// binary operation exposes D1. No operation here observes the saved D bank.
+fn emitChain(src: u8[], start: u64, size: u64, mut out: u8[], at: u64) -> u64 {
+    end = start + size
+    lastRight = 0
+    for j in start..end {
+        if word(src, j) == 0x9e670021 { lastRight = j }
+    }
     p = at
-    if first == 0x9e620000 || first == 0x9e630000 {
-        p = x86.op(mut out, p, 0x4889d8660fefc0) // mov rax,rbx / pxor xmm0,xmm0
-        p = fromInteger(mut out, p, first == 0x9e630000)
-    } else {
-        p = x86.op(mut out, p, 0x66480f6ec3) // movq xmm0,rbx
-        if second == 0x9e780000 || second == 0x9e790000 {
-            p = storeDouble(mut out, p, 0) // conversion may destroy XMM0
-            if second == 0x9e780000 { p = toSigned(mut out, p) }
-            else { p = toUnsigned(mut out, p) }
-            return writeWord(mut out, p, 0)
+    aliases = 0
+    i = start
+    while i < end {
+        first = word(src, i)
+        if transfer(first) {
+            d = first & 31
+            if d != 31 {
+                source = (first >> 16) & 31
+                if (first & 0xffe0ffe0) == 0xaa0003e0 && (aliases & (1 << source)) != 0 {
+                    aliases = aliases | (1 << d)
+                    if d != 0 { p = copyDouble(d, mut out, p) }
+                } else {
+                    aliases = aliases & ~(1 << d)
+                    p = x86integer.emit(first, mut out, p)
+                }
+            }
+            i = i + 1
+            continue
         }
-        if second == 0x1e61c000 {
-            p = x86.op(mut out, p, 0xf20f51c0) // sqrtsd xmm0,xmm0
+        second = word(src, i+1)
+        if first == 0x9e620000 || first == 0x9e630000 {
+            p = x86.op(mut out, p, 0x4889d8660fefc0) // mov rax,rbx / pxor xmm0,xmm0
+            p = fromInteger(mut out, p, first == 0x9e630000)
+            i = i + 2
         } else {
-            p = x86.op(mut out, p, 0x66480f6ece) // movq xmm1,rsi
-            p = x86.store(mut out, p, 6, 33) // D1 = X1
-            if third == 0x1e612800 { p = x86.op(mut out, p, 0xf20f58c1) }
-            if third == 0x1e613800 { p = x86.op(mut out, p, 0xf20f5cc1) }
-            if third == 0x1e610800 { p = x86.op(mut out, p, 0xf20f59c1) }
-            if third == 0x1e611800 { p = x86.op(mut out, p, 0xf20f5ec1) }
+            if second == 0x9e670021 && (aliases & 2) != 0 {
+                p = x86.op(mut out, p, 0x660f28c8) // movapd xmm1,xmm0
+            }
+            if (aliases & 1) == 0 { p = x86.op(mut out, p, 0x66480f6ec3) } // movq xmm0,rbx
+            if second == 0x9e780000 || second == 0x9e790000 {
+                p = storeDouble(mut out, p, 0)
+                if second == 0x9e780000 { p = toSigned(mut out, p) }
+                else { p = toUnsigned(mut out, p) }
+                return writeWord(mut out, p, 0)
+            }
+            if second == 0x1e61c000 {
+                p = x86.op(mut out, p, 0xf20f51c0)
+                i = i + 3
+            } else {
+                if (aliases & 2) == 0 { p = x86.op(mut out, p, 0x66480f6ece) } // movq xmm1,rsi
+                if i + 1 == lastRight { p = x86.store(mut out, p, 6, 33) }
+                third = word(src, i+2)
+                if third == 0x1e612800 { p = x86.op(mut out, p, 0xf20f58c1) }
+                if third == 0x1e613800 { p = x86.op(mut out, p, 0xf20f5cc1) }
+                if third == 0x1e610800 { p = x86.op(mut out, p, 0xf20f59c1) }
+                if third == 0x1e611800 { p = x86.op(mut out, p, 0xf20f5ec1) }
+                i = i + 4
+            }
         }
+        aliases = 1
     }
     p = storeDouble(mut out, p, 0)
-    return x86.op(mut out, p, 0x66480f7ec3) // movq rbx,xmm0
+    return copyDouble(0, mut out, p)
 }
 
 fn emit(word: u64, mut out: u8[], at: u64) -> u64 {

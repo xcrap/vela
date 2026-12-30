@@ -18,11 +18,18 @@
     .skip 2304
 .Alimit:
     .skip 8    // soft bump limit at .Abins + 2304
+.Adirty_end:
+    .skip 8    // highest pre-sweep end address at .Abins + 2312
 // At collection time, each aligned 128-byte chunk records the offset
 // of the block containing its first byte. At most four 32-byte blocks
 // follow it within that chunk. 224 MiB / 128 * 4 = 7 MiB.
 .Aindex:
     .skip 7340032
+// For each 64 KiB of arena, remember the lowest marked payload
+// whose header starts in that region. Zero means no survivor.
+// 224 MiB / 64 KiB * 4 = 14 KiB.
+.Afirst:
+    .skip 14336
 
 // Large byte buffers are pointer-free and may be sparsely touched, as
 // in HTTP/2 and HTTP/3 stream windows. Only the small descriptor table
@@ -118,6 +125,12 @@ vc_bytes:
     ldp x1, x2, [sp], #32
     ret
 .Afast_bulk:
+    // Only a sweep can rewind the tail. Beyond every previous sweep
+    // we still have the original zero-filled BSS, even after growth.
+    adrp x2, .Adirty_end
+    ldr x2, [x2, :lo12:.Adirty_end]
+    cmp x0, x2
+    b.hs .Afast_done
     stp x12, x30, [sp, #-16]!
     mov x12, x0
     mov x9, x1
@@ -355,8 +368,7 @@ vc_bytes:
     ldr x10, [sp]
     stp x9, x10, [x0]
     add x0, x0, #16
-    // Recycled storage includes the previous contents, alignment
-    // padding and possibly old interior headers. Clear all of it.
+    // Clear recycled contents, including padding and old headers.
     sub x9, x20, #16
     mov x12, x0
     bl .Azero_payload
@@ -393,8 +405,7 @@ vc_bytes:
     str x4, [x5, :lo12:.Kused]
     orr x7, x7, #1
     stur x7, [x1, #-16]
-    // Collection may have rewound into dirty storage. Clear the
-    // entire added extent, leaving the previous contents untouched.
+    // Clear only recycled bytes in the added extent.
     add x12, x9, x6
     sub x9, x4, x6
     stur x0, [x1, #-8]
@@ -407,6 +418,14 @@ vc_bytes:
     ret
 
 .Azero_payload:
+    // A large allocation or extension can straddle the old end.
+    // The dirty prefix, like the full extent, is a multiple of 16.
+    adrp x4, .Adirty_end
+    ldr x4, [x4, :lo12:.Adirty_end]
+    subs x4, x4, x12
+    b.ls .Azero_done
+    cmp x9, x4
+    csel x9, x9, x4, lo
     cmp x9, #128
     b.lo .Azero
 .Azero_bulk:
@@ -585,6 +604,8 @@ vc_bytes:
     add x13, x13, x14
     sub x13, x13, #16
 .Astack:
+    adrp x15, .Afirst
+    add x15, x15, :lo12:.Afirst
     mov x26, #0
     mov x0, sp
     adrp x1, .Kargs
@@ -640,7 +661,14 @@ vc_bytes:
     str w6, [x5]
     str w26, [x5, #4]
     sub x26, x5, x23
+    lsr x8, x26, #16
     add x26, x26, #16
+    ldr w7, [x15, x8, lsl #2]
+    cbz x7, .Afirst_mark
+    cmp x7, x26
+    b.ls .Ascan
+.Afirst_mark:
+    str w26, [x15, x8, lsl #2]
     b .Ascan
 .Ascanned:
     ret
@@ -713,11 +741,29 @@ vc_bytes:
     mov x12, x27
     mov x9, #2304
     bl .Azero_bulk
+    // Visit regions in address order, starting at their first live
+    // header. No earlier block in that region needs its mark cleared.
+    // Keep x4 across empty regions to coalesce the entire gap.
+    adrp x0, .Afirst
+    add x0, x0, :lo12:.Afirst
+    mov x1, x23
     mov x4, x23
-    mov x5, x23
+.Asweep_region:
+    cmp x1, x24
+    b.hs .Aswept
+    add x1, x1, #16, lsl #12
+    ldr w5, [x0], #4
+    cbz x5, .Asweep_region
+    stur wzr, [x0, #-4]
+    add x5, x23, x5
+    sub x5, x5, #16
+    // A block can span the region boundary. Only its starting
+    // region is responsible for it. Clamp the final partial region.
+    cmp x1, x24
+    csel x2, x1, x24, lo
 .Asweep_block:
-    cmp x5, x24
-    b.eq .Aswept
+    cmp x5, x2
+    b.hs .Asweep_region
     ldr w6, [x5]
     and x7, x6, #-16
     add x8, x5, x7
@@ -734,6 +780,12 @@ vc_bytes:
     mov x5, x8
     b .Asweep_block
 .Aswept:
+    // Record the old end before rewinding. A later shorter sweep
+    // must not forget dirty bytes from an earlier, longer one.
+    ldr x9, [x27, #2312]
+    cmp x24, x9
+    csel x9, x24, x9, hi
+    str x9, [x27, #2312]
     sub x4, x4, x23
     str x4, [x21]
     // Allow another 1/32 of the arena at the tail before trying all

@@ -398,6 +398,61 @@ fn overwrite(src: stringVector, start: u64, last: u64, cursor: u64, end: u64, mu
     return true
 }
 
+// Work only on the private body built by fieldLoop. Every source field is
+// already in x2..x4. Accept complete assignments so x0, x1 and the store's
+// owner reload are dead on both edges. A nested expression or unfamiliar
+// operand leaves the original body intact.
+fn fieldSource(s: string) -> bool {
+    return s == "mov x0, x2" || s == "mov x0, x3" || s == "mov x0, x4"
+}
+
+fn fieldUpdates(body: stringVector, mut dst: stringVector) -> bool {
+    lines = stringVector()
+    simplify(body, mut lines)
+    i = 0
+    while i < lines.len {
+        if !fieldSource(lines[i]) { return false }
+        left = part(lines[i], 8, 10)
+        i = i + 1
+        first = dst.len
+        while i < lines.len {
+            s = lines[i]
+            if at(s, 3, " x0, x0, #") {
+                push(mut dst, part(s, 0, 8) + left + part(s, 10, s.len))
+                i = i + 1
+            } else if s == "str x0, [sp, #-16]!" && i + 4 < lines.len && fieldSource(lines[i + 1]) {
+                right = part(lines[i + 1], 8, 10)
+                i = i + 2
+                shift = lines[i]
+                if at(shift, 0, "lsr x0, x0, #") || at(shift, 0, "lsl x0, x0, #") ||
+                   at(shift, 0, "asr x0, x0, #") {
+                    right = right + ", " + part(shift, 0, 3) + part(shift, 11, shift.len)
+                    i = i + 1
+                }
+                if i + 2 >= lines.len || lines[i] != "mov x1, x0" ||
+                   lines[i + 1] != "ldr x0, [sp], #16" { return false }
+                op = operation(lines, i + 2)
+                if (right.len > 2 && op > 1) || (op > 2 && !(op >= 7 && op <= 12)) { return false }
+                push(mut dst, part(lines[i + 2], 0, 8) + left + ", " + right)
+                i = i + 3
+            } else { break }
+            left = "x0"
+        }
+        if i + 1 >= lines.len || !at(lines[i], 0, "ldr x1, [x29, #") { return false }
+        store = lines[i + 1]
+        if store != "mov x2, x0" && store != "mov x3, x0" && store != "mov x4, x0" { return false }
+        target = part(store, 4, 6)
+        if dst.len == first {
+            if target != left { push(mut dst, "mov " + target + ", " + left) }
+        } else {
+            last = dst[dst.len - 1]
+            dst[dst.len - 1] = part(last, 0, 4) + target + part(last, 6, last.len)
+        }
+        i = i + 2
+    }
+    return true
+}
+
 // Cache up to three fields of one record for a complete counted loop.
 // Require direct accesses through the same invariant frame word. Only
 // non-trapping arithmetic and the emitter's temporary stack are allowed
@@ -457,7 +512,12 @@ fn fieldLoop(src: stringVector, start: u64, cursor: u64, end: u64, mut dst: stri
         push(mut dst, "ldr x" + text(j + 2) + ", [x0, #" + text(offsets[j]) + "]")
     }
     push(mut dst, label + ":")
-    for j in 0..body.len { push(mut dst, body[j]) }
+    direct = stringVector()
+    if fieldUpdates(body, mut direct) {
+        for j in 0..direct.len { push(mut dst, direct[j]) }
+    } else {
+        for j in 0..body.len { push(mut dst, body[j]) }
+    }
     push(mut dst, "sub x5, x5, #1")
     push(mut dst, "cbnz x5, " + label)
     push(mut dst, src[start + 1])
@@ -551,6 +611,7 @@ fn allocate(lines: stringVector, mut locations: u64[], mut slots: u64[], mut pla
     uses = array(160)
     high = 0
     leaf = true
+    counted = false
     for i in 4..lines.len {
         s = lines[i]
         index = slot(s)
@@ -562,6 +623,9 @@ fn allocate(lines: stringVector, mut locations: u64[], mut slots: u64[], mut pla
         } else if contains(s, "x29") && s != "ldp x29, x30, [sp], #16" && s != "mov sp, x29" {
             return false
         } else if at(s, 0, "bl") { leaf = false }
+        else if i >= 9 && at(s, 0, "b.hs .Lcore") && lines[i - 1] == "cmp x0, x1" &&
+                slots[i - 2] < 160 && lines[i - 3] == "mov x1, x0" &&
+                slots[i - 4] < 160 && at(lines[i - 5], 0, ".Lcore") { counted = true }
     }
 
     // Only the first six incoming argument registers can be live here
@@ -569,6 +633,7 @@ fn allocate(lines: stringVector, mut locations: u64[], mut slots: u64[], mut pla
     free = 0
     if leaf { free = 6 }
     saved = 0
+    temporary = 0
     for k in 0..free + 10 {
         best = 0
         count = 0
@@ -579,8 +644,12 @@ fn allocate(lines: stringVector, mut locations: u64[], mut slots: u64[], mut pla
             }
         }
         if count == 0 { break }
-        if k < free { locations[best] = 6 + k }
-        else {
+        // The busiest loop words benefit from x19..x21 integer homes
+        // on both targets. Keep short-lived leaf locals caller-saved.
+        if temporary < free && !(counted && saved < 3 && count >= 3) {
+            locations[best] = 6 + temporary
+            temporary = temporary + 1
+        } else {
             if count < 2 { break }
             locations[best] = 19 + saved
             saved = saved + 1
@@ -1024,6 +1093,24 @@ fn backEdge(mut dst: stringVector, lines: stringVector, pos: u64) -> bool {
     return true
 }
 
+// base + index * constant can read both promoted operands directly.
+// Run after immediate selection so shifts and small factors keep their
+// existing forms. The private emitter only takes x0 out of an expression.
+fn scaledAdd(lines: stringVector, i: u64, mut dst: stringVector) -> u64 {
+    if i + 7 >= lines.len || lines[i + 1] != "str x0, [sp, #-16]!" { return 0 }
+    base = promotedSource(lines[i], "mov x0, x")
+    index = promotedSource(lines[i + 2], "mov x0, x")
+    if base == ~0 || index == ~0 { return 0 }
+    factor = readLiteral(lines, i + 3, '1')
+    end = factor.next
+    if end == 0 || end + 3 >= lines.len || lines[end] != "mul x0, x0, x1" ||
+       lines[end + 1] != "mov x1, x0" || lines[end + 2] != "ldr x0, [sp], #16" ||
+       lines[end + 3] != "add x0, x0, x1" { return 0 }
+    constant(mut dst, "x0", factor.value)
+    push(mut dst, "madd x0, x" + text(index) + ", x0, x" + text(base))
+    return end + 4
+}
+
 fn emit(lines: stringVector) {
     dst = stringVector()
     end = 0
@@ -1033,6 +1120,10 @@ fn emit(lines: stringVector) {
         if i < skip { continue }
         s = lines[i]
         if at(s, 0, "b .Lcore") && i + 1 < lines.len && backEdge(mut dst, lines, i) { continue }
+        if at(s, 0, "mov x0, x") {
+            skip = scaledAdd(lines, i, mut dst)
+            if skip != 0 { continue }
+        }
         if s == "bl vc_nonzero1" && nonzeroDivisor(dst) { continue }
         if s == "bl vc_nonzero1" && i + 1 < lines.len &&
            divideLiteral(mut dst, lines[i + 1], i + 2 < lines.len && lines[i + 2] == "mov x0, x2") {

@@ -13,6 +13,7 @@ if [ "$(uname -m)" = x86_64 ] && [ "${VELA_REFERENCE_ARM64:-0}" != 1 ]; then
     python3 -B packages/vela/native/x86integer_test.py InPlace
     python3 -B packages/vela/native/x86comparison_test.py
     python3 -B packages/vela/native/x86row_test.py
+    python3 -B packages/vela/native/x86loop_test.py
     python3 -B packages/vela/tests/scanning.py Scanning.test_integer_prefixes Scanning.test_equal_borrows_and_compares_complete_buffers
     python3 -B packages/vela/tests/byte_ops.py ByteOps.test_search_candidates ByteOps.test_unsigned
     if command -v as >/dev/null 2>&1 && command -v ld >/dev/null 2>&1; then
@@ -23,7 +24,7 @@ else
     sh "$core/build.sh" snapshot
 fi
 python3 -B "$core/test.py"
-for suite in modules project constant freestanding decimal lowering records pair_return builder local_text prefix_text append_text sum divide overwrite vector_growth word_sort line_lengths scan_fast fast_paths runtime_fast values arena files linux services bundle injection symbols diagnostic iteration inspection incremental native_calls optimize loop protocol selfhost; do
+for suite in modules project constant freestanding decimal lowering records pair_return builder local_text prefix_text append_text sum divide overwrite vector_growth word_sort line_lengths scan_fast fast_paths runtime_fast values arena files linux services bundle injection symbols diagnostic iteration inspection incremental native_calls optimize loop register_loop protocol selfhost; do
     python3 -B "$core/${suite}_test.py"
 done
 python3 -B packages/vela/tests/derive.py

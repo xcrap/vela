@@ -30,6 +30,8 @@ fn main() {
             # Event traversal dispatches scalars directly. The full recursive
             # validator must not be reachable from an events-only program.
             self.assertEqual(asm.count("_json_portableScan:"), 0)
+            # One traversal handles all members without per-value descent.
+            self.assertEqual(asm.count("_json_portableEvent:"), 0)
         texts = ["", '"\\\n\t\r\b\f/', "a\x01", "¢", "π", "€", "🌊", "a🌊é\tb"]
         for ascii_only in (True, False):
             raw = b"{"
@@ -46,6 +48,36 @@ fn main() {
             self.assertEqual(list(map(int, self.run_cmd(exe, doc).stdout.split())), expected)
         for bad in (r'"\u0000"', r'"\uD800"', r'"\uDC00"', r'"\uD800\u0000"', r'{"a\u010":0}'):
             self.assertEqual(self.run_cmd(exe, bad).stdout, "0\n")
+
+    def test_event_stack_and_rollback(self):
+        exe = self.build("""
+import json
+fn main() {
+    doc = arg(1)
+    words = doc.len + 1
+    if arg(2) == "odd" { words = 7 }
+    tape = array(words)
+    count = json.events(doc, mut tape)
+    print(count)
+    for word in tape { print(word) }
+}
+""")
+        # Each object contributes a header and key. Each array contributes
+        # only a header. An empty child still consumes its own depth.
+        prefix = '[{"k":' * 64
+        suffix = '}]' * 64
+        doc = prefix + '1' + suffix
+        valid = list(map(int, self.run_cmd(exe, doc).stdout.split()))
+        self.assertEqual(valid[0], 193)
+        self.assertEqual(valid[1:387:2], [256 + ord(t) for t in '[{k' * 64 + '0'])
+        for bad in (prefix + '[]' + suffix, doc + ',', doc[:-1], '[1,]', '{"k":}', '[{} {}]',
+                    '[["a"],{"k":[]},]', '[10E-]', '[80e]', '[09]', '[-00]', '[77.x]'):
+            self.assertEqual(set(self.run_cmd(exe, bad).stdout.split()), {'0'}, bad)
+        for short in ('[{"a":1},{}]', '{ "x" : [null] }'):
+            self.assertEqual(self.run_cmd(exe, short, 'odd').stdout.split(), ['0'] * 8)
+        for number in ('0', '-0.25', '17', '-125E-8', '42e+19', '1' * 256):
+            result = list(map(int, self.run_cmd(exe, number).stdout.split()))
+            self.assertEqual(result[:3], [1, (len(number) << 8) | ord('0'), 0])
 
     def test_event_and_projection_separators(self):
         exe = self.build("""

@@ -438,6 +438,105 @@ vc_main:
         for op in ("vc_key_at", "vc_value_at"):
             self.probe(f"mov x0, #1\nbl vc_word_map\nmov x1, #0\nbl {op}", status=70)
 
+    def test_fresh_tail_skips_bulk_clear(self):
+        # The first allocation, a warm fast probe and in-place growth
+        # all draw from untouched BSS. None should copy zeros over it.
+        runtime = kernel(131072)
+        self.assertIn(".Azero_bulk:\n", runtime)
+        watched = runtime.replace(".Azero_bulk:\n", ".Azero_bulk:\n    b vc_trap\n")
+        with patch(__name__ + ".kernel", return_value=watched):
+            self.probe("""
+    mov x0, #4096
+    bl vc_bytes
+    mov x0, #8
+    bl vc_bytes
+    mov x0, #256
+    bl vc_bytes
+    mov x1, x0
+    mov x0, #512
+    mov x2, x0
+    bl .Kvector_extend
+    cbz x1, vc_trap
+    ldr x2, [x1, #504]
+    cbnz x2, vc_trap
+""")
+
+    def test_deep_rewind_after_shallow_collection(self):
+        # Fill the arena, collect it, then collect a much shorter prefix.
+        # The *first* collection still determines how far the dirty tail
+        # reaches, even when extending from a low address on the next pass.
+        self.probe(f"""
+    mov x0, #65504
+    bl vc_bytes
+    mov x1, #99
+    mov x2, #64000
+    str x1, [x0, x2]
+    {clear()}
+    bl vc_bytes
+    {clear()}
+    mov x0, #4064
+    bl vc_bytes
+    mov x1, x0
+    mov x0, #65504
+    mov x2, x0
+    bl .Kvector_extend
+    cbz x1, vc_trap
+    mov x2, #64000
+    ldr x3, [x1, x2]
+    cbnz x3, vc_trap
+""", capacity=65536)
+
+    def test_skip_dead_sweep_regions(self):
+        # Four 64 KiB regions. Retain two objects at the beginning
+        # and end of the last region, discovered in reverse order.
+        # Drop both roots and reclaim all four regions on the next sweep.
+        runtime = kernel(4 * 65536)
+        read = runtime.index("    ldr w6, [x5]", runtime.index(".Asweep_block:"))
+        watched = runtime[:read] + """
+    sub x9, x5, x23
+    lsr x9, x9, #16
+    cmp x9, #2
+    b.eq vc_trap
+""" + runtime[read:]
+        with patch(__name__ + ".kernel", return_value=watched):
+            self.probe(f"""
+    adrp x9, .Alimit
+    mov x10, #262144
+    str x10, [x9, :lo12:.Alimit]
+    mov x0, #65504
+    bl vc_bytes
+    mov x0, #65504
+    bl vc_bytes
+    mov x0, #65504
+    bl vc_bytes
+    mov x0, #8
+    bl vc_bytes
+    mov x20, x0
+    mov x1, #123
+    str x1, [x20]
+    mov x0, #65440
+    bl vc_bytes
+    mov x0, #8
+    bl vc_bytes
+    mov x19, x0
+    mov x1, #456
+    str x1, [x19]
+    {clear(19, 20)}
+    mov x0, #196608
+    sub x0, x0, #32
+    bl vc_bytes
+    ldr x1, [x20]
+    cmp x1, #123
+    b.ne vc_trap
+    ldr x1, [x19]
+    cmp x1, #456
+    b.ne vc_trap
+    {clear()}
+    mov x0, #262144
+    sub x0, x0, #32
+    bl vc_bytes
+""")
+
     def test_bulk_zero_recycled_tail(self):
         # Every 16-byte remainder after a 128-byte span, including the
         # extra zeroed storage following a whole number of payload words.

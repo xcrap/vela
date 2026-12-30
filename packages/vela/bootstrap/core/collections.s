@@ -78,9 +78,12 @@ vc_push:
     b .Kappend
 
 // An ordered string dictionary is a vector of entry pointers plus a
-// bucket array of the same capacity. Entries are key, value, hash,
-// next and index. Header lengths 4 (dict) and 5 (wordMap) select the
-// representation without reserving any key or value as a sentinel.
+// bucket array with one extra word for the last successful read.
+// The hint holds an entry from this table, never the temporary key.
+// Rehash and reset replace the table and discard the hint together.
+// Entries are key, value, hash, next and index. Header lengths 4 (dict)
+// and 5 (wordMap) select the representation without reserving any
+// key or value as a sentinel.
 vc_dict:
     mov x0, #4
     b vc_array
@@ -108,10 +111,13 @@ vc_value_at:
 vc_get:
     ldur x12, [x0, #-8]
     tbnz x12, #0, .Kword_get
-    stp x29, x30, [sp, #-16]!
+    stp x0, x30, [sp, #-16]!
     bl .Kfind
-    ldp x29, x30, [sp], #16
+    ldp x9, x30, [sp], #16
     cbz x0, .Kmissing
+    ldr x10, [x9, #8]
+    ldr x11, [x9, #24]
+    str x0, [x11, x10, lsl #3]
     ldr x0, [x0, #8]
 .Kmissing:
     ret
@@ -189,11 +195,69 @@ vc_set:
     ldur x12, [x0, #-8]
     tbnz x12, #0, .Kword_set
     mov x12, #0
-    b .Kset_string
+    b .Kupdate_string
 // A caller-owned temporary is valid through this call. Only a new
 // entry retains the key, so copy its bytes on the insertion path.
 vc_set_local:
     mov x12, #1
+// A read followed by a write often uses the same key. Check identity
+// against the owned key, or compare all bytes for short temporaries.
+// The two loads can overlap but neither extends beyond the string.
+.Kupdate_string:
+    ldr x9, [x0, #24]
+    cbz x9, .Kset_string
+    ldr x10, [x0, #8]
+    ldr x9, [x9, x10, lsl #3]
+    cbz x9, .Kset_string
+    ldr x10, [x9]
+    cmp x10, x1
+    b.eq .Kupdate_hit
+    ldur x11, [x1, #-8]
+    ldur x13, [x10, #-8]
+    cmp x11, x13
+    b.ne .Kset_string
+    cmp x11, #16
+    b.hi .Kset_string
+    cmp x11, #8
+    b.lo .Kshort_key
+    ldr x13, [x10]
+    ldr x14, [x1]
+    cmp x13, x14
+    b.ne .Kset_string
+    sub x11, x11, #8
+    ldr x13, [x10, x11]
+    ldr x14, [x1, x11]
+    cmp x13, x14
+    b.ne .Kset_string
+.Kupdate_hit:
+    str x2, [x9, #8]
+    mov x0, x9
+    ret
+.Kshort_key:
+    cbz x11, .Kupdate_hit
+    cmp x11, #4
+    b.lo .Ktiny_key
+    ldr w13, [x10]
+    ldr w14, [x1]
+    cmp w13, w14
+    b.ne .Kset_string
+    sub x11, x11, #4
+    ldr w13, [x10, x11]
+    ldr w14, [x1, x11]
+    cmp w13, w14
+    b.eq .Kupdate_hit
+    b .Kset_string
+.Ktiny_key:
+    sub x11, x11, #1
+    ldrb w13, [x10, x11]
+    ldrb w14, [x1, x11]
+    cmp w13, w14
+    b.ne .Kset_string
+    cbz x11, .Kupdate_hit
+    ldrh w13, [x10]
+    ldrh w14, [x1]
+    cmp w13, w14
+    b.eq .Kupdate_hit
 .Kset_string:
     stp x19, x20, [sp, #-48]!
     stp x21, x22, [sp, #16]
@@ -234,6 +298,7 @@ vc_set_local:
     b.eq .Klink_last
     // Capacity doubled. Rebuild only the bucket chains, keeping both
     // entry addresses and insertion order intact.
+    add x0, x0, #1
     bl vc_array
     str x0, [x19, #24]
     mov x9, #0
@@ -292,6 +357,7 @@ vc_dict_capacity:
     ldr x9, [sp, #16]
     str x0, [x9, #16]
     ldr x0, [x9, #8]
+    add x0, x0, #1
     bl vc_array
     ldr x9, [sp, #16]
     str x0, [x9, #24]

@@ -29,11 +29,20 @@ fn numberEnd(s: string, start: u64) -> u64 {
     i = start
     if i < s.len && s[i] == '-' { i = i + 1 }
     if i >= s.len { return 0 }
-    if s[i] == '0' {
-        i = i + 1
-    } else {
-        i = digits(s, i)
-        if i == 0 { return 0 }
+    first = s[i]
+    if first - '0' > 9 { return 0 }
+    i = i + 1
+    // Stop at the first delimiter without a second scan or another call
+    // for the integer part. A leading zero consumes exactly one digit.
+    if first != '0' {
+        while i < s.len {
+            c = s[i]
+            if c - '0' > 9 {
+                if c != '.' && (c | 32) != 'e' { return i }
+                break
+            }
+            i = i + 1
+        }
     }
     if i < s.len && s[i] == '.' {
         i = digits(s, i + 1)

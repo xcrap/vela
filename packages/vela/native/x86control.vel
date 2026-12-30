@@ -63,18 +63,30 @@ fn emit(word: u64, index: u64, offsets: u64[], data: u64, mut out: u8[], at: u64
         return rel(mut out, pos, dest)
     }
     if (word & 0x7c000000) == 0x34000000 {
-        if (word & 31) == 31 { pos = x86.op(mut out, pos, 0x31c0) }
-        else { pos = x86.load(mut out, pos, 0, word & 31) }
+        // CBZ and TBZ only read their operand. Test GPRs in place and
+        // use RAX for the zero register, XMM homes and bank slots.
+        guest = word & 31
+        reg = x86.assigned(guest)
+        if guest == 31 {
+            reg = 0
+            pos = x86.op(mut out, pos, 0x31c0)
+        } else if reg == 0 || reg >= 16 {
+            reg = 0
+            pos = x86.load(mut out, pos, reg, guest)
+        }
         bit = (word >> 24) & 1
         bits = 19
         if (word & 0x02000000) != 0 {
             bits = 14
-            pos = x86.op(mut out, pos, 0x480fbae0) // bt rax,imm8
+            pos = x86.registers(mut out, pos, 0x0fba, 4, reg) // bt reg,imm8
             pos = x86.put(mut out, pos, 1, ((word >> 26) & 32) | ((word >> 19) & 31))
             pos = x86.op(mut out, pos, 0x0f83 - bit)
         } else {
-            if word >> 31 != 0 { pos = x86.op(mut out, pos, 0x48) }
-            pos = x86.op(mut out, pos, 0x85c0)
+            if word >> 31 != 0 { pos = x86.registers(mut out, pos, 0x85, reg, reg) }
+            else {
+                if reg >= 8 { pos = x86.op(mut out, pos, 0x45) }
+                pos = x86.op(mut out, pos, 0x85c0 | ((reg & 7) * 9))
+            }
             pos = x86.op(mut out, pos, 0x0f84 + bit)
         }
         return rel(mut out, pos, target(index + signedBits(word >> 5, bits), offsets))

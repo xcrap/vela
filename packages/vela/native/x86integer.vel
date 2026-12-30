@@ -111,6 +111,19 @@ fn direct(w: u64, saveFlags: bool, mut out: u8[], at: u64) -> u64 {
     subtract = (w & 0x40000000) != 0
     flags = (w & 0x20000000) != 0
     compare = flags && subtract && d == 31
+    // A shifted ADD may reuse the right operand as its destination.
+    // Leave small left shifts to LEA, and never shift a live left input.
+    if (w & 0xff200000) == 0x8b000000 && d == ((w >> 16) & 31) &&
+       n != 31 && d != 31 && n != d {
+        dest = x86.assigned(d)
+        kind = (w >> 22) & 3
+        amount = (w >> 10) & 63
+        if dest != 0 && dest < 16 && kind != 3 && (kind != 0 || amount > 3) {
+            p = x86.registers(mut out, at, 0xc1, (shiftCode(kind) >> 3) & 7, dest)
+            p = x86.put(mut out, p, 1, amount)
+            return x86.registers(mut out, p, 0x01, left, dest)
+        }
+    }
     if !compare && (d != n || (flags && d == 31)) { return 0 }
     pos = at
     if (w & 0x1f800000) == 0x11000000 {
@@ -141,6 +154,66 @@ fn direct(w: u64, saveFlags: bool, mut out: u8[], at: u64) -> u64 {
         pos = x86.save(mut out, pos)
     }
     return pos
+}
+
+// LEA reads both inputs before writing its destination, even when it
+// aliases the scaled index. Only immediate ADD/SUB treat register 31
+// as SP. Keep zero-register forms and flag updates on their usual paths.
+fn address(w: u64, mut out: u8[], at: u64) -> u64 {
+    literal = (w & 0xbf800000) == 0x91000000
+    if !literal && (w & 0xffe0f000) != 0x8b000000 { return 0 }
+    d = w & 31
+    n = (w >> 5) & 31
+    m = (w >> 16) & 31
+    if !literal && (d == 31 || n == 31 || m == 31) { return 0 }
+    dest = x86.assigned(d)
+    if dest == 0 || dest >= 16 { return 0 }
+    pos = at
+    base = x86.assigned(n)
+    index = 4 // SIB without an index
+    scale = 0
+    delta = 0
+    if literal {
+        delta = (w >> 10) & 4095
+        if delta == 0 { return x86.load(mut out, at, dest, n) }
+        if (w & 0x400000) != 0 { delta = delta << 12 }
+        if (w & 0x40000000) != 0 { delta = 0 - delta }
+    } else {
+        scale = (w >> 10) & 3
+        index = x86.assigned(m)
+        if index == 0 || index >= 16 {
+            index = 1
+            pos = x86.load(mut out, pos, index, m)
+        }
+    }
+    if base == 0 || base >= 16 {
+        base = 0
+        pos = x86.load(mut out, pos, base, n)
+    }
+    // A bare RBP/R13 would select a displacement-only address. RSP/R12
+    // needs a SIB byte even when the offset is a plain displacement.
+    mode = 0
+    width = 0
+    if delta != 0 || (base & 7) == 5 {
+        mode = 0x40
+        width = 1
+        if delta + 128 > 255 {
+            mode = 0x80
+            width = 4
+        }
+    }
+    out[pos] = 0x48 | ((dest & 8) >> 1) | ((index & 8) >> 2) | (base >> 3)
+    out[pos + 1] = 0x8d
+    field = mode | ((dest & 7) << 3)
+    if !literal || (base & 7) == 4 {
+        out[pos + 2] = field | 4
+        out[pos + 3] = (scale << 6) | ((index & 7) << 3) | (base & 7)
+        pos = pos + 4
+    } else {
+        out[pos + 2] = field | (base & 7)
+        pos = pos + 3
+    }
+    return x86.put(mut out, pos, width, delta)
 }
 
 // ADD/SUB, their flag-setting forms, and ADC/SBC. AArch64 subtraction
@@ -316,14 +389,18 @@ fn field(w: u64, mut out: u8[], at: u64, wide: bool) -> u64 {
     if ((w & 0x400000) != 0) != wide || lo > mask || hi > mask { return 0 }
     left = mask - hi
     right = (left + lo) & mask
-    dest = inPlace(w)
-    if wide && dest != 0 && (left == 0) != (right == 0) {
+    d = w & 31
+    n = (w >> 5) & 31
+    dest = x86.assigned(d)
+    if wide && d != 31 && n != 31 && dest != 0 && dest < 16 && (left == 0) != (right == 0) {
         group = 4 // SHL
         if right != 0 {
             group = 5 // SHR
             if (w & 0x40000000) == 0 { group = 7 } // SAR
         }
-        p = x86.registers(mut out, at, 0xc1, group, dest)
+        p = at
+        if d != n { p = x86.load(mut out, p, dest, n) }
+        p = x86.registers(mut out, p, 0xc1, group, dest)
         return x86.put(mut out, p, 1, left | right)
     }
     pos = source(mut out, at, 0, (w >> 5) & 31)
@@ -453,6 +530,7 @@ fn emit(word: u64, mut out: u8[], at: u64) -> u64 {
        (word & 0x1fe00000) == 0x0b200000 || (word & 0x1fe0fc00) == 0x1a000000 {
         if wide {
             end = direct(word, true, mut out, at)
+            if end == 0 { end = address(word, mut out, at) }
             if end != 0 { return end }
         }
         return arithmetic(word, true, mut out, at, wide)

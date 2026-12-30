@@ -195,6 +195,59 @@ class InPlace(unittest.TestCase):
                     if reg not in (6, 16) and length is not None:
                         self.assertEqual(len(code) - len(empty), length)
 
+    def test_scaled_add_and_displacement(self):
+        # Exercise both aliases, the high SIB index, forced displacement
+        # on RBP/R13, the R12 base and a stack pointer distinct from ZR.
+        mask = (1 << 64) - 1
+        _, empty = self.tool.compile([])
+        for line, dest, compute, length in [
+            ("add x0, x0, x0, lsl #1", 0, lambda b: 3 * b[0], 4),
+            ("add x20, x21, x20, lsl #3", 20, lambda b: b[21] + b[20] * 8, 5),
+            ("add x19, x29, x12, lsl #2", 19, lambda b: b[29] + b[12] * 4, 5),
+            ("add x2, x20, x1", 2, lambda b: b[20] + b[1], 4),
+            ("add x1, x6, #1", 1, lambda b: b[6] + 1, 9),
+            ("sub x20, x21, #128", 20, lambda b: b[21] - 128, 4),
+            ("add x0, x20, #128", 0, lambda b: b[20] + 128, 8),
+            ("sub sp, x0, #4095, lsl #12", 31, lambda b: b[0] - (4095 << 12), 7),
+            ("add x1, sp, #127", 1, lambda b: b[31] + 127, 4),
+            ("asr x2, x0, #63", 2, lambda b: mask, 7),
+            ("lsr x19, x21, #61", 19, lambda b: b[21] >> 61, 7),
+            ("lsl x19, x6, #4", 19, lambda b: b[6] << 4, 9),
+            ("add x2, x0, x2, lsr #61", 2, lambda b: b[0] + (b[2] >> 61), 7),
+            ("add x20, x19, x20, asr #3", 20, lambda b: b[19] + ((b[20] - (1 << 64)) >> 3), 7),
+            ("add x2, x2, x2, lsr #61", 2, lambda b: b[2] + (b[2] >> 61), None),
+            ("add x0, xzr, x1, lsl #1", 0, lambda b: b[1] * 2, None),
+            ("add x0, x1, xzr", 0, lambda b: b[1], None),
+            ("add x0, x1, x2, lsl #4", 0, lambda b: b[1] + b[2] * 16, None),
+            ("add x0, x1, x2, lsr #3", 0, lambda b: b[1] + (b[2] >> 3), None),
+            ("add w0, w1, w2, lsl #2", 0, lambda b: (b[1] + b[2] * 4) & 0xffffffff, None),
+        ]:
+            with self.subTest(line=line):
+                _, code = self.tool.compile([line])
+                bank = [mask - i * 0x1122334455 for i in range(65)]
+                bank[64] = 0x8c1
+                result = run_x86(self.tool.dir / "test", code, bank)
+                bank[dest] = compute(bank) & mask
+                self.assertEqual(result, bank)
+                if length is not None:
+                    self.assertEqual(len(code) - len(empty), length)
+
+    def test_register_branches_preserve_saved_flags(self):
+        image = self.execute("""
+    movz x20, #0x8000, lsl #48
+    mov x0, #1
+    cmp x0, #1
+    cbz x20, vc_trap
+    cbnz w20, vc_trap
+    tbz x20, #63, vc_trap
+    tbnz x0, #1, vc_trap
+    cbnz xzr, vc_trap
+    b.ne vc_trap
+""")
+        for code in ("4d 85 e4 0f 84", "45 85 e4 0f 85", "49 0f ba e4 3f 0f 83",
+                     "48 0f ba e3 01 0f 82"):
+            self.assertTrue(bytes.fromhex(code) in image, code)
+
     def test_constant_groups(self):
         # Inspect the hot instruction as well as running the translated
         # program. Try a GPR, a high GPR, an XMM home and a bank slot.

@@ -201,84 +201,88 @@ fn portableObject(doc: string, start: u64, depth: u64, complete: bool, projected
     return limit
 }
 
-// One bounded cursor shared by nested values. Containers reserve their
-// header before visiting children so consumers see pre-order events.
-fn portableEvent(doc: string, start: u64, depth: u64, mut tape: u64[], mut cursor: u64[]) -> u64 {
-    head = cursor[0]
-    if depth > 128 || start >= doc.len || tape.len - head < 2 { return 0 }
-    tag = doc[start]
-    if tag != '{' && tag != '[' {
-        end = 0
-        size = 0
-        if tag == '"' {
-            token = portableQuoted(doc, start)
-            end = token.end
-            size = token.size
-        } else {
-            end = portableAtom(doc, start, tag)
-            if tag != 't' && tag != 'f' && tag != 'n' {
-                tag = '0'
-                size = end - start
-            }
-        }
-        if end == 0 { return 0 }
-        tape[head] = (size << 8) | tag
-        tape[head + 1] = start
-        cursor[0] = head + 2
-        return end
-    }
-    if depth >= 128 { return 0 }
-    // Reserve this header. Only publish its final count after all children
-    // succeed, keeping the count in a local across scalar events.
-    members = 0
-    tape[head] = tag
-    tape[head + 1] = start
-    cursor[0] = head + 2
-    close = ']'
-    if tag == '{' { close = '}' }
-    i = skip(doc, start + 1)
-    if i < doc.len && doc[i] == close { return i + 1 }
+// Reserve each container's descriptor in preorder. Only open containers
+// need a stack entry. A scalar is written directly into the caller's tape.
+fn portableEvents(doc: string, mut tape: u64[]) -> u64 {
+    if doc.len > (~0 >> 8) { return 0 }
+    limit = 128
+    if doc.len < limit { limit = doc.len }
+    frames = array(limit)
+    depth = 0
+    used = 0
+    i = skip(doc, 0)
     while i < doc.len {
-        if tag == '{' {
-            index = cursor[0]
-            if tape.len - index < 2 { return 0 }
+        if depth != 0 && (tape[frames[depth - 1]] & 255) == '{' {
+            if tape.len - used < 2 { break }
             key = portableQuoted(doc, i)
-            if key.end == 0 { return 0 }
-            tape[index] = (key.size << 8) | 'k'
-            tape[index + 1] = i
-            cursor[0] = index + 2
+            if key.end == 0 { break }
+            tape[used] = (key.size << 8) | 'k'
+            tape[used + 1] = i
+            used = used + 2
             i = key.end
             if i < doc.len && doc[i] != ':' { i = skip(doc, i) }
-            if i >= doc.len || doc[i] != ':' { return 0 }
+            if i >= doc.len || doc[i] != ':' { break }
             i = i + 1
             if i < doc.len && doc[i] <= ' ' { i = skip(doc, i) }
         }
-        end = portableEvent(doc, i, depth + 1, mut tape, mut cursor)
-        if end == 0 || end >= doc.len { return 0 }
-        members = members + 1
-        i = end
-        if doc[i] <= ' ' { i = skip(doc, i) }
-        if i >= doc.len { return 0 }
-        if doc[i] == close {
-            tape[head] = (members << 8) | tag
-            return i + 1
+        if i >= doc.len || tape.len - used < 2 { break }
+        tag = doc[i]
+        if tag == '{' || tag == '[' {
+            if depth == limit { break }
+            tape[used] = tag
+            tape[used + 1] = i
+            frames[depth] = used
+            used = used + 2
+            i = i + 1
+            if i < doc.len && doc[i] <= ' ' { i = skip(doc, i) }
+            if i >= doc.len { break }
+            // Only a freshly opened container may close without a value.
+            if doc[i] != tag + 2 {
+                depth = depth + 1
+                continue
+            }
+            i = i + 1
+        } else {
+            start = i
+            size = 0
+            if tag == '"' {
+                token = portableQuoted(doc, i)
+                i = token.end
+                size = token.size
+            } else {
+                i = portableAtom(doc, i, tag)
+                if tag != 't' && tag != 'f' && tag != 'n' {
+                    tag = '0'
+                    size = i - start
+                }
+            }
+            if i == 0 { break }
+            tape[used] = (size << 8) | tag
+            tape[used + 1] = start
+            used = used + 2
         }
-        if doc[i] != ',' { return 0 }
+        // Each completed value increments its parent's count. Closing
+        // brackets may complete several parents before the next comma.
+        while depth != 0 && i < doc.len {
+            if doc[i] <= ' ' { i = skip(doc, i) }
+            if i >= doc.len { break }
+            head = frames[depth - 1]
+            header = tape[head]
+            tape[head] = header + 256
+            if doc[i] != (header & 255) + 2 { break }
+            i = i + 1
+            depth = depth - 1
+        }
+        if depth == 0 {
+            if skip(doc, i) == doc.len { return used / 2 }
+            break
+        }
+        if i >= doc.len || doc[i] != ',' { break }
         i = i + 1
         if i < doc.len && doc[i] <= ' ' { i = skip(doc, i) }
     }
+    for j in 0..used { tape[j] = 0 }
     return 0
-}
-
-fn portableEvents(doc: string, mut tape: u64[]) -> u64 {
-    if doc.len > (~0 >> 8) { return 0 }
-    cursor = array(1)
-    end = portableEvent(doc, skip(doc, 0), 0, mut tape, mut cursor)
-    if end == 0 || skip(doc, end) != doc.len {
-        for i in 0..cursor[0] { tape[i] = 0 }
-        return 0
-    }
-    return cursor[0] / 2
 }
 
 fn portableColumns(mut fields: dict) {

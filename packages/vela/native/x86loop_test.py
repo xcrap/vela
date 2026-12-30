@@ -1,0 +1,130 @@
+"""Check the register loop and ordinary entry points in the same native binary."""
+import platform
+import unittest
+
+import x86comparison_test
+from x86row_test import load, MASK
+
+# The register loop saves flags once on normal fallthrough after JB.
+EXIT = bytes.fromhex("f5 9c 41 8f 87 00 02 00 00")
+DIV = bytes.fromhex("31 d2 48 f7 f6 48 89 c7 48 89 d3")
+
+
+@unittest.skipUnless(platform.machine() == "x86_64", "requires the x86-64 linker")
+class ScalarLoops(unittest.TestCase):
+    execute = x86comparison_test.Comparisons.execute
+
+    def counted(self, body, before="", after="", count=5):
+        return self.execute(f"""
+    mov x7, #0
+    mov x8, #{count}
+    {before}
+.Lrepeat21:
+    {body}
+    add x7, x7, #1
+    cmp x7, x8
+    b.lo .Lrepeat21
+    b.ne vc_trap
+    b.lo vc_trap
+    {after}
+""")
+
+    def test_multiway_join_and_external_entry(self):
+        for start in ("", "b .odd"):
+            image = self.counted("""
+    mov x0, x9
+    and x0, x0, #1
+    cbnz x0, .odd
+    lsr x9, x9, #1
+    b .done
+.odd:
+    mov x0, x9
+    add x0, x0, x0, lsl #1
+    add x9, x0, #1
+.done:
+""", f"mov x9, #7\n    {start}", "cmp x9, #52\n    b.ne vc_trap")
+            self.assertIn(EXIT, image)
+
+    def test_counter_exit_preserves_previous_flags(self):
+        self.execute("""
+    mov x5, #3
+    mov x3, #27
+    mov x2, #5
+    cmp x3, x2
+.Lfields2:
+    add x0, x2, #17
+    add x0, x0, x3, lsr #3
+    and x2, x0, #255
+    add x3, x3, x2
+    sub x5, x5, #1
+    cbnz x5, .Lfields2
+    b.ls vc_trap
+    cmp x3, #177
+    b.ne vc_trap
+""")
+
+    def test_conditional_negation_preserves_wrapping(self):
+        for value in (0, 6, MASK, 1 << 63):
+            init = load(3, value) + ["mov x0, #0"]
+            expected = min(value, -value & MASK)
+            check = load(4, expected) + ["cmp x0, x4", "b.ne vc_trap"]
+            image = self.counted("""
+    cmp x3, #0
+    b.ge .positive
+    mov x1, x3
+    neg x1, x1
+    add x0, x0, x1
+    b .done
+.positive:
+    mov x1, x3
+    add x0, x0, x1
+.done:
+""", "\n".join(init), "\n".join(check), 1)
+            self.assertIn(bytes.fromhex("48 0f 4c c6 48 01 c0 48 29 c6"), image)
+
+    def test_upper_product_select_and_wide_immediate(self):
+        body = "\n".join(load(3, MASK)) + """
+    umulh x4, x3, x3
+    cmp x7, #2
+    csel x4, x3, x4, lo
+    asr x0, x4, #1
+    sub x4, x0, x4
+"""
+        for count, value in [(2, 0), (3, 1)]:
+            image = self.counted(body, "mov x29, #97", f"""
+    cmp x29, #97
+    b.ne vc_trap
+    cmp x4, #{value}
+    b.ne vc_trap
+""", count)
+            self.assertIn(EXIT, image)
+
+    def test_remainder_has_both_outputs_and_zero_divisor(self):
+        for value, divisor in [(123, 0), (13, 5), (MASK, 65535), (MASK, MASK), (0, 7)]:
+            q, r = divmod(value, divisor) if divisor else (0, value)
+            init = load(0, value) + load(1, divisor)
+            check = load(3, q) + ["cmp x2, x3", "b.ne vc_trap"] + load(3, r) + [
+                "cmp x0, x3", "b.ne vc_trap"]
+            image = self.counted("udiv x2, x0, x1\n    msub x0, x2, x1, x0",
+                                 "\n".join(init), "\n".join(check), 1)
+            self.assertIn(DIV, image)
+
+    def test_entering_remainder_or_flag_consumer_uses_fallback(self):
+        image = self.counted("""
+    b .calc
+    udiv x2, x0, x1
+.calc:
+    msub x0, x2, x1, x0
+""", "mov x0, #27\nmov x1, #3\nmov x2, #4", "cmp x0, #15\nb.ne vc_trap", 1)
+        self.assertNotIn(DIV, image)
+        self.counted("""
+    cmp x7, #1
+    b.ne .choose
+    cmp x7, #2
+.choose:
+    csel x0, x7, x8, lo
+""", "", "cmp x0, #5\nb.ne vc_trap")
+
+
+if __name__ == "__main__":
+    unittest.main()

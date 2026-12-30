@@ -52,6 +52,114 @@ class Comparisons(unittest.TestCase):
             code = {"fadd": "58", "fsub": "5c", "fmul": "59", "fdiv": "5e"}[op]
             self.assertTrue(bytes.fromhex(f"f2 0f {code} c1") in image, op)
 
+    def test_float_chain_keeps_both_inputs_and_visible_copies(self):
+        image = self.execute("""
+    mov x0, #9
+    cmp x0, #8
+    ucvtf d0, x0
+    fmov x0, d0
+    fmov d0, x0
+    fsqrt d0, d0
+    fmov x0, d0
+    mov x10, x0
+    mov x27, x10
+    movz x0, #0x4010, lsl #48
+    mov x19, x0
+    mov x0, x27
+    mov x1, x19
+    fmov d0, x0
+    fmov d1, x1
+    fsub d0, d0, d1
+    fmov x0, d0
+    mov x1, x0
+    mov x0, x10
+    fmov d0, x0
+    fmov d1, x1
+    fdiv d0, d0, d1
+    fmov x0, d0
+    fmov d0, x0
+    fcvtzs x0, d0
+    b.ls vc_trap
+    add x0, x0, #3
+    cbnz x0, vc_trap
+    fmov x2, d0
+    fmov x3, d1
+    movz x4, #0xc008, lsl #48
+    cmp x2, x4
+    b.ne vc_trap
+    movz x4, #0xbff0, lsl #48
+    cmp x3, x4
+    b.ne vc_trap
+    cmp x1, x4
+    b.ne vc_trap
+    movz x4, #0x4008, lsl #48
+    cmp x10, x4
+    b.ne vc_trap
+    cmp x27, x4
+    b.ne vc_trap
+    movz x4, #0x4010, lsl #48
+    cmp x19, x4
+    b.ne vc_trap
+""")
+        # No D0 spill or reload between division and the final truncation.
+        self.assertIn(bytes.fromhex("f2 0f 5e c1 f2 41 0f 11 87 00 01 00 00 f2 48 0f 2c c0"), image)
+
+    def test_float_chain_aliases_and_overwrites(self):
+        # Copy into every class of register. Replace the first operand
+        # while the second still holds a copy of the previous result.
+        lines = []
+        for reg in (2, 5, 12, 14, 19, 21, 24, 28):
+            lines.append(f"""
+    mov x0, #3
+    ucvtf d0, x0
+    fmov x0, d0
+    mov x{reg}, x0
+    mov x1, x{reg}
+    movz x0, #0x4010, lsl #48
+    fmov d0, x0
+    fmov d1, x1
+    fsub d0, d0, d1
+    fmov x0, d0
+    mov x1, x0
+    movz x1, #0x4000, lsl #48
+    fmov d0, x0
+    fmov d1, x1
+    fmul d0, d0, d1
+    fmov x0, d0
+    cmp x0, x1
+    b.ne vc_trap
+    movz x0, #0x4008, lsl #48
+    cmp x{reg}, x0
+    b.ne vc_trap
+""")
+        self.execute("".join(lines))
+
+    def test_float_chain_alternate_entries(self):
+        for entry, result in ((0, 6), (1, 10), (2, 15), (3, 9)):
+            jump = f"b .part{entry}" if entry else ""
+            self.execute(f"""
+    mov x0, #3
+    ucvtf d0, x0
+    movz x0, #0x4014, lsl #48
+    movz x1, #0x4008, lsl #48
+    {jump}
+    mov x0, #3
+    ucvtf d0, x0
+    fmov x0, d0
+.part1:
+    movz x1, #0x4000, lsl #48
+.part2:
+    fmov d0, x0
+.part3:
+    fmov d1, x1
+    fmul d0, d0, d1
+    fmov x0, d0
+    fmov d0, x0
+    fcvtzu x0, d0
+    cmp x0, #{result}
+    b.ne vc_trap
+""")
+
     def test_float_alternate_entries(self):
         # Enter at each interior instruction. The input X0/X1 intentionally
         # disagrees with the initial D0/D1 values at the skipped moves.
