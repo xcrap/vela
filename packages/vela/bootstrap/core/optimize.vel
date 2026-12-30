@@ -162,6 +162,9 @@ fn bufferLoop(src: stringVector, start: u64, cursor: u64, end: u64, mut dst: str
     }
     body = stringVector()
     written = array(160)
+    // counted allocates the stop and cursor after all enclosing locals.
+    // Only a row created in this loop can disappear on every exit.
+    walk = cursor == end + 1 && row >= cursor
     buffer = ~0
     i = first
     while i < last {
@@ -181,6 +184,8 @@ fn bufferLoop(src: stringVector, start: u64, cursor: u64, end: u64, mut dst: str
             } else if i + 3 < last && src[i] == "str x0, [sp, #-16]!" &&
                       at(src[i + 1], 0, "ldr x0, [x29,") && src[i + 2] == "ldr x1, [sp], #16" &&
                       src[i + 3] == "str x0, [x1]" {
+                value = slot(src[i + 1])
+                if value == row || value == cursor { walk = false }
                 push(mut body, src[i + 1])
                 push(mut body, "str x0, " + address)
                 i = i + 4
@@ -195,12 +200,14 @@ fn bufferLoop(src: stringVector, start: u64, cursor: u64, end: u64, mut dst: str
         if index < 160 {
             if s[5] - '0' > 1 || s[6] != ',' { return }
             if s[0] == 's' { written[index] = 1 }
+            if index == row || index == cursor { walk = false }
         } else if at(s, 0, ".Lcore") {
             s = part(s, 0, s.len - 1) + "_row:"
         } else if at(s, 0, "b .Lcore") || at(s, 0, "cbz x0, .Lcore") || at(s, 0, "cbnz x0, .Lcore") {
             if s != "b " + done { s = s + "_row" }
         } else if s.len == 0 || s[0] == 'b' || s[0] == '.' || s == "ret" ||
                   at(s, 0, "cb") || at(s, 0, "tb") || contains(s, "x2") || contains(s, "w2") { return }
+        if contains(s, "x3") || contains(s, "w3") { walk = false }
         push(mut body, s)
         i = i + 1
     }
@@ -216,19 +223,36 @@ fn bufferLoop(src: stringVector, start: u64, cursor: u64, end: u64, mut dst: str
     }
     push(mut dst, "cmp x2, x1")
     push(mut dst, "b.lo .Lchecked" + suffix)
-    push(mut dst, ".Lrow" + suffix + ":")
-    // x0 holds the current cursor. Preserve the row assignment in case
-    // the local is also used after the loop.
-    for j in start + 2..first { push(mut dst, src[j]) }
+    // After both guards the trip count is positive and all rows fit.
+    // When only addressing uses the indices, compute the first address
+    // once and keep the remaining count in x3, including on continue.
+    label = ".Lrow" + suffix
+    if walk {
+        push(mut dst, "sub x3, x1, x0")
+        if row != cursor {
+            push(mut dst, src[start + 2])
+            push(mut dst, src[start + 3])
+        }
+    } else {
+        push(mut dst, label + ":")
+        for j in start + 2..first { push(mut dst, src[j]) }
+    }
     push(mut dst, loadBuffer)
     push(mut dst, "add x2, x2, x0, lsl #3")
+    if walk { push(mut dst, label + ":") }
     for j in 0..body.len { push(mut dst, body[j]) }
     step = src[last]
     push(mut dst, part(step, 0, step.len - 1) + "_row:")
-    for j in last + 1..last + 4 { push(mut dst, src[j]) }
-    push(mut dst, "ldr x1, [x29, #" + text(end * 8) + "]")
-    push(mut dst, "cmp x0, x1")
-    push(mut dst, "b.lo .Lrow" + suffix)
+    if walk {
+        push(mut dst, "add x2, x2, #" + text(stride * 8))
+        push(mut dst, "sub x3, x3, #1")
+        push(mut dst, "cbnz x3, " + label)
+    } else {
+        for j in last + 1..last + 4 { push(mut dst, src[j]) }
+        push(mut dst, "ldr x1, [x29, #" + text(end * 8) + "]")
+        push(mut dst, "cmp x0, x1")
+        push(mut dst, "b.lo " + label)
+    }
     push(mut dst, "b " + done)
     push(mut dst, ".Lchecked" + suffix + ":")
 }
@@ -388,12 +412,79 @@ fn forward(lines: stringVector, first: u64) -> u64 {
     return 0
 }
 
+// Only skip labels on the way to a definite overwrite. In particular,
+// a short-circuit expression often needs the boolean at the join.
+fn overwritesResult(lines: stringVector, start: u64) -> bool {
+    for i in start..lines.len {
+        s = lines[i]
+        if at(s, 0, ".Lcore") { continue }
+        return at(s, 0, "movz x0, #") || at(s, 0, "mov x0, #") ||
+               (at(s, 0, "mov x0, x") && s != "mov x0, x0") ||
+               at(s, 0, "ldr x0, [x29, #") || at(s, 0, "ldr x0, [x2, #")
+    }
+    return false
+}
+
+// Turn cset and a zero test into one branch on the inverse condition.
+// Require a nearby forward target and a dead result on both edges.
+fn directBranch(lines: stringVector, i: u64) -> string {
+    if i + 2 >= lines.len || !at(lines[i + 1], 0, "cbz x0, .Lcore") ||
+       !overwritesResult(lines, i + 2) { return "" }
+    branch = lines[i + 1]
+    label = part(branch, 8, branch.len)
+    target = label + ":"
+    j = i + 2
+    while j < lines.len && j <= i + 48 && lines[j] != target { j = j + 1 }
+    if j >= lines.len || j > i + 48 || !overwritesResult(lines, j + 1) { return "" }
+    s = lines[i]
+    // The emitter consumes comparison flags exactly once. For integer
+    // zero and sign checks the branch can replace the compare as well.
+    if i >= 2 && lines[i - 1] == "cmp x0, x1" && lines[i - 2] == "movz x1, #0" {
+        if s == "cset x0, lt" { return "tbz x0, #63, " + label }
+        if s == "cset x0, ge" { return "tbnz x0, #63, " + label }
+        if s == "cset x0, eq" { return "cbnz x0, " + label }
+    }
+    if s == "cset x0, eq" { return "b.ne " + label }
+    if s == "cset x0, ne" { return "b.eq " + label }
+    if s == "cset x0, lo" { return "b.hs " + label }
+    if s == "cset x0, hs" { return "b.lo " + label }
+    if s == "cset x0, hi" { return "b.ls " + label }
+    if s == "cset x0, ls" { return "b.hi " + label }
+    if s == "cset x0, lt" { return "b.ge " + label }
+    if s == "cset x0, ge" { return "b.lt " + label }
+    if s == "cset x0, gt" { return "b.le " + label }
+    if s == "cset x0, le" { return "b.gt " + label }
+    return ""
+}
+
 fn emit(lines: stringVector) {
     dst = stringVector()
     end = 0
     saved = ""
+    skip = 0
     for i in 0..lines.len {
+        if i < skip { continue }
         s = lines[i]
+        if at(s, 0, "cset x0, ") {
+            branch = directBranch(lines, i)
+            if branch != "" {
+                if branch[0] == 'b' { push(mut dst, branch) }
+                else { dst[dst.len - 1] = branch }
+                skip = i + 2
+                continue
+            }
+        }
+        // Start multiword constants at the first nonzero halfword.
+        if s == "movz x0, #0" || s == "movz x1, #0" {
+            skip = i + 1
+            while skip < lines.len {
+                next = lines[skip]
+                if !at(next, 0, "movk x") || !at(next, 7, ", #") || s[6] != next[6] { break }
+                s = "movz" + part(next, 4, next.len)
+                skip = skip + 1
+                if !at(next, 10, "0,") { break }
+            }
+        }
         if s == "str x0, [sp, #-16]!" || s == "str x1, [sp, #-16]!" {
             end = forward(lines, i)
             if end != 0 {

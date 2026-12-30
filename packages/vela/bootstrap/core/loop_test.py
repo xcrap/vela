@@ -5,6 +5,48 @@ import optimize_test
 
 
 class BufferLoops(optimize_test.Optimizer):
+    def test_pointer_step_through_continue_and_break(self):
+        _, asm, output = self.verify("""
+fn change(mut a: u64[], start: u64, stop: u64) {
+    for i in start..stop {
+        j = i * 3
+        v = a[j]
+        if v == 0 { continue }
+        if i64(v) < 0 { break }
+        a[j + 2] = v
+    }
+}
+fn main() {
+    a = array(18)
+    a[0] = 2
+    a[3] = 9
+    a[9] = 23
+    a[12] = ~0
+    a[15] = 41
+    change(mut a, 1, 6)
+    change(mut a, ~0, 0)
+    for i in 0..6 { print(a[i * 3 + 2]) }
+}
+""")
+        self.assertIn("add x2, x2, #24\nsub x3, x3, #1\ncbnz x3, .Lrow", asm)
+        self.assertEqual(output, "0\n9\n0\n23\n0\n0\n")
+
+    def test_direct_store_of_index_still_needs_the_counter(self):
+        _, asm, output = self.verify("""
+fn main() {
+    a = array(6)
+    for i in 0..3 {
+        j = i * 2
+        a[j] = i
+        a[j + 1] = j
+    }
+    for v in a { print(v) }
+}
+""")
+        self.assertIn("b.lo .Lchecked", asm)
+        self.assertNotIn("cbnz x3, .Lrow", asm)
+        self.assertEqual(output, "0\n0\n1\n2\n2\n4\n")
+
     def test_strided_updates_and_nonzero_start(self):
         _, asm, output = self.verify("""
 fn update(mut a: u64[], start: u64, stop: u64) {
@@ -52,6 +94,7 @@ fn main() {
 }
 """)
         self.assertEqual(asm.count("b.lo .Lchecked"), 2)
+        self.assertIn("add x2, x2, #8\nsub x3, x3, #1", asm)
         self.assertEqual(output, "true\n1\n")
 
     def test_wrapped_indices_and_early_break(self):
@@ -75,6 +118,7 @@ fn main() {
 }
 """)
         self.assertIn("b.lo .Lchecked", asm)
+        self.assertNotIn("cbnz x3, .Lrow", asm)
         self.assertEqual(output, "0\n0\n17\n1\n")
 
     def test_short_buffer_and_wrapping_limit(self):

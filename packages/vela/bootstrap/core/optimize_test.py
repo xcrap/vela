@@ -115,6 +115,34 @@ fn main() {
 """)
         self.assertEqual(output, "5050\n")
 
+    def test_branch_from_comparison_and_live_boolean(self):
+        base, asm, output = self.verify("""
+fn count(n: u64) -> u64 {
+    v = 0
+    if i64(n) < 0 { v = 1 }
+    if n >= 196608 { v = v + 2 }
+    if n == 7 { v = v + 4 }
+    return v
+}
+fn small(n: u64) -> bool { return n < 7 && n > 1 }
+fn main() {
+    print(count(~0))
+    print(count(196607))
+    print(count(196608))
+    print(count(7))
+    print(small(~0))
+    print(small(5))
+    print(small(1))
+    print(0xface0000beef0000)
+}
+""")
+        self.assertLess(asm.count("cset x0,"), base.count("cset x0,"))
+        self.assertIn("tbz x0, #63, .Lcore", asm)
+        self.assertIn("b.lo .Lcore", asm)
+        self.assertIn("cset x0, lo\ncbz x0,", asm)
+        self.assertIn("movz x1, #3, lsl #16", asm)
+        self.assertEqual(output, f"3\n0\n2\n4\nfalse\ntrue\nfalse\n{0xface0000beef0000}\n")
+
     def test_preserve_traps(self):
         for expression in ("arr[i]", "10 / (3 - i)"):
             with self.subTest(expression=expression):
