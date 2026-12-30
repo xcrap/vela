@@ -7,6 +7,8 @@ fn skip(s: string, start: u64) -> u64 {
     i = start
     while i < s.len {
         c = s[i]
+        // A token or delimiter usually starts immediately at this offset.
+        if c > ' ' { return i }
         if c != ' ' && c != '\t' && c != '\n' && c != '\r' { return i }
         i = i + 1
     }

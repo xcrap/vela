@@ -10,6 +10,58 @@ from native_case import NativeCase, VELA
 
 
 class Portable(NativeCase):
+    def test_json_whitespace_and_byte_offsets(self):
+        exe = self.build("""
+import json
+import scan
+fn main() {
+    input = readBlob(arg(1))?
+    textInput = scan.asText(input)
+    if !textInput.ok { print("invalid text") } else {
+        doc = textInput.value
+        print(json.next("π!" + doc, 3))
+        parsed = json.parse(doc)
+        print(parsed.error)
+        fields = dict()
+        indexed = json.index(doc, mut fields)
+        print(indexed.error)
+        if indexed.ok && hasKey(fields, "n") { print(fields["n"]) }
+    }
+}
+""")
+        path = self.base / "input"
+        decoder = json.JSONDecoder()
+
+        def check(doc):
+            path.write_bytes(doc.encode())
+            lines = self.run_cmd(exe, path).stdout.splitlines()
+            # NUL cannot enter a Vela string. Exercise it through the byte API.
+            if "\0" in doc:
+                self.assertEqual(lines, ["invalid text"])
+                return
+            start = len(doc) - len(doc.lstrip(" \t\n\r"))
+            try:
+                value, end = decoder.raw_decode(doc, start)
+            except json.JSONDecodeError:
+                offset = 0
+                valid = False
+            else:
+                offset = 3 + len(doc[:end].encode())
+                valid = not doc[end:].strip(" \t\n\r")
+            obj = valid and isinstance(value, dict)
+            expected = [str(offset), "" if valid else "invalid JSON document",
+                        "" if obj else "expected a complete JSON object"]
+            if obj and "n" in value:
+                expected.append(str(doc.encode().index(b"123")))
+            self.assertEqual(lines, expected, repr(doc))
+
+        for gap in [chr(i) for i in range(33)] + ["", " \r\n\t", "\u00a0", "\u2003", "京"]:
+            check(gap + '{"é":0,"n":123}')
+            check('{"é":0,"n":' + gap + '123}')
+            check('{"é":0,"n":123}' + gap)
+        for doc in ("", " ", " [", " [1,", " [1, 2]", " true,", " {}[]", '{"n":', '{"n":123', ' "京" ]'):
+            check(doc)
+
     def test_string_event_lengths(self):
         exe = self.build("""
 import json
