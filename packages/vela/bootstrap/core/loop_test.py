@@ -150,6 +150,49 @@ fn main() {
 """, failure=True)
                 self.assertNotIn(".Lchecked", asm)
 
+    def test_keep_record_fields_across_iterations(self):
+        _, asm, output = self.verify("""
+struct State { a: u64, b: u64, c: u64 }
+fn run(lo: u64, hi: u64, seed: u64) {
+    state = State(seed, 2, 9)
+    for i in lo..hi {
+        state.b = state.b + (state.a >> 2)
+        state.a = state.a ^ state.b
+        state.c = state.a + state.c
+    }
+    print(state.a)
+    print(state.b)
+    print(state.c)
+}
+fn main() {
+    run(9, 8, 7)
+    run(4, 4, 9)
+    run(~1, ~0, 7)
+    run(0, 257, ~0)
+}
+""")
+        self.assertIn("cbnz x5, .Lfields", asm)
+        self.assertEqual(output.splitlines()[:9], ["7", "2", "9", "9", "2", "9", "4", "3", "13"])
+
+    def test_record_loop_with_observable_writes_stays_scalar(self):
+        for statement in ("if i == 2 { break }", "print(a.n)", "a.n = b.n", "a.n = i",
+                          "a.n = a.n / (4 - i)", "a = Cell(99)"):
+            with self.subTest(statement=statement):
+                _, asm, _ = self.verify("""
+struct Cell { n: u64 }
+fn main() {
+    a = Cell(1)
+    b = Cell(2)
+    for i in 0..4 {
+        a.n = a.n + 1
+        """ + statement + """
+        a.n = a.n + 2
+    }
+    print(a.n)
+}
+""")
+                self.assertNotIn(".Lfields", asm)
+
 
 def load_tests(loader, tests, pattern):
     return unittest.TestSuite(BufferLoops(name) for name in vars(BufferLoops) if name.startswith("test_"))

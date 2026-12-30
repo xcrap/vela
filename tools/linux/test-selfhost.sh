@@ -10,6 +10,7 @@ core=packages/vela/bootstrap/core
 if [ "$(uname -m)" = x86_64 ] && [ "${VELA_REFERENCE_ARM64:-0}" != 1 ]; then
     sh "$core/build.sh" --x86-64 snapshot
     python3 -B packages/vela/native/x86linux_test.py
+    python3 -B packages/vela/native/x86integer_test.py InPlace
     python3 -B packages/vela/native/x86comparison_test.py
     python3 -B packages/vela/native/x86row_test.py
     python3 -B packages/vela/tests/scanning.py Scanning.test_integer_prefixes Scanning.test_equal_borrows_and_compares_complete_buffers

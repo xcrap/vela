@@ -220,12 +220,50 @@ fn logicalMask(w: u64, wide: bool) -> u64 {
     return bits
 }
 
+// For in-place 64-bit operations neither operand needs a scratch copy.
+// Exclude x31 (SP or zero) and flag-setting forms. Both x86 immediate
+// widths sign-extend, including for a mask whose bit 31 is set.
+fn inPlace(w: u64) -> u64 {
+    d = w & 31
+    if d == 31 || d != ((w >> 5) & 31) { return 0 }
+    reg = x86.assigned(d)
+    if reg >= 16 { return 0 }
+    return reg
+}
+
+fn directLogic(w: u64, kind: u64, literal: bool, mut out: u8[], at: u64) -> u64 {
+    dest = inPlace(w)
+    if dest == 0 || kind == 3 { return 0 }
+    group = 4 // AND
+    if kind == 1 { group = 1 } // OR
+    if kind == 2 { group = 6 } // XOR
+    if literal {
+        mask = logicalMask(w, true)
+        if mask == 0 { return 0 }
+        if mask + 128 <= 255 {
+            p = x86.registers(mut out, at, 0x83, group, dest)
+            return x86.put(mut out, p, 1, mask)
+        }
+        if mask + 0x80000000 > 0xffffffff { return 0 }
+        p = x86.registers(mut out, at, 0x81, group, dest)
+        return x86.put(mut out, p, 4, mask)
+    }
+    m = (w >> 16) & 31
+    right = x86.assigned(m)
+    if (w & 0x20fc00) != 0 || m == 31 || right == 0 || right >= 16 { return 0 }
+    return x86.registers(mut out, at, group * 8 + 1, right, dest)
+}
+
 fn logical(w: u64, mut out: u8[], at: u64, wide: bool) -> u64 {
     literal = (w & 0x1f800000) == 0x12000000
     n = (w >> 5) & 31
     m = (w >> 16) & 31
     d = w & 31
     kind = (w >> 29) & 3
+    if wide {
+        fast = directLogic(w, kind, literal, mut out, at)
+        if fast != 0 { return fast }
+    }
     // ORR Rd, ZR, Rm is the usual register move.
     if (w & 0x7fe0ffe0) == 0x2a0003e0 {
         if wide && d != 31 && m != 31 {
@@ -274,6 +312,16 @@ fn field(w: u64, mut out: u8[], at: u64, wide: bool) -> u64 {
     if ((w & 0x400000) != 0) != wide || lo > mask || hi > mask { return 0 }
     left = mask - hi
     right = (left + lo) & mask
+    dest = inPlace(w)
+    if wide && dest != 0 && (left == 0) != (right == 0) {
+        group = 4 // SHL
+        if right != 0 {
+            group = 5 // SHR
+            if (w & 0x40000000) == 0 { group = 7 } // SAR
+        }
+        p = x86.registers(mut out, at, 0xc1, group, dest)
+        return x86.put(mut out, p, 1, left | right)
+    }
     pos = source(mut out, at, 0, (w >> 5) & 31)
     if left != 0 {
         pos = size(mut out, pos, wide)
@@ -321,6 +369,16 @@ fn select(w: u64, mut out: u8[], at: u64, wide: bool) -> u64 {
 }
 
 fn multiply(w: u64, mut out: u8[], at: u64, wide: bool) -> u64 {
+    // The low half of a wrapping product is independent of signedness.
+    // Only MUL qualifies. MADD and MSUB may still need the old destination.
+    if wide && (w & 0x60fc00) == 0x7c00 {
+        dest = inPlace(w)
+        m = (w >> 16) & 31
+        right = x86.assigned(m)
+        if dest != 0 && m != 31 && right != 0 && right < 16 {
+            return x86.registers(mut out, at, 0x0faf, dest, right)
+        }
+    }
     pos = source(mut out, at, 0, (w >> 5) & 31)
     pos = source(mut out, pos, 1, (w >> 16) & 31)
     if (w & 0x600000) != 0 {

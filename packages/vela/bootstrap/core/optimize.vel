@@ -398,21 +398,104 @@ fn overwrite(src: stringVector, start: u64, last: u64, cursor: u64, end: u64, mu
     return true
 }
 
+// Cache up to three fields of one record for a complete counted loop.
+// Require direct accesses through the same invariant frame word. Only
+// non-trapping arithmetic and the emitter's temporary stack are allowed
+// between accesses, so nothing can see a deferred write. Keep the range
+// guard before the first load, including when the start exceeds the end.
+fn fieldLoop(src: stringVector, start: u64, cursor: u64, end: u64, mut dst: stringVector) -> u64 {
+    owner = slot(src[start + 1])
+    if owner >= end || cursor != end + 1 || !at(src[start + 1], 0, "ldr x0,") ||
+       !at(src[start + 2], 0, "ldr x0, [x0, #") { return 0 }
+    offsets = vector()
+    dirty = 0
+    body = stringVector()
+    i = start + 1
+    while i + 5 < src.len && i <= start + 80 && !at(src[i], 0, ".Lcore") {
+        s = src[i]
+        if slot(s) == owner {
+            next = src[i + 1]
+            store = at(s, 0, "ldr x1,") && at(next, 0, "str x0, [x1, #")
+            if !store && !(at(s, 0, "ldr x0,") && at(next, 0, "ldr x0, [x0, #")) { return 0 }
+            offset = number(next, 14, next.len - 1)
+            if next[next.len - 1] != ']' || offset > 32760 || offset % 8 != 0 { return 0 }
+            index = 0
+            while index < offsets.len && offsets[index] != offset { index = index + 1 }
+            if index == offsets.len {
+                // Don't introduce a read of a field first seen in a store.
+                if store || index == 3 { return 0 }
+                push(mut offsets, offset)
+            }
+            reg = "x" + text(index + 2)
+            if store {
+                dirty = dirty | (1 << index)
+                push(mut body, s)
+                push(mut body, "mov " + reg + ", x0")
+            } else { push(mut body, "mov x0, " + reg) }
+            i = i + 2
+        } else {
+            op = operation(src, i)
+            if s != "str x0, [sp, #-16]!" && s != "ldr x0, [sp], #16" &&
+               s != "mov x1, x0" && !at(s, 0, "movz x1, #") && !at(s, 0, "movk x1, #") &&
+               op > 2 && !(op >= 7 && op <= 12) { return 0 }
+            push(mut body, s)
+            i = i + 1
+        }
+    }
+    head = src[start - 5]
+    exit = src[start]
+    if dirty == 0 || i + 5 >= src.len || !at(src[i], 0, ".Lcore") ||
+       src[i + 1] != src[start - 2] || src[i + 2] != "add x0, x0, #1" ||
+       src[i + 3] != "str x0, [x29, #" + text(cursor * 8) + "]" ||
+       src[i + 4] != "b " + part(head, 0, head.len - 1) ||
+       src[i + 5] != part(exit, 5, exit.len) + ":" { return 0 }
+
+    label = ".Lfields" + part(head, 6, head.len - 1)
+    push(mut dst, "sub x5, x1, x0")
+    push(mut dst, src[start + 1])
+    for j in 0..offsets.len {
+        push(mut dst, "ldr x" + text(j + 2) + ", [x0, #" + text(offsets[j]) + "]")
+    }
+    push(mut dst, label + ":")
+    for j in 0..body.len { push(mut dst, body[j]) }
+    push(mut dst, "sub x5, x5, #1")
+    push(mut dst, "cbnz x5, " + label)
+    push(mut dst, src[start + 1])
+    for j in 0..offsets.len {
+        if (dirty & (1 << j)) != 0 {
+            push(mut dst, "str x" + text(j + 2) + ", [x0, #" + text(offsets[j]) + "]")
+        }
+    }
+    // The hidden cursor is out of scope. Restore the normal exit values.
+    push(mut dst, src[start - 4])
+    push(mut dst, "mov x1, x0")
+    return i + 5
+}
+
 // Recognize a whole counted loop, including the guard and back edge.
-// Leave the original scalar path in place for zero to 63 remaining trips.
-// Only straight-line, wrapping arithmetic is eligible. A trap, side effect,
-// branch or use of the iteration variable rules out the entire transform.
-fn block(src: stringVector, start: u64, mut dst: stringVector) {
-    if start < 5 || start + 7 >= src.len { return }
+// The caller skips the old body only when the entire loop was replaced.
+fn loopPlan(src: stringVector, start: u64, mut dst: stringVector) -> u64 {
+    if start < 5 || start + 7 >= src.len { return 0 }
     head = src[start - 5]
     stop = src[start - 4]
     step = src[start - 2]
     branch = src[start]
     if !at(head, 0, ".Lcore") || !at(stop, 0, "ldr x0,") || src[start - 3] != "mov x1, x0" ||
-       !at(step, 0, "ldr x0,") || src[start - 1] != "cmp x0, x1" || !at(branch, 0, "b.hs .Lcore") { return }
+       !at(step, 0, "ldr x0,") || src[start - 1] != "cmp x0, x1" || !at(branch, 0, "b.hs .Lcore") { return 0 }
     end = slot(stop)
     cursor = slot(step)
-    if cursor == end || cursor >= 160 || end >= 160 { return }
+    if cursor == end || cursor >= 160 || end >= 160 { return 0 }
+    next = fieldLoop(src, start, cursor, end, mut dst)
+    if next == 0 { block(src, start, cursor, end, mut dst) }
+    return next
+}
+
+// Guarded variants leave the original scalar path in place. The affine
+// transform below handles blocks of 64, keeping the tail scalar.
+fn block(src: stringVector, start: u64, cursor: u64, end: u64, mut dst: stringVector) {
+    head = src[start - 5]
+    step = src[start - 2]
+    branch = src[start]
     bufferLoop(src, start, cursor, end, mut dst)
     last = start + 1
     while last < src.len && last <= start + 21 && !at(src[last], 0, ".Lcore") { last = last + 1 }
@@ -935,10 +1018,12 @@ fn emit(lines: stringVector) {
 fn optimize(src: stringVector) {
     if src.len == 0 { return }
     lines = stringVector()
+    skip = 0
     for i in 0..src.len {
+        if i < skip { continue }
         line = src[i]
         push(mut lines, line)
-        if at(line, 0, "b.hs ") { block(src, i, mut lines) }
+        if at(line, 0, "b.hs ") { skip = loopPlan(src, i, mut lines) }
     }
     frame = stringVector()
     promote(lines, mut frame)

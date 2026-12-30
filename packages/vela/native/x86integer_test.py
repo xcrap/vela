@@ -152,6 +152,46 @@ def run_arm(path, code, bank):
     return result
 
 
+@unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64", "Linux x86-64")
+class InPlace(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.temp.cleanup)
+        cls.tool = Translator(cls.temp.name, "x86integer")
+
+    def test_registers_and_flags(self):
+        mask = (1 << 64) - 1
+        _, empty = self.tool.compile([])
+        # Compare each result and every untouched bank word. XMM and
+        # memory-backed operands exercise the ordinary fallback.
+        for reg in (0, 2, 6, 12, 16, 19, 20, 21, 29):
+            dest = f"x{reg}"
+            for line, compute, length in [
+                ("and {}, {}, #65535", lambda x, y: x & 65535, 7),
+                ("orr {}, {}, #0xffffffffffffff80", lambda x, y: x | (mask - 127), 4),
+                ("eor {}, {}, #1", lambda x, y: x ^ 1, 4),
+                ("and {}, {}, #0xffffffff", lambda x, y: x & 0xffffffff, None),
+                ("eor {}, {}, x1", lambda x, y: x ^ y, 3),
+                ("orr {}, {}, x1, lsr #4", lambda x, y: x | (y >> 4), None),
+                ("lsl {}, {}, #63", lambda x, y: x << 63, 4),
+                ("lsr {}, {}, #3", lambda x, y: x >> 3, 4),
+                ("asr {}, {}, #7", lambda x, y: (x - ((x >> 63) << 64)) >> 7, 4),
+                ("mul {}, {}, x1", lambda x, y: x * y, 4),
+                ("madd {}, {}, x1, {}", lambda x, y: x * y + x, None),
+            ]:
+                with self.subTest(op=line, dest=dest):
+                    _, code = self.tool.compile([line.format(dest, dest, dest)])
+                    for x, y in ((0, 7), (0x8123456789abcdef, 0xabc123), (mask, mask)):
+                        bank = list(range(65))
+                        bank[reg], bank[1], bank[64] = x, y, 0x8c1
+                        result = run_x86(self.tool.dir / "test", code, bank)
+                        bank[reg] = compute(x, y) & mask
+                        self.assertEqual(result, bank)
+                    if reg not in (6, 16) and length is not None:
+                        self.assertEqual(len(code) - len(empty), length)
+
+
 @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64"
                      and shutil.which("qemu-aarch64"), "requires x86-64 Linux and qemu-aarch64")
 class IntegerTests(unittest.TestCase):
