@@ -5,6 +5,45 @@ import optimize_test
 
 
 class BufferLoops(optimize_test.Optimizer):
+    def test_swap_checked_row(self):
+        base, _, output = self.verify("""
+fn choose(mut row: vector) -> u64 {
+    push(mut row, 17)
+    return row.len - 1
+}
+fn main() {
+    a = vectors(2)
+    row = vector(1)
+    push(mut row, 3)
+    swapRow(mut a[choose(mut row)], mut row)
+    print(row.len)
+    swapRow(mut a[1], mut row)
+    print(pop(mut row))
+    print(pop(mut row))
+    b = byteVectors(1)
+    bytesRow = byteVector(1)
+    push(mut bytesRow, 255)
+    swapRow(mut b[0], mut bytesRow)
+    print(bytesRow.len)
+    c = stringVectors(1)
+    names = stringVector()
+    push(mut names, "first")
+    swapRow(mut c[0], mut names)
+    swapRow(mut c[0], mut names)
+    print(pop(mut names))
+}
+""")
+        self.assertEqual(output, "0\n17\n3\n0\nfirst\n")
+        self.assertEqual(base.count("bl vc_vector_slot\nldr x1, [sp], #16\nldr x0, [x0]\nmov x1, x0"), 5)
+        for size, index in ((0, "0"), (1, "1"), (1, "~0")):
+            self.verify(f"""
+fn main() {{
+    a = vectors({size})
+    row = vector()
+    swapRow(mut a[{index}], mut row)
+}}
+""", failure=True)
+
     def test_string_iteration_and_byte_views(self):
         base, asm, output = self.verify("""
 fn textBytes(s: string) {

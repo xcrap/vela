@@ -656,8 +656,11 @@ fn containers(s: string, mut p: u64[], callee: string) -> u64 {
         group = local(s, p, id)
         if !writable(p, group) || !table(p[group + 1]) { reject(p, "expected mutable vector table") }
         need(s, mut p, "[")
+        // Evaluate the index once, including any calls, before loading
+        // the other row. Its operand is a local, so no spill is needed.
         index(s, mut p, group)
-        save()
+        print("ldr x0, [x0]")
+        print("mov x1, x0")
         need(s, mut p, ",")
         need(s, mut p, "mut")
         other = name(s, mut p)
@@ -666,8 +669,6 @@ fn containers(s: string, mut p: u64[], callee: string) -> u64 {
         verify(p, p[row + 1], rowKind(p[group + 1]))
         need(s, mut p, ")")
         load(p, row)
-        restore(1)
-        print("ldr x1, [x1]")
         print("bl vc_swap_row")
         return 0
     }
