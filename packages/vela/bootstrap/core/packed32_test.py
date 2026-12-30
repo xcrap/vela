@@ -180,8 +180,40 @@ fn edit(mut data: {kind}[]) {{}}
 fn read(data: {kind}[]) {{}}
 fn bad(row: Row) {{ {call} }}
 """
-                    result = self.invoke(source, "check", status=1)
-                    self.assertEqual(json.loads(result.stdout)["code"], "type_mismatch")
+                    result = json.loads(self.invoke(source, "check", status=1).stdout)
+                    if call.startswith("edit"):
+                        self.assertEqual(result["code"], "read_only")
+                        self.assertIn("Assign the field to a local", result["message"])
+                    else:
+                        self.assertEqual(result["code"], "type_mismatch")
+
+    def test_numeric_views_need_a_shared_argument(self):
+        for constructor in ("u32s", "f32s", "array", "floats"):
+            with self.subTest(constructor=constructor):
+                source = f"fn main() {{ a = {constructor}(1)\nv = view(a, 0, 1) }}"
+                result = json.loads(self.invoke(source, "check", status=1).stdout)
+                self.assertEqual(result["code"], "view_context")
+                self.assertIn("shared array arguments", result["message"])
+
+    def test_numeric_views_respect_shadowing(self):
+        source = """
+fn read(a: u32[]) { print(a.len) }
+fn bad(view: fn(u32[], u64, u64) -> u64) {
+    a = u32s(1)
+    read(view(a, 0, 1))
+}
+"""
+        result = json.loads(self.invoke(source, "check", status=1).stdout)
+        self.assertEqual(result["code"], "buffer_argument")
+        self.assertIn("shadowed", result["message"])
+        source = """
+fn read(a: u32[]) { print(a.len) }
+fn main() {
+    view = u32s(2)
+    read(view)
+}
+"""
+        self.assertEqual(self.invoke(source).stdout, "2\n")
 
     def test_reject_implicit_conversion_and_invalid_loans(self):
         cases = [

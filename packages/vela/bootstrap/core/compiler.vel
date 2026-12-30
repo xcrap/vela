@@ -856,10 +856,13 @@ fn byteKind(p: u64[], start: u64, t: u64) {
 
 // Views are transient shared loans. Preserve their original owner through
 // nested offset calculations, including a view of another view.
-fn readLoan(s: string, mut p: u64[]) -> u64 {
+fn readLoan(s: string, mut p: u64[], viewCall: bool) -> u64 {
     start = p[0]
     source = local(s, p, word(s, p))
     t = expr(s, mut p, 1)
+    if viewCall && isArray(t) && t != 8 {
+        rejectAt(p, start, "view_context", "numeric views are only allowed as shared array arguments")
+    }
     byteKind(p, start, t)
     if t == 15 { return p[8188] }
     if t == 14 { return 0 }
@@ -883,7 +886,7 @@ fn copyCall(s: string, mut p: u64[]) -> u64 {
     save()
     need(s, mut p, ",")
     read = p[0]
-    source = readLoan(s, mut p)
+    source = readLoan(s, mut p, false)
     if source == dest { rejectAt(p, read, "borrow_conflict", "array already borrowed") }
     commaArg(s, mut p, 1)
     commaArg(s, mut p, 1)
@@ -1041,7 +1044,7 @@ fn builtin(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
     if callee == "copyBytes" { return copyCall(s, mut p) }
     byteView = callee == "view" || (p[8189] != 0 && callee == "scan_byteView")
     if byteView || callee == "snapshot" {
-        owner = readLoan(s, mut p)
+        owner = readLoan(s, mut p, byteView)
         commaArg(s, mut p, 1)
         commaArg(s, mut p, 1)
         need(s, mut p, ")")
@@ -1493,6 +1496,13 @@ fn numericLoan(s: string, mut p: u64[], expected: u64, depth: u64) -> u64 {
     start = p[0]
     key = name(s, mut p)
     if key == "view" && take(s, mut p, "(") {
+        // Preserve the ordinary call lookup. A user function, callback
+        // or constructor cannot be bypassed to create a borrowed range.
+        binding = localAt(s, p, key, start)
+        if (binding != 0 && callable(p[binding + 1])) ||
+           member(s, p, p[14], key, false) != 0 || member(s, p, p[14], key, true) != 0 {
+            rejectAt(p, start, "buffer_argument", "view is shadowed here. Pass a named array")
+        }
         if depth >= 64 { reject(p, "too many nested views") }
         owner = numericLoan(s, mut p, expected, depth + 1)
         commaArg(s, mut p, 1)
@@ -1541,7 +1551,7 @@ fn borrow(s: string, mut p: u64[], base: u64, n: u64, callee: string) {
     if exclusive(param) { need(s, mut p, "mut") }
     start = p[0]
     at = 0
-    if param == 9 { at = readLoan(s, mut p) }
+    if param == 9 { at = readLoan(s, mut p, false) }
     else if sharedNumeric(param) {
         at = numericLoan(s, mut p, localKind(param), 0)
     } else {
@@ -1550,6 +1560,13 @@ fn borrow(s: string, mut p: u64[], base: u64, n: u64, callee: string) {
         if at == 0 { rejectAt(p, start, "buffer_argument", "expected array owner") }
         expected = localKind(param)
         if exclusive(param) && !writable(p, at) {
+            if recordType(p[at + 1]) && isArray(expected) && take(s, mut p, ".") {
+                fieldStart = p[0]
+                load(p, at)
+                actual = loadField(s, mut p, p[at + 1])
+                verifyAt(s, p, fieldStart, actual, expected)
+                rejectAt(p, fieldStart, "read_only", "array fields are read-only. Assign the field to a local before passing mut")
+            }
             if p[8179] != 0 {
                 if p[at + 1] != 14 && !table(p[at + 1]) { verifyAt(s, p, start, p[at + 1], expected) }
                 rejectAt(p, start, "read_only", "'" + key + "' is read-only here")

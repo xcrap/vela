@@ -45,3 +45,9 @@ This prints `8` and `3`. Save the example as `mesh.vel` and run `./vela run mesh
 Pass `view(data, start, count)` directly to a shared parameter of the same element type to read a range without copying it. A view cannot outlive the call or overlap a mutable argument. Pass the original array with `mut` to update it.
 
 A record stores its own snapshot of a buffer. A shared call such as `total(mesh.heights)` or `total(view(mesh.heights, 1, 2))` borrows that snapshot directly. This also works for `u64[]` and `f64[]` fields. For mutation, extract the field into a local variable first. Changing the original array or the extracted copy leaves the record unchanged.
+
+## Diagnostics
+
+- Saving a numeric view in a local variable reports `view_context`. Pass the view directly to a shared array parameter.
+- Passing `mut mesh.heights` reports `read_only`. Assign `local = mesh.heights`, pass `mut local`, then assign `mesh.heights = local` if you want to replace the field.
+- If a callback named `view` hides the built-in operation, the compiler reports `buffer_argument` for that call in a shared numeric argument. Rename the callback or pass a named array.

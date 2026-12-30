@@ -14,6 +14,23 @@ class Lowering(bootstrap.Core):
         self.assertEqual(p.returncode, 1, p.stderr)
         self.assertRegex(p.stderr.decode(), rf"^issue \d+ {code} ")
 
+    def test_numeric_view_shadowing(self):
+        # The public bundle reserves this spelling. The core itself also
+        # accepts user functions and types named view.
+        for named in ("fn view(a: u32[], i: u64, n: u64) -> u64 { return 7 }",
+                      "struct view { item: u64 }", "enum view { only }"):
+            with self.subTest(named=named):
+                self.reject_code("buffer_argument", named + """
+fn read(a: u32[]) { print(a.len) }
+fn main() { a = u32s(1)
+    read(view(a, 0, 1))
+}
+""")
+        self.assertEqual(self.run_body("""
+fn view(n: u64) -> u64 { return n + 4 }
+fn main() { print(view(1)) }
+"""), b"5\n")
+
     def test_unused_results(self):
         module = self.work / "reader.vel"
         module.write_text('fn read() -> Result { return success("ok") }')
