@@ -788,10 +788,9 @@ fn specialize(src: u8[], i: u64, tag: u64, offsets: u64[], symbols: dict, bss: u
     }
     if tag >> 32 == 12 { return littleWord((tag & 1) != 0, offsets[i+1], mut out, at) }
     if tag == ((11 << 32) | 1) { return x86arena.clearBlocks(mut out, at) }
-    if tag >> 32 == 11 && (tag & 0xffffffff) >= 2 {
-        return x86arena.vectorPair(symbols, bss, tag & 0xffffffff, mut out, at)
+    if tag >> 32 == 11 {
+        return x86arena.emit(symbols, bss, tag & 0xffffffff, mut out, at)
     }
-    if tag >> 32 == 11 { return x86arena.emit(symbols, bss, mut out, at) }
     if tag >> 32 == 10 { return x86float.loop(src, i, tag & 0xffffffff, offsets, mut out, at) }
     if tag >> 32 == 9 { return x86fill.emit(src, i, tag & 0xffffffff, offsets, mut out, at) }
     if tag >> 32 == 8 { return x86loop.emit(src, i, tag & 0xffffffff, offsets, mut out, at) }

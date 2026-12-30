@@ -1,4 +1,4 @@
-// Public: index emit clearBlocks vectorPair
+// Public: index emit clearBlocks
 // Only the managed allocator with the matching header and bin contract
 // opts into this path. Bootstrap bump allocators keep their own ABI.
 import x86
@@ -106,6 +106,39 @@ fn constructor(src: u8[], symbols: dict, scans: u64[], entry: u64, words: bool) 
            x86row.word(src, ready+4) == 0xd65f03c0
 }
 
+// Enter the common fast path only for the checked byte bound. The
+// ordinary helper still handles oversized requests, overflow and GC.
+fn smallRequest(src: u8[], symbols: dict, scans: u64[], entry: u64) -> bool {
+    if entry < 80 || entry+2 >= scans.len || scans[entry] != 0 { return false }
+    hit = x86row.word(src, entry+1)
+    return x86row.word(src, entry) == 0xf13f801f && // cmp x0,4064
+           (hit & 0xff00001f) == 0x54000003 &&
+           4*(entry+1+x86control.signedBits(hit >> 5, 19)) == symbols[".Afast"]
+}
+
+// The two numeric wrappers differ only in the overflow check, scaling
+// and target. Both replace the physical byte count with a lane count.
+fn arrayBody(src: u8[], symbols: dict, scans: u64[], entry: u64, packed: bool) -> bool {
+    if entry < 80 || entry+8 >= scans.len || scans[entry] != 0 { return false }
+    limit = 0xd357fc09 // lsr x9,x0,23
+    scale = 0xd37df000 // lsl x0,x0,3
+    target = symbols[".Kwords_allocate"]
+    if packed {
+        limit = 0xd358fc09 // lsr x9,x0,24
+        scale = 0xd37ef400 // lsl x0,x0,2
+        target = symbols["vc_bytes"]
+    }
+    guard = x86row.word(src, entry+1)
+    call = x86row.word(src, entry+4)
+    return x86row.word(src, entry) == limit && (guard & 0xff00001f) == 0xb5000009 &&
+           4*(entry+1+x86control.signedBits(guard >> 5, 19)) == symbols["vc_trap"] &&
+           x86row.word(src, entry+2) == 0xa9bf7be0 && x86row.word(src, entry+3) == scale &&
+           (call & 0xfc000000) == 0x94000000 &&
+           4*(entry+4+x86control.signedBits(call, 26)) == target &&
+           x86row.word(src, entry+5) == 0xa8c17be9 && x86row.word(src, entry+6) == 0xf81f8009 &&
+           x86row.word(src, entry+7) == 0xd65f03c0
+}
+
 fn index(src: u8[], symbols: dict, mut scans: u64[]) {
     if !hasKey(symbols, ".Lmanaged_pair_scans") || !hasKey(symbols, ".Aword_tail_v1") ||
        symbols[".Aword_tail_v1"] != symbols[".Afast"] { return }
@@ -117,26 +150,31 @@ fn index(src: u8[], symbols: dict, mut scans: u64[]) {
        ((arena | bins | used) & 7) != 0 || limit <= arena || limit - arena > 234881024 ||
        used < limit || bins < used + 8 || symbols[".Alimit"] != bins + 2304 ||
        symbols[".Adirty_end"] != bins + 2312 { return }
-    entry = symbols["vc_array"] / 4
-    if entry < 80 || entry + 8 >= scans.len || scans[entry] != 0 { return }
-    call = x86row.word(src, entry + 4)
-    if x86row.word(src, entry) != 0xd357fc09 || // lsr x9, x0, #23
-       (call & 0xfc000000) != 0x94000000 ||
-       4 * (entry + 4 + x86control.signedBits(call, 26)) != symbols[".Kwords_allocate"] ||
-       x86row.word(src, entry + 6) != 0xf81f8009 || // stur x9, [x0, #-8]
-       x86row.word(src, entry + 7) != 0xd65f03c0 { return }
-    scans[entry] = 11 << 32
     block = symbols[".Azero_bulk"] / 4
-    if block < 80 || block + 12 >= scans.len { return }
-    for i in 0..12 {
+    if block < 80 || block + 17 >= scans.len { return }
+    for i in 0..17 {
         if scans[block+i] != 0 { return }
         if i < 8 && x86row.word(src, block+i) != 0xa9007d9f + (i << 16) { return }
     }
     if x86row.word(src, block+8) == 0x9102018c && x86row.word(src, block+9) == 0xd1020129 &&
-       x86row.word(src, block+10) == 0xf102013f && x86row.word(src, block+11) == 0x54fffea2 {
+       x86row.word(src, block+10) == 0xf102013f && x86row.word(src, block+11) == 0x54fffea2 &&
+       x86row.word(src, block+12) == 0xb4000089 && x86row.word(src, block+13) == 0xa8817d9f &&
+       x86row.word(src, block+14) == 0xd1004129 && x86row.word(src, block+15) == 0xb5ffffc9 &&
+       x86row.word(src, block+16) == 0xd65f03c0 {
         scans[block] = (11 << 32) | 1
-        if pairBody(src, symbols, scans) && exactBody(src, symbols, scans) &&
-           carveBody(src, symbols, scans) {
+        if !exactBody(src, symbols, scans) || !carveBody(src, symbols, scans) { return }
+        entry = symbols["vc_array"] / 4
+        if arrayBody(src, symbols, scans, entry, false) &&
+           smallRequest(src, symbols, scans, symbols[".Kwords_allocate"] / 4) {
+            scans[entry] = 11 << 32
+        }
+        raw = symbols["vc_bytes"] / 4
+        if symbols[".Kallocate"] == raw*4 && smallRequest(src, symbols, scans, raw) {
+            scans[raw] = (11 << 32) | 5
+            lanes = symbols["vc_array32"] / 4
+            if arrayBody(src, symbols, scans, lanes, true) { scans[lanes] = (11 << 32) | 6 }
+        }
+        if pairBody(src, symbols, scans) {
             scans[symbols[".Kvector_pair"] / 4] = (11 << 32) | 2
             words = symbols["vc_vector_capacity"] / 4
             bytes = symbols["vc_byte_vector"] / 4
@@ -146,20 +184,23 @@ fn index(src: u8[], symbols: dict, mut scans: u64[]) {
     }
 }
 
-// Clear only whole 128-byte chunks. Leave one full iteration for the
-// ordinary loop to set the final flags and process any remainder.
-// R8 is x12, RDI is x2. The count in x9 is measured in bytes.
+// The final bulk comparison always sees a remainder below 128. The
+// 16-byte tail does not change those flags. Clear both in one pass,
+// leaving R8 (x12) just past the payload and x9 zero.
 fn clearBlocks(mut out: u8[], at: u64) -> u64 {
     p = x86.load(mut out, at, 1, 9)
-    short = x86.op(mut out, p, 0x4881f90001000072) // cmp rcx,256 / jb
-    p = x86.op(mut out, short+1, 0x4889fa4c89c7)  // rdx = rdi / rdi = r8
-    p = x86.op(mut out, p, 0x4989ca4983e27f)      // r10 = rcx & 127
-    p = x86.op(mut out, p, 0x4981c280000000)      // reserve 128 more bytes
-    p = x86.store(mut out, p, 10, 9)
-    p = x86.op(mut out, p, 0x4c29d148c1e903)      // rcx = (rcx - r10) / 8
-    p = x86.op(mut out, p, 0x31c0f348ab)          // xor eax,eax / rep stosq
-    p = x86.op(mut out, p, 0x4989f84889d7)        // r8 = end / restore rdi
-    out[short] = p - short - 1
+    short = x86.op(mut out, p, 0x4881f98000000072) // cmp rcx,128 / jb
+    odd = x86.op(mut out, short+1, 0xf6c10f75)     // test cl,15 / jnz
+    p = x86.op(mut out, odd+1, 0x4889fa4c89c7)     // save rdi (x2) / rdi = r8
+    p = x86.op(mut out, p, 0x48c1e903)             // rcx = words
+    p = x86.op(mut out, p, 0x31c0f348ab)           // xor eax,eax / rep stosq
+    p = x86.op(mut out, p, 0x4989f84889d7)         // r8 = end / restore rdi
+    p = x86.store(mut out, p, 0, 9)
+    p = x86.op(mut out, p, 0xb882000000)           // N=1 and Z=C=V=0
+    p = x86.store(mut out, p, 0, 64)
+    p = x86.op(mut out, p, 0x41ffa7f0000000)       // return via x30
+    out[short] = p-short-1
+    out[odd] = p-odd-1
     return p
 }
 
@@ -182,49 +223,71 @@ fn clearSmall(mut out: u8[], at: u64) -> u64 {
     return p
 }
 
-// Below 128 payload bytes the allocator always clears, even after
-// collection rewinds the tail. Each two word counts share one bin.
-// Leave exact holes, cached splits and collection to vc_array.
-fn emit(symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
-    large = x86.op(mut out, at, 0x4883fb0d0f87) // cmp rbx,13 / ja
-    p = x86.op(mut out, large+4, 0x488d0d) // lea rcx,[bins]
-    p = x86control.rel(mut out, p, bss + (symbols[".Abins"] & 0xffffffff))
-    p = x86.op(mut out, p, 0x89dad1ea)           // edx = length / 2
-    p = x86.op(mut out, p, 0xb81201000029d0)     // eax = 274 - edx
-    p = x86.op(mut out, p, 0x488b04c1)           // exact bin head
-    p = x86.op(mut out, p, 0x480b8198080000)     // cached split
-    holes = x86.op(mut out, p, 0x0f85)
-    p = x86.op(mut out, holes+4, 0xc1e20483c220) // extent = (edx + 2) * 16
-    p = x86.op(mut out, p, 0x4c8d15) // lea r10,[used]
-    p = x86control.rel(mut out, p, bss + (symbols[".Kused"] & 0xffffffff))
-    p = x86.op(mut out, p, 0x4d8b1a498d0413) // r11 = used, rax = used + extent
-    p = x86.op(mut out, p, 0x483b8100090000) // cmp rax,[rcx+2304]
-    full = x86.op(mut out, p, 0x0f87)
-    p = x86.op(mut out, full+4, 0x498902) // commit used
-    p = x86.op(mut out, p, 0x4c8d15)
-    p = x86control.rel(mut out, p, bss + (symbols[".Karena"] & 0xffffffff))
-    p = x86.op(mut out, p, 0x4d01daffc2) // r10 = header, edx = extent | 1
-    p = x86.op(mut out, p, 0x49891249895a08)
-    p = x86.store(mut out, p, 3, 9) // vc_array returns the word count in x9
-    p = x86.op(mut out, p, 0x498d5a10) // rbx = payload
-    p = x86.op(mut out, p, 0x83ea11) // remove allocated bit and header
-    p = clearSmall(mut out, p)
-    // .Ainstall compares the payload extent against 128. All these
-    // sizes give N=1 and Z=C=V=0. Other guest registers are unchanged.
+// RCX = bins, RBX = payload, EDX = aligned payload bytes.
+// Reproduce the final flags of .Ainstall or .Afast_bulk on every path.
+fn clearPayload(mut out: u8[], at: u64) -> u64 {
+    // Large, untouched BSS needs no stores. Match the flags from
+    // comparing the payload address with .Adirty_end on this return.
+    small = x86.op(mut out, at, 0x81fa8000000072)
+    dirty = x86.op(mut out, small+1, 0x483b990809000072)
+    p = x86.op(mut out, dirty+1, 0xf5)           // ARM no-borrow
+    p = x86.save(mut out, p)
+    fresh = x86.op(mut out, p, 0xeb)
+    out[dirty] = fresh-dirty
+    medium = x86.op(mut out, fresh+1, 0x81fa0001000072) // cmp edx,256 / jb
+    p = x86.op(mut out, medium+1, 0x4989fb4889df) // save rdi / rdi = payload
+    p = x86.op(mut out, p, 0x89d1c1e90331c0)     // rcx = words, eax = 0
+    p = x86.op(mut out, p, 0xf348ab4c89df)       // rep stosq / restore rdi
+    cleared = x86.op(mut out, p, 0xeb)
+    out[medium] = cleared-medium
+    out[small] = cleared-small
+    p = clearSmall(mut out, cleared+1)
+    // The final compare in both clearing loops sees fewer than 128 bytes.
+    out[cleared] = p-cleared-1
     p = x86.op(mut out, p, 0xb882000000)
     p = x86.store(mut out, p, 0, 64)
-    p = x86.op(mut out, p, 0x41ffa7f0000000) // return via x30
-    x86control.rel(mut out, large, p)
-    x86control.rel(mut out, holes, p)
-    x86control.rel(mut out, full, p)
+    out[fresh] = p-fresh-1
     return p
 }
 
-// Reserve both blocks from a hole or the tail. A miss falls through
-// to the original pair probe (2), word (3) or byte (4) constructor.
-fn vectorPair(symbols: dict, bss: u64, kind: u64, mut out: u8[], at: u64) -> u64 {
+// The physical extent already includes 48 bytes for the vector.
+fn installPair(kind: u64, mut out: u8[], at: u64) -> u64 {
     p = at
-    if kind == 2 {
+    if kind != 2 {
+        // The wrapper leaves capacity and the original link below SP.
+        p = x86.load(mut out, p, 11, 30)
+        p = x86.op(mut out, p, 0x49895ef04d895ef8)
+    }
+    p = x86.op(mut out, p, 0x31c0)
+    p = x86.op(mut out, p, 0x49c70231000000)     // extent 48 | allocated
+    p = x86.op(mut out, p, 0x49c7420803000000)   // length 3
+    p = x86.op(mut out, p, 0x4989421049894228)   // count and padding
+    p = x86.op(mut out, p, 0x83ea408d4211)       // edx = payload, eax = extent | 1
+    p = x86.op(mut out, p, 0x49894230)           // store size
+    if kind == 2 { p = x86.op(mut out, p, 0x480fbaf33f) } // btr rbx,63
+    p = x86.op(mut out, p, 0x49895a38)           // store logical capacity
+    p = x86.op(mut out, p, 0x498d5a40)           // rbx = buffer payload
+    p = clearPayload(mut out, p)
+    if kind != 2 {
+        // Complete .Kpair_ready after clearing. Keep the saved NZCV,
+        // restore x9 to logical capacity and return the header in x0/x1.
+        p = x86.op(mut out, p, 0x488d73d0498b46f0) // rsi = header, rax = capacity
+        p = x86.store(mut out, p, 0, 9)
+        p = x86.op(mut out, p, 0x4889460848895e10)
+        p = x86.op(mut out, p, 0x4889f3)
+    }
+    return p
+}
+
+// Reserve from a cached split, exact hole or the tail in arena.s order.
+// A miss falls through to the original word array (0), pair probe (2),
+// word vector (3), byte vector (4), bytes (5) or packed array (6).
+fn emit(symbols: dict, bss: u64, kind: u64, mut out: u8[], at: u64) -> u64 {
+    p = at
+    if kind == 0 { p = x86.op(mut out, p, 0x4881fbfc010000) } // words >= 508
+    else if kind == 6 { p = x86.op(mut out, p, 0x4881fbf8030000) } // lanes >= 1016
+    else if kind == 5 { p = x86.op(mut out, p, 0x4881fbe00f0000) } // bytes >= 4064
+    else if kind == 2 {
         p = x86.load(mut out, p, 2, 9)              // rdx = byte count
         p = x86.op(mut out, p, 0x4881fab00f0000)
     } else {
@@ -235,10 +298,13 @@ fn vectorPair(symbols: dict, bss: u64, kind: u64, mut out: u8[], at: u64) -> u64
     }
     large = x86.op(mut out, p, 0x0f83)
     p = large+4
-    if kind == 3 { p = x86.op(mut out, p, 0x8d14dd50000000) }
+    if kind == 0 { p = x86.op(mut out, p, 0x8d14dd20000000) }
+    else if kind == 6 { p = x86.op(mut out, p, 0x8d149d20000000) }
+    else if kind == 5 { p = x86.op(mut out, p, 0x8d5320) }
+    else if kind == 3 { p = x86.op(mut out, p, 0x8d14dd50000000) }
     else if kind == 4 { p = x86.op(mut out, p, 0x8d5350) }
     else { p = x86.op(mut out, p, 0x8d5250) }
-    p = x86.op(mut out, p, 0x83e2f0) // edx = (bytes + 80) & -16
+    p = x86.op(mut out, p, 0x83e2f0) // 16-byte alignment, including a spare NUL
     p = x86.op(mut out, p, 0x488d0d)
     p = x86control.rel(mut out, p, bss + (symbols[".Abins"] & 0xffffffff))
     p = x86.op(mut out, p, 0x488b8198080000)     // cached minimum extent
@@ -278,49 +344,14 @@ fn vectorPair(symbols: dict, bss: u64, kind: u64, mut out: u8[], at: u64) -> u64
     out[carved] = p-carved-1
     out[linked] = p-linked-1
     out[popped] = p-popped-1
-    if kind != 2 {
-        // The wrapper leaves capacity and the original link below SP.
-        p = x86.load(mut out, p, 11, 30)
-        p = x86.op(mut out, p, 0x49895ef04d895ef8)
-    }
-    p = x86.op(mut out, p, 0x31c0)
-    p = x86.op(mut out, p, 0x49c70231000000)     // extent 48 | allocated
-    p = x86.op(mut out, p, 0x49c7420803000000)   // length 3
-    p = x86.op(mut out, p, 0x4989421049894228)   // count and padding
-    p = x86.op(mut out, p, 0x83ea408d4211)       // edx = payload, eax = extent | 1
-    p = x86.op(mut out, p, 0x49894230)           // store size
-    if kind == 2 { p = x86.op(mut out, p, 0x480fbaf33f) } // btr rbx,63
-    p = x86.op(mut out, p, 0x49895a38)           // store logical capacity
-    p = x86.op(mut out, p, 0x498d5a40)           // rbx = buffer payload
-    // Large, untouched BSS needs no stores. Match the flags from
-    // comparing the payload address with .Adirty_end on this return.
-    small = x86.op(mut out, p, 0x81fa8000000072)
-    dirty = x86.op(mut out, small+1, 0x483b990809000072)
-    p = x86.op(mut out, dirty+1, 0xf5)           // ARM no-borrow
-    p = x86.save(mut out, p)
-    fresh = x86.op(mut out, p, 0xeb)
-    out[dirty] = fresh-dirty
-    medium = x86.op(mut out, fresh+1, 0x81fa0001000072) // cmp edx,256 / jb
-    p = x86.op(mut out, medium+1, 0x4989fb4889df) // save rdi / rdi = payload
-    p = x86.op(mut out, p, 0x89d1c1e90331c0)     // rcx = words, eax = 0
-    p = x86.op(mut out, p, 0xf348ab4c89df)       // rep stosq / restore rdi
-    cleared = x86.op(mut out, p, 0xeb)
-    out[medium] = cleared-medium
-    out[small] = cleared-small
-    p = clearSmall(mut out, cleared+1)
-    // The final compare in both clearing loops sees fewer than 128 bytes.
-    out[cleared] = p-cleared-1
-    p = x86.op(mut out, p, 0xb882000000)
-    p = x86.store(mut out, p, 0, 64)
-    out[fresh] = p-fresh-1
-    if kind != 2 {
-        // Complete .Kpair_ready after clearing. Keep the saved NZCV,
-        // restore x9 to logical capacity and return the header in x0/x1.
-        p = x86.op(mut out, p, 0x488d73d0498b46f0) // rsi = header, rax = capacity
-        p = x86.store(mut out, p, 0, 9)
-        p = x86.op(mut out, p, 0x4889460848895e10)
-        p = x86.op(mut out, p, 0x4889f3)
-    }
+    if kind == 0 || kind == 5 || kind == 6 {
+        p = x86.op(mut out, p, 0xffc2) // allocated bit
+        p = x86.op(mut out, p, 0x49891249895a08) // allocated extent, logical length
+        // vc_bytes preserves x9. The array wrappers return their count there.
+        if kind != 5 { p = x86.store(mut out, p, 3, 9) }
+        p = x86.op(mut out, p, 0x498d5a1083ea11) // rbx = payload, edx = extent - 16
+        p = clearPayload(mut out, p)
+    } else { p = installPair(kind, mut out, p) }
     p = x86.op(mut out, p, 0x41ffa7f0000000)     // return via x30
     x86control.rel(mut out, large, p)
     x86control.rel(mut out, rebin, p)

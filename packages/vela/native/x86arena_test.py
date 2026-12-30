@@ -1,4 +1,4 @@
-"""Small word arrays use exactly the managed allocator's physical layout."""
+"""Native allocations must preserve the layout and behavior of the managed arena."""
 from pathlib import Path
 import platform
 import subprocess
@@ -9,13 +9,13 @@ from x86comparison_test import CORE, LINKER
 
 CONSTRUCTOR = bytes.fromhex("49 89 5e f0 4d 89 5e f8")
 PAIR = bytes.fromhex("49 c7 02 31 00 00 00 49 c7 42 08 03 00 00 00")
-FAST = bytes.fromhex("89 da d1 ea b8 12 01 00 00 29 d0 48 8b 04 c1")
+FAST = bytes.fromhex("48 81 fb fc 01 00 00 0f 83")
 
 
 @unittest.skipUnless(platform.machine() == "x86_64", "requires the x86-64 linker")
 class SmallArrays(unittest.TestCase):
     def execute(self, body, *, marker=True, capacity=4096, status=0, changed=False,
-                pair=True, exact=True, carve=True, wrappers=True):
+                pair=True, exact=True, carve=True, wrappers=True, bound=True):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
             kernel = folder / "kernel.s"
@@ -34,6 +34,8 @@ class SmallArrays(unittest.TestCase):
                 runtime = runtime.replace("str x12, [x10, #2240]", "str x12, [x10, #2248]")
             if not carve:
                 runtime = runtime.replace("ldr x10, [x10, #2216]", "ldr x10, [x10, #2224]")
+            if not bound:
+                runtime = runtime.replace("cmp x0, #4064", "cmp x0, #4048")
             if not wrappers:
                 runtime = runtime.replace(".Kpair_ready:\n", ".Kpair_ready:\n    mov x0, x0\n")
             kernel.write_text(runtime)
@@ -47,13 +49,18 @@ class SmallArrays(unittest.TestCase):
             result = subprocess.run([exe], capture_output=True, timeout=5)
             self.assertEqual(result.returncode, status, result.stderr)
             image = exe.read_bytes()
-            self.assertEqual(FAST in image, marker)
-            matched = marker and pair and exact and carve and not changed
+            arena = marker and exact and carve and not changed
+            arrays = arena and bound
+            self.assertEqual(FAST in image, arrays)
+            matched = arena and pair
             self.assertEqual(PAIR in image, matched)
-            self.assertEqual(bytes.fromhex("f3 0f 7f 44 13 f0 83 ea 20 77") in image, marker)
-            self.assertEqual(bytes.fromhex("48 ff c8 48 39 d0 73") in image, matched)
+            self.assertEqual(bytes.fromhex("f3 0f 7f 44 13 f0 83 ea 20 77") in image, arrays or matched)
+            self.assertEqual(bytes.fromhex("48 81 fb e0 0f 00 00 0f 83") in image, arrays)
+            self.assertEqual(bytes.fromhex("48 81 fb f8 03 00 00 0f 83") in image, arrays)
+            emitted = 3 * int(arrays) + int(matched) * (3 if wrappers else 1)
+            self.assertEqual(image.count(bytes.fromhex("48 ff c8 48 39 d0 73")), emitted)
             ends = bytes.fromhex("f3 0f 7f 03 f3 0f 7f 44 13 f0 83 ea 20 76")
-            self.assertEqual(image.count(ends), int(marker) + int(matched) * (3 if wrappers else 1))
+            self.assertEqual(image.count(ends), emitted)
             self.assertEqual(image.count(CONSTRUCTOR), 2 if matched and wrappers else 0)
             self.assertEqual(bytes.fromhex("31 c0 f3 48 ab 49 89 f8 48 89 d7") in image,
                              marker and not changed)
@@ -399,7 +406,7 @@ class SmallArrays(unittest.TestCase):
 """)
 
     def test_bulk_clear(self):
-        for size in (128, 240, 256, 272, 384, 512, 1024):
+        for size in (*range(128, 273, 16), 384, 512, 1024, 2304):
             stores = "\n".join(f"    str x2, [x19, #{i}]" for i in range(0, size+16, 8))
             checked = "\n".join(f"    ldr x7, [x19, #{i}]\n    cbnz x7, vc_trap"
                                 for i in range(8, size+8, 8))
@@ -412,6 +419,9 @@ class SmallArrays(unittest.TestCase):
     add x12, x19, #8
     mov x9, #{size}
     bl .Azero_bulk
+    b.pl vc_trap
+    b.eq vc_trap
+    b.vs vc_trap
     b.hs vc_trap
     cbnz x9, vc_trap
     cmp x2, #45
@@ -430,9 +440,9 @@ class SmallArrays(unittest.TestCase):
         self.execute("    mov x0, #0", changed=True)
 
     def test_padding_headers_and_registers(self):
-        for count in range(15):
+        for count in (*range(16), 28, 29, 30, 31, 32, 506, 507):
             size = (count * 8 + 32) & ~15
-            dirty = "\n".join(f"    stp x1, x2, [x19, #{i}]" for i in range(16, size, 16))
+            dirty = "\n".join(f"    str x1, [x19, #{i}]" for i in range(16, size, 8))
             zeroes = "\n".join(f"    ldr x7, [x0, #{i}]\n    cbnz x7, vc_trap"
                                for i in range(0, size - 16, 8))
             with self.subTest(count=count):
@@ -481,7 +491,7 @@ class SmallArrays(unittest.TestCase):
 """)
 
     def test_exact_hole_before_tail(self):
-        for count in range(1, 14, 2):
+        for count in (*range(1, 14, 2), 14, 127, 507):
             size = (count * 8 + 32) & ~15
             self.execute(f"""
     mov x0, #{count - 1}
@@ -494,6 +504,8 @@ class SmallArrays(unittest.TestCase):
     adrp x3, .Abins
     add x3, x3, :lo12:.Abins
     str x1, [x3, #{8*(276 - size//16)}]
+    add x4, x1, x2
+    str x4, [x3, #2312]
     mov x0, #{count}
     bl vc_array
     cmp x0, x19
@@ -502,9 +514,126 @@ class SmallArrays(unittest.TestCase):
     cbnz x4, vc_trap
     ldr x4, [x3, #{8*(276 - size//16)}]
     cbnz x4, vc_trap
+""", capacity=65536)
+
+    def test_managed_sizes(self):
+        for name, width in (("vc_bytes", 1), ("vc_array32", 4), ("vc_array", 8)):
+            self.check_sizes(name, width)
+            self.execute(f"    mov x0, #-1\n    bl {name}", status=70)
+
+    def check_sizes(self, name, width):
+        for size in (0, 1, 15, 16, 111, 112, 239, 240, 4063, 4064):
+            count = size // width
+            extent = (count * width + 32) & -16
+            with self.subTest(name=name, count=count):
+                self.execute(f"""
+    adrp x19, .Karena
+    add x19, x19, :lo12:.Karena
+    adrp x20, .Abins
+    add x20, x20, :lo12:.Abins
+    mov x21, #{extent}
+    str x21, [x20, #2304]
+    add x22, x19, x21
+    str x22, [x20, #2312]
+    mov x3, x19
+.poison:
+    stp x21, x21, [x3], #16
+    cmp x3, x22
+    b.lo .poison
+    str x21, [x22]
+    mov x9, #29
+    mov x2, #35
+    mov x0, #{count}
+    bl {name}
+    cmp x9, #{29 if width == 1 else count}
+    b.ne vc_trap
+    cmp x2, #35
+    b.ne vc_trap
+    ldp x3, x4, [x19]
+    add x5, x21, #1
+    cmp x3, x5
+    b.ne vc_trap
+    cmp x4, #{count}
+    b.ne vc_trap
+    add x3, x19, #16
+    cmp x3, x0
+    b.ne vc_trap
+.zero:
+    ldp x3, x4, [x0], #16
+    cbnz x3, vc_trap
+    cbnz x4, vc_trap
+    cmp x0, x22
+    b.lo .zero
+    ldr x3, [x22]
+    cmp x3, x21
+    b.ne vc_trap
+""", capacity=8192)
+
+    def test_first_clean_payload(self):
+        for name, count in (("vc_bytes", 112), ("vc_array32", 28), ("vc_array", 14)):
+            # Payload starts exactly on the first clean byte. The dirty
+            # limit comparison must leave carry and zero set on return.
+            with self.subTest(name=name):
+                self.execute(f"""
+    adrp x19, .Karena
+    add x19, x19, :lo12:.Karena
+    add x19, x19, #16
+    adrp x20, .Abins
+    add x20, x20, :lo12:.Abins
+    mov x21, #144
+    str x21, [x20, #2304]
+    str x19, [x20, #2312]
+    mov x0, #{count}
+    bl {name}
+    b.ne vc_trap
+    b.lo vc_trap
+    b.mi vc_trap
+    b.vs vc_trap
+    cmp x0, x19
+    b.ne vc_trap
 """)
 
+    def test_collected_bytes_keep_owned_child_live(self):
+        # The child has only an arena owner. Reclaim far more than the
+        # whole arena, checking recycled byte storage and both live marks.
+        self.execute("""
+    mov x0, #3
+    bl vc_array
+    mov x19, x0
+    mov x0, #200
+    bl vc_bytes
+    str x0, [x19]
+    mov x3, #77
+    str x3, [x0, #192]
+    mov x20, #1000
+.churn:
+    mov x0, #63
+    bl vc_array32
+    ldr x3, [x0, #248]
+    cbnz x3, vc_trap
+    str x20, [x0, #248]
+    mov x0, #255
+    bl vc_bytes
+    ldr x3, [x0, #248]
+    cbnz x3, vc_trap
+    str x20, [x0, #248]
+    subs x20, x20, #1
+    b.ne .churn
+    ldr x1, [x19]
+    ldr x2, [x1, #192]
+    cmp x2, #77
+    b.ne vc_trap
+    // Release the last root and require the entire arena back.
+    mov x1, #0
+    mov x19, #0
+    mov x0, #4064
+    bl vc_bytes
+    ldr x1, [x0, #240]
+    cbnz x1, vc_trap
+""", capacity=4096)
+
     def test_fallbacks(self):
+        self.execute("    mov x0, #64\n    bl vc_bytes", bound=False)
         self.execute("    mov x0, #2\n    bl vc_array", marker=False)
         self.execute("    mov x0, #-1\n    bl vc_array", status=70)
         self.execute("""
