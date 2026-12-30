@@ -41,9 +41,23 @@ fn paired(src: u8[], i: u64, scans: u64[]) -> bool {
     return (next & 0xff000010) == 0x54000000 && (next & 15) < 14
 }
 
+// Direct calls can clobber NZCV before observing it. Accept a plain
+// 64-bit CMP at the exact target, optionally preceded by one unsigned
+// offset LDR or offset LDP. No writeback, branch or select is skipped.
+fn comparesOnEntry(src: u8[], pc: u64, limit: u64) -> bool {
+    if pc < 80 || pc >= limit { return false }
+    first = instruction(src, pc)
+    w = first
+    if (first & 0xffc00000) == 0xf9400000 || (first & 0xffc00000) == 0xa9400000 {
+        if pc+1 >= limit { return false }
+        w = instruction(src, pc+1)
+    }
+    return (w & 0xff80001f) == 0xf100001f || (w & 0xffe0fc1f) == 0xeb00001f
+}
+
 // Follow straight-line code and plain jumps for a bounded distance.
 // The only success cases overwrite NZCV without reading it, or trap.
-// Stop at calls, returns, additional splits and every other flag reader
+// Stop at other calls, returns, further splits and every flag reader
 // supported by the linker. The budget also bounds cycles and long jumps.
 fn overwritten(src: u8[], start: u64, limit: u64) -> bool {
     pc = start
@@ -58,9 +72,12 @@ fn overwritten(src: u8[], start: u64, limit: u64) -> bool {
             pc = pc + x86control.signedBits(w, 26)
             continue
         }
-        // B.cond, CBZ/TBZ, BL, indirect control flow, ADC/SBC and selects.
+        if (w & 0xfc000000) == 0x94000000 {
+            return comparesOnEntry(src, pc+x86control.signedBits(w, 26), limit)
+        }
+        // B.cond, CBZ/TBZ, indirect control flow, ADC/SBC and selects.
         if (w & 0xff000010) == 0x54000000 || (w & 0x7c000000) == 0x34000000 ||
-           (w & 0xfc000000) == 0x94000000 || (w & 0xfe000000) == 0xd6000000 ||
+           (w & 0xfe000000) == 0xd6000000 ||
            (w & 0x1fe0fc00) == 0x1a000000 || (w & 0x3fe00800) == 0x1a800000 { return false }
         pc = pc + 1
     }

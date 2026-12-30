@@ -1124,6 +1124,50 @@ class Comparisons(unittest.TestCase):
             self.assertEqual(image.count(cold), live.count(cold) + 1)
             self.assertEqual(image.count(hot), live.count(hot) + 1)
 
+    def test_direct_call_replaces_flags_only_at_exact_target(self):
+        early = bytes.fromhex("48 83 fb 2a 0f 82")
+        for entry in ("cmp x0, #43", "ldr x2, [sp]\n    cmp x2, x0",
+                      "ldp x2, x3, [sp]\n    cmp x0, x2"):
+            with self.subTest(entry=entry):
+                body = f"""
+    mov x0, #43
+    stp x0, x30, [sp, #-16]!
+    cmp x0, #42
+    b.lo vc_trap
+    bl .check
+    b.ne vc_trap
+    ldp x0, x30, [sp], #16
+    ret
+.check:
+    {entry}
+    ret
+"""
+                self.assertIn(early, self.execute(body))
+                for use in ("b.ls vc_trap", "adc x8, xzr, xzr\n    cbz x8, vc_trap",
+                            "cset x8, hi\n    cbz x8, vc_trap",
+                            "ldr x9, [sp]\n    b.ls vc_trap",
+                            "b .other\n    cmp x0, x0\n.other:\n    b.ls vc_trap"):
+                    custom = body.replace(".check:\n", ".check:\n    " + use + "\n")
+                    self.assertNotIn(early, self.execute(custom))
+
+    def test_call_does_not_skip_an_alternate_entry(self):
+        # Enter the branch inside a different function. The adjacent CMP
+        # at its public entry must not hide a live carry on this path.
+        self.execute("""
+    stp x29, x30, [sp, #-16]!
+    mov x0, #43
+    cmp x0, #42
+    b.lo vc_trap
+    bl .second
+    ldp x29, x30, [sp], #16
+    ret
+.first:
+    cmp x0, x0
+.second:
+    b.ls vc_trap
+    ret
+""")
+
     def test_hot_branch_and_set(self):
         image = self.execute("""
     mov x0, #43
