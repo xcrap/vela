@@ -47,6 +47,9 @@ vc_bytes:
 
 // This profile uses a simple bump allocator without physical headers.
 // Leave vector growth to the ordinary allocate-and-copy path.
+.Kvector_pair:
+    mov x0, #0
+    ret
 .Kvector_extend:
     mov x1, #0
     ret

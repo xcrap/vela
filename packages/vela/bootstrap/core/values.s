@@ -356,6 +356,9 @@ vc_as_text:
 vc_byte_vector:
     cbz x0, vc_vector
     stp x0, x30, [sp, #-16]!
+    mov x9, x0
+    bl .Kvector_pair
+    cbnz x0, .Kpair_ready
     bl vc_vector
     mov x1, x0
     ldr x0, [sp]

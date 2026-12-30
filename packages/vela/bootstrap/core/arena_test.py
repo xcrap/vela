@@ -378,6 +378,158 @@ vc_main:
     bl .pressure
 """, capacity=8192)
 
+    def test_vector_pair(self):
+        # A warm arena can reserve both extents with one probe. The
+        # old constructor would always visit vc_vector for the header.
+        runtime = kernel(65536)
+        self.assertIn("vc_vector:\n", runtime)
+        watched = runtime.replace("vc_vector:\n", "vc_vector:\n    cbnz x24, vc_trap\n")
+        for constructor, width, n in (("vc_vector_capacity", 8, 2),
+                                      ("vc_vector_capacity", 8, 501),
+                                      ("vc_byte_vector", 1, 15),
+                                      ("vc_byte_vector", 1, 4015)):
+            with self.subTest(width=width, n=n), patch(__name__ + ".kernel", return_value=watched):
+                size = (n * width + 32) & -16
+                self.probe(f"""
+    mov x0, #8
+    bl vc_bytes
+    mov x0, #8
+    bl vc_bytes
+    mov x24, #1
+    mov x0, #{n}
+    bl {constructor}
+    ldur x9, [x0, #-16]
+    cmp x9, #49
+    b.ne vc_trap
+    ldur x9, [x0, #-8]
+    cmp x9, #3
+    b.ne vc_trap
+    ldp x9, x10, [x0]
+    cbnz x9, vc_trap
+    cmp x10, #{n}
+    b.ne vc_trap
+    ldp x1, x9, [x0, #16]
+    cbnz x9, vc_trap
+    add x9, x0, #48
+    cmp x1, x9
+    b.ne vc_trap
+    ldur x9, [x1, #-16]
+    cmp x9, #{size + 1}
+    b.ne vc_trap
+    ldur x9, [x1, #-8]
+    cmp x9, #{n}
+    b.ne vc_trap
+    mov x2, #{size - 16}
+.check_pair:
+    ldp x9, x10, [x1], #16
+    cbnz x9, vc_trap
+    cbnz x10, vc_trap
+    subs x2, x2, #16
+    b.ne .check_pair
+""", capacity=65536)
+
+    def test_vector_pair_fragmented(self):
+        # Exhaust the arena, retaining only the separator. Two disjoint
+        # 48-byte holes must still satisfy a vector of capacity two.
+        self.probe(f"""
+    mov x0, #24
+    bl vc_bytes
+    mov x20, x0
+    mov x0, #8
+    bl vc_bytes
+    mov x19, x0
+    mov x9, #127
+    str x9, [x19]
+    mov x0, #24
+    bl vc_bytes
+    {clear(19)}
+    mov x0, #2
+    bl vc_vector_capacity
+    ldr x1, [x0, #16]
+    sub x9, x19, #48
+    cmp x0, x9
+    b.ne vc_trap
+    add x9, x19, #32
+    cmp x1, x9
+    b.ne vc_trap
+    ldr x9, [x19]
+    cmp x9, #127
+    b.ne vc_trap
+""", capacity=128)
+
+    def test_repeated_large_hole_splits(self):
+        # Pin the last block, forcing all later allocations into the
+        # leading 65504-byte hole. Only allow the full spill for the
+        # initial collection, first lookup and changes of size class.
+        runtime = kernel(65536)
+        self.assertIn(".Asave:\n", runtime)
+        watched = runtime.replace(".Asave:\n", ".Asave:\n    cbnz x24, vc_trap\n")
+        with patch(__name__ + ".kernel", return_value=watched):
+            self.probe(f"""
+    mov x24, #0
+    mov x0, #65472
+    bl vc_bytes
+    mov x20, x0
+    mov x0, #8
+    bl vc_bytes
+    mov x19, x0
+    mov x9, #42
+    str x9, [x19]
+    {clear(19)}
+    mov x0, #32
+    bl vc_bytes
+    mov x0, #32
+    bl vc_bytes
+    add x20, x0, #64
+    mov x24, #1
+    mov x21, #127
+    mov x12, #123
+    mov x13, #456
+.carve:
+    mov x0, #224
+    bl vc_bytes
+    cmp x0, x20
+    b.ne vc_trap
+    cmp x12, #123
+    b.ne vc_trap
+    cmp x13, #456
+    b.ne vc_trap
+    ldur x9, [x0, #-8]
+    cmp x9, #224
+    b.ne vc_trap
+    mov x1, #240
+.carve_check:
+    ldp x2, x3, [x0], #16
+    cbnz x2, vc_trap
+    cbnz x3, vc_trap
+    subs x1, x1, #16
+    b.ne .carve_check
+    add x20, x20, #256
+    subs x21, x21, #1
+    b.ne .carve
+    // The next split crosses the 32768 boundary. It must move
+    // the free block from bin 16 to 17 and keep its new head valid.
+    mov x24, #0
+    mov x0, #224
+    bl vc_bytes
+    cmp x0, x20
+    b.ne vc_trap
+    adrp x22, .Abins
+    add x22, x22, :lo12:.Abins
+    ldr x9, [x22, #2240]
+    tbnz x9, #16, vc_trap
+    tbz x9, #17, vc_trap
+    mov x24, #1
+    mov x0, #224
+    bl vc_bytes
+    add x20, x20, #256
+    cmp x0, x20
+    b.ne vc_trap
+    ldr x9, [x19]
+    cmp x9, #42
+    b.ne vc_trap
+""", capacity=65536)
+
     def test_bitmap_boundaries(self):
         # Select the only occupied bin on either side of each word edge.
         # Each split must move its bit to bin 274. The exact-size request

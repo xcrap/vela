@@ -535,12 +535,18 @@ vc_vector_capacity:
     lsr x9, x0, #23
     cbnz x9, .Kallocation_error
     stp x0, x30, [sp, #-16]!
+    lsl x9, x0, #3
+    bl .Kvector_pair
+    cbnz x0, .Kpair_ready
     // Allocate the header first so its buffer can grow at the tail.
     // Both allocators preserve x1 and the collector scans it.
     bl vc_vector
     mov x1, x0
     ldr x0, [sp]
     bl vc_array
+    b .Kvector_ready
+.Kpair_ready:
+    sub x1, x0, #48
 .Kvector_ready:
     ldp x9, x30, [sp], #16
     stp x9, x0, [x1, #8]

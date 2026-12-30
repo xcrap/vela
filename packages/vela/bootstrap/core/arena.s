@@ -8,7 +8,10 @@
 // Flag 1 is allocated, flag 2 marks a reachable allocation during GC.
 .bss
 .p2align 3
-// Slots 0..274 hold the free chains. At offset 2240, five words
+// Slots 0..274 hold the free chains. At offsets 2200..2216 cache a
+// minimum request, bin address and size class floor for repeated splits
+// of the same large hole. Zero minimum disables this shortcut.
+// At offset 2240, five words
 // record nonempty slots, with bit (i % 64) in word (i / 64) for bin i.
 // Collection clears both the heads and their bits before rebuilding.
 .Abins:
@@ -55,14 +58,30 @@ vc_bytes:
     mov x1, #1
     b .Asave
 
+// Reserve a vector header and its small buffer together. x0 holds the
+// logical capacity, x9 the checked byte count. Bit 63 tags this probe
+// only until the two independent block headers have been installed.
+// The probe never collects. A miss returns zero so the caller can use
+// separate holes, collect or request a large byte mapping as usual.
+.Kvector_pair:
+    cmp x9, #4016
+    b.hs .Apair_miss
+    stp x1, x2, [sp, #-32]!
+    stp x9, x10, [sp, #16]
+    add x1, x9, #80
+    orr x0, x0, #0x8000000000000000
+    b .Aalign
 .Afast:
     stp x1, x2, [sp, #-32]!
     stp x9, x10, [sp, #16]
     add x1, x0, #32
+.Aalign:
     and x1, x1, #-16
     // Keep exact-size holes ahead of the tail, as in .Aready.
     adrp x10, .Abins
     add x10, x10, :lo12:.Abins
+    ldr x2, [x10, #2200]
+    cbnz x2, .Acarve
     mov x2, #276
     sub x2, x2, x1, lsr #4
     ldr x2, [x10, x2, lsl #3]
@@ -80,6 +99,9 @@ vc_bytes:
     adrp x10, .Karena
     add x10, x10, :lo12:.Karena
     add x10, x10, x2
+.Aheader:
+    tbnz x0, #63, .Apair_header
+.Ainstall:
     orr x9, x1, #1
     stp x9, x0, [x10]
     add x0, x10, #16
@@ -89,8 +111,8 @@ vc_bytes:
     b.hs .Afast_bulk
 .Aclear:
     stp xzr, xzr, [x10, #16]!
-    subs x1, x1, #16
-    b.ne .Aclear
+    sub x1, x1, #16
+    cbnz x1, .Aclear
 .Afast_done:
     ldp x9, x10, [sp, #16]
     ldp x1, x2, [sp], #32
@@ -102,10 +124,52 @@ vc_bytes:
     bl .Azero_bulk
     ldp x12, x30, [sp], #16
     b .Afast_done
+
+// Keep two real allocations so swapRow, independent collection and
+// in-place growth of the last buffer still work. Initialize count
+// and padding here. The caller sets capacity and data before any call.
+.Apair_header:
+    mov x9, #49
+    str x9, [x10]
+    mov x9, #3
+    str x9, [x10, #8]
+    str xzr, [x10, #16]
+    str xzr, [x10, #40]
+    sub x1, x1, #48
+    add x10, x10, #48
+    and x0, x0, #0x7fffffffffffffff
+    b .Ainstall
+
+// The previous search ruled out every smaller bin and the tail for
+// this request or larger. The new head is at least 4096 bytes, so it
+// fits any fast request. Slide it forward only within the same class,
+// preserving its chain and bitmap bit. Other cases repeat the search.
+.Acarve:
+    cmp x1, x2
+    b.lo .Amiss
+    ldr x9, [x10, #2208]
+    ldr x10, [x10, #2216]
+    ldr x2, [x9]
+    stp x12, x13, [sp, #-16]!
+    ldp x12, x13, [x2]
+    sub x12, x12, x1
+    cmp x12, x10
+    b.lo .Anew_class
+    add x10, x2, x1
+    stp x12, x13, [x10]
+    str x10, [x9]
+    mov x10, x2
+    ldp x12, x13, [sp], #16
+    b .Aheader
+.Anew_class:
+    ldp x12, x13, [sp], #16
 .Amiss:
     ldp x9, x10, [sp, #16]
     ldp x1, x2, [sp], #32
-    b .Awords
+    tbz x0, #63, .Awords
+.Apair_miss:
+    mov x0, #0
+    ret
 
 // Preserve the caller's full register state before using scratch. Word
 // arrays and records may contain pointers, so always keep them scannable.
@@ -145,6 +209,9 @@ vc_bytes:
     cmp x0, #256, lsl #12
     b.hs .Alarge
 .Asmall:
+    // Any regular allocation can change the cached bin. Collection
+    // clears the entire cache together with the heads in .Asweep.
+    str xzr, [x27, #2200]
     cmp x20, x22
     b.hi vc_trap
 
@@ -247,6 +314,20 @@ vc_bytes:
     b.lo .Awhole
     add x13, x0, x20
     bl .Afree
+    // Only an ordinary small search proves both that the tail was
+    // too short and that no closer fit exists. Immediately after a
+    // collection the search tries holes before the refreshed tail.
+    cbnz x28, .Aallocate
+    cmp x20, #4096
+    b.hs .Aallocate
+    cmp x12, #4096
+    b.lo .Aallocate
+    str x20, [x27, #2200]
+    add x15, x27, x14, lsl #3
+    str x15, [x27, #2208]
+    mov x15, #0x80000000
+    lsr x15, x15, x14
+    str x15, [x27, #2216]
     b .Aallocate
 .Awhole:
     mov x20, x11
@@ -325,8 +406,8 @@ vc_bytes:
     cbz x9, .Azero_done
 .Azero:
     stp xzr, xzr, [x12], #16
-    subs x9, x9, #16
-    b.ne .Azero
+    sub x9, x9, #16
+    cbnz x9, .Azero
 .Azero_done:
     ret
 
@@ -350,7 +431,8 @@ vc_bytes:
     add sp, sp, #256
     ret
 
-// Insert a free extent of x12 bytes at x13. x14..x17 are scratch.
+// Insert a free extent of x12 bytes at x13. Return its bin index
+// in x14, leaving x12 intact. x15..x17 are scratch.
 .Afree:
     mov x14, #276
     sub x14, x14, x12, lsr #4
