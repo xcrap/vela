@@ -1,0 +1,123 @@
+// The benchmark linker binds these three private operations to the
+// companion Wasm module. One shared linear memory contains the input.
+fn octet(address: u64) -> u64 { return address }
+fn wordAt(address: u64) -> u64 { return address }
+fn provider(kind: u64, base: u64, length: u64, scratch: u64) -> u64 { return kind }
+
+fn mix(h: u64, value: u64) -> u64 { return (h ^ value) * 0x100000001b3 }
+
+// RFC 4180 spans exclude the outer quotes and retain both bytes of
+// an escaped quote. The count worker uses the same state transitions.
+fn csv(first: u64, stop: u64, spans: bool) -> u64 {
+    rows = 0
+    fields = 0
+    wrong = 0
+    columns = 0
+    h = 0xcbf29ce484222325
+    i = first
+    while i < stop {
+        lead = octet(i)
+        if lead != 10 && lead != 13 {
+            tag = 0
+            start = i
+            end = stop
+            if lead == 34 {
+                tag = 1
+                i = i + 1
+                start = i
+                while i < stop {
+                    if octet(i) == 34 {
+                        if i + 1 == stop || octet(i + 1) != 34 {
+                            end = i
+                            i = i + 1
+                            break
+                        }
+                        tag = 2
+                        i = i + 1
+                    }
+                    i = i + 1
+                }
+            }
+            while i < stop {
+                c = octet(i)
+                if c == 44 || c == 10 || c == 13 { break }
+                i = i + 1
+            }
+            if tag == 0 { end = i }
+            if spans { h = mix(mix(h, end - start), tag) }
+            columns = columns + 1
+            if i < stop && octet(i) == 44 {
+                i = i + 1
+                if i < stop { continue }
+            }
+        }
+        if i < stop && octet(i) == 13 { i = i + 1 }
+        if i < stop && octet(i) == 10 { i = i + 1 }
+        rows = rows + 1
+        fields = fields + columns
+        if spans {
+            h = mix(h, columns)
+            if columns != 5 { wrong = wrong + 1 }
+        }
+        columns = 0
+    }
+    if spans { return mix(mix(mix(h, rows), fields), wrong) }
+    return mix(rows * 1000003 + fields, rows)
+}
+
+// The matcher reports offsets of non-overlapping leftmost-longest hits.
+fn foldMatch(h: u64, start: u64, length: u64, index: u64) -> u64 {
+    return mix(mix(mix(h, start), length), index)
+}
+
+fn records(first: u64, stop: u64, record: u64) -> u64 {
+    h = 0xcbf29ce484222325
+    i = first
+    count = 0
+    ids = 0
+    latency = 0
+    levels = 0
+    while i < stop {
+        end = i
+        while end < stop && octet(end) != 10 { end = end + 1 }
+        if i < end {
+            if provider(3, i, end - i, record) == 0 { return 0xdeadbeefdeadbeef }
+            id = wordAt(record)
+            stamp = wordAt(record + 8)
+            delay = wordAt(record + 16)
+            levels = levels + wordAt(record + 24)
+            msg = wordAt(record + 32)
+            length = wordAt(record + 40)
+            h = mix(h, id)
+            for k in 0..length { h = mix(h, octet(msg + k)) }
+            h = mix(h, mix(stamp, delay))
+            count = count + 1
+            ids = ids + id
+            latency = latency + delay
+        }
+        i = end + 1
+    }
+    return mix(mix(mix(mix(h, count), ids), latency), levels)
+}
+
+fn payload(kind: u64, ptr: u64, length: u64, scratch: u64) -> u64 {
+    if kind < 2 { return csv(ptr, ptr + length, kind == 0) }
+    if kind == 2 {
+        h = provider(2, ptr, length, scratch)
+        return mix(mix(h, wordAt(scratch)), length)
+    }
+    if kind == 3 { return records(ptr, ptr + length, scratch) }
+    if provider(kind, ptr, length, scratch) == 0 { return 0xdeadbeefdeadbeef }
+    h = 0xcbf29ce484222325
+    for i in 0..32 { h = (h ^ octet(scratch + i)) * mix(0x100000001b3, i) }
+    return h
+}
+
+fn runVela(kind: u64, ptr: u64, length: u64, seed: u64, iters: u64, scratch: u64) -> u64 {
+    h = 0
+    for i in 0..iters {
+        answer = payload(kind, ptr, length, scratch)
+        h = (h * 0x100000001b3) ^ (answer ^ seed ^ i)
+    }
+    return h
+}
