@@ -119,24 +119,59 @@ fn rows(src: u8[], symbols: dict, offsets: u64[], mut scans: u64[], mut scratch:
     }
 }
 
-// A managed push with capacity needs one store and a new count. Leave
-// the call intact for growth, corrupted headers and invalid byte values.
+// Managed push and pop can update the header in place. Leave the call
+// intact for growth, empty pops, corrupted counts and invalid bytes.
 // A custom kernel without the managed runtime keeps every original call.
-fn appends(src: u8[], symbols: dict, mut scans: u64[]) {
+fn vectorCalls(src: u8[], symbols: dict, mut scans: u64[]) {
     if !hasKey(symbols, ".Lmanaged_pair_scans") || !hasKey(symbols, ".Kgrow_vector") { return }
     words = symbols["vc_push"]
     bytes = symbols["vc_push_byte"]
+    popWords = symbols["vc_pop"]
+    popBytes = symbols["vc_pop_byte"]
     if words < 320 || bytes < 320 || bytes == words { return }
     for i in 80..scans.len - 2 {
         w = instruction(src, i)
         if (w & 0xfc000000) != 0x94000000 || scans[i] != 0 { continue }
         target = (i + x86control.signedBits(w, 26)) * 4
+        if target >= 320 && (target == popWords || target == popBytes) {
+            scans[i] = 5 << 32
+            if target == popBytes { scans[i] = scans[i] | 1 }
+            continue
+        }
         if target != words && target != bytes { continue }
         tag = 4 << 32
         if target == bytes { tag = tag | 1 }
         if !overwritten(src, i + 1, scans.len - 1) { tag = tag | 2 }
         scans[i] = tag
     }
+}
+
+// On success a direct call leaves the return address in x30.
+fn resume(next: u64, mut out: u8[], at: u64) -> u64 {
+    pos = x86.op(mut out, at, 0x488d05)
+    pos = x86control.rel(mut out, pos, next)
+    pos = x86.store(mut out, pos, 0, 30)
+    pos = x86.op(mut out, pos, 0xe9)
+    return x86control.rel(mut out, pos, next)
+}
+
+// Keep NZCV untouched. Word vectors can contain managed references,
+// so clear their vacated slots just like vc_pop. Byte pops preserve x2.
+fn removeLast(byte: bool, next: u64, mut out: u8[], at: u64) -> u64 {
+    pos = x86.op(mut out, at, 0x488b334885f6) // mov rsi,[rbx]; test rsi,rsi
+    empty = x86.op(mut out, pos, 0x74)         // jz slow
+    pos = x86.op(mut out, empty + 1, 0x48ffce488933) // dec rsi; mov [rbx],rsi
+    if byte {
+        pos = x86.op(mut out, pos, 0x488b4310) // mov rax,[rbx+16]
+        pos = x86.op(mut out, pos, 0x0fb61c30) // movzx ebx,byte [rax+rsi]
+    } else {
+        pos = x86.op(mut out, pos, 0x488b7b10) // mov rdi,[rbx+16]
+        pos = x86.op(mut out, pos, 0x488b1cf7) // mov rbx,[rdi+8*rsi]
+        pos = x86.op(mut out, pos, 0x31c0488904f7) // xor eax,eax; mov [rdi+8*rsi],rax
+    }
+    pos = resume(next, mut out, pos)
+    out[empty] = pos - empty - 1
+    return pos
 }
 
 // Restore the same count in x2, buffer in x12 and link in x30 as the
@@ -162,17 +197,14 @@ fn append(tag: u64, next: u64, mut out: u8[], at: u64) -> u64 {
     if byte { pos = x86.op(mut out, pos, 0x41883438) } // mov [r8+rdi],sil
     else { pos = x86.op(mut out, pos, 0x498934f8) }    // mov [r8+8*rdi],rsi
     pos = x86.op(mut out, pos, 0x48ffc748893b) // inc rdi; mov [rbx],rdi
-    pos = x86.op(mut out, pos, 0x488d05)
-    pos = x86control.rel(mut out, pos, next)
-    pos = x86.store(mut out, pos, 0, 30)
-    pos = x86.op(mut out, pos, 0xe9)
-    pos = x86control.rel(mut out, pos, next)
+    pos = resume(next, mut out, pos)
     out[grow] = pos - grow - 1
     if byte { out[bad] = pos - bad - 1 }
     return pos
 }
 
 fn specialize(src: u8[], i: u64, tag: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
+    if tag >> 32 == 5 { return removeLast((tag & 1) != 0, offsets[i + 1], mut out, at) }
     if tag >> 32 == 4 { return append(tag, offsets[i + 1], mut out, at) }
     if tag >> 32 == 3 {
         return x86row.emit(src, i, tag & 0xffffffff, offsets, mut out, at)
@@ -190,7 +222,7 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
     offsets = array(sizes[0] / 4 + 1)
     scans = array(offsets.len)
     x86scan.index(symbols, mut scans)
-    appends(src, symbols, mut scans)
+    vectorCalls(src, symbols, mut scans)
     rows(src, symbols, offsets, mut scans, mut scratch)
     // Export matching transition helpers for C adapters. Keep their code
     // in the image so the bridge never duplicates a register assignment.

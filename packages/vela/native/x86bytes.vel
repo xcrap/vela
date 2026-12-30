@@ -8,11 +8,15 @@ import x86
 import x86control
 
 fn index(symbols: dict, mut scans: u64[]) {
-    for k in 0..4 {
+    for k in 0..7 {
+        if k == 4 && !hasKey(symbols, ".Lmanaged_pair_scans") { break }
         label = "user_9600_scan_find"
         if k == 1 { label = "user_9600_scan_equal" }
         if k == 2 { label = ".Ksum_words" }
         if k == 3 { label = ".Ksum_bytes" }
+        if k == 4 { label = ".Kcopy" }
+        if k == 5 { label = ".Khash" }
+        if k == 6 { label = ".Kcompare" }
         at = symbols[label]
         if at >= 320 && at / 4 < scans.len - 1 && (at & 3) == 0 {
             scans[at / 4] = 100 + k
@@ -31,7 +35,61 @@ fn index(symbols: dict, mut scans: u64[]) {
 fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     if kind == 100 { return search(mut out, at) }
     if kind == 101 { return equal(mut out, at) }
+    if kind == 104 { return forward(mut out, at) }
+    if kind == 105 || kind == 106 { return prefix(kind == 105, mut out, at) }
     return sumBlocks(kind == 103, mut out, at)
+}
+
+// .Kcopy advances x0 and x1 by x2. Copy exactly the same forward words
+// as the source loop, including for overlapping ranges. Leave the final
+// partial word and the flags to the ordinary tail. The last full load
+// remains visible in x9 when there are no trailing bytes.
+fn forward(mut out: u8[], at: u64) -> u64 {
+    pos = x86.op(mut out, at, 0x4883ff08)     // cmp rdi,8
+    small = x86.op(mut out, pos, 0x72)         // jb tail
+    pos = x86.op(mut out, small + 1, 0x4883ff10) // cmp rdi,16
+    many = x86.op(mut out, pos, 0x73)          // jae bulk
+    pos = x86.op(mut out, many + 1, 0x488b06488903) // mov rax,[rsi]; mov [rbx],rax
+    pos = x86.op(mut out, pos, 0x4883c6084883c308)
+    pos = x86.op(mut out, pos, 0x4883ef08)     // sub rdi,8
+    done = x86.op(mut out, pos, 0xeb)
+    pos = done + 1
+    out[many] = pos - many - 1
+    pos = x86.op(mut out, pos, 0x4889f948c1e903) // mov rcx,rdi; shr rcx,3
+    pos = x86.op(mut out, pos, 0x89fa83e207)     // mov edx,edi; and edx,7
+    pos = x86.op(mut out, pos, 0x4889dff348a5)   // mov rdi,rbx; rep movsq
+    pos = x86.op(mut out, pos, 0x4889fb89d7)     // mov rbx,rdi; mov edi,edx
+    pos = x86.op(mut out, pos, 0x488b43f8)       // mov rax,[rbx-8]
+    out[done] = pos - done - 1
+    pos = x86.store(mut out, pos, 0, 9)
+    out[small] = pos - small - 1
+    return pos
+}
+
+// Keep the remaining count in RCX through the string dictionary's
+// FNV-1a loop or an equal prefix. Hand the last byte or first mismatch
+// back to the original instructions for the exact flags and scratch
+// registers, even when execution enters in the middle of the loop.
+fn prefix(hash: bool, mut out: u8[], at: u64) -> u64 {
+    pos = x86.load(mut out, at, 1, 9)
+    if hash { pos = x86.load(mut out, pos, 2, 10) }
+    head = pos
+    pos = x86.op(mut out, pos, 0x4883f901) // cmp rcx,1
+    last = x86.op(mut out, pos, 0x76)      // jbe finish
+    pos = x86.op(mut out, last + 1, 0x0fb606) // movzx eax,byte [rsi]
+    mismatch = 0
+    if hash {
+        pos = x86.op(mut out, pos, 0x4131c5440fafea) // xor r13d,eax; imul r13d,edx
+    } else {
+        pos = x86.op(mut out, pos, 0x3803) // cmp byte [rbx],al
+        mismatch = x86.op(mut out, pos, 0x75)
+        pos = x86.op(mut out, mismatch + 1, 0x48ffc3)
+    }
+    pos = x86.op(mut out, pos, 0x48ffc648ffc9eb) // inc rsi; dec rcx; jmp head
+    pos = x86.put(mut out, pos, 1, head - pos - 1)
+    out[last] = pos - last - 1
+    if !hash { out[mismatch] = pos - mismatch - 1 }
+    return x86.store(mut out, pos, 1, 9)
 }
 
 // x0 (RBX) is the wrapping seed, x1 (RSI) the remaining elements and

@@ -65,6 +65,175 @@ class Comparisons(unittest.TestCase):
     ldp x29, x30, [sp], #16
 """, status=70)
 
+    def test_pop_registers_empty_and_vacated_slots(self):
+        for suffix, make, inspect, opcode in (
+                ("", "vc_vector_capacity", "cmp x2, x12\n    b.ne vc_trap\n"
+                 "    ldr x9, [x2, #8]\n    cbnz x9, vc_trap", "48 8b 1c f7"),
+                ("_byte", "vc_byte_vector", "cmp x2, #42\n    b.ne vc_trap", "0f b6 1c 30")):
+            body = f"""
+    stp x29, x30, [sp, #-16]!
+    mov x0, #2
+    bl {make}
+    mov x19, x0
+    mov x1, #64
+    bl vc_push{suffix}
+    mov x1, #255
+    bl vc_push{suffix}
+    mov x2, #42
+    cmp x2, #42
+    bl vc_pop{suffix}
+    b.ne vc_trap
+    cmp x0, #255
+    b.ne vc_trap
+    cmp x1, #1
+    b.ne vc_trap
+    {inspect}
+    mov x0, x19
+    bl vc_pop{suffix}
+    cmp x0, #64
+    b.ne vc_trap
+    ldr x9, [x19]
+    cbnz x9, vc_trap
+    ldp x29, x30, [sp], #16
+"""
+            plain = self.execute(body)
+            managed = ".Lmanaged_pair_scans:\n" + body
+            fast = self.execute(managed)
+            self.assertGreater(fast.count(bytes.fromhex(opcode)), plain.count(bytes.fromhex(opcode)))
+            self.execute(managed + f"    mov x0, x19\n    bl vc_pop{suffix}", status=70)
+
+    def test_forward_words_and_partial_tails(self):
+        # Source and destination are both unaligned. Check the untouched
+        # boundaries, pointers, count, last load and flags after every call.
+        body = ["    stp x29, x30, [sp, #-16]!", "    mov x0, #160",
+                "    bl vc_bytes", "    mov x19, x0", "    mov x20, #0", ".fill:",
+                "    strb w20, [x19, x20]", "    add x20, x20, #1",
+                "    cmp x20, #80", "    b.lo .fill"]
+        for n in range(66):
+            last = 0 if n == 0 else min(n & -n, 8)
+            body.append(f"""
+    add x0, x19, #81
+    add x1, x19, #3
+    mov x2, #{n}
+    mov x9, #0
+    bl .Kcopy
+    b.hs vc_trap
+    b.pl vc_trap
+    cbnz x2, vc_trap
+    add x3, x19, #{81 + n}
+    cmp x0, x3
+    b.ne vc_trap
+    add x3, x19, #{3 + n}
+    cmp x1, x3
+    b.ne vc_trap
+    ldrb w3, [x19, #80]
+    cbnz x3, vc_trap
+    ldrb w3, [x0]
+    cbnz x3, vc_trap
+""")
+            if last:
+                load = {1: "ldrb w3", 2: "ldrh w3", 4: "ldr w3", 8: "ldr x3"}[last]
+                body.append(f"    sub x3, x1, #{last}\n    {load}, [x3]\n"
+                            "    cmp x3, x9\n    b.ne vc_trap")
+            else:
+                body.append("    cbnz x9, vc_trap")
+        body.append("""
+    mov x20, #0
+    add x0, x19, #81
+.check:
+    ldrb w3, [x0, x20]
+    add x4, x20, #3
+    cmp x3, x4
+    b.ne vc_trap
+    add x20, x20, #1
+    cmp x20, #65
+    b.lo .check
+    ldp x29, x30, [sp], #16
+""")
+        source = "\n".join(body)
+        plain = self.execute(source)
+        fast = self.execute(".Lmanaged_pair_scans:\n" + source)
+        self.assertGreater(fast.count(bytes.fromhex("f3 48 a5")), plain.count(bytes.fromhex("f3 48 a5")))
+
+    def test_overlapping_forward_copies(self):
+        # .Kcopy works in forward 8/4/2/1-byte transfers. Public copyBytes
+        # chooses its own backward loop for a later overlapping destination.
+        for src, dst in ((3, 0), (0, 3), (0, 0)):
+            expected = bytearray(range(40))
+            for i, j in ((0, 8), (8, 16), (16, 24), (24, 28), (28, 30), (30, 31)):
+                expected[dst+i:dst+j] = expected[src+i:src+j]
+            body = f"""
+    stp x29, x30, [sp, #-16]!
+    mov x0, #40
+    bl vc_bytes
+    mov x19, x0
+    mov x20, #0
+.init:
+    strb w20, [x19, x20]
+    add x20, x20, #1
+    cmp x20, #40
+    b.lo .init
+    add x0, x19, #{dst}
+    add x1, x19, #{src}
+    mov x2, #31
+    bl .Kcopy
+"""
+            for i, b in enumerate(expected):
+                body += f"    ldrb w9, [x19, #{i}]\n    cmp w9, #{b}\n    b.ne vc_trap\n"
+            body += "    ldp x29, x30, [sp], #16"
+            self.execute(body)
+            self.execute(".Lmanaged_pair_scans:\n" + body)
+
+    def test_hash_and_compare_embedded_zero(self):
+        key = b"\x80zero\0extended\xff"
+        h = 0x811c9dc5
+        for b in key:
+            h = (h ^ b) * 0x1000193 & 0xffffffff
+        h ^= h >> 16
+        body = f"""
+    stp x29, x30, [sp, #-16]!
+    bl vc_dict
+    adrp x19, .key
+    add x19, x19, :lo12:.key
+    mov x1, x19
+    bl .Kfind
+    cbnz x0, vc_trap
+    movz x2, #{h & 65535}
+    movk x2, #{h >> 16}, lsl #16
+    cmp x1, x2
+    b.ne vc_trap
+    mov x0, x19
+    mov x1, x19
+    bl vc_equal
+    b.ne vc_trap
+    cbz x0, vc_trap
+    cbnz x9, vc_trap
+    mov x0, x19
+    adrp x1, .other
+    add x1, x1, :lo12:.other
+    bl vc_equal
+    b.hs vc_trap
+    cbnz x0, vc_trap
+    cmp x9, #{len(key) - 6}
+    b.ne vc_trap
+    ldp x29, x30, [sp], #16
+    ret
+.section .rodata
+.p2align 3
+    .quad {len(key)}
+.key:
+    .byte {", ".join(map(str, key))}
+.p2align 3
+    .quad {len(key)}
+.other:
+    .byte {", ".join(map(str, key.replace(b"extended", b"fxtended")))}
+.text
+"""
+        plain = self.execute(body)
+        fast = self.execute(".Lmanaged_pair_scans:\n" + body)
+        for opcode in ("41 31 c5 44 0f af ea", "38 03 75"):
+            self.assertGreater(fast.count(bytes.fromhex(opcode)), plain.count(bytes.fromhex(opcode)))
+
     def test_hot_branch_and_set(self):
         image = self.execute("""
     mov x0, #43
