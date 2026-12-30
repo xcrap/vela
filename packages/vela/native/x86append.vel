@@ -1,7 +1,7 @@
 // Public: index emit
-// Write pairs of counted values into the unused space of a
-// managed word or byte vector. Growth and the final iteration remain ordinary
-// pushes, including the original call's link register and flag effects.
+// Write counted values into the unused space of a managed word or byte
+// vector. Leave growth to the ordinary push and reproduce the scalar
+// loop's exit state when a batch finishes the entire range.
 import x86
 import x86integer
 import x86row
@@ -109,7 +109,7 @@ fn frame(w: u64) -> bool { return (w & 0xffc003ff) == 0xf94003a0 } // ldr x0,[x2
 
 fn matches(src: u8[], first: u64, append: u64, values: Series, scans: u64[]) -> bool {
     pos = values.call
-    if pos == 0 || append == 0 { return false }
+    if pos == 0 || append == 0 || pos+5 >= scans.len-1 { return false }
     for i in first..pos+5 {
         if i == pos {
             if scans[i] >> 32 != 4 || ((scans[i] & 1) != 0) != (values.mask != 0) { return false }
@@ -151,9 +151,27 @@ fn index(src: u8[], symbols: dict, mut scans: u64[]) {
     }
 }
 
+// A batch has at least two words. Peel the first on odd lengths so
+// the packed loop always sees a positive number of complete pairs.
+// Keep RSI and RDX unchanged for the final index and count updates.
+fn peel(product: bool, mut out: u8[], at: u64) -> u64 {
+    even = x86.op(mut out, at, 0xf6c20174) // test dl,1 / jz
+    p = even+1
+    if product {
+        p = x86.op(mut out, p, 0x4889c14831f9) // rcx = product ^ seed
+        p = x86.op(mut out, p, 0x49890a4c01c0) // store / advance by step
+    } else {
+        p = x86.op(mut out, p, 0x49890248ffc0) // store / inc rax
+    }
+    p = x86.op(mut out, p, 0x4983c208)
+    out[even] = p-even-1
+    return p
+}
+
 fn indices(mut out: u8[], at: u64) -> u64 {
-    p = x86.op(mut out, at, 0x66480f6ec6)                // movq xmm0,rsi
-    p = x86.op(mut out, p, 0x488d4601)                  // lea rax,[rsi+1]
+    p = x86.op(mut out, at, 0x4889f0)                  // mov rax,rsi
+    p = peel(false, mut out, p)
+    p = x86.op(mut out, p, 0x66480f6ec048ffc0)         // movq xmm0,rax / inc rax
     p = x86.op(mut out, p, 0x66480f6ec8)
     p = x86.op(mut out, p, 0x660f6cc1)                  // xmm0 = [i,i+1]
     p = x86.op(mut out, p, 0xb802000000)
@@ -167,14 +185,15 @@ fn indices(mut out: u8[], at: u64) -> u64 {
 }
 
 // Multiply the first index once, then advance by wrapping additions.
-// X2 (RDI) and X12 (R8) are both replaced by the final scalar push.
+// X2 (RDI) and X12 (R8) are both replaced by the push or loop exit.
 fn products(values: Series, mut out: u8[], at: u64) -> u64 {
     p = x86.load(mut out, at, 7, values.seed)
     p = x86.op(mut out, p, 0x49b8)
     p = x86.put(mut out, p, 8, values.step)        // r8 = multiplier
     p = x86.op(mut out, p, 0x4889f0490fafc0)      // rax = i * multiplier
-    // Keep short batches scalar. For longer ones the even batch count
-    // permits unaligned stores of two products without a padded tail.
+    p = peel(true, mut out, p)
+    // Keep short batches scalar. Peeling leaves the pair parity in
+    // bit one of RDX and permits unaligned stores without padding.
     vectorized = x86.op(mut out, p, 0x4883fa0873) // cmp rdx,8 / jae
     loop = vectorized+1
     p = loop
@@ -252,12 +271,12 @@ fn byteRamp(values: Series, mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0x4983c208)
     p = x86.op(mut out, p, 0x660f73d808)          // psrldq xmm0,8
     out[short] = p-short-1
-    return x86.op(mut out, p, 0x66480f7ec0)       // rax = up to six bytes
+    return x86.op(mut out, p, 0x66480f7ec0)       // rax = up to seven bytes
 }
 
 // The range check in byteSeries prevents carries between packed bytes
 // when adding the replicated offset. Partial stores use the low bits
-// of the original even batch size, so neither loop needs a padded tail.
+// of the original batch size, so neither loop needs a padded tail.
 fn byteGroups(values: Series, mut out: u8[], at: u64) -> u64 {
     ones = 0x0101010101010101
     p = x86.op(mut out, at, 0x48bf)
@@ -298,14 +317,18 @@ fn maskedBytes(values: Series, mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0x66480f6ec8)           // xmm1 = byte stride 8
     if values.mask == 255 || values.mask < 16 { p = byteRamp(values, mut out, p) }
     else { p = byteGroups(values, mut out, p) }
-    // Batch size in RDX is even. The remainder is 0, 2, 4 or 6.
+    // Store the low 0..7 bytes without reading or writing past capacity.
     two = x86.op(mut out, p, 0xf6c20474)
     p = x86.op(mut out, two+1, 0x41890248c1e820)   // store low dword / shr rax,32
     p = x86.op(mut out, p, 0x4983c204)
     out[two] = p-two-1
-    four = x86.op(mut out, p, 0xf6c20274)
-    p = x86.op(mut out, four+1, 0x66418902)        // store low word
-    out[four] = p-four-1
+    one = x86.op(mut out, p, 0xf6c20274)
+    p = x86.op(mut out, one+1, 0x66418902c1e810)   // store low word / shr eax,16
+    p = x86.op(mut out, p, 0x4983c202)
+    out[one] = p-one-1
+    done = x86.op(mut out, p, 0xf6c20174)
+    p = x86.op(mut out, done+1, 0x418802)          // mov [r10],al
+    out[done] = p-done-1
     return p
 }
 
@@ -321,7 +344,7 @@ fn emit(src: u8[], first: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
     p = x86.load(mut out, at, 6, counter)               // rsi = index
     p = x86.load(mut out, p, 2, source(src, values.call+2)) // rdx = limit
     end = x86.op(mut out, p, 0x4829f20f86)             // sub rdx,rsi / jbe scalar
-    p = x86.op(mut out, end+4, 0x48ffca)               // reserve last iteration
+    p = end+4
     if frame(read) {
         p = x86.op(mut out, p, 0x488b9d)                // rbx = [rbp+delta]
         p = x86.put(mut out, p, 4, delta)
@@ -331,8 +354,12 @@ fn emit(src: u8[], first: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, huge+4, 0x488b0b)              // rcx = count
     full = x86.op(mut out, p, 0x4829c80f86)             // sub rax,rcx / jbe
     p = x86.op(mut out, full+4, 0x4839c2480f47d0)      // rdx = min(rdx,rax)
-    short = x86.op(mut out, p, 0x4883e2fe0f84)          // round down to a pair
-    p = x86.op(mut out, short+4, 0x4c8b5310)           // r10 = data
+    short = 0
+    if values.mask == 0 {
+        short = x86.op(mut out, p, 0x4883fa020f82)      // need at least one pair
+        p = short+4
+    }
+    p = x86.op(mut out, p, 0x4c8b5310)                 // r10 = data
     bad = x86.op(mut out, p, 0x4d85d20f8e)              // test r10,r10 / jle
     // R10 = start, R11 = end in bytes or scaled by the word width.
     if values.mask != 0 { p = x86.op(mut out, bad+4, 0x4d8d140a4d8d1c12) }
@@ -363,10 +390,24 @@ fn emit(src: u8[], first: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
     else { p = indices(mut out, p) }
     p = x86.op(mut out, p, 0x4801134801d6)              // count += batch, i += batch
     p = x86.store(mut out, p, 6, counter)
+    // A partial batch falls into the original loop at its next index.
+    // On completion x0 is the header and x1 equals the bound. Restore
+    // x2, x12, the equal comparison flags and the last push's link.
+    p = x86.load(mut out, p, 0, source(src, values.call+2))
+    partial = x86.op(mut out, p, 0x4839c675) // cmp rsi,rax / jne
+    p = x86.op(mut out, partial+1, 0x488b3b4c8b4310)
+    p = x86.op(mut out, p, 0xb843000000) // Z=C=1, N=V=0
+    p = x86.store(mut out, p, 0, 64)
+    p = x86.op(mut out, p, 0x488d05)
+    p = x86control.rel(mut out, p, offsets[values.call+1])
+    p = x86.store(mut out, p, 0, 30)
+    p = x86.op(mut out, p, 0xe9)
+    p = x86control.rel(mut out, p, offsets[values.call+5])
+    out[partial] = p-partial-1
     x86control.rel(mut out, end, p)
     x86control.rel(mut out, huge, p)
     x86control.rel(mut out, full, p)
-    x86control.rel(mut out, short, p)
+    if short != 0 { x86control.rel(mut out, short, p) }
     x86control.rel(mut out, bad, p)
     x86control.rel(mut out, overlap, p)
     if frame(read) {

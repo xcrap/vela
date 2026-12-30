@@ -6,6 +6,7 @@ import x86comparison_test
 from x86row_test import load, MASK
 
 
+FINISH = bytes.fromhex("48 8b 3b 4c 8b 43 10 b8 43 00 00 00")
 APPEND = bytes.fromhex("f3 41 0f 7f 02 66 0f d4 c1 49 83 c2 10")
 PRODUCT = bytes.fromhex("f6 c2 02 75 15 66 0f 6f d8 66 0f ef da f3 41 0f 7f 1a")
 RAMP = bytes.fromhex("f3 41 0f 7f 02 66 0f fc c1 49 89 ca 72")
@@ -145,6 +146,34 @@ class VectorLoops(unittest.TestCase):
         image = self.execute(".Lmanaged_pair_scans:\n" + body)
         self.assertEqual(signature in image, eligible)
 
+    def test_row_exchange_order_and_registers(self):
+        signature = bytes.fromhex("48 8b 3b f3 0f 7e 53 08 f3 0f 7e 1e")
+        for shift in range(4):
+            with self.subTest(shift=shift):
+                # Include equal and partially overlapping argument pointers.
+                initial = [MASK-3, 5, 6, 31, 1 << 60, 33]
+                left, right = initial[:3], initial[shift:shift+3]
+                code = vector(6, initial)
+                code.extend(["mov x0, x7", f"add x1, x0, #{8*shift}", "cmp x0, x0",
+                             "bl vc_swap_row", "cbnz x28, .returned", "b.ne vc_trap",
+                             "b.lo vc_trap", "b.mi vc_trap", "b.vs vc_trap"])
+                code.extend(["ldr x8, [x21, #16]", "cmp x0, x8", "b.ne vc_trap",
+                             f"add x8, x8, #{8*shift}", "cmp x1, x8", "b.ne vc_trap"])
+                # Use x10 as comparison scratch to preserve x5 as well.
+                for reg, value in enumerate([*left[:2], *right[:2], left[2], right[2]], 2):
+                    code.extend([*load(10, value), f"cmp x{reg}, x10", "b.ne vc_trap"])
+                code.extend(["mov x28, #1", "ret", ".returned:"])
+                initial[shift:shift+2] = left[:2]
+                initial[:2] = right[:2]
+                initial[shift+2] = left[2]
+                initial[2] = right[2]
+                body = check_vector(code, 6, initial)
+                self.check_loop(body, signature)
+                header = b"vc_swap_row:\n"
+                image = self.execute(".Lmanaged_pair_scans:\n" + body,
+                                     replace=(header, header + b"    mov x0, x0\n"))
+                self.assertNotIn(signature, image)
+
     def test_checked_vector_addresses(self):
         for byte in (False, True):
             with self.subTest(byte=byte):
@@ -219,6 +248,22 @@ class VectorLoops(unittest.TestCase):
                         changed = body.replace("str x1, [sp,", "str x2, [sp,", 1)
                         self.check_loop(changed, signature, eligible=False)
 
+    def test_mutation_link_elision(self):
+        for swap in (False, True):
+            mark = bytes.fromhex("66 0f d6 73 10" if swap else "48 ff c7 48 89 3b")
+            for extra in ([], ["mov x10, x30"], ["b .again", ".again:"],
+                          ["add x10, x0, x30, lsl #1"]):
+                with self.subTest(swap=swap, extra=extra):
+                    code = vector(3, (31, 72))
+                    code.extend(["mov x0, x21", "mov x1, x21" if swap else "mov x1, #94",
+                                 "bl vc_swap_row" if swap else "bl vc_push", *extra,
+                                 "add x10, x0, x0, lsl #1", "bl .target", "b .done",
+                                 ".target:", "ret", ".done:"])
+                    body = check_vector(code, 2 if swap else 3, (31, 72, 0 if swap else 94))
+                    image = self.execute(".Lmanaged_pair_scans:\n" + body)
+                    self.assertIn(mark, image)
+                    self.assertEqual(mark + bytes.fromhex("48 8d 05") in image, bool(extra))
+
     def test_slot_link_elision(self):
         read = bytes.fromhex("48 8b 5b 10 48 8b 1c f3")
         save = bytes.fromhex("48 8d 05")
@@ -270,6 +315,24 @@ class VectorLoops(unittest.TestCase):
             with self.subTest(start=start, count=count, capacity=capacity):
                 self.check_loop(append(start, count, capacity, initial), APPEND)
 
+    def test_complete_even_batch(self):
+        # The continuation uses NZCV, the last push registers and x30.
+        # Start near wrap, both within capacity and with one growth.
+        for n in (2, 4, 8, 18, 32):
+            for capacity in (n+1, n):
+                with self.subTest(count=n, capacity=capacity):
+                    self.check_loop(append(MASK-n, n, capacity, (17,), frame=True), FINISH)
+
+    def test_odd_word_batches(self):
+        for step in (None, 0, 0x8000000000000003):
+            peel = "49 89 02 48 ff c0" if step is None else "48 89 c1 48 31 f9"
+            signature = bytes.fromhex("f6 c2 01 74 " + ("0a " if step is None else "10 ") + peel)
+            for count in (3, 5, 7, 9, 11, 33):
+                for capacity in (count+2, count):
+                    with self.subTest(step=step, count=count, capacity=capacity):
+                        body = append(MASK-count, count, capacity, (17, 91), step=step, frame=True)
+                        self.check_loop(body, signature)
+
     def test_product_append(self):
         for start, count, capacity, step in ((4, 1, 0, 0), (0, 19, 3, 73),
                                               (11, 13, 16, 0xabcd1234),
@@ -288,6 +351,15 @@ class VectorLoops(unittest.TestCase):
                     body = append(MASK-count, count, count+3, (31,), step=step,
                                   seed=0x5a5a55aa1234abcd, frame=True)
                     self.check_loop(body, PRODUCT)
+
+    def test_odd_byte_tails(self):
+        final_byte = bytes.fromhex("f6 c2 01 74 03 41 88 02")
+        for mask in (7, 60, 255):
+            for count in (1, 3, 5, 7, 9, 15, 17, 33):
+                with self.subTest(mask=mask, count=count):
+                    body = append(MASK-count, count, count+1, (77,), mask=mask,
+                                  offset=255-mask, frame=True)
+                    self.check_loop(body, final_byte)
 
     def test_masked_byte_append(self):
         # All partial tails, full blocks, a carry at byte 255, nonzero
