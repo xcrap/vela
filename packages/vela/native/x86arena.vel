@@ -290,10 +290,16 @@ fn vectorPair(symbols: dict, bss: u64, kind: u64, mut out: u8[], at: u64) -> u64
     cleared = x86.op(mut out, p, 0xeb)
     out[small] = cleared-small
     p = x86.op(mut out, cleared+1, 0x660fefc0)    // pxor xmm0,xmm0
-    loop = p
-    p = x86.op(mut out, p, 0x83ea10f30f7f0413)   // sub edx,16 / movdqu [rbx+rdx],xmm0
-    p = x86.op(mut out, p, 0x75)
+    // The aligned payload is at least 16 bytes. Clear both ends,
+    // coincident for the smallest extent. Only loop over the middle.
+    p = x86.op(mut out, p, 0xf30f7f03)         // movdqu [rbx],xmm0
+    p = x86.op(mut out, p, 0xf30f7f4413f0)     // movdqu [rbx+rdx-16],xmm0
+    ends = x86.op(mut out, p, 0x83ea2076)      // sub edx,32 / jbe done
+    loop = ends+1
+    p = x86.op(mut out, loop, 0xf30f7f0413)    // movdqu [rbx+rdx],xmm0
+    p = x86.op(mut out, p, 0x83ea1075)         // sub edx,16 / jne loop
     p = x86.put(mut out, p, 1, loop-p-1)
+    out[ends] = p-ends-1
     // The final compare in both clearing loops sees fewer than 128 bytes.
     out[cleared] = p-cleared-1
     p = x86.op(mut out, p, 0xb882000000)

@@ -50,12 +50,16 @@ class SmallArrays(unittest.TestCase):
             self.assertEqual(FAST in image, marker)
             matched = marker and pair and exact and carve and not changed
             self.assertEqual(PAIR in image, matched)
+            ends = bytes.fromhex("f3 0f 7f 03 f3 0f 7f 44 13 f0 83 ea 20 76")
+            self.assertEqual(ends in image, matched)
             self.assertEqual(image.count(CONSTRUCTOR), 2 if matched and wrappers else 0)
             self.assertEqual(bytes.fromhex("31 c0 f3 48 ab 49 89 f8 48 89 d7") in image,
                              marker and not changed)
 
     def test_vector_pair(self):
-        for size in (1, 16, 111, 112, 256, 4015):
+        # Exercise every small payload extent, including coincident and
+        # adjacent endpoint stores and the first nonempty middle range.
+        for size in (1, 15, 16, 31, 32, 48, 64, 80, 96, 111, 112, 256, 4015):
             extent = (size + 80) & -16
             for dirty in (False, True):
                 flags = "b.hs vc_trap\n    b.pl vc_trap"
