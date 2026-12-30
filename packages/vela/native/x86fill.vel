@@ -107,6 +107,62 @@ fn index(src: u8[], symbols: dict, mut scans: u64[]) {
     }
 }
 
+// Avoid probing the CPU on short fills. After the guards, x0..x2 are
+// dead until the scalar code rewrites them. Save the count and index
+// in RSI and RDI across CPUID and XGETBV, including all fallback edges.
+fn wideFill(mut out: u8[], at: u64, state: u64, m: u64, c: u64, shift: u64) -> u64 {
+    p = x86.op(mut out, at, 0x4881f900400000) // cmp rcx,16384
+    small = x86.op(mut out, p, 0x0f82)
+    p = x86.op(mut out, small+4, 0x4889ce4c89df)
+    bail = vector()
+    p = x86.avx2(mut out, p, mut bail)
+    // T^1 through T^8 from one broadcast seed. Only the low 32 bits
+    // influence the selected byte. Each 128-bit half of VPSHUFB
+    // gathers bytes 0,4,8,12 into its low word.
+    table = x86.op(mut out, p, 0xeb60) // skip three 32-byte constants
+    scale = 1
+    bias = 0
+    for lane in 0..8 {
+        scale = scale*m
+        bias = bias*m+c
+        x86.put(mut out, table+lane*4, 4, scale)
+        x86.put(mut out, table+32+lane*4, 4, bias)
+    }
+    for half in 0..2 {
+        x86.put(mut out, table+64+half*16, 8, 0x808080800c080400)
+        x86.put(mut out, table+72+half*16, 8, 0x8080808080808080)
+    }
+    // Keep T^8 at full width for the next seed and the observable
+    // final state. XMM2..15 contain live locals and stay untouched.
+    p = x86.load(mut out, table+96, 0, state)
+    p = x86integer.immediate(mut out, p, 11, scale, true)
+    body = x86integer.immediate(mut out, p, 2, bias, true)
+    p = x86.op(mut out, body, 0xc5f96ec0)     // vmovd xmm0,eax
+    p = x86.op(mut out, p, 0xc4e27d58c0)     // vpbroadcastd ymm0,xmm0
+    p = x86.op(mut out, p, 0xc4e27d4005)     // vpmulld ymm0,ymm0,[scale]
+    p = x86control.rel(mut out, p, table)
+    p = x86.op(mut out, p, 0xc5fdfe05)       // vpaddd ymm0,ymm0,[bias]
+    p = x86control.rel(mut out, p, table+32)
+    p = x86.op(mut out, p, 0xc5fd72d000 | shift)
+    p = x86.op(mut out, p, 0xc4e27d0005)     // vpshufb ymm0,ymm0,[mask]
+    p = x86control.rel(mut out, p, table+64)
+    p = x86.op(mut out, p, 0xc4e37d39c101)   // vextracti128 xmm1,ymm0,1
+    p = x86.op(mut out, p, 0xc5f962c1)       // vpunpckldq xmm0,xmm0,xmm1
+    p = x86.op(mut out, p, 0xc4c179d6043a)   // vmovq [r10+rdi],xmm0
+    p = x86.op(mut out, p, 0x490fafc34801d0) // rax = rax*r11 + rdx
+    p = x86.op(mut out, p, 0x4883c7084883ee08)
+    // Leave 5..12 bytes for at least one group of four followed by
+    // the original checked tail. Never write beyond the loop limit.
+    p = x86.op(mut out, p, 0x4883fe0d73)
+    p = x86.put(mut out, p, 1, body-p-1)
+    p = x86.op(mut out, p, 0xc5f877) // vzeroupper
+    p = x86.store(mut out, p, 0, state)
+    for i in 0..bail.len { x86control.rel(mut out, bail[i], p) }
+    p = x86.op(mut out, p, 0x4889f14989fb) // rcx = rsi, r11 = rdi
+    x86control.rel(mut out, small, p)
+    return p
+}
+
 // For T(x) = m*x + c, composition gives T^(k+1)(x) =
 // (m*m_k)*x + (m*c_k+c). The first three stores need only low
 // 32 bits because the selected byte lies entirely within them.
@@ -130,7 +186,8 @@ fn emit(src: u8[], first: u64, add: u64, offsets: u64[], mut out: u8[], at: u64)
     beyond = x86.op(mut out, mismatch+4, 0x493b4af80f87) // limit > [base-8]
     empty = x86.op(mut out, beyond+4, 0x4c29d90f86) // limit <= index
     short = x86.op(mut out, empty+4, 0x4883f9040f86)
-    p = x86.load(mut out, short+4, 0, state)
+    p = wideFill(mut out, short+4, state, m, c, shift)
+    p = x86.load(mut out, p, 0, state)
     m2 = m*m
     c2 = m*c+c
     // RSI and RDI are overwritten on every path through the scalar tail.

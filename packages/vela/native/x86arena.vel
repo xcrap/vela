@@ -1,4 +1,4 @@
-// Public: index emit
+// Public: index emit clearBlocks
 // Only the managed allocator with the matching header and bin contract
 // opts into this path. Bootstrap bump allocators keep their own ABI.
 import x86
@@ -25,6 +25,33 @@ fn index(src: u8[], symbols: dict, mut scans: u64[]) {
        x86row.word(src, entry + 6) != 0xf81f8009 || // stur x9, [x0, #-8]
        x86row.word(src, entry + 7) != 0xd65f03c0 { return }
     scans[entry] = 11 << 32
+    block = symbols[".Azero_bulk"] / 4
+    if block < 80 || block + 12 >= scans.len { return }
+    for i in 0..12 {
+        if scans[block+i] != 0 { return }
+        if i < 8 && x86row.word(src, block+i) != 0xa9007d9f + (i << 16) { return }
+    }
+    if x86row.word(src, block+8) == 0x9102018c && x86row.word(src, block+9) == 0xd1020129 &&
+       x86row.word(src, block+10) == 0xf102013f && x86row.word(src, block+11) == 0x54fffea2 {
+        scans[block] = (11 << 32) | 1
+    }
+}
+
+// Clear only whole 128-byte chunks. Leave one full iteration for the
+// ordinary loop to set the final flags and process any remainder.
+// R8 is x12, RDI is x2. The count in x9 is measured in bytes.
+fn clearBlocks(mut out: u8[], at: u64) -> u64 {
+    p = x86.load(mut out, at, 1, 9)
+    short = x86.op(mut out, p, 0x4881f90001000072) // cmp rcx,256 / jb
+    p = x86.op(mut out, short+1, 0x4889fa4c89c7)  // rdx = rdi / rdi = r8
+    p = x86.op(mut out, p, 0x4989ca4983e27f)      // r10 = rcx & 127
+    p = x86.op(mut out, p, 0x4981c280000000)      // reserve 128 more bytes
+    p = x86.store(mut out, p, 10, 9)
+    p = x86.op(mut out, p, 0x4c29d148c1e903)      // rcx = (rcx - r10) / 8
+    p = x86.op(mut out, p, 0x31c0f348ab)          // xor eax,eax / rep stosq
+    p = x86.op(mut out, p, 0x4989f84889d7)        // r8 = end / restore rdi
+    out[short] = p - short - 1
+    return p
 }
 
 // A zero to three word array has an extent of 32 or 48 including the

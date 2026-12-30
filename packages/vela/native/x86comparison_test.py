@@ -295,6 +295,87 @@ class Comparisons(unittest.TestCase):
             for index in ("2", "-1"):
                 self.execute(checked.replace("mov x1, #1", "mov x1, #" + index), status=42)
 
+    def test_checked_byte_calls_keep_link_flags_and_load_entry(self):
+        # The link must point at the separate load, even if a successful
+        # direct call reads the byte itself. Return there with a new base.
+        body = """
+    stp x29, x30, [sp, #-16]!
+    mov x0, #6
+    bl vc_bytes
+    mov x19, x0
+    mov x20, #0
+    mov x3, #255
+    strb w3, [x0, #5]
+    mov x1, #5
+    bl vc_byte_at
+    ldrb w0, [x0]
+    b.hs vc_trap
+    b.pl vc_trap
+    b.eq vc_trap
+    b.vs vc_trap
+    cbnz x20, .again
+    cmp x0, #255
+    b.ne vc_trap
+    mov x20, #1
+    mov x0, x19
+    cmp x1, x3
+    ret
+.again:
+    cbnz x0, vc_trap
+    cmp x1, #5
+    b.ne vc_trap
+    cmp x2, x19
+    b.ne vc_trap
+    cmp x3, #6
+    b.ne vc_trap
+    mov x0, x19
+    mov x1, #3
+    bl vc_byte_at
+    add x4, x19, #3
+    cmp x0, x4
+    b.ne vc_trap
+    mov x0, x19
+    mov x1, #4
+    mov x2, #2
+    bl vc_view
+    mov x21, x0
+    mov x1, #1
+    bl vc_byte_at
+    ldrb w0, [x0]
+    cmp x0, #255
+    b.ne vc_trap
+    cmp x3, #2
+    b.ne vc_trap
+    ldp x29, x30, [sp], #16
+"""
+        plain = self.execute(body)
+        direct = ".Lmanaged_pair_scans:\n" + body
+        image = self.execute(direct)
+        for form, count in (("0f b6 1c 33", 2), ("48 8d 1c 33", 1)):
+            pattern = bytes.fromhex("48 89 df 66 48 0f 6e d0 " + form)
+            self.assertEqual(image.count(pattern), plain.count(pattern) + count)
+        for reg, offset in ((19, 6), (19, -1), (21, 2)):
+            self.execute(direct.replace("    ldp x29, x30, [sp], #16",
+                                        f"    mov x0, x{reg}\n    mov x1, #{offset}\n"
+                                        "    bl vc_byte_at\n    ldrb w0, [x0]"),
+                         status=70)
+
+    def test_checked_byte_calls_respect_custom_kernel(self):
+        self.execute("""
+.Lmanaged_pair_scans:
+    stp x29, x30, [sp, #-16]!
+    mov x0, #2
+    bl vc_bytes
+    mov x1, #42
+    strb w1, [x0]
+    mov x1, #1
+    bl vc_byte_at
+    ldrb w0, [x0]
+    cmp x0, #42
+    b.ne vc_trap
+    ldp x29, x30, [sp], #16
+""", replace=(b".Kbyte_index:\n    add x0, x0, x1", b".Kbyte_index:\n    nop"))
+
     def test_checked_little_word_calls(self):
         # The last eight bytes are unaligned. Check the indexed word,
         # live compare flags, offset, remaining length and link register.

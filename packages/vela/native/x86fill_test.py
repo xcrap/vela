@@ -1,17 +1,23 @@
 """Batch only checked affine byte streams, preserving every final output."""
 import platform
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
 import x86comparison_test
 from x86row_test import load, MASK
 
 
 BATCH = bytes.fromhex("49 83 c3 04 48 83 e9 04 48 83 f9 04 0f 87")
+AVX2 = bytes.fromhex("c5 f9 6e c0 c4 e2 7d 58 c0")
+PROBE = bytes.fromhex("31 c0 0f a2 83 f8 07 0f 82")
 
 
 def stream(start, count, seed, factor, bias, shift, *, header=120, index=None, direct=False):
     """Emit the for-mut loop with a real runtime and check bytes against Python."""
     end = start + count
+    frame = "#128" if end < 120 else f"#{(end + 9 + 4095) // 4096}, lsl #12"
     state = seed
     values = []
     for _ in range(count):
@@ -19,10 +25,10 @@ def stream(start, count, seed, factor, bias, shift, *, header=120, index=None, d
         values.append((state >> shift) & 255)
     increment = [f"add x0, x0, #{bias}"] if bias < 4096 else load(1, bias) + ["add x0, x0, x1"]
     code = [
-        "stp x29, x30, [sp, #-16]!", "sub sp, sp, #128",
+        "stp x29, x30, [sp, #-16]!", f"sub sp, sp, {frame}",
         f"mov x0, #{header}", "str x0, [sp]", "add x19, sp, #8",
         f"mov x20, #{start}", *load(21, seed), f"mov x24, #{end}",
-        "mov x0, #241", f"strb w0, [x19, #{start-1}]", f"strb w0, [x19, #{end}]",
+        "mov x0, #241", f"strb w0, [x19, #{start-1}]", "strb w0, [x19, x24]",
         "mov x0, x20" if index is None else f"mov x0, #{index}",
         "mov x1, x0\nb .inside" if direct else "",
         ".Lrepeat21:", "mov x1, x0", ".inside:", "mov x0, x19",
@@ -37,9 +43,18 @@ def stream(start, count, seed, factor, bias, shift, *, header=120, index=None, d
     for reg, value in [(0, end), (1, end), (2, values[-1]), (3, header),
                        (20, end), (21, state), (24, end), (25, values[-1])]:
         code.extend([*load(4, value), f"cmp x{reg}, x4", "b.ne vc_trap"])
-    for i, value in enumerate([241, *values, 241], start-1):
-        code.extend([f"ldrb w5, [x19, #{i}]", f"cmp x5, #{value}", "b.ne vc_trap"])
-    code.extend(["add sp, sp, #128", "ldp x29, x30, [sp], #16"])
+    # Keep assembly size bounded for long streams. Check both guard bytes
+    # and every output against the independent recurrence, including the tail.
+    expected = [241, *values, 241]
+    code.extend(["adrp x6, .expected", "add x6, x6, :lo12:.expected",
+                 f"add x7, x19, #{start-1}", f"mov x8, #{len(expected)}",
+                 ".verify:", "sub x8, x8, #1", "ldrb w9, [x6, x8]",
+                 "ldrb w10, [x7, x8]", "cmp x9, x10", "b.ne vc_trap", "cbnz x8, .verify",
+                 f"add sp, sp, {frame}", "ldp x29, x30, [sp], #16", "ret",
+                 ".section .rodata", ".expected:"])
+    for i in range(0, len(expected), 32):
+        code.append("    .byte " + ", ".join(map(str, expected[i:i+32])))
+    code.append("    .text")
     return "\n".join(code)
 
 
@@ -68,6 +83,41 @@ class AffineFill(unittest.TestCase):
             # A bad first read or short span must take the ordinary fault path.
             self.assertTrue(BATCH in self.execute(code, status=70))
 
+    def test_large_unaligned_stream_and_dispatch(self):
+        # The threshold counts bytes remaining, not the absolute end index.
+        # Verify every residue of the eight-lane path and its full-width state.
+        start = 11
+        for extra in range(-1, 8):
+            count = 16384 + extra
+            with self.subTest(count=count):
+                body = stream(start, count, MASK-6, 0x1234567887654321, 0x80300001234,
+                              (0, 11, 24)[extra % 3], header=start+count)
+                image = self.execute(body)
+                self.assertEqual(image.count(AVX2), 1)
+                self.assertEqual(image.count(PROBE), 1)
+                if extra == 0:
+                    # Make the first CPUID guard unconditional in a private
+                    # copy. The grouped scalar path must pass the same checks.
+                    self.check_copy(image.replace(PROBE, PROBE[:-2] + b"\x90\xe9"), 0)
+                if extra in (-1, 0) and Path("/proc/cpuinfo").exists():
+                    # In a second copy, exit(42) at the vector entry to
+                    # distinguish a real AVX2 run from silent scalar fallback.
+                    entry = bytes.fromhex("6a 3c 58 6a 2a 5f 0f 05 90")
+                    avx2 = "avx2" in Path("/proc/cpuinfo").read_text().split()
+                    self.check_copy(image.replace(AVX2, entry), 42 if extra == 0 and avx2 else 0)
+
+    def check_copy(self, image, status):
+        with tempfile.TemporaryDirectory() as work:
+            exe = Path(work) / "probe"
+            exe.write_bytes(image)
+            exe.chmod(0o700)
+            result = subprocess.run([exe], capture_output=True, timeout=5)
+            self.assertEqual(result.returncode, status, result.stderr)
+
+    def test_long_stream_short_buffer(self):
+        # One byte short must reach the original checked access and trap.
+        body = stream(7, 16391, MASK, 12345, 70, 17, header=16397)
+        self.assertIn(AVX2, self.execute(body, status=70))
 
     def test_short_sums_between_unmapped_pages(self):
         # Guard both sides. A partial group may overlap earlier bytes only

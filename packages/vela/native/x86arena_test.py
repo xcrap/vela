@@ -12,7 +12,7 @@ FAST = bytes.fromhex("66 0f ef c0 f3 0f 7f 03 f3 41 0f 7f 44 12 ef")
 
 @unittest.skipUnless(platform.machine() == "x86_64", "requires the x86-64 linker")
 class SmallArrays(unittest.TestCase):
-    def execute(self, body, *, marker=True, capacity=4096, status=0):
+    def execute(self, body, *, marker=True, capacity=4096, status=0, changed=False):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
             kernel = folder / "kernel.s"
@@ -22,6 +22,9 @@ class SmallArrays(unittest.TestCase):
             runtime += "\n.bss\n.p2align 3\n.Kblobs:\n.Kblobs_end:\n" + (CORE / "arena.s").read_text()
             if not marker:
                 runtime = runtime.replace(".Aword_tail_v1:", "")
+            if changed:
+                runtime = runtime.replace(".Azero_bulk:\n    stp xzr, xzr, [x12]",
+                                          ".Azero_bulk:\n    stp x2, xzr, [x12]")
             kernel.write_text(runtime)
             source = folder / "probe.s"
             source.write_text(".text\n.Lmanaged_pair_scans:\nvc_main:\n"
@@ -32,7 +35,41 @@ class SmallArrays(unittest.TestCase):
             exe.chmod(0o700)
             result = subprocess.run([exe], capture_output=True, timeout=5)
             self.assertEqual(result.returncode, status, result.stderr)
-            self.assertEqual(FAST in exe.read_bytes(), marker)
+            image = exe.read_bytes()
+            self.assertEqual(FAST in image, marker)
+            self.assertEqual(bytes.fromhex("31 c0 f3 48 ab 49 89 f8 48 89 d7") in image,
+                             marker and not changed)
+
+    def test_bulk_clear(self):
+        for size in (128, 240, 256, 272, 384, 512, 1024):
+            stores = "\n".join(f"    str x2, [x19, #{i}]" for i in range(0, size+16, 8))
+            checked = "\n".join(f"    ldr x7, [x19, #{i}]\n    cbnz x7, vc_trap"
+                                for i in range(8, size+8, 8))
+            with self.subTest(size=size):
+                self.execute(f"""
+    adrp x19, .Karena
+    add x19, x19, :lo12:.Karena
+    mov x2, #45
+{stores}
+    add x12, x19, #8
+    mov x9, #{size}
+    bl .Azero_bulk
+    b.hs vc_trap
+    cbnz x9, vc_trap
+    cmp x2, #45
+    b.ne vc_trap
+    add x5, x19, #{size+8}
+    cmp x12, x5
+    b.ne vc_trap
+    ldr x7, [x19]
+    cmp x7, #45
+    b.ne vc_trap
+    ldr x7, [x5]
+    cmp x7, #45
+    b.ne vc_trap
+{checked}
+""")
+        self.execute("    mov x0, #0", changed=True)
 
     def test_padding_headers_and_registers(self):
         for count in range(5):
