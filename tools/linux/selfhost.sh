@@ -37,12 +37,6 @@ case "${VELA_STAGE:-0}:${VELA_LINKER+x}" in
     0:) ;;
     *) return 0 ;;
 esac
-# Keep the general Darwin toolchain for existing installations until the
-# standalone runtime covers all services. An SDK-only Mac can start here.
-if [ "$system" = Darwin ] && [ "${VELA_DRIVER-default}" != self-hosted ] &&
-   { command -v rustc >/dev/null 2>&1 || [ -x "$HOME/.cargo/bin/rustc" ]; }; then
-    return 0
-fi
 case "${1-}" in
     --version|-V)
         [ "$#" = 1 ] || return 0
@@ -109,7 +103,6 @@ project_imports() (
     export LC_ALL
     set -f
     case "$1" in */*) dir=${1%/*}/ ;; *) dir= ;; esac
-    kind=ordinary
     seen=' '
     count=1
     while [ "$#" -gt 0 ]; do
@@ -123,7 +116,7 @@ project_imports() (
             case "$name" in
                 import|net|json|linuxsys|ui|scan|hex) continue ;;
                 sqlite) echo sqlite; exit 0 ;;
-                http) kind=http; continue ;;
+                http) continue ;;
             esac
             case "$seen" in *" $name "*) continue ;; esac
             [ "$count" -lt 128 ] && [ "${#name}" -le 251 ] || continue
@@ -139,9 +132,11 @@ project_imports() (
             set -- "$@" "$candidate"
         done
     done
-    echo "$kind"
+    echo ordinary
 )
 
+# Checks inspect native signatures without invoking an adapter.
+case "$1" in check|map|brief) exec sh "$core_dir/hosted.sh" "$@" ;; esac
 # Only a default build can select the reference SQLite adapter.
 if [ "${VELA_DRIVER-default}" != self-hosted ] && [ "$(project_imports "$2")" = sqlite ]; then
     return 0

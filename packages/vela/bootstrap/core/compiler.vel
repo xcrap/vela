@@ -9,6 +9,7 @@ import literals
 import position
 import linux
 import decimal
+import layout
 
 // State: cursor, token end, label counter, local count, function count,
 // result type, parameter count and block depth. The locals at 16 take
@@ -849,8 +850,30 @@ fn copyCall(s: string, mut p: u64[]) -> u64 {
     return 3
 }
 
+// A native adapter can be checked without loading it. Only --check and
+// --check-json accept these calls. Neither mode publishes code for linking.
+fn sqlCheck(s: string, mut p: u64[], position: u64) -> u64 {
+    count = 0
+    while !take(s, mut p, ")") {
+        if count != 0 { need(s, mut p, ",") }
+        start = p[0]
+        t = expr(s, mut p, 1)
+        verifyAt(s, p, start, t, 2)
+        count = count + 1
+    }
+    if count < 2 || count > 6 {
+        rejectAt(p, position, "arity", "expected a database path, SQL and up to four text bindings")
+    }
+    print("b vc_trap")
+    return 16777218
+}
+
 fn builtin(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
     if p[8189] != 0 {
+        if p[8176] != 0 && (callee == "sqlite_query" || callee == "sqlite_exec" ||
+                           callee == "sqlite_scan" || callee == "sqlite_batch") {
+            return sqlCheck(s, mut p, position)
+        }
         if callee == "net_reactor" {
             need(s, mut p, ")")
             print("bl vc_reactor_new")
@@ -1465,10 +1488,10 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string, position: u64) -> u
         print("blr x16")
     } else if (p[base + 35] & 1) != 0 {
         // Never lower an unapproved adapter, including during inspection.
-        if p[8178] == 0 || linux.linuxExtern(callee, p, base) {
+        if linux.linuxExtern(callee, p, base) {
             if same(callee, 0, "linuxsys_os") { print("bl vx_host_" + piece(callee, 9, callee.len)) }
             else { print("bl vc_" + piece(callee, 9, callee.len)) }
-        }
+        } else { print("b vc_trap") }
     } else { print("bl " + symbol(p, owner, callee)) }
     if n > 12 { print("add sp, sp, #" + text(n * 16)) }
     p[3] = locals
@@ -2478,11 +2501,31 @@ fn fields(s: string, mut p: u64[], emit: bool) {
     }
 }
 
+// Feed the same ABI policy as the production compiler. The core uses
+// numeric kinds and keeps the read/write distinction in paramKind.
+fn nativeKind(t: u64, output: u64) -> bool {
+    tag = 0
+    if t == 0 { tag = '0' }
+    if t == 1 { tag = 'u' }
+    if t == 2 { tag = 's' }
+    if t == 4 { tag = 'w' }
+    if t == 7 { tag = 'i' }
+    if t == 8 { tag = 'a' }
+    if t == 18 { tag = 'S' }
+    if t == 16777218 { tag = 'R' }
+    if t == 16777217 { return layout.vela_native_type('?', 'u', output) != 0 }
+    return layout.vela_native_type(tag, 0, output) != 0
+}
+
 fn header(s: string, mut p: u64[], base: u64, emit: bool) {
     external = take(s, mut p, "extern")
     need(s, mut p, "fn")
     start = p[0]
     key = name(s, mut p)
+    native = external && p[8176] != 0 && same(key, 0, "unavailable_extern_linuxsys_")
+    if native && key == "unavailable_extern_linuxsys_main" {
+        rejectAt(p, start, "extern_link", "main must be a Vela function")
+    }
     if !emit && member(s, p, p[14], key, false) != 0 { reject(p, "duplicate function") }
     if reserved(key) || constant(s, p, p[14], key) != 0 || member(s, p, p[14], key, true) != 0 {
         reject(p, "reserved function")
@@ -2507,6 +2550,12 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
         if local(s, p, id) != 0 { reject(p, "duplicate parameter") }
         need(s, mut p, ":")
         t = kind(s, mut p)
+        if native && t == 18 && !writable {
+            rejectAt(p, pos, "extern_type", "use mut Socket for a native readiness adapter")
+        }
+        if native && !nativeKind(t, 0) {
+            rejectAt(p, pos, "extern_type", "use integers, strings, borrowed buffers or mut Socket for native calls")
+        }
         addLocal(mut p, pos, t)
         if writable { p[9] = p[9] | (1 << n) }
         p[base + 3 + n] = paramKind(p, t, writable)
@@ -2515,6 +2564,9 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
     result = 0
     if take(s, mut p, "->") {
         result = kind(s, mut p)
+        if native && !nativeKind(result, 1) {
+            rejectAt(p, start, "extern_type", "external calls may return u64, i64, an owned string, u8[], Result, Result<u64> or nothing")
+        }
         if collection(result) || callable(result) { reject(p, "cannot return a collection") }
     }
     p[5] = result
@@ -2525,7 +2577,7 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
     if result == 23 { reject(p, "reactor cannot escape its scope") }
     if key == "main" && (n != 0 || result != 0) { reject(p, "invalid main signature") }
     if external {
-        if p[8189] != 1 || !linux.linuxExtern(key, p, base) {
+        if !native && (p[8189] != 1 || !linux.linuxExtern(key, p, base)) {
             if p[8179] == 0 { reject(p, "invalid Linux adapter") }
             // Inspection can point to an invalid callback argument more
             // precisely than to its declaration. Keep the first forbidden
@@ -2671,7 +2723,9 @@ fn visit(s: string, mut p: u64[], owner: u64) {
 // before the smaller emitter's type and ownership checks. In --syntax
 // mode this also works on programs outside the emission subset.
 fn issue(path: string, data: u8[], offset: u64, message: string) {
-    if arg(1) == "--inspect-json" || (arg(1) == "--darwin" && arg(2) == "--inspect-json") { fail("issue " + text(offset) + " syntax_error " + message) }
+    mode = arg(1)
+    if mode == "--darwin" { mode = arg(2) }
+    if mode == "--inspect-json" || mode == "--check-json" { fail("issue " + text(offset) + " syntax_error " + message) }
     pos = position.vela_position(data, 0, offset, 1, 1)
     fail(path + ":" + text(pos.line) + ":" + text(pos.column) + " " + message)
 }
@@ -2721,8 +2775,9 @@ fn main() {
     mode = arg(first)
     onlySyntax = mode == "--syntax"
     if onlySyntax { first = first + 1 }
-    if mode == "--inspect-json" { p[8179] = 1 }
-    inspect = mode == "--inspect" || p[8179] != 0
+    if mode == "--check" || mode == "--check-json" { p[8176] = 1 }
+    if mode == "--inspect-json" || mode == "--check-json" { p[8179] = 1 }
+    inspect = mode == "--inspect" || p[8179] != 0 || p[8176] != 0
     if mode == "--hosted" || inspect {
         first = first + 1
         p[8189] = 1

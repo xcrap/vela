@@ -15,7 +15,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 SEED = CORE.parent / "seed/darwin-arm64"
 BIN = ROOT / ".build/darwin-arm64"
-FRONT = ("scanner", "declarations", "types", "syntax", "literals", "tree", "position")
+FRONT = ("scanner", "declarations", "types", "syntax", "literals", "tree", "position", "layout")
 SOURCES = {
     "vela-core": [CORE / "compiler.vel", *(CORE.parent / (s + ".vel") for s in FRONT),
                   CORE / "linux.vel", CORE / "decimal.vel"],

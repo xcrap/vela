@@ -25,7 +25,7 @@ def checkout(root):
         "packages/vela/bootstrap/seed/darwin-arm64/SHA256SUMS",
         "examples/hello.vel", "examples/islands/*.vel", "examples/closures.vel",
         "examples/blob_copy.vel", "examples/net/main.vel", "examples/net/workers.vel",
-        "examples/async/pool.vel",
+        "examples/async/pool.vel", "examples/native/main.vel",
     ):
         for source in ROOT.glob(pattern):
             dest = root / source.relative_to(ROOT)
@@ -117,7 +117,15 @@ class Standalone(unittest.TestCase):
         self.assertEqual(run("run", "examples/async/pool.vel"), "Hello, Pico\nHello, Faial\n")
 
         del env["VELA_DRIVER"]
-        self.assertEqual(run("run", "examples/hello.vel", "--self-hosted"), "Hello, Vela!\n")
+        # The default selection must be independent of rustc on PATH.
+        self.assertEqual(run("run", "examples/hello.vel"), "Hello, Vela!\n")
+        self.assertTrue(json.loads(run("check", "examples/native/main.vel", "--json"))["ok"])
+        self.assertIn("extern fn decode", run("brief", "examples/native/main.vel"))
+        sql = root / "database.vel"
+        sql.write_text('import sqlite\nfn main() { print(sqlite.query("db", "SELECT 1")?) }\n')
+        self.assertTrue(json.loads(run("check", sql, "--json"))["ok"])
+        run("build", sql, "--self-hosted", "-o", exe, status=1)
+        self.assertEqual(exe.read_bytes(), previous)
 
 
 if __name__ == "__main__":

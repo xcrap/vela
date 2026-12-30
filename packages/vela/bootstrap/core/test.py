@@ -11,7 +11,7 @@ from toolchain import BIN, EMULATE, MACHINE, ROOT, X86
 
 HERE = Path(__file__).resolve().parent
 FRONT = [HERE.parent / (module + ".vel") for module in
-         "scanner declarations types syntax literals tree position".split()] + [HERE / "linux.vel", HERE / "decimal.vel"]
+         "scanner declarations types syntax literals tree position layout".split()] + [HERE / "linux.vel", HERE / "decimal.vel"]
 
 
 class Core(unittest.TestCase):

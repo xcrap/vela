@@ -383,8 +383,8 @@ fn define(module: string, key: string, kind: u64, mut meta: u64[], mut index: di
     alias = ""
     if kind == 'x' {
         out = "linuxsys_" + key
-        // Diagnostic mode can check references to rejected externs. They
-        // must never name an eligible kernel adapter, even by collision.
+        // Inspection may validate a native signature but must never
+        // turn a user declaration into a callable kernel adapter.
         if userModule(module) { out = "unavailable_extern_" + out }
     }
     if module == "~managed" { alias = managedName(key) }
@@ -755,7 +755,7 @@ fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[]
                     fail("opaque net operations require a direct call")
                 }
             }
-            if dependencyName == "sqlite" {
+            if dependencyName == "sqlite" && meta[8] == 0 {
                 fail("sqlite." + member + " requires vx_sql, unavailable in a Vela-only build")
             }
             if meta[target+9] != 0 && owner != "http" && !privateModule(owner) {
@@ -782,7 +782,8 @@ fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[]
             edit(span, target, mut meta, mut edits)
         } else if meta[7] != 0 && following == '(' && languageBuiltin(key) {
             edit(span, 0, mut meta, mut edits)
-        } else if hasKey(index, "=" + key) {
+        } else if hasKey(index, "=" + key) || key == "sqlite_query" || key == "sqlite_scan" ||
+                  key == "sqlite_batch" || key == "sqlite_exec" {
             fail("unqualified reference crosses a module boundary " + key)
         }
     }
@@ -850,7 +851,7 @@ fn main() {
     }
     mapping = mode == "--map" || mode == "--symbol" || mode == "--text" ||
         mode == "--text-symbol" || mode == "--brief"
-    checking = mode == "--inspect-json" || mode == "--diagnose"
+    checking = mode == "--inspect-json" || mode == "--diagnose" || mode == "--check"
     inspect = mode == "--inspect" || checking || mapping
     hosted = arg(1) == "--hosted" || inspect
     entryArg = 2
@@ -892,7 +893,7 @@ fn main() {
         }
     }
     if mapping { meta[7] = 1 }
-    if checking { meta[8] = 1 }
+    if checking || mapping { meta[8] = 1 }
     owner = 0
     while owner < modules.len {
         module = modules[owner]
@@ -948,7 +949,11 @@ fn main() {
         if !hasKey(index, "+" + moduleName(arg(i))) { fail("unreferenced module " + arg(i)) }
     }
     entry = index[".main"]
-    if (!inspect && entry == 0) || (entry != 0 && meta[entry+3] != 'f') { fail("missing entry function") }
+    // Let the checker point to the declaration of an external main.
+    nativeEntry = meta[8] != 0 && entry != 0 && meta[entry+3] == 'x'
+    if (!inspect && entry == 0) || (entry != 0 && meta[entry+3] != 'f' && !nativeEntry) {
+        fail("missing entry function")
+    }
     edits = array(400000)
     spans = array(4 * limit)
     // All user declarations must pass the core's parser and checks.

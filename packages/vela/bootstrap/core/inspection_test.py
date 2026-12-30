@@ -63,6 +63,43 @@ fn internal() {}
         self.assertNotIn("tools.internal", result)
         self.assertNotIn("impact", result)
 
+    def test_check_linked_programs_without_running_adapters(self):
+        for sample in ("native/main.vel", "transport/main.vel", "async/providers.vel"):
+            with self.subTest(sample=sample):
+                self.entry = ROOT / "examples" / sample
+                self.assertTrue(json.loads(self.inspect("check", "--json").stdout)["ok"])
+                self.assertIn("OK", self.inspect("check").stdout)
+                self.assertIn("fn main()", self.inspect("brief").stdout)
+                self.assertTrue(json.loads(self.inspect("map", "--json").stdout)["ok"])
+                self.inspect("build", "-o", self.directory / "program", status=1)
+                self.assertFalse((self.directory / "program").exists())
+
+    def test_native_contracts(self):
+        for source, code in (
+            ("extern fn main()", "extern_link"),
+            ("extern fn bad() -> bool", "extern_type"),
+            ("extern fn bad(n: f64)", "extern_type"),
+            ("extern fn bad(b: Socket)", "extern_type"),
+            ("extern fn bad(a: u64[], mut b: u64[])\nfn f(mut x: u64[]) { bad(x, mut x) }", "borrow_conflict"),
+            ("extern fn bad(mut a: u8[])\nfn f(a: u8[]) { bad(mut a) }", "read_only"),
+            ('import sqlite\nfn f() { sqlite.exec("x")? }', "arity"),
+            ('import sqlite\nfn f() { sqlite.scan("x", "q", "", "", "", "", "")? }', "arity"),
+            ('import sqlite\nfn f() { sqlite.query("x", 123)? }', "type_mismatch"),
+        ):
+            with self.subTest(source=source):
+                self.entry.write_text(source)
+                report = json.loads(self.inspect("check", "--json", status=1).stdout)
+                self.assertEqual(report["code"], code, report)
+                self.assertEqual(report["file"], str(self.entry))
+        self.entry.write_text('fn main() { sqlite_query("x", "q")? }')
+        self.inspect("check", "--json", status=1)
+        self.entry.write_text('import sqlite\nfn main() { sqlite.batch("x", "q", "", "", "", "")? }')
+        self.assertIn("OK", self.inspect("check").stdout)
+        self.inspect("asm", status=1)
+        self.entry.write_text("extern fn label(s: string) -> string\nfn main() { print(label(arg(1))) }")
+        self.assertIn("extern fn label", self.inspect("map").stdout)
+        self.inspect("asm", status=1)
+
     def test_control_characters(self):
         self.entry = self.directory / "Olá\u202e\x1b[2J.vel"
         self.entry.write_text('fn main() { print("Olá") }\n')

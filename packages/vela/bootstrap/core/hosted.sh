@@ -172,7 +172,7 @@ publish_file() {
     fi
 }
 mode=--hosted
-case "$cmd" in check|asm|map|brief) mode=--inspect ;; esac
+case "$cmd" in check|map|brief) mode=--check ;; asm) mode=--inspect ;; esac
 # Resolve the directory chosen by the caller once. Leave the entry leaf
 # and every import below this root to the loader's no-follow checks.
 entry=$input
@@ -188,7 +188,7 @@ if [ "$json" = yes ]; then
         run_tool "$stage/vela-bundle" --problem "$entry" "$stage/error"
         exit 1
     fi
-    if ! run_tool "$stage/vela-core" --inspect-json "$stage/program.vel" >"$stage/program.s" 2>"$stage/error"; then
+    if ! run_tool "$stage/vela-core" --check-json "$stage/program.vel" >"$stage/program.s" 2>"$stage/error"; then
         run_tool "$stage/vela-bundle" --diagnose "$stage/error" "$root" "$entry" ||
             run_tool "$stage/vela-bundle" --problem "$entry" "$stage/error"
         exit 1

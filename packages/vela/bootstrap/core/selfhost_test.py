@@ -91,6 +91,8 @@ class Standalone(unittest.TestCase):
             service.unlink()
             self.assertEqual(select(), "reference")
             self.assertEqual(select("--self-hosted"), "hosted")
+            for command in ("check", "map", "brief"):
+                self.assertEqual(select(command=command), "hosted")
             self.assertEqual(select(VELA_DRIVER="self-hosted"), "hosted")
             (package / "service.vel").write_text("import http\n")
             self.assertEqual(select(), "hosted")
@@ -168,6 +170,12 @@ class Standalone(unittest.TestCase):
             # No driver override or HTTP import should be necessary to use
             # the Vela compiler and its inspection commands on either host.
             samples = root / "examples"
+            self.assertTrue(json.loads(run("check", samples / "native/main.vel", "--json").stdout)["ok"])
+            sql = root / "db.vel"
+            sql.write_text('import sqlite\nfn main() { print(sqlite.query("db", "SELECT 1")?) }\n')
+            self.assertTrue(json.loads(run("check", sql, "--json").stdout)["ok"])
+            run("build", sql, "--self-hosted", "-o", output / "db", ok=False)
+            self.assertFalse((output / "db").exists())
             islands = samples / "islands/main.vel"
             self.assertEqual(run("run", islands).stdout, b"Pico rises to 2351 m\nDistinct bytes: 14\n")
             run("build", islands, "-o", output / "islands")

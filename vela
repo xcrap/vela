@@ -164,6 +164,7 @@ driver=$build/vela
 . "$root/packages/vela/bootstrap/select.sh"
 case "${1-}" in
     test|verify)
+        export VELA_DRIVER=reference
         mode=$1
         shift
         if [ "$mode" = verify ]; then
@@ -265,6 +266,7 @@ case "${1-}" in
         exec python3 "$root/tools/agent.py" "$@"
         ;;
     bench)
+        export VELA_DRIVER=reference
         shift
         exec python3 "$root/bench/run.py" "$@"
         ;;

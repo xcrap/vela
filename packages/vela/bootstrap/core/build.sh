@@ -69,7 +69,7 @@ compile_source() {
 }
 # The regular compiler uses sibling files. The standalone compiler
 # receives the same files in an explicit order.
-front="scanner declarations types syntax literals tree position"
+front="scanner declarations types syntax literals tree position layout"
 build_compiler() {
     set -- "$1" "$here/compiler.vel" "$2" compiler
     for module in $front; do set -- "$@" "$here/../$module.vel"; done
