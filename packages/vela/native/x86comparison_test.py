@@ -319,7 +319,9 @@ class Comparisons(unittest.TestCase):
 """
         plain = self.execute(body)
         fast = self.execute(".Lmanaged_pair_scans:\n" + body)
-        for opcode in ("41 31 c5 44 0f af ea", "38 03 75"):
+        for opcode in ("41 31 c5 44 0f af ea",          # FNV multiply
+                       "48 8b 04 13 48 33 04 16 75",  # compare one complete word
+                       "0f b6 04 13 3a 04 16 75"):    # compare the bounded tail
             self.assertGreater(fast.count(bytes.fromhex(opcode)), plain.count(bytes.fromhex(opcode)))
 
     def test_hot_branch_and_set(self):
