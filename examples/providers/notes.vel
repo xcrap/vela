@@ -1,0 +1,8 @@
+import clock
+import storage
+
+fn save(path: string, body: string) -> Result<u64> {
+    stamp = clock.now()
+    storage.write(path, body)?
+    return success(stamp)
+}

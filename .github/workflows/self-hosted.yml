@@ -15,6 +15,8 @@ on:
       - 'tools/standalone.py'
       - 'tools/standalone/**'
       - 'tools/test_standalone.py'
+      - 'tools/derive.py'
+      - 'packages/vela/tests/derive.py'
       - 'packages/vela-http'
       - 'packages/vela-sqlite'
       - 'packages/vela/bootstrap/explain/**'
@@ -41,6 +43,8 @@ on:
       - 'examples/async/pool.vel'
       - 'examples/async/race.vel'
       - 'examples/double_booking.vel'
+      - 'examples/properties/**'
+      - 'examples/providers/**'
       - 'examples/native/**'
       - 'examples/blob_copy.vel'
       - 'examples/closures.vel'
@@ -78,12 +82,16 @@ jobs:
           python3 -B tools/library/test_library.py
           python3 -B tools/darwin/bench_object_test.py
           python3 -B tools/darwin/utf8_test.py
-      - name: Test incremental checking, model traces and task cancellation
+      - name: Test incremental checks, models, properties, providers, JSON derivation and cancellation
         env:
           VELA_DRIVER: self-hosted
         run: |
           python3 -B packages/vela/bootstrap/core/incremental_test.py
           python3 -B packages/vela/bootstrap/core/modelcheck_test.py
+          ./vela run examples/properties/main.vel
+          ./vela test --all examples/properties/test_property.vel examples/providers/test_save.vel
+          python3 -B packages/vela/bootstrap/core/injection_test.py
+          python3 -B packages/vela/tests/derive.py
           python3 -B packages/vela/bootstrap/core/last_word_test.py
           python3 -B packages/vela/bootstrap/core/taskgroup_test.py
       - name: Test the standalone archive on Apple Silicon
@@ -121,12 +129,16 @@ jobs:
         run: git submodule update --init -- packages/vela-http packages/vela-sqlite packages/vela-ui
       - name: Reproduce the reference stages and check WebAssembly and repairs
         run: VELA_DRIVER=reference ./vela test
-      - name: Test incremental checking, model traces and task cancellation
+      - name: Test incremental checks, models, properties, providers, JSON derivation and cancellation
         env:
           VELA_DRIVER: self-hosted
         run: |
           python3 -B packages/vela/bootstrap/core/incremental_test.py
           python3 -B packages/vela/bootstrap/core/modelcheck_test.py
+          ./vela run examples/properties/main.vel
+          ./vela test --all examples/properties/test_property.vel examples/providers/test_save.vel
+          python3 -B packages/vela/bootstrap/core/injection_test.py
+          python3 -B packages/vela/tests/derive.py
           python3 -B packages/vela/bootstrap/core/last_word_test.py
           python3 -B packages/vela/bootstrap/core/taskgroup_test.py
       - name: Check reproduction, loans and inspection

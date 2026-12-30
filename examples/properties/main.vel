@@ -1,0 +1,46 @@
+// A vending machine should never dispense after it refunds a payment.
+import property
+import modelcheck
+
+// Actions 0, 1, 2 mean pay, refund and dispense. State 3 is a violation.
+fn step(state: u64, action: u64) -> u64 {
+    if action == 0 { return 1 }
+    if action == 1 && state == 1 { return 2 }
+    if action == 2 && state == 1 { return 0 }
+    if action == 2 && state == 2 { return 3 } // Bug. The authorization survived.
+    return state
+}
+
+fn valid(state: u64) -> bool { return state != 3 }
+
+fn safe(actions: vector) -> bool {
+    state = 0
+    for action in actions {
+        state = step(state, action)
+        if !valid(state) { return false }
+    }
+    return true
+}
+
+fn label(action: u64) -> string {
+    if action == 0 { return "pay" }
+    if action == 1 { return "refund" }
+    return "dispense"
+}
+
+fn main() {
+    actions = vector()
+    bug = property.check(0, 100, 16, 3, safe, mut actions)
+    if bug.passed || safe(actions) { fail("expected a replayable failure") }
+    print("Seed " + text(bug.seed) + " shrank from " + text(bug.originalLength) +
+          " actions to " + text(actions.len))
+    for action in actions { print(label(action)) }
+
+    // Only the exhaustive search establishes that no shorter failure exists.
+    states = vector()
+    path = vector()
+    proof = modelcheck.check(0, 3, 4, step, valid, mut states, mut path)
+    if proof.status != modelcheck.Status.Violated { fail("expected a counterexample") }
+    if !modelcheck.replay(0, 3, step, valid, states, path) { fail("invalid witness") }
+    print("Shortest failure has " + text(path.len) + " actions.")
+}

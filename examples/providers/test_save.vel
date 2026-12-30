@@ -1,0 +1,15 @@
+import clock
+import fixed
+import storage
+import recording
+import notes
+
+provide { clock = fixed, storage = recording }
+
+fn main() {
+    stamp = notes.save("note.txt", "hello")?
+    if stamp != 1000 { fail("unexpected timestamp") }
+    result = notes.save("full.txt", "hello")
+    if result.ok || result.error != "out of space" { fail("lost write error") }
+    print("Both writes checked without touching the filesystem.")
+}

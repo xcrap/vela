@@ -1,0 +1,6 @@
+// A test provider with a fixed expectation and a reproducible error.
+fn write(path: string, body: string) -> Result {
+    if path == "full.txt" { return failure("out of space") }
+    if path != "note.txt" || body != "hello" { return failure("unexpected write") }
+    return success("")
+}

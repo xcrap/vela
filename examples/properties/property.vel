@@ -1,0 +1,91 @@
+// Public: Report, sample, check
+
+struct Report {
+    passed: bool
+    cases: u64
+    seed: u64
+    originalLength: u64
+    attempts: u64
+}
+
+// SplitMix64's mixing step. Each case starts from its own seed.
+fn mix(seed: u64) -> u64 {
+    x = seed + 11400714819323198485
+    x = (x ^ (x >> 30)) * 13787848793156543929
+    x = (x ^ (x >> 27)) * 10723151780598845931
+    return x ^ (x >> 31)
+}
+
+// Produce a replayable tape of zero to maxLength choices.
+fn sample(seed: u64, maxLength: u64, choices: u64, mut tape: vector) {
+    if choices == 0 { fail("property needs at least one choice") }
+    if maxLength > 256 { fail("property tapes allow at most 256 choices") }
+    clear(mut tape)
+    x = mix(seed)
+    length = x % (maxLength + 1)
+    for i in 0..length {
+        x = mix(x)
+        push(mut tape, x % choices)
+    }
+}
+
+// Delete contiguous chunks, down to individual choices. Lower the remaining
+// words by clearing set bits. A reduction can make another deletion possible.
+// Length or a word strictly decreases each time a candidate is accepted.
+fn shrink(holds: scoped fn(vector) -> bool, mut tape: vector) -> u64 {
+    attempts = 0
+    candidate = vector()
+    changed = true
+    while changed {
+        changed = false
+        width = tape.len
+        while width > 0 {
+            start = 0
+            while start + width <= tape.len {
+                clear(mut candidate)
+                for i in 0..tape.len {
+                    if i < start || i >= start + width { push(mut candidate, tape[i]) }
+                }
+                attempts = attempts + 1
+                if holds(candidate) {
+                    start = start + 1
+                } else {
+                    clear(mut tape)
+                    for value in candidate { push(mut tape, value) }
+                    changed = true
+                }
+            }
+            width = width / 2
+        }
+        for i in 0..tape.len {
+            bit = 1 << 63
+            while bit != 0 {
+                old = tape[i]
+                if (old & bit) != 0 {
+                    tape[i] = old ^ bit
+                    attempts = attempts + 1
+                    if holds(tape) { tape[i] = old } else { changed = true }
+                }
+                bit = bit >> 1
+            }
+        }
+    }
+    return attempts
+}
+
+// The predicate must be deterministic and accept every tape, including [].
+// On failure the output holds the reduced tape and seed reproduces the original.
+fn check(seed: u64, cases: u64, maxLength: u64, choices: u64,
+         holds: scoped fn(vector) -> bool, mut tape: vector) -> Report {
+    if cases == 0 { fail("property needs at least one case") }
+    for i in 0..cases {
+        sample(seed + i, maxLength, choices, mut tape)
+        if !holds(tape) {
+            length = tape.len
+            attempts = shrink(holds, mut tape)
+            return Report(false, i + 1, seed + i, length, attempts)
+        }
+    }
+    clear(mut tape)
+    return Report(true, cases, seed, 0, 0)
+}

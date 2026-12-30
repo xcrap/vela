@@ -1,0 +1,40 @@
+import property
+
+fn always(values: vector) -> bool { return true }
+fn never(values: vector) -> bool { return false }
+
+fn ordered(values: vector) -> bool {
+    for i in 1..values.len {
+        if values[i - 1] > values[i] { return false }
+    }
+    return true
+}
+
+fn main() {
+    tape = vector()
+    push(mut tape, 42)
+    pass = property.check(0, 5, 0, 1, always, mut tape)
+    if !pass.passed || pass.cases != 5 || tape.len != 0 { fail("empty pass") }
+    empty = property.check(0, 1, 16, 3, never, mut tape)
+    if empty.passed || empty.originalLength != 12 || tape.len != 0 { fail("empty failure") }
+
+    bug = property.check(7, 100, 16, 3, ordered, mut tape)
+    if bug.passed || bug.cases != 2 || bug.seed != 8 { fail("case seed") }
+    if tape.len != 2 || tape[0] == 0 || tape[1] != 0 { fail("reduced inversion") }
+    original = vector()
+    property.sample(bug.seed, 16, 3, mut original)
+    if original.len != bug.originalLength || ordered(original) { fail("seed replay") }
+
+    mark = 1 << 63
+    bits = property.check(0, 100, 16, ~0, fn[mark](values) {
+        for value in values {
+            if (value & mark) != 0 { return false }
+        }
+        return true
+    }, mut tape)
+    if bits.passed || tape.len != 1 || tape[0] != mark { fail("high bit") }
+    property.sample(~0, 256, 1, mut tape)
+    for value in tape {
+        if value != 0 { fail("choice outside domain") }
+    }
+}
