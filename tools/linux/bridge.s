@@ -1,8 +1,8 @@
 // One process-local register bank and Vela stack. Each C call enters
-// synchronously. Reject concurrent or recursive host entry.
+// synchronously. Library callers wait their turn. Recursive entry traps.
 .bss
 .Lbusy:
-    .byte 0
+    .long 0
 .p2align 12
 .Lguard:
     .skip 65536
@@ -19,10 +19,32 @@
     push %r14
     push %r15
     push %rax
+    .ifdef VELA_LIBRARY
+    // Keep the owner thread ID to reject recursive entry. Preserve the
+    // fourth argument across gettid and sched_yield (syscall clobbers rcx).
+    push %rcx
+    mov $186, %eax
+    syscall
+    test %eax, %eax
+    jle .Linvalid
+    mov %eax, %r10d
+.Lacquire:
+    xor %eax, %eax
+    lock cmpxchg %r10d, .Lbusy(%rip)
+    je .Lacquired
+    cmp %r10d, %eax
+    je .Linvalid
+    mov $24, %eax
+    syscall
+    jmp .Lacquire
+.Lacquired:
+    pop %rcx
+    .else
     mov $1, %al
     xchg %al, .Lbusy(%rip)
     test %al, %al
     jnz .Linvalid
+    .endif
     lea .Lbank(%rip), %r15
     cmpq $0, 520(%r15)
     jne .Lready
@@ -59,7 +81,7 @@
     call vx_spill
 .Lleave_bank:
     mov (%r15), %rax
-    movb $0, .Lbusy(%rip)
+    movl $0, .Lbusy(%rip)
     add $8, %rsp
     pop %r15
     pop %r14

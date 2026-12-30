@@ -46,6 +46,15 @@ def manifest_args(tool, filename, output):
 
 def bridge(stage, obj, exports=()):
     listing = stage / "program.s"
+    library = bool(exports and exports[0] == "--library")
+    if library:
+        # Entry code comes from the checked map in the private build directory.
+        if len(exports) < 3:
+            raise ValueError("expected library entry code and exports")
+        entries = Path(exports[1])
+        exports = exports[2:]
+        with listing.open("ab") as out:
+            out.write(entries.read_bytes())
     if exports:
         # The hosted startup code references vc_main even in a library.
         with listing.open("ab") as out:
@@ -56,6 +65,8 @@ def bridge(stage, obj, exports=()):
     image = stage / "native.elf"
     subprocess.run([stage / "vela-core-link", listing, "-o", image, "--kernel", runtime], check=True)
     args = [opt for name in exports for opt in ("--export", name)] or ["--main"]
+    if library:
+        args.append("--library")
     subprocess.run([sys.executable, "-B", HERE / "bridge.py", image, obj, *args], check=True)
 
 

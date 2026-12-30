@@ -1,0 +1,54 @@
+// Emit a checked entry in Vela's shared ARM64 dialect. Both the Linux
+// translator and the Darwin assembler call this code with six C slots.
+// Keep copied payloads below the collector's stack boundary until return.
+fn slot(i: u64) -> string { return "[sp, #" + text(16 + i * 8) + "]" }
+
+fn checked(name: string, types: string, output: u64, fallible: bool) -> string {
+    bad = ".Lbad_input_" + name
+    failed = ".Lfailed_" + name
+    done = ".Lfinish_" + name
+    signature = "vx_export_" + name
+    code = ".text\n.p2align 2\n" + signature + ":\n" +
+        "stp x29, x30, [sp, #-64]!\nmov x29, sp\n" +
+        "stp x0, x1, [sp, #16]\nstp x2, x3, [sp, #32]\nstp x4, x5, [sp, #48]\n" +
+        "cbz x" + text(output) + ", " + bad + "\n"
+
+    // Check every span before the first allocation or read. vc_array
+    // accepts fewer than 2^23 words. vc_bytes accepts at most one GiB.
+    copy = ""
+    unpack = ""
+    at = 0
+    for i in 0..types.len {
+        unpack = unpack + "ldr x" + text(i) + ", " + slot(at) + "\n"
+        if types[i] != 'u' {
+            start = "x" + text(at)
+            count = "x" + text(at + 1)
+            next = ".Lspan_" + text(i) + "_" + name
+            if types[i] == 'w' {
+                code = code + "lsr x9, " + count + ", #23\ncbnz x9, " + bad + "\n" +
+                    "lsl x9, " + count + ", #3\n"
+                copy = copy + "ldr x0, " + slot(at + 1) + "\nbl vc_array\n" +
+                    "ldr x1, " + slot(at) + "\nldr x2, " + slot(at + 1) + "\n" +
+                    "str x0, " + slot(at) + "\nlsl x2, x2, #3\nbl .Kcopy\n"
+            } else {
+                code = code + "mov x9, #1073741824\ncmp " + count + ", x9\nb.hi " + bad +
+                    "\nmov x9, " + count + "\n"
+                copy = copy + "ldr x1, " + slot(at) + "\nldr x2, " + slot(at + 1) +
+                    "\nbl .Kstring\nstr x0, " + slot(at) + "\n"
+            }
+            code = code + "cbz " + count + ", " + next + "\ncbz " + start + ", " + bad +
+                "\nadds x9, " + start + ", x9\nb.cs " + bad + "\n" + next + ":\n"
+            at = at + 1
+        }
+        at = at + 1
+    }
+    code = code + copy + unpack + "bl user_9600_" + name + "\n"
+    if fallible {
+        // Result<u64> is a boxed pair of payload and nullable error.
+        code = code + "ldr x9, [x0, #8]\ncbnz x9, " + failed + "\nldr x0, [x0]\n"
+    }
+    code = code + "ldr x9, " + slot(output) + "\nstr x0, [x9]\nmov x0, #0\nb " + done +
+        "\n" + bad + ":\nmov x0, #1\n"
+    if fallible { code = code + "b " + done + "\n" + failed + ":\nmov x0, #2\n" }
+    return code + done + ":\nldp x29, x30, [sp], #64\nret\n"
+}

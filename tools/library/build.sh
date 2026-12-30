@@ -54,12 +54,12 @@ if ! sh "$core/hosted.sh" map "$input" --json > "$work/map.json"; then
     cat "$work/map.json" >&2
     fail "cannot inspect library source"
 fi
-sh "$core/hosted.sh" run "$root/tools/library/exports.vel" -- "$work/map.json" "$@" > "$work/library.h"
-sed -n 's|^// export \([A-Za-z_][A-Za-z0-9_]*:u*\)$|\1|p' "$work/library.h" > "$work/exports"
+sh "$core/hosted.sh" run "$root/tools/library/exports.vel" -- "$work/map.json" "$work/entries.s" "$@" > "$work/library.h"
+sed -n 's|^// export \([A-Za-z_][A-Za-z0-9_]*:[c]\{0,1\}u*\)$|\1|p' "$work/library.h" > "$work/exports"
 [ "$(wc -l < "$work/exports")" -eq "$#" ] || fail "header does not match the requested exports"
 if [ "$platform" = "Linux x86_64" ]; then
     set -- $(cat "$work/exports")
-    sh "$core/hosted.sh" native-object "$input" "$work/native.o" "$@"
+    sh "$core/hosted.sh" native-object "$input" "$work/native.o" --library "$work/entries.s" "$@"
     sed 's/^\([^:]*\):.*/vx_user.\1 vela_\1/' "$work/exports" > "$work/names"
     objcopy --redefine-syms="$work/names" "$work/native.o" "$work/library.o"
     ar rcs "$work/library.a" "$work/library.o"

@@ -83,7 +83,7 @@ def chunks(data, code, const, bss, names):
     yield '.section .note.GNU-stack,"",@progbits'
 
 
-def exports(names, main, functions):
+def exports(names, main, functions, library):
     # C and Vela share one thread but use distinct stacks. Do not retain
     # borrowed host data across a return. Each process owns one runtime.
     yield f'.set vx_args, .Limage + {names[".Kargs"]}'
@@ -96,6 +96,8 @@ def exports(names, main, functions):
             yield f'vx_{action}:\nret'
         else:
             yield f'.set vx_{action}, .Limage + {offset}'
+    if library:
+        yield '.set VELA_LIBRARY, 1'
     yield Path(__file__).with_suffix('.s').read_text()
     if main:
         yield '.globl main\n.type main,@function\nmain:'
@@ -107,12 +109,16 @@ def exports(names, main, functions):
         yield f'jmp .Limage + {names["vc_socket_cleanup"]}'
         yield '.Ldone:\ncall vx_spill\nmovq $0, (%r15)\njmp .Lleave_bank'
     for signature in functions:
-        match = re.fullmatch(r'([A-Za-z_][A-Za-z_0-9]*):(u{0,6}|w)', signature)
+        match = re.fullmatch(r'([A-Za-z_][A-Za-z_0-9]*):(u{0,6}|cu{1,6}|w)', signature)
         if not match:
             raise ValueError("invalid native export " + signature)
         name, args = match.groups()
         yield f'.globl vx_user.{name}\n.type vx_user.{name},@function\nvx_user.{name}:'
         yield 'lea 1f(%rip), %rax\njmp .Lenter\n1:'
+        target = "user_9600_" + name
+        if args.startswith('c'):
+            target = "vx_export_" + name
+            args = args[1:]
         if args == 'w':
             # Borrowed vectors carry a length prefix in the Vela ABI.
             # The caller supplies and retains the complete allocation.
@@ -120,7 +126,7 @@ def exports(names, main, functions):
         for i, register in enumerate(REGS[:len(args)]):
             yield f'mov %{register}, {8*i}(%r15)'
         yield 'call vx_fill'
-        yield f'jmp .Limage + {names["user_9600_" + name]}'
+        yield f'jmp .Limage + {names[target]}'
 
 
 REGS = ('rdi', 'rsi', 'rdx', 'rcx', 'r8', 'r9')
@@ -196,10 +202,10 @@ def owned(result, pos):
     yield 'call vx_fill\nmov 16(%rsp), %r11\nadd $32, %rsp\njmp *%r11'
 
 
-def build(source, obj, *, main=False, functions=()):
+def build(source, obj, *, main=False, functions=(), library=False):
     data = source.read_bytes()
     code, const, bss, names = image(data)
-    asm = [*chunks(data, code, const, bss, names), *exports(names, main, functions), *imports(names)]
+    asm = [*chunks(data, code, const, bss, names), *exports(names, main, functions, library), *imports(names)]
     with tempfile.TemporaryDirectory() as work:
         folder = Path(work)
         (folder / 'image').write_bytes(data)
@@ -213,11 +219,12 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", type=Path)
     parser.add_argument("object", type=Path)
+    parser.add_argument("--library", action="store_true")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--main", action="store_true")
     mode.add_argument("--export", action="append", default=[], metavar="NAME:ARGS")
     args = parser.parse_args()
     try:
-        build(args.image, args.object, main=args.main, functions=args.export)
+        build(args.image, args.object, main=args.main, functions=args.export, library=args.library)
     except (OSError, KeyError, ValueError, struct.error, subprocess.CalledProcessError) as error:
         sys.exit(f"vela: native bridge: {error}")

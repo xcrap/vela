@@ -47,6 +47,90 @@ int main(void) {
 """
 
 
+BUFFERS = """
+fn sum(data: u8[], words: u64[], n: u64) -> Result<u64> {
+    if n > words.len { return failure("short input") }
+    total = data.len
+    for i in 0..data.len { total = total + data[i] }
+    for i in 0..n { total = total + words[i] }
+    return success(total)
+}
+
+fn signed(words: u64[], delta: i64) -> i64 { return i64(words.len) + delta }
+
+fn checked(n: u64) -> Result<u64> {
+    if n == 0 { return failure("zero") }
+    return success(n)
+}
+"""
+
+BUFFER_CALLER = r"""
+#include "libmath.h"
+#include <assert.h>
+#include <pthread.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+static void *worker(void *unused) {
+    const uint64_t weights[] = {7, 11, 13};
+    const uint8_t bytes[] = {0, 255, 0, 1};
+    for (int i = 0; i < 1000; i++) {
+        uint64_t value = 0;
+        assert(vela_sum(bytes, 4, weights, 3, 2, &value) == VELA_EXPORT_OK && value == 278);
+        assert(vela_offset(-4, 9) == -13);
+        assert(vela_checked(0, &value) == VELA_EXPORT_FAILURE && value == 278);
+    }
+    return NULL;
+}
+
+int main(void) {
+    size_t page = (size_t)sysconf(_SC_PAGESIZE);
+    uint8_t *base = mmap(NULL, page * 2, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    assert(base != MAP_FAILED);
+    assert(mprotect(base, page, PROT_NONE) == 0);
+    uint8_t *data = base + page;
+    data[0] = 9;
+    assert(mprotect(data, page, PROT_READ) == 0);
+    const uint64_t *words = (const uint64_t *)data;
+    uint64_t v = 99;
+    int64_t s = 0;
+    // The guard page forbids a read before a caller's first element.
+    assert(vela_signed(words, 1, -3, &s) == VELA_EXPORT_OK && s == -2);
+    assert(vela_sum(data, 1, words, 1, 1, &v) == VELA_EXPORT_OK && v == 19);
+    assert(vela_sum(NULL, 0, NULL, 0, 0, &v) == VELA_EXPORT_OK && v == 0);
+    assert(vela_checked(UINT64_MAX, &v) == VELA_EXPORT_OK && v == UINT64_MAX);
+    assert(vela_sum(data, 1, words, 1, 2, &v) == VELA_EXPORT_FAILURE);
+    assert(vela_sum(NULL, 1, words, 1, 1, &v) == VELA_EXPORT_INVALID_ARGUMENT);
+    assert(vela_sum(data, 1, NULL, 1, 1, &v) == VELA_EXPORT_INVALID_ARGUMENT);
+    assert(vela_sum(base, 1, words, 1, 1, NULL) == VELA_EXPORT_INVALID_ARGUMENT);
+    // An invalid second array must be rejected before copying the first.
+    assert(vela_sum(base, 1, words, 1UL << 23, 1, &v) == VELA_EXPORT_INVALID_ARGUMENT);
+    assert(vela_sum(data, (1UL << 30) + 1, words, 1, 1, &v) == VELA_EXPORT_INVALID_ARGUMENT);
+    assert(vela_sum(data, SIZE_MAX, NULL, 0, 0, &v) == VELA_EXPORT_INVALID_ARGUMENT);
+    assert(v == UINT64_MAX);
+    assert(munmap(base, page * 2) == 0);
+
+    pthread_t threads[4];
+    for (int i = 0; i < 4; i++) assert(!pthread_create(&threads[i], NULL, worker, NULL));
+    for (int i = 0; i < 4; i++) assert(!pthread_join(threads[i], NULL));
+}
+"""
+
+SWIFT_CALLER = """
+let bytes: [UInt8] = [65, 0, 255]
+let words: [UInt64] = [4, 7]
+var out: UInt64 = 0
+let status = bytes.withUnsafeBufferPointer { b in
+    words.withUnsafeBufferPointer { w in
+        vela_sum(b.baseAddress, b.count, w.baseAddress, w.count, 2, &out)
+    }
+}
+precondition(status == VELA_EXPORT_OK && out == 334)
+precondition(vela_checked(0, &out) == VELA_EXPORT_FAILURE && out == 334)
+precondition(vela_sum(nil, 1, nil, 0, 0, &out) == VELA_EXPORT_INVALID_ARGUMENT)
+"""
+
+
 @unittest.skipUnless(LINUX or HOST == ("Darwin", "arm64"), "requires a native library target")
 class Library(unittest.TestCase):
     def setUp(self):
@@ -90,6 +174,29 @@ class Library(unittest.TestCase):
         subprocess.run([*cmd, "-o", exe], cwd=self.work, check=True, timeout=60)
         subprocess.run([exe], cwd=self.work, check=True, timeout=10)
 
+    def test_c_buffers_and_results(self):
+        self.source.write_text(SOURCE + BUFFERS)
+        self.build("sum", "signed", "checked", "offset")
+        caller = self.work / "buffers.c"
+        caller.write_text(BUFFER_CALLER)
+        exe = self.work / "buffers"
+        args = ["cc", "-std=gnu11", "-Werror", "-pthread", caller, self.output]
+        if LINUX:
+            args.extend(["-Xlinker", "-T", "-Xlinker", self.output.with_suffix(".ld")])
+        subprocess.run([*args, "-o", exe], cwd=self.work, check=True, timeout=60)
+        subprocess.run([exe], cwd=self.work, check=True, timeout=30)
+
+    @unittest.skipUnless(HOST == ("Darwin", "arm64"), "requires Swift on Apple Silicon")
+    def test_swift_caller(self):
+        self.source.write_text(BUFFERS)
+        self.build("sum", "checked")
+        caller = self.work / "caller.swift"
+        caller.write_text(SWIFT_CALLER)
+        exe = self.work / "caller"
+        subprocess.run(["swiftc", "-import-objc-header", self.output.with_suffix(".h"),
+                        caller, self.output, "-o", exe], cwd=self.work, check=True, timeout=120)
+        subprocess.run([exe], cwd=self.work, check=True, timeout=10)
+
     def test_reject_invalid_exports(self):
         for names in ((), ("missing",), ("answer", "missing"), ("answer", "answer"),
                       ("helper.increment",), ("increment",)):
@@ -102,6 +209,10 @@ class Library(unittest.TestCase):
             "fn main() {}\nfn value() -> u64 { return 1 }",
             "fn value() {}",
             "fn value(x: string) -> u64 { return x.len }",
+            "fn value(mut x: u8[]) -> u64 { return x.len }",
+            "fn value(mut x: u64[]) -> u64 { return x.len }",
+            "fn value(x: u8[], y: u64[], z: u8[]) -> u64 { return x.len }",
+            "fn value(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> Result<u64> { return success(f) }",
             "fn value(x: u64) -> bool { return x == 0 }",
             "fn value(x: f64) -> f64 { return x }",
             "fn value(mut x: u64) -> u64 { return x }",

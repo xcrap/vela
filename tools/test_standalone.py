@@ -63,7 +63,7 @@ class Distribution(unittest.TestCase):
         self.assertIn("vela library", usage)
         self.assertIn("--rename FIELD=KEY", usage)
         self.assertIn("--omit-empty FIELD", usage)
-        for path in ("tools/library/build.sh", "tools/library/exports.vel",
+        for path in ("docs/library.md", "tools/library/build.sh", "tools/library/exports.vel", "tools/library/entries.vel",
                      "tools/library/darwin.sh", "tools/darwin/bench_entry.s"):
             self.assertTrue((root / path).is_file(), path)
         self.assertEqual(invoke("run", root / "examples/providers/check.vel"), "1250\n")

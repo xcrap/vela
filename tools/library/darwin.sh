@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build a static C library from a checked list of integer exports. Pin the
+# Build a static C library from a checked list of exports. Pin the
 # compiler and the Apple assembly driver from a single bootstrap generation.
 set -eu
 export LC_ALL=C
@@ -18,24 +18,57 @@ mode=scalar
 if [ -f "$darwin/utf8.s" ]; then mode=vector; fi
 "$stage/vela-darwin" render "$root" library "$mode" > "$stage/library.s"
 "$stage/vela-darwin" program "$stage/program.s" "$mode" >> "$stage/library.s"
-cat "$darwin/bench_entry.s" >> "$stage/library.s"
+cat "$work/entries.s" "$darwin/bench_entry.s" >> "$stage/library.s"
+cat >> "$stage/library.s" <<'ASM'
+// os_unfair_lock is a zero-initialized, nonrecursive 32-bit Darwin lock.
+// Acquire it before vela_enter changes .Kargs. The C caller's argument
+// registers remain intact across the call to libSystem.
+.zerofill __DATA,__bss,LlibraryLock,4,2
+.text
+.p2align 2
+LlibraryEnter:
+    stp x29, x30, [sp, #-80]!
+    mov x29, sp
+    stp x0, x1, [sp, #16]
+    stp x2, x3, [sp, #32]
+    stp x4, x5, [sp, #48]
+    str x9, [sp, #64]
+    adrp x0, LlibraryLock@PAGE
+    add x0, x0, LlibraryLock@PAGEOFF
+    bl _os_unfair_lock_lock
+    ldp x0, x1, [sp, #16]
+    ldp x2, x3, [sp, #32]
+    ldp x4, x5, [sp, #48]
+    ldr x16, [sp, #64]
+    ldp x29, x30, [sp], #80
+    vela_enter
+    blr x16
+    mov x19, x0
+    adrp x0, LlibraryLock@PAGE
+    add x0, x0, LlibraryLock@PAGEOFF
+    bl _os_unfair_lock_unlock
+    mov x0, x19
+    vela_leave
+ASM
 
-# Integer arguments already occupy x0..x5. The shared entry macros save
-# Darwin's callee-saved registers and delimit the collector's stack roots.
 : > "$stage/public"
 while IFS=: read -r name args; do
     case "$name" in
         ''|[0-9]*|*[!A-Za-z_0-9]*) echo "vela: invalid Darwin export" >&2; exit 1 ;;
     esac
     printf '_vela_%s\n' "$name" >> "$stage/public"
+    case "$args" in
+        c*) target=vx_export_$name ;;
+        *) target=user_9600_$name ;;
+    esac
     cat >> "$stage/library.s" <<EOF
 .text
 .p2align 2
 .globl _vela_$name
 _vela_$name:
-    vela_enter
-    bl user_9600_$name
-    vela_leave
+    adrp x9, ${target}@PAGE
+    add x9, x9, ${target}@PAGEOFF
+    b LlibraryEnter
 EOF
 done < "$work/exports"
 test -s "$stage/public"

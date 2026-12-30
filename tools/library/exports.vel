@@ -1,5 +1,6 @@
-// Read a checked Vela map. Only the entry module's plain word functions
-// can cross this C ABI. Validate every request before printing the header.
+// Read a checked Vela map. Only entry-module functions may cross the C ABI.
+// Validate every request before writing assembly or printing the header.
+import entries
 import json
 
 fn identifier(name: string) -> bool {
@@ -54,13 +55,16 @@ fn field(doc: string, at: u64) -> string {
     return value.value
 }
 
-fn prototype(doc: string, name: string, symbol: dict) -> string {
+fn prototype(doc: string, name: string, symbol: dict, mut wrappers: stringVector) -> string {
     if field(doc, symbol["kind"]) != "function" { fail("expected a function for export " + name) }
     ret = field(doc, symbol["returns"])
-    result = word(ret, name)
+    fallible = ret == "Result<u64>"
+    result = "uint64_t"
+    if !fallible { result = word(ret, name) }
     names = dict()
     signature = "fn " + name + "("
     types = ""
+    slots = ""
     args = ""
     i = first(doc, symbol["parameters"])
     while i != 0 {
@@ -78,8 +82,20 @@ fn prototype(doc: string, name: string, symbol: dict) -> string {
             signature = signature + ", "
         }
         signature = signature + key + ": " + t
-        args = args + word(t, name) + " a" + text(types.len)
-        types = types + "u"
+        number = text(types.len)
+        if t == "u8[]" || t == "u64[]" {
+            element = "uint8_t"
+            if t == "u64[]" {
+                element = "uint64_t"
+                types = types + "w"
+            } else { types = types + "b" }
+            args = args + "const " + element + " *a" + number + ", size_t n" + number
+            slots = slots + "uu"
+        } else {
+            args = args + word(t, name) + " a" + number
+            types = types + "u"
+            slots = slots + "u"
+        }
         i = following(doc, end)
     }
     // The map also classifies extern and service declarations as functions.
@@ -87,14 +103,23 @@ fn prototype(doc: string, name: string, symbol: dict) -> string {
     if field(doc, symbol["signature"]) != signature + ") -> " + ret {
         fail("expected a plain function definition for export " + name)
     }
-    if types.len == 0 { args = "void" }
-    return "// export " + name + ":" + types + "\n" + result + " vela_" + name + "(" + args + ");"
+    if fallible || slots.len != types.len {
+        if slots.len >= 6 { fail("export " + name + " exceeds six C arguments including output") }
+        push(mut wrappers, entries.checked(name, types, slots.len, fallible))
+        if args != "" { args = args + ", " }
+        args = args + result + " *out"
+        result = "int32_t"
+        slots = "c" + slots + "u"
+    } else if types.len == 0 { args = "void" }
+    return "// export " + name + ":" + slots + "\n" + result + " vela_" + name + "(" + args + ");"
 }
 
 fn main() {
-    if arg(1) == "" || arg(2) == "" { fail("expected a checked map and at least one export") }
+    if arg(1) == "" || arg(2) == "" || arg(3) == "" {
+        fail("expected a checked map, wrapper path and at least one export")
+    }
     wanted = dict()
-    i = 2
+    i = 3
     while arg(i) != "" {
         name = arg(i)
         if !identifier(name) || name == "main" { fail("invalid export name " + name) }
@@ -115,6 +140,7 @@ fn main() {
     fieldsAt(doc, moduleStart, mut entry)
     file = field(doc, entry["file"])
     declarations = stringVector()
+    wrappers = stringVector()
     i = first(doc, root["symbols"])
     while i != 0 {
         symbol = dict()
@@ -126,7 +152,7 @@ fn main() {
             }
             if hasKey(wanted, name) {
                 if wanted[name] != 0 { fail("ambiguous export " + name) }
-                push(mut declarations, prototype(doc, name, symbol))
+                push(mut declarations, prototype(doc, name, symbol, mut wrappers))
                 wanted[name] = declarations.len
             }
         }
@@ -136,7 +162,14 @@ fn main() {
         if valueAt(wanted, j) == 0 { fail("missing entry module function " + keyAt(wanted, j)) }
     }
 
-    print("#pragma once\n#include <stdint.h>\n\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n")
+    writeFile(arg(2), joinText(wrappers, "\n"))?
+    print("#pragma once\n#include <stdint.h>")
+    if wrappers.len != 0 {
+        print("#include <stddef.h>\n\n#define VELA_EXPORT_OK 0")
+        print("#define VELA_EXPORT_INVALID_ARGUMENT 1\n#define VELA_EXPORT_FAILURE 2")
+        print("// Counts are in elements. Only success writes *out.")
+    }
+    print("\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n")
     for j in 0..wanted.len { print(declarations[valueAt(wanted, j) - 1]) }
     print("\n#ifdef __cplusplus\n}\n#endif")
 }
