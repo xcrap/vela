@@ -62,6 +62,71 @@ fn main() {
         for doc in ("", " ", " [", " [1,", " [1, 2]", " true,", " {}[]", '{"n":', '{"n":123', ' "京" ]'):
             check(doc)
 
+    def test_long_quoted_runs(self):
+        exe = self.build("""
+import json
+fn main() {
+    doc = arg(1)
+    tape = array(12)
+    print(json.events(doc, mut tape))
+    print(tape[0])
+    print(tape[1])
+    print(tape[2])
+}
+""")
+
+        def check(raw, size=None):
+            got = list(map(int, self.run_cmd(exe, raw).stdout.split()))
+            want = [1, (size << 8) | ord('"'), 0, 0] if size is not None else [0] * 4
+            self.assertEqual(got, want, repr(raw))
+
+        for offset in range(16):
+            prefix = "A" * (12 + offset)
+            for tail in ["", "é京🌊", "\\\t\"", "\n🌲☁" + "x" * 23]:
+                text = prefix + tail
+                for ascii_only in [True, False]:
+                    check(json.dumps(text, ensure_ascii=ascii_only), len(text.encode()))
+            for bad in ["\\", "\\u123", "\\uD800\\u0000", "\\u0000", "\\q", "\t", "\n"]:
+                check('"' + prefix + bad + 'xyz0123456789"')
+            check('"' + prefix)
+            check('"' + prefix + '"x')
+        for control in range(1, 32):
+            check('"' + "x" * (12 + control % 8) + chr(control) + "z" * 24 + '"')
+
+    def test_object_offsets_after_failed_member(self):
+        exe = self.build("""
+import json
+fn main() {
+    doc = arg(1)
+    fields = dict()
+    fields["old"] = 88
+    result = json.index(doc, mut fields)
+    print(result.ok)
+    print(fields.len)
+    print(fields["x"])
+    selected = dict()
+    selected["x"] = 99
+    selected["absent"] = 88
+    print(json.project(doc, 0, mut selected))
+    print(selected.len)
+    print(selected["x"])
+    print(selected["absent"])
+}
+""")
+        start = '{"x":0,"' + "abc🌊" * 20 + '": [false, {"π": [1e-2]}], "\\u0078": '
+        value = "[" * 127 + "77" + "]" * 127
+        valid = start + value + "}"
+        at = len(start.encode())
+        end = len(valid.encode())
+        for suffix in ["", "  ", "\n{}", "x"]:
+            got = self.run_cmd(exe, valid + suffix).stdout.splitlines()
+            head = ["false", "0", "0"] if suffix.strip() else ["true", "2", str(at)]
+            self.assertEqual(got, head + [str(end), "2", str(at), "0"])
+        for bad in ["", "0", "[]", "false,}", "null 4}", '{"z":01}}', '"x\\q"}',
+                    "1, 3}", "[" + value + "]}", '0,"key"}', "1e}", '1,"\\uD800":5}']:
+            got = self.run_cmd(exe, start + bad).stdout.splitlines()
+            self.assertEqual(got, ["false", "0", "0", "0", "2", "0", "0"], bad)
+
     def test_string_event_lengths(self):
         exe = self.build("""
 import json
