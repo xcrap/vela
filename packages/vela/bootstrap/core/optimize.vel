@@ -260,6 +260,17 @@ fn bufferLoop(src: stringVector, start: u64, cursor: u64, end: u64, mut dst: str
     push(mut dst, ".Lchecked" + suffix + ":")
 }
 
+// A shared word parameter may hold a tagged view. The only internal
+// branch recognized here skips exactly the descriptor resolution emitted
+// by viewData. All other control flow still ends the reduction candidate.
+fn resolvesView(src: stringVector, i: u64) -> bool {
+    if i + 3 >= src.len || !at(src[i], 0, "tbz x0, #63, .Lcore") ||
+       src[i + 1] != "and x0, x0, #0x7fffffffffffffff" || src[i + 2] != "ldr x0, [x0]" { return false }
+    label = src[i + 3]
+    return at(label, 0, ".Lcore") && label[label.len - 1] == ':' &&
+           src[i] == "tbz x0, #63, " + part(label, 0, label.len - 1)
+}
+
 // Match exactly one addition to an enclosing local. The element may
 // come from a[i] or from the private current slot of "for x in a".
 // Reversing the operands changes how the emitter saves the first term.
@@ -281,13 +292,24 @@ fn sumLoop(src: stringVector, start: u64, last: u64, cursor: u64, end: u64, mut 
     if owner >= end || owner == total || !at(src[i + 1], 0, "ldr x0,") { return false }
     i = i + 2
     byte = src[i] == "bl vc_byte_at"
+    tagged = false
     if !byte {
-        if !each {
-            if i + 4 >= last || src[i] != "ldur x2, [x0, #-8]" || src[i + 1] != "cmp x1, x2" ||
-               !at(src[i + 2], 0, "b.hs .Lbounds") { return false }
-            i = i + 3
+        if each {
+            tagged = resolvesView(src, i)
+            if tagged { i = i + 4 }
+        } else {
+            if src[i] == "ldur x2, [x0, #-8]" { i = i + 1 }
+            else {
+                if i + 5 >= last || src[i] != "and x2, x0, #0x7fffffffffffffff" ||
+                   src[i + 1] != "ldur x2, [x2, #-8]" || !resolvesView(src, i + 2) { return false }
+                tagged = true
+                i = i + 6
+            }
+            if i + 3 >= last || src[i] != "cmp x1, x2" || !at(src[i + 1], 0, "b.hs .Lbounds") { return false }
+            i = i + 2
         }
-        byte = src[i] == "add x0, x0, x1"
+        if i + 1 >= last { return false }
+        byte = !tagged && src[i] == "add x0, x0, x1"
         if !byte && src[i] != "add x0, x0, x1, lsl #3" { return false }
     }
     if byte && src[i + 1] != "ldrb w0, [x0]" { return false }
@@ -308,18 +330,19 @@ fn sumLoop(src: stringVector, start: u64, last: u64, cursor: u64, end: u64, mut 
     branch = src[start]
     done = part(branch, 5, branch.len)
     push(mut dst, "ldr x2, [x29, #" + text(owner * 8) + "]")
-    if byte {
+    if byte || tagged {
         push(mut dst, "and x3, x2, #0x7fffffffffffffff")
         push(mut dst, "ldur x4, [x3, #-8]")
     } else { push(mut dst, "ldur x4, [x2, #-8]") }
     push(mut dst, "cmp x4, x1")
     push(mut dst, "b.lo " + done + "_checked")
-    if byte {
+    if byte || tagged {
         push(mut dst, "tbz x2, #63, " + done + "_direct")
         push(mut dst, "ldr x2, [x3]")
         push(mut dst, done + "_direct:")
-        push(mut dst, "add x2, x2, x0")
-    } else { push(mut dst, "add x2, x2, x0, lsl #3") }
+    }
+    if byte { push(mut dst, "add x2, x2, x0") }
+    else { push(mut dst, "add x2, x2, x0, lsl #3") }
     push(mut dst, "sub x1, x1, x0")
     push(mut dst, "ldr x0, " + home)
     if byte { push(mut dst, "bl .Ksum_bytes") }
@@ -558,7 +581,10 @@ fn block(src: stringVector, start: u64, cursor: u64, end: u64, mut dst: stringVe
     branch = src[start]
     bufferLoop(src, start, cursor, end, mut dst)
     last = start + 1
-    while last < src.len && last <= start + 21 && !at(src[last], 0, ".Lcore") { last = last + 1 }
+    while last < src.len && last <= start + 21 {
+        if at(src[last], 0, ".Lcore") && !resolvesView(src, last - 3) { break }
+        last = last + 1
+    }
     if last + 5 >= src.len || last > start + 21 || last == start + 1 ||
        src[last + 1] != step || src[last + 2] != "add x0, x0, #1" ||
        src[last + 3] != "str x0, [x29, #" + text(cursor * 8) + "]" ||

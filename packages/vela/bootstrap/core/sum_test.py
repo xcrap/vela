@@ -46,6 +46,32 @@ fn main() {
         self.assertEqual(asm.count("bl .Ksum_bytes"), 3)
         self.assertEqual(len(output.splitlines()), 277 * 3 + 1)
 
+    def test_shared_numeric_and_byte_views(self):
+        _, asm, output = self.verify("""
+fn fold(a: u64[], b: u8[]) {
+    total = 31
+    for i in 1..a.len { total = a[i] + total }
+    print(total)
+    for x in a { total = total + x }
+    for y in b { total = total + y }
+    print(total)
+}
+fn main() {
+    a = array(143)
+    b = heap(143)
+    for i in 0..a.len {
+        a[i] = i * 11400714819323198485
+        b[i] = (255 - i * 7) & 255
+    }
+    for n in 0..138 {
+        fold(view(view(a, 1, 142), 4, n), view(b, 3, n))
+    }
+}
+""")
+        self.assertEqual(asm.count("bl .Ksum_words"), 2)
+        self.assertEqual(asm.count("bl .Ksum_bytes"), 1)
+        self.assertEqual(len(output.splitlines()), 276)
+
     def test_overlapping_views_and_live_locals(self):
         _, asm, output = self.verify("""
 fn combine(a: u8[], b: u8[], seed: u64) -> u64 {
@@ -84,6 +110,7 @@ fn main() {
     def test_checked_fallback(self):
         for kind, setup, arg, stop in (
             ("u64", "array(17)", "a", "~0"),
+            ("u64", "array(17)", "view(a, 2, 12)", "13"),
             ("u8", "heap(99)", "view(a, 2, 65)", "66"),
         ):
             with self.subTest(kind=kind):
