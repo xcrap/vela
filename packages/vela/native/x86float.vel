@@ -455,7 +455,7 @@ fn emitCached(src: u8[], start: u64, size: u64, carry: u64, bounded: bool, dead:
                 else { p = copyToLeft(left, mut out, p) }
             }
             if second == 0x9e780000 || second == 0x9e790000 {
-                p = storeDouble(mut out, p, 0)
+                if (dead & 1) == 0 { p = storeDouble(mut out, p, 0) }
                 if second == 0x9e780000 { p = toSigned(mut out, p) }
                 else { p = toUnsigned(mut out, p) }
                 return writeWord(mut out, p, 0)
@@ -524,10 +524,17 @@ fn loop(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
     if start+4 >= last || word(src, start+1) != 0x9e660000 { return 0 }
     stop = start + chain(src, start, offsets, 2)
     if stop > last-1 { return 0 }
+    // Only the integer suffix and a back edge follow the chain. They
+    // preserve XMM0 and XMM1 and cannot inspect the floating bank. The
+    // next iteration always replaces D0, and D1 if there is a binary
+    // group. Publish the last iteration once, except for the signed
+    // conversion whose saturation code uses XMM1 as scratch.
+    publish = 1
     seen = 0
     carry = 0
     for i in start+2..stop {
         w = word(src, i)
+        if w == 0x9e670021 { publish = 3 }
         if !transfer(w) { continue }
         d = w & 31
         if d == 26 { return 0 }
@@ -539,6 +546,7 @@ fn loop(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
         }
     }
     if carry == 0 { return 0 }
+    if word(src, stop-1) == 0x9e780000 { publish = 0 }
     bounded = false
     if start > first {
         prev = word(src, start-1)
@@ -554,7 +562,7 @@ fn loop(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
     i = first
     while i < last-1 {
         if i == start {
-            p = emitCached(src, start, stop-start, carry, bounded, 0, mut out, p)
+            p = emitCached(src, start, stop-start, carry, bounded, publish, mut out, p)
             i = stop
         } else {
             w = word(src, i)
@@ -580,6 +588,8 @@ fn loop(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
     p = x86.put(mut out, p, 4, body-p-4)
     p = x86.op(mut out, p, 0xf5)
     p = x86.save(mut out, p)
+    if (publish & 1) != 0 { p = storeDouble(mut out, p, 0) }
+    if (publish & 2) != 0 { p = scalar(mut out, p, 0xf2410f118f, 1) }
     p = x86.store(mut out, p, 11, 26)
     p = x86.op(mut out, p, 0xe9)
     return x86.put(mut out, p, 4, offsets[last+1]-p-4)

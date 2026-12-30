@@ -18,7 +18,8 @@ def bits(x):
 class FloatLoops(unittest.TestCase):
     execute = x86comparison_test.Comparisons.execute
 
-    def recurrence(self, carry, seed, steps, initial, factor, mask, extra="", alternate=False, shift=7):
+    def recurrence(self, carry, seed, steps, initial, factor, mask, extra="", alternate=False, shift=7,
+                   signed=False):
         state, value = seed, initial
         for _ in range(steps):
             state = (state * 173299 + 13) & MASK
@@ -26,10 +27,13 @@ class FloatLoops(unittest.TestCase):
             value = value + (sample - value) * factor
         entry = "b .interior" if alternate else ""
         pre = load(20, seed) + load(carry, bits(initial)) + load(26, MASK-119)
+        converted = min(MASK, max(0, int(value)))
+        if signed:
+            converted = min(2**63-1, max(-2**63, int(value))) & MASK
         post = []
         for reg, expected in ((20, state), (carry, bits(value)), (26, MASK-119), (10, bits(sample)),
                               (6, steps), (0, steps), (1, steps), (2, bits(value)), (3, bits(1.0)),
-                              (8, min(MASK, max(0, int(value))))):
+                              (8, converted)):
             post += load(27, expected) + [f"cmp x{reg}, x27", "b.ne vc_trap"]
         return self.execute("\n".join(pre) + f"""
     mov x6, #0
@@ -75,7 +79,7 @@ class FloatLoops(unittest.TestCase):
     fmul d0, d0, d1
     fmov x0, d0
     fmov d0, x0
-    fcvtzu x0, d0
+    {"fcvtzs" if signed else "fcvtzu"} x0, d0
     mov x8, x0
     {extra}
     add x0, x6, #1
@@ -95,6 +99,27 @@ class FloatLoops(unittest.TestCase):
                                                 (MASK, 157, 5e20, .5), (11, 2, 1e30, .25)):
                 code = self.recurrence(carry, seed, count, initial, weight, 4095)
                 self.assertIn(CACHE, code)
+
+    def test_loop_float_state_published_once(self):
+        publish = bytes.fromhex("9c 41 8f 87 00 02 00 00 f2 41 0f 11 87 00 01 00 00 "
+                                "f2 41 0f 11 8f 08 01 00 00")
+        for initial in (-1e12, 3.25, 1.5e20):
+            for signed in (False, True):
+                image = self.recurrence(19, 71, 2, initial, 0.125, 1023, signed=signed)
+                self.assertIn(CACHE, image)
+                self.assertEqual(publish in image, not signed)
+
+    def test_unary_loop_does_not_replace_d1(self):
+        body = ["mov x6, #0", "mov x9, #2", "mov x19, #0", "mov x3, #77", "fmov d1, x3",
+                ".Lrepeat9:", "mov x0, #9", "ucvtf d0, x0", "fmov x0, d0", "mov x10, x0",
+                "mov x0, x19", "mov x12, x0", "mov x0, x10", "fmov d0, x0", "fsqrt d0, d0",
+                "fmov x0, d0", "mov x19, x0", "fmov d0, x0", "fcvtzu x0, d0",
+                "add x0, x6, #1", "mov x6, x0", "mov x1, x9", "cmp x0, x1", "b.lo .Lrepeat9",
+                "b.ne vc_trap", "fmov x4, d1", "cmp x4, x3", "b.ne vc_trap", "fmov x5, d0"]
+        body += load(27, bits(3.0)) + ["cmp x5, x27", "b.ne vc_trap"]
+        image = self.execute("\n".join(body))
+        self.assertIn(CACHE, image)
+        self.assertTrue(bytes.fromhex("9c 41 8f 87 00 02 00 00 f2 41 0f 11 87 00 01 00 00") in image)
 
     def test_unsigned_high_bit(self):
         image = self.recurrence(19, MASK, 1, .125, .5, MASK-1, shift=0)
