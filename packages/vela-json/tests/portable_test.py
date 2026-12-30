@@ -62,6 +62,25 @@ fn main() {
         for doc in ("", " ", " [", " [1,", " [1, 2]", " true,", " {}[]", '{"n":', '{"n":123', ' "京" ]'):
             check(doc)
 
+    def test_decoded_escape_boundaries(self):
+        exe = self.build("""
+import json
+fn main() {
+    decoded = json.getString(arg(1), "s")
+    print(decoded.ok)
+    if decoded.ok { print(decoded.value == arg(2)) }
+}
+""")
+        # Cover every output width and transitions between escaped and raw bytes.
+        for value in ['"\\/\b\f\n\r\t', "\x01\x7f\x80\u07ff\u0800\ud7ff\ue000\uffff",
+                      "a\U00010000京\U0010ffffz", "☁\n🌊" * 50]:
+            for ascii_only in [True, False]:
+                doc = json.dumps({"s": value}, ensure_ascii=ascii_only).replace("/", r"\/")
+                self.assertEqual(self.run_cmd(exe, doc, value).stdout, "true\ntrue\n")
+        for bad in [r"\u0000", r"\uDC00", r"\ud800x", r"\uDBFF\uE000", r"\q"]:
+            doc = '{"s":"' + bad + '"}'
+            self.assertEqual(self.run_cmd(exe, doc, "").stdout, "false\n")
+
     def test_long_quoted_runs(self):
         exe = self.build("""
 import json

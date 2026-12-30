@@ -152,6 +152,25 @@ fn portableScalar(mut out: u8[], i: u64, cp: u64) -> u64 {
     return pos + 2
 }
 
+// pos points to the byte after a backslash. Call escapedEnd first to
+// validate the spelling and both code units of any surrogate pair.
+fn portableEscapeCode(s: string, pos: u64) -> u64 {
+    code = s[pos]
+    if code == 'u' {
+        high = unit(s, pos + 1)
+        if high >= 0xd800 && high <= 0xdbff {
+            return 65536 + ((high - 0xd800) << 10) + unit(s, pos + 7) - 0xdc00
+        }
+        return high
+    }
+    if code == 'b' { return 8 }
+    if code == 'f' { return 12 }
+    if code == 'n' { return 10 }
+    if code == 'r' { return 13 }
+    if code == 't' { return 9 }
+    return code
+}
+
 fn portableUnquote(s: string) -> Result {
     if s.len < 2 || s[0] != '"' || s[s.len - 1] != '"' { return failure("expected a JSON string") }
     n = portableSize(s)
@@ -167,22 +186,11 @@ fn portableUnquote(s: string) -> Result {
             out[pos] = c
             pos = pos + 1
         } else {
-            // escapedEnd has checked both code units of every pair.
-            code = s[i]
-            i = i + 1
-            if code == 'u' {
-                code = unit(s, i)
-                i = i + 4
-                if code >= 0xd800 && code <= 0xdbff {
-                    low = unit(s, i + 2)
-                    code = 65536 + ((code - 0xd800) << 10) + low - 0xdc00
-                    i = i + 6
-                }
-            } else if code == 'b' { code = 8 }
-            else if code == 'f' { code = 12 }
-            else if code == 'n' { code = 10 }
-            else if code == 'r' { code = 13 }
-            else if code == 't' { code = 9 }
+            // portableSize has already checked every escape.
+            code = portableEscapeCode(s, i)
+            if code >= 65536 { i = i + 11 }
+            else if s[i] == 'u' { i = i + 5 }
+            else { i = i + 1 }
             pos = portableScalar(mut out, pos, code)
         }
     }
