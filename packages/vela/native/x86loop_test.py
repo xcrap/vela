@@ -103,6 +103,34 @@ class ScalarLoops(unittest.TestCase):
 """)
         self.assertEqual(image.count(FIFTH), 0)
 
+    def test_folded_integer_literals_and_width(self):
+        for factor in (0, 0x7fffffff, 0x80000000, 0xffffffff, 1 << 63, MASK):
+            seed = MASK-75
+            final = seed
+            for _ in range(9):
+                final = (final*factor + 0x7fffffff) & MASK
+            code = load(1, factor) + ["mul x0, x0, x1"] + load(1, 0x7fffffff)
+            code += ["add x0, x0, x1", "mov x19, x0", "mov x2, x19", "sub x1, x7, #1"]
+            check = load(4, final) + ["cmp x0, x4", "b.ne vc_trap", "cmp x2, x4",
+                                      "b.ne vc_trap", "cmp x1, #7", "b.ne vc_trap"]
+            image = self.counted("\n".join(code), "\n".join(load(0, seed)), "\n".join(check), 9)
+            product = bytes.fromhex("48 69 db") + (factor & 0xffffffff).to_bytes(4, "little")
+            self.assertEqual(product in image, factor <= 0x7fffffff or factor == MASK)
+            self.assertIn(bytes.fromhex("48 81 c3 ff ff ff 7f"), image)
+
+    def test_literal_live_or_entered_at_use(self):
+        for prefix, suffix, result, literal in (("", "mov x2, x1", 59, 41),
+                                                 ("b .use", "mov x1, #5", 97, 5)):
+            image = self.counted(f"""
+    {prefix}
+    movz x1, #41
+.use:
+    sub x0, x0, x1
+    {suffix}
+""", "mov x0, #100\nmov x1, #3",
+                f"cmp x0, #{result}\nb.ne vc_trap\ncmp x1, #{literal}\nb.ne vc_trap", 1)
+            self.assertNotIn(bytes.fromhex("48 81 eb 29 00 00 00"), image)
+
     def test_multiway_join_and_external_entry(self):
         for start in ("", "b .odd"):
             image = self.counted("""
