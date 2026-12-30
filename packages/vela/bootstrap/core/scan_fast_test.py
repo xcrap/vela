@@ -229,6 +229,37 @@ fn main() {
             "66 0f db c2 66 0f db cb",  # AND four SSE2 masks
         ), ())
 
+    def test_word_boundaries(self):
+        data = bytearray()
+
+        def append(raw):
+            data.extend(bytes((len(raw), len(raw.split()))) + raw)
+
+        append(b"")
+        for value in range(1, 128):
+            c = bytes([value])
+            append(c)
+            append(c + b"a" + c + c + b"b" + c)
+        append("A\u00a0B\u2003C É 京🚢".encode())
+        rng = random.Random(4321)
+        for size in range(256):
+            append(bytes(rng.choices(b"aAB !\t\n\v\f\r\x08\x0e", k=size)))
+        self.compare("""
+import scan
+fn main() {
+    input = readBlob(arg(1))?
+    i = 0
+    while i < input.len {
+        n = input[i]
+        expected = input[i + 1]
+        s = scan.asText(view(input, i + 2, n))?
+        if scan.words(s) != expected { fail("word count at " + text(i)) }
+        i = i + 2 + n
+    }
+    print(i)
+}
+""", data, (), ())
+
     def test_varint_boundaries_and_partial_writes(self):
         data = bytearray()
         rng = random.Random(487)

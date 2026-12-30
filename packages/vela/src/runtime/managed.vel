@@ -177,9 +177,18 @@ fn wordCount(input: string) -> u64 {
     separated = true
     count = 0
     for c in input {
-        space = c == ' ' || (c >= 9 && c <= 13)
-        if separated && !space { count = count + 1 }
-        separated = space
+        // Most bytes are inside a word. Only ASCII controls and space
+        // need the full separator check.
+        if c <= 32 {
+            if c == ' ' || (c >= 9 && c <= 13) {
+                separated = true
+                continue
+            }
+        }
+        if separated {
+            count = count + 1
+            separated = false
+        }
     }
     return count
 }
