@@ -287,6 +287,8 @@ The [0.8.0-rc.6 Linux results](bench/results/v0.8-linux-rc6/README.md) include a
 
 The [0.8.0-rc.5 Linux results](bench/results/v0.8-linux-rc5/README.md) include all six native runs with the 44-module compiler.
 
+The [0.9 development results](bench/results/v0.9-linux-self-hosted/README.md) measure the standalone compiler on Linux x86-64. The programs passed the output checks. Vela did not meet the strict performance gate against Blood and Rust. The report includes all 27 CPU comparisons and 41 descriptive elapsed medians.
+
 The [0.8.0-rc.4 Linux results](bench/results/v0.8-linux-rc4/README.md) compare the 43-module compiler with optimized Blood and Rust on 13 kernels, six applications and 41 pinned workloads.
 
 The [0.8.0-rc.3 Linux results](bench/results/v0.8-linux-rc3/README.md) include all six native runs with the 41-module compiler. The [0.8.0-rc.2 Linux results](bench/results/v0.8-linux-rc2/README.md) include all six comparison runs and the alternating Tokens and Expenses comparisons with [RC1](bench/results/v0.8-linux-rc1/README.md).
