@@ -106,31 +106,35 @@
 </nav>
 <main id="content"><p class="eyebrow">Vela / 0.9.0-dev</p><h1>Benchmark data</h1>
 <h2 id="linux-09"><a href="#linux-09">Linux x86-64 · 0.9 development</a></h2>
-<p>On a shared AMD EPYC 9V74, we compared <a href="https://github.com/xcrap/vela/commit/9744cf01887e24081571cf3b0b45be0b4c1675f1">self-hosted Vela <code>9744cf0</code></a>, Rust 1.101.0 and Blood 0.0.24. All program outputs passed validation. Vela beat both rivals on <strong>8 of 27 strict CPU workloads</strong> and had lower medians than both on <strong>6 of 41 elapsed workloads</strong>. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-homepage/README.md">complete report</a> includes every sample and the replay commands.</p>
-<p>The strict gate failed. Every comparison requires a repeatable reduction of at least 3% in median CPU time. The 41 elapsed medians describe one run and have no pass threshold. The CPU and elapsed comparisons use different clocks.</p>
+<p>On a shared AMD EPYC 9V74, we compared <a href="https://github.com/xcrap/vela/commit/4ccd5a5b58129d083d9a5cf8ec57a8e4241534d7">self-hosted Vela <code>4ccd5a5</code></a>, Rust 1.101.0 and Blood 0.0.24. Vela beat both rivals on <strong>9 of 27 strict CPU workloads</strong> and had lower medians than both on <strong>4 of 41 elapsed workloads</strong>. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-decimal/README.md">full report</a> includes every sample and the replay commands.</p>
+<p>The strict gate failed. Each CPU comparison requires a repeatable reduction of at least 3% in median CPU time. The 41 elapsed medians describe one run and have no pass threshold.</p>
 <div class="table" tabindex="0"><table><thead><tr><th>Native suite</th><th>Ahead of both</th><th>vs Rust</th><th>vs Blood</th></tr></thead><tbody>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-homepage/kernels.json">Kernels</a></td><td>5/13</td><td>5 / 6 / 2</td><td>6 / 6 / 1</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-homepage/upstream.json">Upstream CPU</a></td><td>1/3</td><td>2 / 1 / 0</td><td>1 / 1 / 1</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-homepage/apps.json">Applications</a></td><td>1/6</td><td>1 / 3 / 2</td><td>1 / 3 / 2</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-homepage/tokens-large.json">Large Tokens</a></td><td>0/1</td><td>0 / 1 / 0</td><td>0 / 0 / 1</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-homepage/tcp.json">TCP</a></td><td>1/1</td><td>1 / 0 / 0</td><td>1 / 0 / 0</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-homepage/fanout.json">TCP fanout</a></td><td>0/1</td><td>0 / 1 / 0</td><td>1 / 0 / 0</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-homepage/http.json">HTTP GET</a></td><td>0/1</td><td>0 / 0 / 1</td><td>0 / 0 / 1</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-homepage/structured.json">HTTP PATCH</a></td><td>0/1</td><td>0 / 1 / 0</td><td>0 / 1 / 0</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-homepage/full.json">Upstream elapsed</a></td><td>6/41</td><td>11 / 0 / 30</td><td>7 / 0 / 34</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-decimal/kernels.json">Kernels</a></td><td>6/13</td><td>6 / 6 / 1</td><td>6 / 6 / 1</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-decimal/upstream.json">Upstream CPU</a></td><td>1/3</td><td>2 / 1 / 0</td><td>1 / 1 / 1</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-decimal/apps.json">Applications</a></td><td>1/6</td><td>1 / 1 / 4</td><td>1 / 1 / 4</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-decimal/tokens-large.json">Large Tokens</a></td><td>0/1</td><td>0 / 0 / 1</td><td>0 / 0 / 1</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-decimal/tcp.json">TCP</a></td><td>1/1</td><td>1 / 0 / 0</td><td>1 / 0 / 0</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-decimal/fanout.json">TCP fanout</a></td><td>0/1</td><td>0 / 1 / 0</td><td>1 / 0 / 0</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-decimal/http.json">HTTP GET</a></td><td>0/1</td><td>0 / 1 / 0</td><td>0 / 0 / 1</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-decimal/structured.json">HTTP PATCH</a></td><td>0/1</td><td>0 / 1 / 0</td><td>0 / 1 / 0</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-decimal/full.json">Upstream elapsed</a></td><td>4/41</td><td>13 / 0 / 28</td><td>6 / 0 / 35</td></tr>
 </tbody></table></div>
 <p>Read CPU counts as wins / inconclusive / losses. The elapsed row shows lower / equal / higher medians. A lead over both requires the same workload to beat both rivals.</p>
-<p>The <a href="../benchmarks/">interactive comparisons</a> cover seven categories, including <a href="../benchmarks/#grep">search</a> and <a href="../benchmarks/#json">streaming JSON</a>. See each run’s input, timing boundary and any shared native libraries. The WebAssembly page reports compressed and raw module sizes.</p>
-<h3 id="paired-search"><a href="#paired-search">Source search and JSON · before and after</a></h3>
-<p>Vela processes the gaps between matching lines in 64 KiB windows and buffers its output. It also checks eight bytes at a time in long JSON strings. The table shows elapsed medians per search command or full JSON pass. The last column counts how often the new build was faster in matched trials.</p>
+<h3 id="paired-search"><a href="#paired-search">Decimal parsing and JSON · before and after</a></h3>
+<p>Vela reads a decimal from a range of the original text. The converter checks the rounding error and uses exact arithmetic near a midpoint. Every one of the 611,126 Vela results matched Python’s binary64 representation. The JSON filter reads an array directly, and the stream reader hashes decoded strings as it scans them.</p>
 <div class="table" tabindex="0"><table><thead><tr><th>Workload</th><th>Before (ms)</th><th>After (ms)</th><th>Change in median</th><th>Lower after</th></tr></thead><tbody>
-<tr><td>Source code</td><td>729.160</td><td>219.846</td><td>-69.8%</td><td>19/20</td></tr>
-<tr><td>Whole folder</td><td>117.674</td><td>135.429</td><td>+15.1%</td><td>8/20</td></tr>
-<tr><td>GSoC 2018</td><td>128.998</td><td>74.126</td><td>-42.5%</td><td>12/12</td></tr>
-<tr><td>Canada</td><td>62.688</td><td>59.609</td><td>-4.9%</td><td>8/12</td></tr>
-<tr><td>CITM catalog</td><td>24.984</td><td>26.157</td><td>+4.7%</td><td>6/12</td></tr>
+<tr><td>Canada coordinates</td><td>773.572</td><td>31.792</td><td>-95.9%</td><td>8/8</td></tr>
+<tr><td>Long decimals</td><td>5,217.630</td><td>499.783</td><td>-90.4%</td><td>8/8</td></tr>
+<tr><td>JSON filter</td><td>190.130</td><td>73.241</td><td>-61.5%</td><td>8/8</td></tr>
+<tr><td>GSoC 2018</td><td>69.512</td><td>12.687</td><td>-81.7%</td><td>12/12</td></tr>
+<tr><td>Canada JSON</td><td>59.212</td><td>33.075</td><td>-44.1%</td><td>12/12</td></tr>
+<tr><td>CITM catalog</td><td>24.851</td><td>8.278</td><td>-66.7%</td><td>12/12</td></tr>
+<tr><td>Source search</td><td>214.239</td><td>207.758</td><td>-3.0%</td><td>12/20</td></tr>
+<tr><td>Folder count</td><td>133.180</td><td>131.332</td><td>-1.4%</td><td>10/20</td></tr>
 </tbody></table></div>
-<p>Source search and GSoC had the clearest gains. The folder and CITM medians increased. The smaller shifts varied across pairs. The four-way JSON runs used a separate set of samples, so their medians differ from the paired trials.</p>
+<p>We reran the previous executables on the same host and inputs. Each value is an elapsed median per command or complete JSON traversal. Negative percentages mean less time. The last column counts pairs where the new build took less time. Source search and folder counting use the same algorithms as before. Their results illustrate how much timings can vary on this machine.</p>
+<p>The new build finished first in all 60 pairs for decimal parsing and JSON. In the separate comparisons with other programs, Rust and Blood still had lower medians than Vela on all six tasks. Vela’s JSON filter beat jq and jaq.</p>
+<p>Explore the <a href="../benchmarks/#floats">decimal results</a>, <a href="../benchmarks/#json">three JSON streams</a> and <a href="../benchmarks/#tools">command-line tools</a> against Rust, Blood and specialist programs. These use separate trials from the paired results above. The dashboard identifies shared native libraries and includes the full Rust provider in Vela’s WebAssembly size.</p>
 <h3 id="linux-native-arithmetic"><a href="#linux-native-arithmetic">Earlier native arithmetic comparison</a></h3>
 <p>All workloads passed their output checks. Vela beat both Rust and Blood on 8 of 27 CPU workloads (<code>fib</code>, <code>lcg</code>, <code>strings</code>, <code>modules</code>, <code>counts</code>, <code>vec_index_write</code>, <code>tcp</code>, <code>fanout</code>). The strict gate failed. It requires a win in every comparison, with at least a 3% reduction in median CPU time and a statistically significant paired result.</p>
 <p>The separate elapsed-time comparison recorded lower medians for Vela than both rivals on 6 of 41 workloads (<code>vec_sum_i64</code>, <code>bytes_eq</code>, <code>blake3_16mb</code>, <code>map_u64_lookup</code>, <code>vec_index_write</code>, <code>sha256_16mb</code>).</p>

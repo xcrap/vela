@@ -2,13 +2,19 @@
 """Build the 21 published comparisons from this checkout's raw samples."""
 import argparse
 import json
+import sys
 from math import isfinite
 from pathlib import Path
 from statistics import median
 
 
 ROOT = Path(__file__).resolve().parents[1]
-REPORTS = ROOT / "bench/results/v0.9-linux-homepage"
+sys.path.insert(0, str(ROOT))
+from bench.homepage import paired as trials
+
+REPORTS = ROOT / "bench/results/v0.9-linux-decimal"
+PRIOR = ROOT / "bench/results/v0.9-linux-homepage"
+PAIRS = "paired.json"
 SITE = ROOT / "site/benchmarks/lab.json"
 CLI = "search/wall.json"
 JSON = "streams/wall.json"
@@ -55,7 +61,7 @@ def group(key, label, title, description, report, rows):
 LANGS = [("vela", "Vela"), ("blood", "Blood"), ("rust", "Rust")]
 
 
-def commands():
+def commands(changes):
     report = read(CLI)
     require(report["checks"]["scale"] == "full" and report["checks"]["source"] == "supplied", "CLI inputs")
     data = report["rows"]
@@ -66,6 +72,8 @@ def commands():
             status = report["checks"]["rows"][key][name]
             require(status in ("ok", "ok (normalized order)") and len(row["seconds"][name]) == 20, key)
         result = comparison(title, detail, times(LANGS + list(other), row["seconds"], row["median"], 1000))
+        if key == "filter":
+            result["paired"] = changes[key]
         if key in ("source", "folder"):
             result["paired"] = paired(CLI, row["seconds"]["baseline"], row["seconds"]["vela"], 1000)
         return result
@@ -112,7 +120,7 @@ def streams():
                  "its On Demand parser.", JSON, rows)
 
 
-def media():
+def media(changes):
     data = read(MEDIA)["cases"]
 
     def task(key, title, detail, library, iterations=1):
@@ -126,8 +134,11 @@ def media():
                       f"{answers['blood'][1]:,} bytes with Blood.")
         names = LANGS + [("library", library)]
         samples = {k: [r["results"][k]["elapsed_ns"] for r in row["samples"]] for k, _ in names}
-        return comparison(title, detail, times(names, samples, row["median_ns"], 1e-6 / iterations,
-                                               adapters=library != "fast_float"))
+        series = times(names, samples, row["median_ns"], 1e-6 / iterations, adapters=library != "fast_float")
+        result = comparison(title, detail, series)
+        if key in ("canada", "decimals"):
+            result["paired"] = changes[key]
+        return result
 
     yield group("zlib", "Zlib", "Compress files.",
                 "Time per pass over 12 Silesia files, 211,938,580 bytes in total. Vela and Rust call libdeflate through "
@@ -137,7 +148,7 @@ def media():
                 [task("inflate", "Decompress", "Three passes over the same level 6 libdeflate files per process.",
                       "libdeflate", 3)])
     yield group("floats", "Floats", "Read decimals.",
-                "Time to convert a file to double precision. Vela uses its compiler’s decimal reader. Each run "
+                "Time to convert a file to double precision. Vela uses its compiler’s decimal reader. We checked every Vela value against Python before timing. Each run "
                 "checks the count, sum and XOR of the resulting bit patterns.", MEDIA, [
                     task("canada", "Map coordinates", "111,126 values from Canada", "fast_float"),
                     task("decimals", "Long decimals", "500,000 hard rounding cases", "fast_float"),
@@ -172,7 +183,17 @@ def sizes():
 
 
 def render():
-    groups = [*commands(), streams(), *media(), sizes()]
+    report = read(PAIRS)
+    trials.replay(report, PRIOR, REPORTS)
+    changes = {name: paired(PAIRS, row["seconds"]["before"], row["seconds"]["after"], 1000)
+               for name, row in report["rows"].items()}
+    baseline = json.loads((PRIOR / JSON).read_bytes())
+    require(read("streams/paired.json")["binaries_sha256"]["before"] == baseline["binaries_sha256"]["vela"],
+            "previous stream reader")
+    baseline = json.loads((PRIOR / CLI).read_bytes())
+    require(read(CLI)["checks"]["binaries_sha256"]["baseline"] == baseline["checks"]["binaries_sha256"]["vela-cli"],
+            "previous CLI")
+    groups = [*commands(changes), streams(), *media(changes), sizes()]
     require([len(g["rows"]) for g in groups] == [3, 4, 3, 4, 2, 2, 3], "category coverage")
     return json.dumps(groups, indent=2, allow_nan=False, ensure_ascii=False) + "\n"
 

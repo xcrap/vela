@@ -46,7 +46,7 @@ button:hover:not([aria-pressed=true]),.download:hover{background:var(--accent)}
 .case p{font-size:14px;color:#53514d;max-width:36ch}
 .rank{display:inline-block;margin-top:16px;background:var(--accent);padding:4px 8px}
 .chart{padding-left:clamp(16px,3vw,54px);border-left:var(--line)}
-.metric{display:grid;align-items:center;grid-template-columns:minmax(124px,20%) 1fr minmax(94px,13%);gap:1em;font-size:clamp(14px,1.1vw,19px);padding:7px 0}
+.metric{display:grid;align-items:center;grid-template-columns:minmax(124px,20%) 1fr minmax(7em,13%);gap:1em;font-size:clamp(14px,1.1vw,19px);padding:7px 0}
 .metric:first-child{font-weight:650}
 .value{text-align:right;font-size:clamp(13px,1.05vw,18px);letter-spacing:-.04em;white-space:nowrap}
 .track{height:20px;position:relative;background:repeating-linear-gradient(90deg,#14141225 0 1px,transparent 1px 25%),#e6e5df;border-right:1px solid #14141225}
@@ -83,7 +83,7 @@ footer a:last-child{margin-left:auto}
  #groups button{border:1px solid;flex:1 1 21%;padding:12px 4px}
  .switch{margin-top:20px;width:fit-content}
  .chart{border:0;padding:16px 0 0}
- .metric{grid-template-columns:115px 1fr 84px;gap:8px}
+ .metric{grid-template-columns:115px 1fr 96px;gap:8px}
  .case p{max-width:none}
  .rank{margin-top:8px}
  .track{height:16px}
@@ -97,7 +97,7 @@ footer a:last-child{margin-left:auto}
  .logo svg{width:74px}
  .download{padding:6px}
  .strip{font-size:10px;gap:4px}
- .metric{grid-template-columns:100px 1fr 73px;font-size:13px}
+ .metric{grid-template-columns:100px 1fr 88px;font-size:13px}
  .value{font-size:12px}
  .extent{font-size:10px;margin-top:0}
  footer .wrap{flex-wrap:wrap}
@@ -105,9 +105,21 @@ footer a:last-child{margin-left:auto}
 @media(max-width:385px){
  nav a:nth-child(3),.strip span:last-child{display:none}
  #groups button{font-size:12px}
- .metric{grid-template-columns:89px 1fr 70px}
+ .metric{grid-template-columns:89px 1fr 88px}
 }
 .compare{margin-top:12px;font-size:14px;max-width:22em}
 .compare summary{cursor:pointer;width:fit-content;text-underline-offset:.2em}
 .compare summary:hover{text-decoration:underline}
 .pair{display:flex;justify-content:space-between;font:var(--small);padding-top:6px;gap:12px}
+.history[open]{border-left:3px solid var(--accent);padding-left:12px}
+.history summary{font-weight:550}
+.history a{display:inline-block;margin-top:.4em}
+.paired-bars{margin:12px 0;display:grid;gap:6px}
+.paired-line{display:grid;align-items:center;gap:8px;grid-template-columns:3em minmax(0,1fr) max-content}
+.paired-line .value{font-size:12px}
+.paired-line .track{height:10px}
+.paired-line:last-child .fill{background:var(--accent)}
+@media(min-width:801px) and (max-width:980px){
+ .case>div:first-child{padding-right:14px}
+ .paired-line{gap:4px}
+}

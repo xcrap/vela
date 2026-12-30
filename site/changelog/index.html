@@ -155,6 +155,16 @@
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
         <time datetime="2026-12-30" class="mono">30 Dec 2026</time>
        </div>
+    <article id="change-75e42ce" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/75e42cedfd51914a05bfd13b27ded7d0762418a9">75e42ce ↗</a></div>
+     <h4><a href="#change-75e42ce">Speed up decimal parsing and preserve exact rounding</a></h4>
+     <p>The compiler can now read a decimal directly from a range of text. It checks the rounding error and compares ambiguous values against the exact midpoint. All 611,126 values in the two benchmark files matched Python bit for bit.</p><a href="../benchmarks/#floats" class="under">Compare decimal readers <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-0a39155" data-area="language">
+     <div class="sub mono"><span>JSON</span><a class="hash" href="https://github.com/xcrap/vela/commit/0a39155a87beec3920f83d5deed7b3d8b0d60466">0a39155 ↗</a></div>
+     <h4><a href="#change-0a39155">Read JSON arrays directly and stream decoded strings</a></h4>
+     <p>The filter reads the original array, checks repeated keys in groups of up to eight bytes and rejects trailing data. The stream benchmark hashes decoded text while scanning it and checks numbers against the same decimal reader as the compiler.</p><a href="../benchmarks/#json" class="under">See the paired results <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
     <article id="change-205e589" data-area="language">
      <div class="sub mono"><span>JSON</span><a class="hash" href="https://github.com/xcrap/vela/commit/205e5898b45de2b7fd74d79479dec926bea1a170">205e589 ↗</a></div>
      <h4><a href="#change-205e589">Index JSON objects in one pass</a></h4>

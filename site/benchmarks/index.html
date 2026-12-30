@@ -49,9 +49,10 @@
  <p>We ran optimized Vela 0.9.0-dev, Blood 0.0.24 and Rust 1.101.0 programs one at a time on a shared AMD EPYC 9V74 running Linux. We used the tasks on <a href="https://github.com/anomalyco/blood/blob/c0fea6666a464cf9c1092e75efa5cd1d2ed9a2d3/site/app/ex_bench_gpu.blood#L130-L159">Blood’s benchmark page</a> and reran the programs here. Hardware, tool versions and measurement boundaries affect the results.</p>
  <h3>02 &nbsp; Reading the bars</h3>
  <p>Each row starts at zero and ends at its largest value. Times are medians, including process startup and input handling. The samples view shows the spread. Expand a comparison to see how much more (+) or less (−) time or space the Vela build used relative to each other program. Small gaps can reverse on another run. The two CLI tasks each have two specialist comparisons. We show them separately and use the same underlying samples.</p>
+ <p>Expand the change in Vela’s time to compare the previous build with this one. The bars show each build’s median, and the count shows how often the new one finished first. We alternate which version runs first for decimals, streaming JSON and the JSON filter. Those trials use separate samples from the main charts. Source and folder search include both versions in the same run.</p>
  <h3>03 &nbsp; What the results cover</h3>
  <p>Some programs call external libraries. Their labels identify the adapter. The size comparison counts the entire compressed module. These observations are separate from our <a href="../docs/measurements.html#linux-09">strict CPU tests</a>, which require a repeatable advantage of at least 3% against each rival.</p>
- <div class="links label"><a href="https://github.com/xcrap/vela/tree/main/bench/homepage">Run the tests ↗</a><a href="https://github.com/xcrap/vela/tree/main/bench/results/v0.9-linux-homepage">Raw data ↗</a></div>
+ <div class="links label"><a href="https://github.com/xcrap/vela/tree/main/bench/homepage">Run the tests ↗</a><a href="https://github.com/xcrap/vela/tree/main/bench/results/v0.9-linux-decimal">Raw data ↗</a></div>
  </div>
 </section>
 </main>
