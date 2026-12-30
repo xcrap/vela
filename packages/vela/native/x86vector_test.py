@@ -235,6 +235,24 @@ class VectorLoops(unittest.TestCase):
                 self.assertIn(read, image)
                 self.assertEqual(read + save in image, bool(extra))
 
+    def test_slot_label_alias_uses_validated_width(self):
+        # Both exported labels can denote one custom helper. The checked
+        # address calculation, not the spelling of the BL, determines width.
+        runtime = b"".join((x86comparison_test.CORE / f"{name}.s").read_bytes()
+                           for name in ("collections", "io", "values"))
+        for byte in (False, True):
+            labels = (b"vc_vector_slot:", b"vc_byte_slot:")
+            keep, move = reversed(labels) if byte else labels
+            alias = runtime.replace(move, b".unused_slot:").replace(keep, move + b"\n" + keep)
+            for reg in (0, 4):
+                with self.subTest(byte=byte, reg=reg):
+                    code = vector(3, (31, 72, 94), byte=byte)
+                    read = f"ldrb w{reg}, [x0]" if byte else f"ldr x{reg}, [x0]"
+                    code.extend(["mov x0, x21", "mov x1, #1", "str x1, [sp, #-16]!",
+                                 "bl vc_byte_slot", "ldr x1, [sp], #16", read, *expect(reg, 72)])
+                    body = check_vector(code, 3, (31, 72, 94), byte=byte)
+                    self.execute(".Lmanaged_pair_scans:\n" + body, replace=(runtime, alias))
+
     def test_slot_spill_can_alias_header(self):
         # The saved index overwrites the length before the call. A stale
         # length would incorrectly make this slot appear to be in range.
