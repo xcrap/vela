@@ -145,6 +145,12 @@
   <div class="sampleInfo mono" id="sampleInfo" hidden></div>
   <div class="footnote"><span id="methodText"></span><button class="under" id="download">Download CSV <svg class="down"><use href="#arrow"/></svg></button></div>
  </div>
+ <div class="more-results">
+  <a class="lab-title" href="benchmarks/"><span class="mono">07 suites &nbsp; / &nbsp; 21 comparisons</span><strong>Explore more benchmarks <svg aria-hidden="true"><use href="#out"/></svg></strong></a>
+  <div class="lab-links mono" role="group" aria-label="More benchmark suites">
+   <a href="benchmarks/#grep">Grep</a><a href="benchmarks/#tools">Tools</a><a href="benchmarks/#json">JSON</a><a href="benchmarks/#zlib">Zlib</a><a href="benchmarks/#floats">Floats</a><a href="benchmarks/#images">Images</a><a href="benchmarks/#size">Wasm size</a>
+  </div>
+ </div>
 </section>
 <section id="language" class="wrap chapter">
   <div class="line mono"><span>02 &nbsp; / &nbsp; Language</span><span>Example &nbsp; / &nbsp; buffer.vel</span></div>
@@ -260,6 +266,11 @@
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
         <time datetime="2026-12-30" class="mono">30 Dec 2026</time>
        </div>
+    <article id="change-205e589" data-area="language">
+     <div class="sub mono"><span>JSON</span><a class="hash" href="https://github.com/xcrap/vela/commit/205e5898b45de2b7fd74d79479dec926bea1a170">205e589 ↗</a></div>
+     <h4><a href="#change-205e589">Index JSON objects in one pass</a></h4>
+     <p>The portable reader scans long strings eight bytes at a time and clears partial results if an object is malformed. Compare full reads of the GSoC, Canada and CITM catalog files with Blood, Rust and simdjson.</p><a href="benchmarks/#json" class="under">Explore the JSON results <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
     <article id="change-9ca894b" data-area="language">
      <div class="sub mono"><span>Language</span><a class="hash" href="https://github.com/xcrap/vela/commit/9ca894b9213f9c05d6d6d68f08e5907f39471810">9ca894b ↗</a></div>
      <h4><a href="#change-9ca894b">Store 32-bit numbers in packed arrays</a></h4>
@@ -661,11 +672,11 @@
 </svg></a><a href="web/">Web</a><a href="http/">HTTP</a><a href="docs/">Docs</a><a href="https://github.com/xcrap/vela">GitHub</a><a href="#top" class="textlink">Back to top ↑</a></footer>
 <dialog id="modal" aria-labelledby="modalHeading"><div class="dialogtop"><h3 id="modalHeading"></h3><button id="close" aria-label="Close dialog">×</button></div><div id="body"></div></dialog>
 <template id="about">
- <p>One run compared the <a href="https://github.com/xcrap/vela/commit/e6d10ee646b0beef2f73245633970fad5586cde1">self-hosted Vela 0.9 development compiler</a>, Blood 0.0.24 and Rust 1.101.0 on Linux x86-64 using a shared AMD EPYC 9V74. All three used optimized native builds.</p>
+ <p>One run compared the <a href="https://github.com/xcrap/vela/commit/9744cf01887e24081571cf3b0b45be0b4c1675f1">self-hosted Vela 0.9 development compiler</a>, Blood 0.0.24 and Rust 1.101.0 on Linux x86-64 using a shared AMD EPYC 9V74. All three used optimized native builds.</p>
  <h4>Workloads</h4><p>Each row compares elapsed medians. A lower value is a descriptive lead for that run. Timing noise can change the order. The BLAKE3 row uses a stock C provider. Vela eliminates redundant stores in vec_index_write, performing only the last 4,096 of four million writes.</p>
  <h4>Kernels and apps</h4><p>The 13 kernels use 24 rounds of thread CPU time. The six apps use 30 rounds of child CPU time, including startup. A strict win requires at least a 3% margin and a significant paired sign test. A small or uncertain difference is inconclusive. In the modules kernel, Vela proves the terms repeat every 32,768 iterations. It scales one cycle and executes the tail, avoiding most of the original work.</p>
  <h4>Reading the chart</h4><p>Each column shows the gap between Vela and the faster rival as a percentage of the slower of those two times. The scale runs from 0 to 100%. Yellow marks a lead against both rivals for the chosen run, using the suite’s own rule. The count includes only leads against both rivals.</p>
- <p>In the sample view, each dot represents one round or process median. A vertical tick marks the overall median. The download contains the medians and verdicts for the selected suite. See the <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-native-arithmetic/README.md">original samples and replay instructions</a> or explore <a href="benchmarks/">earlier Apple Silicon results</a>.</p>
+ <p>In the sample view, each dot represents one round or process median. A vertical tick marks the overall median. The download contains the medians and verdicts for the selected suite. See the <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-homepage/README.md">original samples and replay instructions</a> or explore <a href="benchmarks/archive.html">earlier Apple Silicon results</a>.</p>
 </template>
 </body>
 </html>

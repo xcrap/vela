@@ -14,9 +14,13 @@ In GitHub Actions, select [Apple Silicon comparisons](https://github.com/xcrap/v
 
 ## Native Linux x86-64
 
-The [Blood homepage coverage table](homepage/README.md#scope) lists four command-line tasks and the remaining comparisons, including the three simdjson streams.
+The [comparison board](https://xcrap.github.io/vela/benchmarks/) covers [all 21 rows across seven categories](homepage/README.md#scope) on Blood’s homepage. It includes the three simdjson streams, real source search, specialist command-line tools, codecs, decimals and three WebAssembly profiles. These are elapsed times and module sizes. Each comparison identifies its input and any shared native library.
 
-The [latest standalone report](results/v0.9-linux-ten-rounds/README.md) covers ten rounds of work on checked loops, floating-point code and allocation. Vela beat both Rust and Blood on 10 of 27 strict CPU workloads. The strict performance gate failed. In a separate comparison, Vela recorded lower elapsed medians than both on 5 of 41 workloads. See the [preceding five rounds](results/v0.9-linux-compiler-scans/README.md) for the earlier paired measurements and strict kernel results.
+To reproduce the published charts from the raw reports, run `python3 -B tools/home_comparisons.py --check` for the seven categories and `python3 -B tools/home_benchmarks.py --check` for the three homepage suites. Omit `--check` to regenerate the files.
+
+The [latest standalone report](results/v0.9-linux-homepage/README.md) covers the self-hosted compiler and all nine native suites alongside the new comparisons. Vela beat both Rust and Blood on 8 of 27 strict CPU workloads and had lower elapsed medians than both on 6 of 41 workloads. The strict gate failed.
+
+The [previous standalone report](results/v0.9-linux-ten-rounds/README.md) covers ten rounds of work on checked loops, floating-point code and allocation. Vela beat both Rust and Blood on 10 of 27 strict CPU workloads. The strict performance gate failed. In a separate comparison, Vela recorded lower elapsed medians than both on 5 of 41 workloads. See the [preceding five rounds](results/v0.9-linux-compiler-scans/README.md) for the earlier paired measurements and strict kernel results.
 
 The [arithmetic and vector report](results/v0.9-linux-native-arithmetic/README.md) covers checked array access, floating-point arithmetic and vector allocation. Vela beat both Rust and Blood on 8 of 27 strict CPU workloads. The strict performance gate failed. In a separate comparison, Vela recorded lower elapsed medians than both on 6 of 41 workloads. The [paired trials](results/v0.9-linux-native-arithmetic/paired/README.md) compare Vela builds on the same host.
 
@@ -130,9 +134,9 @@ From the matching Cloud checkout, run `python3 -B bench/mac_queue.py` to request
 
 ## Current compiler measurements
 
-The [performance dashboard](../site/benchmarks/) presents the [20-module snapshot](results/v0.6-bootstrap/README.md) and a separate [21-module follow-up](results/v0.6-trees/README.md). The follow-up covers the compiler, the strict CPU kernels and two runs of all 41 Blood workloads. Application and Web comparisons come from the earlier snapshot.
+The [archived dashboard](../site/benchmarks/archive.html) presents the [20-module snapshot](results/v0.6-bootstrap/README.md) and a separate [21-module follow-up](results/v0.6-trees/README.md). The follow-up covers the compiler, the strict CPU kernels and two runs of all 41 Blood workloads. Application and Web comparisons come from the earlier snapshot.
 
-The following commands replay archived measurements and verify the website data without running timers. To regenerate the data after changing the selected snapshots, run the last command without `--check`. Preview the [dashboard](http://127.0.0.1:4173/benchmarks/) with `python3 tools/preview_site.py`.
+The following commands replay archived measurements and verify the website data without running timers. To regenerate the data after changing the selected snapshots, run the last command without `--check`. Preview the [dashboard](http://127.0.0.1:4173/benchmarks/archive.html) with `python3 tools/preview_site.py`.
 
 ```sh
 python3 -B bench/results/v0.6-bootstrap/replay.py

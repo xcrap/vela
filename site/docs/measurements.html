@@ -106,6 +106,32 @@
 </nav>
 <main id="content"><p class="eyebrow">Vela / 0.9.0-dev</p><h1>Benchmark data</h1>
 <h2 id="linux-09"><a href="#linux-09">Linux x86-64 · 0.9 development</a></h2>
+<p>On a shared AMD EPYC 9V74, we compared <a href="https://github.com/xcrap/vela/commit/9744cf01887e24081571cf3b0b45be0b4c1675f1">self-hosted Vela <code>9744cf0</code></a>, Rust 1.101.0 and Blood 0.0.24. All program outputs passed validation. Vela beat both rivals on <strong>8 of 27 strict CPU workloads</strong> and had lower medians than both on <strong>6 of 41 elapsed workloads</strong>. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-homepage/README.md">complete report</a> includes every sample and the replay commands.</p>
+<p>The strict gate failed. Every comparison requires a repeatable reduction of at least 3% in median CPU time. The 41 elapsed medians describe one run and have no pass threshold. The CPU and elapsed comparisons use different clocks.</p>
+<div class="table" tabindex="0"><table><thead><tr><th>Native suite</th><th>Ahead of both</th><th>vs Rust</th><th>vs Blood</th></tr></thead><tbody>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-homepage/kernels.json">Kernels</a></td><td>5/13</td><td>5 / 6 / 2</td><td>6 / 6 / 1</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-homepage/upstream.json">Upstream CPU</a></td><td>1/3</td><td>2 / 1 / 0</td><td>1 / 1 / 1</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-homepage/apps.json">Applications</a></td><td>1/6</td><td>1 / 3 / 2</td><td>1 / 3 / 2</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-homepage/tokens-large.json">Large Tokens</a></td><td>0/1</td><td>0 / 1 / 0</td><td>0 / 0 / 1</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-homepage/tcp.json">TCP</a></td><td>1/1</td><td>1 / 0 / 0</td><td>1 / 0 / 0</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-homepage/fanout.json">TCP fanout</a></td><td>0/1</td><td>0 / 1 / 0</td><td>1 / 0 / 0</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-homepage/http.json">HTTP GET</a></td><td>0/1</td><td>0 / 0 / 1</td><td>0 / 0 / 1</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-homepage/structured.json">HTTP PATCH</a></td><td>0/1</td><td>0 / 1 / 0</td><td>0 / 1 / 0</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-homepage/full.json">Upstream elapsed</a></td><td>6/41</td><td>11 / 0 / 30</td><td>7 / 0 / 34</td></tr>
+</tbody></table></div>
+<p>Read CPU counts as wins / inconclusive / losses. The elapsed row shows lower / equal / higher medians. A lead over both requires the same workload to beat both rivals.</p>
+<p>The <a href="../benchmarks/">interactive comparisons</a> cover seven categories, including <a href="../benchmarks/#grep">search</a> and <a href="../benchmarks/#json">streaming JSON</a>. See each run’s input, timing boundary and any shared native libraries. The WebAssembly page reports compressed and raw module sizes.</p>
+<h3 id="paired-search"><a href="#paired-search">Source search and JSON · before and after</a></h3>
+<p>Vela processes the gaps between matching lines in 64 KiB windows and buffers its output. It also checks eight bytes at a time in long JSON strings. The table shows elapsed medians per search command or full JSON pass. The last column counts how often the new build was faster in matched trials.</p>
+<div class="table" tabindex="0"><table><thead><tr><th>Workload</th><th>Before (ms)</th><th>After (ms)</th><th>Change in median</th><th>Lower after</th></tr></thead><tbody>
+<tr><td>Source code</td><td>729.160</td><td>219.846</td><td>-69.8%</td><td>19/20</td></tr>
+<tr><td>Whole folder</td><td>117.674</td><td>135.429</td><td>+15.1%</td><td>8/20</td></tr>
+<tr><td>GSoC 2018</td><td>128.998</td><td>74.126</td><td>-42.5%</td><td>12/12</td></tr>
+<tr><td>Canada</td><td>62.688</td><td>59.609</td><td>-4.9%</td><td>8/12</td></tr>
+<tr><td>CITM catalog</td><td>24.984</td><td>26.157</td><td>+4.7%</td><td>6/12</td></tr>
+</tbody></table></div>
+<p>Source search and GSoC had the clearest gains. The folder and CITM medians increased. The smaller shifts varied across pairs. The four-way JSON runs used a separate set of samples, so their medians differ from the paired trials.</p>
+<h3 id="linux-native-arithmetic"><a href="#linux-native-arithmetic">Earlier native arithmetic comparison</a></h3>
 <p>All workloads passed their output checks. Vela beat both Rust and Blood on 8 of 27 CPU workloads (<code>fib</code>, <code>lcg</code>, <code>strings</code>, <code>modules</code>, <code>counts</code>, <code>vec_index_write</code>, <code>tcp</code>, <code>fanout</code>). The strict gate failed. It requires a win in every comparison, with at least a 3% reduction in median CPU time and a statistically significant paired result.</p>
 <p>The separate elapsed-time comparison recorded lower medians for Vela than both rivals on 6 of 41 workloads (<code>vec_sum_i64</code>, <code>bytes_eq</code>, <code>blake3_16mb</code>, <code>map_u64_lookup</code>, <code>vec_index_write</code>, <code>sha256_16mb</code>).</p>
 <p>Two optimizations skip repeated work. In <code>modules</code>, Vela proves the terms repeat every 32,768 iterations, scales the sum of one complete cycle and runs the tail. In <code>vec_index_write</code>, it eliminates redundant stores and executes only the final 4,096 of four million writes.</p>
@@ -149,7 +175,7 @@
 <tr><td>Byte push</td><td>Elapsed</td><td>3.674</td><td>2.582</td><td>3.812</td></tr>
 </tbody></table></div>
 <h2 id="apple-archive"><a href="#apple-archive">Apple Silicon · 0.6 archive</a></h2>
-<p>The <a href="../benchmarks/">performance dashboard</a> compares the 20-module compiler build with Rust and Blood. It includes all four elapsed-time runs, both CPU runs, compiler timings and a JSON download. Select “Only unresolved” to find workloads where Vela missed a win in any run.</p>
+<p>The <a href="../benchmarks/archive.html">archived dashboard</a> compares the 20-module compiler build with Rust and Blood. It includes all four elapsed-time runs, both CPU runs, compiler timings and a JSON download. Select “Only unresolved” to find workloads where Vela missed a win in any run.</p>
 <p>The historical tables and CSV downloads below cover the earlier <code>v0.6-parallel</code> build. The Vela 0.6.0-dev medians were measured on Apple M4 Pro, macOS 27.2.1, with Blood 0.0.24 and Rust 1.98.1. The <a href="../#benchmarks">homepage charts</a> cover a separate Linux x86-64 preview. All times are in milliseconds. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.6-parallel/README.md">full 0.6.0-dev report</a> includes the other suites and raw data.</p>
  <h2 id="elapsed"><a href="#elapsed">Elapsed time</a></h2><p>All 41 checksums matched on both runs. Vela had the lowest elapsed time on 36 workloads in the first run and 37 in the repeat, with 36 in common. Across <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.6-parallel/README.md#four-complete-passes">all four passes</a>, 36 workloads led every time. The table shows the first two passes. Each cell is the median of six process medians, with five calls per process. Startup, compilation and input preparation are excluded.</p><p>Some workloads call native libraries. In <code>vec_index_write</code>, Vela removes overwritten stores and performs only the last 4,096 of four million writes.</p>
  <a class="getCsv" href="elapsed-ms.csv" download>Download CSV ↓</a><div class="table" tabindex="0"><table><thead><tr><th>Workload</th><th>Run</th><th>Vela</th><th>Blood</th><th>Rust</th></tr></thead><tbody><tr><td>vec_sum_i64</td><td>1</td><td>0.3005835</td><td>0.4684795</td><td>0.4144165</td></tr>
