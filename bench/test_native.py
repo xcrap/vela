@@ -58,6 +58,23 @@ class Native(unittest.TestCase):
             with self.assertRaises(ValueError):
                 replay(data)
 
+    def test_posix_process_clock_is_used_even_when_wait4_is_zero(self):
+        report = apps()
+        expected = replay(report)
+        report["primary_clock"] = "posix_child_process_cpu_ns"
+        for case in report["cases"].values():
+            for sample in case["samples"]:
+                for observation in sample["results"].values():
+                    observation["wait4_cpu_ns"] = 0
+        self.assertEqual(replay(report), expected)
+        other = apps()
+        other["time_utc"] = "second"
+        with self.assertRaisesRegex(ValueError, "matching clocks"):
+            summarize([report, other])
+        report["cases"]["tokens"]["samples"][0]["results"]["blood"]["cpu_ns"] = 0
+        with self.assertRaises(ValueError):
+            replay(report)
+
     def test_strict_app_loss_and_tie(self):
         report = apps()
         kind, verdicts = replay(report)

@@ -33,7 +33,7 @@ Run each measurement serially with an idle host. Use a fresh path for each repor
 export VELA_DRIVER=self-hosted
 mkdir -p .build
 ./vela verify --json .build/linux-13.json
-python3 -B apps/bench.py --three-way --strict --json .build/linux-apps.json
+python3 -B apps/bench.py --three-way --strict --process-clock --json .build/linux-apps.json
 python3 -B bench/upstream/full/run.py --json .build/linux-41.json
 python3 -B bench/upstream/run.py --native-only --strict --json .build/linux-upstream.json
 ```
@@ -49,6 +49,8 @@ python3 -B apps/bench.py --three-way --large-tokens --strict --json .build/token
 ```
 
 TCP and four-stream fanout run the pinned application fixtures. HTTP GET and PATCH share the self-hosted Vela client transport. The comparison varies only the response counter. The separate Web server suite still targets macOS.
+
+On Linux `--process-clock` measures every child with its POSIX process CPU clock. The parent waits for exit with `waitid(WNOWAIT)`, reads the final nanoseconds, then reaps the child with `wait4`. The report retains the original `wait4_cpu_ns` alongside the primary clock. This avoids zero accounting values for short processes on some hosts. A nonpositive primary clock still stops the entire run. Choose one clock for the whole run and compare repeated runs only with the same clock.
 
 The 13 kernels use 24 rounds of thread CPU time. The apps use 30 rounds of child CPU time, including startup, cycling through all six orders five times. The three-language app run retains the five-language correction of 0.05 divided by 24. Both CPU comparisons retain the 3% margin. The 41-row elapsed results are descriptive. A single run cannot establish a repeat win.
 

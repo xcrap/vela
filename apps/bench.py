@@ -297,29 +297,49 @@ def validate(exe, args, expected, label):
         raise ValueError(f"{label} expected {expected!r}, got {result}")
 
 
-def measure(exe, path, expected):
+def child_process_clock(pid):
+    # Linux keeps a child's process clock available after exit until wait4
+    # reaps it. Query the kernel for its clock ID instead of encoding a PID.
+    import ctypes
+    clock = ctypes.c_int()
+    error = ctypes.CDLL(None).clock_getcpuclockid(pid, ctypes.byref(clock))
+    if error:
+        raise OSError(error, os.strerror(error))
+    return time.clock_gettime_ns(clock.value)
+
+
+def measure(exe, path, expected, *, process_clock=False):
     # Reap this child directly so RSS and CPU are not polluted by prior runs.
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         start = time.perf_counter_ns()
         with subprocess.Popen([*command(exe), path], stdout=out, stderr=err) as child:
+            if process_clock:
+                os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
+                wall_ns = time.perf_counter_ns() - start
+                process_ns = child_process_clock(child.pid)
             _, status, usage = os.wait4(child.pid, 0)
-            wall_ns = time.perf_counter_ns() - start
+            if not process_clock:
+                wall_ns = time.perf_counter_ns() - start
             child.returncode = os.waitstatus_to_exitcode(status)
         out.seek(0)
         err.seek(0)
         if child.returncode or out.read() != expected:
             raise ValueError(f"{exe} failed timed output check, stderr {err.read()!r}")
-    cpu_ns = round((usage.ru_utime + usage.ru_stime) * 1e9)
+    wait4_ns = round((usage.ru_utime + usage.ru_stime) * 1e9)
+    cpu_ns = process_ns if process_clock else wait4_ns
     if min(cpu_ns, wall_ns, usage.ru_maxrss) <= 0:
-        raise ValueError(f"{exe} invalid wait4 resource measurement "
+        raise ValueError(f"{exe} invalid child resource measurement (CPU={cpu_ns} ns) "
                          f"(user={usage.ru_utime}, system={usage.ru_stime}, "
                          f"wall_ns={wall_ns}, maxrss={usage.ru_maxrss})")
     # Linux reports KiB, Darwin reports bytes.
     peak = usage.ru_maxrss * (1024 if sys.platform == "linux" else 1)
-    return {"cpu_ns": cpu_ns, "wall_ns": wall_ns, "peak_rss_bytes": peak}
+    result = {"cpu_ns": cpu_ns, "wall_ns": wall_ns, "peak_rss_bytes": peak}
+    if process_clock:
+        result["wait4_cpu_ns"] = wait4_ns
+    return result
 
 
-def benchmark(name, work, langs, check, *, token_rows=1009):
+def benchmark(name, work, langs, check, *, token_rows=1009, process_clock=False):
     work.mkdir()
     binaries, builds = {}, {}
     db = work / "fresh.sqlite"
@@ -359,7 +379,7 @@ def benchmark(name, work, langs, check, *, token_rows=1009):
         order = orders[i % len(orders)]
         sample = {}
         for lang in order:
-            sample[lang] = measure(binaries[lang], path, answer)
+            sample[lang] = measure(binaries[lang], path, answer, process_clock=process_clock)
             check_database(rows)
         case["samples"].append({"round": i, "order": order, "results": sample})
     for metric in ("cpu_ns", "wall_ns", "peak_rss_bytes"):
@@ -397,11 +417,15 @@ def main():
     parser.add_argument("--vela-only", action="store_true", help="only with --check")
     parser.add_argument("--three-way", action="store_true",
                         help="Vela, Blood and Rust only, keeping the five-language correction")
+    parser.add_argument("--process-clock", action="store_true",
+                        help="Linux three-way runs only, use the POSIX process CPU clock throughout")
     parser.add_argument("--large-tokens", action="store_true",
                         help="separate 30,000-entry Tokens export comparison, at the same thresholds")
     parser.add_argument("--strict", action="store_true", help="exit 2 unless all Rust and Blood comparisons win")
     parser.add_argument("--json", type=Path, help="write the full report including raw samples")
     args = parser.parse_args()
+    if args.process_clock and (not LINUX_X86 or not args.three_way or args.check):
+        parser.error("--process-clock needs a timed Linux x86-64 --three-way run")
     if args.three_way and args.vela_only:
         parser.error("--three-way cannot be combined with --vela-only")
     if LINUX_X86 and not (args.three_way or args.vela_only):
@@ -421,14 +445,16 @@ def main():
     with tempfile.TemporaryDirectory(prefix="vela-apps-") as directory:
         if args.large_tokens:
             cases = {"tokens-large": benchmark("tokens", Path(directory) / "tokens", langs,
-                                               args.check, token_rows=30000)}
+                                               args.check, token_rows=30000, process_clock=args.process_clock)}
         else:
-            cases = {name: benchmark(name, Path(directory) / name, langs, args.check) for name in NAMES}
+            cases = {name: benchmark(name, Path(directory) / name, langs, args.check,
+                                     process_clock=args.process_clock) for name in NAMES}
     if args.check:
         return 0
     passed = all(case["vs"][lang]["verdict"] == "win" for case in cases.values() for lang in STRICT)
     report = {"time_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(), "languages": langs,
-              "strict_languages": STRICT, "environment": env, "rounds": ROUNDS, "primary_clock": "child_user_plus_system_cpu_ns",
+              "strict_languages": STRICT, "environment": env, "rounds": ROUNDS,
+              "primary_clock": "posix_child_process_cpu_ns" if args.process_clock else "child_user_plus_system_cpu_ns",
               "minimum_fraction": MARGIN, "per_comparison_alpha": ALPHA, "strict_pass": passed,
               "cases": cases}
     display(report)

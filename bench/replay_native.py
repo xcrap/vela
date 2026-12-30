@@ -100,7 +100,15 @@ def replay(report):
         check(set(cases) == set(KERNELS) and report["preflight_cases"] == PREFLIGHT, "kernels")
         kind, rounds, family = "kernels", 24, len(KERNELS)
     else:
-        check(report["primary_clock"] == "child_user_plus_system_cpu_ns", "application clock")
+        if report["primary_clock"] == "posix_child_process_cpu_ns":
+            check(set(cases) in (set(APPS), {"tokens-large"}), "process clock suite")
+            for case in cases.values():
+                for sample in case["samples"]:
+                    for result in sample["results"].values():
+                        other = result["wait4_cpu_ns"]
+                        check(type(other) is int and other >= 0, "wait4 observation")
+        else:
+            check(report["primary_clock"] == "child_user_plus_system_cpu_ns", "application clock")
         single = len(cases) == 1 and next(iter(cases)) in EXTRA
         check((set(cases) == set(APPS) or single) and tuple(report["languages"]) == LANGS
               and tuple(report["strict_languages"]) == LANGS[1:], "applications")
@@ -117,6 +125,7 @@ def replay(report):
 
 def summarize(reports):
     check(len({r["time_utc"] for r in reports}) == len(reports), "distinct runs")
+    check(all(r.get("primary_clock") == reports[0].get("primary_clock") for r in reports), "matching clocks")
     check(all(r["environment"] == reports[0]["environment"] for r in reports), "matching builds")
     kind, first = replay(reports[0])
     results = [first]
