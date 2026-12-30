@@ -346,7 +346,7 @@ fn emit(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
         loc[i - first] = p
         w = x86row.word(src, i)
         if i <= skip || x86row.insert(w) { continue }
-        if w == 0x8b010c00 {
+        if w == 0x8b010c00 || w == 0x8b010000 {
             folded = x86indexed.fold(src, first, i, last, homes, mut out, p)
             if folded != 0 {
                 skip = (folded >> 32) - 1

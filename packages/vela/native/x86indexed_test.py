@@ -105,6 +105,32 @@ def probe(length, iterations, mask, addend, subtract=True, destination=21, entry
 class IndexedLoops(unittest.TestCase):
     execute = x86comparison_test.Comparisons.execute
 
+    def test_byte_update_wraps_and_preserves_neighbors(self):
+        for start, amount, count in ((255, 1, 1), (0, -1, 1), (0, 511, 5), (128, -4095, 6)):
+            for mask, prefix in ((255, ""), (127, ""), (255, "b .checked")):
+                with self.subTest(start=start, amount=amount, count=count, mask=mask, prefix=prefix):
+                    contents = 0x9000776600cc6633 | (start << 24)
+                    final = start
+                    for _ in range(count):
+                        final = (final + amount) & mask
+                    expected = (contents & ~(255 << 24)) | (final << 24)
+                    op = "add" if amount > 0 else "sub"
+                    code = ["sub sp, sp, #16", "add x19, sp, #8", "mov x0, #4", "str x0, [sp]",
+                            *load(0, contents), "str x0, [sp, #8]", "mov x7, #0", f"mov x8, #{count}",
+                            ".Lrepeat9:", "mov x0, x19", "mov x1, #3", "ldur x2, [x0, #-8]",
+                            "cmp x1, x2", "b.hs .bad", prefix, ".checked:",
+                            "add x0, x0, x1", "mov x1, x0", "ldrb w0, [x0]",
+                            f"{op} x0, x0, #{abs(amount)}", f"and x0, x0, #{mask}", "strb w0, [x1]",
+                            "add x7, x7, #1", "cmp x7, x8", "b.lo .Lrepeat9", "b .ok", ".bad:", "b vc_trap", ".ok:",
+                            "b.ne vc_trap",
+                            "b.lo vc_trap", f"cmp x0, #{final}", "b.ne vc_trap", "add x19, x19, #3",
+                            "cmp x1, x19", "b.ne vc_trap", "cmp x2, #4", "b.ne vc_trap",
+                            "ldr x0, [sp, #8]", *load(4, expected), "cmp x0, x4", "b.ne vc_trap",
+                            "add sp, sp, #16"]
+                    image = self.execute("\n".join(code))
+                    fast = bytes.fromhex("48 8d 34 33 0f b6 1e 80 c3") + bytes([amount & 255, 0x88, 0x1e])
+                    self.assertEqual(fast in image, mask == 255 and not prefix)
+
     def test_checked_updates_and_external_entry(self):
         for count, mask, value, subtract in [(1, 0, MASK, True), (7, 3, 83, True),
                                              (27, 1, 0, False), (50, 3, MASK-7, True)]:
