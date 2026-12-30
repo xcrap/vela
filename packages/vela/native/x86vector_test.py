@@ -185,6 +185,50 @@ class VectorLoops(unittest.TestCase):
             code.extend(["str xzr, [x21]", "mov x0, x21", "mov x1, #0", f"bl {helper}"])
             self.execute(".Lmanaged_pair_scans:\n" + "\n".join(code), status=70)
 
+    def test_slot_read_suffix_entries(self):
+        for byte in (False, True):
+            helper = "vc_byte_slot" if byte else "vc_vector_slot"
+            read = "ldrb w0, [x0]" if byte else "ldr x0, [x0]"
+            # Every suffix is independently reachable. A return through
+            # X30 must re-enter the stack restore, not skip over the load.
+            signature = bytes.fromhex("49 89 76 f0 48 8b 03 48 39 c6 72")
+            for target in ("", "call", "pop", "read"):
+                with self.subTest(byte=byte, target=target):
+                    code = vector(3, (31, 72, 94), byte=byte)
+                    code.extend(["mov x0, x21", "mov x1, #1", "mov x2, #1"])
+                    if target:
+                        if target != "read":
+                            code.extend(["str x1, [sp, #-16]!", "mov x1, #2"])
+                        if target != "call": code.append("ldr x0, [x21, #16]")
+                        code.append(f"b .{target}")
+                    code.extend(["str x1, [sp, #-16]!", ".call:", f"bl {helper}",
+                                 ".pop:", "ldr x1, [sp], #16", ".read:", read])
+                    if not target:
+                        code.extend(["cbnz x28, .again", "b.hs vc_trap", "b.eq vc_trap",
+                                     "b.pl vc_trap", "b.vs vc_trap", *expect(9, 3),
+                                     *expect(0, 72), *expect(1, 1),
+                                     "ldur x4, [sp, #-16]", *expect(4, 1),
+                                     "ldr x0, [x21, #16]", "mov x1, #2", "mov x28, #1",
+                                     "str x1, [sp, #-16]!", "mov x1, #0", "ret",
+                                     ".again:", *expect(0, 31), *expect(1, 2)])
+                    else:
+                        code.extend([*expect(0, 94 if target == "call" else 31), *expect(1, 1)])
+                    body = check_vector(code, 3, (31, 72, 94), byte=byte)
+                    self.check_loop(body, signature)
+                    if not target:
+                        changed = body.replace("str x1, [sp,", "str x2, [sp,", 1)
+                        self.check_loop(changed, signature, eligible=False)
+
+    def test_slot_spill_can_alias_header(self):
+        # The saved index overwrites the length before the call. A stale
+        # length would incorrectly make this slot appear to be in range.
+        for helper in ("vc_vector_slot", "vc_byte_slot"):
+            code = vector(1, (7,), byte=helper == "vc_byte_slot")
+            code.extend(["mov x0, x21", "add x8, x21, #16", "mov sp, x8",
+                         "mov x1, #0", "str x1, [sp, #-16]!", f"bl {helper}",
+                         "ldr x1, [sp], #16", "mov sp, x27", "ldp x29, x30, [sp], #16"])
+            self.execute(".Lmanaged_pair_scans:\n" + "\n".join(code), status=70)
+
     def test_append_capacity_and_growth(self):
         for start, count, capacity, initial in ((2, 1, 1, ()), (4, 17, 0, ()),
                                                  (0, 40, 4, (5, 6, 9)), (7, 9, 12, (3,)),

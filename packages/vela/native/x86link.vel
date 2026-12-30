@@ -249,6 +249,17 @@ fn managedCalls(src: u8[], symbols: dict, mut scans: u64[]) {
             continue
         }
         if (target == slot || target == byteSlot) && target != 0 {
+            // The common checked read saves X1 around the slot call.
+            // Keep each suffix as an ordinary alternate entry.
+            if i > 80 && i+3 < scans.len && scans[i-1] == 0 && scans[i+1] == 0 &&
+               instruction(src, i-1) == 0xf81f0fe1 && instruction(src, i+1) == 0xf84107e1 {
+                span = 3
+                read = 0xf9400000
+                if target == byteSlot { read = 0x39400000 }
+                if i+4 < scans.len && scans[i+2] == 0 && instruction(src, i+2) == read { span = 4 }
+                scans[i-1] = (26 << 32) | span
+                continue
+            }
             tag = 25 << 32
             if target == byteSlot { tag = tag | 1 }
             if !overwritten(src, i+1, scans.len-1) { tag = tag | 2 }
@@ -282,22 +293,50 @@ fn resume(next: u64, mut out: u8[], at: u64) -> u64 {
     return resumeAt(next, next, mut out, at)
 }
 
-// Read the current count and backing pointer on every access. On a
-// miss the ordinary call still receives the original X0 and X1.
-fn slotAddress(tag: u64, next: u64, mut out: u8[], at: u64) -> u64 {
-    outside = x86.op(mut out, at, 0x488b034839c673) // rax = count / cmp rsi,rax / jae slow
-    p = outside+1
-    if (tag & 2) != 0 {
+// The host comparison is still live. Read the backing pointer only
+// after the bounds check and reproduce the helper's X9 and live NZCV.
+fn slotResult(byte: bool, read: bool, flags: bool, mut out: u8[], at: u64) -> u64 {
+    p = at
+    if flags {
         p = x86.op(mut out, p, 0xf5) // ARM carry is no borrow
         p = x86.save(mut out, p)
     }
     p = x86.store(mut out, p, 0, 9)
     p = x86.op(mut out, p, 0x488b5b10) // rbx = current data
-    if (tag & 1) != 0 { p = x86.op(mut out, p, 0x488d1c33) }
-    else { p = x86.op(mut out, p, 0x488d1cf3) }
+    if byte {
+        if read { return x86.op(mut out, p, 0x0fb61c33) }
+        return x86.op(mut out, p, 0x488d1c33)
+    }
+    if read { return x86.op(mut out, p, 0x488b1cf3) }
+    return x86.op(mut out, p, 0x488d1cf3)
+}
+
+fn slotAddress(tag: u64, next: u64, mut out: u8[], at: u64) -> u64 {
+    outside = x86.op(mut out, at, 0x488b034839c673) // rax = count / cmp rsi,rax / jae slow
+    p = slotResult((tag & 1) != 0, false, (tag & 2) != 0, mut out, outside+1)
     p = resume(next, mut out, p)
     out[outside] = p-outside-1
     return p
+}
+
+// Preserve the actual store before reading the length in case the
+// saved index aliases the header or data. No helper store can change
+// that index. The checked success path leaves both SP and X1 intact.
+fn savedSlot(src: u8[], i: u64, n: u64, offsets: u64[], symbols: dict, mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x498976f0) // mov [r14-16],rsi
+    hit = x86.op(mut out, p, 0x488b034839c672) // cmp rsi,[rbx] / jb fast
+    // Restore the pushed SP and replay the ordinary BL on a miss.
+    p = x86.op(mut out, hit+1, 0x4d8d76f0e9)
+    p = x86control.rel(mut out, p, offsets[i+1])
+    out[hit] = p-hit-1
+    call = instruction(src, i+1)
+    byte = 4*(i+1+x86control.signedBits(call, 26)) == symbols["vc_byte_slot"]
+    flags = !overwritten(src, i+n, offsets.len-1)
+    p = slotResult(byte, n == 4, flags, mut out, p)
+    // A later RET must still land on the original LDR X1,[SP],#16.
+    p = x86.op(mut out, p, 0x488d05)
+    p = x86control.rel(mut out, p, offsets[i+2])
+    return x86.store(mut out, p, 0, 30)
 }
 
 // Untagged vc_byte_at returns an address. Only fold an exact LDRB W0,[X0]
@@ -685,6 +724,7 @@ fn stackedBinary(src: u8[], i: u64, n: u64, offsets: u64[], mut out: u8[], at: u
 }
 
 fn specialize(src: u8[], i: u64, tag: u64, offsets: u64[], symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
+    if tag >> 32 == 26 { return savedSlot(src, i, tag & 0xffffffff, offsets, symbols, mut out, at) }
     if tag >> 32 == 25 { return slotAddress(tag, offsets[i+1], mut out, at) }
     if tag >> 32 == 24 {
         p = x86integer.address(0x8b010c0c, mut out, at) // ADD X12,X0,X1,LSL #3
@@ -797,6 +837,7 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
             }
         }
         kind = scans[i] >> 32
+        if kind == 26 { span = scans[i] & 0xffffffff }
         if (kind == 6 || kind == 20 || kind == 21) && x86float.forward(src, i+span, scans) {
             span = span+1
             scans[i] = (kind << 32) | span
@@ -852,7 +893,7 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
         at = offsets[i]
         if scans[i] != 0 { at = specialize(src, i, scans[i], offsets, symbols, areas[2], mut out, at) }
         kind = scans[i] >> 32
-        if kind == 6 || kind == 7 || kind == 13 || kind == 17 || kind == 19 || kind == 20 || kind == 21 || kind == 22 || kind == 23 || kind == 24 {
+        if kind == 6 || kind == 7 || kind == 13 || kind == 17 || kind == 19 || kind == 20 || kind == 21 || kind == 22 || kind == 23 || kind == 24 || kind == 26 {
             if at != offsets[i + (scans[i] & 0xffffffff)] { fail("unstable native group size") }
         } else if at >= pos {
             prefix = boundsPrefix(src, i, offsets.len-1)
