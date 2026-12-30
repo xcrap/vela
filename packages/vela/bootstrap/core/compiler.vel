@@ -444,7 +444,7 @@ fn addLocal(mut p: u64[], start: u64, t: u64) -> u64 {
     p[at + 1] = t
     p[at + 2] = p[3] * 8
     p[512 + p[3]] = p[7]
-    // A nonzero entry marks local storage (fixed bytes or a private record).
+    // Local storage for fixed bytes, a private record or temporary text.
     p[1100 + p[3]] = 0
     p[3] = p[3] + 1
     return at
@@ -1187,7 +1187,14 @@ fn builtin(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
         return 4
     }
     if callee == "text" || callee == "print" {
-        if t == 1 { print("bl vc_number") }
+        if t == 1 {
+            // Defer formatting only for a complete fresh assignment. A
+            // postfix or binary operator still needs a real string here.
+            if callee == "text" && p[502] == position && prec(word(s, p)) == 0 &&
+               word(s, p) != "." && word(s, p) != "?" {
+                p[502] = ~0
+            } else { print("bl vc_number") }
+        }
         else if t == 7 && p[8189] != 0 { print("bl user_9600_scan_coreSigned") }
         else if t == 10 && p[8189] != 0 { print("bl user_9600_scan_coreFloat") }
         else if t == 3 && callee == "print" {
@@ -1775,7 +1782,7 @@ fn postfix(s: string, mut p: u64[], original: u64) -> u64 {
                 if !resultType(p[5]) { reject(p, "cannot propagate an error here") }
                 print("mov sp, x29")
                 failureValue(p, p[5] - 16777216)
-                release(p, p[6])
+                release(p, p[6], true)
                 finish()
             }
             print(done + ":")
@@ -2003,7 +2010,9 @@ fn typedExpr(s: string, mut p: u64[], least: u64, expected: u64) -> u64 {
 
 // Socket and reactor owners have deterministic scope cleanup even when a nested
 // argument propagates an error or control leaves the innermost loop.
-fn release(p: u64[], base: u64) {
+// The error path of ? has already discarded all temporaries and
+// partially evaluated expressions by restoring sp from x29.
+fn release(p: u64[], base: u64, unwound: bool) {
     i = p[3]
     while i > base && i > p[6] {
         i = i - 1
@@ -2014,6 +2023,8 @@ fn release(p: u64[], base: u64) {
             if p[at + 1] == 23 { print("bl vc_reactor_drop") }
             else { print("bl vc_socket_drop") }
             restore(0)
+        } else if !unwound && p[at + 1] == 2 && p[1100 + i] != 0 {
+            print("add sp, sp, #32")
         }
     }
 }
@@ -2079,9 +2090,10 @@ fn copyField(p: u64[], binding: u64, parent: u64, t: u64, at: u64) {
 }
 
 // Inspect the whole remaining scope, including later loop iterations.
-// A bare occurrence could rebind the local or publish the entire record.
-// Selecting a field can only publish a child, which we still copy on write.
-fn fieldsOnly(s: string, mut p: u64[], key: string) -> bool {
+// A bare occurrence could rebind or publish the local. Record fields
+// can only publish children, which we still copy on write. For text,
+// only a length or a checked byte read may leave the scope.
+fn privateUses(s: string, mut p: u64[], key: string, digits: bool) -> bool {
     start = p[0]
     end = p[1]
     depth = 1
@@ -2094,7 +2106,10 @@ fn fieldsOnly(s: string, mut p: u64[], key: string) -> bool {
         if c == '{' { depth = depth + 1 }
         occurrence = p[1] - p[0] == key.len && same(s, p[0], key)
         advance(s, mut p)
-        if occurrence && !take(s, mut p, ".") { break }
+        if occurrence {
+            if digits && take(s, mut p, "[") { continue }
+            if !take(s, mut p, ".") || (digits && !take(s, mut p, "len")) { break }
+        }
     }
     p[0] = start
     p[1] = end
@@ -2225,6 +2240,9 @@ fn action(s: string, mut p: u64[]) {
     // owned return. Bare names and parenthesized aliases never move it.
     ref = local(s, p, first)
     fresh = first == "[" || (first.len != 0 && letter(first[0]) && (ref == 0 || callable(p[ref + 1])))
+    // A closure has an independent copy of this state. Only the
+    // initial text call can match this position, never a nested call.
+    if binding == 0 && first == "text" { p[502] = right }
     t = 0
     if binding != 0 && resultType(p[binding + 1]) {
         t = p[binding + 1]
@@ -2233,7 +2251,17 @@ fn action(s: string, mut p: u64[]) {
     if t == 0 || t == 15 || callable(t) || (ownerType(t) && !fresh) { reject(p, "expected owned value") }
     if binding == 0 {
         binding = addLocal(mut p, start, t)
-        if recordType(t) && p[501] == p[0] && fieldsOnly(s, mut p, key) {
+        if p[502] == ~0 {
+            if privateUses(s, mut p, key, true) {
+                // Length word, up to 20 decimal digits and a trailing NUL.
+                print("sub sp, sp, #32")
+                print("add x1, sp, #8")
+                print("bl vc_local_number")
+                p[1100 + p[binding + 2] / 8] = 1
+            } else { print("bl vc_number") }
+        }
+        p[502] = 0
+        if recordType(t) && p[501] == p[0] && privateUses(s, mut p, key, false) {
             p[1100 + p[binding + 2] / 8] = 1
         }
     } else {
@@ -2516,12 +2544,12 @@ fn block(s: string, mut p: u64[]) -> bool {
         else if startsMatch(s, mut p) { returned = matchBlock(s, mut p) }
         else if take(s, mut p, "break") {
             if p[12] == 0 { reject(p, "break outside loop") }
-            release(p, p[8184])
+            release(p, p[8184], false)
             print("b .Lcore" + text(p[12]))
         }
         else if take(s, mut p, "continue") {
             if p[13] == 0 { reject(p, "continue outside loop") }
-            release(p, p[8184])
+            release(p, p[8184], false)
             print("b .Lcore" + text(p[13]))
         }
         else if take(s, mut p, "return") {
@@ -2543,12 +2571,12 @@ fn block(s: string, mut p: u64[]) -> bool {
                 }
                 checkedValue(s, mut p, p[5])
             }
-            release(p, p[6])
+            release(p, p[6], false)
             finish()
             returned = true
         } else { action(s, mut p) }
     }
-    if !returned { release(p, base) }
+    if !returned { release(p, base, false) }
     p[3] = base
     p[7] = p[7] - 1
     return returned

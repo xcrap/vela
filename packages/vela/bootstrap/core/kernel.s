@@ -173,11 +173,20 @@ vc_equal:
     .ascii "8081828384858687888990919293949596979899"
 
 .text
+// x1 points eight bytes into a 32-byte slot owned by the caller.
+// The resulting string has the same layout as an arena allocation.
+vc_local_number:
+    stp x12, x30, [sp, #-16]!
+    mov x12, x1
+    b .Kwidth
+
 vc_number:
+    stp x12, x30, [sp, #-16]!
+    mov x12, #0
+.Kwidth:
     // For bit counts 0..64, floor(bits * 1233 / 4096) equals
     // floor(bits * log10(2)). One comparison gives the exact width.
     // Threshold zero at index zero gives even zero a single digit.
-    stp x12, x30, [sp, #-16]!
     mov x1, x0
     clz x9, x0
     mov x2, #64
@@ -191,9 +200,16 @@ vc_number:
     cmp x0, x2
     cset x2, hs
     add x2, x9, x2
+    cbnz x12, .Klocal_digits
     mov x0, x2
     bl .Kallocate
     // Both allocators preserve x1 (value) and x2 (digit count).
+    b .Kwrite_digits
+.Klocal_digits:
+    mov x0, x12
+    stur x2, [x0, #-8]
+    strb wzr, [x0, x2]
+.Kwrite_digits:
     // Write directly into the final string, two digits per division.
     add x2, x0, x2
     adrp x12, .Kpairs

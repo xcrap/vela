@@ -60,6 +60,37 @@ class RuntimeFast(unittest.TestCase):
 """)
         self.assertEqual(output, b"".join(f"{n}\n".encode() for n in numbers))
 
+        # Exercise the portable formatter and the managed native entry.
+        # Dirty all 32 bytes before each call, including the length and NUL.
+        for marker in ("", ".Lmanaged_scans:"):
+            output = self.probe(f"""
+    .section .rodata
+    .p2align 3
+.numbers:
+    {table}
+    .text
+{marker}
+    adrp x19, .numbers
+    add x19, x19, :lo12:.numbers
+    mov x20, #{len(numbers)}
+    sub sp, sp, #32
+.next_number:
+    mov x9, #-1
+    stp x9, x9, [sp]
+    stp x9, x9, [sp, #16]
+    ldr x0, [x19], #8
+    add x1, sp, #8
+    bl vc_local_number
+    ldur x9, [x0, #-8]
+    ldrb w9, [x0, x9]
+    cbnz w9, vc_trap
+    bl vc_print
+    subs x20, x20, #1
+    b.ne .next_number
+    add sp, sp, #32
+""")
+            self.assertEqual(output, b"".join(f"{n}\n".encode() for n in numbers))
+
     def test_scratch_roots_and_reused_tail(self):
         # The four allocator scratch registers are the only roots.
         # Cycle between bytes and words and dirty the entire last chunk.

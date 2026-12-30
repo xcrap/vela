@@ -6,6 +6,11 @@ import x86
 import x86control
 
 fn index(symbols: dict, mut scans: u64[]) {
+    // 256 is below the first legal allocator address (320).
+    local = symbols["vc_local_number"]
+    if local >= 320 && local / 4 < scans.len - 1 && (local & 3) == 0 {
+        scans[local / 4] = 256
+    }
     alloc = symbols["vc_array"]
     if alloc < 320 || alloc / 4 >= scans.len - 1 || (alloc & 3) != 0 { return }
     for i in 0..2 {
@@ -42,6 +47,7 @@ fn pair(alloc: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
 // RBX = text/byte base, RSI = start, RDI = exclusive stop for scan.unsigned.
 // R10 advances only after a digit. R11 is the validated exclusive limit.
 fn emit(kind: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
+    if kind == 256 { return localNumber(mut out, at) }
     unsigned = (kind & 1) != 0
     bail = vector()
     pos = x86.op(mut out, at, 0x4989f2)        // mov r10,rsi
@@ -103,4 +109,50 @@ fn emit(kind: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
     pos = pair(kind & ~3, offsets, mut out, pos)
     for i in 0..bail.len { x86control.rel(mut out, bail[i], pos) }
     return pos
+}
+
+// RBX = magnitude, RSI = payload of a caller-owned 32-byte slot.
+// Use the same width estimate and threshold correction as vc_number.
+// Set the low bit for BSR so zero has the same width as one.
+fn localNumber(mut out: u8[], at: u64) -> u64 {
+    table = x86.op(mut out, at, 0x488d0d)          // lea rcx,[rip+powers]
+    p = x86.op(mut out, table + 4, 0x4889d84883c801) // rax = rbx | 1
+    p = x86.op(mut out, p, 0x480fbdc0ffc0)       // bsr rax,rax / inc eax
+    p = x86.op(mut out, p, 0x69c0d1040000)       // imul eax,1233
+    p = x86.op(mut out, p, 0xc1e80c)             // shr eax,12
+    p = x86.op(mut out, p, 0x483b1cc183d8ff)     // cmp rbx,[rcx+rax*8] / sbb eax,-1
+    p = x86.op(mut out, p, 0x660f6ec0)           // movd xmm0,eax
+    p = x86.op(mut out, p, 0x488d3c06c60700)     // rdi = end / trailing NUL
+    p = x86.op(mut out, p, 0x4881c1a0000000)     // rcx = pairs
+    p = x86.op(mut out, p, 0x49ba)
+    // Divide by 10000 via (n >> 4) / 625. Rounding the reciprocal
+    // up adds less than 2^60 / 2^72, below the 1/625 quotient step.
+    loop = x86.put(mut out, p, 8, 0x68db8bac710cb296) // ceil(2^72 / 625)
+    p = x86.op(mut out, loop, 0x4889d848c1e804)  // rax = rbx >> 4
+    p = x86.op(mut out, p, 0x49f7e248c1ea08)     // mul r10 / shr rdx,8
+    p = x86.op(mut out, p, 0x69c21027000029c3)   // ebx -= edx * 10000
+    p = x86.op(mut out, p, 0x4469db7b140000)     // r11d = ebx * 5243
+    p = x86.op(mut out, p, 0x41c1eb13)           // >> 19 is /100 for 0..9999
+    p = x86.op(mut out, p, 0x416bc36429c3)       // ebx -= r11d * 100
+    p = x86.op(mut out, p, 0x420fb70459)         // ax = pairs[r11]
+    p = x86.op(mut out, p, 0x668947fc)           // [rdi-4] = ax
+    p = x86.op(mut out, p, 0x0fb70459668947fe)   // [rdi-2] = pairs[rbx]
+    p = x86.op(mut out, p, 0x4883ef044889d3)     // rdi -= 4 / rbx = rdx
+    p = x86.op(mut out, p, 0x4885d275)
+    out[p] = (loop - p - 1) & 255
+    // The highest group can write up to three leading zeroes inside
+    // the length word. Install the entire length after the last group.
+    p = x86.op(mut out, p + 1, 0x660fd646f84889f3) // [rsi-8] = xmm0 / rbx = rsi
+    p = x86.op(mut out, p, 0x41ffa7f0000000)     // jmp [r15+240]
+    x86control.rel(mut out, table, p)
+    p = x86.put(mut out, p, 8, 0)
+    power = 10
+    for i in 1..20 {
+        p = x86.put(mut out, p, 8, power)
+        power = power * 10
+    }
+    for i in 0..100 {
+        p = x86.put(mut out, p, 2, 0x3030 + i / 10 + ((i % 10) << 8))
+    }
+    return p
 }
