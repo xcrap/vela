@@ -191,7 +191,7 @@ class VectorLoops(unittest.TestCase):
             read = "ldrb w0, [x0]" if byte else "ldr x0, [x0]"
             # Every suffix is independently reachable. A return through
             # X30 must re-enter the stack restore, not skip over the load.
-            signature = bytes.fromhex("49 89 76 f0 48 8b 03 48 39 c6 72")
+            signature = bytes.fromhex("49 89 76 f0 48 8b 03 48 39 c6 0f 83")
             for target in ("", "call", "pop", "read"):
                 with self.subTest(byte=byte, target=target):
                     code = vector(3, (31, 72, 94), byte=byte)
@@ -218,6 +218,22 @@ class VectorLoops(unittest.TestCase):
                     if not target:
                         changed = body.replace("str x1, [sp,", "str x2, [sp,", 1)
                         self.check_loop(changed, signature, eligible=False)
+
+    def test_slot_link_elision(self):
+        read = bytes.fromhex("48 8b 5b 10 48 8b 1c f3")
+        save = bytes.fromhex("48 8d 05")
+        for extra in ([], ["mov x8, x30"], ["b .next", ".next:"],
+                      ["str x30, [sp, #-16]!", "ldr x8, [sp], #16"]):
+            with self.subTest(extra=extra):
+                code = vector(3, (31, 72, 94))
+                code.extend(["mov x0, x21", "mov x1, #1", "str x1, [sp, #-16]!",
+                             "bl vc_vector_slot", "ldr x1, [sp], #16", "ldr x0, [x0]",
+                             "mov x2, x0", *extra, "bl .target", "b .done", ".target:",
+                             *expect(2, 72), "ret", ".done:"])
+                body = check_vector(code, 3, (31, 72, 94))
+                image = self.execute(".Lmanaged_pair_scans:\n" + body)
+                self.assertIn(read, image)
+                self.assertEqual(read + save in image, bool(extra))
 
     def test_slot_spill_can_alias_header(self):
         # The saved index overwrites the length before the call. A stale
