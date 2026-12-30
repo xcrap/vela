@@ -33,7 +33,7 @@ class Stages(unittest.TestCase):
                 f = root / name
                 f.write_text("#!/bin/sh\n" + contents + "\n")
                 f.chmod(0o700)
-            script("vela", 'test "$VELA_DRIVER:$VELA_STAGE:$1" = reference:0:bootstrap || exit 18\nexit 17')
+            script("vela", 'test "$VELA_DRIVER:$VELA_STAGE:$1" = legacy:0:bootstrap || exit 18\nexit 17')
             script("seed", "exit 0")
             for name in ("vela-bootstrap", "vela-stage2"):
                 script(name, "exit 0")

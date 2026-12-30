@@ -17,7 +17,7 @@ case "${VELA_STAGE:-0}" in
                             echo "The requested bootstrap stage is stale. --no-foreign will not rebuild it." >&2
                             exit 1 ;;
                     esac
-                    VELA_DRIVER=reference VELA_STAGE=0 "$root/vela" bootstrap >&2
+                    VELA_DRIVER=legacy VELA_STAGE=0 "$root/vela" bootstrap >&2
                     break
                 fi
             done

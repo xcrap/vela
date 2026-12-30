@@ -1593,6 +1593,7 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string, position: u64) -> u
     while n < p[base + 1] {
         if n != 0 { need(s, mut p, ",") }
         param = p[base + 3 + n]
+        if n >= 32 { param = p[p[283152 + (base - 20000) / 36] + n - 32] }
         if p[8179] != 0 && !exclusive(param) && take(s, mut p, "mut") {
             rejectAt(p, p[0], "borrow_mode", "remove mut for this argument")
         }
@@ -1604,7 +1605,7 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string, position: u64) -> u
                      (callee == "net_spawn" || callee == "net_dispatch")
             passCallback(s, mut p, param, worker)
         } else {
-            p[12000 + 32 * p[8] + n] = 0
+            if n < 32 { p[12000 + 32 * p[8] + n] = 0 }
             checkedValue(s, mut p, param)
         }
         if native { nativeArgument(mut p, param) }
@@ -2748,13 +2749,13 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
         slot = lookup(s, p, p[14], key, false)
         p[slot] = base
     }
-    if key == "main" && p[14] != 9600 { reject(p, "main in imported module") }
+    if key == "main" && p[14] != 9600 && p[8174] == 0 { reject(p, "main in imported module") }
     need(s, mut p, "(")
     p[3] = 0
     p[9] = 0
     n = 0
     while !take(s, mut p, ")") {
-        if n == 32 { reject(p, "too many arguments") }
+        if n == 160 { reject(p, "too many arguments") }
         if n != 0 { need(s, mut p, ",") }
         writable = take(s, mut p, "mut")
         pos = p[0]
@@ -2771,7 +2772,20 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
         }
         addLocal(mut p, pos, t)
         if writable { p[9] = p[9] | (1 << n) }
-        p[base + 3 + n] = paramKind(p, t, writable)
+        // Preserve the signature layout shared with callbacks and native
+        // adapters. Only scalar values may follow the 32 loan slots.
+        param = paramKind(p, t, writable)
+        if n < 32 {
+            p[base + 3 + n] = param
+        } else {
+            if external || !plain(param) { reject(p, "expected a scalar argument after argument 32") }
+            if !emit {
+                if p[8173] >= 65536 { reject(p, "wide signature storage limit") }
+                if n == 32 { p[283152 + (base - 20000) / 36] = 287248 + p[8173] }
+                p[287248 + p[8173]] = param
+                p[8173] = p[8173] + 1
+            }
+        }
         n = n + 1
     }
     result = 0
@@ -2822,7 +2836,7 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
     p[8185] = 0
     if same(key, 0, "net_") { p[8185] = 1 }
     p[8187] = 0
-    if key == "main" {
+    if key == "main" && p[14] == 9600 {
         p[8187] = 1
         // A raw bootstrap unit may define scan_* itself. Only a hosted
         // entry has the module loader’s reserved runtime names.
@@ -2984,8 +2998,14 @@ fn parseSource(path: string, input: string) {
 }
 
 // Use an explicit, closed list with no implicit filesystem search.
-fn main() {
-    p = array(283152)
+fn main() { compile() }
+
+// Older Linux seeds only recognize readFile followed by a question mark.
+fn sourceText(path: string) -> Result { return success(readFile(path)?) }
+
+fn compile() {
+    // One offset per function followed by the extra scalar argument types.
+    p = array(352784)
     s = ""
     first = 1
     if arg(1) == "--darwin" {
@@ -2993,6 +3013,12 @@ fn main() {
         first = 2
     }
     mode = arg(first)
+    // A tool can reuse another executable as a module. Only the root
+    // main owns vc_main. User projects still reject imported main.
+    if mode == "--tool" {
+        first = first + 1
+        p[8174] = 1
+    }
     onlySyntax = mode == "--syntax"
     if onlySyntax { first = first + 1 }
     if mode == "--check" || mode == "--check-json" { p[8176] = 1 }
@@ -3010,10 +3036,12 @@ fn main() {
     if p[8189] != 0 { limit = 2097152 }
     path = arg(first)
     while path != "" {
-        if p[15] >= 48 { fail("too many modules") }
+        if p[15] >= 56 { fail("too many modules") }
         base = 9600 + 8 * p[15]
         key = "main"
-        data = readFile(path)?
+        loaded = sourceText(path)
+        if !loaded.ok { fail(loaded.error) }
+        data = loaded.value
         if data.len > limit - p[10048] { fail("project size limit exceeded") }
         p[10048] = p[10048] + data.len
         parseSource(path, data)

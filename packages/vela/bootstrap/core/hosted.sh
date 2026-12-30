@@ -16,6 +16,21 @@ cmd=$1
 input=$2
 shift 2
 foreign=
+proposal=
+if [ "$cmd" = propose ]; then
+    [ "$#" = 1 ] && [ -n "$1" ] || exit 1
+    proposal=$1
+    cmd=check
+    set -- --json
+fi
+wasm=no
+reference=
+if [ "${VELA_DRIVER-}" = reference ]; then
+    case "${VELA_STAGE:-0}" in
+        0|1|2) reference=vela-reference${VELA_STAGE:-0} ;;
+        *) echo "Invalid Vela stage" >&2; exit 1 ;;
+    esac
+fi
 manifest=
 case "${1-}" in --self-hosted) shift ;; esac
 case "$cmd:${1-}" in
@@ -41,7 +56,14 @@ if [ -n "$foreign" ] && [ "$target" != x86_64-linux-gnu ]; then
     echo "Standalone native links require Linux x86-64" >&2
     exit 1
 fi
-if [ "${1-}" = --target ] && [ "$#" -ge 2 ]; then
+if [ "$cmd:${1-}:${2-}" = build:--target:wasm32-unknown-unknown ]; then
+    shift 2
+    wasm=yes
+    if [ -n "$foreign" ] || [ "$#" != 2 ] || [ "$1" != -o ] || [ -z "$2" ]; then
+        echo "WebAssembly needs an explicit -o FILE.wasm and excludes --native and --sysroot" >&2
+        exit 1
+    fi
+elif [ "${1-}" = --target ] && [ "$#" -ge 2 ]; then
     if [ "$target" = arm64-apple-darwin ] || [ "$2" = arm64-apple-darwin ]; then
         echo "Apple Silicon standalone builds use the host target" >&2
         exit 1
@@ -71,7 +93,7 @@ check_output() {
         exit 1
     fi
     if [ -e "$output" ]; then
-        for protected in "$input" "$root/vela" "$build/vela" "$build/vela-bootstrap" "$build/vela-stage2" \
+        for protected in "$bin"/vela-reference[012] "$bin/vela-wasm" "$bin/vela-recover" "$input" "$root/vela" "$build/vela" "$build/vela-bootstrap" "$build/vela-stage2" \
                 "$build/darwin-arm64/vela-core" "$build/darwin-arm64/vela-bundle" \
                 "$here/../seed/darwin-arm64/vela-core.s.gz" "$build/vela-linux" "$build/vela-link" \
                 "$build/vela-core" "$build/vela-core-link" "$build/vela-bundle" "$build/vela-manifest" \
@@ -132,7 +154,7 @@ case "$cmd" in
         offset=
         usage() {
             if [ "$cmd" = brief ]; then
-                echo "usage: ./vela brief FILE [--self-hosted] [--module NAME | --symbol NAME] [--entry FILE]" >&2
+                echo "usage: ./vela brief FILE [--self-hosted] [--module NAME | --symbol NAME] [--entry FILE] [--json]" >&2
                 exit 1
             fi
             echo "usage: ./vela map FILE [--self-hosted] [--module NAME [--offset N] | --symbol NAME] [[--limit BYTES] --json]" >&2
@@ -144,7 +166,7 @@ case "$cmd" in
                     [ "$cmd" = brief ] && [ -z "$program" ] && [ -n "${2-}" ] || usage
                     program=$2
                     shift ;;
-                --json) [ "$cmd" = map ] && [ "$json" = no ] || usage; json=yes ;;
+                --json) [ "$json" = no ] || usage; json=yes ;;
                 --symbol)
                     [ -z "$symbol" ] && [ -n "${2-}" ] || usage
                     symbol=$2
@@ -169,7 +191,7 @@ case "$cmd" in
         done
         [ -z "$symbol" ] || [ -z "$module" ] || usage
         [ -z "$offset" ] || [ -n "$module" ] || usage
-        [ "$json" = yes ] || [ -z "$limit$offset" ] || usage ;;
+        [ "$cmd:$json" = map:yes ] || [ -z "$limit$offset" ] || usage ;;
     test-source) [ "$#" = 0 ] || exit 1 ;;
     run)
         if [ "${1-}" = -- ]; then shift
@@ -178,21 +200,32 @@ case "$cmd" in
     *) exit 1 ;;
 esac
 darwin=$root/tools/darwin/bootstrap.py
-case "$target" in
-    x86_64-linux-gnu) sh "$here/build.sh" --x86-64 refresh ;;
-    arm64-apple-darwin) mkdir -p "$bin" ;;
-    *) sh "$here/build.sh" refresh ;;
-esac
+prepare_linux() {
+    if [ "$target" = x86_64-linux-gnu ]; then
+        sh "$here/build.sh" --x86-64 "$1"
+    else
+        sh "$here/build.sh" "$1"
+    fi
+}
+if [ "$target" = arm64-apple-darwin ]; then
+    mkdir -p "$bin"
+else
+    prepare_linux refresh
+    if [ -n "$reference" ]; then prepare_linux refresh-reference; fi
+    if [ "$wasm" = yes ]; then prepare_linux refresh-wasm; fi
+fi
 stage=$(mktemp -d "$bin/hosted.XXXXXXXX")
 publish=
 trap 'rm -rf "$stage"; if [ -n "$publish" ]; then rm -rf -- "$publish"; fi' EXIT
 # Pin one complete generation for the lifetime of this command.
 if [ "$target" = arm64-apple-darwin ]; then
-    python3 -B "$darwin" pin "$stage"
+    python3 -B "$darwin" pin "$stage" "$reference" "$wasm"
 else
     (
         flock -s 9
-        for tool in vela-core vela-core-link vela-bundle vela-manifest vela-optimize; do ln "$bin/$tool" "$stage/$tool"; done
+        ln "$bin/${reference:-vela-core}" "$stage/vela-core"
+        if [ "$wasm" = yes ]; then ln "$bin/vela-wasm" "$stage/vela-wasm"; fi
+        for tool in vela-core-link vela-bundle vela-manifest vela-optimize; do ln "$bin/$tool" "$stage/$tool"; done
     ) 9<"$bin/vela-core.lock"
 fi
 run_tool() {
@@ -218,9 +251,31 @@ publish_file() {
         mv -T -- "$publish/program" "$output"
     fi
 }
+# Ask the Vela driver for the compiler mode. Paths and application
+# arguments remain separate. Only trusted, normalized options reach it.
+reference_plan() {
+    case "$target" in
+        arm64-apple-darwin) host=D ;;
+        x86_64-linux-gnu) host=X ;;
+        *) host=L ;;
+    esac
+    run_tool "$stage/vela-core" --plan "$host" "$@"
+}
 mode=${foreign:---hosted}
 if [ "$cmd" = native-object ] && [ "$#" -gt 0 ]; then mode=--inspect; fi
 case "$cmd" in check|map|brief) mode=--check ;; asm) mode=--inspect ;; esac
+if [ -n "$reference" ]; then
+    if [ "$wasm" = yes ]; then
+        [ "$(reference_plan build "$input" --target wasm32-unknown-unknown -o "$output")" = --wasm ] || exit 1
+    elif [ "$foreign" = --native ] && [ "$cmd" != native-object ]; then
+        mode=$(reference_plan "$cmd" "$input" --native "$manifest")
+        [ "$mode" = --native ] || exit 1
+    elif [ -z "$foreign" ]; then
+        case "$cmd" in
+            build|run|asm|check) mode=$(reference_plan "$cmd" "$input") ;;
+        esac
+    fi
+fi
 # Resolve the directory chosen by the caller once. Leave the entry leaf
 # and every import below this root to the loader's no-follow checks.
 source_path() {
@@ -238,25 +293,56 @@ if [ "$cmd" = brief ] && [ -n "$program" ]; then
 else
     case "$input" in */*) source_path "$input"; entry=$source_file ;; esac
 fi
+if [ "$wasm" = yes ]; then
+    source_path "$input"
+    run_tool "$stage/vela-wasm" "$source_file" -o "$stage/library.wasm"
+    chmod 600 "$stage/library.wasm"
+    publish_file "$stage/library.wasm"
+    exit 0
+fi
 case "$cmd" in
     check|test-source) . "$here/cache.sh" ;;
 esac
-if [ "$json" = yes ]; then
+# Recovery can only annotate a failed check. Missing or unsupported
+# inputs always retain the primary diagnostic, never a successful check.
+report_failure() {
+    format=
+    if [ "$json" = no ]; then format=--text; fi
+    if [ -n "$reference" ] && [ "$cmd" = check ] && [ -f "$entry" ] && [ ! -L "$entry" ]; then
+        if [ "$target" = arm64-apple-darwin ]; then
+            python3 -B "$darwin" recover "$stage"
+        else
+            prepare_linux refresh-recover
+            ln "$bin/vela-recover" "$stage/vela-recover"
+        fi
+        if run_tool "$stage/vela-recover" "$entry" "$stage/primary" "$proposal" "$format" >"$stage/details" &&
+            [ -s "$stage/details" ]; then
+            if [ "$json" = yes ]; then cat "$stage/details"; else cat "$stage/details" >&2; fi
+            return
+        fi
+    fi
+    if [ "$json" = yes ]; then cat "$stage/primary"; else cat "$stage/error" >&2; fi
+}
+if [ "$json" = yes ] || { [ -n "$reference" ] && [ "$cmd" = check ]; }; then
     # Keep compiler output private until a complete check succeeds. On
     # failure replay the loader to translate the token into source space.
     if ! run_tool "$stage/vela-bundle" --inspect-json "$root" "$entry" >"$stage/program.vel" 2>"$stage/error"; then
-        run_tool "$stage/vela-bundle" --problem "$entry" "$stage/error"
+        run_tool "$stage/vela-bundle" --problem "$entry" "$stage/error" >"$stage/primary"
+        report_failure
         exit 1
     fi
     if [ "$cmd" = check ]; then cache_lookup; fi
     if ! run_tool "$stage/vela-core" --check-json "$stage/program.vel" >"$stage/program.s" 2>"$stage/error"; then
-        run_tool "$stage/vela-bundle" --diagnose "$stage/error" "$root" "$entry" ||
-            run_tool "$stage/vela-bundle" --problem "$entry" "$stage/error"
+        run_tool "$stage/vela-bundle" --diagnose "$stage/error" "$root" "$entry" >"$stage/primary" ||
+            run_tool "$stage/vela-bundle" --problem "$entry" "$stage/error" >"$stage/primary"
+        report_failure
         exit 1
     fi
     if [ "$cmd" = check ]; then
         cache_store
-        tail -n 1 "$stage/program.s"
+        if [ "$json" = yes ]; then tail -n 1 "$stage/program.s"; else printf 'OK  %s\n' "$input"; fi
+    elif [ "$cmd" = brief ]; then
+        run_tool "$stage/vela-bundle" --brief-json "$root" "$entry" "$symbol" "$module" "$home_file" "$(pwd -P)"
     elif [ -n "$symbol" ]; then
         run_tool "$stage/vela-bundle" --symbol "$symbol" "$root" "$entry" "$limit"
     else

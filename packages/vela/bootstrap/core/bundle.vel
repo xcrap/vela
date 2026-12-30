@@ -857,7 +857,7 @@ fn main() {
         return
     }
     mapping = mode == "--map" || mode == "--symbol" || mode == "--text" ||
-        mode == "--text-symbol" || mode == "--brief"
+        mode == "--text-symbol" || mode == "--brief" || mode == "--brief-json"
     checking = mode == "--inspect-json" || mode == "--diagnose" || mode == "--check"
     inspect = mode == "--inspect" || checking || mapping
     hosted = mode == "--hosted" || mode == "--native" || mode == "--sqlite" || inspect

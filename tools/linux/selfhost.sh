@@ -45,6 +45,15 @@ project_imports() (
 
 standalone_bootstrap() {
     [ "$#" = 1 ] || { echo "usage: ./vela $1" >&2; exit 1; }
+    if [ "${VELA_DRIVER-}" = reference ] && [ "$1" != bootstrap-core ]; then
+        if [ "$system" = Darwin ]; then
+            exec python3 -B "$root/tools/darwin/bootstrap.py" reference
+        fi
+        set --
+        if [ "$(uname -m)" = x86_64 ] && [ "${VELA_REFERENCE_ARM64:-0}" != 1 ]; then set -- --x86-64; fi
+        sh "$core_dir/build.sh" "$@" rebuild
+        exec sh "$core_dir/build.sh" "$@" reference
+    fi
     if [ "$system" = Darwin ]; then
         exec python3 -B "$root/tools/darwin/bootstrap.py" rebuild
     fi
@@ -79,14 +88,27 @@ source_tests() {
 }
 
 standalone_tests() {
+    if [ "${VELA_DRIVER-}" = reference ]; then
+        python3 -B "$root/packages/vela/bootstrap/reference/reference_test.py"
+        python3 -B "$root/packages/vela/bootstrap/recovery/recovery_test.py"
+        python3 -B "$root/packages/vela/tests/wasm.py"
+        python3 -B "$root/packages/vela/bootstrap/wasm/wasm_test.py"
+        if [ "$system" = Darwin ]; then exec python3 -B "$root/tools/darwin/test_bootstrap.py"; fi
+        exit 0
+    fi
     if [ "$system" = Darwin ]; then
         exec python3 -B "$root/tools/darwin/test_bootstrap.py"
     fi
     exec sh "$root/tools/linux/test-selfhost.sh"
 }
+if [ "${VELA_DRIVER-}" = legacy ]; then return 0; fi
 case "${1-}" in
     test)
         if [ "$#" = 2 ] && [ "$2" = --self-hosted ]; then standalone_tests; fi ;;
+    fix)
+        if [ ! -f "$root/tools/fix.py" ]; then return 0; fi
+        shift
+        exec python3 -B "$root/tools/fix.py" "$@" ;;
     derive) shift; exec python3 -B "$root/tools/derive.py" "$@" ;;
     bootstrap-core) standalone_bootstrap "$@" ;;
     check|map|brief|asm|build|run)
@@ -105,14 +127,15 @@ case "${1-}" in
         fi ;;
 esac
 case "${VELA_DRIVER-default}" in
-    reference) return 0 ;;
-    default|self-hosted) ;;
-    *) echo "VELA_DRIVER must be default, self-hosted or reference" >&2; exit 1 ;;
+    default|self-hosted|reference) ;;
+    *) echo "VELA_DRIVER must be default, self-hosted, reference or legacy" >&2; exit 1 ;;
 esac
-case "${VELA_STAGE:-0}:${VELA_LINKER+x}" in
-    0:) ;;
-    *) return 0 ;;
+case "${VELA_STAGE:-0}" in
+    0) ;;
+    1|2) export VELA_DRIVER=reference ;;
+    *) echo "Use VELA_STAGE=0, 1 or 2" >&2; exit 1 ;;
 esac
+if [ "${VELA_LINKER+x}" ]; then return 0; fi
 case "${1-}" in
     --version|-V)
         [ "$#" = 1 ] || return 0
@@ -129,8 +152,9 @@ vela 0.9.0-dev · standalone compiler
   vela build FILE [-o EXE]            Build an executable
   vela derive json FILE --record NAME -o OUTPUT.vel
   vela check FILE [--json]            Check a program or library
+  vela fix FILE [--write]             Preview or apply checked entry-file edits
   vela asm FILE [-o FILE.s]           Emit the ARM64 assembly listing
-  vela brief FILE [--module NAME | --symbol NAME] [--entry FILE]
+  vela brief FILE [--module NAME | --symbol NAME] [--entry FILE] [--json]
   vela map FILE [--module NAME [--offset N] | --symbol NAME] [[--limit BYTES] --json]
   vela primer                         Print the language guide
   vela bootstrap | rebuild            Reproduce the standalone tools
@@ -139,7 +163,8 @@ vela 0.9.0-dev · standalone compiler
   vela bench | verify                 Linux x86-64 comparisons against Rust and Blood
 
 Use --self-hosted after FILE to require this compiler.
-VELA_DRIVER=reference ./vela --help lists the full Rust-hosted toolchain.
+VELA_DRIVER=reference selects the Vela reference stages (VELA_STAGE=0, 1 or 2).
+Use --target wasm32-unknown-unknown -o FILE.wasm for a WebAssembly library.
 HELP
         exit 0 ;;
     primer) [ "$#" = 1 ] || return 0; exec cat "$root/docs/primer.md" ;;
@@ -166,12 +191,7 @@ HELP
         shift
         exec python3 "$root/packages/vela-web/cli.py" "$@" ;;
     agent) shift; exec python3 "$root/tools/agent.py" "$@" ;;
-    brief)
-        # Structured briefs still belong to the reference driver.
-        for option in "$@"; do
-            if [ "$option" = --json ]; then return 0; fi
-        done ;;
-    map) ;;
+    brief|map) ;;
     check|asm)
         if [ "$#" != 2 ]; then
             case "$1:${3-}" in check:--json|asm:-o) ;; *) return 0 ;; esac
@@ -188,6 +208,9 @@ HELP
                 [ "$system" = Linux ] || return 0
                 exec sh "$core_dir/hosted.sh" "$@" ;;
             --target)
+                if [ "$1:${4-}" = build:wasm32-unknown-unknown ]; then
+                    exec sh "$core_dir/hosted.sh" "$@"
+                fi
                 [ "$system" = Linux ] || return 0
                 case "$1:${4-}:${5-}" in
                     build:aarch64-linux-gnu:|build:aarch64-linux-gnu:-o) ;;

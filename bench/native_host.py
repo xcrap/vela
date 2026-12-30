@@ -18,9 +18,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def standalone():
     driver = os.environ.get("VELA_DRIVER", "default")
-    if driver not in ("default", "self-hosted", "reference"):
+    if driver not in ("default", "self-hosted", "reference", "legacy"):
         raise ValueError("unknown VELA_DRIVER")
-    if driver == "reference" or not LINUX_X86:
+    if driver == "legacy" or not LINUX_X86:
         return False
     if (os.environ.get("VELA_STAGE", "0") != "0" or "VELA_LINKER" in os.environ
             or os.environ.get("VELA_REFERENCE_ARM64") == "1"):
@@ -30,10 +30,14 @@ def standalone():
 
 def compiler_info():
     if not standalone():
-        return {"vela_driver": "reference"}
+        return {"vela_driver": "legacy"}
     folder = ROOT / ".build/x86_64"
     tools = ("vela-core", "vela-core-link", "vela-optimize", "vela-bundle", "vela-manifest")
-    return {"vela_driver": "self-hosted",
+    driver = "self-hosted"
+    if os.environ.get("VELA_DRIVER") == "reference":
+        driver = "reference"
+        tools += ("vela-reference0",)
+    return {"vela_driver": driver,
             "vela_tools_sha256": {name: hashlib.sha256((folder / name).read_bytes()).hexdigest()
                                   for name in tools}}
 
@@ -49,7 +53,7 @@ def standalone_object(source, obj, exports=()):
 def reference_env():
     if os.environ.get("VELA_DRIVER") == "self-hosted":
         raise ValueError("standalone comparisons require Linux x86-64")
-    return dict(os.environ, VELA_DRIVER="reference")
+    return dict(os.environ, VELA_DRIVER="legacy")
 
 
 def cpu_name():

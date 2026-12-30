@@ -60,7 +60,9 @@ class Standalone(unittest.TestCase):
             folder.mkdir()
             core = folder / "packages/vela/bootstrap/core"
             core.mkdir(parents=True)
-            (core / "hosted.sh").write_text("echo hosted\n")
+            (core / "hosted.sh").write_text(
+                'if [ "${VELA_DRIVER-}" = reference ]; then echo reference; else echo hosted; fi\n'
+            )
             cli = folder / "vela"
             cli.write_text('set -eu\nroot=$PWD\n. "$SELECTOR"\necho reference\n')
             env = dict(PATH=os.environ["PATH"], SELECTOR=str(ROOT / "tools/linux/selfhost.sh"))
@@ -86,7 +88,7 @@ class Standalone(unittest.TestCase):
             self.assertEqual(select("--entry", "other.vel", command="brief"), "hosted")
             self.assertEqual(select("--module", "other", command="brief"), "hosted")
             self.assertEqual(select("--symbol", "main", command="brief"), "hosted")
-            self.assertEqual(select("--symbol", "main", "--json", command="brief"), "reference")
+            self.assertEqual(select("--symbol", "main", "--json", command="brief"), "hosted")
             service.write_bytes(b"// service\r\n\timport\thttp// transport\r\n")
             self.assertEqual(select(), "hosted")
             package = folder / "packages/service"

@@ -79,7 +79,7 @@ case "${1-}" in
         quic="h3_reuse h3_trailers h3_endurance quic_limits quic_recovery quic_migration qpack_interop early_interop"
         if [ "$machine" = x86_64 ]; then
             if [ "$#" = 1 ]; then
-                export VELA_DRIVER=reference
+                export VELA_DRIVER=legacy
                 echo "Linux x86-64 integration tests"
                 for test in x86 x86_callbacks x86_integer x86_arith x86_integer_loops x86_bitsets x86_scaled x86_folds x86_rows scanning lifetimes owned_buffers vectors blobs blob_files float_buffers byte_views nested_records loop_control callbacks closures typed_results network workers reactor jobs wasm; do
                     python3 -B "$root/packages/vela/tests/$test.py"
@@ -136,7 +136,7 @@ case "${1-}" in
         ;;
     verify|bench)
         if [ "$(uname -m)" = x86_64 ]; then
-            export VELA_DRIVER=reference
+            export VELA_DRIVER=legacy
             command=$1
             shift
             if [ "$command" = verify ]; then

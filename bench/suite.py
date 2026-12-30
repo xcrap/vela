@@ -36,7 +36,7 @@ def main():
     parser.add_argument("--repeat-apps", action="store_true", help="repeat the CLI, HTTP and TCP client comparisons")
     args = parser.parse_args()
     # Every comparison in a snapshot uses the same compiler and runtime.
-    os.environ.setdefault("VELA_DRIVER", "reference")
+    os.environ.setdefault("VELA_DRIVER", "legacy")
     folder = args.directory.resolve()
     folder.mkdir(parents=True, exist_ok=False)
     py = sys.executable

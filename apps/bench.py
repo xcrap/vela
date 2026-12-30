@@ -124,7 +124,7 @@ def build(name, language, work, *, check=False):
         if standalone():
             env["VELA_DRIVER"] = "self-hosted"
         else:
-            env.setdefault("VELA_DRIVER", "reference")
+            env.setdefault("VELA_DRIVER", "legacy")
         cmd = ["./vela", "build", src / "main.vel", "-o", exe]
     elif language == "blood":
         # Blood writes package-local metadata. Isolate that store in the temporary tree.

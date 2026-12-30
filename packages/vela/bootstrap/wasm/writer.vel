@@ -1,0 +1,624 @@
+// Lower the checked scalar expression tree onto the Wasm operand stack.
+// p[0] is the output cursor. p[1..3] are local count and lexical scope
+// stack size, p[3..5] are current declaration and module. Types by local
+// number precede a stack of interned names and a lookup table indexed by
+// name. Zero denotes an unbound name. Each local is valid only in its block.
+// p[10] enables constant-expression checks. p[11] marks a known constant
+// and p[12] carries its bits. Types 1..4 and 20 come from types.vel, and
+// an enum uses its declaration offset (at least 128) as its type identity.
+import binary
+import loader
+import tree
+
+fn problem(words: stringVector, p: u64[], pos: u64, message: string) {
+    loader.reject(words, p[4], pos, "type_mismatch", message)
+}
+
+fn allocate(mut p: u64[], t: u64) -> u64 {
+    slot = p[1]
+    if slot >= 50000 { fail("[wasm_limit] too many locals") }
+    p[32+slot] = t
+    p[1] = slot+1
+    return slot
+}
+
+fn find(p: u64[], name: u64) -> u64 {
+    slot = p[100032+name]
+    if slot == 0 { return 50000 }
+    return slot-1
+}
+
+fn release(mut p: u64[], count: u64) {
+    while p[2] > count {
+        p[2] = p[2]-1
+        name = p[50032+p[2]]
+        p[100032+name] = 0
+    }
+}
+
+fn bind(mut p: u64[], name: u64, t: u64, fixed: bool) -> u64 {
+    index = allocate(mut p, t)
+    p[50032+p[2]] = name
+    p[100032+name] = index+1
+    p[2] = p[2]+1
+    if fixed { p[32+index] = t | (1 << 63) }
+    return index
+}
+
+fn get(mut out: u8[], mut p: u64[], index: u64) {
+    binary.instruction(mut out, mut p, 0x20, index)
+}
+
+fn put(mut out: u8[], mut p: u64[], index: u64) {
+    binary.instruction(mut out, mut p, 0x21, index)
+}
+
+fn trapIf(mut out: u8[], mut p: u64[]) {
+    binary.instruction(mut out, mut p, 4, 0x40)
+    binary.byte(mut out, mut p, 0)
+    binary.byte(mut out, mut p, 11)
+}
+
+fn divide(mut out: u8[], mut p: u64[], t: u64) {
+    right = allocate(mut p, t)
+    if t == 3 {
+        binary.instruction(mut out, mut p, 0x22, right)
+        binary.literal(mut out, mut p, 3, 0)
+        binary.byte(mut out, mut p, 0x61)
+        trapIf(mut out, mut p)
+        get(mut out, mut p, right)
+        binary.byte(mut out, mut p, 0xa3)
+    } else {
+        // Wasm div_s traps on MIN / -1. Vela negates with wrapping
+        // subtraction for that divisor. Evaluate each operand only once.
+        left = allocate(mut p, t)
+        put(mut out, mut p, right)
+        put(mut out, mut p, left)
+        get(mut out, mut p, right)
+        binary.literal(mut out, mut p, t, ~0)
+        binary.byte(mut out, mut p, 0x51)
+        binary.instruction(mut out, mut p, 4, 0x7e)
+        binary.literal(mut out, mut p, t, 0)
+        get(mut out, mut p, left)
+        binary.byte(mut out, mut p, 0x7d)
+        binary.byte(mut out, mut p, 5)
+        get(mut out, mut p, left)
+        get(mut out, mut p, right)
+        binary.byte(mut out, mut p, 0x7f)
+        binary.byte(mut out, mut p, 11)
+    }
+}
+
+fn call(words: stringVector, d: u64[], ids: dict, nodes: u64[], mut out: u8[], mut p: u64[], n: u64) -> u64 {
+    pos = nodes[5*n+1]
+    key = words[nodes[5*n+2]]
+    b = nodes[5*n+3]
+    count = nodes[5*n] >> 32
+    f = loader.resolve(words, ids, p[4], key)
+    if f != 0 && d[f+5] == 3 {
+        if count != d[f+6] { loader.reject(words, p[4], pos, "arity", "wrong number of arguments for " + key) }
+        for i in 0..count {
+            checked(words, d, ids, nodes, mut out, mut p, b, d[f+11+2*i])
+            b = nodes[b*5+4]
+        }
+        p[11] = 0
+        if d[f+9] != 0 { binary.instruction(mut out, mut p, 0x10, d[f+9]-1) }
+        return d[f+7]
+    }
+    if f != 0 && d[f+5] == 6 {
+        if count != 1 { problem(words, p, pos, "expected one enum index") }
+        checked(words, d, ids, nodes, mut out, mut p, b, 1)
+        if p[11] != 0 && p[12] >= d[f+6] { loader.reject(words, p[4], pos, "invalid_constant", "enum index out of range") }
+        p[11] = 0
+        tmp = allocate(mut p, 1)
+        binary.instruction(mut out, mut p, 0x22, tmp)
+        binary.literal(mut out, mut p, 1, d[f+6])
+        binary.byte(mut out, mut p, 0x5a)
+        trapIf(mut out, mut p)
+        get(mut out, mut p, tmp)
+        return f
+    }
+    if key == "print" && d[p[3]+9] == 0 && count == 1 {
+        // A checked, unreachable sibling may contain host-only printing.
+        if nodes[b*5] & tree.mutMarker() != 0 { problem(words, p, pos, "unexpected mutable argument") }
+        if nodes[b*5] & 255 != tree.kindStr() {
+            value = expr(words, d, ids, nodes, mut out, mut p, b, 0)
+            if value == 20 || value >= 128 { problem(words, p, pos, "unsupported print operand") }
+        }
+        return 20
+    }
+    if !contains(" i64 u64 f64 popcount sqrt floatBits fromBits ", " " + key + " ") {
+        if !loader.reserved(key) { loader.reject(words, p[4], pos, "unknown_function", key) }
+        loader.reject(words, p[4], pos, "wasm_unsupported", "unsupported call " + key)
+    }
+    if count != 1 { problem(words, p, pos, "expected one numeric operand") }
+    t = expr(words, d, ids, nodes, mut out, mut p, b, 0)
+    if key == "u64" && t >= 128 { return 1 }
+    if t > 3 { problem(words, p, pos, "expected numeric operand") }
+    if key == "sqrt" || key == "floatBits" {
+        if t != 3 { problem(words, p, pos, "expected f64") }
+        if key == "sqrt" {
+            p[11] = 0
+            binary.byte(mut out, mut p, 0x9f)
+            return 3
+        }
+        binary.byte(mut out, mut p, 0xbd)
+        return 1
+    }
+    if key == "popcount" || key == "fromBits" {
+        if t != 1 { problem(words, p, pos, "expected u64") }
+        if key == "popcount" {
+            if p[11] != 0 { p[12] = popcount(p[12]) }
+            binary.byte(mut out, mut p, 0x7b)
+            return 1
+        }
+        binary.byte(mut out, mut p, 0xbf)
+        return 3
+    }
+    if p[11] != 0 {
+        bits = p[12]
+        if key == "f64" && t == 1 { p[12] = floatBits(f64(bits)) }
+        if key == "f64" && t == 2 { p[12] = floatBits(f64(i64(bits))) }
+        if key == "i64" && t == 3 { p[12] = u64(i64(fromBits(bits))) }
+        if key == "u64" && t == 3 { p[12] = u64(fromBits(bits)) }
+    }
+    if key == "f64" {
+        if t == 1 { binary.byte(mut out, mut p, 0xba) }
+        if t == 2 { binary.byte(mut out, mut p, 0xb9) }
+        return 3
+    }
+    if key == "i64" {
+        if t == 3 { binary.instruction(mut out, mut p, 0xfc, 6) }
+        return 2
+    }
+    if t == 3 { binary.instruction(mut out, mut p, 0xfc, 7) }
+    return 1
+}
+
+fn checked(words: stringVector, d: u64[], ids: dict, nodes: u64[], mut out: u8[], mut p: u64[], n: u64, want: u64) {
+    t = expr(words, d, ids, nodes, mut out, mut p, n, want)
+    if t != want { problem(words, p, nodes[n*5+1], "incompatible scalar types") }
+}
+
+fn literal(mut out: u8[], mut p: u64[], t: u64, value: u64) -> u64 {
+    p[11] = 1
+    p[12] = value
+    binary.literal(mut out, mut p, t, value)
+    return t
+}
+
+fn constant(words: stringVector, d: u64[], mut out: u8[], mut p: u64[], f: u64, pos: u64, want: u64) -> u64 {
+    t = d[f+7]
+    value = d[f+8]
+    if t == 0 { loader.reject(words, p[4], pos, "constant_value", "declare this constant first") }
+    if t == 1 && want == 2 {
+        if value >> 63 != 0 { loader.reject(words, p[4], pos, "integer_overflow", "signed constant out of range") }
+        t = 2
+    }
+    return literal(mut out, mut p, t, value)
+}
+
+fn expr(words: stringVector, d: u64[], ids: dict, nodes: u64[], mut out: u8[], mut p: u64[], n: u64, want: u64) -> u64 {
+    tag = nodes[5*n]
+    kind = tag & 255
+    op = (tag >> 8) & 65535
+    pos = nodes[5*n+1]
+    a = nodes[5*n+2]
+    b = nodes[5*n+3]
+    p[11] = 0
+    if tag & tree.mutMarker() != 0 { problem(words, p, pos, "scalar arguments cannot be mutable") }
+    if kind == tree.kindNum() || kind == tree.kindFloat() || kind == tree.kindBool() {
+        t = 1
+        if kind == tree.kindFloat() { t = 3 }
+        if kind == tree.kindBool() { t = 4 }
+        if kind == tree.kindNum() && want == 2 {
+            if a >> 63 != 0 { loader.reject(words, p[4], pos, "integer_overflow", "signed literal out of range") }
+            t = 2
+        }
+        return literal(mut out, mut p, t, a)
+    }
+    if kind == tree.kindVar() {
+        slot = find(p, a)
+        if slot != 50000 && p[10] == 0 {
+            get(mut out, mut p, slot)
+            return p[32+slot] & ~(1 << 63)
+        }
+        ref = loader.resolve(words, ids, p[4], words[a])
+        if ref != 0 && d[ref+5] == 5 { return constant(words, d, mut out, mut p, ref, pos, want) }
+        loader.reject(words, p[4], pos, "unknown_name", words[a])
+    }
+    if kind == tree.kindLen() || kind == tree.kindField() {
+        ref = loader.resolve(words, ids, p[4], words[a])
+        if ref != 0 && d[ref+5] == 6 {
+            if kind == tree.kindLen() || words[b] == "len" {
+                t = 1
+                if want == 2 { t = 2 }
+                return literal(mut out, mut p, t, d[ref+6])
+            }
+            for j in 0..d[ref+6] {
+                if words[d[ref+10+2*j]] == words[b] {
+                    return literal(mut out, mut p, ref, j)
+                }
+            }
+        }
+        if kind == tree.kindLen() { loader.reject(words, p[4], pos, "wasm_unsupported", "expected enum length") }
+        other = loader.resolve(words, ids, p[4], words[a] + "." + words[b])
+        if other != 0 && d[other+5] == 5 { return constant(words, d, mut out, mut p, other, pos, want) }
+        loader.reject(words, p[4], pos, "unknown_name", words[b])
+    }
+    if kind == tree.kindCall() {
+        if p[10] != 0 && words[a] != "i64" && words[a] != "u64" && words[a] != "f64" {
+            loader.reject(words, p[4], pos, "constant_value", "call in constant")
+        }
+        return call(words, d, ids, nodes, mut out, mut p, n)
+    }
+    if kind == tree.kindUnary() {
+        if op == '-' && nodes[b*5] == tree.kindNum() {
+            raw = nodes[b*5+2]
+            if raw > (1 << 63) { loader.reject(words, p[4], pos, "integer_overflow", "signed literal out of range") }
+            return literal(mut out, mut p, 2, 0 - raw)
+        }
+        t = expr(words, d, ids, nodes, mut out, mut p, b, 0)
+        named = nodes[b*5] == tree.kindVar() || nodes[b*5] == tree.kindField() || nodes[b*5] == tree.kindLen()
+        if op == '-' && t == 1 && p[11] != 0 && named {
+            if p[12] > (1 << 63) { loader.reject(words, p[4], pos, "integer_overflow", "signed literal out of range") }
+            t = 2
+        }
+        if op == '!' && t == 4 { binary.byte(mut out, mut p, 0x45) }
+        else if op == '~' && (t == 1 || t == 2) {
+            binary.literal(mut out, mut p, t, ~0)
+            binary.byte(mut out, mut p, 0x85)
+        } else if op == '-' && t == 3 { binary.byte(mut out, mut p, 0x9a) }
+        else if op == '-' && t == 2 {
+            binary.literal(mut out, mut p, t, ~0)
+            binary.byte(mut out, mut p, 0x7e)
+        } else { problem(words, p, pos, "invalid unary operand") }
+        if p[11] != 0 {
+            if op == '!' { p[12] = p[12] ^ 1 }
+            else if op == '~' { p[12] = ~p[12] }
+            else if t == 3 { p[12] = p[12] ^ (1 << 63) }
+            else { p[12] = 0-p[12] }
+        }
+        return t
+    }
+    if kind == tree.kindBinary() {
+        t = expr(words, d, ids, nodes, mut out, mut p, a, 0)
+        known = p[11]
+        left = p[12]
+        if op == 0x2626 || op == 0x7c7c {
+            if p[10] != 0 { loader.reject(words, p[4], pos, "constant_value", "short circuit in constant") }
+            if t != 4 { problem(words, p, pos, "expected condition") }
+            binary.instruction(mut out, mut p, 4, 0x7f)
+            if op == 0x7c7c {
+                binary.literal(mut out, mut p, 4, 1)
+                binary.byte(mut out, mut p, 5)
+            }
+            checked(words, d, ids, nodes, mut out, mut p, b, 4)
+            if op == 0x2626 {
+                binary.byte(mut out, mut p, 5)
+                binary.literal(mut out, mut p, 4, 0)
+            }
+            binary.byte(mut out, mut p, 11)
+            p[11] = known & p[11]
+            if p[11] != 0 { p[12] = binary.fold(op, t, left, p[12]) }
+            return 4
+        }
+        expected = t
+        if op == 0x3c3c || op == 0x3e3e { expected = 1 }
+        checked(words, d, ids, nodes, mut out, mut p, b, expected)
+        code = binary.opcode(op, t)
+        if code == 0 || t == 20 { problem(words, p, pos, "invalid binary operands") }
+        if op == '/' || op == '%' {
+            if p[11] != 0 && (p[12] == 0 || (t == 3 && p[12] == (1 << 63))) {
+                loader.reject(words, p[4], nodes[5*b+1], "invalid_constant", "division by zero")
+            }
+        }
+        p[11] = known & p[11]
+        if p[11] != 0 { p[12] = binary.fold(op, t, left, p[12]) }
+        if op == '/' && (t == 2 || t == 3) { divide(mut out, mut p, t) }
+        else { binary.byte(mut out, mut p, code) }
+        if code < 0x70 { return 4 }
+        return t
+    }
+    loader.reject(words, p[4], pos, "wasm_unsupported", "expected scalar expression")
+    return 0
+}
+
+// Each Wasm control instruction adds a label. p[7] counts active
+// labels. p[8] and p[9] hold the enclosing break and continue levels.
+fn open(mut out: u8[], mut p: u64[], op: u64) {
+    binary.instruction(mut out, mut p, op, 0x40)
+    p[7] = p[7]+1
+}
+
+fn close(mut out: u8[], mut p: u64[]) {
+    binary.byte(mut out, mut p, 11)
+    p[7] = p[7]-1
+}
+
+fn loopBody(words: stringVector, d: u64[], ids: dict, nodes: u64[], mut out: u8[], mut p: u64[], n: u64) {
+    oldBreak = p[8]
+    oldContinue = p[9]
+    oldBindings = p[2]
+    rangeLoop = nodes[5*n] & 255 == tree.kindRange()
+    b = nodes[5*n+3]
+    body = nodes[5*b+4]
+    cursor = 0
+    limit = 0
+    if rangeLoop {
+        name = nodes[5*n+2]
+        checkBinding(words, d, ids, p, words[name], nodes[5*n+1])
+        if find(p, name) != 50000 { problem(words, p, nodes[5*n+1], "loop name is already in use") }
+        checked(words, d, ids, nodes, mut out, mut p, b, 1)
+        checked(words, d, ids, nodes, mut out, mut p, body, 1)
+        cursor = bind(mut p, name, 1, true)
+        limit = allocate(mut p, 1)
+        put(mut out, mut p, limit)
+        put(mut out, mut p, cursor)
+        body = nodes[5*body+4]
+    }
+    open(mut out, mut p, 2)
+    p[8] = p[7]
+    open(mut out, mut p, 3)
+    if rangeLoop {
+        get(mut out, mut p, cursor)
+        get(mut out, mut p, limit)
+        binary.byte(mut out, mut p, 0x5a)
+    } else {
+        checked(words, d, ids, nodes, mut out, mut p, b, 4)
+        binary.byte(mut out, mut p, 0x45)
+    }
+    binary.instruction(mut out, mut p, 13, 1)
+    // A range continue must execute the increment before branching back.
+    if rangeLoop { open(mut out, mut p, 2) }
+    p[9] = p[7]
+    block(words, d, ids, nodes, mut out, mut p, body)
+    if rangeLoop {
+        close(mut out, mut p)
+        get(mut out, mut p, cursor)
+        binary.literal(mut out, mut p, 1, 1)
+        binary.byte(mut out, mut p, 0x7c)
+        put(mut out, mut p, cursor)
+    }
+    binary.instruction(mut out, mut p, 12, 0)
+    close(mut out, mut p)
+    close(mut out, mut p)
+    release(mut p, oldBindings)
+    p[8] = oldBreak
+    p[9] = oldContinue
+}
+
+fn matching(words: stringVector, d: u64[], ids: dict, nodes: u64[], mut out: u8[], mut p: u64[], n: u64) -> bool {
+    subject = nodes[5*n+3]
+    t = expr(words, d, ids, nodes, mut out, mut p, subject, 0)
+    if t < 128 { problem(words, p, nodes[5*n+1], "expected enum") }
+    slot = allocate(mut p, t)
+    put(mut out, mut p, slot)
+    seen = array(d[t+6])
+    count = 0
+    exits = true
+    arm = nodes[5*subject+4]
+    open(mut out, mut p, 2)
+    while arm != 0 {
+        label = nodes[5*arm+2]
+        fallback = label == 0
+        if fallback {
+            if count == d[t+6] { loader.reject(words, p[4], nodes[5*arm+1], "unreachable", "else after all cases") }
+            count = d[t+6]
+        }
+        first = true
+        while label != 0 {
+            name = words[nodes[5*label+2]]
+            key = "#" + words[d[t+2]+2] + words[d[t+1]] + "." + name
+            id = loader.lookup(ids, key)
+            if id == 0 { loader.reject(words, p[4], nodes[5*label+1], "unknown_case", name) }
+            if seen[id-1] != 0 { loader.reject(words, p[4], nodes[5*label+1], "duplicate_case", name) }
+            seen[id-1] = 1
+            count = count+1
+            get(mut out, mut p, slot)
+            binary.literal(mut out, mut p, 1, id-1)
+            binary.byte(mut out, mut p, 0x51)
+            if !first { binary.byte(mut out, mut p, 0x72) }
+            first = false
+            label = nodes[5*label+4]
+        }
+        if !fallback { open(mut out, mut p, 4) }
+        done = block(words, d, ids, nodes, mut out, mut p, nodes[5*arm+3])
+        if !done { exits = false }
+        if !fallback {
+            binary.instruction(mut out, mut p, 12, 1)
+            close(mut out, mut p)
+        }
+        arm = nodes[5*arm+4]
+    }
+    close(mut out, mut p)
+    if count != d[t+6] { loader.reject(words, p[4], nodes[5*n+1], "missing_case", "missing case") }
+    return exits
+}
+
+fn checkBinding(words: stringVector, d: u64[], ids: dict, p: u64[], name: string, pos: u64) {
+    item = loader.resolve(words, ids, p[4], name)
+    if item != 0 && (d[item+5] == 5 || d[item+5] == 6) {
+        loader.reject(words, p[4], pos, "shadow", name)
+    }
+}
+
+fn block(words: stringVector, d: u64[], ids: dict, nodes: u64[], mut out: u8[], mut p: u64[], root: u64) -> bool {
+    oldBindings = p[2]
+    exits = false
+    n = nodes[root*5+3]
+    while n != 0 {
+        kind = nodes[5*n] & 255
+        pos = nodes[5*n+1]
+        if exits { loader.reject(words, p[4], pos, "unreachable", "statement after control transfer") }
+        a = nodes[5*n+2]
+        b = nodes[5*n+3]
+        if kind == tree.kindAssign() {
+            slot = find(p, a)
+            if slot == 50000 {
+                checkBinding(words, d, ids, p, words[a], pos)
+                t = expr(words, d, ids, nodes, mut out, mut p, b, 0)
+                if t == 20 { problem(words, p, pos, "cannot assign void") }
+                slot = bind(mut p, a, t, false)
+            } else {
+                if p[32+slot] >> 63 != 0 { loader.reject(words, p[4], pos, "read_only", words[a]) }
+                want = p[32+slot]
+                checked(words, d, ids, nodes, mut out, mut p, b, want)
+            }
+            put(mut out, mut p, slot)
+        } else if kind == tree.kindEval() {
+            if nodes[b*5] & 255 != tree.kindCall() { problem(words, p, pos, "expected a function call") }
+            t = expr(words, d, ids, nodes, mut out, mut p, b, 0)
+            if t != 20 { binary.byte(mut out, mut p, 0x1a) }
+        } else if kind == tree.kindReturn() {
+            want = d[p[3]+7]
+            if b == 0 || want == 20 {
+                if b != 0 || want != 20 { problem(words, p, pos, "invalid return") }
+            } else { checked(words, d, ids, nodes, mut out, mut p, b, want) }
+            binary.byte(mut out, mut p, 15)
+            exits = true
+        } else if kind == tree.kindIf() {
+            checked(words, d, ids, nodes, mut out, mut p, b, 4)
+            yes = nodes[5*b+4]
+            no = nodes[5*yes+4]
+            open(mut out, mut p, 4)
+            hit = block(words, d, ids, nodes, mut out, mut p, yes)
+            if no != 0 {
+                binary.byte(mut out, mut p, 5)
+                miss = block(words, d, ids, nodes, mut out, mut p, no)
+                if hit && miss { exits = true }
+            }
+            close(mut out, mut p)
+        } else if kind == tree.kindWhile() || kind == tree.kindRange() {
+            loopBody(words, d, ids, nodes, mut out, mut p, n)
+        } else if kind == tree.kindMatch() {
+            all = matching(words, d, ids, nodes, mut out, mut p, n)
+            if all { exits = true }
+        } else if kind == tree.kindBreak() || kind == tree.kindContinue() {
+            target = p[8]
+            if kind == tree.kindContinue() { target = p[9] }
+            if target == 0 { loader.reject(words, p[4], pos, "outside_loop", "loop exit outside loop") }
+            distance = p[7]-target
+            binary.instruction(mut out, mut p, 12, distance)
+            exits = true
+        } else {
+            loader.reject(words, p[4], pos, "wasm_unsupported", "unsupported statement")
+        }
+        n = nodes[5*n+4]
+    }
+    release(mut p, oldBindings)
+    return exits
+}
+
+fn body(words: stringVector, d: u64[], ids: dict, nodes: u64[], mut out: u8[], mut p: u64[], f: u64) {
+    p[0] = 0
+    p[1] = 0
+    release(mut p, 0)
+    p[3] = f
+    p[4] = d[f+2]
+    for i in 0..d[f+6] {
+        name = d[f+10+2*i]
+        checkBinding(words, d, ids, p, words[name], d[f+3])
+        if find(p, name) != 50000 {
+            loader.reject(words, p[4], d[f+3], "duplicate_name", words[name])
+        }
+        t = d[f+11+2*i]
+        bind(mut p, name, t, true)
+        if t == 4 {
+            get(mut out, mut p, i)
+            binary.byte(mut out, mut p, 0x45)
+            binary.byte(mut out, mut p, 0x45)
+            put(mut out, mut p, i)
+        }
+    }
+    exits = block(words, d, ids, nodes, mut out, mut p, d[f+4])
+    if d[f+7] != 20 {
+        if !exits { loader.reject(words, p[4], d[f+3], "missing_return", "expected a return") }
+        // Structured Wasm validation does not infer that every arm returns.
+        binary.byte(mut out, mut p, 0)
+    }
+    binary.byte(mut out, mut p, 11)
+}
+
+fn section(mut out: u8[], mut p: u64[], id: u64, count: u64) -> u64 {
+    binary.byte(mut out, mut p, id)
+    start = binary.begin(mut out, mut p)
+    binary.index(mut out, mut p, count)
+    return start
+}
+
+fn emit(words: stringVector, mut d: u64[], ids: dict, nodes: u64[], mut out: u8[], mut p: u64[]) {
+    // Module header followed by types, functions, exports and code.
+    binary.byte(mut out, mut p, 0)
+    magic = "asm"
+    for c in magic { binary.byte(mut out, mut p, c) }
+    binary.byte(mut out, mut p, 1)
+    for i in 0..3 { binary.byte(mut out, mut p, 0) }
+    size = section(mut out, mut p, 1, d[6])
+    f = 128
+    while f < d[0] {
+        if d[f+9] != 0 {
+            binary.instruction(mut out, mut p, 0x60, d[f+6])
+            for i in 0..d[f+6] { binary.byte(mut out, mut p, binary.scalar(d[f+11+2*i])) }
+            if d[f+7] == 20 { binary.byte(mut out, mut p, 0) }
+            else {
+                binary.byte(mut out, mut p, 1)
+                binary.byte(mut out, mut p, binary.scalar(d[f+7]))
+            }
+        }
+        f = d[f]
+    }
+    binary.end(mut out, p, size)
+    size = section(mut out, mut p, 3, d[6])
+    for i in 0..d[6] { binary.index(mut out, mut p, i) }
+    binary.end(mut out, p, size)
+    size = section(mut out, mut p, 7, d[2])
+    f = 128
+    while f < d[0] {
+        if d[f+2] == 0 && d[f+9] != 0 {
+            binary.name(mut out, mut p, words[d[f+1]])
+            binary.instruction(mut out, mut p, 0, d[f+9]-1)
+        }
+        f = d[f]
+    }
+    binary.end(mut out, p, size)
+    size = section(mut out, mut p, 10, d[6])
+    tmp = heap(4194304)
+    state = array(100032+words.len)
+    // Process constants once in import and declaration order. After
+    // reachability, slot 8 of a constant is available for its folded bits.
+    state[10] = 1
+    for i in 0..d[5] {
+        f = 128
+        while f < d[0] {
+            if d[f+2] == d[64+i] && d[f+5] == 5 {
+                state[0] = 0
+                state[4] = d[f+2]
+                t = expr(words, d, ids, nodes, mut tmp, mut state, d[f+4], 0)
+                if state[11] == 0 { loader.reject(words, d[f+2], d[f+3], "constant_value", "not constant") }
+                d[f+7] = t
+                d[f+8] = state[12]
+            }
+            f = d[f]
+        }
+    }
+    state[10] = 0
+    f = 128
+    while f < d[0] {
+        if d[f+5] == 3 {
+            body(words, d, ids, nodes, mut tmp, mut state, f)
+            if d[f+9] != 0 {
+                mark = binary.begin(mut out, mut p)
+                binary.index(mut out, mut p, state[1]-d[f+6])
+                for i in d[f+6]..state[1] {
+                    binary.byte(mut out, mut p, 1)
+                    binary.byte(mut out, mut p, binary.scalar(state[32+i] & ~(1 << 63)))
+                }
+                for i in 0..state[0] { binary.byte(mut out, mut p, tmp[i]) }
+                binary.end(mut out, p, mark)
+            }
+        }
+        f = d[f]
+    }
+    binary.end(mut out, p, size)
+}

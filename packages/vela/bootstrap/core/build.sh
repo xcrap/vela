@@ -2,6 +2,7 @@
 # The default bootstrap starts from verified Vela executables. The optional
 # seed command uses the independent reference compiler for comparison.
 set -eu
+export LC_ALL=C
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 root=$(CDPATH= cd -- "$here/../../../.." && pwd)
 native=$root/packages/vela/native
@@ -21,7 +22,7 @@ core=$bin/vela-core
 link=$bin/vela-core-link
 mkdir -p "$bin"
 case "$*" in
-    rebuild|snapshot|seed|refresh|from-arm)
+    rebuild|snapshot|seed|refresh|from-arm|reference|refresh-reference|refresh-wasm|refresh-recover)
         exec 9>"$bin/vela-core.lock"
         flock 9 ;;
 esac
@@ -38,6 +39,25 @@ if [ "$*" = refresh ]; then
     if [ "$fresh" = yes ]; then exit 0; fi
     set -- rebuild
 fi
+# Additional Vela tools are built on demand, after the normal core refresh.
+# Each has its own freshness marker. A failed stage leaves the installed
+# generation alone, and no reader can pin a mix of generations.
+extra=
+action=$*
+case "$*" in
+    reference|refresh-reference)
+        extra=reference
+        set -- "$here/../reference/host.vel" "$here/compiler.vel" "$here"/../*.vel "$here/linux.vel" "$here/decimal.vel" ;;
+    refresh-wasm)
+        extra=wasm
+        wasm=$here/../wasm
+        set -- "$wasm/main.vel" "$wasm/loader.vel" "$wasm/writer.vel" "$wasm/binary.vel"
+        for name in scanner declarations types syntax literals tree position; do set -- "$@" "$here/../$name.vel"; done
+        set -- "$@" "$here/decimal.vel" ;;
+    refresh-recover)
+        extra=recover
+        set -- "$here/../recovery/recover.vel" ;;
+esac
 stage=$(mktemp -d "$bin/core.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 touch "$stage/started"
@@ -88,6 +108,39 @@ build_linker() {
     done
     compile_source "$@"
 }
+if [ -n "$extra" ]; then
+    dest=$bin/vela-$extra
+    stamp=$dest.inputs
+    # Compare digests as well as file lists. A changed or removed module
+    # invalidates the reference even if Git restored an older timestamp.
+    sha256sum "$core" "$link" "$here/build.sh" "$@" >"$stage/inputs"
+    (cd "$stage" && sha256sum compiler-runtime.s) >>"$stage/inputs"
+    if [ "$action" != reference ] && cmp -s "$stamp" "$stage/inputs"; then
+        if [ "$extra" = reference ]; then
+            if [ -x "${dest}0" ] && [ -x "${dest}1" ] && [ -x "${dest}2" ]; then exit 0; fi
+        elif [ -x "$dest" ]; then exit 0; fi
+    fi
+    if [ "$extra" = reference ]; then
+        previous=$core
+        for n in 0 1 2; do
+            compile_source "$previous" --tool "$stage/ref$n" compiler "$@"
+            previous=$stage/ref$n
+        done
+        for n in 1 2; do
+            cmp "$stage/ref0.s" "$stage/ref$n.s"
+            cmp "$stage/ref0" "$stage/ref$n"
+        done
+        for n in 0 1 2; do mv "$stage/ref$n" "$dest$n"; done
+        echo "Verified three identical generations of the Vela reference compiler" >&2
+    else
+        entry=$1
+        shift
+        compile_source "$core" "$entry" "$stage/extra" compiler "$@"
+        mv "$stage/extra" "$dest"
+    fi
+    mv "$stage/inputs" "$stamp"
+    exit 0
+fi
 case "$*" in
     from-arm)
         # Reproduce the x86-64 snapshot independently. Pin an installed
@@ -155,7 +208,8 @@ for generation in updated one two three; do
     # The pinned ARM64 seed predates recoverable source reads in the loader.
     # Only the compiler and linker are used to start the next generation.
     if [ "$generation" != updated ]; then
-        compile_source "$previous" "$here/optimize.vel" "$stage/$generation-optimize" linker "$here/../affine.vel"
+        compile_source "$previous" "$here/optimize.vel" "$stage/$generation-optimize" linker \
+            "$here/../affine.vel" "$here/../alu.vel" "$here/../integers.vel" "$here/../peepholes.vel"
         compile_source "$previous" "$here/manifest.vel" "$stage/$generation-manifest" linker
         compile_source "$previous" "$here/bundle.vel" "$stage/$generation-bundle" compiler "$here/diagnostic.vel" "$here/symbols.vel"
     fi

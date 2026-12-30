@@ -1,0 +1,1067 @@
+// Recover additional diagnostics from an entry file already rejected by
+// the standalone compiler. This tool cannot accept a program. It can write
+// a proposed edit to a fresh file, never to the source; the driver rechecks.
+fn part(s: string, a: u64, b: u64) -> string {
+    result = slice(s, a, b)
+    if !result.ok { fail("invalid source span") }
+    return result.value
+}
+
+fn quote(s: string) -> string {
+    hex = "0123456789abcdef"
+    parts = stringVector()
+    start = 0
+    for i in 0..s.len {
+        c = s[i]
+        if c < 32 || c == 127 || c == 34 || c == 92 {
+            push(mut parts, part(s, start, i))
+            if c == 34 || c == 92 { push(mut parts, "\\" + part(s, i, i+1)) }
+            else {
+                hi = c >> 4
+                lo = c & 15
+                push(mut parts, "\\u00" + part(hex, hi, hi+1) + part(hex, lo, lo+1))
+            }
+            start = i + 1
+        }
+    }
+    return "\"" + joinText(parts, "") + part(s, start, s.len) + "\""
+}
+
+fn letter(c: u64) -> bool { return (c | 32) - 'a' < 26 || c == '_' }
+fn digit(c: u64) -> bool { return c - '0' <= 9 }
+fn name(w: string) -> bool { return w.len != 0 && letter(w[0]) }
+fn eol(c: u64) -> bool { return c == 10 || c == 13 }
+fn space(c: u64) -> bool { return c == 32 || c == 9 }
+fn finish(w: string) -> bool { return w == "" || w == "\n" || w == ";" || w == "}" }
+fn boundary(w: string) -> bool { return finish(w) || w == "{" }
+fn endAt(words: stringVector, at: vector, i: u64) -> u64 {
+    w = words[i]
+    return at[i] + w.len
+}
+
+// Keep strings and comments indivisible even in broken input. Tokens
+// have UTF-8 byte offsets, including CRLF; only JSON uses scalar counts.
+fn scan(s: string, mut words: stringVector, mut at: vector) -> bool {
+    for n in 0..8 {
+        push(mut words, "")
+        push(mut at, 0)
+    }
+    i = 0
+    while i < s.len {
+        // Recovery is optional. Leave adversarial token floods to the
+        // ordinary front end rather than constructing a second large tree.
+        if words.len > 196608 { return false }
+        begin = i
+        c = s[i]
+        i = i + 1
+        if space(c) { continue }
+        if c == '/' && i < s.len && s[i] == '/' {
+            while i < s.len && !eol(s[i]) { i = i + 1 }
+            continue
+        }
+        if eol(c) {
+            if c == 13 && i < s.len && s[i] == 10 { i = i + 1 }
+            push(mut at, begin)
+            push(mut words, "\n")
+            continue
+        }
+        if c == '#' {
+            while i < s.len && !eol(s[i]) { i = i + 1 }
+        } else if c == '/' && i < s.len && s[i] == '*' {
+            i = i + 1
+            while i < s.len {
+                i = i + 1
+                if s[i-1] == '*' && i < s.len && s[i] == '/' {
+                    i = i + 1
+                    break
+                }
+            }
+        } else if c == 34 || c == 39 {
+            while i < s.len && !eol(s[i]) {
+                i = i + 1
+                if s[i-1] == c { break }
+                if s[i-1] == 92 && i < s.len && !eol(s[i]) { i = i + 1 }
+            }
+        } else if digit(c) || letter(c) {
+            while i < s.len {
+                b = s[i]
+                if letter(b) || digit(b) { i = i + 1 }
+                else if digit(c) && b == '.' && i + 1 < s.len && digit(s[i+1]) { i = i + 1 }
+                else if digit(c) && (b == '+' || b == '-') && (s[i-1] | 32) == 'e' { i = i + 1 }
+                else { break }
+            }
+        } else if i < s.len {
+            b = s[i]
+            if c == b && (c == '+' || c == '-' || c == '.' || c == ':' || c == '&' || c == '|') {
+                i = i + 1
+            } else if b == '=' && (c == '+' || c == '-' || c == '=' || c == '!' || c == ':' || c == '<' || c == '>') {
+                i = i + 1
+            } else if b == '>' && (c == '-' || c == '=') { i = i + 1 }
+            while i < s.len && (s[i] & 192) == 128 { i = i + 1 }
+        }
+        token = part(s, begin, i)
+        push(mut words, token)
+        push(mut at, begin)
+    }
+    for n in 0..10 {
+        push(mut words, "")
+        push(mut at, s.len)
+    }
+    return true
+}
+
+fn count(s: string, a: u64, b: u64) -> u64 {
+    n = 0
+    for i in a..b {
+        if (s[i] & 192) != 128 { n = n + 1 }
+    }
+    return n
+}
+
+// One diagnostic per token. A nonzero end marker is an edit in original
+// source coordinates. Keep the edit independent of diagnostic location.
+fn issue(mut spans: vector, mut rows: stringVector, i: u64, code: string, message: string,
+         begin: u64, end: u64, replacement: string) {
+    if spans.len != 0 && spans[spans.len-3] == i { return }
+    push(mut spans, i)
+    push(mut spans, begin)
+    push(mut spans, end)
+    push(mut rows, code)
+    push(mut rows, message)
+    push(mut rows, replacement)
+}
+
+fn problem(mut spans: vector, mut rows: stringVector, i: u64, code: string, message: string) {
+    issue(mut spans, mut rows, i, code, message, 0, 0, "")
+}
+
+fn syntax(mut spans: vector, mut rows: stringVector, i: u64, begin: u64, end: u64, textValue: string) {
+    issue(mut spans, mut rows, i, "syntax_error", "invalid Vela syntax", begin, end, textValue)
+}
+
+// Parse only complete, in-range integer literals. Never erase a type
+// annotation or turn an inclusive bound into an overflowing addition.
+fn integer(s: string) -> bool {
+    base = 10
+    start = 0
+    if s.len > 2 && s[0] == '0' && (s[1] | 32) == 'x' {
+        base = 16
+        start = 2
+    }
+    n = 0
+    for i in start..s.len {
+        c = s[i]
+        if c == '_' && i != start && i + 1 < s.len && s[i-1] != '_' { continue }
+        d = c - '0'
+        if !digit(c) {
+            if (c | 32) - 'a' >= 6 { return false }
+            d = (c | 32) - 'a' + 10
+        }
+        if d >= base || n > (0xffffffffffffffff - d) / base { return false }
+        n = n * base + d
+    }
+    return s.len > start && n != 0xffffffffffffffff
+}
+
+fn floating(s: string) -> bool {
+    dot = false
+    exponent = false
+    i = 0
+    while i < s.len {
+        c = s[i]
+        if digit(c) {
+            i = i + 1
+            continue
+        }
+        if c == '.' && !dot && !exponent { dot = true }
+        else if (c | 32) == 'e' && !exponent {
+            exponent = true
+            if i + 1 < s.len && (s[i+1] == '+' || s[i+1] == '-') { i = i + 1 }
+        } else if c != '_' || i == 0 || !digit(s[i-1]) { return false }
+        if i+1 >= s.len || !digit(s[i+1]) { return false }
+        i = i + 1
+    }
+    return (dot || exponent) && digit(s[0])
+}
+
+fn literal(w: string, c: u64) -> bool { return w.len >= 2 && w[0] == c && w[w.len-1] == c }
+fn matching(w: stringVector, start: u64, kind: string) -> bool {
+    i = start
+    if kind == "u64" || kind == "usize" {
+        while integer(w[i]) {
+            if finish(w[i+1]) { return true }
+            if w[i+1] != "+" && w[i+1] != "-" && w[i+1] != "*" { return false }
+            i = i + 2
+        }
+    }
+    if !finish(w[i+1]) { return false }
+    if kind == "string" { return literal(w[i], 34) }
+    if kind == "bool" { return w[i] == "true" || w[i] == "false" }
+    return kind == "f64" && floating(w[i])
+}
+
+fn scalar(t: string) -> u64 {
+    if t == "string" { return 6 }
+    if t == "u64" { return 7 }
+    if t == "f64" { return 8 }
+    if t == "i64" { return 9 }
+    if t == "Result" { return 10 }
+    if t == "bool" { return 11 }
+    return 1
+}
+
+fn inferred(w: stringVector, i: u64, names: dict) -> u64 {
+    t = w[i]
+    if w[i+1] == "(" {
+        if t == "heap" || t == "array" { return 2 }
+        if t == "vector" || t == "stringVector" || t == "dict" { return 3 }
+        if names["result/" + t] != 0 { return names["result/" + t] }
+        return scalar(t)
+    }
+    if literal(t, 34) || (t == "String" && w[i+1] == "::") { return 6 }
+    if integer(t) { return 7 }
+    if floating(t) { return 8 }
+    if t == "true" || t == "false" { return 11 }
+    return 1
+}
+
+fn standard(t: string) -> bool {
+    return t == "http" || t == "net" || t == "scan" || t == "json" || t == "hex" || t == "ui" || t == "sqlite"
+}
+
+// Collect declarations first, including parameters of functions called
+// before their declaration. Keep the last spelling in each function so
+// a move never invalidates another use, even in a nested block.
+fn index(w: stringVector, mut names: dict) {
+    current = ""
+    record = ""
+    for i in 8..w.len-10 {
+        t = w[i]
+        if t == "struct" { record = w[i+1] }
+        if t == "}" { record = "" }
+        if record != "" && name(t) && w[i+1] == ":" { names["field/" + record + "/" + t] = 1 }
+        if t == "fn" || t == "def" || t == "struct" || t == "strcut" || t == "enum" ||
+            (current == "" && (t == "const" || t == "let")) {
+            names["global/" + w[i+1]] = i
+        }
+        if t == "fn" || t == "def" {
+            current = w[i+1] + "/"
+            j = i+3
+            while j < w.len - 10 && w[j] != ")" && !boundary(w[j]) && j-i < 256 {
+                if name(w[j]) && w[j+1] == ":" {
+                    kind = scalar(w[j+2])
+                    if j == i + 3 || (j == i + 4 && w[j-1] == "mut") {
+                        names["parameter/" + current] = j
+                    }
+                    if w[j+3] == "[" && w[j+4] == "]" {
+                        kind = 4
+                        if w[j-1] == "mut" { kind = 5 }
+                    }
+                    names[current + w[j]] = kind
+                    if kind == 1 { names["type/" + current + w[j]] = j+2 }
+                }
+                j = j + 1
+            }
+            if w[j] == ")" && w[j+1] == "->" {
+                kind = scalar(w[j+2])
+                if w[j+3] == "[" { kind = 2 }
+                if kind == 10 && w[j+3] == "<" && w[j+4] == "bool" { names["boolResult/" + w[i+1]] = 1 }
+                names["result/" + w[i+1]] = kind
+            }
+        }
+        if name(t) { names["last/" + current + t] = i }
+        if t == "import" && name(w[i+1]) {
+            if names["import/" + w[i+1]] == 0 { names["import/" + w[i+1]] = i }
+            names["import"] = i
+            if !standard(w[i+1]) { names["imports"] = 1 }
+        }
+        if t == "for" {
+            if w[i+1] == "(" && w[i+2] == "int" { names[current + w[i+3]] = 1 }
+            else if w[i+1] == "mut" { names[current + w[i+2]] = 1 }
+            else { names[current + w[i+1]] = 1 }
+        }
+        if name(t) && (w[i+1] == "=" || w[i+1] == ":=") {
+            names["assigned/" + current + t] = names["assigned/" + current + t] + 1
+            if w[i+3] == "." || w[i+3] == "(" { names["type/" + current + t] = i+2 }
+        }
+    }
+}
+
+fn declaration(s: string, w: stringVector, at: vector, i: u64, current: string,
+               mut names: dict, mut spans: vector, mut rows: stringVector) -> bool {
+    t = w[i]
+    n = i
+    keyword = t == "let" || t == "var" || t == "const"
+    if w[i+1] != "=" && (keyword || t == "mut" || scalar(t) > 1 || t == "usize" || t == "int") {
+        n = n + 1
+        if w[n] == "mut" { n = n + 1 }
+    }
+    if !name(w[n]) { return false }
+    eq = n + 1
+    annotation = w[eq] == ":"
+    if annotation { eq = eq + 2 }
+    if w[eq] != "=" && w[eq] != ":=" { return false }
+    key = current + w[n]
+    fresh = names[key] == 0 && names["global/" + w[n]] == 0
+    if names[key] == 0 { names[key] = inferred(w, eq+1, names) }
+    if current == "" && t == "const" {
+        if names["global/" + w[eq+1]] > i {
+            problem(mut spans, mut rows, eq+1, "constant_value", "a constant can use only earlier constants")
+        }
+        if annotation {
+            if matching(w, eq+1, w[eq-1]) { syntax(mut spans, mut rows, n+1, at[n+1], endAt(w, at, n+2), "") }
+            else { problem(mut spans, mut rows, n+1, "syntax_error", "constants infer their type") }
+        }
+        return true
+    }
+    if current == "" && t == "let" && !annotation && names["global/" + w[n]] == i {
+        syntax(mut spans, mut rows, i, at[i], endAt(w, at, i), "const")
+        return true
+    }
+    if n == i && w[eq] == "=" && !annotation {
+        if names["global/" + t] != 0 && current != "" && w[names["global/" + t]] == "const" {
+            problem(mut spans, mut rows, i, "read_only", "cannot assign to a constant")
+        }
+        return true
+    }
+    safe = fresh && current != "" && !contains(part(s, at[i], at[eq]), "/")
+    if annotation && !matching(w, eq+1, w[eq-1]) { safe = false }
+    if n != i && !keyword && t != "mut" && !matching(w, eq+1, t) { safe = false }
+    if t == "const" && names["assigned/" + key] > 1 { safe = false }
+    if !safe {
+        problem(mut spans, mut rows, i, "syntax_error", "write a fresh binding as name = value")
+    } else if t == "const" {
+        issue(mut spans, mut rows, i, "declaration_scope", "constants belong at module scope", at[i], at[n], "")
+    } else if n == i && annotation {
+        syntax(mut spans, mut rows, i, at[n+1], endAt(w, at, n+2), "")
+    } else if n == i {
+        syntax(mut spans, mut rows, i, at[eq], endAt(w, at, eq), "=")
+    } else if annotation {
+        syntax(mut spans, mut rows, i, at[i], endAt(w, at, n+2), w[n])
+    } else {
+        syntax(mut spans, mut rows, i, at[i], at[n], "")
+    }
+    return true
+}
+
+fn lineStart(s: string, pos: u64) -> u64 {
+    i = pos
+    while i != 0 && !eol(s[i-1]) { i = i - 1 }
+    return i
+}
+
+fn newline(s: string) -> string {
+    if contains(s, "\r\n") { return "\r\n" }
+    return "\n"
+}
+
+fn semicolon(s: string, w: stringVector, at: vector, i: u64, heads: bool, nl: string,
+             mut spans: vector, mut rows: stringVector) {
+    pos = at[i]
+    before = w[i-1]
+    code = "unexpected_semicolon"
+    message = "separate statements with a newline"
+    if heads || !(before == ")" || before == "]" || before == "?" || name(before) ||
+       integer(before) || floating(before) || literal(before, 34) || literal(before, 39)) {
+        problem(mut spans, mut rows, i, code, message)
+    } else if finish(w[i+1]) {
+        issue(mut spans, mut rows, i, code, message, pos, pos+1, "")
+    } else {
+        start = lineStart(s, pos)
+        j = start
+        while j < pos && space(s[j]) { j = j + 1 }
+        issue(mut spans, mut rows, i, code, message, pos, at[i+1], nl + part(s, start, j))
+    }
+}
+
+fn comment(s: string, w: stringVector, at: vector, i: u64, mut spans: vector, mut rows: stringVector) {
+    token = w[i]
+    pos = at[i]
+    message = "Vela comments begin with //"
+    if token[0] == '#' {
+        j = 1
+        while j < token.len && space(token[j]) { j = j + 1 }
+        if j > 1 && (token.len < j+2 || token[j] != 'i' || token[j+1] != 'f') && boundary(w[i-1]) {
+            issue(mut spans, mut rows, i, "invalid_character", message, pos, pos+1, "//")
+        } else { problem(mut spans, mut rows, i, "invalid_character", message) }
+    } else if token.len >= 4 && token[token.len-2] == '*' && token[token.len-1] == '/' &&
+        !contains(token, "\r") && !contains(token, "\n") && (w[i+1] == "\n" || w[i+1] == "") {
+        stop = token.len - 2
+        while stop > 2 && space(token[stop-1]) { stop = stop - 1 }
+        syntax(mut spans, mut rows, i, pos, pos + token.len, "//" + part(token, 2, stop))
+    } else { problem(mut spans, mut rows, i, "syntax_error", message) }
+}
+
+fn update(s: string, w: stringVector, at: vector, i: u64, mut spans: vector, mut rows: stringVector) {
+    op = w[i]
+    target = i-1
+    // Do not duplicate an index expression with observable side effects.
+    if w[target] == "]" && w[i-3] == "[" && integer(w[i-2]) { target = i-4 }
+    if !name(w[target]) || !boundary(w[target-1]) { return }
+    lhs = part(s, at[target], endAt(w, at, i-1))
+    right = "= " + lhs + " " + part(op, 0, 1)
+    if op == "++" || op == "--" {
+        if !finish(w[i+1]) { return }
+        code = "syntax_error"
+        if op == "--" { code = "unused" }
+        issue(mut spans, mut rows, i, code, "write the assignment explicitly", at[i], at[i]+2, " " + right + " 1")
+    } else if op == "-=" && !finish(w[i+2]) {
+        j = i+1
+        while !boundary(w[j]) {
+            if !(integer(w[j]) || name(w[j]) || w[j] == "+" || w[j] == "-") {
+                problem(mut spans, mut rows, i, "syntax_error", "write the assignment explicitly")
+                return
+            }
+            j = j+1
+        }
+        if j > i+1 {
+            stop = endAt(w, at, j-1)
+            syntax(mut spans, mut rows, i, at[i], stop, right + " (" + part(s, at[i+1], stop) + ")")
+        }
+    } else if !boundary(w[i+1]) {
+        syntax(mut spans, mut rows, i, at[i], at[i]+2, right)
+    }
+}
+
+fn header(w: stringVector, at: vector, i: u64, names: dict, mut spans: vector, mut rows: stringVector) {
+    t = w[i]
+    a = at[i]
+    b = endAt(w, at, i)
+    if t == "pub" && (w[i+1] == "fn" || w[i+1] == "const" || w[i+1] == "struct") {
+        syntax(mut spans, mut rows, i, a, at[i+1], "")
+    } else if t == "def" && w[i+2] == "(" {
+        syntax(mut spans, mut rows, i, a, b, "fn")
+    } else if t == "strcut" && w[i+2] == "{" {
+        syntax(mut spans, mut rows, i, a, b, "struct")
+    } else if t == ":" && w[i-1] == ")" {
+        if name(w[i+1]) { syntax(mut spans, mut rows, i, a, b, " ->") }
+        else { problem(mut spans, mut rows, i, "syntax_error", "use -> for the return type") }
+    } else if t == "&" && w[i-1] == ":" && name(w[i-2]) {
+        if w[i+1] == "mut" {
+            syntax(mut spans, mut rows, i-2, at[i-2], at[i+2], "mut " + w[i-2] + ": ")
+        } else { syntax(mut spans, mut rows, i, a, b, "") }
+    } else if t == "[" && w[i-1] == ":" && (w[i+1] == "u8" || w[i+1] == "u64") && w[i+2] == "]" {
+        syntax(mut spans, mut rows, i, a, at[i+2]+1, w[i+1] + "[]")
+    } else if t == "String" && w[i-1] == ":" && names["global/String"] == 0 {
+        issue(mut spans, mut rows, i-2, "unknown_type", "use the Vela string type", a, b, "string")
+    } else if w[i-1] == ":" && name(t) && scalar(t) == 1 && names["global/" + t] == 0 &&
+        t != "u8" && t != "vector" && t != "dict" && t != "stringVector" && t != "Socket" &&
+        t != "Reactor" && t != "Blob" && t != "fn" && w[i+1] != "." {
+        problem(mut spans, mut rows, i-2, "unknown_type", "unknown type '" + t + "'")
+    }
+}
+
+fn macroCall(w: stringVector, at: vector, i: u64, mut spans: vector, mut rows: stringVector) {
+    t = w[i]
+    a = at[i]
+    f = "print"
+    if t == "panic" { f = "fail" }
+    if t == "println" && w[i+3] == ")" {
+        syntax(mut spans, mut rows, i, a, at[i+3]+1, "print(\"\")")
+    } else if t == "println" && w[i+3] == "\"{}\"" && w[i+4] == "," && w[i+6] == ")" &&
+        (name(w[i+5]) || integer(w[i+5])) {
+        syntax(mut spans, mut rows, i, a, at[i+6]+1, "print(" + w[i+5] + ")")
+    } else if t != "print" && literal(w[i+3], 34) && w[i+4] == ")" &&
+        !contains(w[i+3], "{") && !contains(w[i+3], "}") {
+        syntax(mut spans, mut rows, i, a, at[i+1]+1, f)
+    } else {
+        problem(mut spans, mut rows, i, "syntax_error", "use " + f + "(expression) without a macro")
+    }
+}
+
+fn rangeLoop(s: string, w: stringVector, at: vector, i: u64, mut spans: vector, mut rows: stringVector) {
+    if w[i] == "range" && w[i-1] == "in" && w[i+1] == "(" && w[i+3] == "," && w[i+5] == ")" &&
+        (integer(w[i+2]) || name(w[i+2])) && (integer(w[i+4]) || name(w[i+4])) {
+        issue(mut spans, mut rows, i, "invalid_loop", "use a half-open range", at[i], at[i+5]+1, w[i+2] + ".." + w[i+4])
+    } else if w[i] == ".." && w[i+1] == "=" {
+        j = i+2
+        if w[j] == "(" && w[j+2] == ")" && literal(w[j+1], 39) { j = j+2 }
+        else if !integer(w[j]) { j = 0 }
+        if j != 0 && w[j+1] == "{" {
+            stop = endAt(w, at, j)
+            syntax(mut spans, mut rows, i+1, at[i+1], stop, part(s, at[i+2], stop) + " + 1")
+        } else { problem(mut spans, mut rows, i+1, "invalid_loop", "adding one to this bound could wrap") }
+    }
+}
+
+fn builtin(t: string) -> bool {
+    if t.len == 0 || t.len > 32 { return false }
+    list = " print heap array vector dict stringVector contains push fail arg text readFile writeFile readBlob writeBlob " +
+        "success failure slice view snapshot thaw freeze move floatBits floatFromBits copyBytes stringFromBytes " +
+        "u64 i64 f64 bool hex keyAt valueAt has popcount rotateLeft rotateRight joinText now home escapeHtml "
+    return contains(list, " " + t + " ")
+}
+
+fn ownership(w: stringVector, at: vector, i: u64, current: string, names: dict, mut spans: vector, mut rows: stringVector) {
+    t = w[i]
+    kind = names[current + t]
+    if (kind == 2 || kind == 3) && finish(w[i+1]) && (w[i-1] == "=" || w[i-1] == "return") {
+        id = i
+        code = "buffer_copy"
+        if w[i-1] == "return" {
+            id = i-1
+            code = "buffer_escape"
+        }
+        if names["last/" + current + t] == i && names["assigned/" + current + t] == 1 && names["loop"] == 0 {
+            issue(mut spans, mut rows, id, code, "transfer ownership explicitly", at[i], at[i], "move ")
+        } else { problem(mut spans, mut rows, id, code, "a buffer cannot be copied implicitly") }
+    }
+    start = i
+    if w[i-1] == "mut" { start = i-1 }
+    if w[start-1] != "(" || (w[i+1] != ")" && w[i+1] != ",") || w[start-3] == "." { return }
+    f = w[start-2]
+    p = names["parameter/" + f + "/"]
+    if p == 0 || w[p+2] == "&" || w[p-1] == "move" { return }
+    if w[p-1] == "mut" && start == i && (kind == 2 || kind == 5) {
+        issue(mut spans, mut rows, i, "borrow_mode", "add mut for parameter '" + w[p] + "'", at[i], at[i], "mut ")
+    } else if w[p-1] != "mut" && start != i && names["written/" + f + "/" + w[p]] == 0 {
+        issue(mut spans, mut rows, i, "borrow_mode", "this parameter is read-only", at[start], at[i], "")
+    }
+}
+
+fn expression(w: stringVector, at: vector, i: u64, current: string, mut names: dict, mut spans: vector, mut rows: stringVector) {
+    t = w[i]
+    prev = w[i-1]
+    next = w[i+1]
+    kind = names[current + t]
+    if t == "String" && next == "::" && names["global/String"] == 0 {
+        if w[i+2] == "new" && w[i+3] == "(" && w[i+4] == ")" {
+            syntax(mut spans, mut rows, i, at[i], at[i+4]+1, "\"\"")
+        } else if w[i+2] == "from" && w[i+3] == "(" && literal(w[i+4],34) && w[i+5] == ")" {
+            syntax(mut spans, mut rows, i, at[i], at[i+5]+1, w[i+4])
+        }
+        return
+    }
+    if prev == "." || prev == "::" { return }
+    if next == "." && kind != 0 {
+        field = w[i+2]
+        record = w[names["type/" + current + t]]
+        if (kind == 2 || kind == 3 || kind == 6) && field == "length" {
+            issue(mut spans, mut rows, i, "not_struct", "use .len", at[i+2], at[i+2]+6, "len")
+        } else if (kind == 2 || kind == 3 || kind == 6) && field == "len" && w[i+3] == "(" && w[i+4] == ")" {
+            issue(mut spans, mut rows, i, "unknown_module", "use .len without parentheses", at[i], at[i+4]+1, t + ".len")
+        } else if kind == 3 && field == "push" && w[i+3] == "(" {
+            issue(mut spans, mut rows, i, "unknown_module", "push takes a mutable vector", at[i], at[i+4], "push(mut " + t + ", ")
+        } else if w[i+3] == "(" {
+            problem(mut spans, mut rows, i, "unknown_module", "call functions as module.name(...)")
+        } else if record != "" && w[names["global/" + record]] == "struct" &&
+            names["field/" + record + "/" + field] == 0 {
+            problem(mut spans, mut rows, i, "unknown_field", "unknown field '" + field + "'")
+        } else if kind == 10 && field == "len" {
+            pos = names["unwrap/" + current + t]
+            if pos != 0 {
+                issue(mut spans, mut rows, i, "not_buffer", "handle the Result before using .len", pos, pos, "?")
+                names["unwrap/" + current + t] = 0
+            }
+        }
+    }
+    if next == "(" && kind == 0 && names["global/" + t] == 0 && names["imports"] == 0 {
+        if t == "println" && boundary(prev) {
+            issue(mut spans, mut rows, i, "unknown_function", "use print", at[i], at[i]+7, "print")
+        } else if (t == "Ok" || t == "Err") && prev == "return" {
+            replacement = "success"
+            if t == "Err" { replacement = "failure" }
+            issue(mut spans, mut rows, i, "unknown_function", "use " + replacement, at[i], at[i]+t.len, replacement)
+        } else if t == "len" && w[i+3] == ")" && names[current + w[i+2]] >= 2 && names[current + w[i+2]] <= 6 {
+            issue(mut spans, mut rows, i, "unknown_function", "use .len", at[i], at[i+3]+1, w[i+2] + ".len")
+        } else if !builtin(t) && (prev == "=" || prev == "(" || prev == "return" || boundary(prev)) {
+            problem(mut spans, mut rows, i, "unknown_function", "undefined function '" + t + "'")
+        }
+        return
+    }
+    if kind != 0 {
+        ownership(w, at, i, current, names, mut spans, mut rows)
+        if kind == 4 && next == "[" && w[i+3] == "]" && w[i+4] == "=" && names["written/" + current + t] == 0 {
+            names["written/" + current + t] = 1
+            problem(mut spans, mut rows, i, "read_only", "cannot modify a read-only parameter")
+        }
+        if kind == 10 && prev == "if" && next == "{" && names["boolean/" + current + t] == 0 &&
+            names["unwrap/" + current + t] != 0 && names["last/" + current + t] == i {
+            pos = endAt(w, at, i)
+            issue(mut spans, mut rows, i, "type_mismatch", "test whether the Result succeeded", pos, pos, ".ok")
+        }
+        return
+    }
+    if t == "true" || t == "false" || t == "move" || t == "mut" || t == "fn" || t == "not" ||
+       names["global/" + t] != 0 || next == "." || next == "::" || next == "=" || builtin(t) { return }
+    if prev == "=" || prev == "+" || prev == "==" || prev == "return" ||
+        (prev == "(" && (w[i-2] == "print" || (name(w[i-2]) && next == ")"))) {
+        if t == "True" || t == "False" {
+            value = "true"
+            if t == "False" { value = "false" }
+            issue(mut spans, mut rows, i, "unknown_name", "use lowercase booleans", at[i], at[i] + t.len, value)
+        } else { problem(mut spans, mut rows, i, "unknown_name", "undefined name '" + t + "'") }
+    }
+}
+
+fn arithmetic(w: stringVector, at: vector, i: u64, current: string,
+              mut names: dict, mut spans: vector, mut rows: stringVector) {
+    op = w[i]
+    left = w[i-1]
+    right = w[i+1]
+    key = current + right
+    kind = names[key]
+    if (op == "+" || op == "+=") && (literal(left, 34) || names[current + left] == 6) {
+        if kind == 10 {
+            pos = names["unwrap/" + key]
+            if pos != 0 && names["last/" + key] == i+1 && current == "main/" {
+                issue(mut spans, mut rows, i+1, "type_mismatch", "handle the Result before joining strings", pos, pos, "?")
+                names["unwrap/" + key] = 0
+            }
+        } else if kind == 7 || kind == 8 || kind == 9 || kind == 11 {
+            if w[i+2] == ")" || w[i+2] == "+" || finish(w[i+2]) {
+                issue(mut spans, mut rows, i+1, "type_mismatch", "convert this value with text(" + right + ")",
+                    at[i+1], at[i+1]+right.len, "text(" + right + ")")
+            } else {
+                problem(mut spans, mut rows, i+2, "type_mismatch", "convert the full expression with text(...)")
+            }
+        }
+    } else if names[current + left] == 8 && integer(right) {
+        pos = at[i+1]+right.len
+        if right.len < 16 && !contains(right, "x") && !contains(right, "X") {
+            issue(mut spans, mut rows, i+1, "type_mismatch", "use a floating-point literal", pos, pos, ".0")
+        }
+    } else if integer(left) && (kind == 9 || (right == "i64" && w[i+2] == "(")) && left.len < 19 &&
+        (w[i-2] == "(" || w[i-2] == "=" || w[i-2] == "if" || w[i-2] == "return") {
+        issue(mut spans, mut rows, i+1, "type_mismatch", "make the signed operand explicit",
+            at[i-1], at[i-1]+left.len, "i64(" + left + ")")
+    }
+}
+
+fn arm(s: string, w: stringVector, at: vector, i: u64, subject: string,
+       mut spans: vector, mut rows: stringVector) {
+    t = w[i]
+    if t == "," && w[i-1] == "}" {
+        syntax(mut spans, mut rows, i, at[i], at[i]+1, "")
+    } else if t == "=>" {
+        if w[i+1] == "{" { syntax(mut spans, mut rows, i, at[i], at[i+1], "") }
+        else if w[i+1] == "return" || (w[i+1] == "print" && w[i+2] == "(") {
+            j = i+1
+            while !boundary(w[j]) { j = j+1 }
+            stop = endAt(w, at, j-1)
+            end = stop
+            if w[j-1] == "," { end = endAt(w, at, j-2) }
+            syntax(mut spans, mut rows, i, at[i], stop, "{ " + part(s, at[i+1], end) + " }")
+        } else { problem(mut spans, mut rows, i, "syntax_error", "wrap each match arm in braces") }
+    } else if t == "_" && w[i+1] == "{" {
+        issue(mut spans, mut rows, i, "unknown_case", "write else for the remaining cases", at[i], at[i]+1, "else")
+    } else if t == subject && w[i+1] == "." && w[i+3] == "{" && boundary(w[i-1]) {
+        issue(mut spans, mut rows, i, "match_case", "write the case name alone", at[i], at[i+2], "")
+    }
+}
+
+fn analyze(s: string, w: stringVector, at: vector, mut names: dict, mut spans: vector, mut rows: stringVector) {
+    nl = newline(s)
+    current = ""
+    depth = 0
+    head = false
+    counted = false
+    matchDepth = 0
+    subject = ""
+    result = 0
+    parentheses = 0
+    badArm = false
+    for i in 8..w.len-10 {
+        t = w[i]
+        prev = w[i-1]
+        next = w[i+1]
+        a = at[i]
+        b = a + t.len
+        if t == "fn" || t == "def" {
+            if depth != 0 { problem(mut spans, mut rows, i, "syntax_error", "check the preceding closing braces") }
+            current = next + "/"
+            result = names["result/" + next]
+            depth = 0
+            names["loop"] = 0
+            parentheses = 0
+        }
+        if t == "{" {
+            depth = depth + 1
+            head = false
+            counted = false
+            continue
+        }
+        if t == "}" {
+            if depth != 0 { depth = depth - 1 }
+            if depth == 0 { current = "" }
+            if depth < matchDepth { matchDepth = 0 }
+            if depth < names["loop"] { names["loop"] = 0 }
+            continue
+        }
+        if t == "\n" { continue }
+        if parentheses != 0 && prev == "\n" && t == "print" && next == "(" && w[i-2] == ")" {
+            problem(mut spans, mut rows, i, "syntax_error", "check the preceding closing parenthesis")
+            parentheses = 0
+        }
+        if t == "(" { parentheses = parentheses+1 }
+        else if t == ")" && parentheses != 0 { parentheses = parentheses-1 }
+        if t == "if" || t == "while" || t == "for" { head = true }
+        if t == "while" || t == "for" || t == "loop" { names["loop"] = depth+1 }
+        if t == ";" {
+            if !counted { semicolon(s, w, at, i, head || parentheses != 0, nl, mut spans, mut rows) }
+            counted = head
+            continue
+        }
+        if t[0] == '#' || (t.len >= 2 && t[0] == '/' && t[1] == '*') {
+            comment(s, w, at, i, mut spans, mut rows)
+            continue
+        }
+        if t[0] == 34 || t[0] == 39 {
+            if !literal(t, t[0]) { problem(mut spans, mut rows, i, "unterminated_string", "unterminated literal") }
+            else if t[0] == 39 && count(t, 1, t.len-1) > 1 && !contains(t, "\\") && !contains(t, "\"") {
+                issue(mut spans, mut rows, i, "invalid_byte", "use double quotes for a string", a, b, "\"" + part(t, 1, t.len-1) + "\"")
+            }
+            for byte in t {
+                if byte < 32 {
+                    problem(mut spans, mut rows, i, "invalid_character", "unexpected control byte in literal")
+                    break
+                }
+            }
+            continue
+        }
+        if t[0] >= 128 || t[0] < 32 {
+            problem(mut spans, mut rows, i, "invalid_character", "unexpected character")
+            continue
+        }
+        if boundary(prev) && name(t) && declaration(s, w, at, i, current, mut names, mut spans, mut rows) {
+            if next == "=" && names["result/" + w[i+2]] == 10 && w[i+3] == "(" && w[i+5] == ")" && finish(w[i+6]) {
+                names["unwrap/" + current + t] = at[i+5]+1
+                names["boolean/" + current + t] = names["boolResult/" + w[i+2]]
+            }
+            continue
+        }
+        if depth == 0 {
+            if t == "return" {
+                problem(mut spans, mut rows, i, "syntax_error", "return must be inside a function")
+            } else if t == "import" && name(next) && names["import/" + next] != i &&
+                (w[i+2] == "\n" || w[i+2] == "") && at[i+2] == endAt(w, at, i+1) {
+                issue(mut spans, mut rows, i+1, "duplicate_import", "module already imported", a, at[i+3], "")
+            } else {
+                header(w, at, i, names, mut spans, mut rows)
+            }
+            continue
+        }
+        if current == "" {
+            if name(t) && next == ":" && w[i+2] == "String" && names["global/String"] == 0 {
+                issue(mut spans, mut rows, i, "field_type", "write string", at[i+2], at[i+2]+6, "string")
+            } else if name(t) && next == ":" && w[i+2] == "float" && names["global/float"] == 0 {
+                problem(mut spans, mut rows, i, "field_type", "unknown field type")
+            }
+            continue
+        }
+        if t == "match" && w[i+2] == "{" {
+            matchDepth = depth+1
+            subject = w[names["type/" + current + next]]
+            badArm = false
+        } else if matchDepth == depth && !badArm {
+            arm(s, w, at, i, subject, mut spans, mut rows)
+            if t == "=>" && next != "{" && next != "return" && next != "print" { badArm = true }
+        }
+        if t == "for" || t == "if" || t == "while" { continue }
+        if name(t) && boundary(prev) && depth == 1 && result == 7 && names[current+t] == 7 &&
+            (next == "*" || next == "+" || next == "-") && integer(w[i+2]) &&
+            (w[i+3] == "}" || (w[i+3] == "\n" && w[i+4] == "}")) {
+            issue(mut spans, mut rows, i, "unused", "return the final value explicitly", a, a, "return ")
+        }
+        if t == "+" || t == "*" || t == "-" || t == "/" || t == ">" || t == "<" || t == "+=" {
+            arithmetic(w, at, i, current, mut names, mut spans, mut rows)
+        }
+        if t == "++" || t == "--" || t == "+=" || t == "-=" {
+            update(s, w, at, i, mut spans, mut rows)
+        } else if t == "range" || t == ".." {
+            rangeLoop(s, w, at, i, mut spans, mut rows)
+        } else if t == "&" && (prev == "(" || prev == ",") && (name(next) || next == "mut") {
+            syntax(mut spans, mut rows, i, a, b, "")
+        } else if t == "elif" && prev == "}" { syntax(mut spans, mut rows, i, a, b, "else if") }
+        else if t == "loop" && next == "{" && boundary(prev) { syntax(mut spans, mut rows, i, a, b, "while true") }
+        else if t == "retrun" && boundary(prev) && !boundary(next) { syntax(mut spans, mut rows, i, a, b, "return") }
+        else if (t == "break" || t == "continue") && names["loop"] == 0 {
+            problem(mut spans, mut rows, i, "outside_loop", "'" + t + "' must be inside a for or while loop")
+        } else if head && t == "=" && w[i-2] == "if" && name(prev) && w[i+2] == "{" && integer(next) {
+            syntax(mut spans, mut rows, i, a, b, "==")
+        } else if head && (t == "and" || t == "or") && prev != "if" && next != "{" {
+            op = "&&"
+            if t == "or" { op = "||" }
+            syntax(mut spans, mut rows, i, a, b, op)
+        } else if head && t == "not" && name(next) {
+            if w[i+2] == "{" { syntax(mut spans, mut rows, i, a, at[i+1], "!") }
+            else { problem(mut spans, mut rows, i, "syntax_error", "write ! and group the negated condition") }
+        } else if (t == "println" || t == "panic" || t == "print") && next == "!" && w[i+2] == "(" {
+            macroCall(w, at, i, mut spans, mut rows)
+        } else if t == "writeFile" && boundary(prev) && next == "(" && w[i+5] == ")" && finish(w[i+6]) {
+            problem(mut spans, mut rows, i, "unused_result", "handle the Result or propagate it with ?")
+        } else if t == "print" && next == "(" && names["result/" + w[i+2]] == 10 &&
+            w[i+3] == "(" && w[i+5] == ")" && w[i+6] == ")" && current == "main/" {
+            issue(mut spans, mut rows, i, "print_type", "handle the Result before printing", at[i+5]+1, at[i+5]+1, "?")
+        } else if next == "." && standard(t) && names["import/" + t] == 0 && names[current + t] == 0 &&
+                  names["added"] == 0 && names["imports"] == 0 && w[i+3] == "(" {
+            insert = 0
+            extra = nl
+            if names["import"] != 0 {
+                insert = at[names["import"]+3]
+                extra = ""
+            }
+            names["added"] = 1
+            issue(mut spans, mut rows, i, "unknown_module", "import the module before use", insert, insert, "import " + t + nl + extra)
+        } else if name(t) {
+            expression(w, at, i, current, mut names, mut spans, mut rows)
+        }
+    }
+}
+
+fn edited(spans: vector, rows: stringVector, r: u64) -> bool {
+    return spans[r+2] != 0 || rows[r+2] != ""
+}
+
+// Edits are monotonic and non-overlapping in the input, or no rewrite
+// is offered. In particular never cross a comment during a replacement.
+fn validate(s: string, mut spans: vector, mut rows: stringVector) {
+    stop = 0
+    for k in 0..spans.len / 3 {
+        r = 3*k
+        if !edited(spans, rows, r) { continue }
+        a = spans[r+1]
+        b = spans[r+2]
+        if a < stop || b < a || b > s.len {
+            spans[r+2] = 0
+            rows[r+2] = ""
+            continue
+        }
+        original = part(s, a, b)
+        if (contains(original, "/*") || contains(original, "//")) &&
+            !(original.len >= 2 && part(original, 0, 2) == "/*") {
+            spans[r+2] = 0
+            rows[r+2] = ""
+        } else { stop = b }
+    }
+}
+
+fn propose(s: string, spans: vector, rows: stringVector) -> string {
+    pieces = stringVector()
+    start = 0
+    for k in 0..spans.len / 3 {
+        r = 3*k
+        if !edited(spans, rows, r) { continue }
+        push(mut pieces, part(s, start, spans[r+1]))
+        push(mut pieces, rows[r+2])
+        start = spans[r+2]
+    }
+    if pieces.len == 0 { return s }
+    push(mut pieces, part(s, start, s.len))
+    return joinText(pieces, "")
+}
+
+fn position(s: string, a: u64, plain: bool) -> string {
+    line = 1
+    start = 0
+    for i in 0..a {
+        if eol(s[i]) {
+            if i == 0 || s[i] != 10 || s[i-1] != 13 { line = line+1 }
+            start = i+1
+        }
+    }
+    column = count(s, start, a)+1
+    if plain { return text(line) + ":" + text(column) }
+    return "\"line\":" + text(line) + ",\"column\":" + text(column)
+}
+
+fn row(s: string, at: vector, spans: vector, rows: stringVector, r: u64) -> string {
+    p = at[spans[r]]
+    fields = "\"file\":" + quote(arg(1)) + "," + position(s, p, false) + ",\"code\":" + quote(rows[r]) + ",\"message\":" + quote(rows[r+1])
+    if !edited(spans, rows, r) {
+        return fields + ",\"hint\":\"Check the declaration, spelling and enclosing block.\""
+    }
+    a = spans[r+1]
+    location = ""
+    if p != a { location = position(s,a,false) + "," }
+    return fields + ",\"fix\":{" + location + "\"remove\":" + text(count(s,a,spans[r+2])) + ",\"insert\":" + quote(rows[r+2]) + "}"
+}
+
+fn rune(s: string, i: u64, end: u64) -> u64 {
+    if end == i+1 { return s[i] }
+    c = s[i] & (127 >> (end-i))
+    for j in i+1..end { c = (c << 6) | (s[j] & 63) }
+    return c
+}
+
+// Keep terminal output bounded. Allow ordinary ASCII, accented Latin
+// text, combining accents, CJK and emoji. Escape all controls, bidi
+// overrides, format characters and unrecognized ranges.
+fn printable(c: u64) -> bool {
+    return (c >= 32 && c < 127) || (c >= 160 && c != 173 && c < 768) ||
+        (c >= 768 && c < 1155) || (c >= 0x3041 && c <= 0x30ff) ||
+        (c >= 0x3400 && c <= 0x9fff) || (c >= 0xac00 && c <= 0xd7a3) ||
+        (c >= 0x1f300 && c < 0x1fb00)
+}
+
+fn clean(s: string, begin: u64, stop: u64) -> string {
+    i = begin
+    output = stringVector()
+    while i < stop {
+        if i-begin >= 384 {
+            push(mut output, "...")
+            break
+        }
+        a = i
+        i = i+1
+        while i < stop && (s[i] & 192) == 128 { i = i+1 }
+        if printable(rune(s,a,i)) { push(mut output, part(s,a,i)) }
+        else { push(mut output, "�") }
+    }
+    return joinText(output, "")
+}
+
+fn bounded(s: string) -> string { return clean(s, 0, s.len) }
+
+fn underline(left: string) -> string {
+    i = 0
+    caret = "  "
+    while i < left.len {
+        begin = i
+        i = i+1
+        while i < left.len && (left[i] & 192) == 128 { i = i+1 }
+        c = rune(left, begin, i)
+        if c >= 768 && c < 880 { continue }
+        if c >= 0x3041 && c != 0xfffd { caret = caret + " " }
+        caret = caret + " "
+    }
+    return caret + "^"
+}
+
+fn display(s: string, at: vector, spans: vector, rows: stringVector, r: u64) {
+    pos = at[spans[r]]
+    print(bounded(arg(1)) + ":" + position(s,pos,true) + " [" + rows[r] + "] " + bounded(rows[r+1]))
+    begin = pos
+    while begin > 0 && !eol(s[begin-1]) && pos-begin < 128 { begin = begin-1 }
+    prefix = ""
+    if begin > 0 && !eol(s[begin-1]) {
+        prefix = "..."
+        while begin < pos && (s[begin] & 192) == 128 { begin = begin+1 }
+    }
+    end = pos
+    while end < s.len && !eol(s[end]) && end-pos < 128 { end = end+1 }
+    suffix = ""
+    if end < s.len && !eol(s[end]) {
+        suffix = "..."
+        while end < s.len && (s[end] & 192) == 128 { end = end+1 }
+    }
+    left = prefix + clean(s, begin, pos)
+    print("  " + left + clean(s, pos, end) + suffix)
+    print(underline(left))
+    if !edited(spans, rows, r) {
+        print("  hint: Check the declaration, spelling and enclosing block.")
+        return
+    }
+    location = ""
+    a = spans[r+1]
+    b = spans[r+2]
+    if pos != a { location = " at " + position(s, a, true) }
+    if a == b { print("  fix: insert " + quote(bounded(rows[r+2])) + location) }
+    else if rows[r+2] == "" { print("  fix: remove " + quote(clean(s,a,b)) + location) }
+    else { print("  fix: replace " + quote(clean(s,a,b)) + " with " + quote(bounded(rows[r+2])) + location) }
+}
+
+fn report(s: string, at: vector, spans: vector, rows: stringVector, plain: bool) {
+    size = spans.len / 3
+    selected = 0
+    firstUnfixed = size
+    for i in 0..size {
+        code = rows[i*3]
+        if code == "unexpected_semicolon" || code == "unknown_type" {
+            selected = i
+            break
+        }
+    }
+    for i in 0..size {
+        if !edited(spans, rows, i*3) {
+            firstUnfixed = i
+            break
+        }
+    }
+    diagnoses = stringVector()
+    shown = 0
+    fixes = 0
+    for i in 0..size {
+        reserve = 0
+        if selected > i { reserve = reserve+1 }
+        if firstUnfixed > i && firstUnfixed < size && firstUnfixed != selected { reserve = reserve+1 }
+        if edited(spans, rows, i*3) { fixes = fixes + 1 }
+        if shown + reserve < 20 {
+            if plain { display(s, at, spans, rows, i*3) }
+            else { push(mut diagnoses, "{" + row(s, at, spans, rows, i*3) + "}") }
+            shown = shown+1
+        }
+    }
+    if plain {
+        if size > shown { print(text(size-shown) + " more not shown") }
+        label = " errors"
+        if size == 1 { label = " error" }
+        if fixes != 0 {
+            print(text(size) + label + ", " + text(fixes) + " with an exact fix. Preview: vela fix " + bounded(arg(1)))
+        } else { print(text(size) + label) }
+        return
+    }
+    fields = row(s, at, spans, rows, selected*3)
+    omitted = ""
+    if diagnoses.len != size { omitted = ",\"omitted\":" + text(size-diagnoses.len) }
+    print("{\"ok\":false," + fields + ",\"diagnostics\":[" + joinText(diagnoses, ",") + "]" + omitted + "}")
+}
+
+// Do not mask an ownership, callback, import or other compiler error
+// merely because another token elsewhere suggests a local correction.
+fn covered(primary: string, rows: stringVector) -> bool {
+    if contains(primary, "\"code\":\"syntax_error\"") { return true }
+    if contains(primary, "\"code\":\"check\"") {
+        return contains(primary, "expected owned") || contains(primary, "unknown type ") ||
+            contains(primary, "unknown enum case ") || contains(primary, "expected =") ||
+            contains(primary, "unsupported conversion to text") || contains(primary, "expected len") ||
+            contains(primary, "unterminated") || contains(primary, "unsupported declaration ") ||
+            contains(primary, "duplicate import ") || contains(primary, "module not imported ") ||
+            contains(primary, "unknown field ") || contains(primary, "expected identifier") ||
+            contains(primary, "invalid source span") || contains(primary, "unexpected control byte")
+    }
+    for i in 0..rows.len / 3 {
+        if contains(primary, "\"code\":" + quote(rows[i*3])) { return true }
+    }
+    return false
+}
+
+fn main() {
+    raw = readFile(arg(2))?
+    end = raw.len
+    while end != 0 && eol(raw[end-1]) { end = end - 1 }
+    primary = part(raw, 0, end)
+    prefix = "{\"ok\":false,\"file\":" + quote(arg(1)) + ","
+    plain = arg(4) == "--text"
+    input = readFile(arg(1))
+    if !input.ok || !contains(primary, prefix) {
+        if !plain { print(primary) }
+        return
+    }
+    s = input.value
+    words = stringVector()
+    at = vector()
+    names = dict()
+    spans = vector()
+    rows = stringVector()
+    if !scan(s, mut words, mut at) {
+        if !plain { print(primary) }
+        return
+    }
+    index(words, mut names)
+    analyze(s, words, at, mut names, mut spans, mut rows)
+    if spans.len == 0 || !covered(primary, rows) {
+        if !plain { print(primary) }
+        return
+    }
+    validate(s, mut spans, mut rows)
+    if arg(3) != "" {
+        changed = propose(s, spans, rows)
+        if changed != s {
+            data = heap(changed.len)
+            for i in 0..changed.len { data[i] = changed[i] }
+            writeBlob(arg(3), freeze(data))?
+        }
+    }
+    report(s, at, spans, rows, plain)
+}

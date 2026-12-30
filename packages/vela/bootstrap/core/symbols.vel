@@ -562,7 +562,9 @@ fn marker(s: string, start: u64, key: string) -> bool {
 
 // Public lists in an imported file select its advertised API. A sentence
 // beginning with "// Public" is only a list when every field is a name.
-fn publicNames(s: string, module: string, mut shown: dict) {
+fn publicNames(s: string, module: string, mut shown: dict, mut titles: stringVector) {
+    title = ""
+    group = 0
     more = false
     line = 0
     while line < s.len {
@@ -578,8 +580,11 @@ fn publicNames(s: string, module: string, mut shown: dict) {
             if end-begin < 10 || !marker(s, begin, "// Public") { continue }
             begin = begin + 9
             if s[begin] != ' ' && s[begin] != ':' { continue }
+            start = begin
+            while start < end && s[start] == ' ' { start = start+1 }
             while begin < end && s[begin] != ':' { begin = begin + 1 }
             if begin == end { continue }
+            title = plain(diagnostic.part(s, start, begin), 100)
             begin = begin + 1
         }
         names = stringVector()
@@ -601,8 +606,218 @@ fn publicNames(s: string, module: string, mut shown: dict) {
         if begin != end { continue }
         more = true
         shown[module] = 1
-        for i in 0..names.len { shown[module + names[i]] = 1 }
+        if !continuation {
+            heading = "#" + module + ":" + title
+            if !hasKey(shown, heading) {
+                shown[heading] = titles.len
+                push(mut titles, title)
+            }
+            group = shown[heading]
+        }
+        for i in 0..names.len {
+            if !hasKey(shown, module + names[i]) { shown[module + names[i]] = group }
+        }
     }
+}
+
+// Paths in a brief are relative to the invocation directory when possible.
+// The loader's origin paths are still used for resolving and checking --entry.
+fn relative(file: string) -> string {
+    cwd = arg(7)
+    if cwd != "/" { cwd = cwd + "/" }
+    if marker(file, 0, cwd) { return diagnostic.part(file, cwd.len, file.len) }
+    if marker(file, 0, "./") { return diagnostic.part(file, 2, file.len) }
+    return file
+}
+
+fn nearby(a: string, b: string) -> bool {
+    if a.len > 100 || b.len > 100 || a.len > b.len+1 || b.len > a.len+1 { return false }
+    i = 0
+    while i < a.len && i < b.len && a[i] == b[i] { i = i+1 }
+    if i == a.len || i == b.len { return true }
+    j = i
+    if a.len == b.len && i+1 < a.len && a[i] == b[i+1] && a[i+1] == b[i] {
+        i = i+1
+        j = j+1
+    }
+    if a.len >= b.len { i = i+1 }
+    if b.len >= a.len { j = j+1 }
+    while i < a.len {
+        if a[i] != b[j] { return false }
+        i = i+1
+        j = j+1
+    }
+    return true
+}
+
+fn problem(code: string, message: string, wanted: string, names: stringVector) {
+    suggestions = stringVector()
+    for i in 0..names.len {
+        if names[i] != "" && nearby(wanted, names[i]) {
+            push(mut suggestions, diagnostic.quote(plain(names[i], 100)))
+            if suggestions.len == 3 { break }
+        }
+    }
+    print("{\"ok\":false,\"code\":" + diagnostic.quote(code) + ",\"message\":" +
+        diagnostic.quote(message) + ",\"suggestions\":[" + joinText(suggestions, ",") + "]}")
+}
+
+// Only the contiguous comment immediately above a declaration is eligible.
+// Keep a single introductory sentence or the complete first line.
+fn note(s: string, offset: u64) -> string {
+    end = offset
+    while end != 0 && s[end-1] != 10 { end = end-1 }
+    stop = end
+    while end != 0 {
+        start = end-1
+        while start != 0 && s[start-1] != 10 { start = start-1 }
+        if !marker(s, start, "//") { break }
+        if marker(s, start, "// Public") { return "" }
+        end = start
+    }
+    result = ""
+    while end < stop {
+        start = end+2
+        while end < stop && s[end] != 10 { end = end+1 }
+        last = end
+        end = end+1
+        while start < last && s[start] <= 32 { start = start+1 }
+        while last > start && s[last-1] <= 32 { last = last-1 }
+        if start == last { continue }
+        if result != "" { result = result + " " }
+        result = result + diagnostic.part(s, start, last)
+        c = s[last-1]
+        if result.len > 160 || c == '.' || c == '!' || c == '?' || c == ':' { break }
+        for i in 1..result.len {
+            if result[i-1] == '.' && result[i] == ' ' { return plain(diagnostic.part(result, 0, i), 240) }
+        }
+    }
+    short = plain(result, 240)
+    if result.len > 240 {
+        count = 0
+        for c in result { if (c & 192) != 128 { count = count+1 } }
+        if count > 240 { short = short + " (" + text(count) + " characters)" }
+    }
+    return short
+}
+
+fn item(signature: string, line: u64, comment: string, callers: string) -> string {
+    out = "{\"signature\":" + diagnostic.quote(signature)
+    if line != 0 { out = out + ",\"line\":" + text(line) }
+    if comment != "" { out = out + ",\"comment\":" + diagnostic.quote(comment) }
+    return out + callers + "}"
+}
+
+fn nativeItem(row: string) -> string {
+    for i in 0..row.len {
+        if marker(row, i, "  // ") {
+            return item(diagnostic.part(row, 0, i), 0, plain(diagnostic.part(row, i+5, row.len), 240), "")
+        }
+    }
+    return item(row, 0, "", "")
+}
+
+fn briefSection(kind: string, name: string, file: string, entries: stringVector, names: string,
+           left: u64, internal: u64) -> string {
+    out = "{\"kind\":" + diagnostic.quote(kind)
+    if name != "" { out = out + ",\"module\":" + diagnostic.quote(name) }
+    if file != "" { out = out + ",\"file\":" + diagnostic.quote(relative(file)) }
+    if names != "" { out = out + ",\"names\":{" + names + "}" }
+    else if entries.len != 0 { out = out + ",\"declarations\":[" + joinText(entries, ",") + "]" }
+    if left != 0 { out = out + ",\"left_out\":" + text(left) }
+    if internal != 0 { out = out + ",\"internal\":" + text(internal) }
+    return out + "}"
+}
+
+fn render(file: string, parts: stringVector) {
+    print("{\"ok\":true,\"file\":" + diagnostic.quote(relative(file)) + ",\"sections\":[" + joinText(parts, ",") + "]}")
+}
+
+// Sort only the bounded caller prefix by file, line and name. The complete
+// distinct count still determines more_users for the compact overview.
+fn jsonUsers(seen: dict, ids: dict, meta: u64[], inputs: stringVector, modules: stringVector,
+             files: stringVector, http: bool, lines: u64[], limit: u64) -> string {
+    if seen.len == 0 { return "" }
+    order = array(limit+1)
+    paths = stringVector()
+    names = stringVector()
+    n = 0
+    for i in 0..seen.len {
+        id = ids[keyAt(seen, i)]*10
+        file = relative(path(modules[meta[id+4]], files[meta[id]], http))
+        name = plain(word(inputs[meta[id]], meta[id+8]), 100)
+        push(mut paths, file)
+        push(mut names, name)
+        j = n
+        while j > 0 {
+            k = order[j-1]
+            other = lines[ids[keyAt(seen, k)]]
+            if paths[k] < file || (paths[k] == file &&
+               (other < lines[id/10] || (other == lines[id/10] && names[k] <= name))) { break }
+            order[j] = k
+            j = j-1
+        }
+        order[j] = i
+        if n < limit { n = n+1 }
+    }
+    items = stringVector()
+    for i in 0..n {
+        k = order[i]
+        push(mut items, "{\"name\":" + diagnostic.quote(names[k]) + ",\"file\":" +
+            diagnostic.quote(paths[k]) + ",\"line\":" + text(lines[ids[keyAt(seen, k)]]) + "}")
+    }
+    output = ",\"used_by\":[" + joinText(items, ",") + "]"
+    if n < seen.len { output = output + ",\"more_users\":" + text(seen.len-n) }
+    return output
+}
+
+fn collectUses(i: u64, links: u64[], values: stringVector, ids: dict, natives: dict, mut uses: dict) {
+    for edge in 0..5 {
+        if edge == 1 { continue }
+        j = links[i*6 + edge]
+        while j != 0 {
+            key = values[j]
+            if hasKey(ids, key) || hasKey(natives, key) { uses[key] = ids[key] }
+            j = links[j]
+        }
+    }
+}
+
+// Public lists retain their heading order. Any types reached through
+// signatures but absent from those lists come after the named groups.
+fn offered(module: string, file: string, full: bool, available: stringVector,
+           names: stringVector, groups: vector, titles: stringVector, size: u64,
+           count: u64, internal: u64) -> string {
+    order = array(names.len)
+    for i in 0..names.len {
+        pos = i
+        while pos > 0 && groups[order[pos-1]] > groups[i] {
+            order[pos] = order[pos-1]
+            pos = pos-1
+        }
+        order[pos] = i
+    }
+    declarations = stringVector()
+    compact = stringVector()
+    words = stringVector()
+    last = ""
+    for i in 0..names.len {
+        k = order[i]
+        if full || size <= 1200 {
+            push(mut declarations, available[k])
+            continue
+        }
+        heading = "names"
+        if groups[k] != ~0 { heading = titles[groups[k]] }
+        if last != "" && heading != last {
+            push(mut compact, diagnostic.quote(last) + ":" + diagnostic.quote(joinText(words, " ")))
+            clear(mut words)
+        }
+        last = heading
+        push(mut words, names[k])
+    }
+    if last != "" { push(mut compact, diagnostic.quote(last) + ":" + diagnostic.quote(joinText(words, " "))) }
+    return briefSection("available", module, file, declarations, joinText(compact, ","), count-names.len, internal)
 }
 
 fn list(slot: u64, links: u64[], values: stringVector, limit: u64) -> string {
@@ -623,6 +838,7 @@ fn users(i: u64, links: u64[], values: stringVector, ids: dict, meta: u64[],
          lines: u64[], limit: u64) -> string {
     names = stringVector()
     seen = dict()
+    structured = arg(1) == "--brief-json"
     for edge in 0..2 {
         k = links[i*6+1+edge*4]
         while k != 0 {
@@ -630,7 +846,7 @@ fn users(i: u64, links: u64[], values: stringVector, ids: dict, meta: u64[],
             k = links[k]
             if hasKey(seen, key) { continue }
             seen[key] = 1
-            if names.len >= limit { continue }
+            if structured || names.len >= limit { continue }
             id = ids[key]*10
             name = plain(word(inputs[meta[id]], meta[id+8]), 100)
             if meta[id+4] != meta[i*10+4] {
@@ -640,6 +856,7 @@ fn users(i: u64, links: u64[], values: stringVector, ids: dict, meta: u64[],
             push(mut names, name)
         }
     }
+    if structured { return jsonUsers(seen, ids, meta, inputs, modules, files, http, lines, limit) }
     if names.len == 0 { return "" }
     more = ""
     if seen.len > limit { more = " and " + text(seen.len-limit) + " more" }
@@ -684,7 +901,12 @@ fn homeModule(files: stringVector, modules: stringVector, order: vector, index: 
         first = index["%" + module]
         if first < files.len && path(module, files[first], http) == arg(6) { return i }
     }
-    fail(plain(files[0], 4096) + " does not import " + plain(arg(6), 4096))
+    message = plain(files[0], 4096) + " does not import " + plain(arg(6), 4096)
+    if arg(1) == "--brief-json" {
+        names = stringVector()
+        problem("not_imported", message, "", names)
+    }
+    fail(message)
     return 0
 }
 
@@ -756,11 +978,26 @@ fn brief(files: stringVector, inputs: stringVector, modules: stringVector, index
     if hasKey(index, "+hex") || hasKey(index, "+sqlite") || hasKey(index, "+net") || hasKey(index, "+scan") {
         nativeItems(index, seen, mut natives, mut operations)
     }
+    structured = arg(1) == "--brief-json"
+    parts = stringVector()
+    homeFile = files[0]
+    if arg(6) != "" { homeFile = arg(6) }
     if arg(4) != "" {
         target = ids[prefix(modules[home], http) + arg(4)]
         if target == 0 { target = ids[arg(4)] }
         if target == 0 {
-            if !hasKey(natives, arg(4)) { fail("unknown symbol '" + plain(arg(4), 100) + "'") }
+            if !hasKey(natives, arg(4)) {
+                message = "unknown symbol '" + plain(arg(4), 100) + "'"
+                if structured { problem("unknown_symbol", message, arg(4), display) }
+                fail(message)
+            }
+            if structured {
+                entries = stringVector()
+                push(mut entries, nativeItem(operations[natives[arg(4)]]))
+                push(mut parts, briefSection("symbol", "", "", entries, "", 0, 0))
+                render(homeFile, parts)
+                return
+            }
             print(operations[natives[arg(4)]])
             return
         }
@@ -769,17 +1006,8 @@ fn brief(files: stringVector, inputs: stringVector, modules: stringVector, index
         source = inputs[meta[id]]
         file = path(owner, files[meta[id]], http)
         title = plain(header(id, source, display, meta, edits, true), 4000)
-        if !marker(file, 0, "@std/") { title = title + "  // line " + text(lines[target]) }
         uses = dict()
-        for edge in 0..5 {
-            if edge == 1 { continue }
-            j = links[target*6 + edge]
-            while j != 0 {
-                key = values[j]
-                if hasKey(ids, key) || hasKey(natives, key) { uses[key] = ids[key] }
-                j = links[j]
-            }
-        }
+        collectUses(target, links, values, ids, natives, mut uses)
         reach(inputs, meta, edits, labels, mut uses)
         deps = stringVector()
         push(mut deps, "")
@@ -787,6 +1015,35 @@ fn brief(files: stringVector, inputs: stringVector, modules: stringVector, index
         for j in 0..uses.len {
             if keyAt(uses, j) != labels[target] { add(0, keyAt(uses, j), mut next, mut deps) }
         }
+        if structured {
+            entries = stringVector()
+            line = lines[target]
+            if marker(file, 0, "@std/") { line = 0 }
+            callers = users(target, links, values, ids, meta, inputs, modules, files, http, lines, 400)
+            push(mut entries, item(title, line, note(source, meta[id+1]), callers))
+            push(mut parts, briefSection("symbol", "", file, entries, "", 0, 0))
+            dependencies = stringVector()
+            pos = next[0]
+            count = 0
+            while pos != 0 {
+                key = deps[pos]
+                pos = next[pos]
+                count = count+1
+                if count > 400 { continue }
+                dep = ids[key]*10
+                if dep == 0 { push(mut dependencies, nativeItem(operations[natives[key]])) }
+                else {
+                    s = inputs[meta[dep]]
+                    sig = plain(header(dep, s, display, meta, edits, true), 4000)
+                    push(mut dependencies, item(sig, 0, note(s, meta[dep+1]), ""))
+                }
+            }
+            if count != 0 { push(mut parts, briefSection("uses", "", "", dependencies, "", count-dependencies.len, 0)) }
+            render(homeFile, parts)
+            return
+        }
+        if !marker(file, 0, "@std/") { title = title + "  // line " + text(lines[target]) }
+
         print("# " + plain(file, 4096))
         print(title + users(target, links, values, ids, meta, inputs, modules, files, http, lines, 400))
         pos = next[0]
@@ -811,6 +1068,14 @@ fn brief(files: stringVector, inputs: stringVector, modules: stringVector, index
         for j in 0..index[edges] { push(mut sections, index[edges + text(j)]) }
     }
     shown = dict()
+    titles = stringVector()
+    needed = dict()
+    if structured && selected == ~0 {
+        for i in ranges[home*2]..ranges[home*2+1] {
+            if labels[i] != "" { collectUses(i, links, values, ids, natives, mut needed) }
+        }
+        reach(inputs, meta, edits, labels, mut needed)
+    }
     scanned = array(inputs.len)
     included = dict()
     for i in 1..labels.len {
@@ -821,7 +1086,7 @@ fn brief(files: stringVector, inputs: stringVector, modules: stringVector, index
         if selected != ~0 && owner != selected { continue }
         if selected == ~0 && owner != home && !hasKey(index, modules[home] + ":" + module) { continue }
         if scanned[file] == 0 {
-            publicNames(inputs[file], prefix(module, http), mut shown)
+            publicNames(inputs[file], prefix(module, http), mut shown, mut titles)
             scanned[file] = 1
         }
     }
@@ -845,6 +1110,80 @@ fn brief(files: stringVector, inputs: stringVector, modules: stringVector, index
         if first < files.len { source = files[first] }
         file = plain(path(module, source, http), 4096)
         name = plain(moduleName(module, files[0], http), 100)
+        if structured {
+            own = owner == home && selected == ~0
+            entries = stringVector()
+            available = stringVector()
+            names = stringVector()
+            groups = vector()
+            size = 0
+            count = 0
+            internal = 0
+            total = 0
+            for i in ranges[owner*2]..ranges[owner*2+1] {
+                key = labels[i]
+                if key == "" { continue }
+                if !hasKey(included, key) {
+                    internal = internal+1
+                    continue
+                }
+                id = i*10
+                s = inputs[meta[id]]
+                here = own || hasKey(needed, key)
+                if here {
+                    total = total+1
+                    if total > 400 { continue }
+                } else {
+                    count = count+1
+                    if count > 400 { continue }
+                }
+                line = lines[i]
+                if marker(file, 0, "@std/") { line = 0 }
+                title = plain(header(id, s, display, meta, edits, true), 4000)
+                callers = ""
+                if own { callers = users(i, links, values, ids, meta, inputs, modules, files, http, lines, 24) }
+                value = item(title, line, note(s, meta[id+1]), callers)
+                if here { push(mut entries, value) }
+                else {
+                    push(mut available, value)
+                    push(mut names, plain(word(s, meta[id+8]), 100))
+                    group = ~0
+                    if hasKey(shown, key) {
+                        label = titles[shown[key]]
+                        if label != "" && label != "names" { group = shown[key] }
+                    }
+                    push(mut groups, group)
+                    size = size + title.len + 1
+                }
+            }
+            if own {
+                push(mut parts, briefSection("declarations", "", file, entries, "", total-entries.len, 0))
+                continue
+            }
+            start = prefix(module, http)
+            for j in 0..natives.len {
+                key = keyAt(natives, j)
+                if start == "" || !marker(key, 0, start) { continue }
+                row = operations[valueAt(natives, j)]
+                if hasKey(needed, key) {
+                    total = total+1
+                    if total <= 400 { push(mut entries, nativeItem(row)) }
+                } else {
+                    count = count+1
+                    if count > 400 { continue }
+                    push(mut available, nativeItem(row))
+                    push(mut names, diagnostic.part(key, start.len, key.len))
+                    push(mut groups, ~0)
+                    size = size+row.len+1
+                }
+            }
+            if entries.len != 0 { push(mut parts, briefSection("used", name, file, entries, "", total-entries.len, 0)) }
+            if count != 0 || internal != 0 || selected != ~0 {
+                push(mut parts, offered(name, file, selected != ~0, available, names, groups, titles, size, count, internal))
+            }
+            continue
+        }
+
         if section != 0 { print("") }
         if owner == home && selected == ~0 { print("# " + file) }
         else { print("# " + name + " (" + file + ")") }
@@ -878,12 +1217,27 @@ fn brief(files: stringVector, inputs: stringVector, modules: stringVector, index
         if selected != ~0 && internal != 0 { print(text(internal) + " internal declarations left out") }
     }
     extra = false
+    types = stringVector()
+    count = 0
     for j in direct..included.len {
         id = valueAt(included, j)*10
         if scanned[meta[id]] != 0 || meta[id+4] == home { continue }
+        if structured {
+            count = count+1
+            if count <= 400 {
+                s = inputs[meta[id]]
+                sig = plain(header(id, s, display, meta, edits, true), 4000)
+                push(mut types, item(sig, 0, note(s, meta[id+1]), ""))
+            }
+            continue
+        }
         if !extra { print("\n# types reached through signatures") }
         extra = true
         print(plain(header(id, inputs[meta[id]], display, meta, edits, true), 4000))
+    }
+    if structured {
+        if count > 0 { push(mut parts, briefSection("types", "", "", types, "", count-types.len, 0)) }
+        render(homeFile, parts)
     }
 }
 
@@ -917,7 +1271,7 @@ fn report(files: stringVector, inputs: stringVector, modules: stringVector,
     order = vector()
     visible(0, modules, index, mut seen, mut order)
     http = hasKey(index, "+http") && seen[index["+http"]] != 0
-    summary = arg(1) == "--brief"
+    summary = arg(1) == "--brief" || arg(1) == "--brief-json"
     human = summary || arg(1) == "--text" || arg(1) == "--text-symbol"
     single = arg(1) == "--symbol" || arg(1) == "--text-symbol"
     // Keep every visible label for cross-module edges. Restrict only
@@ -934,7 +1288,11 @@ fn report(files: stringVector, inputs: stringVector, modules: stringVector,
         }
         if selected == ~0 {
             message = "no module '" + plain(arg(5), 100) + "' in this program"
-            if !human {
+            if arg(1) == "--brief-json" {
+                known = stringVector()
+                for i in order { push(mut known, moduleName(modules[i], files[0], http)) }
+                problem("unknown_module", message, arg(5), known)
+            } else if !human {
                 print("{\"ok\":false,\"code\":\"unknown_module\",\"message\":" +
                       diagnostic.quote(message) + ",\"suggestions\":[]}")
             }

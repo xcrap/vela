@@ -14,10 +14,12 @@ def checkout(root):
     # No reference compiler, Rust sources, package checkouts or build cache.
     for pattern in (
         "vela", "tools/linux/selfhost.sh",
-        "tools/darwin/abi.c", "tools/darwin/abi.s",
-        "tools/darwin/services.c", "tools/darwin/services.s",
+        "tools/darwin/abi.s",
+        "tools/darwin/services.s",
         "packages/vela/src/hostsys_darwin.s",
         "tools/darwin/assembly.py", "tools/darwin/bootstrap.py",
+        "packages/vela/bootstrap/reference/*.vel", "packages/vela/bootstrap/wasm/*.vel",
+        "packages/vela/bootstrap/recovery/*.vel", "examples/wasm/math.vel",
         "packages/vela/bootstrap/*.vel", "packages/vela/bootstrap/core/*.vel",
         "packages/vela/src/runtime/*.vel", "packages/vela/src/inspect/natives.txt",
         "packages/vela/bootstrap/core/*.s", "packages/vela/bootstrap/core/*.sh",
@@ -64,6 +66,14 @@ class Standalone(unittest.TestCase):
         run("bootstrap-core", status=1)
         seed.write_bytes(saved)
         run("bootstrap-core")
+        env["VELA_DRIVER"] = "reference"
+        run("bootstrap")
+        env["VELA_STAGE"] = "2"
+        self.assertIn("Pico rises", run("run", "examples/islands/main.vel"))
+        run("build", "examples/wasm/math.vel", "--target", "wasm32-unknown-unknown", "-o", "math.wasm")
+        self.assertEqual((root / "math.wasm").read_bytes()[:4], b"\0asm")
+        del env["VELA_STAGE"]
+        env["VELA_DRIVER"] = "self-hosted"
 
         # Generated assembly has the linker's 16 MiB limit, even though
         # the compiler and bundle loader take at most 2 MiB of source.

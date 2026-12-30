@@ -15,7 +15,7 @@ cache_inputs() (
         cache_sha vela-optimize || exit 1
         if [ "$target" = arm64-apple-darwin ]; then
             cache_sha "$root"/tools/darwin/*.py "$root"/tools/darwin/*.s \
-                "$root"/tools/darwin/*.c "$here"/*.s "$root/packages/vela/src/hostsys_darwin.s" || exit 1
+                "$here"/*.s "$root/packages/vela/src/hostsys_darwin.s" || exit 1
         else
             cache_sha vela-core-link kernel.s || exit 1
         fi

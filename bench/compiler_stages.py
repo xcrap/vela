@@ -95,7 +95,7 @@ def main():
         DRIVERS.update({"previous": previous, name: current})
     else:
         subprocess.run([ROOT / "vela", "bootstrap"], cwd=ROOT, check=True,
-                       env=dict(os.environ, VELA_DRIVER="reference"))
+                       env=dict(os.environ, VELA_DRIVER="legacy"))
     hashes = drivers()
     rng = random.Random(ORDER_SEED)
     with tempfile.TemporaryDirectory() as work:

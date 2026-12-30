@@ -143,6 +143,108 @@ fn main() {
         self.assertIn("movz x1, #3, lsl #16", asm)
         self.assertEqual(output, f"3\n0\n2\n4\nfalse\ntrue\nfalse\n{0xface0000beef0000}\n")
 
+    def test_constant_chains(self):
+        base, asm, output = self.verify("""
+fn main() {
+    print(0xffffffffffffffff + 1)
+    print((7 - 11) * 65537 + 3)
+    print(0xfacebeef00000000 >> 96)
+    print(0xfedcba9876543210 % 65539)
+    print(u64(-9223372036854775808 / 32))
+    print(u64(-777 % 32))
+    print(0x8000000000000000 > 0)
+    print(i64(0x8000000000000000) < 0)
+    print(7 != 7)
+}
+""")
+        self.assertIn("bl vc_nonzero1", base)
+        self.assertNotIn("bl vc_nonzero1", asm)
+        self.assertNotIn("cset x0,", asm)
+        self.assertNotIn("mul x0,", asm)
+        self.assertEqual(output.splitlines(), [
+            "0", str(2**64 - 4 * 65537 + 3), str(0xfacebeef), str(0xfedcba9876543210 % 65539),
+            str(2**64 - 2**58), str(2**64 - 9), "true", "true", "false",
+        ])
+
+    def test_alu_forms_and_signed_rounding(self):
+        # The scalar emitter has to agree with the optimizer, and both
+        # with an independent oracle (Python // alone rounds downward).
+        mask = 2**64 - 1
+        inputs = [0, 1, 7, 8, 9, 2**63 - 1, 2**63, 2**63 + 1, mask - 8, mask - 7, mask]
+        body = """
+fn run(x: u64) {
+    print(x + 12288)
+    print(x - 4095)
+    print(x * 17)
+    print(x * 32)
+    print(x / 8)
+    print(x % 8)
+    print(x & 16777215)
+    print(x | 0x8000000000000000)
+    print(x ^ 18446744073709551615)
+    print(x << 64)
+    print(x >> 66)
+    print(u64(i64(x) >> 127))
+"""
+        divisors = (2, 8, 4096, 2**62)
+        for k in divisors:
+            body += f"    print(u64(i64(x) / {k}))\n    print(u64(i64(x) % {k}))\n"
+        _, asm, output = self.verify(body + "}\nfn main() {\n" + "".join(f"run({x})\n" for x in inputs) + "}")
+        self.assertIn("add x0, x0, #3, lsl #12", asm)
+        self.assertIn("add x0, x0, x0, lsl #4", asm)
+        self.assertIn("and x0, x0, #16777215", asm)
+        self.assertIn("asr x0, x0, #63", asm)
+        self.assertNotIn("bl vc_nonzero1", asm)
+        expected = []
+        for x in inputs:
+            signed = x if x < 2**63 else x - 2**64
+            expected.extend([x + 12288, x - 4095, x * 17, x * 32, x // 8, x % 8, x & 16777215,
+                             x | 2**63, x ^ mask, x, x >> 2, signed >> 63])
+            for k in divisors:
+                q = (abs(signed) // k) * (-1 if signed < 0 else 1)
+                expected.extend([q, signed - q * k])
+        self.assertEqual(output.splitlines(), [str(n & mask) for n in expected])
+
+    def test_product_and_counter(self):
+        _, asm, output = self.verify("""
+fn run(x: u64, y: u64, z: u64) -> u64 {
+    v = x * y + z
+    if x < 5 { v = v + 1 }
+    if i64(x) >= 0 { v = v + 1 }
+    if x != 1 { v = v + 1 }
+    if x == 6 { v = z + 1 }
+    if x > 9 { v = v + 2 }
+    return v
+}
+fn main() {
+    print(run(1, 3, 5))
+    print(run(2, 3, 5))
+    print(run(6, 3, 5))
+    print(run(~0, 3, 0))
+}
+""")
+        self.assertIn("madd x0, x0, x1,", asm)
+        self.assertEqual(asm.count("cinc "), 3)
+        self.assertEqual(output, "10\n14\n6\n0\n")
+
+    def test_checked_division_and_effects(self):
+        for expression in ("(5 + 2) / 0", "7 % 0", "(10 / x) * 0", "u64(-777 % 0)"):
+            with self.subTest(expression=expression):
+                _, asm, output = self.verify("""
+fn run(x: u64) {
+    print(11)
+    print(EXPR)
+}
+fn main() { run(0) }
+""".replace("EXPR", expression), failure=True)
+                self.assertIn("bl vc_nonzero1", asm)
+                self.assertEqual(output, "11\n")
+        _, _, output = self.verify("""
+fn effect() -> u64 { print(99)\nreturn 42 }
+fn main() { print(effect() * 0) }
+""")
+        self.assertEqual(output, "99\n0\n")
+
     def test_preserve_traps(self):
         for expression in ("arr[i]", "10 / (3 - i)"):
             with self.subTest(expression=expression):

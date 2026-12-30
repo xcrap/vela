@@ -35,6 +35,8 @@ if "vela-*/src/*.vel" in text:
 with tempfile.TemporaryDirectory() as tmp:
     root = pathlib.Path(tmp)
     (root / "vela").write_text(text)
+    (root / "tools").mkdir()
+    (root / "tools/legacy.sh").write_bytes((launcher.parent / "tools/legacy.sh").read_bytes())
     if sys.platform == "linux":
         linux = pathlib.Path("tools/linux/selfhost.sh")
         (root / linux).parent.mkdir(parents=True)
@@ -54,7 +56,7 @@ with tempfile.TemporaryDirectory() as tmp:
         ("test", "apps/vela-balance/main.vel"),
     ]:
         result = subprocess.run(["sh", "vela", command], cwd=root, capture_output=True, text=True,
-                                env=dict(os.environ, VELA_DRIVER="reference"))
+                                env=dict(os.environ, VELA_DRIVER="legacy"))
         if not result.returncode or path not in result.stderr or "git submodule update --init --recursive" not in result.stderr:
             sys.exit(f"missing submodule diagnostic for {path}: {result.stderr!r}")
         (root / path).parent.mkdir(parents=True, exist_ok=True)
@@ -80,7 +82,7 @@ grep build_version "$VX_RUNTIME/core.s" | sed 's/^/echo /' >> "$VX_RUNTIME/drive
 chmod +x "$VX_RUNTIME/driver"
 """)
         stub.chmod(0o755)
-        env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"])
+        env = dict(os.environ, VELA_DRIVER="legacy", PATH=str(root) + os.pathsep + os.environ["PATH"])
         for target, builds in [("13.0", 1), ("13.0", 1), ("14.0", 2), ("13.0", 3)]:
             env["MACOSX_DEPLOYMENT_TARGET"] = target
             out = subprocess.check_output(["sh", "vela", "--version"], cwd=root, env=env, text=True)

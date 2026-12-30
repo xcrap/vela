@@ -14,7 +14,7 @@ def load_port(directory, name, *functions):
     base = Path(directory) / name
     assembly = base.with_suffix(".s")
     subprocess.run([ROOT / "vela", "asm", HERE / "vela" / (name + ".vel"), "-o", assembly],
-                   cwd=ROOT, check=True, env={"VELA_DRIVER": "reference", **os.environ})
+                   cwd=ROOT, check=True, env={"VELA_DRIVER": "legacy", **os.environ})
     timer = HERE / "native/timer.c"
     if sys.platform == "linux" and platform.machine() == "x86_64":
         # Linux assembly references a separately compiled hosted runtime.

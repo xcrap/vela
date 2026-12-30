@@ -20,7 +20,8 @@ SOURCES = {
     "vela-core": [CORE / "compiler.vel", *(CORE.parent / (s + ".vel") for s in FRONT),
                   CORE / "linux.vel", CORE / "decimal.vel"],
     "vela-bundle": [CORE / (s + ".vel") for s in ("bundle", "diagnostic", "symbols")],
-    "vela-optimize": [CORE / "optimize.vel", CORE.parent / "affine.vel"],
+    "vela-optimize": [CORE / "optimize.vel", *(CORE.parent / (s + ".vel") for s in
+                                             ("affine", "alu", "integers", "peepholes"))],
 }
 
 
@@ -40,14 +41,29 @@ def link(source, out, profile="compiler"):
     # Keep application-only services out of the bootstrap tools.
     asm = out.with_suffix(".darwin.s")
     asm.write_text(listing(source.decode("utf-8"), profile), encoding="utf-8")
-    extra = ["-DVELA_HOSTED", HERE / "services.c"] if profile == "hosted" else []
-    subprocess.run(["/usr/bin/clang", "-arch", "arm64", "-O2", "-Wl,-stack_size,0x2000000",
-                    asm, HERE / "abi.s", HERE / "abi.c", *extra, "-o", out], check=True)
+    # Use the Apple assembler and Mach-O linker directly. The runtime
+    # adapters share the system ABI, including libSystem on all Macs.
+    adapter = out.with_suffix(".abi.s")
+    prefix = ".set VELA_HOSTED, 1\n" if profile == "hosted" else ""
+    adapter.write_text(prefix + (HERE / "abi.s").read_text())
+    objects = []
+    for src in (asm, adapter):
+        obj = src.with_suffix(".o")
+        subprocess.run(["/usr/bin/as", "-arch", "arm64", "-o", obj, src], check=True)
+        objects.append(obj)
+
+    def sdk(option):
+        return subprocess.check_output(["/usr/bin/xcrun", "--sdk", "macosx", option], text=True).strip()
+
+    minimum = os.getenv("MACOSX_DEPLOYMENT_TARGET") or "11.0"
+    subprocess.run(["/usr/bin/ld", "-arch", "arm64", "-stack_size", "0x2000000",
+                    "-platform_version", "macos", minimum, sdk("--show-sdk-version"),
+                    "-syslibroot", sdk("--show-sdk-path"), *objects, "-lSystem", "-o", out], check=True)
 
 
 def fingerprint():
     digest = hashlib.sha256()
-    files = [HERE / name for name in ("bootstrap.py", "assembly.py", "abi.s", "abi.c")]
+    files = [HERE / name for name in ("bootstrap.py", "assembly.py", "abi.s", "services.s")]
     files += list(CORE.glob("*.s")) + [SEED / "SHA256SUMS", SEED / "vela-core.s.gz"]
     for sources in SOURCES.values():
         files.extend(sources)
@@ -80,7 +96,53 @@ def rebuild(stage):
           file=sys.stderr)
 
 
-def prepare(destination=None):
+def extra_sources(name):
+    boot = CORE.parent
+    if name == "reference":
+        return [boot / "reference/host.vel", CORE / "compiler.vel", *sorted(boot.glob("*.vel")),
+                CORE / "linux.vel", CORE / "decimal.vel"]
+    if name == "wasm":
+        return [*(boot / "wasm" / (f + ".vel") for f in ("main", "loader", "writer", "binary")),
+                *(boot / (s + ".vel") for s in FRONT[:-1]), CORE / "decimal.vel"]
+    if name == "recover":
+        return [boot / "recovery/recover.vel"]
+    raise ValueError("unknown compiler tool")
+
+
+def additional(name, stamp, force=False):
+    sources = extra_sources(name)
+    ref = name == "reference"
+    names = [f"vela-reference{i}" for i in range(3)] if ref else ["vela-" + name]
+    digest = hashlib.sha256(stamp.encode())
+    for source in sources:
+        digest.update(source.name.encode())
+        digest.update(hashlib.sha256(source.read_bytes()).digest())
+    ready = BIN / (name + ".ready")
+    if (not force and ready.is_file() and ready.read_text() == digest.hexdigest()
+            and all(os.access(BIN / n, os.X_OK) for n in names)):
+        return
+    with tempfile.TemporaryDirectory(dir=BIN) as work:
+        stage = Path(work)
+        compiler = BIN / "vela-core"
+        prior = None
+        for output in names:
+            options = ["--tool"] if ref else []
+            data = subprocess.check_output([compiler, "--darwin", *options, *sources])
+            if prior is not None and prior != data:
+                raise ValueError("Darwin reference compiler did not reproduce its assembly")
+            prior = data
+            compiler = stage / output
+            link(data, compiler)
+        (stage / "stamp").write_text(digest.hexdigest())
+        ready.unlink(missing_ok=True)
+        for output in names:
+            os.replace(stage / output, BIN / output)
+        os.replace(stage / "stamp", ready)
+    if ref:
+        print("Verified three identical generations of Vela reference assembly", file=sys.stderr)
+
+
+def prepare(destination=None, reference="", wasm=False, recover=False):
     BIN.mkdir(parents=True, exist_ok=True)
     ready = BIN / "ready"
     with (BIN / "lock").open("a") as lock:
@@ -97,9 +159,21 @@ def prepare(destination=None):
                 ready.unlink(missing_ok=True)
                 for name in (*SOURCES, "ready"):
                     os.replace(stage / name, BIN / name)
+        if recover:
+            additional("recover", stamp)
+            os.link(BIN / "vela-recover", destination / "vela-recover")
+            return
+        if reference:
+            if reference not in ("vela-reference0", "vela-reference1", "vela-reference2"):
+                raise ValueError("unknown reference stage")
+            additional("reference", stamp, destination is None)
         if destination is not None:
             for name in SOURCES:
-                os.link(BIN / name, destination / name)
+                src = reference if name == "vela-core" and reference else name
+                os.link(BIN / src, destination / name)
+            if wasm:
+                additional("wasm", stamp)
+                os.link(BIN / "vela-wasm", destination / "vela-wasm")
 
 
 def main(args):
@@ -107,13 +181,17 @@ def main(args):
         raise ValueError("native Apple Silicon required")
     if args == ["rebuild"]:
         prepare()
-    elif len(args) == 2 and args[0] == "pin":
-        prepare(Path(args[1]))
+    elif args == ["reference"]:
+        prepare(reference="vela-reference0")
+    elif len(args) == 4 and args[0] == "pin":
+        prepare(Path(args[1]), args[2], args[3] == "yes")
+    elif len(args) == 2 and args[0] == "recover":
+        prepare(Path(args[1]), recover=True)
     elif len(args) == 2 and args[0] == "link":
         stage = Path(args[1])
         link((stage / "program.s").read_bytes(), stage / "program", profile="hosted")
     else:
-        raise ValueError("expected rebuild, pin DIR or link DIR")
+        raise ValueError("expected rebuild, reference, pin DIR STAGE WASM, recover DIR or link DIR")
 
 
 if __name__ == "__main__":

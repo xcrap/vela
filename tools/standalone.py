@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package the committed Vela toolchain without the Rust reference compiler."""
+"""Package the committed Vela toolchain with both self-hosted compiler profiles."""
 import argparse
 import gzip
 import io
@@ -13,22 +13,23 @@ ROOT = Path(__file__).resolve().parents[1]
 # benchmark runs, local build caches and uncommitted package changes.
 MAIN = (
     "LICENSE docs/primer.md docs/derive.md docs/builder.md docs/incremental.md tools/derive.py tools/standalone/vela tools/standalone/README.md "
-    "tools/linux/selfhost.sh tools/linux/native.py tools/linux/bridge.py "
-    "tools/linux/bridge.s tools/linux/adapters.c tools/darwin/abi.c tools/darwin/abi.s "
-    "tools/darwin/services.c tools/darwin/services.s tools/darwin/bootstrap.py "
-    "tools/darwin/assembly.py packages/vela/bootstrap/core/*.vel "
-    "packages/vela/bootstrap/core/*.s packages/vela/bootstrap/core/*.sh "
+    "tools/linux/selfhost.sh tools/fix.py tools/darwin/abi.s "
+    "tools/darwin/services.s tools/darwin/bootstrap.py tools/darwin/assembly.py "
+    "packages/vela/bootstrap/*.vel packages/vela/bootstrap/core/*.s packages/vela/bootstrap/core/*.sh "
     "packages/vela/bootstrap/seed packages/vela/native/*.vel "
     "packages/vela/src/hostsys_darwin.s packages/vela/src/hostsys_linux.s "
-    "packages/vela/src/freestanding.s packages/vela/src/vela.h "
-    "packages/vela/src/inspect/natives.txt packages/vela/src/runtime/*.vel packages/vela-json/src/*.vel "
-    "examples/islands/*.vel examples/native/main.vel examples/native/decode.c "
-    "examples/native/vela.link examples/hello.vel examples/closures.vel"
+    "packages/vela/src/freestanding.s packages/vela/src/inspect/natives.txt "
+    "packages/vela/src/runtime/*.vel packages/vela-json/src/*.vel "
+    "examples/islands/*.vel examples/wasm/math.vel examples/hello.vel examples/closures.vel"
 ).split()
-MAIN.extend("packages/vela/bootstrap/" + name + ".vel" for name in
-            "scanner declarations types syntax literals tree position layout affine".split())
-MAIN.extend("packages/vela/src/runtime/" + name for name in
-            "text.c x86_values.c utf8.c x86_utf8.c utf8_pack.c simd.h encoding.c".split())
+# Explicit host adapters are useful to existing users but are not part of
+# either compiler. Keep them out of the default source distribution.
+NATIVE = (
+    "tools/linux/native.py tools/linux/bridge.py tools/linux/bridge.s tools/linux/adapters.c "
+    "packages/vela/src/vela.h examples/native/main.vel examples/native/decode.c examples/native/vela.link"
+).split()
+NATIVE.extend("packages/vela/src/runtime/" + name for name in
+              "text.c x86_values.c utf8.c x86_utf8.c utf8_pack.c simd.h encoding.c".split())
 PACKAGES = {
     "packages/vela-http": ["LICENSE", "src/*.vel", "pure/*.vel"],
     "packages/vela-sqlite": ["LICENSE", "src/sqlite.c", "src/rows.h", "src/output.h", "src/ahead.h"],
@@ -54,16 +55,20 @@ def collect(repo, commit, paths, prefix=""):
             yield name.removeprefix("tools/standalone/"), source.extractfile(member).read()
 
 
-def bundle():
+def bundle(with_native=False):
     commit = git(ROOT, "rev-parse", "HEAD").decode().strip()
-    inputs = dict(collect(ROOT, commit, MAIN))
+    inputs = dict(collect(ROOT, commit, MAIN + (NATIVE if with_native else [])))
     # The archive moves tools/standalone/README.md to its root.
     inputs["README.md"] = inputs["README.md"].replace(b"](../../docs/", b"](docs/")
     revisions = [f"{commit} vela"]
     for folder, paths in PACKAGES.items():
+        if not with_native and folder == "packages/vela-sqlite":
+            continue
         pin = git(ROOT, "rev-parse", f"{commit}:{folder}").decode().strip()
         inputs.update(collect(ROOT / folder, pin, paths, folder + "/"))
         revisions.append(f"{pin} {folder}")
+    if not with_native and any(Path(name).suffix in {".c", ".h", ".rs"} for name in inputs):
+        raise ValueError("unexpected foreign source in the standalone compiler")
     inputs["REVISION"] = ("\n".join(revisions) + "\n").encode()
     return inputs
 
@@ -82,8 +87,9 @@ def write(files, output):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path, help="new .tar.gz output path")
+    parser.add_argument("--with-native", action="store_true", help="include optional Linux C adapters")
     args = parser.parse_args()
-    files = bundle()
+    files = bundle(args.with_native)
     with args.archive.open("xb") as stream:
         write(files, stream)
     print(f"Packaged {len(files)} files in {args.archive}")

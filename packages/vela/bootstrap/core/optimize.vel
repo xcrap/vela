@@ -1,4 +1,7 @@
 import affine
+import alu
+import integers
+import peepholes
 
 // Optimize the core emitter's private instruction stream before the runtime
 // is appended. The input is generated code, never external assembly.
@@ -399,6 +402,193 @@ fn promote(lines: stringVector, mut dst: stringVector) {
     }
 }
 
+// Read the emitter's complete movz/movk materialization. A missing
+// first word or an unfamiliar continuation disables this match.
+struct Literal {
+    value: u64
+    next: u64
+}
+
+fn readLiteral(lines: stringVector, start: u64, reg: u64) -> Literal {
+    first = lines[start]
+    value = number(first, 10, first.len)
+    if value > 65535 { return Literal(0, 0) }
+    end = start + 1
+    while end < lines.len {
+        s = lines[end]
+        if !at(s, 0, "movk x") || s.len < 7 || s[6] != reg { break }
+        pos = 10
+        while pos < s.len && s[pos] != ',' { pos = pos + 1 }
+        bits = number(s, 10, pos)
+        shift = number(s, pos + 7, s.len)
+        if !at(s, 7, ", #") || !at(s, pos, ", lsl #") || bits > 65535 ||
+           shift > 48 || shift % 16 != 0 || end >= start + 4 { return Literal(0, 0) }
+        value = (value & ~(65535 << shift)) | (bits << shift)
+        end = end + 1
+    }
+    return Literal(value, end)
+}
+
+// The tags are the same as integers.vel and alu.vel. Only match the
+// complete binary expression. In particular a loop limit or a bounds
+// comparison is not a value-producing integer comparison.
+fn comparison(s: string) -> u64 {
+    if s == "cset x0, eq" { return 13 }
+    if s == "cset x0, ne" { return 14 }
+    if s == "cset x0, lo" { return 15 }
+    if s == "cset x0, ls" { return 16 }
+    if s == "cset x0, hi" { return 17 }
+    if s == "cset x0, hs" { return 18 }
+    if s == "cset x0, lt" { return 19 }
+    if s == "cset x0, le" { return 20 }
+    if s == "cset x0, gt" { return 21 }
+    if s == "cset x0, ge" { return 22 }
+    return ~0
+}
+
+fn condition(op: u64) -> string {
+    names = "eqnelolshihsltlegtge"
+    index = (op - 13) * 2
+    return part(names, index, index + 2)
+}
+
+fn operation(lines: stringVector, i: u64) -> u64 {
+    if i == lines.len { return ~0 }
+    s = lines[i]
+    if s == "add x0, x0, x1" { return 0 }
+    if s == "sub x0, x0, x1" { return 1 }
+    if s == "mul x0, x0, x1" { return 2 }
+    if s == "lsl x0, x0, x1" { return 7 }
+    if s == "lsr x0, x0, x1" { return 8 }
+    if s == "asr x0, x0, x1" { return 9 }
+    if s == "and x0, x0, x1" { return 10 }
+    if s == "orr x0, x0, x1" { return 11 }
+    if s == "eor x0, x0, x1" { return 12 }
+    if s == "cmp x0, x1" && i + 1 < lines.len { return comparison(lines[i + 1]) }
+    if s != "bl vc_nonzero1" || i + 2 >= lines.len { return ~0 }
+    op = 3
+    if lines[i + 1] == "sdiv x2, x0, x1" { op = 5 }
+    else if lines[i + 1] != "udiv x2, x0, x1" { return ~0 }
+    if lines[i + 2] == "mov x0, x2" { return op }
+    if lines[i + 2] == "msub x0, x2, x1, x0" { return op + 1 }
+    return ~0
+}
+
+// In this private stream x1 is the right operand from simpleOperand,
+// x2 is the quotient scratch, and only x0 survives the expression.
+// Consume the zero-divisor check only with a known nonzero divisor.
+fn foldConstants(lines: stringVector, start: u64, mut dst: stringVector) -> u64 {
+    left = readLiteral(lines, start, '0')
+    value = left.value
+    i = left.next
+    if i == 0 { return 0 }
+    while i < lines.len {
+        s = lines[i]
+        if s == "neg x0, x0" { value = 0 - value }
+        else if s == "mvn x0, x0" { value = ~value }
+        else if s == "eor x0, x0, #1" { value = value ^ 1 }
+        else if at(s, 0, "movz x1, #") {
+            right = readLiteral(lines, i, '1')
+            if right.next == 0 { break }
+            op = operation(lines, right.next)
+            if op > 22 { break }
+            if op >= 3 && op <= 6 && right.value == 0 { break }
+            i = right.next
+            if op >= 3 && op <= 6 { i = i + 2 }
+            if op >= 13 { i = i + 1 }
+            value = integers.vela_fold_integer(op, value, right.value)
+        } else { break }
+        i = i + 1
+    }
+    if i == left.next { return 0 }
+    if ~value <= 65535 { push(mut dst, "movn x0, #" + text(~value)) }
+    else { constant(mut dst, "x0", value) }
+    return i
+}
+
+fn immediate(lines: stringVector, start: u64, mut dst: stringVector) -> u64 {
+    right = readLiteral(lines, start, '1')
+    i = right.next
+    if i == 0 { return 0 }
+    op = operation(lines, i)
+    k = right.value
+    if op > 22 || (op >= 3 && op <= 6 && k == 0) { return 0 }
+    if op >= 13 {
+        if k > 4095 { return 0 }
+        push(mut dst, "cmp x0, #" + text(k))
+        return i + 1
+    }
+    next = i + 1
+    if op >= 3 && op <= 6 { next = i + 3 }
+    if (k == 0 && (op == 0 || op == 1 || op == 11 || op == 12)) ||
+       (op == 10 && ~k == 0) || (k == 1 && (op == 2 || op == 3 || op == 5)) { return next }
+    if (k == 0 && (op == 2 || op == 10)) || (op == 6 && k == 1) {
+        push(mut dst, "movz x0, #0")
+        return next
+    }
+    plan = alu.immediate(op, k)
+    n = plan.operand
+    if plan.kind == 0 { return 0 }
+    if plan.kind == 4 { push(mut dst, "movz x0, #0") }
+    else if plan.kind == 5 { push(mut dst, "and x0, x0, #" + text(n)) }
+    else if plan.kind == 6 { push(mut dst, "lsr x0, x0, #" + text(n)) }
+    else if plan.kind == 7 { push(mut dst, "lsl x0, x0, #" + text(n)) }
+    else if plan.kind == 8 { push(mut dst, "add x0, x0, x0, lsl #" + text(n)) }
+    else if plan.kind == 9 { push(mut dst, "mvn x0, x0") }
+    else if plan.kind == 11 {
+        // Add 2^n-1 only to negative dividends before the arithmetic
+        // shift. Leave x0 untouched for the remainder's final subtraction.
+        push(mut dst, "asr x2, x0, #63")
+        push(mut dst, "add x2, x0, x2, lsr #" + text(64 - n))
+        if op == 5 { push(mut dst, "asr x0, x2, #" + text(n)) }
+        else {
+            push(mut dst, "asr x2, x2, #" + text(n))
+            push(mut dst, "sub x0, x0, x2, lsl #" + text(n))
+        }
+    } else {
+        if plan.kind == 3 && n == 0 { return next }
+        s = part(lines[i], 0, 3) + " x0, x0, #" + text(n)
+        if plan.kind == 2 { s = s + ", lsl #12" }
+        push(mut dst, s)
+    }
+    return next
+}
+
+// A promoted local can be the third input of a multiply-add. Validate
+// the register move, including its whole operand, before removing it.
+fn promotedSource(s: string, prefix: string) -> u64 {
+    if !at(s, 0, prefix) { return ~0 }
+    reg = number(s, prefix.len, s.len)
+    if (reg >= 6 && reg <= 11) || (reg >= 19 && reg <= 28) { return reg }
+    return ~0
+}
+
+fn simplify(lines: stringVector, mut dst: stringVector) {
+    i = 0
+    while i < lines.len {
+        s = lines[i]
+        end = 0
+        if at(s, 0, "movz x0, #") { end = foldConstants(lines, i, mut dst) }
+        else if at(s, 0, "movz x1, #") { end = immediate(lines, i, mut dst) }
+        else if s == "mul x0, x0, x1" && i + 2 < lines.len && lines[i + 2] == "add x0, x0, x1" {
+            addend = promotedSource(lines[i + 1], "mov x1, x")
+            if addend != ~0 {
+                push(mut dst, "madd x0, x0, x1, x" + text(addend))
+                end = i + 3
+            }
+        }
+        if end != 0 { i = end }
+        else {
+            if s == "cset x0, eq" && i + 1 < lines.len && lines[i + 1] == "eor x0, x0, #1" {
+                s = "cset x0, ne"
+                i = i + 1
+            }
+            push(mut dst, s)
+            i = i + 1
+        }
+    }
+}
+
 // Replace a short-lived push/pop pair only within a single basic block.
 // Calls, control flow and intervening stack accesses all end the search.
 // x12 is outside the twelve argument registers and unused by the emitter.
@@ -425,6 +615,29 @@ fn overwritesResult(lines: stringVector, start: u64) -> bool {
     return false
 }
 
+// A single promoted increment guarded by a comparison has no effects
+// to speculate. Require a dead x0 after the join and let the reference
+// planner check the branch target, old and new registers and unit step.
+fn increment(lines: stringVector, i: u64) -> string {
+    if i + 6 >= lines.len || !at(lines[i + 1], 0, "cbz x0, .Lcore") ||
+       !at(lines[i + 3], 0, "add x0, x0, #") || !overwritesResult(lines, i + 6) { return "" }
+    op = comparison(lines[i])
+    old = promotedSource(lines[i + 2], "mov x0, x")
+    add = lines[i + 3]
+    store = lines[i + 4]
+    label = lines[i + 5]
+    skip = lines[i + 1]
+    if op > 22 || old == ~0 || !at(store, 0, "mov x") || store.len <= 9 ||
+       !at(store, store.len - 4, ", x0") || !at(label, 0, ".Lcore") || label[label.len - 1] != ':' { return "" }
+    dest = number(store, 5, store.len - 4)
+    step = number(add, 13, add.len)
+    target = number(skip, 14, skip.len)
+    end = number(label, 6, label.len - 1)
+    if target == ~0 || peepholes.vela_counter_update(target, end, dest, old, step, 0, 1, ~0, ~0) != 1 { return "" }
+    x = "x" + text(old)
+    return "cinc " + x + ", " + x + ", " + condition(op)
+}
+
 // Turn cset and a zero test into one branch on the inverse condition.
 // Require a nearby forward target and a dead result on both edges.
 fn directBranch(lines: stringVector, i: u64) -> string {
@@ -439,22 +652,15 @@ fn directBranch(lines: stringVector, i: u64) -> string {
     s = lines[i]
     // The emitter consumes comparison flags exactly once. For integer
     // zero and sign checks the branch can replace the compare as well.
-    if i >= 2 && lines[i - 1] == "cmp x0, x1" && lines[i - 2] == "movz x1, #0" {
+    if i != 0 && lines[i - 1] == "cmp x0, #0" {
         if s == "cset x0, lt" { return "tbz x0, #63, " + label }
         if s == "cset x0, ge" { return "tbnz x0, #63, " + label }
         if s == "cset x0, eq" { return "cbnz x0, " + label }
+        if s == "cset x0, ne" { return "cbz x0, " + label }
     }
-    if s == "cset x0, eq" { return "b.ne " + label }
-    if s == "cset x0, ne" { return "b.eq " + label }
-    if s == "cset x0, lo" { return "b.hs " + label }
-    if s == "cset x0, hs" { return "b.lo " + label }
-    if s == "cset x0, hi" { return "b.ls " + label }
-    if s == "cset x0, ls" { return "b.hi " + label }
-    if s == "cset x0, lt" { return "b.ge " + label }
-    if s == "cset x0, ge" { return "b.lt " + label }
-    if s == "cset x0, gt" { return "b.le " + label }
-    if s == "cset x0, le" { return "b.gt " + label }
-    return ""
+    inverse = integers.vela_op_invert(comparison(s))
+    if inverse == ~0 { return "" }
+    return "b." + condition(inverse) + " " + label
 }
 
 fn emit(lines: stringVector) {
@@ -466,6 +672,12 @@ fn emit(lines: stringVector) {
         if i < skip { continue }
         s = lines[i]
         if at(s, 0, "cset x0, ") {
+            update = increment(lines, i)
+            if update != "" {
+                push(mut dst, update)
+                skip = i + 5
+                continue
+            }
             branch = directBranch(lines, i)
             if branch != "" {
                 if branch[0] == 'b' { push(mut dst, branch) }
@@ -515,7 +727,9 @@ fn optimize(src: stringVector) {
     }
     frame = stringVector()
     promote(lines, mut frame)
-    emit(frame)
+    reduced = stringVector()
+    simplify(frame, mut reduced)
+    emit(reduced)
 }
 
 fn main() {

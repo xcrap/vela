@@ -137,7 +137,7 @@ def run_once(args, expected=None):
     header = f"Vela Mac arm64 · HEAD {revision[:12]} · {work.name}\n"
     if args.cloud and not deliver(args, work.name, header + "Starting verification.\n"):
         print("Continuing locally. Use --resend after reconnecting.", file=sys.stderr)
-    os.environ["VELA_DRIVER"] = "reference"
+    os.environ["VELA_DRIVER"] = "legacy"
     os.environ["VELA_STAGE"] = "0"
     with (work / "verify.log").open("w", buffering=1) as log:
         try:

@@ -1,0 +1,294 @@
+// The symbol table starts at d[128]. Each declaration stores the next
+// offset, name, owning module, byte position, syntax root, declaration kind,
+// arity, return type, first node and one-based Wasm function index. Parameter
+// names and types follow in pairs. A module owns three consecutive strings
+// (file name, source, namespace) in the shared table of names.
+import scanner
+import declarations
+import syntax
+import decimal
+import position
+import tree
+
+fn error(path: string, s: string, offset: u64, code: string, why: string) {
+    data = heap(s.len)
+    for i in 0..s.len { data[i] = s[i] }
+    at = position.vela_position(data, 0, offset, 1, 1)
+    fail(path + ":" + text(at.line) + ":" + text(at.column) + " [" + code + "] " + why)
+}
+
+fn reject(words: stringVector, m: u64, pos: u64, code: string, why: string) {
+    error(words[m], words[m+1], pos, code, why)
+}
+
+fn part(s: string, a: u64, b: u64) -> string {
+    value = slice(s, a, b)
+    if !value.ok { fail("invalid source span") }
+    return value.value
+}
+
+fn token(s: string, tokens: u64[], n: u64) -> string {
+    at = syntax.offsetAt(tokens, n)
+    return part(s, at, at+tokens[2*n+1])
+}
+
+fn intern(mut words: stringVector, mut ids: dict, key: string) -> u64 {
+    slot = "$" + key
+    if hasKey(ids, slot) { return ids[slot] }
+    i = words.len
+    ids[slot] = i
+    push(mut words, key)
+    return i
+}
+
+// The only decoded *names* in the tree are two-token qualified names.
+// Rejoin their token spellings to skip comments and whitespace at the dot.
+fn span(s: string, tokens: u64[], pos: u64, packed: u64) -> string {
+    if packed >> 63 == 0 {
+        at = packed & 0xffffffff
+        return part(s, at, at + (packed >> 32))
+    }
+    lo = 0
+    hi = tokens.len / 2
+    while lo < hi {
+        mid = lo + (hi-lo)/2
+        if syntax.offsetAt(tokens, mid) < pos { lo = mid + 1 }
+        else { hi = mid }
+    }
+    return token(s, tokens, lo) + "." + token(s, tokens, lo+2)
+}
+
+fn reserved(key: string) -> bool {
+    return contains(" u64 i64 f64 pop arg text push heap sqrt dict sort thaw home fail print bytes array slice clear keyAt files " +
+        "vector hasKey freeze floats success failure valueAt wordMap vectors swapRow contains joinText popcount fromBits " +
+        "snapshot readFile readBlob copyBytes floatBits internKey writeFile writeBlob byteVector escapeHtml byteVectors " +
+        "stringVector Blob Result Socket Reactor u8 string bool view ", " " + key + " ")
+}
+
+fn readModule(path: string, prefix: string, mut words: stringVector, mut d: u64[]) {
+    input = readFile(path)
+    file = path
+    if !input.ok && prefix != "" && input.error == path + ": No such file or directory" {
+        file = directory(path) + "packages/" + part(prefix, 0, prefix.len-1) + "/" + prefix + "vel"
+        input = readFile(file)
+    }
+    if !input.ok { fail(file + ":1:1 [module] cannot read module") }
+    s = input.value
+    d[3] = d[3] + s.len
+    if d[4] >= 48 || d[3] > 1048576 { fail("[wasm_limit] project exceeds 48 files or 1 MiB") }
+    m = words.len
+    d[16+d[4]] = m
+    d[4] = d[4] + 1
+    push(mut words, file)
+    push(mut words, s)
+    push(mut words, prefix)
+}
+
+fn directory(path: string) -> string {
+    n = path.len
+    while n > 0 && path[n-1] != '/' { n = n - 1 }
+    return part(path, 0, n)
+}
+
+fn lookup(ids: dict, key: string) -> u64 {
+    if hasKey(ids, key) { return ids[key] }
+    return 0
+}
+
+fn resolve(words: stringVector, ids: dict, m: u64, key: string) -> u64 {
+    prefix = words[m+2]
+    for i in 0..key.len {
+        if key[i] == '.' {
+            if !hasKey(ids, ":" + prefix + part(key, 0, i)) { return 0 }
+            return lookup(ids, key)
+        }
+    }
+    return lookup(ids, prefix + key)
+}
+
+fn parse(m: u64, mut words: stringVector, mut d: u64[], mut ids: dict, mut nodes: u64[]) {
+    file = words[m]
+    s = words[m+1]
+    prefix = words[m+2]
+    data = heap(s.len)
+    for i in 0..s.len { data[i] = s[i] }
+    scratch = array(2*s.len + 2)
+    batch = scanner.vela_scan_batch(data, 0, mut scratch)
+    end = scratch[batch.words-2] & ~(1 << 63)
+    if end != s.len { error(file, s, end + batch.offset, "syntax_error", "invalid token") }
+    tokens = array(batch.words)
+    for i in 0..batch.words { tokens[i] = scratch[i] }
+    header = array(batch.words / 2 + 4)
+    state = array(8)
+    state[1] = d[1]
+    decoded = heap(s.len)
+    imports = true
+    while true {
+        entry = declarations.vela_parse_declaration(data, tokens, state[0], imports, mut header)
+        if entry.problem != 0 {
+            error(file, s, syntax.offsetAt(tokens, entry.next), "syntax_error", "invalid declaration")
+        }
+        tag = header[0]
+        if tag == 0 { break }
+        pos = syntax.offsetAt(tokens, state[0])
+        state[0] = entry.next
+        key = token(s, tokens, header[1] >> 32)
+        if tag == 1 {
+            alias = ":" + prefix + key
+            if hasKey(ids, alias) { error(file, s, pos, "duplicate_import", key) }
+            ids[alias] = 1
+            if key.len > 251 || reserved(key) || contains(" http sqlite net json ui linuxsys scan hex ", " " + key + " ") {
+                error(file, s, pos, "wasm_unsupported", "unsupported module " + key)
+            }
+            if !hasKey(ids, "/" + key) {
+                ids["/" + key] = d[4]
+                input = directory(words[0]) + key + ".vel"
+                readModule(input, key + ".", mut words, mut d)
+            }
+            continue
+        }
+        imports = false
+        if tag == 4 { error(file, s, pos, "wasm_extern", "cannot link external functions") }
+        if tag == 2 { error(file, s, pos, "wasm_type", "records are not scalar") }
+        if reserved(key) { error(file, s, pos, "reserved", key) }
+        if hasKey(ids, prefix + key) || hasKey(ids, ":" + prefix + key) {
+            error(file, s, pos, "duplicate", key)
+        }
+        f = d[0]
+        ids[prefix + key] = f
+        count = header[2]
+        if tag == 5 { count = 0 }
+        if tag == 3 && count > 1000 { error(file, s, pos, "wasm_limit", "at most 1000 parameters") }
+        if tag == 6 && count == 0 { error(file, s, pos, "empty_enum", key) }
+        d[0] = f + 10 + count * 2
+        if d[0] > d.len { error(file, s, pos, "wasm_limit", "too many declarations") }
+        d[f] = d[0]
+        d[f+1] = intern(mut words, mut ids, key)
+        d[f+2] = m
+        d[f+3] = pos
+        d[f+5] = tag
+        d[f+6] = count
+        d[f+8] = state[1]
+        for j in 0..count {
+            at = 3 + j
+            if tag == 3 { at = at + j }
+            name = token(s, tokens, header[at] >> 32)
+            d[f+10+2*j] = intern(mut words, mut ids, name)
+            if tag == 3 {
+                t = header[at+1]
+                if header[at] & 1024 != 0 || t < 1 || t > 4 {
+                    error(file, s, pos, "wasm_type", "parameters must be immutable scalars")
+                }
+                d[f+11+2*j] = t
+            } else {
+                label = "#" + prefix + key + "." + name
+                if hasKey(ids, label) { error(file, s, pos, "duplicate_case", name) }
+                ids[label] = j+1
+            }
+        }
+        if tag == 3 {
+            t = header[3+2*count]
+            if t != 20 && (t < 1 || t > 4) { error(file, s, pos, "wasm_type", "expected scalar result") }
+            if m == 0 && key == "main" && (count != 0 || t != 20) {
+                error(file, s, pos, "entry", "use fn main() with no parameters or return value")
+            }
+            d[f+7] = t
+            if m == 0 { d[2] = d[2] + 1 }
+        }
+        if tag == 3 || tag == 5 {
+            root = syntax.vela_parse_syntax(data, tokens, mut nodes, mut decoded, mut state, tag == 5)
+            if root == 0 {
+                if state[5] == 12 { error(file, s, pos, "wasm_limit", "syntax tree exceeds capacity") }
+                error(file, s, syntax.offsetAt(tokens, state[0]), "syntax_error", "invalid function or constant")
+            }
+            d[f+4] = root
+        }
+    }
+    // Normalize names and decimal literals once before checking calls.
+    for n in d[1]..state[1] {
+        at = n*5
+        kind = nodes[at] & 255
+        if kind == tree.kindFloat() {
+            bits = decimal.bits(token(s, tokens, nodes[at+2]))
+            if bits == 0x7ff0000000000000 {
+                error(file, s, nodes[at+1], "invalid_constant", "floating literal out of range")
+            }
+            nodes[at+2] = bits
+            nodes[at+3] = 0
+        }
+        if kind == tree.kindVar() || kind == tree.kindLen() || kind == tree.kindField() ||
+           kind == tree.kindCall() || kind == tree.kindAssign() || kind == tree.kindRange() || kind == tree.kindCaseName() {
+            nodes[at+2] = intern(mut words, mut ids, span(s, tokens, nodes[at+1], nodes[at+2]))
+            if kind == tree.kindField() {
+                nodes[at+3] = intern(mut words, mut ids, span(s, tokens, nodes[at+1], nodes[at+3]))
+            }
+        }
+    }
+    d[1] = state[1]
+}
+
+fn visit(i: u64, words: stringVector, mut d: u64[], ids: dict, mut marks: u64[]) {
+    m = d[16+i]
+    if marks[i] == 1 { reject(words, m, 0, "import_cycle", "cyclic import") }
+    if marks[i] == 2 { return }
+    marks[i] = 1
+    for j in 1..d[4] {
+        name = words[d[16+j]+2]
+        if hasKey(ids, ":" + words[m+2] + part(name, 0, name.len-1)) {
+            visit(j, words, mut d, ids, mut marks)
+        }
+    }
+    marks[i] = 2
+    d[64+d[5]] = m
+    d[5] = d[5] + 1
+}
+
+// Mark calls from every entry function. Number the survivors only after
+// tracing calls, so forward edges and recursive calls use stable indices.
+fn load(path: string, mut words: stringVector, mut d: u64[], mut ids: dict, mut nodes: u64[]) {
+    d[0] = 128
+    d[1] = 1
+    readModule(path, "", mut words, mut d)
+    i = 0
+    while i < d[4] {
+        m = d[16+i]
+        parse(m, mut words, mut d, mut ids, mut nodes)
+        i = i+1
+    }
+    marks = array(48)
+    visit(0, words, mut d, ids, mut marks)
+    if d[2] == 0 { reject(words, 0, 0, "wasm_export", "expected an exported function") }
+    todo = vector()
+    f = 128
+    while f < d[0] {
+        if d[f+5] == 3 && d[f+2] == 0 {
+            push(mut todo, f)
+            d[f+9] = 1
+        }
+        f = d[f]
+    }
+    i = 0
+    while i < todo.len {
+        f = todo[i]
+        end = d[1]
+        if d[f] < d[0] { end = d[d[f]+8] }
+        for n in d[f+8]..end {
+            if nodes[n*5] & 255 == tree.kindCall() {
+                callee = resolve(words, ids, d[f+2], words[nodes[n*5+2]])
+                if callee != 0 && d[callee+5] == 3 && d[callee+9] == 0 {
+                    d[callee+9] = 1
+                    push(mut todo, callee)
+                }
+            }
+        }
+        i = i + 1
+    }
+    f = 128
+    while f < d[0] {
+        if d[f+9] != 0 {
+            d[6] = d[6] + 1
+            d[f+9] = d[6]
+        }
+        f = d[f]
+    }
+}

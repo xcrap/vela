@@ -30,7 +30,7 @@ class Distribution(unittest.TestCase):
                 self.assertEqual(path.parts[0], "vela")
                 self.assertTrue(item.isfile())
                 self.assertFalse({"..", ".git", ".build"}.intersection(path.parts))
-                self.assertNotEqual(path.suffix, ".rs")
+                self.assertNotIn(path.suffix, (".rs", ".c", ".h"))
                 self.assertFalse(path.name.startswith("Cargo."))
                 out = work / path
                 out.parent.mkdir(parents=True, exist_ok=True)
@@ -40,7 +40,7 @@ class Distribution(unittest.TestCase):
         root = work / "vela"
         tools = work / "bin"
         tools.mkdir()
-        for name in ("cargo", "rustc"):
+        for name in ("cargo", "rustc", "cc", "gcc", "clang"):
             path = tools / name
             path.write_text('#!/bin/sh\necho "$0" >> "$HOME/unexpected"\nexit 1\n')
             path.chmod(0o755)
@@ -61,6 +61,15 @@ class Distribution(unittest.TestCase):
         self.assertIn("Islands passed", invoke("test"))
         self.assertIn("places.describe", invoke("map", root / "examples/islands/main.vel",
                                                 "--module", "places"))
+        env["VELA_DRIVER"] = "reference"
+        invoke("rebuild")
+        for stage in ("0", "1", "2"):
+            env["VELA_STAGE"] = stage
+            self.assertIn("Pico rises", invoke("run", root / "examples/islands/main.vel"))
+        invoke("build", root / "examples/wasm/math.vel", "--target", "wasm32-unknown-unknown",
+               "-o", work / "out.wasm")
+        self.assertEqual((work / "out.wasm").read_bytes()[:4], b"\0asm")
+        del env["VELA_DRIVER"], env["VELA_STAGE"]
         # Exercise the shipped source-test runner without adding Python
         # to its allowed Linux tools. Only the generator itself needs it.
         tests = work / "test suite"
@@ -79,7 +88,16 @@ class Distribution(unittest.TestCase):
         self.assertIn("fn decode(", codec.read_text())
         self.assertIn("OK", invoke("check", codec))
         if sys.platform == "linux" and platform.machine() == "x86_64":
-            env["PATH"] += os.pathsep + os.environ["PATH"]
+            extended = work / "native.tgz"
+            subprocess.run([sys.executable, "-B", ROOT / "tools/standalone.py", "--with-native", extended],
+                           check=True)
+            with tarfile.open(extended) as archive:
+                for item in archive:
+                    dest = work / item.name
+                    if not dest.exists():
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        dest.write_bytes(archive.extractfile(item).read())
+            env["PATH"] = os.environ["PATH"]
             example = root / "examples/native"
             self.assertEqual(invoke("run", example / "main.vel", "--native", example / "vela.link"),
                              "Pico\n")

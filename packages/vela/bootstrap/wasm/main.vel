@@ -1,0 +1,17 @@
+import loader
+import writer
+
+fn main() {
+    if arg(2) != "-o" || arg(3) == "" || arg(4) != "" { fail("usage: vela-wasm ENTRY.vel -o NEW_WASM") }
+    words = stringVector()
+    d = array(524288)
+    ids = dict()
+    nodes = array(5*524288)
+    loader.load(arg(1), mut words, mut d, mut ids, mut nodes)
+    out = heap(16777216)
+    p = array(1)
+    writer.emit(words, mut d, ids, nodes, mut out, mut p)
+    result = heap(p[0])
+    for i in 0..p[0] { result[i] = out[i] }
+    writeBlob(arg(3), freeze(result))?
+}

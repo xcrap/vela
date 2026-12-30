@@ -1,0 +1,92 @@
+// Reference entry point. Build the complete set of reference passes as
+// one checked module graph. Only imported functions are in scope. The
+// standalone compiler also supplies the code generator for the next stage.
+import compiler
+import affine
+import alu
+import arithmetic
+import branches
+import buffercheck
+import bulk_loops
+import callbackcheck
+import callcheck
+import collection_loops
+import conditions
+import control
+import data
+import declarations
+import driver
+import exprtypes
+import floating
+import flow
+import frames
+import immediates
+import inline
+import integers
+import layout
+import literals
+import liveness
+import managed
+import memory
+import memory_loops
+import names
+import numbers
+import ownership
+import peepholes
+import periodic
+import position
+import quote
+import reachability
+import registers
+import result_lower
+import scanner
+import schedule
+import syntax
+import text_slots
+import tree
+import typecheck
+import types
+import views
+
+// The launcher has already separated the program arguments and validated
+// output paths. Plan the remaining compiler operation with the same option
+// table used for both generations. Never parse shell-quoted strings.
+fn plan(first: u64) {
+    arch = arg(first)
+    if arch.len != 1 { fail("missing host") }
+    start = first + 1
+    end = start
+    size = 0
+    while arg(end) != "" {
+        part = arg(end)
+        size = size + part.len
+        end = end + 1
+    }
+    data = heap(size)
+    offsets = array(end - start + 1)
+    pos = 0
+    for i in start..end {
+        value = arg(i)
+        for j in 0..value.len {
+            data[pos] = value[j]
+            pos = pos + 1
+        }
+        offsets[i - start + 1] = pos
+    }
+    options = array(13)
+    status = driver.vela_driver(data, offsets, mut options, arch[0])
+    if status != 0 { fail("invalid compiler options " + text(status)) }
+    if options[6] == 'W' { print("--wasm") }
+    else if options[9] != 0 { print("--native") }
+    else if options[8] != 0 { print("--hosted") }
+    else if options[7] != 0 { print("--check-json") }
+    else if options[10] == 0 { print("--check") }
+    else { print("--inspect") }
+}
+
+fn main() {
+    first = 1
+    if arg(first) == "--darwin" { first = 2 }
+    if arg(first) == "--plan" { plan(first + 1) }
+    else { compiler.compile() }
+}
