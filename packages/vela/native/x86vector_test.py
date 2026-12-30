@@ -7,7 +7,7 @@ from x86row_test import load, MASK
 
 
 APPEND = bytes.fromhex("f3 41 0f 7f 02 66 0f d4 c1 49 83 c2 10")
-PRODUCT = bytes.fromhex("66 0f 6f d8 66 0f ef da f3 41 0f 7f 1a")
+PRODUCT = bytes.fromhex("f6 c2 02 75 15 66 0f 6f d8 66 0f ef da f3 41 0f 7f 1a")
 RAMP = bytes.fromhex("f3 41 0f 7f 02 66 0f fc c1 49 89 ca 72")
 PERIODIC = bytes.fromhex("f3 41 0f 7f 02 49 89 ca 72")
 MASKED = bytes.fromhex("66 48 0f 7e c0 48 21 f8 4c 01 c0")
@@ -282,7 +282,7 @@ class VectorLoops(unittest.TestCase):
         self.check_loop(append(3, 9, 12, step=5, changed=True), PRODUCT, eligible=False)
 
     def test_product_pair_boundary(self):
-        for count in (7, 8, 9, 10, 11, 64, 65):
+        for count in (7, 8, 9, 10, 11, 12, 13, 62, 63, 64, 65):
             for step in (0, 1 << 63, 0xfedcba9876543211):
                 with self.subTest(count=count, step=step):
                     body = append(MASK-count, count, count+3, (31,), step=step,

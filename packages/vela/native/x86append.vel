@@ -199,10 +199,17 @@ fn products(values: Series, mut out: u8[], at: u64) -> u64 {
     p = x86.load(mut out, p, 1, 4)
     p = x86.op(mut out, p, 0x66480f6ed7)          // movq xmm2,rdi
     p = x86.op(mut out, p, 0x660f6cd2)            // seed in both lanes
-    loop = p
-    p = x86.op(mut out, p, 0x660f6fd8660fefda)    // xmm3 = products ^ seed
-    p = x86.op(mut out, p, 0xf3410f7f1a)          // movdqu [r10],xmm3
-    p = x86.op(mut out, p, 0x660fd4c14983c210)    // paddq xmm0,xmm1 / add r10,16
+    // Branch once per four elements. An odd number of pairs enters
+    // halfway through the loop, keeping every store inside the batch.
+    odd = x86.op(mut out, p, 0xf6c20275) // test dl,2 / jne second
+    loop = odd+1
+    p = loop
+    for i in 0..2 {
+        if i == 1 { out[odd] = p-odd-1 }
+        p = x86.op(mut out, p, 0x660f6fd8660fefda) // xmm3 = products ^ seed
+        p = x86.op(mut out, p, 0xf3410f7f1a)       // movdqu [r10],xmm3
+        p = x86.op(mut out, p, 0x660fd4c14983c210) // paddq xmm0,xmm1 / add r10,16
+    }
     p = x86.op(mut out, p, 0x4d39da72)
     p = x86.put(mut out, p, 1, loop-p-1)
     p = x86.store(mut out, p, 0, 3)
