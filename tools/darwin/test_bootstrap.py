@@ -17,6 +17,7 @@ def checkout(root):
         "tools/darwin/abi.c", "tools/darwin/abi.s",
         "tools/darwin/assembly.py", "tools/darwin/bootstrap.py",
         "packages/vela/bootstrap/*.vel", "packages/vela/bootstrap/core/*.vel",
+        "packages/vela/src/runtime/*.vel",
         "packages/vela/bootstrap/core/*.s", "packages/vela/bootstrap/core/*.sh",
         "packages/vela/bootstrap/seed/darwin-arm64/vela-core.s.gz",
         "packages/vela/bootstrap/seed/darwin-arm64/SHA256SUMS",
