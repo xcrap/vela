@@ -7,6 +7,7 @@ on:
       - '.github/workflows/self-hosted.yml'
       - 'vela'
       - 'tools/linux/selfhost.sh'
+      - 'tools/library/**'
       - 'tools/linux/bootstrap-link.sh'
       - 'tools/linux/bridge*'
       - 'tools/linux/native*.py'
@@ -72,6 +73,7 @@ jobs:
         env:
           VELA_DRIVER: self-hosted
         run: |
+          python3 -B tools/library/test_library.py
           python3 -B tools/darwin/bench_object_test.py
           python3 -B tools/darwin/utf8_test.py
       - name: Test the standalone archive on Apple Silicon
@@ -121,6 +123,9 @@ jobs:
           python3 -B packages/vela/bootstrap/core/optimize_test.py
           python3 -B packages/vela/bootstrap/core/register_loop_test.py
           python3 -B packages/vela/bootstrap/core/arena_test.py
+          python3 -B packages/vela/bootstrap/core/records_test.py
+          python3 -B packages/vela/bootstrap/core/pair_return_test.py
+          python3 -B packages/vela/bootstrap/core/files_test.py
           python3 -B packages/vela/bootstrap/core/runtime_fast_test.py
           python3 -B packages/vela-json/tests/portable_test.py
           python3 -B packages/vela/bootstrap/core/native_calls_test.py
@@ -135,6 +140,7 @@ jobs:
             python3 -B packages/vela/native/x86float_test.py
             python3 -B packages/vela/native/x86arena_test.py
             python3 -B tools/linux/bridge_test.py
+            python3 -B tools/library/test_library.py
             python3 -B tools/linux/native_test.py
             python3 -B tools/test_standalone.py
           fi

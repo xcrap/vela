@@ -153,6 +153,7 @@ if [ "${VELA_LINKER+x}" ]; then
     esac
 fi
 case "${1-}" in
+    library) shift; exec sh "$root/tools/library/build.sh" "$@" ;;
     --version|-V)
         [ "$#" = 1 ] || return 0
         arch=arm64
@@ -166,6 +167,7 @@ vela 0.9.0-dev · standalone compiler
 
   vela run FILE [-- ARGS...]          Build and run a program
   vela build FILE [-o EXE]            Build an executable
+  vela library FILE --export NAME -o LIB.a  Export a static library and C header
   vela derive json FILE --record NAME -o OUTPUT.vel
   vela check FILE [--json]            Check a program or library
   vela fix FILE [--write]             Preview or apply checked entry-file edits

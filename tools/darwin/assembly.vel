@@ -150,8 +150,21 @@ fn load(path: string) -> string {
     return data.value
 }
 
+// A C caller supplies the process entry. Keep .Kterminate and the
+// runtime's error paths, but drop the call to vc_main and its setup.
+fn withoutMain(source: string) -> string {
+    start = find(source, 0, ".globl _main\n_main:\n")
+    end = find(source, start, "\n.Kterminate:\n")
+    if end == source.len || end - start > 1000 || find(source, start, "    bl vc_main\n") >= end {
+        fail("unexpected Darwin process entry")
+    }
+    return part(source, 0, start) + part(source, end + 1, source.len)
+}
+
 fn render(root: string, profile: string, vectorMode: bool) {
-    hosted = profile == "hosted"
+    runtime = profile
+    if profile == "library" { runtime = "hosted" }
+    hosted = runtime == "hosted"
     if !hosted && profile != "compiler" && profile != "linker" { fail("unknown runtime profile") }
     fast = hosted && vectorMode
     core = root + "/packages/vela/bootstrap/core/"
@@ -163,8 +176,10 @@ fn render(root: string, profile: string, vectorMode: bool) {
     } else {
         push(mut lines, "")
     }
-    append(mut lines, load(core + profile + ".s"), false)
-    append(mut lines, kernel(load(core + "kernel.s"), fast), false)
+    append(mut lines, load(core + runtime + ".s"), false)
+    entry = kernel(load(core + "kernel.s"), fast)
+    if profile == "library" { entry = withoutMain(entry) }
+    append(mut lines, entry, false)
     append(mut lines, load(core + "collections.s"), false)
     append(mut lines, load(core + "io.s"), false)
     append(mut lines, values(load(core + "values.s"), fast), false)

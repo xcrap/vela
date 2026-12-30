@@ -59,6 +59,10 @@ class Distribution(unittest.TestCase):
             return result.stdout
 
         self.assertIn("Islands passed", invoke("test"))
+        self.assertIn("vela library", invoke("--help"))
+        for path in ("tools/library/build.sh", "tools/library/exports.vel",
+                     "tools/library/darwin.sh", "tools/darwin/bench_entry.s"):
+            self.assertTrue((root / path).is_file(), path)
         self.assertEqual(invoke("run", root / "examples/providers/check.vel"), "1250\n")
         self.assertIn("places.describe", invoke("map", root / "examples/islands/main.vel",
                                                 "--module", "places"))

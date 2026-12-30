@@ -8,7 +8,7 @@ case "${VELA_DRIVER-}" in
     *) echo "Use VELA_DRIVER=reference or self-hosted with this distribution" >&2; exit 1 ;;
 esac
 case "${1-}" in
-    --version|-V|primer|bootstrap-link|bootstrap|rebuild|bootstrap-core|build|run|asm|map|brief|explain|check|derive|fix)
+    --version|-V|primer|bootstrap-link|bootstrap|rebuild|bootstrap-core|build|library|run|asm|map|brief|explain|check|derive|fix)
         . "$root/tools/linux/selfhost.sh" ;;
     test)
         case "${2-}" in --changed|--all) . "$root/tools/linux/selfhost.sh" ;; esac
@@ -34,6 +34,7 @@ vela 0.9.0-dev · standalone source distribution
   vela brief FILE [--module NAME | --symbol NAME] [--entry FILE] [--json]
   vela map FILE [--module NAME [--offset N] | --symbol NAME] [[--limit BYTES] --json]
   vela build FILE [-o EXE]
+  vela library FILE --export NAME -o LIB.a
   vela run FILE [-- ARGS...]
   vela asm FILE [-o FILE.s]
 HELP

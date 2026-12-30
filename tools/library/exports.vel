@@ -1,0 +1,142 @@
+// Read a checked Vela map. Only the entry module's plain word functions
+// can cross this C ABI. Validate every request before printing the header.
+import json
+
+fn identifier(name: string) -> bool {
+    if name.len == 0 { return false }
+    for i in 0..name.len {
+        c = name[i]
+        if (c | 32) - 'a' > 25 && c != '_' && (i == 0 || c - '0' > 9) { return false }
+    }
+    return true
+}
+
+fn word(t: string, name: string) -> string {
+    if t == "u64" { return "uint64_t" }
+    if t == "i64" { return "int64_t" }
+    fail("export " + name + " requires u64 or i64, found " + t)
+    return ""
+}
+
+// json.parse has already validated the complete document. Keep offsets
+// into the original text so a large symbol list only needs one traversal.
+fn first(doc: string, start: u64) -> u64 {
+    if start == 0 || doc[start] != '[' { fail("expected array in Vela map") }
+    i = json.skip(doc, start + 1)
+    if doc[i] == ']' { return 0 }
+    return i
+}
+
+fn following(doc: string, end: u64) -> u64 {
+    i = json.skip(doc, end)
+    if doc[i] != ',' { return 0 }
+    return json.skip(doc, i + 1)
+}
+
+fn fieldsAt(doc: string, start: u64, mut fields: dict) -> u64 {
+    if start >= doc.len || doc[start] != '{' { fail("expected object in Vela map") }
+    i = json.skip(doc, start + 1)
+    while doc[i] != '}' {
+        key = json.stringAt(doc, i)
+        if !key.ok || hasKey(fields, key.value) { fail("invalid or duplicate field in Vela map") }
+        colon = json.skip(doc, json.next(doc, i))
+        value = json.skip(doc, colon + 1)
+        fields[key.value] = value
+        i = json.skip(doc, json.next(doc, value))
+        if doc[i] == ',' { i = json.skip(doc, i + 1) }
+    }
+    return i + 1
+}
+
+fn field(doc: string, at: u64) -> string {
+    value = json.stringAt(doc, at)
+    if !value.ok || value.value == "" { fail("invalid text field in Vela map") }
+    return value.value
+}
+
+fn prototype(doc: string, name: string, symbol: dict) -> string {
+    if field(doc, symbol["kind"]) != "function" { fail("expected a function for export " + name) }
+    ret = field(doc, symbol["returns"])
+    result = word(ret, name)
+    names = dict()
+    signature = "fn " + name + "("
+    types = ""
+    args = ""
+    i = first(doc, symbol["parameters"])
+    while i != 0 {
+        if types.len == 6 { fail("export " + name + " supports at most six arguments") }
+        param = dict()
+        end = fieldsAt(doc, i, mut param)
+        flag = param["mutable"]
+        if flag == 0 || doc[flag] != 'f' { fail("export " + name + " requires immutable arguments") }
+        key = field(doc, param["name"])
+        if !identifier(key) || hasKey(names, key) { fail("invalid parameter in export " + name) }
+        names[key] = 1
+        t = field(doc, param["type"])
+        if types.len > 0 {
+            args = args + ", "
+            signature = signature + ", "
+        }
+        signature = signature + key + ": " + t
+        args = args + word(t, name) + " a" + text(types.len)
+        types = types + "u"
+        i = following(doc, end)
+    }
+    // The map also classifies extern and service declarations as functions.
+    // Only an ordinary fn has the entry label expected by the native bridge.
+    if field(doc, symbol["signature"]) != signature + ") -> " + ret {
+        fail("expected a plain function definition for export " + name)
+    }
+    if types.len == 0 { args = "void" }
+    return "// export " + name + ":" + types + "\n" + result + " vela_" + name + "(" + args + ");"
+}
+
+fn main() {
+    if arg(1) == "" || arg(2) == "" { fail("expected a checked map and at least one export") }
+    wanted = dict()
+    i = 2
+    while arg(i) != "" {
+        name = arg(i)
+        if !identifier(name) || name == "main" { fail("invalid export name " + name) }
+        if hasKey(wanted, name) { fail("duplicate export " + name) }
+        wanted[name] = 0
+        i = i + 1
+    }
+
+    doc = readFile(arg(1))?
+    json.parse(doc)?
+    root = dict()
+    fieldsAt(doc, json.skip(doc, 0), mut root)
+    ok = root["ok"]
+    if ok == 0 || doc[ok] != 't' { fail("expected a successful Vela map") }
+    entry = dict()
+    moduleStart = first(doc, root["modules"])
+    if moduleStart == 0 { fail("missing entry module in Vela map") }
+    fieldsAt(doc, moduleStart, mut entry)
+    file = field(doc, entry["file"])
+    declarations = stringVector()
+    i = first(doc, root["symbols"])
+    while i != 0 {
+        symbol = dict()
+        end = fieldsAt(doc, i, mut symbol)
+        name = field(doc, symbol["name"])
+        if field(doc, symbol["file"]) == file {
+            if name == "main" && field(doc, symbol["kind"]) == "function" {
+                fail("library source must not define main")
+            }
+            if hasKey(wanted, name) {
+                if wanted[name] != 0 { fail("ambiguous export " + name) }
+                push(mut declarations, prototype(doc, name, symbol))
+                wanted[name] = declarations.len
+            }
+        }
+        i = following(doc, end)
+    }
+    for j in 0..wanted.len {
+        if valueAt(wanted, j) == 0 { fail("missing entry module function " + keyAt(wanted, j)) }
+    }
+
+    print("#pragma once\n#include <stdint.h>\n\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n")
+    for j in 0..wanted.len { print(declarations[valueAt(wanted, j) - 1]) }
+    print("\n#ifdef __cplusplus\n}\n#endif")
+}
