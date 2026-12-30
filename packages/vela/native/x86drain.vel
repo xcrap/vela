@@ -1,0 +1,132 @@
+// Public: index emit
+// Sum popped words in groups of four. Keep every original instruction
+// addressable for alternate entries, the checked tail and failed guards.
+import x86
+import x86row
+import x86control
+
+// Require the managed word helper, including its clear of each vacated
+// slot. A byte vector, a different runtime or another call site stays scalar.
+fn helper(src: u8[], pop: u64, scans: u64[]) -> bool {
+    if pop < 80 || pop+8 >= scans.len { return false }
+    for i in pop..pop+8 { if scans[i] != 0 { return false } }
+    return x86row.word(src, pop) == 0xf9400001 &&
+           (x86row.word(src, pop+1) & 0xff00001f) == 0xb4000001 &&
+           x86row.word(src, pop+2) == 0xd1000421 && x86row.word(src, pop+3) == 0xf9000001 &&
+           x86row.word(src, pop+4) == 0xf9400802 && x86row.word(src, pop+5) == 0xf8617840 &&
+           x86row.word(src, pop+6) == 0xf821785f && x86row.word(src, pop+7) == 0xd65f03c0
+}
+
+fn local(r: u64) -> bool { return r >= 19 && r <= 28 }
+
+fn matches(src: u8[], first: u64, pop: u64, scans: u64[]) -> bool {
+    if scans[first+3] != (5 << 32) { return false }
+    for i in first..first+13 {
+        if i != first+3 && scans[i] != 0 { return false }
+    }
+    sum = (x86row.word(src, first) >> 16) & 31
+    vector = (x86row.word(src, first+2) >> 16) & 31
+    counter = x86row.word(src, first+9) & 31
+    limit = (x86row.word(src, first+10) >> 16) & 31
+    if !local(sum) || !local(vector) || !local(counter) || !local(limit) ||
+       sum == vector || sum == counter || sum == limit || vector == counter ||
+       vector == limit || counter == limit { return false }
+    call = x86row.word(src, first+3)
+    if (call & 0xfc000000) != 0x94000000 || first+3+x86control.signedBits(call, 26) != pop {
+        return false
+    }
+    // Save the sum, pop, reload it and add. Then advance the unsigned
+    // counter by exactly one and branch back to the first move on LO.
+    return x86row.word(src, first) == (0xaa0003e0 | (sum << 16)) &&
+           x86row.word(src, first+1) == 0xf81f0fe0 &&
+           x86row.word(src, first+2) == (0xaa0003e0 | (vector << 16)) &&
+           x86row.word(src, first+4) == 0xaa0003e1 && x86row.word(src, first+5) == 0xf84107e0 &&
+           x86row.word(src, first+6) == 0x8b010000 && x86row.word(src, first+7) == (0xaa0003e0 | sum) &&
+           x86row.word(src, first+8) == (0x91000400 | (counter << 5)) &&
+           x86row.word(src, first+9) == (0xaa0003e0 | counter) &&
+           x86row.word(src, first+10) == (0xaa0003e1 | (limit << 16)) &&
+           x86row.word(src, first+11) == 0xeb01001f && x86row.word(src, first+12) == 0x54fffe83
+}
+
+fn index(src: u8[], symbols: dict, mut scans: u64[]) {
+    pop = symbols["vc_pop"] / 4
+    if !helper(src, pop, scans) { return }
+    for k in 0..symbols.len {
+        if !contains(keyAt(symbols, k), ".Lrepeat") { continue }
+        first = valueAt(symbols, k) / 4
+        if first < 80 || first+13 >= scans.len { continue }
+        if matches(src, first, pop, scans) { scans[first] = 15 << 32 }
+    }
+}
+
+fn emit(src: u8[], first: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
+    sum = (x86row.word(src, first) >> 16) & 31
+    vector = (x86row.word(src, first+2) >> 16) & 31
+    counter = x86row.word(src, first+9) & 31
+    limit = (x86row.word(src, first+10) >> 16) & 31
+
+    // RCX = trips, R11 = header, RAX = current length. A short vector
+    // must pop each available word and trap in the original call.
+    p = x86.load(mut out, at, 1, limit)
+    p = x86.load(mut out, p, 2, counter)
+    empty = x86.op(mut out, p, 0x4829d10f86)
+    short = x86.op(mut out, empty+4, 0x4883f9040f86)
+    p = x86.load(mut out, short+4, 11, vector)
+    tagged = x86.op(mut out, p, 0x4d85db0f8e)
+    // If [header,header+24) meets [sp-16,sp), their distance sp-header
+    // is in 1..39. The scalar save could then change the vector itself.
+    p = x86.op(mut out, tagged+4, 0x498d53274c29f2)
+    saved = x86.op(mut out, p, 0x4883fa270f82)
+    beyond = x86.op(mut out, saved+4, 0x498b034839c80f82)
+    capacity = x86.op(mut out, beyond+4, 0x493b43080f87)
+    // Positive base and length < 2^60 prevent wrapping base+8*length.
+    p = x86.op(mut out, capacity+4, 0x4889c248c1ea3c)
+    huge = x86.op(mut out, p, 0x0f85)
+    p = x86.op(mut out, huge+4, 0x4d8b5310)
+    invalid = x86.op(mut out, p, 0x4d85d20f8e)
+    // R10 = data, RBX = end (x0 is overwritten by the first move).
+    // Reject data overlapping either the header or the scalar stack slot.
+    p = x86.op(mut out, invalid+4, 0x498d1cc2)
+    p = x86.op(mut out, p, 0x4939db730d) // header >= end
+    p = x86.op(mut out, p, 0x498d53184c39d2)
+    header = x86.op(mut out, p, 0x0f87) // header+24 > data
+    p = x86.op(mut out, header+4, 0x4d39f2730d) // data >= sp
+    p = x86.op(mut out, p, 0x498d56f04839d3)
+    stack = x86.op(mut out, p, 0x0f87) // end > sp-16
+
+    // Process (trips-1)&~3 words. At least one original iteration always
+    // executes to reproduce the final stack write, x0..x2, x30 and NZCV.
+    p = x86.op(mut out, stack+4, 0x48ffc94883e1fc)
+    p = x86.op(mut out, p, 0x4829c8498903) // length -= words
+    p = x86.load(mut out, p, 2, counter)
+    p = x86.op(mut out, p, 0x4801ca)
+    p = x86.store(mut out, p, 2, counter)
+    p = x86.op(mut out, p, 0x4989da660fefc0) // r10 = end, xmm0 = 0
+    body = p
+    p = x86.op(mut out, p, 0xf3410f6f4ae0) // movdqu xmm1,[r10-32]
+    p = x86.op(mut out, p, 0x660fd4c1)     // paddq xmm0,xmm1
+    p = x86.op(mut out, p, 0xf3410f6f4af0)
+    p = x86.op(mut out, p, 0x660fd4c1)
+    p = x86.op(mut out, p, 0x660fefc9)     // zero both vacated pairs
+    p = x86.op(mut out, p, 0xf3410f7f4ae0)
+    p = x86.op(mut out, p, 0xf3410f7f4af0)
+    p = x86.op(mut out, p, 0x4983ea204883e904)
+    p = x86.op(mut out, p, 0x75)
+    p = x86.put(mut out, p, 1, body-p-1)
+    p = x86.op(mut out, p, 0x0f12c8660fd4c1) // fold high lane into low
+    p = x86.op(mut out, p, 0x66480f7ec0)
+    p = x86.load(mut out, p, 2, sum)
+    p = x86.op(mut out, p, 0x4801c2)
+    p = x86.store(mut out, p, 2, sum)
+    x86control.rel(mut out, empty, p)
+    x86control.rel(mut out, short, p)
+    x86control.rel(mut out, tagged, p)
+    x86control.rel(mut out, saved, p)
+    x86control.rel(mut out, beyond, p)
+    x86control.rel(mut out, capacity, p)
+    x86control.rel(mut out, huge, p)
+    x86control.rel(mut out, invalid, p)
+    x86control.rel(mut out, header, p)
+    x86control.rel(mut out, stack, p)
+    return p
+}

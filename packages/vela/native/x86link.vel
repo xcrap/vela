@@ -14,6 +14,8 @@ import x86row
 import x86loop
 import x86fill
 import x86arena
+import x86append
+import x86drain
 
 fn instruction(src: u8[], i: u64) -> u64 {
     p = i * 4
@@ -341,6 +343,8 @@ fn indexedRead(src: u8[], i: u64, scans: u64[]) -> bool {
 }
 
 fn specialize(src: u8[], i: u64, tag: u64, offsets: u64[], symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
+    if tag >> 32 == 14 { return x86append.emit(src, i, offsets, mut out, at) }
+    if tag >> 32 == 15 { return x86drain.emit(src, i, offsets, mut out, at) }
     if tag >> 32 == 13 {
         if instruction(src, i) == 0x8b010000 {
             return x86.op(mut out, at, 0x0fb61c33) // movzx ebx,byte [rbx+rsi]
@@ -378,6 +382,8 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
     rows(src, symbols, offsets, mut scans, mut scratch)
     x86fill.index(src, symbols, mut scans)
     x86arena.index(src, symbols, mut scans)
+    x86append.index(src, symbols, mut scans)
+    x86drain.index(src, symbols, mut scans)
     // Export matching transition helpers for C adapters. Keep their code
     // in the image so the bridge never duplicates a register assignment.
     spill = x86linux.emit(mut scratch, 320)

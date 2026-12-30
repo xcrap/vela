@@ -1,0 +1,143 @@
+"""Counted word-vector loops retain scalar calls, growth and failure paths."""
+import platform
+import unittest
+
+import x86comparison_test
+from x86row_test import load, MASK
+
+
+APPEND = bytes.fromhex("f3 41 0f 7f 02 66 0f d4 c1 49 83 c2 10")
+DRAIN = bytes.fromhex("f3 41 0f 6f 4a e0 66 0f d4 c1")
+
+
+def expect(reg, value):
+    return [*load(5, value & MASK), f"cmp x{reg}, x5", "b.ne vc_trap"]
+
+
+def vector(capacity, values):
+    code = ["stp x29, x30, [sp, #-16]!", f"mov x0, #{capacity}", "bl vc_vector_capacity",
+            "mov x21, x0", "ldr x7, [x21, #16]", f"mov x5, #{len(values)}", "str x5, [x21]"]
+    for i, value in enumerate(values):
+        code.extend([*load(5, value & MASK), f"str x5, [x7, #{8 * i}]"])
+    code.extend(["mov x27, sp", "mov x28, #0", "mov x24, #77", "mov x12, #123"])
+    return code
+
+
+def check_vector(code, length, values):
+    code.extend(["mov x4, sp", "cmp x4, x27", "b.ne vc_trap", *expect(24, 77),
+                 "ldp x4, x6, [x21]", *expect(4, length), *expect(6, len(values)),
+                 "ldr x7, [x21, #16]"])
+    for i, value in enumerate(values):
+        code.extend([f"ldr x4, [x7, #{8 * i}]", *expect(4, value)])
+    code.append("ldp x29, x30, [sp], #16")
+    return "\n".join(code)
+
+
+def append(start, count, capacity, initial=(), *, alternate=False, changed=False):
+    code = vector(capacity, initial)
+    stop = start + count
+    code.extend([*load(19, start), *load(20, stop)])
+    if alternate:
+        code.extend(["mov x0, x21", "mov x1, #777", "b .inside"])
+    code.extend([".Lrepeat531:", "add x0, x19, #1" if changed else "mov x0, x19",
+                 "mov x1, x0", "mov x0, x21", ".inside:", "bl vc_push",
+                 "add x19, x19, #1", "mov x1, x20", "cmp x19, x1", "b.lo .Lrepeat531",
+                 "b.ne vc_trap", "b.lo vc_trap", "b.mi vc_trap", "b.vs vc_trap",
+                 "cmp x0, x21", "b.ne vc_trap", *expect(1, stop), *expect(19, stop),
+                 *expect(20, stop), *expect(2, len(initial) + count),
+                 "ldr x4, [x21, #16]", "cmp x12, x4", "b.ne vc_trap",
+                 # Return once through the link left by the last push.
+                 "cbnz x28, .checked", "mov x28, #1", "sub x19, x19, #1", "ret", ".checked:"])
+    words = list(initial) + [n + changed for n in range(start, stop)]
+    if alternate:
+        words[len(initial)] = 777
+    while capacity < len(words):
+        capacity = 2 * capacity or 8
+    return check_vector(code, len(words), words + [0] * (capacity - len(words)))
+
+
+def drain(length, count, *, start=3, alternate=False, changed=False):
+    words = [(MASK - i) if i % 2 else (1 << 63) + i for i in range(length)]
+    code = vector(length + 1, words)
+    # The spare slot above the active span must stay untouched.
+    code.extend(["mov x5, #117", f"str x5, [x7, #{length * 8}]"])
+    stop = start + count
+    seed = MASK - 17
+    code.extend([*load(22, start), *load(19, stop), *load(20, seed),
+                 "mov x4, #91", "stur x4, [sp, #-8]"])
+    if alternate:
+        seed = 49
+        code.extend([f"mov x0, #{seed}", "str x0, [sp, #-16]!", "mov x0, x21", "b .inside"])
+    code.extend([".Lrepeat536:", "mov x0, x20", "str x0, [sp, #-16]!", "mov x0, x21",
+                 ".inside:", "bl vc_pop", "mov x1, x0", "ldr x0, [sp], #16",
+                 "sub x0, x0, x1" if changed else "add x0, x0, x1", "mov x20, x0",
+                 "add x0, x22, #1", "mov x22, x0", "mov x1, x19", "cmp x0, x1",
+                 "b.lo .Lrepeat536"])
+    if count > length:
+        return "\n".join(code + ["ldp x29, x30, [sp], #16"])
+    total = sum(words[length-count:])
+    before_last = total - words[length-count]
+    code.extend(["b.ne vc_trap", "b.lo vc_trap", "b.mi vc_trap", "b.vs vc_trap",
+                 *expect(0, stop), *expect(1, stop), *expect(19, stop), *expect(22, stop),
+                 *expect(20, seed - total if changed else seed + total), *expect(12, 123),
+                 "ldr x4, [x21, #16]", "cmp x2, x4", "b.ne vc_trap",
+                 # Re-enter the pop continuation with zero and a saved accumulator.
+                 "cbnz x28, .checked", "ldur x4, [sp, #-16]",
+                 *expect(4, seed - before_last if changed else seed + before_last),
+                 "ldur x4, [sp, #-8]", *expect(4, 91),
+                 "mov x28, #1", "sub x22, x22, #1",
+                 "str x20, [sp, #-16]!", "mov x0, #0", "ret", ".checked:"])
+    return check_vector(code, length-count, words[:length-count] + [0] * count + [117])
+
+
+@unittest.skipUnless(platform.machine() == "x86_64", "requires the x86-64 linker")
+class VectorLoops(unittest.TestCase):
+    execute = x86comparison_test.Comparisons.execute
+
+    def check_loop(self, body, signature, *, eligible=True):
+        self.assertNotIn(signature, self.execute(body))
+        image = self.execute(".Lmanaged_pair_scans:\n" + body)
+        self.assertEqual(signature in image, eligible)
+
+    def test_append_capacity_and_growth(self):
+        for start, count, capacity, initial in ((2, 1, 1, ()), (4, 17, 0, ()),
+                                                 (0, 40, 4, (5, 6, 9)), (7, 9, 12, (3,)),
+                                                 (MASK - 11, 11, 11, ())):
+            with self.subTest(start=start, count=count, capacity=capacity):
+                self.check_loop(append(start, count, capacity, initial), APPEND)
+
+    def test_drain_wrap_and_clear(self):
+        for length, count in ((1, 1), (12, 11), (20, 20), (35, 29)):
+            with self.subTest(length=length, count=count):
+                self.check_loop(drain(length, count, start=MASK-count), DRAIN)
+
+    def test_underflow(self):
+        for length in (0, 12):
+            self.execute(".Lmanaged_pair_scans:\n" + drain(length, length + 1), status=70)
+
+    def test_overlapping_registers_reject_batching(self):
+        for body, signature in ((append(4, 10, 10), APPEND), (drain(12, 9), DRAIN)):
+            # An aliased bound invalidates the range proof. Keep these
+            # syntactically valid loops unreachable so only the shape is tested.
+            loop = body[body.index(".Lrepeat"):body.index("b.ne vc_trap")]
+            loop = loop.replace("x20", "x19")
+            image = self.execute(".Lmanaged_pair_scans:\n    b .exit\n" + loop + ".exit:")
+            self.assertNotIn(signature, image)
+
+    def test_modified_helper_bodies(self):
+        for body, signature, header in ((append(4, 10, 10), APPEND, b"vc_push:\n"),
+                                        (drain(12, 9), DRAIN, b"vc_pop:\n")):
+            # Even an equivalent replacement changes the proven runtime body.
+            image = self.execute(".Lmanaged_pair_scans:\n" + body,
+                                 replace=(header, header + b"    mov x0, x0\n"))
+            self.assertNotIn(signature, image)
+
+    def test_interior_entries_and_changed_operations(self):
+        self.check_loop(append(2, 15, 16, alternate=True), APPEND)
+        self.check_loop(drain(20, 17, alternate=True), DRAIN)
+        self.check_loop(append(2, 15, 16, changed=True), APPEND, eligible=False)
+        self.check_loop(drain(20, 17, changed=True), DRAIN, eligible=False)
+
+
+if __name__ == "__main__":
+    unittest.main()

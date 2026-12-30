@@ -1,0 +1,108 @@
+// Public: index emit
+// Write consecutive loop indices in pairs into the unused space of a
+// managed word vector. Growth and the final iteration remain ordinary
+// pushes, including the original call's link register and flag effects.
+import x86
+import x86row
+import x86control
+
+// Require the entire non-growing arm of vc_push. A different helper,
+// an alternate ABI or a custom runtime must keep the original loop.
+fn pushBody(src: u8[], pos: u64, scans: u64[]) -> bool {
+    if pos < 80 || pos+8 >= scans.len { return false }
+    for i in pos..pos+8 { if scans[i] != 0 { return false } }
+    return x86row.word(src, pos) == 0xa9403002 &&     // ldp x2,x12,[x0]
+           x86row.word(src, pos+1) == 0xeb0c005f &&   // cmp x2,x12
+           x86row.word(src, pos+2) == 0x540000c2 &&   // b.hs grow
+           x86row.word(src, pos+3) == 0xf940080c &&   // ldr x12,[x0,#16]
+           x86row.word(src, pos+4) == 0xf8227981 &&   // str x1,[x12,x2,lsl #3]
+           x86row.word(src, pos+5) == 0x91000442 &&   // add x2,x2,#1
+           x86row.word(src, pos+6) == 0xf9000002 &&   // str x2,[x0]
+           x86row.word(src, pos+7) == 0xd65f03c0
+}
+
+fn local(r: u64) -> bool { return r >= 19 && r <= 28 }
+fn source(src: u8[], at: u64) -> u64 { return (x86row.word(src, at) >> 16) & 31 }
+
+fn matches(src: u8[], first: u64, append: u64, scans: u64[]) -> bool {
+    for i in first..first+8 {
+        if i == first+3 {
+            if scans[i] >> 32 != 4 || (scans[i] & 1) != 0 { return false }
+        } else if scans[i] != 0 { return false }
+    }
+    counter = source(src, first)
+    header = source(src, first+2)
+    limit = source(src, first+5)
+    if !local(counter) || !local(header) || !local(limit) ||
+       counter == header || counter == limit || header == limit { return false }
+    call = x86row.word(src, first+3)
+    return x86row.word(src, first) == (0xaa0003e0 | (counter << 16)) &&
+           x86row.word(src, first+1) == 0xaa0003e1 &&
+           x86row.word(src, first+2) == (0xaa0003e0 | (header << 16)) &&
+           (call & 0xfc000000) == 0x94000000 &&
+           first+3+x86control.signedBits(call, 26) == append &&
+           x86row.word(src, first+4) == (0x91000400 | (counter << 5) | counter) &&
+           x86row.word(src, first+5) == (0xaa0003e1 | (limit << 16)) &&
+           x86row.word(src, first+6) == (0xeb01001f | (counter << 5)) &&
+           x86row.word(src, first+7) == 0x54ffff23
+}
+
+fn index(src: u8[], symbols: dict, mut scans: u64[]) {
+    if !hasKey(symbols, ".Lmanaged_pair_scans") { return }
+    append = symbols["vc_push"] / 4
+    if !pushBody(src, append, scans) { return }
+    for k in 0..symbols.len {
+        if !contains(keyAt(symbols, k), ".Lrepeat") { continue }
+        first = valueAt(symbols, k) / 4
+        if first < 80 || first+8 >= scans.len { continue }
+        if matches(src, first, append, scans) { scans[first] = 14 << 32 }
+    }
+}
+
+// X0 and X1 are overwritten at the top of every scalar trip. The
+// batch writes only the counter, header count and in-capacity elements.
+// No call or collection can observe an intermediate count. Ordinary
+// code is still reachable at every instruction in the original loop.
+fn emit(src: u8[], first: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
+    counter = source(src, first)
+    p = x86.load(mut out, at, 6, counter)               // rsi = index
+    p = x86.load(mut out, p, 2, source(src, first+5))   // rdx = limit
+    end = x86.op(mut out, p, 0x4829f20f86)             // sub rdx,rsi / jbe scalar
+    p = x86.op(mut out, end+4, 0x48ffca)               // reserve last iteration
+    p = x86.load(mut out, p, 3, source(src, first+2))   // rbx = header
+    p = x86.op(mut out, p, 0x488b4308)                  // rax = capacity
+    huge = x86.op(mut out, p, 0x483d000080000f83)       // cmp rax,2^23 / jae
+    p = x86.op(mut out, huge+4, 0x488b0b)              // rcx = count
+    full = x86.op(mut out, p, 0x4829c80f86)             // sub rax,rcx / jbe
+    p = x86.op(mut out, full+4, 0x4839c2480f47d0)      // rdx = min(rdx,rax)
+    short = x86.op(mut out, p, 0x4883e2fe0f84)          // round down to a pair
+    p = x86.op(mut out, short+4, 0x4c8b5310)           // r10 = data
+    bad = x86.op(mut out, p, 0x4d85d20f8e)              // test r10,r10 / jle
+    p = x86.op(mut out, bad+4, 0x4d8d14ca4d8d1cd2)     // r10 = start, r11 = end
+    // Do not batch stores that could modify any part of the header.
+    p = x86.op(mut out, p, 0x488d4318)                  // rax = header + 24
+    clear = x86.op(mut out, p, 0x4939c273)              // start >= header + 24
+    overlap = x86.op(mut out, clear+1, 0x4939db0f87)    // end > header
+    p = overlap + 4
+    out[clear] = p-clear-1
+    p = x86.op(mut out, p, 0x66480f6ec6)                // movq xmm0,rsi
+    p = x86.op(mut out, p, 0x488d4601)                  // lea rax,[rsi+1]
+    p = x86.op(mut out, p, 0x66480f6ec8)
+    p = x86.op(mut out, p, 0x660f6cc1)                  // xmm0 = [i,i+1]
+    p = x86.op(mut out, p, 0xb802000000)
+    p = x86.op(mut out, p, 0x660f6ec8660f6cc9)          // xmm1 = [2,2]
+    loop = p
+    p = x86.op(mut out, p, 0xf3410f7f02)                // movdqu [r10],xmm0
+    p = x86.op(mut out, p, 0x660fd4c14983c210)          // paddq xmm0,xmm1 / add r10,16
+    p = x86.op(mut out, p, 0x4d39da72)                  // cmp r10,r11 / jb loop
+    p = x86.put(mut out, p, 1, loop-p-1)
+    p = x86.op(mut out, p, 0x4801134801d6)              // count += batch, i += batch
+    p = x86.store(mut out, p, 6, counter)
+    x86control.rel(mut out, end, p)
+    x86control.rel(mut out, huge, p)
+    x86control.rel(mut out, full, p)
+    x86control.rel(mut out, short, p)
+    x86control.rel(mut out, bad, p)
+    x86control.rel(mut out, overlap, p)
+    return p
+}
