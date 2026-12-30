@@ -4,7 +4,7 @@ The [Vela 0.6 development results](results/v0.6-parser/README.md) compare optimi
 
 The [agent benchmark](agents/README.md) measures something else: how many model turns and tokens a coding agent needs in each language until a program is correct.
 
-The comparison harnesses link the optimizing reference compiler’s output into a native driver. Select `VELA_DRIVER=reference` for comparisons with earlier releases. These figures describe the reference toolchain. Measure standalone executables separately.
+Linux x86-64 comparisons use the standalone Vela compiler by default. Select `VELA_DRIVER=reference` for comparisons with earlier releases or to run the Apple Silicon comparison suites. Keep the two compiler paths separate. A failed standalone build stops the comparison.
 
 ## Native Linux x86-64
 
@@ -13,7 +13,7 @@ The [0.8.0-rc.6 results](results/v0.8-linux-rc6/README.md) cover two native runs
 Use a GNU/Linux x86-64 host with the native Vela build dependencies, a C++20 compiler, pkg-config, OpenSSL and Zstandard development files, SQLite development files, Rust with Cargo, [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24), Clang 16 or newer and LLD. Put the compilers and linker on `PATH`. Initialize the pinned submodules. Populate the locked Cargo cache once from the checkout root.
 
 ```sh
-export VELA_DRIVER=reference
+export VELA_DRIVER=self-hosted
 for project in bench/upstream/full/rust apps/vela-manifest apps/vela-tokens apps/vela-expenses; do
     cargo fetch --locked --manifest-path "$project/Cargo.toml"
 done
@@ -23,12 +23,14 @@ python3 -B bench/upstream/run.py --native-only --check
 python3 -B bench/upstream/full/run.py --check
 ```
 
+The Linux harness packages the standalone linker’s native image as a C-callable object. The Vela compiler, optimizer, loader, manifest reader and linker are fingerprinted in each standalone report. Rust and Cargo build the Rust competitors and supply locked metadata for the shared native providers. The upstream vector driver installs and restores the Vela length prefix outside the timed interval. All languages read the same elements.
+
 The 13 kernels use the independent C oracle. The six command-line apps run the same edge cases and full fixtures in Vela, Blood and Rust. Tokens uses synthetic exports only. The runner sets the SQLite link platform in **temporary** copies of the Balance and Expenses Blood package files. It checks the imported expense rows after each successful run. The [full suite](upstream/full/README.md) verifies all 41 original checksums.
 
 Run each measurement serially with an idle host. Use a fresh path for each report. A strict CPU miss still writes its report and exits 2. A correctness or build failure stops the comparison.
 
 ```sh
-export VELA_DRIVER=reference
+export VELA_DRIVER=self-hosted
 mkdir -p .build
 ./vela verify --json .build/linux-13.json
 python3 -B apps/bench.py --three-way --strict --json .build/linux-apps.json
@@ -36,9 +38,21 @@ python3 -B bench/upstream/full/run.py --json .build/linux-41.json
 python3 -B bench/upstream/run.py --native-only --strict --json .build/linux-upstream.json
 ```
 
+To compare network clients and the larger token export separately, use fresh paths and run the following commands in sequence. Check each exit status before interpreting the results.
+
+```sh
+export VELA_DRIVER=self-hosted
+for suite in tcp fanout http structured; do
+    python3 -B bench/loopback.py "$suite" --strict --json ".build/$suite.json"
+done
+python3 -B apps/bench.py --three-way --large-tokens --strict --json .build/tokens-large.json
+```
+
+TCP and four-stream fanout run the pinned application fixtures. HTTP GET and PATCH share the self-hosted Vela client transport. The comparison varies only the response counter. The separate Web server suite still targets macOS.
+
 The 13 kernels use 24 rounds of thread CPU time. The apps use 30 rounds of child CPU time, including startup, cycling through all six orders five times. The three-language app run retains the five-language correction of 0.05 divided by 24. Both CPU comparisons retain the 3% margin. The 41-row elapsed results are descriptive. A single run cannot establish a repeat win.
 
-Use `python3 -B bench/replay_native.py .build/linux-13.json` to check a report. The same command accepts the apps or the 41-row report. Pass a second file from the same suite and build to check repeated leads or wins over both rivals. The [three upstream CPU rows](upstream/README.md) run all four compiled implementations without PHP when you pass `--native-only`.
+Use `python3 -B bench/replay_native.py .build/linux-13.json` to check a report. The same command accepts the application, loopback, large token, four-worker upstream CPU and 41-row reports. Pass a second file from the same suite and build to check repeated leads or wins over both rivals. The [three upstream CPU rows](upstream/README.md) run all four compiled implementations without PHP when you pass `--native-only`.
 
 ## Apple Silicon verification
 

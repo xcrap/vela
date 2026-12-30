@@ -44,6 +44,20 @@ class Native(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "a/vela, b/vela"):
                 full.verify(Path(), {"a": "43", "b": "42"}, ("vela",))
 
+    def test_network_and_large_tokens_keep_their_own_corrections(self):
+        for name, count, alpha in [("tcp", 13, 0.05 / 4), ("tokens-large", 14, 0.05 / 24)]:
+            data = apps()
+            data["per_comparison_alpha"] = alpha
+            case = data["cases"]["tokens"]
+            case["preflight_cases"] = count
+            case["vs"] = {lang: compare([100] * 30, [value] * 30, alpha)
+                          for lang, value in [("blood", 50), ("rust", 100)]}
+            data["cases"] = {name: case}
+            self.assertEqual(replay(data)[0], name)
+            data["per_comparison_alpha"] = 0.05
+            with self.assertRaises(ValueError):
+                replay(data)
+
     def test_strict_app_loss_and_tie(self):
         report = apps()
         kind, verdicts = replay(report)

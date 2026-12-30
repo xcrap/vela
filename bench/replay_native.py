@@ -8,11 +8,13 @@ from pathlib import Path
 
 from audit import check, replay_cpu, replay_full
 from run import KERNELS, LANGS, PREFLIGHT, stats
+from upstream.full.build import REV
 
 
 # Counts include each app's full fixture. Keep the plan independent of
 # the runner so dropping an edge case or reducing the input is visible.
 APPS = dict(textstat=11, ledger=18, manifest=14, balance=10, tokens=14, expenses=17)
+EXTRA = {"tokens-large": 14, "tcp": 13, "fanout": 13, "http": 8, "http-patch": 9}
 STEPS = dict(zip(KERNELS, (8_000_000, 4_000_000, 1_000_000, 2_000_000,
                            50_000, 3_000_000, 2_000_000, 2_000_000, 1_000_000,
                            1_000_000, 2_000_000, 50_000, 1_048_576)))
@@ -25,7 +27,7 @@ def positive(value):
 def check_metrics(name, case, apps):
     samples = case["samples"]
     if apps:
-        check(case["preflight_cases"] == APPS[name], f"{name} preflight")
+        check(case["preflight_cases"] == (APPS | EXTRA)[name], f"{name} preflight")
         check(set(case["builds"]) == set(LANGS), f"{name} builds")
         for sample in samples:
             check(set(sample["results"]) == set(LANGS), f"{name} workers")
@@ -51,6 +53,29 @@ def check_metrics(name, case, apps):
             check(stats(values) == case[metric][lang], f"{name} {lang} {metric} summary")
 
 
+def upstream(report):
+    workers = (*LANGS, "c")
+    checksums = dict(line.split() for line in Path(__file__).with_name("upstream").joinpath(
+        "sums.tsv").read_text().splitlines())
+    check(report["upstream_commit"] == REV and report["checksums"] == checksums, "upstream pin")
+    check(set(report["cases"]) == set(checksums) and report["preflight_cases"] == 48, "upstream rows")
+    check(report["clocks"] == {"native": "thread CPU"}, "upstream clock")
+    for name, case in report["cases"].items():
+        check(case["result_u64"] == checksums[name] and case["steps"] == 4_000_000, f"{name} input")
+        calls = case["calls"]
+        check(set(calls) == set(workers) and all(positive(n) and n <= 65536 for n in calls.values()),
+              f"{name} batches")
+        check(Counter(tuple(s["order"]) for s in case["samples"]) == Counter(permutations(workers)),
+              f"{name} order")
+        for clock in ("cpu_ns", "wall_ns"):
+            for lang in workers:
+                raw = [s[clock][lang] for s in case["samples"]]
+                check(all(map(positive, raw)), f"{name} {lang} {clock}")
+                check(stats([v / calls[lang] for v in raw]) == case[clock][lang],
+                      f"{name} {lang} {clock} summary")
+    return "upstream", replay_cpu(report, 3, 24, 2)
+
+
 def replay(report):
     env = report["environment"]
     check(env["architecture"] == "x86_64" and env["os"].startswith("Linux"), "host")
@@ -69,19 +94,24 @@ def replay(report):
                 verdicts[name, lang] = "lead" if a < b else "tie" if a == b else "behind"
         return "elapsed", verdicts
 
+    if "checksums" in report:
+        return upstream(report)
     if report["primary_clock"] == "cpu_ns":
         check(set(cases) == set(KERNELS) and report["preflight_cases"] == PREFLIGHT, "kernels")
         kind, rounds, family = "kernels", 24, len(KERNELS)
     else:
         check(report["primary_clock"] == "child_user_plus_system_cpu_ns", "application clock")
-        check(set(cases) == set(APPS) and tuple(report["languages"]) == LANGS
+        single = len(cases) == 1 and next(iter(cases)) in EXTRA
+        check((set(cases) == set(APPS) or single) and tuple(report["languages"]) == LANGS
               and tuple(report["strict_languages"]) == LANGS[1:], "applications")
         # Two measured rivals per app, retaining the 6 x 4 correction.
-        kind, rounds, family = "apps", 30, len(APPS) * 2
+        kind = next(iter(cases)) if single else "apps"
+        rounds = 30
+        family = len(APPS) * 2 if kind in ("apps", "tokens-large") else 2
     expected = Counter({p: rounds // 6 for p in permutations(LANGS)})
     for name, case in cases.items():
         check(Counter(tuple(s["order"]) for s in case["samples"]) == expected, f"{name} order")
-        check_metrics(name, case, kind == "apps")
+        check_metrics(name, case, kind != "kernels")
     return kind, replay_cpu(report, len(cases), rounds, 2, family=family)
 
 
@@ -93,8 +123,8 @@ def summarize(reports):
     for report in reports[1:]:
         current, verdicts = replay(report)
         check(current == kind and first.keys() == verdicts.keys(), "matching suites")
-        if kind == "apps":
-            for name in APPS:
+        if kind == "apps" or kind in EXTRA:
+            for name in report["cases"]:
                 for key in ("input_sha256", "input_bytes", "output"):
                     check(report["cases"][name][key] == reports[0]["cases"][name][key],
                           f"{name} {key}")
