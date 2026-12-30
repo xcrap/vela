@@ -431,7 +431,8 @@ fn emitCached(src: u8[], start: u64, size: u64, carry: u64, bounded: bool, dead:
                         left = host
                     } else if binary && d == 1 && host != 0 && lastRight > i+2 &&
                               replacesRight(src, i+5, lastRight) {
-                        if host >= 16 { right = host-16 }
+                        if cached { right = 15 }
+                        else if host >= 16 { right = host-16 }
                         else { rightSource = host }
                     } else {
                         p = x86integer.emit(first, mut out, p)
@@ -447,6 +448,23 @@ fn emitCached(src: u8[], start: u64, size: u64, carry: u64, bounded: bool, dead:
             p = fromInteger(mut out, p, first == 0x9e630000 && !bounded)
             i = i + 2
         } else {
+            // The old left operand is still resident in XMM15 and the
+            // right is in XMM0. Update XMM15 directly only if the next
+            // word assigns this result to the carry and D1 is replaced
+            // later in this chain. Keep the rounded value in both homes.
+            if carry != 0 && second == 0x9e670021 && (resident & 1) != 0 &&
+               (aliases & 2) != 0 && lastRight > i+1 && i+4 < end &&
+               word(src, i+4) == (0xaa0003e0 | carry) {
+                opcode = binaryOpcode(word(src, i+2))
+                p = x86.op(mut out, p, 0xf2440000f8 | (opcode << 8))
+                p = x86.op(mut out, p, 0x66410f28c7) // movapd xmm0,xmm15
+                p = copyDouble(carry, mut out, p)
+                resident = 1 << carry
+                aliases = 1 | resident
+                left = 3
+                i = i+5
+                continue
+            }
             if second == 0x9e670021 && (aliases & 2) != 0 {
                 p = x86.op(mut out, p, 0x660f28c8) // movapd xmm1,xmm0
             }
