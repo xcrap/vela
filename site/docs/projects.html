@@ -184,18 +184,19 @@ Distinct bytes: 14</code></pre></div>
 ./vela web test .build/notes</code></pre></div>
 <p>For the <a href="web/portable.html">smaller notebook</a> on either platform, use <code>./vela web --portable new .build/notebook</code>. For the concurrent notebook, use <code>./vela web new .build/concurrent --concurrent</code> and <code>./vela web test .build/concurrent --workers 4</code>. The <a href="https://github.com/xcrap/vela-web/tree/main/bench">server benchmark</a> compares one and four workers using the same HTTP transport.</p>
 
-<h2 id="desktop-ui"><a href="#desktop-ui">Native windows with Vela UI</a></h2>
-<p>On Apple Silicon macOS, use the <a href="https://github.com/xcrap/vela-ui">Vela UI package</a> in a full workspace checkout. Install Xcode Command Line Tools and Rust. The package launcher selects the <a href="https://github.com/xcrap/vela/blob/main/docs/bootstrap.md#legacy-compiler">legacy compiler</a> to link the AppKit adapter. The built-in <code>import ui</code> module remains available for HTML reports.</p>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>packages/vela-ui/ui run packages/vela-ui/desktop/counter.vel
-packages/vela-ui/ui run packages/vela-ui/desktop/checklist.vel</code></pre></div>
-<p>In the <a href="https://github.com/xcrap/vela-ui/blob/main/desktop/counter.vel">counter</a>, press Return to increment or Command-R to reset. Each pass builds a frame with <code>desktop</code> and waits for <code>window.next(v)?</code>. Keep keys stable across frames so controls retain focus while the application updates. Vela computes the layout and processes events. AppKit handles native text input and drawing.</p>
-<p>The <a href="https://github.com/xcrap/vela-ui/blob/main/desktop/trip.vel">checklist</a> draws a landscape, filters rows and switches themes. To make a locally signed Finder app, use a fresh output path.</p>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>packages/vela-ui/ui app packages/vela-ui/desktop/checklist.vel -o "Trail Pack.app" --id org.example.trailpack</code></pre></div>
-<p>Run <code>./vela run packages/vela-ui/desktop/desktop_test.vel</code> to check layout, input and motion without a window. The <a href="https://github.com/xcrap/vela-ui#testing">package guide</a> covers offscreen PNG snapshots, event replay and inspection of native controls.</p>
+<h2 id="desktop-ui"><a href="#desktop-ui">Applications with Vela UI</a></h2>
+<p>Try <a href="https://github.com/xcrap/vela-ui/blob/main/desktop/admin.vel">Vela Admin</a> in a full workspace checkout with Python 3. Open the local address the command prints. The browser sends input to a Vela process that owns the data and computes the layout. The built-in <code>import ui</code> module remains available for self-contained HTML reports.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>packages/vela-ui/ui web packages/vela-ui/desktop/admin.vel</code></pre></div>
+<p>Create a story, filter by status and click a heading to sort. Choose a row and select all matches, then uncheck one on another page. Archive the selection and choose Undo. Narrow the window to see how the <a href="https://github.com/xcrap/vela-ui/blob/main/desktop/workspace.vel">workspace</a> moves author and status under the title. Browser sessions keep sample data in memory. The Mac app saves edits and preferences locally.</p>
+<p>On Apple Silicon macOS with Xcode Command Line Tools and Rust, use <code>ui run</code> for a native AppKit window. The launcher selects the <a href="https://github.com/xcrap/vela/blob/main/docs/bootstrap.md#legacy-compiler">legacy compiler</a> for native linking. Use a fresh output path to build a locally signed Finder app.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>packages/vela-ui/ui run packages/vela-ui/desktop/admin.vel
+packages/vela-ui/ui app packages/vela-ui/desktop/admin.vel -o "Vela Admin.app" --id org.example.velaadmin</code></pre></div>
+<p>Start with the <a href="https://github.com/xcrap/vela-ui/blob/main/desktop/counter.vel">counter</a> to learn the event loop. Each pass builds a frame with <code>desktop</code> and waits for <code>window.next(v)?</code>. Keep keys stable so controls retain focus. The <a href="https://github.com/xcrap/vela-ui/blob/main/desktop/widgets.vel">components example</a> adds tabs, shared text editing and canvas input. The <a href="https://github.com/xcrap/vela-ui/blob/main/desktop/sections.vel">list example</a> uses expandable rows and a pinned heading.</p>
+<p>Run <code>./vela run packages/vela-ui/desktop/features.vel</code> to check components without a display. The <a href="https://github.com/xcrap/vela-ui/blob/main/docs/desktop.md">application guide</a> covers multiple windows, Qt, mobile embedding, event replay, snapshots and layout and contrast checks.</p>
 <nav class="turn" aria-label="Adjacent guides"><a href="language.html">← Language guide</a><a href="bytes.html">Owned buffers →</a></nav></main>
 <aside><p>On this page</p><a href="#run-a-project">Run a project</a>
 <a href="#explore-vela">Explore Vela</a>
 <a href="#packages-and-apps">Packages and apps</a>
-<a href="#desktop-ui">Native windows with Vela UI</a>
+<a href="#desktop-ui">Applications with Vela UI</a>
 <a class="source" href="https://github.com/xcrap/vela/blob/main/README.md">View on GitHub ↗</a></aside>
 </div></body></html>
