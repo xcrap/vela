@@ -301,6 +301,48 @@ fn main() {
         self.assertEqual(asm.count("cinc "), 3)
         self.assertEqual(output, "10\n14\n6\n0\n")
 
+    def test_row_stores_keep_nested_arithmetic_off_stack(self):
+        _, asm, output = self.verify("""
+fn update(mut a: u64[], lo: u64, hi: u64, x: f64, y: f64) {
+    for i in lo..hi {
+        j = i * 4
+        a[j + 1] = floatBits(fromBits(a[j + 1]) + x * fromBits(a[j]) * y)
+        a[j + 2] = floatBits(fromBits(a[j + 1]) - x * y)
+        a[j + 3] = a[j + 1] + a[j + 2]
+    }
+}
+fn main() {
+    a = array(12)
+    a[4] = floatBits(1.0)
+    a[8] = floatBits(-2.0)
+    update(mut a, 1, 3, 0.1, 3.0)
+    for value in a { print(value) }
+}
+""")
+        fast = asm.split(".Lrow", 1)[1].split(".Lchecked", 1)[0]
+        self.assertNotIn("[sp", fast)
+        for offset in (8, 16, 24):
+            self.assertIn(f"str x0, [x2, #{offset}]", fast)
+        self.assertEqual(len(output.splitlines()), 12)
+
+    def test_row_store_partial_row_keeps_bounds_failure(self):
+        _, asm, output = self.verify("""
+fn update(mut a: u64[], hi: u64, n: u64) {
+    for i in 0..hi {
+        j = i * 3
+        a[j + 2] = a[j] + a[j + 1] * n
+    }
+}
+fn main() {
+    a = array(5)
+    print(17)
+    update(mut a, 2, 12)
+}
+""", failure=True)
+        self.assertIn("str x0, [x2, #16]", asm)
+        self.assertIn("b.lo .Lchecked", asm)
+        self.assertEqual(output, "17\n")
+
     def test_checked_floating_rows(self):
         # A long expression exceeds the small integer row budget. Compare
         # exact output bits, including tiny values and an odd final row.
@@ -355,6 +397,10 @@ fn main() {{
 }}
 """, failure=True)
                 self.assertIn("mov x4, x2", asm)
+                # A call inside the RHS keeps the saved destination intact.
+                fast = asm.split(".Lrow", 1)[1].split(".Lchecked", 1)[0]
+                self.assertIn("str x0, [sp, #-16]!", fast)
+                self.assertIn("ldr x1, [sp], #16", fast)
                 self.assertEqual(output, "19\n")
 
     def test_float_row_keeps_unknown_calls_checked(self):
