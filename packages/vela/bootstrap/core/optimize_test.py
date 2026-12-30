@@ -159,6 +159,24 @@ fn main() {{ run(~0) }}
 """, failure=True)
             self.assertIn("bl vc_nonzero1", asm)
 
+    def test_promoted_three_argument_call(self):
+        _, asm, output = self.verify("""
+fn combine(a: u64, b: u64, c: u64) -> u64 { return a * 100 + b * 10 + c }
+fn trace(x: u64) -> u64 {
+    print(x)
+    return x
+}
+fn run(x: u64, y: u64, z: u64) {
+    print(combine(x + 1, y, z))
+    print(combine(x, z, z))
+    print(combine(trace(x), trace(z), trace(y)))
+}
+fn main() { run(4, 8, 7) }
+""")
+        self.assertEqual(output, "587\n477\n4\n7\n8\n478\n")
+        self.assertRegex(asm, r"mov x1, x[0-9]+\nmov x2, x[0-9]+\nbl [^\n]*combine")
+        self.assertEqual(sum(line.startswith("bl ") and line.endswith("_trace") for line in asm.splitlines()), 3)
+
     def test_closure_and_wide_call_keep_addressable_words(self):
         _, asm, output = self.verify("""
 fn call(f: scoped fn() -> u64) -> u64 { return f() }
