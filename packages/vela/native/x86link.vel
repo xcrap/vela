@@ -382,6 +382,18 @@ fn constant(src: u8[], i: u64, n: u64, mut out: u8[], at: u64) -> u64 {
     return x86integer.writeConstant(first & 31, value, (first & 0x80000000) != 0, mut out, at)
 }
 
+// STR X0,[SP,#-16]! / MOV X0,Xlocal / MOV X1,X0 / LDR X0,[SP],#16.
+// No intermediate operation observes SP or memory. Preserve the store
+// below SP, and keep the original suffixes for independent entry points.
+fn stagedArguments(src: u8[], i: u64, scans: u64[]) -> bool {
+    if i+4 >= scans.len || instruction(src, i) != 0xf81f0fe0 { return false }
+    for j in i..i+4 { if scans[j] != 0 { return false } }
+    copy = instruction(src, i+1)
+    local = (copy >> 16) & 31
+    return local >= 19 && local <= 28 && copy == (0xaa0003e0 | (local << 16)) &&
+           instruction(src, i+2) == 0xaa0003e1 && instruction(src, i+3) == 0xf84107e0
+}
+
 // The checked index guard precedes both of these pairs. Fold only the
 // non-flag-setting ADD that feeds the immediately overwritten address.
 // Keep a separate entry for the original load, as with constant groups.
@@ -393,6 +405,10 @@ fn indexedRead(src: u8[], i: u64, scans: u64[]) -> bool {
 }
 
 fn specialize(src: u8[], i: u64, tag: u64, offsets: u64[], symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
+    if tag >> 32 == 17 {
+        pos = x86.op(mut out, at, 0x49895ef0) // mov [r14-16],rbx
+        return x86.load(mut out, pos, 6, (instruction(src, i+1) >> 16) & 31)
+    }
     if tag >> 32 == 16 { return byteAddress(tag, offsets[i+1], offsets[i+2], mut out, at) }
     if tag >> 32 == 14 { return x86append.emit(src, i, offsets, mut out, at) }
     if tag >> 32 == 15 { return x86drain.emit(src, i, offsets, mut out, at) }
@@ -455,6 +471,9 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
             else if indexedRead(src, i, scans) {
                 span = 2
                 scans[i] = (13 << 32) | span
+            } else if stagedArguments(src, i, scans) {
+                span = 4
+                scans[i] = (17 << 32) | span
             }
         }
         prefix = 0
@@ -505,7 +524,8 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
     for i in 80..offsets.len - 1 {
         at = offsets[i]
         if scans[i] != 0 { at = specialize(src, i, scans[i], offsets, symbols, areas[2], mut out, at) }
-        if scans[i] >> 32 == 6 || scans[i] >> 32 == 7 || scans[i] >> 32 == 13 {
+        kind = scans[i] >> 32
+        if kind == 6 || kind == 7 || kind == 13 || kind == 17 {
             if at != offsets[i + (scans[i] & 0xffffffff)] { fail("unstable native group size") }
         } else if at >= pos {
             tail = lower(src, i, offsets, areas[1], mut out, at)

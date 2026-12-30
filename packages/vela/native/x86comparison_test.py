@@ -252,6 +252,52 @@ class Comparisons(unittest.TestCase):
     b.ne vc_trap
 """)
 
+    def test_staged_arguments_keep_stack_flags_and_suffix_entries(self):
+        # Exercise GPR, XMM and banked locals. Entering a suffix uses the
+        # caller's stack and x0/x1 at that exact instruction.
+        for reg, copy in ((19, "4c 89 ce"), (23, "66 4c 0f 7e e6"), (28, "49 8b b7 e0 00 00 00")):
+            for entry, second in (("", 88), (".get", 88), (".copy", 19), (".restore", 31)):
+                with self.subTest(local=reg, entry=entry):
+                    jump = ""
+                    if entry:
+                        jump = f"str x0, [sp, #-16]!\n    mov x0, #19\n    b {entry}"
+                    body = f"""
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    mov x{reg}, #88
+    mov x0, #42
+    mov x1, #31
+    stur x1, [sp, #-16]
+    cmp x1, x0
+    {jump}
+    str x0, [sp, #-16]!
+.get:
+    mov x0, x{reg}
+.copy:
+    mov x1, x0
+.restore:
+    ldr x0, [sp], #16
+    b.hs vc_trap
+    b.pl vc_trap
+    cmp x0, #42
+    b.ne vc_trap
+    cmp x1, #{second}
+    b.ne vc_trap
+    cmp x{reg}, #88
+    b.ne vc_trap
+    mov x2, sp
+    cmp x2, x29
+    b.ne vc_trap
+    ldur x2, [sp, #-16]
+    cmp x2, #42
+    b.ne vc_trap
+    ldp x29, x30, [sp], #16
+"""
+                    image = self.execute(body)
+                    plain = self.execute(body.replace(".copy:", ".copy:\n    nop"))
+                    pair = bytes.fromhex("49 89 5e f0 " + copy)
+                    self.assertEqual(image.count(pair), plain.count(pair) + 1)
+
     def test_indexed_reads_and_independent_load_entries(self):
         for byte in (False, True):
             add = "add x0, x0, x1" + ("" if byte else ", lsl #3")

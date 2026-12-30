@@ -314,6 +314,31 @@ fn portablePrefix(data: Blob, start: u64, previous: u64, n: u64) -> bool {
     return true
 }
 
+// Both row paths have checked the opening quote. In each little-endian
+// word, XOR with 2 permutes the controls and maps the quote to 32.
+// Subtracting 33 marks those bytes. The other subtraction marks a
+// backslash. A borrow can only set extra bits after the first match.
+// Ignore high bytes of the already validated UTF-8 input.
+fn portableStringEnd(doc: string, data: Blob, start: u64) -> u64 {
+    i = start + 1
+    while doc.len - i >= 8 {
+        w = scan.little64(data, i)
+        special = (w ^ 0x0202020202020202) - 0x2121212121212121
+        escape = (w ^ 0x5c5c5c5c5c5c5c5c) - 0x0101010101010101
+        stop = (special | escape) & ~w & 0x8080808080808080
+        if stop != 0 {
+            // Shift the first flag to bit zero of its byte. Multiplication
+            // puts its one-based position in the high byte.
+            first = (stop & (0 - stop)) >> 7
+            end = i + ((first * 0x0102030405060708) >> 56)
+            if doc[end - 1] == '"' { return end }
+            break
+        }
+        i = i + 8
+    }
+    return stringEnd(doc, start)
+}
+
 // Field values are temporary one-based column numbers. A new spelling
 // needs one lookup, including ignored keys. A repeated spelling needs none.
 fn portableRecord(doc: string, data: Blob, start: u64, count: u64, fields: dict, mut layout: u64[], mut row: u64[]) -> u64 {
@@ -402,7 +427,7 @@ fn portableRecord(doc: string, data: Blob, start: u64, count: u64, fields: dict,
         }
         if column != 0 { row[column - 1] = i }
         // The document, array and current record already use three levels.
-        if c == '"' { i = stringEnd(doc, i) }
+        if c == '"' { i = portableStringEnd(doc, data, i) }
         else if c == '{' || c == '[' { i = portableScan(doc, i, 3) }
         else { i = portableAtom(doc, i, c) }
         if i == 0 { return 0 }
@@ -481,7 +506,7 @@ fn portableRepeat(doc: string, data: Blob, start: u64, count: u64, limit: u64, l
         } else {
             if column < count { return 0 }
             if column < row.len { row[column] = i }
-            if c == '"' { i = stringEnd(doc, i) }
+            if c == '"' { i = portableStringEnd(doc, data, i) }
             else { i = portableScan(doc, i, 3) }
             if i == 0 { return 0 }
         }

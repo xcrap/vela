@@ -182,6 +182,7 @@ fn main() {
             listing = self.base / "repeat.s"
             self.run_cmd(VELA, "asm", self.base / "example.vel", "-o", listing)
             self.assertIn("_json_portableRepeat:", listing.read_text())
+            self.assertIn("_json_portableStringEnd:", listing.read_text())
 
         def row(amount="2", price="3.01", padding='"ok"'):
             return '{"amount":' + amount + ',"price":' + price + ',"padding":' + padding + '}'
@@ -207,6 +208,21 @@ fn main() {
             check(row(padding=token), False)
         for token in ("01", "+1", "1.0", "1e0", "-0", str(2**64)):
             check(row(amount=token), False)
+        # Exercise all word positions in projected and ignored strings.
+        # UTF-8 bytes may straddle a word. Escaped quotes are not terminators.
+        for n in range(17):
+            lead = "x" * n
+            for suffix in ("", "π🌊", r'\"next', r'\\', r'\uD83C\uDF0A', " !#]"):
+                token = '"' + lead + suffix + '"'
+                check(row(price=token, padding=token))
+            for suffix in ("\x1f", "\x01", r'\u0000', r'\uD800', r'\q', '"x'):
+                token = '"' + lead + suffix + '"'
+                check(row(price=token), False)
+                check(row(padding=token), False)
+        # Truncate the final string at and around a word boundary.
+        for n in range(17):
+            doc = '{"items":[' + row() + ',{"amount":2,"price":"' + "x" * n
+            self.assertEqual(self.run_cmd(exe, doc).stdout.split(), ['0'] * 7)
         # Discard partial updates on fallback. No previous offset may
         # survive a missing column or a repeated key in a different order.
         check('{"amount":3,"other":2,"padding":1}', amount=3, price=False)
