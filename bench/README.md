@@ -4,11 +4,13 @@ The [Vela 0.6 development results](results/v0.6-parser/README.md) compare optimi
 
 The [agent benchmark](agents/README.md) measures something else: how many model turns and tokens a coding agent needs in each language until a program is correct.
 
-Linux x86-64 comparisons use the standalone Vela compiler by default. Select `VELA_DRIVER=reference` for comparisons with earlier releases or to run the Apple Silicon comparison suites. Keep the two compiler paths separate. A failed standalone build stops the comparison.
+Linux x86-64 comparisons use the standalone Vela compiler by default. Use `VELA_DRIVER=reference` for the Vela reference stages. The historical Rust-hosted compiler and the Apple Silicon comparison harness use `VELA_DRIVER=legacy`. Keep reports from different compiler paths separate. A failed standalone build stops the comparison.
 
 ## Native Linux x86-64
 
-The [latest standalone report](results/v0.9-linux-pairs/README.md) compares two-register returns, integer maps and decimal formatting with the [earlier register allocation run](results/v0.9-linux-registers/README.md). Vela beat both rivals on 2 of 27 strict CPU workloads and had lower elapsed medians on 3 of 41 descriptive workloads. Both reports include all raw samples.
+The [latest standalone report](results/v0.9-linux-bulk/README.md) covers guarded sums, redundant stores, text, vectors and x86-64 code generation. Vela beat both rivals on 4 of 27 strict CPU rows and had lower elapsed medians than both on 3 of 41 descriptive rows. The strict gate failed. The report includes all nine sets of samples, the changes in work performed and a comparison with the previous run.
+
+The [two-register report](results/v0.9-linux-pairs/README.md) compares two-register returns, integer maps and decimal formatting with the [earlier register allocation run](results/v0.9-linux-registers/README.md). Vela beat both rivals on 2 of 27 strict CPU workloads and had lower elapsed medians on 3 of 41 descriptive workloads. Both reports include all raw samples.
 
 The [0.9 development results](results/v0.9-linux-self-hosted/README.md) measure the standalone compiler on Linux x86-64. The programs passed the output checks. Vela did not meet the strict performance gate against Blood and Rust. The report includes all 27 CPU comparisons and 41 descriptive elapsed medians.
 
