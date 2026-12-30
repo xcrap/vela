@@ -4,6 +4,7 @@ import struct
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from toolchain import MACHINE
 from values_test import HERE, BIN, LINKER, RUN
@@ -352,6 +353,139 @@ vc_main:
     mov x0, #4064
     bl vc_bytes
 """), b"9876\n")
+
+    def test_skip_empty_bins(self):
+        # A collection leaves one large hole before a pinned block. Dirty
+        # pressure repeatedly splits the hole and eventually collects again.
+        # Fail on a linear scan, a stale bit, or visiting a smaller class.
+        runtime = kernel(8192)
+        self.assertIn(".Abin:\n", runtime)
+        watched = runtime.replace(".Abin:\n", """.Abin:
+    cmp x9, x19
+    b.hi vc_trap
+    ldr x7, [x27, x9, lsl #3]
+    cbz x7, vc_trap
+""")
+        with patch(__name__ + ".kernel", return_value=watched):
+            self.probe(f"""
+    mov x0, #8128
+    bl vc_bytes
+    mov x20, x0
+    mov x0, #8
+    bl vc_bytes
+    mov x19, x0
+    {clear(19)}
+    bl .pressure
+""", capacity=8192)
+
+    def test_bitmap_boundaries(self):
+        # Select the only occupied bin on either side of each word edge.
+        # Each split must move its bit to bin 274. The exact-size request
+        # takes the final block from the direct path and clears that bit.
+        for index in (63, 64, 127, 128, 191, 192, 255, 256):
+            size = (276 - index) * 16
+            with self.subTest(index=index):
+                self.probe(f"""
+    mov x0, #{size - 32}
+    bl vc_bytes
+    mov x20, x0
+    mov x0, #8
+    bl vc_bytes
+    mov x19, x0
+    {clear(19)}
+    mov x0, #{size - 64}
+    bl vc_bytes
+    sub x9, x19, #{size}
+    cmp x0, x9
+    b.ne vc_trap
+    adrp x21, .Abins
+    add x21, x21, :lo12:.Abins
+    ldr x9, [x21, #{2240 + 8 * (index // 64)}]
+    tbnz x9, #{index % 64}, vc_trap
+    ldr x9, [x21, #2272]
+    tbz x9, #18, vc_trap
+    mov x0, #8
+    bl vc_bytes
+    sub x9, x19, #32
+    cmp x0, x9
+    b.ne vc_trap
+    ldr x9, [x21, #2272]
+    cbnz x9, vc_trap
+""", capacity=size + 32)
+
+    def test_bitmap_chain_removal(self):
+        # A single logarithmic bin has a 6144-byte tail and two 4096-byte
+        # blocks. Removing the tail and then the first head retains the bit.
+        setup = ""
+        for i, size in enumerate((6144, 4096, 4096)):
+            setup += f"""
+    mov x0, #{size - 32}
+    bl vc_bytes
+    mov x{22 + i}, x0
+    mov x0, #8
+    bl vc_bytes
+    mov x{19 + i}, x0
+"""
+        self.probe(f"""
+    {setup}
+    {clear(19, 20, 21)}
+    adrp x22, .Abins
+    add x22, x22, :lo12:.Abins
+    mov x0, #6112
+    bl vc_bytes
+    sub x9, x19, x0
+    mov x10, #6144
+    cmp x9, x10
+    b.ne vc_trap
+    ldr x9, [x22, #2240]
+    tbz x9, #19, vc_trap
+    mov x0, #4064
+    bl vc_bytes
+    sub x9, x21, #4096
+    cmp x0, x9
+    b.ne vc_trap
+    ldr x9, [x22, #2240]
+    tbz x9, #19, vc_trap
+    mov x0, #4064
+    bl vc_bytes
+    sub x9, x20, #4096
+    cmp x0, x9
+    b.ne vc_trap
+    ldr x9, [x22, #2240]
+    cbnz x9, vc_trap
+""", capacity=6144 + 4096 * 2 + 32 * 3)
+
+    def test_fast_bulk_zero_after_rewind(self):
+        # Rewind into dirty payload. All eight 16-byte remainders after
+        # a 128-byte span fit inside the new 2048-byte soft bump limit.
+        self.probe(f"""
+    mov x0, #65504
+    bl vc_bytes
+    mov x1, #65520
+.dirty_tail:
+    stp x1, x1, [x0], #16
+    subs x1, x1, #16
+    b.ne .dirty_tail
+    {clear()}
+    bl vc_bytes
+    mov x19, #112
+    mov x12, #123
+.next_fast:
+    mov x0, x19
+    bl vc_bytes
+    cmp x12, #123
+    b.ne vc_trap
+    add x1, x19, #16
+.check_fast:
+    ldp x2, x3, [x0], #16
+    cbnz x2, vc_trap
+    cbnz x3, vc_trap
+    subs x1, x1, #16
+    b.ne .check_fast
+    add x19, x19, #16
+    cmp x19, #240
+    b.lo .next_fast
+""", capacity=65536)
 
     def test_coalesce_and_split(self):
         # Four 128-byte blocks fill this arena. Two dead neighbors must

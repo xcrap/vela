@@ -1,0 +1,222 @@
+// Public: candidate emit
+// Keep a small checked array loop in integer registers. The ordinary
+// body remains addressable, including for entries through a code pointer.
+// Reject nonlocal exits, calls, unknown operations and register pressure.
+import x86
+import x86integer
+import x86control
+
+fn word(src: u8[], i: u64) -> u64 {
+    p = i * 4
+    return src[p] | (src[p+1] << 8) | (src[p+2] << 16) | (src[p+3] << 24)
+}
+
+// The pointer and remaining count are the optimizer's x2 and x3. The
+// loop has one exit, and neither the increment nor the optional branches
+// write the saved NZCV. The caller must prove flags dead on exit.
+fn candidate(src: u8[], start: u64, scans: u64[]) -> u64 {
+    if start < 80 || start + 5 >= scans.len - 1 { return 0 }
+    for i in start..start + 96 {
+        if i >= scans.len - 2 || scans[i] != 0 { return 0 }
+        if i >= start + 4 && word(src, i) == (0xb5000003 | (((start - i) & 0x7ffff) << 5)) &&
+           word(src, i - 1) == 0xd1000463 && (word(src, i - 2) & 0xffc003ff) == 0x91000042 {
+            return i
+        }
+    }
+    return 0
+}
+
+fn compare(w: u64) -> bool { return (w & 0xffe0fc1f) == 0xeb00001f }
+fn condition(w: u64) -> bool { return (w & 0xff000010) == 0x54000000 && (w & 15) < 14 }
+fn sign(w: u64) -> bool { return (w & 0xfef80000) == 0xb6f80000 }
+fn moveZero(w: u64) -> bool { return (w & 0xff800000) == 0xd2800000 }
+fn insert(w: u64) -> bool { return (w & 0xff800000) == 0xf2800000 }
+fn copy(w: u64) -> bool { return (w & 0xffe0ffe0) == 0xaa0003e0 }
+fn memory(w: u64) -> bool { return (w & 0xff8003e0) == 0xf9000040 }
+
+fn distance(w: u64) -> u64 {
+    if sign(w) { return x86control.signedBits(w >> 5, 14) }
+    return x86control.signedBits(w >> 5, 19)
+}
+
+// Use existing integer assignments in place. R10 holds the counter.
+// Up to four additional values can be borrowed from XMM or bank slots
+// for the entire loop. All are restored to their usual homes on exit.
+fn plan(src: u8[], first: u64, end: u64, mut homes: u64[], mut joins: u64[]) -> bool {
+    mask = 0
+    transfers = 0
+    for i in first..end {
+        w = word(src, i)
+        d = w & 31
+        n = (w >> 5) & 31
+        m = (w >> 16) & 31
+        if condition(w) || sign(w) {
+            if condition(w) {
+                if i == first || !compare(word(src, i - 1)) { return false }
+            } else { mask = mask | (1 << d) }
+            target = i + distance(w)
+            if target <= i || target > end { return false }
+            joins[target - first] = 1
+            next = word(src, target)
+            if condition(next) || insert(next) { return false }
+        } else if compare(w) {
+            mask = mask | (1 << n) | (1 << m)
+        } else {
+            mask = mask | (1 << d)
+            if memory(w) { transfers = transfers + 1 }
+            else if copy(w) { mask = mask | (1 << m) }
+            else if insert(w) {
+                if i == first || !moveZero(word(src, i - 1)) ||
+                   (word(src, i - 1) & 31) != d { return false }
+            } else if !moveZero(w) {
+                if d != n { return false }
+                if (w & 0xbfe0fc00) == 0x8b000000 { mask = mask | (1 << m) }
+                else if (w & 0xbfc00000) != 0x91000000 { return false }
+            }
+        }
+    }
+    if transfers < 2 || (mask & 0x8000000c) != 0 { return false }
+    free = 0
+    for guest in 0..31 {
+        if (mask & (1 << guest)) == 0 { continue }
+        host = x86.assigned(guest)
+        if host == 0 || host >= 16 {
+            if free == 4 { return false }
+            host = (0x012b >> (4 * free)) & 15 // R11, RDX, RCX, RAX
+            free = free + 1
+        }
+        homes[guest] = host + 1 // zero marks unused slots, including for RAX
+    }
+    homes[3] = 11 // R10
+    return true
+}
+
+// A copied operand may use the original register when both paths
+// replace the temporary before reading it. Never rewrite a join.
+fn replaces(w: u64, guest: u64) -> bool {
+    if (w & 31) != guest { return false }
+    if copy(w) { return ((w >> 16) & 31) != guest }
+    return moveZero(w) || (memory(w) && (w & 0x400000) != 0)
+}
+
+fn forward(src: u8[], i: u64, w: u64) -> u64 {
+    d = w & 31
+    m = (w >> 16) & 31
+    use = word(src, i + 1)
+    if !replaces(word(src, i + 2), d) { return 0 }
+    if sign(use) {
+        if !replaces(word(src, i + 1 + distance(use)), d) { return 0 }
+    } else if (use & 0xbfe0fc00) == 0x8b000000 {
+        if ((use >> 16) & 31) != d || (use & 31) == d { return 0 }
+        return (use & ~(31 << 16)) | (m << 16)
+    } else if !memory(use) || (use & 0x400000) != 0 { return 0 }
+    if (use & 31) != d { return 0 }
+    return (use & ~31) | m
+}
+
+fn exchange(homes: u64[], mut out: u8[], at: u64, spill: bool) -> u64 {
+    p = at
+    for guest in 0..31 {
+        if homes[guest] == 0 { continue }
+        host = homes[guest] - 1
+        if host == x86.assigned(guest) && host != 0 { continue }
+        if spill { p = x86.store(mut out, p, host, guest) }
+        else { p = x86.load(mut out, p, host, guest) }
+    }
+    return p
+}
+
+// Direct 64-bit load/store with base RDI (x2).
+fn access(w: u64, reg: u64, mut out: u8[], at: u64) -> u64 {
+    delta = (w >> 10) & 4095
+    mod = 0
+    width = 0
+    if delta != 0 {
+        mod = 64
+        width = 1
+        if delta > 15 {
+            mod = 128
+            width = 4
+        }
+    }
+    out[at] = 0x48 | ((reg & 8) >> 1)
+    out[at+1] = 0x89 | ((w >> 21) & 2)
+    out[at+2] = mod | ((reg & 7) << 3) | 7
+    return x86.put(mut out, at + 3, width, delta * 8)
+}
+
+fn adjust(amount: u64, sub: bool, reg: u64, mut out: u8[], at: u64) -> u64 {
+    group = 0
+    if sub { group = 5 }
+    if amount < 128 {
+        p = x86.registers(mut out, at, 0x83, group, reg)
+        return x86.put(mut out, p, 1, amount)
+    }
+    pos = x86.registers(mut out, at, 0x81, group, reg)
+    return x86.put(mut out, pos, 4, amount)
+}
+
+// Rebuild local forward edges after register allocation. The original
+// code immediately follows the jump out, so an address entering the
+// middle of the body still observes the standard register assignment.
+fn emit(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
+    end = last - 2
+    homes = array(32)
+    joins = array(end - first + 1)
+    if !plan(src, first, end, mut homes, mut joins) { return 0 }
+    locations = array(end - first + 1)
+    p = exchange(homes, mut out, at, false)
+    pending = 0
+    for i in first..end {
+        locations[i - first] = p
+        w = word(src, i)
+        if pending != 0 {
+            w = pending
+            pending = 0
+        } else if copy(w) && i + 1 < end && joins[i + 1 - first] == 0 {
+            pending = forward(src, i, w)
+            if pending != 0 { continue }
+        }
+        d = homes[w & 31] - 1
+        m = homes[(w >> 16) & 31] - 1
+        if memory(w) { p = access(w, d, mut out, p) }
+        else if copy(w) { p = x86.registers(mut out, p, 0x89, m, d) }
+        else if moveZero(w) {
+            literal = ((w >> 5) & 65535) << (((w >> 21) & 3) * 16)
+            next = word(src, i + 1)
+            if insert(next) {
+                shift = ((next >> 21) & 3) * 16
+                literal = (literal & ~(65535 << shift)) | (((next >> 5) & 65535) << shift)
+            }
+            p = x86integer.immediate(mut out, p, d, literal, true)
+        } else if insert(w) { continue }
+        else if compare(w) {
+            p = x86.registers(mut out, p, 0x39, m, homes[(w >> 5) & 31] - 1)
+        } else if condition(w) {
+            cc = (0xefcd6710982354 >> (4 * (w & 15))) & 15
+            p = x86.op(mut out, p, 0x0f80 | cc) + 4
+        } else if sign(w) {
+            p = x86.registers(mut out, p, 0x85, d, d)
+            p = x86.op(mut out, p, 0x0f89 - ((w >> 24) & 1)) + 4
+        } else if (w & 0x10000000) != 0 {
+            p = adjust((w >> 10) & 4095, w >> 30 == 3, d, mut out, p)
+        } else {
+            opcode = 1
+            if w >> 30 == 3 { opcode = 0x29 }
+            p = x86.registers(mut out, p, opcode, m, d)
+        }
+    }
+    locations[end - first] = p
+    for i in first..end {
+        w = word(src, i)
+        if condition(w) || sign(w) {
+            x86control.rel(mut out, locations[i + 1 - first] - 4, locations[i + distance(w) - first])
+        }
+    }
+    p = adjust((word(src, end) >> 10) & 4095, false, 7, mut out, p)
+    p = x86.op(mut out, p, 0x4983ea010f85) // sub r10,1; jnz
+    p = x86control.rel(mut out, p, locations[0])
+    p = exchange(homes, mut out, p, true)
+    p = x86.op(mut out, p, 0xe9)
+    return x86control.rel(mut out, p, offsets[last + 1])
+}

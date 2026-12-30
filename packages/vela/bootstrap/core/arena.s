@@ -8,6 +8,9 @@
 // Flag 1 is allocated, flag 2 marks a reachable allocation during GC.
 .bss
 .p2align 3
+// Slots 0..274 hold the free chains. At offset 2240, five words
+// record nonempty slots, with bit (i % 64) in word (i / 64) for bin i.
+// Collection clears both the heads and their bits before rebuilding.
 .Abins:
     .skip 2304
 .Alimit:
@@ -82,13 +85,23 @@ vc_bytes:
     add x0, x10, #16
     // Collection can rewind the tail into previously used storage.
     sub x1, x1, #16
+    cmp x1, #128
+    b.hs .Afast_bulk
 .Aclear:
     stp xzr, xzr, [x10, #16]!
     subs x1, x1, #16
     b.ne .Aclear
+.Afast_done:
     ldp x9, x10, [sp, #16]
     ldp x1, x2, [sp], #32
     ret
+.Afast_bulk:
+    stp x12, x30, [sp, #-16]!
+    mov x12, x0
+    mov x9, x1
+    bl .Azero_bulk
+    ldp x12, x30, [sp], #16
+    b .Afast_done
 .Amiss:
     ldp x9, x10, [sp, #16]
     ldp x1, x2, [sp], #32
@@ -150,6 +163,7 @@ vc_bytes:
     add x10, x27, x19, lsl #3
     ldr x0, [x10]
     cbz x0, .Abump
+    mov x9, x19
     ldr w11, [x0]
     cmp x11, x20
     b.hs .Aremove
@@ -176,6 +190,25 @@ vc_bytes:
     cbnz x28, vc_trap
 .Aholes:
     mov x9, x19
+.Aword:
+    // The highest eligible bit is the closest fit. Shift its position
+    // to bit 63 to exclude smaller blocks. LSL reads only six count bits.
+    lsr x14, x9, #6
+    add x14, x27, x14, lsl #3
+    ldr x12, [x14, #2240]
+    mvn x13, x9
+    lsl x12, x12, x13
+    cbnz x12, .Ahighest
+.Aprevious_word:
+    and x9, x9, #-64
+    subs x9, x9, #1
+    b.lo .Ano_holes
+    sub x14, x14, #8
+    ldr x12, [x14, #2240]
+    cbz x12, .Aprevious_word
+.Ahighest:
+    clz x13, x12
+    sub x9, x9, x13
 .Abin:
     add x10, x27, x9, lsl #3
 .Afind:
@@ -188,13 +221,27 @@ vc_bytes:
     b .Afind
 .Anext_bin:
     subs x9, x9, #1
-    b.hs .Abin
+    b.hs .Aword
+.Ano_holes:
     cbnz x28, .Abump
     b .Acollect
 
 .Aremove:
     ldr x12, [x0, #8]
     str x12, [x10]
+    // Removing the final link only empties a bin if it was the head.
+    cbnz x12, .Asplit
+    add x13, x27, x9, lsl #3
+    cmp x10, x13
+    b.ne .Asplit
+    lsr x13, x9, #6
+    add x13, x27, x13, lsl #3
+    ldr x14, [x13, #2240]
+    mov x15, #1
+    lsl x15, x15, x9
+    bic x14, x14, x15
+    str x14, [x13, #2240]
+.Asplit:
     sub x12, x11, x20
     cmp x12, #32
     b.lo .Awhole
@@ -303,7 +350,7 @@ vc_bytes:
     add sp, sp, #256
     ret
 
-// Insert a free extent of x12 bytes at x13. x14 and x15 are scratch.
+// Insert a free extent of x12 bytes at x13. x14..x17 are scratch.
 .Afree:
     mov x14, #276
     sub x14, x14, x12, lsr #4
@@ -314,6 +361,15 @@ vc_bytes:
     ldr x15, [x27, x14, lsl #3]
     stp x12, x15, [x13]
     str x13, [x27, x14, lsl #3]
+    cbnz x15, .Afree_done
+    lsr x16, x14, #6
+    add x16, x27, x16, lsl #3
+    ldr x17, [x16, #2240]
+    mov x15, #1
+    lsl x15, x15, x14
+    orr x17, x17, x15
+    str x17, [x16, #2240]
+.Afree_done:
     ret
 
 // Bound any single byte payload to 1 GiB and aggregate mapped space
@@ -553,12 +609,9 @@ vc_bytes:
 // Each gap between successive live blocks becomes one free extent.
 // A trailing gap goes back to the contiguous tail instead of a bin.
 .Asweep:
-    mov x9, x27
-    mov x10, #144
-.Aclear_bins:
-    stp xzr, xzr, [x9], #16
-    subs x10, x10, #1
-    b.ne .Aclear_bins
+    mov x12, x27
+    mov x9, #2304
+    bl .Azero_bulk
     mov x4, x23
     mov x5, x23
 .Asweep_block:

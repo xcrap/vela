@@ -34,10 +34,10 @@ fn tables(mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0x8080808006022a52)
     p = x86.op(mut out, p, 0x9f878383c3d3d3d3)
     p = x86.op(mut out, p, 0xd3d3d3d3d3f3d3d3)
-    // Current high nibble, then nibble mask and saturation constants.
+    // Current high nibble, then mask, average bias and continuation bit.
     p = x86.op(mut out, p, 0x0202020202020202)
     p = x86.op(mut out, p, 0x9dcde5e502020202)
-    return x86.op(mut out, p, 0x0f607080)
+    return x86.op(mut out, p, 0x0f1f80)
 }
 
 fn packed(mut out: u8[], at: u64, wide: bool, ymm: u64, zmm: u64) -> u64 {
@@ -47,51 +47,64 @@ fn packed(mut out: u8[], at: u64, wide: bool, ymm: u64, zmm: u64) -> u64 {
 
 // RDI points to a full vector with at least three history bytes.
 // Overlapping loads carry history across every 16-byte shuffle lane.
-fn classify(mut out: u8[], at: u64, wide: bool) -> u64 {
-    p = packed(mut out, at, wide, 0xc5fe6f07, 0x62f1fe486f07) // v0 = [rdi]
+fn classify(mut out: u8[], at: u64, wide: bool, vbmi: bool) -> u64 {
+    // avg(x, bias) rounds up, so its high bit is set for x >= 255 - bias.
+    // Test the two prior lead ranges with the loads themselves.
+    p = at
     if wide {
-        p = x86.op(mut out, p, 0x62f1fe486f8f)
+        p = x86.op(mut out, p, 0x62f1fe486f8f) // v1 = [rdi-1]
         p = x86.put(mut out, p, 4, 0 - 1)
-        p = x86.op(mut out, p, 0x62f1fe486f97)
+        p = x86.op(mut out, p, 0x62f17d48711704) // v0 = [rdi] >> 4
+        p = x86.op(mut out, p, 0x62f11d48e097) // v2 = avg(1fh, [rdi-2])
         p = x86.put(mut out, p, 4, 0 - 2)
-        p = x86.op(mut out, p, 0x62f1fe486f9f)
+        p = x86.op(mut out, p, 0x62f12548e09f) // v3 = avg(0fh, [rdi-3])
         p = x86.put(mut out, p, 4, 0 - 3)
     } else {
-        p = x86.op(mut out, p, 0xc5fe6f4fff) // v1 = [rdi-1]
-        p = x86.op(mut out, p, 0xc5fe6f57fe) // v2 = [rdi-2]
-        p = x86.op(mut out, p, 0xc5fe6f5ffd) // v3 = [rdi-3]
+        p = x86.op(mut out, p, 0xc5fe6f4fff)
+        p = x86.op(mut out, p, 0xc5fe6f07)
+        p = x86.op(mut out, p, 0xc5fd71d004)
+        p = x86.op(mut out, p, 0xc59de057fe)
+        p = x86.op(mut out, p, 0xc5a5e05ffd)
     }
     p = packed(mut out, p, wide, 0xc5dd71d104, 0x62f15d4871d104) // v4 = v1 >> 4
-    p = packed(mut out, p, wide, 0xc5fd71d004, 0x62f17d4871d004) // v0 >>= 4
-    p = packed(mut out, p, wide, 0xc4c175dbcb, 0x62d17548dbcb) // v1 &= 15
-    p = packed(mut out, p, wide, 0xc4c15ddbe3, 0x62d15d48dbe3) // v4 &= 15
-    p = packed(mut out, p, wide, 0xc4c17ddbc3, 0x62d17d48dbc3) // v0 &= 15
-    p = packed(mut out, p, wide, 0xc4e23500c9, 0x62f2354800c9) // v1 = low[v1]
-    p = packed(mut out, p, wide, 0xc4e23d00e4, 0x62f23d4800e4) // v4 = high[v4]
-    p = packed(mut out, p, wide, 0xc4e22d00c0, 0x62f22d4800c0) // v0 = next[v0]
-    // Saturation leaves bit 7 set exactly for v2 >= E0 or v3 >= F0.
-    p = packed(mut out, p, wide, 0xc4c16dd8d4, 0x62d16d48d8d4) // vpsubusb v2, v2, 60h
-    p = packed(mut out, p, wide, 0xc4c165d8dd, 0x62d16548d8dd) // vpsubusb v3, v3, 70h
-    p = packed(mut out, p, wide, 0xc5edebd3, 0x62f16d48ebd3) // v2 |= v3
-    p = packed(mut out, p, wide, 0xc5f5dbcc, 0x62f17548dbcc) // v1 &= v4
-    p = packed(mut out, p, wide, 0xc4c16ddbd6, 0x62d16d48dbd6) // v2 &= 80h
-    p = packed(mut out, p, wide, 0xc5f5dbc8, 0x62f17548dbc8) // v1 &= v0
-    p = packed(mut out, p, wide, 0xc5f5efca, 0x62f17548efca) // v1 ^= v2
-    return packed(mut out, p, wide, 0xc5c5ebf9, 0x62f14548ebf9) // errors |= v1
+    if vbmi {
+        // VPERMB ignores bits 6 and 7. The four copies of each table
+        // make bits 4 and 5 immaterial too, even across word shifts.
+        p = x86.op(mut out, p, 0x62d275488dc9) // v1 = low[v1]
+        p = x86.op(mut out, p, 0x62d25d488de0) // v4 = high[v4]
+        p = x86.op(mut out, p, 0x62d27d488dc2) // v0 = next[v0]
+    } else {
+        p = packed(mut out, p, wide, 0xc4c175dbcb, 0x62d17548dbcb) // v1 &= 15
+        p = packed(mut out, p, wide, 0xc4c15ddbe3, 0x62d15d48dbe3) // v4 &= 15
+        p = packed(mut out, p, wide, 0xc4c17ddbc3, 0x62d17d48dbc3) // v0 &= 15
+        p = packed(mut out, p, wide, 0xc4e23500c9, 0x62f2354800c9) // v1 = low[v1]
+        p = packed(mut out, p, wide, 0xc4e23d00e4, 0x62f23d4800e4) // v4 = high[v4]
+        p = packed(mut out, p, wide, 0xc4e22d00c0, 0x62f22d4800c0) // v0 = next[v0]
+    }
+    if wide {
+        p = x86.op(mut out, p, 0x62d3654825d6a8) // v2 = (v2 | v3) & 80h
+        p = x86.op(mut out, p, 0x62f35d4825c880) // v1 &= v4 & v0
+        return x86.op(mut out, p, 0x62f3754825faf6) // errors |= v1 ^ v2
+    }
+    p = x86.op(mut out, p, 0xc5edebd3) // v2 |= v3
+    p = x86.op(mut out, p, 0xc5f5dbcc) // v1 &= v4
+    p = x86.op(mut out, p, 0xc4c16ddbd6) // v2 &= 80h
+    p = x86.op(mut out, p, 0xc5f5dbc8) // v1 &= v0
+    p = x86.op(mut out, p, 0xc5f5efca) // v1 ^= v2
+    return x86.op(mut out, p, 0xc5c5ebf9) // errors |= v1
 }
 
 // RSI = start, R8 = byte count >= 64, R10 = tables. Use an 80-byte
 // stack buffer only for the two edges. Never read beyond either end.
-fn validate(mut out: u8[], at: u64, wide: bool) -> u64 {
+fn validate(mut out: u8[], at: u64, wide: bool, vbmi: bool) -> u64 {
     width = 32
     if wide { width = 64 }
     p = packed(mut out, at, wide, 0xc4427d5a02, 0x62527d485a02) // broadcast high
     p = packed(mut out, p, wide, 0xc4427d5a4a10, 0x62527d485a4a01) // low
     p = packed(mut out, p, wide, 0xc4427d5a5220, 0x62527d485a5202) // next
     p = packed(mut out, p, wide, 0xc4427d785a30, 0x62527d48785a30) // v11 = 0fh
-    p = packed(mut out, p, wide, 0xc4427d786231, 0x62527d48786231) // v12 = 60h
-    p = packed(mut out, p, wide, 0xc4427d786a32, 0x62527d48786a32) // v13 = 70h
-    p = packed(mut out, p, wide, 0xc4427d787233, 0x62527d48787233) // v14 = 80h
+    p = packed(mut out, p, wide, 0xc4427d786231, 0x62527d48786231) // v12 = 1fh
+    p = packed(mut out, p, wide, 0xc4427d787232, 0x62527d48787232) // v14 = 80h
     p = x86.op(mut out, p, 0x4883ec50)
     p = packed(mut out, p, wide, 0xc5c5efff, 0x62f14548efff) // errors = 0
     p = x86.op(mut out, p, 0xc7042400000000) // ASCII history
@@ -99,12 +112,12 @@ fn validate(mut out: u8[], at: u64, wide: bool) -> u64 {
     p = packed(mut out, p, wide, 0xc5fe7f442403, 0x62f1fe487f8424)
     if wide { p = x86.put(mut out, p, 4, 3) }
     p = x86.op(mut out, p, 0x488d7c2403) // rdi = rsp + 3
-    p = classify(mut out, p, wide)
+    p = classify(mut out, p, wide, vbmi)
     p = x86.op(mut out, p, 0x488d7e00 | width) // rdi = rsi + width
     p = x86.op(mut out, p, 0x4e8d440600 | (256 - width)) // r8 = end - width
     edge = x86.op(mut out, p, 0x4c39c70f87) // ja tail
     loop = edge + 4
-    p = classify(mut out, loop, wide)
+    p = classify(mut out, loop, wide, vbmi)
     p = x86.op(mut out, p, 0x4883c700 | width)
     again = x86.op(mut out, p, 0x4c39c70f86) // jbe loop
     bind(mut out, again, loop)
@@ -119,7 +132,7 @@ fn validate(mut out: u8[], at: u64, wide: bool) -> u64 {
     p = packed(mut out, p, wide, 0xc5fe7f4703, 0x62f1fe487f87)
     if wide { p = x86.put(mut out, p, 4, 3) }
     p = x86.op(mut out, p, 0xf3a4488d7c2403) // rep movsb, rdi = rsp + 3
-    p = classify(mut out, p, wide)
+    p = classify(mut out, p, wide, vbmi)
     if wide {
         p = x86.op(mut out, p, 0x62f2c54827cf) // vptestmq k1,zmm7,zmm7
         p = x86.op(mut out, p, 0xc5f898c9) // kortestw k1,k1
@@ -150,17 +163,23 @@ fn utf8(mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, noWide + 4, 0x4181e3e0000000)
     p = x86.op(mut out, p, 0x4181fbe0000000) // opmask + ZMM state
     noZMM = x86.op(mut out, p, 0x0f85)
-    p = validate(mut out, noZMM + 4, true)
+    p = x86.op(mut out, noZMM + 4, 0xf7c102000000) // CPUID 7 ECX bit 1, AVX512VBMI
+    noVBMI = x86.op(mut out, p, 0x0f84)
+    p = validate(mut out, noVBMI + 4, true, true)
+    direct = x86.op(mut out, p, 0xe9)
+    bind(mut out, noVBMI, direct + 4)
+    p = validate(mut out, direct + 4, true, false)
     done = x86.op(mut out, p, 0xe9)
     bind(mut out, noWide, done + 4)
     bind(mut out, noZMM, done + 4)
-    p = validate(mut out, done + 4, false)
+    p = validate(mut out, done + 4, false, false)
     finish = x86.op(mut out, p, 0xe9)
     bind(mut out, reversed, finish + 4)
     bind(mut out, outside, finish + 4)
     p = x86.op(mut out, finish + 4, 0x31c0)
     bind(mut out, finish, p)
     bind(mut out, done, p)
+    bind(mut out, direct, p)
     p = x86.sync(mut out, p, false)
     p = x86.store(mut out, p, 0, 0)
     p = x86.op(mut out, p, 0x41ffa7f0000000) // return via x30

@@ -11,6 +11,7 @@ if [ "$(uname -m)" = x86_64 ] && [ "${VELA_REFERENCE_ARM64:-0}" != 1 ]; then
     sh "$core/build.sh" --x86-64 snapshot
     python3 -B packages/vela/native/x86linux_test.py
     python3 -B packages/vela/native/x86comparison_test.py
+    python3 -B packages/vela/native/x86row_test.py
     python3 -B packages/vela/tests/scanning.py Scanning.test_integer_prefixes Scanning.test_equal_borrows_and_compares_complete_buffers
     python3 -B packages/vela/tests/byte_ops.py ByteOps.test_search_candidates ByteOps.test_unsigned
     if command -v as >/dev/null 2>&1 && command -v ld >/dev/null 2>&1; then
@@ -25,6 +26,7 @@ for suite in modules project constant freestanding decimal lowering records pair
     python3 -B "$core/${suite}_test.py"
 done
 python3 -B packages/vela/tests/derive.py
+python3 -B packages/vela-json/tests/portable_test.py
 for suite in managed_services managed_sockets managed_workers; do
     python3 -B "packages/vela/tests/$suite.py"
 done

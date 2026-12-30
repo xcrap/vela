@@ -12,7 +12,7 @@ CORE = ROOT / "packages/vela/bootstrap/core"
 
 @unittest.skipUnless(platform.machine() == "x86_64", "requires the x86-64 linker")
 class Comparisons(unittest.TestCase):
-    def execute(self, body):
+    def execute(self, body, status=0):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
             kernel = folder / "kernel.s"
@@ -23,8 +23,47 @@ class Comparisons(unittest.TestCase):
             exe = folder / "probe"
             subprocess.run([LINKER, source, "-o", exe, "--kernel", kernel], check=True, timeout=30)
             exe.chmod(0o700)
-            subprocess.run([exe], check=True, timeout=5)
+            result = subprocess.run([exe], capture_output=True, timeout=5)
+            self.assertEqual(result.returncode, status, result.stderr)
             return exe.read_bytes()
+
+    def test_vector_calls_keep_slow_path_and_registers(self):
+        for push, load, store in (("vc_push", "ldr x9, [x12, #8]", "49 89 34 f8"),
+                                  ("vc_push_byte", "ldrb w9, [x12, #1]", "41 88 34 38")):
+            make = "vc_byte_vector" if push == "vc_push_byte" else "vc_vector_capacity"
+            body = f"""
+    stp x29, x30, [sp, #-16]!
+    mov x0, #1
+    bl {make}
+    mov x1, #26
+    bl {push}
+    b.hs vc_trap
+    cmp x2, #1
+    b.ne vc_trap
+    mov x1, #37
+    bl {push}
+    {load}
+    cmp x9, #37
+    b.ne vc_trap
+    cmp x2, #2
+    b.ne vc_trap
+    ldp x29, x30, [sp], #16
+"""
+            plain = self.execute(body)
+            fast = self.execute(".Lmanaged_pair_scans:\n" + body)
+            self.assertGreater(fast.count(bytes.fromhex(store)), plain.count(bytes.fromhex(store)))
+
+    def test_reserved_byte_push_still_checks_range(self):
+        for value in (256, -1):
+            self.execute(f"""
+.Lmanaged_pair_scans:
+    stp x29, x30, [sp, #-16]!
+    mov x0, #8
+    bl vc_byte_vector
+    mov x1, #{value}
+    bl vc_push_byte
+    ldp x29, x30, [sp], #16
+""", status=70)
 
     def test_hot_branch_and_set(self):
         image = self.execute("""
