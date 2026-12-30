@@ -308,11 +308,21 @@ fn main() {
 """), b"18446744073709551614\n5\n11\n1\nlid\n7\n0\n0\n\n")
 
     def test_nested_boundaries(self):
+        self.assertEqual(self.run_body("""
+struct A { x: u64, y: u64, z: u64 }
+struct B { a: A, b: A, c: A }
+fn main() {
+    item = B(A(1, 2, 3), A(4, 5, 6), A(7, 8, 9))
+    print(item.c.z)
+}
+"""), b"9\n")
+        # Eleven three-word records exceed the flattened 32-word limit.
+        fields = ", ".join(f"r{i}: A" for i in range(11))
         for body in [
             "struct A { textField: string }\nstruct B { a: A }",
             "struct A { data: Blob }\nstruct B { a: A }",
             "struct A { x: u64 }\nstruct B { a: A }\nstruct C { b: B }",
-            "struct A { x: u64, y: u64, z: u64 }\nstruct B { a: A, b: A, c: A }",
+            "struct A { x: u64, y: u64, z: u64 }\nstruct B { " + fields + " }",
             "struct A { x: u64 }\nstruct B { a: A }\nfn f(b: B) { b.a.x = 2 }",
             "struct A { x: u64 }\nstruct B { a: A }\nfn f() { b = B(A(1))\nb.a.x = false }",
             "fn f(b: bool) -> u64 { if b { return 1 } }",
