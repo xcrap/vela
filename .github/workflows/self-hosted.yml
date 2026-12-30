@@ -1,4 +1,4 @@
-name: Standalone Vela on Apple Silicon
+name: Standalone Vela
 
 on:
   push:
@@ -10,7 +10,12 @@ on:
       - 'tools/darwin/**'
       - 'packages/vela/bootstrap/*.vel'
       - 'packages/vela/bootstrap/core/**'
-      - 'packages/vela/bootstrap/seed/darwin-arm64/**'
+      - 'packages/vela/bootstrap/seed/**'
+      - 'packages/vela/native/*.vel'
+      - 'packages/vela/src/hostsys_linux.s'
+      - 'packages/vela/src/freestanding.s'
+      - 'examples/async/providers.vel'
+      - 'examples/transport/main.vel'
       - 'packages/vela/src/runtime/*.vel'
       - 'packages/vela/src/hostsys_darwin.s'
       - 'examples/net/**'
@@ -26,7 +31,7 @@ permissions:
   contents: read
 
 jobs:
-  bootstrap:
+  apple-silicon:
     runs-on: macos-15
     timeout-minutes: 15
     steps:
@@ -38,3 +43,37 @@ jobs:
         run: |
           test "$(uname -sm)" = "Darwin arm64"
           python3 -B tools/darwin/test_bootstrap.py
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Rebuild without a host toolchain
+        run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          mkdir "$RUNNER_TEMP/standalone"
+          for tool in sh cat chmod cmp cp dirname flock grep head ln mkdir mktemp mv rm sha256sum tail touch uname; do
+            ln -s "$(command -v "$tool")" "$RUNNER_TEMP/standalone/$tool"
+          done
+          export PATH="$RUNNER_TEMP/standalone"
+          ./vela bootstrap
+          ./vela run examples/islands/main.vel
+      - name: Check reproduction, loans and inspection
+        env:
+          VELA_DRIVER: self-hosted
+        run: |
+          python3 -B packages/vela/bootstrap/core/test.py
+          python3 -B packages/vela/bootstrap/core/iteration_test.py
+          python3 -B packages/vela/bootstrap/core/inspection_test.py
