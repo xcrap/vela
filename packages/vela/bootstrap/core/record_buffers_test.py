@@ -141,6 +141,33 @@ fn main() {
 """
         self.assertEqual(self.invoke(source), "55\n21\n0\ntrue\n")
 
+    def test_scoped_callback_receives_numeric_views(self):
+        source = """
+fn apply(a: u64[], b: f64[], c: u32[], d: f32[],
+         f: scoped fn(u64[], f64[], u32[], f32[]) -> u64) -> u64 {
+    return f(a, b, c, d)
+}
+fn main() {
+    a = array(2)
+    a[1] = 42
+    b = floats(2)
+    b[1] = 1.5
+    c = u32s(2)
+    c[1] = u32(3)
+    d = f32s(2)
+    d[1] = f32(0.5)
+    print(apply(view(a, 1, 1), view(b, 1, 1), view(c, 1, 1), view(d, 1, 1),
+                fn[](words, values, small, samples) {
+        print(words.len)
+        print(values[0] == 1.5)
+        for n in small { print(u64(n)) }
+        for x in samples { print(x == f32(0.5)) }
+        return words[0]
+    }))
+}
+"""
+        self.assertEqual(self.invoke(source), "1\ntrue\n3\ntrue\n42\n")
+
     def test_bounds(self):
         for view in ("view(a, 1, 2)", "view(a, ~0, 1)", "view(a, 1, ~0)",
                      "view(a, 2, 0)", "view(view(a, 0, 1), 1, 1)"):

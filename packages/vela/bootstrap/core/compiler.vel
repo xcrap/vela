@@ -1626,12 +1626,12 @@ fn closure(s: string, mut p: u64[], formal: u64, position: u64) {
         count = count + 1
     }
     if count != 0 { reserveLocal(mut p, position, 8 * count, true) }
-    // Enter an independent scope. Only the token position, labels,
-    // module signatures and bounds trap belong to both functions.
+    // Clear local state while keeping module-wide facts. A scoped
+    // callback may receive a tagged numeric view through its caller.
     old = array(1700)
     for i in 3..1260 {
         old[i] = p[i]
-        if i >= 16 { p[i] = 0 }
+        if i >= 16 && i != 506 { p[i] = 0 }
     }
     for i in 0..320 {
         old[1260 + i] = p[9216 + i]
