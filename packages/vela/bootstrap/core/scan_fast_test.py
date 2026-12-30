@@ -284,7 +284,7 @@ fn main() {
             for sign in (b"", b"+", b"-"):
                 for tail in (b"", b"/987", b":123", b"\n999", "雪9".encode()):
                     append(sign + b"903516284"[:n] + tail)
-        for limit in (0, 10, 10**18, 1 << 63, 1 << 64):
+        for limit in (0, 10, 10**8, 1 << 32, 10**18, 1 << 63, 1 << 64):
             for delta in range(-3, 4):
                 digits = str(max(0, limit + delta)).encode()
                 for sign in (b"", b"+", b"-"):
@@ -319,7 +319,7 @@ fn main() {
     if past.ok { fail("invalid stop") }
     print(i)
 }
-""", data, ("89 c2 0f b6 c2 49 ff c2 eb",), ())
+""", data, ("89 c2 0f b6 c2 49 ff c2 eb", "80 3c 33 2d 75 03 48 f7 d8"), ())
 
     def test_varint_boundaries_and_partial_writes(self):
         data = bytearray()

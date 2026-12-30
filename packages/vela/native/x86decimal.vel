@@ -131,14 +131,14 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     } else {
         x86control.rel(mut out, delimiter, pos)
         for i in 0..ends.len { x86control.rel(mut out, ends[i], pos) }
-        pos = x86.op(mut out, pos, 0x4889c148f7d9)     // rcx = -rax
-        pos = x86.op(mut out, pos, 0x803c332d480f44c1) // cmp [rbx+rsi],'-' / cmove rax,rcx
+        // The usual nonnegative prefix can publish the magnitude as is.
+        pos = x86.op(mut out, pos, 0x803c332d7503) // cmp byte [rbx+rsi],'-' / jne done
+        pos = x86.op(mut out, pos, 0x48f7d8)       // neg rax
     }
     // Publish the magnitude and end offset (or success flag) in x0/x1.
     pos = x86.store(mut out, pos, 0, 0)
     pos = x86.store(mut out, pos, 10, 1)
-    pos = x86.load(mut out, pos, 1, 30)
-    pos = x86.op(mut out, pos, 0xffe1)        // jmp rcx
+    pos = x86.op(mut out, pos, 0x41ffa7f0000000) // jmp [r15+240] via x30
     for i in 0..bail.len { x86control.rel(mut out, bail[i], pos) }
     return pos
 }
