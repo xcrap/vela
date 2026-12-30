@@ -2,11 +2,18 @@
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "packages/vela/tests"))
+import adapter_watch
+
 DECODER = ROOT / "examples/native"
 SQL = ROOT / "packages/vela-sqlite/src/linux-x86_64.s"
 
@@ -69,6 +76,41 @@ class Native(unittest.TestCase):
                 for dependency in ("INTERP", "NEEDED", "R_X86_64_"):
                     self.assertNotIn(dependency, image)
                 self.vela("build", self.src, "--native", self.link, "-o", item, ok=False)
+
+    def test_static_watch(self):
+        # A prebuilt driver can pass a descriptor directly to the watch ABI.
+        # The child receives a real nonblocking socket from its parent.
+        self.without_cc()
+        self.adapter("""
+            .text
+            .globl vx_ext_watch
+            vx_ext_watch:
+                jmp vx_net_watch_fd
+        """)
+        watcher, writer = socket.socketpair()
+        with watcher, writer:
+            watcher.setblocking(False)
+            fd = watcher.fileno()
+            app = self.work / "watch.vel"
+            app.write_text(f"""
+import net
+extern fn watch(mut slot: Socket, fd: u64) -> Result<u64>
+fn main() {{
+    slot = net.socket()
+    watch(mut slot, {fd})?
+    net.wait(mut slot, false, net.now() + 2000)?
+    net.close(mut slot)
+    print("ready")
+}}
+""")
+            self.vela("build", app, "--native", self.link, "-o", self.output)
+            image = self.inspect()
+            for dependency in ("INTERP", "NEEDED", "R_X86_64_"):
+                self.assertNotIn(dependency, image)
+            writer.sendall(b"x")
+            out = subprocess.check_output([self.output], pass_fds=(fd,), timeout=5)
+            self.assertEqual(out, b"ready\n")
+            self.assertEqual(watcher.recv(1), b"x")
 
     def test_object_needing_initialization(self):
         self.without_cc()
@@ -147,6 +189,107 @@ class Native(unittest.TestCase):
             self.assertIn(b"Pico", self.vela("run", app, *options))
         self.vela("build", app, "-o", self.output)
         self.assertIn("libsqlite3.so.0", self.inspect())
+
+
+@unittest.skipUnless(shutil.which("cc"), "the opt-in adapter fixture uses C")
+@patch.dict(os.environ, VELA_DRIVER="self-hosted")
+class Watch(adapter_watch.NativeCase):
+    # Exercise the original public ABI through this driver too, including
+    # readiness, expiry, aborts, and linking without any Socket use.
+    test_native_readiness = adapter_watch.AdapterWatch.test_native_readiness
+    test_mixed_adapter_without_network = adapter_watch.AdapterWatch.test_mixed_adapter_without_network
+
+    def test_watch_lifetime(self):
+        # Use the driver's socket inode instead of inspecting opaque vx_socket
+        # storage. The original descriptor must retain its own descriptor flags.
+        (self.base / "db.c").write_text(adapter_watch.ADAPTER + r"""
+#include <dirent.h>
+#include <netinet/in.h>
+#include <sys/stat.h>
+
+uint64_t vx_ext_descriptors(uint64_t expected) {
+    struct stat original;
+    if (fstat(pair[0], &original) || fcntl(pair[0], F_GETFD) != 0) abort();
+    DIR *dir = opendir("/proc/self/fd");
+    if (!dir) abort();
+    uint64_t count = 0, copies = 0;
+    struct dirent *entry;
+    while ((entry = readdir(dir))) {
+        if (entry->d_name[0] == '.') continue;
+        int fd = atoi(entry->d_name);
+        if (fd == dirfd(dir)) continue;
+        ++count;
+        if (fd == pair[0]) continue;
+        struct stat st;
+        if (fstat(fd, &st)) abort();
+        if (st.st_dev == original.st_dev && st.st_ino == original.st_ino) {
+            int flags = fcntl(fd, F_GETFD);
+            if (fd < 3 || flags < 0 || !(flags & FD_CLOEXEC)) abort();
+            ++copies;
+        }
+    }
+    if (closedir(dir) || copies != expected) abort();
+    return count;
+}
+
+// A bound IP socket has a valid port. Only the watch restriction should
+// prevent net.port from returning it after the adapter closes its own fd.
+vx_count vx_ext_bound(vx_socket *slot) {
+    int fd = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);
+    struct sockaddr_in addr = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    socklen_t len = sizeof(addr);
+    if (fd < 0 || bind(fd, (struct sockaddr *)&addr, len) ||
+        getsockname(fd, (struct sockaddr *)&addr, &len) || !addr.sin_port) abort();
+    vx_count result = vx_net_watch_fd(slot, fd);
+    if (close(fd)) abort();
+    return result;
+}
+""")
+        (self.base / "db.link").write_text("input db.c\n")
+        (self.base / "main.vel").write_text("""
+import net
+extern fn watch(mut slot: Socket, id: u64) -> Result<u64>
+extern fn bound(mut slot: Socket) -> Result<u64>
+extern fn descriptors(expected: u64) -> u64
+extern fn ready() -> u64
+extern fn consume() -> u64
+extern fn finish() -> u64
+
+fn main() {
+    s = net.socket()
+    missing = watch(mut s, 9)
+    if missing.ok { fail("negative descriptor") }
+    base = descriptors(0)
+    for i in 0..128 {
+        blocking = watch(mut s, 8)
+        if blocking.ok { fail("blocking socket") }
+        file = watch(mut s, 7)
+        if file.ok { fail("not a socket") }
+    }
+    if descriptors(0) != base { fail("rejected descriptor leaked") }
+    for i in 0..128 {
+        watch(mut s, 1)?
+        if descriptors(1) != base + 1 { fail("expected one duplicate") }
+        busy = watch(mut s, 1)
+        if busy.ok { fail("occupied slot") }
+        net.cancel(mut s)
+        if descriptors(0) != base { fail("cancel leaked") }
+        cancelled = watch(mut s, 1)
+        if cancelled.ok { fail("cancelled slot") }
+        net.close(mut s)
+    }
+    bound(mut s)?
+    port = net.port(s)
+    if port.ok { fail("watch returned a port") }
+    net.close(mut s)
+    if descriptors(0) != base { fail("close leaked") }
+    print(ready())
+    print(consume())
+    print(finish())
+}
+""")
+        out = self.run_cmd(ROOT / "vela", "run", "main.vel", "--native", "db.link")
+        self.assertEqual(out.stdout, "1\n65\n1\n")
 
 
 if __name__ == "__main__":

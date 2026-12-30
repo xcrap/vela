@@ -31,7 +31,7 @@ fn reactorKind(q: u64[], at: u64) -> u64 { return (q[at + 8] >> 32) & 255 }
 
 fn reactorValid(kind: u64, pid: u64, action: u64) -> bool {
     if action == net.exited() { return pid != 0 }
-    if kind == 0 || kind == 5 { return false }
+    if !sockets.socketHasDescriptor(kind) { return false }
     if action == net.park() { return true }
     if action == net.readable() { return kind != 2 }
     return action == net.writable() && kind != 1

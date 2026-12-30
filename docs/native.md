@@ -33,7 +33,7 @@ On Linux x86-64, a self-contained object or archive can link as a static PIE. If
 
 Review the manifest and its inputs before use. Native code runs with the program’s permissions. The compiler checks the Vela declarations and loans. The adapter author is responsible for matching the C signatures, respecting bounds and handling lifetimes correctly. Neither `check` nor `map` loads native libraries.
 
-The driver supplies the matching [vela.h](../packages/vela/src/vela.h). On Linux x86-64 the standalone compiler checks declarations and emits the native call sites. The Vela manifest reader checks the directives. Python resolves their paths. GNU `as` and `ld` assemble the [native adapter](../tools/linux/adapters.s) and link objects and archives directly. A manifest containing a `.c` file explicitly selects `cc`. The [bridge](../tools/linux/bridge.py) translates calls between Vela and the system ABI. It copies owned results into Vela storage before releasing C ownership. Keep external signatures on one line and use at most twelve arguments. Each process has one Vela runtime. C cannot call back into it concurrently or recursively. Native `Socket` adapters and ARM64 native links still require `VELA_DRIVER=legacy`. See [Linux ARM64](linux.md) for cross-compilation and target dependencies. On Apple Silicon macOS, manual linking is also available.
+The driver supplies the matching [vela.h](../packages/vela/src/vela.h). On Linux x86-64 the standalone compiler checks declarations and emits the native call sites. The Vela manifest reader checks the directives. Python resolves their paths. GNU `as` and `ld` assemble the [native adapter](../tools/linux/adapters.s) and link objects and archives directly. A manifest containing a `.c` file explicitly selects `cc`. The [bridge](../tools/linux/bridge.py) translates calls between Vela and the system ABI. It copies owned results into Vela storage before releasing C ownership. Keep external signatures on one line and use at most twelve arguments. Each process has one Vela runtime. C cannot call back into it concurrently or recursively. ARM64 native links still require `VELA_DRIVER=legacy`. See [Linux ARM64](linux.md) for cross-compilation and target dependencies. On Apple Silicon macOS, manual linking is also available.
 
 ```sh
 VELA_DRIVER=legacy ./vela asm examples/native/main.vel -o .build/adapter.s
@@ -54,7 +54,7 @@ The declaration `extern fn decode` requires the C symbol `vx_ext_decode`, includ
 
 ## Watching a native driver socket
 
-A hosted database or messaging driver can keep ownership of a nonblocking socket and let the [reactor](async.md) wait for readiness. This feature requires an explicit native link. The adapter receives an exclusive, temporary `vx_socket *` for `mut slot: Socket`. Never save the pointer or return it. Vela rejects a shared or returned socket in an external declaration.
+A hosted database or messaging driver can keep ownership of a nonblocking socket and let the [reactor](async.md) wait for readiness. On Linux x86-64, both Vela compiler profiles support this through `--native`. The bridge duplicates the descriptor and checks its flags and socket type with Linux system calls. A prebuilt object or archive needs no C or Rust compiler. The adapter receives an exclusive, temporary `vx_socket *` for `mut slot: Socket`. Never save the pointer or return it. Vela rejects a shared or returned socket in an external declaration.
 
 ```vela
 extern fn dbWatch(mut slot: Socket, id: u64) -> Result<u64>
@@ -68,7 +68,7 @@ dbWatch(mut slot, id)?
 net.schedule(mut q, mut slot, id, writing, deadline, 0, onReady)?
 ```
 
-The slot owns a close-on-exec duplicate. Use the ordinary named reactor callback and advance the native driver on `net.readable()` or `net.writable()`. Return its next interest or `net.done()`. Only the adapter may exchange bytes. Vela rejects stream reads and writes through the duplicate. When a driver replaces its underlying socket, close the old watch and attach the new descriptor.
+The slot owns a close-on-exec duplicate. Use the ordinary named reactor callback and advance the native driver on `net.readable()` or `net.writable()`. Return its next interest or `net.done()`. Only the adapter may exchange bytes. Vela rejects `net.port`, stream reads and writes through the duplicate. When a driver replaces its underlying socket, close the old watch and attach the new descriptor.
 
 Expiry, `net.abort(mut q, id)` and scope cleanup close only the duplicate. The adapter must cancel the underlying query and release its connection separately. A worker fork can also inherit the original socket. Open connections after starting workers or close inherited connections in the child using the driver’s own fork policy. The [integration test](../packages/vela/tests/adapter_watch.py) exercises write-to-read transitions, timeouts, exclusive access and repeated cancellation.
 

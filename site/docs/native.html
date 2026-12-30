@@ -135,8 +135,8 @@
 </tr>
 </tbody>
 </table></div><p>Review the manifest and its inputs before use. Native code runs with the program’s permissions. The compiler checks the Vela declarations and loans. The adapter author is responsible for matching the C signatures, respecting bounds and handling lifetimes correctly. Neither <code>check</code> nor <code>map</code> loads native libraries.</p>
-<p>The driver supplies the matching <a href="https://github.com/xcrap/vela/blob/main/packages/vela/src/vela.h">vela.h</a>. Use <code>--native</code> for <code>run</code> and <code>build</code>. See <a href="linux.html">Linux ARM64</a> for cross-compilation and target dependencies. On Apple Silicon macOS, manual linking is also available.</p>
-<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela asm examples/native/main.vel -o .build/adapter.s
+<p>The driver supplies the matching <a href="https://github.com/xcrap/vela/blob/main/packages/vela/src/vela.h">vela.h</a>. On Linux x86-64, use <code>--native</code> for <code>run</code> and <code>build</code>. Both Vela compiler profiles link object files and archives using Python 3, GNU <code>as</code> and GNU <code>ld</code>. Supplying a C source file explicitly requires a C compiler. ARM64 native links still require <code>VELA_DRIVER=legacy</code>. See <a href="linux.html">Linux ARM64</a> for cross-compilation and target dependencies. On Apple Silicon macOS, manual linking is also available.</p>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>VELA_DRIVER=legacy ./vela asm examples/native/main.vel -o .build/adapter.s
 clang -Ipackages/vela/src .build/adapter.s examples/native/decode.c -o .build/adapter
 .build/adapter</code></pre></div>
 <h2 id="arm64-calling-convention"><a href="#arm64-calling-convention">ARM64 calling convention</a></h2>
@@ -155,7 +155,7 @@ clang -Ipackages/vela/src .build/adapter.s examples/native/decode.c -o .build/ad
 <div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>slot = net.socket()
 dbWatch(mut slot, id)?
 net.schedule(mut q, mut slot, id, writing, deadline, 0, onReady)?</code></pre></div>
-<p>The reactor owns a close-on-exec duplicate. In the named callback, advance the driver when ready and return the next interest or <code>net.done()</code>. Only the adapter may read and write bytes. Replace the watch if the driver changes sockets. Expiry, <code>net.abort(mut q, id)</code> and cleanup close only the duplicate. The adapter still owns cancellation of the query and release of its connection. Open connections after starting workers or arrange for the driver to dispose of inherited connections in each child.</p>
+<p>On Linux x86-64, the assembly bridge duplicates the descriptor and checks the copy with Linux system calls. The reactor owns the close-on-exec duplicate. Vela rejects <code>net.port</code>, stream reads and writes through this watch. In the named callback, advance the driver when ready and return the next interest or <code>net.done()</code>. Only the adapter may read and write bytes. Replace the watch if the driver changes sockets. Expiry, <code>net.abort(mut q, id)</code> and cleanup close only the duplicate. The adapter still owns cancellation of the query and release of its connection. Open connections after starting workers or arrange for the driver to dispose of inherited connections in each child.</p>
 <h2 id="return-values"><a href="#return-values">Return values</a></h2>
 <div class="table" tabindex="0"><table><thead>
 <tr>

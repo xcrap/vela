@@ -877,6 +877,7 @@ fn nativeCode(t: u64) -> string {
     if t == 8 || t == 9 { return "b" }
     if t == 4 { return "W" }
     if t == 6 { return "w" }
+    if t == 18 { return "S" }
     if t == 16777218 { return "r" }
     if t == 16777217 { return "c" }
     fail("unsupported native type")
@@ -2850,7 +2851,6 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
         if local(s, p, id) != 0 { reject(p, "duplicate parameter") }
         need(s, mut p, ":")
         t = kind(s, mut p)
-        if native && t == 18 && p[8176] == 2 { reject(p, "native Socket adapters require the reference runtime") }
         if native && t == 18 && !writable {
             rejectAt(p, pos, "extern_type", "use mut Socket for a native readiness adapter")
         }

@@ -85,8 +85,15 @@ fn socketWorker(s: u8[]) -> u64 {
     return socketWord(view(s, 36, 4))
 }
 
+// 0 is unused, 1 a listener, 2 a pending connect, 3 a connected stream,
+// 4 a datagram socket and 5 a cancelled owner. A native watch (6) owns
+// only a duplicate descriptor for polling. The driver retains all I/O.
+fn socketHasDescriptor(kind: u64) -> bool {
+    return (kind >= 1 && kind <= 4) || kind == 6
+}
+
 fn socketStop(mut s: u8[]) {
-    if s[4] != 0 && s[4] != 5 { osClose(socketWord(s)) }
+    if socketHasDescriptor(s[4]) { osClose(socketWord(s)) }
     pid = socketWorker(s)
     if pid != 0 { workerStop(pid) }
     for i in 0..s.len { s[i] = 0 }
@@ -330,7 +337,7 @@ fn socketPeerPort(s: u8[]) -> Result<u64> {
 }
 
 fn socketPort(s: u8[]) -> Result<u64> {
-    if s[4] == 0 || s[4] == 5 { return failure(socketState(s)) }
+    if s[4] == 0 || s[4] > 4 { return failure(socketState(s)) }
     if s[5] == 1 { return failure("no peer address") }
     address = bytes(28)
     code = osLocal(socketWord(s), mut address)
@@ -338,8 +345,6 @@ fn socketPort(s: u8[]) -> Result<u64> {
     return success(address[2] * 256 + address[3])
 }
 
-// State 0 is an unused owner, 1 a listener, 2 a pending connect, 3 a
-// connected stream, 4 a datagram socket, 5 a cancelled owner.
 fn socketOpen(mut s: u8[], host: string, port: u64, kind: u64, reuse: bool) -> Result<u64> {
     if s[4] != 0 || socketWorker(s) != 0 { return failure(socketState(s)) }
     address = bytes(28)
@@ -412,7 +417,7 @@ fn socketAccept(mut s: u8[], mut peer: u8[]) -> Result<u64> {
 // An explicit wait is the only sleeping operation. Recompute the same
 // absolute deadline after EINTR. Always poll once, even at the deadline.
 fn socketWait(mut s: u8[], writing: bool, deadline: u64) -> Result<u64> {
-    if s[4] == 0 || s[4] == 5 { return failure(socketState(s)) }
+    if !socketHasDescriptor(s[4]) { return failure(socketState(s)) }
     if s[4] == 2 && !writing { return failure("wait for writable to connect") }
     fd = socketWord(s)
     descriptor = bytes(8)

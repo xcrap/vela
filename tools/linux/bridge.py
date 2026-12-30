@@ -131,7 +131,7 @@ def imports(names):
         if not name.startswith(("vx_native_", "vx_sql_")):
             continue
         sql = re.fullmatch(r'vx_sql_([0-3])_([2-6])', name)
-        native = re.fullmatch(r'vx_native_([vusbrc])([usbBwW]{0,12})_([A-Za-z_][A-Za-z_0-9]*)', name)
+        native = re.fullmatch(r'vx_native_([vusbrc])([usbBwWS]{0,12})_([A-Za-z_][A-Za-z_0-9]*)', name)
         if sql:
             result, args, symbol = 'r', 's' * int(sql[2]), name[3:]
         elif native:
@@ -139,6 +139,8 @@ def imports(names):
         else:
             raise ValueError("unsupported native signature " + name)
         yield f'.Limport{pos}:\ncall vx_spill'
+        # An exclusive Socket (S) is one opaque slot pointer. Only buffers
+        # expand to a (pointer, length) pair across the SysV boundary.
         words = []
         for i, typ in enumerate(args):
             words.append((i, False))

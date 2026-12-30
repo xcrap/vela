@@ -141,11 +141,26 @@ fn main() {
         self.invoke("vela-bundle", "--hosted", ROOT, self.entry, status=1)
         self.emit('import sqlite\nfn main() { print(sqlite.exec("p")?) }', "--sqlite", status=1)
 
+    def test_socket_slot(self):
+        listing = self.emit("""
+import net
+extern fn watch(mut slot: Socket, id: u64) -> Result<u64>
+fn main() {
+    slot = net.socket()
+    print(watch(mut slot, 7)?)
+}
+""")
+        self.assertIn("vx_native_cSu_watch:\nb vx_native_cSu_watch\n", listing)
+        self.assertIn("bl vx_native_cSu_watch\n", listing)
+
     def test_invalid_native(self):
         for source in (
             "extern fn wrong() -> bool\nfn main() {}",
             "extern fn wrong(a: f64)\nfn main() {}",
-            "extern fn watch(mut s: Socket)\nfn main() {}",
+            "extern fn watch(s: Socket)\nfn main() {}",
+            "extern fn watch() -> Socket\nfn main() {}",
+            "import net\nextern fn watch(mut s: Socket)\nfn main() { s = net.socket()\nwatch(s) }",
+            "import net\nextern fn watch(mut s: Socket, mut t: Socket)\nfn main() { s = net.socket()\nwatch(mut s, mut s) }",
             "extern fn write(mut a: u8[], b: u8[])\nfn main() { a = [1]\nwrite(mut a, a) }",
             "extern fn emit(mut a: u8[])\nfn main() { a = [1]\nemit(a) }",
             "extern fn bad(" + ", ".join(f"x{i}: u64" for i in range(13)) + ")\nfn main() {}",
