@@ -20,7 +20,8 @@ from static_api import loopback
 
 class Standalone(unittest.TestCase):
     def checkout(self, root):
-        for name in ("vela", "tools/linux/selfhost.sh", "docs/primer.md"):
+        for name in ("vela", "tools/linux/selfhost.sh", "docs/primer.md",
+                     "packages/vela/src/inspect/natives.txt"):
             dest = root / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, dest)
@@ -82,7 +83,10 @@ class Standalone(unittest.TestCase):
             self.assertEqual(select("--target", "aarch64-linux-gnu", "--sysroot", "sdk"), "reference")
             self.assertEqual(select("--module", "other", command="map"), "hosted")
             self.assertEqual(select("--module", "other", "--offset", "1", "--json", command="map"), "hosted")
-            self.assertEqual(select("--entry", "other.vel", command="brief"), "reference")
+            self.assertEqual(select("--entry", "other.vel", command="brief"), "hosted")
+            self.assertEqual(select("--module", "other", command="brief"), "hosted")
+            self.assertEqual(select("--symbol", "main", command="brief"), "hosted")
+            self.assertEqual(select("--symbol", "main", "--json", command="brief"), "reference")
             service.write_bytes(b"// service\r\n\timport\thttp// transport\r\n")
             self.assertEqual(select(), "hosted")
             package = folder / "packages/service"
@@ -188,6 +192,11 @@ class Standalone(unittest.TestCase):
             self.assertIn(b"OK", run("check", islands).stdout)
             self.assertTrue(json.loads(run("check", islands, "--json").stdout)["ok"])
             self.assertIn(b"fn places.describe(", run("brief", islands).stdout)
+            self.assertIn(b"fn places.describe(", run("brief", islands, "--module", "places").stdout)
+            places = islands.with_name("places.vel")
+            selected = run("brief", places, "--entry", islands, "--symbol", "describe").stdout
+            self.assertIn(b"fn describe(", selected)
+            self.assertIn(b"used by main", selected)
             self.assertIn(b"imports places", run("map", islands).stdout)
             index = json.loads(run("map", islands, "--json").stdout)
             names = {s["name"] for s in index["symbols"]}

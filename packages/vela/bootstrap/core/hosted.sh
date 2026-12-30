@@ -126,18 +126,25 @@ case "$cmd" in
         if [ "$#" = 1 ] && [ "$1" = --json ]; then json=yes
         elif [ "$#" != 0 ]; then echo "usage: ./vela check FILE --self-hosted [--json]" >&2; exit 1
         fi ;;
-    brief)
-        if [ "$#" != 0 ]; then echo "usage: ./vela brief FILE [--self-hosted]" >&2; exit 1; fi ;;
-    map)
+    brief|map)
         module=
+        program=
         offset=
         usage() {
+            if [ "$cmd" = brief ]; then
+                echo "usage: ./vela brief FILE [--self-hosted] [--module NAME | --symbol NAME] [--entry FILE]" >&2
+                exit 1
+            fi
             echo "usage: ./vela map FILE [--self-hosted] [--module NAME [--offset N] | --symbol NAME] [[--limit BYTES] --json]" >&2
             exit 1
         }
         while [ "$#" -gt 0 ]; do
             case "$1" in
-                --json) [ "$json" = no ] || usage; json=yes ;;
+                --entry)
+                    [ "$cmd" = brief ] && [ -z "$program" ] && [ -n "${2-}" ] || usage
+                    program=$2
+                    shift ;;
+                --json) [ "$cmd" = map ] && [ "$json" = no ] || usage; json=yes ;;
                 --symbol)
                     [ -z "$symbol" ] && [ -n "${2-}" ] || usage
                     symbol=$2
@@ -215,12 +222,21 @@ if [ "$cmd" = native-object ] && [ "$#" -gt 0 ]; then mode=--inspect; fi
 case "$cmd" in check|map|brief) mode=--check ;; asm) mode=--inspect ;; esac
 # Resolve the directory chosen by the caller once. Leave the entry leaf
 # and every import below this root to the loader's no-follow checks.
+source_path() {
+    case "$1" in */*) dir=${1%/*}/ ;; *) dir=. ;; esac
+    directory=$(CDPATH= cd -P -- "$dir" && printf '%s/' "${PWD%/}")
+    source_file=$directory${1##*/}
+}
+home_file=
 entry=$input
-case "$input" in
-    */*)
-        directory=$(CDPATH= cd -P -- "${input%/*}/" && printf '%s/' "$PWD")
-        entry=$directory${input##*/} ;;
-esac
+if [ "$cmd" = brief ] && [ -n "$program" ]; then
+    source_path "$input"
+    home_file=$source_file
+    source_path "$program"
+    entry=$source_file
+else
+    case "$input" in */*) source_path "$input"; entry=$source_file ;; esac
+fi
 if [ "$json" = yes ]; then
     # Keep compiler output private until a complete check succeeds. On
     # failure replay the loader to translate the token into source space.
@@ -260,7 +276,7 @@ case "$cmd" in
             run_tool "$stage/vela-bundle" --text "$root" "$entry" "" "$module"
         fi
         exit 0 ;;
-    brief) run_tool "$stage/vela-bundle" --brief "$root" "$entry"; exit 0 ;;
+    brief) run_tool "$stage/vela-bundle" --brief "$root" "$entry" "$symbol" "$module" "$home_file"; exit 0 ;;
     check) printf 'OK  %s\n' "$input"; exit 0 ;;
     native-object)
         python3 -B "$root/tools/linux/native.py" object "$stage" "$output" "$@"

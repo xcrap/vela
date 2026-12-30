@@ -94,6 +94,70 @@ fn internal() {}
         self.assertNotIn("tools.internal", result)
         self.assertNotIn("impact", result)
 
+    def test_brief_selections(self):
+        module = self.inspect("brief", "--module", "tools").stdout
+        self.assertIn("fn tools.available()", module)
+        self.assertNotIn("fn local(", module)
+        self.assertNotIn("tools.internal", module)
+        self.assertNotIn("tools.input", module)
+        selected = self.inspect("brief", "--symbol", "local").stdout
+        self.assertIn("used by main", selected)
+        self.assertIn("# uses", selected)
+        self.assertIn("const tools.input = 9", selected)
+        self.assertIn("fn tools.read(", selected)
+        self.assertNotIn("tools.available", selected)
+        self.assertNotIn("impact", selected)
+        entry = self.entry
+        self.entry = self.directory / "tools.vel"
+        focused = self.inspect("brief", "--symbol", "read", "--entry", entry).stdout
+        self.assertIn("fn read(", focused)
+        self.assertIn(f"used by local ({entry}:2)", focused)
+        self.assertNotIn("available", focused)
+        overview = self.inspect("brief", "--entry", entry).stdout
+        self.assertIn("fn internal()", overview)
+        self.assertNotIn("fn local(", overview)
+        self.assertIn("used by local", overview)
+
+    def test_brief_dependencies(self):
+        (self.directory / "types.vel").write_text("""// Public: get
+enum Color { Red }
+struct Item { value: Color }
+fn get() -> Item { return Item(Color.Red) }
+fn private() {}
+""")
+        (self.directory / "middle.vel").write_text("import types\nfn point() -> types.Item { return types.get() }\n")
+        self.entry.write_text("import middle\nimport hex\nfn main() { p = middle.point() }\n")
+        for selection in (("--module", "types"), ("--module", "middle"), ("--symbol", "main")):
+            out = self.inspect("brief", *selection).stdout
+            self.assertIn("struct types.Item", out)
+            self.assertIn("enum types.Color", out)
+            self.assertNotIn("private", out)
+        self.assertIn("fn hex.encode(", self.inspect("brief", "--module", "hex").stdout)
+        self.assertIn("fn hex.decode(", self.inspect("brief", "--symbol", "hex.decode").stdout)
+
+    def test_brief_package_entry(self):
+        package = self.directory / "packages" / "tools"
+        package.mkdir(parents=True)
+        helper = package / "tools.vel"
+        (self.directory / "tools.vel").rename(helper)
+        entry = self.entry
+        self.entry = helper
+        text = self.inspect("brief", "--entry", entry, "--symbol", "read").stdout
+        self.assertIn(f"used by local ({entry}:2)", text)
+        self.entry = self.directory / "alias.vel"
+        self.entry.symlink_to(helper)
+        self.assertIn("does not import", self.inspect("brief", "--entry", entry, status=1).stderr)
+
+    def test_brief_errors(self):
+        other = self.directory / "other.vel"
+        other.write_text("fn other() {}")
+        for options in (("--symbol", "missing"), ("--module", "missing"), ("--entry", other),
+                        ("--symbol", "local", "--module", "tools"), ("--symbol",),
+                        ("--entry", self.entry, "--entry", self.entry), ("--offset", "1")):
+            result = self.inspect("brief", *options, status=1)
+            self.assertEqual(result.stdout, "")
+            self.assertTrue(result.stderr)
+
     def test_check_linked_programs_without_running_adapters(self):
         for sample in ("native/main.vel", "transport/main.vel", "async/providers.vel"):
             with self.subTest(sample=sample):

@@ -21,7 +21,7 @@ MAIN = (
     "packages/vela/bootstrap/seed packages/vela/native/*.vel "
     "packages/vela/src/hostsys_darwin.s packages/vela/src/hostsys_linux.s "
     "packages/vela/src/freestanding.s packages/vela/src/vela.h "
-    "packages/vela/src/runtime/*.vel packages/vela-json/src/*.vel "
+    "packages/vela/src/inspect/natives.txt packages/vela/src/runtime/*.vel packages/vela-json/src/*.vel "
     "examples/islands/*.vel examples/native/main.vel examples/native/decode.c "
     "examples/native/vela.link examples/hello.vel examples/closures.vel"
 ).split()

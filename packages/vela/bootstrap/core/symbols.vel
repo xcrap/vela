@@ -601,7 +601,7 @@ fn publicNames(s: string, module: string, mut shown: dict) {
         if begin != end { continue }
         more = true
         shown[module] = 1
-        for i in 0..names.len { shown[module + "." + names[i]] = 1 }
+        for i in 0..names.len { shown[module + names[i]] = 1 }
     }
 }
 
@@ -616,14 +616,37 @@ fn list(slot: u64, links: u64[], values: stringVector, limit: u64) -> string {
     return joinText(names, ", ")
 }
 
-fn details(i: u64, links: u64[], values: stringVector, brief: bool) -> string {
-    if brief {
-        callers = list(i*6+1, links, values, 24)
-        users = list(i*6+5, links, values, 24)
-        if callers == "" && users == "" { return "" }
-        if callers != "" && users != "" { callers = callers + ", " }
-        return "\n  used by " + callers + users
+// A declaration can both construct and mention a type. List each user
+// once and locate callers from other files within this checked program.
+fn users(i: u64, links: u64[], values: stringVector, ids: dict, meta: u64[],
+         inputs: stringVector, modules: stringVector, files: stringVector, http: bool,
+         lines: u64[], limit: u64) -> string {
+    names = stringVector()
+    seen = dict()
+    for edge in 0..2 {
+        k = links[i*6+1+edge*4]
+        while k != 0 {
+            key = values[k]
+            k = links[k]
+            if hasKey(seen, key) { continue }
+            seen[key] = 1
+            if names.len >= limit { continue }
+            id = ids[key]*10
+            name = plain(word(inputs[meta[id]], meta[id+8]), 100)
+            if meta[id+4] != meta[i*10+4] {
+                file = path(modules[meta[id+4]], files[meta[id]], http)
+                name = name + " (" + plain(file, 4096) + ":" + text(lines[id/10]) + ")"
+            }
+            push(mut names, name)
+        }
     }
+    if names.len == 0 { return "" }
+    more = ""
+    if seen.len > limit { more = " and " + text(seen.len-limit) + " more" }
+    return "\n  used by " + joinText(names, ", ") + more
+}
+
+fn details(i: u64, links: u64[], values: stringVector) -> string {
     titles = stringVector()
     push(mut titles, "calls")
     push(mut titles, "called by")
@@ -641,45 +664,246 @@ fn details(i: u64, links: u64[], values: stringVector, brief: bool) -> string {
     return joinText(lines, "")
 }
 
-// Entry declarations are unqualified. A reference from one of them
-// always belongs in a brief, even if a public list omitted its name.
-fn used(i: u64, links: u64[], values: stringVector) -> bool {
+fn used(i: u64, links: u64[], values: stringVector, ids: dict, meta: u64[], home: u64) -> bool {
     for j in 0..2 {
         k = links[i*6 + 1 + j*4]
         while k != 0 {
-            if !contains(values[k], ".") { return true }
+            if meta[ids[values[k]]*10+4] == home { return true }
             k = links[k]
         }
     }
     return false
 }
 
-fn show(files: stringVector, modules: stringVector, index: dict, http: bool,
-        order: vector, items: stringVector, ranges: u64[], brief: bool) {
-    for j in 0..order.len {
-        i = order[j]
+// A file selected with --entry must already occur in the checked graph.
+// Compare origins, including package paths. Never read a second project.
+fn homeModule(files: stringVector, modules: stringVector, order: vector, index: dict, http: bool) -> u64 {
+    if arg(6) == "" { return 0 }
+    for i in order {
         module = modules[i]
-        if brief && i != 0 && !hasKey(index, ":" + module) { continue }
+        first = index["%" + module]
+        if first < files.len && path(module, files[first], http) == arg(6) { return i }
+    }
+    fail(plain(files[0], 4096) + " does not import " + plain(arg(6), 4096))
+    return 0
+}
+
+// Follow only resolved types in a declaration's signature. A helper's
+// private calls and the types constructed in its body stay out of view.
+fn reach(inputs: stringVector, meta: u64[], edits: u64[], labels: stringVector, mut included: dict) {
+    head = 0
+    while head < included.len {
+        id = valueAt(included, head) * 10
+        head = head + 1
+        if id == 0 { continue }
+        end = meta[id+2]
+        if meta[id+3] == 'f' {
+            s = inputs[meta[id]]
+            end = meta[id+8]
+            while end < meta[id+2] && s[end] != '{' { end = skip(s, end + 1) }
+        }
+        j = meta[id+6]
+        while j < meta[id+7] && (edits[j] >> 32) < end {
+            target = edits[j+1]
+            j = j + 2
+            kind = meta[target+3]
+            if kind != 's' && kind != 'e' { continue }
+            name = labels[target/10]
+            if name != "" { included[name] = target/10 }
+        }
+    }
+}
+
+// The signature catalogue also serves the reference compiler. Only offer
+// operations resolved by this loader and imported by the inspected program.
+fn nativeItems(index: dict, seen: u64[], mut ids: dict, mut items: stringVector) {
+    result = readFile(arg(2) + "/packages/vela/src/inspect/natives.txt")
+    if !result.ok { fail(result.error) }
+    s = result.value
+    at = 0
+    while at < s.len {
+        start = at
+        while at < s.len && s[at] != 10 { at = at + 1 }
+        row = diagnostic.part(s, start, at)
+        at = at + 1
+        if row == "" { continue }
+        name = qualified(row, 0)
+        owner = index["+" + word(row, 0)]
+        if owner == 0 || seen[owner] == 0 || !hasKey(index, name) { continue }
+        ids[name] = items.len
+        push(mut items, "fn " + plain(row, 4000))
+    }
+}
+
+fn brief(files: stringVector, inputs: stringVector, modules: stringVector, index: dict,
+         meta: u64[], edits: u64[], labels: stringVector, links: u64[], values: stringVector,
+         http: bool, seen: u64[], home: u64, selected: u64, lines: u64[], ranges: u64[]) {
+    ids = dict()
+    display = stringVector()
+    push(mut display, "")
+    for i in 1..labels.len {
+        name = labels[i]
+        if name != "" {
+            ids[name] = i
+            owner = meta[i*10+4]
+            if home != 0 && owner == home { name = word(inputs[meta[i*10]], meta[i*10+8]) }
+            else if home != 0 && owner == 0 { name = baseName(files[0]) + "." + name }
+        }
+        push(mut display, name)
+    }
+    natives = dict()
+    operations = stringVector()
+    if hasKey(index, "+hex") || hasKey(index, "+sqlite") || hasKey(index, "+net") || hasKey(index, "+scan") {
+        nativeItems(index, seen, mut natives, mut operations)
+    }
+    if arg(4) != "" {
+        target = ids[prefix(modules[home], http) + arg(4)]
+        if target == 0 { target = ids[arg(4)] }
+        if target == 0 {
+            if !hasKey(natives, arg(4)) { fail("unknown symbol '" + plain(arg(4), 100) + "'") }
+            print(operations[natives[arg(4)]])
+            return
+        }
+        id = target*10
+        owner = modules[meta[id+4]]
+        source = inputs[meta[id]]
+        file = path(owner, files[meta[id]], http)
+        title = plain(header(id, source, display, meta, edits, true), 4000)
+        if !marker(file, 0, "@std/") { title = title + "  // line " + text(lines[target]) }
+        uses = dict()
+        for edge in 0..5 {
+            if edge == 1 { continue }
+            j = links[target*6 + edge]
+            while j != 0 {
+                key = values[j]
+                if hasKey(ids, key) || hasKey(natives, key) { uses[key] = ids[key] }
+                j = links[j]
+            }
+        }
+        reach(inputs, meta, edits, labels, mut uses)
+        deps = stringVector()
+        push(mut deps, "")
+        next = array(uses.len+1)
+        for j in 0..uses.len {
+            if keyAt(uses, j) != labels[target] { add(0, keyAt(uses, j), mut next, mut deps) }
+        }
+        print("# " + plain(file, 4096))
+        print(title + users(target, links, values, ids, meta, inputs, modules, files, http, lines, 400))
+        pos = next[0]
+        if pos != 0 { print("\n# uses") }
+        while pos != 0 {
+            key = deps[pos]
+            pos = next[pos]
+            item = ids[key]*10
+            if item == 0 { print(operations[natives[key]]) }
+            else { print(plain(header(item, inputs[meta[item]], display, meta, edits, true), 4000)) }
+        }
+        return
+    }
+
+    // Without a module selection, show the file first and only its direct
+    // imports. An explicit module can also name a transitive dependency.
+    sections = vector()
+    if selected != ~0 { push(mut sections, selected) }
+    else {
+        push(mut sections, home)
+        edges = "#" + modules[home] + ":"
+        for j in 0..index[edges] { push(mut sections, index[edges + text(j)]) }
+    }
+    shown = dict()
+    scanned = array(inputs.len)
+    included = dict()
+    for i in 1..labels.len {
+        if labels[i] == "" { continue }
+        owner = meta[i*10+4]
+        module = modules[owner]
+        file = meta[i*10]
+        if selected != ~0 && owner != selected { continue }
+        if selected == ~0 && owner != home && !hasKey(index, modules[home] + ":" + module) { continue }
+        if scanned[file] == 0 {
+            publicNames(inputs[file], prefix(module, http), mut shown)
+            scanned[file] = 1
+        }
+    }
+    for i in 1..labels.len {
+        if labels[i] == "" { continue }
+        owner = meta[i*10+4]
+        if scanned[meta[i*10]] == 0 { continue }
+        key = prefix(modules[owner], http)
+        if !hasKey(shown, key) || hasKey(shown, labels[i]) ||
+           (selected == ~0 && (owner == home || used(i, links, values, ids, meta, home))) {
+            included[labels[i]] = i
+        }
+    }
+    direct = included.len
+    reach(inputs, meta, edits, labels, mut included)
+    for section in 0..sections.len {
+        owner = sections[section]
+        module = modules[owner]
         first = index["%" + module]
         source = ""
         if first < files.len { source = files[first] }
         file = plain(path(module, source, http), 4096)
         name = plain(moduleName(module, files[0], http), 100)
-        if brief {
-            if i == 0 { print("# " + file) }
-            else { print("\n# " + name + " (" + file + ")") }
-        } else if arg(5) == "" {
+        if section != 0 { print("") }
+        if owner == home && selected == ~0 { print("# " + file) }
+        else { print("# " + name + " (" + file + ")") }
+        count = 0
+        internal = 0
+        for i in ranges[owner*2]..ranges[owner*2+1] {
+            id = i * 10
+            if labels[i] == "" { continue }
+            if !hasKey(included, labels[i]) {
+                internal = internal + 1
+                continue
+            }
+            count = count + 1
+            if count > 400 { continue }
+            s = inputs[meta[id]]
+            title = plain(header(id, s, display, meta, edits, true), 4000)
+            if !marker(file, 0, "@std/") {
+                title = title + "  // line " + text(lines[i])
+            }
+            if owner == home && selected == ~0 {
+                title = title + users(i, links, values, ids, meta, inputs, modules, files, http, lines, 24)
+            }
+            print(title)
+        }
+        for j in 0..natives.len {
+            if marker(keyAt(natives, j), 0, prefix(module, http)) && module != "" {
+                print(operations[valueAt(natives, j)])
+            }
+        }
+        if count > 400 { print("  ... " + text(count-400) + " more declarations") }
+        if selected != ~0 && internal != 0 { print(text(internal) + " internal declarations left out") }
+    }
+    extra = false
+    for j in direct..included.len {
+        id = valueAt(included, j)*10
+        if scanned[meta[id]] != 0 || meta[id+4] == home { continue }
+        if !extra { print("\n# types reached through signatures") }
+        extra = true
+        print(plain(header(id, inputs[meta[id]], display, meta, edits, true), 4000))
+    }
+}
+
+fn show(files: stringVector, modules: stringVector, index: dict, http: bool,
+        order: vector, items: stringVector, ranges: u64[]) {
+    for i in order {
+        module = modules[i]
+        if arg(5) == "" {
+            first = index["%" + module]
+            source = ""
+            if first < files.len { source = files[first] }
+            file = plain(path(module, source, http), 4096)
+            name = plain(moduleName(module, files[0], http), 100)
             print(name + "  " + file)
             deps = imports(module, modules, index, true)
             if deps != "" { print("  imports " + plain(deps, 4000)) }
         }
-        count = 0
         for k in ranges[i*2]..ranges[i*2+1] {
-            if items[k] == "" { continue }
-            if !brief || count < 400 { print(items[k]) }
-            count = count + 1
+            if items[k] != "" { print(items[k]) }
         }
-        if brief && count > 400 { print("  ... " + text(count-400) + " more declarations") }
     }
 }
 
@@ -693,11 +917,13 @@ fn report(files: stringVector, inputs: stringVector, modules: stringVector,
     order = vector()
     visible(0, modules, index, mut seen, mut order)
     http = hasKey(index, "+http") && seen[index["+http"]] != 0
-    brief = arg(1) == "--brief"
-    human = brief || arg(1) == "--text" || arg(1) == "--text-symbol"
+    summary = arg(1) == "--brief"
+    human = summary || arg(1) == "--text" || arg(1) == "--text-symbol"
     single = arg(1) == "--symbol" || arg(1) == "--text-symbol"
     // Keep every visible label for cross-module edges. Restrict only
     // the output order and declaration formatting to the requested file.
+    home = 0
+    if summary { home = homeModule(files, modules, order, index, http) }
     selected = ~0
     if !single && arg(5) != "" {
         for i in 0..order.len {
@@ -744,19 +970,7 @@ fn report(files: stringVector, inputs: stringVector, modules: stringVector,
     values = stringVector()
     for i in 0..6*names.len { push(mut values, "") }
     graph(inputs, labels, meta, edits, index, mut links, mut values)
-    shown = dict()
-    if brief {
-        scanned = array(inputs.len)
-        for i in 1..labels.len {
-            if labels[i] == "" { continue }
-            fileId = meta[i*10]
-            module = modules[meta[i*10+4]]
-            if scanned[fileId] == 0 && hasKey(index, ":" + module) {
-                publicNames(inputs[fileId], module, mut shown)
-                scanned[fileId] = 1
-            }
-        }
-    }
+    lines = array(labels.len)
     line = 1
     column = 1
     offset = 0
@@ -798,21 +1012,15 @@ fn report(files: stringVector, inputs: stringVector, modules: stringVector,
         }
         offset = meta[id+8]
         ranges[owner*2+1] = i+1
+        if summary {
+            lines[i] = line
+            continue
+        }
         if single && i != found { continue }
         if human {
-            if brief && owner != 0 && (!hasKey(index, ":" + module) ||
-                (hasKey(shown, module) && !hasKey(shown, labels[i]) && !used(i, links, values))) {
-                push(mut items, "")
-                continue
-            }
             title = plain(header(id, s, labels, meta, edits, true), 4000)
-            if brief {
-                title = title + "  // line " + text(line)
-                if owner == 0 { title = title + details(i, links, values, true) }
-            } else {
-                title = plain(path(module, files[file], http), 4096) + ":" + text(line) + ":" + text(column) +
-                    "  " + title + details(i, links, values, false)
-            }
+            title = plain(path(module, files[file], http), 4096) + ":" + text(line) + ":" + text(column) +
+                "  " + title + details(i, links, values)
             if single {
                 print(title)
                 if impact(i, labels, mut links, mut values) != 0 {
@@ -836,7 +1044,10 @@ fn report(files: stringVector, inputs: stringVector, modules: stringVector,
         }
         push(mut items, item)
     }
-    if human { show(files, modules, index, http, order, items, ranges, brief) }
+    if summary {
+        brief(files, inputs, modules, index, meta, edits, labels, links, values,
+              http, seen, home, selected, lines, ranges)
+    } else if human { show(files, modules, index, http, order, items, ranges) }
     else { page(files, modules, index, http, order, items, ranges, out) }
     return true
 }

@@ -103,7 +103,7 @@ vela 0.9.0-dev · standalone compiler
   vela build FILE [-o EXE]            Build an executable
   vela check FILE [--json]            Check a program or library
   vela asm FILE [-o FILE.s]           Emit the ARM64 assembly listing
-  vela brief FILE                     Summarize declarations and direct imports
+  vela brief FILE [--module NAME | --symbol NAME] [--entry FILE]
   vela map FILE [--module NAME [--offset N] | --symbol NAME] [[--limit BYTES] --json]
   vela primer                         Print the language guide
   vela bootstrap | rebuild            Reproduce the standalone tools
@@ -135,7 +135,11 @@ HELP
         shift
         exec python3 "$root/packages/vela-web/cli.py" "$@" ;;
     agent) shift; exec python3 "$root/tools/agent.py" "$@" ;;
-    brief) [ "$#" = 2 ] || return 0 ;;
+    brief)
+        # Structured briefs still belong to the reference driver.
+        for option in "$@"; do
+            if [ "$option" = --json ]; then return 0; fi
+        done ;;
     map) ;;
     check|asm)
         if [ "$#" != 2 ]; then

@@ -40,7 +40,16 @@ Subsequent builds start with the installed `vela-core` and `vela-core-link`. Eac
 
 On x86-64, building the ARM64 tools or reproducing the x86-64 seed through the independent `--x86-64 from-arm` path requires `qemu-aarch64`. The low-level `build.sh seed` command deliberately uses the independent ARM64 reference compiler for differential testing.
 
-On the self-hosted path, `check` applies the same type, ownership and lowering rules as the build. Use `asm` to print the checked application assembly, or add `-o FILE.s` to save it. Both commands accept libraries without an entry point and stop before linking. The separate runtime is supplied during a build. The standalone tools include a [first-error JSON check and a declaration and reference map](linux.md#self-hosted-tools), plain `brief`, `map --symbol NAME` and paginated `map --module NAME`. Use the reference compiler for error recovery, exact fixes, optimization reports and detailed brief filters.
+On the self-hosted path, `check` applies the same type, ownership and lowering rules as the build. Use `asm` to print the checked application assembly, or add `-o FILE.s` to save it. Both commands accept libraries without an entry point and stop before linking. The separate runtime is supplied during a build. The standalone tools include a [first-error JSON check and a declaration and reference map](linux.md#self-hosted-tools), filtered text briefs, `map --symbol NAME` and paginated `map --module NAME`. Use the reference compiler for error recovery, exact fixes and optimization reports.
+
+A brief can show one imported module, a symbol and its callers, or a file in the context of a particular entry point.
+
+```sh
+./vela brief examples/islands/main.vel --module places
+./vela brief examples/islands/places.vel --symbol describe --entry examples/islands/main.vel
+```
+
+The Vela optimizer keeps a freshly constructed record in its own storage while every use selects one of its fields. A whole-record copy or rebind keeps the ordinary copy-on-write path. For eligible counted loops over a fixed array the optimizer checks the complete row range before the first access. If that guard fails the original checked loop still runs, including any effects before an invalid access.
 
 The standalone optimizer processes the private instruction listing after checking. It promotes whole frame slots into registers, shortens stack frames and forwards values across short straight-line instruction sequences. A loop over wrapping integer recurrences can reuse the [affine planner](../packages/vela/bootstrap/affine.vel) to combine 64 iterations at a time. The guard checks the remaining trip count. The original loop handles the tail. Calls, observable effects and unsupported expressions prevent batching. Differential tests compare output and traps against the unoptimized listing.
 
