@@ -1,9 +1,35 @@
-// Public: index emit clearBlocks
+// Public: index emit clearBlocks vectorPair
 // Only the managed allocator with the matching header and bin contract
 // opts into this path. Bootstrap bump allocators keep their own ABI.
 import x86
 import x86row
 import x86control
+
+// Check the pair probe's request bound, spill layout and transfer to
+// the common allocator. Require the tagged two-block layout as well.
+fn pairBody(src: u8[], symbols: dict, scans: u64[]) -> bool {
+    pair = symbols[".Kvector_pair"] / 4
+    header = symbols[".Apair_header"] / 4
+    if pair < 80 || pair+7 >= scans.len || header < 80 || header+10 >= scans.len ||
+       symbols[".Avector_tail_v1"] != pair*4 || scans[pair] != 0 { return false }
+    miss = x86row.word(src, pair+1)
+    align = x86row.word(src, pair+6)
+    install = x86row.word(src, header+9)
+    return x86row.word(src, pair) == 0xf13ec13f && // cmp x9,4016
+           (miss & 0xff00001f) == 0x54000002 &&
+           4*(pair+1+x86control.signedBits(miss >> 5, 19)) == symbols[".Apair_miss"] &&
+           x86row.word(src, pair+2) == 0xa9be0be1 && x86row.word(src, pair+3) == 0xa9012be9 &&
+           x86row.word(src, pair+4) == 0x91014121 && x86row.word(src, pair+5) == 0xb2410000 &&
+           (align & 0xfc000000) == 0x14000000 &&
+           4*(pair+6+x86control.signedBits(align, 26)) == symbols[".Aalign"] &&
+           x86row.word(src, header) == 0xd2800629 && x86row.word(src, header+1) == 0xf9000149 &&
+           x86row.word(src, header+2) == 0xd2800069 && x86row.word(src, header+3) == 0xf9000549 &&
+           x86row.word(src, header+4) == 0xf900095f && x86row.word(src, header+5) == 0xf900155f &&
+           x86row.word(src, header+6) == 0xd100c021 && x86row.word(src, header+7) == 0x9100c14a &&
+           x86row.word(src, header+8) == 0x9240f800 &&
+           (install & 0xfc000000) == 0x14000000 &&
+           4*(header+9+x86control.signedBits(install, 26)) == symbols[".Ainstall"]
+}
 
 fn index(src: u8[], symbols: dict, mut scans: u64[]) {
     if !hasKey(symbols, ".Lmanaged_pair_scans") || !hasKey(symbols, ".Aword_tail_v1") ||
@@ -34,6 +60,9 @@ fn index(src: u8[], symbols: dict, mut scans: u64[]) {
     if x86row.word(src, block+8) == 0x9102018c && x86row.word(src, block+9) == 0xd1020129 &&
        x86row.word(src, block+10) == 0xf102013f && x86row.word(src, block+11) == 0x54fffea2 {
         scans[block] = (11 << 32) | 1
+        if pairBody(src, symbols, scans) {
+            scans[symbols[".Kvector_pair"] / 4] = (11 << 32) | 2
+        }
     }
 }
 
@@ -89,6 +118,67 @@ fn emit(symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0xb882000000)
     p = x86.store(mut out, p, 0, 64)
     p = x86.op(mut out, p, 0x41ffa7f0000000) // return via x30
+    x86control.rel(mut out, large, p)
+    x86control.rel(mut out, holes, p)
+    x86control.rel(mut out, full, p)
+    return p
+}
+
+// Reserve both blocks directly from the contiguous tail. Every miss
+// falls through to .Kvector_pair with all guest state intact. The
+// constructor writes capacity and data before any possible collection.
+fn vectorPair(symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
+    p = x86.load(mut out, at, 2, 9)              // rdx = byte count
+    p = x86.op(mut out, p, 0x4881fab00f0000)
+    large = x86.op(mut out, p, 0x0f83)           // >= 4016
+    p = x86.op(mut out, large+4, 0x8d525083e2f0) // edx = (bytes + 80) & -16
+    p = x86.op(mut out, p, 0x488d0d)
+    p = x86control.rel(mut out, p, bss + (symbols[".Abins"] & 0xffffffff))
+    p = x86.op(mut out, p, 0x4189d341c1eb04)     // r11d = extent / 16
+    p = x86.op(mut out, p, 0xb8140100004429d8)   // eax = 276 - r11d
+    p = x86.op(mut out, p, 0x488b04c1)           // exact bin
+    p = x86.op(mut out, p, 0x480b8198080000)     // or cached split
+    holes = x86.op(mut out, p, 0x0f85)
+    p = x86.op(mut out, holes+4, 0x4c8d15)
+    p = x86control.rel(mut out, p, bss + (symbols[".Kused"] & 0xffffffff))
+    p = x86.op(mut out, p, 0x4d8b1a498d0413)     // r11 = used, rax = new end
+    p = x86.op(mut out, p, 0x483b8100090000)     // cmp rax,[rcx+2304]
+    full = x86.op(mut out, p, 0x0f87)
+    p = x86.op(mut out, full+4, 0x4989024c8d15)  // commit used / lea r10,[arena]
+    p = x86control.rel(mut out, p, bss + (symbols[".Karena"] & 0xffffffff))
+    p = x86.op(mut out, p, 0x4d01da31c0)         // r10 = header, eax = 0
+    p = x86.op(mut out, p, 0x49c70231000000)     // extent 48 | allocated
+    p = x86.op(mut out, p, 0x49c7420803000000)   // length 3
+    p = x86.op(mut out, p, 0x4989421049894228)   // count and padding
+    p = x86.op(mut out, p, 0x83ea408d4211)       // edx = payload, eax = extent | 1
+    p = x86.op(mut out, p, 0x49894230)           // store size
+    p = x86.op(mut out, p, 0x480fbaf33f)         // btr rbx,63
+    p = x86.op(mut out, p, 0x49895a38)           // store logical capacity
+    p = x86.op(mut out, p, 0x498d5a40)           // rbx = buffer payload
+    // Large, untouched BSS needs no stores. Match the flags from
+    // comparing the payload address with .Adirty_end on this return.
+    small = x86.op(mut out, p, 0x81fa8000000072)
+    dirty = x86.op(mut out, small+1, 0x483b990809000072)
+    p = x86.op(mut out, dirty+1, 0xf5)           // ARM no-borrow
+    p = x86.save(mut out, p)
+    fresh = x86.op(mut out, p, 0xeb)
+    out[dirty] = fresh-dirty
+    p = x86.op(mut out, fresh+1, 0x4989fb4889df) // save rdi / rdi = payload
+    p = x86.op(mut out, p, 0x89d1c1e90331c0)     // rcx = words, eax = 0
+    p = x86.op(mut out, p, 0xf348ab4c89df)       // rep stosq / restore rdi
+    cleared = x86.op(mut out, p, 0xeb)
+    out[small] = cleared-small
+    p = x86.op(mut out, cleared+1, 0x660fefc0)    // pxor xmm0,xmm0
+    loop = p
+    p = x86.op(mut out, p, 0x83ea10f30f7f0413)   // sub edx,16 / movdqu [rbx+rdx],xmm0
+    p = x86.op(mut out, p, 0x75)
+    p = x86.put(mut out, p, 1, loop-p-1)
+    // The final compare in both clearing loops sees fewer than 128 bytes.
+    out[cleared] = p-cleared-1
+    p = x86.op(mut out, p, 0xb882000000)
+    p = x86.store(mut out, p, 0, 64)
+    out[fresh] = p-fresh-1
+    p = x86.op(mut out, p, 0x41ffa7f0000000)     // return via x30
     x86control.rel(mut out, large, p)
     x86control.rel(mut out, holes, p)
     x86control.rel(mut out, full, p)

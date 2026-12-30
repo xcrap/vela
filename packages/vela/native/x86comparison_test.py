@@ -298,6 +298,62 @@ class Comparisons(unittest.TestCase):
                     pair = bytes.fromhex("49 89 5e f0 " + copy)
                     self.assertEqual(image.count(pair), plain.count(pair) + 1)
 
+    def test_checked_index_preserves_wrapping_flags_and_suffixes(self):
+        for jump, index in (("", 2), ("b .offset", 4), ("b .copy", 1),
+                            ("b .base", 3), ("mov x0, x19\n    b .length", 3)):
+            body = f"""
+    sub sp, sp, #64
+    mov x19, sp
+    add x19, x19, #8
+    mov x3, #5
+    stur x3, [x19, #-8]
+    mov x21, #-1
+    mov x0, #1
+    mov x1, #3
+    cmp x0, x1
+    {jump}
+    mov x0, x21
+.offset:
+    add x0, x0, #3
+.copy:
+    mov x1, x0
+.base:
+    mov x0, x19
+.length:
+    ldur x2, [x0, #-8]
+    b.hs vc_trap
+    cmp x1, x2
+    b.hs .outside
+    b.pl vc_trap
+    cmp x0, x19
+    b.ne vc_trap
+    cmp x1, #{index}
+    b.ne vc_trap
+    cmp x2, #5
+    b.ne vc_trap
+    add sp, sp, #64
+    ret
+.outside:
+    b.ne vc_trap
+    cmp x0, x19
+    b.ne vc_trap
+    cmp x2, #5
+    b.ne vc_trap
+    mov x0, #42
+    b .Kexit
+"""
+            code = self.execute(body)
+            self.assertTrue(bytes.fromhex("49 8d 75 03 4c 89 cb 48 8b 7b f8") in code)
+            if not jump:
+                self.execute(body.replace("mov x21, #-1", "mov x21, #2"), status=42)
+                for reg in (23, 28):
+                    self.execute(body.replace("x21", f"x{reg}"))
+                self.execute(body.replace("mov x21, #-1", "mov x21, #5")
+                             .replace("add x0, x0, #3", "sub x0, x0, #3"))
+                short = body[:body.index("    mov x0, x21")] + "    mov x1, x21\n" + body[body.index(".base:"):]
+                plain = self.execute(short.replace("mov x21, #-1", "mov x21, #2"))
+                self.assertTrue(bytes.fromhex("4c 89 ee 4c 89 cb 48 8b 7b f8") in plain)
+
     def test_indexed_reads_and_independent_load_entries(self):
         for byte in (False, True):
             add = "add x0, x0, x1" + ("" if byte else ", lsl #3")

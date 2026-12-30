@@ -70,6 +70,8 @@ vc_bytes:
 // only until the two independent block headers have been installed.
 // The probe never collects. A miss returns zero so the caller can use
 // separate holes, collect or request a large byte mapping as usual.
+// The v1 pair layout and entry ABI are shared with native/x86arena.vel.
+.Avector_tail_v1:
 .Kvector_pair:
     cmp x9, #4016
     b.hs .Apair_miss

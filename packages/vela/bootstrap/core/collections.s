@@ -405,6 +405,8 @@ vc_dict_capacity:
 //
 // The low bit of x3 distinguishes reads from writes. Interning inserts
 // zero for a missing key and always returns its insertion index.
+// Native probes in x86bytes.vel share this layout and hash function.
+.Kword_pairs_v1:
 .Kword_has:
     mov x3, #3
     b .Kword_probe

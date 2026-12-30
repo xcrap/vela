@@ -8,7 +8,7 @@ import x86
 import x86control
 
 fn index(symbols: dict, mut scans: u64[]) {
-    for k in 0..12 {
+    for k in 0..16 {
         if k == 4 && !hasKey(symbols, ".Lmanaged_pair_scans") { break }
         label = "user_9600_scan_find"
         if k == 1 { label = "user_9600_scan_equal" }
@@ -23,6 +23,11 @@ fn index(symbols: dict, mut scans: u64[]) {
         if k == 9 { label = "vc_get" }
         if k == 10 { label = "vc_set_local" }
         if k == 11 { label = "vc_set" }
+        if k == 12 && !hasKey(symbols, ".Kword_pairs_v1") { break }
+        if k == 12 { label = ".Kword_get" }
+        if k == 13 { label = ".Kword_set" }
+        if k == 14 { label = ".Kword_has" }
+        if k == 15 { label = ".Kword_intern" }
         at = symbols[label]
         if at >= 320 && at / 4 < scans.len - 1 && (at & 3) == 0 {
             scans[at / 4] = 100 + k
@@ -46,7 +51,52 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     if kind == 106 || kind == 107 { return comparePrefix(kind == 107, mut out, at) }
     if kind == 108 { return shortSearch(mut out, at) }
     if kind >= 109 && kind <= 111 { return shortKeys(kind != 109, mut out, at) }
+    if kind >= 112 && kind <= 115 { return wordProbe(kind, mut out, at) }
     return sumBlocks(kind == 103, mut out, at)
+}
+
+// The runtime has already selected a word map. Keep RBX (header), RSI
+// (key) and RDI (value) intact until a hit or insertion is certain.
+// Empty and full tables can fall through for allocation or growth.
+// Capacities are at most 2^22, so both bucket and pair offsets fit u32.
+fn wordProbe(kind: u64, mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x4c8b53184c8b5b10) // r10 = buckets, r11 = pairs
+    noTable = x86.op(mut out, p, 0x4d85d20f84)
+    p = x86.op(mut out, noTable+4, 0x4889f048c1e820) // rax = key >> 32
+    p = x86.op(mut out, p, 0x31f089c2c1ea10)    // eax ^= esi, edx = eax >> 16
+    slot = x86.op(mut out, p, 0x31d0)
+    p = x86.op(mut out, slot, 0x234320418b0c82)  // mask, ecx = buckets[eax]
+    empty = x86.op(mut out, p, 0x85c974)
+    p = x86.op(mut out, empty+1, 0xffc9c1e104)  // (index - 1) * 16
+    matchKey = x86.op(mut out, p, 0x4939340b74) // [r11+rcx] == key
+    p = x86.op(mut out, matchKey+1, 0xffc0eb)
+    p = x86.put(mut out, p, 1, slot-p-1)
+    out[matchKey] = p-matchKey-1
+    if kind == 112 { p = x86.op(mut out, p, 0x498b5c0b08) } // get
+    if kind == 113 { p = x86.op(mut out, p, 0x49897c0b08) } // replace
+    if kind == 114 { p = x86.op(mut out, p, 0xbb01000000) } // has
+    if kind == 115 { p = x86.op(mut out, p, 0x89cbc1eb04) } // intern index
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    out[empty] = p-empty-1
+    if kind == 112 || kind == 114 {
+        p = x86.op(mut out, p, 0x31db)          // missing value or key
+        p = x86.op(mut out, p, 0x41ffa7f0000000)
+    } else {
+        full = x86.op(mut out, p, 0x8b133b530873) // edx = count, jae grow
+        p = x86.op(mut out, full+1, 0x89d1c1e104)
+        p = x86.op(mut out, p, 0x4989340b)      // pairs[count].key = rsi
+        if kind == 113 { p = x86.op(mut out, p, 0x49897c0b08) }
+        else {
+            p = x86.op(mut out, p, 0x49c7440b08)
+            p = x86.put(mut out, p, 4, 0)       // intern inserts zero
+        }
+        p = x86.op(mut out, p, 0x8d4a0148890b)  // ++count
+        p = x86.op(mut out, p, 0x41890c8289d3)  // buckets[eax] = count, return index
+        p = x86.op(mut out, p, 0x41ffa7f0000000)
+        out[full] = p-full-1
+    }
+    x86control.rel(mut out, noTable, p)
+    return p
 }
 
 // Boolean membership needs no match offset. A one- or two-byte needle

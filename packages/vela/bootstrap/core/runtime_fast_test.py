@@ -4,10 +4,85 @@ import unittest
 from unittest.mock import patch
 
 import arena_test
+from toolchain import X86
 
 
 class RuntimeFast(unittest.TestCase):
     probe = arena_test.Arena.probe
+
+    @unittest.skipUnless(X86, "requires the x86-64 linker")
+    def test_native_word_map_probes(self):
+        # Every key hashes to the last bucket. Exercise wraparound,
+        # growth, replacement, zero values and a missing key. Only
+        # growth may use the ordinary loop with the v1 layout present.
+        runtime = arena_test.kernel(8192)
+        guarded = runtime.replace(".Kword_slot:\n", ".Kword_slot:\n    cbnz x25, vc_trap\n")
+        for code in (guarded, runtime.replace(".Kword_pairs_v1:", "")):
+            with patch.object(arena_test, "kernel", return_value=code):
+                self.probe("""
+.Lmanaged_pair_scans:
+    mov x0, #0
+    bl vc_word_map
+    mov x19, x0
+    mov x20, #0
+.collide:
+    orr x21, x20, x20, lsl #32
+    eor x21, x21, #255
+    ldr x9, [x19, #8]
+    sub x25, x9, x20
+    mov x0, x19
+    mov x1, x21
+    bl vc_intern
+    cmp x0, x20
+    b.ne vc_trap
+    mov x25, #1
+    mov x0, x19
+    mov x1, x21
+    bl vc_get
+    cbnz x0, vc_trap
+    mov x0, x19
+    mov x1, x21
+    add x2, x20, #1
+    bl vc_set
+    add x20, x20, #1
+    cmp x20, #65
+    b.lo .collide
+    mov x0, x19
+    mov x1, #-1
+    bl vc_has
+    cbnz x0, vc_trap
+    mov x0, x19
+    mov x1, #-1
+    mov x2, #-1
+    bl vc_set
+    mov x0, x19
+    mov x1, #-1
+    bl vc_get
+    cmn x0, #1
+    b.ne vc_trap
+.check_word_map:
+    sub x20, x20, #1
+    mov x0, x19
+    mov x1, x20
+    bl vc_key_at
+    mov x21, x0
+    mov x0, x19
+    mov x1, x21
+    bl vc_has
+    cbz x0, vc_trap
+    mov x0, x19
+    mov x1, x21
+    bl vc_intern
+    cmp x0, x20
+    b.ne vc_trap
+    mov x0, x19
+    mov x1, x21
+    bl vc_get
+    sub x0, x0, #1
+    cmp x0, x20
+    b.ne vc_trap
+    cbnz x20, .check_word_map
+""", capacity=8192)
 
     def test_dictionary_batches_survive_collection(self):
         # A reserved 256-key dictionary fits here only if entries share
