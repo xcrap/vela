@@ -1,5 +1,8 @@
 """Structured worker completion, cancellation and parent cleanup."""
+import os
+import platform
 import subprocess
+import time
 import tempfile
 import unittest
 from pathlib import Path
@@ -37,8 +40,16 @@ fn work(s: string) -> Result<u64> {
 fn checkReaped() {
     marker = readFile(arg(2))
     if !marker.ok { fail("missing worker") }
-    status = files("/proc/" + marker.value)
-    if status.ok { fail("loser still alive or unreaped") }
+    // Pause in the first parent callback so the harness can check
+    // the worker PID before the group returns on Linux and macOS.
+    signal = writeFile(arg(2) + ".ready", "ready")
+    if !signal.ok { fail("cannot signal callback") }
+    deadline = net.now() + 5000
+    while net.now() < deadline {
+        ack = readFile(arg(2) + ".ack")
+        if ack.ok { return }
+    }
+    fail("callback acknowledgement timed out")
 }
 
 fn done(key: u64, reply: Result<u64>) {
@@ -213,17 +224,38 @@ class TaskGroups(unittest.TestCase):
         source = folder / "test.vel"
         source.write_text(SOURCE)
         cls.executable = folder / "test"
-        subprocess.run([ROOT / "vela", "build", source, "--no-foreign", "-o", cls.executable],
+        flags = ["--no-foreign"] if platform.system() == "Linux" else []
+        subprocess.run([ROOT / "vela", "build", source, *flags, "-o", cls.executable],
                        check=True, timeout=120)
 
     def invoke(self, case, stderr=""):
         runner = ["qemu-aarch64", "-L", "/"] if EMULATE else []
         marker = self.executable.with_name(case + ".pid")
-        result = subprocess.run([*runner, self.executable, case, marker],
-                                text=True, capture_output=True, timeout=10)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stderr, stderr)
-        return result.stdout.splitlines()
+        with subprocess.Popen([*runner, self.executable, case, marker], text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+            try:
+                if case in ("race", "winner"):
+                    ready = Path(str(marker) + ".ready")
+                    deadline = time.monotonic() + 8
+                    while not ready.exists() and proc.poll() is None and time.monotonic() < deadline:
+                        time.sleep(0.005)
+                    if ready.exists():
+                        pid = int(marker.read_text())
+                        self.assertGreater(pid, 0)
+                        # Signal zero only checks existence, including unreaped children.
+                        with self.assertRaises(ProcessLookupError):
+                            os.kill(pid, 0)
+                        Path(str(marker) + ".ack").touch()
+                out, err = proc.communicate(timeout=10)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+            self.assertEqual(proc.returncode, 0, err)
+            self.assertEqual(err, stderr)
+            if case in ("race", "winner"):
+                self.assertTrue(ready.exists(), "parent callback did not run")
+            return out.splitlines()
 
     def test_all(self):
         lines = self.invoke("all")
