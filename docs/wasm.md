@@ -7,7 +7,7 @@ The experimental `wasm32-unknown-unknown` target builds a standalone library fro
 ./vela build examples/wasm/math.vel --target wasm32-unknown-unknown -o .build/math.wasm
 ```
 
-The compiler writes the binary directly. You need a supported Vela build host. Consumers need only a WebAssembly engine with BigInt integration and saturating float-to-integer conversions.
+The reference compiler writes the binary directly. A fresh build requires Rust on a supported Vela host. Consumers need only a WebAssembly engine with BigInt integration and saturating float-to-integer conversions.
 
 ## Call from JavaScript
 

@@ -31,10 +31,10 @@ The [example manifest](../examples/native/vela.link) contains `input decode.c`. 
 
 Review the manifest and its inputs before use. Native code runs with the program’s permissions. The compiler checks the Vela declarations and loans. The adapter author is responsible for matching the C signatures, respecting bounds and handling lifetimes correctly. Neither `check` nor `map` loads native libraries.
 
-The driver supplies the matching [vela.h](../packages/vela/src/vela.h). Use `--native` for `run` and `build`. See [Linux ARM64](linux.md) for cross-compilation and target dependencies. On Apple Silicon macOS, manual linking is also available.
+The driver supplies the matching [vela.h](../packages/vela/src/vela.h). The standalone compiler checks native declarations and calls without linking. Use `--native` for `run` and `build` to invoke the reference toolchain. See [Linux ARM64](linux.md) for cross-compilation and target dependencies. On Apple Silicon macOS, manual linking is also available.
 
 ```sh
-./vela asm examples/native/main.vel -o .build/adapter.s
+VELA_DRIVER=reference ./vela asm examples/native/main.vel -o .build/adapter.s
 clang -Ipackages/vela/src .build/adapter.s examples/native/decode.c -o .build/adapter
 .build/adapter
 ```

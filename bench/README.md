@@ -4,6 +4,8 @@ The [Vela 0.6 development results](results/v0.6-parser/README.md) compare optimi
 
 The [agent benchmark](agents/README.md) measures something else: how many model turns and tokens a coding agent needs in each language until a program is correct.
 
+The comparison harnesses link the optimizing reference compiler’s output into a native driver. Select `VELA_DRIVER=reference` for comparisons with earlier releases. These figures describe the reference toolchain. Measure standalone executables separately.
+
 ## Native Linux x86-64
 
 The [0.8.0-rc.6 results](results/v0.8-linux-rc6/README.md) cover two native runs of all 13 kernels, six apps, three upstream CPU rows and 41 pinned workloads with the 45-module compiler. Each report includes raw samples and replay commands. Earlier reports cover [RC5](results/v0.8-linux-rc5/README.md), [RC4](results/v0.8-linux-rc4/README.md), [RC3](results/v0.8-linux-rc3/README.md), [RC2](results/v0.8-linux-rc2/README.md), [RC1](results/v0.8-linux-rc1/README.md), [39 modules](results/v0.8-linux-optimizer/README.md) and [38 modules](results/v0.8-linux-x86_64/README.md).
@@ -11,6 +13,7 @@ The [0.8.0-rc.6 results](results/v0.8-linux-rc6/README.md) cover two native runs
 Use a GNU/Linux x86-64 host with the native Vela build dependencies, a C++20 compiler, pkg-config, OpenSSL and Zstandard development files, SQLite development files, Rust with Cargo, [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24), Clang 16 or newer and LLD. Put the compilers and linker on `PATH`. Initialize the pinned submodules. Populate the locked Cargo cache once from the checkout root.
 
 ```sh
+export VELA_DRIVER=reference
 for project in bench/upstream/full/rust apps/vela-manifest apps/vela-tokens apps/vela-expenses; do
     cargo fetch --locked --manifest-path "$project/Cargo.toml"
 done
@@ -25,6 +28,7 @@ The 13 kernels use the independent C oracle. The six command-line apps run the s
 Run each measurement serially with an idle host. Use a fresh path for each report. A strict CPU miss still writes its report and exits 2. A correctness or build failure stops the comparison.
 
 ```sh
+export VELA_DRIVER=reference
 mkdir -p .build
 ./vela verify --json .build/linux-13.json
 python3 -B apps/bench.py --three-way --strict --json .build/linux-apps.json
@@ -87,8 +91,8 @@ python3 -B bench/check_stage.py --compiler-update bench/results/v0.6-native
 For a new paired comparison, build both drivers first. The example compares stage 2 against a previous stage 1. Use `--stage 1` for two stage 1 drivers. Set `PREVIOUS` to a separate trusted checkout. Both prebuilt drivers must generate identical bytes from the current input. The focused run builds both Vela workers and rotates all 24 orders against Rust and Blood. It verifies the pinned upstream inputs in both checkouts. Run each command separately on an idle Apple Silicon machine.
 
 ```sh
-./vela bootstrap
-(cd "$PREVIOUS" && ./vela bootstrap)
+VELA_DRIVER=reference ./vela bootstrap
+(cd "$PREVIOUS" && VELA_DRIVER=reference ./vela bootstrap)
 python3 -B bench/compiler_stages.py --stage 2 --previous-stage "$PREVIOUS/.build/vela-bootstrap" --json .build/previous.json
 VELA_STAGE=1 python3 -B bench/upstream/full/focus.py --previous "$PREVIOUS" arena_alloc_20k zstd_decompress blake3_16mb --json .build/focus.json
 ```

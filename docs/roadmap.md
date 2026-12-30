@@ -1,4 +1,4 @@
-# Vela 0.8 roadmap
+# Vela 0.9 roadmap
 
 Vela targets Apple Silicon and, experimentally, GNU/Linux ARM64 and x86-64. Start with the [language guide](../README.md) and [Linux setup](linux.md). The following examples exercise the compiler and runtime directly.
 
@@ -11,6 +11,12 @@ Vela targets Apple Silicon and, experimentally, GNU/Linux ARM64 and x86-64. Star
 ```
 
 The last example needs SQLite. It runs a query in a child process, resumes a waiting TCP connection and checks the HTTP response.
+
+## Removing the Rust dependency
+
+The default compiler on `main` now rebuilds from Vela on Linux ARM64, Linux x86-64 and Apple Silicon. The [bootstrap guide](bootstrap.md) describes the seeds for each host. Linux uses Vela's ELF linker. Apple Silicon needs Python and Apple Clang for the Mach-O build. To test a project without any reference compiler fallback, run `VELA_DRIVER=self-hosted ./vela run FILE.vel`.
+
+The Vela loader can now inspect SQLite calls and native declarations, validate their arguments and show project symbols. The compiler tracks loans on loop sources and rejects conflicting changes. The remaining work includes native and SQLite linking, optimizer parity, WebAssembly emission and complete diagnostics with recovery and suggested edits. Keep the current Rust driver available for those features and for differential tests while they move to Vela.
 
 ## HTTP and Web support
 
@@ -27,14 +33,14 @@ The [HTTP package](https://github.com/xcrap/vela-http/blob/main/README.md) suppo
 
 ## Changes under test
 
-- **Compiler.** Standalone programs keep only the functions reachable from their entry point, including callback targets. The ARM64 backend can extract packed fields directly, combine scaled address calculations and pair adjacent checked stores. On Linux the [self-hosted toolchain](bootstrap.md#rebuild-the-small-compiler) compiles hosted ARM64 and x86-64 applications, including HTTP servers and reusable job pools, and reproduces the compiler, package loader and linker without C or Rust. The [general bootstrap](bootstrap.md) rebuilds 45 Vela modules twice. They cover command options, target and runtime selection, function reachability, network handler signatures, parsing, local and nested field assignments, allocation checks, native argument access, call arguments and byte-view loans, nested record layouts, typed returns, result propagation, mutable collection calls, counted loops, enum dispatch, periodic sums, repeated stores, buffer reductions, memory loop optimization, register allocation and ARM64 emission for scalar and paired operations. The seed and both stages must agree on assembly. After bootstrap, `./vela rebuild` reuses the checked Rust host to rebuild the modules without invoking Rust.
+- **Compiler.** Standalone programs keep only the functions reachable from their entry point, including callback targets. The ARM64 backend can extract packed fields directly, combine scaled address calculations and pair adjacent checked stores. On Linux the [self-hosted toolchain](bootstrap.md#rebuild-the-small-compiler) compiles hosted ARM64 and x86-64 applications, including HTTP servers and reusable job pools, and reproduces the compiler, package loader and linker without C or Rust. The [general bootstrap](bootstrap.md) rebuilds 45 Vela modules twice. They cover command options, target and runtime selection, function reachability, network handler signatures, parsing, local and nested field assignments, allocation checks, native argument access, call arguments and byte-view loans, nested record layouts, typed returns, result propagation, mutable collection calls, counted loops, enum dispatch, periodic sums, repeated stores, buffer reductions, memory loop optimization, register allocation and ARM64 emission for scalar and paired operations. The seed and both stages must agree on assembly. After a reference bootstrap, `VELA_DRIVER=reference ./vela rebuild` reuses the checked Rust host to rebuild the modules without invoking Rust.
 - **I/O.** Pooled jobs keep worker processes available for later calls to the same provider. A failed or interrupted job is never automatically retried. The [worker comparison](../bench/jobs/README.md) measures the cost of both modes. The [four-stream client](https://github.com/xcrap/vela-fanout/blob/main/README.md) uses batched TCP reads. On macOS, the reactor can wait for a batch on any active stream while periodically polling all readers for smaller chunks. The [single-stream client](https://github.com/xcrap/vela-netbench/blob/main/README.md) requests larger readiness batches on macOS and keeps the same 64 KiB reads.
 - **Indexed loops and floating point.** Repeated fixed traversals can reuse floating-point fields in registers until the last iteration. The compiler retains a checked path for short inputs and division errors. On Linux x86-64, repeated independent row updates can use AVX2 or AVX-512 across rows, including conditional assignments. Checked indexed loops can compute two affine state updates from one snapshot. The ARM64 backend can fuse an exact power-of-two scale with an addition when the exponent check passes. The [benchmark notes](../bench/README.md#work-the-compiler-can-remove) describe the fallbacks.
 - **HTTP clients.** Buffered text responses can transfer a validated allocation into an owned string. Body limits still apply to expanded data, including compressed responses.
 - **Web workers.** The [portable server](https://github.com/xcrap/vela-web/blob/main/native/README.md) reserves 72 KiB for SQLite pages and [66 KiB for pooled allocations](https://github.com/xcrap/vela-sqlite/blob/main/README.md#native-web-workers) per worker. Each request still opens a fresh database connection.
 - **Data processing.** [Numeric row projection](../packages/vela-json/README.md#read-unsigned-counters) validates unsigned counters while preserving source offsets for decimal prices. The JSON reader matches separators and keys together across rows. The SQLite encoder checks short fields in overlapping eight-byte groups before escaping. The [Blood ports](../bench/upstream/full/README.md) include a more compact hash table and direct evaluation of literal children in expression trees.
 
-- **0.8 development.** [Loop exits](loop-control.md), [nested scalar records](nested-records.md), [float buffers](float-buffers.md), [borrowed byte views](byte-views.md) and [typed background jobs](typed-jobs.md) are ready to try. The compiler can inline small nontrapping floating-point functions. [WebAssembly libraries](wasm.md) support scalar exports with no host imports.
+- **Stable in 0.8.** [Loop exits](loop-control.md), [nested scalar records](nested-records.md), [float buffers](float-buffers.md), [borrowed byte views](byte-views.md) and [typed background jobs](typed-jobs.md) are ready to try. The compiler can inline small nontrapping floating-point functions. [WebAssembly libraries](wasm.md) support scalar exports with no host imports.
 
 ## Remaining work
 

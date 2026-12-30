@@ -1,13 +1,15 @@
 # Compiler and runtime
 
-Run all commands from the workspace root. The [launcher](../../vela) selects the self-hosted tools for ordinary Linux ARM64 programs and HTTP imports in the entry file, sibling modules or project-local packages on Linux x86-64. The latter runs ARM64 executables under `qemu-aarch64`. See [Linux driver selection](../../docs/linux.md#on-a-linux-host) for explicit targets and overrides.
+Run all commands from the workspace root. The [launcher](../../vela) builds the standalone [compiler](bootstrap/core/compiler.vel) and [package loader](bootstrap/core/bundle.vel) in Vela. Linux ARM64 and x86-64 use a native Vela assembler and linker. Apple Silicon uses the [Darwin bootstrap](../../tools/darwin/bootstrap.py), Apple Clang and Python. These paths do not invoke Rust. See [driver selection](../../docs/linux.md#on-a-linux-host) and [bootstrap](../../docs/bootstrap.md).
 
-The reference path builds [the Rust driver](src/main.rs) and the target scanner. Apple Silicon uses Apple Clang to assemble and link the program. The [Linux reference launcher](../../tools/linux/driver.sh) uses GCC on ARM64 and x86-64. This is the default path for native x86-64 programs.
+## Reference compiler
+
+The reference path builds [the Rust driver](src/main.rs) and the target scanner. Apple Silicon uses Apple Clang to assemble and link the program. The [Linux reference launcher](../../tools/linux/driver.sh) uses GCC on ARM64 and x86-64. Select it with `VELA_DRIVER=reference`.
 
 ```sh
 ./vela check examples/islands/main.vel --json
 ./vela run examples/islands/main.vel
-python3 packages/vela/tests/containers.py
+VELA_DRIVER=reference python3 packages/vela/tests/containers.py
 ```
 
 [Parsing](src/parse/) and [module resolution](src/project.rs) produce the checked [representation](src/ir.rs) through [type and ownership checking](src/lower/). After [optimization](src/opt/), the [ARM64 backend](src/arm/) emits assembly directly and the [Linux x86-64 backend](src/x86.rs) passes generated GNU C to GCC. [Native helpers](src/runtime/) share a private [string and result layout](src/vela.h).
@@ -20,9 +22,9 @@ For a standalone [WebAssembly library](../../docs/wasm.md), the [Wasm backend](s
 
 ## Bootstrap compiler
 
-On Linux, `./vela bootstrap-core` rebuilds the ARM64 Vela compiler, package loader and linker from a pinned seed. Run `./vela test --self-hosted` to test them with the reference driver disabled. For the ARM64 reference path, `./vela bootstrap-link` prepares the [Vela assembler and linker](native/main.vel). The [standalone front end](bootstrap/native/main.vel) and [self-compiling subset](bootstrap/core/compiler.vel) can run without the regular Rust host once prepared. See the [rebuild and test commands](../../docs/bootstrap.md#rebuild-the-small-compiler) for their current limits.
+On Linux, `./vela bootstrap-core` rebuilds the native Vela compiler, package loader and linker from a pinned seed. Run `./vela test --self-hosted` to test them with the reference driver disabled. For the ARM64 reference path, `./vela bootstrap-link` prepares the [Vela assembler and linker](native/main.vel). The [standalone front end](bootstrap/native/main.vel) and [self-compiling subset](bootstrap/core/compiler.vel) can run without the regular Rust host once prepared. See the [rebuild and test commands](../../docs/bootstrap.md#rebuild-the-small-compiler) for their current limits.
 
-Run `./vela bootstrap` to build and verify the [45 compiler modules written in Vela](bootstrap/). Use `VELA_STAGE=2 ./vela check examples/islands/main.vel --json` to select the compiler whose Vela modules were rebuilt by stage 1. Both stages link the same Rust host. After the initial bootstrap, `./vela rebuild` can reuse the checked host and stage 2 to build `.build/vela-rebuilt` without invoking `rustc`. The [bootstrap guide](../../docs/bootstrap.md) maps each module and explains how to compare syntax trees, diagnostics, integer results and assembly with the seed.
+Run `VELA_DRIVER=reference ./vela bootstrap` to build and verify the [45 compiler modules written in Vela](bootstrap/). Use `VELA_STAGE=2 ./vela check examples/islands/main.vel --json` to select the compiler whose Vela modules were rebuilt by stage 1. Both stages link the same Rust host. After the initial bootstrap, `VELA_DRIVER=reference ./vela rebuild` can reuse the checked host and stage 2 to build `.build/vela-rebuilt` without invoking `rustc`. The [bootstrap guide](../../docs/bootstrap.md) maps each module and explains how to compare syntax trees, diagnostics, integer results and assembly with the seed.
 
 ## Async handlers
 

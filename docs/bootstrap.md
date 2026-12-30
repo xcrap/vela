@@ -1,12 +1,24 @@
 # Building the Vela compiler with Vela
 
-Linux has a [self-hosted compiler](../packages/vela/bootstrap/core/compiler.vel) for hosted ARM64 and x86-64 applications. Its package loader, parser, type and ownership checks, code generator, assembler and ELF writer run in Vela. Both targets use the compiler's ARM64 assembly dialect, including the runtime for startup, allocation, values and Linux system calls. The [x86-64 linker](../packages/vela/native/x86link.vel) translates the instructions to native code and adapts [Linux calls and signal handling](../packages/vela/native/x86linux.vel) at link time.
+The default [Vela compiler](../packages/vela/bootstrap/core/compiler.vel) builds itself on Apple Silicon and Linux ARM64 and x86-64. Its [package loader](../packages/vela/bootstrap/core/bundle.vel), parser, type and ownership checks, [inspection tools](../packages/vela/bootstrap/core/symbols.vel) and code generator run in Vela. Run `./vela bootstrap-core` for an explicit rebuild. `./vela bootstrap` and `./vela rebuild` select the same path by default.
 
-On Linux ARM64 this is the default for plain `build`, `run`, `check` and `asm`. On Linux x86-64 the launcher selects the native self-hosted tools for HTTP projects, following imports through sibling modules and local packages. To select these tools for another project, add `--self-hosted` immediately after the source file. SQLite and explicit native links require the general compiler. See [Linux driver selection](linux.md#on-a-linux-host).
+On Linux, Vela's assembler and ELF writer build static executables. The [x86-64 linker](../packages/vela/native/x86link.vel) translates the compiler's ARM64 dialect to native instructions and adapts [Linux calls and signal handling](../packages/vela/native/x86linux.vel) at link time. Apple Silicon uses the system assembler, linker and SDK.
+
+Set `VELA_DRIVER=self-hosted` to forbid a reference build. Alternatively, place `--self-hosted` immediately after the source filename. The launcher never retries a failed standalone compilation with the reference compiler. SQLite and trusted native adapters can be checked in Vela. Linking them still requires the reference toolchain.
 
 The general compiler follows a separate bootstrap path for full-language diagnostics, the optimizer and other targets. Its seed uses Rust and an assembly scanner. It compiles 45 Vela modules that handle work from scanning source text to writing ARM64 instructions. We link these modules with a Rust host to make **stage 1**. Stage 1 recompiles the same Vela sources for **stage 2**. Both stages use the same host library. This tests whether the Vela modules reproduce themselves while work continues on replacing the host.
 
 ## Rebuild the small compiler
+
+On Apple Silicon, install Python 3.9 or later and the Xcode command line tools. The [Mac bootstrap](../tools/darwin/bootstrap.py) checks the [pinned assembly seed](../packages/vela/bootstrap/seed/darwin-arm64/README.md), assembles it with Apple Clang and uses the resulting compiler to build the Vela sources. Three consecutive generations must produce identical compiler and loader assembly. The comparison excludes SDK metadata in Mach-O binaries. A clean checkout needs no Rust sources or tools for this path.
+
+```sh
+./vela bootstrap-core
+./vela test --self-hosted
+./vela run examples/islands/main.vel
+```
+
+On Linux ARM64 or x86-64, use the following commands.
 
 ```sh
 ./vela bootstrap-core
@@ -17,7 +29,7 @@ The general compiler follows a separate bootstrap path for full-language diagnos
 python3 -B packages/vela/bootstrap/core/selfhost_test.py
 ```
 
-With no installed tools, the first build uses a pinned pair of static executables for the host. The build script copies them to a private directory and checks `SHA256SUMS` before making them executable. The hashes detect accidental changes. Trust comes from the checkout and its history. The seed can be older than the sources. Each seed guide records the revision and independent reproduction steps.
+With no installed tools, the first Linux build uses a pinned pair of static executables for the host. The build script copies them to a private directory and checks `SHA256SUMS` before making them executable. The hashes detect accidental changes. Trust comes from the checkout and its history. The seed can be older than the sources. Each seed guide records the revision and independent reproduction steps.
 
 | Seed | Installed tools | Force a fresh build from the seed |
 | --- | --- | --- |
@@ -28,9 +40,9 @@ Subsequent builds start with the installed `vela-core` and `vela-core-link`. Eac
 
 On x86-64, building the ARM64 tools or reproducing the x86-64 seed through the independent `--x86-64 from-arm` path requires `qemu-aarch64`. The low-level `build.sh seed` command deliberately uses the independent ARM64 reference compiler for differential testing.
 
-On the self-hosted path, `check` applies the same type, ownership and lowering rules as the build. Use `asm` to print the checked application assembly, or add `-o FILE.s` to save it. Both commands accept libraries without an entry point and stop before linking. The separate runtime is supplied during a build. JSON diagnostics and symbol maps default to the general compiler. Explicit self-hosted mode provides a [first-error check and a declaration and reference map](linux.md#self-hosted-tools). The full inspection interface, including `brief`, requires the general compiler.
+On the self-hosted path, `check` applies the same type, ownership and lowering rules as the build. Use `asm` to print the checked application assembly, or add `-o FILE.s` to save it. Both commands accept libraries without an entry point and stop before linking. The separate runtime is supplied during a build. The standalone tools include a [first-error JSON check and a declaration and reference map](linux.md#self-hosted-tools), plain `brief` and `map --symbol NAME`. Use the reference compiler for error recovery, exact fixes, optimization reports, detailed brief filters and paginated module maps.
 
-The compiler uses seven production parser modules, a Linux adapter signature table and a [decimal converter](../packages/vela/bootstrap/core/decimal.vel) that rounds binary64 literals to nearest with ties to even. The hosted loader resolves siblings and project-local package entries, retains user declarations and emits reachable standard-library functions, including callbacks. The compiler checks the flattened source, validates the names, arities, return types and mutability of kernel calls, and lowers typed results, error propagation, byte views, immutable Blobs, vectors, dictionaries, nested records, enum matches, scoped functions, floating-point arrays and process-owned sockets. The compiler emits ARM64 instructions for `sqrt` and `popcount`. It accepts hexadecimal byte escapes and checks the range of integer literals in signed contexts, including `Result<i64>` payloads. The runtime supports reactor tasks, timers, background jobs and reusable worker pools.
+The compiler uses seven production parser modules, the shared [native type policy](../packages/vela/bootstrap/layout.vel), a Linux adapter signature table and a [decimal converter](../packages/vela/bootstrap/core/decimal.vel) that rounds binary64 literals to nearest with ties to even. The hosted loader resolves siblings and project-local package entries, retains user declarations and emits reachable standard-library functions, including callbacks. The compiler checks the flattened source, validates the names, arities, return types and mutability of kernel calls, and lowers typed results, error propagation, byte views, immutable Blobs, vectors, dictionaries, nested records, enum matches, scoped functions, floating-point arrays and process-owned sockets. The compiler emits ARM64 instructions for `sqrt` and `popcount`. It accepts hexadecimal byte escapes and checks the range of integer literals in signed contexts, including `Result<i64>` payloads. The runtime supports reactor tasks, timers, background jobs and reusable worker pools.
 
 The direct compiler interface below accepts explicit inputs without package search. Lowering errors can refer to byte offsets in the combined input. The launcher's JSON check uses the package loader to translate those offsets back to the original source location when available. Choose the commands for your host.
 
@@ -76,32 +88,32 @@ The [standalone front end](../packages/vela/bootstrap/native/main.vel) embeds th
 
 ## Choose a compiler
 
-Install the [host dependencies](../README.md#run-a-project) and Python 3.9 or later on Apple Silicon or native [GNU/Linux ARM64 or x86-64](linux.md). Linux also needs GNU binutils. On x86-64 all stages use the same host C compiler to produce assembly. The ARM64 instruction writers are still built and tested against the seed.
+For the reference compiler, install Rust, the [host dependencies](../README.md#run-a-project) and Python 3.9 or later on Apple Silicon or native [GNU/Linux ARM64 or x86-64](linux.md). Linux also needs GNU binutils. On x86-64 all stages use the same host C compiler to produce assembly. The ARM64 instruction writers are still built and tested against the seed.
 
 ```sh
-./vela bootstrap
+VELA_DRIVER=reference ./vela bootstrap
 VELA_STAGE=2 ./vela run examples/islands/main.vel
 VELA_STAGE=1 ./vela check examples/closures.vel --json
 VELA_STAGE=2 ./vela map examples/islands/main.vel --json
 VELA_STAGE=2 ./vela build examples/islands/main.vel -o .build/islands
 ```
 
-The [launcher](../packages/vela/bootstrap/select.sh) builds and verifies both stages on first use and refreshes them when the seed or bootstrap inputs change. Progress goes to standard error. A failed rebuild stops the command before running the requested program. Select the first build with `VELA_STAGE=1`, the rebuilt modules with `VELA_STAGE=2` or the seed by omitting the variable or setting it to `0`.
+The [launcher](../packages/vela/bootstrap/select.sh) builds and verifies both stages on first use and refreshes them when the seed or bootstrap inputs change. Progress goes to standard error. A failed rebuild stops the command before running the requested program. Select the first build with `VELA_STAGE=1`, the rebuilt modules with `VELA_STAGE=2` or the seed with `VELA_DRIVER=reference VELA_STAGE=0`.
 
-Run `./vela bootstrap` to force a rebuild. The launcher installs `.build/vela-bootstrap` and `.build/vela-stage2` only after all comparisons pass. Calling an executable directly skips freshness checks. Initialize the submodules first with `git submodule update --init --recursive` so the reference programs are available.
+Run `VELA_DRIVER=reference ./vela bootstrap` to force a rebuild. The launcher installs `.build/vela-bootstrap` and `.build/vela-stage2` only after all comparisons pass. Calling an executable directly skips freshness checks. Initialize the submodules first with `git submodule update --init --recursive` so the reference programs are available.
 
 ## Rebuild with the cached host
 
 After a successful bootstrap you can edit the bodies of the Vela compiler modules and rebuild them without running `rustc`. On x86-64 the compiler still invokes GCC for each generated C translation unit.
 
 ```sh
-./vela rebuild
+VELA_DRIVER=reference ./vela rebuild
 .build/vela-rebuilt check examples/islands/main.vel --json
 ```
 
 The [rebuild script](../packages/vela/bootstrap/cycle.py) starts from the verified stage 2 and links the new objects with the cached Rust host. That compiler rebuilds the modules again. All three compilers must agree on the assembly for every module and the reference programs. Only then does the script replace `.build/vela-rebuilt`. It leaves the seed and both installed stages alone.
 
-A lock prevents a concurrent bootstrap from replacing the host during a rebuild. The script checks hashes of the starting compiler, host objects and host inputs before and after the cycle. Run `./vela bootstrap` again if the cache is missing or stale, or to check a change against the independent seed. The cycle still uses Python, the platform assembler and linker through `cc`, and GNU binutils on Linux. The general-purpose bootstrap still needs Rust. The Linux self-hosted subset has a separate seed.
+A lock prevents a concurrent bootstrap from replacing the host during a rebuild. The script checks hashes of the starting compiler, host objects and host inputs before and after the cycle. Run `VELA_DRIVER=reference ./vela bootstrap` again if the cache is missing or stale, or to check a change against the independent seed. The cycle still uses Python, the platform assembler and linker through `cc`, and GNU binutils on Linux. The general-purpose bootstrap still needs Rust. The standalone compiler has a separate seed for each host.
 
 ## What runs in Vela
 
@@ -232,7 +244,7 @@ Keep the seed grammar and stage 1 aligned. For example, `a - b - c` groups as `(
 The Vela modules borrow slices for one synchronous call and keep nothing afterwards. Input text, including embedded NUL test cases, uses explicit lengths. When Vela stops, it returns a problem number, a token and up to one detail. The [bridge](../packages/vela/src/parse/bootstrap.rs) turns them into the seed's message.
 
 1. Add valid and malformed cases to the relevant `*_cases.py` file in [bootstrap](../packages/vela/bootstrap/). Include a boundary case and check the failing position.
-2. Run `./vela bootstrap`. The two parser hosts compare unreduced syntax trees, every node word and diagnostic codes, text and byte offsets. A tree with an unreachable or shared node fails. Separate checks cover scanner lengths, parser buffers, call names, expression types, integer operations, JSON output capacity and command-line diagnostics. Small projects with imports have a written expectation each, since both hosts share the loader. The last check compiles programs of two sizes and fails if the time grows much faster than the program.
+2. Run `VELA_DRIVER=reference ./vela bootstrap`. The two parser hosts compare unreduced syntax trees, every node word and diagnostic codes, text and byte offsets. A tree with an unreachable or shared node fails. Separate checks cover scanner lengths, parser buffers, call names, expression types, integer operations, JSON output capacity and command-line diagnostics. Small projects with imports have a written expectation each, since both hosts share the loader. The last check compiles programs of two sizes and fails if the time grows much faster than the program.
 3. The [builder](../packages/vela/bootstrap/rebuild.py) compares stage 1 output for every module with the seed before linking stage 2. Stage 2 must regenerate the same assembly again. All three compilers must agree on Islands, Expenses, Tokens and the 41-workload program. [Module assembly](../packages/vela/bootstrap/modules.py) keeps ELF runtime helpers private to each object on Linux.
 4. Run `VELA_STAGE=2 ./vela test`. On macOS or native Linux x86-64, use `VELA_STAGE=2 ./vela verify --json .build/stage2.json` for the strict CPU comparison. Choose a fresh report path each time.
 
