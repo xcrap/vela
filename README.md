@@ -24,6 +24,8 @@ cd vela
 
 The standalone checker reports the first error with a source position. The symbol map lists declarations and references. Set `VELA_DRIVER=self-hosted` to reject any command needing the reference compiler.
 
+To make a [standalone source archive](tools/standalone/README.md), run `python3 -B tools/standalone.py vela.tar.gz` in a recursive checkout. The archive uses committed sources and pinned package revisions. It includes the Vela optimizer and starting snapshots and omits the Rust reference compiler and benchmark dependencies.
+
 To reproduce the stable release, add `--branch v0.8.0` to the clone command. This checks out the [release tag](https://github.com/xcrap/vela/tree/v0.8.0) with all 14 pinned repositories.
 
 To update a clean checkout on `main`, run `./tools/update-main.sh`. The [workspace guide](docs/workspace.md) explains how to migrate local work and update one package at a time.
@@ -34,9 +36,10 @@ To update a clean checkout on `main`, run `./tools/update-main.sh`. The [workspa
 | --- | --- |
 | Ordinary `build`, `run`, `check`, `asm`, `brief` and `map` | [Standalone Vela](docs/bootstrap.md#rebuild-the-small-compiler) on Apple Silicon and Linux ARM64 and x86-64. |
 | Check SQLite calls or native declarations | Vela validates the arguments and borrowing rules without loading a library. |
-| Link SQLite or a trusted `--native` manifest, build WebAssembly, recover multiple errors, suggest edits or run the optimizing backend | The reference compiler requires Rust for a fresh build. Use `VELA_DRIVER=reference ./vela --help` for its commands. |
+| Link SQLite or a trusted `--native` manifest on Linux x86-64 | Vela with a [native bridge](docs/native.md). Requires Python, a C compiler and GNU ld. |
+| Link native adapters on ARM64, build WebAssembly, recover multiple errors, suggest edits or use reference optimizations | The reference compiler requires Rust for a fresh build. Use `VELA_DRIVER=reference ./vela --help` for its commands. |
 
-Run `./vela bootstrap-core` to reproduce the standalone tools and `./vela test --self-hosted` to exercise them. The [Linux tools](docs/linux.md) produce static executables with Vela's own assembler and linker. Apple Silicon uses Apple Clang and the system SDK to link the ARM64 assembly and native service adapters.
+Run `./vela bootstrap-core` to reproduce the standalone tools and `./vela test --self-hosted` to exercise them. For ordinary builds the [Linux tools](docs/linux.md) produce static executables with Vela's own assembler and linker. Apple Silicon uses Apple Clang and the system SDK to link the ARM64 assembly and native service adapters.
 
 The [reference bootstrap](docs/bootstrap.md#choose-a-compiler) compiles 45 Vela modules twice and compares the output with its Rust seed. Both stages still share a Rust host. Select stage 2 with `VELA_STAGE=2 ./vela run examples/islands/main.vel`. After bootstrapping, `VELA_DRIVER=reference ./vela rebuild` can reuse the cached host.
 

@@ -16,7 +16,7 @@ The last example needs SQLite. It runs a query in a child process, resumes a wai
 
 The default compiler on `main` now rebuilds from Vela on Linux ARM64, Linux x86-64 and Apple Silicon. The [bootstrap guide](bootstrap.md) describes the seeds for each host. Linux uses Vela's ELF linker. Apple Silicon needs Python and Apple Clang for the Mach-O build. To test a project without any reference compiler fallback, run `VELA_DRIVER=self-hosted ./vela run FILE.vel`.
 
-The Vela loader can now inspect SQLite calls and native declarations, validate their arguments and show project symbols. The compiler tracks loans on loop sources and rejects conflicting changes. The remaining work includes native and SQLite linking, optimizer parity, WebAssembly emission and complete diagnostics with recovery and suggested edits. Keep the current Rust driver available for those features and for differential tests while they move to Vela.
+The Vela loader can now inspect SQLite calls and native declarations, validate their arguments and show project symbols. The compiler tracks loans on loop sources and rejects conflicting changes. The standalone optimizer now batches eligible integer recurrences and promotes locals to registers. The Vela loader supports paginated module maps. Linux x86-64 supports native and SQLite links through a C bridge. The remaining work includes ARM64 native and SQLite linking, native Socket adapters, optimizer parity, WebAssembly emission and complete diagnostics with recovery and suggested edits. Keep the current Rust driver available for those features and for differential tests while they move to Vela.
 
 ## HTTP and Web support
 

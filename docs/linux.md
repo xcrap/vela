@@ -6,7 +6,7 @@ The instructions below cover hosted builds. See [Freestanding Linux ARM64](frees
 
 ## On a Linux host
 
-The [launcher](../tools/linux/selfhost.sh) selects the [standalone Vela toolchain](bootstrap.md#rebuild-the-small-compiler) on both Linux ARM64 and x86-64. Ordinary programs and HTTP projects build for the current host. SQLite calls and external declarations can be checked without an installed library. For builds, an import of `sqlite` in the entry, a sibling or a local package selects the reference compiler. Native links require an explicit `--native` manifest.
+The [launcher](../tools/linux/selfhost.sh) selects the [standalone Vela toolchain](bootstrap.md#rebuild-the-small-compiler) on both Linux ARM64 and x86-64. Ordinary programs and HTTP projects build for the current host. SQLite calls and external declarations can be checked without an installed library. On x86-64 a reachable SQLite import selects the standalone SQLite bridge. User-provided native links require an explicit [`--native` manifest](native.md). On ARM64 both kinds of links still use the reference compiler.
 
 | To select | Command or setting |
 | --- | --- |
@@ -19,15 +19,17 @@ The [launcher](../tools/linux/selfhost.sh) selects the [standalone Vela toolchai
 
 The self-hosted compiler has its own type and ownership checks. Unsupported operations fail without an automatic retry. For a local `import NAME` the loader looks beside the entry file for `NAME.vel`. Only a missing sibling allows a search for `packages/NAME/NAME.vel` under that same root. Packages can import other packages or siblings. The standalone loader rejects links in these dependency paths, nonregular files, invalid text, duplicate imports and cycles.
 
-Other targets, explicit sysroots, native links, numbered reference stages and linker overrides use the reference driver. Run `./vela bootstrap` for the standalone compiler and `VELA_DRIVER=reference ./vela bootstrap` for the reference stages.
+Other targets, explicit sysroots, ARM64 native links, numbered reference stages and linker overrides use the reference driver. Run `./vela bootstrap` for the standalone compiler and `VELA_DRIVER=reference ./vela bootstrap` for the reference stages.
 
 ### Self-hosted tools
 
-A fresh checkout contains a pinned compiler and linker seed for each host. You need shell utilities including `flock`, `sha256sum` and GNU coreutils. Native builds and rebuilding the tools require no emulator, C or Rust toolchain, system assembler, external linker or Linux SDK. On Linux x86-64, install `qemu-aarch64` (Debian package `qemu-user`) only to run ARM64 tools and applications. Set `VELA_REFERENCE_ARM64=1` to select the ARM64 path on an x86-64 host, including for `bootstrap-core` and `test --self-hosted`.
+A fresh checkout contains a pinned compiler and linker seed for each host. You need shell utilities including `flock`, `sha256sum` and GNU coreutils. Ordinary static builds and rebuilding the tools require no emulator, C or Rust toolchain, system assembler, external linker or Linux SDK. On Linux x86-64, install `qemu-aarch64` (Debian package `qemu-user`) only to run ARM64 tools and applications. Set `VELA_REFERENCE_ARM64=1` to select the ARM64 path on an x86-64 host, including for `bootstrap-core` and `test --self-hosted`.
+
+For trusted native links on x86-64, also provide Python 3.9 or newer, GCC and GNU ld. The SQLite adapter needs the SQLite and SIMDe development headers and SQLite library. On Debian these are in `libsqlite3-dev` and `libsimde-dev`. Use `--no-foreign` to refuse both kinds of links.
 
 The compiler emits a common ARM64 assembly listing. The [x86-64 linker](../packages/vela/native/x86link.vel) translates those instructions and [Linux calls](../packages/vela/native/x86linux.vel) into x86-64 machine code at build time. The executable runs directly on the CPU. Use `readelf -h` to identify the final target and `objdump -d` to inspect native instructions. The self-hosted `asm` command shows the compiler's input to the linker on both hosts.
 
-Use `check --json` for the first error, `brief` for a file and its direct imports, or `map` for declarations and references. On a project map, `--limit N` budgets N bytes for module and symbol entries, including only whole modules. For a single `--symbol NAME` report, specifying a limit caps each relationship list at 400 entries and reports totals for truncated lists. The reference compiler provides the full index, error recovery and suggested edits.
+Use `check --json` for the first error, `brief` for a file and its direct imports, or `map` for declarations and references. Use `--module NAME --offset N --limit BYTES --json` to page through one module. On a project map, `--limit N` budgets N bytes for module and symbol entries, including only whole modules. For a single `--symbol NAME` report, specifying a limit caps each relationship list at 400 entries and reports totals for truncated lists. The reference compiler provides the full index, error recovery and suggested edits.
 
 ```sh
 ./vela check examples/islands/main.vel --self-hosted --json
@@ -133,7 +135,7 @@ Put `--no-foreign` immediately after the source for `build` or `run`. On the ref
 
 `bootstrap-link` uses the prepared compiler and the default GNU assembler and linker once, then checks two byte-identical rebuilds using the Vela linker. Set `VELA_LINKER` to an absolute path to a trusted existing copy to skip the initial GNU link. The Vela tool accepts the compiler's assembly dialect and produces a Linux ARM64 static PIE directly. It resolves all symbol references, keeps separate read-only, executable and writable segments and emits no dynamic section. It retains all supplied runtime sections. It does not accept object libraries or native manifests. The driver reports unsupported instructions and symbols instead of falling back. On x86-64, building with this tool also needs QEMU. Once installed, the reference launcher automatically selects this tool for managed ARM64 builds and runs. Set `VELA_LINKER=system` to request GNU binutils. The detached driver uses system tools unless you supply the absolute path explicitly. Run `./vela bootstrap-link` again after editing the assembler sources.
 
-The [self-hosted compiler](bootstrap.md#rebuild-the-small-compiler) builds the ARM64 linker or its x86-64 counterpart from Vela sources. Run `./vela bootstrap-core` to repeat the native bootstrap. The build compares three successive generations of assembly and executable bytes for the compiler, loader and linker.
+The [self-hosted compiler](bootstrap.md#rebuild-the-small-compiler) builds the ARM64 linker or its x86-64 counterpart from Vela sources. Run `./vela bootstrap-core` to repeat the native bootstrap. The build compares three successive generations of assembly and executable bytes for the compiler, optimizer, manifest reader, loader and linker.
 
 ## Verify an ordinary hosted HTTP build
 
