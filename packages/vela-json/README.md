@@ -2,6 +2,8 @@
 
 Use `import json` for the [Vela API](src/json.vel). The [native scanner](src/scan.c) accepts NUL-free UTF-8, validates escapes and surrogate pairs and limits nesting to 128 containers. It checks up to 16 ordinary string bytes at a time on Apple Silicon. Repeated keys keep their first position and final value. Use `?` to propagate failures. A program that also imports `http` uses equivalent [Vela code](src/portable.vel) when that lets it run without the C runtime.
 
+On Linux x86-64, the self-hosted [linker](../vela/native/x86json.vel) uses SSE2 to check up to 16 bytes at once for string delimiters, backslashes, control bytes, decimal digits and JSON whitespace. Each load stays within the input. Short tails use byte checks. The scanner stops before an escape so the parser can validate it and decode surrogate pairs. The [streaming example](../../bench/homepage/streams/stream.vel) hashes each decoded byte in order. Other targets use the [portable scanner](src/portable.vel).
+
 When validating objects with scalar values, the [scanner](src/prefix.h) remembers the first eight quoted keys and their separators within the current parent. It compares exact bytes in the original document before reusing a checked spelling. It still parses every value. More fields, nested values, unusual spacing and other unsupported layouts use the ordinary parser. Row projections can also reuse checked key separators. The event API always walks each key and value.
 
 ## Look up multiple fields
@@ -60,9 +62,9 @@ The [row scanner](src/layout.h) compares the opening brace or preceding separato
 
 `json.numericRows(doc, key, count, mut fields, mut values)` uses the same row layout and return convention as `json.rows`. Put counters first in dictionary insertion order. Each of the first `count` fields must be present in every row and contain an unsigned integer from 0 through 18446744073709551615. A sign, fraction, exponent, nonnumeric value or overflow fails the projection. The remaining fields keep their original byte offsets so callers can handle decimals without rounding. A count of zero behaves like `json.rows`. A count greater than the number of selected fields fails.
 
-The portable scanner compares each key prefix, including whitespace and separators, against the first record. It stores the prefix width and column together and compares up to three eight-byte words per key. For prefixes shorter than eight bytes, a shift discards the bytes after the prefix. A changed prefix or a value outside the fast path sends the entire current row back through the ordinary parser.
+The portable scanner compares each key prefix, including whitespace and separators, against the first record. It packs prefixes of up to six bytes into one word with their width and column number. For longer prefixes it compares up to three eight-byte words per key. It discards any bytes that follow a short prefix before comparing it. A changed prefix or a value outside the fast path sends the entire current row back through the ordinary parser.
 
-The scanner validates the entire document, including ignored fields. It decodes common counters while reading each row. It keeps offsets for larger unsigned values and checks them against the full 64-bit range when the row ends. If a key repeats, the last value wins. An earlier value may have the wrong type but must still be valid JSON. Failed counter conversion clears the projected output and returns zero. See the [token export reader](https://github.com/xcrap/vela-tokens/blob/main/main.vel) for an example.
+The scanner validates the entire document, including ignored fields. For repeated layouts it scans consecutive digits and decodes counters up to 19 digits directly. Longer counters return to the ordinary parser for a full unsigned 64-bit range check when the row ends. If a key repeats, the last value wins. An earlier value may have the wrong type but must still be valid JSON. Failed counter conversion clears the projected output and returns zero. See the [token export reader](https://github.com/xcrap/vela-tokens/blob/main/main.vel) for an example.
 
 ## Traverse a source-backed document
 

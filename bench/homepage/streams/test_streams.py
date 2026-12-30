@@ -68,7 +68,7 @@ class Checks(unittest.TestCase):
             # Shift every special byte across a word boundary. Decode both
             # key spellings, including duplicates and surrogate pairs.
             pairs = []
-            for n in range(17):
+            for n in range(34):
                 prefix = "A" * n
                 for suffix in ['"', "\\", "\n\r\b\t\f/", "\x01\x7f", "é京🌊", "\U0010ffff"]:
                     value = prefix + suffix + " !#]" * 4
@@ -100,7 +100,7 @@ class Checks(unittest.TestCase):
                          b'{"k":}', b'{"x":1]', b"{true:1}", b"null false", b"[,]", b"[1, ]",
                          b'["\\uDC00"]', b'["\\uD800\\u1234"]', b'["\\uFFFF\\"]',
                          b'{"k":[' * 64 + b"{}" + b"]}" * 64]
-            for i in range(8):
+            for i in range(32):
                 prefix = b"x" * (i + 8)
                 for bad in [b"\x01", b"\x1f", b"\n", b"\\q", b"\\udfff", b"\\u0000"]:
                     malformed.append(b'["' + prefix + bad + b'abcdefghi"]')
