@@ -6,7 +6,7 @@ Use these runners to compare programs built by the standalone Vela compiler with
 | --- | --- | --- |
 | [kernels.py](kernels.py) | the 13 kernels of [run.py](../run.py) | strict, 26 comparisons |
 | [upstream_rows.py](upstream_rows.py) | the three CPU rows of [upstream/run.py](../upstream/run.py) | strict, 6 comparisons |
-| [apps.py](apps.py) | the six apps of [apps/bench.py](../../apps/bench.py) | strict, a skipped app prevents a pass |
+| [apps.py](apps.py) | the six apps of [apps/bench.py](../../apps/bench.py) | strict, 12 comparisons |
 | [particles.py](particles.py) | one row of the [41-row suite](../upstream/full/README.md) | none, an extra comparison |
 
 The workloads, inputs, oracles, schedules, statistics and thresholds are imported from the existing runners. Only the Vela build is different. [apps.md](apps.md) and [particles.md](particles.md) explain where the instructions go and propose general optimizations.
@@ -36,6 +36,8 @@ python3 -B bench/darwin/apps.py --check
 ```
 
 The adapter tests need `rustc` and `blood` on `PATH`. Without them, two tests are skipped. `kernels.py --probe` runs every kernel in its own process and lists each wrong answer or crash.
+
+Balance and Expenses use the system SQLite library through the [standalone adapter](../../tools/darwin/sqlite.s). Run `python3 -B bench/darwin/apps_test.py Native.test_sqlite_fixtures` to check both Vela apps without building the other languages. See the [app guide](apps.md) for the full input list.
 
 ## Measure
 
@@ -75,7 +77,6 @@ Rust tools are shadowed during the Vela build, and an attempt to run one fails i
 
 ## Known gaps
 
-- Balance and Expenses need the SQLite adapter, which the standalone compiler links on Linux x86-64 only. The runner lists them as skipped and checks Blood and Rust.
-- [replay_native.py](../replay_native.py) accepts standalone Apple Silicon kernel and three-row reports. Check app reports with skipped cases using `apps.verify_report`.
+- [replay_native.py](../replay_native.py) accepts standalone Apple Silicon kernel and three-row reports. Use `apps.verify_report` for Mac app reports, including older runs with skipped cases.
 - The complete 41-row suite, HTTP and TCP comparisons need native imports, which the Darwin adapter does not have.
 - Standalone `readFile` stops at 16 MiB. Blood and Rust have no such limit.

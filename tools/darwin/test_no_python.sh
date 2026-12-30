@@ -40,6 +40,9 @@ expect 2 "$exe" "Vela 64"
 expect 3 ./vela run examples/bytes.vel -- "Vela 123"
 if [ "$(uname -s)" = Darwin ]; then
     test "$inode" = "$(stat -f %i "$compiler")"
+    sql="$work/quoted value.vel"
+    printf '%s\n' 'import sqlite' 'fn main() { print(sqlite.query(":memory:", "select ? as v", arg(1))?) }' > "$sql"
+    expect '[{"v":"Pico"}]' ./vela run "$sql" -- Pico
 fi
 
 entry=examples/islands/main.vel

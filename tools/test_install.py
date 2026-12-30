@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import subprocess
 import sys
 import tempfile
@@ -109,6 +110,42 @@ class Installer(unittest.TestCase):
         self.command.mkdir(parents=True)
         self.invoke("sh", script=self.script, success=False)
         self.assertEqual(list(self.command.iterdir()), [])
+
+    @unittest.skipUnless((platform.system(), platform.machine()) in
+                         {("Darwin", "arm64"), ("Linux", "x86_64")}, "requires standalone SQLite")
+    def test_installed_sqlite(self):
+        self.invoke("sh", script=self.script)
+        source = self.project / "ledger.vel"
+        source.write_text("""import sqlite
+fn main() {
+    db = arg(1)
+    key = arg(2)
+    sqlite.exec(db, "create table entries(k text unique, n integer)")?
+    rows = sqlite.batch(db, "begin; insert into entries values(?,?); " +
+        "insert into entries values(?,?); commit; select k,n from entries order by n",
+        key, "1", "second", "2")?
+    print(rows)
+    bad = sqlite.batch(db, "begin; insert into entries values(?,3); insert into entries values(?,4); commit",
+        "rollback", key)
+    if bad.ok { fail("expected constraint failure") }
+    for i in 0..10 {
+        total = sqlite.scan(db, "select sum(n) as total from entries")?
+        same = sqlite.query(db, "select sum(n) as total from entries")?
+        if total != same { fail("scan disagrees with query") }
+    }
+    print(sqlite.query(db, "select k,n from entries order by n")?)
+}
+""")
+        key = "Pico ' ; \"🌊\"\\\n"
+        expected = [{"k": key, "n": 1}, {"k": "second", "n": 2}]
+        self.invoke("vela", "build", source.name, "-o", "ledger")
+        lines = self.invoke("./ledger", "entries with spaces.db", key).stdout.splitlines()
+        self.assertEqual([json.loads(line) for line in lines], [expected, expected])
+        if sys.platform == "darwin":
+            self.assertIn("--sqlite", self.invoke("vela", "--help").stdout)
+            self.assertTrue((self.release / "tools/darwin/sqlite.s").is_file())
+            self.invoke("vela", "asm", source.name, "--sqlite", "-o", "ledger.s")
+            self.assertIn("vx_sql", (self.project / "ledger.s").read_text())
 
     def test_install_and_update(self):
         profile = self.home / ".profile"

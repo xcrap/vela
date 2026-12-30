@@ -1,4 +1,4 @@
-"""Refusal, skip, provenance and report tests, plus the full Ledger check."""
+"""Refusal, provenance and report tests, plus Ledger and SQLite app checks."""
 import contextlib
 import copy
 import io
@@ -58,7 +58,11 @@ def sample_report(skipped=None, faster="vela"):
                       for lang in apps.STRICT}
         result[name] = case
     env = {"architecture": "arm64", "os": "macOS"}
-    return apps.make_report(result, skipped or {}, env, apps.NAMES)
+    report = apps.make_report(result, env, apps.NAMES)
+    if skipped:
+        # Historical reports skipped SQLite. Keep replaying those faithfully.
+        report.update(skipped=skipped, strict_pass=False)
+    return report
 
 
 class Refusals(unittest.TestCase):
@@ -112,7 +116,7 @@ class Refusals(unittest.TestCase):
                 path.unlink()
 
 
-class Skips(unittest.TestCase):
+class Builds(unittest.TestCase):
     def build(self, *results, name="balance"):
         with tempfile.TemporaryDirectory() as folder, \
                 mock.patch.object(apps, "vela", side_effect=results) as compiler:
@@ -144,16 +148,31 @@ class Skips(unittest.TestCase):
         self.assertEqual(built, [("standalone", Path("work"), False), ("shared", "blood", False),
                                  ("shared", "rust", False)])
 
-    def test_missing_service(self):
-        with self.assertRaises(apps.Unavailable) as stop:
-            self.build(failed(SQL))
-        # One attempt only. There is no second driver to fall back to.
-        self.assertEqual(self.calls, ["build"])
-        self.assertEqual(apps.skip_entry(str(stop.exception)),
-                         {"reason": SQL, "operation": "sqlite.scan", "runtime": "vx_sql"})
-        with self.assertRaises(apps.Unavailable):
-            self.build(failed(apps.LINK_GATE))
-        self.assertEqual(apps.skip_entry(apps.LINK_GATE), {"reason": apps.LINK_GATE})
+    def test_missing_service_is_a_build_error(self):
+        for name in ("balance", "expenses"):
+            with self.subTest(name), self.assertRaisesRegex(ValueError, "standalone build failed"):
+                self.build(failed(SQL), name=name)
+            self.assertEqual(self.calls, ["build"])
+
+    def test_only_sqlite_apps_link_system_sqlite(self):
+        system = "/usr/lib/libSystem.B.dylib"
+        lib = "/usr/lib/libsqlite3.dylib"
+        symbols = ("vc_main vc_array vc_read_file vc_print _vela_darwin_syscall user_9600_main "
+                   "vx_sql _sqlite3_open_v2").split()
+        listing = "vc_main:\nuser_9600_main:\n"
+        for sql, libraries, ok in (
+                (False, [system], True), (False, [lib, system], False),
+                (True, [system], False), (True, [lib, system], True),
+                (True, [system, "/usr/lib/libsqlite3.0.dylib"], True),
+                (True, [system, "/tmp/libsqlite3.dylib"], False),
+                (True, [system, lib, "/tmp/unrelated.dylib"], False)):
+            output = ["\n".join(symbols), "exe:\n" + "\n".join(libraries)]
+            with self.subTest(sql=sql, libraries=libraries), mock.patch.object(apps, "output", side_effect=output):
+                if ok:
+                    apps.audit_binary("exe", listing, sqlite=sql)
+                else:
+                    with self.assertRaisesRegex(ValueError, "unexpected libraries"):
+                        apps.audit_binary("exe", listing, sqlite=sql)
 
     def test_other_failures_are_errors(self):
         for message in ("undefined name total", "error: " + SQL, SQL + "\nvela-core: trap", ""):
@@ -175,14 +194,12 @@ class Skips(unittest.TestCase):
         self.assertNotIn(str(Path.home()), str(stop.exception))
 
     def main(self, *args, faster="vela"):
-        """Run main with a compiler that lacks SQLite and invented timings."""
+        """Exercise all selected builds without collecting timings."""
         ran = []
         reference = sample_report(faster=faster)["cases"]
 
         def run_app(name, work, check, langs=apps.THREE_WAY):
             ran.append((name, langs))
-            if name in ("balance", "expenses") and "vela" in langs:
-                raise apps.Unavailable(SQL)
             return (None if check else reference[name]), f"{name} passed"
 
         log = io.StringIO()
@@ -192,43 +209,37 @@ class Skips(unittest.TestCase):
                 mock.patch.dict(os.environ), contextlib.redirect_stdout(log):
             return apps.main(list(args)), log.getvalue(), ran
 
-    def test_skip_blocks_strict_pass(self):
+    def test_full_report_and_checks_include_sqlite(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "report.json"
-            status, log, _ = self.main("--strict", "--json", str(path))
+            status, _, _ = self.main("--strict", "--json", str(path))
             report = json.loads(path.read_text())
-        self.assertEqual(status, 2)
-        self.assertIs(report["strict_pass"], False)
-        self.assertEqual(sorted(report["skipped"]), ["balance", "expenses"])
-        self.assertEqual(report["skipped"]["balance"]["reason"], SQL)
-        self.assertEqual(sorted(report["cases"]), ["ledger", "manifest", "textstat", "tokens"])
-        self.assertIn("balance skipped", log)
-        self.assertNotIn("PASS", log)
-        # Without --strict a finished run still exits normally.
-        self.assertEqual(self.main()[0], 0)
+        self.assertEqual(status, 0)
+        self.assertTrue(report["strict_pass"])
+        self.assertEqual(report["skipped"], {})
+        self.assertEqual(list(report["cases"]), list(apps.NAMES))
+        status, _, ran = self.main("--check")
+        self.assertEqual(status, 0)
+        self.assertEqual(ran, [(name, apps.THREE_WAY) for name in apps.NAMES])
 
     def test_strict_depends_on_every_comparison(self):
         self.assertEqual(self.main("--strict", "--only", "ledger")[0], 0)
         self.assertEqual(self.main("--strict", "--only", "ledger", faster="rust")[0], 2)
-        self.assertEqual(self.main("--strict", "--only", "balance")[0], 2)
-
-    def test_check_still_covers_the_rivals(self):
-        status, log, ran = self.main("--check")
-        self.assertEqual(status, 0)
-        self.assertIn(("balance", apps.STRICT), ran)
-        self.assertIn("balance skipped, the standalone build is unavailable: " + SQL, log)
+        for name in ("balance", "expenses"):
+            self.assertEqual(self.main("--strict", "--only", name)[0], 0)
+            self.assertEqual(self.main("--strict", "--only", name, faster="rust")[0], 2)
 
 
 class Reports(unittest.TestCase):
     def test_replay(self):
-        skipped = {name: apps.skip_entry(SQL) for name in ("balance", "expenses")}
+        skipped = {name: {"reason": SQL} for name in ("balance", "expenses")}
         for report in (sample_report(), sample_report(skipped), sample_report(skipped, faster="blood")):
             apps.verify_report(json.loads(json.dumps(report)) | {"languages": apps.THREE_WAY})
         self.assertIs(sample_report()["strict_pass"], True)
         self.assertIs(sample_report(skipped)["strict_pass"], False)
 
     def test_tampering(self):
-        good = sample_report({"balance": apps.skip_entry(SQL)})
+        good = sample_report({"balance": {"reason": SQL}})
 
         def gate(r): r["strict_pass"] = True
         def median(r): r["cases"]["ledger"]["cpu_ns"]["vela"]["median"] -= 1
@@ -263,7 +274,7 @@ class Reports(unittest.TestCase):
             replay.replay(sample_report())
         linux = {"environment": {"architecture": "x86_64", "os": "Linux"}}
         self.assertEqual(replay.replay({**sample_report(), **linux})[0], "apps")
-        skipped = sample_report({"balance": apps.skip_entry(SQL)})
+        skipped = sample_report({"balance": {"reason": SQL}})
         with self.assertRaisesRegex(ValueError, "inconsistent applications"):
             replay.replay({**skipped, **linux})
 
@@ -368,16 +379,15 @@ class Native(unittest.TestCase):
             apps.audit_binary(first, listing + "\nuser_9600_scan_unknown:\n    ret\n")
         self.assertEqual(apps.tool_state(), self.tools)
 
-    def test_sqlite_is_unavailable_or_builds(self):
-        # When SQLite reaches the Mac this turns into an ordinary app.
-        for name in ("balance", "expenses"):
-            folder = self.folder(name)
+    def test_sqlite_fixtures(self):
+        # The shared checks use independent totals and inspect every persisted
+        # expense. No rival toolchain is needed to exercise the Vela binaries.
+        for name, count in (("balance", 10), ("expenses", 17)):
             with self.subTest(name):
-                try:
-                    apps.standalone_build(name, folder, check=True)
-                except apps.Unavailable as reason:
-                    self.assertEqual(apps.skip_entry(str(reason))["runtime"], "vx_sql")
-                    self.assertFalse((folder / "vela").exists())
+                case, summary = apps.run_app(name, self.work / name, True, ("vela",))
+                self.assertIsNone(case)
+                self.assertEqual(summary, f"{name} passed {count} inputs per language in vela")
+        self.assertEqual(apps.tool_state(), self.tools)
 
     def test_environment(self):
         env = apps.environment(self.tools[0])

@@ -17,7 +17,7 @@ def checkout(root):
     for pattern in (
         "vela", "tools/linux/selfhost.sh",
         "tools/darwin/abi.s", "tools/darwin/host.s", "tools/darwin/bootstrap.sh",
-        "tools/darwin/services.s", "tools/darwin/utf8.s",
+        "tools/darwin/services.s", "tools/darwin/utf8.s", "tools/darwin/sqlite.s",
         "packages/vela/src/hostsys_darwin.s",
         "tools/darwin/main.vel", "tools/darwin/assembly.vel",
         "packages/vela/bootstrap/reference/*.vel", "packages/vela/bootstrap/wasm/*.vel",
@@ -203,10 +203,12 @@ class Standalone(unittest.TestCase):
         self.assertTrue(json.loads(run("check", "examples/native/main.vel", "--json"))["ok"])
         self.assertIn("extern fn decode", run("brief", "examples/native/main.vel"))
         sql = root / "database.vel"
-        sql.write_text('import sqlite\nfn main() { print(sqlite.query("db", "SELECT 1")?) }\n')
+        sql.write_text('import sqlite\nfn main() { print(sqlite.query(":memory:", "SELECT 1 AS n")?) }\n')
         self.assertTrue(json.loads(run("check", sql, "--json"))["ok"])
-        run("build", sql, "--self-hosted", "-o", exe, status=1)
-        self.assertEqual(exe.read_bytes(), previous)
+        run("build", sql, "--self-hosted", "-o", exe)
+        self.assertEqual(subprocess.check_output([exe], cwd=root, env=env, text=True, timeout=30),
+                         '[{"n":1}]\n')
+        self.assertEqual(run("run", sql, "--sqlite"), '[{"n":1}]\n')
 
 
 if __name__ == "__main__":

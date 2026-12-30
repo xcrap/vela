@@ -2,8 +2,8 @@
 """Check or compare standalone Vela apps with Blood and Rust on Apple Silicon.
 
 The fixtures, edge cases, reference answers, sampling and thresholds all come
-from apps/bench.py. This file only replaces how the Vela program is built and
-records which apps the standalone toolchain cannot build yet.
+from apps/bench.py. All six apps use the standalone Vela compiler.
+A missing runtime service fails the build.
 """
 import argparse
 import contextlib
@@ -32,9 +32,7 @@ VELA_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 # trigger a rebuild with other settings, so pass them through unchanged.
 SDK_VARIABLES = ("MACOSX_DEPLOYMENT_TARGET", "SDKROOT", "DEVELOPER_DIR")
 OVERRIDES = ("VELA_STAGE", "VELA_LINKER", "VELA_REFERENCE_ARM64")
-# The loader names the operation and the native service that it lacks.
-MISSING = re.compile(r"(\w+\.\w+) requires (\w+), unavailable in a Vela-only build")
-LINK_GATE = "Standalone native links require Linux x86-64"
+SQLITE_APPS = {"balance", "expenses"}
 
 
 def load(name, path):
@@ -52,10 +50,6 @@ import apps_cases  # noqa: E402
 suite = load("vela_apps_bench", ROOT / "apps/bench.py")
 rival_build = suite.build
 NAMES, THREE_WAY, STRICT = suite.NAMES, suite.THREE_WAY, suite.STRICT
-
-
-class Unavailable(Exception):
-    """The standalone toolchain lacks a native service that the app needs."""
 
 
 def clean(text):
@@ -120,17 +114,26 @@ def macho(exe):
             for key in ("minos", "sdk", "tool", "version")}
 
 
-def audit_binary(exe, listing):
+def audit_binary(exe, listing, *, sqlite=False):
     """Require the runtime and every function from the self-hosted listing."""
     labels = set(re.findall(r"^(vc_main|user_\w+):", listing, re.M))
     symbols = {line.split()[-1] for line in output("/usr/bin/nm", exe).splitlines() if line.strip()}
     runtime = {"vc_main", "vc_array", "vc_read_file", "vc_print", "_vela_darwin_syscall"}
     if "vc_main" not in labels or not any(name.startswith("user_9600_") for name in labels):
         raise ValueError("the listing does not come from the standalone compiler")
+    if sqlite:
+        runtime.update(("vx_sql", "_sqlite3_open_v2"))
     if not labels | runtime <= symbols:
         raise ValueError("the executable does not carry the standalone runtime and program")
     libraries = [line.split()[0] for line in output("/usr/bin/otool", "-L", exe).splitlines()[1:]]
-    if libraries != ["/usr/lib/libSystem.B.dylib"]:
+    system = "/usr/lib/libSystem.B.dylib"
+    if sqlite:
+        # The SDK may spell the install name with or without the major version.
+        valid = len(libraries) == 2 and system in libraries and any(
+            lib in ("/usr/lib/libsqlite3.dylib", "/usr/lib/libsqlite3.0.dylib") for lib in libraries)
+    else:
+        valid = libraries == [system]
+    if not valid:
         raise ValueError(f"unexpected libraries in a standalone executable: {len(libraries)}")
 
 
@@ -142,16 +145,12 @@ def standalone_build(name, work, *, check=False):
     elapsed = None if check else time.perf_counter_ns() - start
     if result.returncode:
         message = clean(result.stderr.strip())
-        # Only a missing native service is a skip. Any other failure is a
-        # compiler or app error and has to stop the run.
-        if not exe.exists() and (MISSING.fullmatch(message) or message == LINK_GATE):
-            raise Unavailable(message)
         raise ValueError(f"{name} standalone build failed\n{message}")
     listing = work / "vela.s"
     result = vela("asm", source, "--self-hosted", "-o", listing)
     if result.returncode:
         raise ValueError(f"{name} standalone listing failed\n{clean(result.stderr)}")
-    audit_binary(exe, listing.read_text(encoding="utf-8"))
+    audit_binary(exe, listing.read_text(encoding="utf-8"), sqlite=name in SQLITE_APPS)
     return exe, {"build_wall_ns": elapsed, "executable_bytes": exe.stat().st_size,
                  "sha256": suite.sha(exe), "listing_sha256": suite.sha(listing), "macho": macho(exe)}
 
@@ -172,14 +171,6 @@ def captured(label):
         finally:
             os.dup2(saved, 2)
             os.close(saved)
-
-
-def skip_entry(message):
-    entry = {"reason": message}
-    match = MISSING.fullmatch(message)
-    if match:
-        entry.update(operation=match.group(1), runtime=match.group(2))
-    return entry
 
 
 def run_app(name, work, check, langs=THREE_WAY):
@@ -240,13 +231,13 @@ def wins(cases):
                                for case in cases.values() for lang in STRICT)
 
 
-def make_report(cases, skipped, env, selected):
-    """Keep the apps/bench.py layout and add the skipped apps."""
+def make_report(cases, env, selected):
+    """Keep the previous report layout for replay alongside older snapshots."""
     return {"time_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(), "languages": THREE_WAY,
             "strict_languages": STRICT, "environment": env, "rounds": suite.ROUNDS,
             "primary_clock": "child_user_plus_system_cpu_ns", "minimum_fraction": suite.MARGIN,
-            "per_comparison_alpha": suite.ALPHA, "strict_pass": wins(cases) and not skipped,
-            "selected": list(selected), "cases": cases, "skipped": skipped}
+            "per_comparison_alpha": suite.ALPHA, "strict_pass": wins(cases),
+            "selected": list(selected), "cases": cases, "skipped": {}}
 
 
 def verify_report(report):
@@ -274,7 +265,7 @@ def main(argv=None):
     parser.add_argument("--check", action="store_true", help="check outputs without benchmarking")
     parser.add_argument("--json", type=Path, help="write the full report including raw samples")
     parser.add_argument("--strict", action="store_true",
-                        help="exit 2 unless every comparison wins and no app was skipped")
+                        help="exit 2 unless every selected comparison wins")
     parser.add_argument("--only", choices=NAMES, action="append", metavar="NAME",
                         help="run one app, repeat for more: " + ", ".join(NAMES))
     args = parser.parse_args(argv)
@@ -292,18 +283,10 @@ def main(argv=None):
     tools, driver = refresh_tools()
     env = None if args.check else environment(tools)
     selected = [name for name in NAMES if not args.only or name in args.only]
-    cases, skipped = {}, {}
+    cases = {}
     with tempfile.TemporaryDirectory(prefix="vela-apps-") as directory:
         for name in selected:
-            try:
-                case, summary = run_app(name, Path(directory) / name, args.check)
-            except Unavailable as reason:
-                skipped[name] = skip_entry(str(reason))
-                print(f"{name} skipped, the standalone build is unavailable: {reason}", flush=True)
-                if args.check:
-                    # Keep the rivals checked, ready for the day it builds.
-                    print(run_app(name, Path(directory) / (name + "-rivals"), True, STRICT)[1], flush=True)
-                continue
+            case, summary = run_app(name, Path(directory) / name, args.check)
             cases[name] = case
             print(summary, flush=True)
     if tool_state() != (tools, driver):
@@ -312,11 +295,9 @@ def main(argv=None):
         return 0
     if environment(tools) != env:
         raise ValueError("sources or toolchains changed during the run")
-    report = make_report(cases, skipped, env, selected)
+    report = make_report(cases, env, selected)
     verify_report(report)
     suite.display(report)
-    for name, entry in skipped.items():
-        print(f"{name} skipped, which rules out a strict pass: {entry['reason']}")
     if args.json:
         with args.json.open("x", encoding="utf-8") as file:
             file.write(json.dumps(report, indent=2) + "\n")

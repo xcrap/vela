@@ -8,7 +8,7 @@ python3 -B bench/darwin/apps.py --check
 python3 -B bench/darwin/apps.py --strict --json .build/darwin-apps.json
 ```
 
-Use a fresh report path. Run the last command alone on an idle machine. `--only ledger` selects one app. Exit 2 means that a comparison missed the strict gate or that an app was skipped.
+Use a fresh report path. Run the last command alone on an idle machine. `--only ledger` selects one app. Exit 2 means that a comparison missed the strict gate. A missing runtime service or a wrong answer stops the run with exit 1.
 
 ## Coverage
 
@@ -18,12 +18,14 @@ Use a fresh report path. Run the last command alone on an idle machine. `--only 
 | Ledger | yes | 18 shared, 1,804 more |
 | Manifest | yes | 14 shared |
 | Tokens | yes | 14 shared |
-| Balance | no, `sqlite.scan requires vx_sql` | 10 shared, in Blood and Rust only |
-| Expenses | no, `sqlite.query requires vx_sql` | 17 shared, in Blood and Rust only |
+| Balance | yes | 10 shared |
+| Expenses | yes | 17 shared |
 
-`vx_sql` is the C adapter in the SQLite package. The standalone path links it with `tools/linux/native.py` on Linux x86-64 only. On the Mac, `hosted.sh` refuses `--sqlite` and the `--native` code generator refuses the target. `check` accepts both programs. The runner records them as skipped with the compiler's message. Any other build failure stops the run.
+Balance scans a ledger and checks totals, including empty tables and signed overflow. Expenses imports receipts, then the harness checks the rows in SQLite against the input. All three languages use the same fixtures. To check the Vela apps alone, run `python3 -B bench/darwin/apps_test.py Native.test_sqlite_fixtures`.
 
-[replay_native.py](../replay_native.py) does not accept these reports. It requires a Linux x86-64 host. It also requires all six apps, so four measured apps fail even without the host check. Finally, it expects the strict result to follow from the measured verdicts alone, while a skip forces it to false. The runner calls the same replay functions on the measured apps before it writes a report.
+On Apple Silicon, the compiler links the [assembly adapter](../../tools/darwin/sqlite.s) and system SQLite when the project imports `sqlite`. The benchmark checks the symbols and linked libraries of each executable. It requires SQLite for Balance and Expenses and only the system runtime for the other four apps.
+
+The runner uses `apps.verify_report` to recompute the medians and CPU verdicts from the samples before writing a report. This verifier still accepts historical Mac reports with SQLite skips. A skipped app always prevents a strict pass.
 
 ## Where the instructions go
 
