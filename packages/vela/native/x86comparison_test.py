@@ -27,6 +27,94 @@ class Comparisons(unittest.TestCase):
             self.assertEqual(result.returncode, status, result.stderr)
             return exe.read_bytes()
 
+    def test_float_pairs_keep_bits_and_flags(self):
+        for op, value in (("fadd", 0x401c), ("fsub", 0x4008), ("fmul", 0x4024), ("fdiv", 0x4004)):
+            body = f"""
+    movz x0, #0x4014, lsl #48
+    movz x1, #0x4000, lsl #48
+    cmp x0, x1
+    fmov d0, x0
+    fmov d1, x1
+    {op} d0, d0, d1
+    fmov x0, d0
+    b.ls vc_trap
+    fmov x2, d0
+    fmov x3, d1
+    cmp x3, x1
+    b.ne vc_trap
+    cmp x2, x0
+    b.ne vc_trap
+    movz x4, #{value}, lsl #48
+    cmp x0, x4
+    b.ne vc_trap
+"""
+            image = self.execute(body)
+            code = {"fadd": "58", "fsub": "5c", "fmul": "59", "fdiv": "5e"}[op]
+            self.assertTrue(bytes.fromhex(f"f2 0f {code} c1") in image, op)
+
+    def test_float_alternate_entries(self):
+        # Enter at each interior instruction. The input X0/X1 intentionally
+        # disagrees with the initial D0/D1 values at the skipped moves.
+        for enter, expected in ((1, 7), (2, 8), (3, 5)):
+            jump = f"b .middle{enter}"
+            if enter == 2:
+                jump = "adrp x6, .middle2\n    add x6, x6, :lo12:.middle2\n    br x6"
+            self.execute(f"""
+    mov x2, #5
+    mov x3, #3
+    ucvtf d0, x2
+    ucvtf d1, x3
+    mov x0, #0
+    movz x1, #0x4000, lsl #48
+    {jump}
+    fmov d0, x0
+.middle1:
+    fmov d1, x1
+.middle2:
+    fadd d0, d0, d1
+.middle3:
+    fmov x0, d0
+    fmov d2, x0
+    fcvtzu x4, d2
+    cmp x4, #{expected}
+    b.ne vc_trap
+""")
+
+    def test_float_conversion_rounding_and_special_values(self):
+        self.execute("""
+    mov x0, #-1
+    ucvtf d0, x0
+    fmov x0, d0
+    movz x1, #0x43f0, lsl #48
+    cmp x0, x1
+    b.ne vc_trap
+    fmov d0, x0
+    fcvtzu x0, d0
+    fmov x2, d0
+    cmp x2, x1
+    b.ne vc_trap
+    add x0, x0, #1
+    cbnz x0, vc_trap
+    mov x0, #-4
+    scvtf d0, x0
+    fmov x0, d0
+    fmov d0, x0
+    fcvtzs x0, d0
+    add x0, x0, #4
+    cbnz x0, vc_trap
+    movz x0, #0x7ff8, lsl #48
+    fmov d0, x0
+    fcvtzu x0, d0
+    cbnz x0, vc_trap
+    movz x0, #0x8000, lsl #48
+    fmov d0, x0
+    fsqrt d0, d0
+    fmov x0, d0
+    movz x1, #0x8000, lsl #48
+    cmp x0, x1
+    b.ne vc_trap
+""")
+
     def test_vector_calls_keep_slow_path_and_registers(self):
         for push, load, store in (("vc_push", "ldr x9, [x12, #8]", "49 89 34 f8"),
                                   ("vc_push_byte", "ldrb w9, [x12, #1]", "41 88 34 38")):

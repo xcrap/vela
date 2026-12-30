@@ -203,7 +203,23 @@ fn append(tag: u64, next: u64, mut out: u8[], at: u64) -> u64 {
     return pos
 }
 
+// No jump or call can occur inside an exact scalar group. Preserve
+// entries at all interior words using the same cold area as comparisons.
+fn floatSpan(src: u8[], i: u64, scans: u64[]) -> u64 {
+    if i + 4 >= scans.len || scans[i] != 0 { return 0 }
+    first = instruction(src, i)
+    if first != 0x9e670000 && first != 0x9e620000 && first != 0x9e630000 { return 0 }
+    n = x86float.group(first, instruction(src, i+1), instruction(src, i+2), instruction(src, i+3))
+    for j in 1..n {
+        if scans[i+j] != 0 { return 0 }
+    }
+    return n
+}
+
 fn specialize(src: u8[], i: u64, tag: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
+    if tag >> 32 == 6 {
+        return x86float.fused(instruction(src, i), instruction(src, i+1), instruction(src, i+2), mut out, at)
+    }
     if tag >> 32 == 5 { return removeLast((tag & 1) != 0, offsets[i + 1], mut out, at) }
     if tag >> 32 == 4 { return append(tag, offsets[i + 1], mut out, at) }
     if tag >> 32 == 3 {
@@ -234,9 +250,17 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
     for i in 80..offsets.len - 1 {
         if offsets[i] != 0 { continue }
         offsets[i] = pos
+        span = floatSpan(src, i, scans)
+        if span != 0 { scans[i] = (6 << 32) | span }
         prefix = 0
         if scans[i] != 0 { prefix = specialize(src, i, scans[i], offsets, mut scratch, 0) }
-        if paired(src, i, scans) {
+        if span != 0 {
+            pos = pos + prefix
+            for j in i+1..i+span {
+                offsets[j] = ~cold
+                cold = cold + lower(src, j, offsets, 0, mut scratch, 0) + 5
+            }
+        } else if paired(src, i, scans) {
             pos = pos + comparison(src, i, offsets, mut scratch, prefix)
             // Negative offsets temporarily refer to alternate entries.
             // Each executes the standalone consumer then jumps back.
@@ -276,7 +300,9 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
     for i in 80..offsets.len - 1 {
         at = offsets[i]
         if scans[i] != 0 { at = specialize(src, i, scans[i], offsets, mut out, at) }
-        if at >= pos {
+        if scans[i] >> 32 == 6 {
+            if at != offsets[i + (scans[i] & 0xffffffff)] { fail("unstable native float size") }
+        } else if at >= pos {
             tail = lower(src, i, offsets, areas[1], mut out, at)
             tail = x86.op(mut out, tail, 0xe9)
             x86control.rel(mut out, tail, offsets[i + 1])
