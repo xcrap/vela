@@ -99,16 +99,43 @@ fn replaces(w: u64, guest: u64) -> bool {
     return moveZero(w) || (memory(w) && (w & 0x400000) != 0)
 }
 
-fn forward(src: u8[], i: u64, w: u64) -> u64 {
+// An arithmetic operand may be staged several copies before its
+// replacement. Follow at most one sign test, requiring a fresh value
+// on both paths. The row planner has already validated forward targets.
+fn stagedOverwrite(src: u8[], start: u64, end: u64, guest: u64) -> bool {
+    other = 0
+    i = start
+    for step in 0..10 {
+        if i >= end { return false }
+        w = word(src, i)
+        if replaces(w, guest) {
+            if other == 0 { return true }
+            i = other
+            other = 0
+            continue
+        }
+        if (w & 31) == guest { return false }
+        if sign(w) && other == 0 { other = i + distance(w) }
+        else if copy(w) {
+            if ((w >> 16) & 31) == guest { return false }
+        } else if !moveZero(w) && !memory(w) { return false }
+        i = i+1
+    }
+    return false
+}
+
+fn forward(src: u8[], i: u64, w: u64, end: u64) -> u64 {
     d = w & 31
     m = (w >> 16) & 31
     use = word(src, i + 1)
+    if (use & 0xbfe0fc00) == 0x8b000000 {
+        if ((use >> 16) & 31) != d || (use & 31) == d ||
+           !stagedOverwrite(src, i+2, end, d) { return 0 }
+        return (use & ~(31 << 16)) | (m << 16)
+    }
     if !replaces(word(src, i + 2), d) { return 0 }
     if sign(use) {
         if !replaces(word(src, i + 1 + distance(use)), d) { return 0 }
-    } else if (use & 0xbfe0fc00) == 0x8b000000 {
-        if ((use >> 16) & 31) != d || (use & 31) == d { return 0 }
-        return (use & ~(31 << 16)) | (m << 16)
     } else if !memory(use) || (use & 0x400000) != 0 { return 0 }
     if (use & 31) != d { return 0 }
     return (use & ~31) | m
@@ -260,21 +287,23 @@ fn emit(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
         locations[i - first] = p
         w = word(src, i)
         if i == drop { continue }
+        // Forward the source before independently redirecting the result.
+        if pending != 0 {
+            w = pending
+            pending = 0
+        }
         if memory(w) && (w & 0x400000) != 0 {
             drop = redirect(src, i, first, end, joins)
             if drop != 0 { w = (w & ~31) | (word(src, drop) & 31) }
         } else if i + 1 == drop {
             // The optional arithmetic uses its destination in place.
             w = (w & ~31) | (word(src, drop) & 31)
-        } else if pending != 0 {
-            w = pending
-            pending = 0
         } else if copy(w) && i + 1 < end && joins[i + 1 - first] == 0 {
             if fastEdge == 0 {
                 fastEdge = rangeCheck(src, i, end, homes, mut out, p)
                 if fastEdge != 0 { p = (fastEdge & 0xffffffff) + 4 }
             }
-            pending = forward(src, i, w)
+            pending = forward(src, i, w, end)
             if pending != 0 { continue }
         }
         d = homes[w & 31] - 1

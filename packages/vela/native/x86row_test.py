@@ -120,6 +120,39 @@ class Rows(unittest.TestCase):
         self.assertNotIn(BACKEDGE, self.loop("mov x0, x3", expected=1))
         self.assertNotIn(BACKEDGE, self.loop("cmp x0, x0\nb.eq .Ldone", after=".Ldone:\nnop"))
 
+    def test_redirected_operands_before_both_sign_edges(self):
+        for start in (2, MASK-4):
+            for observe in ("", "positive", "negative"):
+                x = (start + 3) & MASK
+                negative = bool(x >> 63)
+                body = ["sub sp, sp, #32", "mov x2, sp", "mov x3, #1",
+                        "mov x22, #3", "mov x23, #5", "mov x21, #0"]
+                body += load(0, start) + ["str x0, [x2]", "str x22, [x2, #8]",
+                    ".Lrow91:", "ldr x0, [x2]", "mov x1, x22", "add x0, x0, x1", "mov x19, x0",
+                    "ldr x0, [x2, #8]", "mov x1, x23", "add x0, x0, x1", "mov x20, x0",
+                    "mov x0, x19", "tbz x0, #63, .positive", "movz x0, #0"]
+                if observe == "negative":
+                    body += ["mov x21, x1"]
+                body += ["mov x1, x19", "sub x0, x0, x1", "mov x19, x0", ".positive:",
+                         "mov x0, x19"]
+                if observe == "positive":
+                    body += ["mov x21, x1"]
+                body += ["movz x1, #8", "str x19, [x2]", "str x20, [x2, #8]",
+                         "add x2, x2, #16", "sub x3, x3, #1", "cbnz x3, .Lrow91",
+                         "cmp x1, #8", "b.ne vc_trap", "cmp x20, #8", "b.ne vc_trap"]
+                seen = x if negative else 5
+                if not observe or (observe == "negative" and not negative):
+                    seen = 0
+                elif observe == "negative":
+                    seen = 5
+                for reg, value in ((19, -x if negative else x), (21, seen)):
+                    body += load(27, value & MASK) + [f"cmp x{reg}, x27", "b.ne vc_trap"]
+                body += ["add sp, sp, #32"]
+                image = self.execute("\n".join(body))
+                self.assertIn(BACKEDGE, image)
+                self.assertTrue(bytes.fromhex("4c 8b 0f 4d 01 d9") in image)  # add r9,r11
+                self.assertEqual(bytes.fromhex("4c 8b 67 08 49 01 d4") in image, not observe)
+
     def test_load_coalescing(self):
         image = self.loop("""
     mov x20, x0
