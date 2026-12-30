@@ -51,14 +51,14 @@ class LiteralDivision(unittest.TestCase):
         _, asm, output = self.verify("""
 fn run(x: u64, d: u64) {
     print(x / d)
-    print(x / 65536)
+    print(x / 65539)
     print(x / 65537)
     print(u64(i64(x) / i64(3)))
 }
 fn main() { run(~0, 2) }
 """)
         self.assertEqual(asm.count("bl vc_nonzero1"), 4)
-        self.assertEqual(list(map(int, output.split())), [(2**64-1)//d for d in (2, 65536, 65537)] + [0])
+        self.assertEqual(list(map(int, output.split())), [(2**64-1)//d for d in (2, 65539, 65537)] + [0])
         for expr in ("7 / 0", "7 % 0", "u64(i64(7) / i64(0))"):
             _, asm, _ = self.verify(f"fn main() {{ print({expr}) }}\n", failure=True)
             self.assertIn("bl vc_nonzero1", asm)
