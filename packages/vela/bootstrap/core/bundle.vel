@@ -1,5 +1,6 @@
 import diagnostic
 import symbols
+import injection
 
 // Bundle a Vela project with the same standard packages as the host
 // compiler. Read siblings and project packages, or use a closed explicit list.
@@ -425,7 +426,7 @@ fn lineEnd(s: string, start: u64) -> u64 {
 }
 
 fn declarationEnd(s: string, start: u64, kind: u64) -> u64 {
-    if kind == 'c' || kind == 'x' { return lineEnd(s, start) }
+    if kind == 'c' || kind == 'x' || kind == 'p' { return lineEnd(s, start) }
     level = 0
     i = skip(s, start)
     while i < s.len {
@@ -441,7 +442,38 @@ fn declarationEnd(s: string, start: u64, kind: u64) -> u64 {
     return 0
 }
 
-fn catalog(s: string, file: u64, owner: u64, hosted: bool, mut modules: stringVector,
+// A binding is either a single line or a comma-separated block. Imports
+// have already been collected. Validate the actual declarations only after
+// loading every module, independent of the order of imports.
+fn bindings(s: string, file: string, start: u64, begin: u64, mut index: dict) -> u64 {
+    group = begin < s.len && s[begin] == '{'
+    i = begin
+    if group { i = skip(s, i+1) }
+    while i < s.len && letter(s[i]) {
+        contract = identifier(s, i)
+        eq = skip(s, i + contract.len)
+        if eq == s.len || s[eq] != '=' { break }
+        value = skip(s, eq+1)
+        if value == s.len || !letter(s[value]) { break }
+        provider = identifier(s, value)
+        if !userModule(contract) || !userModule(provider) {
+            injection.problem(file, s, i, "provider_import", "provide takes two imported user modules")
+        }
+        injection.provide(file, s, i, contract, provider, mut index)
+        i = skip(s, value + provider.len)
+        if !group {
+            if value > lineEnd(s, start) || i < lineEnd(s, value) { break }
+            return i
+        }
+        if i < s.len && s[i] == ',' { i = skip(s, i+1) }
+        else if i == s.len || s[i] != '}' { break }
+        if i < s.len && s[i] == '}' { return skip(s, i+1) }
+    }
+    injection.problem(file, s, start, "provider_syntax", "expected provide contract = implementation")
+    return s.len
+}
+
+fn catalog(s: string, path: string, file: u64, owner: u64, hosted: bool, mut modules: stringVector,
            mut meta: u64[], mut index: dict, mut names: stringVector) {
     module = modules[owner]
     i = skip(s, 0)
@@ -462,8 +494,24 @@ fn catalog(s: string, file: u64, owner: u64, hosted: bool, mut modules: stringVe
             continue
         }
         imports = false
+        if head == "provide" {
+            if owner != 0 { injection.problem(path, s, i, "provider_scope", "only the entry file may provide services") }
+            i = bindings(s, path, i, begin, mut index)
+            index["!enabled:"] = 1
+            continue
+        }
         kind = 'f'
-        if head == "const" { kind = 'c' }
+        if head == "service" {
+            if !userModule(module) || begin >= lineEnd(s, i) || part(s, begin, endOf(s, begin)) != "fn" ||
+               skip(s, begin+2) >= lineEnd(s, i) || !letter(s[skip(s, begin+2)]) {
+                injection.problem(path, s, i, "service_syntax", "expected service fn name(parameters)")
+            }
+            kind = 'p'
+            index["!enabled:"] = 1
+            index["!service:" + module] = 1
+            i = begin
+            begin = skip(s, begin + 2)
+        } else if head == "const" { kind = 'c' }
         else if head == "struct" { kind = 's' }
         else if head == "enum" { kind = 'e' }
         else if head == "extern" {
@@ -800,7 +848,85 @@ fn visit(id: u64, s: string, modules: stringVector, index: dict, mut meta: u64[]
     meta[id+7] = meta[1]
 }
 
-fn emit(id: u64, s: string, names: stringVector, mut meta: u64[], edits: u64[]) {
+// A library can be checked without choosing an application. Supply a
+// type witness only to the checker, never to asm, object or program builds.
+// Its self-call lets the usual checker validate all types and borrow modes.
+fn witness(s: string, name: string, args: stringVector, spans: u64[], n: u64) -> string {
+    depth = 0
+    prefix = ""
+    for i in 1..n {
+        c = mark(s, spans[i])
+        if c == '(' { depth = depth + 1 }
+        if c == ')' { depth = depth - 1 }
+        if c == '-' && depth == 0 { prefix = "return " }
+    }
+    return " { " + prefix + name + "(" + joinText(args, ", ") + ") }"
+}
+
+fn resolve(inputs: stringVector, origins: stringVector, modules: stringVector, names: stringVector,
+           mut meta: u64[], mut edits: u64[], mut spans: u64[], mut index: dict,
+           library: bool, mut witnesses: stringVector) {
+    for i in 1..modules.len {
+        contract = modules[i]
+        if hasKey(index, "!provider:" + contract) && !hasKey(index, "!service:" + contract) {
+            injection.problem(origins[0], inputs[0], index["!at:" + contract], "not_service",
+                contract + " declares no service functions")
+        }
+    }
+    for i in 1..names.len {
+        id = i * 10
+        if meta[id+3] != 'p' { continue }
+        contract = modules[meta[id+4]]
+        source = inputs[meta[id]]
+        file = origins[meta[id]]
+        method = identifier(source, meta[id+8])
+        if contract == "" && !library {
+            injection.problem(file, source, meta[id+8], "service_scope",
+                "declare service functions in an imported module")
+        }
+        provider = index["!provider:" + contract]
+        args = stringVector()
+        n = tokenize(source, meta[id+1], meta[id+2], mut spans)
+        expected = injection.signature(id, source, file, names, meta, edits, spans, n, mut args)
+        if provider == 0 {
+            if !library {
+                injection.problem(file, source, meta[id+8], "missing_provider",
+                    "choose a provider for " + contract + "." + method + " in the entry file")
+            }
+            meta[id+2] = spans[n-1] & 0xffffffff
+            index["!witness:" + text(id)] = witnesses.len
+            push(mut witnesses, witness(source, names[i], args, spans, n))
+            continue
+        }
+        key = modules[provider] + "." + method
+        impl = index[key]
+        if impl == 0 || meta[impl+3] != 'f' {
+            injection.problem(origins[0], inputs[0], index["!at:" + contract], "missing_service_function",
+                "expected fn " + key + " for " + contract + "." + method)
+        }
+        body = inputs[meta[impl]]
+        path = origins[meta[impl]]
+        count = tokenize(body, meta[impl+1], meta[impl+2], mut spans)
+        actual = injection.signature(impl, body, path, names, meta, edits, spans, count, mut args)
+        if expected != actual {
+            injection.problem(path, body, meta[impl+8], "provider_type",
+                key + " must match the signature of " + contract + "." + method)
+        }
+        index["!impl:" + text(id)] = impl
+    }
+    if meta[7] != 0 { return }
+    // Rewrite the resolved references themselves, including callback
+    // values. No service symbol, wrapper or lookup survives in the program.
+    for i in 0..meta[1]/2 {
+        target = edits[2*i+1]
+        if target != 0 && meta[target+3] == 'p' {
+            impl = index["!impl:" + text(target)]
+            if impl != 0 { edits[2*i+1] = impl }
+        }
+    }
+}
+
+fn emit(id: u64, s: string, names: stringVector, mut meta: u64[], edits: u64[], suffix: string) {
     pos = meta[id+1]
     stop = meta[id+2]
     j = meta[id+6]
@@ -816,6 +942,7 @@ fn emit(id: u64, s: string, names: stringVector, mut meta: u64[], edits: u64[]) 
             j = j + 2
         }
         line = line + part(s, pos, end)
+        if end == stop && suffix != "" { line = line + suffix }
         // When looking up a compiler error replay the same deterministic
         // emission order. Only the matching line needs its edits reversed.
         if meta[2] == 0 { print(line) }
@@ -824,6 +951,7 @@ fn emit(id: u64, s: string, names: stringVector, mut meta: u64[], edits: u64[]) 
             if offset <= line.len {
                 meta[4] = meta[id] + 1
                 meta[5] = diagnostic.original(start, offset, names, edits, first, j)
+                if suffix != "" && meta[5] > stop { meta[5] = stop }
             }
             meta[3] = meta[3] + line.len + 1
         }
@@ -853,7 +981,7 @@ fn emitStatic(id: u64, depth: u64, inputs: stringVector, names: stringVector, mu
         i = i + 2
     }
     source = inputs[meta[id]]
-    emit(id, source, names, mut meta, edits)
+    emit(id, source, names, mut meta, edits, "")
     meta[id+5] = 3
 }
 
@@ -861,7 +989,10 @@ fn main() {
     mode = arg(1)
     if mode == "--problem" {
         error = readFile(arg(3))?
-        diagnostic.report(arg(2), "", 0, error)
+        // A service error already has the original module and source span.
+        if error.len >= 12 && part(error, 0, 12) == "{\"ok\":false," {
+            print(part(error, 0, lineEnd(error, 0)))
+        } else { diagnostic.report(arg(2), "", 0, error) }
         return
     }
     mapping = mode == "--map" || mode == "--symbol" || mode == "--text" ||
@@ -934,7 +1065,7 @@ fn main() {
                 value = value + reactorBridges() + jobBridge("", "Result", "1") + jobBridge("Word", "Result<u64>", "2")
             }
             push(mut inputs, value)
-            catalog(value, i, owner, module == "linuxsys" && i == start + 3,
+            catalog(value, origins[i], i, owner, module == "linuxsys" && i == start + 3,
                     mut modules, mut meta, mut index, mut names)
             // Direct JSON builtins are available even without import json.
             if contains(value, "json") { intern("json", mut modules, mut index) }
@@ -995,6 +1126,11 @@ fn main() {
         visit(id, source, modules, index, mut meta, mut edits, mut spans)
         head = head + 1
     }
+    witnesses = stringVector()
+    if hasKey(index, "!enabled:") {
+        resolve(inputs, origins, modules, names, mut meta, mut edits, mut spans, mut index,
+                entry == 0 && (checking || mapping), mut witnesses)
+    }
     if mapping {
         imports = httpImports()
         meta[2] = 1
@@ -1008,12 +1144,18 @@ fn main() {
             if meta[id+5] == 0 || meta[id+3] == 'b' { continue }
             section = 0
             if meta[id+3] == 'x' { section = 1 }
-            if meta[id+3] == 'f' { section = 2 }
+            if meta[id+3] == 'f' || meta[id+3] == 'p' { section = 2 }
             if section != pass { continue }
             if pass == 0 { emitStatic(id, 0, inputs, names, mut meta, edits) }
             else {
                 source = inputs[meta[id]]
-                emit(id, source, names, mut meta, edits)
+                suffix = ""
+                if meta[id+3] == 'p' {
+                    key = "!witness:" + text(id)
+                    if !hasKey(index, key) { continue }
+                    suffix = witnesses[index[key]]
+                }
+                emit(id, source, names, mut meta, edits, suffix)
             }
         }
     }

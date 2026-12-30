@@ -1,0 +1,64 @@
+// Service declarations belong to an imported module. A single assignment
+// in the entry file selects the implementation for the whole program.
+// These tables are used only while loading the program.
+import diagnostic
+
+fn problem(file: string, source: string, pos: u64, code: string, message: string) {
+    fail(diagnostic.formatted(file, source, pos, "issue 0 " + code + " " + message, arg(1) == "--inspect-json"))
+}
+
+fn provide(file: string, source: string, pos: u64, contract: string, provider: string, mut index: dict) {
+    if index[":" + contract] == 0 || index[":" + provider] == 0 {
+        problem(file, source, pos, "provider_import", "import both " + contract + " and " + provider + " before provide")
+    }
+    if hasKey(index, "!provider:" + contract) {
+        problem(file, source, pos, "duplicate_provider", "choose only one provider for " + contract)
+    }
+    if contract == provider {
+        problem(file, source, pos, "provider_cycle", "a service cannot provide itself")
+    }
+    index["!provider:" + contract] = index[":" + provider]
+    index["!at:" + contract] = pos
+}
+
+// Compare token sequences, ignoring only parameter names and trivia.
+// Reuse the loader's resolved edits so two records named Item in different
+// modules stay distinct, even behind Result or inside callback parameters.
+fn signature(id: u64, source: string, file: string, names: stringVector, meta: u64[], edits: u64[],
+             spans: u64[], count: u64, mut arguments: stringVector) -> string {
+    parts = stringVector()
+    labels = dict()
+    j = meta[id+6]
+    consumed = 0
+    for i in 1..count {
+        at = spans[i] >> 32
+        if at < consumed || at <= meta[id+8] { continue }
+        if source[at] == '{' && meta[id+3] == 'f' { break }
+        if source[at] == '{' || source[at] == '}' {
+            problem(file, source, at, "service_syntax", "service declarations have no body")
+        }
+        if source[at] == '-' && (at+1 == source.len || source[at+1] != '>') {
+            problem(file, source, at, "service_syntax", "expected -> before the return type")
+        }
+        while j < meta[id+7] && (edits[j] >> 32) < at { j = j+2 }
+        if j < meta[id+7] && (edits[j] >> 32) == at {
+            target = edits[j+1]
+            if target != 0 { push(mut parts, names[target/10]) }
+            consumed = edits[j] & 0xffffffff
+            continue
+        }
+        token = diagnostic.part(source, at, spans[i] & 0xffffffff)
+        if i+1 < count && source[spans[i+1] >> 32] == ':' {
+            c = source[at]
+            if ((c | 32) - 'a' >= 26 && c != '_') || hasKey(labels, token) || token == "mut" {
+                problem(file, source, at, "service_parameter", "expected a distinct parameter name")
+            }
+            labels[token] = 1
+            if parts.len != 0 && parts[parts.len-1] == "mut" { token = "mut " + token }
+            if meta[id+3] == 'p' { push(mut arguments, token) }
+            token = ":name"
+        }
+        push(mut parts, token)
+    }
+    return joinText(parts, " ")
+}

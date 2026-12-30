@@ -223,7 +223,7 @@ for generation in updated one two three; do
         compile_source "$previous" "$here/optimize.vel" "$stage/$generation-optimize" linker \
             "$here/../affine.vel" "$here/../alu.vel" "$here/../integers.vel" "$here/../peepholes.vel"
         compile_source "$previous" "$here/manifest.vel" "$stage/$generation-manifest" linker
-        compile_source "$previous" "$here/bundle.vel" "$stage/$generation-bundle" compiler "$here/diagnostic.vel" "$here/symbols.vel"
+        compile_source "$previous" "$here/bundle.vel" "$stage/$generation-bundle" compiler "$here/diagnostic.vel" "$here/symbols.vel" "$here/injection.vel"
     fi
     previous=$stage/$generation
     link=$stage/$generation-link

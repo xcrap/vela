@@ -16,7 +16,8 @@ class Bundles(core_test.Core):
     def setUpClass(cls):
         super().setUpClass()
         cls.bundle = cls().compile(cls.core, SOURCE, "vela-bundle",
-                                   core_test.HERE / "diagnostic.vel", core_test.HERE / "symbols.vel")
+                                   core_test.HERE / "diagnostic.vel", core_test.HERE / "symbols.vel",
+                                   core_test.HERE / "injection.vel")
 
     def combine(self, entry, status=0, **sibling):
         paths = []

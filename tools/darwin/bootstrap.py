@@ -19,7 +19,7 @@ FRONT = ("scanner", "declarations", "types", "syntax", "literals", "tree", "posi
 SOURCES = {
     "vela-core": [CORE / "compiler.vel", *(CORE.parent / (s + ".vel") for s in FRONT),
                   CORE / "linux.vel", CORE / "decimal.vel"],
-    "vela-bundle": [CORE / (s + ".vel") for s in ("bundle", "diagnostic", "symbols")],
+    "vela-bundle": [CORE / (s + ".vel") for s in ("bundle", "diagnostic", "symbols", "injection")],
     "vela-optimize": [CORE / "optimize.vel", *(CORE.parent / (s + ".vel") for s in
                                              ("affine", "alu", "integers", "peepholes"))],
 }

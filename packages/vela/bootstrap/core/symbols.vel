@@ -91,6 +91,15 @@ fn graph(inputs: stringVector, labels: stringVector, meta: u64[], edits: u64[], 
         if labels[i] == "" { continue }
         id = i * 10
         s = inputs[meta[id]]
+        if meta[id+3] == 'p' {
+            // Keep the source edge to the service, then show its selected
+            // implementation so reverse impact traverses both steps.
+            provider = index["!impl:" + text(id)] / 10
+            if provider != 0 {
+                add(i*6, labels[provider], mut links, mut values)
+                add(provider*6+1, labels[i], mut links, mut values)
+            }
+        }
         j = meta[id+6]
         while j < meta[id+7] {
             at = edits[j] >> 32
@@ -337,7 +346,7 @@ fn header(id: u64, inputs: stringVector, labels: stringVector, meta: u64[], edit
     p[0] = skip(s, end)
     p[1] = meta[id+6]
     p[2] = meta[id+7]
-    isFn = kind == 'f' || kind == 'x'
+    isFn = kind == 'f' || kind == 'x' || kind == 'p'
     tag = "struct"
     members = "fields"
     closing = '}'
@@ -385,6 +394,7 @@ fn header(id: u64, inputs: stringVector, labels: stringVector, meta: u64[], edit
     if isFn {
         title = "fn " + name + "(" + body + ")"
         if kind == 'x' { title = "extern " + title }
+        if kind == 'p' { title = "service " + title }
         ret = "void"
         if accept(s, mut p, '-') {
             expect(s, mut p, '>')

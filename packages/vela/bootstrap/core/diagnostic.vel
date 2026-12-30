@@ -40,7 +40,7 @@ fn offset(problem: string) -> u64 {
     return n + 1
 }
 
-fn report(path: string, s: string, pos: u64, raw: string) {
+fn formatted(path: string, s: string, pos: u64, raw: string, jsonMode: bool) -> string {
     line = 1
     column = 1
     for i in 0..pos {
@@ -66,9 +66,14 @@ fn report(path: string, s: string, pos: u64, raw: string) {
         }
     }
     if message == "" { message = "source check failed" }
+    if !jsonMode { return path + ":" + text(line) + ":" + text(column) + " " + message }
     fields = "\"file\":" + quote(path) + ",\"line\":" + text(line) + ",\"column\":" + text(column) +
         ",\"code\":" + quote(code) + ",\"message\":" + quote(message)
-    print("{\"ok\":false," + fields + ",\"diagnostics\":[{" + fields + "}],\"more\":false}")
+    return "{\"ok\":false," + fields + ",\"diagnostics\":[{" + fields + "}],\"more\":false}"
+}
+
+fn report(path: string, s: string, pos: u64, raw: string) {
+    print(formatted(path, s, pos, raw, true))
 }
 
 // Undo only the replacements preceding the requested column. The span
