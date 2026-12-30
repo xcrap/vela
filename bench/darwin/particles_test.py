@@ -5,6 +5,8 @@ suite, next to an independent C reference. A second entry point runs the same
 pinned step loop and digest from a start chosen here. The pinned row only
 takes sizes, so this is the only way to reach the walls and the overflows.
 """
+from contextlib import redirect_stdout
+from io import StringIO
 from itertools import permutations, product
 import json
 import platform
@@ -218,8 +220,48 @@ class Reports(unittest.TestCase):
         self.assertEqual(case["vs"]["blood"]["paired_faster"], 12)
         self.assertEqual(case["instructions"]["blood"]["median"], 8)
 
+    def test_virtualized_counters(self):
+        measured = self.output(12)
+        _, normal = particles.summarize(measured, 12, "42")
+        self.assertTrue(normal["instructions_available"])
+        self.assertEqual(particles.summarize(measured, 12, "42", allow_missing_instructions=True),
+                         (318, normal))
+        zeros = measured.replace(",7,8,9", ",0,0,0")
+        with self.assertRaises(ValueError):
+            particles.summarize(zeros, 12, "42")
+        count, case = particles.summarize(zeros, 12, "42", allow_missing_instructions=True)
+        for key in ("cpu_ns", "wall_ns", "vs"):
+            self.assertEqual(case[key], normal[key])
+        self.assertFalse(case["instructions_available"])
+        self.assertIsNone(case["instructions"])
+        for sample in case["samples"]:
+            self.assertEqual(sample["instructions"], dict.fromkeys(particles.LANGS, 0))
+        out = StringIO()
+        with redirect_stdout(out):
+            particles.display({"preflight_calls": count, "cases": {"particles": case}})
+        self.assertIn("instruction counts unavailable", out.getvalue())
+        self.assertNotIn("instructions per particle step", out.getvalue())
+
+    def test_partial_or_invalid_readings_are_refused(self):
+        zeros = self.output(12).replace(",7,8,9", ",0,0,0")
+        for bad in (",0,1,0", ",0,0,-1", ",1,2,3", ",0,0", ",0,0,0,0"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                particles.summarize(zeros.replace(",0,0,0", bad, 1), 12, "42",
+                                    allow_missing_instructions=True)
+        for counts in (",0,8,9", ",7,-8,9", ",-7,-8,-9"):
+            with self.subTest(counts=counts), self.assertRaises(ValueError):
+                particles.summarize(self.output(12).replace(",7,8,9", counts), 12, "42",
+                                    allow_missing_instructions=True)
+        for field, value in product(range(3, 9), ("0", "-1")):
+            lines = zeros.splitlines()
+            row = lines[-1].split(",")
+            row[field] = value
+            lines[-1] = ",".join(row)
+            with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                particles.summarize("\n".join(lines), 12, "42", allow_missing_instructions=True)
+
     def test_bad_output_is_refused(self):
-        row = "0,42,vela/blood/rust,1,1,1,1,1,1,1,1,1"
+        row = "0,42,vela/blood/rust,1,1,1,1,1,1,7,8,9"
         for name, text in {
             "unfinished checks": self.output(12, _0="verified,0"),
             "short run": self.output(6),
@@ -230,10 +272,14 @@ class Reports(unittest.TestCase):
         }.items():
             with self.subTest(name), self.assertRaises(ValueError):
                 particles.summarize(text, 12, "42")
+            zeros = text.replace(",7,8,9", ",0,0,0")
+            with self.subTest(name, virtualized=True), self.assertRaises(ValueError):
+                particles.summarize(zeros, 12, "42", allow_missing_instructions=True)
 
     def test_times_need_the_flag(self):
         for args in (["--json", "x.json"], ["--rounds", "24"], ["--time", "--rounds", "6"],
-                     ["--time", "--rounds", "25"], ["--time", "--count"]):
+                     ["--time", "--rounds", "25"], ["--time", "--count"],
+                     ["--allow-missing-instructions"], ["--count", "--allow-missing-instructions"]):
             result = subprocess.run(["/usr/bin/python3", "-B", particles.HERE / "particles.py", *args],
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             self.assertEqual(result.returncode, 2, args)

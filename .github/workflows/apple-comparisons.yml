@@ -64,11 +64,20 @@ jobs:
             esac
           done
           exit "$failed"
-      - name: Standalone Particles and UTF-8
+      - name: Standalone Particles
         if: "${{ !cancelled() && steps.setup.outcome == 'success' }}"
         run: |
-          python3 -B bench/darwin/particles.py --time --json reports/particles.json
+          python3 -B bench/darwin/particles_test.py Reports
+          python3 -B bench/darwin/particles.py --time --allow-missing-instructions --json reports/particles.json
+      - name: Standalone UTF-8
+        if: "${{ !cancelled() && steps.setup.outcome == 'success' }}"
+        run: |
           python3 -B tools/darwin/utf8_bench.py > reports/utf8.json
+          python3 -c 'import json
+          rows = json.load(open("reports/utf8.json"))["rows"]
+          pairs = [r for r in rows if "old_ns" in r]
+          faster = sum(r["old_ns"] > r["new_ns"] for r in pairs)
+          print(f"UTF-8 measured {len(rows)} rows. The new validator was faster in {faster} of {len(pairs)} paired rows.")'
       - name: Web notebook with the legacy callback ABI
         if: "${{ !cancelled() && steps.setup.outcome == 'success' }}"
         env:

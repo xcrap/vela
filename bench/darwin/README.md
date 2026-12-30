@@ -53,6 +53,8 @@ python3 -B tools/darwin/utf8_bench.py > .build/mac-utf8.json
 
 `--strict` exits 2 when a comparison is lost or inconclusive and still writes the report. Exit 1 means that a build or an answer was wrong. A strict verdict uses median CPU time only. Elapsed times are descriptive.
 
+Timed Particles runs require positive instruction counts by default. Some virtualized Macs report zero for every counter. On those CI hosts, run `python3 -B bench/darwin/particles.py --time --allow-missing-instructions`. When every count for all three languages is zero, the report marks retired instructions as unavailable. JSON keeps the raw zeros, sets `instructions_available` to `false` and sets the `instructions` summary to `null`. Mixed zero and positive counts, negative counts and nonpositive CPU or elapsed times still fail.
+
 ## How C calls standalone Vela
 
 [bench_object.py](../../tools/darwin/bench_object.py) turns a Vela library into a Mach-O object:

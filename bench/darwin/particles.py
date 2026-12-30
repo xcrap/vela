@@ -252,7 +252,7 @@ def verified(line):
     return int(match[1])
 
 
-def summarize(output, rounds, checksum):
+def summarize(output, rounds, checksum, *, allow_missing_instructions=False):
     lines = output.splitlines()
     count = verified(lines[0] if lines else "")
     samples = []
@@ -261,7 +261,7 @@ def summarize(output, rounds, checksum):
         numbers = [int(value) for value in numbers]
         if int(index) != len(samples) or answer != checksum:
             raise ValueError("missing, duplicate or incorrect timing sample")
-        if len(numbers) != 9 or min(numbers) <= 0:
+        if len(numbers) != 9 or min(numbers[:6]) <= 0:
             raise ValueError("missing or nonpositive clock reading")
         samples.append({
             "round": int(index), "result_u64": answer, "order": order.split("/"),
@@ -273,8 +273,18 @@ def summarize(output, rounds, checksum):
     orders = Counter(tuple(s["order"]) for s in samples)
     if orders != {order: rounds // 6 for order in permutations(LANGS)}:
         raise ValueError("unbalanced call orders")
-    case = {"n": SIZE, "steps": STEPS, "result_u64": checksum, "calls_per_sample": 1}
+    # Virtualized Macs may report zero for every retired-instruction counter.
+    # Preserve the raw readings. One missing value in a measured run is an error.
+    counts = [n for sample in samples for n in sample["instructions"].values()]
+    available = min(counts) > 0
+    if not available and (not allow_missing_instructions or any(counts)):
+        raise ValueError("missing or nonpositive retired instruction count")
+    case = {"n": SIZE, "steps": STEPS, "result_u64": checksum, "calls_per_sample": 1,
+            "instructions_available": available}
     for clock in ("cpu_ns", "wall_ns", "instructions"):
+        if clock == "instructions" and not available:
+            case[clock] = None
+            continue
         values = {lang: [s[clock][lang] for s in samples] for lang in LANGS}
         case[clock] = {lang: stats(values[lang]) for lang in LANGS}
         if clock == "cpu_ns":
@@ -290,9 +300,13 @@ def display(report):
           "median [p25, p75]. Lower is faster.")
     for lang in LANGS:
         cells = ", ".join(f"{case['cpu_ns'][lang][k] / 1e6:.3f}" for k in ("p25", "p75"))
-        each = case["instructions"][lang]["median"] / (SIZE * STEPS)
-        print(f"{lang.title():<6} {case['cpu_ns'][lang]['median'] / 1e6:9.3f} [{cells}]"
-              f"  {each:6.2f} instructions per particle step")
+        row = f"{lang.title():<6} {case['cpu_ns'][lang]['median'] / 1e6:9.3f} [{cells}]"
+        if case["instructions"] is not None:
+            each = case["instructions"][lang]["median"] / (SIZE * STEPS)
+            row += f"  {each:6.2f} instructions per particle step"
+        print(row)
+    if case["instructions"] is None:
+        print("Retired instruction counts unavailable. All counters returned zero.")
     for lang, result in case["vs"].items():
         print(f"Vela against {lang.title():<5} {result['verdict']}, "
               f"{result['vela_time_over_rival']:.3f} times its CPU time")
@@ -307,9 +321,11 @@ def main():
     parser.add_argument("--json", type=Path, help="save the full results including every raw sample")
     parser.add_argument("--count", action="store_true",
                         help="print retired instructions per particle step, without any times")
+    parser.add_argument("--allow-missing-instructions", action="store_true",
+                        help="allow all-zero instruction counters on virtualized CI hosts with --time")
     args = parser.parse_args()
-    if not args.time and (args.json or args.rounds is not None):
-        parser.error("--json and --rounds require --time")
+    if not args.time and (args.json or args.rounds is not None or args.allow_missing_instructions):
+        parser.error("--json, --rounds and --allow-missing-instructions require --time")
     if args.time and args.count:
         parser.error("--time already records instructions")
     rounds = ROUNDS if args.rounds is None else args.rounds
@@ -336,7 +352,8 @@ def main():
         env = environment(tmp)
         result = subprocess.run([worker, "time", str(rounds), checksum], check=True,
                                 stdout=subprocess.PIPE, text=True)
-        count, case = summarize(result.stdout, rounds, checksum)
+        count, case = summarize(result.stdout, rounds, checksum,
+                                allow_missing_instructions=args.allow_missing_instructions)
     report = {
         "time_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "comparison": "extra", "strict_gate": None, "environment": env, "rounds": rounds,
