@@ -523,6 +523,31 @@ class FloatLoops(unittest.TestCase):
             d1_store = bytes.fromhex("f2 41 0f 11 8f 08 01 00 00 f2 0f 5c c1")
             self.assertEqual(d1_store in image, d1 == 6.0)
 
+    def test_staged_pair_and_root_preserve_aliases_and_order(self):
+        for jump, alias in (("", 12), ("b .inside", 12), ("", 24)):
+            a, b, c = 3.125, 0.1, 0.75
+            x = a*a if not jump else 8.0
+            y = b*c
+            partial = x-y
+            left = partial if alias == 12 else b
+            result = left-math.sqrt(partial)
+            body = load(23, bits(a)) + load(24, bits(b)) + load(7, bits(c))
+            body += load(0, bits(8.0)) + [jump, "mov x0, x23", "mov x1, x23",
+                     "fmov d0, x0", "fmov d1, x1", "fmul d0, d0, d1", "fmov x0, d0",
+                     ".inside:", "mov x12, x0", "mov x0, x24", "mov x1, x7",
+                     "fmov d0, x0", "fmov d1, x1", "fmul d0, d0, d1", "fmov x0, d0",
+                     "mov x1, x0", "mov x0, x12", "fmov d0, x0", "fmov d1, x1",
+                     "fsub d0, d0, d1", "fmov x0, d0", "mov x8, x12", "mov x9, x1",
+                     "mov x12, x0", "fmov d0, x0", "fsqrt d0, d0", "fmov x0, d0",
+                     "mov x1, x0", f"mov x0, x{alias}", "fmov d0, x0", "fmov d1, x1",
+                     "fsub d0, d0, d1", "fmov x0, d0", "fmov x13, d0", "fmov x14, d1"]
+            for dest, value in ((0, result), (1, math.sqrt(partial)), (8, x), (9, y),
+                                (12, partial), (13, result), (14, math.sqrt(partial))):
+                body += load(28, bits(value)) + [f"cmp x{dest}, x28", "b.ne vc_trap"]
+            image = self.execute("\n".join(body))
+            self.assertIn(bytes.fromhex("66 41 0f 28 cd f2 0f 59 ce"), image)
+            self.assertEqual(bytes.fromhex("f2 0f 51 c8") in image, alias == 12)
+
     def test_repeated_frame_load_for_root_and_binary(self):
         for temp, offset, jump in ((12, 0, False), (25, 0, False), (27, 8, False), (12, 0, True)):
             pre = ["stp x29, x30, [sp, #-16]!", "sub sp, sp, #16", "mov x29, sp"]

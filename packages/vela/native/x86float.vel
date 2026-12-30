@@ -327,6 +327,33 @@ fn copyToScalar(host: u64, xmm: u64, mut out: u8[], at: u64) -> u64 {
     return x86.op(mut out, p, 0x0f28c0 | (xmm << 3) | (host & 7)) // movapd
 }
 
+// Keep a partial result in XMM0 across an independent binary expression.
+// The compiler stages the result in X12, evaluates a second expression,
+// then reloads X12 as the left operand. Both inputs must already be in
+// XMM homes, disjoint from X0, X1, X12 and the two scratch registers.
+fn stagedPair(src: u8[], i: u64, end: u64) -> bool {
+    if i+13 > end || word(src, i) != 0xaa0003ec || word(src, i+7) != 0xaa0003e1 ||
+       word(src, i+8) != 0xaa0c03e0 { return false }
+    for k in 0..2 {
+        w = word(src, i+1+k)
+        if (w & 0xffe0ffff) != (0xaa0003e0 | k) || x86.assigned((w >> 16) & 31) < 16 { return false }
+    }
+    return group(word(src, i+3), word(src, i+4), word(src, i+5), word(src, i+6)) == 4 &&
+           group(word(src, i+9), word(src, i+10), word(src, i+11), word(src, i+12)) == 4
+}
+
+// A promoted value may supply both operands of x op sqrt(x). Require
+// the saved copy to hold these exact bits through the SQRT and MOV X1.
+fn savedRoot(src: u8[], i: u64, end: u64, aliases: u64) -> bool {
+    if i+9 > end || word(src, i) != 0x9e670000 || word(src, i+1) != 0x1e61c000 ||
+       word(src, i+2) != 0x9e660000 || word(src, i+3) != 0xaa0003e1 { return false }
+    read = word(src, i+4)
+    m = (read >> 16) & 31
+    return (read & 0xffe0ffff) == 0xaa0003e0 && m >= 2 && m < 31 &&
+           (aliases & (1 << m)) != 0 &&
+           group(word(src, i+5), word(src, i+6), word(src, i+7), word(src, i+8)) == 4
+}
+
 // Within a checked loop, XMM15 also holds a loop-carried local. Track
 // copies through integer temporaries until the next assignment. Ordinary
 // register writes still occur, including all visible copies at loop exit.
@@ -370,6 +397,34 @@ fn emitCached(src: u8[], start: u64, size: u64, carry: u64, bounded: bool, dead:
     }
     while i < end {
         first = word(src, i)
+        if carry == 0 && (aliases & 1) != 0 && (first == 0xaa0003ec || first == 0x9e670000) {
+            next = i
+            if stagedPair(src, i, end) {
+                next = i+13
+                if next == end || word(src, next) != 0xaa0003ec {
+                    p = copyDouble(12, 0, mut out, p)
+                }
+                a = x86.assigned((word(src, i+1) >> 16) & 31)
+                b = x86.assigned((word(src, i+2) >> 16) & 31) - 16
+                p = copyToScalar(a, 1, mut out, p)
+                p = x86.op(mut out, p, 0xf2)
+                if b >= 8 { p = x86.op(mut out, p, 0x41) }
+                p = x86.op(mut out, p, (binaryOpcode(word(src, i+5)) << 8) | 0xc8 | (b & 7))
+            } else if savedRoot(src, i, end, aliases) {
+                next = i+9
+                p = x86.op(mut out, p, 0xf20f51c8) // sqrtsd xmm1,xmm0
+            }
+            if next != i {
+                if (next != end || (dead & 4) == 0) && !replacesRight(src, next, end) {
+                    p = copyDouble(1, 1, mut out, p)
+                }
+                if next-3 == lastRight && (dead & 2) == 0 { p = scalar(mut out, p, 0xf2410f118f, 1) }
+                p = x86.op(mut out, p, 0xf20000c1 | (binaryOpcode(word(src, next-2)) << 8))
+                aliases = 1
+                i = next
+                continue
+            }
+        }
         if (first & 0xffc003ff) == 0xf94003a0 {
             // X0 is overwritten by the result. X1 may also stay in
             // memory if the next copy replaces it and a later binary

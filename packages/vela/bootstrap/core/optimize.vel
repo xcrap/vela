@@ -205,6 +205,55 @@ fn emitRow(body: stringVector, mut dst: stringVector) {
     }
 }
 
+// Match a walk over the remaining rows, for j in i + 1..stop. Both
+// loops must use the same literal stop and stride. In particular, never
+// substitute a fresh read of a mutable local for the original stop.
+struct SuffixRows {
+    first: u64
+    step: u64
+    row: u64
+}
+
+fn literalStop(src: stringVector, start: u64, end: u64, cursor: u64) -> u64 {
+    if start < 10 || src[start-10] != "str x0, [sp, #-16]!" ||
+       src[start-8] != "str x0, [x29, #" + text(end*8) + "]" ||
+       src[start-7] != "ldr x0, [sp], #16" ||
+       src[start-6] != "str x0, [x29, #" + text(cursor*8) + "]" { return 0 }
+    bound = readLiteral(src, start-9, '0')
+    if bound.next != start-8 { return 0 }
+    return bound.value
+}
+
+fn suffixRows(src: stringVector, start: u64, first: u64, last: u64, row: u64) -> SuffixRows {
+    none = SuffixRows(0, 0, 0)
+    if first != start + 5 { return none }
+    for i in first..last {
+        if src[i] != src[start-2] { continue }
+        if i+24 >= last || src[i+1] != "movz x1, #1" || src[i+2] != "add x0, x0, x1" ||
+           src[i+3] != "str x0, [sp, #-16]!" || src[i+4] != src[start-9] ||
+           src[i+6] != "ldr x0, [sp], #16" || !at(src[i+8], 0, ".Lcore") ||
+           src[i+10] != "mov x1, x0" || src[i+12] != "cmp x0, x1" ||
+           !at(src[i+13], 0, "b.hs .Lcore") || src[i+14] != src[i+11] ||
+           src[i+15] != src[start+2] || src[i+16] != "mul x0, x0, x1" { return none }
+        stop = slot(src[i+5])
+        if stop <= row || stop >= 158 || literalStop(src, i+13, stop, stop+1) == 0 ||
+           src[i+9] != "ldr x0, [x29, #" + text(stop*8) + "]" ||
+           src[i+11] != "ldr x0, [x29, #" + text((stop+1)*8) + "]" ||
+           src[i+17] != "str x0, [x29, #" + text((stop+2)*8) + "]" { return none }
+        head = src[i+8]
+        branch = src[i+13]
+        for k in i+18..last {
+            if !at(src[k], 0, ".Lcore") { continue }
+            if k+5 >= last || src[k+1] != src[i+11] || src[k+2] != "add x0, x0, #1" ||
+               src[k+3] != src[i+7] || src[k+4] != "b " + part(head, 0, head.len-1) ||
+               src[k+5] != part(branch, 5, branch.len) + ":" { return none }
+            return SuffixRows(i, k, stop+2)
+        }
+        return none
+    }
+    return none
+}
+
 // Version a short counted loop over one fixed array. The unsigned guard
 // stop <= len / stride proves i * stride + offset < len without computing
 // an overflowing product. Keep the original loop for partial rows and
@@ -216,11 +265,11 @@ fn bufferLoop(src: stringVector, start: u64, cursor: u64, end: u64, mut dst: str
     exitLabel = done + ":"
     last = start + 1
     checks = 0
-    while last < src.len && last <= start + 512 && src[last] != exitLabel {
+    while last < src.len && last <= start + 768 && src[last] != exitLabel {
         if src[last] == "ldur x2, [x0, #-8]" { checks = checks + 1 }
         last = last + 1
     }
-    if checks < 2 || last >= src.len || last > start + 512 || last <= start + 6 ||
+    if checks < 2 || last >= src.len || last > start + 768 || last <= start + 6 ||
        src[last - 1] != "b " + part(head, 0, head.len - 1) ||
        src[last - 2] != "str x0, [x29, #" + text(cursor * 8) + "]" ||
        src[last - 3] != "add x0, x0, #1" || src[last - 4] != src[start - 2] ||
@@ -246,10 +295,37 @@ fn bufferLoop(src: stringVector, start: u64, cursor: u64, end: u64, mut dst: str
     division = false
     usesScratch = false
     buffer = ~0
+    bound = literalStop(src, start, end, cursor)
+    inner = SuffixRows(0, 0, 0)
+    if walk && bound != 0 { inner = suffixRows(src, start, first, last, row) }
+    if inner.first == 0 && last + 5 > start + 512 { return }
+    suffix = part(head, 6, head.len - 1)
+    active = row
     i = first
     while i < last {
+        // X3 includes the current outer row. Save its address in X13
+        // while walking the suffix with an independent count in X5.
+        if i == inner.first {
+            push(mut body, "sub x5, x3, #1")
+            push(mut body, "cbz x5, .Lpaired" + suffix)
+            push(mut body, "mov x13, x2")
+            push(mut body, ".Lpair" + suffix + ":")
+            push(mut body, "add x2, x2, #" + text(stride * 8))
+            active = inner.row
+            i = i+18
+            continue
+        }
+        if i == inner.step {
+            push(mut body, "sub x5, x5, #1")
+            push(mut body, "cbnz x5, .Lpair" + suffix)
+            push(mut body, "mov x2, x13")
+            push(mut body, ".Lpaired" + suffix + ":")
+            active = row
+            i = i+6
+            continue
+        }
         s = src[i]
-        offset = wordAccess(src, i, last, row, stride)
+        offset = wordAccess(src, i, last, active, stride)
         if offset < stride {
             if at(s, 0, "ldr x0,") { i = i + 3 }
             owner = slot(src[i + 1])
@@ -265,6 +341,7 @@ fn bufferLoop(src: stringVector, start: u64, cursor: u64, end: u64, mut dst: str
                       at(src[i + 1], 0, "ldr x0, [x29,") && src[i + 2] == "ldr x1, [sp], #16" &&
                       src[i + 3] == "str x0, [x1]" {
                 value = slot(src[i + 1])
+                if inner.first != 0 && value <= inner.row && value+2 >= inner.row { return }
                 if value == row || value == cursor { walk = false }
                 push(mut body, src[i + 1])
                 push(mut body, "str x0, " + address)
@@ -289,6 +366,9 @@ fn bufferLoop(src: stringVector, start: u64, cursor: u64, end: u64, mut dst: str
         // No other calls, frame escapes, nested loops or users of x2.
         // Clone only local branches. A break still targets the common exit.
         index = slot(s)
+        if inner.first != 0 && ((index <= inner.row && index+2 >= inner.row) ||
+           at(s, 0, ".Lcore") || at(s, 0, "b ") || at(s, 0, "cb") ||
+           contains(s, "x5") || contains(s, "w5") || contains(s, "x13") || contains(s, "w13")) { return }
         if index < 160 {
             if s[5] - '0' > 1 || s[6] != ',' { return }
             if s[0] == 's' { written[index] = 1 }
@@ -305,18 +385,22 @@ fn bufferLoop(src: stringVector, start: u64, cursor: u64, end: u64, mut dst: str
         i = i + 1
     }
     // Spend the larger code budget only on checked floating-point rows.
-    if (division && usesScratch) || (!division && last + 5 > start + 240) { return }
+    if inner.first != 0 && !walk { return }
+    if (division && usesScratch) || (!division && inner.first == 0 && last + 5 > start + 240) { return }
     if buffer == ~0 || written[buffer] != 0 || written[row] != 0 ||
        written[cursor] != 0 || written[end] != 0 { return }
-    suffix = part(head, 6, head.len - 1)
     loadBuffer = "ldr x2, [x29, #" + text(buffer * 8) + "]"
     push(mut dst, loadBuffer)
     push(mut dst, "ldur x2, [x2, #-8]")
-    if stride > 1 {
-        push(mut dst, "movz x3, #" + text(stride))
-        push(mut dst, "udiv x2, x2, x3")
+    if bound != 0 && bound * stride <= 4095 {
+        push(mut dst, "cmp x2, #" + text(bound * stride))
+    } else {
+        if stride > 1 {
+            push(mut dst, "movz x3, #" + text(stride))
+            push(mut dst, "udiv x2, x2, x3")
+        }
+        push(mut dst, "cmp x2, x1")
     }
-    push(mut dst, "cmp x2, x1")
     push(mut dst, "b.lo .Lchecked" + suffix)
     // After both guards the trip count is positive and all rows fit.
     // When only addressing uses the indices, compute the first address
@@ -729,6 +813,7 @@ fn allocate(lines: stringVector, mut locations: u64[], mut slots: u64[], mut pla
     uses = array(160)
     high = 0
     leaf = true
+    guardedFloat = false
     counted = false
     for i in 4..lines.len {
         s = lines[i]
@@ -740,6 +825,10 @@ fn allocate(lines: stringVector, mut locations: u64[], mut slots: u64[], mut pla
             if at(s, 0, "str x6,") { leaf = false }
         } else if contains(s, "x29") && s != "ldp x29, x30, [sp], #16" && s != "mov sp, x29" {
             return false
+        } else if s == "bl vc_nonzero2" {
+            // The private floating-point zero check either traps or
+            // returns with X6..X11 untouched. Other calls still spill.
+            guardedFloat = true
         } else if at(s, 0, "bl") { leaf = false }
         else if i >= 9 && at(s, 0, "b.hs .Lcore") && lines[i - 1] == "cmp x0, x1" &&
                 slots[i - 2] < 160 && lines[i - 3] == "mov x1, x0" &&
@@ -764,7 +853,11 @@ fn allocate(lines: stringVector, mut locations: u64[], mut slots: u64[], mut pla
         if count == 0 { break }
         // The busiest loop words benefit from x19..x21 integer homes
         // on both targets. Keep short-lived leaf locals caller-saved.
-        if temporary < free && !(counted && saved < 3 && count >= 3) {
+        // Checked floating loops prefer the temporaries whose x86
+        // homes are XMM registers. Leave one integer home for the base.
+        preferInteger = saved < 3
+        if guardedFloat { preferInteger = saved == 0 }
+        if temporary < free && !(counted && preferInteger && count >= 3) {
             locations[best] = 6 + temporary
             temporary = temporary + 1
         } else {

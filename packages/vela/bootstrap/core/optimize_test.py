@@ -345,6 +345,52 @@ fn main() {
             self.assertIn(f"str x0, [x2, #{offset}]", fast)
         self.assertEqual(len(output.splitlines()), 12)
 
+    def test_nested_rows_share_the_outer_guard(self):
+        source = """
+fn update(mut a: u64[], lo: u64, divisor: f64) {
+    for i in lo..4 {
+        row = i * 3
+        x = fromBits(a[row])
+        for j in i + 1..4 {
+            other = j * 3
+            delta = (x - fromBits(a[other])) / divisor
+            x = x - delta
+            a[other + 2] = floatBits(fromBits(a[other + 2]) + delta)
+        }
+        a[row] = floatBits(x)
+    }
+}
+fn main() {
+    a = array(12)
+    a[0] = floatBits(-1.25)
+    a[3] = floatBits(1.75)
+    a[6] = floatBits(0.5)
+    update(mut a, 0, 3.75)
+    update(mut a, 2, 0.1)
+    update(mut a, 3, 0.0)
+    update(mut a, ~0, 0.0)
+    for value in a { print(value) }
+}
+"""
+        _, asm, output = self.verify(source)
+        self.assertIn("cmp x2, #12\nb.lo .Lchecked", asm)
+        self.assertIn("cbnz x5, .Lpair", asm)
+        fast = asm.split(".Lrow", 1)[1].split(".Lchecked", 1)[0]
+        self.assertNotIn(".Lbounds", fast)
+        self.assertNotIn("udiv", fast)
+        self.assertIn("bl vc_nonzero2", fast)
+        self.assertEqual(len(output.splitlines()), 12)
+        for bad in (source.replace("array(12)", "array(11)"),
+                    source.replace("3.75", "-0.0")):
+            _, asm, _ = self.verify(bad, failure=True)
+            self.assertIn("cbnz x5, .Lpair", asm)
+        for variant in (source.replace("i + 1..4", "i + 1..3"),
+                        source.replace("j * 3", "j * 2"),
+                        source.replace("x = x - delta", "x = f64(j) - delta"),
+                        source.replace("x = x - delta", "if j == 2 { break }")):
+            _, asm, _ = self.verify(variant)
+            self.assertNotIn(".Lpair", asm)
+
     def test_row_store_partial_row_keeps_bounds_failure(self):
         _, asm, output = self.verify("""
 fn update(mut a: u64[], hi: u64, n: u64) {
