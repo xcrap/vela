@@ -102,8 +102,8 @@
  <div id="updates" class="journal">
  <div class="archiveRule">
   <div class="tabs areas" role="group" aria-label="Filter changes">
-   <button data-filter="all" aria-pressed="true">All <small>45</small></button>
-<button data-filter="language" aria-pressed="false">Language <small>38</small></button>
+   <button data-filter="all" aria-pressed="true">All <small>49</small></button>
+<button data-filter="language" aria-pressed="false">Language <small>42</small></button>
 <button data-filter="http" aria-pressed="false">HTTP <small>4</small></button>
 <button data-filter="web" aria-pressed="false">Web <small>3</small></button>
   </div>
@@ -155,6 +155,26 @@
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
         <time datetime="2026-12-30" class="mono">30 Dec 2026</time>
        </div>
+    <article id="change-a175d03" data-area="language">
+     <div class="sub mono"><span>Language</span><a class="hash" href="https://github.com/xcrap/vela/commit/a175d03626c0f52be39d5468742db07edc0f1c5f">a175d03 ↗</a></div>
+     <h4><a href="#change-a175d03">Check the paths to a broken rule</a></h4>
+     <p>The model checker finds a shortest sequence of actions that breaks a safety rule. In the booking example, both customers check one free seat before either reserves it. Replay the four actions, then check the fix.</p><a href="../docs/modelcheck.html" class="under">Explore the model <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-3191f1b" data-area="language">
+     <div class="sub mono"><span>Concurrency</span><a class="hash" href="https://github.com/xcrap/vela/commit/3191f1b1d1b70c86bd268b5a2c061fcfcbc39d22">3191f1b ↗</a></div>
+     <h4><a href="#change-3191f1b">Run a group of workers or race for the first reply</a></h4>
+     <p>Collect results in input order or stop the other workers when the first reply arrives. The parent waits for workers to exit and runs cleanup for every accepted task, including cancellations.</p><a href="../docs/taskgroup.html" class="under">Try a race <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-0c713d9" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/0c713d943a0f1d4729925927eee46494b5b5e859">0c713d9 ↗</a></div>
+     <h4><a href="#change-0c713d9">Reuse checked callers after a body edit</a></h4>
+     <p>When a function changes and its signature stays the same, Vela can reuse checks for its callers. Two tests that use different functions in one file can now rerun independently.</p><a href="../docs/incremental.html" class="under">Try a body edit <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-4275006" data-area="language">
+     <div class="sub mono"><span>Performance</span><a class="hash" href="https://github.com/xcrap/vela/commit/4275006e72e4bd65cddb1fc632c773e5970c1f5b">4275006 ↗</a></div>
+     <h4><a href="#change-4275006">Batch dictionary entries and shorten numeric loops</a></h4>
+     <p>String dictionaries allocate entries in batches. The x86-64 compiler can pack byte appends, use floating-point operands directly from memory and keep a saved value in a register across an array bounds check.</p><a href="../docs/measurements.html#linux-09" class="under">Compare the measurements <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
     <article id="change-3465dac" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/3465dac29c6a54fb20286cd80b7f63ff88ee1fcb">3465dac ↗</a></div>
      <h4><a href="#change-3465dac">Fill eight bytes at a time and batch vector operations</a></h4>

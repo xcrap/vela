@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Model checking — Vela documentation</title>
+<meta name="description" content="Learn Vela with examples from the native compiler and standard library."><meta name="theme-color" content="#f4f3ef">
+<link rel="canonical" href="https://xcrap.github.io/vela/docs/modelcheck.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/modelcheck.html">
+<meta property="og:title" content="Model checking — Vela documentation"><meta property="og:description" content="Learn Vela with examples from the native compiler and standard library.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/vela-card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/vela-card.png">
+<link rel="icon" href="../assets/flame.svg">
+<link rel="stylesheet" href="../assets/docs.css">
+<link rel="stylesheet" href="../assets/docs-nav.css">
+<link rel="stylesheet" href="../assets/doc-search.css">
+<script defer src="../assets/docs.js"></script>
+<script defer src="../assets/docs-nav.js"></script>
+<script defer src="../assets/doc-search.js"></script>
+</head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header class="docs-header"><div class="wrap">
+<a class="logo" href="../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a>
+<a class="docs" href="./">Docs</a>
+<nav class="docs-sections" aria-label="Documentation sections"><a href="./" aria-current="location">Language</a><a href="http/">HTTP</a><a href="web/">Web</a></nav>
+<button type="button" class="docs-search" hidden aria-label="Search docs"></button>
+<a class="docs-repo" href="https://github.com/xcrap/vela">GitHub <span aria-hidden="true">↗</span></a>
+<button class="docs-menu" type="button" aria-expanded="false" aria-controls="docs-guides" hidden>
+<svg aria-hidden="true" viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 4h14M2 9h14M2 14h14"/></svg>Guides</button>
+</div></header>
+<div class="wrap layout">
+<nav class="rail" id="docs-guides" aria-label="Documentation">
+<details open><summary>Language</summary>
+<p>Essentials</p>
+<a href="./">Get started</a>
+<a href="language.html">Language guide</a>
+<a href="projects.html">Projects and packages</a>
+<p>Language</p>
+<a href="bytes.html">Owned buffers</a>
+<a href="vectors.html">Vectors</a>
+<a href="typed-results.html">Typed results</a>
+<a href="callbacks.html">Callbacks</a>
+<a href="providers.html">Dependency injection</a>
+<p>Runtime</p>
+<a href="network.html">Networking</a>
+<a href="async.html">Async I/O</a>
+<a href="jobs.html">Background jobs</a>
+<a href="taskgroup.html">Task groups</a>
+<a href="native.html">Native adapters</a>
+<a href="linux.html">Linux</a>
+<p>Project</p>
+<a href="tooling.html">Compiler tools</a>
+<a href="incremental.html">Incremental checks</a>
+<a href="modelcheck.html" aria-current="page">Model checking</a>
+<a href="bootstrap.html">Bootstrap</a>
+<a href="roadmap.html">Roadmap</a>
+<a href="measurements.html">Benchmark data</a>
+</details>
+<details><summary>HTTP</summary>
+<p>Essentials</p>
+<a href="http/">Get started</a>
+<p>Client</p>
+<a href="http/client.html">HTTP client</a>
+<a href="http/transfers.html">Forms and files</a>
+<p>Server</p>
+<a href="http/server.html">Direct HTTP/1 server</a>
+<a href="http/concurrent.html">Concurrent servers</a>
+<a href="http/content.html">Content and logs</a>
+<p>Connections</p>
+<a href="http/websockets.html">WebSockets</a>
+</details>
+<details><summary>Web</summary>
+<p>Essentials</p>
+<a href="web/">Get started</a>
+<a href="web/linux.html">Linux ARM64</a>
+<a href="web/portable.html">Portable Web</a>
+<a href="web/commands.html">Web CLI</a>
+<p>Application</p>
+<a href="web/development.html">Application setup</a>
+<a href="web/tooling.html">Resources and clients</a>
+<a href="web/providers.html">Providers and services</a>
+<a href="web/registry.html">Install a package</a>
+<a href="web/http.html">HTTP and views</a>
+<a href="web/cors.html">Cross-origin requests</a>
+<a href="web/database.html">Models and databases</a>
+<a href="web/auth.html">Accounts and sessions</a>
+<a href="web/teams.html">Teams starter</a>
+<a href="web/frontend.html">Inertia and SSR</a>
+<p>Services</p>
+<a href="web/services.html">Jobs and workflows</a>
+<a href="web/cloud.html">Cloud storage</a>
+<a href="web/utilities.html">Dates and strings</a>
+<p>Operations</p>
+<a href="web/testing.html">Testing and CI</a>
+<a href="web/logging.html">Logging</a>
+<a href="web/deployment.html">Deployment</a>
+<a href="web/snapshots.html">SQLite recovery</a>
+<a href="web/coverage.html">Platform support</a>
+</details>
+</nav>
+<main id="content"><p class="eyebrow">Vela / 0.9.0-dev</p><h1>Model checking</h1>
+<p>Use <code>import modelcheck</code> to ask whether a safety rule holds in every state reachable from a starting state. The checker explores the model breadth-first. If the rule fails, it returns a shortest sequence of actions that reproduces the failure.</p>
+<h2 id="find-a-double-booking"><a href="#find-a-double-booking">Find a double booking</a></h2>
+<p>Run the <a href="https://github.com/xcrap/vela/blob/main/examples/double_booking.vel">double-booking example</a> from the repository root.</p>
+<div class="snippet"><div class="caption"><span>Shell</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela run examples/double_booking.vel</code></pre></div>
+<p>Two people can each see a free seat before either books it. The first line shows a shortest counterexample.</p>
+<p><code>0 --[A checks]--&gt; 1 --[B checks]--&gt; 3 --[A books]--&gt; 7 --[B books]--&gt; 15</code></p>
+<p>Bits 0 and 1 record who saw the free seat. Bits 2 and 3 record who booked it. State 15 has both booking bits set. The example then checks availability again in the same transition that books the seat. The second run reports <code>One booking at most across 8 reachable states.</code></p>
+<h2 id="define-a-model"><a href="#define-a-model">Define a model</a></h2>
+<p>Encode each distinct state as a unique <code>u64</code>. Include every fact that affects the next state or the safety rule. Represent alternative choices as separate actions numbered from zero through <code>actionCount - 1</code>.</p>
+<ul><li><code>step: scoped fn(u64, u64) -&gt; u64</code> receives the state and action and returns the successor. Return the current state for a disabled action.</li><li><code>invariant: scoped fn(u64) -&gt; bool</code> returns true when the rule holds. The checker tests the initial state and each newly discovered state.</li></ul>
+<p>Both callbacks must give the same answer for the same inputs. Use named functions or <a href="callbacks.html">scoped closures</a> with fixed captured values. A safety result covers only the encoded states, actions and rule. It cannot establish that an implementation matches the model or that a waiting task eventually runs.</p>
+<h2 id="search-and-read-the-report"><a href="#search-and-read-the-report">Search and read the report</a></h2>
+<p>With the example&#x27;s <code>reserve</code> and <code>oneSeat</code> functions, start at state 0, try four actions per state and allow 16 distinct states.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>states = vector()
+actions = vector()
+report = modelcheck.check(<span class="number">0</span>, <span class="number">4</span>, <span class="number">16</span>, reserve, oneSeat, <span class="keyword">mut</span> states, <span class="keyword">mut</span> actions)</code></pre></div>
+<p>Each search clears both caller-owned vectors. The returned <code>modelcheck.Report</code> counts distinct admitted states in <code>visited</code> and calls to <code>step</code> in <code>transitions</code>, including self-loops and repeated successors. Read <code>report.status</code> before using the trace.</p>
+<ul><li><code>modelcheck.Status.Safe</code> means the reachable graph was exhausted and every state passed.</li><li><code>modelcheck.Status.Violated</code> means the vectors contain a shortest counterexample. Actions are tried in ascending order to break ties. If the initial state fails, the trace has one state and no actions.</li><li><code>modelcheck.Status.Incomplete</code> means a limit prevented a conclusion. Inspect <code>report.cutoff</code> before increasing a budget.</li></ul>
+<h2 id="bound-the-search"><a href="#bound-the-search">Bound the search</a></h2>
+<p>Use <code>bounded</code> to replace the state budget with <code>modelcheck.Limits(maxStates, maxTransitions, maxDepth)</code>. All three limits are inclusive. <code>check</code> uses <code>~0</code>, the largest <code>u64</code>, for the transition and depth limits.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>limits = modelcheck.Limits(<span class="number">16</span>, <span class="number">64</span>, <span class="number">4</span>)
+report = modelcheck.bounded(<span class="number">0</span>, <span class="number">4</span>, limits, reserve, oneSeat, <span class="keyword">mut</span> states, <span class="keyword">mut</span> actions)</code></pre></div>
+<ul><li><code>modelcheck.Cutoff.States</code> means another distinct state would exceed the budget. Zero skips the initial state.</li><li><code>modelcheck.Cutoff.Transitions</code> means another action would exceed the budget. With zero actions, the initial state alone can establish safety.</li><li><code>modelcheck.Cutoff.Depth</code> means a new state lies beyond the permitted number of actions from the initial state. This takes precedence over a simultaneous state cutoff.</li><li><code>modelcheck.Cutoff.None</code> accompanies both completed outcomes.</li></ul>
+<p>At the last depth the checker still tries outgoing actions, subject to the transition budget. If every edge leads to a known state, the graph can close exactly at the limit. The checker caps the state budget at 4,194,304 to respect standalone collection growth limits. Memory can run out sooner. Choose a smaller budget to leave room for the queue, predecessor records, trace and other application data.</p>
+<h2 id="replay-and-display-a-counterexample"><a href="#replay-and-display-a-counterexample">Replay and display a counterexample</a></h2>
+<p>After a violation, <code>actions[i]</code> takes <code>states[i]</code> to <code>states[i + 1]</code>. Replay checks the starting state, action range, every transition and the first invariant failure at the final state. It follows just the supplied path. The original breadth-first search establishes shortestness.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="keyword">if</span> report.status == modelcheck.Status.Violated {
+    <span class="keyword">if</span> !modelcheck.replay(<span class="number">0</span>, <span class="number">4</span>, reserve, oneSeat, states, actions) {
+        fail(<span class="string">&quot;invalid counterexample&quot;</span>)
+    }
+    print(modelcheck.formatTrace(states, actions)?)
+    print(modelcheck.formatLabeledTrace(states, actions, describe, label)?)
+}</code></pre></div>
+<p><code>formatTrace</code> uses unsigned decimal labels. <code>formatLabeledTrace</code> takes a state labeler followed by an action labeler, both <code>scoped fn(u64) -&gt; string</code>. Both return <code>Result</code> and require exactly one more state than action. Use <code>replay</code> to verify the contents before displaying a trace from another source.</p>
+<nav class="turn" aria-label="Adjacent guides"><a href="incremental.html">← Incremental checks</a><a href="bootstrap.html">Bootstrap →</a></nav></main>
+<aside><p>On this page</p><a href="#find-a-double-booking">Find a double booking</a>
+<a href="#define-a-model">Define a model</a>
+<a href="#search-and-read-the-report">Search and read the report</a>
+<a href="#bound-the-search">Bound the search</a>
+<a href="#replay-and-display-a-counterexample">Replay and display a counterexample</a>
+<a class="source" href="https://github.com/xcrap/vela/blob/main/docs/modelcheck.md">View on GitHub ↗</a></aside>
+</div></body></html>

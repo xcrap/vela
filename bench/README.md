@@ -12,7 +12,9 @@ Use the [Darwin benchmark runners](darwin/README.md) for standalone builds. The 
 
 ## Native Linux x86-64
 
-The [latest standalone report](results/v0.9-linux-five-rounds/README.md) compares the self-hosted compiler before and after five rounds of optimization. Vela beat both rivals on 9 of 27 strict CPU workloads. On the separate 41-workload elapsed comparison, it had lower medians than both on 3. The strict gate failed. See the [paired tests](results/v0.9-linux-five-rounds/paired/README.md) for individual experiments.
+The [latest standalone report](results/v0.9-linux-scopes/README.md) compares the self-hosted compiler before and after five rounds of optimization. Vela beat both rivals on 10 of 27 strict CPU workloads. On the separate 41-workload elapsed comparison, it had lower medians than both on 5. The strict gate failed. See the [paired tests](results/v0.9-linux-scopes/paired/README.md) for individual experiments.
+
+The [previous five rounds](results/v0.9-linux-five-rounds/README.md) compares the self-hosted compiler before and after five rounds of optimization. Vela beat both rivals on 9 of 27 strict CPU workloads. On the separate 41-workload elapsed comparison, it had lower medians than both on 3. The strict gate failed. See the [paired tests](results/v0.9-linux-five-rounds/paired/README.md) for individual experiments.
 
 The [allocator report](results/v0.9-linux-allocator/README.md) covers scalar pair returns, file reads, memory reuse and JSON parsing. Its [paired comparisons](results/v0.9-linux-allocator/paired/README.md) include page fault measurements for Packets.
 

@@ -51,10 +51,13 @@
 <a href="network.html">Networking</a>
 <a href="async.html">Async I/O</a>
 <a href="jobs.html">Background jobs</a>
+<a href="taskgroup.html">Task groups</a>
 <a href="native.html">Native adapters</a>
 <a href="linux.html">Linux</a>
 <p>Project</p>
 <a href="tooling.html" aria-current="page">Compiler tools</a>
+<a href="incremental.html">Incremental checks</a>
+<a href="modelcheck.html">Model checking</a>
 <a href="bootstrap.html">Bootstrap</a>
 <a href="roadmap.html">Roadmap</a>
 <a href="measurements.html">Benchmark data</a>
@@ -184,6 +187,7 @@ Static information from the optimizer, not a profile. Measure before and after a
 </ul>
 <p>The <a href="https://github.com/xcrap/vela/blob/main/docs/explain.md">full guide</a> lists every remark, its cause and the JSON fields.</p>
 <h2 id="errors-and-fixes"><a href="#errors-and-fixes">Errors and fixes</a></h2>
+<p>After a body edit, <a href="incremental.html">incremental checks</a> can reuse checks for unchanged callers. Use <code>./vela test --changed tests</code> to rerun affected tests. The <a href="modelcheck.html">model checker</a> explores transitions and reports a shortest path to a broken invariant.</p>
 <p><code>./vela check FILE --json</code> reports the first error. For up to 20 diagnostics, use <code>VELA_DRIVER=reference ./vela check FILE --json</code>. This driver also runs in Vela.</p>
 <p><code>./vela fix FILE</code> previews suggested edits as a diff. Add <code>--write</code> to apply them to the entry file after a successful recheck. This command uses Python for file operations and diffs.</p>
 <p>The example below shows the older compiler’s diagnostic format.</p>
@@ -224,7 +228,7 @@ VELA_DRIVER=legacy python3 bench/suite.py .build/snapshot --repeat-full --repeat
 <p>Collection element types are fixed. Scoped closures cannot escape their call. The event loop is cooperative, so a blocking callback delays other work. Foreign callers must supply valid pointers and lengths.</p>
 <p>See <a href="https://github.com/xcrap/vela/blob/main/AGENTS.md">AGENTS.md</a> for the code map and verification rules.</p>
 
-<nav class="turn" aria-label="Adjacent guides"><a href="linux.html">← Linux ARM64</a><a href="bootstrap.html">Bootstrap →</a></nav></main>
+<nav class="turn" aria-label="Adjacent guides"><a href="linux.html">← Linux ARM64</a><a href="incremental.html">Incremental checks →</a></nav></main>
 <aside><p>On this page</p><a href="#coding-agents">Coding agents</a>
 <a href="#primer">Language primer</a>
 <a href="#brief">Brief for one file</a>

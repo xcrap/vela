@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task groups — Vela documentation</title>
+<meta name="description" content="Learn Vela with examples from the native compiler and standard library."><meta name="theme-color" content="#f4f3ef">
+<link rel="canonical" href="https://xcrap.github.io/vela/docs/taskgroup.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/taskgroup.html">
+<meta property="og:title" content="Task groups — Vela documentation"><meta property="og:description" content="Learn Vela with examples from the native compiler and standard library.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/vela-card.png">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://xcrap.github.io/vela/vela-card.png">
+<link rel="icon" href="../assets/flame.svg">
+<link rel="stylesheet" href="../assets/docs.css">
+<link rel="stylesheet" href="../assets/docs-nav.css">
+<link rel="stylesheet" href="../assets/doc-search.css">
+<script defer src="../assets/docs.js"></script>
+<script defer src="../assets/docs-nav.js"></script>
+<script defer src="../assets/doc-search.js"></script>
+</head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header class="docs-header"><div class="wrap">
+<a class="logo" href="../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a>
+<a class="docs" href="./">Docs</a>
+<nav class="docs-sections" aria-label="Documentation sections"><a href="./" aria-current="location">Language</a><a href="http/">HTTP</a><a href="web/">Web</a></nav>
+<button type="button" class="docs-search" hidden aria-label="Search docs"></button>
+<a class="docs-repo" href="https://github.com/xcrap/vela">GitHub <span aria-hidden="true">↗</span></a>
+<button class="docs-menu" type="button" aria-expanded="false" aria-controls="docs-guides" hidden>
+<svg aria-hidden="true" viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 4h14M2 9h14M2 14h14"/></svg>Guides</button>
+</div></header>
+<div class="wrap layout">
+<nav class="rail" id="docs-guides" aria-label="Documentation">
+<details open><summary>Language</summary>
+<p>Essentials</p>
+<a href="./">Get started</a>
+<a href="language.html">Language guide</a>
+<a href="projects.html">Projects and packages</a>
+<p>Language</p>
+<a href="bytes.html">Owned buffers</a>
+<a href="vectors.html">Vectors</a>
+<a href="typed-results.html">Typed results</a>
+<a href="callbacks.html">Callbacks</a>
+<a href="providers.html">Dependency injection</a>
+<p>Runtime</p>
+<a href="network.html">Networking</a>
+<a href="async.html">Async I/O</a>
+<a href="jobs.html">Background jobs</a>
+<a href="taskgroup.html" aria-current="page">Task groups</a>
+<a href="native.html">Native adapters</a>
+<a href="linux.html">Linux</a>
+<p>Project</p>
+<a href="tooling.html">Compiler tools</a>
+<a href="incremental.html">Incremental checks</a>
+<a href="modelcheck.html">Model checking</a>
+<a href="bootstrap.html">Bootstrap</a>
+<a href="roadmap.html">Roadmap</a>
+<a href="measurements.html">Benchmark data</a>
+</details>
+<details><summary>HTTP</summary>
+<p>Essentials</p>
+<a href="http/">Get started</a>
+<p>Client</p>
+<a href="http/client.html">HTTP client</a>
+<a href="http/transfers.html">Forms and files</a>
+<p>Server</p>
+<a href="http/server.html">Direct HTTP/1 server</a>
+<a href="http/concurrent.html">Concurrent servers</a>
+<a href="http/content.html">Content and logs</a>
+<p>Connections</p>
+<a href="http/websockets.html">WebSockets</a>
+</details>
+<details><summary>Web</summary>
+<p>Essentials</p>
+<a href="web/">Get started</a>
+<a href="web/linux.html">Linux ARM64</a>
+<a href="web/portable.html">Portable Web</a>
+<a href="web/commands.html">Web CLI</a>
+<p>Application</p>
+<a href="web/development.html">Application setup</a>
+<a href="web/tooling.html">Resources and clients</a>
+<a href="web/providers.html">Providers and services</a>
+<a href="web/registry.html">Install a package</a>
+<a href="web/http.html">HTTP and views</a>
+<a href="web/cors.html">Cross-origin requests</a>
+<a href="web/database.html">Models and databases</a>
+<a href="web/auth.html">Accounts and sessions</a>
+<a href="web/teams.html">Teams starter</a>
+<a href="web/frontend.html">Inertia and SSR</a>
+<p>Services</p>
+<a href="web/services.html">Jobs and workflows</a>
+<a href="web/cloud.html">Cloud storage</a>
+<a href="web/utilities.html">Dates and strings</a>
+<p>Operations</p>
+<a href="web/testing.html">Testing and CI</a>
+<a href="web/logging.html">Logging</a>
+<a href="web/deployment.html">Deployment</a>
+<a href="web/snapshots.html">SQLite recovery</a>
+<a href="web/coverage.html">Platform support</a>
+</details>
+</nav>
+<main id="content"><p class="eyebrow">Vela / 0.9.0-dev</p><h1>Task groups</h1>
+<p>Use <code>import taskgroup</code> to run a named worker on several inputs concurrently. Each call owns a private <a href="async.html">reactor</a> and waits for every worker to exit before returning. You can collect results in input order or race for the first reply.</p>
+<p>Run the <a href="https://github.com/xcrap/vela/blob/main/examples/async/race.vel">island names example</a>.</p>
+<div class="snippet"><div class="caption"><span>Shell</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela run examples/async/race.vel</code></pre></div>
+<p>The ordered result is always <code>4, 8</code>, the byte lengths of Pico and Terceira. Either worker can win the race. If Pico wins, cleanup reports task 1 cancelled and the result is 4.</p>
+<div class="snippet"><div class="caption"><span>Vela</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code><span class="comment">// Each worker has its own process. Cleanup runs in the parent after</span>
+<span class="comment">// every worker in the group has exited, including cancelled siblings.</span>
+<span class="keyword">import</span> net
+<span class="keyword">import</span> taskgroup
+
+<span class="keyword">fn</span> size(payload: string) -&gt; Result&lt;u64&gt; {
+    <span class="keyword">return</span> success(payload.len)
+}
+
+<span class="keyword">fn</span> cleanup(key: u64, cancelled: bool) {
+    <span class="keyword">if</span> cancelled { print(<span class="string">&quot;Cancelled task &quot;</span> + text(key)) }
+}
+
+<span class="keyword">fn</span> main() {
+    islands = stringVector()
+    push(<span class="keyword">mut</span> islands, <span class="string">&quot;Pico&quot;</span>)
+    push(<span class="keyword">mut</span> islands, <span class="string">&quot;Terceira&quot;</span>)
+    sizes = vector()
+    taskgroup.allValues(islands, net.now() + <span class="number">5000</span>, size, <span class="keyword">mut</span> sizes, cleanup)?
+    print(<span class="string">&quot;In order: &quot;</span> + text(sizes[<span class="number">0</span>]) + <span class="string">&quot;, &quot;</span> + text(sizes[<span class="number">1</span>]))
+
+    winner = taskgroup.raceValue(islands, net.now() + <span class="number">5000</span>, size, cleanup)?
+    print(<span class="string">&quot;First result: &quot;</span> + text(winner))
+}</code></pre></div>
+<h2 id="choose-a-result"><a href="#choose-a-result">Choose a result</a></h2>
+<p>Pass a <code>stringVector</code> of inputs and a named <code>run</code> function of type <code>fn(string) -&gt; Result&lt;u64&gt;</code>. Each task&#x27;s key is its zero-based input index. All four calls return <code>Result&lt;u64&gt;</code>.</p>
+<ul><li><code>taskgroup.allValues(inputs, deadline, run, mut out, cleanup)</code> appends values to a <code>vector</code> in input order and returns the count appended. The first worker error cancels unfinished work. Any failure leaves <code>out</code> unchanged.</li><li><code>taskgroup.raceValue(inputs, deadline, run, cleanup)</code> returns the first reply, including a failure.</li><li><code>taskgroup.all(inputs, deadline, run, complete, cleanup)</code> delivers replies in completion order and returns the task count. A worker error goes to <code>complete</code> and the other tasks continue.</li><li><code>taskgroup.race(inputs, deadline, run, complete, cleanup)</code> cancels the other tasks before calling <code>complete</code> once. It returns the winning key even when that worker failed.</li></ul>
+<p>An empty input produces a count of zero for both all calls. Both race calls return <code>failure(&quot;empty race&quot;)</code>. A worker that exits without replying produces a failed reply.</p>
+<h2 id="parent-callbacks-and-cancellation"><a href="#parent-callbacks-and-cancellation">Parent callbacks and cancellation</a></h2>
+<p>Both callbacks run synchronously in the parent and accept <a href="callbacks.html#scoped-captures">scoped captures</a>.</p>
+<ul><li><code>complete(key: u64, reply: Result&lt;u64&gt;)</code> receives each delivered reply. Check <code>reply.ok</code> before using <code>reply.value</code>.</li><li><code>cleanup(key: u64, cancelled: bool)</code> runs once per accepted input, in input order, after the parent has reaped every worker in the group. A failed reply counts as delivered. Only tasks without a delivered reply have <code>cancelled</code> set to true.</li></ul>
+<p>Cancellation removes queued tasks without starting them and terminates running workers. Put required cleanup in the parent. Worker destructors may never run, and cancellation cannot undo external writes. Keep callbacks short. Calling <code>fail</code> in the parent ends the program and can interrupt cleanup.</p>
+<h2 id="deadlines-and-limits"><a href="#deadlines-and-limits">Deadlines and limits</a></h2>
+<p>Use an absolute monotonic deadline such as <code>net.now() + 5000</code> for five seconds. Queue time counts. At expiry the group stops accepting replies, cancels remaining work and returns <code>failure(&quot;timeout&quot;)</code> after cleanup. The deadline cannot interrupt a running parent callback.</p>
+<p>Each group runs up to four workers at once and shares the parent&#x27;s <a href="jobs.html">16 worker slots</a> with other jobs. A worker cannot start another worker. Each input is limited to 65,536 bytes and consumes its length plus 65,544 bytes of the reactor&#x27;s 16 MiB budget. The group submits all inputs before starting workers. If submission fails, cleanup still runs for every earlier input the reactor accepted.</p>
+<nav class="turn" aria-label="Adjacent guides"><a href="jobs.html">← Background jobs</a><a href="native.html">Native adapters →</a></nav></main>
+<aside><p>On this page</p><a href="#choose-a-result">Choose a result</a>
+<a href="#parent-callbacks-and-cancellation">Parent callbacks and cancellation</a>
+<a href="#deadlines-and-limits">Deadlines and limits</a>
+<a class="source" href="https://github.com/xcrap/vela/blob/main/docs/taskgroup.md">View on GitHub ↗</a></aside>
+</div></body></html>
