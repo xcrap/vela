@@ -1,5 +1,6 @@
 """A register-resident floating recurrence must keep every rounded result."""
 import platform
+import math
 import struct
 import unittest
 
@@ -254,6 +255,67 @@ class FloatLoops(unittest.TestCase):
                 self.assertTrue(bytes.fromhex(direct) in image)
             # The prior result must reach XMM1 before replacing XMM0.
             self.assertTrue(bytes.fromhex("66 0f 28 c8 66 41 0f 28 c3") in image)
+
+    def test_floating_bank_liveness_at_stack_reload(self):
+        for suffix, d0, d1 in (("", 8.5, 6.0), ("fmov d0, x0", 8.5, 6.0),
+                               ("fmov d0, x0\nfmov d1, x1", 8.5, 2.0),
+                               ("b .read\nfmov d0, x0\nfmov d1, x1", 8.5, 6.0)):
+            pre = load(0, bits(2.0)) + load(1, bits(3.0)) + load(12, bits(14.5))
+            post = ["fmov x3, d0", "fmov x4, d1"]
+            for dest, value in ((0, 8.5), (1, 2.0), (3, d0), (4, d1)):
+                post += load(27, bits(value)) + [f"cmp x{dest}, x27", "b.ne vc_trap"]
+            body = "\n".join(pre) + f"""
+    str x0, [sp, #-16]!
+    fmov d0, x0
+    fmov d1, x1
+    fmul d0, d0, d1
+    fmov x0, d0
+    mov x1, x0
+    mov x0, x12
+    fmov d0, x0
+    fmov d1, x1
+    fsub d0, d0, d1
+    fmov x0, d0
+    ldr x1, [sp], #16
+    {suffix}
+.read:
+""" + "\n".join(post)
+            image = self.execute(body)
+            # A popped X1 does not replace D1. A branch ends the proof.
+            self.assertTrue(bytes.fromhex("f2 0f 59 c1 66 0f 28 c8") in image)
+            d0_store = bytes.fromhex("f2 0f 5c c1 f2 41 0f 11 87")
+            self.assertEqual(d0_store in image, not suffix.startswith("fmov d0"))
+            d1_store = bytes.fromhex("f2 41 0f 11 8f 08 01 00 00 f2 0f 5c c1")
+            self.assertEqual(d1_store in image, d1 == 6.0)
+
+    def test_repeated_frame_load_for_root_and_binary(self):
+        for temp, offset, jump in ((12, 0, False), (25, 0, False), (27, 8, False), (12, 0, True)):
+            pre = ["stp x29, x30, [sp, #-16]!", "sub sp, sp, #16", "mov x29, sp"]
+            pre += load(0, bits(2.0)) + ["str x0, [x29]"] + load(1, bits(9.0)) + ["str x1, [x29, #8]"]
+            if jump:
+                pre += [f"mov x{temp}, x1", "b .reload"]
+            left = 9.0 if jump else 2.0
+            right = 3.0 if offset else math.sqrt(2.0)
+            post = ["fmov x13, d0", "fmov x14, d1"]
+            for dest, value in ((0, left-right), (1, right), (13, left-right), (14, right), (temp, left)):
+                post += load(28, bits(value)) + [f"cmp x{dest}, x28", "b.ne vc_trap"]
+            post += ["add sp, sp, #16", "ldp x29, x30, [sp], #16"]
+            image = self.execute("\n".join(pre) + f"""
+    ldr x0, [x29]
+    mov x{temp}, x0
+.reload:
+    ldr x0, [x29, #{offset}]
+    fmov d0, x0
+    fsqrt d0, d0
+    fmov x0, d0
+    mov x1, x0
+    mov x0, x{temp}
+    fmov d0, x0
+    fmov d1, x1
+    fsub d0, d0, d1
+    fmov x0, d0
+""" + "\n".join(post))
+            self.assertEqual(bytes.fromhex("f2 0f 10 45 00 f2 0f 51 c8") in image, offset == 0)
 
     def test_checked_division_guards_and_return_address(self):
         guard = bytes.fromhex("48 89 f7 48 01 ff 0f 84")  # double the bits, branch on zero

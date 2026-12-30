@@ -354,6 +354,85 @@ class Comparisons(unittest.TestCase):
                 plain = self.execute(short.replace("mov x21, #-1", "mov x21, #2"))
                 self.assertTrue(bytes.fromhex("4c 89 ee 4c 89 cb 48 8b 7b f8") in plain)
 
+    def test_consecutive_checked_reads(self):
+        # The guard covers the largest index and rejects spans that wrap.
+        # An invalid range must still execute the successful prefix, then
+        # report the first failing index, flags, base and length.
+        def read(k):
+            return f"""
+    mov x0, x20
+    add x0, x0, #{3+k}
+    mov x1, x0
+    mov x0, x19
+    ldur x2, [x0, #-8]
+    cmp x1, x2
+.branch{k}:
+    b.hs .bad{k}
+    add x0, x0, x1, lsl #3
+.load{k}:
+    ldr x0, [x0]
+    mov x{25+k}, x0
+"""
+
+        setup = """
+    sub sp, sp, #64
+    add x19, sp, #16
+    mov x20, #-3
+    mov x3, #4
+    stur x3, [x19, #-8]
+    mov x25, #0
+    mov x26, #0
+    mov x27, #0
+    mov x28, #0
+"""
+        for k in range(4):
+            setup += f"    mov x4, #{20+k}\n    str x4, [x19, #{8*k}]\n"
+        group = "".join(read(k) for k in range(4))
+        signature = bytes.fromhex("48 8b 5c f2 f8")
+        for form in ("ok", "wrap", "branch", "load", 0, 1, 2, 3):
+            start = setup
+            failed = form if isinstance(form, int) else None
+            if form == "wrap":
+                start += "    mov x20, #-6\n"
+                failed = 0
+            elif form == "branch":
+                start += "    mov x0, x19\n    mov x1, x3\n    mov x2, x3\n    cmp x1, x2\n    b .branch1\n"
+                failed = 1
+            elif form == "load":
+                start += "    add x0, x19, #16\n    b .load1\n"
+            elif failed is not None:
+                start += f"    mov x3, #{failed}\n    stur x3, [x19, #-8]\n"
+            tail = "    b.hs vc_trap\n    cmp x1, #3\n    b.ne vc_trap\n    b .done\n"
+            for k in range(4):
+                tail += f".bad{k}:\n"
+                if k != failed:
+                    tail += "    b vc_trap\n"
+                    continue
+                tail += "    b.lo vc_trap\n    b.eq vc_trap\n" if form == "wrap" else "    b.ne vc_trap\n"
+                tail += "    cmp x0, x19\n    b.ne vc_trap\n"
+                tail += "    mov x4, #-3\n    cmp x1, x4\n" if form == "wrap" else "    cmp x1, x3\n"
+                tail += "    b.ne vc_trap\n    b .done\n"
+            tail += ".done:\n    cmp x2, x3\n    b.ne vc_trap\n"
+            for k in range(4):
+                value = 20+k
+                if (failed is not None and k >= failed) or form == "branch":
+                    value = 0
+                if form == "load" and k < 2:
+                    value = (0, 22)[k]
+                tail += f"    cmp x{25+k}, #{value}\n    b.ne vc_trap\n"
+            with self.subTest(form=form):
+                image = self.execute(start + group + tail + "    add sp, sp, #64\n")
+                self.assertIn(signature, image)
+
+        # A local update can change the next index or base. A gap in
+        # displacements also invalidates the consecutive-range proof.
+        pair = read(0) + read(1) + "    add sp, sp, #64\n    ret\n.bad0:\n.bad1:\n    b vc_trap\n"
+        self.assertIn(signature, self.execute(setup + pair))
+        for change in (pair.replace("mov x25, x0", "mov x20, x0"),
+                       pair.replace("mov x25, x0", "mov x19, x0"),
+                       pair.replace("add x0, x0, #4", "add x0, x0, #5")):
+            self.assertNotIn(signature, self.execute("    ret\n" + setup + change))
+
     def test_repeated_checked_address_after_push(self):
         # The push can replace the array header or the element being read.
         # Keep distinct exits, including the SP and header on the second.
@@ -950,6 +1029,45 @@ class Comparisons(unittest.TestCase):
 """)
         self.assertIn(bytes.fromhex("0f 9f c0 0f b6 c0"), image)
         self.assertIn(bytes.fromhex("0f 97 c0 0f b6 c0"), image)
+
+    def test_bounds_flags_on_cold_exit(self):
+        # The fast CMP/JAE enters a CMC/PUSHF save just before the
+        # independent B.HS suffix. A direct jump enters after the save.
+        cold = bytes.fromhex("f5 9c 41 8f 87 00 02 00 00 41 f6 87 00 02 00 00 01")
+        hot = bytes.fromhex("48 39 fe 0f 83")
+        for value, entry, check in (
+                ("mov x1, #0", "", "b vc_trap"),
+                ("mov x1, #1", "", "b.ne vc_trap"),
+                ("mov x1, #-1", "", "b.eq vc_trap\n    b.pl vc_trap"),
+                ("movz x1, #0x8000, lsl #48", "", "b.vc vc_trap"),
+                ("mov x1, #0", "cmp x1, x1\n    b .enter", "b.ne vc_trap")):
+            body = f"""
+    {value}
+    mov x2, #1
+    cmp xzr, x2
+    {entry}
+    cmp x1, x2
+.enter:
+    b.hs .bounds
+    nop
+    cmp x1, #0
+    b.ne vc_trap
+    ret
+.bounds:
+    b.lo vc_trap
+    adc x9, xzr, xzr
+    cbz x9, vc_trap
+    {check}
+    mov x0, #42
+    b .Kexit
+"""
+            status = 0 if check == "b vc_trap" else 42
+            image = self.execute(body, status=status)
+            # If the fallthrough consumes carry, the save must stay eager.
+            live = self.execute(body.replace("    nop", "    adc x9, xzr, xzr\n    cbnz x9, vc_trap"),
+                                status=status)
+            self.assertEqual(image.count(cold), live.count(cold) + 1)
+            self.assertEqual(image.count(hot), live.count(hot) + 1)
 
     def test_hot_branch_and_set(self):
         image = self.execute("""

@@ -67,11 +67,30 @@ fn overwritten(src: u8[], start: u64, limit: u64) -> bool {
     return false
 }
 
+// A checked index branches to its cold B.HS suffix on failure. If only
+// that edge needs NZCV, reserve CMC and the flag save just before the
+// suffix. Its ordinary entry must still use the caller's saved flags.
+fn boundsPrefix(src: u8[], branch: u64, limit: u64) -> u64 {
+    if instruction(src, branch-1) != 0xeb02003f { return 0 } // CMP X1,X2
+    word = instruction(src, branch)
+    if (word & 0xff00001f) != 0x54000002 || !overwritten(src, branch+1, limit) { return 0 }
+    if overwritten(src, branch+x86control.signedBits(word >> 5, 19), limit) { return 0 }
+    return 9
+}
+
 fn comparison(src: u8[], i: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
     word = instruction(src, i)
     next = instruction(src, i + 1)
     branch = (next & 0xff000010) == 0x54000000
     dest = i + 1 + x86control.signedBits(next >> 5, 19)
+    if branch && word == 0xeb02003f {
+        prefix = boundsPrefix(src, i+1, offsets.len-1)
+        if prefix != 0 {
+            pos = x86integer.direct(word, false, mut out, at)
+            pos = x86.op(mut out, pos, 0x0f83) // JAE using x86 borrow
+            return x86control.rel(mut out, pos, offsets[i+1]-prefix)
+        }
+    }
     saveFlags = !overwritten(src, i + 2, offsets.len - 1) ||
                 (branch && !overwritten(src, dest, offsets.len - 1))
     pos = x86integer.direct(word, saveFlags, mut out, at)
@@ -374,7 +393,10 @@ fn floatSpan(src: u8[], i: u64, scans: u64[]) -> u64 {
     if i + 4 >= scans.len || scans[i] != 0 { return 0 }
     first = instruction(src, i)
     n = 0
-    if (first & 0xffc003ff) == 0xf94003a0 && x86float.frameGroup(src, i, scans) { n = 6 }
+    if (first & 0xffc003ff) == 0xf94003a0 {
+        if x86float.frameGroup(src, i, scans) { n = 6 }
+        else if x86float.frameRoot(src, i, scans) { n = 12 }
+    }
     else if (first & 0xffe0ffff) == 0xaa0003e0 && x86float.registerGroup(src, i, scans) { n = 6 }
     else if first == 0x9e670000 || first == 0x9e620000 || first == 0x9e630000 {
         n = x86float.group(first, instruction(src, i+1), instruction(src, i+2), instruction(src, i+3))
@@ -479,6 +501,62 @@ fn indexArgs(src: u8[], i: u64, n: u64, mut out: u8[], at: u64) -> u64 {
     return x86.op(mut out, pos, 0x488b7bf8) // mov rdi,[rbx-8]
 }
 
+// Consecutive word reads with a shared immutable base and index. Between
+// them only a register copy is allowed: even a frame store could alias
+// the length. Limit the group so all data displacements fit a signed byte.
+fn readSpan(src: u8[], i: u64, scans: u64[]) -> u64 {
+    first = instruction(src, i+1)
+    if (first & 0xffc003ff) != 0x91000000 { return 0 }
+    index = instruction(src, i)
+    base = instruction(src, i+3)
+    count = 0
+    while count < 8 {
+        j = i + count*10
+        if j+9 >= scans.len || indexSpan(src, j, scans) != 5 ||
+           instruction(src, j) != index || instruction(src, j+3) != base ||
+           instruction(src, j+1) != first + (count << 10) ||
+           (instruction(src, j+1) & 0x400000) != 0 ||
+           instruction(src, j+5) != 0xeb02003f ||
+           (instruction(src, j+6) & 0xff00001f) != 0x54000002 ||
+           instruction(src, j+7) != 0x8b010c00 || instruction(src, j+8) != 0xf9400000 { break }
+        if scans[j+5] != 0 || scans[j+6] != 0 || scans[j+7] != 0 || scans[j+8] != 0 { break }
+        count = count+1
+        if j+10 >= scans.len || scans[j+9] != 0 { break }
+        copy = instruction(src, j+9)
+        d = copy & 31
+        if (copy & 0xffffffe0) != 0xaa0003e0 || d < 19 || d > 28 ||
+           d == ((index >> 16) & 31) || d == ((base >> 16) & 31) { break }
+    }
+    if count < 2 { return 0 }
+    return count*10-1
+}
+
+// X0 still holds the first MOV's result. Reject both wraparound and
+// out-of-range groups by resuming at the original ADD: X1 and X2 are
+// overwritten before use, and every partial read and side exit survives.
+fn readGroup(src: u8[], i: u64, span: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
+    last = (span+1)/10-1
+    p = x86.load(mut out, at, 3, (instruction(src, i) >> 16) & 31)
+    p = x86integer.address(instruction(src, i+last*10+1) | 1, mut out, p)
+    p = x86.load(mut out, p, 2, (instruction(src, i+3) >> 16) & 31)
+    p = x86.op(mut out, p, 0x488b7af8) // mov rdi,[rdx-8]
+    p = x86.op(mut out, p, 0x4883fe00 | last) // cmp rsi,last
+    p = x86.op(mut out, p, 0x0f82) // jb
+    p = x86control.rel(mut out, p, offsets[i+1])
+    p = x86.op(mut out, p, 0x4839fe0f83) // cmp rsi,rdi / jae
+    p = x86control.rel(mut out, p, offsets[i+1])
+    if !overwritten(src, i+span, offsets.len-1) {
+        p = x86.op(mut out, p, 0xf5)
+        p = x86.save(mut out, p)
+    }
+    for k in 0..last {
+        p = x86.op(mut out, p, 0x488b5cf2) // mov rbx,[rdx+8*rsi+disp8]
+        p = x86.put(mut out, p, 1, (k-last)*8)
+        p = x86.store(mut out, p, 3, instruction(src, i+10*k+9) & 31)
+    }
+    return x86.op(mut out, p, 0x488b1cf2) // mov rbx,[rdx+8*rsi]
+}
+
 // A checked write can push its destination before reading the same
 // element on the right. Require identical register-only index staging.
 // The push can alias the length or data, so repeat both memory reads.
@@ -541,12 +619,14 @@ fn stackedBinary(src: u8[], i: u64, n: u64, offsets: u64[], mut out: u8[], at: u
     opcode = x86float.binaryOpcode(instruction(src, i+n-2))
     p = x86.op(mut out, p, 0xf20000c1 | (opcode << 8))
     p = x86.op(mut out, p, 0x66480f7ece) // movq rsi,xmm1
-    p = x86.store(mut out, p, 6, 33)
-    p = x86float.storeDouble(mut out, p, 0)
+    dead = x86float.replaced(src, i+n, offsets.len-1)
+    if (dead & 2) == 0 { p = x86.store(mut out, p, 6, 33) }
+    if (dead & 1) == 0 { p = x86float.storeDouble(mut out, p, 0) }
     return x86float.copyDouble(0, mut out, p)
 }
 
 fn specialize(src: u8[], i: u64, tag: u64, offsets: u64[], symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
+    if tag >> 32 == 23 { return readGroup(src, i, tag & 0xffffffff, offsets, mut out, at) }
     if tag >> 32 == 22 { return pushAndRead(src, i, tag & 0xffffffff, offsets, mut out, at) }
     if tag >> 32 == 21 { return stackedBinary(src, i, tag & 0xffffffff, offsets, mut out, at) }
     if tag >> 32 == 20 { return divide(i, offsets, mut out, at) }
@@ -573,7 +653,7 @@ fn specialize(src: u8[], i: u64, tag: u64, offsets: u64[], symbols: dict, bss: u
     if tag >> 32 == 8 { return x86loop.emit(src, i, tag & 0xffffffff, offsets, mut out, at) }
     if tag >> 32 == 7 { return constant(src, i, tag & 0xffffffff, mut out, at) }
     if tag >> 32 == 6 {
-        return x86float.emitChain(src, i, tag & 0xffffffff, mut out, at)
+        return x86float.emitChain(src, i, tag & 0xffffffff, offsets.len-1, mut out, at)
     }
     if tag >> 32 == 5 { return removeLast((tag & 1) != 0, offsets[i + 1], mut out, at) }
     if tag >> 32 == 4 { return append(tag, offsets[i + 1], mut out, at) }
@@ -631,7 +711,14 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
                     if repeatedIndex(src, i, span, scans) {
                         span = span * 2 + 8
                         scans[i] = (22 << 32) | span
-                    } else { scans[i] = (19 << 32) | span }
+                    } else {
+                        group = 0
+                        if span == 5 { group = readSpan(src, i, scans) }
+                        if group != 0 {
+                            span = group
+                            scans[i] = (23 << 32) | span
+                        } else { scans[i] = (19 << 32) | span }
+                    }
                 } else {
                     span = stackedSpan(src, i, scans)
                     if span != 0 { scans[i] = (21 << 32) | span }
@@ -643,6 +730,7 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
         if span != 0 {
             pos = pos + prefix
             for j in i+1..i+span {
+                cold = cold + boundsPrefix(src, j, offsets.len-1)
                 offsets[j] = ~cold
                 cold = cold + lower(src, j, offsets, 0, mut scratch, 0) + 5
             }
@@ -650,6 +738,7 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
             pos = pos + comparison(src, i, offsets, mut scratch, prefix)
             // Negative offsets temporarily refer to alternate entries.
             // Each executes the standalone consumer then jumps back.
+            cold = cold + boundsPrefix(src, i+1, offsets.len-1)
             offsets[i + 1] = ~cold
             cold = cold + lower(src, i + 1, offsets, 0, mut scratch, 0) + 5
         } else { pos = pos + lower(src, i, offsets, 0, mut scratch, prefix) }
@@ -687,9 +776,14 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
         at = offsets[i]
         if scans[i] != 0 { at = specialize(src, i, scans[i], offsets, symbols, areas[2], mut out, at) }
         kind = scans[i] >> 32
-        if kind == 6 || kind == 7 || kind == 13 || kind == 17 || kind == 19 || kind == 20 || kind == 21 || kind == 22 {
+        if kind == 6 || kind == 7 || kind == 13 || kind == 17 || kind == 19 || kind == 20 || kind == 21 || kind == 22 || kind == 23 {
             if at != offsets[i + (scans[i] & 0xffffffff)] { fail("unstable native group size") }
         } else if at >= pos {
+            prefix = boundsPrefix(src, i, offsets.len-1)
+            if prefix != 0 {
+                save = x86.op(mut out, at-prefix, 0xf5) // CMC to ARM no-borrow
+                if x86.save(mut out, save) != at { fail("unstable bounds flag save") }
+            }
             tail = lower(src, i, offsets, areas[1], mut out, at)
             tail = x86.op(mut out, tail, 0xe9)
             x86control.rel(mut out, tail, offsets[i + 1])

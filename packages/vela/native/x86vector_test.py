@@ -7,8 +7,9 @@ from x86row_test import load, MASK
 
 
 APPEND = bytes.fromhex("f3 41 0f 7f 02 66 0f d4 c1 49 83 c2 10")
-PRODUCT = bytes.fromhex("48 89 c1 48 31 f9 49 89 0a 4c 01 c0")
+PRODUCT = bytes.fromhex("66 0f 6f d8 66 0f ef da f3 41 0f 7f 1a")
 RAMP = bytes.fromhex("f3 41 0f 7f 02 66 0f fc c1 49 89 ca 72")
+PERIODIC = bytes.fromhex("f3 41 0f 7f 02 49 89 ca 72")
 MASKED = bytes.fromhex("66 48 0f 7e c0 48 21 f8 4c 01 c0")
 DRAIN = bytes.fromhex("f3 41 0f 6f 4a e0 66 0f d4 c1")
 
@@ -64,6 +65,12 @@ def append(start, count, capacity, initial=(), *, alternate=False, changed=False
         value = [f"movz x0, #{offset}", "mov x12, x0", "mov x0, x23", "mov x1, x19",
                  "add x0, x0, x1", f"and x0, x0, #{mask}", "mov x1, x0", "mov x0, x12",
                  "add x0, x0, x1"]
+    verify = []
+    if step is not None and len(initial) + count <= capacity:
+        # Without growth both x3 and x4 must survive the packed stores.
+        for reg, sentinel in ((3, 0x87654321fedcba98), (4, 0x0123456789abcdef)):
+            code.extend(load(reg, sentinel))
+            verify.extend(expect(reg, sentinel))
     if alternate:
         alternate_value = 77 if byte else 777
         code.extend(["mov x0, x21", f"mov x1, #{alternate_value}", "b .inside"])
@@ -74,7 +81,7 @@ def append(start, count, capacity, initial=(), *, alternate=False, changed=False
                  "b.ne vc_trap", "b.lo vc_trap", "b.mi vc_trap", "b.vs vc_trap",
                  "cmp x0, x21", "b.ne vc_trap", *expect(1, stop), *expect(19, stop),
                  *expect(20, stop), *expect(2, len(initial) + count),
-                 "ldr x4, [x21, #16]", "cmp x12, x4", "b.ne vc_trap",
+                 *verify, "ldr x6, [x21, #16]", "cmp x12, x6", "b.ne vc_trap",
                  # Return once through the link left by the last push.
                  "cbnz x28, .checked", "mov x28, #1", "sub x19, x19, #1", "ret", ".checked:"])
     if frame:
@@ -156,15 +163,43 @@ class VectorLoops(unittest.TestCase):
         self.check_loop(append(7, 23, 16, (3, 4), step=33, frame=True, alternate=True), PRODUCT)
         self.check_loop(append(3, 9, 12, step=5, changed=True), PRODUCT, eligible=False)
 
+    def test_product_pair_boundary(self):
+        for count in (7, 8, 9, 10, 11, 64, 65):
+            for step in (0, 1 << 63, 0xfedcba9876543211):
+                with self.subTest(count=count, step=step):
+                    body = append(MASK-count, count, count+3, (31,), step=step,
+                                  seed=0x5a5a55aa1234abcd, frame=True)
+                    self.check_loop(body, PRODUCT)
+
     def test_masked_byte_append(self):
         # All partial tails, full blocks, a carry at byte 255, nonzero
         # initial lengths, and the largest permitted output byte.
         for n in range(1, 21):
             with self.subTest(count=n):
                 self.check_loop(append(4, n, 26, (33, 2, 1), mask=255, seed=MASK-9), RAMP)
-        self.check_loop(append(0, 37, 0, mask=7, offset=248), MASKED)
+        self.check_loop(append(0, 37, 0, mask=7, offset=248), PERIODIC)
         self.check_loop(append(MASK-25, 25, 24, mask=60, offset=19, frame=True), MASKED)
         self.check_loop(append(3, 18, 30, mask=127, offset=121, alternate=True), MASKED)
+
+    def test_periodic_bytes(self):
+        # Every encodable low mask and every remainder after a 16-byte
+        # block. Force odd starting addresses and a carry into bit 8.
+        for mask in (1, 2, 3, 4, 6, 7, 8, 12, 14, 15):
+            for tail in range(16):
+                with self.subTest(mask=mask, tail=tail):
+                    body = append(253, 17+tail, 36, (1, 2, 3), mask=mask,
+                                  offset=255-mask, seed=MASK-3, frame=True)
+                    image = self.execute(".Lmanaged_pair_scans:\n" + body)
+                    self.assertIn(PERIODIC, image)
+        self.check_loop(append(3, 68, 0, mask=14, seed=None), PERIODIC)
+        self.check_loop(append(MASK-39, 39, 40, mask=8, offset=5), PERIODIC)
+        self.check_loop(append(3, 65, 80, mask=16, offset=21), PERIODIC, eligible=False)
+        # Disjoint bits require a register operand on AArch64. Such an
+        # AND is outside the immediate-mask proof and must stay scalar.
+        for mask in (5, 9, 10, 11, 13):
+            body = append(251, 33, 40, mask=mask, offset=255-mask)
+            body = body.replace(f"and x0, x0, #{mask}", f"mov x6, #{mask}\nand x0, x0, x6")
+            self.check_loop(body, PERIODIC, eligible=False)
 
     def test_byte_index_append(self):
         for count in range(1, 36):
@@ -183,11 +218,12 @@ class VectorLoops(unittest.TestCase):
     def test_masked_byte_validation(self):
         # Even if the particular range fits, the full expression is
         # unproven. A later invalid byte still traps at the scalar push.
-        self.check_loop(append(0, 9, 12, mask=15, offset=241, seed=0), MASKED, eligible=False)
+        self.check_loop(append(0, 9, 12, mask=15, offset=241, seed=0), PERIODIC, eligible=False)
         self.check_loop(append(0, 9, 12, mask=511, seed=0), MASKED, eligible=False)
         body = append(0, 18, 20, mask=15, offset=241, seed=0)
         image = self.execute(".Lmanaged_pair_scans:\n" + body, status=70)
         self.assertNotIn(MASKED, image)
+        self.assertNotIn(PERIODIC, image)
 
     def test_frame_slot_alias(self):
         # The first append overwrites the frame slot holding its own
@@ -222,7 +258,7 @@ class VectorLoops(unittest.TestCase):
     def test_modified_helper_bodies(self):
         for body, signature, header in ((append(4, 10, 10), APPEND, b"vc_push:\n"),
                                         (append(2, 8, 10, step=3), PRODUCT, b"vc_push:\n"),
-                                        (append(1, 8, 8, mask=7), MASKED, b"vc_push_byte:\n"),
+                                        (append(1, 8, 8, mask=7), PERIODIC, b"vc_push_byte:\n"),
                                         (drain(12, 9), DRAIN, b"vc_pop:\n")):
             # Even an equivalent replacement changes the proven runtime body.
             image = self.execute(".Lmanaged_pair_scans:\n" + body,
