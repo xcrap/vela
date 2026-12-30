@@ -27,6 +27,9 @@ on:
       - 'tools/fix.py'
       - 'packages/vela/bootstrap/seed/**'
       - 'packages/vela/native/*.vel'
+      - 'packages/vela/native/x86*_test.py'
+      - 'packages/vela-json/src/*.vel'
+      - 'packages/vela-json/tests/portable_test.py'
       - 'packages/vela/src/hostsys_linux.s'
       - 'packages/vela/src/freestanding.s'
       - 'examples/async/providers.vel'
@@ -116,8 +119,15 @@ jobs:
           python3 -B packages/vela/bootstrap/core/freestanding_test.py
           python3 -B packages/vela/bootstrap/core/inspection_test.py
           python3 -B packages/vela/bootstrap/core/optimize_test.py
+          python3 -B packages/vela/bootstrap/core/register_loop_test.py
+          python3 -B packages/vela/bootstrap/core/arena_test.py
+          python3 -B packages/vela/bootstrap/core/runtime_fast_test.py
+          python3 -B packages/vela-json/tests/portable_test.py
           python3 -B packages/vela/bootstrap/core/native_calls_test.py
           if [ "$(uname -m)" = x86_64 ]; then
+            python3 -B packages/vela/native/x86integer_test.py InPlace
+            python3 -B packages/vela/native/x86comparison_test.py
+            python3 -B packages/vela/native/x86loop_test.py
             python3 -B tools/linux/bridge_test.py
             python3 -B tools/linux/native_test.py
             python3 -B tools/test_standalone.py
