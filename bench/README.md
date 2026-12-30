@@ -6,9 +6,15 @@ The [agent benchmark](agents/README.md) measures something else: how many model 
 
 Linux x86-64 comparisons use the standalone Vela compiler by default. Use `VELA_DRIVER=reference` for the Vela reference stages. The historical Rust-hosted compiler and the Apple Silicon comparison harness use `VELA_DRIVER=legacy`. Keep reports from different compiler paths separate. A failed standalone build stops the comparison.
 
+## Native Apple Silicon
+
+Use the [Darwin benchmark runners](darwin/README.md) for standalone builds. The [first standalone Mac snapshot](results/v0.9-mac-standalone/README.md) covers two runs each of 13 kernels, three upstream CPU rows, Particles and four apps, plus an isolated scalar and NEON UTF-8 comparison. Two apps needed a SQLite adapter unavailable on that revision.
+
 ## Native Linux x86-64
 
-The [latest standalone report](results/v0.9-linux-bulk/README.md) covers guarded sums, redundant stores, text, vectors and x86-64 code generation. Vela beat both rivals on 4 of 27 strict CPU rows and had lower elapsed medians than both on 3 of 41 descriptive rows. The strict gate failed. The report includes all nine sets of samples, the changes in work performed and a comparison with the previous run.
+The [latest standalone report](results/v0.9-linux-rows/README.md) compares register loops, UTF-8 validation, JSON row projection and allocation with the previous build. Vela beat both rivals on 4 of 27 strict CPU rows. It had lower elapsed medians than both on 3 of 41 descriptive rows. The strict gate failed.
+
+The [bulk operations report](results/v0.9-linux-bulk/README.md) covers guarded sums, redundant stores, text, vectors and x86-64 code generation. Vela beat both rivals on 4 of 27 strict CPU rows and had lower elapsed medians than both on 3 of 41 descriptive rows. The strict gate failed. The report includes all nine sets of samples, the changes in work performed and a comparison with the previous run.
 
 The [two-register report](results/v0.9-linux-pairs/README.md) compares two-register returns, integer maps and decimal formatting with the [earlier register allocation run](results/v0.9-linux-registers/README.md). Vela beat both rivals on 2 of 27 strict CPU workloads and had lower elapsed medians on 3 of 41 descriptive workloads. Both reports include all raw samples.
 
