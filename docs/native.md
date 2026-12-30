@@ -64,7 +64,7 @@ cc main.c libmath.a -o demo
 ./demo
 ```
 
-The generated C signature has up to six argument slots. Each `u64` or `i64` takes one slot. A shared `u8[]` or `u64[]` takes two, a pointer and an element count. For a `Result<u64>` return, reserve the final slot for an output pointer. The caller receives a status code. Only success writes the output. Plain integer returns keep their usual C type.
+The generated C signature has up to six argument slots. Each `u64` or `i64` takes one slot. A shared `u8[]` or `u64[]` takes two, a pointer and an element count. If the function takes an array or returns `Result<u64>`, reserve the final slot for an output pointer. The caller receives a status code. Only success writes the output. Functions with only integer inputs and an integer return keep their direct C signature.
 
 Use a single Vela library per process. Calls from different threads are serialized. Recursive entry is unsupported. Return a failure for recoverable conditions. Runtime traps still stop the process. Linux ARM64 has no library adapter yet. See [C and Swift examples](library.md).
 
