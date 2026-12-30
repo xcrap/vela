@@ -412,6 +412,45 @@ fn portableDigits(s: string, start: u64, seed: u64) -> Scanned {
     return Scanned(n, i)
 }
 
+// An unsigned JSON coefficient and two small counts. The low byte of
+// shape counts fractional digits, the next byte counts input bytes.
+// Zero shape delegates exponents, long numbers and syntax errors to the
+// caller's full number reader. Delimiters belong to the enclosing parser.
+struct Fixed {
+    coefficient: u64
+    shape: u64
+}
+
+fn portableFixed(s: string, start: u64) -> Fixed {
+    if start >= s.len { return Fixed(0, 0) }
+    n = s[start] - '0'
+    if n > 9 { return Fixed(0, 0) }
+    i = start + 1
+    while i < s.len {
+        d = s[i] - '0'
+        if d > 9 { break }
+        if n == 0 || i - start >= 19 { return Fixed(0, 0) }
+        n = n * 10 + d
+        i = i + 1
+    }
+    places = 0
+    if i < s.len && s[i] == '.' {
+        fraction = i + 1
+        i = fraction
+        while i < s.len {
+            digit = s[i] - '0'
+            if digit > 9 { break }
+            if i - start >= 20 { return Fixed(0, 0) }
+            n = n * 10 + digit
+            i = i + 1
+        }
+        places = i - fraction
+        if places == 0 { return Fixed(0, 0) }
+    }
+    if i < s.len && (s[i] | 32) == 'e' { return Fixed(0, 0) }
+    return Fixed(n, ((i - start) << 8) | places)
+}
+
 fn portableStringEnd(doc: string, data: Blob, start: u64) -> u64 {
     i = portableStringStop(data, start + 1)
     if i < doc.len && doc[i] == '"' { return i + 1 }

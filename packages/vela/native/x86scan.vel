@@ -27,7 +27,7 @@ fn emit(kind: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
     if kind >> 32 == 1 { return x86hex.emit(kind & 0xffffffff, offsets, mut out, at) }
     if kind >> 30 == 1 { return x86bytes.writeHint(kind & 0x3fffffff, offsets, mut out, at) }
     if kind >= 256 { return x86decimal.emit(kind, mut out, at) }
-    if kind >= 120 && kind <= 123 { return x86json.emit(kind, mut out, at) }
+    if kind >= 120 && kind <= 124 { return x86json.emit(kind, mut out, at) }
     if kind >= 100 { return x86bytes.emit(kind, mut out, at) }
     if kind == 2 { return asciiPrefix(mut out, at) }
     return utf8(mut out, at)

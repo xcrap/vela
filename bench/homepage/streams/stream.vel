@@ -2,44 +2,27 @@ import json
 import scan
 import decimal
 
-// Read the coefficient while checking the grammar. The first 19 digits
-// fit in u64. Longer coefficients and exponents use the exact range reader.
-fn number(s: string, at: u64, mut stats: u64[]) -> u64 {
+// The fast reader returns a checked coefficient for up to 19 digits.
+// The ordinary JSON grammar and the exact converter handle the rest.
+fn number(s: string, at: u64, powers: u64[], mut stats: u64[]) -> u64 {
     start = at
     sign = 0
     if s[at] == '-' {
         start = at + 1
         sign = 1 << 63
     }
-    whole = json.portableDigits(s, start, 0)
-    if whole.end == start { fail("expected digit") }
-    digits = whole.end - start
-    if digits > 1 && s[start] == '0' { fail("leading zero") }
-    i = whole.end
-    n = whole.value
-    places = 0
-    if i < s.len && s[i] == '.' {
-        fraction = json.portableDigits(s, i + 1, n)
-        places = fraction.end - i - 1
-        if places == 0 { fail("empty fraction") }
-        digits = digits + places
-        n = fraction.value
-        i = fraction.end
-    }
+    fixed = json.portableFixed(s, start)
+    i = start + (fixed.shape >> 8)
     bits = 0
-    if i < s.len && (s[i] | 32) == 'e' {
-        i = i + 1
-        if i < s.len && (s[i] == '-' || s[i] == '+') { i = i + 1 }
-        exponent = json.portableDigits(s, i, 0)
-        if exponent.end == i { fail("empty exponent") }
-        i = exponent.end
+    if fixed.shape == 0 {
+        i = json.numberEnd(s, at)
+        if i <= start { fail("expected number") }
         bits = decimal.bitsRange(s, start, i)
-    } else if digits > 19 {
-        bits = decimal.bitsRange(s, start, i)
-    } else if places == 0 {
-        bits = floatBits(f64(n))
+    } else if (fixed.shape & 255) == 0 {
+        bits = floatBits(f64(fixed.coefficient))
     } else {
-        bits = decimal.coefficientBits(n, places)
+        places = fixed.shape & 255
+        bits = decimal.ratioBits(fixed.coefficient, places, powers[places])
     }
     if bits >= 0x7ff0000000000000 { fail("non-finite number") }
     stats[4] = stats[4] + 1
@@ -88,7 +71,7 @@ fn quoted(s: string, data: Blob, start: u64, field: u64, mut stats: u64[]) -> u6
 
 // Keep just one closing delimiter per open container. An empty container
 // may close immediately after its opener, but never after a comma.
-fn walk(s: string, data: Blob, mut stats: u64[]) {
+fn walk(s: string, data: Blob, powers: u64[], mut stats: u64[]) {
     frames = bytes(128)
     depth = 0
     close = 0
@@ -117,7 +100,7 @@ fn walk(s: string, data: Blob, mut stats: u64[]) {
         } else if tag == '"' {
             i = quoted(s, data, i, 3, mut stats)
         } else if tag <= '9' {
-            i = number(s, i, mut stats)
+            i = number(s, i, powers, mut stats)
         } else {
             i = json.portableAtom(s, i, tag)
             if i == 0 { fail("invalid literal") }
@@ -161,9 +144,14 @@ fn main() {
     count = scan.integer(times, 0)
     if count.end != times.len || count.value <= 0 { fail("invalid count") }
     data = scan.asBytes(doc)?
+    // A coefficient has at most 19 digits. Share the exact denominators
+    // across all numbers without caching input-dependent work.
+    powers = array(20)
+    powers[0] = 1
+    for j in 1..20 { powers[j] = powers[j - 1] * 10 }
     stats = array(13)
     for i in 0..u64(count.value) {
-        walk(doc, data, mut stats)
+        walk(doc, data, powers, mut stats)
     }
     print("iters=" + times + " objs=" + text(stats[0]) + " arrs=" + text(stats[1]) +
         " keys=" + text(stats[2]) + " strs=" + text(stats[3]) + " nums=" + text(stats[4]) +

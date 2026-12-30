@@ -1,6 +1,7 @@
 """Check the managed JSON SSE2 entry points against portable Vela and Python."""
 from pathlib import Path
 import platform
+import re
 import sys
 import unittest
 
@@ -24,6 +25,9 @@ fn probe(doc: string, raw: Blob, at: u64) {
     print(json.portableStringStop(raw, at))
     print(run.value)
     print(run.end)
+    fixed = json.portableFixed(doc, at)
+    print(fixed.coefficient)
+    print(fixed.shape)
 }
 
 fn main() {
@@ -48,7 +52,18 @@ def expected(doc, raw, at):
     while end < len(raw) and raw[end] >= 32 and raw[end] not in (34, 92):
         h = ((h ^ raw[end]) * (at * 313)) & MASK
         end += 1
-    return pos, n, stop, min(len(raw), end), h, end
+    # Match the entire digit run, including any leading zeroes. A
+    # following exponent always requires the general number parser.
+    fixed = (0, 0)
+    if at < len(doc):
+        match = re.compile(rb"([0-9]+)(?:\.([0-9]*))?").match(doc, at)
+        if match:
+            whole, tail = match.groups()
+            digits = whole + (tail or b"")
+            if (tail != b"" and len(digits) <= 19 and not (whole.startswith(b"0") and len(whole) > 1)
+                    and doc[match.end():match.end()+1] not in (b"e", b"E")):
+                fixed = int(digits), len(match[0]) * 256 + len(tail or b"")
+    return pos, n, stop, min(len(raw), end), h, end, *fixed
 
 
 @unittest.skipUnless(platform.machine() == "x86_64", "requires the x86-64 linker")
@@ -74,28 +89,31 @@ class JsonScans(NativeCase):
             exe.chmod(0o700)
             image = exe.read_bytes()
             for code in ("66 0f da ca 66 0f 74 c8", "66 0f f8 c2 66 0f 6f c8",
-                         "66 0f 74 f4 66 0f eb ce"):
+                         "66 0f 74 f4 66 0f eb ce", "48 c1 e0 08 48 09 c6 48 89 fb"):
                 self.assertEqual(bytes.fromhex(code) in image, native, code)
             for width in [0, 1, 7, 8, 15, 16, 17, 31, 32, 33, 65]:
                 # Run from every alignment, including starts on UTF-8
                 # continuation bytes, past EOF and at the wrapping limit.
-                doc = (b"1234567890" * 7 + b"a" + b" \n\r\t" * 17 + b"\x0b" +
-                       bytes(range(1, 128)) + "🌊京".encode() + b"7" * width)
+                doc = (b" \x0b \x0c a b \t x " + b"1234567890" * 7 + b"a" + b" \n\r\t" * 17 + b"\x0b" +
+                       bytes(range(1, 128)) + "🌊京".encode() + b"0.0,12e+3;0E2;01.5;2.,00;19.001;0.000000000000000001;" +
+                       b"1234567890123456789.8;1.234567890123456789;1.2345678901234567890;" +
+                       b"7" * width + (b" " if width == 31 else b""))
                 raw = (b"A" * 50 + b'"' + b"z" * 50 + b"\\" + b"X" * 50 + b"\x1f" +
                        bytes(range(256)) + b"b" * width)
+                raw += b"z" * max(0, len(doc) - len(raw))
                 if width == 0:
                     doc = raw = b""
                 doc_path.write_bytes(doc)
                 raw_path.write_bytes(raw)
                 values = list(map(int, self.run_cmd(exe, doc_path, raw_path).stdout.split()))
                 for row, at in enumerate([*range(len(raw) + 2), MASK]):
-                    self.assertEqual(tuple(values[6*row:6*row+6]), expected(doc, raw, at),
+                    self.assertEqual(tuple(values[8*row:8*row+8]), expected(doc, raw, at),
                                      (name, width, at))
-                self.assertEqual(len(values), (len(raw) + 3) * 6)
+                self.assertEqual(len(values), (len(raw) + 3) * 8)
 
     def test_reserved_identifiers(self):
         src = self.base / "probe.vel"
-        for name in ("skip", "portableHashRun", "portableStringStop", "portableDigits"):
+        for name in ("skip", "portableHashRun", "portableStringStop", "portableDigits", "portableFixed"):
             src.write_text(f"fn json_{name}() -> u64 {{ return 1 }}\nfn main() {{ print(42) }}\n")
             error = self.run_cmd(VELA, "check", src, "--self-hosted", status=1).stderr
             self.assertIn("reserved identifier", error)

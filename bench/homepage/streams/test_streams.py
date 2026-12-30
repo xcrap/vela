@@ -93,6 +93,14 @@ class Checks(unittest.TestCase):
                     check(literal, ["vela"])
                     check("[" + literal + ",null,false]", ["vela"])
 
+            # Compare signed binary64 conversion around the transition
+            # from a packed coefficient to the complete range reader.
+            for digits in [18, 19, 20, 21]:
+                raw = ("9876543210" * 3)[:digits]
+                for split in range(1, digits):
+                    decimal = raw[:split] + "." + raw[split:]
+                    check("[-0.0,-" + decimal + "," + decimal + "e-2]", ["vela"])
+
             malformed = [b"", b"   ", b"[1,]", b"[+2]", b"[00]", b"[1.]", b"[1e]", b'["\xc0\x80"]',
                          b'{"a":0 "b":1}', b'{"a":false,}', b'{"a":"\\ud800"}', b'{}[]',
                          b'["\\u0000"]', b"[1e999]", b"[" * 129 + b"]" * 129, b"[{}",

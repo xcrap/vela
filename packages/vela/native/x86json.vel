@@ -8,14 +8,16 @@ const ordinary = 120
 const hashed = 121
 const digits = 122
 const space = 123
+const fixed = 124
 
 fn index(symbols: dict, mut scans: u64[]) {
     if !hasKey(symbols, ".Lmanaged_pair_scans") || !hasKey(symbols, ".Vtext_error") { return }
-    for kind in ordinary..space+1 {
+    for kind in ordinary..fixed+1 {
         name = "portableStringStop"
         if kind == hashed { name = "portableHashRun" }
         if kind == digits { name = "portableDigits" }
         if kind == space { name = "skip" }
+        if kind == fixed { name = "portableFixed" }
         address = symbols["user_9600_json_" + name]
         if address >= 320 && (address & 3) == 0 && address / 4 < scans.len - 1 {
             scans[address / 4] = kind
@@ -61,7 +63,24 @@ fn blockMask(kind: u64, mut out: u8[], at: u64) -> u64 {
 // R10..RSI is the checked run. Fold every byte in source order. The
 // hash seed and multiplier are arguments. All arithmetic wraps at 64 bits.
 fn reduce(kind: u64, mut out: u8[], at: u64) -> u64 {
-    empty = x86.op(mut out, at, 0x4939f273)         // cmp r10,rsi / jae
+    p = at
+    if kind == hashed {
+        // Eight bytes per back edge. The earlier stop scan proved all
+        // eight bytes ordinary. FNV still folds them in strict order.
+        p = x86.op(mut out, p, 0x4889f24c29d2)     // rdx = rsi - r10
+        short = x86.op(mut out, p, 0x48c1ea0374)
+        group = short + 1
+        p = group
+        for offset in 0..8 {
+            p = x86.op(mut out, p, 0x420fb64c13)  // movzx ecx,[rbx+r10+offset]
+            p = x86.put(mut out, p, 1, offset)
+            p = x86.op(mut out, p, 0x4831cf490faffb)
+        }
+        p = x86.op(mut out, p, 0x4983c20848ffca75)
+        p = x86.put(mut out, p, 1, group - p - 1)
+        out[short] = p - short - 1
+    }
+    empty = x86.op(mut out, p, 0x4939f273)         // cmp r10,rsi / jae
     loop = empty + 1
     p = x86.op(mut out, loop, 0x420fb60c13)         // ecx = byte [rbx+r10]
     if kind == digits {
@@ -76,18 +95,93 @@ fn reduce(kind: u64, mut out: u8[], at: u64) -> u64 {
     return x86.op(mut out, p, 0x4889fb)              // value in x0, end already in x1
 }
 
+// Read one unsigned fixed-point magnitude in a leaf call. Bound the
+// input to 20 bytes plus one lookahead byte, enough for a decimal point
+// and 19 digits. Reject longer/exponent forms without publishing a prefix.
+// RBX/RSI are the input base and offset. R10 walks to RDX, R11 is the
+// first fractional position or zero. RDI accumulates the coefficient.
+fn magnitude(mut out: u8[], at: u64) -> u64 {
+    tagged = x86.op(mut out, at, 0x4885db0f88)
+    p = x86.op(mut out, tagged + 4, 0x488b53f8)
+    outside = x86.op(mut out, p, 0x4839d60f83)
+    p = x86.op(mut out, outside + 4, 0x488d4615)  // lea rax,[rsi+21]
+    p = x86.op(mut out, p, 0x4839c2480f47d0)      // rdx = min(length, rax)
+    p = x86.op(mut out, p, 0x0fb63c3383ef30)
+    first = x86.op(mut out, p, 0x83ff090f87)
+    p = x86.op(mut out, first + 4, 0x4c8d56014531db)
+    exits = array(2)
+    leading = 0
+    integral = 0
+    for part in 0..2 {
+        loop = p
+        exits[part] = x86.op(mut out, p, 0x4939d273) // i == limit
+        p = x86.op(mut out, exits[part] + 1, 0x420fb60413)
+        delimiter = x86.op(mut out, p, 0x8d48d083f90977)
+        p = delimiter + 1
+        if part == 0 {
+            leading = x86.op(mut out, p, 0x4885ff0f84) // second digit after zero
+            p = leading + 4
+        }
+        p = x86.op(mut out, p, 0x488d3cbf488d3c79) // n = n*10 + digit
+        p = x86.op(mut out, p, 0x49ffc2eb)
+        p = x86.put(mut out, p, 1, loop - p - 1)
+        out[delimiter] = p - delimiter - 1
+        if part == 0 {
+            integral = x86.op(mut out, p, 0x3c2e75)
+            p = x86.op(mut out, integral + 1, 0x49ffc24d89d3)
+        }
+    }
+    out[integral] = p - integral - 1
+    exponent = x86.op(mut out, p, 0x0c203c6574)
+    p = exponent + 1
+    for j in 0..2 { out[exits[j]] = p - exits[j] - 1 }
+    p = x86.op(mut out, p, 0x4c89d04829f031f6)    // width in rax
+    integer = x86.op(mut out, p, 0x4d85db74)
+    empty = x86.op(mut out, integer + 1, 0x4c89d64c29de74)
+    // For fractions allow one extra byte for the decimal point.
+    longFraction = x86.op(mut out, empty + 1, 0x4883f81477)
+    ready = x86.op(mut out, longFraction + 1, 0xeb)
+    out[integer] = ready - integer
+    longWhole = x86.op(mut out, ready + 1, 0x4883f81377)
+    out[ready] = longWhole - ready
+    p = x86.op(mut out, longWhole + 1, 0x48c1e0084809c6) // width << 8 | places
+    p = x86.op(mut out, p, 0x4889fb)
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    x86control.rel(mut out, first, p)
+    x86control.rel(mut out, outside, p)
+    x86control.rel(mut out, leading, p)
+    out[exponent] = p - exponent - 1
+    out[empty] = p - empty - 1
+    out[longFraction] = p - longFraction - 1
+    out[longWhole] = p - longWhole - 1
+    p = x86.op(mut out, p, 0x31db31f6)            // delegate
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    x86control.rel(mut out, tagged, p)
+    return p
+}
+
 // RBX = input, RSI = offset, RDI = optional seed, XMM2 = optional factor.
 // Preserve all arguments on fallback. Only full unaligned 16-byte loads
 // are allowed. The scalar tail also handles the last byte of a page.
 fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
+    if kind == fixed { return magnitude(mut out, at) }
     tagged = x86.op(mut out, at, 0x4885db0f88)
     p = x86.op(mut out, tagged + 4, 0x488b53f8)     // length
     outside = x86.op(mut out, p, 0x4839d60f83)       // start >= length
     p = outside + 4
     direct = 0
+    single = 0
+    last = 0
     if kind == space {
         direct = x86.op(mut out, p, 0x803c33200f87) // no whitespace at this offset
-        p = direct + 4
+        // A single space between a colon and value needs no SIMD setup.
+        // Consume it first. Other bytes <= 32 still need the exact mask.
+        other = x86.op(mut out, direct + 4, 0x75) // jne general
+        p = x86.op(mut out, other + 1, 0x48ffc6)
+        last = x86.op(mut out, p, 0x4839d60f83)
+        single = x86.op(mut out, last + 4, 0x803c33200f87)
+        p = single + 4
+        out[other] = p - other - 1
     }
     if kind == hashed || kind == digits { p = x86.op(mut out, p, 0x4989f2) }
     if kind == hashed { p = x86.load(mut out, p, 11, 3) }
@@ -139,7 +233,11 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     out[end] = p - end - 1
     out[stop] = p - stop - 1
     if extra != 0 { out[extra] = p - extra - 1 }
-    if direct != 0 { x86control.rel(mut out, direct, p) }
+    if kind == space {
+        x86control.rel(mut out, direct, p)
+        x86control.rel(mut out, single, p)
+        x86control.rel(mut out, last, p)
+    }
     if kind == hashed || kind == digits { p = reduce(kind, mut out, p) }
     else { p = x86.op(mut out, p, 0x4889f3) }
     p = x86.op(mut out, p, 0x41ffa7f0000000)
