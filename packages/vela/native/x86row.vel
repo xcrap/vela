@@ -118,7 +118,7 @@ fn stagedOverwrite(src: u8[], start: u64, end: u64, guest: u64) -> bool {
         if sign(w) && other == 0 { other = i + distance(w) }
         else if copy(w) {
             if ((w >> 16) & 31) == guest { return false }
-        } else if !moveZero(w) && !memory(w) { return false }
+        } else if !moveZero(w) && !memory(w) && (w & 0xbfc00000) != 0x91000000 { return false }
         i = i+1
     }
     return false
@@ -239,7 +239,49 @@ fn guarded(src: u8[], i: u64, end: u64) -> u64 {
     return upper + 3 + distance(skip)
 }
 
-fn rangeCheck(src: u8[], i: u64, end: u64, homes: u64[], mut out: u8[], at: u64) -> u64 {
+// If the common successor only stores values, place a copy before
+// the slow checks. Neither the temporary nor the bound can be consumed
+// by these stores or by the next row before replacement. Materialize
+// both on the final iteration so the complete register bank is visible.
+fn storeTail(src: u8[], first: u64, stop: u64, end: u64, homes: u64[], t: u64, k: u64,
+             value: u64, entry: u64, exit: u64, mut out: u8[], at: u64) -> u64 {
+    if stop+4 > end || stop+12 < end || (end-stop) % 2 != 0 || value > 0x7fffffff ||
+       !replaces(word(src, first), t) || !stagedOverwrite(src, first, end, k) { return 0 }
+    d = homes[t]-1
+    p = x86.registers(mut out, at, 0x81, 7, d) // cmp temporary,imm32
+    p = x86.put(mut out, p, 4, value)
+    slow = x86.op(mut out, p, 0x7300) // jae original checks
+    p = slow
+    last = 0
+    i = stop
+    while i < end {
+        loadCopy = word(src, i)
+        store = word(src, i+1)
+        source = (loadCopy >> 16) & 31
+        if !copy(loadCopy) || (loadCopy & 31) != t || source == t || source == k ||
+           (store & 0xffc003ff) != (0xf9000040 | t) { return 0 }
+        last = homes[source]-1
+        p = access(store, last, mut out, p)
+        i = i+2
+    }
+    p = adjust((word(src, end) >> 10) & 4095, false, 7, mut out, p)
+    p = x86.op(mut out, p, 0x4983ea017500) // sub r10,1 / jnz entry
+    if p-entry > 128 { return 0 }
+    out[p-1] = (entry-p) & 255
+    p = x86.registers(mut out, p, 0x89, last, d)
+    p = x86integer.immediate(mut out, p, homes[k]-1, value, true)
+    p = exchange(homes, mut out, p, true)
+    p = x86.op(mut out, p, 0xe9)
+    p = x86control.rel(mut out, p, exit)
+    if p-slow > 127 { return 0 }
+    out[slow-1] = p-slow
+    return p
+}
+
+// A standalone offset denotes a completed inline tail. A high word
+// records the target of an ordinary jump to the shared successor.
+fn rangeCheck(src: u8[], i: u64, end: u64, homes: u64[], begin: u64, entry: u64, exit: u64,
+              mut out: u8[], at: u64) -> u64 {
     stop = guarded(src, i, end)
     if stop == 0 { return 0 }
     upper = i + 1 + distance(word(src, i + 1))
@@ -264,6 +306,8 @@ fn rangeCheck(src: u8[], i: u64, end: u64, homes: u64[], mut out: u8[], at: u64)
         stop = next
     }
     if count < 2 || !replaces(word(src, stop), t) { return 0 }
+    tail = storeTail(src, begin, stop, end, homes, t, k, value, entry, exit, mut out, p)
+    if tail != 0 { return tail }
     p = x86integer.immediate(mut out, p, homes[k] - 1, value, true)
     p = x86.registers(mut out, p, 0x39, homes[k] - 1, d)
     p = x86.op(mut out, p, 0x0f82)
@@ -300,8 +344,9 @@ fn emit(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
             w = (w & ~31) | (word(src, drop) & 31)
         } else if copy(w) && i + 1 < end && joins[i + 1 - first] == 0 {
             if fastEdge == 0 {
-                fastEdge = rangeCheck(src, i, end, homes, mut out, p)
-                if fastEdge != 0 { p = (fastEdge & 0xffffffff) + 4 }
+                fastEdge = rangeCheck(src, i, end, homes, first, locations[0], offsets[last+1], mut out, p)
+                if fastEdge >> 32 != 0 { p = (fastEdge & 0xffffffff) + 4 }
+                else if fastEdge != 0 { p = fastEdge }
             }
             pending = forward(src, i, w, end)
             if pending != 0 { continue }
@@ -336,7 +381,7 @@ fn emit(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
         }
     }
     locations[end - first] = p
-    if fastEdge != 0 {
+    if fastEdge >> 32 != 0 {
         x86control.rel(mut out, fastEdge & 0xffffffff, locations[(fastEdge >> 32) - first])
     }
     for i in first..end {

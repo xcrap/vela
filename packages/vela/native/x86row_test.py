@@ -221,6 +221,42 @@ class Rows(unittest.TestCase):
         self.assertNotIn(combined, self.guarded(cold="mov x1, x1", check=MASK-6))
         self.assertNotIn(combined, self.guarded(last="mov x20, x20"))
 
+    def test_short_store_tail_and_scratch_on_exit(self):
+        for cold_last, live, save_k in ((False, False, False), (True, False, False),
+                                        (False, True, False), (False, False, True)):
+            rows = [(0, 15), (16, -3), (-(1 << 63), 6), (9, 12)]
+            if cold_last:
+                rows.reverse()
+                rows.append((-3, 18))
+            body = ["sub sp, sp, #128", "mov x2, sp", f"mov x3, #{len(rows)}", "mov x1, #7"]
+            expected = []
+            for i, pair in enumerate(rows):
+                for j, v in enumerate(pair):
+                    body += load(0, v & MASK) + [f"str x0, [x2, #{16*i + 8*j}]"]
+                    expected.append(abs(v) - int(abs(v) >= 16) if j == 0 or not save_k else 16)
+            body += [".Lrow23:", "ldr x0, [x2]", "mov x20, x0", "ldr x0, [x2, #8]", "mov x21, x0"]
+            if live:
+                body.append("mov x19, x1")
+            body += ["movz x1, #123"]
+            for reg in (20, 21):
+                body += [f"mov x0, x{reg}", f"tbz x0, #63, .check{reg}", "movz x0, #0",
+                         f"mov x1, x{reg}", "sub x0, x0, x1", f"mov x{reg}, x0", f".check{reg}:",
+                         f"mov x0, x{reg}", "movz x1, #16", "cmp x0, x1", f"b.lo .next{reg}",
+                         f"sub x{reg}, x{reg}, #1", f".next{reg}:"]
+            body += ["mov x0, x20", "str x0, [x2]", "mov x0, x1" if save_k else "mov x0, x21",
+                     "str x0, [x2, #8]", "add x2, x2, #16", "sub x3, x3, #1", "cbnz x3, .Lrow23",
+                     "cmp x3, #0", "b.ne vc_trap", "cmp x1, #16", "b.ne vc_trap",
+                     f"cmp x0, #{expected[-1]}", "b.ne vc_trap", "mov x4, sp",
+                     f"add x4, x4, #{len(rows)*16}", "cmp x2, x4", "b.ne vc_trap"]
+            if live:
+                body += ["cmp x19, #16", "b.ne vc_trap"]
+            for i, value in enumerate(expected):
+                body += [f"ldr x1, [sp, #{i*8}]"] + load(4, value) + ["cmp x1, x4", "b.ne vc_trap"]
+            body += ["add sp, sp, #128"]
+            image = self.execute("\n".join(body))
+            self.assertIn(BACKEDGE, image)
+            self.assertEqual(bytes.fromhex("49 83 ea 01 75") in image, not live and not save_k)
+
     def test_bank_and_excess_pressure(self):
         image = self.loop("""
     mov x22, x0
