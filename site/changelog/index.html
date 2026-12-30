@@ -102,8 +102,8 @@
  <div id="updates" class="journal">
  <div class="archiveRule">
   <div class="tabs areas" role="group" aria-label="Filter changes">
-   <button data-filter="all" aria-pressed="true">All <small>49</small></button>
-<button data-filter="language" aria-pressed="false">Language <small>42</small></button>
+   <button data-filter="all" aria-pressed="true">All <small>50</small></button>
+<button data-filter="language" aria-pressed="false">Language <small>43</small></button>
 <button data-filter="http" aria-pressed="false">HTTP <small>4</small></button>
 <button data-filter="web" aria-pressed="false">Web <small>3</small></button>
   </div>
@@ -155,6 +155,11 @@
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
         <time datetime="2026-12-30" class="mono">30 Dec 2026</time>
        </div>
+    <article id="change-e6d10ee" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/e6d10ee646b0beef2f73245633970fad5586cde1">e6d10ee ↗</a></div>
+     <h4><a href="#change-e6d10ee">Check adjacent array reads together</a></h4>
+     <p>On Linux x86-64, Vela can check up to eight adjacent elements together. If the range wraps or crosses the end of the array, the original reads run in order and stop at the first invalid index. The compiler also keeps more floating-point values in registers and reuses space for vectors.</p><a href="../docs/measurements.html#linux-09" class="under">See the measurements <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
     <article id="change-a175d03" data-area="language">
      <div class="sub mono"><span>Language</span><a class="hash" href="https://github.com/xcrap/vela/commit/a175d03626c0f52be39d5468742db07edc0f1c5f">a175d03 ↗</a></div>
      <h4><a href="#change-a175d03">Check the paths to a broken rule</a></h4>

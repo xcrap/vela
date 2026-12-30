@@ -106,27 +106,47 @@
 </nav>
 <main id="content"><p class="eyebrow">Vela / 0.9.0-dev</p><h1>Benchmark data</h1>
 <h2 id="linux-09"><a href="#linux-09">Linux x86-64 · 0.9 development</a></h2>
-<p>All workloads passed their output checks. Vela won against both Rust and Blood on 10 of 27 CPU workloads (<code>fib</code>, <code>lcg</code>, <code>hailstone</code>, <code>strings</code>, <code>modules</code>, <code>counts</code>, <code>vec_index_write</code>, <code>balance</code>, <code>tokens</code>, <code>tcp</code>). The strict gate requires a win in every comparison. Each win needs at least a 3% reduction in median CPU time and a statistically significant paired result. In <code>modules</code>, Vela proves that the terms repeat every 32,768 iterations, scales the sum of one complete cycle and runs the tail. This measures elimination of repeated work.</p>
-<p>The separate elapsed-time comparison recorded lower medians for Vela than both rivals on 5 of 41 workloads (<code>str_split_lines</code>, <code>map_u64_lookup</code>, <code>vec_index_write</code>, <code>utf8_validate_16mb</code>, <code>sha256_16mb</code>). In <code>vec_index_write</code> the optimizer eliminates redundant stores and executes only the final 4,096 of four million writes.</p>
-<p>The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-scopes/paired/README.md">paired trials</a> compare two Vela versions on the same CPU, alternating their order. Across ten pairs per workload, median process CPU time fell 23.1% for N-body, 44.7% for mixed allocations, 39.0% for integer map inserts and 55.6% for byte pushes. The newer build used less CPU in all ten pairs for each of these four workloads. In the separate elapsed comparison, Rust and Blood both finished N-body and mixed allocations faster than Vela.</p>
-<p>The tables here compare <code>a175d03</code> with Rust and Blood.</p>
-<p>These selected medians are in milliseconds. One run on a shared Intel Xeon Platinum 8573C used the self-hosted Vela compiler, Blood 0.0.24 and Rust 1.101.0. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-scopes/README.md">full Linux report</a> includes every sample, the exact compiler versions, and all losses and inconclusive results.</p>
+<p>All workloads passed their output checks. Vela beat both Rust and Blood on 8 of 27 CPU workloads (<code>fib</code>, <code>lcg</code>, <code>strings</code>, <code>modules</code>, <code>counts</code>, <code>vec_index_write</code>, <code>tcp</code>, <code>fanout</code>). The strict gate failed. It requires a win in every comparison, with at least a 3% reduction in median CPU time and a statistically significant paired result.</p>
+<p>The separate elapsed-time comparison recorded lower medians for Vela than both rivals on 6 of 41 workloads (<code>vec_sum_i64</code>, <code>bytes_eq</code>, <code>blake3_16mb</code>, <code>map_u64_lookup</code>, <code>vec_index_write</code>, <code>sha256_16mb</code>).</p>
+<p>Two optimizations skip repeated work. In <code>modules</code>, Vela proves the terms repeat every 32,768 iterations, scales the sum of one complete cycle and runs the tail. In <code>vec_index_write</code>, it eliminates redundant stores and executes only the final 4,096 of four million writes.</p>
+<h3 id="paired-cpu"><a href="#paired-cpu">Paired Vela builds · process CPU time</a></h3>
+<p>The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-native-arithmetic/paired/README.md">paired trials</a> compare two Vela versions on a shared AMD EPYC 9V74. Each pair ran the same workload on one CPU, with the order alternating between pairs. The table shows median process CPU time over 12 pairs per workload, including startup. Negative changes mean the newer compiler used less CPU time. The final column counts how often it did so.</p>
+<div class="table" tabindex="0"><table><thead><tr><th>Workload</th><th>Before (ms)</th><th>After (ms)</th><th>Change</th><th>Lower after</th></tr></thead><tbody>
+<tr><td>N-body</td><td>1680.230</td><td>869.381</td><td>-48.3%</td><td>12/12</td></tr>
+<tr><td>Mixed allocations</td><td>355.213</td><td>224.208</td><td>-36.9%</td><td>10/12</td></tr>
+<tr><td>Arena allocation</td><td>18.855</td><td>21.305</td><td>+13.0%</td><td>5/12</td></tr>
+<tr><td>Particles</td><td>309.003</td><td>262.246</td><td>-15.1%</td><td>8/12</td></tr>
+<tr><td>Vector push</td><td>101.700</td><td>85.470</td><td>-16.0%</td><td>8/12</td></tr>
+<tr><td>Byte push</td><td>17.850</td><td>16.596</td><td>-7.0%</td><td>6/12</td></tr>
+<tr><td>Nested map and vector updates</td><td>111.234</td><td>66.570</td><td>-40.2%</td><td>12/12</td></tr>
+<tr><td>Integer map inserts</td><td>190.255</td><td>100.496</td><td>-47.2%</td><td>10/12</td></tr>
+</tbody></table></div>
+<p>A separate repeat used 40 pairs per workload. These shorter workloads are especially sensitive to process startup and host load.</p>
+<div class="table" tabindex="0"><table><thead><tr><th>Workload</th><th>Before (ms)</th><th>After (ms)</th><th>Change</th><th>Lower after</th></tr></thead><tbody>
+<tr><td>Arena allocation</td><td>18.735</td><td>14.872</td><td>-20.6%</td><td>25/40</td></tr>
+<tr><td>Vector push</td><td>62.209</td><td>49.951</td><td>-19.7%</td><td>27/40</td></tr>
+<tr><td>Byte push</td><td>8.518</td><td>8.214</td><td>-3.6%</td><td>21/40</td></tr>
+</tbody></table></div>
+<h3 id="linux-comparisons"><a href="#linux-comparisons">Vela, Blood and Rust · CPU and elapsed time</a></h3>
+<p>This separate comparison shows selected medians in milliseconds from one run on the same host. The <a href="https://github.com/xcrap/vela/commit/9dfa69314f2e1947a3aaade804a6dcf6869e080b">measured checkout</a> used the <a href="https://github.com/xcrap/vela/commit/e6d10ee646b0beef2f73245633970fad5586cde1">Vela compiler at <code>e6d10ee</code></a>, Blood 0.0.24 and Rust 1.101.0. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-native-arithmetic/README.md">full Linux report</a> includes every sample, the exact compiler versions, and all losses and inconclusive results.</p>
 <div class="table" tabindex="0"><table><thead><tr><th>Workload</th><th>Clock</th><th>Vela</th><th>Blood</th><th>Rust</th></tr></thead><tbody>
-<tr><td>Smooth</td><td>CPU</td><td>3.574</td><td>3.486</td><td>3.454</td></tr>
-<tr><td>Heap</td><td>CPU</td><td>3.283</td><td>3.167</td><td>3.221</td></tr>
-<tr><td>Window</td><td>CPU</td><td>4.268</td><td>3.226</td><td>3.204</td></tr>
-<tr><td>Packets</td><td>CPU</td><td>1.847</td><td>1.673</td><td>1.711</td></tr>
-<tr><td>Module calls</td><td>CPU</td><td>0.071</td><td>1.146</td><td>1.128</td></tr>
-<tr><td>Signed arithmetic</td><td>CPU</td><td>2.753</td><td>2.972</td><td>2.926</td></tr>
-<tr><td>Strings</td><td>CPU</td><td>0.857</td><td>2.411</td><td>3.576</td></tr>
-<tr><td>Ledger</td><td>CPU</td><td>5.366</td><td>6.153</td><td>6.294</td></tr>
-<tr><td>Tokens</td><td>CPU</td><td>0.813</td><td>2.239</td><td>2.382</td></tr>
-<tr><td>Large Tokens</td><td>CPU</td><td>16.604</td><td>14.681</td><td>15.646</td></tr>
-<tr><td>Mixed allocations</td><td>Elapsed</td><td>136.231</td><td>40.118</td><td>34.487</td></tr>
-<tr><td>JSON parsing</td><td>Elapsed</td><td>15.406</td><td>4.767</td><td>23.989</td></tr>
-<tr><td>Particles</td><td>Elapsed</td><td>146.702</td><td>159.784</td><td>132.876</td></tr>
-<tr><td>UTF-8 validation</td><td>Elapsed</td><td>1.672</td><td>1.714</td><td>1.688</td></tr>
-<tr><td>N-body</td><td>Elapsed</td><td>755.521</td><td>107.972</td><td>150.574</td></tr>
+<tr><td>Smooth</td><td>CPU</td><td>5.161</td><td>4.005</td><td>4.000</td></tr>
+<tr><td>Heap</td><td>CPU</td><td>4.489</td><td>3.789</td><td>3.755</td></tr>
+<tr><td>Window</td><td>CPU</td><td>5.027</td><td>3.665</td><td>3.528</td></tr>
+<tr><td>Packets</td><td>CPU</td><td>3.381</td><td>2.054</td><td>2.077</td></tr>
+<tr><td>Module calls</td><td>CPU</td><td>0.094</td><td>0.791</td><td>0.811</td></tr>
+<tr><td>Signed arithmetic</td><td>CPU</td><td>3.494</td><td>2.860</td><td>3.286</td></tr>
+<tr><td>Strings</td><td>CPU</td><td>1.009</td><td>3.217</td><td>5.178</td></tr>
+<tr><td>Ledger</td><td>CPU</td><td>9.256</td><td>8.087</td><td>8.785</td></tr>
+<tr><td>Tokens</td><td>CPU</td><td>1.943</td><td>2.822</td><td>3.586</td></tr>
+<tr><td>Large Tokens</td><td>CPU</td><td>40.139</td><td>28.326</td><td>34.623</td></tr>
+<tr><td>Mixed allocations</td><td>Elapsed</td><td>210.391</td><td>48.781</td><td>35.657</td></tr>
+<tr><td>JSON parsing</td><td>Elapsed</td><td>23.401</td><td>9.180</td><td>51.043</td></tr>
+<tr><td>Particles</td><td>Elapsed</td><td>186.811</td><td>169.268</td><td>779.086</td></tr>
+<tr><td>UTF-8 validation</td><td>Elapsed</td><td>1.312</td><td>1.151</td><td>1.366</td></tr>
+<tr><td>N-body</td><td>Elapsed</td><td>761.200</td><td>134.007</td><td>152.901</td></tr>
+<tr><td>Vector push</td><td>Elapsed</td><td>26.565</td><td>5.177</td><td>22.725</td></tr>
+<tr><td>Byte push</td><td>Elapsed</td><td>3.674</td><td>2.582</td><td>3.812</td></tr>
 </tbody></table></div>
 <h2 id="apple-archive"><a href="#apple-archive">Apple Silicon · 0.6 archive</a></h2>
 <p>The <a href="../benchmarks/">performance dashboard</a> compares the 20-module compiler build with Rust and Blood. It includes all four elapsed-time runs, both CPU runs, compiler timings and a JSON download. Select “Only unresolved” to find workloads where Vela missed a win in any run.</p>
@@ -238,6 +258,8 @@
  <p>A <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.6-parallel/integrated/README.md">separate run with the updated HTTP and Web packages</a> recorded 15 of 20 application wins in both passes. The charts and downloads above use the original comparison.</p>
 <nav class="turn" aria-label="Adjacent guides"><a href="roadmap.html">← Roadmap</a><a href="../">Vela home →</a></nav></main>
 <aside><p>On this page</p><a href="#linux-09">Linux x86-64 · 0.9</a>
+<a href="#paired-cpu">Paired Vela builds</a>
+<a href="#linux-comparisons">Vela, Blood and Rust</a>
 <a href="#apple-archive">Apple Silicon · 0.6</a>
 <a href="#elapsed">Elapsed time</a>
 <a href="#cpu">Application CPU time</a>

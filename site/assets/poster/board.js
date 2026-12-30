@@ -1,7 +1,7 @@
 'use strict';
 const suites={
   full:{label:'Workloads',clock:'Elapsed time',note:'Median of six process medians. Elapsed times are descriptive.',
-    picks:['utf8_validate_16mb','particles','closure_hof_chain','hex_decode','arena_alloc_20k','f64_parse_and_fmt']},
+    picks:['utf8_validate_16mb','particles','nbody','alloc_churn_mixed','arena_alloc_20k','f64_parse_and_fmt']},
   kernels:{label:'Kernels',clock:'Thread CPU',note:'24 rounds per kernel. Strict wins require a 3% margin and a paired sign test.',
     picks:['strings','modules','counts','packets','heap','window']},
   apps:{label:'Apps',clock:'Child CPU',note:'30 rounds per app, including startup. Strict wins require a 3% margin and a paired sign test.',
@@ -11,7 +11,7 @@ const titles={utf8_validate_16mb:'UTF-8 validation',closure_hof_chain:'Closure c
  arena_alloc_20k:'Arena allocation',textstat:'Text statistics',zstd_decompress:'Zstandard decode',
  json_parse:'JSON parsing',hex_decode:'Hex decode',hex_encode:'Hex encode',fib:'Fibonacci',lcg:'LCG',nbody:'N-body',
  sha256_16mb:'SHA-256 · 16 MB',blake3_16mb:'BLAKE3 · 16 MB',ast_enum_fold:'AST enum fold',u64_to_str:'u64 to string',
- str_to_u64:'String to u64',bytes_eq:'Byte equality',vec_sum_i64:'Vector sum · i64',str_split_lines:'Split lines',
+ str_to_u64:'String to u64',bytes_eq:'Byte equality',alloc_churn_mixed:'Mixed allocations',vec_sum_i64:'Vector sum · i64',str_split_lines:'Split lines',
  map_str_insert:'Map string insert',interner_100k:'String interning',str_push:'String push',str_join:'String join'};
 const title=k=>titles[k]||k.replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
 const time=ns=>(ns/1e6).toFixed(ns<1e6?4:3);

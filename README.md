@@ -80,6 +80,7 @@ After a function body changes, the standalone compiler can [reuse checks for unc
 | [Callbacks](docs/callbacks.md) | Pass a checked [named handler](examples/handlers.vel) or a scoped closure that borrows local state. |
 | [Network I/O](docs/network.md) | Use nonblocking TCP and UDP sockets, partial reads, deadlines and [worker processes](examples/net/workers.vel). |
 | [Model checking](docs/modelcheck.md) | Find and replay the shortest path to a [double booking](examples/double_booking.vel). |
+| [Property testing](examples/properties/README.md) | Generate action sequences, shrink a failing sequence and replay it. |
 | [Task groups](docs/taskgroup.md) | [Collect results or race tasks](examples/async/race.vel) with a shared deadline and cleanup for cancelled work. |
 | [Asynchronous work](docs/async.md) | Dispatch a SQLite query to a [cancellable job](docs/jobs.md) and [resume the HTTP response](examples/async/providers.vel). |
 | [Freestanding Linux](docs/freestanding.md) | Build a static ARM64 executable with [typed kernel calls](examples/freestanding/main.vel) and no libc dependency. |
@@ -193,6 +194,8 @@ fn main() {
 ```
 
 The map shows how `retry.deadline` reaches `fixed.now` through `clock.now`. The compiler resolves that call directly to `fixed.now` with no runtime lookup or generated wrapper.
+
+The [save test](examples/providers/README.md) pairs a fixed clock with a simulated write failure. Use `./vela map` to trace each service call to the provider selected by the test.
 
 Only the entry file can bind providers. Import both user modules before the binding. For several services, write `provide { clock = fixed, output = console }`. Each service module needs exactly one provider. Its ordinary functions must match every declared service function by name, argument types, `mut` markers and return type, even for unused functions. Parameter names can differ. You can check a library on its own before choosing a provider.
 
@@ -309,7 +312,7 @@ See the [client configuration and examples](tools/README.md) and [project intent
 
 The compiler test suites in this checkout use Python 3. Run `./vela test` for the default compiler or `VELA_DRIVER=reference ./vela test` for the reference compiler. See the [benchmark guide](bench/README.md) for the comparison tools and [Linux x86-64 checks](bench/README.md#native-linux-x86-64).
 
-The [latest Linux measurements](bench/results/v0.9-linux-scopes/README.md) cover all nine suites. The programs passed the output checks. Vela beat both other compilers on 10 of 27 strict CPU workloads. It had the lowest median on 5 of 41 workloads in the separate elapsed-time comparison. The strict performance gate still fails. See the [benchmark archive](bench/README.md) for previous runs.
+The [latest Linux measurements](bench/results/v0.9-linux-native-arithmetic/README.md) cover all nine suites. The programs passed the output checks. Vela beat both Rust and Blood on 8 of 27 strict CPU workloads. It had the lowest median on 6 of 41 workloads in the separate elapsed-time comparison. The strict performance gate failed. See the [benchmark archive](bench/README.md) for previous runs.
 
 ## Implementation and limits
 

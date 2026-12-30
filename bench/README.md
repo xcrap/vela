@@ -10,9 +10,13 @@ Linux x86-64 comparisons use the standalone Vela compiler by default. Use `VELA_
 
 Use the [Darwin benchmark runners](darwin/README.md) for standalone builds. The [first standalone Mac snapshot](results/v0.9-mac-standalone/README.md) covers two runs each of 13 kernels, three upstream CPU rows, Particles and four apps, plus an isolated scalar and NEON UTF-8 comparison. Two apps needed a SQLite adapter unavailable on that revision.
 
+In GitHub Actions, select [Apple Silicon comparisons](https://github.com/xcrap/vela/actions/workflows/apple-comparisons.yml) and choose **Run workflow**. The [workflow](../.github/workflows/apple-comparisons.yml) runs on macOS. The `apple-reports` artifact contains standalone results for the kernels, upstream CPU workloads, apps, Particles and UTF-8. The Web reports use the legacy compiler with one and four workers. Keep those reports separate from the standalone runs and from Linux measurements.
+
 ## Native Linux x86-64
 
-The [latest standalone report](results/v0.9-linux-scopes/README.md) compares the self-hosted compiler before and after five rounds of optimization. Vela beat both rivals on 10 of 27 strict CPU workloads. On the separate 41-workload elapsed comparison, it had lower medians than both on 5. The strict gate failed. See the [paired tests](results/v0.9-linux-scopes/paired/README.md) for individual experiments.
+The [latest standalone report](results/v0.9-linux-native-arithmetic/README.md) covers checked array access, floating-point arithmetic and vector allocation. Vela beat both Rust and Blood on 8 of 27 strict CPU workloads. The strict performance gate failed. In a separate comparison, Vela recorded lower elapsed medians than both on 6 of 41 workloads. The [paired trials](results/v0.9-linux-native-arithmetic/paired/README.md) compare Vela builds on the same host.
+
+The [previous standalone report](results/v0.9-linux-scopes/README.md) compares the self-hosted compiler before and after five rounds of optimization. Vela beat both rivals on 10 of 27 strict CPU workloads. On the separate 41-workload elapsed comparison, it had lower medians than both on 5. The strict gate failed. See the [paired tests](results/v0.9-linux-scopes/paired/README.md) for individual experiments.
 
 The [previous five rounds](results/v0.9-linux-five-rounds/README.md) compares the self-hosted compiler before and after five rounds of optimization. Vela beat both rivals on 9 of 27 strict CPU workloads. On the separate 41-workload elapsed comparison, it had lower medians than both on 3. The strict gate failed. See the [paired tests](results/v0.9-linux-five-rounds/paired/README.md) for individual experiments.
 
@@ -41,6 +45,8 @@ The [two-register report](results/v0.9-linux-pairs/README.md) compares two-regis
 The [0.9 development results](results/v0.9-linux-self-hosted/README.md) measure the standalone compiler on Linux x86-64. The programs passed the output checks. Vela did not meet the strict performance gate against Blood and Rust. The report includes all 27 CPU comparisons and 41 descriptive elapsed medians.
 
 The [0.8.0-rc.6 results](results/v0.8-linux-rc6/README.md) cover two native runs of all 13 kernels, six apps, three upstream CPU rows and 41 pinned workloads with the 45-module compiler. Each report includes raw samples and replay commands. Earlier reports cover [RC5](results/v0.8-linux-rc5/README.md), [RC4](results/v0.8-linux-rc4/README.md), [RC3](results/v0.8-linux-rc3/README.md), [RC2](results/v0.8-linux-rc2/README.md), [RC1](results/v0.8-linux-rc1/README.md), [39 modules](results/v0.8-linux-optimizer/README.md) and [38 modules](results/v0.8-linux-x86_64/README.md).
+
+In GitHub Actions, select [Native Vela comparisons](https://github.com/xcrap/vela/actions/workflows/native-comparisons.yml) and choose **Run workflow**. The [workflow](../.github/workflows/native-comparisons.yml) runs the nine Linux x86-64 suites serially and uploads the JSON reports and replay summaries as `native-reports`. A compiler or output check failure stops the run. A strict performance miss appears in the job summary and the remaining suites continue. A successful job alone does not establish a performance win. Compare builds on the same host.
 
 Use a GNU/Linux x86-64 host with the native Vela build dependencies, a C++20 compiler, pkg-config, OpenSSL and Zstandard development files, SQLite development files, Rust with Cargo, [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24), Clang 16 or newer and LLD. Put the compilers and linker on `PATH`. Initialize the pinned submodules. Populate the locked Cargo cache once from the checkout root.
 
