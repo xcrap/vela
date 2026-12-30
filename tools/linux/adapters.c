@@ -1,6 +1,7 @@
 // Native code exchanges reference-counted strings through vela.h. The
 // standalone runtime copies owned results into its arena at the ABI boundary.
 #define _GNU_SOURCE
+#define VX_STANDALONE_ADAPTER
 #include "vela.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,6 +12,7 @@
 #include "runtime/x86_values.c"
 
 #ifdef VELA_SQLITE
+#include "runtime/simd.h"
 #include "runtime/encoding.c"
 #include "../../packages/vela-sqlite/src/sqlite.c"
 

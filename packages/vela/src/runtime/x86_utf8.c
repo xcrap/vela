@@ -72,27 +72,6 @@ static inline int vx_utf8_nul(vx_utf8_vec v) {
 #endif
 }
 
-// Small inputs need no vector setup or copying. Restrict the first
-// continuation to exclude overlong forms, surrogates and values > U+10FFFF.
-static inline int vx_utf8_short(const uint8_t *p, size_t n, int reject_nul) {
-    while (n) {
-        uint8_t lead = *p++;
-        --n;
-        if (lead < 128) {
-            if (reject_nul && !lead) return 0;
-            continue;
-        }
-        if (lead < 0xc2 || lead > 0xf4) return 0;
-        size_t rest = 1 + (lead >= 0xe0) + (lead >= 0xf0);
-        if (n < rest) return 0;
-        if ((lead == 0xe0 && *p < 0xa0) || (lead == 0xed && *p >= 0xa0) ||
-            (lead == 0xf0 && *p < 0x90) || (lead == 0xf4 && *p >= 0x90)) return 0;
-        n -= rest;
-        while (rest--) if ((*p++ & 0xc0) != 0x80) return 0;
-    }
-    return 1;
-}
-
 static inline __attribute__((always_inline))
 int vx_validate_utf8(const uint8_t *p, size_t n, int reject_nul) {
     enum { W = sizeof(vx_utf8_vec) };

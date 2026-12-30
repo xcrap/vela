@@ -1,6 +1,8 @@
 // Vectorized UTF-8 validation using the lookup method of Keiser and
 // Lemire, "Validating UTF-8 In Less Than One Instruction Per Byte".
+#ifndef VX_STANDALONE_ADAPTER
 #include "simd.h"
+#endif
 
 // Three four-bit table lookups classify every adjacent byte pair. A set
 // bit survives only if all three nibbles satisfy the corresponding rule.
@@ -31,8 +33,35 @@ static inline const vx_utf8_tables *vx_utf8_lookup(void) {
     return &tables;
 }
 
-#if defined(__linux__) && defined(__x86_64__) && defined(__AVX2__)
+#if defined(__linux__) && defined(__x86_64__) && (defined(__AVX2__) || defined(VX_STANDALONE_ADAPTER))
+// Small inputs need no vector setup or copying. Restrict the first
+// continuation to exclude overlong forms, surrogates and values > U+10FFFF.
+static inline int vx_utf8_short(const uint8_t *p, size_t n, int reject_nul) {
+    while (n) {
+        uint8_t lead = *p++;
+        --n;
+        if (lead < 128) {
+            if (reject_nul && !lead) return 0;
+            continue;
+        }
+        if (lead < 0xc2 || lead > 0xf4) return 0;
+        size_t rest = 1 + (lead >= 0xe0) + (lead >= 0xf0);
+        if (n < rest) return 0;
+        if ((lead == 0xe0 && *p < 0xa0) || (lead == 0xed && *p >= 0xa0) ||
+            (lead == 0xf0 && *p < 0x90) || (lead == 0xf4 && *p >= 0x90)) return 0;
+        n -= rest;
+        while (rest--) if ((*p++ & 0xc0) != 0x80) return 0;
+    }
+    return 1;
+}
+
+#ifdef __AVX2__
 #include "x86_utf8.c"
+#else
+// The standalone C bridge needs only checked text at the ABI boundary.
+// Use the scalar validator on machines without AVX2 or the NEON headers.
+#define vx_validate_utf8 vx_utf8_short
+#endif
 #else
 static inline uint8x16_t vx_utf8_rules(uint8x16_t first, uint8x16_t second,
                                         uint8x16_t third, uint8x16_t c) {

@@ -19,7 +19,16 @@ foreign=
 manifest=
 case "${1-}" in --self-hosted) shift ;; esac
 case "$cmd:${1-}" in
-    build:--no-foreign|run:--no-foreign) shift ;;
+    build:--no-foreign|run:--no-foreign)
+        shift
+        for option in "$@"; do
+            case "$option" in
+                --) break ;;
+                --native|--sysroot)
+                    echo "--no-foreign excludes $option" >&2
+                    exit 1 ;;
+            esac
+        done ;;
     build:--native|run:--native)
         [ -n "${2-}" ] || { echo "expected a trusted .link manifest" >&2; exit 1; }
         foreign=--native

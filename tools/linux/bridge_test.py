@@ -89,6 +89,15 @@ vx_buffer vx_ext_get(void) {
 extern word six(word,word,word,word,word,word) __asm__("vx_user.six");
 extern word array(const word *, word) __asm__("vx_user.array");
 int main(void) {
+    // Reject a truncated codepoint, overlong encoding, surrogate, NUL and
+    // a scalar outside the Unicode range even without any vector headers.
+    const char *invalid[] = {"\\xf0\\x9f", "\\xc0\\x80", "\\xed\\xa0\\x80", "", "\\xf4\\x90\\x80\\x80"};
+    size_t sizes[] = {2, 2, 3, 1, 4};
+    for (size_t i = 0; i < 5; i++) {
+        vx_result r = vx_ok(invalid[i], sizes[i]);
+        assert(vx_len(r.error));
+        vx_release(r.error);
+    }
     word v[] = {2, 58, 60};
     assert(six(1,2,3,4,5,6) == 21);
     assert(array(&v[1], 2) == 60);
