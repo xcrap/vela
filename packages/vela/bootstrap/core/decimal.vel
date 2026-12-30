@@ -1,4 +1,4 @@
-// Public: bits bitsRange coefficientBits blockBits
+// Public: bits bitsRange coefficientBits ratioBits blockBits
 
 // Little-endian base 2^32 integers. Word zero holds the limb count.
 // factor and addend fit in one limb, so carry and product fit in u64.
@@ -223,9 +223,8 @@ fn exact(value: string, start: u64, stop: u64, lower: u64) -> u64 {
 
 // Powers of five through 5^27 fit in a word.
 fn five(power: u64) -> u64 {
-    v = 1
-    if (power & 1) != 0 { v = 5 }
-    if (power & 2) != 0 { v = v * 25 }
+    // The four low powers (1, 5, 25, 125) each fit in one byte.
+    v = (0x7d190501 >> ((power & 3) * 8)) & 255
     if (power & 4) != 0 { v = v * 625 }
     if (power & 8) != 0 { v = v * 390625 }
     if (power & 16) != 0 { v = v * 152587890625 }
@@ -238,8 +237,12 @@ fn five(power: u64) -> u64 {
 fn coefficientBits(n: u64, places: u64) -> u64 {
     if places == 0 { return floatBits(f64(n)) }
     if places > 19 { return ~0 }
-    d = five(places)
-    denominator = d << places
+    return ratioBits(n, places, five(places) << places)
+}
+
+// Same conversion when the digit reader already joined the integer
+// and fractional parts. Requires places <= 19 and denominator = 10^places.
+fn ratioBits(n: u64, places: u64, denominator: u64) -> u64 {
     candidate = floatBits(f64(n) / f64(denominator))
     if n <= (1 << 53) { return candidate }
 
@@ -248,17 +251,22 @@ fn coefficientBits(n: u64, places: u64) -> u64 {
     // so the high halves cancel under wrapping multiplication.
     exponent = candidate >> 52
     fraction = candidate & 0xfffffffffffff
+    d = denominator >> places
     top = n
     if exponent + places <= 1075 { top = top << (1075 - exponent - places) }
     else { d = d << (exponent + places - 1075) }
-    delta = i64(top - ((1 << 52) + fraction) * d)
-    twice = delta * 2
+    twice = i64((top - ((1 << 52) + fraction) * d) << 1)
     // At powers of two the lower spacing is half the upper one.
     // Avoid crossing the boundary or a second midpoint here.
-    if fraction > 1 && twice > -i64(d * 3) && twice < i64(d * 3) {
-        if twice > i64(d) || (twice == i64(d) && (candidate & 1) != 0) { return candidate + 1 }
-        if twice < -i64(d) || (twice == -i64(d) && (candidate & 1) != 0) { return candidate - 1 }
-        return candidate
+    if fraction > 1 {
+        // For an odd candidate, both halfway boundaries round away
+        // from it. Tighten the inclusive interval by one unit.
+        inclusive = i64(d - (candidate & 1))
+        if twice > inclusive {
+            if twice < i64(d * 3) { return candidate + 1 }
+        } else if twice < -inclusive {
+            if twice > -i64(d * 3) { return candidate - 1 }
+        } else { return candidate }
     }
     a = array(5)
     b = array(5)
@@ -470,6 +478,57 @@ fn midpoint(value: string, cut: u64, end: u64, n: u64, places: u64, lower: u64) 
     return lower + (lower & 1)
 }
 
+// With the denominator fixed at 2^64 the high word is the next
+// decimal block and the low word is the new remainder.
+fn compareBlocks(lower: u64, fraction: u64, tail: u64[], start: u64, count: u64) -> u64 {
+    remaining = fraction
+    for i in start..count {
+        next = upper(remaining, 10000000000000000)
+        block = tail[i]
+        if block < next { return lower }
+        if block > next { return lower + 1 }
+        remaining = remaining * 10000000000000000
+    }
+    if remaining != 0 { return lower }
+    return lower + (lower & 1)
+}
+
+// The prefix has 19 significant digits. For places <= 26, use a
+// hardware quotient to locate a nearby midpoint. The integer residual
+// then decides which side of it contains the prefix and its tail.
+fn dividedBlocks(n: u64, places: u64, tail: u64[], count: u64) -> u64 {
+    d = five(places)
+    denominator = fromBits(floatBits(f64(d)) + (places << 52))
+    candidate = floatBits(f64(n) / denominator)
+    fraction = candidate & 0xfffffffffffff
+    shift = 1076 - (candidate >> 52) - places
+    // Keep uniform spacing and at least one denominator bit.
+    if fraction < 2 || fraction > 0xffffffffffffd || shift == 0 || shift > 63 { return ~0 }
+
+    // The two conversions and division each introduce at most 2^-53
+    // relative error. The exact quotient differs from the candidate by
+    // < 3.01 ulps, so |delta| < 6.02 * 5^26 < 2^63. Thus the high
+    // halves cancel even though the individual products wrap.
+    twice = (1 << 53) + (fraction << 1)
+    delta = i64((n << shift) - twice * d)
+    unit = i64(d)
+    lower = candidate
+    if delta < -unit {
+        lower = lower - 1
+        delta = delta + unit * 2
+    } else if delta > unit {
+        lower = lower + 1
+        delta = delta - unit * 2
+    }
+    if delta < -unit || delta > unit { return ~0 }
+
+    // The next midpoint lies gap / 2^shift decimal units above n.
+    // gap is odd. The tail is below one unit, much less than one ulp.
+    gap = u64(unit - delta)
+    if gap >= (1 << shift) { return lower }
+    return compareBlocks(lower, gap << (64 - shift), tail, 0, count)
+}
+
 // Convert a validated unsigned coefficient followed by blocks of sixteen
 // digits, with the last block padded on the right with zeroes. The
 // decimal exponent applies to the coefficient before the blocks.
@@ -482,6 +541,10 @@ fn blockBits(n: u64, power: i64, tail: u64[], count: u64) -> u64 {
     if power > 308 { return 0x7ff0000000000000 }
     if count == 0 && power <= 0 && power >= -19 {
         return coefficientBits(n, u64(-power))
+    }
+    if count != 0 && power < 0 && power >= -26 {
+        direct = dividedBlocks(n, u64(-power), tail, count)
+        if direct != ~0 { return direct }
     }
     result = estimate(n, u64(power + 360))
     if result >> 63 == 0 { return result }
@@ -509,18 +572,7 @@ fn blockBits(n: u64, power: i64, tail: u64[], count: u64) -> u64 {
         remaining = lo << (64 - shift)
         i = 1
     }
-    // With the denominator fixed at 2^64 the high word is the next
-    // block and the low word is the new remainder.
-    while i < count {
-        next = upper(remaining, 10000000000000000)
-        block = tail[i]
-        if block < next { return lower }
-        if block > next { return lower + 1 }
-        remaining = remaining * 10000000000000000
-        i = i + 1
-    }
-    if remaining != 0 { return lower }
-    return lower + (lower & 1)
+    return compareBlocks(lower, remaining, tail, i, count)
 }
 
 // An unsigned decimal in [start, stop). Accept the same separators and

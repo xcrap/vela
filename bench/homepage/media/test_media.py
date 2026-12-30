@@ -95,6 +95,10 @@ class Rejections(unittest.TestCase):
             cmd = ["bin/vfloats", str(path), "--bits"]
             values = [b".5", b"4.", b"0.0000000000000000000000000001", b"-1.2_3e+0_2",
                       b"1234567890123456789.0", b"9.9999999999999999999e-000000000010"]
+            for zeros in (1, 7, 18, 34, 60):
+                prefix = b"0." + b"0" * zeros
+                values.extend((prefix + b"1234567890123456789", prefix + b"1e+14",
+                               prefix + b"9876543210987654321000000000000001E-15"))
             for width in range(1, 105):
                 digits = (b"1234567890" * 11)[:width]
                 values.extend((b"1." + digits, b"-98." + digits + b"E-12"))

@@ -321,6 +321,46 @@ fn main() {
 }
 """, data, ("89 c2 0f b6 c2 49 ff c2 eb", "80 3c 33 2d 75 03 48 f7 d8"), ())
 
+    def test_unsigned_packed_digits(self):
+        data = bytearray()
+
+        def append(raw):
+            ok = raw.isdigit() and int(raw) < 1 << 64
+            data.extend((len(raw), ok))
+            data.extend((int(raw) if ok else 0).to_bytes(8, "little"))
+            data.extend(raw)
+
+        rng = random.Random(613)
+        for width in range(24):
+            for _ in range(16):
+                append(bytes(rng.choices(b"0123456789", k=width)))
+            # Every possible position in the overlapping loads and the
+            # checked suffix must reject malformed decimal input.
+            for index in range(width):
+                for invalid in (0, 47, 58, 127, 128, 255):
+                    append(b"1" * index + bytes([invalid]) + b"9" * (width - index - 1))
+        for limit in (1 << 63, 1 << 64):
+            for offset in range(-2, 3):
+                append(str(limit + offset).encode())
+        append(b"0" * 170 + b"1234567890123456")
+        self.compare("""
+import scan
+fn main() {
+    input = readBlob(arg(1))?
+    data = thaw(input)
+    i = 0
+    while i < data.len {
+        end = i + 10 + data[i]
+        answer = scan.unsigned(data, i + 10, end)
+        if answer.ok != (data[i+1] != 0) || answer.value != scan.little64(data, i + 2) {
+            fail("packed decimal at " + text(i))
+        }
+        i = end
+    }
+    print(i)
+}
+""", data, ("66 0f f3 c1 66 0f 6c c2", "66 0f f5 c1 66 0f 6b c0"), ())
+
     def test_varint_boundaries_and_partial_writes(self):
         data = bytearray()
         rng = random.Random(487)

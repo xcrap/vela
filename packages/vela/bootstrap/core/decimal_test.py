@@ -210,6 +210,22 @@ fn main() {
                       "print(decimal.blockBits(10000000000000000000, -1, tail, 0))", "}"))
         self.assertEqual(self.probe("\n".join(calls)), want + [reference("1.2"), 0, INF, BAD, BAD, BAD])
 
+    def test_block_residuals(self):
+        # Exercise rounded numerator and denominator conversions and
+        # estimates at or near powers of two. Each tail is one full block.
+        rng = random.Random(961)
+        calls = ["fn main() {", "tail = array(1)"]
+        want = []
+        for places in range(5, 27):
+            for prefix in (10 ** 18, (1 << 63) - 1, (1 << 63) + 1, 10 ** 19 - 1,
+                           rng.randrange(10 ** 18, 10 ** 19)):
+                tail = rng.randrange(10 ** 16)
+                calls.append(f"tail[0] = {tail}")
+                calls.append(f"print(decimal.blockBits({prefix}, -{places}, tail, 1))")
+                want.append(reference(f"{prefix}.{tail:016d}e-{places}"))
+        calls.append("}")
+        self.assertEqual(self.probe("\n".join(calls)), want)
+
     def test_power_table(self):
         # Derive exponents and normalized significands independently
         # with integers, including all residues between table entries.

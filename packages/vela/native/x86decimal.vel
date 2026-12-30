@@ -68,6 +68,60 @@ fn prefix(mut out: u8[], at: u64, mut bail: vector, mut ends: vector) -> u64 {
     return jump
 }
 
+// Broadcast one dword into XMM1.
+fn broadcast(mut out: u8[], at: u64, value: u64) -> u64 {
+    p = x86.op(mut out, at, 0xb8)
+    p = x86.put(mut out, p, 4, value)
+    p = x86.op(mut out, p, 0x660f6ec8)       // movd xmm1,eax
+    return x86.op(mut out, p, 0x660f70c900)  // pshufd xmm1,xmm1,0
+}
+
+// Scan a complete unsigned prefix with baseline SSE2. For 8..15 bytes
+// load the first and last eight bytes, then shift the first lane to
+// discard the overlap and insert leading zero digits. No load crosses
+// the checked extent. For longer inputs the scalar loop resumes after
+// 16 digits, which always fit even in a signed word.
+fn unsignedPrefix(mut out: u8[], at: u64, mut bail: vector) -> u64 {
+    p = x86.op(mut out, at, 0x4c89da4c29d2)     // rdx = limit - start
+    short = x86.op(mut out, p, 0x4883fa080f82) // fewer than eight
+    p = broadcast(mut out, short + 4, 0x30303030)
+    full = x86.op(mut out, p, 0x4883fa1073)
+    p = x86.op(mut out, full+1, 0xf3420f7e0413)  // movq xmm0,[rbx+r10]
+    p = x86.op(mut out, p, 0xf3420f7e541bf8)     // movq xmm2,[rbx+r11-8]
+    p = x86.op(mut out, p, 0x660ff8c1660ff8d1)   // subtract ASCII zero
+    p = x86.op(mut out, p, 0xb81000000029d0)     // eax = 16 - width
+    p = x86.op(mut out, p, 0xc1e003660f6ec8)     // xmm1 = shift in bits
+    p = x86.op(mut out, p, 0x660ff3c1660f6cc2)   // psllq / punpcklqdq
+    padded = x86.op(mut out, p, 0x4d89daeb)      // r10 = limit
+    out[full] = padded - full
+    p = x86.op(mut out, padded+1, 0xf3420f6f0413) // movdqu xmm0,[rbx+r10]
+    p = x86.op(mut out, p, 0x660ff8c14983c210)    // subtract '0', r10 += 16
+    out[padded] = p - padded - 1
+
+    p = broadcast(mut out, p, 0x09090909)
+    p = x86.op(mut out, p, 0x660fdac8660f74c8)   // min(d,9) == d
+    p = x86.op(mut out, p, 0x660fd7c1)           // pmovmskb eax,xmm1
+    invalid = x86.op(mut out, p, 0x3dffff00000f85)
+    push(mut bail, invalid)
+
+    // Multiplication by (10 << 8) + 1 gives 10*a+b in the high byte.
+    // The pair sums are <=99, so two PMADDWDs with an intervening
+    // lossless signed pack give two groups of eight digits.
+    p = broadcast(mut out, invalid+4, 0x0a010a01)
+    p = x86.op(mut out, p, 0x660fd5c1)           // pmullw xmm0,xmm1
+    p = x86.op(mut out, p, 0x660f71d008)         // psrlw xmm0,8
+    p = broadcast(mut out, p, 0x00010064)
+    p = x86.op(mut out, p, 0x660ff5c1660f6bc0)   // pmaddwd / packssdw
+    p = broadcast(mut out, p, 0x00012710)
+    p = x86.op(mut out, p, 0x660ff5c1)
+    p = x86.op(mut out, p, 0x66480f7ec189c8)     // movq rcx,xmm0 / mov eax,ecx
+    p = x86.op(mut out, p, 0x48c1e920)           // shr rcx,32
+    p = x86.op(mut out, p, 0x4869c000e1f505)     // imul rax,rax,100000000
+    jump = x86.op(mut out, p, 0x4801c8eb)        // add rax,rcx
+    x86control.rel(mut out, short, jump+1)
+    return jump
+}
+
 // RBX = text/byte base, RSI = start, RDI = exclusive stop for scan.unsigned.
 // R10 advances only after a digit. R11 is the validated exclusive limit.
 fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
@@ -92,7 +146,10 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     pos = pos + 4
     ends = vector()
     group = 0
-    if !unsigned {
+    if unsigned {
+        group = unsignedPrefix(mut out, pos, mut bail)
+        pos = group + 1
+    } else {
         pos = x86.op(mut out, pos, 0x0fb60c33) // movzx ecx,[rbx+rsi]
         // After subtracting '+', only 0 and 2 denote signs.
         digit = x86.op(mut out, pos, 0x83e92bf6c1fd75) // sub ecx,43 / test cl,253 / jne
@@ -111,7 +168,7 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     pos = pos + 4
     next = pos
     pos = x86.op(mut out, pos, 0x49ffc2)
-    if !unsigned { out[group] = pos - group - 1 }
+    out[group] = pos - group - 1
     pos = x86.op(mut out, pos, 0x4d39da74)
     done = pos
     pos = x86.op(mut out, pos + 1, 0x420fb60c13)
