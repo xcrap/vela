@@ -380,6 +380,61 @@ class Comparisons(unittest.TestCase):
             self.execute(body)
             self.execute(".Lmanaged_pair_scans:\n" + body)
 
+    def test_string_contains_exact_endpoints(self):
+        # The last vector may overlap the first. Compare every possible
+        # start on both sides of each 16-lane boundary with Python bytes.
+        data, code = [], ["    stp x29, x30, [sp, #-16]!"]
+        def literal(value):
+            name = f".text_literal_{len(data)}"
+            data.extend(["    .p2align 3", f"    .quad {len(value)}", f"{name}:"])
+            if value:
+                data.append("    .byte " + ", ".join(map(str, value)))
+            return name
+        for needle in (b"", b"\x80", b"\x00\xff", b"aaa"):
+            symbol = literal(needle)
+            for size in (0, 15, 16, 17, 18, 30, 31, 32, 33, 50):
+                variants = [b"a" * size]
+                if 1 <= len(needle) <= 2:
+                    for i in range(size - len(needle) + 1):
+                        variants.append(b"b" * i + needle + b"b" * (size - i - len(needle)))
+                for value in variants:
+                    haystack = literal(value)
+                    code.extend([f"    adrp x0, {haystack}", f"    add x0, x0, :lo12:{haystack}",
+                                 f"    adrp x1, {symbol}", f"    add x1, x1, :lo12:{symbol}",
+                                 "    bl vc_contains", f"    cmp x0, #{int(needle in value)}",
+                                 "    b.ne vc_trap"])
+        code.extend(["    ldp x29, x30, [sp], #16", "    ret", "    .section .rodata", *data, "    .text"])
+        image = self.execute(".Lmanaged_pair_scans:\n" + "\n".join(code))
+        self.assertIn(bytes.fromhex("f3 0f 6f 13 f3 0f 6f 1c 0b"), image)
+
+    def test_managed_dictionary_probes_and_updates(self):
+        # The first two keys collide under FNV-1a. Compare every length
+        # through the first wider fallback, including an empty literal.
+        keys = [b"abcda03fd209", b"abcd5d18a202"] + [bytes(range(n)) for n in range(18)]
+        data, code = [], ["    stp x29, x30, [sp, #-16]!", "    bl vc_dict", "    mov x19, x0"]
+        def operation(op, index, value):
+            code.extend(["    mov x0, x19", f"    adrp x1, .key_{index}",
+                         f"    add x1, x1, :lo12:.key_{index}", f"    mov x2, #{value}", f"    bl vc_{op}"])
+            if op == "get":
+                code.extend([f"    cmp x0, #{value}", "    b.ne vc_trap"])
+        for i, key in enumerate(keys):
+            data.extend(["    .p2align 3", f"    .quad {len(key)}", f".key_{i}:"])
+            if key:
+                data.append("    .byte " + ", ".join(map(str, key)))
+            operation("get", i, 0)
+            operation("set_local", i, i+1)
+        for i in range(len(keys)):
+            operation("get", i, i+1)
+            operation("set_local", i, i+100)
+        operation("get", 0, 100)
+        operation("set", 1, 101)
+        for i in range(len(keys)):
+            operation("get", i, i+100)
+        code.extend(["    ldp x29, x30, [sp], #16", "    ret", "    .section .rodata", *data, "    .text"])
+        image = self.execute(".Lmanaged_pair_scans:\n" + "\n".join(code))
+        self.assertIn(bytes.fromhex("44 31 d8 69 c0 93 01 00 01"), image)
+        self.assertIn(bytes.fromhex("49 89 7a 08 4c 89 d3"), image)
+
     def test_hash_and_compare_embedded_zero(self):
         key = b"\x80zero\0extended\xff"
         h = 0x811c9dc5

@@ -63,6 +63,59 @@ class ScalarLoops(unittest.TestCase):
     b.ne vc_trap
 """)
 
+    def test_masked_sum_keeps_last_iteration_and_every_output(self):
+        for start, n in [(5, 1), (0, 15), (1, 16), (4, 17), (8, 24), (10, 87),
+                         (MASK - 999, 999), (MASK - 128, 128)]:
+            seed = MASK - 17
+            terms = [((j * 33 + 7) & 7) * 13 for j in range(start, start + n)]
+            total = (seed + sum(terms)) & MASK
+            code = load(19, start) + load(8, start + n) + load(20, seed)
+            code += """
+    mov x7, #7
+.Lrepeat170:
+    movz x0, #33
+    madd x0, x19, x0, x7
+    and x0, x0, #7
+    movz x1, #13
+    mul x0, x0, x1
+    mov x12, x20
+    add x0, x0, x12
+    mov x20, x0
+    add x19, x19, #1
+    mov x1, x8
+    cmp x19, x1
+    b.lo .Lrepeat170
+    b.ne vc_trap
+    b.lo vc_trap
+""".strip().splitlines()
+            for reg, value in [(0, total), (20, total), (19, start+n), (1, start+n),
+                               (8, start+n), (12, total-terms[-1]), (7, 7)]:
+                code += load(2, value) + [f"cmp x{reg}, x2", "b.ne vc_trap"]
+            image = self.execute("\n".join(code))
+            self.assertIn(bytes.fromhex("48 ff c8 48 c1 e8 03 48 83 f8 01"), image)
+
+    def test_masked_sum_requires_pure_periodic_increment(self):
+        for extra in ("add x0, x0, x19", "add x0, x0, x8", "add x7, x7, #1",
+                      "add x0, x0, x20", "add x0, x0, x1"):
+            image = self.execute(f"""
+    mov x19, #0
+    mov x20, #10
+    mov x7, #1
+    mov x8, #47
+    mov x1, #0
+.Lrepeat171:
+    and x0, x19, #7
+    {extra}
+    add x0, x20, x0
+    mov x20, x0
+    add x19, x19, #1
+    mov x1, x8
+    cmp x19, x1
+    b.lo .Lrepeat171
+    b.ne vc_trap
+""")
+            self.assertNotIn(bytes.fromhex("48 ff c8 48 c1 e8 03 48 83 f8 01"), image)
+
     def test_conditional_negation_preserves_wrapping(self):
         for value in (0, 6, MASK, 1 << 63):
             init = load(3, value) + ["mov x0, #0"]

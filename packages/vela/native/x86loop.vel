@@ -5,6 +5,8 @@ import x86
 import x86control
 import x86integer
 import x86row
+import x86choose
+import x86period
 
 fn jump(w: u64) -> bool { return (w & 0xfc000000) == 0x14000000 }
 fn zero(w: u64) -> bool { return (w & 0xfe000000) == 0xb4000000 }
@@ -37,7 +39,7 @@ fn operands(w: u64) -> u64 {
     if compare(w) { return n }
     if x86row.moveZero(w) || zero(w) { return d }
     if x86row.copy(w) || (w & 0xffe0ffe0) == 0xcb0003e0 { return d | m }
-    if (w & 0xbfc00000) == 0x91000000 || (w & 0xff800000) == 0x92000000 ||
+    if (w & 0xbf800000) == 0x91000000 || (w & 0xff800000) == 0x92000000 ||
        (w & 0xbfc0fc00) == 0x9340fc00 { return d | n }
     if (w & 0xffe00000) == 0x9b000000 {
         acc = (w >> 10) & 31
@@ -141,9 +143,11 @@ fn arithmetic(w: u64, homes: u64[], mut out: u8[], at: u64) -> u64 {
         p = copyReg(m, d, mut out, at)
         return x86.registers(mut out, p, 0xf7, 3, d)
     }
-    if (w & 0xbfc00000) == 0x91000000 {
+    if (w & 0xbf800000) == 0x91000000 {
         p = copyReg(n, d, mut out, at)
-        return x86row.adjust((w >> 10) & 4095, w >> 30 == 3, d, mut out, p)
+        amount = (w >> 10) & 4095
+        if (w & 0x400000) != 0 { amount = amount << 12 }
+        return x86row.adjust(amount, w >> 30 == 3, d, mut out, p)
     }
     if (w & 0xff800000) == 0x92000000 {
         mask = x86integer.logicalMask(w, true)
@@ -231,6 +235,8 @@ fn emit(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
     p = at
     if homes[31] == 4 { p = x86.op(mut out, p, 0x55) }
     p = x86row.exchange(homes, mut out, p, false)
+    cycle = x86period.plan(src, first, last, homes)
+    if cycle != 0 { p = x86period.begin(cycle, mut out, p) }
     loc = array(last - first + 2)
     skip = 0
     neg = 0
@@ -238,7 +244,15 @@ fn emit(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
     for i in first..last+1 {
         loc[i - first] = p
         w = x86row.word(src, i)
-        if i == skip || x86row.insert(w) { continue }
+        if i <= skip || x86row.insert(w) { continue }
+        if (w & 0xff800000) == 0x92000000 {
+            choice = x86choose.emit(src, first, i, last, homes, mut out, p)
+            if choice != 0 {
+                skip = (choice >> 32) - 1
+                p = choice & 0xffffffff
+                continue
+            }
+        }
         if i == neg {
             // Subtract either zero or twice the original value modulo 2^64.
             d = homes[w & 31] - 1
@@ -293,6 +307,7 @@ fn emit(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
             x86control.rel(mut out, loc[i+1-first] - 4, loc[target(w, i)-first])
         }
     }
+    if cycle != 0 { p = x86period.finish(cycle, loc[0], mut out, p) }
     if x86row.condition(x86row.word(src, last)) {
         p = x86.op(mut out, p, 0xf5) // CMP sets CF on borrow, ARM C means no borrow
         p = x86.save(mut out, p)

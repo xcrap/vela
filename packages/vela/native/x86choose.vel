@@ -1,0 +1,139 @@
+// Public: emit
+import x86
+import x86control
+import x86integer
+import x86row
+
+// Convert two short arithmetic paths into a conditional move. Both paths
+// must replace the masked temporary from another register before using it.
+// No memory accesses, traps, saved flag updates or other writes are allowed.
+struct Arm {
+    source: u64
+    op: u64
+    delta: u64
+}
+
+fn right(w: u64) -> bool { return (w & 0xbfc0fc00) == 0x9340fc00 }
+
+fn arm(src: u8[], start: u64, end: u64, temp: u64) -> Arm {
+    bad = Arm(31, 0, 0)
+    if start >= end || end > start+3 { return bad }
+    load = x86row.word(src, start)
+    base = (load >> 16) & 31
+    if !x86row.copy(load) || (load & 31) != temp || base == temp { return bad }
+    op = 0
+    delta = 0
+    for i in start+1..end {
+        w = x86row.word(src, i)
+        if (w & 1023) != (temp | (temp << 5)) { return bad }
+        if i+1 == end && (w & 0xbfc00000) == 0x91000000 {
+            delta = (w >> 10) & 4095
+            if (w & 0x40000000) != 0 { delta = 0 - delta }
+        } else if i == start+1 && (right(w) || (w & 0xffe0f000) == 0x8b000000) {
+            op = w
+        } else { return bad }
+    }
+    return Arm(base, op, delta)
+}
+
+fn lower(a: Arm, dest: u64, homes: u64[], mut out: u8[], at: u64) -> u64 {
+    base = homes[a.source] - 1
+    w = a.op
+    if w == 0 {
+        if a.delta == 0 { return x86.registers(mut out, at, 0x89, base, dest) }
+        return x86integer.lea(dest, base, 4, 0, a.delta, mut out, at)
+    }
+    if right(w) {
+        p = x86.registers(mut out, at, 0x89, base, dest)
+        p = x86.registers(mut out, p, 0xc1, 7 - ((w >> 29) & 2), dest)
+        p = x86.put(mut out, p, 1, (w >> 16) & 63)
+        if a.delta == 0 { return p }
+        return x86integer.lea(dest, dest, 4, 0, a.delta, mut out, p)
+    }
+    m = (w >> 16) & 31
+    index = homes[m] - 1
+    if m == (w & 31) { index = base }
+    return x86integer.lea(dest, base, index, (w >> 10) & 3, a.delta, mut out, at)
+}
+
+// SHR and SAR put the last shifted-out bit in CF. The other arm uses
+// only MOV, LEA and shifts. Emit the matching shift last to reuse CF.
+fn carry(a: Arm, source: u64, mask: u64) -> bool {
+    bits = (a.op >> 16) & 63
+    return right(a.op) && a.source == source && bits != 0 && mask == (1 << (bits - 1))
+}
+
+// Called only after x86loop has checked the forward edges, register
+// assignments and flag lifetimes. Return the join and the new byte offset.
+fn emit(src: u8[], first: u64, i: u64, last: u64, homes: u64[], mut out: u8[], at: u64) -> u64 {
+    test = x86row.word(src, i)
+    if i+5 > last || (test & 0xff800000) != 0x92000000 { return 0 }
+    temp = test & 31
+    branch = x86row.word(src, i+1)
+    if (branch & 0xfe00001f) != (0xb4000000 | temp) { return 0 }
+    other = i+1 + x86control.signedBits(branch >> 5, 19)
+    if other < i+4 || other >= last { return 0 }
+    tail = x86row.word(src, other-1)
+    if (tail & 0xfc000000) != 0x14000000 { return 0 }
+    end = other-1 + x86control.signedBits(tail, 26)
+    if end <= other || end > last { return 0 }
+    mask = x86integer.logicalMask(test, true)
+    if mask == 0 || mask > 0x7fffffff { return 0 }
+
+    // The two arms may end with the same copy out of the temporary.
+    output = temp
+    trim = 0
+    save = x86row.word(src, end-1)
+    if x86row.copy(save) && ((save >> 16) & 31) == temp {
+        if x86row.word(src, other-2) != save { return 0 }
+        output = save & 31
+        trim = 1
+    }
+    left = arm(src, i+2, other-1-trim, temp)
+    taken = arm(src, other, end-trim, temp)
+    if left.source == 31 || taken.source == 31 { return 0 }
+
+    // Reject every local edge into the replacement. A branch to the AND
+    // itself is legal but may bypass a preceding copy of its input.
+    source = (test >> 5) & 31
+    copied = source == temp && i > first
+    for j in first..i {
+        w = x86row.word(src, j)
+        target = 0
+        if (w & 0xfc000000) == 0x14000000 { target = j + x86control.signedBits(w, 26) }
+        else if x86row.condition(w) || (w & 0xfe000000) == 0xb4000000 {
+            target = j + x86control.signedBits(w >> 5, 19)
+        }
+        if target > i && target < end { return 0 }
+        if target == i { copied = false }
+    }
+    if copied {
+        prev = x86row.word(src, i-1)
+        if x86row.copy(prev) && (prev & 31) == temp { source = (prev >> 16) & 31 }
+    }
+
+    // RAX and RDX are scratch in the register loop. Preserve the test
+    // input until the select when it aliases the result register.
+    dest = homes[temp] - 1
+    reg = dest
+    if source == temp { reg = 2 }
+    p = at
+    cc = 3 // CMOVAE for CBZ using CF
+    if carry(left, source, mask) {
+        p = lower(taken, 0, homes, mut out, p)
+        p = lower(left, reg, homes, mut out, p)
+    } else {
+        p = lower(left, reg, homes, mut out, p)
+        p = lower(taken, 0, homes, mut out, p)
+        if !carry(taken, source, mask) {
+            p = x86.registers(mut out, p, 0xf7, 0, homes[source] - 1)
+            p = x86.put(mut out, p, 4, mask)
+            cc = 4 // CMOVE for CBZ using ZF
+        }
+    }
+    cc = cc ^ ((branch >> 24) & 1)
+    p = x86.registers(mut out, p, 0x0f40 | cc, reg, 0)
+    if reg != dest { p = x86.registers(mut out, p, 0x89, reg, dest) }
+    if output != temp { p = x86.registers(mut out, p, 0x89, reg, homes[output] - 1) }
+    return (end << 32) | p
+}

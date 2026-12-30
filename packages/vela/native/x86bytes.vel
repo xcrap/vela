@@ -8,7 +8,7 @@ import x86
 import x86control
 
 fn index(symbols: dict, mut scans: u64[]) {
-    for k in 0..8 {
+    for k in 0..12 {
         if k == 4 && !hasKey(symbols, ".Lmanaged_pair_scans") { break }
         label = "user_9600_scan_find"
         if k == 1 { label = "user_9600_scan_equal" }
@@ -18,6 +18,11 @@ fn index(symbols: dict, mut scans: u64[]) {
         if k == 5 { label = ".Khash" }
         if k == 6 { label = ".Kcompare" }
         if k == 7 { label = ".Vcompare" }
+        if k == 8 { label = "vc_contains" }
+        if k == 9 && !hasKey(symbols, ".Kupdate_string") { break }
+        if k == 9 { label = "vc_get" }
+        if k == 10 { label = "vc_set_local" }
+        if k == 11 { label = "vc_set" }
         at = symbols[label]
         if at >= 320 && at / 4 < scans.len - 1 && (at & 3) == 0 {
             scans[at / 4] = 100 + k
@@ -39,7 +44,121 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     if kind == 104 { return forward(mut out, at) }
     if kind == 105 { return hashPrefix(mut out, at) }
     if kind == 106 || kind == 107 { return comparePrefix(kind == 107, mut out, at) }
+    if kind == 108 { return shortSearch(mut out, at) }
+    if kind >= 109 && kind <= 111 { return shortKeys(kind != 109, mut out, at) }
     return sumBlocks(kind == 103, mut out, at)
+}
+
+// Boolean membership needs no match offset. A one- or two-byte needle
+// is fully determined by its endpoints. Test 16 starts at once, moving
+// the last block back to keep both reads within the haystack. Smaller
+// inputs and all other lengths keep the runtime implementation.
+fn shortSearch(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x488b4ef848ffc9)    // rcx = needle length - 1
+    other = x86.op(mut out, p, 0x4883f9010f87)   // above 1 (including empty)
+    p = x86.op(mut out, other+4, 0x4c8b53f8)     // r10 = haystack length
+    p = x86.op(mut out, p, 0x488d4110)           // rax = required width
+    small = x86.op(mut out, p, 0x4929c20f82)    // sub r10,rax / jb
+    p = x86.op(mut out, small+4, 0x4901da)       // r10 = last safe block
+    p = x86.op(mut out, p, 0x0fb606)             // eax = first byte
+    p = x86.op(mut out, p, 0x69c001010101)
+    p = x86.op(mut out, p, 0x660f6ec0)
+    p = x86.op(mut out, p, 0x660f70c000)         // broadcast to xmm0
+    p = x86.op(mut out, p, 0x0fb6040e)           // eax = last byte
+    p = x86.op(mut out, p, 0x69c001010101)
+    p = x86.op(mut out, p, 0x660f6ec8)
+    block = x86.op(mut out, p, 0x660f70c900)     // broadcast to xmm1
+    p = x86.op(mut out, block, 0xf30f6f13)       // xmm2 = [rbx]
+    p = x86.op(mut out, p, 0xf30f6f1c0b)         // xmm3 = [rbx+rcx]
+    p = x86.op(mut out, p, 0x660f74d0660f74d9)  // pcmpeqb both endpoints
+    p = x86.op(mut out, p, 0x660fdbd3660fd7d2)  // pand / pmovmskb edx
+    hit = x86.op(mut out, p, 0x85d275)
+    miss = x86.op(mut out, hit+1, 0x4c39d374)   // rbx == last safe block
+    p = x86.op(mut out, miss+1, 0x4883c310)
+    p = x86.op(mut out, p, 0x4c39d3490f47daeb)  // clamp rbx to r10
+    p = x86.put(mut out, p, 1, block-p-1)
+    out[hit] = p-hit-1
+    p = x86.op(mut out, p, 0xbb01000000)         // true
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    out[miss] = p-miss-1
+    p = x86.op(mut out, p, 0x31db)               // false
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    x86control.rel(mut out, other, p)
+    x86control.rel(mut out, small, p)
+    return p
+}
+
+// RBX = dictionary, RSI = key, RDI = value on writes. Only the current
+// managed table has the extra word at buckets[capacity]. Never retain
+// the caller's key. On a write miss, the normal runtime owns insertion.
+fn shortKeys(write: bool, mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x48837bf804)        // four-word string dictionary
+    other = x86.op(mut out, p, 0x0f85)
+    p = x86.op(mut out, other+4, 0x488b4ef8)     // rcx = key length
+    longKey = x86.op(mut out, p, 0x4883f9100f87)
+    p = longKey+4
+    if !write {
+        p = x86.op(mut out, p, 0xb8c59d1c8131d2) // eax = FNV-1a basis, edx = 0
+        empty = x86.op(mut out, p, 0x4885c974)
+        hash = empty + 1
+        p = x86.op(mut out, hash, 0x440fb61c16)  // r11d = byte [rsi+rdx]
+        p = x86.op(mut out, p, 0x4431d8)
+        p = x86.op(mut out, p, 0x69c093010001)   // imul eax,eax,16777619
+        p = x86.op(mut out, p, 0x48ffc24839ca72) // ++rdx < rcx
+        p = x86.put(mut out, p, 1, hash-p-1)
+        out[empty] = p-empty-1
+        p = x86.op(mut out, p, 0x89c2c1ea1031d0) // hash ^= hash >> 16
+    }
+    p = x86.op(mut out, p, 0x4c8b53084c8b5b18)  // r10 = capacity, r11 = buckets
+    noTable = x86.op(mut out, p, 0x4d85db0f84)
+    p = noTable+4
+    if !write { p = x86.op(mut out, p, 0x49ffca4921c2) } // (capacity-1) & hash
+    probe = x86.op(mut out, p, 0x4f8b14d3)      // r10 = buckets[r10]
+    noEntry = x86.op(mut out, probe, 0x4d85d20f84)
+    p = noEntry+4
+    differentHash = 0
+    if !write {
+        differentHash = x86.op(mut out, p, 0x4939421075)
+        p = differentHash+1
+    }
+    p = x86.op(mut out, p, 0x498b12)             // rdx = stored key
+    same = x86.op(mut out, p, 0x4839f274)
+    length = x86.op(mut out, same+1, 0x48394af875)
+    // For lengths below eight, the final word starts inside the
+    // already equal length header. No load touches trailing padding.
+    tail = x86.op(mut out, length+1, 0x4883f90872)
+    headDiff = x86.op(mut out, tail+1, 0x4c8b1a4c3b1e75)
+    p = headDiff+1
+    out[tail] = p-tail-1
+    p = x86.op(mut out, p, 0x4c8b5c0af8)         // r11 = [rdx+rcx-8]
+    tailDiff = x86.op(mut out, p, 0x4c3b5c0ef875)
+    p = tailDiff+1
+    out[same] = p-same-1
+    if write {
+        p = x86.op(mut out, p, 0x49897a084c89d3) // [r10+8] = rdi / rbx = r10
+    } else {
+        p = x86.op(mut out, p, 0x4c8b5b18488b5308)
+        p = x86.op(mut out, p, 0x4d8914d3)       // buckets[capacity] = entry
+        p = x86.op(mut out, p, 0x498b5a0889c6)   // rbx = value / esi = hash
+    }
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    out[length] = p-length-1
+    out[headDiff] = p-headDiff-1
+    out[tailDiff] = p-tailDiff-1
+    if !write {
+        out[differentHash] = p-differentHash-1
+        p = x86.op(mut out, p, 0x4d8b5218e9)     // follow collision chain
+        p = x86control.rel(mut out, p, probe)
+    }
+    x86control.rel(mut out, noTable, p)
+    x86control.rel(mut out, noEntry, p)
+    if !write {
+        p = x86.op(mut out, p, 0x31db89c6)       // rbx = 0 / esi = hash
+        p = x86.op(mut out, p, 0x41ffa7f0000000)
+    }
+    x86control.rel(mut out, other, p)
+    x86control.rel(mut out, longKey, p)
+    return p
 }
 
 // .Kcopy advances x0 and x1 by x2. Copy exactly the same forward words

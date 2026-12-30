@@ -190,6 +190,12 @@ fn address(w: u64, mut out: u8[], at: u64) -> u64 {
         base = 0
         pos = x86.load(mut out, pos, base, n)
     }
+    return lea(dest, base, index, scale, delta, mut out, pos)
+}
+
+// Register 4 (RSP) denotes no index. R12 remains a valid scaled index.
+fn lea(dest: u64, base: u64, index: u64, scale: u64, delta: u64, mut out: u8[], at: u64) -> u64 {
+    pos = at
     // A bare RBP/R13 would select a displacement-only address. RSP/R12
     // needs a SIB byte even when the offset is a plain displacement.
     mode = 0
@@ -205,7 +211,7 @@ fn address(w: u64, mut out: u8[], at: u64) -> u64 {
     out[pos] = 0x48 | ((dest & 8) >> 1) | ((index & 8) >> 2) | (base >> 3)
     out[pos + 1] = 0x8d
     field = mode | ((dest & 7) << 3)
-    if !literal || (base & 7) == 4 {
+    if index != 4 || (base & 7) == 4 {
         out[pos + 2] = field | 4
         out[pos + 3] = (scale << 6) | ((index & 7) << 3) | (base & 7)
         pos = pos + 4
