@@ -1,0 +1,373 @@
+{
+  "builds": {
+    "before": {
+      "environment": {
+        "assembly_sha256": "2afda366d4d838087ba6d6b25194ddf4aa4c767e702f839b980160df0d497ed9",
+        "formatter": "std::to_chars",
+        "blake3_c": "1.8.9",
+        "blake3_provider": "1.8.9 (stock C)",
+        "zstd": "1.6.0 (zstd-sys, stock x86-64 decoder with assembly)",
+        "vela_driver": "self-hosted",
+        "vela_tools_sha256": {
+          "vela-core": "fd1e510d9f33f41343649356157b871144eedfbd1f513ca9f832174d78240732",
+          "vela-core-link": "bd70cf566d7d376e1b9d593eedbab519419e7ac8240fea3ef075a92a594a38fa",
+          "vela-optimize": "cde8c5f33f34aa275b96ff68d1c080a64650d3d1f78efdf7da42a6f6709d8396",
+          "vela-bundle": "d75af81d1c2daf812b369463c644b6884f7c76174ca28537ff80f5f827065b9e",
+          "vela-manifest": "af48b44b16db74865c8aceaaff35bc6431604ddf70cf3f02bcb888dc1ab0a2da"
+        },
+        "runtime_flags": [],
+        "cc_flags": [
+          "-O3",
+          "-march=native"
+        ],
+        "cc": "cc (Debian 14.2.0-19) 14.2.0",
+        "cxx": "c++ (Debian 14.2.0-19) 14.2.0",
+        "sha256_provider": "OpenSSL 3.5.7"
+      },
+      "sha256": "5d4e3783f59c0ab3a5e9d0b6c2e6fabe36b77e21c0a338d49d36152cd11d13c2"
+    },
+    "after": {
+      "environment": {
+        "assembly_sha256": "b6910a4e80543637f760c41305832896288eb9ff31b7654d08b0420c09d29e91",
+        "formatter": "std::to_chars",
+        "blake3_c": "1.8.9",
+        "blake3_provider": "1.8.9 (stock C)",
+        "zstd": "1.6.0 (zstd-sys, stock x86-64 decoder with assembly)",
+        "vela_driver": "self-hosted",
+        "vela_tools_sha256": {
+          "vela-core": "d8ce9a7c8260f931a670a7c28364d2559690dbd66be24f19220dc1fe8fa653d9",
+          "vela-core-link": "640c02397c61f9b972258544cfaadad0f56f44245965a512d7008bac2b91dcfe",
+          "vela-optimize": "14419c6bfb643e51094a50127779001c2835ec9522db15ce32c9c2717a8f6fed",
+          "vela-bundle": "d75af81d1c2daf812b369463c644b6884f7c76174ca28537ff80f5f827065b9e",
+          "vela-manifest": "af48b44b16db74865c8aceaaff35bc6431604ddf70cf3f02bcb888dc1ab0a2da"
+        },
+        "runtime_flags": [],
+        "cc_flags": [
+          "-O3",
+          "-march=native"
+        ],
+        "cc": "cc (Debian 14.2.0-19) 14.2.0",
+        "cxx": "c++ (Debian 14.2.0-19) 14.2.0",
+        "sha256_provider": "OpenSSL 3.5.7"
+      },
+      "sha256": "1b6d0e7923460c1d91164e9ebcb880bf7cc6a98514e29410cc3632b96a3ff15d"
+    }
+  },
+  "order": [
+    [
+      "before",
+      "after"
+    ],
+    [
+      "after",
+      "before"
+    ],
+    [
+      "before",
+      "after"
+    ],
+    [
+      "after",
+      "before"
+    ],
+    [
+      "before",
+      "after"
+    ],
+    [
+      "after",
+      "before"
+    ],
+    [
+      "before",
+      "after"
+    ],
+    [
+      "after",
+      "before"
+    ],
+    [
+      "before",
+      "after"
+    ],
+    [
+      "after",
+      "before"
+    ],
+    [
+      "before",
+      "after"
+    ],
+    [
+      "after",
+      "before"
+    ]
+  ],
+  "cases": {
+    "alloc_churn_mixed": {
+      "checksum": "9191024116632253036",
+      "samples": [
+        {
+          "before": 181832225,
+          "after": 217895637
+        },
+        {
+          "after": 155513531,
+          "before": 182212220
+        },
+        {
+          "before": 172162817,
+          "after": 142450859
+        },
+        {
+          "after": 275447671,
+          "before": 246882923
+        },
+        {
+          "before": 179295013,
+          "after": 216173104
+        },
+        {
+          "after": 182893351,
+          "before": 157817365
+        },
+        {
+          "before": 163425476,
+          "after": 143517849
+        },
+        {
+          "after": 216430811,
+          "before": 165627800
+        },
+        {
+          "before": 219558954,
+          "after": 134070341
+        },
+        {
+          "after": 149485306,
+          "before": 198514415
+        },
+        {
+          "before": 185674980,
+          "after": 186070313
+        },
+        {
+          "after": 152614967,
+          "before": 149089662
+        }
+      ]
+    },
+    "arena_alloc_20k": {
+      "checksum": "4157623800711223101",
+      "samples": [
+        {
+          "before": 1322171,
+          "after": 2862202
+        },
+        {
+          "after": 1295152,
+          "before": 1810357
+        },
+        {
+          "before": 1333040,
+          "after": 1339820
+        },
+        {
+          "after": 1320901,
+          "before": 1238726
+        },
+        {
+          "before": 1275422,
+          "after": 1451911
+        },
+        {
+          "after": 1390808,
+          "before": 1441836
+        },
+        {
+          "before": 1666858,
+          "after": 1836677
+        },
+        {
+          "after": 1299429,
+          "before": 1362686
+        },
+        {
+          "before": 1271857,
+          "after": 1314102
+        },
+        {
+          "after": 3937126,
+          "before": 3106171
+        },
+        {
+          "before": 1316776,
+          "after": 1761713
+        },
+        {
+          "after": 1274451,
+          "before": 1276254
+        }
+      ]
+    },
+    "nested_map_vec_mut": {
+      "checksum": "11007074721065753643",
+      "samples": [
+        {
+          "before": 42044207,
+          "after": 36846703
+        },
+        {
+          "after": 49325824,
+          "before": 53076552
+        },
+        {
+          "before": 60653997,
+          "after": 56367187
+        },
+        {
+          "after": 47524881,
+          "before": 58815490
+        },
+        {
+          "before": 57321602,
+          "after": 47451379
+        },
+        {
+          "after": 72047456,
+          "before": 57493843
+        },
+        {
+          "before": 53368076,
+          "after": 74727824
+        },
+        {
+          "after": 44445709,
+          "before": 57923844
+        },
+        {
+          "before": 39688666,
+          "after": 66027172
+        },
+        {
+          "after": 50143324,
+          "before": 44595416
+        },
+        {
+          "before": 52279208,
+          "after": 54953436
+        },
+        {
+          "after": 42435926,
+          "before": 63660667
+        }
+      ]
+    },
+    "json_parse": {
+      "checksum": "6145850015119858939",
+      "samples": [
+        {
+          "before": 45944156,
+          "after": 24894638
+        },
+        {
+          "after": 26200645,
+          "before": 29575795
+        },
+        {
+          "before": 25048271,
+          "after": 20539445
+        },
+        {
+          "after": 23210989,
+          "before": 23371121
+        },
+        {
+          "before": 18674261,
+          "after": 19499110
+        },
+        {
+          "after": 29099123,
+          "before": 50317637
+        },
+        {
+          "before": 22407243,
+          "after": 25194923
+        },
+        {
+          "after": 30398200,
+          "before": 38440295
+        },
+        {
+          "before": 35159507,
+          "after": 28806300
+        },
+        {
+          "after": 35367864,
+          "before": 37684592
+        },
+        {
+          "before": 52577031,
+          "after": 25317348
+        },
+        {
+          "after": 33580338,
+          "before": 21975429
+        }
+      ]
+    },
+    "nbody": {
+      "checksum": "7590811516298630182",
+      "samples": [
+        {
+          "before": 872688559,
+          "after": 563182808
+        },
+        {
+          "after": 547927532,
+          "before": 656672910
+        },
+        {
+          "before": 750437043,
+          "after": 477667272
+        },
+        {
+          "after": 564807309,
+          "before": 725138646
+        },
+        {
+          "before": 697432222,
+          "after": 633465315
+        },
+        {
+          "after": 457069011,
+          "before": 695524819
+        },
+        {
+          "before": 575783894,
+          "after": 562213004
+        },
+        {
+          "after": 483353646,
+          "before": 754812252
+        },
+        {
+          "before": 622129979,
+          "after": 562918040
+        },
+        {
+          "after": 585947714,
+          "before": 679270027
+        },
+        {
+          "before": 609775243,
+          "after": 581216017
+        },
+        {
+          "after": 485176588,
+          "before": 793198380
+        }
+      ]
+    }
+  }
+}

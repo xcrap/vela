@@ -155,6 +155,26 @@
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
         <time datetime="2026-12-30" class="mono">30 Dec 2026</time>
        </div>
+    <article id="change-88fc43c" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/88fc43cc1ee0cc464bfe1e5e4c8a53099a055d4d">88fc43c ↗</a></div>
+     <h4><a href="#change-88fc43c">Keep partial sums in registers</a></h4>
+     <p>On x86-64, nested loops can share a bounds check when every row is long enough. Partial sums stay in SSE2 registers across more operations, in the original order. Compare two builds on two million N-body steps.</p><a href="../benchmarks/#memory" class="under">See the N-body comparison <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-11d32e5" data-area="language">
+     <div class="sub mono"><span>JSON</span><a class="hash" href="https://github.com/xcrap/vela/commit/11d32e51b56feb69dbb8c6d297f2af5a083c0d51">11d32e5 ↗</a></div>
+     <h4><a href="#change-11d32e5">Read fixed-point numbers in one scan</a></h4>
+     <p>The JSON reader counts decimal places while collecting digits. It keeps the sign of negative zero and falls back to the full parser for longer numbers. For strings, it hashes eight ordinary bytes at a time between escapes.</p><a href="../benchmarks/#json" class="under">See the three JSON streams <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-37fe257" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/37fe257c8a86cbf192022cf562539fea939572af">37fe257 ↗</a></div>
+     <h4><a href="#change-37fe257">Round decimals from the exact remainder</a></h4>
+     <p>The reader reuses powers of ten and uses the remainder of an integer division to settle more rounding decisions. On x86-64 it can validate 16 digits together. Ambiguous values still take the full conversion path.</p><a href="../benchmarks/#floats" class="under">Compare decimal conversion <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-0188c22" data-area="language">
+     <div class="sub mono"><span>Runtime</span><a class="hash" href="https://github.com/xcrap/vela/commit/0188c2299d6090e3f8fdbe1a8300a5d05f70f34a">0188c22 ↗</a></div>
+     <h4><a href="#change-0188c22">Fill spare vector capacity in batches</a></h4>
+     <p>Counted appends on x86-64 can fill a vector right up to its capacity, even when the last batch is short. Growth still uses the regular append path. Swapping two independent rows can now avoid a call.</p><a href="../benchmarks/#memory" class="under">Compare mixed allocations <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
     <article id="change-bd30738" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/bd3073807f3e68f0f1ff3121f5c9f39d5b220a4d">bd30738 ↗</a></div>
      <h4><a href="#change-bd30738">Read decimal digits in blocks</a></h4>

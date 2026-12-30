@@ -18,9 +18,11 @@ The [comparison board](https://xcrap.github.io/vela/benchmarks/) covers [all 21 
 
 To reproduce the published charts from the raw reports, run `python3 -B tools/home_comparisons.py --check` for the seven categories and `python3 -B tools/home_benchmarks.py --check` for the three homepage suites. Omit `--check` to regenerate the files.
 
-The [latest standalone report](results/v0.9-linux-simd/README.md) covers the self-hosted compiler and all nine native suites alongside the new comparisons. Vela beat both Rust and Blood on 10 of 27 strict CPU workloads and had lower elapsed medians than both on 4 of 41 workloads. The strict gate failed.
+The [latest standalone report](results/v0.9-linux-mixed/README.md) covers the self-hosted compiler and all nine native suites alongside the new comparisons. Vela beat both Rust and Blood on 8 of 27 strict CPU workloads and had lower elapsed medians than both on 7 of 41 workloads. The strict gate failed.
 
-The [previous standalone report](results/v0.9-linux-decimal/README.md) recorded 9 wins against both rivals on the 27 CPU workloads and 4 leads on the 41 elapsed workloads. The [new paired measurements](results/v0.9-linux-simd/README.md#matched-vela-builds) compare both versions on 12 workloads.
+The [previous standalone report](results/v0.9-linux-simd/README.md) recorded 10 wins against both rivals on the 27 CPU workloads and 4 leads on the 41 elapsed workloads. Its [paired measurements](results/v0.9-linux-simd/README.md#matched-vela-builds) cover 12 workloads.
+
+The [earlier decimal report](results/v0.9-linux-decimal/README.md) recorded 9 wins against both rivals on the 27 CPU workloads and 4 leads on the 41 elapsed workloads.
 
 The [earlier comparison](results/v0.9-linux-homepage/README.md) recorded 8 wins against both rivals on the 27 CPU workloads and 6 leads on the 41 elapsed workloads. The [paired runs](results/v0.9-linux-decimal/README.md#matched-vela-builds) put the two earlier executables on identical inputs to measure the changes in decimal parsing and JSON.
 

@@ -164,3 +164,22 @@ footer a:last-child{margin-left:auto}
  #pair-picker{width:100%}
  #pair-picker button{flex:1;padding:12px 4px}
 }
+
+.rivals{border-top:1px solid var(--ink)}
+.rivals summary{cursor:pointer;font-weight:550;letter-spacing:-.025em;padding-block:16px;width:fit-content}
+.rivals summary:hover{text-decoration:underline;text-underline-offset:.2em}
+.rival-scroll{overflow:auto}
+.rivals table{width:100%;border-collapse:collapse;font:var(--small);font-variant-numeric:tabular-nums}
+.rivals th,.rivals td{text-align:right;border-top:var(--line);padding:10px 0 10px 20px}
+.rivals th:first-child{text-align:left;padding-left:0;width:30%}
+.rivals thead th{text-transform:uppercase}
+.rivals tbody th{font-weight:500;line-height:1.25}
+.rivals td{width:23%}
+.rivals td>*{display:block;position:relative;padding:2px 6px;isolation:isolate}
+.rivals td>*:before{content:"";position:absolute;inset:0 auto 0 0;background:#e6e5df;width:var(--extent);z-index:-1}
+.rivals td strong:before{background:var(--accent)}
+@media(max-width:600px){
+ .rivals table{font-size:11px}
+ .rivals th,.rivals td{padding:9px 0 9px 5px}
+ .rivals td>*{padding-inline:3px}
+}

@@ -4,6 +4,7 @@ import argparse
 import json
 import sys
 from html import escape
+from itertools import permutations
 from math import isfinite
 from pathlib import Path
 from statistics import median
@@ -13,8 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from bench.homepage import paired as trials
 
-REPORTS = ROOT / "bench/results/v0.9-linux-simd"
-PRIOR = ROOT / "bench/results/v0.9-linux-decimal"
+REPORTS = ROOT / "bench/results/v0.9-linux-mixed"
+PRIOR = ROOT / "bench/results/v0.9-linux-simd"
 PAIRS = "paired.json"
 SITE = ROOT / "site/benchmarks/lab.json"
 CLI = "search/wall.json"
@@ -183,20 +184,31 @@ def sizes():
                  SIZE, rows)
 
 
+def native_medians(case):
+    languages = [lang for lang, _ in LANGS]
+    points = case["samples"]
+    require(sorted(tuple(p["order"]) for p in points) == sorted(permutations(languages)), "native orders")
+    samples = {lang: [p["wall_ns"][lang] for p in points] for lang in languages}
+    require(all(type(t) is int for series in samples.values() for t in series), "native clock")
+    return [s["value"] for s in times(LANGS, samples, case["median_ns"], 1e-6)]
+
+
 def native_changes():
-    path = "allocation/paired.json"
+    path = "runtime/paired.json"
     runs = read(path)
     order = [["before", "after"], ["after", "before"]] * 6
     require(runs["order"] == order, path)
     names = {
+        "nbody": "N-body",
         "alloc_churn_mixed": "Mixed allocations",
         "arena_alloc_20k": "20,000 arena records",
         "nested_map_vec_mut": "Nested collections",
         "json_parse": "JSON events",
     }
     require(runs["cases"].keys() == names.keys(), path)
-    for arm, folder in (("before", PRIOR), ("after", REPORTS)):
-        full = json.loads((folder / "full.json").read_bytes())
+    reports = {arm: json.loads((folder / "full.json").read_bytes())
+               for arm, folder in (("before", PRIOR), ("after", REPORTS))}
+    for arm, full in reports.items():
         env = runs["builds"][arm]["environment"]
         require(full["samples_per_process"] == 5 and env["vela_driver"] == "self-hosted", arm)
         for key in ("assembly_sha256", "vela_tools_sha256"):
@@ -209,14 +221,43 @@ def native_changes():
         require([list(s) for s in samples] == order, key)
         require(all(type(t) is int and t > 0 for sample in samples for t in sample.values()), key)
         pair = paired(path, [s["before"] for s in samples], [s["after"] for s in samples], 1e-6)
+        # Cross-language medians come from the separate 41-workload run.
+        pair["rivals"] = native_medians(reports["after"]["cases"][key])
         rows.append((title, pair))
     return rows
+
+
+def rival_table(rows):
+    out = ['<details class="rivals"><summary>Compare with Blood and Rust</summary>',
+           '<p>Median elapsed milliseconds from the three-language comparison. '
+           'Yellow marks the lowest median. Each bar uses the longest time in its row as the scale.</p>',
+           '<div class="rival-scroll" tabindex="0" role="region" aria-label="Rival timings">'
+           '<table><thead><tr><th scope="col">Workload</th>'
+           '<th scope="col">Vela</th><th scope="col">Blood</th><th scope="col">Rust</th>'
+           '</tr></thead><tbody>']
+    for name, pair in rows:
+        values = pair["rivals"]
+        out.append(f'<tr><th scope="row">{escape(name)}</th>')
+        for value in values:
+            best = value == min(values)
+            tag = "strong" if best else "span"
+            out.append(f'<td><{tag} style="--extent:{100 * value/max(values):.2f}%">'
+                       f'{value:,.3f}</{tag}></td>')
+        out.append('</tr>')
+    out.append('</tbody></table></div></details>')
+    return "\n".join(out)
 
 
 def build_table(groups):
     by_id = {group["id"]: group["rows"] for group in groups}
     def pairs(key):
-        return [(r["name"], r["paired"]) for r in by_id[key] if "paired" in r]
+        rows = []
+        for r in by_id[key]:
+            if "paired" in r:
+                competitors = r["series"][:3]
+                require([s["label"] for s in competitors] == [label for _, label in LANGS], key)
+                rows.append((r["name"], dict(r["paired"], rivals=[s["value"] for s in competitors])))
+        return rows
 
     # jq and jaq share the same two Vela executables and samples.
     filters = pairs("tools")
@@ -224,13 +265,13 @@ def build_table(groups):
     sections = [
         ("parsing", "Parsing", pairs("floats") + [("JSON filter", filters[0][1])] + pairs("json"),
          "Elapsed time per file, or per complete traversal for the three JSON streams. Includes file loading and startup."),
-        ("memory", "Memory", native_changes(),
+        ("memory", "Runtime", native_changes(),
          "Each process reports the median of five passes. The clock excludes startup and fixture setup. "
-         "Each task includes work beyond allocation."),
+         "These five workloads include both computation and memory access."),
         ("search", "Search", pairs("grep"),
          "The search algorithms are unchanged. Both builds ran in the same rotation as Rust, Blood and ripgrep."),
     ]
-    require([len(rows) for _, _, rows, _ in sections] == [6, 4, 2], "pair coverage")
+    require([len(rows) for _, _, rows, _ in sections] == [6, 5, 2], "pair coverage")
     base = f"https://github.com/xcrap/vela/blob/main/bench/results/{REPORTS.name}/"
     out = []
     for key, title, rows, note in sections:
@@ -250,6 +291,7 @@ def build_table(groups):
                        f'<span class="change {side}"><i aria-hidden="true" style="--span:{50 * abs(change)/cap:.3f}%"></i>'
                        f'<b>Time change </b>{label}</span>'
                        f'<span><b>Quicker pairs </b>{pair["improved"]} / {pair["rounds"]}</span></div>')
+        out.append(rival_table(rows))
         out.append('</section>')
     return "\n".join(out)
 
