@@ -470,6 +470,17 @@ class VectorLoops(unittest.TestCase):
                                   seed=0x5a5a55aa1234abcd, frame=True)
                     self.check_loop(body, PRODUCT)
 
+    def test_partial_product_group(self):
+        # The first full group may overlap its successor. Preserve every
+        # prefix word and both unused slots even when the seed wraps.
+        advance = bytes.fromhex("4d 8d 14 fa 48 83 ef 08 49 0f af f8")
+        for count in range(8, 24):
+            for capacity in (count + 1, count + 4):
+                with self.subTest(count=count, capacity=capacity):
+                    code = append(MASK-count, count, capacity, (17, 91),
+                                  step=0x8000000000000001, seed=MASK, frame=True)
+                    self.check_loop(code, advance)
+
     def test_odd_byte_tails(self):
         final_byte = bytes.fromhex("f6 c2 01 74 03 41 88 02")
         for mask in (7, 60, 255):

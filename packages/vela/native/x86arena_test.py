@@ -15,7 +15,8 @@ FAST = bytes.fromhex("48 81 fb fc 01 00 00 0f 83")
 @unittest.skipUnless(platform.machine() == "x86_64", "requires the x86-64 linker")
 class SmallArrays(unittest.TestCase):
     def execute(self, body, *, marker=True, capacity=4096, status=0, changed=False,
-                pair=True, exact=True, carve=True, wrappers=True, bound=True, collector=True):
+                pair=True, exact=True, carve=True, wrappers=True, bound=True, collector=True,
+                sweep_probe=False):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
             kernel = folder / "kernel.s"
@@ -40,6 +41,13 @@ class SmallArrays(unittest.TestCase):
                 runtime = runtime.replace("lsr x11, x6, #7", "lsr x11, x6, #6")
                 runtime = runtime.replace("and x2, x2, #0x7fffffffffffffff", "mov x2, x2")
                 runtime = runtime.replace("mov x14, #276", "mov x14, #275")
+                runtime = runtime.replace("tbz x6, #1, .Asweep_next", "tbz x6, #0, .Asweep_next")
+            if sweep_probe:
+                # Exit at the region boundary to inspect the sweep loop's
+                # registers, including the last loaded size and next address.
+                runtime = runtime.replace(".Asweep_region:\n",
+                                          ".Asweep_region:\n    ldp x29, x30, [sp], #16\n    ret\n")
+                runtime += "\n.text\n.probe_sweep:\n    stp x29, x30, [sp, #-16]!\n    b .Asweep_block\n"
             if not wrappers:
                 runtime = runtime.replace(".Kpair_ready:\n", ".Kpair_ready:\n    mov x0, x0\n")
             kernel.write_text(runtime)
@@ -56,20 +64,25 @@ class SmallArrays(unittest.TestCase):
             arena = marker and exact and carve and not changed
             self.assertEqual(bytes.fromhex("66 0f 6e ca 66 0f 70 c9 00 f3 41 0f 7f 0b") in image,
                              arena and collector)
-            self.assertEqual(bytes.fromhex("41 89 13 49 83 c3 04 41 81 c2 80 00 00 00") in image, arena and collector)
+            self.assertEqual(bytes.fromhex("41 89 13 49 83 c3 04 41 81 c2 80 00 00 00 41 39 fa 73") in image,
+                             arena and collector)
             self.assertEqual(bytes.fromhex("48 8b 3b 48 0f ba f7 3f 48 89 fa 48 29 c2 48 39 ca 72") in image, arena and collector)
             self.assertEqual(bytes.fromhex("4c 8b 1c c1 4c 89 02 4c 89 5a 08") in image,
                              arena and collector)
+            self.assertEqual(bytes.fromhex("8b 08 f6 c1 02 75") in image, arena and collector)
             arrays = arena and bound
             self.assertEqual(FAST in image, arrays)
             matched = arena and pair
             self.assertEqual(PAIR in image, matched)
-            self.assertEqual(bytes.fromhex("f3 0f 7f 44 13 f0 83 ea 20 77") in image, arrays or matched)
+            self.assertEqual(bytes.fromhex("f3 0f 7f 44 13 f0 83 ea 40 77") in image, arrays or matched)
             self.assertEqual(bytes.fromhex("48 81 fb e0 0f 00 00 0f 83") in image, arrays)
             self.assertEqual(bytes.fromhex("48 81 fb f8 03 00 00 0f 83") in image, arrays)
             emitted = 3 * int(arrays) + int(matched) * (3 if wrappers else 1)
             self.assertEqual(image.count(bytes.fromhex("48 ff c8 48 39 d0 73")), emitted)
             ends = bytes.fromhex("f3 0f 7f 03 f3 0f 7f 44 13 f0 83 ea 20 76")
+            probe = bytes.fromhex("b8 40 11 00 00 29 d0 c1 e8 04 4c 8b 14 c1")
+            self.assertEqual(image.count(probe), emitted)
+            self.assertEqual(image.count(bytes.fromhex("4e 8d 94 19")), emitted)
             self.assertEqual(image.count(ends), emitted)
             self.assertEqual(image.count(CONSTRUCTOR), 2 if matched and wrappers else 0)
             self.assertEqual(bytes.fromhex("31 c0 f3 48 ab 49 89 f8 48 89 d7") in image,
@@ -78,9 +91,9 @@ class SmallArrays(unittest.TestCase):
     def test_vector_pair(self):
         # Exercise every small payload extent, including coincident and
         # adjacent endpoint stores and the first nonempty middle range.
-        # For medium dirty payloads exercise both parities of the
-        # two-store loop and both sides of the bulk clearing threshold.
-        for size in (1, 15, 16, 31, 32, 48, 64, 80, 96, 111, *range(112, 257, 16), 239, 4015):
+        # Check every aligned tail of a 64-byte middle group, the
+        # transition to bulk clearing, and its maximum dirty size.
+        for size in (1, 15, 16, 31, 47, 63, 79, 111, *range(32, 273, 16), 239, 4015):
             extent = (size + 80) & -16
             for dirty in (False, True):
                 flags = "b.hs vc_trap\n    b.pl vc_trap"
@@ -718,8 +731,10 @@ class SmallArrays(unittest.TestCase):
 
     def test_chunk_index_boundaries(self):
         # The second header starts 48 bytes into the first chunk. Land
-        # the end either side of four and eight complete index entries.
-        for end in (496, 512, 528, 624, 640, 656, 1024, 1040, 1152, 1168):
+        # the end either side of the single-entry fast path and of the
+        # first and second groups of four subsequent entries.
+        for end in (112, 128, 144, 240, 256, 272, 496, 512, 528, 624, 640, 656,
+                    752, 768, 784, 1024, 1040, 1152, 1168, 1264, 1280, 1296):
             with self.subTest(end=end):
                 chunks = (end + 127) // 128
                 checks = "\n".join(
@@ -748,6 +763,48 @@ class SmallArrays(unittest.TestCase):
     cmp x7, #987
     b.ne vc_trap
 """, capacity=16384)
+
+    def test_sweep_runs(self):
+        # A dead block ending at the boundary, a survivor spanning the
+        # boundary and a trailing run of allocated and free dead blocks.
+        for limit, next_block, last, extent, live_end in (
+                (48, 48, 49, 48, 0), (64, 144, 99, 97, 144), (144, 144, 99, 97, 144),
+                (160, 176, 33, 32, 144), (224, 224, 48, 48, 144)):
+            with self.subTest(limit=limit):
+                self.execute(f"""
+    adrp x23, .Karena
+    add x23, x23, :lo12:.Karena
+    adrp x27, .Abins
+    add x27, x27, :lo12:.Abins
+    mov x0, #49
+    str x0, [x23]
+    mov x0, #99
+    str x0, [x23, #48]
+    mov x0, #33
+    str x0, [x23, #144]
+    mov x0, #48
+    str x0, [x23, #176]
+    mov x4, x23
+    mov x5, x23
+    add x2, x23, #{limit}
+    bl .probe_sweep
+    b.lo vc_trap
+    cmp x6, #{last}
+    b.ne vc_trap
+    cmp x7, #{extent}
+    b.ne vc_trap
+    add x0, x23, #{next_block}
+    cmp x5, x0
+    b.ne vc_trap
+    cmp x8, x0
+    b.ne vc_trap
+    add x0, x23, #{live_end}
+    cmp x4, x0
+    b.ne vc_trap
+    ldr x0, [x23, #48]
+    cmp x0, #{97 if live_end else 99}
+    b.ne vc_trap
+""", sweep_probe=True)
 
     def test_collector_invalid_extent(self):
         for size in (16, -16):

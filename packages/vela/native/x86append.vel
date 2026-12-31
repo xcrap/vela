@@ -304,6 +304,21 @@ fn indices(mut out: u8[], at: u64) -> u64 {
     return p
 }
 
+// Four consecutive wrapping product pairs, one 64-byte group.
+fn productGroup(mut out: u8[], at: u64) -> u64 {
+    p = at
+    for i in 0..4 {
+        p = x86.op(mut out, p, 0x660f6fd8660fefda) // xmm3 = products ^ seed
+        if i == 0 { p = x86.op(mut out, p, 0xf3410f7f1a) }
+        else {
+            p = x86.op(mut out, p, 0xf3410f7f5a) // movdqu [r10 + 16*i],xmm3
+            p = x86.put(mut out, p, 1, 16*i)
+        }
+        p = x86.op(mut out, p, 0x660fd4c1)       // paddq xmm0,xmm1
+    }
+    return p
+}
+
 // Multiply the first index once, then advance by wrapping additions.
 // X2 (RDI) and X12 (R8) are both replaced by the push or loop exit.
 fn products(values: Series, mut out: u8[], at: u64) -> u64 {
@@ -311,11 +326,9 @@ fn products(values: Series, mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0x49b8)
     p = x86.put(mut out, p, 8, values.step)        // r8 = multiplier
     p = x86.op(mut out, p, 0x4889f0490fafc0)      // rax = i * multiplier
-    p = peel(true, mut out, p)
-    // Keep short batches scalar. Peeling leaves the pair parity in
-    // bit one of RDX and permits unaligned stores without padding.
+    // Short batches use scalar pairs with a possible single leading word.
     vectorized = x86.op(mut out, p, 0x4883fa0873) // cmp rdx,8 / jae
-    loop = vectorized+1
+    loop = peel(true, mut out, vectorized+1)
     p = loop
     p = x86.op(mut out, p, 0x4889c14831f9)        // rcx = rax ^ seed
     p = x86.op(mut out, p, 0x49890a4c01c0)        // store first / advance
@@ -329,40 +342,30 @@ fn products(values: Series, mut out: u8[], at: u64) -> u64 {
     // Form [i*step, (i+1)*step] and broadcast the wrapping pair stride.
     p = x86.op(mut out, done+4, 0x66480f6ec04c01c0)
     p = x86.op(mut out, p, 0x66480f6ec8)
-    p = x86.op(mut out, p, 0x660f6cc14d01c0)
+    p = x86.op(mut out, p, 0x660f6cc1)
     p = x86.op(mut out, p, 0x66490f6ec8)
-    p = x86.op(mut out, p, 0x660f6cc9)
+    p = x86.op(mut out, p, 0x660f6cc9660fd4c9) // broadcast, then double
     // XMM2 and XMM3 hold the guest's x3 and x4 in their low halves.
     // Save them in now-free integer scratch registers for this loop.
     p = x86.load(mut out, p, 0, 3)
     p = x86.load(mut out, p, 1, 4)
     p = x86.op(mut out, p, 0x66480f6ed7)          // movq xmm2,rdi
     p = x86.op(mut out, p, 0x660f6cd2)            // seed in both lanes
-    // Peel up to three complete pairs, then advance one cache line
-    // per branch and pointer update. RDX is the original word count,
-    // so its two low pair bits remain valid after the odd word peel.
-    for block in 0..3 {
-        skip = 0
-        if block == 0 { skip = x86.op(mut out, p, 0xf6c20274) }
-        if block == 1 { skip = x86.op(mut out, p, 0xf6c20474) }
-        if skip != 0 { p = skip+1 }
-        loop = p
-        for i in 0..(1 << block) {
-            p = x86.op(mut out, p, 0x660f6fd8660fefda) // xmm3 = products ^ seed
-            if i == 0 { p = x86.op(mut out, p, 0xf3410f7f1a) }
-            else {
-                p = x86.op(mut out, p, 0xf3410f7f5a)  // movdqu [r10 + 16*i],xmm3
-                p = x86.put(mut out, p, 1, 16*i)
-            }
-            p = x86.op(mut out, p, 0x660fd4c1)        // paddq xmm0,xmm1
-        }
-        p = x86.op(mut out, p, 0x4983c200 | (16 << block))
-        if skip != 0 { out[skip] = p-skip-1 }
-        else {
-            p = x86.op(mut out, p, 0x4d39da72)
-            p = x86.put(mut out, p, 1, loop-p-1)
-        }
-    }
+    // If the length is not divisible by eight, write a full first
+    // group and advance by only the remainder. Rewind the products
+    // by the same overlap. Each repeated store has the identical value
+    // and lies inside the already checked batch.
+    complete = x86.op(mut out, p, 0x89d783e70774) // edi = count & 7
+    p = productGroup(mut out, complete+1)
+    p = x86.op(mut out, p, 0x4d8d14fa)           // r10 += 8*remainder
+    p = x86.op(mut out, p, 0x4883ef08490faff8)   // (remainder - 8)*step
+    p = x86.op(mut out, p, 0x66480f6edf)
+    p = x86.op(mut out, p, 0x660f6cdb660fd4c3)   // broadcast and adjust
+    out[complete] = p-complete-1
+    loop = p
+    p = productGroup(mut out, p)
+    p = x86.op(mut out, p, 0x4983c2404d39da72)   // r10 += 64 / cmp r10,r11 / jb
+    p = x86.put(mut out, p, 1, loop-p-1)
     p = x86.store(mut out, p, 0, 3)
     p = x86.store(mut out, p, 1, 4)
     x86control.rel(mut out, done, p)

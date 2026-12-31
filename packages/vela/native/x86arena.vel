@@ -164,6 +164,23 @@ fn collector(src: u8[], symbols: dict, mut scans: u64[]) {
        x86row.word(src, i+8) == 0x540003c2 && x86row.word(src, i+38) == 0xb4fffb51 {
         scans[i] = (11 << 32) | 8
     }
+    i = symbols[".Asweep_block"] / 4
+    if i >= 80 && i+14 < scans.len && scans[i] == 0 &&
+       x86row.word(src, i) == 0xeb0200bf && x86row.word(src, i+2) == 0xb94000a6 &&
+       x86row.word(src, i+3) == 0x927cecc7 && x86row.word(src, i+4) == 0x8b0700a8 &&
+       x86row.word(src, i+5) == 0x36080106 && x86row.word(src, i+13) == 0xaa0803e5 &&
+       x86row.word(src, i+14) == 0x17fffff2 {
+        exit = x86row.word(src, i+1)
+        if (exit & 0xff00001f) == 0x54000002 &&
+           4*(i+1+x86control.signedBits(exit >> 5, 19)) == symbols[".Asweep_region"] {
+            scans[i] = (11 << 32) | 10
+        }
+    }
+}
+
+fn indexWord(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x4189134983c304)         // *index++ = start
+    return x86.op(mut out, p, 0x4181c280000000)       // chunk += 128
 }
 
 // Build the 128-byte lookup table in a single pass. Validate every
@@ -184,9 +201,13 @@ fn blockIndex(mut out: u8[], at: u64) -> u64 {
     small = x86.op(mut out, p, 0x83ff200f82)
     over = x86.op(mut out, small+4, 0x4801d74839cf0f87) // end > used
     next = x86.op(mut out, over+4, 0x4139fa73)
+    // Most small objects that cross a chunk boundary cross only one.
+    // Write its entry before preparing the four-entry loop.
+    p = indexWord(mut out, next+1)
+    single = x86.op(mut out, p, 0x4139fa73)           // chunk >= end
     // Only store four entries if the fourth chunk begins strictly
     // inside this extent. The 224 MiB guard leaves room to add 384.
-    p = x86.op(mut out, next+1, 0x4181c280010000)      // fourth = chunk + 384
+    p = x86.op(mut out, single+1, 0x4181c280010000)      // fourth = chunk + 384
     scalar = x86.op(mut out, p, 0x4139fa73)
     p = x86.op(mut out, scalar+1, 0x660f6eca)          // movd xmm1,edx
     batch = x86.op(mut out, p, 0x660f70c900)           // four copies of start
@@ -199,11 +220,11 @@ fn blockIndex(mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0x4181ea80010000)
     tail = x86.op(mut out, p, 0x4139fa73)
     chunk = tail+1
-    p = x86.op(mut out, chunk, 0x4189134983c304)      // *index++ = start
-    p = x86.op(mut out, p, 0x4181c280000000)          // chunk += 128
+    p = indexWord(mut out, chunk)
     p = x86.op(mut out, p, 0x4139fa72)
     p = x86.put(mut out, p, 1, chunk-p-1)
     out[next] = p-next-1
+    out[single] = p-single-1
     out[tail] = p-tail-1
     finish = x86.op(mut out, p, 0x39cf74)             // end == used
     p = x86.op(mut out, finish+1, 0x89fae9)           // start = end
@@ -242,6 +263,29 @@ fn skipWords(mut out: u8[], at: u64) -> u64 {
     out[mapped] = p-mapped-1
     out[empty] = p-empty-1
     out[hit] = p-hit-1
+    return p
+}
+
+// Once the collector reaches the first survivor of a region, skip runs
+// of unmarked physical blocks in registers. The ordinary loop still
+// clears every mark, coalesces gaps and handles the region boundary.
+fn skipDead(mut out: u8[], at: u64) -> u64 {
+    p = x86.load(mut out, at, 0, 5)                 // rax = candidate header
+    empty = x86.op(mut out, p, 0x4839f873)         // cmp rax,rdi / jae
+    loop = empty+1
+    marked = x86.op(mut out, loop, 0x8b08f6c10275) // ecx = header, jnz if marked
+    invalid = x86.op(mut out, marked+1, 0x89ca83e2f074) // edx = extent
+    p = x86.op(mut out, invalid+1, 0x4801d04839f872)
+    p = x86.put(mut out, p, 1, loop-p-1)
+    // Only the region exit exposes x6..x8. The next iteration always
+    // replaces them before use when processing a marked block.
+    p = x86.store(mut out, p, 1, 6)
+    p = x86.store(mut out, p, 2, 7)
+    p = x86.store(mut out, p, 0, 8)
+    out[marked] = p-marked-1
+    out[invalid] = p-invalid-1
+    p = x86.store(mut out, p, 0, 5)
+    out[empty] = p-empty-1
     return p
 }
 
@@ -372,13 +416,20 @@ fn clearSmall(mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0xf30f7f03)         // movdqu [rbx],xmm0
     p = x86.op(mut out, p, 0xf30f7f4413f0)     // movdqu [rbx+rdx-16],xmm0
     ends = x86.op(mut out, p, 0x83ea2076)      // sub edx,32 / jbe done
-    loop = ends+1
-    p = x86.op(mut out, loop, 0xf30f7f0413)    // movdqu [rbx+rdx],xmm0
-    // For an odd number of middle blocks, the last store overlaps
-    // the already cleared first block without crossing the header.
-    p = x86.op(mut out, p, 0xf30f7f4413f0)     // movdqu [rbx+rdx-16],xmm0
-    p = x86.op(mut out, p, 0x83ea2077)         // sub edx,32 / ja loop
+    p = x86.op(mut out, ends+1, 0xf30f7f4310) // movdqu [rbx+16],xmm0
+    p = x86.op(mut out, p, 0xf30f7f4320)     // movdqu [rbx+32],xmm0
+    edges = x86.op(mut out, p, 0x83ea2076)     // sub edx,32 / jbe done
+    // The first 48 bytes and the final 16 are clear. EDX is the
+    // remaining middle length, at least 16. The last group may
+    // overlap those first 48 bytes but never the header.
+    loop = edges+1
+    p = x86.op(mut out, loop, 0xf30f7f441320) // movdqu [rbx+rdx+32],xmm0
+    p = x86.op(mut out, p, 0xf30f7f441310)
+    p = x86.op(mut out, p, 0xf30f7f0413)
+    p = x86.op(mut out, p, 0xf30f7f4413f0)    // movdqu [rbx+rdx-16],xmm0
+    p = x86.op(mut out, p, 0x83ea4077)        // sub edx,64 / ja loop
     p = x86.put(mut out, p, 1, loop-p-1)
+    out[edges] = p-edges-1
     out[ends] = p-ends-1
     return p
 }
@@ -448,6 +499,7 @@ fn emit(symbols: dict, bss: u64, kind: u64, mut out: u8[], at: u64) -> u64 {
     if kind == 7 { return blockIndex(mut out, at) }
     if kind == 8 { return skipWords(mut out, at) }
     if kind == 9 { return insertFree(mut out, at) }
+    if kind == 10 { return skipDead(mut out, at) }
     p = at
     if kind == 0 { p = x86.op(mut out, p, 0x4881fbfc010000) } // words >= 508
     else if kind == 6 { p = x86.op(mut out, p, 0x4881fbf8030000) } // lanes >= 1016
@@ -488,8 +540,10 @@ fn emit(symbols: dict, bss: u64, kind: u64, mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0x498d0412498903)     // bin head = r10 + extent
     carved = x86.op(mut out, p, 0xeb)
     out[smaller] = carved-smaller
-    p = x86.op(mut out, carved+1, 0x4189d341c1eb04)     // r11d = extent / 16
-    p = x86.op(mut out, p, 0xb8140100004429d8)   // eax = 276 - r11d
+    // The aligned extent is below 4096. Subtract before dividing
+    // to compute the exact bin in one register.
+    p = x86.op(mut out, carved+1, 0xb840110000) // eax = 276 * 16
+    p = x86.op(mut out, p, 0x29d0c1e804)         // eax = (4416 - extent) / 16
     p = x86.op(mut out, p, 0x4c8b14c14d85d2)     // r10 = exact bin head
     tail = x86.op(mut out, p, 0x74)
     p = x86.op(mut out, tail+1, 0x4d8b5a084c891cc1) // head = head.next
@@ -498,14 +552,25 @@ fn emit(symbols: dict, bss: u64, kind: u64, mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, linked+1, 0x480fb381c0080000)
     popped = x86.op(mut out, p, 0xeb)
     out[tail] = popped-tail
-    p = x86.op(mut out, popped+1, 0x4c8d15)
-    p = x86control.rel(mut out, p, bss + (symbols[".Kused"] & 0xffffffff))
-    p = x86.op(mut out, p, 0x4d8b1a498d0413)     // r11 = used, rax = new end
+    used = bss + (symbols[".Kused"] & 0xffffffff)
+    p = x86.op(mut out, popped+1, 0x4c8b1d)      // mov r11,[rip + used]
+    p = x86control.rel(mut out, p, used)
+    p = x86.op(mut out, p, 0x498d0413)           // rax = new end
     p = x86.op(mut out, p, 0x483b8100090000)     // cmp rax,[rcx+2304]
     full = x86.op(mut out, p, 0x0f87)
-    p = x86.op(mut out, full+4, 0x4989024c8d15)  // commit used / lea r10,[arena]
-    p = x86control.rel(mut out, p, bss + (symbols[".Karena"] & 0xffffffff))
-    p = x86.op(mut out, p, 0x4d01da)             // r10 = header
+    p = x86.op(mut out, full+4, 0x488905)        // mov [rip + used],rax
+    p = x86control.rel(mut out, p, used)
+    // RCX already points at the bins. A signed displacement lets the
+    // address unit form the payload header directly from the old end.
+    distance = symbols[".Abins"] - symbols[".Karena"]
+    if distance <= 0x80000000 {
+        p = x86.op(mut out, p, 0x4e8d9419)       // lea r10,[rcx+r11-distance]
+        p = x86.put(mut out, p, 4, 0-distance)
+    } else {
+        p = x86.op(mut out, p, 0x4c8d15)
+        p = x86control.rel(mut out, p, bss + (symbols[".Karena"] & 0xffffffff))
+        p = x86.op(mut out, p, 0x4d01da)
+    }
     out[carved] = p-carved-1
     out[linked] = p-linked-1
     out[popped] = p-popped-1
