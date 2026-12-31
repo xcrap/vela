@@ -1,5 +1,5 @@
 'use strict';
-const reports = 'https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-reuse/';
+const reports = 'https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-locality/';
 const categories = document.getElementById('groups');
 const results = document.getElementById('results');
 const format = new Intl.NumberFormat('en-US', {maximumFractionDigits: 3});
@@ -170,14 +170,19 @@ function prepareBuilds() {
     };
   });
   arrowKeys(picker);
+  const target = () => document.getElementById(location.hash.slice(1));
   const switchSet = () => {
-    const requested = sets.find(section => location.hash === '#'+section.id);
+    const anchor = target();
+    const requested = anchor?.closest('.pair-set');
     if (requested) selectSet(requested);
-    if (requested || location.hash === '#builds') {
+    if (requested && anchor.matches('details')) {
+      anchor.open = true;
+      anchor.scrollIntoView();
+    } else if (requested || location.hash === '#builds') {
       document.getElementById('builds').scrollIntoView();
     }
   };
-  selectSet(sets.find(section => location.hash === '#'+section.id) || sets[0]);
+  selectSet(target()?.closest('.pair-set') || sets[0]);
   window.addEventListener('hashchange',switchSet);
   return switchSet;
 }
@@ -193,6 +198,6 @@ fetch('lab.json').then(response=>{
 }).catch(()=>{
   results.textContent = 'The charts could not load. ';
   item(results,'a','','Open the measured results ↗').href =
-    'https://github.com/xcrap/vela/tree/main/bench/results/v0.9-linux-reuse';
+    'https://github.com/xcrap/vela/tree/main/bench/results/v0.9-linux-locality';
   showBuilds();
 });

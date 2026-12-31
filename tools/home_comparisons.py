@@ -15,8 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from bench.homepage import paired as trials
 
-REPORTS = ROOT / "bench/results/v0.9-linux-reuse"
-PRIOR = ROOT / "bench/results/v0.9-linux-bits"
+REPORTS = ROOT / "bench/results/v0.9-linux-locality"
+PRIOR = ROOT / "bench/results/v0.9-linux-reuse"
 PAIRS = "paired.json"
 SITE = ROOT / "site/benchmarks/lab.json"
 CLI = "search/wall.json"
@@ -241,6 +241,51 @@ def native_changes():
     return rows
 
 
+def packet_table(base):
+    data = read("runtime/interleaved.json")
+    reports = [json.loads((folder / "kernels.json").read_bytes()) for folder in (PRIOR, REPORTS)]
+    for build, report in zip(data["builds"], reports, strict=True):
+        env = report["environment"]
+        require(build["compiler"]["vela_tools_sha256"] == env["vela_tools_sha256"] and
+                build["assembly"] == env["vela_assembly_sha256"], "packet build")
+    results = [s["result_u64"] for s in reports[1]["cases"]["packets"]["samples"]]
+    require(len(results) == 24, "packet answers")
+    out = ['<details class="rivals faults" id="packet-reuse"><summary>Explore packet buffer reuse</summary>',
+           '<p>Both Vela builds processed the same packets in batches of one, two or seven calls. '
+           'In the mixed runs, we also built strings and counted keys before each batch. '
+           'Each cell shows a median across 24 pairs after warm-up. The timer and minor fault counter '
+           'cover only the packet calls. Yellow marks the newer build. Compare bars within each pair of columns.</p>',
+           '<div class="rival-scroll" tabindex="0" role="region" aria-label="Packet batch comparison">'
+           '<table><thead><tr><th scope="col">Batch</th>'
+           '<th scope="colgroup" colspan="2">CPU ms / call</th>'
+           '<th scope="colgroup" colspan="2">Faults / batch</th></tr>'
+           '<tr><th scope="col">Calls</th>' + '<th scope="col">Before</th><th scope="col">After</th>' * 2 +
+           '</tr></thead><tbody>']
+    order = ("before", "after")
+    for case, (batch, mixed) in zip(data["cases"], ((1, False), (1, True), (2, False), (2, True), (7, False), (7, True)), strict=True):
+        require(case["batch"] == batch and case["mixed"] is mixed, "packet scenario")
+        rows = case["samples"][1:]
+        require(len(rows) == 24, "packet pairs")
+        for i, row in enumerate(rows):
+            require(tuple(row) == (order[::-1] if i % 2 else order), "packet order")
+            for sample in row.values():
+                require(sample["result"] == results[i] and type(sample["packet_ns"]) is int and
+                        0 < sample["packet_ns"] <= sample["total_ns"] and
+                        type(sample["faults"]) is int and sample["faults"] >= 0, "packet sample")
+        label = "Mixed" if mixed else "Packets only"
+        out.append(f'<tr><th scope="row">{batch} · {label}</th>')
+        for metric, scale, digits in (("packet_ns", batch * 1e6, 3), ("faults", 1, 1)):
+            values = [median(r[arm][metric] for r in rows) / scale for arm in order]
+            for tag, value in zip(("span", "strong"), values):
+                extent = 100 * value / (max(values) or 1)
+                out.append(f'<td><{tag} style="--extent:{extent:.2f}%">{value:,.{digits}f}</{tag}></td>')
+        out.append('</tr>')
+    out.append('</tbody></table></div>')
+    out.append(f'<a href="{base}runtime/interleaved.json" class="label">Packet samples ↗</a></details>')
+    return "\n".join(out)
+
+
+
 def fault_table():
     trials = [read(f"runtime/{name}.json") for name in ("paired", "pinned")]
     order = [["before", "after"], ["after", "before"]] * 6
@@ -393,7 +438,7 @@ def build_table(groups):
          "Elapsed time per file, or per complete traversal for the three JSON streams. Includes file loading and startup."),
         ("memory", "Runtime", native_changes(),
          "Each process reports the median of five passes. The clock excludes startup and fixture setup. "
-         "The new build counts matching bits without writing a temporary array when the input checks pass. Mixed allocation repeatedly replaces vectors. The arena workload fills and reads records in one array."),
+         "Both builds count matching bits directly when the input checks pass. The new build can update adjacent independent floating-point fields together. Mixed allocation repeatedly replaces vectors. The arena workload fills and reads records in one array."),
         ("search", "Search", pairs("grep"),
          "The search algorithms are unchanged. Both builds ran in the same rotation as Rust, Blood and ripgrep."),
     ]
@@ -422,6 +467,7 @@ def build_table(groups):
             out.append(repeat_chart(key, base))
         if key == "memory":
             out.append(fault_table())
+            out.append(packet_table(base))
         out.append('</section>')
     return "\n".join(out)
 

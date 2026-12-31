@@ -155,6 +155,26 @@
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
         <time datetime="2026-12-31" class="mono">31 Dec 2026</time>
        </div>
+    <article id="change-1d1dc25" data-area="language">
+     <div class="sub mono"><span>Runtime</span><a class="hash" href="https://github.com/xcrap/vela/commit/1d1dc25063f1105b85c48547ee368b071791bd97">1d1dc25 ↗</a></div>
+     <h4><a href="#change-1d1dc25">Scan long text and repeated JSON records</a></h4>
+     <p>On x86-64, word counting can read 64 bytes at a time. When JSON keys repeat in the same order, the reader can reuse a checked layout and fall back to the full parser when a field changes.</p><a href="../benchmarks/#parsing" class="under">Compare parsing <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-8af4ff0" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/8af4ff08089c774ec223e824e3d2628f4fa59dcd">8af4ff0 ↗</a></div>
+     <h4><a href="#change-8af4ff0">Update two floating-point fields together</a></h4>
+     <p>The compiler can use two lanes of an SSE2 instruction when adjacent fields are independent. Each lane keeps its original order of operations and rounding.</p><a href="../benchmarks/#memory" class="under">Compare n-body <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-3d07466" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/3d07466fdbdc9cd62aebdc5d3ec08a1fce62ddd1">3d07466 ↗</a></div>
+     <h4><a href="#change-3d07466">Count masked bytes in groups of 16</a></h4>
+     <p>The x86-64 compiler can count bytes that match a bit pattern in a single pass. Short inputs and the final bytes use the original loop.</p><a href="../benchmarks/#memory" class="under">Explore runtime measurements <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-7a00aeb" data-area="language">
+     <div class="sub mono"><span>Runtime</span><a class="hash" href="https://github.com/xcrap/vela/commit/7a00aeb493e0f88fc7c3331a777431fe5c7c4a9d">7a00aeb ↗</a></div>
+     <h4><a href="#change-7a00aeb">Reuse a buffer across collections</a></h4>
+     <p>Linux can hold one unused mapping up to 2 MiB. A matching request receives cleared storage. A different size releases the spare before allocating.</p><a href="../docs/measurements.html#packets" class="under">Compare packet batches <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
     <article id="change-92961a5" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/92961a5cf7fa82770bcc06679d0399e846fb580d">92961a5 ↗</a></div>
      <h4><a href="#change-92961a5">Count bits without a temporary array</a></h4>

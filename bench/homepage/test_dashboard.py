@@ -36,6 +36,30 @@ class Dashboard(unittest.TestCase):
             for i, lang in enumerate(("vela", "blood", "rust")):
                 self.assertAlmostEqual(row["rivals"][i], median(p["wall_ns"][lang] for p in rivals) / 1e6)
 
+    def test_packet_batches(self):
+        path = "runtime/interleaved.json"
+        doc = charts.read(path)
+        case = doc["cases"][-1]
+        html = charts.packet_table("/")
+        self.assertEqual(html.count('<th scope="row">'), 6)
+        self.assertIn("7 · Mixed", html)
+        calls = case["batch"]
+        times = [s["after"]["packet_ns"] for s in case["samples"][1:]]
+        self.assertIn(f">{median(times) / (calls * 1e6):.3f}<", html)
+        original = charts.read
+        with patch.object(charts, "read", lambda key: doc if key == path else original(key)):
+            sample = case["samples"][1]["before"]
+            for key, invalid in (("packet_ns", 0), ("result", "bad"), ("faults", -1)):
+                value = sample[key]
+                sample[key] = invalid
+                with self.assertRaises(ValueError):
+                    charts.packet_table("/")
+                sample[key] = value
+            case["samples"].pop()
+            with self.assertRaises(ValueError):
+                charts.packet_table("/")
+
+
     def test_fault_counts(self):
         html = charts.fault_table()
         self.assertEqual(html.count('<th scope="row">'), len(charts.RUNTIME))
