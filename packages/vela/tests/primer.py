@@ -1,5 +1,6 @@
 """Compile every example in docs/primer.md and check its list of built-ins."""
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -40,6 +41,8 @@ CALLS = {
     "bytes": ["data = bytes(256)"],
     "array": ["n = 4\nwords = array(n)"],
     "floats": ["n = 4\nvalues = floats(n)\nvalues[0] = 1.5"],
+    "u32s": ["n = 4\nindices = u32s(n)\nindices[0] = u32(7)\nprint(u64(indices[0]))"],
+    "f32s": ["n = 4\nsamples = f32s(n)\nsamples[0] = f32(1.5)\nprint(f64(samples[0]))"],
     "vector": ["v = vector()"],
     "byteVector": ["v = byteVector()"],
     "stringVector": ["v = stringVector()"],
@@ -118,9 +121,13 @@ class Primer(unittest.TestCase):
         return subprocess.run([VELA, command, "main.vel", *options], cwd=self.root, encoding="utf-8",
                               stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
 
-    def code(self, text):
+    def code(self, text, builtin=None):
         """Return None when the program compiles, otherwise its diagnostic code."""
-        result = self.vela("check", text, "--json")
+        # Packed arrays postdate the legacy bootstrap driver. Check both the
+        # example and the generated type probe with the compiler that ships them.
+        packed = builtin in ("u32s", "f32s") and os.getenv("VELA_DRIVER") == "legacy"
+        flags = ["--self-hosted"] if packed else []
+        result = self.vela("check", text, *flags, "--json")
         reply = json.loads(result.stdout or result.stderr)
         self.assertEqual(reply["ok"], result.returncode == 0, reply)
         return None if reply["ok"] else reply["code"]
@@ -150,7 +157,7 @@ class Primer(unittest.TestCase):
                 continue
             names.append(match[1])
             for snippet in calls.get(match[1], []):
-                if code := self.code(snippet):
+                if code := self.code(snippet, match[1]):
                     problems.append(f"{match[1]}: {code} in {snippet!r}")
             problems += self.signature_problems(*match.groups())
         if len(names) != len(set(names)):
@@ -182,7 +189,7 @@ class Primer(unittest.TestCase):
                 # These values cannot leave a function, so borrow them instead.
                 trials = [(f"fn use(item: {output}) {{}}\n{head} {{\nmade = {call}\nuse(made)\n}}\n", None)]
             for text, expected in trials:
-                actual = self.code(text)
+                actual = self.code(text, name)
                 if actual != expected:
                     problems.append(f"{name}: signature gives {actual or 'success'} for {text!r}")
         return problems
@@ -200,17 +207,13 @@ class Primer(unittest.TestCase):
         self.assertEqual(self.listing_problems(PAGE.read_text(encoding="utf-8"), CALLS), [])
 
     def test_member_access_codes(self):
-        # The sentence that rules out chained access names the code of each form.
-        sentence = next(s for s in re.split(r"(?<=\.)\s", PAGE.read_text(encoding="utf-8")) if "`p.name.len`" in s)
-        claims = {}
-        waiting = []
-        for span in re.findall(r"`([^`]+)`", sentence):
-            if re.fullmatch(r"[a-z]+_[a-z]+", span):
-                claims.update(dict.fromkeys(waiting, span))
-                waiting = []
-            else:
-                waiting.append(span)
-        self.assertEqual((sorted(claims), waiting), (["f().x", "f()?.len", "p.name.len", "v[0].len"], []))
+        paragraph = next(p for p in PAGE.read_text(encoding="utf-8").split("\n\n") if "`p.name.len`" in p)
+        forms = re.findall(r"`([^`]+)`", paragraph)
+        self.assertEqual(forms, ["f().x", "v[0].len", "f()?.len", "syntax_error", "p.name.len", "nested_field"])
+        self.assertIn("standalone compiler accepts `p.name.len`", paragraph)
+        self.assertIn("legacy compiler reports `nested_field`", paragraph)
+        claims = dict.fromkeys(forms[:3], forms[3])
+        claims[forms[4]] = forms[5] if os.getenv("VELA_DRIVER") == "legacy" else None
         for form, code in claims.items():
             output = "Result" if "?" in form else "P"
             made = 'success("a")' if "?" in form else 'P("a", 1)'
@@ -256,6 +259,8 @@ class Primer(unittest.TestCase):
         self.assertEqual(check("sqrt(x: f64) -> f64", **sqrt), [])
         for lines, calls in [
             (["sqrt(x: u64) -> f64"], sqrt),
+            (["u32s(n: u64) -> f32[]"], {"u32s": CALLS["u32s"]}),
+            (["f32s(n: u64) -> u32[]"], {"f32s": CALLS["f32s"]}),
             (["sqrt(x: f64) -> u64"], sqrt),
             (["sqrt(x: f64)"], sqrt),
             (["sqrt(x: f64) -> f64", "sqrt(x: f64) -> f64"], sqrt),

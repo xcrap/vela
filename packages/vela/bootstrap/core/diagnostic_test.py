@@ -55,6 +55,19 @@ class Diagnostics(unittest.TestCase):
         self.assertEqual(result["diagnostics"], [expected])
         self.assertEqual({key: result[key] for key in expected}, expected)
 
+    def test_primer_diagnostics(self):
+        for source, code in (
+            ("fn f() { @break }", "outside_loop"),
+            ("fn f() { @continue }", "outside_loop"),
+            ("fn f() { print(@) }", "arity"),
+            ('fn f() { print("á"@, 2) }', "arity"),
+            ("fn f() { x = @print(3) }", "void_value"),
+            ("fn f() -> @vector { return vector() }", "buffer_escape"),
+            ("enum E { A, B }\nfn f(e: E) { match @e { A {} } }", "missing_case"),
+        ):
+            with self.subTest(source=source):
+                self.reject(source, code)
+
     def test_ownership(self):
         for source, code in (
             ("fn use(mut b: u8[]) {}\nfn call(mut b: u8[]) { use(@b) }", "borrow_mode"),

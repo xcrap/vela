@@ -831,13 +831,20 @@ fn early(data: u64[], n: u64) -> u64 {
     def test_guide(self):
         root = Path(__file__).resolve().parents[3]
         guide = (root / "docs/explain.md").read_text()
-        source = re.search(r"```vela\n(.*?)```", guide, re.S)[1]
-        output = re.search(r"```text\n(.*?)```", guide, re.S)[1]
+        standalone, legacy = guide.split("## Legacy optimizer\n")
+        # Each example belongs to a different optimizer. Only the legacy
+        # section promises the full text report and the table of codes.
+        fold = re.search(r"```vela\n(.*?)```", standalone, re.S)[1]
+        (self.base / "fold.vel").write_text(fold)
+        report = json.loads(self.run_cmd(VELA, "explain", "fold.vel", "--self-hosted", "--json").stdout)
+        self.assertEqual([(r["function"], r["code"]) for r in report["remarks"]], [("fold", "bounds_check")])
+        source = re.search(r"```vela\n(.*?)```", legacy, re.S)[1]
+        output = re.search(r"```text\n(.*?)```", legacy, re.S)[1]
         (self.base / "report.vel").write_text(source)
-        self.assertEqual(self.run_cmd(VELA, "explain", "report.vel").stdout, output)
+        self.assertEqual(self.run_cmd("env", "VELA_DRIVER=legacy", VELA, "explain", "report.vel").stdout, output)
         # The table lists every code in the order that breaks ties.
         report = (root / "packages/vela/src/explain.rs").read_text()
-        self.assertEqual(re.findall(r"^\| `(\w+)`", guide, re.M), re.findall(r'Self::\w+ => "(\w+)"', report))
+        self.assertEqual(re.findall(r"^\| `(\w+)`", legacy, re.M), re.findall(r'Self::\w+ => "(\w+)"', report))
 
     def test_bad_input(self):
         (self.base / "bad.vel").write_text("fn main() { print(missing) }\n")
