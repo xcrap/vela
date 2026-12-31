@@ -41,7 +41,7 @@ fn repeatByte(mut out: u8[], at: u64, reg: u64, byte: u64) -> u64 {
     return x86.op(mut out, p, 0x660f70c000 | (reg * 9 << 8))
 }
 
-// A set bit marks a stop. PMINUB compares unsigned bytes, so all
+// A set bit marks a stop. Packed comparisons use unsigned bytes. All
 // multibyte UTF-8 bytes pass through the string scan unmodified.
 fn blockMask(kind: u64, mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, at, 0xf30f6f0433)          // movdqu xmm0,[rbx+rsi]
@@ -57,45 +57,50 @@ fn blockMask(kind: u64, mut out: u8[], at: u64) -> u64 {
         p = x86.op(mut out, p, 0x660febce660f74c5) // CR
         p = x86.op(mut out, p, 0x660febc1)
     } else {
-        p = x86.op(mut out, p, 0x660f6fc8660fdaca) // min(byte,31)
-        p = x86.op(mut out, p, 0x660f74c8)         // controls
-        p = x86.op(mut out, p, 0x660f6fe8660f74eb) // quotes
-        p = x86.op(mut out, p, 0x660f74c4)         // backslashes
-        p = x86.op(mut out, p, 0x660febc5660febc1)
+        // XOR with 2 permutes bytes below 32 and maps a quote to 32.
+        // MAX(x, 32) == 32 tests both classes with one unsigned maximum.
+        p = x86.op(mut out, p, 0x660f6fc8660f74cc) // backslashes
+        p = x86.op(mut out, p, 0x660fefc3660fdec2) // max(byte ^ 2, 32)
+        p = x86.op(mut out, p, 0x660f74c2660febc1)
     }
     p = x86.op(mut out, p, 0x660fd7c0)             // pmovmskb eax,xmm0
     if kind == space || kind == digits { return x86.op(mut out, p, 0x35ffff0000) }
     return x86.op(mut out, p, 0x85c0)
 }
 
-// R10..RSI is the checked run. Fold every byte in source order. The
-// hash seed and multiplier are arguments. All arithmetic wraps at 64 bits.
+// R10 starts a checked span of ordinary bytes. The factor and seed
+// are arguments. Keep each XOR and wrapping multiply in source order.
+fn hashGroup(mut out: u8[], at: u64, n: u64) -> u64 {
+    p = at
+    for offset in 0..n {
+        // A byte XOR touches only the low eight bits of the accumulator,
+        // exactly like XOR with a zero-extended byte. Multiply all 64 bits.
+        p = x86.op(mut out, p, 0x42327c13)         // xor dil,[rbx+r10+offset]
+        p = x86.put(mut out, p, 1, offset)
+        p = x86.op(mut out, p, 0x490faffb)        // imul rdi,r11
+    }
+    return p
+}
+
+// R10..RSI is the checked run. Hashing already consumed every full
+// block, leaving at most 15 bytes. A digit run may have any length.
 fn reduce(kind: u64, mut out: u8[], at: u64) -> u64 {
     p = at
     if kind == hashed {
-        // Eight bytes per back edge. The earlier stop scan proved all
-        // eight bytes ordinary. FNV still folds them in strict order.
         p = x86.op(mut out, p, 0x4889f24c29d2)     // rdx = rsi - r10
-        short = x86.op(mut out, p, 0x48c1ea0374)
-        group = short + 1
-        p = group
-        for offset in 0..8 {
-            p = x86.op(mut out, p, 0x420fb64c13)  // movzx ecx,[rbx+r10+offset]
-            p = x86.put(mut out, p, 1, offset)
-            p = x86.op(mut out, p, 0x4831cf490faffb)
-        }
-        p = x86.op(mut out, p, 0x4983c20848ffca75)
-        p = x86.put(mut out, p, 1, group - p - 1)
+        short = x86.op(mut out, p, 0x4883fa0872)
+        p = hashGroup(mut out, short + 1, 8)
+        p = x86.op(mut out, p, 0x4983c208)
         out[short] = p - short - 1
     }
     empty = x86.op(mut out, p, 0x4939f273)         // cmp r10,rsi / jae
     loop = empty + 1
-    p = x86.op(mut out, loop, 0x420fb60c13)         // ecx = byte [rbx+r10]
     if kind == digits {
+        p = x86.op(mut out, loop, 0x420fb60c13)     // ecx = byte [rbx+r10]
         p = x86.op(mut out, p, 0x488d3cbf)          // rdi *= 5
         p = x86.op(mut out, p, 0x488d7c79d0)        // rdi = 2*rdi + rcx - '0'
     } else {
-        p = x86.op(mut out, p, 0x4831cf490faffb)    // xor rdi,rcx / imul rdi,r11
+        p = hashGroup(mut out, loop, 1)
     }
     p = x86.op(mut out, p, 0x49ffc24939f272)        // ++r10 / cmp r10,rsi / jb
     p = x86.put(mut out, p, 1, loop - p - 1)
@@ -300,7 +305,7 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
         single = x86.op(mut out, last + 4, 0x803c33200f87)
         p = single + 4
     }
-    if kind == hashed || kind == digits { p = x86.op(mut out, p, 0x4989f2) }
+    if kind == digits { p = x86.op(mut out, p, 0x4989f2) }
     if kind == hashed { p = x86.load(mut out, p, 11, 3) }
     if kind == digits {
         p = repeatByte(mut out, p, 2, '0')
@@ -311,20 +316,25 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
         p = repeatByte(mut out, p, 4, 10)
         p = repeatByte(mut out, p, 5, 13)
     } else {
-        p = repeatByte(mut out, p, 2, 31)
-        p = repeatByte(mut out, p, 3, '"')
+        p = repeatByte(mut out, p, 2, 32)
+        p = repeatByte(mut out, p, 3, 2)
         p = repeatByte(mut out, p, 4, '\\')
     }
     block = p
+    if kind == hashed { p = x86.op(mut out, p, 0x4989f2) } // r10 = checked block start
     p = x86.op(mut out, p, 0x4889d04829f0)          // remaining length
-    short = x86.op(mut out, p, 0x4883f81072)
-    p = blockMask(kind, mut out, short + 1)
-    hit = x86.op(mut out, p, 0x75)
-    p = x86.op(mut out, hit + 1, 0x4883c610eb)
-    p = x86.put(mut out, p, 1, block - p - 1)
-    out[hit] = p - hit - 1
+    short = x86.op(mut out, p, 0x4883f8100f82)
+    p = blockMask(kind, mut out, short + 4)
+    hit = x86.op(mut out, p, 0x0f85)
+    p = hit + 4
+    // Fold each ordinary block before advancing the scan. A mixed block
+    // goes directly to the prefix reducer without touching its stop byte.
+    if kind == hashed { p = hashGroup(mut out, p, 16) }
+    p = x86.op(mut out, p, 0x4883c610e9)
+    p = x86control.rel(mut out, p, block)
+    x86control.rel(mut out, hit, p)
     special = x86.op(mut out, p, 0x0fbcc04801c6eb) // bsf eax,eax / rsi += rax
-    out[short] = special - short
+    x86control.rel(mut out, short, special + 1)
     p = special + 1
     if kind == space {
         p = x86.op(mut out, p, 0x49bb)

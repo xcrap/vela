@@ -17,7 +17,7 @@ import json
 
 fn probe(doc: string, raw: Blob, at: u64) {
     seed = 0xff0123456789abcd + at
-    run = json.portableHashRun(raw, at, seed, at * 313)
+    run = json.portableHashRun(raw, at, seed, at * 0x80abc00000000139)
     n = json.portableDigits(doc, at, seed)
     print(json.skip(doc, at))
     print(n.value)
@@ -50,7 +50,7 @@ def expected(doc, raw, at):
         stop += 1
     h, end = seed, at
     while end < len(raw) and raw[end] >= 32 and raw[end] not in (34, 92):
-        h = ((h ^ raw[end]) * (at * 313)) & MASK
+        h = ((h ^ raw[end]) * (at * 0x80abc00000000139)) & MASK
         end += 1
     # Match the entire digit run, including any leading zeroes. A
     # following exponent always requires the general number parser.
@@ -88,7 +88,8 @@ class JsonScans(NativeCase):
             self.run_cmd(LINK, program, "-o", exe, "--kernel", kernel)
             exe.chmod(0o700)
             image = exe.read_bytes()
-            for code in ("48 69 ff 10 27 00 00 48 01 c7", "66 0f da ca 66 0f 74 c8", "66 0f f8 c2 66 0f 6f c8",
+            for code in ("42 32 7c 13 0f 49 0f af fb 48 83 c6 10",
+                         "48 69 ff 10 27 00 00 48 01 c7", "66 0f ef c3 66 0f de c2", "66 0f f8 c2 66 0f 6f c8",
                          "66 0f 74 f4 66 0f eb ce", "48 c1 e0 08 48 09 c6 48 89 fb"):
                 self.assertEqual(bytes.fromhex(code) in image, native, code)
             for width in [0, 1, 7, 8, 15, 16, 17, 31, 32, 33, 65]:
@@ -102,7 +103,8 @@ class JsonScans(NativeCase):
                        b",".join(b"2." + b"3" * k + b":3333333333" for k in range(10)) +
                        b"7" * width + (b" " if width == 31 else b""))
                 raw = (b"A" * 50 + b'"' + b"z" * 50 + b"\\" + b"X" * 50 + b"\x1f" +
-                       bytes(range(256)) + b"b" * width)
+                       bytes(range(256)) + b"b" * width + b"\x1f" +
+                       (b" !#$%~\x7f\x80\xfe\xff" * 7) + b"\\")
                 raw += b"z" * max(0, len(doc) - len(raw))
                 if width == 0:
                     doc = raw = b""

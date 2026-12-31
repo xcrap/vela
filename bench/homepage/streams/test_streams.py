@@ -81,6 +81,11 @@ class Checks(unittest.TestCase):
                                   ("." + digits[split:] if split < n else ""))
             check("[" + ",".join(values) + "]", DRIVERS)
 
+            # Consecutive escaped keys and values alternate scalar widths.
+            # Check repeated traversals for scratch bytes leaking into hashes.
+            check("{" + ",".join([r'"\n":"\ud83d\ude00\r"', r'"\t":"\u20ac\u00e9"',
+                                   r'"\n":"\u0001"', r'"":"\n"'] * 512) + "}", ["vela"])
+
             # Shift every special byte across a word boundary. Decode both
             # key spellings, including duplicates and surrogate pairs.
             pairs = []
@@ -92,6 +97,11 @@ class Checks(unittest.TestCase):
                     escaped = json.dumps(value).replace("/", r"\/")
                     pairs.extend([plain + ":" + escaped, escaped + ":" + plain])
             check("{" + ",".join(pairs) + "}", ["vela"])
+            # Long runs with non-ASCII bytes end at each lane of the
+            # final SIMD block. Escaped quotes must not terminate a field.
+            for length in range(16):
+                prefix = "A" * length + "é京🌊" * 455
+                check('["' + prefix + r'\n\"\\\/\u00E9' + prefix + '","' + prefix + '"]', ["vela"])
             check("[" * 128 + '""' + "]" * 128, ["vela"])
             check('{"k":[' * 64 + "true" + "]}" * 64, ["vela"])
             for leaf in ["{}", "[]"]:
@@ -134,6 +144,11 @@ class Checks(unittest.TestCase):
             malformed.extend([b'{"k": [' + b"\n" + b" " * 4097 + b",null]}",
                               b"1e+-1", b"1e--1", b"1e2.3", b"1.0E", b"-0e+",
                               b'["' + b"x" * 4096 + b"\\", b'["' + b"a" * 4095 + b'\\u12"]'])
+            for code in range(1, 128):
+                if code not in b'"\\/bfnrtu':
+                    malformed.append(b'["ok\\n\\' + bytes([code]) + b'x"]')
+            for tail in (b'\\', b'\\n', b'\\u', b'\\u123', b'\\ud800\\u1234', b'\\ud800'):
+                malformed.append(b'"prefix\\n\\r' + tail)
             for bad in malformed:
                 data.write_bytes(bad)
                 run = subprocess.run([OUT / "vela-json", data, "1"], capture_output=True, timeout=20)
