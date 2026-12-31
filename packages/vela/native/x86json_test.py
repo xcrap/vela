@@ -165,10 +165,98 @@ fn main() {
             want = self.run_cmd(self.base / "slow", path).stdout
             self.assertEqual(self.run_cmd(self.base / "fast", path).stdout, want, doc[:40])
 
+    def test_repeated_layout(self):
+        src = self.base / "probe.vel"
+        src.write_text("""
+import json
+import scan
+
+fn direct(doc: string, data: Blob, mode: string) {
+    source = scan.asBytes(doc)
+    words = source.value
+    plan = vector()
+    push(mut plan, 8 | (1 << 8))
+    push(mut plan, scan.little64(words, 0))
+    push(mut plan, 8 | (2 << 8))
+    if mode != "short" { push(mut plan, scan.little64(words, 10)) }
+    row = array(2)
+    row[1] = 77
+    print(json.portableRepeat(doc, data, 0, 2, plan, mut row))
+    for v in row { print(v) }
+}
+
+fn main() {
+    doc = arg(1)
+    if arg(2) != "" {
+        if arg(2) == "other" {
+            direct(doc, scan.asBytes(arg(3))?, arg(2))
+        } else {
+            direct(doc, scan.asBytes(doc)?, arg(2))
+        }
+        return
+    }
+    fields = dict()
+    fields["amount"] = 0
+    fields["description"] = 0
+    row = array(6)
+    print(json.numericRows(doc, "items", 1, mut fields, mut row))
+    for v in row { print(v) }
+}
+""")
+        asm = self.run_cmd(VELA, "asm", src, "--self-hosted").stdout
+        kernel = self.base / "kernel.s"
+        kernel.write_text(self.run_cmd("sh", RUNTIME).stdout)
+        symbol = "user_9600_json_portableRepeat"
+        # A trap at the ordinary entry proves that an exact match completes
+        # in native code. A second copy keeps the body for fallback tests.
+        trap = asm.replace(symbol + ":", symbol + ":\nb vc_trap")
+        for label, listing in (("fast", asm), ("slow", asm.replace(symbol, "ordinaryRepeat")),
+                               ("exact", trap)):
+            program = self.base / "probe.s"
+            program.write_text(listing)
+            exe = self.base / label
+            self.run_cmd(LINK, program, "-o", exe, "--kernel", kernel)
+            exe.chmod(0o700)
+            self.assertEqual(bytes.fromhex("0f b6 0f 44 0f b6 47 01 49 ff c8") in exe.read_bytes(),
+                             label != "slow")
+
+        def compare(a, b):
+            doc = '{"items":[' + a + ',' + b + ',' + a + ']}'
+            self.assertEqual(self.run_cmd(self.base / "fast", doc).stdout,
+                             self.run_cmd(self.base / "slow", doc).stdout, doc)
+
+        for width in range(5, 26):
+            prefix = '{"' + 'x' * (width - 4) + '":'
+            row = prefix + '1.03,"amount":9999999999999999999,"description":"京🌊"}'
+            compare(row, row)
+            compare(row, row.replace("x", "y"))
+            if width <= 24:
+                doc = '{"items":[' + row + ',' + row + ']}'
+                self.assertEqual(self.run_cmd(self.base / "exact", doc).stdout,
+                                 self.run_cmd(self.base / "slow", doc).stdout, doc)
+        row = '{"amount":2,"description":"hello","other":5.67}'
+        for value in ("0", "01", "124", "1.1", "1e2", "7" * 19, str(1 << 64), "true"):
+            compare(row, row.replace(":2,", ":" + value + ","))
+        for value in ('""', '"a\\\\b"', '"a\\q"', '"a\t"', '1.', '1.0', '1e-', '1E+4', '-2', '[]'):
+            compare(row, row.replace('"hello"', value))
+        for cut in range(len(row)):
+            compare(row, row[:cut])
+
+        # A failed second field leaves the first write visible. A distinct
+        # Blob must supply the prefix checks, even for an identical length.
+        doc = '{"name":13,"rate":4567890}'
+        for label in ("fast", "slow"):
+            exe = self.base / label
+            self.assertEqual(self.run_cmd(exe, doc, "other", doc.replace("rate", "else")).stdout,
+                             "0\n13\n77\n")
+            self.assertEqual(self.run_cmd(exe, doc.replace("456", "4e+"), "invalid").stdout,
+                             "0\n13\n4\n")
+            self.run_cmd(exe, doc, "short", status=70)
+
     def test_reserved_identifiers(self):
         src = self.base / "probe.vel"
         for name in ("skip", "portableHashRun", "portableStringStop", "portableDigits", "portableFixed",
-                     "portableQuoted", "stringEnd", "numberEnd", "portableAtom"):
+                     "portableQuoted", "stringEnd", "numberEnd", "portableAtom", "portableRepeat"):
             src.write_text(f"fn json_{name}() -> u64 {{ return 1 }}\nfn main() {{ print(42) }}\n")
             error = self.run_cmd(VELA, "check", src, "--self-hosted", status=1).stderr
             self.assertIn("reserved identifier", error)

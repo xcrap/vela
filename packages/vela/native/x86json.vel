@@ -13,10 +13,11 @@ const quoted = 125
 const stringEnd = 126
 const numberEnd = 127
 const atom = 128
+const repeated = 129
 
 fn index(symbols: dict, mut scans: u64[]) {
     if !hasKey(symbols, ".Lmanaged_pair_scans") || !hasKey(symbols, ".Vtext_error") { return }
-    for kind in ordinary..atom+1 {
+    for kind in ordinary..repeated+1 {
         name = "portableStringStop"
         if kind == hashed { name = "portableHashRun" }
         if kind == digits { name = "portableDigits" }
@@ -26,6 +27,7 @@ fn index(symbols: dict, mut scans: u64[]) {
         if kind == stringEnd { name = "stringEnd" }
         if kind == numberEnd { name = "numberEnd" }
         if kind == atom { name = "portableAtom" }
+        if kind == repeated { name = "portableRepeat" }
         address = symbols["user_9600_json_" + name]
         if address >= 320 && (address & 3) == 0 && address / 4 < scans.len - 1 {
             scans[address / 4] = kind
@@ -270,10 +272,151 @@ fn scalar(kind: u64, mut out: u8[], at: u64) -> u64 {
     return p
 }
 
+// The ordinary function is always available, including for direct calls
+// with an incomplete plan, separate input buffers or a short output row.
+fn fallback(mut out: u8[], at: u64, code: u64, mut misses: vector) -> u64 {
+    jump = x86.op(mut out, at, code)
+    push(mut misses, jump)
+    return jump+4
+}
+
+// Compare the exact bytes cached by portableLayout, including separators
+// and whitespace. RDI advances by one word per plan read, RSI by the
+// prefix width. Check the entire document span and eight lookahead bytes
+// before any load. R8 receives the zero-based column (or ~0 if ignored).
+fn fieldPrefix(mut out: u8[], at: u64, mut misses: vector) -> u64 {
+    p = x86.op(mut out, at, 0x0fb60f440fb64701) // width, column
+    p = x86.op(mut out, p, 0x49ffc84c89da)
+    p = x86.op(mut out, p, 0x4829f28d4108) // remaining, width+8
+    p = fallback(mut out, p, 0x4839c20f82, mut misses)
+    p = x86.op(mut out, p, 0x488b04334801ce) // head, advance input
+    p = x86.op(mut out, p, 0x4883c708)
+    long = x86.op(mut out, p, 0x83f90677)
+    // At most six bytes share the descriptor with its two low bytes.
+    p = fallback(mut out, long+1, 0x85c90f84, mut misses)
+    p = x86.op(mut out, p, 0xf7d9c1e10348d3e0) // shift by (-width * 8) mod 64
+    p = x86.op(mut out, p, 0x483347f8) // XOR descriptor, discard low 16 bits
+    p = fallback(mut out, p, 0x48c1e8100f85, mut misses)
+    short = x86.op(mut out, p, 0xeb)
+    out[long] = short-long
+    p = x86.op(mut out, short+1, 0x83f9077504)
+    p = x86.op(mut out, p, 0x48c1e008) // seven bytes
+    ends = vector()
+    for word in 0..3 {
+        if word > 0 {
+            done = x86.op(mut out, p, 0x83f90076 | (word << 11))
+            push(mut ends, done)
+            p = done+1
+        }
+        p = fallback(mut out, p, 0x4c39e70f83, mut misses) // plan end
+        if word == 1 { p = x86.op(mut out, p, 0x488b4433f8) } // tail
+        if word == 2 {
+            p = x86.op(mut out, p, 0x4889f24829ca)
+            p = x86.op(mut out, p, 0x488b441308) // middle
+        }
+        p = fallback(mut out, p, 0x483b070f85, mut misses)
+        p = x86.op(mut out, p, 0x4883c708)
+    }
+    out[short] = p-short-1
+    for done in ends { out[done] = p-done-1 }
+    return p
+}
+
+// Consume nonnegative decimal values and plain quoted strings. A selected
+// integer must have at most 19 digits. Other columns store the original
+// byte position, so arbitrary fractional precision can be skipped.
+fn fieldValue(mut out: u8[], at: u64, loop: u64, mut misses: vector) -> u64 {
+    p = x86.op(mut out, at, 0x0fb6043383e830)
+    other = x86.op(mut out, p, 0x83f8090f87)
+    p = x86.op(mut out, other+4, 0x4889f248ffc6) // rdx = start
+    zero = x86.op(mut out, p, 0x85c074)
+    digit = zero+1
+    p = fallback(mut out, digit, 0x4c39de0f83, mut misses) // EOF
+    p = x86.op(mut out, p, 0x0fb60c3383e930)
+    stop = x86.op(mut out, p, 0x83f90977)
+    p = x86.op(mut out, stop+1, 0x488d0480488d0441) // n = 10*n + digit
+    p = x86.op(mut out, p, 0x48ffc6eb)
+    p = x86.put(mut out, p, 1, digit-p-1)
+    out[zero] = p-zero-1
+    p = x86.op(mut out, p, 0x0fb60c3383e930)
+    p = fallback(mut out, p, 0x83f9090f86, mut misses) // leading zero
+    out[stop] = p-stop-1
+    offset = x86.op(mut out, p, 0x4d39e873) // column >= count
+    p = x86.op(mut out, offset+1, 0x4889f14829d1)
+    p = fallback(mut out, p, 0x4883f9130f87, mut misses)
+    p = x86.op(mut out, p, 0x4b8904c2e9) // row[column] = n
+    p = x86control.rel(mut out, p, loop)
+    out[offset] = p-offset-1
+    p = x86.op(mut out, p, 0x4d3b42f87304) // skip ignored column
+    p = x86.op(mut out, p, 0x4b8914c2) // row[column] = start
+    integer = x86.op(mut out, p, 0x803c332e75)
+    fraction = x86.op(mut out, integer+1, 0x48ffc64889f2)
+    p = fallback(mut out, fraction, 0x4c39de0f83, mut misses)
+    p = x86.op(mut out, p, 0x0fb60c3383e930)
+    delimiter = x86.op(mut out, p, 0x83f90977)
+    p = x86.op(mut out, delimiter+1, 0x48ffc6eb)
+    p = x86.put(mut out, p, 1, fraction-p-1)
+    out[delimiter] = p-delimiter-1
+    p = fallback(mut out, p, 0x4839d60f84, mut misses) // missing fraction
+    out[integer] = p-integer-1
+    p = x86.op(mut out, p, 0x8a04330c20)
+    p = fallback(mut out, p, 0x3c650f84, mut misses) // exponent
+    p = x86.op(mut out, p, 0xe9)
+    p = x86control.rel(mut out, p, loop)
+    x86control.rel(mut out, other, p)
+    p = fallback(mut out, p, 0x4d39e80f82, mut misses) // required integer
+    p = fallback(mut out, p, 0x803c33220f85, mut misses) // opening quote
+    p = x86.op(mut out, p, 0x4d3b42f87304)
+    quotedStart = x86.op(mut out, p, 0x4b8934c2)
+    p = x86.op(mut out, quotedStart, 0x48ffc6)
+    p = fallback(mut out, p, 0x4c39de0f83, mut misses)
+    p = x86.op(mut out, p, 0x8a0433)
+    p = fallback(mut out, p, 0x3c5c0f84, mut misses) // escape
+    p = fallback(mut out, p, 0x3c200f82, mut misses) // control
+    p = x86.op(mut out, p, 0x3c2275)
+    p = x86.put(mut out, p, 1, quotedStart-p-1)
+    p = x86.op(mut out, p, 0x48ffc6e9)
+    return x86control.rel(mut out, p, loop)
+}
+
+// portableRepeat reads only the length of its private mutable row.
+// Every write here is also performed by the ordinary function before the
+// same point. Restarting on a mismatch therefore reproduces even partial
+// rows, including when a caller invokes the helper directly.
+fn repeatRow(mut out: u8[], at: u64) -> u64 {
+    separate = x86.op(mut out, at, 0x4839de0f85) // require doc and Blob identity
+    p = x86.load(mut out, separate+4, 10, 5) // row
+    p = x86.load(mut out, p, 11, 4) // plan
+    p = x86.load(mut out, p, 0, 3) // count
+    small = x86.op(mut out, p, 0x493b42f80f87) // count > row.len
+    outside = x86.op(mut out, small+4, 0x483b7bf80f83) // start >= doc.len
+    p = x86.op(mut out, outside+4, 0x5657415041544155) // save arguments and locals
+    p = x86.op(mut out, p, 0x4889fe4989c5) // rsi = offset, r13 = count
+    p = x86.op(mut out, p, 0x498b7b104d8b23) // plan data, word count
+    loop = x86.op(mut out, p, 0x4e8d24e74c8b5bf8) // r12 = plan end, r11 = length
+    misses = vector()
+    end = x86.op(mut out, loop, 0x4c39e70f83)
+    p = fieldPrefix(mut out, end+4, mut misses)
+    p = fieldValue(mut out, p, loop, mut misses)
+    x86control.rel(mut out, end, p)
+    p = fallback(mut out, p, 0x4c39de0f83, mut misses)
+    p = fallback(mut out, p, 0x803c337d0f85, mut misses) // closing brace
+    p = x86.op(mut out, p, 0x488d5e01)
+    p = x86.op(mut out, p, 0x415d415c41585f5e)
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    for miss in misses { x86control.rel(mut out, miss, p) }
+    p = x86.op(mut out, p, 0x415d415c41585f5e)
+    x86control.rel(mut out, outside, p)
+    x86control.rel(mut out, small, p)
+    x86control.rel(mut out, separate, p)
+    return p
+}
+
 // RBX = input, RSI = offset, RDI = optional seed, XMM2 = optional factor.
 // Preserve all arguments on fallback. Only full unaligned 16-byte loads
 // are allowed. The scalar tail also handles the last byte of a page.
 fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
+    if kind == repeated { return repeatRow(mut out, at) }
     if kind == fixed { return magnitude(mut out, at) }
     if kind == atom || kind == numberEnd { return scalar(kind, mut out, at) }
     tagged = x86.op(mut out, at, 0x4885db0f88)

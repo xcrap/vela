@@ -199,6 +199,35 @@ def cases():
 
 
 class Scan(unittest.TestCase):
+    def test_long_word_boundaries(self):
+        rng = random.Random(513)
+        data = bytearray()
+        for i in range(-1, 65):
+            part = bytes(rng.choices(b"abc \t\n\v\f\r\x08\x0e", k=127))
+            raw = (part * 520)[:65536+i]
+            if i == 0:
+                raw = b"a " * 32768
+            if i == 1:
+                raw = ("京" * 21845).encode() + b"ab"
+            data.extend(len(raw).to_bytes(8, "little"))
+            data.extend(len(raw.split()).to_bytes(8, "little"))
+            data.extend(raw)
+        self.compare("""
+import scan
+fn main() {
+    input = readBlob(arg(1))?
+    i = 0
+    while i < input.len {
+        n = scan.little64(input, i)
+        expected = scan.little64(input, i+8)
+        s = scan.asText(view(input, i+16, n))?
+        if scan.words(s) != expected { fail("word count at " + text(i)) }
+        i = i+16+n
+    }
+    print(i)
+}
+""", data, ("62 f3 65 48 3e d2 02", "c4 e1 f4 45 ca"), (("sse2", "f7 c1 00 00 80 00", 1),))
+
     def test_string_and_byte_comparisons(self):
         data = bytearray()
 

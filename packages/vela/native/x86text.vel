@@ -183,11 +183,56 @@ fn joinCopy(mut out: u8[], at: u64) -> u64 {
     return p
 }
 
+// A 64-bit separator mask S gives word starts as ~S & ((S << 1) | carry).
+// Carry the high bit across blocks and into the scalar tail. RSI keeps
+// the original string across CPUID. Only probe on spans of at least 64 KiB.
+fn wideWords(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x4889de488b7bf8) // rsi = string, rdi = length
+    p = x86.op(mut out, p, 0x4881ff00000100)
+    small = x86.op(mut out, p, 0x0f82)
+    bail = vector()
+    p = x86.avx2(mut out, small+4, mut bail)
+    p = x86.op(mut out, p, 0x81e300000140) // AVX512F and AVX512BW
+    narrow = x86.op(mut out, p, 0x81fb000001400f85)
+    p = x86.op(mut out, narrow+4, 0x4181e3e0000000)
+    p = x86.op(mut out, p, 0x4181fbe0000000) // XCR0 opmask and ZMM state
+    disabled = x86.op(mut out, p, 0x0f85)
+    p = x86.op(mut out, disabled+4, 0xb8010000000fa2)
+    software = x86.op(mut out, p, 0xf7c1000080000f84) // POPCNT
+    p = x86.op(mut out, software+4, 0x4889f14801cf) // cursor, exclusive end
+    p = x86.op(mut out, p, 0x4c8d5fc0) // last complete block
+    p = x86.op(mut out, p, 0x41ba0100000031db) // previous, count
+    p = x86.op(mut out, p, 0xb820000000)
+    p = x86.op(mut out, p, 0x62f27d487ac0) // broadcast 32
+    p = x86.op(mut out, p, 0xb00962f27d487ac8) // broadcast 9
+    block = x86.op(mut out, p, 0xb00462f27d487ad0) // broadcast 4
+    p = x86.op(mut out, block, 0x62f17f486f19) // vmovdqu8 zmm3,[rcx]
+    p = x86.op(mut out, p, 0x62f1654874c8) // k1 = byte == 32
+    p = x86.op(mut out, p, 0x62f16548f8d9)
+    p = x86.op(mut out, p, 0x62f365483ed202) // k2 = unsigned(byte - 9) <= 4
+    p = x86.op(mut out, p, 0xc4e1f445ca) // korq k1,k1,k2
+    p = x86.op(mut out, p, 0xc4e1fb93c1) // kmovq rax,k1
+    p = x86.op(mut out, p, 0x498d14424989c2) // rdx = 2*mask + carry
+    p = x86.op(mut out, p, 0x49c1ea3f48f7d0) // next carry, invert mask
+    p = x86.op(mut out, p, 0x4821d0f3480fb8c0) // AND, POPCNT
+    p = x86.op(mut out, p, 0x4801c34883c140)
+    p = x86.op(mut out, p, 0x4c39d976)
+    p = x86.put(mut out, p, 1, block-p-1)
+    tail = x86.op(mut out, p, 0xc5f877e9) // vzeroupper
+    for miss in bail { x86control.rel(mut out, miss, tail+4) }
+    x86control.rel(mut out, small, tail+4)
+    x86control.rel(mut out, narrow, tail+4)
+    x86control.rel(mut out, disabled, tail+4)
+    x86control.rel(mut out, software, tail+4)
+    return tail
+}
+
 // Count transitions from ASCII separators (space and bytes 9..13) to
 // non-separators. The low lane in XMM3 describes the previous byte,
 // initially a separator. A transition contributes 255 to the SSE2 sum.
 fn wordCount(mut out: u8[], at: u64) -> u64 {
-    p = x86.op(mut out, at, 0x4889d9488b7bf8) // rcx = string, rdi = length
+    wide = wideWords(mut out, at)
+    p = x86.op(mut out, wide+4, 0x4889f1) // rcx = string, rdi = length
     p = x86.op(mut out, p, 0x4801cf)          // end
     p = x86.op(mut out, p, 0x41ba0100000031db) // previous, count
     small = x86.op(mut out, p, 0x488379f8100f82)
@@ -221,6 +266,7 @@ fn wordCount(mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0x31d2bbff000000)
     p = x86.op(mut out, p, 0x48f7f34889c3) // rbx = sum / 255
     x86control.rel(mut out, small, p)
+    x86control.rel(mut out, wide, p)
     done = x86.op(mut out, p, 0x4839f974)
     tail = done+1
     p = x86.op(mut out, tail, 0x0fb6318d46f7)
