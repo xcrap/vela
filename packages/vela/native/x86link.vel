@@ -8,6 +8,7 @@ import x86control
 import x86integer
 import x86memory
 import x86float
+import x86fixed
 import x86linux
 import x86scan
 import x86row
@@ -913,7 +914,30 @@ fn stackedBinary(src: u8[], i: u64, n: u64, offsets: u64[], mut out: u8[], at: u
     return x86float.result(last, mut out, p)
 }
 
+// A label selects a candidate only. Reject other specializations, calls
+// without a verified nonzero return, and any unrecognized instruction.
+fn fixedRows(src: u8[], symbols: dict, offsets: u64[], mut scans: u64[], mut scratch: u8[]) {
+    for k in 0..symbols.len {
+        if !contains(keyAt(symbols, k), ".Lfixed") { continue }
+        start = valueAt(symbols, k)/4
+        if start <= 80 || start >= scans.len-1 || (instruction(src, start-1) & 0xffe0ffff) != 0xaa0003e2 { continue }
+        j = start
+        while j < start+4608 && j < scans.len-1 && scans[j] == 0 {
+            w = instruction(src, j)
+            if (w & 0xfc000000) == 0x14000000 {
+                if j > start && x86fixed.emit(src, start, j, offsets, mut scratch, 0) != 0 {
+                    scans[start] = (46 << 32) | (j-start)
+                }
+                break
+            }
+            if w == 0xaa0203e4 && !checkedDivision(src, j+1, scans) { break }
+            j = j+1
+        }
+    }
+}
+
 fn specialize(src: u8[], i: u64, tag: u64, offsets: u64[], symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
+    if tag >> 32 == 46 { return x86fixed.emit(src, i, i+(tag & 0xffffffff), offsets, mut out, at) }
     if tag >> 32 == 36 { return x86reuse.emit(src, i, offsets, symbols, bss, mut out, at) }
     if tag >> 32 == 38 { return x86indexed.forwardPair(src, i, offsets, mut out, at) }
     if tag >> 32 == 35 { return x86loop.wordPrefix(src, i, mut out, at) }
@@ -991,7 +1015,7 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
     }
     // Size each instruction in scratch space. Branches always use rel32
     // displacements, so forward references cannot change these lengths.
-    scratch = heap(8192)
+    scratch = heap(32768)
     offsets = array(sizes[0] / 4 + 1)
     scans = array(offsets.len)
     x86scan.index(src, symbols, mut scans)
@@ -1004,6 +1028,7 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
     x86append.index(src, symbols, mut scans)
     x86drain.index(src, symbols, mut scans)
     x86append.pushes(src, symbols, mut scans)
+    fixedRows(src, symbols, offsets, mut scans, mut scratch)
     // Export matching transition helpers for C adapters. Keep their code
     // in the image so the bridge never duplicates a register assignment.
     spill = x86linux.emit(mut scratch, 320)
@@ -1056,6 +1081,7 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
             }
         }
         kind = scans[i] >> 32
+        if kind == 46 { span = scans[i] & 0xffffffff }
         if kind == 26 || kind == 27 || kind == 28 { span = scans[i] & 255 }
         if (kind == 6 || kind == 20 || kind == 21) && x86float.forward(src, i+span, scans) {
             span = span+1
@@ -1126,7 +1152,7 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
         kind = scans[i] >> 32
         if kind == 29 {
             if at != offsets[i+2] { fail("unstable row transfer size") }
-        } else if kind == 31 || kind == 30 || kind == 6 || kind == 7 || kind == 13 || kind == 17 || kind == 19 || kind == 20 || kind == 21 || kind == 22 || kind == 23 || kind == 24 || kind == 26 || kind == 27 || kind == 28 {
+        } else if kind == 46 || kind == 31 || kind == 30 || kind == 6 || kind == 7 || kind == 13 || kind == 17 || kind == 19 || kind == 20 || kind == 21 || kind == 22 || kind == 23 || kind == 24 || kind == 26 || kind == 27 || kind == 28 {
             length = scans[i] & 0xffffffff
             if kind == 26 || kind == 27 || kind == 28 { length = length & 255 }
             if at != offsets[i+length] { fail("unstable native group size") }

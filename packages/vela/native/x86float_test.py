@@ -859,6 +859,57 @@ class FloatLoops(unittest.TestCase):
             self.assertEqual(bytes.fromhex("66 48 0f 7e f3 66 48 0f 7e c0") in image,
                              case in ("fast", "entry", "zero", "negative", "link"), case)
 
+    def test_fixed_rows_pack_independent_values_and_preserve_checked_state(self):
+        for case in ("direct", "zero", "negative", "nan", "entry", "overlap", "pressure",
+                     "unknown", "changed_check", "input_written"):
+            divisor = {"zero": 0.0, "negative": -0.0}.get(case, 2.0)
+            a, b = 8.0, -0.0
+            x, y = 2.0, 0.0
+            if case == "nan":
+                a, x = [struct.unpack("<d", struct.pack("<Q", n))[0]
+                        for n in (0x7ff8000000000031, 0xfff8000000000062)]
+            dest = 32 if case == "overlap" else 40
+            code = ["stp x29, x30, [sp, #-16]!", "sub sp, sp, #80", "mov x19, sp"]
+            for i, value in ((1, a), (2, b), (3, x), (4, y), (7, divisor)):
+                code += load(0, bits(value)) + [f"str x0, [x19, #{8*i}]"]
+            code += load(26, bits(5.0)) + load(7, bits(2.5)) + load(8, bits(3.0))
+            code += ["mov x3, #27", "cmp x19, x19"]
+            if case == "entry":
+                code += ["mov x2, x19", "b .inner"]
+                a, b = 2.5, 3.0
+            code += ["mov x2, x19", ".Lfixed57:", "ldr x0, [x2, #8]", "mov x7, x0",
+                     "ldr x0, [x2, #16]", "mov x8, x0", ".inner:"]
+            for reg, src, dst in ((7, 24, dest), (8, 32, dest+8)):
+                code += [f"mov x0, x{reg}", f"ldr x1, [x2, #{src}]", "fmov d0, x0", "fmov d1, x1",
+                         "fsub d0, d0, d1", "fmov x0, d0", f"mov x{reg}, x0", f"str x0, [x2, #{dst}]"]
+            if case == "pressure":
+                code += [f"ldr x{r}, [x2, #16]" for r in range(9, 26) if r != 19]
+            if case == "unknown":
+                code += ["mov x17, #42"]
+            code += ["ldr x1, [x2, #40]" if case == "overlap" else "ldr x1, [x2, #56]",
+                     "mov x0, x26", "mov x4, x2", "fmov d0, x0", "fmov d1, x1",
+                     "lsl x2, x1, #1", "bl .check", "fdiv d0, d0, d1", "fmov x0, d0",
+                     "mov x2, x4", "mov x6, x0"]
+            if case == "input_written":
+                code += ["mov x26, x0"]
+            code += ["b .done", ".check:", "cbz x2, .zero"]
+            if case == "changed_check":
+                code += ["mov x3, #91"]
+            code += ["ret", ".zero:", "cmp x4, x19", "b.ne vc_trap", "fmov x9, d1",
+                     "cmp x9, x1", "b.ne vc_trap"]
+            code += load(9, bits(1.0)) + ["fmov d1, x9", "ret", ".done:", "b.ne vc_trap",
+                     "cmp x2, x19", "b.ne vc_trap", "cmp x4, x19", "b.ne vc_trap",
+                     f"ldr x9, [x2, #{dest}]", f"ldr x10, [x2, #{dest+8}]", "fmov x11, d0"]
+            low, other = a-x, b-(a-x if case == "overlap" else y)
+            quotient = 5.0/(other if case == "overlap" else divisor or 1.0)
+            for reg, value in ((7, low), (8, other), (9, low), (10, other), (6, quotient), (11, quotient)):
+                code += load(27, bits(value)) + [f"cmp x{reg}, x27", "b.ne vc_trap"]
+            code += [f"cmp x3, #{91 if case == 'changed_check' else 27}", "b.ne vc_trap",
+                     "add sp, sp, #80", "ldp x29, x30, [sp], #16"]
+            image = self.execute("\n".join(code))
+            packed = bytes.fromhex("66 0f 5c") in image or bytes.fromhex("66 44 0f 5c") in image
+            self.assertEqual(packed, case in ("direct", "zero", "negative", "nan", "entry"), case)
+
     def test_row_divide_can_reuse_a_promoted_input_or_pointer_save(self):
         for lhs, dst in ((4, 4), (4, 23), (25, 4), (25, 25), (25, 6)):
             code = ["stp x29, x30, [sp, #-16]!", "mov x2, #8"] + load(lhs, bits(13.0))
