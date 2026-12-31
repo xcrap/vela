@@ -197,7 +197,16 @@ fn blockIndex(mut out: u8[], at: u64) -> u64 {
     p = x86.load(mut out, large+4, 0, 23)
     p = x86.load(mut out, p, 11, 25)
     top = x86.op(mut out, p, 0x66480f6ec7)            // save x2
-    p = x86.op(mut out, top, 0x8b3c1083e7f0)          // extent = header & -16
+    // The next header depends on this one's size. Prefetch at two
+    // distances while walking mixed extents. Start is below the
+    // 224 MiB bound, so the lookahead fits in 32 bits. Both hints
+    // stay inside the used arena and never replace a checked load.
+    p = x86.op(mut out, top, 0x8dba00040000)        // edi = start + 1024
+    near = x86.op(mut out, p, 0x39cf73)              // skip if edi >= used
+    p = x86.op(mut out, near+1, 0x0f188c1000010000)  // prefetcht0 [rax+rdx+256]
+    p = x86.op(mut out, p, 0x0f180c38)               // prefetcht0 [rax+rdi]
+    out[near] = p-near-1
+    p = x86.op(mut out, p, 0x8b3c1083e7f0)          // extent = header & -16
     small = x86.op(mut out, p, 0x83ff200f82)
     over = x86.op(mut out, small+4, 0x4801d74839cf0f87) // end > used
     next = x86.op(mut out, over+4, 0x4139fa73)
