@@ -325,6 +325,89 @@ class FloatLoops(unittest.TestCase):
             image = self.execute("\n".join(code + ["add sp, sp, #256"]))
             self.assertEqual(bytes.fromhex("f2 0f 10 8f f0 00 00 00") in image, not live)
 
+    def test_last_row_update_checks_the_lifetime_of_x12(self):
+        for read in ("", "mov x18, x12", "str x12, [x2]", "b .save"):
+            code = ["sub sp, sp, #256", "mov x2, sp"] + load(0, bits(7.5))
+            code += ["str x0, [x2, #240]"] + load(22, bits(3.0)) + load(8, bits(0.5))
+            code += ["ldr x12, [x2, #240]", "mov x0, x22", "mov x1, x8", "fmov d0, x0",
+                     "fmov d1, x1", "fmul d0, d0, d1", "fmov x0, d0", "mov x1, x0",
+                     "mov x0, x12", "fmov d0, x0", "fmov d1, x1", "fsub d0, d0, d1",
+                     "fmov x0, d0", "str x0, [x2, #240]", "mov x0, x22", "mov x1, x8",
+                     "fmov d0, x0", "fmov d1, x1", "fadd d0, d0, d1", "fmov x0, d0",
+                     read, "mov x12, x0", ".save:", "ldr x14, [x2, #240]"]
+            if read.startswith("str"):
+                code += ["ldr x18, [x2]"]
+            if read.startswith("b"):
+                code += ["mov x18, x12"]
+            code += load(27, bits(6.0)) + ["cmp x14, x27", "b.ne vc_trap"]
+            if read:
+                code += load(27, bits(7.5)) + ["cmp x18, x27", "b.ne vc_trap"]
+            image = self.execute("\n".join(code + ["add sp, sp, #256"]))
+            self.assertEqual(bytes.fromhex("f2 0f 10 8f f0 00 00 00") in image, not read)
+
+    def test_row_loads_between_float_expressions_keep_live_operands(self):
+        for read in ("", "mov x18, x1", "fmov x18, d1", "fmov x18, d0"):
+            code = ["sub sp, sp, #256", "mov x2, sp"] + load(0, bits(2.0))
+            code += ["str x0, [x2, #240]"] + load(23, bits(7.0))
+            code += ["mov x0, x23", "ldr x1, [x2, #240]", "fmov d0, x0", "fmov d1, x1",
+                     "fsub d0, d0, d1", "fmov x0, d0", "mov x24, x0"]
+            for dest in range(3, 10):
+                code += ["ldr x0, [x2, #240]", f"mov x{dest}, x0"]
+            code += [read, "mov x0, x23", "mov x1, x24", "fmov d0, x0", "fmov d1, x1"]
+            code += load(27, bits(5.0)) + ["cmp x24, x27", "b.ne vc_trap"]
+            if read:
+                code += load(27, bits(5.0 if read.endswith("d0") else 2.0))
+                code += ["cmp x18, x27", "b.ne vc_trap"]
+            image = self.execute("\n".join(code + ["add sp, sp, #256"]))
+            self.assertEqual(bytes.fromhex("f2 44 0f 5c af f0 00 00 00") in image, not read)
+
+    def test_adjacent_row_updates_require_independent_fields(self):
+        first_nan = 0x7ff8000000000031
+        second_nan = 0xfff8000000000072
+        for case in ("pair", "rounding", "nan", "overlap", "shift", "different", "factor", "entry", "live"):
+            high = 120 if case == "overlap" else 128
+            a, b = (-0.0, 7.5) if case != "rounding" else (5e-324, 1.0)
+            x, y = (0.0, -3.25) if case != "rounding" else (5e-324, 1.0 + 2**-52)
+            if case in ("overlap", "shift"):
+                x = 1.5
+            factor = 0.5 if case != "rounding" else 1.0 - 2**-52
+            code = ["sub sp, sp, #160", "mov x2, sp", "cmp x2, x2"]
+            code += load(0, first_nan if case == "nan" else bits(a)) + ["str x0, [x2, #120]"]
+            code += load(0, bits(b)) + ["str x0, [x2, #128]"]
+            code += load(7, second_nan if case == "nan" else bits(x)) + load(23, bits(y))
+            code += load(24, bits(factor)) + load(6, bits(2.0)) + load(12, bits(9.0))
+            if case == "entry":
+                code += ["b .second"]
+            for reg, offset in ((7, 120), (23, high)):
+                op = "fsub" if case == "different" and reg == 23 else "fmul"
+                scale = 6 if case == "factor" and reg == 23 else 24
+                dest = 128 if case == "shift" else offset
+                code += [f"ldr x12, [x2, #{offset}]", ".second:" if reg == 23 else "",
+                         f"mov x0, x{reg}", f"mov x1, x{scale}", "fmov d0, x0", "fmov d1, x1",
+                         "fmul d0, d0, d1", "fmov x0, d0", "mov x1, x6", "fmov d0, x0",
+                         "fmov d1, x1", f"{op} d0, d0, d1", "fmov x0, d0", "mov x1, x0",
+                         "mov x0, x12", "fmov d0, x0", "fmov d1, x1", "fsub d0, d0, d1",
+                         "fmov x0, d0", f"str x0, [x2, #{dest}]"]
+            if case == "live":
+                code += ["mov x18, x12"]
+            code += ["ldr x12, [x2, #120]", "mov x0, x7", "mov x1, x23", "fmov d0, x0",
+                     "fmov d1, x1", "ldr x13, [x2, #128]", "b.ne vc_trap"]
+            low = a if case == "entry" else a - x*factor*2.0
+            term = y * (2.0 if case == "factor" else factor)
+            other = (9.0 if case == "entry" else b) - (term-2.0 if case == "different" else term*2.0)
+            if case == "overlap":
+                low, other = low - y*factor*2.0, b
+            if case == "shift":
+                low, other = a, low - y*factor*2.0
+            expected = [(12, first_nan if case == "nan" else bits(low)), (13, bits(other))]
+            if case == "live":
+                expected += [(18, bits(b))]
+            for reg, value in expected:
+                code += load(27, value) + [f"cmp x{reg}, x27", "b.ne vc_trap"]
+            image = self.execute("\n".join(code + ["add sp, sp, #160"]))
+            packed = bytes.fromhex("66 41 0f 70 cd 44 66 0f 59 c1")
+            self.assertEqual(packed in image, case in ("pair", "rounding", "nan", "entry"), case)
+
     def test_row_destination_matches_source(self):
         for lhs in (4, 25):
             for value in (8.0, -0.0, math.nan):
