@@ -155,6 +155,21 @@
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
         <time datetime="2026-12-31" class="mono">31 Dec 2026</time>
        </div>
+    <article id="change-28bc9be" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/28bc9bed65e727b7545818859f5833a7e687269f">28bc9be ↗</a></div>
+     <h4><a href="#change-28bc9be">Process several array elements per instruction</a></h4>
+     <p>Vela checks three array lengths before entering a vector loop on x86-64. It can count set bits with AVX-512 or POPCNT when available. Overlapping ranges that depend on the order of writes keep the original loop.</p><a href="../benchmarks/#memory" class="under">Compare bitset intersection <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-0ee80a1" data-area="language">
+     <div class="sub mono"><span>Runtime</span><a class="hash" href="https://github.com/xcrap/vela/commit/0ee80a1f358613e7ee5a237b09ef8b27543e7868">0ee80a1 ↗</a></div>
+     <h4><a href="#change-0ee80a1">Read ahead during arena indexing</a></h4>
+     <p>The collector can request four later cache lines while it reads the current allocation header. It first checks that all four addresses are inside the used part of the arena.</p><a href="../benchmarks/#memory" class="under">Compare mixed allocation <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-badc106" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/badc1060868363615693f0d387bdfc97eb776c87">badc106 ↗</a></div>
+     <h4><a href="#change-badc106">Inline more arithmetic helpers</a></h4>
+     <p>A small function can now use its first input twice before reading other local values. Vela keeps the original order when evaluating arguments with side effects.</p><a href="../benchmarks/#memory" class="under">Compare arena records <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
     <article id="change-cddfc5b" data-area="language">
      <div class="sub mono"><span>Runtime</span><a class="hash" href="https://github.com/xcrap/vela/commit/cddfc5b93ce9a04da04bb831ca624c41af1c3b89">cddfc5b ↗</a></div>
      <h4><a href="#change-cddfc5b">Read ahead during collection</a></h4>

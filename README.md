@@ -345,7 +345,7 @@ See the [client configuration and examples](tools/README.md) and [project intent
 
 The compiler test suites in this checkout use Python 3. Run `./vela test` for the default compiler or `VELA_DRIVER=reference ./vela test` for the reference compiler. See the [benchmark guide](bench/README.md) for the comparison tools and [Linux x86-64 checks](bench/README.md#native-linux-x86-64).
 
-The [latest Linux measurements](bench/results/v0.9-linux-inline/README.md) cover all nine suites. Vela beat both Rust and Blood on 9 of 27 strict CPU workloads. It had the lowest median on 6 of 41 workloads in the separate elapsed-time comparison. The strict performance gate failed. Explore [21 more comparisons](https://xcrap.github.io/vela/benchmarks/) across search, CLI tools, JSON, compression, decimals, images and WebAssembly.
+The [latest Linux measurements](bench/results/v0.9-linux-bits/README.md) cover all nine suites. Vela beat both Rust and Blood on 9 of 27 strict CPU workloads. It had the lowest median on 6 of 41 workloads in the separate elapsed-time comparison. The strict performance gate failed. Explore [21 more comparisons](https://xcrap.github.io/vela/benchmarks/) across search, CLI tools, JSON, compression, decimals, images and WebAssembly.
 
 ## Implementation and limits
 

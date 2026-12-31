@@ -15,8 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from bench.homepage import paired as trials
 
-REPORTS = ROOT / "bench/results/v0.9-linux-inline"
-PRIOR = ROOT / "bench/results/v0.9-linux-strings"
+REPORTS = ROOT / "bench/results/v0.9-linux-bits"
+PRIOR = ROOT / "bench/results/v0.9-linux-inline"
 PAIRS = "paired.json"
 SITE = ROOT / "site/benchmarks/lab.json"
 CLI = "search/wall.json"
@@ -102,6 +102,7 @@ def commands(changes):
 
 STREAMS = [("gsoc-2018", "GSoC 2018"), ("canada", "Canada"), ("citm_catalog", "CITM catalog")]
 RUNTIME = {
+    "bitset_and": "Bitset intersection",
     "service_dispatch": "Service dispatch",
     "closure_hof_chain": "Filter and fold",
     "fails_propagate": "Error propagation",
@@ -361,7 +362,7 @@ def build_table(groups):
          "Elapsed time per file, or per complete traversal for the three JSON streams. Includes file loading and startup."),
         ("memory", "Runtime", native_changes(),
          "Each process reports the median of five passes. The clock excludes startup and fixture setup. "
-         "Service dispatch and the filter exercise small functions inside loops. Integer conversion runs in both directions."),
+         "Bitset intersection writes an array of matching bits, then counts them. Mixed allocation repeatedly replaces vectors. The arena workload fills and reads records in one array."),
         ("search", "Search", pairs("grep"),
          "The search algorithms are unchanged. Both builds ran in the same rotation as Rust, Blood and ripgrep."),
     ]

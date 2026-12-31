@@ -14,7 +14,8 @@ class Dashboard(unittest.TestCase):
         full = charts.read("full.json")
         paired = charts.read("runtime/paired.json")
         rows = dict(charts.native_changes())
-        for title, key in (("Service dispatch", "service_dispatch"),
+        for title, key in (("Bitset intersection", "bitset_and"),
+                           ("Service dispatch", "service_dispatch"),
                            ("Filter and fold", "closure_hof_chain"),
                            ("Error propagation", "fails_propagate"),
                            ("Format integers", "u64_to_str"),
@@ -54,7 +55,7 @@ class Dashboard(unittest.TestCase):
                     charts.native_changes()
 
     def test_repeat_strips(self):
-        for group, total in (("memory", 14), ("parsing", 6)):
+        for group, total in (("memory", 15), ("parsing", 6)):
             rows = list(charts.repeat_rows(group))
             self.assertEqual(len(rows), total)
             for i, (_, first, second) in enumerate(rows):
