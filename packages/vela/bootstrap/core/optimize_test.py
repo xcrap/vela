@@ -741,6 +741,40 @@ fn main() {
             expected.append(w ^ (w >> 10))
         self.assertEqual(list(map(int, output.split())), expected)
 
+    def test_leaf_reuses_first_argument_before_reading_other_locals(self):
+        before, asm, output = self.verify('''
+fn trace(x: u64) -> u64 {
+    print(x)
+    return x
+}
+fn adjust(value: u64, step: u64, factor: u64) -> u64 {
+    tmp = (value + (value >> 5)) * step
+    return (tmp ^ (tmp >> 13)) * factor + step
+}
+fn pair(value: u64, off: u64) -> u64 {
+    return (value ^ (value >> 7)) - off
+}
+fn run(a: u64, b: u64) {
+    print(a + adjust(trace(43), a, b))
+    print(pair(b, b))
+    print(adjust(b, trace(a), b))
+    print(pair(trace(2), trace(3)))
+}
+fn main() { run(7, ~0) }
+''')
+        mask = (1 << 64) - 1
+        def adjust(x):
+            tmp = ((x + (x >> 5)) * 7) & mask
+            return (7 - (tmp ^ (tmp >> 13))) & mask
+        for name in ('pair', 'adjust'):
+            call = 'bl user_9600_' + name
+            self.assertEqual(before.count(call), 2)
+            self.assertEqual(asm.count(call), 1)
+        self.assertEqual(list(map(int, output.split())), [
+            43, (7 + adjust(43)) & mask, ((mask ^ (mask >> 7)) - mask) & mask,
+            7, adjust(mask), 2, 3, mask,
+        ])
+
     def test_multi_argument_leaf_refusals(self):
         _, asm, output = self.verify('''
 fn trace(x: u64) -> u64 {

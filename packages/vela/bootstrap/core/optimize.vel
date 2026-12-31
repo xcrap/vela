@@ -1764,7 +1764,16 @@ fn arithmeticLeaf(src: stringVector, mut body: stringVector) -> u64 {
     i = 4 + count
     if count == 0 || i + 2 >= src.len || src[i] != "ldr x0, [x29, #0]" { return 0 }
     depth = 1
-    if count == 1 {
+    firstLocal = 2
+    if count > 1 && src[i + 1] == "str x0, [sp, #-16]!" && src[i + 2] == src[i] {
+        // The first operand feeds both sides of the first expression.
+        // Keep its initial load in the plan to tell the caller to retain
+        // x0. Even the second argument must then be a plain local read.
+        push(mut body, src[i])
+        push(mut body, src[i + 1])
+        firstLocal = 1
+        i = i + 3
+    } else if count == 1 {
         depth = 0
         i = i + 1
         if src[i] == "str x0, [sp, #-16]!" && src[i + 1] == src[i - 1] {
@@ -1788,7 +1797,7 @@ fn arithmeticLeaf(src: stringVector, mut body: stringVector) -> u64 {
             return 0
         }
         local = slot(s)
-        if local >= 2 && local < count && (at(s, 0, "ldr x0,") || at(s, 0, "ldr x1,")) {
+        if local >= firstLocal && local < count && (at(s, 0, "ldr x0,") || at(s, 0, "ldr x1,")) {
             push(mut body, s)
         } else if local >= count && local < 160 && at(s, 0, "str x0,") && i + 3 < src.len &&
                   at(src[i + 1], 0, "ldr x0,") && slot(src[i + 1]) == local &&
@@ -1817,27 +1826,36 @@ fn arithmeticLeaf(src: stringVector, mut body: stringVector) -> u64 {
 }
 
 fn inlineArithmetic(mut src: stringVector, code: stringVector, start: u64, count: u64) -> bool {
-    if src.len < 3 * count - 3 { return false }
-    cut = src.len - (3 * count - 3)
+    // Normally the first two arguments are already on the stack and
+    // in x0. When the body starts by duplicating its first operand, keep
+    // only that one in x0 and forward all subsequent frame reads.
+    firstLocal = 2
+    begin = start
+    if code[start] == "ldr x0, [x29, #0]" {
+        firstLocal = 1
+        begin = start + 1
+    }
+    suffix = count + 1 + 2 * (count - firstLocal)
+    if src.len < suffix { return false }
+    cut = src.len - suffix
     for k in 0..count {
         if src[src.len - k - 1] != "ldr x" + text(k) + ", [sp], #16" { return false }
     }
-    // Only the final arguments move into the expression, and every one
-    // must be a plain frame read. Earlier arguments may have side effects.
-    for k in 1..count {
-        pos = cut + (k - 1) * 2
-        if src[pos] != "str x0, [sp, #-16]!" { return false }
-        if k > 1 && (!at(src[pos - 1], 0, "ldr x0,") || slot(src[pos - 1]) >= 160) { return false }
-    }
+    if src[cut] != "str x0, [sp, #-16]!" { return false }
     args = stringVector()
-    for k in 2..count { push(mut args, src[cut + (k - 2) * 2 + 1]) }
+    for k in firstLocal..count {
+        pos = cut + 1 + (k - firstLocal) * 2
+        if !at(src[pos], 0, "ldr x0,") || slot(src[pos]) >= 160 ||
+           src[pos + 1] != "str x0, [sp, #-16]!" { return false }
+        push(mut args, src[pos])
+    }
     while src.len > cut { pop(mut src) }
-    for i in start..code.len {
+    for i in begin..code.len {
         s = code[i]
         if s == "" { break }
         local = slot(s)
         if local < count {
-            arg = args[local - 2]
+            arg = args[local - firstLocal]
             s = part(s, 0, 6) + part(arg, 6, arg.len)
         }
         push(mut src, s)
