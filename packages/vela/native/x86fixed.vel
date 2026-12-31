@@ -1,5 +1,5 @@
 // Public: emit
-// Keep straight-line row arithmetic in SSE2 registers.
+// Keep straight-line row arithmetic in XMM registers.
 import x86
 import x86float
 import x86control
@@ -319,7 +319,29 @@ fn folded(nodes: u64[], i: u64) -> bool {
            nodes[i+left] != b && nodes[b] == load && nodes[b+mate] == 0 && nodes[b+last] == i
 }
 
-fn operation(nodes: u64[], i: u64, mut out: u8[], at: u64) -> u64 {
+// Three-operand VEX.128 keeps the original lane order without copying
+// the left operand first. A folded load always uses RDI as its base.
+fn binary(nodes: u64[], i: u64, rightReg: u64, mut out: u8[], at: u64) -> u64 {
+    rhs = rightReg
+    dest = nodes[i+host]
+    lhs = nodes[nodes[i+left]+host]
+    op = nodes[i]
+    if op == checked { op = 0x5e }
+    mem = folded(nodes, i)
+    if mem { rhs = 7 }
+    prefix = 3
+    if nodes[i+mate] != 0 { prefix = 1 }
+    r = (~dest & 8) << 4
+    v = ((~lhs & 15) << 3) | prefix
+    p = at
+    if rhs < 8 { p = x86.op(mut out, p, 0xc500 | r | v) }
+    else { p = x86.op(mut out, p, 0xc44100 | (r << 8) | v) }
+    field = ((dest & 7) << 3) | (rhs & 7)
+    if mem { return x86memory.operand(mut out, p, op, field, nodes[nodes[i+right]+offset]) }
+    return x86.op(mut out, p, (op << 8) | 0xc0 | field)
+}
+
+fn operation(nodes: u64[], i: u64, vex: bool, mut out: u8[], at: u64) -> u64 {
     op = nodes[i]
     other = nodes[i+mate]
     prefix = 0xf2
@@ -347,6 +369,7 @@ fn operation(nodes: u64[], i: u64, mut out: u8[], at: u64) -> u64 {
     } else if op == 0x51 {
         return registers(mut out, p, prefix, op, dest, nodes[a+host])
     } else if nodes[a+host] != dest {
+        if vex { return binary(nodes, i, rhs, mut out, p) }
         p = registers(mut out, p, 0x66, 0x28, dest, nodes[a+host])
     }
     if op == 0x51 { rhs = dest }
@@ -369,6 +392,37 @@ fn repeatRows(nodes: u64[], images: u64[], count: u64, begin: u64, mut out: u8[]
     return x86control.rel(mut out, p, begin)
 }
 
+fn body(nodes: u64[], end: u64, vex: bool, mut guards: u64[], mut out: u8[], at: u64) -> u64 {
+    p = at
+    count = 0
+    i = first
+    while i < end {
+        if nodes[i] == checked {
+            b = nodes[i+right]
+            rhs = nodes[b+host]
+            if nodes[b+high] != 0 {
+                p = broadcast(nodes, b, 0, mut out, p)
+                rhs = 0
+            }
+            p = x86.op(mut out, p, 0x66)
+            p = x86.registers(mut out, p, 0x0f7e, rhs, 0)
+            p = x86.op(mut out, p, 0x4801c00f84) // add rax,rax / jz cold
+            guards[count] = p
+            count = count+1
+            p = p+4
+        }
+        if nodes[i+high] == 0 && !folded(nodes, i+width) {
+            p = operation(nodes, i, vex, mut out, p)
+            // Duplicate a shared factor once if multiple vectors use it.
+            if nodes[i+broadcasts] >= 2 {
+                p = broadcast(nodes, i, nodes[i+host], mut out, p)
+            }
+        }
+        i = i+width
+    }
+    return p
+}
+
 // Keep all row stores in source order. On either sign of zero, publish
 // exactly the register state at the check and rejoin its original MOV
 // X4,X2, including the original call and any returning error handler.
@@ -384,39 +438,40 @@ fn emit(src: u8[], start: u64, stop: u64, offsets: u64[], mut out: u8[], at: u64
             p = memory(mut out, p, 0xf2, 0x11, reg-16, 15, d*8)
         }
     }
-    begin = p
-    count = 0
-    i = first
-    while i < end {
-        if nodes[i] == checked {
-            b = nodes[i+right]
-            rhs = nodes[b+host]
-            if nodes[b+high] != 0 {
-                p = broadcast(nodes, b, 0, mut out, p)
-                rhs = 0
-            }
-            p = x86.op(mut out, p, 0x66)
-            p = x86.registers(mut out, p, 0x0f7e, rhs, 0)
-            p = x86.op(mut out, p, 0x4801c00f84) // add rax,rax / jz cold
-            images[count*36+35] = p
-            count = count+1
-            p = p+4
-        }
-        if nodes[i+high] == 0 && !folded(nodes, i+width) {
-            p = operation(nodes, i, mut out, p)
-            // Duplicate a shared factor once if multiple vectors use it.
-            if nodes[i+broadcasts] >= 2 {
-                p = broadcast(nodes, i, nodes[i+host], mut out, p)
-            }
-        }
-        i = i+width
+    count = nodes[0]
+    repeat = stop+2 < offsets.len && images[count*36+3] == 0 && word(src, stop) == 0xd1000463 &&
+             word(src, stop+1) == (0xb5000003 | (((start-stop-1) & 0x7ffff) << 5))
+    guards = array(24)
+    wide = array(24)
+    leave = 0
+    // Bound the two bodies within the 32 KiB linker scratch buffer.
+    // Per body allow 23 bytes per node (three shuffles and arithmetic),
+    // 20 per check and 384 for repeatRows. Each shared restore takes
+    // at most 34*11 + 14*9 = 500 bytes. With 512 bytes for entry, feature
+    // tests and jumps, 2*(512*23 + 12*20 + 384) + 13*500 + 512 fits.
+    // Probe only on long walks. The same register allocation keeps
+    // both paths compatible with the shared check and exit handlers.
+    if repeat && end <= first+512*width && count <= 12 {
+        bail = vector()
+        p = x86.op(mut out, p, 0x4989da) // preserve RBX in R10 across CPUID
+        p = x86.op(mut out, p, 0x49837f18400f82) // cmp qword [r15+24],64 / jb
+        push(mut bail, p)
+        p = x86.avx2(mut out, p+4, mut bail)
+        begin = x86.op(mut out, p, 0x4c89d3)
+        p = body(nodes, end, true, mut wide, mut out, begin)
+        p = repeatRows(nodes, images, count, begin, mut out, p)
+        leave = x86.op(mut out, p, 0xe9)
+        for jump in bail { x86control.rel(mut out, jump, leave+4) }
+        p = x86.op(mut out, leave+4, 0x4c89d3)
     }
+    begin = p
+    p = body(nodes, end, false, mut guards, mut out, p)
     resume = stop
-    if stop+2 < offsets.len && images[count*36+3] == 0 && word(src, stop) == 0xd1000463 &&
-       word(src, stop+1) == (0xb5000003 | (((start-stop-1) & 0x7ffff) << 5)) {
+    if repeat {
         p = repeatRows(nodes, images, count, begin, mut out, p)
         resume = stop+2
     }
+    if leave != 0 { x86control.rel(mut out, leave, p) }
     p = restore(nodes, images, count, mut out, p)
     p = x86.store(mut out, p, 7, 4)
     p = x86.op(mut out, p, 0x488d05)
@@ -425,7 +480,8 @@ fn emit(src: u8[], start: u64, stop: u64, offsets: u64[], mut out: u8[], at: u64
     p = x86.op(mut out, p, 0xe9)
     p = x86control.rel(mut out, p, offsets[resume])
     for j in 0..count {
-        x86control.rel(mut out, images[j*36+35], p)
+        x86control.rel(mut out, guards[j], p)
+        if leave != 0 { x86control.rel(mut out, wide[j], p) }
         p = restore(nodes, images, j, mut out, p)
         p = x86.op(mut out, p, 0xe9)
         p = x86control.rel(mut out, p, offsets[images[j*36+34]])

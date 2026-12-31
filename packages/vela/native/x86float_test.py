@@ -919,9 +919,11 @@ fn main() {
                 self.assertTrue(re.search(packed, exe.read_bytes()), case)
 
     def test_counted_fixed_rows_restore_preceding_trip_on_error(self):
-        for case in ("once", "repeat", "late_zero", "read_count", "different_target"):
+        for case in ("once", "repeat", "late_zero", "long_zero", "read_count", "different_target"):
             trips = 1 if case == "once" else 3
-            start = 2 if case == "late_zero" else 5
+            if case == "long_zero":
+                trips = 70
+            start = 2 if case in ("late_zero", "long_zero") else 5
             code = ["stp x29, x30, [sp, #-16]!", "sub sp, sp, #48", "mov x19, sp"]
             for i, value in enumerate((start, 9.0, 1.0, 2.0), 1):
                 code += load(0, bits(value)) + [f"str x0, [x19, #{8*i}]"]
@@ -940,7 +942,7 @@ fn main() {
                      "mov x2, x4", "mov x6, x0", "mov x20, x0", "mov x27, x0",
                      "sub x3, x3, #1", f"cbnz x3, {target}", "mov x2, #0", "mov x4, #0",
                      "b .done", ".check:", "cbz x2, .zero", "ret", ".zero:", "b.ne vc_trap",
-                     "cmp x3, #2", "b.ne vc_trap", "cmp x4, x19", "b.ne vc_trap"]
+                     f"cmp x3, #{trips-1}", "b.ne vc_trap", "cmp x4, x19", "b.ne vc_trap"]
             # The second check must see the preceding quotient in an
             # XMM home, a general register and a banked register.
             for r in (6, 20, 27):
@@ -954,7 +956,57 @@ fn main() {
                 code += load(28, bits(value)) + [f"cmp x{reg}, x28", "b.ne vc_trap"]
             image = self.execute("\n".join(code + ["add sp, sp, #48", "ldp x29, x30, [sp], #16"]))
             self.assertEqual(bytes.fromhex("49 ff 4f 18 0f 85") in image,
-                             case in ("once", "repeat", "late_zero"), case)
+                             case in ("once", "repeat", "late_zero", "long_zero"), case)
+
+    def test_fixed_rows_vex_operands_and_runtime_fallback(self):
+        subtract = ["fmov d0, x0", "fmov d1, x1", "fsub d0, d0, d1", "fmov x0, d0"]
+        first = 0x7ff8000000000031
+        words = (first, bits(-0.0), 0xfff8000000000062, bits(0.0), bits(0.125), bits(-0.125))
+        code = ["stp x29, x30, [sp, #-16]!", "sub sp, sp, #64", "mov x19, sp"]
+        for i, word in enumerate(words, 1):
+            code += load(0, word) + [f"str x0, [x19, #{8*i}]"]
+        code += load(26, bits(2.0)) + ["mov x3, #64", "cmp x19, x19", "mov x2, x19", ".Lfixed93:",
+                                     "ldr x0, [x2, #8]", "mov x7, x0", "ldr x0, [x2, #16]", "mov x8, x0"]
+        # Keep each left operand live. Cover packed subtraction, a folded
+        # scalar load and a divisor in XMM15 requiring a three-byte VEX.
+        for reg, off in ((7, 24), (8, 32)):
+            code += [f"mov x0, x{reg}", f"ldr x1, [x2, #{off}]"] + subtract + [f"mov x{reg+2}, x0"]
+        code += ["ldr x0, [x2, #40]", "mov x11, x0", "ldr x1, [x2, #48]"] + subtract
+        code += ["mov x1, x11", "fmov d0, x0", "fmov d1, x1", "fmul d0, d0, d1",
+                 "fmov x0, d0", "mov x6, x0"]
+        code += ["mov x1, x26", "mov x4, x2", "fmov d0, x0", "fmov d1, x1", "lsl x2, x1, #1",
+                 "bl .check", "fdiv d0, d0, d1", "fmov x0, d0", "mov x2, x4", "sub x3, x3, #1",
+                 "cbnz x3, .Lfixed93", "b .done", ".check:", "cbz x2, vc_trap", "ret",
+                 ".done:", "b.ne vc_trap", "cbnz x3, vc_trap"]
+        for reg, expected in ((7, first), (8, bits(-0.0)), (9, first), (10, bits(-0.0)),
+                              (11, bits(0.125)), (6, bits(0.03125)), (0, bits(0.015625)), (26, bits(2.0))):
+            code += load(27, expected) + [f"cmp x{reg}, x27", "b.ne vc_trap"]
+        image = self.execute("\n".join(code + ["add sp, sp, #64", "ldp x29, x30, [sp], #16"]))
+        gate = image.index(bytes.fromhex("49 83 7f 18 40 0f 82"))
+        start = gate + 11
+        fallback = start + int.from_bytes(image[start-4:start], "little")
+        fast = image[start:fallback]
+        self.assertRegex(fast, rb"\xc5.\x5c[\xc0-\xff]")
+        self.assertRegex(fast, rb"\xc5.\x5c[\x40-\x7f]\x30")
+        self.assertRegex(fast, rb"\xc4..\x5e[\xc0-\xff]")
+        # Mark the AVX entry with exit(42). Force each feature test to
+        # fail and execute the unmodified SSE2 arithmetic and assertions.
+        entry = fast.index(bytes.fromhex("4c 89 d3"))
+        mark = bytes.fromhex("bf 2a 00 00 00 b8 3c 00 00 00 0f 05")
+        marked = fast[:entry] + mark + fast[entry+len(mark):]
+        with tempfile.TemporaryDirectory() as work:
+            exe = Path(work) / "dispatch"
+            for before, after in (("81 e1 00 00 00 18", "81 e1 00 00 00 10"),
+                                  ("83 e0 06 83 f8 06", "83 e0 02 83 f8 06"),
+                                  ("f7 c3 20 00 00 00", "f7 c3 00 00 00 00")):
+                self.assertEqual(marked.count(bytes.fromhex(before)), 1)
+                masked = marked.replace(bytes.fromhex(before), bytes.fromhex(after))
+                exe.write_bytes(image[:start] + masked + image[fallback:])
+                exe.chmod(0o700)
+                self.assertEqual(subprocess.run([exe], timeout=5).returncode, 0)
+            exe.write_bytes(image[:start] + marked + image[fallback:])
+            avx2 = "avx2" in Path("/proc/cpuinfo").read_text().split()
+            self.assertEqual(subprocess.run([exe], timeout=5).returncode, 42 if avx2 else 0)
 
     def test_fixed_rows_pack_independent_values_and_preserve_checked_state(self):
         for case in ("direct", "zero", "negative", "nan", "entry", "overlap", "pressure",
