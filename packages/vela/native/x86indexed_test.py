@@ -109,7 +109,7 @@ class IndexedLoops(unittest.TestCase):
     execute = x86comparison_test.Comparisons.execute
 
     def histogram(self, count, factor, bias, shift, amount, *, size=8, length=8, start=3,
-                  entry=False, byte_mask=255, shared=False):
+                  entry=False, byte_mask=255, shared=False, copied=False, compare_local=False):
         seed = MASK - 17
         state = seed
         data = bytearray.fromhex("ff 03 87 09 7f 35 03 01")
@@ -124,6 +124,10 @@ class IndexedLoops(unittest.TestCase):
         inc = ([f"add x0, x0, #{bias}"] if bias < 4096 else
                [*load(1, bias), "add x0, x0, x1"])
         op = "add" if amount >= 0 else "sub"
+        step = ["add x21, x21, #1"]
+        if copied:
+            step = ["add x0, x21, #1", "mov x21, x0"]
+        compare = 0 if copied and not compare_local else 21
         code = ["sub sp, sp, #16", "add x22, sp, #8", f"mov x0, #{length}", "str x0, [sp]",
                 *load(0, 0x0103357f098703ff), "str x0, [x22]", *load(23, seed),
                 *load(12, factor), *load(20, end), *load(21, start), *load(25, size),
@@ -132,13 +136,13 @@ class IndexedLoops(unittest.TestCase):
                 f"sub x1, x{20 if shared else 25}, #1", "and x0, x0, x1", "mov x19, x0", "mov x1, x19",
                 "mov x0, x22", "ldur x2, [x0, #-8]", "cmp x1, x2", "b.hs .bad",
                 "add x0, x0, x1", "mov x1, x0", "ldrb w0, [x0]", f"{op} x0, x0, #{abs(amount)}",
-                f"and x0, x0, #{byte_mask}", "strb w0, [x1]", "add x21, x21, #1", "mov x1, x20",
-                "cmp x21, x1", "b.lo .Lrepeat11"]
+                f"and x0, x0, #{byte_mask}", "strb w0, [x1]", *step, "mov x1, x20",
+                f"cmp x{compare}, x1", "b.lo .Lrepeat11"]
         if failed:
             code += ["b vc_trap", ".bad:", "b.lo vc_trap", "cmp x0, x22", "b.ne vc_trap",
                      "cmp x1, x19", "b.ne vc_trap"]
         else:
-            code += ["b.ne vc_trap", "b.lo vc_trap", f"cmp x0, #{data[slot]}", "b.ne vc_trap",
+            code += ["b.ne vc_trap", "b.lo vc_trap", f"cmp x0, #{end if copied else data[slot]}", "b.ne vc_trap",
                      "cmp x1, x20", "b.ne vc_trap", "b .done", ".bad:", "b vc_trap", ".done:"]
         for reg, value in ((2, length), (12, factor), (19, slot), (20, end),
                            (21, counter if failed else end), (23, state), (25, size)):
@@ -152,6 +156,21 @@ class IndexedLoops(unittest.TestCase):
             with self.subTest(count=count):
                 image = self.histogram(count, 0x1112334455, 14917, 15, 1)
                 self.assertEqual(image.count(HISTOGRAM), 4)
+
+    def test_histogram_copied_counter(self):
+        # The temporary must contain the incremented counter on exit.
+        for count, bias, options in [
+            (4, 3, {}),
+            (5, 147, dict(size=1, length=1)),
+            (57, 14917, {}),
+            (69, 5, dict(length=2)),
+        ]:
+            with self.subTest(count=count):
+                image = self.histogram(count, 2, bias, 0, 71, copied=True, **options)
+                self.assertEqual(image.count(HISTOGRAM), 4)
+        for option in (dict(compare_local=True), dict(shared=True), dict(byte_mask=127)):
+            image = self.histogram(5, 7, 147, 2, 19, copied=True, **option)
+            self.assertNotIn(HISTOGRAM, image)
 
     def test_histogram_guards_and_alternate_entry(self):
         for factor, bias, shift, amount, options in [

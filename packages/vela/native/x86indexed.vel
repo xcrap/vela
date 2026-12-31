@@ -174,8 +174,19 @@ fn fold(src: u8[], first: u64, start: u64, last: u64, homes: u64[], fault: u64, 
 // constant to the selected byte modulo 256. Require separate locals for
 // all six values. The multiplier lives in X12 and X0..2 are scratch.
 fn histogram(src: u8[], first: u64, last: u64, fault: u64, mut out: u8[], at: u64) -> u64 {
-    if last < first+22 || last > first+23 || x86row.word(src, first+1) != 0x9b0c7c00 { return at }
-    add = last-20
+    if last < first+22 || last > first+24 || x86row.word(src, first+1) != 0x9b0c7c00 { return at }
+    // Register allocation can leave the increment in X0, copy it
+    // back to the counter and compare X0. The final scalar iteration
+    // restores X0 and the flags in either form.
+    step = last-3
+    counter = x86row.word(src, step) & 31
+    result = counter
+    if x86row.word(src, step) == (0xaa0003e0 | counter) {
+        step = step-1
+        result = 0
+    }
+    if step < first+19 || step > first+20 { return at }
+    add = step-17
     bias = (x86row.word(src, add) >> 10) & 4095
     if add == first+2 {
         if (x86row.word(src, add) & 0xffc003ff) != 0x91000000 { return at }
@@ -188,7 +199,6 @@ fn histogram(src: u8[], first: u64, last: u64, fault: u64, mut out: u8[], at: u6
     size = (x86row.word(src, add+3) >> 5) & 31
     index = source(x86row.word(src, add+6), 1)
     base = source(x86row.word(src, add+7), 0)
-    counter = x86row.word(src, last-3) & 31
     limit = source(x86row.word(src, last-2), 1)
     fields = state | (size << 5) | (index << 10) | (base << 15) | (counter << 20) | (limit << 25)
     used = 0x80001007
@@ -206,8 +216,8 @@ fn histogram(src: u8[], first: u64, last: u64, fault: u64, mut out: u8[], at: u6
        x86row.word(src, add+11) != 0x8b010000 || x86row.word(src, add+12) != 0xaa0003e1 ||
        x86row.word(src, add+13) != 0x39400000 || (delta & 0xbfc003ff) != 0x91000000 ||
        x86row.word(src, add+15) != 0x92401c00 || x86row.word(src, add+16) != 0x39000020 ||
-       x86row.word(src, last-3) != (0x91000400 | (counter << 5) | counter) ||
-       x86row.word(src, last-1) != (0xeb01001f | (counter << 5)) ||
+       x86row.word(src, step) != (0x91000400 | (counter << 5) | result) ||
+       x86row.word(src, last-1) != (0xeb01001f | (result << 5)) ||
        (x86row.word(src, last) & 0xff00001f) != 0x54000003 { return at }
     amount = (delta >> 10) & 255
     if delta >> 30 == 3 { amount = 0-amount }
