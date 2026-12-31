@@ -1,0 +1,212 @@
+{
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "revision": "da2a67fde261fc32cf46f2562a6448787a24db4f",
+  "benchmark": "510e46f8465c8fdc10e6c19ef990510a5fadd637",
+  "simdjson_data": "4197c425e857f0ec38e89822fdd0bd9ea21f4daf",
+  "simdjson": "v5.4.1",
+  "tools": {
+    "vela": "vela 0.9.0-dev (x86_64 Linux)",
+    "rust": "rustc 1.101.0 (4fe83d837 2026-12-22)",
+    "blood": "blood 0.0.24 (store vintage #e480e909)",
+    "cxx": "clang version 19.1.7 (https://github.com/conda-forge/clangdev-feedstock 2b73c0859f161a352bad4e1d5129f33f29b0c374)",
+    "simdjson": "active=icelake builtin=haswell"
+  },
+  "inputs_sha256": {
+    "canada.json": "f83b3b354030d5dd58740c68ac4fecef64cb730a0d12a90362a7f23077f50d78",
+    "gsoc-2018.json": "72f1ef4898d88049da856c2ab8f4ec3e2c968ce209b2bbfd16cef842eb2e185f",
+    "citm_catalog.json": "a73e7a883f6ea8de113dff59702975e60119b4b58d451d518a929f31c92e2059",
+    "simdjson.h": "c2bd73e053456b3095dfa583c599ae223c17a5c980932ba3ab9b2ff8ddf48560",
+    "simdjson.cpp": "f22871a7a0205bceb721620015e616bfad571f110f1b35e4bc1c65d459c55302",
+    "simdjson_bench.cpp": "7b4f7f4251984712910ff7976d49dd1d5030d4f520a43d178d773fdf723cf8ea",
+    "main.blood": "7b8ca97762e05a3490a0d8c83e2b45dee85359a32476c91257abd67df3475411"
+  },
+  "source_sha256": {
+    "stream.vel": "90a37c1b90f9296f8ffe24e6db777f85c767bc7bce6b2c3c4032b32f255504c7",
+    "stream.rs": "642b2533070d88104bb19f6e25cf32b33f91fd56ce585ae59d0adad6a5e17078",
+    "Cargo.toml": "eea8609dc25550d9daefe6853374f2c88e96796f7c1211f007b28002745689e3",
+    "Cargo.lock": "531bd7e6b2340ae33a65a2c63c58979226cf1949cd0e3cf4fa10431fe6d99215"
+  },
+  "binaries_sha256": {
+    "before": "38325d8c99b3d501d0ae91ba0ec5e1a13257aa529eb35c5d6150db85a71cafb0",
+    "after": "46a4c526335730a78d2949e90db68395728232dd0247b665c9ff9cc96049b0e8"
+  },
+  "commands": {
+    "before": [
+      "baseline"
+    ],
+    "after": [
+      "vela-json"
+    ]
+  },
+  "rounds": 12,
+  "rows": {
+    "gsoc-2018.json": {
+      "passes": 20,
+      "bytes": 3327831,
+      "stdout": "iters=20 objs=75860 arrs=0 keys=379200 strs=303360 nums=0 trues=0 falses=0 nulls=0 key_bytes=2657480 str_bytes=56258820 key_hash=72a446b7a888b1d0 str_hash=346e0f35c4437434 num_bits_sum=0000000000000000\n",
+      "ns": {
+        "before": [
+          180712085,
+          123222813,
+          141135022,
+          145759012,
+          153397798,
+          139080973,
+          230349699,
+          163509618,
+          133738745,
+          196109233,
+          139790232,
+          159094609
+        ],
+        "after": [
+          135102730,
+          124295863,
+          150682742,
+          132978839,
+          164288460,
+          138553779,
+          150605735,
+          166627398,
+          152173616,
+          158538992,
+          127067926,
+          123117470
+        ]
+      },
+      "median_ns": {
+        "before": 149578405.0,
+        "after": 144579757.0
+      }
+    },
+    "canada.json": {
+      "passes": 20,
+      "bytes": 2251051,
+      "stdout": "iters=20 objs=80 arrs=1120900 keys=160 strs=80 nums=2222520 trues=0 falses=0 nulls=0 key_bytes=1060 str_bytes=740 key_hash=8abe560c861c27f0 str_hash=b8f3fd369dafd348 num_bits_sum=ab60e858257f4b60\n",
+      "ns": {
+        "before": [
+          230070917,
+          227034050,
+          270698735,
+          190411901,
+          226741908,
+          236650013,
+          244210248,
+          199982330,
+          194636563,
+          415338515,
+          312278669,
+          238520221
+        ],
+        "after": [
+          219723382,
+          244537554,
+          206667316,
+          246052387,
+          365058370,
+          232762602,
+          224127535,
+          217006924,
+          205781815,
+          209374694,
+          241289846,
+          247104811
+        ]
+      },
+      "median_ns": {
+        "before": 233360465.0,
+        "after": 228445068.5
+      }
+    },
+    "citm_catalog.json": {
+      "passes": 30,
+      "bytes": 1727204,
+      "stdout": "iters=30 objs=328110 arrs=313530 keys=776070 strs=22050 nums=431760 trues=0 falses=0 nulls=37890 key_bytes=6148860 str_bytes=492510 key_hash=1288ee3563fc9942 str_hash=d8668619600398ba num_bits_sum=ff32885ed9400000\n",
+      "ns": {
+        "before": [
+          62315955,
+          169817082,
+          96210150,
+          82357902,
+          153031605,
+          104728655,
+          98817797,
+          110951731,
+          76189143,
+          131238140,
+          84292195,
+          83072668
+        ],
+        "after": [
+          63592887,
+          87456266,
+          74022041,
+          84096774,
+          120383346,
+          114561652,
+          115761989,
+          101471970,
+          80568659,
+          146647478,
+          75027068,
+          77650751
+        ]
+      },
+      "median_ns": {
+        "before": 97513973.5,
+        "after": 85776520.0
+      }
+    }
+  },
+  "clock": "elapsed nanoseconds, process start through exit including file read and stdout",
+  "order": [
+    [
+      "before",
+      "after"
+    ],
+    [
+      "after",
+      "before"
+    ],
+    [
+      "before",
+      "after"
+    ],
+    [
+      "after",
+      "before"
+    ],
+    [
+      "before",
+      "after"
+    ],
+    [
+      "after",
+      "before"
+    ],
+    [
+      "before",
+      "after"
+    ],
+    [
+      "after",
+      "before"
+    ],
+    [
+      "before",
+      "after"
+    ],
+    [
+      "after",
+      "before"
+    ],
+    [
+      "before",
+      "after"
+    ],
+    [
+      "after",
+      "before"
+    ]
+  ]
+}

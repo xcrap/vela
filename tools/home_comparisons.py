@@ -64,8 +64,8 @@ def group(key, label, title, description, report, rows):
 LANGS = [("vela", "Vela"), ("blood", "Blood"), ("rust", "Rust")]
 
 
-def commands(changes):
-    report = read(CLI)
+def commands(changes, sample=read):
+    report = sample(CLI)
     require(report["checks"]["scale"] == "full" and report["checks"]["source"] == "supplied", "CLI inputs")
     data = report["rows"]
 
@@ -120,10 +120,10 @@ RUNTIME = {
 }
 
 
-def streams():
-    primary = read(JSON)
+def streams(sample=read):
+    primary = sample(JSON)
     comparison_file = "streams/paired.json"
-    previous = read(comparison_file)
+    previous = sample(comparison_file)
     require(primary["binaries_sha256"]["vela"] == previous["binaries_sha256"]["after"], "Vela binary")
     data = primary["rows"]
     rows = []
@@ -143,8 +143,8 @@ def streams():
                  "its On Demand parser.", JSON, rows)
 
 
-def media(changes):
-    data = read(MEDIA)["cases"]
+def media(changes, sample=read):
+    data = sample(MEDIA)["cases"]
 
     def task(key, title, detail, library, iterations=1):
         row = data[key]
@@ -184,8 +184,8 @@ def media(changes):
                 ])
 
 
-def sizes():
-    data = read(SIZE)
+def sizes(sample=read):
+    data = sample(SIZE)
     require(len(data["fixtures"]) == 6, "Wasm fixtures")
     rows = []
     for key, title, description in [
@@ -215,23 +215,23 @@ def native_medians(case, rotations=1):
     return [s["value"] for s in times(LANGS, samples, case["median_ns"], 1e-6)]
 
 
-def native_changes():
-    path = "runtime/paired.json"
+def native_changes(path="runtime/paired.json", workloads=RUNTIME, before=PRIOR, after=REPORTS):
     runs = read(path)
     order = [["before", "after"], ["after", "before"]] * 6
     require(runs["order"] == order, path)
-    require(runs["cases"].keys() == RUNTIME.keys(), path)
+    require(runs["cases"].keys() == workloads.keys(), path)
     reports = {arm: json.loads((folder / "full.json").read_bytes())
-               for arm, folder in (("before", PRIOR), ("after", REPORTS))}
+               for arm, folder in (("before", before), ("after", after))}
     for arm, full in reports.items():
         env = runs["builds"][arm]["environment"]
         require(full["samples_per_process"] == 5 and env["vela_driver"] == "self-hosted", arm)
+        require(runs["builds"][arm]["sha256"] == full["environment"]["binary_sha256"]["vx"], arm)
         for key in ("assembly_sha256", "vela_tools_sha256"):
             require(env[key] == full["environment"][key], key)
-        for key in RUNTIME:
+        for key in workloads:
             require(runs["cases"][key]["checksum"] == full["cases"][key]["checksum"], key)
     rows = []
-    for key, title in RUNTIME.items():
+    for key, title in workloads.items():
         samples = runs["cases"][key]["samples"]
         require([list(s) for s in samples] == order, key)
         require(all(type(t) is int and t > 0 for sample in samples for t in sample.values()), key)
@@ -396,19 +396,29 @@ def process_table(*, cpu):
     return "\n".join(out)
 
 
+LATEST = {"heapsort": "Heapsort", "nbody": "N-body", "alloc_churn_mixed": "Mixed allocations"}
+
+
+def latest_changes():
+    return native_changes("speed/paired.json", LATEST, REPORTS / "fold", REPORTS / "speed")
+
+
 def nbody_table(base):
-    full = read("fold/full.json")
-    repeat = read("fold/repeat.json")
-    require(repeat["full_sha256"] == sha256((REPORTS / "fold/full.json").read_bytes()).hexdigest(),
-            "N-body repeat source")
-    normal, pinned = [report["cases"]["nbody"] for report in (full, repeat)]
-    require(normal["checksum"] == pinned["checksum"] and full["samples_per_process"] == 5,
-            "N-body checksum and passes")
-    rows = [("Normal scheduling", {"rivals": native_medians(normal)}),
-            ("One CPU", {"rivals": native_medians(pinned, rotations=2)})]
+    full = read("speed/full.json")
+    repeat = read("speed/repeat.json")
+    require(repeat["full_sha256"] == sha256((REPORTS / "speed/full.json").read_bytes()).hexdigest(),
+            "repeat source")
+    require(full["samples_per_process"] == 5 and read("speed/paired.json")["cpus"] == [repeat["cpu"]],
+            "same CPU for both repeats")
+    rows = []
+    for key, title in LATEST.items():
+        normal, pinned = [report["cases"][key] for report in (full, repeat)]
+        require(normal["checksum"] == pinned["checksum"], key)
+        rows.extend([(title + " · full", {"rivals": native_medians(normal)}),
+                     (title + " · pinned", {"rivals": native_medians(pinned, rotations=2)})])
     runs = read("fold/versions.json")
     keys = ("previous", "counted", "folded")
-    builds = [json.loads((PRIOR / "full.json").read_bytes()), read("full.json"), full]
+    builds = [json.loads((PRIOR / "full.json").read_bytes()), read("full.json"), read("fold/full.json")]
     for key, build in zip(keys, builds, strict=True):
         require(build["environment"]["binary_sha256"]["vx"] == runs["sha256"][key], key)
         require(build["cases"]["nbody"]["checksum"] == runs["checksum"], key)
@@ -417,16 +427,16 @@ def nbody_table(base):
     require(all(type(v) is int and v > 0 for row in samples for v in row.values()), "N-body samples")
     a, b, c = [median(row[key] for row in samples) / 1e6 for key in keys]
     lower = sum(row["folded"] < row["previous"] for row in samples)
-    note = (f'In a <a href="{base}fold/README.md#n-body">separate comparison</a> on one CPU, '
+    note = (f'In an <a href="{base}fold/README.md#n-body">earlier comparison</a> on one CPU, '
             f'Vela took {a:.2f} ms before the changes, {b:.2f} ms with counted loops and {c:.2f} ms '
-            f'with load folding. The final build beat the first in {lower} of 18 rounds.</p>'
-            "<p>The table compares the final build with Blood and Rust. Five bodies, two million steps and ten pair interactions per step. "
+            f'with load folding. The third build beat the first in {lower} of 18 rounds.</p>'
+            "<p>The table compares the latest build with Blood and Rust. N-body uses five bodies, two million steps and ten pair interactions per step. "
             "Each worker reports its median elapsed time in milliseconds across five passes. "
-            f'The <a href="{base}fold/full.json">full run</a> rotated all six worker orders once. '
-            f'The <a href="{base}fold/repeat.json">one-CPU run</a> rotated them twice. '
+            f'The <a href="{base}speed/full.json">full run</a> rotated all six worker orders once. '
+            f'The <a href="{base}speed/repeat.json">one-CPU run</a> rotated them twice. '
             f'A separate <a href="{base}runtime/README.md#n-body-state-check">state check</a> '
             'matched all 252 words before and after optimization. ')
-    return rival_table(rows, title="N-body on two schedules", note=note, anchor=' id="nbody"')
+    return rival_table(rows, title="Heapsort, N-body and allocation on two schedules", note=note, anchor=' id="nbody"')
 
 
 def rival_table(rows, *, title="Compare with Blood and Rust", anchor="",
@@ -546,7 +556,12 @@ def build_table(groups):
     # jq and jaq share the same two Vela executables and samples.
     filters = pairs("tools")
     require(len(filters) == 2 and filters[0][1] == filters[1][1], "shared filter")
+    base = f"https://github.com/xcrap/vela/blob/main/bench/results/{REPORTS.name}/"
     sections = [
+        ("speed", "Latest", latest_changes(),
+         f'Twelve pairs per workload on one CPU. We alternated <a href="{base}speed/README.md#two-vela-builds">'
+         'the two builds</a> and checked the answers on every run. Compare all three languages below or '
+         f'see <a href="{base}speed/README.md#whole-process-cpu-time">whole-process CPU time</a>.'),
         ("parsing", "Parsing", pairs("floats") + [("JSON filter", filters[0][1])] + pairs("json"),
          "Elapsed time per file, or per complete traversal for the three JSON streams. Includes file loading and startup."),
         ("memory", "Runtime", native_changes(),
@@ -555,8 +570,7 @@ def build_table(groups):
         ("search", "Search", pairs("grep"),
          "The search algorithms are unchanged. Both builds ran in the same rotation as Rust, Blood and ripgrep."),
     ]
-    require([len(rows) for _, _, rows, _ in sections] == [6, len(RUNTIME), 2], "pair coverage")
-    base = f"https://github.com/xcrap/vela/blob/main/bench/results/{REPORTS.name}/"
+    require([len(rows) for _, _, rows, _ in sections] == [len(LATEST), 6, len(RUNTIME), 2], "pair coverage")
     out = []
     for key, title, rows, note in sections:
         out.append(f'<section class="pair-set" id="{key}"><h3>{title}</h3>')
@@ -575,11 +589,10 @@ def build_table(groups):
                        f'<span class="change {side}"><i aria-hidden="true" style="--span:{50 * abs(change)/cap:.3f}%"></i>'
                        f'<b>Time change </b>{label}</span>'
                        f'<span><b>Quicker pairs </b>{pair["improved"]} / {pair["rounds"]}</span></div>')
-        out.append(rival_table(rows))
+        out.append(nbody_table(base) if key == "speed" else rival_table(rows))
         if key in ("parsing", "memory"):
             out.append(repeat_chart(key, base))
         if key == "memory":
-            out.append(nbody_table(base))
             out.append(process_table(cpu=True))
             out.append(process_table(cpu=False))
             out.append(packet_table(base))
@@ -594,18 +607,21 @@ def with_builds(html, groups):
     return html[:html.index(start)+len(start)] + "\n" + build_table(groups) + "\n" + html[html.index(end):]
 
 
-def render():
-    report = read(PAIRS)
-    trials.replay(report, PRIOR, REPORTS)
+def render(current=REPORTS / "speed/public", previous=REPORTS):
+    def sample(path):
+        return json.loads((current / path).read_bytes())
+
+    report = sample(PAIRS)
+    trials.replay(report, previous, current)
     changes = {name: paired(PAIRS, row["seconds"]["before"], row["seconds"]["after"], 1000)
                for name, row in report["rows"].items()}
-    baseline = json.loads((PRIOR / JSON).read_bytes())
-    require(read("streams/paired.json")["binaries_sha256"]["before"] == baseline["binaries_sha256"]["vela"],
+    baseline = json.loads((previous / JSON).read_bytes())
+    require(sample("streams/paired.json")["binaries_sha256"]["before"] == baseline["binaries_sha256"]["vela"],
             "previous stream reader")
-    baseline = json.loads((PRIOR / CLI).read_bytes())
-    require(read(CLI)["checks"]["binaries_sha256"]["baseline"] == baseline["checks"]["binaries_sha256"]["vela-cli"],
+    baseline = json.loads((previous / CLI).read_bytes())
+    require(sample(CLI)["checks"]["binaries_sha256"]["baseline"] == baseline["checks"]["binaries_sha256"]["vela-cli"],
             "previous CLI")
-    groups = [*commands(changes), streams(), *media(changes), sizes()]
+    groups = [*commands(changes, sample), streams(sample), *media(changes, sample), sizes(sample)]
     require([len(g["rows"]) for g in groups] == [3, 4, 3, 4, 2, 2, 3], "category coverage")
     return json.dumps(groups, indent=2, allow_nan=False, ensure_ascii=False) + "\n"
 
@@ -616,7 +632,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     output = render()
     page = SITE.with_name("index.html")
-    html = with_builds(page.read_text(), json.loads(output))
+    # The repeat and process charts refer to the original matched runs.
+    html = with_builds(page.read_text(), json.loads(render(REPORTS, PRIOR)))
     if args.check:
         if SITE.read_text() != output or page.read_text() != html:
             raise SystemExit("Stale comparison board, run tools/home_comparisons.py")

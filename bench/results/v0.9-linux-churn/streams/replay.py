@@ -16,8 +16,8 @@ def require(test, label):
         raise ValueError(f"{label} mismatch")
 
 
-def read(name, drivers, data):
-    raw = (HERE / name).read_bytes()
+def read(name, drivers, data, directory=HERE):
+    raw = (directory / name).read_bytes()
     doc = json.loads(raw)
     require(doc["benchmark"] == BENCH and doc["simdjson_data"] == DATA and doc["simdjson"] == SIMD, "pins")
     require(doc["inputs_sha256"] == {k: v[1] for k, v in PINS.items()}, "input hashes")
@@ -46,11 +46,12 @@ def read(name, drivers, data):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, help="also check original inputs, binaries and oracle")
+    parser.add_argument("--reports", type=Path, default=HERE, help="directory with wall.json and paired.json")
     args = parser.parse_args()
     if args.data:
         dependencies(args.data)
-    wall = read("wall.json", DRIVERS, args.data)
-    paired = read("paired.json", {"before": ["baseline"], "after": ["vela-json"]}, args.data)
+    wall = read("wall.json", DRIVERS, args.data, args.reports)
+    paired = read("paired.json", {"before": ["baseline"], "after": ["vela-json"]}, args.data, args.reports)
     require(wall["binaries_sha256"]["vela"] == paired["binaries_sha256"]["after"], "final build")
     require(wall["source_sha256"] == paired["source_sha256"], "comparison sources")
     require(wall["tools"] == paired["tools"], "toolchain versions")

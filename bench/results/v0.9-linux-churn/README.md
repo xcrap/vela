@@ -31,6 +31,8 @@ The [longer arena comparison](runtime/README.md#arena-allocation-over-96-pairs) 
 
 The [load folding follow-up](fold/README.md) reruns all nine native suites and compares three Vela revisions on N-body.
 
+The [tree walk and register update](speed/README.md) compares the next two Vela builds and reruns the native and public benchmarks.
+
 ## What changed
 
 - [Arena tracing and sweeping](https://github.com/xcrap/vela/commit/b5f2f67f46164363ff1a87cb59af3df1f5a8ff59) check pointer bounds and process adjacent marked blocks on x86-64. The normal collector still handles gaps, mappings and unmatched code.
