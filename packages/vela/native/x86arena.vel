@@ -159,6 +159,19 @@ fn markBody(src: u8[], i: u64) -> bool {
            x86row.word(src, i+35) == 0xb82879fa && x86row.word(src, i+36) == 0x17ffffdc
 }
 
+// A grouped store can temporarily fill entries for later blocks.
+// Only the private scratch index and terminating error path permit it.
+fn privateIndex(src: u8[], i: u64, symbols: dict, scans: u64[]) -> bool {
+    trap = symbols["vc_trap"] / 4
+    if trap < 80 || trap+2 >= scans.len || symbols[".Aindex"] != symbols[".Abins"] + 2320 ||
+       symbols[".Afirst"] != symbols[".Aindex"] + 7340032 { return false }
+    exit = x86row.word(src, trap+1)
+    return i+5+x86control.signedBits(x86row.word(src, i+5) >> 5, 19) == trap &&
+           i+8+x86control.signedBits(x86row.word(src, i+8) >> 5, 19) == trap &&
+           x86row.word(src, trap) == 0xd28008c0 && (exit >> 26) == 5 &&
+           4*(trap+1+x86control.signedBits(exit, 26)) == symbols[".Kexit"]
+}
+
 // These prefixes return to the original compare, which supplies the
 // guest flags and handles empty ranges and every exceptional case.
 fn collector(src: u8[], symbols: dict, mut scans: u64[]) {
@@ -172,7 +185,8 @@ fn collector(src: u8[], symbols: dict, mut scans: u64[]) {
        x86row.word(src, i+9) == 0xeb0a00df && x86row.word(src, i+10) == 0x540000a2 &&
        x86row.word(src, i+11) == 0xd347fccb && x86row.word(src, i+12) == 0xb82b7b25 &&
        x86row.word(src, i+13) == 0x910200c6 && x86row.word(src, i+14) == 0x17fffffb &&
-       x86row.word(src, i+15) == 0xaa0a03e5 && x86row.word(src, i+16) == 0x17fffff0 {
+       x86row.word(src, i+15) == 0xaa0a03e5 && x86row.word(src, i+16) == 0x17fffff0 &&
+       privateIndex(src, i, symbols, scans) {
         scans[i] = (11 << 32) | 7
     }
     i = symbols[".Ascan"] / 4
@@ -221,16 +235,25 @@ fn indexWord(mut out: u8[], at: u64) -> u64 {
 // Build the 128-byte lookup table in a single pass. Validate every
 // physical extent before indexing it, using a wide sum to catch a
 // corrupt size. On failure replay the original checks from offset 0.
-fn blockIndex(mut out: u8[], at: u64) -> u64 {
+fn blockIndex(symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
     p = x86.load(mut out, at, 2, 5)
     p = x86.load(mut out, p, 10, 6)
     p = x86.load(mut out, p, 1, 4)
     partial = x86.op(mut out, p, 0x4c09d20f85)         // start only at x5 = x6 = 0
     empty = x86.op(mut out, partial+4, 0x4885c90f84)
-    p = x86.op(mut out, empty+4, 0x4881f90000000e)
+    p = x86.op(mut out, empty+4, 0x4881f9)
+    p = x86.put(mut out, p, 4, symbols[".Karena_end"]-symbols[".Karena"])
     large = x86.op(mut out, p, 0x0f87)
     p = x86.load(mut out, large+4, 0, 23)
     p = x86.load(mut out, p, 11, 25)
+    // Alternate callers might supply an index aliasing the headers.
+    p = x86.op(mut out, p, 0x488d15)
+    p = x86control.rel(mut out, p, bss+(symbols[".Karena"] & 0xffffffff))
+    arena = x86.op(mut out, p, 0x4839d00f85)
+    p = x86.op(mut out, arena+4, 0x488d15)
+    p = x86control.rel(mut out, p, bss+(symbols[".Aindex"] & 0xffffffff))
+    table = x86.op(mut out, p, 0x4939d30f85)
+    p = x86.op(mut out, table+4, 0x31d2)             // start = 0
     top = x86.op(mut out, p, 0x66480f6ec7)            // save x2
     // Each header gives the next block's address. Request lines at
     // doubling distances to cover both small objects and longer gaps
@@ -246,9 +269,29 @@ fn blockIndex(mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0x8b3c1083e7f0)          // extent = header & -16
     small = x86.op(mut out, p, 0x83ff200f82)
     over = x86.op(mut out, small+4, 0x4801d74839cf0f87) // end > used
-    next = x86.op(mut out, over+4, 0x4139fa0f83)
-    // Most small objects that cross a chunk boundary cross only one.
-    // Write its entry before preparing the four-entry loop.
+    // Process up to four entries in one store. Any words beyond the
+    // current block are provisional. Later blocks overwrite them.
+    // Keep the entire store inside the checked index, including when
+    // the final partial chunk is the last entry in its backing array.
+    p = x86.op(mut out, over+4, 0x660f6eca)             // movd xmm1,edx
+    p = x86.op(mut out, p, 0x418d9280010000)            // fourth chunk offset
+    edge = x86.op(mut out, p, 0x39ca73)
+    p = x86.op(mut out, edge+1, 0x660f70c900)
+    p = x86.op(mut out, p, 0xf3410f7f0b)                // fill four offsets
+    p = x86.op(mut out, p, 0x8d577f83e280)              // first chunk >= end
+    p = x86.op(mut out, p, 0x4429d2)
+    more = x86.op(mut out, p, 0x81fa0002000077)
+    p = x86.op(mut out, more+1, 0x4101d2c1ea05)         // committed bytes / 32
+    p = x86.op(mut out, p, 0x4901d3660f7eca)
+    group = x86.op(mut out, p, 0xe9)
+    out[more] = group+4-more-1
+    p = x86.op(mut out, group+4, 0x4983c310)
+    p = x86.op(mut out, p, 0x4181c200020000)
+    out[edge] = p-edge-1
+    p = x86.op(mut out, p, 0x660f7eca)
+    next = x86.op(mut out, p, 0x4139fa0f83)
+    // Use the exact scalar tail near the end of the index and the
+    // wider loop for any block covering more than four chunks.
     p = indexWord(mut out, next+4)
     single = x86.op(mut out, p, 0x4139fa0f83)         // chunk >= end
     // Only store four entries if the fourth chunk begins strictly
@@ -290,6 +333,7 @@ fn blockIndex(mut out: u8[], at: u64) -> u64 {
     p = x86.put(mut out, p, 1, chunk-p-1)
     x86control.rel(mut out, next, p)
     x86control.rel(mut out, single, p)
+    x86control.rel(mut out, group, p)
     out[tail] = p-tail-1
     finish = x86.op(mut out, p, 0x39cf74)             // end == used
     p = x86.op(mut out, finish+1, 0x89fae9)           // start = end
@@ -305,6 +349,8 @@ fn blockIndex(mut out: u8[], at: u64) -> u64 {
     x86control.rel(mut out, small, p)
     x86control.rel(mut out, over, p)
     p = x86.op(mut out, p, 0x66480f7ec7)
+    x86control.rel(mut out, arena, p)
+    x86control.rel(mut out, table, p)
     x86control.rel(mut out, partial, p)
     x86control.rel(mut out, empty, p)
     x86control.rel(mut out, large, p)
@@ -805,7 +851,7 @@ fn recycle(symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
 // A miss falls through to the original word array (0), pair probe (2),
 // word vector (3), byte vector (4), bytes (5) or packed array (6).
 fn emit(symbols: dict, bss: u64, kind: u64, mut out: u8[], at: u64) -> u64 {
-    if kind == 7 { return blockIndex(mut out, at) }
+    if kind == 7 { return blockIndex(symbols, bss, mut out, at) }
     if kind == 8 || kind == 12 { return skipWords(mut out, at, kind == 12) }
     if kind == 13 { return markWords(mut out, at) }
     if kind == 9 { return insertFree(mut out, at) }

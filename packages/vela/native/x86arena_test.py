@@ -16,7 +16,8 @@ FAST = bytes.fromhex("48 81 fb fc 01 00 00 0f 83")
 class SmallArrays(unittest.TestCase):
     def execute(self, body, *, marker=True, capacity=4096, status=0, changed=False,
                 pair=True, exact=True, carve=True, wrappers=True, bound=True, collector=True,
-                sweep_probe=False, split=True, mapped_bounds=True, mark=True, live=True):
+                sweep_probe=False, split=True, mapped_bounds=True, mark=True, live=True,
+                trap=True):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
             kernel = folder / "kernel.s"
@@ -45,6 +46,10 @@ class SmallArrays(unittest.TestCase):
                 runtime = runtime.replace("and x2, x2, #0x7fffffffffffffff", "mov x2, x2")
                 runtime = runtime.replace("mov x14, #276", "mov x14, #275")
                 runtime = runtime.replace("tbz x6, #1, .Asweep_next", "tbz x6, #0, .Asweep_next")
+            if not trap:
+                runtime = runtime.replace("cmp x9, #32\n    b.lo vc_trap",
+                                          "cmp x9, #32\n    b.lo .other_trap")
+                runtime += "\n.text\n.other_trap:\n    b vc_trap\n"
             if not mapped_bounds:
                 runtime = runtime.replace("cmp x2, x13\n    b.hs .Ascan", "cmp x2, x13\n    b.hi .Ascan")
             if not mark:
@@ -72,17 +77,20 @@ class SmallArrays(unittest.TestCase):
             self.assertEqual(result.returncode, status, result.stderr)
             image = exe.read_bytes()
             arena = marker and exact and carve and not changed
+            indexed = arena and collector and trap
+            self.assertEqual(bytes.fromhex("8d 57 7f 83 e2 80 44 29 d2 81 fa 00 02 00 00 77") in image,
+                             indexed)
             self.assertEqual(bytes.fromhex("66 0f 6e ca 66 0f 70 c9 00 41 81 c2 00 06 00 00") in image,
-                             arena and collector)
+                             indexed)
             self.assertEqual(bytes.fromhex("f3 41 0f 7f 4b 30 49 83 c3 40 41 81 c2 00 08 00 00") in image,
-                             arena and collector)
+                             indexed)
             self.assertEqual(bytes.fromhex("41 89 13 49 83 c3 04 41 81 c2 80 00 00 00 41 39 fa 0f 83") in image,
-                             arena and collector)
+                             indexed)
             lookahead = bytes.fromhex(
                 "8d ba 00 10 00 00 39 cf 73 1c "
                 "0f 18 8c 10 00 02 00 00 0f 18 8c 10 00 04 00 00 "
                 "0f 18 8c 10 00 08 00 00 0f 18 0c 38")
-            self.assertEqual(lookahead in image, arena and collector)
+            self.assertEqual(lookahead in image, indexed)
             self.assertEqual(bytes.fromhex("48 8b 3b 48 0f ba f7 3f 48 89 fa 48 29 c2 48 39 ca 72") in image, arena and collector)
             self.assertEqual(bytes.fromhex("4c 39 c7 72 05 4c 39 df 72") in image,
                              arena and collector and mapped_bounds)
@@ -1008,6 +1016,28 @@ class SmallArrays(unittest.TestCase):
     cmp x7, #987
     b.ne vc_trap
 """, capacity=65536)
+
+    def test_dense_chunk_index(self):
+        # The first four blocks share a chunk. Several later headers
+        # straddle boundaries and the last chunk is only partly occupied.
+        # Each entry must name the block containing its first byte.
+        sizes = (32, 32, 32, 32, 48, 32, 32, 32, 272, 48, 512, 32, 288, 32, 32, 32)
+        starts = [sum(sizes[:i]) for i in range(len(sizes))]
+        headers = [f"mov x0, #{size | 1}\nstr x0, [x19, #{start}]"
+                   for start, size in zip(starts, sizes)]
+        chunks = range(0, sum(sizes), 128)
+        checks = [f"ldr w0, [x22, #{4*i}]\ncmp x0, #{max(s for s in starts if s <= chunk)}\nb.ne vc_trap"
+                  for i, chunk in enumerate(chunks)]
+        body = "\n".join([
+            "adrp x19, .Karena", "add x19, x19, :lo12:.Karena", *headers,
+            "adrp x22, .Aindex", "add x22, x22, :lo12:.Aindex", "mov x0, #987",
+            f"str w0, [x22, #{4*len(chunks)}]", "adrp x5, .Kused", f"mov x0, #{sum(sizes)}",
+            "str x0, [x5, :lo12:.Kused]", "adrp x5, .Alimit", "mov x0, #1",
+            "str x0, [x5, :lo12:.Alimit]", "mov x0, #8", "bl vc_array", *checks,
+            f"ldr w0, [x22, #{4*len(chunks)}]", "cmp x0, #987", "b.ne vc_trap"])
+        for trap in (True, False):
+            with self.subTest(trap=trap):
+                self.execute(body, trap=trap)
 
     def test_mark_chain_and_interior_addresses(self):
         self.execute("    mov x0, #0", mark=False)
