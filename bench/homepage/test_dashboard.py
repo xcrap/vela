@@ -36,13 +36,49 @@ class Dashboard(unittest.TestCase):
             for i, lang in enumerate(("vela", "blood", "rust")):
                 self.assertAlmostEqual(row["rivals"][i], median(p["wall_ns"][lang] for p in rivals) / 1e6)
 
+    def test_array_comparison(self):
+        path = "runtime/arena.json"
+        trial = charts.read(path)
+        case = trial["cases"]["arena_alloc_20k"]
+        times = [r["after"] for r in case["samples"]]
+        html = charts.arena_table("/")
+        self.assertIn(f">{median(times) / 1e6:.4f}<", html)
+        self.assertIn('id="array-reuse"', html)
+        original = charts.read
+        with patch.object(charts, "read", lambda key: trial if key == path else original(key)):
+            for samples, bad in ((trial["process_us"], 0), (case["minor_faults"], -1),
+                                 (case["samples"], True)):
+                value = samples[0]["after"]
+                samples[0]["after"] = bad
+                with self.assertRaises(ValueError):
+                    charts.arena_table("/")
+                samples[0]["after"] = value
+            trial["order"].reverse()
+            with self.assertRaises(ValueError):
+                charts.arena_table("/")
+
+
+    def test_isolated_packet_checks(self):
+        path = "counter/packets.json"
+        doc = charts.read(path)
+        original = charts.read
+        with patch.object(charts, "read", lambda key: doc if key == path else original(key)):
+            sample = doc["samples"][1]
+            for key, invalid in (("cpu_ns", [1, -1]), ("result_u64", "bad"), ("first", 1)):
+                value = sample[key]
+                sample[key] = invalid
+                with self.assertRaises(ValueError):
+                    charts.packet_table("/")
+                sample[key] = value
+
+
     def test_packet_batches(self):
-        path = "runtime/interleaved.json"
+        path = "counter/interleaved.json"
         doc = charts.read(path)
         case = doc["cases"][-1]
         html = charts.packet_table("/")
-        self.assertEqual(html.count('<th scope="row">'), 6)
-        self.assertIn("7 · Mixed", html)
+        self.assertEqual(html.count('<th scope="row">'), 9)
+        self.assertIn("7 · Heavy mix", html)
         calls = case["batch"]
         times = [s["after"]["packet_ns"] for s in case["samples"][1:]]
         self.assertIn(f">{median(times) / (calls * 1e6):.3f}<", html)

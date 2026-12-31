@@ -15,8 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from bench.homepage import paired as trials
 
-REPORTS = ROOT / "bench/results/v0.9-linux-locality"
-PRIOR = ROOT / "bench/results/v0.9-linux-reuse"
+REPORTS = ROOT / "bench/results/v0.9-linux-lifetimes"
+PRIOR = ROOT / "bench/results/v0.9-linux-locality"
 PAIRS = "paired.json"
 SITE = ROOT / "site/benchmarks/lab.json"
 CLI = "search/wall.json"
@@ -241,20 +241,87 @@ def native_changes():
     return rows
 
 
+def median_bars(values, digits):
+    maximum = max(values) or 1
+    return ''.join(f'<td><{tag} style="--extent:{100 * value / maximum:.2f}%">'
+                   f'{value:,.{digits}f}</{tag}></td>'
+                   for tag, value in zip(("span", "strong"), values, strict=True))
+
+
+def arena_table(base):
+    trial = read("runtime/arena.json")
+    earlier = read("runtime/pinned.json")
+    name = "arena_alloc_20k"
+    require(trial["builds"] == earlier["builds"], "arena builds")
+    case = trial["cases"][name]
+    require(case["checksum"] == earlier["cases"][name]["checksum"], "arena checksum")
+    order = ("before", "after")
+    schedule = [list(order), list(reversed(order))] * 48
+    require(trial["order"] == schedule and type(trial["cpu"]) is int and trial["cpu"] >= 0,
+            "arena schedule")
+    out = ['<details class="rivals" id="array-reuse"><summary>Explore array reuse over 96 pairs</summary>',
+           '<p>Each pass fills 20,000 records in one array and reads back all 80,000 words. '
+           'We alternated the two Vela versions on one logical CPU. Each process reports '
+           'the median elapsed time of five passes. CPU and minor fault counts include all '
+           'five passes and process startup. Yellow marks the newer build. Compare bars within a row.</p>',
+           '<div class="rival-scroll" tabindex="0" role="region" aria-label="Array reuse on one CPU">'
+           '<table><thead><tr><th scope="col">Metric</th><th scope="col">Before</th>'
+           '<th scope="col">After</th><th scope="col">Lower after</th></tr></thead><tbody>']
+    for label, rows, unit in (("Elapsed ms / pass", case["samples"], 1e6),
+                              ("CPU ms / process", trial["process_us"], 1e3),
+                              ("Faults / process", case["minor_faults"], 1)):
+        require(len(rows) == len(schedule), "arena pairs")
+        for row, keys in zip(rows, schedule):
+            require(list(row) == keys and all(type(t) is int and t >= (0 if unit == 1 else 1)
+                                              for t in row.values()), "arena sample")
+        data = [median(row[key] for row in rows) / unit for key in order]
+        lower = sum(row["after"] < row["before"] for row in rows)
+        out.append(f'<tr><th scope="row">{label}</th>{median_bars(data, 1 if unit == 1 else 4)}'
+                   f'<td>{lower} / {len(rows)}</td></tr>')
+    out.append('</tbody></table></div>')
+    out.append(f'<a href="{base}runtime/arena.json" class="label">Array samples ↗</a></details>')
+    return "\n".join(out)
+
+
+
+def isolated_packets(builds, answers):
+    trial = read("counter/packets.json")
+    for worker, expected in zip(trial["builds"], builds, strict=True):
+        require(worker["obj"] == expected["obj"], "isolated kernel object")
+    require(len(trial["samples"]) == 100, "isolated sample count")
+    pairs = []
+    for i, sample in enumerate(trial["samples"]):
+        session, offset = divmod(i, 25)
+        require(sample["session"] == session and sample["round"] == offset - 1 and
+                sample["first"] == (session + offset - 1) % 2, "isolated order")
+        if offset == 0:
+            require(sample["calls"] == 1, "isolated warm-up")
+            continue
+        require(sample["calls"] == 3 and sample["result_u64"] == answers[offset - 1], "isolated answer")
+        pair = sample["cpu_ns"]
+        require(len(pair) == 2 and all(type(t) in (float, int) and isfinite(t) and t > 0 for t in pair),
+                "isolated CPU time")
+        pairs.append(pair)
+    return [median(column) / 1e6 for column in zip(*pairs)]
+
+
 def packet_table(base):
-    data = read("runtime/interleaved.json")
-    reports = [json.loads((folder / "kernels.json").read_bytes()) for folder in (PRIOR, REPORTS)]
+    data = read("counter/interleaved.json")
+    reports = [json.loads((folder / "kernels.json").read_bytes()) for folder in (PRIOR, REPORTS / "counter")]
     for build, report in zip(data["builds"], reports, strict=True):
         env = report["environment"]
         require(build["compiler"]["vela_tools_sha256"] == env["vela_tools_sha256"] and
                 build["assembly"] == env["vela_assembly_sha256"], "packet build")
     results = [s["result_u64"] for s in reports[1]["cases"]["packets"]["samples"]]
     require(len(results) == 24, "packet answers")
+    old, new = isolated_packets(data["builds"], results)
     out = ['<details class="rivals faults" id="packet-reuse"><summary>Explore packet buffer reuse</summary>',
-           '<p>Both Vela builds processed the same packets in batches of one, two or seven calls. '
-           'In the mixed runs, we also built strings and counted keys before each batch. '
+           '<p>The packet tests compare 1d1dc25 with 3d3ed28 after the histogram fix. Both builds processed the same packets in batches of one, two or seven calls. '
+           'The light mix builds strings and counts keys. The heavy mix repeats both and adds byte histograms and rolling windows. '
            'Each cell shows a median across 24 pairs after warm-up. The timer and minor fault counter '
            'cover only the packet calls. Yellow marks the newer build. Compare bars within each pair of columns.</p>',
+           f'<p>In a <a href="{base}counter/README.md#mixed-packets">separate test of 96 pairs</a> without other work, '
+           f'the median changed from {old:.3f} to {new:.3f} ms per call.</p>',
            '<div class="rival-scroll" tabindex="0" role="region" aria-label="Packet batch comparison">'
            '<table><thead><tr><th scope="col">Batch</th>'
            '<th scope="colgroup" colspan="2">CPU ms / call</th>'
@@ -262,8 +329,9 @@ def packet_table(base):
            '<tr><th scope="col">Calls</th>' + '<th scope="col">Before</th><th scope="col">After</th>' * 2 +
            '</tr></thead><tbody>']
     order = ("before", "after")
-    for case, (batch, mixed) in zip(data["cases"], ((1, False), (1, True), (2, False), (2, True), (7, False), (7, True)), strict=True):
-        require(case["batch"] == batch and case["mixed"] is mixed, "packet scenario")
+    conditions = ((batch, level) for batch in (1, 2, 7) for level in range(3))
+    for case, (batch, mixed) in zip(data["cases"], conditions, strict=True):
+        require(case["batch"] == batch and type(case["mixed"]) is int and case["mixed"] == mixed, "packet scenario")
         rows = case["samples"][1:]
         require(len(rows) == 24, "packet pairs")
         for i, row in enumerate(rows):
@@ -272,16 +340,14 @@ def packet_table(base):
                 require(sample["result"] == results[i] and type(sample["packet_ns"]) is int and
                         0 < sample["packet_ns"] <= sample["total_ns"] and
                         type(sample["faults"]) is int and sample["faults"] >= 0, "packet sample")
-        label = "Mixed" if mixed else "Packets only"
+        label = ("Packets only", "Light mix", "Heavy mix")[mixed]
         out.append(f'<tr><th scope="row">{batch} · {label}</th>')
         for metric, scale, digits in (("packet_ns", batch * 1e6, 3), ("faults", 1, 1)):
             values = [median(r[arm][metric] for r in rows) / scale for arm in order]
-            for tag, value in zip(("span", "strong"), values):
-                extent = 100 * value / (max(values) or 1)
-                out.append(f'<td><{tag} style="--extent:{extent:.2f}%">{value:,.{digits}f}</{tag}></td>')
+            out.append(median_bars(values, digits))
         out.append('</tr>')
     out.append('</tbody></table></div>')
-    out.append(f'<a href="{base}runtime/interleaved.json" class="label">Packet samples ↗</a></details>')
+    out.append(f'<a href="{base}counter/interleaved.json" class="label">Packet samples ↗</a></details>')
     return "\n".join(out)
 
 
@@ -438,7 +504,7 @@ def build_table(groups):
          "Elapsed time per file, or per complete traversal for the three JSON streams. Includes file loading and startup."),
         ("memory", "Runtime", native_changes(),
          "Each process reports the median of five passes. The clock excludes startup and fixture setup. "
-         "Both builds count matching bits directly when the input checks pass. The new build can update adjacent independent floating-point fields together. Mixed allocation repeatedly replaces vectors. The arena workload fills and reads records in one array."),
+         "A row loop can now release temporary pointers to an array after its final iteration. On x86-64, the compiler skips redundant register writes during checked division. Expand the packet and array comparisons below to see how memory reuse affects these workloads."),
         ("search", "Search", pairs("grep"),
          "The search algorithms are unchanged. Both builds ran in the same rotation as Rust, Blood and ripgrep."),
     ]
@@ -468,6 +534,7 @@ def build_table(groups):
         if key == "memory":
             out.append(fault_table())
             out.append(packet_table(base))
+            out.append(arena_table(base))
         out.append('</section>')
     return "\n".join(out)
 

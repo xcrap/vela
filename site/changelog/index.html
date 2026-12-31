@@ -155,6 +155,26 @@
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
         <time datetime="2026-12-31" class="mono">31 Dec 2026</time>
        </div>
+    <article id="change-3d3ed28" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/3d3ed28c9529d68be3681def5d47731d2802c5c6">3d3ed28 ↗</a></div>
+     <h4><a href="#change-3d3ed28">Keep histogram updates in batches</a></h4>
+     <p>The x86-64 linker now recognizes loops that copy an updated counter. It can group four byte updates while keeping bounds checks and preserving their order.</p><a href="../docs/measurements.html#client-cpu" class="under">Compare heap and packets <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-dadc86d" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/dadc86d2896a9be53ceafa82b24f49b98641b936">dadc86d ↗</a></div>
+     <h4><a href="#change-dadc86d">Keep floating-point intermediates in registers</a></h4>
+     <p>Checked division on x86-64 can skip writes that later instructions replace before use. Both signs of zero still reach the original error path.</p><a href="../benchmarks/#memory" class="under">Compare n-body <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-32cb217" data-area="language">
+     <div class="sub mono"><span>Runtime</span><a class="hash" href="https://github.com/xcrap/vela/commit/32cb2174bceb136305a06a6d5347dab1147e9920">32cb217 ↗</a></div>
+     <h4><a href="#change-32cb217">Reuse local byte buffers at scope exit</a></h4>
+     <p>When a local owner leaves scope, hosted Linux programs can keep a single mapping for a matching request. The runtime clears the entire payload before reuse.</p><a href="../benchmarks/#packet-reuse" class="under">Compare packet batches <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-6660cb9" data-area="language">
+     <div class="sub mono"><span>Runtime</span><a class="hash" href="https://github.com/xcrap/vela/commit/6660cb9bf880ae73fe0f666d18471f00412aaf53">6660cb9 ↗</a></div>
+     <h4><a href="#change-6660cb9">Release array storage after row loops</a></h4>
+     <p>A temporary cursor could keep a finished array alive. Compiled loops now clear that cursor so the allocator can reuse the storage after the last owner is gone.</p><a href="../benchmarks/#array-reuse" class="under">Explore array reuse <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
     <article id="change-1d1dc25" data-area="language">
      <div class="sub mono"><span>Runtime</span><a class="hash" href="https://github.com/xcrap/vela/commit/1d1dc25063f1105b85c48547ee368b071791bd97">1d1dc25 ↗</a></div>
      <h4><a href="#change-1d1dc25">Scan long text and repeated JSON records</a></h4>
