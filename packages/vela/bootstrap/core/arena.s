@@ -282,8 +282,13 @@ vc_bytes:
     cbz x9, .Aextend
     ldr x11, [x27, #2304]
     cbnz x11, .Acheck
-    // Use one eighth of the arena before the first collection.
+    // Start with a short allocation window on large arenas. Keep the
+    // old fraction on small ones where 1/128 would be under 1 MiB.
+    lsr x11, x22, #7
+    cmp x11, #256, lsl #12
+    b.hs .Afirst_limit
     lsr x11, x22, #3
+.Afirst_limit:
     str x11, [x27, #2304]
 .Acheck:
     cmp x10, x11
@@ -594,6 +599,8 @@ vc_bytes:
 // candidate pointer. A pointer may refer to a field or even to an
 // unaligned byte within an allocation. View descriptors carry bit 63.
 .Acollect:
+    // The nonzero retry flag also counts one plus the live arena
+    // bytes. Marking enqueues each survivor once, including cycles.
     mov x28, #1
     adrp x25, .Aindex
     add x25, x25, :lo12:.Aindex
@@ -661,6 +668,7 @@ vc_bytes:
     ldur w26, [x0, #-12]
     ldur w9, [x0, #-16]
     and x9, x9, #-16
+    add x28, x28, x9
     sub x9, x9, #16
     add x1, x0, x9
     bl .Ascan
@@ -842,9 +850,34 @@ vc_bytes:
     str x9, [x27, #2312]
     sub x4, x4, x23
     str x4, [x21]
-    // Allow another 1/32 of the arena at the tail before trying all
-    // bins again. Clamp the cached limit for the small bump path.
+    // A surviving object near the end can hide large free gaps.
+    // Budget one more live set at the tail, counting physical bytes
+    // and excluding gaps and separate mappings. The 1/128 floor
+    // bounds collection frequency for short-lived allocations. The
+    // 1/8 ceiling leaves pressure to reuse holes as live data grows.
+    lsr x9, x22, #7
+    cmp x9, #256, lsl #12
+    b.lo .Asmall_limit
+    sub x10, x28, #1
+    cmp x10, x9
+    csel x9, x9, x10, lo
+    lsr x10, x22, #3
+    cmp x9, x10
+    csel x9, x9, x10, lo
+    // When the pending allocation consumes the window, leave room for
+    // one 64 KiB region beside it. Otherwise a single small request
+    // can immediately rescan the entire new object. A separate mapping
+    // (x19 == 0) consumes no arena bytes.
+    cbz x19, .Abudget_ready
+    add x10, x20, #16, lsl #12
+    cmp x9, x10
+    csel x9, x9, x10, hs
+.Abudget_ready:
+    add x9, x4, x9
+    b .Aclamp_limit
+.Asmall_limit:
     add x9, x4, x22, lsr #5
+.Aclamp_limit:
     cmp x9, x22
     b.ls .Alimit_ready
     mov x9, x22

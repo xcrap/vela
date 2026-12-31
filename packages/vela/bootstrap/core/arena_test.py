@@ -461,6 +461,72 @@ vc_main:
     cbnz x2, vc_trap
 """)
 
+    def test_collection_budget_follows_live_bytes(self):
+        # Force one sweep. The first direct allocation bypasses the soft
+        # limit, then a second request sets it and starts the collector.
+        # A self-reference and two roots must still count only once.
+        capacity = 128 << 20
+        for live in (1 << 20, 3 << 20, 18 << 20, 112 << 20):
+            with self.subTest(live=live):
+                expected = min(capacity, live + min(live, capacity // 8))
+                self.probe(f"""
+    mov x0, #{live}
+    sub x0, x0, #32
+    bl .Kwords_allocate
+    mov x19, x0
+    mov x20, x0
+    str x0, [x0]
+    mov x0, #16
+    bl vc_bytes
+    adrp x9, .Alimit
+    ldr x9, [x9, :lo12:.Alimit]
+    mov x10, #{expected}
+    cmp x9, x10
+    b.ne vc_trap
+    ldr x1, [x20]
+    cmp x1, x19
+    b.ne vc_trap
+""", capacity=capacity)
+
+    def test_small_live_set_reuses_dirty_tail(self):
+        # A large dead temporary should recycle even when there is plenty
+        # of address space. The survivor is separated from its old tail
+        # by a real block boundary. Check the first and last dirty words.
+        self.probe(f"""
+    mov x0, #32
+    bl vc_bytes
+    mov x19, x0
+    mov x0, #1048576
+    sub x0, x0, #96
+    bl .Kwords_allocate
+    mov x1, #123
+    str x1, [x0]
+    mov x2, #1048576
+    sub x2, x2, #104
+    str x1, [x0, x2]
+    {clear(19)}
+    mov x0, #1048576
+    sub x0, x0, #96
+    bl .Kwords_allocate
+    add x9, x19, #64
+    cmp x0, x9
+    b.ne vc_trap
+    ldr x9, [x0]
+    cbnz x9, vc_trap
+    mov x2, #1048576
+    sub x2, x2, #104
+    ldr x9, [x0, x2]
+    cbnz x9, vc_trap
+    adrp x9, .Alimit
+    ldr x9, [x9, :lo12:.Alimit]
+    // A full first window must still allow one 64 KiB region of
+    // small allocations without immediately scanning the new block.
+    mov x10, #1048576
+    add x10, x10, #16, lsl #12
+    cmp x9, x10
+    b.ne vc_trap
+""", capacity=128 << 20)
+
     def test_deep_rewind_after_shallow_collection(self):
         # Fill the arena, collect it, then collect a much shorter prefix.
         # The *first* collection still determines how far the dirty tail
