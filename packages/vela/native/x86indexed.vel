@@ -3,9 +3,15 @@
 // x1 and x2 (RBX, RSI and RDI). The guest stack pointer stays in R14.
 import x86
 import x86row
+import x86memory
 import x86control
 
+// Only immediate, unsigned-offset 64-bit LDR/STR through X29 into
+// X0 or X1. These transfers never change the address register.
+fn frame(w: u64) -> bool { return (w & 0xff8003fe) == 0xf90003a0 }
+
 fn operands(w: u64) -> u64 {
+    if frame(w) { return 1 << (w & 1) }
     if w == 0xf85f8002 { return 5 } // ldur x2, [x0, #-8]
     if w == 0xf9400000 || w == 0x39400000 { return 1 } // load [x0]
     if w == 0xf9000020 || w == 0x39000020 { return 3 } // store [x1]
@@ -14,7 +20,21 @@ fn operands(w: u64) -> u64 {
     return 0
 }
 
-fn memory(w: u64, mut out: u8[], at: u64) -> u64 {
+fn memory(w: u64, savedFrame: bool, mut out: u8[], at: u64) -> u64 {
+    if frame(w) {
+        // A fourth temporary borrows RBP. The register loop saves the
+        // original pointer at native [RSP] and keeps guest SP in R14.
+        // Leave the actual frame access in order, even for adjacent
+        // spills, since an indexed address can alias a frame slot.
+        base = 5
+        p = at
+        if savedFrame {
+            p = x86.op(mut out, p, 0x488b0424)
+            base = 0
+        }
+        offset = ((w >> 10) & 4095) * 8
+        return x86memory.directTransfer(mut out, p, base, w & 1, offset, (w & 0x400000) != 0)
+    }
     if w == 0xf85f8002 { return x86.op(mut out, at, 0x488b7bf8) }
     if w == 0xf9400000 { return x86.op(mut out, at, 0x488b1b) }
     if w == 0x39400000 { return x86.op(mut out, at, 0x0fb61b) }

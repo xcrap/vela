@@ -1,5 +1,8 @@
 """Check the register loop and ordinary entry points in the same native binary."""
 import platform
+import subprocess
+import tempfile
+from pathlib import Path
 import unittest
 
 import x86comparison_test
@@ -10,6 +13,7 @@ EXIT = bytes.fromhex("f5 9c 41 8f 87 00 02 00 00")
 # CMC and PUSHF alone can appear in the ordinary CMP translation.
 # Also require the writeback of guest x11 from RDX and the RBP pop.
 FIFTH = bytes.fromhex("66 4c 0f 6e d2 5d e9")
+WIDE_POP = bytes.fromhex("62 92 fd 48 55 0c d3")
 COUNT = bytes.fromhex("66 0f 74 c8 66 0f f8 d1")
 DIV = bytes.fromhex("31 d2 48 f7 f6 48 89 c7 48 89 d3")
 
@@ -17,6 +21,116 @@ DIV = bytes.fromhex("31 d2 48 f7 f6 48 89 c7 48 89 d3")
 @unittest.skipUnless(platform.machine() == "x86_64", "requires the x86-64 linker")
 class ScalarLoops(unittest.TestCase):
     execute = x86comparison_test.Comparisons.execute
+
+    def test_population_group_preserves_entries_result_and_flags(self):
+        for entry in ("", "b .count", "b .reduce", "b .low"):
+            word = 0xffc7a1517abc0101
+            prev = 0xfefe010202010101
+            expected = {"": word.bit_count(), "b .count": prev.bit_count(),
+                        "b .reduce": sum(prev.to_bytes(8, "little")) & 255,
+                        "b .low": prev & 255}[entry]
+            final = prev if entry == "b .low" else expected
+            code = load(0, word) + load(7, prev) + load(8, final)
+            image = self.execute("\n".join(code) + f"""
+    fmov d0, x7
+    cmp x0, x7
+    {entry}
+    fmov d0, x0
+.count:
+    cnt v0.8b, v0.8b
+.reduce:
+    addv b0, v0.8b
+.low:
+    umov w0, v0.b[0]
+    b.ls vc_trap
+    cmp x0, #{expected}
+    b.ne vc_trap
+    fmov x2, d0
+    cmp x2, x8
+    b.ne vc_trap
+""")
+            self.assertIn(bytes.fromhex("48 0f af c2 48 c1 e8 38"), image)
+
+    def word_loop(self, n, *, first=None, mid=False, alias=False):
+        start = 3
+        stop = start + n
+        first = start if first is None else first
+        raw = [((i + 1) * 0x9e3779b97f4a7c15) & MASK for i in range(stop)]
+        raw[stop-1] = MASK
+        seed = MASK - 2
+        total = seed
+        for i in range(start, stop):
+            prior = total
+            value = prior if alias else raw[first if i == start else i]
+            total = (total + value.bit_count()) & MASK
+        slot = 12 if alias else 26
+        before = load(20, seed)
+        after = []
+        for reg, expected in ((0, stop), (1, stop), (2, 67), (3, 83), (19, stop), (20, total),
+                              (24, stop), (slot, value), (12, prior)):
+            after += load(27, expected) + [f"cmp x{reg}, x27", "b.ne vc_trap"]
+        after += ["fmov x1, d0", f"cmp x1, #{value.bit_count()}", "b.ne vc_trap", "ret",
+                  ".section .rodata", ".byte 0", ".words:"]
+        after += [f".quad {w}" for w in raw] + [".text"]
+        return self.execute("\n".join(before) + f"""
+    adrp x23, .words
+    add x23, x23, :lo12:.words
+    mov x2, #67
+    mov x3, #83
+    mov x19, #{stop}
+    mov x24, #{start}
+    mov x0, #{first}
+    mov x1, x0
+    {"b .inner" if mid else ""}
+.Lrepeat92:
+    mov x1, x0
+.inner:
+    mov x0, x23
+    add x0, x0, x1, lsl #3
+    ldr x0, [x0]
+    mov x{slot}, x0
+    mov x0, x20
+    mov x12, x0
+    mov x0, x{slot}
+    fmov d0, x0
+    cnt v0.8b, v0.8b
+    addv b0, v0.8b
+    umov w0, v0.b[0]
+    mov x1, x0
+    mov x0, x12
+    add x0, x0, x1
+    mov x20, x0
+    add x0, x24, #1
+    mov x24, x0
+    mov x1, x19
+    cmp x0, x1
+    b.lo .Lrepeat92
+    b.ne vc_trap
+    b.lo vc_trap
+""" + "\n".join(after))
+
+    def test_population_prefix_boundaries_and_register_state(self):
+        for n in (1, 2, 7, 8, 9, 127, 128, *range(129, 138), 513):
+            with self.subTest(n=n):
+                image = self.word_loop(n)
+                self.assertEqual(image.count(WIDE_POP), 1)
+        for mid in (False, True):
+            self.word_loop(209, first=2, mid=mid)
+        self.assertNotIn(WIDE_POP, self.word_loop(199, alias=True))
+
+    def test_population_prefix_fallbacks(self):
+        # Force the vector and POPCNT guards to decline in turn. Neither
+        # copy requires any feature the actual machine did not report.
+        image = self.word_loop(241)
+        with tempfile.TemporaryDirectory() as work:
+            exe = Path(work) / "probe"
+            for guard in ("f7 c1 00 40 00 00 0f 84", "f7 c1 00 00 80 00 0f 84"):
+                test = bytes.fromhex(guard)
+                self.assertEqual(image.count(test), 1)
+                image = image.replace(test, test[:-2] + b"\x90\xe9")
+                exe.write_bytes(image)
+                exe.chmod(0o700)
+                subprocess.run([exe], check=True, timeout=5)
 
     def byte_loop(self, n, needle, op, *, alias=False, start=0, first=None, mid=False, uniform=False):
         # Match every lane in alternating groups of sixteen, including

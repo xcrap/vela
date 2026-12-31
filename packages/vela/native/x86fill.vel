@@ -1,4 +1,4 @@
-// Public: index emit fixedRange fixedSum
+// Public: index emit fixedRange fixedSum wordRange wordPrefix
 // Batch a stream of bytes extracted from a wrapping affine recurrence.
 // Leave all ordinary instructions in place for small buffers, other
 // entry points, the final iterations, views and failed range checks.
@@ -325,6 +325,148 @@ fn fixedSum(src: u8[], i: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
     p = x86control.rel(mut out, p, offsets[i+23])
     x86control.rel(mut out, wrap, p)
     x86control.rel(mut out, view, p)
+    x86control.rel(mut out, short, p)
+    return p
+}
+
+// A counted loop with one word store and two word loads. Each access
+// must use the same increasing index and an invariant, unmodified base.
+// x0..x2 are overwritten before their first use on every entry.
+fn wordOp(w: u64) -> u64 {
+    if w == 0x8a010000 { return 0xdb } // pand
+    if w == 0xaa010000 { return 0xeb } // por
+    if w == 0xca010000 { return 0xef } // pxor
+    if w == 0x8b010000 { return 0xd4 } // paddq
+    if w == 0xcb010000 { return 0xfb } // psubq
+    return 0
+}
+
+fn wordRange(src: u8[], i: u64, end: u64) -> bool {
+    if end != i+31 || wordOp(x86row.word(src, i+24)) == 0 { return false }
+    cursor = x86row.word(src, i+28) & 31
+    limit = (x86row.word(src, i+29) >> 16) & 31
+    if cursor < 3 || cursor > 28 || limit < 3 || limit > 28 || cursor == limit { return false }
+    for k in 0..3 {
+        j = i
+        if k != 0 { j = i+k*8-1 }
+        base = (x86row.word(src, j+1) >> 16) & 31
+        if base < 3 || base > 28 || base == cursor || base == limit ||
+           x86row.word(src, j) != (fromReg(cursor) | 1) || x86row.word(src, j+1) != fromReg(base) ||
+           x86row.word(src, j+2) != 0xf85f8002 || x86row.word(src, j+3) != 0xeb02003f ||
+           (x86row.word(src, j+4) & 0xff00001f) != 0x54000002 ||
+           x86row.word(src, j+5) != 0x8b010c00 { return false }
+        if k != 0 && x86row.word(src, j+6) != 0xf9400000 { return false }
+    }
+    return x86row.word(src, i+6) == 0xf81f0fe0 && x86row.word(src, i+14) == 0xf81f0fe0 &&
+           x86row.word(src, i+22) == 0xaa0003e1 && x86row.word(src, i+23) == 0xf84107e0 &&
+           x86row.word(src, i+25) == 0xf84107e1 && x86row.word(src, i+26) == 0xf9000020 &&
+           x86row.word(src, i+27) == (0x91000400 | (cursor << 5)) &&
+           x86row.word(src, i+28) == (0xaa0003e0 | cursor) &&
+           x86row.word(src, i+29) == (fromReg(limit) | 1) && x86row.word(src, i+30) == 0xeb01001f &&
+           x86row.word(src, end) == (0x54000003 | (((i-end) & 0x7ffff) << 5))
+}
+
+// Require the complete interval [cursor,limit) in every buffer. A failed
+// guard resumes the original checked loop before any store, preserving the
+// order of writes and the first fault. The original loop also temporarily
+// pushes two words in [SP-32,SP). Exclude those slots from the header and
+// data interval [base-8,base+bytes), even for custom assembly inputs.
+fn wordGuards(mut out: u8[], at: u64, mut bail: vector) -> u64 {
+    p = x86.op(mut out, at, 0x4889d048c1e83c) // limit < 2^60 keeps 2*bytes+7 representable
+    p = x86.op(mut out, p, 0x0f85)
+    push(mut bail, p)
+    p = x86.op(mut out, p+4, 0x4c8d1cd527000000) // r11 = bytes+39
+    for k in 0..3 {
+        r = 10
+        if k > 0 { r = 5+k }
+        p = x86.registers(mut out, p, 0x85, r, r)
+        p = x86.op(mut out, p, 0x0f8e) // null or tagged base
+        push(mut bail, p)
+        p = x86.op(mut out, p+4, 0x498d5e07) // rbx = SP+7
+        p = x86.registers(mut out, p, 0x29, r, 3)
+        p = x86.op(mut out, p, 0x4c39db0f82) // SP+7-base < bytes+39
+        push(mut bail, p)
+        if k == 0 { p = x86.op(mut out, p+4, 0x493b52f8) }
+        else { p = x86.op(mut out, p+4, 0x483b50f8 | (r << 8)) }
+        p = x86.op(mut out, p, 0x0f87) // limit > [base-8]
+        push(mut bail, p)
+        p = p+4
+    }
+    // Exact aliases are safe. Otherwise the destination must not overlap
+    // either source or its header. With displacement d = dest-source,
+    // unsigned d+bytes+7 < 2*bytes+7 detects -bytes-8 < d < bytes.
+    p = x86.op(mut out, p, 0x4983eb20) // r11 = bytes+7
+    p = x86.op(mut out, p, 0x498d04d3) // rax = r11+limit*8
+    for r in 6..8 {
+        p = x86.op(mut out, p, 0x4c89d3)
+        p = x86.registers(mut out, p, 0x29, r, 3)
+        p = x86.op(mut out, p, 0x740c4c01db) // exact alias skips add, cmp, jb
+        p = x86.op(mut out, p, 0x4839c30f82)
+        push(mut bail, p)
+        p = p+4
+    }
+    return p
+}
+
+// R10 = destination, RSI and RDI = sources, RCX = element index,
+// RDX = remaining words. CPUID clobbers RCX and RDX on both paths.
+fn wordCount(mut out: u8[], at: u64, cursor: u64, limit: u64) -> u64 {
+    p = x86.load(mut out, at, 1, cursor)
+    p = x86.load(mut out, p, 2, limit)
+    return x86.op(mut out, p, 0x4829ca)
+}
+
+fn wordPrefix(src: u8[], i: u64, mut out: u8[], at: u64) -> u64 {
+    cursor = x86row.word(src, i+28) & 31
+    limit = (x86row.word(src, i+29) >> 16) & 31
+    op = wordOp(x86row.word(src, i+24))
+    p = wordCount(mut out, at, cursor, limit)
+    empty = x86.op(mut out, p, 0x0f86)
+    short = x86.op(mut out, empty+4, 0x4883fa030f82)
+    p = x86.load(mut out, short+4, 10, (x86row.word(src, i+1) >> 16) & 31)
+    p = x86.load(mut out, p, 6, (x86row.word(src, i+8) >> 16) & 31)
+    p = x86.load(mut out, p, 7, (x86row.word(src, i+16) >> 16) & 31)
+    p = x86.op(mut out, p, 0x4801ca) // restore upper bound
+    bail = vector()
+    p = wordGuards(mut out, p, mut bail)
+    p = x86.op(mut out, p, 0x4829ca)
+    // Avoid a CPU probe for short arrays. XMM2..15 contain guest locals.
+    p = x86.op(mut out, p, 0x4881fa00100000) // cmp rdx,4096
+    small = x86.op(mut out, p, 0x0f82)
+    narrow = vector()
+    p = x86.avx2(mut out, small+4, mut narrow)
+    wide = wordCount(mut out, p, cursor, limit)
+    p = wide
+    for block in 0..4 {
+        offset = block*32
+        p = x86.op(mut out, p, 0xc5fe6f44ce00 | offset) // vmovdqu ymm0,[rsi+rcx*8+offset]
+        p = x86.op(mut out, p, 0xc5fd0044cf00 | (op << 24) | offset)
+        p = x86.op(mut out, p, 0xc4c17e7f44ca00 | offset)
+    }
+    p = x86.op(mut out, p, 0x4883c1104883ea10)
+    p = x86.op(mut out, p, 0x4883fa1173) // leave 1..16 words
+    p = x86.put(mut out, p, 1, wide-p-1)
+    p = x86.op(mut out, p, 0xc5f877)
+    tail = x86.op(mut out, p, 0xe9)
+    for k in 0..narrow.len { x86control.rel(mut out, narrow[k], tail+4) }
+    p = wordCount(mut out, tail+4, cursor, limit)
+    x86control.rel(mut out, tail, p)
+    done = x86.op(mut out, p, 0x4883fa030f82)
+    pair = done+4
+    x86control.rel(mut out, small, pair)
+    p = x86.op(mut out, pair, 0xf30f6f04ce) // movdqu xmm0,[rsi+rcx*8]
+    p = x86.op(mut out, p, 0xf30f6f0ccf) // movdqu xmm1,[rdi+rcx*8]
+    p = x86.op(mut out, p, 0x660f00c1 | (op << 8))
+    p = x86.op(mut out, p, 0xf3410f7f04ca) // movdqu [r10+rcx*8],xmm0
+    p = x86.op(mut out, p, 0x4883c1024883ea02)
+    p = x86.op(mut out, p, 0x4883fa0373)
+    p = x86.put(mut out, p, 1, pair-p-1)
+    // Leave at least one original iteration to reproduce x0, x1, x2,
+    // the stack scratch words and the final unsigned comparison flags.
+    x86control.rel(mut out, done, p)
+    p = x86.store(mut out, p, 1, cursor)
+    for k in 0..bail.len { x86control.rel(mut out, bail[k], p) }
+    x86control.rel(mut out, empty, p)
     x86control.rel(mut out, short, p)
     return p
 }

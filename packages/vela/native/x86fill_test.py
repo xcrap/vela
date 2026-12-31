@@ -1,4 +1,5 @@
-"""Checked affine byte streams and fixed-width sums preserve every final output."""
+"""Checked byte streams, fixed sums and word loops preserve their scalar results."""
+import operator
 import platform
 import subprocess
 import tempfile
@@ -61,6 +62,110 @@ def stream(start, count, seed, factor, bias, shift, *, header=120, index=None, d
 @unittest.skipUnless(platform.machine() == "x86_64", "requires the x86-64 linker")
 class AffineFill(unittest.TestCase):
     execute = x86comparison_test.Comparisons.execute
+
+    def merge_words(self, count, op="and", start=1, *, short=None, alternate=False, alias=None):
+        # The stack arrays have spare storage beyond the logical end. Check
+        # every result and both guard regions against independent operations.
+        stop = start + count
+        size = stop + 2
+        frame = (24 * (size + 1) + 15) & ~15
+        left = [((i + 1) * 0x9e3779b97f4a7c15) & MASK for i in range(size)]
+        right = [((i + 9) * 0x4b1f4d0cdeadbeef) & MASK for i in range(size)]
+        out = [0xbacc0ffee] * size
+        if alias == "shift":
+            left[0] = size - 1  # header of destination, one word into left
+        if alias == "header":
+            out[-1], left[0] = size, 0
+        code = ["stp x29, x30, [sp, #-16]!", f"sub sp, sp, #{frame}"]
+        for k, (reg, array) in enumerate([(6, out), (7, left), (8, right)]):
+            base = k * (size + 1) * 8
+            header = stop - 1 if k == short else size
+            code.extend([f"mov x3, #{header}", f"str x3, [sp, #{base}]", f"add x{reg}, sp, #{base+8}"])
+            for index, value in enumerate(array):
+                code.extend([*load(4, value), f"str x4, [x{reg}, #{index * 8}]"])
+        if alias == "same":
+            code.append("mov x6, x7")
+            out = list(left)
+        if alias == "shift":
+            code.append("add x6, x7, #8")
+            out = left[1:]
+        if alias == "header":
+            code.append("sub x6, x7, #8")
+        code.extend([f"mov x19, #{start}", f"mov x10, #{stop}", "mov x0, x19", "mov x1, x10",
+                     "cmp x0, x1", "b.hs .finish"])
+        if alternate:
+            code.extend(["mov x1, x19", "b .within"])
+        code.extend([".Lrepeat17:", "mov x1, x19", ".within:", "mov x0, x6"])
+        for k, reg in enumerate((6, 7, 8)):
+            if k:
+                code.extend(["str x0, [sp, #-16]!", "mov x1, x19", f"mov x0, x{reg}"])
+            code.extend(["ldur x2, [x0, #-8]", "cmp x1, x2", "b.hs vc_trap",
+                         "add x0, x0, x1, lsl #3"])
+            if k:
+                code.append("ldr x0, [x0]")
+        code.extend(["mov x1, x0", "ldr x0, [sp], #16", f"{op} x0, x0, x1",
+                     "ldr x1, [sp], #16", "str x0, [x1]", "add x0, x19, #1",
+                     "mov x19, x0", "mov x1, x10", "cmp x0, x1", "b.lo .Lrepeat17", ".finish:"])
+        epilogue = [f"add sp, sp, #{frame}", "ldp x29, x30, [sp], #16", "ret"]
+        if short is not None or alias == "header":
+            # A missed fault must return success, never a later assertion.
+            return "\n".join(code + epilogue)
+        code.extend(["b.ne vc_trap", "b.lo vc_trap"])
+        if count:
+            code.extend([f"cmp x2, #{size}", "b.ne vc_trap"])
+        for reg in (0, 1, 10, 19):
+            code.extend([f"cmp x{reg}, #{stop}", "b.ne vc_trap"])
+        operation = {"and": operator.and_, "orr": operator.or_, "eor": operator.xor,
+                     "add": operator.add, "sub": operator.sub}[op]
+        for i in range(start, stop):
+            out[i] = operation(left[i], right[i]) & MASK
+            if alias == "shift":
+                left[i + 1] = out[i]
+        for i, value in enumerate(out):
+            code.extend([*load(4, value), f"ldr x5, [x6, #{8*i}]", "cmp x5, x4", "b.ne vc_trap"])
+        return "\n".join(code + epilogue)
+
+    def test_word_prefix(self):
+        mark = bytes.fromhex("6a 3c 58 6a 2a 5f 0f 05 90 90")
+        for op, opcode in (("and", 0xdb), ("orr", 0xeb), ("eor", 0xef), ("add", 0xd4), ("sub", 0xfb)):
+            for n in (0, 1, 2, 3, 10, 11, 37):
+                with self.subTest(op=op, n=n):
+                    image = self.execute(self.merge_words(n, op, start=1+n%2))
+                    self.assertIn(bytes.fromhex(f"66 0f {opcode:02x} c1 f3 41 0f 7f 04 ca"), image)
+                    if n == 37:
+                        # Lower only the probe threshold in two private copies
+                        # to test AVX2 and forced SSE2 with the same oracle.
+                        threshold = bytes.fromhex("48 81 fa 00 10 00 00 0f 82")
+                        self.assertEqual(image.count(threshold), 1)
+                        wide = image.replace(threshold, bytes.fromhex("48 81 fa 11 00 00 00 0f 82"))
+                        self.check_copy(wide, 0)
+                        fallback = wide.replace(PROBE, PROBE[:-2] + b"\x90\xe9")
+                        self.check_copy(fallback, 0)
+                        # Confirm real SIMD entries, even if a mistaken
+                        # preflight could produce correct scalar answers.
+                        pair = bytes.fromhex("f3 0f 6f 04 ce f3 0f 6f 0c cf")
+                        self.check_copy(fallback.replace(pair, mark), 42)
+                        if Path("/proc/cpuinfo").exists():
+                            avx2 = "avx2" in Path("/proc/cpuinfo").read_text().split()
+                            block = bytes.fromhex(f"c5 fe 6f 44 ce 00 c5 fd {opcode:02x} 44")
+                            self.check_copy(wide.replace(block, mark), 42 if avx2 else 0)
+
+    def test_word_aliases_and_refusals(self):
+        prefix = bytes.fromhex("66 0f db c1 f3 41 0f 7f 04 ca")
+        for alias in ("same", "shift"):
+            self.assertIn(prefix, self.execute(self.merge_words(19, alias=alias)))
+        self.assertIn(prefix, self.execute(self.merge_words(19, start=0, alias="header"), status=70))
+        self.assertIn(prefix, self.execute(self.merge_words(17, alternate=True)))
+        for k in range(3):
+            self.assertIn(prefix, self.execute(self.merge_words(18, short=k), status=70))
+        code = self.merge_words(11)
+        self.assertNotIn(prefix, self.execute(code.replace(".within:", ".within:\nnop")))
+        # Reversing both operands and the condition preserves the answer
+        # but violates this proof's expected shape without changing length.
+        reverse = code.replace("cmp x1, x2", "cmp x2, x1").replace("b.hs vc_trap", "b.ls vc_trap")
+        self.assertNotIn(prefix, self.execute(reverse))
+        wrong = code.replace("mov x1, x19\nmov x0, x7", "mov x1, x10\nmov x0, x7")
+        self.assertNotIn(prefix, self.execute(wrong, status=70))
 
     def test_partial_groups_and_wrapping(self):
         for count in (1, 4, 5, 6, 7, 8, 41, 101):

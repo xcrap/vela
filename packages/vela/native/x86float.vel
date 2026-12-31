@@ -99,20 +99,31 @@ fn toUnsigned(mut out: u8[], at: u64) -> u64 {
     return p
 }
 
-// CNT counts bits in each lane independently. Combine adjacent groups
-// without carrying into another lane. The final result is eight bytes.
+// CNT produces a count in each byte. Subtract the high bit of each
+// pair from its two-bit value, then add pairs and nibbles. No nibble
+// can exceed four before the last addition, so no carry crosses a byte.
 fn byteCounts(mut out: u8[], at: u64) -> u64 {
-    pos = at
-    width = 1
-    while width <= 4 {
-        pos = x86.op(mut out, pos, 0x48ba)
-        pos = x86.put(mut out, pos, 8, ~0 / ((1 << width) + 1))
-        pos = x86.op(mut out, pos, 0x4889c148c1e900 | width) // rcx = rax >> width
-        pos = x86.op(mut out, pos, 0x4821d04821d1) // mask both halves
-        pos = x86.op(mut out, pos, 0x4801c8)
-        width = width * 2
-    }
-    return pos
+    p = x86.op(mut out, at, 0x48ba)
+    p = x86.put(mut out, p, 8, 0x5555555555555555)
+    p = x86.op(mut out, p, 0x4889c148d1e9)   // rcx = rax >> 1
+    p = x86.op(mut out, p, 0x4821d14829c8)   // rax -= rcx & mask
+    p = x86.op(mut out, p, 0x48ba)
+    p = x86.put(mut out, p, 8, 0x3333333333333333)
+    p = x86.op(mut out, p, 0x4889c148c1e902)
+    p = x86.op(mut out, p, 0x4821d04821d1)
+    p = x86.op(mut out, p, 0x4801c84889c1)
+    p = x86.op(mut out, p, 0x48c1e9044801c8) // rax += rax >> 4
+    p = x86.op(mut out, p, 0x48ba)
+    p = x86.put(mut out, p, 8, 0x0f0f0f0f0f0f0f0f)
+    return x86.op(mut out, p, 0x4821d0)
+}
+
+// Reduce eight byte counts into RAX without a hardware requirement.
+fn popWord(mut out: u8[], at: u64) -> u64 {
+    p = byteCounts(mut out, at)
+    p = x86.op(mut out, p, 0x48ba)
+    p = x86.put(mut out, p, 8, 0x0101010101010101)
+    return x86.op(mut out, p, 0x480fafc248c1e838)
 }
 
 // The compiler moves scalar inputs through D0 and D1 and returns the
@@ -383,6 +394,15 @@ fn replaced(src: u8[], start: u64, limit: u64) -> u64 {
 // XMM0 holds all aliases of the most recent result. Bit 2 records
 // that X1 can be omitted even when the final D1 must still be written.
 fn emitChain(src: u8[], start: u64, size: u64, limit: u64, mut out: u8[], at: u64) -> u64 {
+    // The full FMOV/CNT/ADDV/UMOV group selected by floatSpan counts
+    // at most 64 bits. Multiplying by repeated ones gives its sum in
+    // the high byte without carries. Keep both D0 and X0 observable.
+    if size == 4 && word(src, start+1) == 0x0e205800 {
+        p = x86.load(mut out, at, 0, 0)
+        p = popWord(mut out, p)
+        p = x86.store(mut out, p, 0, 32)
+        return x86.store(mut out, p, 0, 0)
+    }
     end = start+size
     dead = replaced(src, end, limit)
     if replacesRight(src, end, limit) { dead = dead | 4 }

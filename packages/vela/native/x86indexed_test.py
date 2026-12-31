@@ -105,6 +105,43 @@ def probe(length, iterations, mask, addend, subtract=True, destination=21, entry
 class IndexedLoops(unittest.TestCase):
     execute = x86comparison_test.Comparisons.execute
 
+    def test_frame_transfers_with_five_temporary_registers(self):
+        for slot in (0, 120, 128, 1272):
+            image = self.execute(f'''
+    sub sp, sp, #1280
+    mov x29, sp
+    mov x6, #0
+    mov x7, #11
+    mov x8, #2
+    mov x9, #3
+    mov x10, #4
+    mov x0, #7
+    str x0, [x29, #{slot}]
+.Lrepeat310:
+    ldr x1, [x29, #{slot}]
+    add x0, x1, x8
+    add x0, x0, x9
+    add x0, x0, x10
+    str x0, [x29, #{slot}]
+    add x6, x6, #1
+    cmp x6, x7
+    b.lo .Lrepeat310
+    b.ne vc_trap
+    cmp x1, #97
+    b.ne vc_trap
+    ldr x0, [x29, #{slot}]
+    cmp x0, #106
+    b.ne vc_trap
+    mov x1, sp
+    cmp x29, x1
+    b.ne vc_trap
+    add sp, sp, #1280
+''')
+            # The register loop holds a guest value in RBP. Both
+            # transfers must fetch the saved frame base from native RSP.
+            self.assertIn(bytes.fromhex("48 8b 04 24 48 8b"), image)
+            self.assertIn(bytes.fromhex("48 8b 04 24 48 89"), image)
+
     def test_byte_update_wraps_and_preserves_neighbors(self):
         for start, amount, count in ((255, 1, 1), (0, -1, 1), (128, 128, 3),
                                      (0, 511, 5), (128, -4095, 6), (17, -256, 2)):

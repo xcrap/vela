@@ -1,9 +1,10 @@
-// Public: candidate emit byteCount countPrefix
+// Public: candidate emit byteCount countPrefix wordCount wordPrefix
 // Specialize short scalar loops without changing alternate entry points.
 // Allow forward internal edges, one shared bounds exit and a final back edge.
 import x86
 import x86control
 import x86integer
+import x86float
 import x86row
 import x86choose
 import x86period
@@ -28,6 +29,135 @@ fn candidate(src: u8[], first: u64, scans: u64[]) -> u64 {
     return 0
 }
 
+// A count prefix may update the index and accumulator in bulk only
+// when all five locals are distinct and avoid the temporary registers.
+fn independentCount(ptr: u64, value: u64, count: u64, index: u64, limit: u64, reserved: u64) -> bool {
+    used = reserved
+    fields = ptr | (value << 5) | (count << 10) | (index << 15) | (limit << 20)
+    for k in 0..5 {
+        bit = 1 << ((fields >> (k * 5)) & 31)
+        if (used & bit) != 0 { return false }
+        used = used | bit
+    }
+    return true
+}
+
+// Match the entire checked for-word iteration, including the reduction,
+// accumulator save in X12 and back edge. X0, X1, X12 and XZR cannot be
+// loop locals, and no local may alias another. The first offset arrives
+// in X0. An alternate entry can give it a value different from the index.
+fn wordCount(src: u8[], i: u64, last: u64) -> bool {
+    if last != i + 20 || x86row.word(src, i) != 0xaa0003e1 ||
+       x86row.word(src, i+2) != 0x8b010c00 || x86row.word(src, i+3) != 0xf9400000 ||
+       x86row.word(src, i+6) != 0xaa0003ec || x86row.word(src, i+8) != 0x9e670000 ||
+       x86row.word(src, i+9) != 0x0e205800 || x86row.word(src, i+10) != 0x0e31b800 ||
+       x86row.word(src, i+11) != 0x0e013c00 || x86row.word(src, i+12) != 0xaa0003e1 ||
+       x86row.word(src, i+13) != 0xaa0c03e0 || x86row.word(src, i+14) != 0x8b010000 ||
+       x86row.word(src, i+19) != 0xeb01001f || (x86row.word(src, last) & 0xff00001f) != 0x54000003 { return false }
+    ptr = (x86row.word(src, i+1) >> 16) & 31
+    value = x86row.word(src, i+4) & 31
+    count = x86row.word(src, i+15) & 31
+    index = x86row.word(src, i+17) & 31
+    limit = (x86row.word(src, i+18) >> 16) & 31
+    if x86row.word(src, i+1) != (0xaa0003e0 | (ptr << 16)) ||
+       x86row.word(src, i+4) != (0xaa0003e0 | value) ||
+       x86row.word(src, i+5) != (0xaa0003e0 | (count << 16)) ||
+       x86row.word(src, i+7) != (0xaa0003e0 | (value << 16)) ||
+       x86row.word(src, i+15) != (0xaa0003e0 | count) ||
+       x86row.word(src, i+16) != (0x91000400 | (index << 5)) ||
+       x86row.word(src, i+17) != (0xaa0003e0 | index) ||
+       x86row.word(src, i+18) != (0xaa0003e1 | (limit << 16)) { return false }
+    return independentCount(ptr, value, count, index, limit, 0x80001003)
+}
+
+// R10 holds the index, R11 the array base and RBX the wrapping sum.
+// Only ZMM0 and ZMM1 are scratch. XMM2..15 retain their scalar homes.
+fn wideCount(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x4889f048c1e803) // rax = (remaining - 1) / 8
+    block = x86.op(mut out, p, 0x62f17d48efc0) // vpxord zmm0,zmm0,zmm0
+    p = x86.op(mut out, block, 0x6292fd48550cd3) // vpopcntq zmm1,[r11+8*r10]
+    p = x86.op(mut out, p, 0x62f1fd48d4c1) // vpaddq zmm0,zmm0,zmm1
+    p = x86.op(mut out, p, 0x4983c20848ffc875)
+    p = x86.put(mut out, p, 1, block-p-1)
+    p = x86.op(mut out, p, 0x62f3fd483bc101) // fold high four lanes into low
+    p = x86.op(mut out, p, 0xc5fdd4c1)
+    p = x86.op(mut out, p, 0xc4e37d39c101)   // fold high two lanes into low
+    p = x86.op(mut out, p, 0xc5f9d4c1)
+    p = x86.op(mut out, p, 0xc5f173d808)     // fold final two lanes
+    p = x86.op(mut out, p, 0xc5f9d4c1)
+    p = x86.op(mut out, p, 0xc4e1f97ec0c5f877) // vmovq rax,xmm0 / vzeroupper
+    return x86.op(mut out, p, 0x4801c3)
+}
+
+fn scalarCount(hardware: bool, mut out: u8[], at: u64) -> u64 {
+    p = at
+    if hardware {
+        // Clear the destination dependency on older POPCNT implementations.
+        p = x86.op(mut out, p, 0x31c0f34b0fb804d3)
+    } else {
+        p = x86.op(mut out, p, 0x4b8b04d3)
+        p = x86float.popWord(mut out, p)
+    }
+    p = x86.op(mut out, p, 0x4801c349ffc2) // sum += count, index++
+    p = x86.op(mut out, p, 0x48ffce75)
+    return x86.put(mut out, p, 1, at-p-1)
+}
+
+// Reserve one original iteration to reproduce X12, the last element,
+// D0, both comparison inputs and the outgoing flags. The unsigned
+// subtraction rejects any index at or beyond the bound before rounding.
+fn wordPrefix(src: u8[], i: u64, mut out: u8[], at: u64) -> u64 {
+    ptr = (x86row.word(src, i+1) >> 16) & 31
+    count = x86row.word(src, i+15) & 31
+    index = x86row.word(src, i+17) & 31
+    limit = (x86row.word(src, i+18) >> 16) & 31
+    p = x86.load(mut out, at, 1, index)
+    other = x86.op(mut out, p, 0x4839cb0f85)
+    p = x86.load(mut out, other+4, 6, limit)
+    past = x86.op(mut out, p, 0x4829de0f86)
+    final = x86.op(mut out, past+4, 0x48ffce0f84)
+    p = x86.op(mut out, final+4, 0x4989da) // index and remaining survive CPUID in R10, RSI
+    p = x86.op(mut out, p, 0x4881fe80000000)
+    small = x86.op(mut out, p, 0x0f82) // short loops skip the feature probes
+    bail = vector()
+    p = x86.avx2(mut out, small+4, mut bail)
+    p = x86.op(mut out, p, 0xf7c3000001000f84) // AVX512F
+    push(mut bail, p)
+    p = x86.op(mut out, p+4, 0xf7c1004000000f84) // AVX512VPOPCNTDQ
+    push(mut bail, p)
+    p = x86.op(mut out, p+4, 0x4181e3e0000000) // opmask + ZMM state in XCR0
+    p = x86.op(mut out, p, 0x4181fbe0000000)
+    p = x86.op(mut out, p, 0x0f85)
+    push(mut bail, p)
+    p = x86.load(mut out, p+4, 11, ptr)
+    p = x86.load(mut out, p, 3, count)
+    p = wideCount(mut out, p)
+    wideDone = x86.op(mut out, p, 0xe9)
+    p = wideDone+4
+    for j in 0..bail.len { x86.put(mut out, bail[j], 4, p-bail[j]-4) }
+    p = x86.op(mut out, p, 0xb8010000000fa2)
+    soft = x86.op(mut out, p, 0xf7c1000080000f84) // POPCNT, independent of AVX
+    p = x86.load(mut out, soft+4, 11, ptr)
+    p = x86.load(mut out, p, 3, count)
+    p = scalarCount(true, mut out, p)
+    done = x86.op(mut out, p, 0xe9)
+    p = done+4
+    x86.put(mut out, small, 4, p-small-4)
+    x86.put(mut out, soft, 4, p-soft-4)
+    p = x86.load(mut out, p, 11, ptr)
+    p = x86.load(mut out, p, 3, count)
+    p = scalarCount(false, mut out, p)
+    x86.put(mut out, wideDone, 4, p-wideDone-4)
+    x86.put(mut out, done, 4, p-done-4)
+    p = x86.store(mut out, p, 3, count)
+    p = x86.store(mut out, p, 10, index)
+    p = x86.op(mut out, p, 0x4c89d3) // restore X0 at the new index
+    x86.put(mut out, other, 4, p-other-4)
+    x86.put(mut out, past, 4, p-past-4)
+    x86.put(mut out, final, 4, p-final-4)
+    return p
+}
+
 // Match a complete byte iteration, including the back edge. The byte,
 // accumulator, pointer, index and bound must be independent locals.
 // Reserve x0 and x1 for the temporary address and the final comparison.
@@ -50,14 +180,7 @@ fn byteCount(src: u8[], i: u64, last: u64) -> bool {
        x86row.word(src, i+8) != (0x91000400 | (index << 5)) ||
        x86row.word(src, i+9) != (0xaa0003e0 | index) ||
        x86row.word(src, i+10) != (0xaa0003e1 | (limit << 16)) { return false }
-    used = 0x80000003
-    fields = ptr | (value << 5) | (count << 10) | (index << 15) | (limit << 20)
-    for k in 0..5 {
-        bit = 1 << ((fields >> (k * 5)) & 31)
-        if (used & bit) != 0 { return false }
-        used = used | bit
-    }
-    return true
+    return independentCount(ptr, value, count, index, limit, 0x80000003)
 }
 
 // Process at most 255 vectors before summing the byte lanes, so a lane
@@ -275,7 +398,7 @@ fn arithmetic(w: u64, homes: u64[], mut out: u8[], at: u64) -> u64 {
     d = homes[w & 31] - 1
     n = homes[(w >> 5) & 31] - 1
     m = homes[(w >> 16) & 31] - 1
-    if x86indexed.operands(w) != 0 { return x86indexed.memory(w, mut out, at) }
+    if x86indexed.operands(w) != 0 { return x86indexed.memory(w, homes[31] >= 4, mut out, at) }
     if x86row.copy(w) { return copyReg(m, d, mut out, at) }
     if x86row.compare(w) { return x86.registers(mut out, at, 0x39, m, n) }
     if compare(w) {
