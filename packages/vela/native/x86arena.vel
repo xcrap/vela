@@ -156,13 +156,20 @@ fn collector(src: u8[], symbols: dict, mut scans: u64[]) {
         scans[i] = (11 << 32) | 7
     }
     i = symbols[".Ascan"] / 4
-    if i >= 80 && i+38 < scans.len && scans[i] == 0 &&
+    if i >= 80 && i+38 < scans.len-1 && scans[i] == 0 &&
        x86row.word(src, i) == 0xeb01001f && x86row.word(src, i+1) == 0x54000482 &&
        x86row.word(src, i+2) == 0xf8408402 && x86row.word(src, i+3) == 0xb4ffffa2 &&
        x86row.word(src, i+4) == 0x9240f842 && x86row.word(src, i+5) == 0xeb17005f &&
        x86row.word(src, i+6) == 0x54000403 && x86row.word(src, i+7) == 0xeb18005f &&
        x86row.word(src, i+8) == 0x540003c2 && x86row.word(src, i+38) == 0xb4fffb51 {
         scans[i] = (11 << 32) | 8
+        // A mapped scan also rejects addresses outside [x12, x13).
+        // Verify both comparisons and both edges back to .Ascan.
+        if i+42 < scans.len-1 && x86row.word(src, i+39) == 0xeb0c005f &&
+           x86row.word(src, i+40) == 0x54fffb03 && x86row.word(src, i+41) == 0xeb0d005f &&
+           x86row.word(src, i+42) == 0x54fffac2 {
+            scans[i] = (11 << 32) | 12
+        }
     }
     i = symbols[".Asweep_block"] / 4
     if i >= 80 && i+14 < scans.len && scans[i] == 0 &&
@@ -276,23 +283,44 @@ fn blockIndex(mut out: u8[], at: u64) -> u64 {
     return p
 }
 
-// Without mappings only an address in [arena, used) can be a root.
 // Strip the view bit and leave the first possible pointer unconsumed.
-fn skipWords(mut out: u8[], at: u64) -> u64 {
-    p = x86.load(mut out, at, 0, 17)
-    mapped = x86.op(mut out, p, 0x4885c075)
-    empty = x86.op(mut out, mapped+1, 0x4839f373)
-    p = x86.load(mut out, empty+1, 0, 23)
-    p = x86.load(mut out, p, 1, 24)
-    top = x86.op(mut out, p, 0x4829c1)              // rcx = used - arena
+// The ordinary code checks headers and searches individual mappings,
+// including gaps between mapped payloads.
+fn skipRange(mut out: u8[], top: u64, mapped: bool) -> u64 {
     p = x86.op(mut out, top, 0x488b3b480fbaf73f)
     p = x86.op(mut out, p, 0x4889fa4829c2)         // offset = candidate - arena
     hit = x86.op(mut out, p, 0x4839ca72)            // unsigned offset < size
-    p = x86.op(mut out, hit+1, 0x4883c3084839f372)
+    p = hit+1
+    inside = 0
+    if mapped {
+        low = x86.op(mut out, p, 0x4c39c772)        // candidate < x12
+        inside = x86.op(mut out, low+1, 0x4c39df72) // candidate < x13
+        p = inside+1
+        out[low] = p-low-1
+    }
+    p = x86.op(mut out, p, 0x4883c3084839f372)
     p = x86.put(mut out, p, 1, top-p-1)
-    out[mapped] = p-mapped-1
-    out[empty] = p-empty-1
     out[hit] = p-hit-1
+    if mapped { out[inside] = p-inside-1 }
+    return p
+}
+
+fn skipWords(mut out: u8[], at: u64, ranges: bool) -> u64 {
+    empty = x86.op(mut out, at, 0x4839f373)
+    p = x86.load(mut out, empty+1, 0, 23)
+    p = x86.load(mut out, p, 1, 24)
+    p = x86.op(mut out, p, 0x4829c1)               // rcx = used - arena
+    p = x86.load(mut out, p, 10, 17)
+    mapped = x86.op(mut out, p, 0x4d85d275)
+    p = skipRange(mut out, mapped+1, false)
+    if ranges {
+        done = x86.op(mut out, p, 0xeb)
+        out[mapped] = done-mapped
+        p = x86.load(mut out, done+1, 11, 13)
+        p = skipRange(mut out, p, true)
+        out[done] = p-done-1
+    } else { out[mapped] = p-mapped-1 }
+    out[empty] = p-empty-1
     return p
 }
 
@@ -671,7 +699,7 @@ fn recycle(symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
 // word vector (3), byte vector (4), bytes (5) or packed array (6).
 fn emit(symbols: dict, bss: u64, kind: u64, mut out: u8[], at: u64) -> u64 {
     if kind == 7 { return blockIndex(mut out, at) }
-    if kind == 8 { return skipWords(mut out, at) }
+    if kind == 8 || kind == 12 { return skipWords(mut out, at, kind == 12) }
     if kind == 9 { return insertFree(mut out, at) }
     if kind == 10 { return skipDead(mut out, at) }
     if kind == 11 { return recycle(symbols, bss, mut out, at) }

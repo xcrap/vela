@@ -1179,6 +1179,137 @@ vc_main:
     cbnz x9, vc_trap
 """)
 
+    def test_mapping_probe_window(self):
+        # A repeat can afford to index an ordinary arena no larger
+        # than the matching mapping. Stop at the next aligned extent.
+        for padding, expected in ((32, 1), (16, 2)):
+            with self.subTest(padding=padding):
+                self.probe(f"""
+    mov x0, #1114112
+    sub x0, x0, #{padding}
+    bl .Kwords_allocate
+    mov x0, #1048576
+    bl vc_bytes
+    {clear()}
+    mov x0, #1048576
+    bl vc_bytes
+    adrp x9, .Amap_count
+    ldr x10, [x9, :lo12:.Amap_count]
+    cmp x10, #{expected}
+    b.ne vc_trap
+""", capacity=8 << 20)
+
+    def test_mapping_reuse_after_ordinary_collection(self):
+        # A small allocation collects between two requests for the same
+        # physical extent. A new mmap would increment .Amap_since even
+        # if the kernel happened to return the same virtual address.
+        self.probe(f"""
+    mov x0, #1048576
+    add x0, x0, #17
+    bl vc_bytes
+    mov x1, #-1
+    str x1, [x0]
+    mov x2, #1114112
+    sub x2, x2, #24
+    str x1, [x0, x2]
+    {clear()}
+    bl .pressure
+    adrp x9, .Amap_count
+    ldr x10, [x9, :lo12:.Amap_count]
+    cbnz x10, vc_trap
+    mov x0, #1048576
+    bl vc_bytes
+    ldur x1, [x0, #-8]
+    cmp x1, #256, lsl #12
+    b.ne vc_trap
+    ldr x1, [x0]
+    cbnz x1, vc_trap
+    mov x2, #1114112
+    sub x2, x2, #24
+    ldr x1, [x0, x2]
+    cbnz x1, vc_trap
+    adrp x9, .Amap_count
+    ldr x10, [x9, :lo12:.Amap_count]
+    cmp x10, #1
+    b.ne vc_trap
+    adrp x9, .Amap_since
+    ldr x10, [x9, :lo12:.Amap_since]
+    cbnz x10, vc_trap
+""")
+
+    def test_spare_mapping_mismatch(self):
+        # A different rounded size must release the spare before the
+        # new allocation. Larger sparse mappings never enter the cache.
+        self.probe(f"""
+    mov x0, #1048576
+    bl vc_bytes
+    {clear()}
+    bl .pressure
+    adrp x9, .Amap_spare
+    add x9, x9, :lo12:.Amap_spare
+    ldr x10, [x9, #8]
+    mov x11, #1114112
+    cmp x10, x11
+    b.ne vc_trap
+    mov x0, #2097152
+    bl vc_bytes
+    ldp x10, x11, [x9]
+    cbnz x10, vc_trap
+    cbnz x11, vc_trap
+    adrp x9, .Amap_total
+    ldr x10, [x9, :lo12:.Amap_total]
+    mov x11, #2162688
+    cmp x10, x11
+    b.ne vc_trap
+    {clear()}
+    bl .pressure
+    adrp x9, .Amap_spare
+    ldr x10, [x9, :lo12:.Amap_spare]
+    cbnz x10, vc_trap
+""")
+
+    def test_spare_rejoins_sorted_mappings(self):
+        # Retain both neighbors of a dead mapping. A reused extent
+        # must rejoin them in address order for interior-root searches.
+        self.probe(f"""
+    mov x0, #1048576
+    bl vc_bytes
+    mov x19, x0
+    mov x0, #1048576
+    bl vc_bytes
+    mov x20, x0
+    mov x0, #1048576
+    bl vc_bytes
+    adrp x3, .Amaps
+    add x3, x3, :lo12:.Amaps
+    ldr x19, [x3]
+    ldr x20, [x3, #32]
+    {clear(19, 20)}
+    bl .pressure
+    mov x0, #1048576
+    bl vc_bytes
+    adrp x3, .Amaps
+    add x3, x3, :lo12:.Amaps
+    ldur x4, [x3, #-24]
+    cmp x4, #3
+    b.ne vc_trap
+    ldur x4, [x3, #-16]
+    mov x5, #3342336
+    cmp x4, x5
+    b.ne vc_trap
+    ldur x4, [x3, #-8]
+    cbnz x4, vc_trap
+    ldr x4, [x3]
+    cmp x4, x19
+    b.ne vc_trap
+    ldr x4, [x3, #16]
+    cmp x4, x0
+    b.ne vc_trap
+    ldr x4, [x3, #32]
+    cmp x4, x20
+    b.ne vc_trap
+""")
+
     def test_reuse_dead_mapping(self):
         # The second request has the same rounded extent but a shorter
         # logical length. Both the new last byte and its spare NUL are dirty.

@@ -16,7 +16,7 @@ FAST = bytes.fromhex("48 81 fb fc 01 00 00 0f 83")
 class SmallArrays(unittest.TestCase):
     def execute(self, body, *, marker=True, capacity=4096, status=0, changed=False,
                 pair=True, exact=True, carve=True, wrappers=True, bound=True, collector=True,
-                sweep_probe=False, split=True):
+                sweep_probe=False, split=True, mapped_bounds=True):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
             kernel = folder / "kernel.s"
@@ -45,6 +45,8 @@ class SmallArrays(unittest.TestCase):
                 runtime = runtime.replace("and x2, x2, #0x7fffffffffffffff", "mov x2, x2")
                 runtime = runtime.replace("mov x14, #276", "mov x14, #275")
                 runtime = runtime.replace("tbz x6, #1, .Asweep_next", "tbz x6, #0, .Asweep_next")
+            if not mapped_bounds:
+                runtime = runtime.replace("cmp x2, x13\n    b.hs .Ascan", "cmp x2, x13\n    b.hi .Ascan")
             if sweep_probe:
                 # Exit at the region boundary to inspect the sweep loop's
                 # registers, including the last loaded size and next address.
@@ -77,6 +79,8 @@ class SmallArrays(unittest.TestCase):
                 "0f 18 8c 10 00 08 00 00 0f 18 0c 38")
             self.assertEqual(lookahead in image, arena and collector)
             self.assertEqual(bytes.fromhex("48 8b 3b 48 0f ba f7 3f 48 89 fa 48 29 c2 48 39 ca 72") in image, arena and collector)
+            self.assertEqual(bytes.fromhex("4c 39 c7 72 05 4c 39 df 72") in image,
+                             arena and collector and mapped_bounds)
             self.assertEqual(bytes.fromhex("4c 8b 1c c1 4c 89 02 4c 89 5a 08") in image,
                              arena and collector)
             self.assertEqual(bytes.fromhex("8b 08 f6 c1 02 75") in image, arena and collector)
@@ -891,6 +895,49 @@ class SmallArrays(unittest.TestCase):
     b.ne vc_trap
     cmp x0, x1
     b.ls vc_trap
+""", capacity=8 << 20)
+
+    def test_mapped_bounds(self):
+        self.execute("    mov x0, #0", mapped_bounds=False)
+        # Scan non-pointers around tagged and endpoint pointers.
+        # Let only the array retain the two mappings at the final GC.
+        self.execute("""
+    mov x0, #32768
+    bl vc_array
+    mov x19, x0
+    mov x0, #1048576
+    bl vc_bytes
+    mov x20, x0
+    mov x0, #1048576
+    bl vc_bytes
+    mov x20, #0
+    adrp x3, .Amaps
+    add x3, x3, :lo12:.Amaps
+    ldr x4, [x3]
+    ldp x5, x6, [x3, #16]
+    orr x4, x4, #0x8000000000000000
+    str x4, [x19, #16384]
+    add x5, x5, x6
+    sub x5, x5, #17
+    mov x7, #37
+    strb w7, [x5]
+    str x5, [x19, #32760]
+    mov x4, #0
+    mov x5, #0
+    mov x0, #32768
+    bl vc_array
+    ldur x4, [x3, #-24]
+    cmp x4, #2
+    b.ne vc_trap
+    ldr x4, [x19, #16384]
+    and x4, x4, #0x7fffffffffffffff
+    ldr x5, [x3]
+    cmp x4, x5
+    b.ne vc_trap
+    ldr x4, [x19, #32760]
+    ldrb w5, [x4]
+    cmp x5, #37
+    b.ne vc_trap
 """, capacity=8 << 20)
 
     def test_medium_live_mapped_child(self):

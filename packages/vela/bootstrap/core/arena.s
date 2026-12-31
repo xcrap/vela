@@ -34,9 +34,12 @@
 // Large byte buffers are pointer-free and may be sparsely touched, as
 // in HTTP/2 and HTTP/3 stream windows. Only the small descriptor table
 // is scanned. It holds up to 4096 sorted [payload, extent | mark] pairs.
-// The three words before the table are count, total virtual bytes, and
-// virtual bytes allocated since collection.
+// The three words before the table are active count, active virtual
+// bytes and virtual bytes allocated since collection. A separate pair
+// can hold one dead [payload, extent] across ordinary collections.
 .p2align 3
+.Amap_spare:
+    .skip 16
 .Amap_count:
     .skip 8
 .Amap_total:
@@ -531,6 +534,19 @@ vc_bytes:
 .Amap_try:
     adrp x16, .Amaps
     add x16, x16, :lo12:.Amaps
+    // The spare came out of the active budget. Before admitting any
+    // new map either put it back or release it, so even the transient
+    // address space stays within the 4 GiB cap.
+    ldp x0, x1, [x16, #-40]
+    cbz x0, .Amap_bounds
+    cmp x1, x20
+    b.eq .Amap_bounds
+    stp xzr, xzr, [x16, #-40]
+    sub x0, x0, #16
+    mov x8, #215
+    svc #0
+    cbnz x0, vc_trap
+.Amap_bounds:
     ldur x17, [x16, #-24]
     cmp x17, #4096
     b.hs .Amap_full
@@ -544,9 +560,11 @@ vc_bytes:
     mov x11, #134217728
     cmp x10, x11
     b.hs .Acollect
+    cbnz x0, .Amap_reuse
     // A repeated medium buffer can be much cheaper to clear than to
     // fault in again. Probe only a lone matching mapping, at most once
-    // per request, and only while the ordinary arena is small.
+    // per request. Bound the ordinary arena to the extent we can
+    // reuse, including in processes with a mix of allocation sizes.
     cbnz x28, .Amap_open
     cmp x17, #1
     b.ne .Amap_open
@@ -556,7 +574,7 @@ vc_bytes:
     cmp x11, x20
     b.ne .Amap_open
     ldr x11, [x21]
-    cmp x11, #64, lsl #12
+    cmp x11, x20
     b.ls .Acollect
 .Amap_open:
     mov x0, #0
@@ -570,12 +588,24 @@ vc_bytes:
     cmn x0, #4
     b.eq .Amap_open
     tbnz x0, #63, .Amap_full
+    add x10, x10, x20
+    stur x10, [x16, #-8]
+    b .Amap_install
+.Amap_reuse:
+    // Only the normal sweep can remove an unreachable descriptor.
+    // Clear the entire rounded payload before reinserting it in order.
+    stp xzr, xzr, [x16, #-40]
+    mov x12, x0
+    sub x9, x20, #16
+    bl .Azero_bulk
+    sub x0, x0, #16
+    ldur x9, [x16, #-16]
+    add x9, x9, x20
+.Amap_install:
     ldr x11, [sp]
     stp x20, x11, [x0]
     add x0, x0, #16
     stur x9, [x16, #-16]
-    add x10, x10, x20
-    stur x10, [x16, #-8]
     add x11, x16, x17, lsl #4
 .Amap_insert:
     cmp x11, x16
@@ -767,17 +797,24 @@ vc_bytes:
     b.eq .Amaps_done
     ldp x0, x1, [x9], #16
     tbnz x1, #0, .Alive_map
+    // Leave large, possibly sparse mappings on the unmap path.
+    cmp x1, #512, lsl #12
+    b.hi .Aunmap
+    cbnz x19, .Amap_park
     // The mark work list in x26 is now empty. Hold at most one dead
-    // extent for a pending byte mapping of exactly the same physical
-    // size. Leave larger, possibly sparse mappings on the unmap path.
-    cbnz x19, .Aunmap
+    // extent for a pending mapping of exactly the same physical size.
     cbnz x26, .Aunmap
     cmp x1, x20
     b.ne .Aunmap
-    cmp x1, #512, lsl #12
-    b.hi .Aunmap
     mov x26, x0
     b .Akeep_map
+.Amap_park:
+    // An ordinary allocation triggered collection. Retain one dead
+    // extent outside the active table, even across subsequent sweeps.
+    ldur x13, [x16, #-40]
+    cbnz x13, .Aunmap
+    stp x0, x1, [x16, #-40]
+    b .Anext_map
 .Alive_map:
     sub x1, x1, #1
 .Akeep_map:
