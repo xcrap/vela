@@ -103,6 +103,32 @@ fn reduce(kind: u64, mut out: u8[], at: u64) -> u64 {
     return x86.op(mut out, p, 0x4889fb)              // value in x0, end already in x1
 }
 
+// Consume only complete groups after the decimal point. RDX is bounded
+// by both the input length and the lookahead limit. On the first partial
+// group leave the cursor and coefficient unchanged for the scalar loop.
+fn fractionGroups(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x4889d04c29d0)         // remaining = rdx - r10
+    short = x86.op(mut out, p, 0x4883f80472)
+    p = x86.op(mut out, short + 1, 0x428b0413)     // mov eax,[rbx+r10]
+    // The first non-digit sets a high bit. Earlier digits cannot
+    // cause a carry or borrow into that byte.
+    p = x86.op(mut out, p, 0x8d8846464646)
+    p = x86.op(mut out, p, 0x2d3030303009c1)
+    partial = x86.op(mut out, p, 0xf7c18080808075)
+    // Form two 0..99 pairs, then one 0..9999 value. The final width
+    // check discards any lookahead digit beyond the 19-digit limit.
+    p = x86.op(mut out, partial + 1, 0x69c0010a0000)
+    p = x86.op(mut out, p, 0xc1e80825ff00ff00)
+    p = x86.op(mut out, p, 0x69c001006400)
+    p = x86.op(mut out, p, 0xc1e810)
+    p = x86.op(mut out, p, 0x4869ff10270000)       // rdi *= 10000
+    p = x86.op(mut out, p, 0x4801c74983c204eb)     // rdi += rax, r10 += 4
+    p = x86.put(mut out, p, 1, at - p - 1)
+    out[short] = p - short - 1
+    out[partial] = p - partial - 1
+    return p
+}
+
 // Read one unsigned fixed-point magnitude in a leaf call. Bound the
 // input to 20 bytes plus one lookahead byte, enough for a decimal point
 // and 19 digits. Reject longer/exponent forms without publishing a prefix.
@@ -121,9 +147,10 @@ fn magnitude(mut out: u8[], at: u64) -> u64 {
     leading = 0
     integral = 0
     for part in 0..2 {
+        if part == 1 { p = fractionGroups(mut out, p) }
         loop = p
-        exits[part] = x86.op(mut out, p, 0x4939d273) // i == limit
-        p = x86.op(mut out, exits[part] + 1, 0x420fb60413)
+        exits[part] = x86.op(mut out, p, 0x4939d20f83) // i == limit
+        p = x86.op(mut out, exits[part] + 4, 0x420fb60413)
         delimiter = x86.op(mut out, p, 0x8d48d083f90977)
         p = delimiter + 1
         if part == 0 {
@@ -135,14 +162,14 @@ fn magnitude(mut out: u8[], at: u64) -> u64 {
         p = x86.put(mut out, p, 1, loop - p - 1)
         out[delimiter] = p - delimiter - 1
         if part == 0 {
-            integral = x86.op(mut out, p, 0x3c2e75)
-            p = x86.op(mut out, integral + 1, 0x49ffc24d89d3)
+            integral = x86.op(mut out, p, 0x3c2e0f85)
+            p = x86.op(mut out, integral + 4, 0x49ffc24d89d3)
         }
     }
-    out[integral] = p - integral - 1
+    x86control.rel(mut out, integral, p)
     exponent = x86.op(mut out, p, 0x0c203c6574)
     p = exponent + 1
-    for j in 0..2 { out[exits[j]] = p - exits[j] - 1 }
+    for j in 0..2 { x86control.rel(mut out, exits[j], p) }
     p = x86.op(mut out, p, 0x4c89d04829f031f6)    // width in rax
     integer = x86.op(mut out, p, 0x4d85db74)
     empty = x86.op(mut out, integer + 1, 0x4c89d64c29de74)
@@ -255,18 +282,23 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
         p = x86.op(mut out, notQuote + 4, 0x4989f248ffc6) // save start and step past quote
     }
     direct = 0
+    control = 0
     single = 0
     last = 0
     if kind == space {
-        direct = x86.op(mut out, p, 0x803c33200f87) // no whitespace at this offset
-        // A single space between a colon and value needs no SIMD setup.
-        // Consume it first. Other bytes <= 32 still need the exact mask.
-        other = x86.op(mut out, direct + 4, 0x75) // jne general
-        p = x86.op(mut out, other + 1, 0x48ffc6)
+        // Most calls stop immediately or consume one byte. A space or
+        // one of HT, LF and CR can be handled without setting up SIMD.
+        // BT sees only 0..31, so a high byte cannot alias a control.
+        direct = x86.op(mut out, p, 0x0fb604333c200f87)
+        blank = x86.op(mut out, direct + 4, 0x74)
+        p = x86.op(mut out, blank + 1, 0xb900260000) // ecx = bits 9, 10, 13
+        control = x86.op(mut out, p, 0x0fa3c10f83)   // bt ecx,eax / jnc
+        p = control + 4
+        out[blank] = p - blank - 1
+        p = x86.op(mut out, p, 0x48ffc6)
         last = x86.op(mut out, p, 0x4839d60f83)
         single = x86.op(mut out, last + 4, 0x803c33200f87)
         p = single + 4
-        out[other] = p - other - 1
     }
     if kind == hashed || kind == digits { p = x86.op(mut out, p, 0x4989f2) }
     if kind == hashed { p = x86.load(mut out, p, 11, 3) }
@@ -319,7 +351,9 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     out[stop] = p - stop - 1
     if extra != 0 { out[extra] = p - extra - 1 }
     if kind == space {
+        x86control.rel(mut out, outside, p) // skip at or beyond EOF returns its input offset
         x86control.rel(mut out, direct, p)
+        x86control.rel(mut out, control, p)
         x86control.rel(mut out, single, p)
         x86control.rel(mut out, last, p)
     }
@@ -345,6 +379,6 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     else { p = x86.op(mut out, p, 0x4889f3) }
     p = x86.op(mut out, p, 0x41ffa7f0000000)
     x86control.rel(mut out, tagged, p)
-    x86control.rel(mut out, outside, p)
+    if kind != space { x86control.rel(mut out, outside, p) }
     return p
 }

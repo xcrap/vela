@@ -61,6 +61,16 @@ class Checks(unittest.TestCase):
                     token = raw[:-position] + "." + raw[-position:]
                     check("[" + token + "]", ["vela"])
             check(r'["\ud83c\udf0a\u0080\u2600",{"\u00e9":"\u20ac\u03a9"}]', ["vela"])
+            # Force every transition around an escaped field, including
+            # multiple escaped scalars, adjacent quotes and reused keys.
+            for length in (0, 1, 7, 8, 15, 16, 17, 32, 63, 64):
+                name = 'x' * length + r'\u00e9\u20ac\ud83d\ude00\\\"'
+                check('{"' + name + '": "", "' + name + '" : [0.12345678,'
+                      '-1.0000000000000001, {"":"'+ name + '"}, [], true]}', ["vela"])
+            check('[' + ', '.join('[-0,' + str(n) + '.0123456789012]' for n in range(100)) + ']', ["vela"])
+            for width in range(1, 20):
+                for suffix in ('', 'e2', 'E-3'):
+                    check('1.' + ('1234567890' * 2)[:width] + suffix, ["vela"])
             rng = random.Random(37)
             values = []
             for n in range(1, 19):

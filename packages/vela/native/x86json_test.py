@@ -88,15 +88,18 @@ class JsonScans(NativeCase):
             self.run_cmd(LINK, program, "-o", exe, "--kernel", kernel)
             exe.chmod(0o700)
             image = exe.read_bytes()
-            for code in ("66 0f da ca 66 0f 74 c8", "66 0f f8 c2 66 0f 6f c8",
+            for code in ("48 69 ff 10 27 00 00 48 01 c7", "66 0f da ca 66 0f 74 c8", "66 0f f8 c2 66 0f 6f c8",
                          "66 0f 74 f4 66 0f eb ce", "48 c1 e0 08 48 09 c6 48 89 fb"):
                 self.assertEqual(bytes.fromhex(code) in image, native, code)
             for width in [0, 1, 7, 8, 15, 16, 17, 31, 32, 33, 65]:
                 # Run from every alignment, including starts on UTF-8
                 # continuation bytes, past EOF and at the wrapping limit.
-                doc = (b" \x0b \x0c a b \t x " + b"1234567890" * 7 + b"a" + b" \n\r\t" * 17 + b"\x0b" +
+                doc = (b" \x0b \x0c a b \t x \r1\na\tx\t\rb\x1c = " + b"1234567890" * 7 + b"a" + b" \n\r\t" * 17 + b"\x0b" +
                        bytes(range(1, 128)) + "🌊京".encode() + b"0.0,12e+3;0E2;01.5;2.,00;19.001;0.000000000000000001;" +
                        b"1234567890123456789.8;1.234567890123456789;1.2345678901234567890;" +
+                       b"1.00000000,12.3456789012345678,00.000000000,0.99999999e5," +
+                       b",".join(b"0." + b"2" * k + b"/1234567890" for k in range(10)) +
+                       b",".join(b"2." + b"3" * k + b":3333333333" for k in range(10)) +
                        b"7" * width + (b" " if width == 31 else b""))
                 raw = (b"A" * 50 + b'"' + b"z" * 50 + b"\\" + b"X" * 50 + b"\x1f" +
                        bytes(range(256)) + b"b" * width)
