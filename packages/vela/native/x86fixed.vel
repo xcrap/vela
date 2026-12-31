@@ -410,7 +410,192 @@ fn repeatRows(nodes: u64[], images: u64[], count: u64, begin: u64, mut out: u8[]
     return x86control.rel(mut out, p, begin)
 }
 
-fn body(nodes: u64[], end: u64, vex: bool, mut guards: u64[], mut out: u8[], at: u64) -> u64 {
+// Retain repeated scalar or paired row updates in XMM16..31. Entries
+// 16..31 name the defining stores, and each scheduled node holds either
+// a register, a tagged register, zero for ordinary lowering or ~0 to skip.
+const slots = 0
+const updates = 1
+const invariant = 2
+const fromSlot = 32
+const toSlot = 64
+const sharedInput = 96
+
+// Only replace a complete load, arithmetic operation and store of the
+// same words. Require both intermediates dead afterwards, including in
+// every check snapshot. Never consume a suppressed right operand.
+fn update(nodes: u64[], s: u64) -> u64 {
+    i = nodes[s+left]
+    if i+width != s || nodes[i+high] != 0 || nodes[i+last] != s || folded(nodes, i, true) ||
+       (nodes[i] != 0x58 && nodes[i] != 0x59 && nodes[i] != 0x5c) { return 0 }
+    a = nodes[i+left]
+    b = nodes[i+right]
+    if nodes[a] != load || nodes[a+high] != 0 || nodes[b+high] != 0 ||
+       nodes[a+offset] != nodes[s+offset] || nodes[a+last] != i || a == b ||
+       nodes[b+mate] == a || nodes[i+broadcasts] != 0 { return 0 }
+    if nodes[s+mate] != 0 {
+        peer = nodes[i+mate]
+        if peer == 0 || nodes[a+mate] == 0 || nodes[b+mate] == 0 || nodes[nodes[s+mate]+left] != peer ||
+           nodes[peer+left] != nodes[a+mate] || nodes[peer+right] != nodes[b+mate] { return 0 }
+    } else if nodes[a+mate] != 0 || nodes[i+mate] != 0 { return 0 }
+    j = a+width
+    while j < i {
+        if nodes[j+high] == 0 {
+            if nodes[j] < 0x51 { return 0 }
+            for k in left..right+1 {
+                arg = nodes[j+k]
+                if arg == a || (arg != 0 && nodes[arg+mate] == a) { return 0 }
+            }
+        }
+        j = j+width
+    }
+    return a
+}
+
+// Select disjoint ranges that are always accessed with the same width.
+// Reject partial overlaps and any access that would require a shuffle.
+// A folded load can become a register operand only with a plain left lane.
+fn eligible(nodes: u64[], end: u64, s: u64) -> bool {
+    lo = nodes[s+offset]
+    pair = nodes[s+mate] != 0
+    hi = lo+8
+    if pair { hi = hi+8 }
+    reads = 0
+    i = first
+    while i < end {
+        if nodes[i+high] == 0 && (nodes[i] == load || nodes[i] == store) {
+            off = nodes[i+offset]
+            two = nodes[i+mate] != 0
+            limit = off+8
+            if two { limit = limit+8 }
+            if off < hi && limit > lo {
+                if off != lo || pair != two { return false }
+                if nodes[i] == load {
+                    if nodes[i+broadcasts] != 0 { return false }
+                    if folded(nodes, i+width, true) {
+                        a = nodes[i+width+left]
+                        if nodes[a+high] != 0 || nodes[a+mate] == i { return false }
+                    }
+                    reads = reads+1
+                } else {
+                    a = nodes[i+left]
+                    if nodes[a+high] != 0 || (two && nodes[nodes[i+mate]+left] != nodes[a+mate]) { return false }
+                }
+            }
+        }
+        i = i+width
+    }
+    return reads >= 2
+}
+
+fn cachePlan(nodes: u64[], end: u64, mut plan: u64[]) {
+    s = first
+    while s < end {
+        if nodes[s] == store && nodes[s+high] == 0 {
+            a = update(nodes, s)
+            if plan[s] == 0 && plan[slots] < 16 && eligible(nodes, end, s) {
+                reg = plan[slots]+16
+                plan[slots] = plan[slots]+1
+                plan[reg] = s
+                j = first
+                while j < end {
+                    if nodes[j+high] == 0 && (nodes[j] == load || nodes[j] == store) &&
+                       nodes[j+offset] == nodes[s+offset] {
+                        plan[j] = reg
+                        if nodes[j] == load && folded(nodes, j+width, true) { plan[j+width] = reg+fromSlot }
+                    }
+                    j = j+width
+                }
+            }
+            if a != 0 && plan[s] != 0 && plan[s-width] == 0 {
+                plan[s-width] = plan[s]
+                plan[s] = ~0
+                plan[a] = ~0
+                plan[updates] = plan[updates]+1
+            }
+        }
+        s = s+width
+    }
+    i = first
+    while i < end {
+        other = nodes[i+mate]
+        a = nodes[i+left]
+        b = nodes[i+right]
+        // Preserve the ordinary load folding when a memory operand was
+        // not retained. The register allocated to it is uninitialized.
+        if nodes[i+high] == 0 && nodes[i] >= 0x58 && plan[i] == 0 && !folded(nodes, i, true) &&
+           nodes[b+high] == 0 &&
+           (other == 0 || (nodes[b+mate] != 0 && nodes[other+right] == nodes[b+mate])) {
+            if other != 0 && a < first && nodes[other+left] == a {
+                plan[invariant] = plan[invariant] | (1 << (a/width))
+                plan[i] = sharedInput
+            } else if i+width < end && nodes[a+high] == 0 && nodes[i+last] == i+width &&
+                      nodes[i+width] == store &&
+                      nodes[i+width+left] == i && plan[i+width] != 0 && plan[i+width] != ~0 &&
+                      ((other == 0 && nodes[i+width+mate] == 0) ||
+                       (other != 0 && nodes[i+width+mate] != 0 && nodes[a+mate] == nodes[other+left])) {
+                plan[i] = plan[i+width]+toSlot
+                plan[i+width] = ~0
+            }
+        }
+        i = i+width
+    }
+}
+
+// XMM16..31 hold the same full words through the loop. EVEX.128 uses
+// the same two independent lanes and the same rounding as the VEX body.
+fn evex(dest: u64, lhs: u64, rhs: u64, pair: bool) -> u64 {
+    r = 0xf1 ^ ((dest & 8) << 4) ^ (dest & 16) ^ ((rhs & 24) << 2)
+    v = 0x85 | ((~lhs & 15) << 3)
+    if !pair { v = v | 2 }
+    return 0x62000000 | (r << 16) | (v << 8) | ((~lhs & 16) >> 1)
+}
+
+fn transfer(nodes: u64[], plan: u64[], op: u64, mut out: u8[], at: u64) -> u64 {
+    p = at
+    if op == 0x10 {
+        for j in 1..33 {
+            if (plan[invariant] & (1 << j)) != 0 { p = broadcast(nodes, j*width, nodes[j*width+host], mut out, p) }
+        }
+    }
+    for reg in 16..16+plan[slots] {
+        s = plan[reg]
+        head = evex(reg, 0, 7, nodes[s+mate] != 0)
+        // Force disp32. Compressed EVEX offsets depend on tuple width.
+        p = x86.op(mut out, p, (head << 16) | (op << 8) | 0x87 | ((reg & 7) << 3))
+        p = x86.put(mut out, p, 4, nodes[s+offset])
+    }
+    return p
+}
+
+fn cached(nodes: u64[], i: u64, reg: u64, mut out: u8[], at: u64) -> u64 {
+    if reg == ~0 { return at }
+    op = nodes[i]
+    dest = reg
+    lhs = reg
+    rhs = nodes[nodes[i+right]+host]
+    pair = nodes[i+mate] != 0
+    if reg == sharedInput { return binary(nodes, i, rhs, mut out, at) }
+    if reg >= toSlot {
+        dest = reg-toSlot
+        lhs = nodes[nodes[i+left]+host]
+    } else if reg >= fromSlot {
+        dest = nodes[i+host]
+        lhs = nodes[nodes[i+left]+host]
+        rhs = reg-fromSlot
+    } else if op == load || op == store {
+        if op == load {
+            dest = nodes[i+host]
+            rhs = reg
+        } else { rhs = nodes[nodes[i+left]+host] }
+        op = 0x28
+        pair = true
+        lhs = 0
+    }
+    head = evex(dest, lhs, rhs, pair)
+    return x86.op(mut out, at, (head << 16) | (op << 8) | 0xc0 | ((dest & 7) << 3) | (rhs & 7))
+}
+
+fn body(nodes: u64[], end: u64, vex: bool, plan: u64[], mut guards: u64[], mut out: u8[], at: u64) -> u64 {
     p = at
     count = 0
     i = first
@@ -430,7 +615,8 @@ fn body(nodes: u64[], end: u64, vex: bool, mut guards: u64[], mut out: u8[], at:
             p = p+4
         }
         if nodes[i+high] == 0 && !folded(nodes, i+width, vex) {
-            p = operation(nodes, i, vex, mut out, p)
+            if plan.len != 0 && plan[i] != 0 { p = cached(nodes, i, plan[i], mut out, p) }
+            else { p = operation(nodes, i, vex, mut out, p) }
             // Duplicate a shared factor once if multiple vectors use it.
             if nodes[i+broadcasts] >= 2 && !(vex && nodes[i] == load) {
                 p = broadcast(nodes, i, nodes[i+host], mut out, p)
@@ -441,9 +627,9 @@ fn body(nodes: u64[], end: u64, vex: bool, mut guards: u64[], mut out: u8[], at:
     return p
 }
 
-// Keep all row stores in source order. On either sign of zero, publish
-// exactly the register state at the check and rejoin its original MOV
-// X4,X2, including the original call and any returning error handler.
+// Every path computes updates in source order. Before exposing a failed
+// check, publish the retained words and register state, then rejoin the
+// original MOV X4,X2 including any returning error handler.
 fn emit(src: u8[], start: u64, stop: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
     nodes = array(800*width)
     images = array(25*36)
@@ -462,6 +648,10 @@ fn emit(src: u8[], start: u64, stop: u64, offsets: u64[], mut out: u8[], at: u64
     guards = array(24)
     wide = array(24)
     leave = 0
+    cachedExit = 0
+    plain = array(0)
+    plan = array(end)
+    extra = array(24)
     // Bound the two bodies within the 32 KiB linker scratch buffer.
     // Per body allow 23 bytes per node (three shuffles and arithmetic),
     // 20 per check and 384 for repeatRows. Each shared restore takes
@@ -475,21 +665,65 @@ fn emit(src: u8[], start: u64, stop: u64, offsets: u64[], mut out: u8[], at: u64
         p = x86.op(mut out, p, 0x49837f18400f82) // cmp qword [r15+24],64 / jb
         push(mut bail, p)
         p = x86.avx2(mut out, p+4, mut bail)
-        begin = x86.op(mut out, p, 0x4c89d3)
-        p = body(nodes, end, true, mut wide, mut out, begin)
+        cachePlan(nodes, end, mut plan)
+        useCache = plan[updates] >= 2
+        if useCache {
+            // Each body fits 512*23 + 12*20 bytes. For three bodies
+            // reserve 13 restores, three back edges, 14 transfers of 16
+            // registers, up to 32 broadcasts and 512 bytes as above.
+            // 21000 + 13*500 + 3*384 + 14*160 + 32*6 + 512 < 32768.
+            scratch = heap(16384)
+            sizes = body(nodes, end, true, plain, mut wide, mut scratch, 0)
+            sizes = sizes+body(nodes, end, false, plain, mut wide, mut scratch, 0)
+            sizes = sizes+body(nodes, end, true, plan, mut wide, mut scratch, 0)
+            useCache = sizes <= 21000
+        }
+        startCache = 0
+        begin = p
+        if useCache {
+            // Require AVX512F, AVX512VL and all OS-managed vector state.
+            p = x86.op(mut out, p, 0x81e300000180) // CPUID.7 EBX bits 16,31
+            p = x86.op(mut out, p, 0x81fb00000180)
+            p = x86.op(mut out, p, 0x7510) // jne clear
+            p = x86.op(mut out, p, 0x4181e3e0000000) // XCR0 bits 5..7
+            p = x86.op(mut out, p, 0x4181fbe0000000)
+            p = x86.op(mut out, p, 0x7403) // je ready
+            p = x86.op(mut out, p, 0x4531db) // clear: xor r11d,r11d
+            // Execute one ordinary iteration before retaining any rows.
+            // Every retained word has then been safely read and written.
+            // R11D stays untouched across the body and its back edge.
+            begin = x86.op(mut out, p, 0x4c89d3eb09) // mov rbx,r10 / jmp body
+            startCache = x86.op(mut out, begin, 0x4585db0f85) // test r11d,r11d / jnz
+            p = startCache+4
+        } else {
+            begin = x86.op(mut out, p, 0x4c89d3)
+            p = begin
+        }
+        p = body(nodes, end, true, plain, mut wide, mut out, p)
         p = repeatRows(nodes, images, count, begin, mut out, p)
         leave = x86.op(mut out, p, 0xe9)
-        for jump in bail { x86control.rel(mut out, jump, leave+4) }
-        p = x86.op(mut out, leave+4, 0x4c89d3)
+        p = leave+4
+        if useCache {
+            x86control.rel(mut out, startCache, p)
+            entry = transfer(nodes, plan, 0x10, mut out, p)
+            p = body(nodes, end, true, plan, mut extra, mut out, entry)
+            p = repeatRows(nodes, images, count, entry, mut out, p)
+            p = transfer(nodes, plan, 0x11, mut out, p)
+            cachedExit = x86.op(mut out, p, 0xe9)
+            p = cachedExit+4
+        }
+        for jump in bail { x86control.rel(mut out, jump, p) }
+        p = x86.op(mut out, p, 0x4c89d3)
     }
     begin = p
-    p = body(nodes, end, false, mut guards, mut out, p)
+    p = body(nodes, end, false, plain, mut guards, mut out, p)
     resume = stop
     if repeat {
         p = repeatRows(nodes, images, count, begin, mut out, p)
         resume = stop+2
     }
     if leave != 0 { x86control.rel(mut out, leave, p) }
+    if cachedExit != 0 { x86control.rel(mut out, cachedExit, p) }
     p = restore(nodes, images, count, mut out, p)
     p = x86.store(mut out, p, 7, 4)
     p = x86.op(mut out, p, 0x488d05)
@@ -498,6 +732,12 @@ fn emit(src: u8[], start: u64, stop: u64, offsets: u64[], mut out: u8[], at: u64
     p = x86.op(mut out, p, 0xe9)
     p = x86control.rel(mut out, p, offsets[resume])
     for j in 0..count {
+        if cachedExit != 0 {
+            // Publish all retained words before restoring the ordinary
+            // register image and rejoining the original returning check.
+            x86control.rel(mut out, extra[j], p)
+            p = transfer(nodes, plan, 0x11, mut out, p)
+        }
         x86control.rel(mut out, guards[j], p)
         if leave != 0 { x86control.rel(mut out, wide[j], p) }
         p = restore(nodes, images, j, mut out, p)

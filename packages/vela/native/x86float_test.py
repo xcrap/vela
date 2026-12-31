@@ -1034,6 +1034,83 @@ fn main() {
             self.assertRegex(image, rb"\xc5[\xfb\x7b]\x12.\x18")  # VMOVDDUP
             self.assertRegex(image, rb"\xc5.\x51[\xc0-\xff]")  # VSQRTSD
 
+    def test_retained_rows_publish_before_a_returning_check(self):
+        for case in ("all", "partial", "late_zero", "short", "one", "live", "nan", "negative"):
+            trips = 63 if case == "short" else 64
+            start = 4 if case == "late_zero" else 137
+            updates = 1 if case == "one" else 2
+            code = ["stp x29, x30, [sp, #-16]!", "sub sp, sp, #48", "mov x19, sp"]
+            high = 0xfff8000000000031 if case == "nan" else bits(-0.0 if case == "negative" else 16.0)
+            factor = 0.0 if case == "negative" else 2.0
+            for i, word in enumerate((bits(start), high, bits(1.0), bits(factor), bits(3.0)), 1):
+                code += load(0, word) + [f"str x0, [x19, #{8*i}]"]
+            code += load(26, bits(1.0)) + [f"mov x3, #{trips}", "cmp x19, x19", "mov x2, x19",
+                                          ".Lfixed93:", "ldr x0, [x2, #24]", "mov x7, x0",
+                                          "ldr x0, [x2, #32]", "mov x8, x0"]
+            for _ in range(updates):
+                for reg, off in ((7, 8), (8, 16)):
+                    code += [f"ldr x0, [x2, #{off}]"]
+                    if case == "live":
+                        code += [f"mov x{reg+6}, x0"]
+                    code += [f"mov x1, x{reg}", "fmov d0, x0", "fmov d1, x1", "fsub d0, d0, d1",
+                             "fmov x0, d0", f"str x0, [x2, #{off}]"]
+            # [40] is retained and [24] stays in memory. The first add
+            # must still load its folded RHS before updating [40]. The
+            # second add can read the retained RHS without a reload.
+            add = ["fmov d0, x0", "fmov d1, x1", "fadd d0, d0, d1", "fmov x0, d0"]
+            code += ["ldr x0, [x2, #40]", "ldr x1, [x2, #24]"] + add + ["str x0, [x2, #40]"]
+            code += ["mov x0, x26", "ldr x1, [x2, #40]"] + add + ["mov x20, x0"]
+            if case == "partial":
+                code += ["ldr x13, [x2, #16]"]
+            code += ["ldr x0, [x2, #8]", "mov x9, x0", "ldr x0, [x2, #16]", "mov x10, x0"]
+            for r in (9, 10):
+                code += [f"mov x0, x{r}", f"mov x1, x{r-2}", "fmov d0, x0", "fmov d1, x1",
+                         "fmul d0, d0, d1", "fmov x0, d0", f"mov x{r+2}, x0"]
+            code += ["mov x1, x9", "mov x0, x26", "mov x4, x2", "fmov d0, x0", "fmov d1, x1",
+                     "lsl x2, x1, #1", "bl .check", "fdiv d0, d0, d1", "fmov x0, d0",
+                     "mov x2, x4", "sub x3, x3, #1", "cbnz x3, .Lfixed93", "b .done",
+                     ".check:", "cbz x2, .zero", "ret", ".zero:", "b.ne vc_trap",
+                     "cmp x3, #63", "b.ne vc_trap", "ldr x16, [x19, #8]", "cbnz x16, vc_trap",
+                     "ldr x16, [x19, #16]"]
+            code += load(17, bits(8.0)) + ["cmp x16, x17", "b.ne vc_trap", "fmov d1, x26",
+                                          "ret", ".done:", "b.ne vc_trap", "cbnz x3, vc_trap",
+                                          "ldr x16, [x19, #8]", "ldr x17, [x19, #16]"]
+            low = start - trips*updates
+            if case not in ("nan", "negative"):
+                high = bits(16.0 - 2*trips*updates)
+            code += ["ldr x18, [x19, #40]"]
+            expected = [(16, bits(low)), (17, high), (9, bits(low)), (10, high), (0, bits(1.0/low)),
+                        (26, bits(1.0)), (18, bits(3.0+trips)), (20, bits(4.0+trips))]
+            if case == "live":
+                expected += [(13, bits(low+1)), (14, bits(18.0 - 2*trips*updates))]
+            for reg, word in expected:
+                code += load(27, word) + [f"cmp x{reg}, x27", "b.ne vc_trap"]
+            image = self.execute("\n".join(code + ["add sp, sp, #48", "ldp x29, x30, [sp], #16"]))
+            probe = bytes.fromhex("81 e3 00 00 01 80 81 fb 00 00 01 80")
+            self.assertEqual(probe in image, case not in ("partial", "one", "live"), case)
+            if case in ("all", "short"):
+                self.retained_dispatch(image, trips)
+
+    def retained_dispatch(self, image, trips):
+        entry = image.index(bytes.fromhex("62 e1 fd 08 10 87 08 00 00 00"))
+        # Mark the first high-register preload. Force each feature check
+        # to fail and run all the unchanged arithmetic/exit assertions.
+        mark = bytes.fromhex("bf 2a 00 00 00 b8 3c 00 00 00 0f 05")
+        flagged = image[:entry] + mark + image[entry+len(mark):]
+        with tempfile.TemporaryDirectory() as work:
+            exe = Path(work) / "dispatch"
+            for before, after in (("81 e3 00 00 01 80", "81 e3 00 00 00 80"),
+                                  ("81 e3 00 00 01 80", "81 e3 00 00 01 00"),
+                                  ("41 81 e3 e0 00 00 00", "41 81 e3 60 00 00 00")):
+                self.assertEqual(flagged.count(bytes.fromhex(before)), 1)
+                exe.write_bytes(flagged.replace(bytes.fromhex(before), bytes.fromhex(after)))
+                exe.chmod(0o700)
+                self.assertEqual(subprocess.run([exe], timeout=5).returncode, 0)
+            exe.write_bytes(flagged)
+            flags = Path("/proc/cpuinfo").read_text().split()
+            active = trips >= 64 and all(f in flags for f in ("avx2", "avx512f", "avx512vl"))
+            self.assertEqual(subprocess.run([exe], timeout=5).returncode, 42 if active else 0)
+
     def test_fixed_rows_pack_independent_values_and_preserve_checked_state(self):
         for case in ("direct", "zero", "negative", "nan", "entry", "overlap", "pressure",
                      "unknown", "changed_check", "input_written"):
