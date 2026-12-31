@@ -1,4 +1,4 @@
-// Public: index emit pushes arguments localSource loadLocal
+// Public: index emit pushes pair arguments localSource loadLocal
 // Write counted values into the unused space of a managed word or byte
 // vector. Leave growth to the ordinary push and reproduce the scalar
 // loop's exit state when a batch finishes the entire range.
@@ -226,6 +226,23 @@ fn pushes(src: u8[], symbols: dict, mut scans: u64[]) {
         scans[i+1-n] = (28 << 32) | ((tag & 7) << 8) | n
         scans[i] = 0
     }
+    // Merge adjacent word pushes only when both values are pure
+    // register expressions and both headers use the same local. Frame
+    // slots can change under a store and must be loaded on each push.
+    prev = 0
+    for i in 80..scans.len-1 {
+        tag = scans[i]
+        n = tag & 255
+        if tag >> 32 != 28 || n < 4 || (tag & 256) != 0 ||
+           frame(x86row.word(src, i+n-2)) { continue }
+        first = i-prev
+        if prev != 0 && first == (scans[prev] & 255) &&
+           x86row.word(src, i-2) == x86row.word(src, i+n-2) {
+            scans[prev] = tag + first + (first << 16)
+            scans[i] = 0
+            prev = 0
+        } else { prev = i }
+    }
 }
 
 fn arguments(src: u8[], first: u64, n: u64, mut out: u8[], at: u64) -> u64 {
@@ -244,6 +261,31 @@ fn arguments(src: u8[], first: u64, n: u64, mut out: u8[], at: u64) -> u64 {
         }
     }
     return loadLocal(src, first+n-2, mut out, p)
+}
+
+// Two register-only word pushes to the same header can share a single
+// bounds decision, buffer read and count update. Enter the first ordinary
+// call if either push might grow, or if its store can change the header.
+// On that edge x0 and x1 are already the original arguments. The helper
+// reads neither x2 nor x12 before overwriting both.
+fn pair(src: u8[], i: u64, first: u64, n: u64, slow: u64, mut out: u8[], at: u64) -> u64 {
+    p = arguments(src, i, first, mut out, at)
+    p = x86.op(mut out, p, 0x488b3b4883c701) // rdi = count + 1
+    p = x86.op(mut out, p, 0x0f82)           // reject overflow
+    p = x86control.rel(mut out, p, slow)
+    p = x86.op(mut out, p, 0x483b7b080f83)   // second index >= capacity
+    p = x86control.rel(mut out, p, slow)
+    p = x86.op(mut out, p, 0xf5)
+    p = x86.save(mut out, p)
+    p = x86.op(mut out, p, 0x4c8b4310)       // r8 = payload
+    p = x86.op(mut out, p, 0x498d44f8f8)     // first destination
+    p = x86.op(mut out, p, 0x488d4b174829c1) // rcx = header + 23 - destination
+    p = x86.op(mut out, p, 0x4883f91f0f82)
+    p = x86control.rel(mut out, p, slow)
+    p = x86.op(mut out, p, 0x488930)          // first store
+    p = arguments(src, i+first, n-first, mut out, p)
+    p = x86.op(mut out, p, 0x498934f8)       // second store
+    return x86.op(mut out, p, 0x48ffc748893b)
 }
 
 fn indices(mut out: u8[], at: u64) -> u64 {
@@ -281,11 +323,11 @@ fn products(values: Series, mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0x49894a084c01c0)      // store second / advance
     p = x86.op(mut out, p, 0x4983c2104d39da72)    // add r10,16 / cmp r10,r11 / jb
     p = x86.put(mut out, p, 1, loop-p-1)
-    done = x86.op(mut out, p, 0xeb)
-    out[vectorized] = done-vectorized
+    done = x86.op(mut out, p, 0xe9)
+    out[vectorized] = done+4-vectorized-1
 
     // Form [i*step, (i+1)*step] and broadcast the wrapping pair stride.
-    p = x86.op(mut out, done+1, 0x66480f6ec04c01c0)
+    p = x86.op(mut out, done+4, 0x66480f6ec04c01c0)
     p = x86.op(mut out, p, 0x66480f6ec8)
     p = x86.op(mut out, p, 0x660f6cc14d01c0)
     p = x86.op(mut out, p, 0x66490f6ec8)
@@ -296,22 +338,34 @@ fn products(values: Series, mut out: u8[], at: u64) -> u64 {
     p = x86.load(mut out, p, 1, 4)
     p = x86.op(mut out, p, 0x66480f6ed7)          // movq xmm2,rdi
     p = x86.op(mut out, p, 0x660f6cd2)            // seed in both lanes
-    // Branch once per four elements. An odd number of pairs enters
-    // halfway through the loop, keeping every store inside the batch.
-    odd = x86.op(mut out, p, 0xf6c20275) // test dl,2 / jne second
-    loop = odd+1
-    p = loop
-    for i in 0..2 {
-        if i == 1 { out[odd] = p-odd-1 }
-        p = x86.op(mut out, p, 0x660f6fd8660fefda) // xmm3 = products ^ seed
-        p = x86.op(mut out, p, 0xf3410f7f1a)       // movdqu [r10],xmm3
-        p = x86.op(mut out, p, 0x660fd4c14983c210) // paddq xmm0,xmm1 / add r10,16
+    // Peel up to three complete pairs, then advance one cache line
+    // per branch and pointer update. RDX is the original word count,
+    // so its two low pair bits remain valid after the odd word peel.
+    for block in 0..3 {
+        skip = 0
+        if block == 0 { skip = x86.op(mut out, p, 0xf6c20274) }
+        if block == 1 { skip = x86.op(mut out, p, 0xf6c20474) }
+        if skip != 0 { p = skip+1 }
+        loop = p
+        for i in 0..(1 << block) {
+            p = x86.op(mut out, p, 0x660f6fd8660fefda) // xmm3 = products ^ seed
+            if i == 0 { p = x86.op(mut out, p, 0xf3410f7f1a) }
+            else {
+                p = x86.op(mut out, p, 0xf3410f7f5a)  // movdqu [r10 + 16*i],xmm3
+                p = x86.put(mut out, p, 1, 16*i)
+            }
+            p = x86.op(mut out, p, 0x660fd4c1)        // paddq xmm0,xmm1
+        }
+        p = x86.op(mut out, p, 0x4983c200 | (16 << block))
+        if skip != 0 { out[skip] = p-skip-1 }
+        else {
+            p = x86.op(mut out, p, 0x4d39da72)
+            p = x86.put(mut out, p, 1, loop-p-1)
+        }
     }
-    p = x86.op(mut out, p, 0x4d39da72)
-    p = x86.put(mut out, p, 1, loop-p-1)
     p = x86.store(mut out, p, 0, 3)
     p = x86.store(mut out, p, 1, 4)
-    out[done] = p-done-1
+    x86control.rel(mut out, done, p)
     return p
 }
 

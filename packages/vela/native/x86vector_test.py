@@ -8,7 +8,7 @@ from x86row_test import load, MASK
 
 FINISH = bytes.fromhex("48 8b 3b 4c 8b 43 10 b8 43 00 00 00")
 APPEND = bytes.fromhex("f3 41 0f 7f 02 66 0f d4 c1 49 83 c2 10")
-PRODUCT = bytes.fromhex("f6 c2 02 75 15 66 0f 6f d8 66 0f ef da f3 41 0f 7f 1a")
+PRODUCT = bytes.fromhex("f3 41 0f 7f 5a 30 66 0f d4 c1 49 83 c2 40 4d 39 da 72")
 RAMP = bytes.fromhex("f3 41 0f 7f 02 66 0f fc c1 49 89 ca 72")
 PERIODIC = bytes.fromhex("f3 41 0f 7f 02 49 89 ca 72")
 MASKED = bytes.fromhex("66 48 0f 7e c0 48 21 f8 4c 01 c0")
@@ -376,6 +376,42 @@ class VectorLoops(unittest.TestCase):
                     body = check_vector(code, 2, (41, expected))
                     self.check_loop(body, bytes.fromhex(mark + " 4c 89 eb 48 8b 3b"))
 
+    def test_pair_push(self):
+        marker = bytes.fromhex("48 8b 3b 48 83 c7 01 0f 82")
+        for cap in (1, 2, 3, 5):
+            for jump in (False, True):
+                with self.subTest(cap=cap, alternate=jump):
+                    code = vector(cap, (18,))
+                    values = (18, 12) if jump else (18, 22, 12)
+                    code.extend(["mov x19, #21", "mov x22, #25"])
+                    if jump:
+                        code.append("b .second")
+                    code.extend(["mov x0, x19", "add x0, x0, #1", "mov x1, x0", "mov x0, x21",
+                                 "bl vc_push", ".second:", "mov x0, x19", "mov x1, x22",
+                                 "eor x0, x0, x1", "mov x1, x0", "mov x0, x21", "bl vc_push"])
+                    if cap >= len(values):
+                        code.extend(["b.pl vc_trap", "b.eq vc_trap", "b.hs vc_trap", "b.vs vc_trap",
+                                     *expect(1, 12), *expect(2, len(values)),
+                                     "ldr x4, [x21, #16]", "cmp x4, x12", "b.ne vc_trap"])
+                    code.extend(["ldr x6, [x21, #8]", "ldr x7, [x21, #16]"])
+                    # After growth unused words are zero-initialized.
+                    newcap = cap
+                    while newcap < len(values):
+                        newcap *= 2
+                    body = check_vector(code, len(values), values + (0,) * (newcap-len(values)))
+                    self.check_loop(body, marker)
+
+    def test_pair_push_alias(self):
+        # The first store changes the data pointer, so the second one
+        # must use the real payload instead of overwriting header padding.
+        code = vector(3, ())
+        code.extend(["mov x19, x7", "add x7, x21, #16", "str x7, [x21, #16]",
+                     "mov x22, #23", "mov x0, x19", "mov x1, x0",
+                     "mov x0, x21", "bl vc_push", "mov x0, x22", "mov x1, x0",
+                     "mov x0, x21", "bl vc_push", "ldr x4, [x19, #8]", *expect(4, 23),
+                     "ldr x4, [x21, #24]", *expect(4, 0), "ldp x29, x30, [sp], #16"])
+        self.check_loop("\n".join(code), bytes.fromhex("48 8b 3b 48 83 c7 01 0f 82"))
+
     def test_cold_growth(self):
         guard = bytes.fromhex("48 8b 3b 48 3b 7b 08 0f 83")
         for byte in (False, True):
@@ -427,7 +463,7 @@ class VectorLoops(unittest.TestCase):
         self.check_loop(append(3, 9, 12, step=5, changed=True), PRODUCT, eligible=False)
 
     def test_product_pair_boundary(self):
-        for count in (7, 8, 9, 10, 11, 12, 13, 62, 63, 64, 65):
+        for count in (*range(7, 24), 62, 63, 64, 65):
             for step in (0, 1 << 63, 0xfedcba9876543211):
                 with self.subTest(count=count, step=step):
                     body = append(MASK-count, count, count+3, (31,), step=step,
