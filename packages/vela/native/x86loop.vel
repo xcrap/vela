@@ -1,4 +1,4 @@
-// Public: candidate emit
+// Public: candidate emit byteCount countPrefix
 // Specialize short scalar loops without changing alternate entry points.
 // Allow forward internal edges, one shared bounds exit and a final back edge.
 import x86
@@ -26,6 +26,90 @@ fn candidate(src: u8[], first: u64, scans: u64[]) -> u64 {
         if i >= first + 3 && (x86row.condition(w) || zero(w)) && target(w, i) == first { return i }
     }
     return 0
+}
+
+// Match a complete byte iteration, including the back edge. The byte,
+// accumulator, pointer, index and bound must be independent locals.
+// Reserve x0 and x1 for the temporary address and the final comparison.
+fn byteCount(src: u8[], i: u64, last: u64) -> bool {
+    if last != i + 12 || x86row.word(src, i) != 0xaa0003e1 ||
+       x86row.word(src, i+2) != 0x8b010000 || x86row.word(src, i+3) != 0x39400000 ||
+       x86row.word(src, i+11) != 0xeb01001f || (x86row.word(src, last) & 0xff00001f) != 0x54000003 { return false }
+    ptr = (x86row.word(src, i+1) >> 16) & 31
+    value = x86row.word(src, i+4) & 31
+    cmp = x86row.word(src, i+6)
+    inc = x86row.word(src, i+7)
+    count = inc & 31
+    index = x86row.word(src, i+9) & 31
+    limit = (x86row.word(src, i+10) >> 16) & 31
+    if x86row.word(src, i+1) != (0xaa0003e0 | (ptr << 16)) ||
+       x86row.word(src, i+4) != (0xaa0003e0 | value) ||
+       x86row.word(src, i+5) != (0xaa0003e0 | (value << 16)) ||
+       (cmp & 0xfffc03ff) != 0xf100001f ||
+       (inc & ~0x1000) != (0x9a800400 | (count << 16) | (count << 5) | count) ||
+       x86row.word(src, i+8) != (0x91000400 | (index << 5)) ||
+       x86row.word(src, i+9) != (0xaa0003e0 | index) ||
+       x86row.word(src, i+10) != (0xaa0003e1 | (limit << 16)) { return false }
+    used = 0x80000003
+    fields = ptr | (value << 5) | (count << 10) | (index << 15) | (limit << 20)
+    for k in 0..5 {
+        bit = 1 << ((fields >> (k * 5)) & 31)
+        if (used & bit) != 0 { return false }
+        used = used | bit
+    }
+    return true
+}
+
+// Process at most 255 vectors before summing the byte lanes, so a lane
+// of all matches still fits. Always leave a scalar iteration to write
+// the last byte, both comparison inputs and the exact outgoing flags.
+fn countPrefix(src: u8[], i: u64, mut out: u8[], at: u64) -> u64 {
+    ptr = (x86row.word(src, i+1) >> 16) & 31
+    needle = (x86row.word(src, i+6) >> 10) & 255
+    count = x86row.word(src, i+7) & 31
+    unequal = (x86row.word(src, i+7) & 0x1000) == 0
+    index = x86row.word(src, i+9) & 31
+    limit = (x86row.word(src, i+10) >> 16) & 31
+    // An alternate entry can supply a first offset other than the index.
+    p = x86.load(mut out, at, 1, index)
+    other = x86.op(mut out, p, 0x4839cb0f85)         // cmp rbx,rcx / jne scalar
+    p = x86.load(mut out, other+4, 2, limit)
+    past = x86.op(mut out, p, 0x4829da0f86)          // sub rdx,rbx / jbe scalar
+    p = x86.op(mut out, past+4, 0x48ffca48c1ea04)   // (remaining-1) / 16
+    small = x86.op(mut out, p, 0x0f84)
+    p = x86.load(mut out, small+4, 10, ptr)
+    p = x86.load(mut out, p, 0, count)
+    // Add the distance advanced and subtract matches for !=.
+    if unequal { p = x86.op(mut out, p, 0x4829d8) }
+    p = x86.op(mut out, p, 0x66490f7ed3b9)          // save xmm2 in r11
+    p = x86.put(mut out, p, 4, needle * 0x01010101)
+    p = x86.op(mut out, p, 0x660f6ec1)              // movd xmm0,ecx
+    batch = x86.op(mut out, p, 0x660f70c000)        // broadcast byte
+    p = x86.op(mut out, batch, 0xb9ff000000)        // mov ecx,255
+    p = x86.op(mut out, p, 0x4839ca480f42ca)        // cmovb rcx,rdx
+    p = x86.op(mut out, p, 0x4829ca660fefd2)        // rdx -= rcx, clear lanes
+    block = p
+    p = x86.op(mut out, p, 0xf3410f6f0c1a)          // movdqu xmm1,[r10+rbx]
+    p = x86.op(mut out, p, 0x660f74c8660ff8d1)      // pcmpeqb / psubb
+    p = x86.op(mut out, p, 0x4883c310ffc975)        // rbx += 16 / dec ecx / jnz
+    p = x86.put(mut out, p, 1, block-p-1)
+    p = x86.op(mut out, p, 0x660fefc9660ff6d1)      // psadbw against zero
+    for half in 0..2 {
+        if half == 1 { p = x86.op(mut out, p, 0x660f73da08) }
+        p = x86.op(mut out, p, 0x66480f7ed1)         // movq rcx,xmm2
+        if unequal { p = x86.op(mut out, p, 0x4829c8) }
+        else { p = x86.op(mut out, p, 0x4801c8) }
+    }
+    p = x86.op(mut out, p, 0x4885d275)
+    p = x86.put(mut out, p, 1, batch-p-1)
+    p = x86.op(mut out, p, 0x66490f6ed3)            // restore xmm2
+    if unequal { p = x86.op(mut out, p, 0x4801d8) }
+    p = x86.store(mut out, p, 0, count)
+    p = x86.store(mut out, p, 3, index)
+    x86.put(mut out, other, 4, p-other-4)
+    x86.put(mut out, past, 4, p-past-4)
+    x86.put(mut out, small, 4, p-small-4)
+    return p
 }
 
 fn divide(w: u64) -> bool { return (w & 0xffe0fc00) == 0x9ac00800 }

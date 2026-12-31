@@ -10,12 +10,92 @@ EXIT = bytes.fromhex("f5 9c 41 8f 87 00 02 00 00")
 # CMC and PUSHF alone can appear in the ordinary CMP translation.
 # Also require the writeback of guest x11 from RDX and the RBP pop.
 FIFTH = bytes.fromhex("66 4c 0f 6e d2 5d e9")
+COUNT = bytes.fromhex("66 0f 74 c8 66 0f f8 d1")
 DIV = bytes.fromhex("31 d2 48 f7 f6 48 89 c7 48 89 d3")
 
 
 @unittest.skipUnless(platform.machine() == "x86_64", "requires the x86-64 linker")
 class ScalarLoops(unittest.TestCase):
     execute = x86comparison_test.Comparisons.execute
+
+    def byte_loop(self, n, needle, op, *, alias=False, start=0, first=None, mid=False, uniform=False):
+        # Match every lane in alternating groups of sixteen, including
+        # whole groups of 255 vectors before the final scalar iteration.
+        raw = bytes(needle if uniform or (i // 16) % 3 != 1 else i & 255 for i in range(n + 1))
+        expected = 13
+        index = start
+        current = start if first is None else first
+        while index < n:
+            last = raw[current]
+            hit = (last == needle) == (op == "eq")
+            if not alias:
+                expected += hit
+            index += 1 + int(alias and hit)
+            current = index
+        count = "x21" if alias else "x20"
+        return self.execute(f"""
+    adrp x19, .sample
+    add x19, x19, :lo12:.sample
+    mov x23, #{n}
+    mov x20, #13
+    mov x21, #{start}
+    mov x3, #91
+    mov x0, #{start if first is None else first}
+    mov x1, x0
+    {"b .mid" if mid else ""}
+.Lrepeat881:
+    mov x1, x0
+.mid:
+    mov x0, x19
+    add x0, x0, x1
+    ldrb w0, [x0]
+    mov x24, x0
+    mov x0, x24
+    cmp x0, #{needle}
+    cinc {count}, {count}, {op}
+    add x0, x21, #1
+    mov x21, x0
+    mov x1, x23
+    cmp x0, x1
+    b.lo .Lrepeat881
+    b.ne vc_trap
+    cmp x0, x23
+    b.ne vc_trap
+    cmp x1, x23
+    b.ne vc_trap
+    cmp x21, x23
+    b.ne vc_trap
+    cmp x3, #91
+    b.ne vc_trap
+    cmp x24, #{last}
+    b.ne vc_trap
+    mov x0, #{expected}
+    cmp x20, x0
+    b.ne vc_trap
+    ret
+    .section .rodata
+    .byte 0
+.sample:
+    .byte {",".join(map(str, raw))}
+    .text
+""")
+
+    def test_byte_counter_preserves_tail_and_flags(self):
+        for size in (1, 15, 16, 17, 31, 32, 33, 255, 256, 4079, 4080, 4081, 4097, 8193):
+            for op in ("eq", "ne"):
+                with self.subTest(size=size, op=op):
+                    image = self.byte_loop(size, (size * 15) & 255, op)
+                    self.assertTrue(COUNT in image)
+
+    def test_byte_counter_alternate_entries_and_full_lanes(self):
+        for mid in (False, True):
+            self.byte_loop(90, 1, "eq", start=4, first=19, mid=mid)
+        for size in (4081, 4082, 8161, 8195):
+            self.byte_loop(size, 255, "eq", uniform=True)
+
+    def test_byte_counter_rejects_shared_induction(self):
+        image = self.byte_loop(16, 10, "eq", alias=True)
+        self.assertFalse(COUNT in image)
 
     def counted(self, body, before="", after="", count=5):
         return self.execute(f"""

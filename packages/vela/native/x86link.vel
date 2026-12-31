@@ -173,7 +173,9 @@ fn rows(src: u8[], symbols: dict, offsets: u64[], mut scans: u64[], mut scratch:
         if contains(label, ".Lrepeat") || contains(label, ".Lfields") {
             start = valueAt(symbols, k) / 4
             end = x86loop.candidate(src, start, scans)
-            if end != 0 && x86loop.emit(src, start, end, offsets, mut scratch, 0) > 0 {
+            if end != 0 && x86loop.byteCount(src, start, end) {
+                scans[start] = 32 << 32
+            } else if end != 0 && x86loop.emit(src, start, end, offsets, mut scratch, 0) > 0 {
                 scans[start] = (8 << 32) | end
             } else if end != 0 && x86float.loop(src, start, end, offsets, mut scratch, 0) > 0 {
                 scans[start] = (10 << 32) | end
@@ -888,6 +890,7 @@ fn stackedBinary(src: u8[], i: u64, n: u64, offsets: u64[], mut out: u8[], at: u
 }
 
 fn specialize(src: u8[], i: u64, tag: u64, offsets: u64[], symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
+    if tag >> 32 == 32 { return x86loop.countPrefix(src, i, mut out, at) }
     if tag >> 32 == 31 { return rowQuotient(src, i, tag & 0xffffffff, offsets, mut out, at) }
     if tag >> 32 == 30 { return x86float.update(src, i, tag & 0xffffffff, mut out, at) }
     if tag >> 32 == 29 { return x86memory.emit(tag & 0xffffffff, mut out, at) }
