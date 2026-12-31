@@ -431,6 +431,50 @@ fn main() {
             self.assertNotIn(".Lfixed", asm)
             self.assertIn(".Lpair", asm)
 
+    def test_repeated_fixed_rows_keep_trip_count_and_checks(self):
+        source = """
+fn repeat(mut a: u64[], lo: u64, hi: u64, step: f64) {
+    for k in lo..hi {
+        for i in 0..3 {
+            row = i * 2
+            x = fromBits(a[row])
+            for j in i + 1..3 {
+                other = j * 2
+                d = fromBits(a[other + 1])
+                x = x + step / d
+                next = floatBits(d - step)
+                a[other + 1] = next
+            }
+            a[row] = floatBits(x)
+        }
+    }
+}
+fn main() {
+    empty = array(0)
+    repeat(mut empty, 3, 3, 1.0)
+    repeat(mut empty, 4, 3, 1.0)
+    a = array(6)
+    for i in 0..a.len { a[i] = floatBits(f64(i) + 10.0) }
+    repeat(mut a, 3, 4, 1.0)
+    repeat(mut a, ~0 - 4, ~0, 1.0)
+    for word in a { print(word) }
+}
+"""
+        _, asm, output = self.verify(source)
+        self.assertRegex(asm, r"sub x3, x1, x0\n[^\n]+\n(\.Lfixed\d+):[\s\S]*?"
+                              r"sub x3, x3, #1\ncbnz x3, \1\n[^\n]+\nmov x1, x0\nmov x2, #0\nmov x4, #0")
+        self.assertEqual(len(output.splitlines()), 6)
+        for bad in (source.replace("array(6)", "array(5)"),
+                    source.replace("~0 - 4", "~0 - 14")):
+            _, asm, _ = self.verify(bad, failure=True)
+            self.assertIn("cbnz x3, .Lfixed", asm)
+        for slower in (source.replace("x = x + step / d", "x = x + f64(k) / d"),
+                       source.replace("a[row] = floatBits(x)\n        }",
+                                      "a[row] = floatBits(x)\n        }\n        print(42)")):
+            _, asm, _ = self.verify(slower)
+            self.assertIn(".Lfixed", asm)
+            self.assertNotIn("cbnz x3, .Lfixed", asm)
+
     def test_promoted_float_operand_does_not_need_x12(self):
         _, asm, output = self.verify("""
 fn step(a: f64, b: f64, c: f64, d: f64) -> f64 {

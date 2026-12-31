@@ -264,6 +264,27 @@ fn fixedRows(src: stringVector, start: u64, last: u64, inner: SuffixRows, n: u64
     return (last-start-work)*n + work*n*(n-1)/2 <= 4608
 }
 
+// A counted loop whose entire body is one fixed walk can reuse its
+// successful length check. Match both edges and the consecutive hidden
+// frame slots. Neither the cursor nor the limit may occur in the walk.
+fn repeatedRows(src: stringVector, start: u64, last: u64, end: u64) -> string {
+    if start < 17 || last+11 >= src.len || end < 2 { return "" }
+    head = src[start-17]
+    exit = src[start-12]
+    if !at(head, 0, ".Lcore") || src[start-16] != "ldr x0, [x29, #" + text((end-2)*8) + "]" ||
+       src[start-15] != "mov x1, x0" || src[start-14] != "ldr x0, [x29, #" + text((end-1)*8) + "]" ||
+       src[start-13] != "cmp x0, x1" || !at(exit, 0, "b.hs .Lcore") ||
+       !at(src[last+6], 0, ".Lcore") || src[last+7] != src[start-14] ||
+       src[last+8] != "add x0, x0, #1" || src[last+9] != "str x0, [x29, #" + text((end-1)*8) + "]" ||
+       src[last+10] != "b " + part(head, 0, head.len-1) ||
+       src[last+11] != part(exit, 5, exit.len) + ":" { return "" }
+    for i in start+1..last {
+        index = slot(src[i])
+        if index == end-1 || index == end-2 { return "" }
+    }
+    return part(exit, 5, exit.len)
+}
+
 // Each address comes from wordAccess and has an offset within one row.
 // The ordinary row lowering still removes balanced stack operations.
 fn rowSection(body: stringVector, first: u64, last: u64, mut section: stringVector) {
@@ -469,9 +490,24 @@ fn bufferLoop(src: stringVector, start: u64, cursor: u64, end: u64, mut dst: str
     }
     push(mut dst, "b.lo .Lchecked" + suffix)
     if expand {
+        // The enclosing guard has already established a positive count.
+        // Fixed walks never clobber x3 and restore x2 after each check.
+        exit = repeatedRows(src, start, last, end)
+        if exit != "" {
+            for j in start-16..start-13 { push(mut dst, src[j]) }
+            push(mut dst, "sub x3, x1, x0")
+        }
         push(mut dst, loadBuffer)
         push(mut dst, ".Lfixed" + suffix + ":")
         expandRows(body, pairStart, pairEnd, bound, stride*8, mut dst)
+        if exit != "" {
+            push(mut dst, "sub x3, x3, #1")
+            push(mut dst, "cbnz x3, .Lfixed" + suffix)
+            // Both scratch values equal the limit at normal loop exit.
+            push(mut dst, src[start-16])
+            push(mut dst, "mov x1, x0")
+            done = exit
+        }
         finishRows(done, division, false, mut dst)
         push(mut dst, ".Lchecked" + suffix + ":")
         return
