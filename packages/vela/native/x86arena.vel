@@ -173,38 +173,55 @@ fn blockIndex(mut out: u8[], at: u64) -> u64 {
     p = x86.load(mut out, at, 2, 5)
     p = x86.load(mut out, p, 10, 6)
     p = x86.load(mut out, p, 1, 4)
-    partial = x86.op(mut out, p, 0x4c09d275)           // start only at x5 = x6 = 0
-    empty = x86.op(mut out, partial+1, 0x4885c974)
-    large = x86.op(mut out, empty+1, 0x4881f90000000e77)
-    p = x86.load(mut out, large+1, 0, 23)
+    partial = x86.op(mut out, p, 0x4c09d20f85)         // start only at x5 = x6 = 0
+    empty = x86.op(mut out, partial+4, 0x4885c90f84)
+    p = x86.op(mut out, empty+4, 0x4881f90000000e)
+    large = x86.op(mut out, p, 0x0f87)
+    p = x86.load(mut out, large+4, 0, 23)
     p = x86.load(mut out, p, 11, 25)
     top = x86.op(mut out, p, 0x66480f6ec7)            // save x2
     p = x86.op(mut out, top, 0x8b3c1083e7f0)          // extent = header & -16
-    small = x86.op(mut out, p, 0x83ff2072)
-    p = x86.op(mut out, small+1, 0x66480f6ecf)        // remember final extent
-    over = x86.op(mut out, p, 0x4801d74839cf77)       // end > used
-    next = x86.op(mut out, over+1, 0x4139fa73)
-    chunk = next+1
+    small = x86.op(mut out, p, 0x83ff200f82)
+    over = x86.op(mut out, small+4, 0x4801d74839cf0f87) // end > used
+    next = x86.op(mut out, over+4, 0x4139fa73)
+    // Only store four entries if the fourth chunk begins strictly
+    // inside this extent. The 224 MiB guard leaves room to add 384.
+    p = x86.op(mut out, next+1, 0x4181c280010000)      // fourth = chunk + 384
+    scalar = x86.op(mut out, p, 0x4139fa73)
+    p = x86.op(mut out, scalar+1, 0x660f6eca)          // movd xmm1,edx
+    batch = x86.op(mut out, p, 0x660f70c900)           // four copies of start
+    p = x86.op(mut out, batch, 0xf3410f7f0b)
+    p = x86.op(mut out, p, 0x4983c310)
+    p = x86.op(mut out, p, 0x4181c200020000)           // fourth += 512
+    p = x86.op(mut out, p, 0x4139fa72)
+    p = x86.put(mut out, p, 1, batch-p-1)
+    out[scalar] = p-scalar-1
+    p = x86.op(mut out, p, 0x4181ea80010000)
+    tail = x86.op(mut out, p, 0x4139fa73)
+    chunk = tail+1
     p = x86.op(mut out, chunk, 0x4189134983c304)      // *index++ = start
     p = x86.op(mut out, p, 0x4181c280000000)          // chunk += 128
     p = x86.op(mut out, p, 0x4139fa72)
     p = x86.put(mut out, p, 1, chunk-p-1)
     out[next] = p-next-1
-    p = x86.op(mut out, p, 0x89fa39ca72)              // start = end
-    p = x86.put(mut out, p, 1, top-p-1)
-    p = x86.store(mut out, p, 2, 5)
+    out[tail] = p-tail-1
+    finish = x86.op(mut out, p, 0x39cf74)             // end == used
+    p = x86.op(mut out, finish+1, 0x89fae9)           // start = end
+    p = x86control.rel(mut out, p, top)
+    out[finish] = p-finish-1
+    p = x86.op(mut out, p, 0x29d7)                    // final extent = end - start
+    p = x86.store(mut out, p, 1, 5)
     p = x86.store(mut out, p, 10, 6)
-    p = x86.op(mut out, p, 0x66480f7ecf)
     p = x86.store(mut out, p, 7, 9)
-    p = x86.store(mut out, p, 2, 10)
+    p = x86.store(mut out, p, 1, 10)
     p = x86.op(mut out, p, 0x49c1ea0749ffca)
     p = x86.store(mut out, p, 10, 11)
-    out[small] = p-small-1
-    out[over] = p-over-1
+    x86control.rel(mut out, small, p)
+    x86control.rel(mut out, over, p)
     p = x86.op(mut out, p, 0x66480f7ec7)
-    out[partial] = p-partial-1
-    out[empty] = p-empty-1
-    out[large] = p-large-1
+    x86control.rel(mut out, partial, p)
+    x86control.rel(mut out, empty, p)
+    x86control.rel(mut out, large, p)
     return p
 }
 
@@ -215,10 +232,11 @@ fn skipWords(mut out: u8[], at: u64) -> u64 {
     mapped = x86.op(mut out, p, 0x4885c075)
     empty = x86.op(mut out, mapped+1, 0x4839f373)
     p = x86.load(mut out, empty+1, 0, 23)
-    top = x86.load(mut out, p, 1, 24)
+    p = x86.load(mut out, p, 1, 24)
+    top = x86.op(mut out, p, 0x4829c1)              // rcx = used - arena
     p = x86.op(mut out, top, 0x488b3b480fbaf73f)
-    p = x86.op(mut out, p, 0x4839c77205)
-    hit = x86.op(mut out, p, 0x4839cf72)
+    p = x86.op(mut out, p, 0x4889fa4829c2)         // offset = candidate - arena
+    hit = x86.op(mut out, p, 0x4839ca72)            // unsigned offset < size
     p = x86.op(mut out, hit+1, 0x4883c3084839f372)
     p = x86.put(mut out, p, 1, top-p-1)
     out[mapped] = p-mapped-1
@@ -396,7 +414,9 @@ fn clearPayload(mut out: u8[], at: u64) -> u64 {
 fn installPair(kind: u64, mut out: u8[], at: u64) -> u64 {
     p = at
     if kind != 2 {
-        // The wrapper leaves capacity and the original link below SP.
+        // Save capacity directly from its incoming register before
+        // clearing. Keep the two observable spill slots intact.
+        p = x86.store(mut out, p, 3, 9)
         p = x86.load(mut out, p, 11, 30)
         p = x86.op(mut out, p, 0x49895ef04d895ef8)
     }
@@ -408,14 +428,14 @@ fn installPair(kind: u64, mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0x49894230)           // store size
     if kind == 2 { p = x86.op(mut out, p, 0x480fbaf33f) } // btr rbx,63
     p = x86.op(mut out, p, 0x49895a38)           // store logical capacity
+    if kind != 2 { p = x86.op(mut out, p, 0x49895a18) } // vector capacity
     p = x86.op(mut out, p, 0x498d5a40)           // rbx = buffer payload
     p = clearPayload(mut out, p)
     if kind != 2 {
-        // Complete .Kpair_ready after clearing. Keep the saved NZCV,
-        // restore x9 to logical capacity and return the header in x0/x1.
-        p = x86.op(mut out, p, 0x488d73d0498b46f0) // rsi = header, rax = capacity
-        p = x86.store(mut out, p, 0, 9)
-        p = x86.op(mut out, p, 0x4889460848895e10)
+        // .Kpair_ready leaves the header in x0 and x1. The capacity
+        // and x9 already hold the original size, with no stack reload.
+        p = x86.op(mut out, p, 0x488d73d0)         // rsi = header
+        p = x86.op(mut out, p, 0x48895e10)         // header.data = payload
         p = x86.op(mut out, p, 0x4889f3)
     }
     return p
