@@ -155,6 +155,26 @@
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
         <time datetime="2026-12-31" class="mono">31 Dec 2026</time>
        </div>
+    <article id="change-f77b4de" data-area="language">
+     <div class="sub mono"><span>Strings</span><a class="hash" href="https://github.com/xcrap/vela/commit/f77b4de54eace6578871fc3ae66c4b794c2b3d54">f77b4de ↗</a></div>
+     <h4><a href="#change-f77b4de">Speed up short string copies</a></h4>
+     <p>The x86-64 runtime can append text directly when a buffer has room. It checks the total size before joining strings and handles short copies without reading past their ends.</p><a href="../benchmarks/#memory" class="under">Compare string operations <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-06bf0ee" data-area="language">
+     <div class="sub mono"><span>Runtime</span><a class="hash" href="https://github.com/xcrap/vela/commit/06bf0ee6c3712b66e5f973a546e3ea133315e9ff">06bf0ee ↗</a></div>
+     <h4><a href="#change-06bf0ee">Clear reused memory in larger blocks</a></h4>
+     <p>The collector can skip a run of unmarked blocks and write a single index entry without setting up a batch. A reused vector still starts with cleared storage.</p><a href="../benchmarks/#memory" class="under">Compare mixed allocation <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-d14aadd" data-area="language">
+     <div class="sub mono"><span>JSON</span><a class="hash" href="https://github.com/xcrap/vela/commit/d14aaddc5925c43e44fdbd8e3d7cc82282292432">d14aadd ↗</a></div>
+     <h4><a href="#change-d14aadd">Hash strings as the scanner advances</a></h4>
+     <p>The streaming reader checks each block of 16 bytes, folds ordinary bytes into the hash in order and reuses one buffer for Unicode escapes. Consecutive escapes skip the empty span between them.</p><a href="../benchmarks/#parsing" class="under">Compare JSON inputs <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-96fb5de" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/96fb5debd3c2e73d7899db9981f992fa3cf02225">96fb5de ↗</a></div>
+     <h4><a href="#change-96fb5de">Count byte matches in parallel</a></h4>
+     <p>On x86-64 a loop that counts a chosen byte can compare 16 at once. The last iteration still runs byte by byte, preserving the final value and loop condition.</p><a href="../benchmarks/#memory" class="under">Compare text processing <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
     <article id="change-d6c3b3f" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/d6c3b3fe0a3a689adaee521d9f850b49a61262c4">d6c3b3f ↗</a></div>
      <h4><a href="#change-d6c3b3f">Share checks across vector pushes</a></h4>

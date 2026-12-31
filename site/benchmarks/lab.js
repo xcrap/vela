@@ -1,5 +1,5 @@
 'use strict';
-const reports = 'https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-collect/';
+const reports = 'https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-strings/';
 const categories = document.getElementById('groups');
 const results = document.getElementById('results');
 const format = new Intl.NumberFormat('en-US', {maximumFractionDigits: 3});
@@ -193,6 +193,6 @@ fetch('lab.json').then(response=>{
 }).catch(()=>{
   results.textContent = 'The charts could not load. ';
   item(results,'a','','Open the measured results ↗').href =
-    'https://github.com/xcrap/vela/tree/main/bench/results/v0.9-linux-collect';
+    'https://github.com/xcrap/vela/tree/main/bench/results/v0.9-linux-strings';
   showBuilds();
 });

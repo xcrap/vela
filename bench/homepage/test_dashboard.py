@@ -16,7 +16,9 @@ class Dashboard(unittest.TestCase):
         rows = dict(charts.native_changes())
         for title, key in (("N-body", "nbody"), ("Mixed allocations", "alloc_churn_mixed"),
                            ("20,000 arena records", "arena_alloc_20k"),
-                           ("Nested collections", "nested_map_vec_mut"), ("JSON events", "json_parse")):
+                           ("Nested collections", "nested_map_vec_mut"), ("JSON events", "json_parse"),
+                           ("Append text", "str_push"), ("Join strings", "str_join"),
+                           ("Split lines", "str_split_lines")):
             row = rows[title]
             points = paired["cases"][key]["samples"]
             self.assertEqual(row["rounds"], len(points))
@@ -46,7 +48,7 @@ class Dashboard(unittest.TestCase):
                     charts.native_changes()
 
     def test_repeat_strips(self):
-        for group, total in (("memory", 5), ("parsing", 6)):
+        for group, total in (("memory", 8), ("parsing", 6)):
             rows = list(charts.repeat_rows(group))
             self.assertEqual(len(rows), total)
             for i, (_, first, second) in enumerate(rows):

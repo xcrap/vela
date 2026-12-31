@@ -59,7 +59,7 @@ Porting a larger program to Vela exposed these gaps. With the shared syntax tree
 
 1. **Small additions.** Add constant tables of `u64` and `f64` values, and the shortest decimal text that reads back as the same `f64`. Today `text(2.9)` prints `2.8999999999999999`.
 2. **Data types.** Support nested fields with managed values and functions that change records passed with `mut`.
-3. **Later.** Check disjoint mutable ranges for parallel loops.
+3. **Later.** Check disjoint mutable ranges for parallel loops. See the [opt-in GPU proposal](gpu.md) for a first experiment with packed pixels on Apple Silicon.
 
 ## Language requests from HTTP and Web
 

@@ -15,8 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from bench.homepage import paired as trials
 
-REPORTS = ROOT / "bench/results/v0.9-linux-collect"
-PRIOR = ROOT / "bench/results/v0.9-linux-vectors"
+REPORTS = ROOT / "bench/results/v0.9-linux-strings"
+PRIOR = ROOT / "bench/results/v0.9-linux-collect"
 PAIRS = "paired.json"
 SITE = ROOT / "site/benchmarks/lab.json"
 CLI = "search/wall.json"
@@ -107,6 +107,9 @@ RUNTIME = {
     "arena_alloc_20k": "20,000 arena records",
     "nested_map_vec_mut": "Nested collections",
     "json_parse": "JSON events",
+    "str_push": "Append text",
+    "str_join": "Join strings",
+    "str_split_lines": "Split lines",
 }
 
 
@@ -352,11 +355,11 @@ def build_table(groups):
          "Elapsed time per file, or per complete traversal for the three JSON streams. Includes file loading and startup."),
         ("memory", "Runtime", native_changes(),
          "Each process reports the median of five passes. The clock excludes startup and fixture setup. "
-         "These five workloads include both computation and memory access."),
+         "The string rows append text, join strings with a changing separator and split text into lines."),
         ("search", "Search", pairs("grep"),
          "The search algorithms are unchanged. Both builds ran in the same rotation as Rust, Blood and ripgrep."),
     ]
-    require([len(rows) for _, _, rows, _ in sections] == [6, 5, 2], "pair coverage")
+    require([len(rows) for _, _, rows, _ in sections] == [6, len(RUNTIME), 2], "pair coverage")
     base = f"https://github.com/xcrap/vela/blob/main/bench/results/{REPORTS.name}/"
     out = []
     for key, title, rows, note in sections:
