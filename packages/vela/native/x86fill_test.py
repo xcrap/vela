@@ -1,4 +1,4 @@
-"""Batch only checked affine byte streams, preserving every final output."""
+"""Checked affine byte streams and fixed-width sums preserve every final output."""
 import platform
 import subprocess
 import tempfile
@@ -98,15 +98,16 @@ class AffineFill(unittest.TestCase):
 
     def test_large_unaligned_stream_and_dispatch(self):
         # The threshold counts bytes remaining, not the absolute end index.
-        # Verify every residue of the eight-lane path and its full-width state.
+        # Verify every residue of the sixteen-lane path and its full-width state.
         start = 11
-        for extra in range(-1, 8):
+        for extra in range(-1, 16):
             count = 16384 + extra
             with self.subTest(count=count):
                 body = stream(start, count, MASK-6, 0x1234567887654321, 0x80300001234,
                               (0, 11, 24)[extra % 3], header=start+count)
                 image = self.execute(body)
                 self.assertEqual(image.count(AVX2), 1)
+                self.assertIn(bytes.fromhex("c5 f9 6c c1 c4 c1 7a 7f 04 3a"), image)
                 self.assertEqual(image.count(PROBE), 1)
                 if extra == 0:
                     # Make the first CPUID guard unconditional in a private
@@ -131,6 +132,64 @@ class AffineFill(unittest.TestCase):
         # One byte short must reach the original checked access and trap.
         body = stream(7, 16391, MASK, 12345, 70, 17, header=16397)
         self.assertIn(AVX2, self.execute(body, status=70))
+
+    def fixed_sum(self, width, *, start=3, skip=5, spare=0, alternate=False):
+        # Start near the wrapping boundary. For a short header, retain
+        # all bytes in storage to distinguish skipped checks from a fault.
+        stop = start + skip + width
+        raw = bytes((i * 197 + 98) & 255 for i in range(stop + max(spare, 0)))
+        val = sum(raw[start+skip:stop]) - 17
+        code = [
+            ".Lmanaged_scans:", "stp x29, x30, [sp, #-16]!",
+            "adrp x25, .data50", "add x25, x25, :lo12:.data50",
+            f"mov x19, #{start}", "mov x23, #-17",
+            "mov x0, x19\nb .alternate" if alternate else "",
+            "mov x0, x19", ".alternate:", f"add x0, x0, #{skip}",
+            "mov x12, x0", "mov x0, x19", f"add x0, x0, #{skip + width}",
+            "mov x21, x0", "mov x0, x12", "mov x24, x0", "mov x1, x21", "mov x0, x24",
+            "cmp x0, x1", "b.hs vc_trap", ".Lrepeat321:", "mov x2, x25",
+            "and x3, x2, #0x7fffffffffffffff", "ldur x4, [x3, #-8]",
+            "cmp x4, x1", "b.lo vc_trap", "tbz x2, #63, .raw50", "ldr x2, [x3]",
+            ".raw50:", "add x2, x2, x0", "sub x1, x1, x0",
+            "mov x0, x23", "bl .Ksum_bytes",
+            "b.ne vc_trap" if spare == 0 else "b.ls vc_trap",
+            f"add x5, x25, #{stop}", "cmp x2, x5", "b.ne vc_trap", "cbnz x1, vc_trap",
+        ]
+        for reg, value in [(0, val), (3, raw[stop-1]),
+                           (4, stop + spare), (12, start + skip), (21, stop), (24, start + skip)]:
+            code.extend([*load(5, value), f"cmp x{reg}, x5", "b.ne vc_trap"])
+        code.extend(["ldp x29, x30, [sp], #16", "ret", ".section .rodata",
+                     f".quad {stop + spare}", ".data50:", ".byte " + ", ".join(map(str, raw)), ".text"])
+        return "\n".join(code)
+
+    def test_fixed_byte_range_sums(self):
+        prefix = bytes.fromhex("f3 0f 6f 07 66 0f f6 c1")
+        for width in range(15, 66):
+            with self.subTest(width=width):
+                image = self.execute(self.fixed_sum(width, spare=width % 3))
+                self.assertEqual(prefix in image, 16 <= width <= 64)
+        self.assertIn(prefix, self.execute(self.fixed_sum(27, alternate=True)))
+        self.assertIn(prefix, self.execute(self.fixed_sum(29, spare=-1), status=70))
+        code = self.fixed_sum(32)
+        # A changed operation or an inserted instruction defeats the proof.
+        self.assertNotIn(prefix, self.execute(code.replace("mov x0, x12", "mov x0, x12\nnop")))
+        self.assertNotIn(prefix, self.execute(code.replace("mov x0, x23", "mov x0, x21"), status=70))
+        self.assertNotIn(prefix, self.execute(code, replace=(
+            b".Ksum_byte:\n    ldrb w3, [x2], #1",
+            b".Ksum_byte:\n    nop\n    ldrb w3, [x2], #1")))
+        # Wrapped stop would make the original unsigned range empty.
+        self.assertIn(prefix, self.execute(code.replace("mov x19, #3", "mov x19, #-20"), status=70))
+        # A tagged view points through the descriptor to unaligned storage.
+        tagged = code.replace("mov x19, #3", """
+    mov x26, x25
+    sub sp, sp, #16
+    mov x0, #40
+    stp x0, x25, [sp]
+    add x25, sp, #8
+    movz x0, #32768, lsl #48
+    add x25, x25, x0
+    mov x19, #3""").replace("add x5, x25, #40", "add x5, x26, #40\nadd sp, sp, #16")
+        self.assertIn(prefix, self.execute(tagged))
 
     def test_short_sums_between_unmapped_pages(self):
         # Guard both sides. A partial group may overlap earlier bytes only

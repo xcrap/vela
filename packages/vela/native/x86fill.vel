@@ -1,4 +1,4 @@
-// Public: index emit
+// Public: index emit fixedRange fixedSum
 // Batch a stream of bytes extracted from a wrapping affine recurrence.
 // Leave all ordinary instructions in place for small buffers, other
 // entry points, the final iterations, views and failed range checks.
@@ -116,46 +116,57 @@ fn wideFill(mut out: u8[], at: u64, state: u64, m: u64, c: u64, shift: u64) -> u
     p = x86.op(mut out, small+4, 0x4889ce4c89df)
     bail = vector()
     p = x86.avx2(mut out, p, mut bail)
-    // T^1 through T^8 from one broadcast seed. Only the low 32 bits
-    // influence the selected byte. VPSHUFB gathers one byte from
-    // each lane. Select aligned bytes directly in the shuffle mask.
-    table = x86.op(mut out, p, 0xeb60) // skip three 32-byte constants
+    // T^1 through T^16 from one seed. Arrange lanes 0..3,8..11 in
+    // YMM0 and 4..7,12..15 in YMM1 so one unpack per half joins
+    // adjacent groups. Only low words affect the selected byte.
+    table = x86.op(mut out, p, 0xe9a0000000) // skip five 32-byte constants
     scale = 1
     bias = 0
-    for lane in 0..8 {
+    for lane in 0..16 {
         scale = scale*m
         bias = bias*m+c
-        x86.put(mut out, table+lane*4, 4, scale)
-        x86.put(mut out, table+32+lane*4, 4, bias)
+        slot = (lane & 3) | ((lane & 4) << 1) | ((lane & 8) >> 1)
+        x86.put(mut out, table+slot*4, 4, scale)
+        x86.put(mut out, table+64+slot*4, 4, bias)
     }
     gather = 0x808080800c080400
     if (shift & 7) == 0 { gather = gather + (shift >> 3) * 0x01010101 }
     for half in 0..2 {
-        x86.put(mut out, table+64+half*16, 8, gather)
-        x86.put(mut out, table+72+half*16, 8, 0x8080808080808080)
+        x86.put(mut out, table+128+half*16, 8, gather)
+        x86.put(mut out, table+136+half*16, 8, 0x8080808080808080)
     }
-    // Keep T^8 at full width for the next seed and the observable
+    // Keep T^16 at full width for the next seed and the observable
     // final state. XMM2..15 contain live locals and stay untouched.
-    p = x86.load(mut out, table+96, 0, state)
+    p = x86.load(mut out, table+160, 0, state)
     p = x86integer.immediate(mut out, p, 11, scale, true)
     body = x86integer.immediate(mut out, p, 2, bias, true)
     p = x86.op(mut out, body, 0xc5f96ec0)     // vmovd xmm0,eax
     p = x86.op(mut out, p, 0xc4e27d58c0)     // vpbroadcastd ymm0,xmm0
-    p = x86.op(mut out, p, 0xc4e27d4005)     // vpmulld ymm0,ymm0,[scale]
-    p = x86control.rel(mut out, p, table)
-    p = x86.op(mut out, p, 0xc5fdfe05)       // vpaddd ymm0,ymm0,[bias]
+    p = x86.op(mut out, p, 0xc4e27d400d)     // vpmulld ymm1,ymm0,[scale1]
     p = x86control.rel(mut out, p, table+32)
-    if (shift & 7) != 0 { p = x86.op(mut out, p, 0xc5fd72d000 | shift) }
-    p = x86.op(mut out, p, 0xc4e27d0005)     // vpshufb ymm0,ymm0,[mask]
+    p = x86.op(mut out, p, 0xc4e27d4005)     // vpmulld ymm0,ymm0,[scale0]
+    p = x86control.rel(mut out, p, table)
+    p = x86.op(mut out, p, 0xc5f5fe0d)       // vpaddd ymm1,ymm1,[bias1]
+    p = x86control.rel(mut out, p, table+96)
+    p = x86.op(mut out, p, 0xc5fdfe05)       // vpaddd ymm0,ymm0,[bias0]
     p = x86control.rel(mut out, p, table+64)
+    if (shift & 7) != 0 {
+        p = x86.op(mut out, p, 0xc5f572d100 | shift)
+        p = x86.op(mut out, p, 0xc5fd72d000 | shift)
+    }
+    p = x86.op(mut out, p, 0xc4e275000d)     // vpshufb ymm1,ymm1,[mask]
+    p = x86control.rel(mut out, p, table+128)
+    p = x86.op(mut out, p, 0xc4e27d0005)     // vpshufb ymm0,ymm0,[mask]
+    p = x86control.rel(mut out, p, table+128)
+    p = x86.op(mut out, p, 0xc5fd62c1)       // vpunpckldq ymm0,ymm0,ymm1
     p = x86.op(mut out, p, 0xc4e37d39c101)   // vextracti128 xmm1,ymm0,1
-    p = x86.op(mut out, p, 0xc5f962c1)       // vpunpckldq xmm0,xmm0,xmm1
-    p = x86.op(mut out, p, 0xc4c179d6043a)   // vmovq [r10+rdi],xmm0
+    p = x86.op(mut out, p, 0xc5f96cc1)       // vpunpcklqdq xmm0,xmm0,xmm1
+    p = x86.op(mut out, p, 0xc4c17a7f043a)   // vmovdqu [r10+rdi],xmm0
     p = x86.op(mut out, p, 0x490fafc34801d0) // rax = rax*r11 + rdx
-    p = x86.op(mut out, p, 0x4883c7084883ee08)
-    // Leave 5..12 bytes for at least one group of four followed by
+    p = x86.op(mut out, p, 0x4883c7104883ee10)
+    // Leave 5..20 bytes for at least one group of four followed by
     // the original checked tail. Never write beyond the loop limit.
-    p = x86.op(mut out, p, 0x4883fe0d73)
+    p = x86.op(mut out, p, 0x4883fe1573)
     p = x86.put(mut out, p, 1, body-p-1)
     p = x86.op(mut out, p, 0xc5f877) // vzeroupper
     p = x86.store(mut out, p, 0, state)
@@ -225,6 +236,95 @@ fn emit(src: u8[], first: u64, add: u64, offsets: u64[], mut out: u8[], at: u64)
     x86control.rel(mut out, mismatch, p)
     x86control.rel(mut out, beyond, p)
     x86control.rel(mut out, empty, p)
+    x86control.rel(mut out, short, p)
+    return p
+}
+
+// A short byte sum over base + lo .. base + hi has a fixed width
+// whenever the upper addition does not wrap. Match the optimizer's
+// range setup, bounds check and managed sum, including all temporaries.
+// A repeated label only identifies a candidate, never proves the shape.
+fn fixedRange(src: u8[], i: u64, sum: u64, scans: u64[]) -> bool {
+    if i < 80 || i+23 >= scans.len-1 || sum < 80 || sum+5 >= scans.len-1 ||
+       scans[sum] != 103 || !calls(x86row.word(src, i+22), i+22, sum) { return false }
+    for j in i..i+23 { if scans[j] != 0 { return false } }
+    // Require the standard helper, including its return and scalar tail.
+    if x86row.word(src, sum) != 0xb40000a1 || x86row.word(src, sum+1) != 0x38401443 ||
+       x86row.word(src, sum+2) != 0x8b030000 || x86row.word(src, sum+3) != 0xd1000421 ||
+       x86row.word(src, sum+4) != 0xb5ffffa1 || x86row.word(src, sum+5) != 0xd65f03c0 { return false }
+    for j in sum+1..sum+6 { if scans[j] != 0 { return false } }
+    lo = x86row.word(src, i+1)
+    hi = x86row.word(src, i+4)
+    if (lo & 0xffc003ff) != 0x91000000 || (hi & 0xffc003ff) != 0x91000000 ||
+       hi < lo + (16 << 10) || hi > lo + (64 << 10) { return false }
+    base = (x86row.word(src, i) >> 16) & 31
+    limit = x86row.word(src, i+5) & 31
+    cursor = x86row.word(src, i+7) & 31
+    buffer = (x86row.word(src, i+12) >> 16) & 31
+    seed = (x86row.word(src, i+21) >> 16) & 31
+    if !local(base) || !local(limit) || !local(cursor) || !local(buffer) || !local(seed) ||
+       limit == cursor || buffer == cursor || buffer == limit || seed == cursor || seed == limit {
+        return false
+    }
+    return x86row.word(src, i) == fromReg(base) && x86row.word(src, i+2) == 0xaa0003ec &&
+           x86row.word(src, i+3) == fromReg(base) && x86row.word(src, i+5) == (0xaa0003e0 | limit) &&
+           x86row.word(src, i+6) == fromReg(12) && x86row.word(src, i+7) == (0xaa0003e0 | cursor) &&
+           x86row.word(src, i+8) == (fromReg(limit) | 1) && x86row.word(src, i+9) == fromReg(cursor) &&
+           x86row.word(src, i+10) == 0xeb01001f && (x86row.word(src, i+11) & 0xff00001f) == 0x54000002 &&
+           x86row.word(src, i+12) == (fromReg(buffer) | 2) && x86row.word(src, i+13) == 0x9240f843 &&
+           x86row.word(src, i+14) == 0xf85f8064 && x86row.word(src, i+15) == 0xeb01009f &&
+           (x86row.word(src, i+16) & 0xff00001f) == 0x54000003 && x86row.word(src, i+17) == 0xb6f80042 &&
+           x86row.word(src, i+18) == 0xf9400062 && x86row.word(src, i+19) == 0x8b000042 &&
+           x86row.word(src, i+20) == 0xcb000021 && x86row.word(src, i+21) == fromReg(seed)
+}
+
+// Read exactly the checked span. For a partial final vector shift off
+// bytes already counted, so neither end needs padding. XMM2 holds x3,
+// replaced by the last byte after the reduction.
+fn fixedSum(src: u8[], i: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
+    hi = (x86row.word(src, i+4) >> 10) & 4095
+    width = hi - ((x86row.word(src, i+1) >> 10) & 4095)
+    p = x86.load(mut out, at, 1, (x86row.word(src, i) >> 16) & 31)
+    p = x86.op(mut out, p, 0x4881c1) // rcx = base + hi
+    p = x86.put(mut out, p, 4, hi)
+    wrap = x86.op(mut out, p, 0x0f82)
+    p = x86.load(mut out, wrap+4, 10, (x86row.word(src, i+12) >> 16) & 31)
+    view = x86.op(mut out, p, 0x4d85d20f8e) // tagged or null base
+    p = x86.op(mut out, view+4, 0x4d8b5af8) // r11 = length
+    short = x86.op(mut out, p, 0x4939cb0f82) // length < stop
+    // Restore every changed register, NZCV and the link just as for
+    // the original call. All fallback edges precede the first write.
+    p = x86.op(mut out, short+4, 0xf5)
+    p = x86.save(mut out, p)
+    p = x86.store(mut out, p, 11, 4)
+    p = x86.store(mut out, p, 1, x86row.word(src, i+5) & 31)
+    p = x86.op(mut out, p, 0x4c8d4100 | (256-width)) // r8 = start
+    p = x86.store(mut out, p, 8, x86row.word(src, i+7) & 31)
+    p = x86.load(mut out, p, 3, (x86row.word(src, i+21) >> 16) & 31)
+    p = x86.op(mut out, p, 0x4b8d3c0231f6) // rdi = buffer+start, rsi = 0
+    p = x86.op(mut out, p, 0x660fefc9)
+    p = x86.op(mut out, p, 0xf30f6f07660ff6c1) // movdqu / psadbw
+    done = 16
+    while done < width {
+        count = width-done
+        if count > 16 { count = 16 }
+        p = x86.op(mut out, p, 0xf30f6f5700 | (done+count-16))
+        if count < 16 { p = x86.op(mut out, p, 0x660f73da00 | (16-count)) }
+        p = x86.op(mut out, p, 0x660ff6d1660fd4c2)
+        done = done+count
+    }
+    p = x86.op(mut out, p, 0x0f12d0660fd4c2) // movhlps / paddq
+    p = x86.op(mut out, p, 0x66480f7ec04801c3)
+    p = x86.op(mut out, p, 0x4883c700 | width)
+    p = x86.op(mut out, p, 0x0fb647ff)
+    p = x86.store(mut out, p, 0, 3)
+    p = x86.op(mut out, p, 0x488d05)
+    p = x86control.rel(mut out, p, offsets[i+23])
+    p = x86.store(mut out, p, 0, 30)
+    p = x86.op(mut out, p, 0xe9)
+    p = x86control.rel(mut out, p, offsets[i+23])
+    x86control.rel(mut out, wrap, p)
+    x86control.rel(mut out, view, p)
     x86control.rel(mut out, short, p)
     return p
 }

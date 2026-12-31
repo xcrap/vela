@@ -172,6 +172,9 @@ fn rows(src: u8[], symbols: dict, offsets: u64[], mut scans: u64[], mut scratch:
         label = keyAt(symbols, k)
         if contains(label, ".Lrepeat") || contains(label, ".Lfields") {
             start = valueAt(symbols, k) / 4
+            if start >= 92 && x86fill.fixedRange(src, start-12, symbols[".Ksum_bytes"]/4, scans) {
+                scans[start-12] = 33 << 32
+            }
             end = x86loop.candidate(src, start, scans)
             if end != 0 && x86loop.byteCount(src, start, end) {
                 scans[start] = 32 << 32
@@ -890,6 +893,7 @@ fn stackedBinary(src: u8[], i: u64, n: u64, offsets: u64[], mut out: u8[], at: u
 }
 
 fn specialize(src: u8[], i: u64, tag: u64, offsets: u64[], symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
+    if tag >> 32 == 33 { return x86fill.fixedSum(src, i, offsets, mut out, at) }
     if tag >> 32 == 32 { return x86loop.countPrefix(src, i, mut out, at) }
     if tag >> 32 == 31 { return rowQuotient(src, i, tag & 0xffffffff, offsets, mut out, at) }
     if tag >> 32 == 30 { return x86float.update(src, i, tag & 0xffffffff, mut out, at) }
