@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Platforms and packaging — Vela UI documentation</title>
+<meta name="description" content="Choose a host for your application and check which compiler, system services and packaging tools it needs."><meta name="theme-color" content="#f4f3ef">
+<link rel="canonical" href="https://xcrap.github.io/vela/docs/ui/platforms.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/ui/platforms.html">
+<meta property="og:title" content="Platforms and packaging — Vela UI"><meta property="og:description" content="Choose a host for your application and check which compiler, system services and packaging tools it needs.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/ui/admin.png">
+<link rel="icon" href="../../assets/flame.svg">
+<link rel="stylesheet" href="../../assets/docs.css">
+<link rel="stylesheet" href="../../assets/docs-nav.css">
+<link rel="stylesheet" href="../../assets/doc-search.css">
+<script defer src="../../assets/docs.js"></script>
+<script defer src="../../assets/docs-nav.js"></script>
+<script defer src="../../assets/doc-search.js"></script>
+</head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header class="docs-header"><div class="wrap">
+<a class="logo" href="../../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a>
+<a class="docs" href="../">Docs</a>
+<nav class="docs-sections" aria-label="Documentation sections"><a href="../">Language</a><a href="../http/">HTTP</a><a href="../web/">Web</a><a href="./" aria-current="location">UI</a></nav>
+<button type="button" class="docs-search" hidden aria-label="Search docs"></button>
+<a class="docs-repo" href="https://github.com/xcrap/vela">GitHub <span aria-hidden="true">↗</span></a>
+<button class="docs-menu" type="button" aria-expanded="false" aria-controls="docs-guides" hidden>
+<svg aria-hidden="true" viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 4h14M2 9h14M2 14h14"/></svg>Guides</button>
+</div></header>
+<div class="wrap layout">
+<nav class="rail" id="docs-guides" aria-label="Documentation">
+<details><summary>Language</summary>
+<p>Essentials</p>
+<a href="../">Get started</a>
+<a href="../language.html">Language guide</a>
+<a href="../projects.html">Projects and packages</a>
+<p>Language</p>
+<a href="../bytes.html">Owned buffers</a>
+<a href="../vectors.html">Vectors</a>
+<a href="../typed-results.html">Typed results</a>
+<a href="../callbacks.html">Callbacks</a>
+<a href="../providers.html">Dependency injection</a>
+<p>Runtime</p>
+<a href="../network.html">Networking</a>
+<a href="../async.html">Async I/O</a>
+<a href="../jobs.html">Background jobs</a>
+<a href="../taskgroup.html">Task groups</a>
+<a href="../native.html">Native adapters</a>
+<a href="../linux.html">Linux</a>
+<p>Project</p>
+<a href="../tooling.html">Compiler tools</a>
+<a href="../incremental.html">Incremental checks</a>
+<a href="../modelcheck.html">Model checking</a>
+<a href="../bootstrap.html">Bootstrap</a>
+<a href="../roadmap.html">Roadmap</a>
+<a href="../measurements.html">Benchmark data</a>
+</details>
+<details><summary>HTTP</summary>
+<p>Essentials</p>
+<a href="../http/">Get started</a>
+<p>Client</p>
+<a href="../http/client.html">HTTP client</a>
+<a href="../http/transfers.html">Forms and files</a>
+<p>Server</p>
+<a href="../http/server.html">Direct HTTP/1 server</a>
+<a href="../http/concurrent.html">Concurrent servers</a>
+<a href="../http/content.html">Content and logs</a>
+<p>Connections</p>
+<a href="../http/websockets.html">WebSockets</a>
+</details>
+<details><summary>Web</summary>
+<p>Essentials</p>
+<a href="../web/">Get started</a>
+<a href="../web/linux.html">Linux ARM64</a>
+<a href="../web/portable.html">Portable Web</a>
+<a href="../web/commands.html">Web CLI</a>
+<p>Application</p>
+<a href="../web/development.html">Application setup</a>
+<a href="../web/tooling.html">Resources and clients</a>
+<a href="../web/providers.html">Providers and services</a>
+<a href="../web/registry.html">Install a package</a>
+<a href="../web/http.html">HTTP and views</a>
+<a href="../web/cors.html">Cross-origin requests</a>
+<a href="../web/database.html">Models and databases</a>
+<a href="../web/auth.html">Accounts and sessions</a>
+<a href="../web/teams.html">Teams starter</a>
+<a href="../web/frontend.html">Inertia and SSR</a>
+<p>Services</p>
+<a href="../web/services.html">Jobs and workflows</a>
+<a href="../web/cloud.html">Cloud storage</a>
+<a href="../web/utilities.html">Dates and strings</a>
+<p>Operations</p>
+<a href="../web/testing.html">Testing and CI</a>
+<a href="../web/logging.html">Logging</a>
+<a href="../web/deployment.html">Deployment</a>
+<a href="../web/snapshots.html">SQLite recovery</a>
+<a href="../web/coverage.html">Platform support</a>
+</details>
+<details open><summary>UI</summary>
+<p>Essentials</p>
+<a href="./">Get started</a>
+<a href="components.html">Controls and layout</a>
+<a href="admin.html">Vela Admin</a>
+<p>Delivery</p>
+<a href="platforms.html" aria-current="page">Platforms and packaging</a>
+<a href="testing.html">Replay and accessibility</a>
+</details>
+</nav>
+<main id="content"><p class="eyebrow"><a href="./">Vela UI</a> / Vela 0.9.0-dev</p><h1>Platforms and packaging</h1>
+<p class="lead">Choose a host for your application and check which compiler, system services and packaging tools it needs.</p>
+<h2 id="support" tabindex="-1"><a href="#support">Compare hosts</a></h2>
+<div class="table" tabindex="0"><table><thead><tr><th>Host</th><th>Requirements</th><th>Scope</th></tr></thead><tbody>
+<tr><td>AppKit</td><td>Apple Silicon, Xcode Command Line Tools</td><td>Native windows, menus, accessibility, Metal and terminal sessions.</td></tr>
+<tr><td>Browser preview</td><td>Python 3 and a Vela compiler</td><td>One browser view with a local Vela process.</td></tr>
+<tr><td>WebAssembly</td><td>Rust and Zig at build time</td><td>A single interactive application in a static directory. The browser handles drawing and input.</td></tr>
+<tr><td>Qt</td><td>PySide6 Essentials</td><td>Native controls with optional Metal, Vulkan or Direct3D 12 drawing.</td></tr>
+<tr><td>Windows x64</td><td>Cross-build with Rust and Zig, then package on Windows</td><td>Win64 model with a bundled Qt host. No WSL at runtime.</td></tr>
+<tr><td>iOS and Android</td><td><a href="https://github.com/xcrap/vela-ui/blob/main/mobile/README.md">Mobile launchers</a></td><td>Native views connected to a local session.</td></tr>
+</tbody></table></div><p>Use <code>services.capabilities()</code> to discover optional operations. Multiple windows, system dialogs, custom Metal shaders and terminal sessions require the Mac adapter.</p>
+<h2 id="mac" tabindex="-1"><a href="#mac">Build a Mac app</a></h2>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>./vela build packages/vela-ui/desktop/admin.vel --package ui -o Admin
+packages/vela-ui/ui app packages/vela-ui/desktop/admin.vel -o &quot;Vela Admin.app&quot; --id org.example.velaadmin</code></pre></div><p>The package flag links the checked UI adapter. The app command applies a local signature and includes a sibling SVG icon if present. For distribution, use your own signing and notarization process.</p>
+<h2 id="wasm" tabindex="-1"><a href="#wasm">Export an interactive browser app</a></h2>
+<p>Build from a full workspace with Rust, Zig and Python 3. Choose a new output directory. Serve the exported files over HTTP so the browser can load JavaScript modules and WebAssembly.</p><div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>packages/vela-ui/ui wasm packages/vela-ui/desktop/admin.vel -o admin-web
+python3 -m http.server 8082 --bind 127.0.0.1 --directory admin-web</code></pre></div><p>Open <a href="http://127.0.0.1:8082/">the local demo</a>. After the first load, you can stop the server and keep editing. Reloading needs the files again. The <code>wasm32-vela</code> application target preserves strings, vectors, results and suspended calls between events. Unsupported runtime services cause a build error. The optional <code>--model</code> flag selects the separate scalar library workflow.</p>
+<h2 id="windows" tabindex="-1"><a href="#windows">Package Windows x64</a></h2>
+<p>Run the exporter from a full workspace on Apple Silicon with Rust, Zig and Python 3. Copy the resulting directory to Windows.</p><div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>packages/vela-ui/ui windows packages/vela-ui/desktop/admin.vel -o admin-win</code></pre></div><div class="snippet"><div class="caption"><span>Windows PowerShell</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>cd admin-win
+python -m pip install PySide6-Essentials==6.12.1 pyinstaller
+.\package.cmd
+.\dist\VelaApp\VelaApp.exe</code></pre></div><p>Distribute the whole <code>dist/VelaApp</code> directory. The executable starts the compiled Vela model as a child process. The host passes events over standard input.</p>
+<h2 id="qt" tabindex="-1"><a href="#qt">Select a graphics backend</a></h2>
+<div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>python3 -m pip install PySide6-Essentials==6.12.1
+packages/vela-ui/ui qt packages/vela-ui/desktop/admin.vel</code></pre></div><p>Set <code>VELA_QT_GPU</code> to <code>Metal</code>, <code>Vulkan</code> or <code>Direct3D12</code> on a compatible system. The shared renderer batches paths, fills and borders for the window, scroll areas and overlays. Qt supplies native controls, input and accessible text. Leave the variable unset for software rendering.</p>
+<h2 id="terminal" tabindex="-1"><a href="#terminal">Embed a terminal</a></h2>
+<p>Start <code>desktop/vt.vel</code> in recording mode or supply an explicit executable or WebSocket URL. The grid handles cursor motion, alternate screens, scrollback and inline Kitty PNG, RGB and RGBA data. File and shared-memory transfers are disabled. Use <code>terminal.feed</code> for an ANSI transcript with inert link ranges.</p><div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>packages/vela-ui/ui run packages/vela-ui/desktop/vt.vel
+packages/vela-ui/ui run packages/vela-ui/desktop/vt.vel --local /bin/cat</code></pre></div><p><code>terminal.connect</code> accepts WSS and loopback WS. A URL ending in <code>/connect</code> sends resize requests to its parent endpoint. Use <code>terminal.keyPress</code> for cursor keys and <code>terminal.paste</code> for bracketed paste.</p>
+<nav class="turn" aria-label="Adjacent guides"><a href="admin.html">← Vela Admin</a><a href="testing.html">Replay and accessibility →</a></nav></main>
+<aside><p>On this page</p><a href="#support">Compare hosts</a>
+<a href="#mac">Build a Mac app</a>
+<a href="#wasm">Export an interactive browser app</a>
+<a href="#windows">Package Windows x64</a>
+<a href="#qt">Select a graphics backend</a>
+<a href="#terminal">Embed a terminal</a>
+<a class="source" href="https://github.com/xcrap/vela-ui/blob/main/docs/desktop.md">View on GitHub ↗</a></aside>
+</div>
+</body></html>

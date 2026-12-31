@@ -1,4 +1,4 @@
-// One lazy local index for Vela, HTTP and Web, including on project Pages URLs.
+// One lazy local index for Vela, HTTP, Web and UI, including on project Pages URLs.
 (() => {
   const trigger = document.querySelector('.docs-search')
   const dialog = document.createElement('dialog')
@@ -34,6 +34,7 @@
       <button type="button" aria-pressed="false">Vela</button>
       <button type="button" aria-pressed="false">HTTP</button>
       <button type="button" aria-pressed="false">Web</button>
+      <button type="button" aria-pressed="false">UI</button>
     </div>
     <p class="search-summary" role="status"></p>
     <div id="docs-results" role="listbox" aria-label="Results"></div>

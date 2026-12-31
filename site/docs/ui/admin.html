@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vela Admin — Vela UI documentation</title>
+<meta name="description" content="Use a small editorial workspace to explore responsive tables, keyboard commands, draft editing and reversible bulk actions."><meta name="theme-color" content="#f4f3ef">
+<link rel="canonical" href="https://xcrap.github.io/vela/docs/ui/admin.html"><meta property="og:url" content="https://xcrap.github.io/vela/docs/ui/admin.html">
+<meta property="og:title" content="Vela Admin — Vela UI"><meta property="og:description" content="Use a small editorial workspace to explore responsive tables, keyboard commands, draft editing and reversible bulk actions.">
+<meta property="og:type" content="article"><meta property="og:image" content="https://xcrap.github.io/vela/ui/admin.png">
+<link rel="icon" href="../../assets/flame.svg">
+<link rel="stylesheet" href="../../assets/docs.css">
+<link rel="stylesheet" href="../../assets/docs-nav.css">
+<link rel="stylesheet" href="../../assets/doc-search.css">
+<script defer src="../../assets/docs.js"></script>
+<script defer src="../../assets/docs-nav.js"></script>
+<script defer src="../../assets/doc-search.js"></script>
+</head>
+<body><a class="skip" href="#content">Skip to content</a>
+<header class="docs-header"><div class="wrap">
+<a class="logo" href="../../" aria-label="Vela home"><svg xmlns="http://www.w3.org/2000/svg" viewBox="293 163 1374 476" width="1374" height="476" aria-hidden="true" >
+
+  <g fill="currentColor" fill-rule="evenodd">
+    <path  d="M446 169C466 253 392 296 337 365C311 397 299 428 299 461C299 552 389 633 481 633C567 633 659 550 659 447C659 379 631 326 588 281C594 309 575 343 548 361C568 275 509 211 446 169Z M367 388H429.5L481.5 511L533.5 388H596L510 570.5H453Z"/>
+    <path  d="M695 256H790L878 499L966 256H1061L922 593H834Z"/>
+    <path  d="M1277.5 490.5H1089C1091 520 1108 537.5 1139.5 537.5H1164C1184 537.5 1197.5 531 1205 515.5H1277C1269 567 1225 597 1163 597H1133C1058 597 1013.5 553 1013.5 474V463C1013.5 383 1066 334.5 1142 334.5H1152C1229 334.5 1277.5 380 1277.5 455Z M1089 440.5H1204C1204 414 1186 394.5 1156 394.5H1135C1107 394.5 1091 413 1089 440.5Z"/>
+    <path  d="M1300.5 256H1378V593H1300.5Z"/>
+    <path  d="M1409 420.5C1412 370 1452 337.5 1508 337.5H1553C1622 337.5 1661 375 1661 438V593H1585V573C1570 588 1552 595.5 1524.5 595.5H1483C1431 595.5 1399 568 1399 518C1399 468 1436 440.5 1492 440.5H1583V432C1583 409 1569 395.5 1545 395.5H1512C1496 395.5 1484 405 1481 420.5Z M1582 490.5H1505C1484 490.5 1473 498.5 1473 515C1473 531 1484 539 1504 539H1550C1571 539 1582 531 1582 515Z"/>
+  </g>
+</svg></a>
+<a class="docs" href="../">Docs</a>
+<nav class="docs-sections" aria-label="Documentation sections"><a href="../">Language</a><a href="../http/">HTTP</a><a href="../web/">Web</a><a href="./" aria-current="location">UI</a></nav>
+<button type="button" class="docs-search" hidden aria-label="Search docs"></button>
+<a class="docs-repo" href="https://github.com/xcrap/vela">GitHub <span aria-hidden="true">↗</span></a>
+<button class="docs-menu" type="button" aria-expanded="false" aria-controls="docs-guides" hidden>
+<svg aria-hidden="true" viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 4h14M2 9h14M2 14h14"/></svg>Guides</button>
+</div></header>
+<div class="wrap layout">
+<nav class="rail" id="docs-guides" aria-label="Documentation">
+<details><summary>Language</summary>
+<p>Essentials</p>
+<a href="../">Get started</a>
+<a href="../language.html">Language guide</a>
+<a href="../projects.html">Projects and packages</a>
+<p>Language</p>
+<a href="../bytes.html">Owned buffers</a>
+<a href="../vectors.html">Vectors</a>
+<a href="../typed-results.html">Typed results</a>
+<a href="../callbacks.html">Callbacks</a>
+<a href="../providers.html">Dependency injection</a>
+<p>Runtime</p>
+<a href="../network.html">Networking</a>
+<a href="../async.html">Async I/O</a>
+<a href="../jobs.html">Background jobs</a>
+<a href="../taskgroup.html">Task groups</a>
+<a href="../native.html">Native adapters</a>
+<a href="../linux.html">Linux</a>
+<p>Project</p>
+<a href="../tooling.html">Compiler tools</a>
+<a href="../incremental.html">Incremental checks</a>
+<a href="../modelcheck.html">Model checking</a>
+<a href="../bootstrap.html">Bootstrap</a>
+<a href="../roadmap.html">Roadmap</a>
+<a href="../measurements.html">Benchmark data</a>
+</details>
+<details><summary>HTTP</summary>
+<p>Essentials</p>
+<a href="../http/">Get started</a>
+<p>Client</p>
+<a href="../http/client.html">HTTP client</a>
+<a href="../http/transfers.html">Forms and files</a>
+<p>Server</p>
+<a href="../http/server.html">Direct HTTP/1 server</a>
+<a href="../http/concurrent.html">Concurrent servers</a>
+<a href="../http/content.html">Content and logs</a>
+<p>Connections</p>
+<a href="../http/websockets.html">WebSockets</a>
+</details>
+<details><summary>Web</summary>
+<p>Essentials</p>
+<a href="../web/">Get started</a>
+<a href="../web/linux.html">Linux ARM64</a>
+<a href="../web/portable.html">Portable Web</a>
+<a href="../web/commands.html">Web CLI</a>
+<p>Application</p>
+<a href="../web/development.html">Application setup</a>
+<a href="../web/tooling.html">Resources and clients</a>
+<a href="../web/providers.html">Providers and services</a>
+<a href="../web/registry.html">Install a package</a>
+<a href="../web/http.html">HTTP and views</a>
+<a href="../web/cors.html">Cross-origin requests</a>
+<a href="../web/database.html">Models and databases</a>
+<a href="../web/auth.html">Accounts and sessions</a>
+<a href="../web/teams.html">Teams starter</a>
+<a href="../web/frontend.html">Inertia and SSR</a>
+<p>Services</p>
+<a href="../web/services.html">Jobs and workflows</a>
+<a href="../web/cloud.html">Cloud storage</a>
+<a href="../web/utilities.html">Dates and strings</a>
+<p>Operations</p>
+<a href="../web/testing.html">Testing and CI</a>
+<a href="../web/logging.html">Logging</a>
+<a href="../web/deployment.html">Deployment</a>
+<a href="../web/snapshots.html">SQLite recovery</a>
+<a href="../web/coverage.html">Platform support</a>
+</details>
+<details open><summary>UI</summary>
+<p>Essentials</p>
+<a href="./">Get started</a>
+<a href="components.html">Controls and layout</a>
+<a href="admin.html" aria-current="page">Vela Admin</a>
+<p>Delivery</p>
+<a href="platforms.html">Platforms and packaging</a>
+<a href="testing.html">Replay and accessibility</a>
+</details>
+</nav>
+<main id="content"><p class="eyebrow"><a href="./">Vela UI</a> / Vela 0.9.0-dev</p><h1>Vela Admin</h1>
+<p class="lead">Use a small editorial workspace to explore responsive tables, keyboard commands, draft editing and reversible bulk actions.</p>
+<h2 id="run" tabindex="-1"><a href="#run">Open Admin</a></h2>
+<p><a href="../../ui/admin/">Run Admin in this browser</a> or start a preview from the workspace.</p><div class="snippet"><div class="caption"><span>Terminal</span><button type="button" class="copyCode">Copy</button></div><pre tabindex="0"><code>packages/vela-ui/ui web packages/vela-ui/desktop/admin.vel</code></pre></div><p>The sample starts with 18 active stories. Browser and Qt sessions keep changes in memory. The Mac app saves edits and preferences in user defaults. This example has no publishing service.</p>
+<h2 id="review" tabindex="-1"><a href="#review">Review a story</a></h2>
+<p>Open Overview and choose a story under Needs review. Edit its body, check the word count and switch to Preview. Change the status to Published and save. The review queue and totals update together.</p><p>Press Command-K on Mac or Ctrl-K in the browser to open Commands. Type a few letters, move with the arrow keys and press Return. Command-F focuses Search in the current collection.</p>
+<h2 id="selection" tabindex="-1"><a href="#selection">Filter, select and undo</a></h2>
+<p>Filter Stories by status, type an author name and sort by title. Escape clears the filters while retaining the sort. Choose a page size, select a story and use Select all matches. Uncheck one story on the next page, archive the rest and choose Undo.</p><p>Below 960 points the sidebar becomes a menu. Below 680 points author and status move beneath each title. The desktop footer includes a page size picker. Narrow layouts keep the previous and next buttons.</p>
+<h2 id="source" tabindex="-1"><a href="#source">Trace the code</a></h2>
+<div class="table" tabindex="0"><table><thead><tr><th>File</th><th>Responsibility</th></tr></thead><tbody>
+<tr><td><a href="https://github.com/xcrap/vela-ui/blob/main/desktop/admin.vel">admin.vel</a></td><td>Resolve commands, apply edits and save preferences.</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela-ui/blob/main/desktop/workspace.vel">workspace.vel</a></td><td>Compose the toolbar, table, inspector and responsive navigation.</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela-ui/blob/main/desktop/stories.vel">stories.vel</a></td><td>Keep durable IDs, validate drafts and restore archived records.</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela-ui/blob/main/desktop/table.vel">table.vel</a></td><td>Sort, paginate and retain selection across pages.</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela-ui/blob/main/desktop/stream.vel">stream.vel</a></td><td>Send the same frame and event protocol to browser and Qt hosts.</td></tr>
+</tbody></table></div>
+<nav class="turn" aria-label="Adjacent guides"><a href="components.html">← Controls and layout</a><a href="platforms.html">Platforms and packaging →</a></nav></main>
+<aside><p>On this page</p><a href="#run">Open Admin</a>
+<a href="#review">Review a story</a>
+<a href="#selection">Filter, select and undo</a>
+<a href="#source">Trace the code</a>
+<a class="source" href="https://github.com/xcrap/vela-ui/blob/main/desktop/admin.vel">View on GitHub ↗</a></aside>
+</div>
+</body></html>

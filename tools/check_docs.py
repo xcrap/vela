@@ -139,7 +139,7 @@ def check_search(pages, guides, reference, expect):
         if path not in guides:
             expect(False, index, f"unexpected guide {row['href']!r}")
             continue
-        group = "HTTP" if path.startswith("docs/http/") else "Web" if path.startswith("docs/web/") else "Vela"
+        group = {"http": "HTTP", "web": "Web", "ui": "UI"}.get(path.split("/")[1], "Vela")
         expect(row.get("group") == group, index, f"expected {group} for {row['href']!r}")
         expect((path, anchor) not in indexed, index, f"duplicate result {row['href']!r}")
         indexed.add((path, anchor))
@@ -201,7 +201,7 @@ def check():
             expect(n == 1, name, f"duplicate id {key!r}")
         expect(page.menu, name, "missing mobile navigation control")
         expect(page.search, name, "missing search control")
-        for home in ("docs/index.html", "docs/web/index.html", "docs/http/index.html"):
+        for home in ("docs/index.html", "docs/web/index.html", "docs/http/index.html", "docs/ui/index.html"):
             expect(home in page.tabs, name, f"missing section link to {home}")
         missing = sorted(guides - set(page.nav))
         if missing:

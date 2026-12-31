@@ -84,6 +84,17 @@ SECTIONS = (
             ("coverage", "Platform support"),
         )),
     )),
+    ("ui", "UI", (
+        ("Essentials", (
+            ("index", "Get started"),
+            ("components", "Controls and layout"),
+            ("admin", "Vela Admin"),
+        )),
+        ("Delivery", (
+            ("platforms", "Platforms and packaging"),
+            ("testing", "Replay and accessibility"),
+        )),
+    )),
 )
 
 

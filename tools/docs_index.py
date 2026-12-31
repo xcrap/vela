@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 DOCS = Path(__file__).resolve().parents[1] / "site" / "docs"
-GROUPS = {"": "Vela", "http": "HTTP", "web": "Web"}
+GROUPS = {"": "Vela", "http": "HTTP", "web": "Web", "ui": "UI"}
 HEADINGS = {"h1", "h2", "h3"}
 BLOCKS = {"br", "div", "figcaption", "h4", "li", "p", "pre", "td", "th"}
 
