@@ -924,7 +924,10 @@ fn fixedRows(src: u8[], symbols: dict, offsets: u64[], mut scans: u64[], mut scr
         j = start
         while j < start+4608 && j < scans.len-1 && scans[j] == 0 {
             w = instruction(src, j)
-            if (w & 0xfc000000) == 0x14000000 {
+            // End the arithmetic at a pointer clear, counter decrement
+            // or final jump. Preserve standalone entries for the entire
+            // suffix, including on a returning check failure.
+            if w == 0xd2800002 || w == 0xd1000463 || (w & 0xfc000000) == 0x14000000 {
                 if j > start && x86fixed.emit(src, start, j, offsets, mut scratch, 0) != 0 {
                     scans[start] = (46 << 32) | (j-start)
                 }

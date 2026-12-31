@@ -275,6 +275,19 @@ fn write(nodes: u64[], a: u64, pair: bool, base: u64, delta: u64, mut out: u8[],
     return memory(mut out, at, 0xf2, 0x11, reg, base, delta)
 }
 
+fn publish(nodes: u64[], a: u64, d: u64, mut out: u8[], at: u64) -> u64 {
+    reg = x86.assigned(d)
+    if reg == 0 || reg >= 16 { return write(nodes, a, false, 15, 8*d, mut out, at) }
+    p = at
+    source = nodes[a+host]
+    if nodes[a+high] != 0 {
+        p = broadcast(nodes, a, 0, mut out, p)
+        source = 0
+    }
+    p = x86.op(mut out, p, 0x66)
+    return x86.registers(mut out, p, 0x0f7e, source, reg)
+}
+
 // Publish the banked values before reloading any XMM home. GPRs are
 // disjoint and can be copied directly. Never overwrite an input home.
 fn restore(nodes: u64[], images: u64[], image: u64, mut out: u8[], at: u64) -> u64 {
@@ -288,16 +301,7 @@ fn restore(nodes: u64[], images: u64[], image: u64, mut out: u8[], at: u64) -> u
             if a != 0 && nodes[a+high] == 0 && nodes[a+host] == reg-16 { continue }
             reload = reload | (1 << d)
         }
-        if a == 0 { continue }
-        if reg > 0 && reg < 16 {
-            source = nodes[a+host]
-            if nodes[a+high] != 0 {
-                p = broadcast(nodes, a, 0, mut out, p)
-                source = 0
-            }
-            p = x86.op(mut out, p, 0x66)
-            p = x86.registers(mut out, p, 0x0f7e, source, reg)
-        } else { p = write(nodes, a, false, 15, 8*d, mut out, p) }
+        if a != 0 { p = publish(nodes, a, d, mut out, p) }
     }
     for d in 3..27 {
         if (reload & (1 << d)) != 0 {
@@ -351,6 +355,20 @@ fn operation(nodes: u64[], i: u64, mut out: u8[], at: u64) -> u64 {
     return registers(mut out, p, prefix, op, dest, rhs)
 }
 
+// An untouched X3 lives in its bank slot until the exit. For an exact
+// SUB X3,X3,#1 / CBNZ X3,start, repeat after the entry spills. Inputs
+// are immutable. Publish only values not yet redefined at the first
+// check, so a later zero divisor can still recover the complete state.
+fn repeatRows(nodes: u64[], images: u64[], count: u64, begin: u64, mut out: u8[], at: u64) -> u64 {
+    p = at
+    for d in 0..34 {
+        a = images[count*36+d]
+        if a != 0 && images[d] == 0 { p = publish(nodes, a, d, mut out, p) }
+    }
+    p = x86.op(mut out, p, 0x49ff4f180f85) // dec qword [r15+24] / jnz
+    return x86control.rel(mut out, p, begin)
+}
+
 // Keep all row stores in source order. On either sign of zero, publish
 // exactly the register state at the check and rejoin its original MOV
 // X4,X2, including the original call and any returning error handler.
@@ -366,6 +384,7 @@ fn emit(src: u8[], start: u64, stop: u64, offsets: u64[], mut out: u8[], at: u64
             p = memory(mut out, p, 0xf2, 0x11, reg-16, 15, d*8)
         }
     }
+    begin = p
     count = 0
     i = first
     while i < end {
@@ -392,13 +411,19 @@ fn emit(src: u8[], start: u64, stop: u64, offsets: u64[], mut out: u8[], at: u64
         }
         i = i+width
     }
+    resume = stop
+    if stop+2 < offsets.len && images[count*36+3] == 0 && word(src, stop) == 0xd1000463 &&
+       word(src, stop+1) == (0xb5000003 | (((start-stop-1) & 0x7ffff) << 5)) {
+        p = repeatRows(nodes, images, count, begin, mut out, p)
+        resume = stop+2
+    }
     p = restore(nodes, images, count, mut out, p)
     p = x86.store(mut out, p, 7, 4)
     p = x86.op(mut out, p, 0x488d05)
     p = x86control.rel(mut out, p, offsets[images[(count-1)*36+34]+5])
     p = x86.store(mut out, p, 0, 30)
     p = x86.op(mut out, p, 0xe9)
-    p = x86control.rel(mut out, p, offsets[stop])
+    p = x86control.rel(mut out, p, offsets[resume])
     for j in 0..count {
         x86control.rel(mut out, images[j*36+35], p)
         p = restore(nodes, images, j, mut out, p)

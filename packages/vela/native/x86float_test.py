@@ -1,7 +1,11 @@
 """A register-resident floating recurrence must keep every rounded result."""
 import platform
 import math
+from pathlib import Path
+import re
 import struct
+import subprocess
+import tempfile
 import unittest
 
 import x86comparison_test
@@ -858,6 +862,99 @@ class FloatLoops(unittest.TestCase):
             image = self.execute("\n".join(body))
             self.assertEqual(bytes.fromhex("66 48 0f 7e f3 66 48 0f 7e c0") in image,
                              case in ("fast", "entry", "zero", "negative", "link"), case)
+
+    def test_compiled_fixed_rows_with_pointer_cleanup(self):
+        source = """
+fn adjust(mut a: u64[]) {
+    for i in 0..4 {
+        row = i * 3
+        x = fromBits(a[row])
+        y = fromBits(a[row+1])
+        d = fromBits(a[row+2])
+        for j in i+1..4 {
+            other = j * 3
+            dx = x - fromBits(a[other])
+            dy = y - fromBits(a[other+1])
+            f = d / (dx*dx + dy*dy)
+            x = x - dx*f
+            y = y - dy*f
+        }
+        a[row] = floatBits(x)
+        a[row+1] = floatBits(y)
+    }
+}
+fn main() {
+    a = array(12)
+    for k in 0..a.len { a[k] = floatBits(f64(k) - 2.25) }
+    adjust(mut a)
+    for word in a { print(word) }
+}
+"""
+        linker = x86comparison_test.LINKER
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            runtime = folder / "runtime.s"
+            runtime.write_bytes(subprocess.check_output(["sh", x86comparison_test.CORE / "runtime.sh"]))
+            entry = folder / "rows.vel"
+            raw, final = folder / "raw.s", folder / "final.s"
+            for case, code in (("normal", source), ("short", source.replace("array(12)", "array(11)")),
+                               ("zero", source.replace("f64(k)", "0.0"))):
+                entry.write_text(code)
+                raw.write_bytes(subprocess.check_output([linker.parent / "vela-core", "--native", entry]))
+                final.write_bytes(subprocess.check_output([linker.parent / "vela-optimize", raw]))
+                self.assertIn(".Lfixed", final.read_text())
+                self.assertIn("mov x2, #0\nmov x4, #0", final.read_text())
+                results = []
+                for listing in (raw, final):
+                    exe = folder / (case + listing.stem)
+                    subprocess.run([linker, listing, "-o", exe, "--kernel", runtime], check=True, timeout=30)
+                    exe.chmod(0o700)
+                    run = subprocess.run([exe], capture_output=True, timeout=5)
+                    self.assertEqual(run.returncode == 0, case == "normal", run.stderr)
+                    results.append((run.returncode, run.stdout, run.stderr))
+                self.assertEqual(*results)
+                # Packed subtraction must survive the actual compiler
+                # and optimizer, including the row-pointer cleanup.
+                packed = rb"\x66[\x40-\x45]?\x0f\x5c"
+                self.assertTrue(re.search(packed, exe.read_bytes()), case)
+
+    def test_counted_fixed_rows_restore_preceding_trip_on_error(self):
+        for case in ("once", "repeat", "late_zero", "read_count", "different_target"):
+            trips = 1 if case == "once" else 3
+            start = 2 if case == "late_zero" else 5
+            code = ["stp x29, x30, [sp, #-16]!", "sub sp, sp, #48", "mov x19, sp"]
+            for i, value in enumerate((start, 9.0, 1.0, 2.0), 1):
+                code += load(0, bits(value)) + [f"str x0, [x19, #{8*i}]"]
+            code += load(26, bits(8.0))
+            code += [f"mov x3, #{trips}", "mov x6, #7", "mov x20, #9", "mov x27, #11",
+                     "cmp x19, x19", ".again:", "mov x2, x19", ".Lfixed83:"]
+            if case == "read_count":
+                code += ["mov x13, x3"]
+            for reg, off in ((7, 8), (8, 16)):
+                code += [f"ldr x0, [x2, #{off}]", f"ldr x1, [x2, #{off+16}]", "fmov d0, x0",
+                         "fmov d1, x1", "fsub d0, d0, d1", "fmov x0, d0", f"mov x{reg}, x0",
+                         f"str x0, [x2, #{off}]"]
+            target = ".again" if case == "different_target" else ".Lfixed83"
+            code += ["mov x1, x7", "mov x0, x26", "mov x4, x2", "fmov d0, x0", "fmov d1, x1",
+                     "lsl x2, x1, #1", "bl .check", "fdiv d0, d0, d1", "fmov x0, d0",
+                     "mov x2, x4", "mov x6, x0", "mov x20, x0", "mov x27, x0",
+                     "sub x3, x3, #1", f"cbnz x3, {target}", "mov x2, #0", "mov x4, #0",
+                     "b .done", ".check:", "cbz x2, .zero", "ret", ".zero:", "b.ne vc_trap",
+                     "cmp x3, #2", "b.ne vc_trap", "cmp x4, x19", "b.ne vc_trap"]
+            # The second check must see the preceding quotient in an
+            # XMM home, a general register and a banked register.
+            for r in (6, 20, 27):
+                code += [f"cmp x{r}, x26", "b.ne vc_trap"]
+            code += ["fmov d1, x26", "ret", ".done:", "b.ne vc_trap", "cbnz x3, vc_trap",
+                     "cbnz x2, vc_trap", "cbnz x4, vc_trap", "ldr x9, [x19, #8]",
+                     "ldr x10, [x19, #16]"]
+            if case == "read_count":
+                code += ["cmp x13, #1", "b.ne vc_trap"]
+            for reg, value in ((6, 8.0/(start-trips)), (9, start-trips), (10, 9.0-2*trips)):
+                code += load(28, bits(value)) + [f"cmp x{reg}, x28", "b.ne vc_trap"]
+            image = self.execute("\n".join(code + ["add sp, sp, #48", "ldp x29, x30, [sp], #16"]))
+            self.assertEqual(bytes.fromhex("49 ff 4f 18 0f 85") in image,
+                             case in ("once", "repeat", "late_zero"), case)
 
     def test_fixed_rows_pack_independent_values_and_preserve_checked_state(self):
         for case in ("direct", "zero", "negative", "nan", "entry", "overlap", "pressure",
