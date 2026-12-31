@@ -66,7 +66,10 @@ class SmallArrays(unittest.TestCase):
                              arena and collector)
             self.assertEqual(bytes.fromhex("41 89 13 49 83 c3 04 41 81 c2 80 00 00 00 41 39 fa 73") in image,
                              arena and collector)
-            lookahead = bytes.fromhex("8d ba 00 04 00 00 39 cf 73 0c 0f 18 8c 10 00 01 00 00 0f 18 0c 38")
+            lookahead = bytes.fromhex(
+                "8d ba 00 10 00 00 39 cf 73 1c "
+                "0f 18 8c 10 00 02 00 00 0f 18 8c 10 00 04 00 00 "
+                "0f 18 8c 10 00 08 00 00 0f 18 0c 38")
             self.assertEqual(lookahead in image, arena and collector)
             self.assertEqual(bytes.fromhex("48 8b 3b 48 0f ba f7 3f 48 89 fa 48 29 c2 48 39 ca 72") in image, arena and collector)
             self.assertEqual(bytes.fromhex("4c 8b 1c c1 4c 89 02 4c 89 5a 08") in image,
@@ -735,10 +738,10 @@ class SmallArrays(unittest.TestCase):
         # The second header starts 48 bytes into the first chunk. Land
         # the end either side of the single-entry fast path and of the
         # first and second groups of four subsequent entries.
-        # Check both sides of the 1024-byte prefetch guard at each header.
+        # Check both sides of the 4096-byte prefetch guard at each header.
         for end in (112, 128, 144, 240, 256, 272, 496, 512, 528, 624, 640, 656,
                     752, 768, 784, 1008, 1024, 1040, 1056, 1072, 1088, 1152, 1168,
-                    1264, 1280, 1296):
+                    1264, 1280, 1296, 4080, 4096, 4112, 4128, 4144, 4160):
             with self.subTest(end=end):
                 chunks = (end + 127) // 128
                 checks = "\n".join(
@@ -766,7 +769,7 @@ class SmallArrays(unittest.TestCase):
     ldr w7, [x22, #{4*chunks}]
     cmp x7, #987
     b.ne vc_trap
-""", capacity=16384)
+""", capacity=65536)
 
     def test_sweep_runs(self):
         # A dead block ending at the boundary, a survivor spanning the
@@ -824,6 +827,27 @@ class SmallArrays(unittest.TestCase):
     mov x0, #4064
     bl vc_bytes
 """, status=70)
+
+    def test_prefetch_does_not_skip_extent_check(self):
+        # Both hints and the regular header checks must run before
+        # the invalid second size can be used to index the next block.
+        for size in (16, -16):
+            self.execute(f"""
+    mov x0, #32
+    bl vc_bytes
+    mov x0, #32
+    bl vc_bytes
+    mov x19, x0
+    mov x0, #4096
+    bl vc_bytes
+    mov x2, #{size}
+    stur w2, [x19, #-16]
+    adrp x5, .Alimit
+    mov x6, #1
+    str x6, [x5, :lo12:.Alimit]
+    mov x0, #8
+    bl vc_array
+""", capacity=65536, status=70)
 
     def test_free_chain(self):
         # Cross a bitmap word boundary and the exact/large transition.
