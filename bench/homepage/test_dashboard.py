@@ -59,7 +59,7 @@ class Dashboard(unittest.TestCase):
 
 
     def test_isolated_packet_checks(self):
-        path = "counter/packets.json"
+        path = "runtime/packets.json"
         doc = charts.read(path)
         original = charts.read
         with patch.object(charts, "read", lambda key: doc if key == path else original(key)):
@@ -73,7 +73,7 @@ class Dashboard(unittest.TestCase):
 
 
     def test_packet_batches(self):
-        path = "counter/interleaved.json"
+        path = "runtime/interleaved.json"
         doc = charts.read(path)
         case = doc["cases"][-1]
         html = charts.packet_table("/")
@@ -96,8 +96,57 @@ class Dashboard(unittest.TestCase):
                 charts.packet_table("/")
 
 
+    def test_nbody_repeat(self):
+        path = "fold/repeat.json"
+        report = charts.read(path)
+        case = report["cases"]["nbody"]
+        html = charts.nbody_table("/")
+        self.assertIn('id="nbody"', html)
+        self.assertIn(f'>{case["median_ns"]["vela"] / 1e6:,.3f}<', html)
+        original = charts.read
+        with patch.object(charts, "read", lambda key: report if key == path else original(key)):
+            saved = case["checksum"]
+            case["checksum"] = None
+            with self.assertRaises(ValueError):
+                charts.nbody_table("/")
+            case["checksum"] = saved
+            case["samples"].pop()
+            with self.assertRaises(ValueError):
+                charts.nbody_table("/")
+
+    def test_nbody_versions(self):
+        path = "fold/versions.json"
+        report = charts.read(path)
+        original = charts.read
+        with patch.object(charts, "read", lambda key: report if key == path else original(key)):
+            report["wall_ns"][0]["counted"] = 0
+            with self.assertRaises(ValueError):
+                charts.nbody_table("/")
+
+    def test_process_cpu(self):
+        html = charts.process_table(cpu=True)
+        self.assertIn('id="process-cpu"', html)
+        self.assertEqual(html.count('<th scope="row">'), len(charts.RUNTIME))
+        row = html.split(">N-body</th>")[1].split("</tr>")[0]
+        original = charts.read
+        for path in ("runtime/paired.json", "runtime/pinned.json"):
+            trial = original(path)
+            samples = trial["cases"]["nbody"]["process_us"]
+            for arm in ("before", "after"):
+                self.assertIn(f'>{median(pair[arm] for pair in samples) / 1000:,.3f}<', row)
+            with patch.object(charts, "read", lambda key: trial if key == path else original(key)):
+                value = samples[0]["after"]
+                for invalid in (0, -2, True, 1.5):
+                    samples[0]["after"] = invalid
+                    with self.assertRaises(ValueError):
+                        charts.process_table(cpu=True)
+                samples[0]["after"] = value
+                samples.reverse()
+                with self.assertRaises(ValueError):
+                    charts.process_table(cpu=True)
+
     def test_fault_counts(self):
-        html = charts.fault_table()
+        html = charts.process_table(cpu=False)
         self.assertEqual(html.count('<th scope="row">'), len(charts.RUNTIME))
         for filename in ("runtime/paired.json", "runtime/pinned.json"):
             doc = charts.read(filename)
@@ -110,10 +159,10 @@ class Dashboard(unittest.TestCase):
                 for value in (True, -1, 0.5):
                     counts[0]["before"] = value
                     with self.assertRaises(ValueError):
-                        charts.fault_table()
+                        charts.process_table(cpu=False)
                 counts.pop(0)
                 with self.assertRaises(ValueError):
-                    charts.fault_table()
+                    charts.process_table(cpu=False)
 
     def test_broken_pairs(self):
         for fault in ("time", "order", "compiler", "checksum", "missing"):

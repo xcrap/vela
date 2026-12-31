@@ -115,77 +115,86 @@
 </nav>
 <main id="content"><p class="eyebrow">Vela / 0.9.0-dev</p><h1>Benchmark data</h1>
 <h2 id="linux-09"><a href="#linux-09">Linux x86-64 · 0.9 development</a></h2>
-<p>On a shared AMD EPYC 9V74, we compared <a href="https://github.com/xcrap/vela/commit/3d3ed28c9529d68be3681def5d47731d2802c5c6">self-hosted Vela <code>3d3ed28</code></a>, Rust 1.101.0 and Blood 0.0.24. Vela beat both rivals on <strong>10 of 27 strict CPU workloads</strong> and had lower medians than both on <strong>9 of 41 elapsed workloads</strong>. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/counter/README.md">full report</a> includes every sample and the replay commands.</p>
+<p>On a shared AMD EPYC 9V74, we compared <a href="https://github.com/xcrap/vela/commit/cede0ae1947480bd999550895cbf195c067ce91c">self-hosted Vela <code>cede0ae</code></a>, Rust 1.101.0 and Blood 0.0.24. Vela beat both rivals on <strong>10 of 27 strict CPU workloads</strong> and had lower medians than both on <strong>10 of 41 elapsed workloads</strong>. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/fold/README.md">full report</a> includes every sample and the replay commands.</p>
 <p>The strict gate failed. Each CPU comparison requires a repeatable reduction of at least 3% in median CPU time. The 41 elapsed medians describe one run and have no pass threshold.</p>
 <div class="table" tabindex="0"><table><thead><tr><th>Native suite</th><th>Ahead of both</th><th>vs Rust</th><th>vs Blood</th></tr></thead><tbody>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/counter/kernels.json">Kernels</a></td><td>7/13</td><td>7 / 6 / 0</td><td>8 / 5 / 0</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/counter/upstream.json">Upstream CPU</a></td><td>1/3</td><td>2 / 1 / 0</td><td>2 / 1 / 0</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/counter/apps.json">Applications</a></td><td>1/6</td><td>1 / 4 / 1</td><td>2 / 4 / 0</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/counter/tokens-large.json">Large Tokens</a></td><td>0/1</td><td>0 / 1 / 0</td><td>0 / 1 / 0</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/counter/tcp.json">TCP</a></td><td>1/1</td><td>1 / 0 / 0</td><td>1 / 0 / 0</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/counter/fanout.json">TCP fanout</a></td><td>0/1</td><td>0 / 1 / 0</td><td>1 / 0 / 0</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/counter/http.json">HTTP GET</a></td><td>0/1</td><td>0 / 1 / 0</td><td>0 / 1 / 0</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/counter/structured.json">HTTP PATCH</a></td><td>0/1</td><td>0 / 1 / 0</td><td>0 / 1 / 0</td></tr>
-<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/counter/full.json">Upstream elapsed</a></td><td>9/41</td><td>13 / 0 / 28</td><td>13 / 0 / 28</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/fold/kernels.json">Kernels</a></td><td>7/13</td><td>8 / 5 / 0</td><td>7 / 6 / 0</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/fold/upstream.json">Upstream CPU</a></td><td>1/3</td><td>2 / 1 / 0</td><td>1 / 2 / 0</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/fold/apps.json">Applications</a></td><td>1/6</td><td>1 / 5 / 0</td><td>1 / 5 / 0</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/fold/tokens-large.json">Large Tokens</a></td><td>0/1</td><td>0 / 1 / 0</td><td>0 / 1 / 0</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/fold/tcp.json">TCP</a></td><td>1/1</td><td>1 / 0 / 0</td><td>1 / 0 / 0</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/fold/fanout.json">TCP fanout</a></td><td>0/1</td><td>0 / 1 / 0</td><td>0 / 1 / 0</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/fold/http.json">HTTP GET</a></td><td>0/1</td><td>1 / 0 / 0</td><td>0 / 1 / 0</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/fold/structured.json">HTTP PATCH</a></td><td>0/1</td><td>0 / 1 / 0</td><td>0 / 1 / 0</td></tr>
+<tr><td><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/fold/full.json">Upstream elapsed</a></td><td>10/41</td><td>15 / 0 / 26</td><td>12 / 0 / 29</td></tr>
 </tbody></table></div>
+<h3 id="nbody"><a href="#nbody">N-body across three builds</a></h3>
+<p>The N-body median was 231.356 ms on the earlier Vela build, 178.808 ms after the loop changes and 175.558 ms with load folding. The final build took less time than the earlier build in 17 of 18 rounds (-24.1% change in median) and less than the loop build in 8 of 18 (-1.8%). We rotated all six orders three times on one CPU. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/fold/README.md#n-body">state check</a> matched every word at seven points through two million steps.</p>
+<p>The following table compares the final build with Rust and Blood. Each number is the median elapsed time in milliseconds. See the <a href="../benchmarks/#nbody">N-body chart</a> for both schedules.</p>
+<div class="table" tabindex="0"><table><thead><tr><th>Schedule</th><th>Vela</th><th>Rust</th><th>Blood</th></tr></thead><tbody>
+<tr><td>Normal scheduling</td><td>198.118</td><td>176.955</td><td>124.453</td></tr>
+<tr><td>One logical CPU</td><td>158.358</td><td>155.301</td><td>106.387</td></tr>
+</tbody></table></div>
+<p>The remaining measurements in this section use the <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/README.md">preceding compiler build</a>, <code>2459f8c</code>. They include the paired allocation tests and public comparisons.</p>
+
 <p>Read CPU counts as wins / inconclusive / losses. The elapsed row shows lower / equal / higher medians. A lead over both requires the same workload to beat both rivals.</p>
-<p>After the <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/README.md">first run</a>, we fixed an x86-64 regression. When a loop copied its counter, the compiler missed a chance to process four histogram updates together. The table above comes from a fresh run of all nine suites after the fix.</p>
+<p>Vela beat both rivals on 11 workloads. Another 15 had at least one inconclusive result and no confirmed loss. Vela lost to both rivals on ledger. New wins over both rivals included http, structs. Earlier wins that did not repeat included tcp.</p>
 <h3 id="client-cpu"><a href="#client-cpu">Heap, packets, HTTP and text processing</a></h3>
-<p>CPU medians in milliseconds. Each verdict compares the current Vela build with the named rival. The Vela columns compare <code>dadc86d</code> and <code>3d3ed28</code> in separate runs on a shared machine. Changes in machine load can affect the difference.</p>
+<p>CPU medians in milliseconds. Each verdict compares the current Vela build with the named rival. The earlier Vela times come from a separate run on the shared machine, so the difference between Vela columns can include changes in machine load.</p>
 <div class="table" tabindex="0"><table><thead><tr><th>Workload</th><th>Earlier Vela</th><th>Vela</th><th>Rust</th><th>Blood</th><th>vs Rust</th><th>vs Blood</th></tr></thead><tbody>
-<tr><td>Heap</td><td>4.503</td><td>1.494</td><td>3.526</td><td>3.301</td><td>win</td><td>win</td></tr>
-<tr><td>Packets</td><td>1.045</td><td>1.054</td><td>2.119</td><td>2.170</td><td>win</td><td>win</td></tr>
-<tr><td>HTTP GET</td><td>22.835</td><td>20.906</td><td>27.047</td><td>22.729</td><td>inconclusive</td><td>inconclusive</td></tr>
-<tr><td>HTTP PATCH</td><td>34.657</td><td>29.595</td><td>33.525</td><td>32.676</td><td>inconclusive</td><td>inconclusive</td></tr>
-<tr><td>Large Tokens</td><td>19.256</td><td>20.366</td><td>21.362</td><td>18.492</td><td>inconclusive</td><td>inconclusive</td></tr>
-<tr><td>Textstat</td><td>12.575</td><td>10.695</td><td>8.336</td><td>10.599</td><td>loss</td><td>inconclusive</td></tr>
+<tr><td>Heap</td><td>1.494</td><td>1.412</td><td>3.442</td><td>3.469</td><td>win</td><td>win</td></tr>
+<tr><td>Packets</td><td>1.054</td><td>0.906</td><td>1.970</td><td>2.158</td><td>win</td><td>win</td></tr>
+<tr><td>HTTP GET</td><td>20.906</td><td>19.030</td><td>23.527</td><td>25.752</td><td>win</td><td>win</td></tr>
+<tr><td>HTTP PATCH</td><td>29.595</td><td>33.011</td><td>34.521</td><td>37.423</td><td>inconclusive</td><td>inconclusive</td></tr>
+<tr><td>Large Tokens</td><td>20.366</td><td>18.387</td><td>22.538</td><td>20.921</td><td>inconclusive</td><td>inconclusive</td></tr>
+<tr><td>Textstat</td><td>10.695</td><td>13.677</td><td>12.067</td><td>15.710</td><td>inconclusive</td><td>inconclusive</td></tr>
 </tbody></table></div>
 <p>HTTP GET uses the same Vela transport for all three languages. Each language supplies its own UTF-8 character counter. Vela checks masked bytes in groups of 16 on x86-64. The large Tokens run reads a synthetic export and checks the result against the same reference for each language.</p>
 <h3 id="bitset"><a href="#bitset">N-body, bitsets and allocation</a></h3>
-<p>N-body advances five bodies for two million steps. Bitset intersection counts how many positions are set in both 10-million-bit inputs. Both Vela builds do this without storing the intermediate array when the checks pass. The arena workload fills and reads 20,000 records in one array. Mixed allocation repeatedly replaces vectors, which exercises the collector. Each time below is the median in milliseconds from the 41-workload comparison. Lower is faster.</p>
+<p><a href="../benchmarks/#nbody">N-body</a> advances five bodies for two million steps. Bitset intersection counts how many positions are set in both 10-million-bit inputs. Both Vela builds do this without storing the intermediate array when the checks pass. The arena workload fills and reads 20,000 records in one array. Mixed allocation repeatedly replaces vectors, which exercises the collector. Each time below is the median in milliseconds from the 41-workload comparison. Lower is faster.</p>
 <div class="table" tabindex="0"><table><thead><tr><th>Workload</th><th>Vela</th><th>Rust</th><th>Blood</th></tr></thead><tbody>
-<tr><td>N-body</td><td>232.826</td><td>187.319</td><td>123.831</td></tr>
-<tr><td>Bitset intersection</td><td>0.072</td><td>0.102</td><td>0.124</td></tr>
-<tr><td>20,000 arena records</td><td>0.753</td><td>0.749</td><td>0.809</td></tr>
-<tr><td>Mixed allocations</td><td>77.316</td><td>44.367</td><td>46.115</td></tr>
+<tr><td>N-body</td><td>170.979</td><td>168.754</td><td>128.586</td></tr>
+<tr><td>Bitset intersection</td><td>0.072</td><td>0.655</td><td>0.119</td></tr>
+<tr><td>20,000 arena records</td><td>0.746</td><td>0.663</td><td>0.500</td></tr>
+<tr><td>Mixed allocations</td><td>50.898</td><td>36.324</td><td>40.831</td></tr>
 </tbody></table></div>
-<p>In the <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/runtime/README.md">allocator experiments</a> comparing <code>1d1dc25</code> and <code>dadc86d</code>, n-body time changed by +1.3% with normal scheduling and -6.9% on one logical CPU. The new build finished first in 14 of 24 pairs. <a href="../benchmarks/#memory">Compare both runs</a>.</p>
-<p>On <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/runtime/README.md#three-languages-on-one-cpu">one logical CPU</a>, repeating bitset intersection with the first build took 0.075 ms in Vela, 0.137 ms in Rust and 0.119 ms in Blood. Both Vela versions avoid a 1.25 MB temporary when the range checks pass. In a separate check, the change in minor page faults per additional pass was +0.5 for Vela and +77.125 for Rust. These counts include the whole process and do not measure time spent handling faults.</p>
-<p>Mixed allocation time changed by -9.4% with normal scheduling and -2.7% on one CPU. Median minor faults per process dropped from 2,625 to 2,623 on both schedules. <a href="../benchmarks/#memory">Compare minor page faults</a> across all 15 runtime workloads.</p>
-<p>In a <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/runtime/README.md#arena-allocation-over-96-pairs">96-pair follow-up</a>, the arena workload took 0.720 ms before and 0.589 ms after. The newer build finished first in 78 pairs. This workload uses an array of 64-bit words. The byte buffer cache used by packets does not apply.</p>
+<p>In separate runs against the previous Vela build, the change in n-body time was -12.5% with normal scheduling and -14.8% on one logical CPU. The new build finished first in 21 of 24 pairs. <a href="../benchmarks/#memory">Compare both runs</a>.</p>
+<p>On <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/README.md#three-languages-on-one-cpu">one logical CPU</a>, repeating bitset intersection with the same executables took 0.061 ms in Vela, 0.103 ms in Rust and 0.119 ms in Blood. Both Vela versions avoid a 1.25 MB temporary when the range checks pass. In a separate check, the change in minor page faults per additional pass was +0.5 for Vela and +77 for Rust. These counts include the whole process and do not measure time spent handling faults.</p>
+<p>Mixed allocation time changed by -28.9% with normal scheduling and -20.6% on one CPU. Median minor faults per process went from 2,624.5 to 2,022.0 and from 2,624.0 to 2,022.5 respectively. <a href="../benchmarks/#page-faults">Compare minor page faults</a> across all 15 runtime workloads.</p>
+<p>In a <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/README.md#arena-allocation-over-96-pairs">96-pair follow-up</a>, the arena workload took 0.590 ms before and 0.591 ms after. The newer build finished first in 56 pairs. This workload uses an array of 64-bit words. The byte buffer cache used by packets does not apply.</p>
 <h3 id="packets"><a href="#packets">Packet processing</a></h3>
-<p>The <a href="../benchmarks/#packet-reuse">packet comparison</a> holds batch sizes fixed and alternates the order of two builds, <code>1d1dc25</code> and <code>3d3ed28</code>. The heavy mix runs string, histogram, rolling window and dictionary operations before the packet batch.</p>
-<p>For two calls after the heavy mix, packet CPU time per call changed from 6.926 to 1.162 ms. Vela used less CPU time for packets in 22 of 24 pairs. Median minor faults during the batch went from 514 to 0. Including the preceding work, median CPU time per batch changed from 68.38 to 60.62 ms. See the <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/counter/README.md#mixed-packets">complete batch timings</a>.</p>
-<p>In isolation, the median moved from 0.972 to 1.078 ms per call. The newer build took less time in 34 of 96 pairs. The biggest improvement appeared under heavy allocation pressure.</p>
-<p>The strict score uses the normal scheduling policy. In a separate <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/counter/README.md#kernel-repeat-on-one-cpu">repeat of all 13 kernels on one logical CPU</a>, packet calls took 1.069 ms in Vela, 2.027 ms in Rust and 2.158 ms in Blood.</p>
+<p>In isolation, the median thread CPU time per packet call went from 0.959 to 0.941 ms (-1.8%). The new build was quicker in 57 of 96 pairs. Both workers checked every call against the C reference. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/README.md#packets">experiment</a> compares two Vela versions.</p>
+<p>The strict suite interleaves packets with other workloads. Calibration chose batches of 6 and 10 calls for the previous and current Vela builds respectively. Median CPU time per call changed from 1.054 to 0.906 ms. The <a href="../benchmarks/#packet-reuse">packet comparison</a> holds batch sizes fixed and shows how the results change after building strings and counting dictionary keys.</p>
+<p>After a mix of string, histogram, rolling window and dictionary work, median packet time per call went from 1.036 ms to 0.990 ms in two-call batches. The newer build took less CPU time in 15 of 24 pairs. Median minor page faults per batch went from 0 to 0. This experiment compares two Vela versions. The strict comparison with Rust and Blood rotates through all 13 kernels.</p>
+<p>In a <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/README.md#all-kernels-on-one-logical-cpu">repeat of all 13 kernels on one CPU</a>, packets took 1.101 ms per call in Vela, 1.949 ms in Rust and 2.033 ms in Blood. Vela’s verdict against Rust was win and against Blood was win. The first run remains in the overall score.</p>
 <h3 id="paired-search"><a href="#paired-search">Parsing, search and runtime · before and after</a></h3>
-<p>These paired tests compare <code>1d1dc25</code> with <code>dadc86d</code>. The compiler now releases temporary row pointers and can return a local byte buffer to the allocator when its owner leaves scope. On x86-64 it can skip register writes that the next instructions would overwrite before use. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/runtime/README.md#memory-use-during-bitset-intersection">memory experiment</a> records how often each program touched pages that needed a minor fault.</p>
+<p>We compared <code>dadc86d</code> and <code>2459f8c</code>. The earlier compiler produced the same 41-workload executable as the version shipped after the histogram fix. The <a href="../benchmarks/#process-cpu">whole-process CPU chart</a> includes startup, input preparation, all five passes and shutdown for each of the 15 runtime workloads.</p>
 <div class="table" tabindex="0"><table><thead><tr><th>Workload</th><th>Before (ms)</th><th>After (ms)</th><th>Change in median</th><th>Lower after</th></tr></thead><tbody>
-<tr><td>Canada coordinates</td><td>18.301</td><td>16.001</td><td>-12.6%</td><td>5/8</td></tr>
-<tr><td>Long decimals</td><td>174.894</td><td>168.960</td><td>-3.4%</td><td>5/8</td></tr>
-<tr><td>JSON filter</td><td>91.797</td><td>89.773</td><td>-2.2%</td><td>5/8</td></tr>
-<tr><td>GSoC 2018</td><td>9.441</td><td>9.202</td><td>-2.5%</td><td>7/12</td></tr>
-<tr><td>Canada JSON</td><td>14.001</td><td>12.540</td><td>-10.4%</td><td>9/12</td></tr>
-<tr><td>CITM catalog</td><td>3.117</td><td>3.141</td><td>+0.8%</td><td>6/12</td></tr>
-<tr><td>Source search</td><td>113.508</td><td>132.407</td><td>+16.6%</td><td>10/20</td></tr>
-<tr><td>Folder count</td><td>123.091</td><td>114.879</td><td>-6.7%</td><td>11/20</td></tr>
-<tr><td>Bitset intersection</td><td>0.071</td><td>0.088</td><td>+23.3%</td><td>6/12</td></tr>
-<tr><td>Service dispatch</td><td>10.652</td><td>10.149</td><td>-4.7%</td><td>6/12</td></tr>
-<tr><td>Filter and fold</td><td>2.424</td><td>2.465</td><td>+1.7%</td><td>5/12</td></tr>
-<tr><td>Error propagation</td><td>21.650</td><td>19.247</td><td>-11.1%</td><td>7/12</td></tr>
-<tr><td>Format integers</td><td>78.443</td><td>68.973</td><td>-12.1%</td><td>10/12</td></tr>
-<tr><td>Parse integers</td><td>3.756</td><td>3.766</td><td>+0.3%</td><td>5/12</td></tr>
-<tr><td>Varint codec</td><td>106.186</td><td>94.974</td><td>-10.6%</td><td>9/12</td></tr>
-<tr><td>Mixed allocations</td><td>78.970</td><td>71.567</td><td>-9.4%</td><td>9/12</td></tr>
-<tr><td>20,000 arena records</td><td>0.612</td><td>0.441</td><td>-28.0%</td><td>10/12</td></tr>
-<tr><td>Nested collections</td><td>47.058</td><td>46.829</td><td>-0.5%</td><td>9/12</td></tr>
-<tr><td>JSON events</td><td>8.837</td><td>9.029</td><td>+2.2%</td><td>5/12</td></tr>
-<tr><td>N-body</td><td>225.667</td><td>228.612</td><td>+1.3%</td><td>5/12</td></tr>
-<tr><td>Append text</td><td>7.057</td><td>6.789</td><td>-3.8%</td><td>7/12</td></tr>
-<tr><td>Join strings</td><td>44.181</td><td>45.816</td><td>+3.7%</td><td>6/12</td></tr>
-<tr><td>Split lines</td><td>1.607</td><td>2.134</td><td>+32.8%</td><td>5/12</td></tr>
+<tr><td>Canada coordinates</td><td>19.294</td><td>15.995</td><td>-17.1%</td><td>6/8</td></tr>
+<tr><td>Long decimals</td><td>149.193</td><td>153.049</td><td>+2.6%</td><td>3/8</td></tr>
+<tr><td>JSON filter</td><td>145.535</td><td>152.509</td><td>+4.8%</td><td>4/8</td></tr>
+<tr><td>GSoC 2018</td><td>7.869</td><td>7.548</td><td>-4.1%</td><td>7/12</td></tr>
+<tr><td>Canada JSON</td><td>13.858</td><td>12.834</td><td>-7.4%</td><td>8/12</td></tr>
+<tr><td>CITM catalog</td><td>3.626</td><td>3.295</td><td>-9.1%</td><td>7/12</td></tr>
+<tr><td>Source search</td><td>137.277</td><td>142.401</td><td>+3.7%</td><td>9/20</td></tr>
+<tr><td>Folder count</td><td>124.437</td><td>120.884</td><td>-2.9%</td><td>10/20</td></tr>
+<tr><td>Bitset intersection</td><td>0.094</td><td>0.060</td><td>-36.0%</td><td>9/12</td></tr>
+<tr><td>Service dispatch</td><td>10.872</td><td>11.184</td><td>+2.9%</td><td>7/12</td></tr>
+<tr><td>Filter and fold</td><td>2.396</td><td>1.872</td><td>-21.9%</td><td>6/12</td></tr>
+<tr><td>Error propagation</td><td>24.541</td><td>20.850</td><td>-15.0%</td><td>8/12</td></tr>
+<tr><td>Format integers</td><td>72.788</td><td>73.356</td><td>+0.8%</td><td>7/12</td></tr>
+<tr><td>Parse integers</td><td>4.687</td><td>3.978</td><td>-15.1%</td><td>9/12</td></tr>
+<tr><td>Varint codec</td><td>95.516</td><td>101.954</td><td>+6.7%</td><td>6/12</td></tr>
+<tr><td>Mixed allocations</td><td>84.197</td><td>59.881</td><td>-28.9%</td><td>10/12</td></tr>
+<tr><td>20,000 arena records</td><td>0.496</td><td>0.447</td><td>-9.9%</td><td>9/12</td></tr>
+<tr><td>Nested collections</td><td>45.564</td><td>44.650</td><td>-2.0%</td><td>5/12</td></tr>
+<tr><td>JSON events</td><td>9.198</td><td>9.765</td><td>+6.2%</td><td>4/12</td></tr>
+<tr><td>N-body</td><td>224.211</td><td>196.094</td><td>-12.5%</td><td>10/12</td></tr>
+<tr><td>Append text</td><td>6.617</td><td>6.577</td><td>-0.6%</td><td>4/12</td></tr>
+<tr><td>Join strings</td><td>34.625</td><td>37.510</td><td>+8.3%</td><td>4/12</td></tr>
+<tr><td>Split lines</td><td>1.273</td><td>1.401</td><td>+10.1%</td><td>5/12</td></tr>
 </tbody></table></div>
-<p>We compared both versions on the same host and inputs. The first eight rows include process startup and file reads. Stream times are per complete traversal. The final fifteen rows measure work inside each process, using the median of five passes. Negative percentages mean less time. The last column counts pairs where the new build took less time. For the packet experiment and repeated runs, see the <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/runtime/README.md">runtime report</a>.</p>
+<p>We compared both versions on the same host and inputs. The first eight rows include process startup and file reads. Stream times are per complete traversal. The final fifteen rows measure work inside each process, using the median of five passes. Negative percentages mean less time. The last column counts pairs where the new build took less time. For the packet experiment and repeated runs, see the <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/README.md">runtime report</a>.</p>
 <p>Explore the <a href="../benchmarks/#builds">paired results</a> or compare <a href="../benchmarks/#floats">decimal parsing</a>, <a href="../benchmarks/#json">three JSON streams</a> and <a href="../benchmarks/#tools">command-line tools</a> with Rust, Blood and specialist programs. The dashboard identifies shared native libraries and includes the full Rust provider in Vela’s WebAssembly size.</p>
 <h3 id="linux-native-arithmetic"><a href="#linux-native-arithmetic">Earlier native arithmetic comparison</a></h3>
 <p>All workloads passed their output checks. Vela beat both Rust and Blood on 8 of 27 CPU workloads (<code>fib</code>, <code>lcg</code>, <code>strings</code>, <code>modules</code>, <code>counts</code>, <code>vec_index_write</code>, <code>tcp</code>, <code>fanout</code>). The strict gate failed. It requires a win in every comparison, with at least a 3% reduction in median CPU time and a statistically significant paired result.</p>

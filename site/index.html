@@ -266,6 +266,26 @@
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
         <time datetime="2026-12-31" class="mono">31 Dec 2026</time>
        </div>
+    <article id="change-cede0ae" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/cede0ae1947480bd999550895cbf195c067ce91c">cede0ae ↗</a></div>
+     <h4><a href="#change-cede0ae">Read two values directly into arithmetic</a></h4>
+     <p>On x86-64, a pair of adjacent values can feed one vector instruction. The optimizer checks that both lanes have their last use there.</p><a href="benchmarks/#nbody" class="under">Compare three builds <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-2459f8c" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/2459f8c94c316d4ee1252eaa1f5e55ce139f8947">2459f8c ↗</a></div>
+     <h4><a href="#change-2459f8c">Keep repeated row updates in registers</a></h4>
+     <p>Vela can keep values in registers between steps of a fixed row loop. On AVX2 systems, three-operand instructions also remove copies without changing the order of sums.</p><a href="benchmarks/#nbody" class="under">Compare N-body <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-cc78824" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/cc7882496a161c2dc542e090f97c85d38a80883c">cc78824 ↗</a></div>
+     <h4><a href="#change-cc78824">Keep vector headers on the stack</a></h4>
+     <p>On hosted Linux, a local word or byte vector can keep its length, capacity and data pointer in a stack slot. The backing buffer still uses managed storage when it grows.</p><a href="benchmarks/#process-cpu" class="under">Compare process CPU time <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-b5f2f67" data-area="language">
+     <div class="sub mono"><span>Runtime</span><a class="hash" href="https://github.com/xcrap/vela/commit/b5f2f67f46164363ff1a87cb59af3df1f5a8ff59">b5f2f67 ↗</a></div>
+     <h4><a href="#change-b5f2f67">Sweep consecutive live blocks together</a></h4>
+     <p>The x86-64 collector can mark arena pointers and clear adjacent marks in a single walk. A gap still goes through the allocator’s usual coalescing step.</p><a href="benchmarks/#packet-reuse" class="under">Explore mixed packet loads <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
     <article id="change-3d3ed28" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/3d3ed28c9529d68be3681def5d47731d2802c5c6">3d3ed28 ↗</a></div>
      <h4><a href="#change-3d3ed28">Keep histogram updates in batches</a></h4>
@@ -389,7 +409,7 @@
     <article id="change-8903869" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/8903869a72e78bb820b6cb027f4091e42526fbc8">8903869 ↗</a></div>
      <h4><a href="#change-8903869">Keep row calculations in registers</a></h4>
-     <p>The x86-64 compiler can move floating-point values straight between a row and a register. In a checked division, it keeps the divisor in a register and still checks for both signs of zero.</p><a href="benchmarks/#memory" class="under">Compare N-body <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+     <p>The x86-64 compiler can move floating-point values straight between a row and a register. In a checked division, it keeps the divisor in a register and still checks for both signs of zero.</p><a href="benchmarks/#nbody" class="under">Compare N-body <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </article>
     <article id="change-e2da211" data-area="language">
      <div class="sub mono"><span>Runtime</span><a class="hash" href="https://github.com/xcrap/vela/commit/e2da2115fb9bb6425ab32a506283c8bccb3a0e65">e2da211 ↗</a></div>
@@ -877,11 +897,11 @@
 </svg></a><a href="web/">Web</a><a href="http/">HTTP</a><a href="docs/">Docs</a><a href="https://github.com/xcrap/vela">GitHub</a><a href="#top" class="textlink">Back to top ↑</a></footer>
 <dialog id="modal" aria-labelledby="modalHeading"><div class="dialogtop"><h3 id="modalHeading"></h3><button id="close" aria-label="Close dialog">×</button></div><div id="body"></div></dialog>
 <template id="about">
- <p>One run compared the <a href="https://github.com/xcrap/vela/commit/3d3ed28c9529d68be3681def5d47731d2802c5c6">self-hosted Vela 0.9 development compiler</a>, Blood 0.0.24 and Rust 1.101.0 on Linux x86-64 using a shared AMD EPYC 9V74. All three used optimized native builds.</p>
+ <p>One run compared the <a href="https://github.com/xcrap/vela/commit/cede0ae1947480bd999550895cbf195c067ce91c">self-hosted Vela 0.9 development compiler</a>, Blood 0.0.24 and Rust 1.101.0 on Linux x86-64 using a shared AMD EPYC 9V74. All three used optimized native builds.</p>
  <h4>Workloads</h4><p>Each row compares elapsed medians. A lower value is a descriptive lead for that run. Timing noise can change the order. The BLAKE3 row uses a stock C provider. Vela eliminates redundant stores in vec_index_write, performing only the last 4,096 of four million writes.</p>
  <h4>Kernels and apps</h4><p>The 13 kernels use 24 rounds of thread CPU time. The six apps use 30 rounds of child CPU time, including startup. A strict win requires at least a 3% margin and a significant paired sign test. A small or uncertain difference is inconclusive. In the modules kernel, Vela proves the terms repeat every 32,768 iterations. It scales one cycle and executes the tail, avoiding most of the original work.</p>
  <h4>Reading the chart</h4><p>Each column shows the gap between Vela and the faster rival as a percentage of the slower of those two times. The scale runs from 0 to 100%. Yellow marks a lead against both rivals for the chosen run, using the suite’s own rule. The count includes only leads against both rivals.</p>
- <p>In the sample view, each dot represents one round or process median. A vertical tick marks the overall median. The download contains the medians and verdicts for the selected suite. See the <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/counter/README.md">original samples and replay instructions</a> or explore <a href="benchmarks/archive.html">earlier Apple Silicon results</a>.</p>
+ <p>In the sample view, each dot represents one round or process median. A vertical tick marks the overall median. The download contains the medians and verdicts for the selected suite. See the <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/fold/README.md">original samples and replay instructions</a> or explore <a href="benchmarks/archive.html">earlier Apple Silicon results</a>.</p>
 </template>
 </body>
 </html>

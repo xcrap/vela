@@ -15,8 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from bench.homepage import paired as trials
 
-REPORTS = ROOT / "bench/results/v0.9-linux-lifetimes"
-PRIOR = ROOT / "bench/results/v0.9-linux-locality"
+REPORTS = ROOT / "bench/results/v0.9-linux-churn"
+PRIOR = ROOT / "bench/results/v0.9-linux-lifetimes"
 PAIRS = "paired.json"
 SITE = ROOT / "site/benchmarks/lab.json"
 CLI = "search/wall.json"
@@ -205,10 +205,11 @@ def sizes():
                  SIZE, rows)
 
 
-def native_medians(case):
+def native_medians(case, rotations=1):
     languages = [lang for lang, _ in LANGS]
     points = case["samples"]
-    require(sorted(tuple(p["order"]) for p in points) == sorted(permutations(languages)), "native orders")
+    require(sorted(tuple(p["order"]) for p in points) == sorted(list(permutations(languages)) * rotations),
+            "native orders")
     samples = {lang: [p["wall_ns"][lang] for p in points] for lang in languages}
     require(all(type(t) is int for series in samples.values() for t in series), "native clock")
     return [s["value"] for s in times(LANGS, samples, case["median_ns"], 1e-6)]
@@ -285,7 +286,7 @@ def arena_table(base):
 
 
 def isolated_packets(builds, answers):
-    trial = read("counter/packets.json")
+    trial = read("runtime/packets.json")
     for worker, expected in zip(trial["builds"], builds, strict=True):
         require(worker["obj"] == expected["obj"], "isolated kernel object")
     require(len(trial["samples"]) == 100, "isolated sample count")
@@ -306,8 +307,8 @@ def isolated_packets(builds, answers):
 
 
 def packet_table(base):
-    data = read("counter/interleaved.json")
-    reports = [json.loads((folder / "kernels.json").read_bytes()) for folder in (PRIOR, REPORTS / "counter")]
+    data = read("runtime/interleaved.json")
+    reports = [json.loads((folder / "kernels.json").read_bytes()) for folder in (PRIOR / "counter", REPORTS)]
     for build, report in zip(data["builds"], reports, strict=True):
         env = report["environment"]
         require(build["compiler"]["vela_tools_sha256"] == env["vela_tools_sha256"] and
@@ -316,11 +317,11 @@ def packet_table(base):
     require(len(results) == 24, "packet answers")
     old, new = isolated_packets(data["builds"], results)
     out = ['<details class="rivals faults" id="packet-reuse"><summary>Explore packet buffer reuse</summary>',
-           '<p>The packet tests compare 1d1dc25 with 3d3ed28 after the histogram fix. Both builds processed the same packets in batches of one, two or seven calls. '
+           '<p>The packet tests compare 3d3ed28 with 2459f8c. Both builds processed the same packets in batches of one, two or seven calls. '
            'The light mix builds strings and counts keys. The heavy mix repeats both and adds byte histograms and rolling windows. '
            'Each cell shows a median across 24 pairs after warm-up. The timer and minor fault counter '
            'cover only the packet calls. Yellow marks the newer build. Compare bars within each pair of columns.</p>',
-           f'<p>In a <a href="{base}counter/README.md#mixed-packets">separate test of 96 pairs</a> without other work, '
+           f'<p>In a <a href="{base}runtime/README.md#packets">separate test of 96 pairs</a> without other work, '
            f'the median changed from {old:.3f} to {new:.3f} ms per call.</p>',
            '<div class="rival-scroll" tabindex="0" role="region" aria-label="Packet batch comparison">'
            '<table><thead><tr><th scope="col">Batch</th>'
@@ -347,45 +348,91 @@ def packet_table(base):
             out.append(median_bars(values, digits))
         out.append('</tr>')
     out.append('</tbody></table></div>')
-    out.append(f'<a href="{base}counter/interleaved.json" class="label">Packet samples ↗</a></details>')
+    out.append(f'<a href="{base}runtime/interleaved.json" class="label">Packet samples ↗</a></details>')
     return "\n".join(out)
 
 
 
-def fault_table():
+def process_table(*, cpu):
     trials = [read(f"runtime/{name}.json") for name in ("paired", "pinned")]
     order = [["before", "after"], ["after", "before"]] * 6
-    require(trials[0]["builds"] == trials[1]["builds"], "fault counter builds")
-    out = ['<details class="rivals faults"><summary>Compare minor page faults</summary>',
-           '<p>A minor fault can occur when a program first touches a page of memory. '
-           'These counts cover startup, input preparation and five timed passes. They do not measure '
-           'bytes allocated or time spent. Each bar shows a median across 12 processes. '
-           'Yellow identifies the new build. Each row has its own scale.</p>',
-           '<div class="rival-scroll" tabindex="0" role="region" aria-label="Minor page faults per process">'
+    require(trials[0]["builds"] == trials[1]["builds"], "process counter builds")
+    require(len(trials[1]["cpus"]) == 1 and trials[1]["cpus"][0] in trials[0]["cpus"], "pinned CPU")
+    if cpu:
+        metric, unit, digits = "process_us", "CPU ms", 3
+        title = "Compare whole-process CPU time"
+        note = ("Each value includes startup, input preparation, all five passes and shutdown. "
+                "The operating system counts user and system CPU time for the whole process.")
+        anchor = "process-cpu"
+    else:
+        metric, unit, digits = "minor_faults", "Faults", 1
+        title = "Compare minor page faults"
+        note = ("A minor fault can occur when a program first touches a page of memory. "
+                "Counts cover the entire process, including input setup and all five passes.")
+        anchor = "page-faults"
+    out = [f'<details class="rivals faults" id="{anchor}"><summary>{title}</summary>',
+           f'<p>{note} Bars show the median across 12 processes. Yellow identifies the new build. '
+           'Each row has its own scale.</p>',
+           f'<div class="rival-scroll" tabindex="0" role="region" aria-label="{unit} per process">'
            '<table><thead><tr><th scope="col">Workload</th>'
            '<th scope="colgroup" colspan="2">Usual scheduling</th>'
            '<th scope="colgroup" colspan="2">One CPU</th></tr>'
-           '<tr><th scope="col">Faults</th>' + '<th scope="col">Before</th><th scope="col">After</th>' * 2 +
+           f'<tr><th scope="col">{unit}</th>' + '<th scope="col">Before</th><th scope="col">After</th>' * 2 +
            '</tr></thead><tbody>']
     for key, name in RUNTIME.items():
         values = []
         for run in trials:
-            counts = run["cases"][key].get("minor_faults")
+            counts = run["cases"][key].get(metric)
             require(isinstance(counts, list) and [list(row) for row in counts] == order, key)
-            require(all(type(n) is int and n >= 0 for row in counts for n in row.values()), key)
-            values.extend(median(row[arm] for row in counts) for arm in ("before", "after"))
+            require(all(type(n) is int and n >= (1 if cpu else 0) for row in counts for n in row.values()), key)
+            values.extend(median(row[arm] for row in counts) / (1000 if cpu else 1)
+                          for arm in ("before", "after"))
         out.append(f'<tr><th scope="row">{escape(name)}</th>')
-        for tag, value in zip(("span", "strong") * 2, values):
-            out.append(f'<td><{tag} style="--extent:{100 * value/max(1, *values):.2f}%">'
-                       f'{value:,.1f}</{tag}></td>')
+        for tag, value in zip(("span", "strong") * 2, values, strict=True):
+            out.append(f'<td><{tag} style="--extent:{100 * value/(max(values) or 1):.2f}%">'
+                       f'{value:,.{digits}f}</{tag}></td>')
         out.append('</tr>')
     out.append('</tbody></table></div></details>')
     return "\n".join(out)
 
 
-def rival_table(rows):
-    out = ['<details class="rivals"><summary>Compare with Blood and Rust</summary>',
-           '<p>Median elapsed milliseconds from the three-language comparison. '
+def nbody_table(base):
+    full = read("fold/full.json")
+    repeat = read("fold/repeat.json")
+    require(repeat["full_sha256"] == sha256((REPORTS / "fold/full.json").read_bytes()).hexdigest(),
+            "N-body repeat source")
+    normal, pinned = [report["cases"]["nbody"] for report in (full, repeat)]
+    require(normal["checksum"] == pinned["checksum"] and full["samples_per_process"] == 5,
+            "N-body checksum and passes")
+    rows = [("Normal scheduling", {"rivals": native_medians(normal)}),
+            ("One CPU", {"rivals": native_medians(pinned, rotations=2)})]
+    runs = read("fold/versions.json")
+    keys = ("previous", "counted", "folded")
+    builds = [json.loads((PRIOR / "full.json").read_bytes()), read("full.json"), full]
+    for key, build in zip(keys, builds, strict=True):
+        require(build["environment"]["binary_sha256"]["vx"] == runs["sha256"][key], key)
+        require(build["cases"]["nbody"]["checksum"] == runs["checksum"], key)
+    samples = runs["wall_ns"]
+    require([tuple(row) for row in samples] == list(permutations(keys)) * 3, "N-body orders")
+    require(all(type(v) is int and v > 0 for row in samples for v in row.values()), "N-body samples")
+    a, b, c = [median(row[key] for row in samples) / 1e6 for key in keys]
+    lower = sum(row["folded"] < row["previous"] for row in samples)
+    note = (f'In a <a href="{base}fold/README.md#n-body">separate comparison</a> on one CPU, '
+            f'Vela took {a:.2f} ms before the changes, {b:.2f} ms with counted loops and {c:.2f} ms '
+            f'with load folding. The final build beat the first in {lower} of 18 rounds.</p>'
+            "<p>The table compares the final build with Blood and Rust. Five bodies, two million steps and ten pair interactions per step. "
+            "Each worker reports its median elapsed time in milliseconds across five passes. "
+            f'The <a href="{base}fold/full.json">full run</a> rotated all six worker orders once. '
+            f'The <a href="{base}fold/repeat.json">one-CPU run</a> rotated them twice. '
+            f'A separate <a href="{base}runtime/README.md#n-body-state-check">state check</a> '
+            'matched all 252 words before and after optimization. ')
+    return rival_table(rows, title="N-body on two schedules", note=note, anchor=' id="nbody"')
+
+
+def rival_table(rows, *, title="Compare with Blood and Rust", anchor="",
+                note="Median elapsed milliseconds from the three-language comparison. "):
+    out = [f'<details class="rivals"{anchor}><summary>{title}</summary>',
+           f'<p>{note}'
            'Yellow marks the lowest median. Each bar uses the longest time in its row as the scale.</p>',
            '<div class="rival-scroll" tabindex="0" role="region" aria-label="Rival timings">'
            '<table><thead><tr><th scope="col">Workload</th>'
@@ -504,7 +551,7 @@ def build_table(groups):
          "Elapsed time per file, or per complete traversal for the three JSON streams. Includes file loading and startup."),
         ("memory", "Runtime", native_changes(),
          "Each process reports the median of five passes. The clock excludes startup and fixture setup. "
-         "A row loop can now release temporary pointers to an array after its final iteration. On x86-64, the compiler skips redundant register writes during checked division. Expand the packet and array comparisons below to see how memory reuse affects these workloads."),
+         "The new build can keep local vector headers on the stack and pair independent floating-point operations on x86-64. Expand the CPU comparison to include initialization and all five passes."),
         ("search", "Search", pairs("grep"),
          "The search algorithms are unchanged. Both builds ran in the same rotation as Rust, Blood and ripgrep."),
     ]
@@ -532,7 +579,9 @@ def build_table(groups):
         if key in ("parsing", "memory"):
             out.append(repeat_chart(key, base))
         if key == "memory":
-            out.append(fault_table())
+            out.append(nbody_table(base))
+            out.append(process_table(cpu=True))
+            out.append(process_table(cpu=False))
             out.append(packet_table(base))
             out.append(arena_table(base))
         out.append('</section>')

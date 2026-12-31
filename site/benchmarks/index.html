@@ -47,7 +47,7 @@
   <div>
    <div class="label">Matched runs &nbsp; / &nbsp; Linux x86-64</div>
    <h2 id="builds-title">Before &amp; after.</h2>
-   <p>We ran <a href="https://github.com/xcrap/vela/commit/1d1dc25063f1105b85c48547ee368b071791bd97">the previous Vela build</a> and <a href="https://github.com/xcrap/vela/commit/dadc86d2896a9be53ceafa82b24f49b98641b936">the allocator build</a> on identical inputs. The packet detail uses the <a href="https://github.com/xcrap/vela/commit/3d3ed28c9529d68be3681def5d47731d2802c5c6">follow-up build</a> with the histogram fix. A negative change means less time. The last column counts pairs in which the new build took less time. Expand the table below to see how Vela compared with Blood and Rust.</p>
+   <p>We ran <a href="https://github.com/xcrap/vela/commit/dadc86d2896a9be53ceafa82b24f49b98641b936">the earlier build</a> and <a href="https://github.com/xcrap/vela/commit/2459f8c94c316d4ee1252eaa1f5e55ce139f8947">the new build</a> on identical inputs. The <a href="#nbody">N-body chart</a> adds a <a href="https://github.com/xcrap/vela/commit/cede0ae1947480bd999550895cbf195c067ce91c">third build</a> with load folding. The packet comparison starts with <a href="https://github.com/xcrap/vela/commit/3d3ed28c9529d68be3681def5d47731d2802c5c6">the histogram fix</a>. A negative change means less time. The last column counts pairs in which the new build took less time. Expand the table below to see how Vela compared with Blood and Rust.</p>
   </div>
   <div id="pair-picker" role="group" aria-label="Compare Vela builds"></div>
  </div>
@@ -55,244 +55,352 @@
 <section class="pair-set" id="parsing"><h3>Parsing</h3>
 <p>Elapsed time per file, or per complete traversal for the three JSON streams. Includes file loading and startup.</p>
 <div class="build-row label" aria-hidden="true"><span>Workload ↗</span><span>Before</span><span>After</span><span>Time change</span><span>Quicker pairs</span></div>
-<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/paired.json">Map coordinates ↗</a><span><b>Before </b>18.301 ms</span><span><b>After </b>16.001 ms</span><span class="change less"><i aria-hidden="true" style="--span:12.569%"></i><b>Time change </b>−12.6%</span><span><b>Quicker pairs </b>5 / 8</span></div>
-<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/paired.json">Long decimals ↗</a><span><b>Before </b>174.894 ms</span><span><b>After </b>168.960 ms</span><span class="change less"><i aria-hidden="true" style="--span:3.393%"></i><b>Time change </b>−3.4%</span><span><b>Quicker pairs </b>5 / 8</span></div>
-<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/paired.json">JSON filter ↗</a><span><b>Before </b>91.797 ms</span><span><b>After </b>89.773 ms</span><span class="change less"><i aria-hidden="true" style="--span:2.206%"></i><b>Time change </b>−2.2%</span><span><b>Quicker pairs </b>5 / 8</span></div>
-<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/streams/paired.json">GSoC 2018 ↗</a><span><b>Before </b>9.441 ms</span><span><b>After </b>9.202 ms</span><span class="change less"><i aria-hidden="true" style="--span:2.532%"></i><b>Time change </b>−2.5%</span><span><b>Quicker pairs </b>7 / 12</span></div>
-<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/streams/paired.json">Canada ↗</a><span><b>Before </b>14.001 ms</span><span><b>After </b>12.540 ms</span><span class="change less"><i aria-hidden="true" style="--span:10.435%"></i><b>Time change </b>−10.4%</span><span><b>Quicker pairs </b>9 / 12</span></div>
-<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/streams/paired.json">CITM catalog ↗</a><span><b>Before </b>3.117 ms</span><span><b>After </b>3.141 ms</span><span class="change more"><i aria-hidden="true" style="--span:0.779%"></i><b>Time change </b>+0.8%</span><span><b>Quicker pairs </b>6 / 12</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/paired.json">Map coordinates ↗</a><span><b>Before </b>19.294 ms</span><span><b>After </b>15.995 ms</span><span class="change less"><i aria-hidden="true" style="--span:17.097%"></i><b>Time change </b>−17.1%</span><span><b>Quicker pairs </b>6 / 8</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/paired.json">Long decimals ↗</a><span><b>Before </b>149.193 ms</span><span><b>After </b>153.049 ms</span><span class="change more"><i aria-hidden="true" style="--span:2.585%"></i><b>Time change </b>+2.6%</span><span><b>Quicker pairs </b>3 / 8</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/paired.json">JSON filter ↗</a><span><b>Before </b>145.535 ms</span><span><b>After </b>152.509 ms</span><span class="change more"><i aria-hidden="true" style="--span:4.792%"></i><b>Time change </b>+4.8%</span><span><b>Quicker pairs </b>4 / 8</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/streams/paired.json">GSoC 2018 ↗</a><span><b>Before </b>7.869 ms</span><span><b>After </b>7.548 ms</span><span class="change less"><i aria-hidden="true" style="--span:4.082%"></i><b>Time change </b>−4.1%</span><span><b>Quicker pairs </b>7 / 12</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/streams/paired.json">Canada ↗</a><span><b>Before </b>13.858 ms</span><span><b>After </b>12.834 ms</span><span class="change less"><i aria-hidden="true" style="--span:7.391%"></i><b>Time change </b>−7.4%</span><span><b>Quicker pairs </b>8 / 12</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/streams/paired.json">CITM catalog ↗</a><span><b>Before </b>3.626 ms</span><span><b>After </b>3.295 ms</span><span class="change less"><i aria-hidden="true" style="--span:9.111%"></i><b>Time change </b>−9.1%</span><span><b>Quicker pairs </b>7 / 12</span></div>
 <details class="rivals"><summary>Compare with Blood and Rust</summary>
 <p>Median elapsed milliseconds from the three-language comparison. Yellow marks the lowest median. Each bar uses the longest time in its row as the scale.</p>
 <div class="rival-scroll" tabindex="0" role="region" aria-label="Rival timings"><table><thead><tr><th scope="col">Workload</th><th scope="col">Vela</th><th scope="col">Blood</th><th scope="col">Rust</th></tr></thead><tbody>
 <tr><th scope="row">Map coordinates</th>
-<td><span style="--extent:100.00%">24.502</span></td>
-<td><strong style="--extent:37.29%">9.138</strong></td>
-<td><span style="--extent:57.05%">13.978</span></td>
+<td><span style="--extent:100.00%">18.365</span></td>
+<td><strong style="--extent:34.78%">6.387</strong></td>
+<td><span style="--extent:60.62%">11.132</span></td>
 </tr>
 <tr><th scope="row">Long decimals</th>
-<td><span style="--extent:78.10%">210.985</span></td>
-<td><strong style="--extent:24.62%">66.522</strong></td>
-<td><span style="--extent:100.00%">270.144</span></td>
+<td><span style="--extent:68.19%">147.693</span></td>
+<td><strong style="--extent:27.04%">58.554</strong></td>
+<td><span style="--extent:100.00%">216.577</span></td>
 </tr>
 <tr><th scope="row">JSON filter</th>
-<td><span style="--extent:100.00%">70.684</span></td>
-<td><span style="--extent:61.65%">43.579</span></td>
-<td><strong style="--extent:51.88%">36.672</strong></td>
+<td><span style="--extent:100.00%">82.093</span></td>
+<td><span style="--extent:62.06%">50.946</span></td>
+<td><strong style="--extent:52.14%">42.802</strong></td>
 </tr>
 <tr><th scope="row">GSoC 2018</th>
-<td><span style="--extent:100.00%">8.334</span></td>
-<td><strong style="--extent:79.29%">6.608</strong></td>
-<td><span style="--extent:92.87%">7.740</span></td>
+<td><span style="--extent:81.52%">6.584</span></td>
+<td><strong style="--extent:74.07%">5.983</strong></td>
+<td><span style="--extent:100.00%">8.077</span></td>
 </tr>
 <tr><th scope="row">Canada</th>
-<td><span style="--extent:100.00%">11.294</span></td>
-<td><strong style="--extent:31.51%">3.559</strong></td>
-<td><span style="--extent:71.85%">8.115</span></td>
+<td><span style="--extent:100.00%">12.562</span></td>
+<td><strong style="--extent:24.78%">3.112</strong></td>
+<td><span style="--extent:68.87%">8.651</span></td>
 </tr>
 <tr><th scope="row">CITM catalog</th>
-<td><span style="--extent:100.00%">3.041</span></td>
-<td><strong style="--extent:43.79%">1.332</strong></td>
-<td><span style="--extent:85.89%">2.612</span></td>
+<td><span style="--extent:100.00%">3.221</span></td>
+<td><strong style="--extent:44.23%">1.424</strong></td>
+<td><span style="--extent:85.34%">2.749</span></td>
 </tr>
 </tbody></table></div></details>
 <details class="rivals rerun"><summary>Check the repeat · parsing workloads</summary>
 <p>We ran both Vela builds again on one logical CPU. Each strip shows the pairs in order. Yellow marks a quicker new build, black a slower one. The percentage compares elapsed medians. The count shows how often the new build took less time.</p>
 <div class="trial-head label"><span>Workload</span><span>First run</span><span>One CPU</span></div>
-<div class="trial"><h4>Map coordinates</h4><div><small>First run</small><span class="repetition"><b>−12.6%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 20.364 → 15.167 ms"></i><i class="slower" title="Pair 2 · 10.577 → 14.228 ms"></i><i class="slower" title="Pair 3 · 18.170 → 19.458 ms"></i><i class="slower" title="Pair 4 · 13.341 → 18.025 ms"></i><i class="quicker" title="Pair 5 · 19.128 → 16.835 ms"></i><i class="quicker" title="Pair 6 · 18.432 → 13.624 ms"></i><i class="quicker" title="Pair 7 · 27.590 → 24.688 ms"></i><i class="quicker" title="Pair 8 · 12.950 → 12.039 ms"></i></span><span>5 / 8</span></span></div><div><small>One CPU</small><span class="repetition"><b>+1.9%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 25.466 → 22.055 ms"></i><i class="quicker" title="Pair 2 · 23.709 → 18.193 ms"></i><i class="quicker" title="Pair 3 · 24.778 → 20.109 ms"></i><i class="slower" title="Pair 4 · 14.789 → 17.567 ms"></i><i class="quicker" title="Pair 5 · 16.085 → 10.886 ms"></i><i class="quicker" title="Pair 6 · 17.322 → 15.538 ms"></i><i class="slower" title="Pair 7 · 17.530 → 57.424 ms"></i><i class="quicker" title="Pair 8 · 17.548 → 16.888 ms"></i></span><span>6 / 8</span></span></div></div>
-<div class="trial"><h4>Long decimals</h4><div><small>First run</small><span class="repetition"><b>−3.4%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 209.197 → 195.429 ms"></i><i class="slower" title="Pair 2 · 182.145 → 190.165 ms"></i><i class="slower" title="Pair 3 · 131.808 → 174.733 ms"></i><i class="quicker" title="Pair 4 · 125.864 → 120.098 ms"></i><i class="slower" title="Pair 5 · 360.929 → 372.594 ms"></i><i class="quicker" title="Pair 6 · 180.166 → 136.832 ms"></i><i class="quicker" title="Pair 7 · 169.623 → 163.187 ms"></i><i class="quicker" title="Pair 8 · 149.581 → 114.174 ms"></i></span><span>5 / 8</span></span></div><div><small>One CPU</small><span class="repetition"><b>+40.7%</b><span class="stripes" aria-hidden="true"><i class="slower" title="Pair 1 · 187.682 → 302.663 ms"></i><i class="slower" title="Pair 2 · 163.639 → 298.565 ms"></i><i class="quicker" title="Pair 3 · 156.688 → 139.836 ms"></i><i class="slower" title="Pair 4 · 122.042 → 152.241 ms"></i><i class="quicker" title="Pair 5 · 116.667 → 108.009 ms"></i><i class="quicker" title="Pair 6 · 173.880 → 140.516 ms"></i><i class="slower" title="Pair 7 · 220.650 → 331.982 ms"></i><i class="slower" title="Pair 8 · 152.200 → 391.749 ms"></i></span><span>3 / 8</span></span></div></div>
-<div class="trial"><h4>JSON filter</h4><div><small>First run</small><span class="repetition"><b>−2.2%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 82.970 → 70.002 ms"></i><i class="quicker" title="Pair 2 · 109.022 → 97.362 ms"></i><i class="quicker" title="Pair 3 · 87.024 → 82.183 ms"></i><i class="quicker" title="Pair 4 · 90.003 → 74.807 ms"></i><i class="slower" title="Pair 5 · 106.567 → 158.987 ms"></i><i class="quicker" title="Pair 6 · 93.592 → 77.397 ms"></i><i class="slower" title="Pair 7 · 111.991 → 371.442 ms"></i><i class="slower" title="Pair 8 · 71.615 → 102.548 ms"></i></span><span>5 / 8</span></span></div><div><small>One CPU</small><span class="repetition"><b>+26.5%</b><span class="stripes" aria-hidden="true"><i class="slower" title="Pair 1 · 77.892 → 178.389 ms"></i><i class="slower" title="Pair 2 · 70.097 → 123.755 ms"></i><i class="slower" title="Pair 3 · 72.991 → 75.517 ms"></i><i class="quicker" title="Pair 4 · 129.449 → 82.466 ms"></i><i class="slower" title="Pair 5 · 78.497 → 86.769 ms"></i><i class="quicker" title="Pair 6 · 143.683 → 94.765 ms"></i><i class="slower" title="Pair 7 · 74.197 → 115.835 ms"></i><i class="slower" title="Pair 8 · 91.426 → 103.062 ms"></i></span><span>2 / 8</span></span></div></div>
-<div class="trial"><h4>GSoC 2018</h4><div><small>First run</small><span class="repetition"><b>−2.5%</b><span class="stripes" aria-hidden="true"><i class="slower" title="Pair 1 · 6.555 → 9.453 ms"></i><i class="quicker" title="Pair 2 · 10.792 → 9.475 ms"></i><i class="quicker" title="Pair 3 · 9.069 → 8.657 ms"></i><i class="quicker" title="Pair 4 · 12.809 → 8.796 ms"></i><i class="quicker" title="Pair 5 · 16.277 → 8.745 ms"></i><i class="quicker" title="Pair 6 · 14.548 → 10.060 ms"></i><i class="slower" title="Pair 7 · 9.814 → 10.065 ms"></i><i class="quicker" title="Pair 8 · 8.956 → 8.901 ms"></i><i class="slower" title="Pair 9 · 8.551 → 12.052 ms"></i><i class="slower" title="Pair 10 · 8.571 → 9.417 ms"></i><i class="slower" title="Pair 11 · 7.039 → 7.166 ms"></i><i class="quicker" title="Pair 12 · 10.511 → 8.988 ms"></i></span><span>7 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>−14.6%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 7.375 → 6.417 ms"></i><i class="slower" title="Pair 2 · 7.034 → 7.312 ms"></i><i class="quicker" title="Pair 3 · 8.458 → 6.973 ms"></i><i class="quicker" title="Pair 4 · 6.951 → 6.936 ms"></i><i class="quicker" title="Pair 5 · 11.120 → 8.011 ms"></i><i class="quicker" title="Pair 6 · 8.537 → 7.208 ms"></i><i class="slower" title="Pair 7 · 8.938 → 9.727 ms"></i><i class="quicker" title="Pair 8 · 9.559 → 7.405 ms"></i><i class="quicker" title="Pair 9 · 11.437 → 6.940 ms"></i><i class="slower" title="Pair 10 · 7.547 → 9.157 ms"></i><i class="quicker" title="Pair 11 · 10.771 → 7.205 ms"></i><i class="slower" title="Pair 12 · 6.903 → 7.309 ms"></i></span><span>8 / 12</span></span></div></div>
-<div class="trial"><h4>Canada</h4><div><small>First run</small><span class="repetition"><b>−10.4%</b><span class="stripes" aria-hidden="true"><i class="slower" title="Pair 1 · 11.643 → 12.355 ms"></i><i class="quicker" title="Pair 2 · 19.597 → 15.195 ms"></i><i class="quicker" title="Pair 3 · 12.057 → 11.301 ms"></i><i class="slower" title="Pair 4 · 10.875 → 11.154 ms"></i><i class="quicker" title="Pair 5 · 14.678 → 11.787 ms"></i><i class="quicker" title="Pair 6 · 14.512 → 13.927 ms"></i><i class="quicker" title="Pair 7 · 22.353 → 12.924 ms"></i><i class="quicker" title="Pair 8 · 14.574 → 14.573 ms"></i><i class="quicker" title="Pair 9 · 14.545 → 12.725 ms"></i><i class="slower" title="Pair 10 · 13.490 → 18.566 ms"></i><i class="quicker" title="Pair 11 · 12.380 → 10.612 ms"></i><i class="quicker" title="Pair 12 · 11.901 → 9.621 ms"></i></span><span>9 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>−5.5%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 11.479 → 10.655 ms"></i><i class="slower" title="Pair 2 · 11.317 → 16.700 ms"></i><i class="quicker" title="Pair 3 · 21.673 → 13.815 ms"></i><i class="quicker" title="Pair 4 · 12.166 → 11.361 ms"></i><i class="quicker" title="Pair 5 · 15.571 → 10.113 ms"></i><i class="slower" title="Pair 6 · 9.988 → 10.426 ms"></i><i class="slower" title="Pair 7 · 9.630 → 19.936 ms"></i><i class="quicker" title="Pair 8 · 12.761 → 12.678 ms"></i><i class="quicker" title="Pair 9 · 11.971 → 10.089 ms"></i><i class="slower" title="Pair 10 · 10.129 → 10.798 ms"></i><i class="slower" title="Pair 11 · 9.451 → 10.809 ms"></i><i class="slower" title="Pair 12 · 13.619 → 29.294 ms"></i></span><span>6 / 12</span></span></div></div>
-<div class="trial"><h4>CITM catalog</h4><div><small>First run</small><span class="repetition"><b>+0.8%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 3.620 → 3.604 ms"></i><i class="slower" title="Pair 2 · 2.129 → 2.779 ms"></i><i class="slower" title="Pair 3 · 2.433 → 2.782 ms"></i><i class="slower" title="Pair 4 · 2.906 → 3.148 ms"></i><i class="slower" title="Pair 5 · 3.065 → 4.074 ms"></i><i class="slower" title="Pair 6 · 2.700 → 2.848 ms"></i><i class="quicker" title="Pair 7 · 2.969 → 2.522 ms"></i><i class="quicker" title="Pair 8 · 3.418 → 3.134 ms"></i><i class="quicker" title="Pair 9 · 4.924 → 3.751 ms"></i><i class="quicker" title="Pair 10 · 3.749 → 3.456 ms"></i><i class="quicker" title="Pair 11 · 4.288 → 2.815 ms"></i><i class="slower" title="Pair 12 · 3.168 → 3.433 ms"></i></span><span>6 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>−3.5%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 3.606 → 2.946 ms"></i><i class="quicker" title="Pair 2 · 3.103 → 3.026 ms"></i><i class="slower" title="Pair 3 · 2.527 → 2.793 ms"></i><i class="slower" title="Pair 4 · 3.603 → 5.495 ms"></i><i class="slower" title="Pair 5 · 3.117 → 3.582 ms"></i><i class="quicker" title="Pair 6 · 3.267 → 2.651 ms"></i><i class="quicker" title="Pair 7 · 6.811 → 3.809 ms"></i><i class="quicker" title="Pair 8 · 5.095 → 3.164 ms"></i><i class="slower" title="Pair 9 · 5.090 → 5.896 ms"></i><i class="slower" title="Pair 10 · 5.197 → 5.940 ms"></i><i class="quicker" title="Pair 11 · 4.146 → 3.415 ms"></i><i class="slower" title="Pair 12 · 3.182 → 3.543 ms"></i></span><span>6 / 12</span></span></div></div>
-<a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/media/pinned.json" class="label">Decimals and filter samples ↗</a>
-<a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/streams/clocks.json" class="label">JSON streams samples ↗</a>
+<div class="trial"><h4>Map coordinates</h4><div><small>First run</small><span class="repetition"><b>−17.1%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 21.158 → 18.137 ms"></i><i class="slower" title="Pair 2 · 16.938 → 19.138 ms"></i><i class="quicker" title="Pair 3 · 19.711 → 14.840 ms"></i><i class="quicker" title="Pair 4 · 25.508 → 25.079 ms"></i><i class="slower" title="Pair 5 · 11.634 → 12.080 ms"></i><i class="quicker" title="Pair 6 · 13.217 → 11.411 ms"></i><i class="quicker" title="Pair 7 · 18.877 → 15.200 ms"></i><i class="quicker" title="Pair 8 · 32.356 → 16.790 ms"></i></span><span>6 / 8</span></span></div><div><small>One CPU</small><span class="repetition"><b>−6.8%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 22.883 → 19.120 ms"></i><i class="quicker" title="Pair 2 · 37.534 → 28.298 ms"></i><i class="slower" title="Pair 3 · 13.668 → 16.824 ms"></i><i class="slower" title="Pair 4 · 11.791 → 17.117 ms"></i><i class="quicker" title="Pair 5 · 17.558 → 15.502 ms"></i><i class="quicker" title="Pair 6 · 20.593 → 18.712 ms"></i><i class="slower" title="Pair 7 · 14.350 → 17.720 ms"></i><i class="quicker" title="Pair 8 · 25.708 → 17.839 ms"></i></span><span>5 / 8</span></span></div></div>
+<div class="trial"><h4>Long decimals</h4><div><small>First run</small><span class="repetition"><b>+2.6%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 160.059 → 153.637 ms"></i><i class="slower" title="Pair 2 · 139.117 → 163.893 ms"></i><i class="slower" title="Pair 3 · 144.759 → 184.435 ms"></i><i class="slower" title="Pair 4 · 153.626 → 173.317 ms"></i><i class="quicker" title="Pair 5 · 157.926 → 137.756 ms"></i><i class="quicker" title="Pair 6 · 154.843 → 146.048 ms"></i><i class="slower" title="Pair 7 · 143.658 → 152.460 ms"></i><i class="slower" title="Pair 8 · 144.641 → 146.969 ms"></i></span><span>3 / 8</span></span></div><div><small>One CPU</small><span class="repetition"><b>+1.0%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 151.337 → 143.347 ms"></i><i class="slower" title="Pair 2 · 135.917 → 139.825 ms"></i><i class="slower" title="Pair 3 · 111.305 → 487.823 ms"></i><i class="slower" title="Pair 4 · 145.011 → 179.443 ms"></i><i class="quicker" title="Pair 5 · 142.192 → 131.043 ms"></i><i class="quicker" title="Pair 6 · 157.868 → 133.768 ms"></i><i class="quicker" title="Pair 7 · 156.566 → 146.830 ms"></i><i class="slower" title="Pair 8 · 111.258 → 165.164 ms"></i></span><span>4 / 8</span></span></div></div>
+<div class="trial"><h4>JSON filter</h4><div><small>First run</small><span class="repetition"><b>+4.8%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 175.616 → 148.012 ms"></i><i class="quicker" title="Pair 2 · 167.702 → 164.325 ms"></i><i class="slower" title="Pair 3 · 130.810 → 157.006 ms"></i><i class="quicker" title="Pair 4 · 160.259 → 142.285 ms"></i><i class="quicker" title="Pair 5 · 356.019 → 273.583 ms"></i><i class="slower" title="Pair 6 · 116.880 → 188.779 ms"></i><i class="slower" title="Pair 7 · 105.334 → 108.813 ms"></i><i class="slower" title="Pair 8 · 83.622 → 88.281 ms"></i></span><span>4 / 8</span></span></div><div><small>One CPU</small><span class="repetition"><b>−6.2%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 156.701 → 104.440 ms"></i><i class="slower" title="Pair 2 · 81.455 → 103.109 ms"></i><i class="slower" title="Pair 3 · 74.815 → 109.907 ms"></i><i class="quicker" title="Pair 4 · 106.701 → 104.697 ms"></i><i class="quicker" title="Pair 5 · 561.667 → 193.551 ms"></i><i class="quicker" title="Pair 6 · 156.143 → 85.979 ms"></i><i class="slower" title="Pair 7 · 122.098 → 133.630 ms"></i><i class="slower" title="Pair 8 · 78.341 → 112.474 ms"></i></span><span>4 / 8</span></span></div></div>
+<div class="trial"><h4>GSoC 2018</h4><div><small>First run</small><span class="repetition"><b>−4.1%</b><span class="stripes" aria-hidden="true"><i class="slower" title="Pair 1 · 7.741 → 10.404 ms"></i><i class="slower" title="Pair 2 · 10.102 → 10.878 ms"></i><i class="quicker" title="Pair 3 · 8.859 → 7.525 ms"></i><i class="slower" title="Pair 4 · 6.856 → 10.366 ms"></i><i class="quicker" title="Pair 5 · 7.997 → 6.684 ms"></i><i class="slower" title="Pair 6 · 7.301 → 7.447 ms"></i><i class="quicker" title="Pair 7 · 7.628 → 6.600 ms"></i><i class="slower" title="Pair 8 · 7.322 → 7.570 ms"></i><i class="quicker" title="Pair 9 · 7.159 → 6.481 ms"></i><i class="quicker" title="Pair 10 · 11.917 → 8.254 ms"></i><i class="quicker" title="Pair 11 · 14.253 → 9.149 ms"></i><i class="quicker" title="Pair 12 · 8.439 → 6.850 ms"></i></span><span>7 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>−4.8%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 6.478 → 6.402 ms"></i><i class="quicker" title="Pair 2 · 6.733 → 6.234 ms"></i><i class="slower" title="Pair 3 · 6.911 → 12.794 ms"></i><i class="slower" title="Pair 4 · 6.216 → 8.360 ms"></i><i class="quicker" title="Pair 5 · 6.980 → 6.318 ms"></i><i class="slower" title="Pair 6 · 8.555 → 8.727 ms"></i><i class="slower" title="Pair 7 · 6.326 → 6.502 ms"></i><i class="quicker" title="Pair 8 · 6.643 → 6.277 ms"></i><i class="slower" title="Pair 9 · 5.818 → 7.172 ms"></i><i class="quicker" title="Pair 10 · 8.792 → 5.765 ms"></i><i class="quicker" title="Pair 11 · 13.245 → 8.776 ms"></i><i class="quicker" title="Pair 12 · 7.499 → 6.494 ms"></i></span><span>7 / 12</span></span></div></div>
+<div class="trial"><h4>Canada</h4><div><small>First run</small><span class="repetition"><b>−7.4%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 11.566 → 10.822 ms"></i><i class="slower" title="Pair 2 · 10.405 → 12.343 ms"></i><i class="quicker" title="Pair 3 · 12.365 → 11.071 ms"></i><i class="slower" title="Pair 4 · 16.127 → 16.463 ms"></i><i class="slower" title="Pair 5 · 11.846 → 11.904 ms"></i><i class="quicker" title="Pair 6 · 14.632 → 14.016 ms"></i><i class="slower" title="Pair 7 · 14.516 → 16.537 ms"></i><i class="quicker" title="Pair 8 · 15.955 → 13.060 ms"></i><i class="quicker" title="Pair 9 · 11.420 → 10.556 ms"></i><i class="quicker" title="Pair 10 · 17.683 → 14.972 ms"></i><i class="quicker" title="Pair 11 · 17.797 → 13.306 ms"></i><i class="quicker" title="Pair 12 · 13.200 → 12.608 ms"></i></span><span>8 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>+1.6%</b><span class="stripes" aria-hidden="true"><i class="slower" title="Pair 1 · 10.437 → 10.747 ms"></i><i class="slower" title="Pair 2 · 10.963 → 12.258 ms"></i><i class="quicker" title="Pair 3 · 17.982 → 12.885 ms"></i><i class="quicker" title="Pair 4 · 10.368 → 10.132 ms"></i><i class="quicker" title="Pair 5 · 10.490 → 9.978 ms"></i><i class="slower" title="Pair 6 · 9.475 → 10.550 ms"></i><i class="slower" title="Pair 7 · 10.459 → 11.497 ms"></i><i class="slower" title="Pair 8 · 10.907 → 16.678 ms"></i><i class="slower" title="Pair 9 · 8.926 → 9.945 ms"></i><i class="slower" title="Pair 10 · 9.184 → 9.967 ms"></i><i class="slower" title="Pair 11 · 9.711 → 9.854 ms"></i><i class="quicker" title="Pair 12 · 12.174 → 10.683 ms"></i></span><span>4 / 12</span></span></div></div>
+<div class="trial"><h4>CITM catalog</h4><div><small>First run</small><span class="repetition"><b>−9.1%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 3.681 → 2.431 ms"></i><i class="quicker" title="Pair 2 · 3.662 → 3.049 ms"></i><i class="quicker" title="Pair 3 · 3.487 → 2.440 ms"></i><i class="slower" title="Pair 4 · 2.623 → 3.031 ms"></i><i class="slower" title="Pair 5 · 2.854 → 3.320 ms"></i><i class="quicker" title="Pair 6 · 5.320 → 4.177 ms"></i><i class="slower" title="Pair 7 · 3.124 → 4.074 ms"></i><i class="quicker" title="Pair 8 · 4.570 → 3.271 ms"></i><i class="slower" title="Pair 9 · 3.795 → 4.866 ms"></i><i class="quicker" title="Pair 10 · 5.883 → 5.414 ms"></i><i class="slower" title="Pair 11 · 3.589 → 4.656 ms"></i><i class="quicker" title="Pair 12 · 3.294 → 2.507 ms"></i></span><span>7 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>+11.8%</b><span class="stripes" aria-hidden="true"><i class="slower" title="Pair 1 · 3.146 → 4.427 ms"></i><i class="slower" title="Pair 2 · 3.040 → 4.008 ms"></i><i class="quicker" title="Pair 3 · 3.932 → 3.447 ms"></i><i class="slower" title="Pair 4 · 3.307 → 5.482 ms"></i><i class="slower" title="Pair 5 · 2.725 → 2.739 ms"></i><i class="quicker" title="Pair 6 · 2.408 → 2.336 ms"></i><i class="slower" title="Pair 7 · 3.116 → 4.258 ms"></i><i class="slower" title="Pair 8 · 3.435 → 5.185 ms"></i><i class="quicker" title="Pair 9 · 4.460 → 2.734 ms"></i><i class="quicker" title="Pair 10 · 12.405 → 3.531 ms"></i><i class="slower" title="Pair 11 · 4.047 → 4.388 ms"></i><i class="quicker" title="Pair 12 · 3.747 → 3.008 ms"></i></span><span>5 / 12</span></span></div></div>
+<a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/media/pinned.json" class="label">Decimals and filter samples ↗</a>
+<a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/streams/clocks.json" class="label">JSON streams samples ↗</a>
 </details>
 </section>
 <section class="pair-set" id="memory"><h3>Runtime</h3>
-<p>Each process reports the median of five passes. The clock excludes startup and fixture setup. A row loop can now release temporary pointers to an array after its final iteration. On x86-64, the compiler skips redundant register writes during checked division. Expand the packet and array comparisons below to see how memory reuse affects these workloads.</p>
+<p>Each process reports the median of five passes. The clock excludes startup and fixture setup. The new build can keep local vector headers on the stack and pair independent floating-point operations on x86-64. Expand the CPU comparison to include initialization and all five passes.</p>
 <div class="build-row label" aria-hidden="true"><span>Workload ↗</span><span>Before</span><span>After</span><span>Time change</span><span>Quicker pairs</span></div>
-<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/runtime/paired.json">Bitset intersection ↗</a><span><b>Before </b>0.071 ms</span><span><b>After </b>0.088 ms</span><span class="change more"><i aria-hidden="true" style="--span:23.259%"></i><b>Time change </b>+23.3%</span><span><b>Quicker pairs </b>6 / 12</span></div>
-<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/runtime/paired.json">Service dispatch ↗</a><span><b>Before </b>10.652 ms</span><span><b>After </b>10.149 ms</span><span class="change less"><i aria-hidden="true" style="--span:4.725%"></i><b>Time change </b>−4.7%</span><span><b>Quicker pairs </b>6 / 12</span></div>
-<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/runtime/paired.json">Filter and fold ↗</a><span><b>Before </b>2.424 ms</span><span><b>After </b>2.465 ms</span><span class="change more"><i aria-hidden="true" style="--span:1.710%"></i><b>Time change </b>+1.7%</span><span><b>Quicker pairs </b>5 / 12</span></div>
-<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/runtime/paired.json">Error propagation ↗</a><span><b>Before </b>21.650 ms</span><span><b>After </b>19.247 ms</span><span class="change less"><i aria-hidden="true" style="--span:11.096%"></i><b>Time change </b>−11.1%</span><span><b>Quicker pairs </b>7 / 12</span></div>
-<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/runtime/paired.json">Format integers ↗</a><span><b>Before </b>78.443 ms</span><span><b>After </b>68.973 ms</span><span class="change less"><i aria-hidden="true" style="--span:12.072%"></i><b>Time change </b>−12.1%</span><span><b>Quicker pairs </b>10 / 12</span></div>
-<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/runtime/paired.json">Parse integers ↗</a><span><b>Before </b>3.756 ms</span><span><b>After </b>3.766 ms</span><span class="change more"><i aria-hidden="true" style="--span:0.279%"></i><b>Time change </b>+0.3%</span><span><b>Quicker pairs </b>5 / 12</span></div>
-<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/runtime/paired.json">Varint codec ↗</a><span><b>Before </b>106.186 ms</span><span><b>After </b>94.974 ms</span><span class="change less"><i aria-hidden="true" style="--span:10.559%"></i><b>Time change </b>−10.6%</span><span><b>Quicker pairs </b>9 / 12</span></div>
-<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/runtime/paired.json">N-body ↗</a><span><b>Before </b>225.667 ms</span><span><b>After </b>228.612 ms</span><span class="change more"><i aria-hidden="true" style="--span:1.305%"></i><b>Time change </b>+1.3%</span><span><b>Quicker pairs </b>5 / 12</span></div>
-<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/runtime/paired.json">Mixed allocations ↗</a><span><b>Before </b>78.970 ms</span><span><b>After </b>71.567 ms</span><span class="change less"><i aria-hidden="true" style="--span:9.374%"></i><b>Time change </b>−9.4%</span><span><b>Quicker pairs </b>9 / 12</span></div>
-<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/runtime/paired.json">20,000 arena records ↗</a><span><b>Before </b>0.612 ms</span><span><b>After </b>0.441 ms</span><span class="change less"><i aria-hidden="true" style="--span:27.974%"></i><b>Time change </b>−28.0%</span><span><b>Quicker pairs </b>10 / 12</span></div>
-<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/runtime/paired.json">Nested collections ↗</a><span><b>Before </b>47.058 ms</span><span><b>After </b>46.829 ms</span><span class="change less"><i aria-hidden="true" style="--span:0.489%"></i><b>Time change </b>−0.5%</span><span><b>Quicker pairs </b>9 / 12</span></div>
-<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/runtime/paired.json">JSON events ↗</a><span><b>Before </b>8.837 ms</span><span><b>After </b>9.029 ms</span><span class="change more"><i aria-hidden="true" style="--span:2.172%"></i><b>Time change </b>+2.2%</span><span><b>Quicker pairs </b>5 / 12</span></div>
-<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/runtime/paired.json">Append text ↗</a><span><b>Before </b>7.057 ms</span><span><b>After </b>6.789 ms</span><span class="change less"><i aria-hidden="true" style="--span:3.791%"></i><b>Time change </b>−3.8%</span><span><b>Quicker pairs </b>7 / 12</span></div>
-<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/runtime/paired.json">Join strings ↗</a><span><b>Before </b>44.181 ms</span><span><b>After </b>45.816 ms</span><span class="change more"><i aria-hidden="true" style="--span:3.699%"></i><b>Time change </b>+3.7%</span><span><b>Quicker pairs </b>6 / 12</span></div>
-<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/runtime/paired.json">Split lines ↗</a><span><b>Before </b>1.607 ms</span><span><b>After </b>2.134 ms</span><span class="change more"><i aria-hidden="true" style="--span:32.780%"></i><b>Time change </b>+32.8%</span><span><b>Quicker pairs </b>5 / 12</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/paired.json">Bitset intersection ↗</a><span><b>Before </b>0.094 ms</span><span><b>After </b>0.060 ms</span><span class="change less"><i aria-hidden="true" style="--span:36.000%"></i><b>Time change </b>−36.0%</span><span><b>Quicker pairs </b>9 / 12</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/paired.json">Service dispatch ↗</a><span><b>Before </b>10.872 ms</span><span><b>After </b>11.184 ms</span><span class="change more"><i aria-hidden="true" style="--span:2.872%"></i><b>Time change </b>+2.9%</span><span><b>Quicker pairs </b>7 / 12</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/paired.json">Filter and fold ↗</a><span><b>Before </b>2.396 ms</span><span><b>After </b>1.872 ms</span><span class="change less"><i aria-hidden="true" style="--span:21.883%"></i><b>Time change </b>−21.9%</span><span><b>Quicker pairs </b>6 / 12</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/paired.json">Error propagation ↗</a><span><b>Before </b>24.541 ms</span><span><b>After </b>20.850 ms</span><span class="change less"><i aria-hidden="true" style="--span:15.042%"></i><b>Time change </b>−15.0%</span><span><b>Quicker pairs </b>8 / 12</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/paired.json">Format integers ↗</a><span><b>Before </b>72.788 ms</span><span><b>After </b>73.356 ms</span><span class="change more"><i aria-hidden="true" style="--span:0.781%"></i><b>Time change </b>+0.8%</span><span><b>Quicker pairs </b>7 / 12</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/paired.json">Parse integers ↗</a><span><b>Before </b>4.687 ms</span><span><b>After </b>3.978 ms</span><span class="change less"><i aria-hidden="true" style="--span:15.112%"></i><b>Time change </b>−15.1%</span><span><b>Quicker pairs </b>9 / 12</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/paired.json">Varint codec ↗</a><span><b>Before </b>95.516 ms</span><span><b>After </b>101.954 ms</span><span class="change more"><i aria-hidden="true" style="--span:6.740%"></i><b>Time change </b>+6.7%</span><span><b>Quicker pairs </b>6 / 12</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/paired.json">N-body ↗</a><span><b>Before </b>224.211 ms</span><span><b>After </b>196.094 ms</span><span class="change less"><i aria-hidden="true" style="--span:12.540%"></i><b>Time change </b>−12.5%</span><span><b>Quicker pairs </b>10 / 12</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/paired.json">Mixed allocations ↗</a><span><b>Before </b>84.197 ms</span><span><b>After </b>59.881 ms</span><span class="change less"><i aria-hidden="true" style="--span:28.880%"></i><b>Time change </b>−28.9%</span><span><b>Quicker pairs </b>10 / 12</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/paired.json">20,000 arena records ↗</a><span><b>Before </b>0.496 ms</span><span><b>After </b>0.447 ms</span><span class="change less"><i aria-hidden="true" style="--span:9.876%"></i><b>Time change </b>−9.9%</span><span><b>Quicker pairs </b>9 / 12</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/paired.json">Nested collections ↗</a><span><b>Before </b>45.564 ms</span><span><b>After </b>44.650 ms</span><span class="change less"><i aria-hidden="true" style="--span:2.007%"></i><b>Time change </b>−2.0%</span><span><b>Quicker pairs </b>5 / 12</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/paired.json">JSON events ↗</a><span><b>Before </b>9.198 ms</span><span><b>After </b>9.765 ms</span><span class="change more"><i aria-hidden="true" style="--span:6.162%"></i><b>Time change </b>+6.2%</span><span><b>Quicker pairs </b>4 / 12</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/paired.json">Append text ↗</a><span><b>Before </b>6.617 ms</span><span><b>After </b>6.577 ms</span><span class="change less"><i aria-hidden="true" style="--span:0.603%"></i><b>Time change </b>−0.6%</span><span><b>Quicker pairs </b>4 / 12</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/paired.json">Join strings ↗</a><span><b>Before </b>34.625 ms</span><span><b>After </b>37.510 ms</span><span class="change more"><i aria-hidden="true" style="--span:8.334%"></i><b>Time change </b>+8.3%</span><span><b>Quicker pairs </b>4 / 12</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/paired.json">Split lines ↗</a><span><b>Before </b>1.273 ms</span><span><b>After </b>1.401 ms</span><span class="change more"><i aria-hidden="true" style="--span:10.118%"></i><b>Time change </b>+10.1%</span><span><b>Quicker pairs </b>5 / 12</span></div>
 <details class="rivals"><summary>Compare with Blood and Rust</summary>
 <p>Median elapsed milliseconds from the three-language comparison. Yellow marks the lowest median. Each bar uses the longest time in its row as the scale.</p>
 <div class="rival-scroll" tabindex="0" role="region" aria-label="Rival timings"><table><thead><tr><th scope="col">Workload</th><th scope="col">Vela</th><th scope="col">Blood</th><th scope="col">Rust</th></tr></thead><tbody>
 <tr><th scope="row">Bitset intersection</th>
-<td><strong style="--extent:47.17%">0.063</strong></td>
-<td><span style="--extent:77.60%">0.103</span></td>
-<td><span style="--extent:100.00%">0.133</span></td>
+<td><strong style="--extent:11.05%">0.072</strong></td>
+<td><span style="--extent:18.14%">0.119</span></td>
+<td><span style="--extent:100.00%">0.655</span></td>
 </tr>
 <tr><th scope="row">Service dispatch</th>
-<td><span style="--extent:96.86%">13.336</span></td>
-<td><span style="--extent:100.00%">13.769</span></td>
-<td><strong style="--extent:88.25%">12.151</strong></td>
+<td><span style="--extent:89.86%">10.442</span></td>
+<td><span style="--extent:100.00%">11.621</span></td>
+<td><strong style="--extent:87.43%">10.160</strong></td>
 </tr>
 <tr><th scope="row">Filter and fold</th>
-<td><span style="--extent:100.00%">3.113</span></td>
-<td><strong style="--extent:68.67%">2.138</strong></td>
-<td><span style="--extent:69.54%">2.165</span></td>
+<td><span style="--extent:72.59%">1.756</span></td>
+<td><strong style="--extent:61.69%">1.493</strong></td>
+<td><span style="--extent:100.00%">2.420</span></td>
 </tr>
 <tr><th scope="row">Error propagation</th>
-<td><span style="--extent:100.00%">25.321</span></td>
-<td><span style="--extent:34.22%">8.664</span></td>
-<td><strong style="--extent:28.02%">7.094</strong></td>
+<td><span style="--extent:100.00%">17.018</span></td>
+<td><span style="--extent:40.70%">6.926</span></td>
+<td><strong style="--extent:40.20%">6.842</strong></td>
 </tr>
 <tr><th scope="row">Format integers</th>
-<td><strong style="--extent:88.58%">80.562</strong></td>
-<td><span style="--extent:90.65%">82.444</span></td>
-<td><span style="--extent:100.00%">90.947</span></td>
+<td><strong style="--extent:79.41%">78.319</strong></td>
+<td><span style="--extent:100.00%">98.620</span></td>
+<td><span style="--extent:83.12%">81.974</span></td>
 </tr>
 <tr><th scope="row">Parse integers</th>
-<td><span style="--extent:80.67%">9.010</span></td>
-<td><strong style="--extent:45.82%">5.118</strong></td>
-<td><span style="--extent:100.00%">11.169</span></td>
+<td><span style="--extent:70.21%">3.949</span></td>
+<td><strong style="--extent:47.16%">2.653</strong></td>
+<td><span style="--extent:100.00%">5.625</span></td>
 </tr>
 <tr><th scope="row">Varint codec</th>
-<td><span style="--extent:100.00%">100.076</span></td>
-<td><strong style="--extent:18.89%">18.905</strong></td>
-<td><span style="--extent:22.90%">22.921</span></td>
+<td><span style="--extent:100.00%">100.697</span></td>
+<td><strong style="--extent:19.63%">19.763</strong></td>
+<td><span style="--extent:22.37%">22.525</span></td>
 </tr>
 <tr><th scope="row">N-body</th>
-<td><span style="--extent:100.00%">237.903</span></td>
-<td><strong style="--extent:53.12%">126.364</strong></td>
-<td><span style="--extent:72.13%">171.588</span></td>
+<td><span style="--extent:100.00%">170.979</span></td>
+<td><strong style="--extent:75.21%">128.586</strong></td>
+<td><span style="--extent:98.70%">168.754</span></td>
 </tr>
 <tr><th scope="row">Mixed allocations</th>
-<td><span style="--extent:100.00%">86.179</span></td>
-<td><span style="--extent:58.34%">50.280</span></td>
-<td><strong style="--extent:45.17%">38.931</strong></td>
+<td><span style="--extent:100.00%">50.898</span></td>
+<td><span style="--extent:80.22%">40.831</span></td>
+<td><strong style="--extent:71.37%">36.324</strong></td>
 </tr>
 <tr><th scope="row">20,000 arena records</th>
-<td><span style="--extent:95.72%">0.668</span></td>
-<td><strong style="--extent:87.40%">0.609</strong></td>
-<td><span style="--extent:100.00%">0.697</span></td>
+<td><span style="--extent:100.00%">0.746</span></td>
+<td><strong style="--extent:67.05%">0.500</strong></td>
+<td><span style="--extent:88.90%">0.663</span></td>
 </tr>
 <tr><th scope="row">Nested collections</th>
-<td><span style="--extent:100.00%">52.939</span></td>
-<td><strong style="--extent:29.94%">15.852</strong></td>
-<td><span style="--extent:43.76%">23.167</span></td>
+<td><span style="--extent:100.00%">34.627</span></td>
+<td><strong style="--extent:34.34%">11.891</strong></td>
+<td><span style="--extent:46.71%">16.173</span></td>
 </tr>
 <tr><th scope="row">JSON events</th>
-<td><span style="--extent:20.77%">13.344</span></td>
-<td><strong style="--extent:20.52%">13.182</strong></td>
-<td><span style="--extent:100.00%">64.253</span></td>
+<td><span style="--extent:21.72%">10.398</span></td>
+<td><strong style="--extent:20.47%">9.802</strong></td>
+<td><span style="--extent:100.00%">47.876</span></td>
 </tr>
 <tr><th scope="row">Append text</th>
-<td><span style="--extent:100.00%">7.911</span></td>
-<td><strong style="--extent:11.88%">0.940</strong></td>
-<td><span style="--extent:11.94%">0.944</span></td>
+<td><span style="--extent:100.00%">8.546</span></td>
+<td><span style="--extent:16.00%">1.367</span></td>
+<td><strong style="--extent:10.25%">0.876</strong></td>
 </tr>
 <tr><th scope="row">Join strings</th>
-<td><span style="--extent:100.00%">32.514</span></td>
-<td><span style="--extent:69.74%">22.674</span></td>
-<td><strong style="--extent:66.41%">21.593</strong></td>
+<td><span style="--extent:100.00%">35.582</span></td>
+<td><span style="--extent:84.25%">29.977</span></td>
+<td><strong style="--extent:79.63%">28.334</strong></td>
 </tr>
 <tr><th scope="row">Split lines</th>
-<td><strong style="--extent:54.93%">1.119</strong></td>
-<td><span style="--extent:80.99%">1.650</span></td>
-<td><span style="--extent:100.00%">2.037</span></td>
+<td><span style="--extent:77.17%">1.418</span></td>
+<td><strong style="--extent:74.31%">1.366</strong></td>
+<td><span style="--extent:100.00%">1.838</span></td>
 </tr>
 </tbody></table></div></details>
 <details class="rivals rerun"><summary>Check the repeat · runtime workloads</summary>
 <p>We ran both Vela builds again on one logical CPU. Each strip shows the pairs in order. Yellow marks a quicker new build, black a slower one. The percentage compares elapsed medians. The count shows how often the new build took less time.</p>
 <div class="trial-head label"><span>Workload</span><span>First run</span><span>One CPU</span></div>
-<div class="trial"><h4>Bitset intersection</h4><div><small>First run</small><span class="repetition"><b>+23.3%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 0.058 → 0.047 ms"></i><i class="quicker" title="Pair 2 · 0.122 → 0.064 ms"></i><i class="slower" title="Pair 3 · 0.059 → 0.143 ms"></i><i class="slower" title="Pair 4 · 0.050 → 0.074 ms"></i><i class="slower" title="Pair 5 · 0.065 → 0.515 ms"></i><i class="slower" title="Pair 6 · 0.111 → 0.119 ms"></i><i class="slower" title="Pair 7 · 0.046 → 0.088 ms"></i><i class="quicker" title="Pair 8 · 0.355 → 0.122 ms"></i><i class="quicker" title="Pair 9 · 0.052 → 0.048 ms"></i><i class="quicker" title="Pair 10 · 0.090 → 0.088 ms"></i><i class="quicker" title="Pair 11 · 0.106 → 0.047 ms"></i><i class="slower" title="Pair 12 · 0.078 → 0.131 ms"></i></span><span>6 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>−1.7%</b><span class="stripes" aria-hidden="true"><i class="slower" title="Pair 1 · 0.057 → 0.068 ms"></i><i class="quicker" title="Pair 2 · 0.058 → 0.048 ms"></i><i class="slower" title="Pair 3 · 0.047 → 0.049 ms"></i><i class="slower" title="Pair 4 · 0.047 → 0.071 ms"></i><i class="quicker" title="Pair 5 · 0.055 → 0.050 ms"></i><i class="quicker" title="Pair 6 · 0.169 → 0.060 ms"></i><i class="quicker" title="Pair 7 · 0.278 → 0.150 ms"></i><i class="quicker" title="Pair 8 · 0.154 → 0.045 ms"></i><i class="slower" title="Pair 9 · 0.061 → 0.062 ms"></i><i class="slower" title="Pair 10 · 0.050 → 0.068 ms"></i><i class="slower" title="Pair 11 · 0.046 → 0.046 ms"></i><i class="quicker" title="Pair 12 · 0.053 → 0.045 ms"></i></span><span>6 / 12</span></span></div></div>
-<div class="trial"><h4>Service dispatch</h4><div><small>First run</small><span class="repetition"><b>−4.7%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 12.508 → 10.844 ms"></i><i class="quicker" title="Pair 2 · 10.095 → 9.569 ms"></i><i class="slower" title="Pair 3 · 9.116 → 9.705 ms"></i><i class="quicker" title="Pair 4 · 11.510 → 9.407 ms"></i><i class="quicker" title="Pair 5 · 12.724 → 12.241 ms"></i><i class="slower" title="Pair 6 · 8.479 → 9.661 ms"></i><i class="slower" title="Pair 7 · 7.971 → 9.409 ms"></i><i class="slower" title="Pair 8 · 8.338 → 8.719 ms"></i><i class="slower" title="Pair 9 · 8.980 → 10.776 ms"></i><i class="quicker" title="Pair 10 · 14.796 → 11.173 ms"></i><i class="quicker" title="Pair 11 · 13.261 → 10.593 ms"></i><i class="slower" title="Pair 12 · 11.210 → 11.476 ms"></i></span><span>6 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>−5.3%</b><span class="stripes" aria-hidden="true"><i class="slower" title="Pair 1 · 8.557 → 8.614 ms"></i><i class="quicker" title="Pair 2 · 10.686 → 9.132 ms"></i><i class="slower" title="Pair 3 · 13.727 → 16.907 ms"></i><i class="slower" title="Pair 4 · 10.630 → 14.294 ms"></i><i class="quicker" title="Pair 5 · 11.871 → 9.916 ms"></i><i class="slower" title="Pair 6 · 8.496 → 9.822 ms"></i><i class="quicker" title="Pair 7 · 12.175 → 9.995 ms"></i><i class="slower" title="Pair 8 · 9.596 → 10.183 ms"></i><i class="slower" title="Pair 9 · 10.256 → 10.702 ms"></i><i class="quicker" title="Pair 10 · 9.266 → 8.489 ms"></i><i class="slower" title="Pair 11 · 9.854 → 9.867 ms"></i><i class="quicker" title="Pair 12 · 10.673 → 9.354 ms"></i></span><span>5 / 12</span></span></div></div>
-<div class="trial"><h4>Filter and fold</h4><div><small>First run</small><span class="repetition"><b>+1.7%</b><span class="stripes" aria-hidden="true"><i class="slower" title="Pair 1 · 1.778 → 2.493 ms"></i><i class="slower" title="Pair 2 · 2.712 → 5.051 ms"></i><i class="quicker" title="Pair 3 · 5.797 → 3.100 ms"></i><i class="slower" title="Pair 4 · 2.242 → 2.471 ms"></i><i class="slower" title="Pair 5 · 2.345 → 2.373 ms"></i><i class="slower" title="Pair 6 · 2.503 → 3.027 ms"></i><i class="slower" title="Pair 7 · 2.018 → 4.860 ms"></i><i class="quicker" title="Pair 8 · 8.360 → 1.785 ms"></i><i class="quicker" title="Pair 9 · 6.636 → 1.977 ms"></i><i class="quicker" title="Pair 10 · 1.913 → 1.657 ms"></i><i class="quicker" title="Pair 11 · 2.520 → 2.460 ms"></i><i class="slower" title="Pair 12 · 1.778 → 2.224 ms"></i></span><span>5 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>−8.1%</b><span class="stripes" aria-hidden="true"><i class="slower" title="Pair 1 · 1.713 → 1.793 ms"></i><i class="slower" title="Pair 2 · 1.768 → 1.860 ms"></i><i class="slower" title="Pair 3 · 1.690 → 2.366 ms"></i><i class="slower" title="Pair 4 · 1.659 → 2.306 ms"></i><i class="quicker" title="Pair 5 · 2.682 → 2.459 ms"></i><i class="quicker" title="Pair 6 · 2.613 → 2.381 ms"></i><i class="quicker" title="Pair 7 · 2.591 → 2.199 ms"></i><i class="quicker" title="Pair 8 · 2.725 → 2.020 ms"></i><i class="slower" title="Pair 9 · 1.840 → 1.869 ms"></i><i class="quicker" title="Pair 10 · 2.396 → 1.869 ms"></i><i class="slower" title="Pair 11 · 2.955 → 3.173 ms"></i><i class="quicker" title="Pair 12 · 2.193 → 1.928 ms"></i></span><span>6 / 12</span></span></div></div>
-<div class="trial"><h4>Error propagation</h4><div><small>First run</small><span class="repetition"><b>−11.1%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 18.979 → 18.097 ms"></i><i class="quicker" title="Pair 2 · 19.322 → 18.990 ms"></i><i class="slower" title="Pair 3 · 26.429 → 27.862 ms"></i><i class="slower" title="Pair 4 · 19.572 → 19.707 ms"></i><i class="quicker" title="Pair 5 · 23.865 → 19.505 ms"></i><i class="quicker" title="Pair 6 · 25.708 → 25.604 ms"></i><i class="slower" title="Pair 7 · 21.576 → 22.549 ms"></i><i class="slower" title="Pair 8 · 16.122 → 18.762 ms"></i><i class="slower" title="Pair 9 · 16.460 → 16.991 ms"></i><i class="quicker" title="Pair 10 · 21.724 → 17.107 ms"></i><i class="quicker" title="Pair 11 · 26.845 → 18.510 ms"></i><i class="quicker" title="Pair 12 · 25.569 → 23.431 ms"></i></span><span>7 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>−4.9%</b><span class="stripes" aria-hidden="true"><i class="slower" title="Pair 1 · 19.038 → 23.638 ms"></i><i class="quicker" title="Pair 2 · 25.624 → 19.853 ms"></i><i class="quicker" title="Pair 3 · 41.661 → 23.555 ms"></i><i class="slower" title="Pair 4 · 19.476 → 22.469 ms"></i><i class="quicker" title="Pair 5 · 22.448 → 19.611 ms"></i><i class="quicker" title="Pair 6 · 23.295 → 20.572 ms"></i><i class="quicker" title="Pair 7 · 22.718 → 22.109 ms"></i><i class="slower" title="Pair 8 · 19.711 → 22.202 ms"></i><i class="quicker" title="Pair 9 · 28.921 → 20.394 ms"></i><i class="slower" title="Pair 10 · 17.605 → 18.387 ms"></i><i class="quicker" title="Pair 11 · 22.443 → 18.917 ms"></i><i class="slower" title="Pair 12 · 21.652 → 24.688 ms"></i></span><span>7 / 12</span></span></div></div>
-<div class="trial"><h4>Format integers</h4><div><small>First run</small><span class="repetition"><b>−12.1%</b><span class="stripes" aria-hidden="true"><i class="slower" title="Pair 1 · 77.266 → 81.345 ms"></i><i class="slower" title="Pair 2 · 65.128 → 74.245 ms"></i><i class="quicker" title="Pair 3 · 76.222 → 66.940 ms"></i><i class="quicker" title="Pair 4 · 84.274 → 66.116 ms"></i><i class="quicker" title="Pair 5 · 64.271 → 55.813 ms"></i><i class="quicker" title="Pair 6 · 97.197 → 59.420 ms"></i><i class="quicker" title="Pair 7 · 83.173 → 77.620 ms"></i><i class="quicker" title="Pair 8 · 111.613 → 98.822 ms"></i><i class="quicker" title="Pair 9 · 99.925 → 93.111 ms"></i><i class="quicker" title="Pair 10 · 79.620 → 71.005 ms"></i><i class="quicker" title="Pair 11 · 74.849 → 58.905 ms"></i><i class="quicker" title="Pair 12 · 72.961 → 60.182 ms"></i></span><span>10 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>+5.2%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 82.933 → 59.543 ms"></i><i class="slower" title="Pair 2 · 53.070 → 78.930 ms"></i><i class="slower" title="Pair 3 · 72.993 → 81.002 ms"></i><i class="slower" title="Pair 4 · 74.861 → 79.031 ms"></i><i class="quicker" title="Pair 5 · 90.548 → 80.694 ms"></i><i class="slower" title="Pair 6 · 63.273 → 66.345 ms"></i><i class="slower" title="Pair 7 · 65.055 → 85.255 ms"></i><i class="quicker" title="Pair 8 · 80.532 → 71.875 ms"></i><i class="quicker" title="Pair 9 · 97.842 → 64.375 ms"></i><i class="quicker" title="Pair 10 · 75.345 → 61.176 ms"></i><i class="slower" title="Pair 11 · 80.915 → 85.496 ms"></i><i class="slower" title="Pair 12 · 67.971 → 126.999 ms"></i></span><span>5 / 12</span></span></div></div>
-<div class="trial"><h4>Parse integers</h4><div><small>First run</small><span class="repetition"><b>+0.3%</b><span class="stripes" aria-hidden="true"><i class="slower" title="Pair 1 · 3.982 → 9.993 ms"></i><i class="slower" title="Pair 2 · 3.079 → 3.431 ms"></i><i class="slower" title="Pair 3 · 3.124 → 3.412 ms"></i><i class="quicker" title="Pair 4 · 3.494 → 3.113 ms"></i><i class="slower" title="Pair 5 · 2.947 → 3.119 ms"></i><i class="slower" title="Pair 6 · 3.529 → 3.577 ms"></i><i class="quicker" title="Pair 7 · 6.221 → 4.776 ms"></i><i class="slower" title="Pair 8 · 3.194 → 6.210 ms"></i><i class="quicker" title="Pair 9 · 4.686 → 4.074 ms"></i><i class="slower" title="Pair 10 · 4.623 → 4.749 ms"></i><i class="quicker" title="Pair 11 · 4.815 → 3.955 ms"></i><i class="quicker" title="Pair 12 · 4.169 → 2.599 ms"></i></span><span>5 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>−2.3%</b><span class="stripes" aria-hidden="true"><i class="slower" title="Pair 1 · 3.408 → 4.229 ms"></i><i class="quicker" title="Pair 2 · 3.510 → 3.170 ms"></i><i class="slower" title="Pair 3 · 4.366 → 4.723 ms"></i><i class="quicker" title="Pair 4 · 12.096 → 2.853 ms"></i><i class="slower" title="Pair 5 · 3.350 → 11.810 ms"></i><i class="quicker" title="Pair 6 · 4.949 → 4.015 ms"></i><i class="slower" title="Pair 7 · 3.494 → 3.862 ms"></i><i class="slower" title="Pair 8 · 4.960 → 5.424 ms"></i><i class="quicker" title="Pair 9 · 4.011 → 3.753 ms"></i><i class="slower" title="Pair 10 · 4.073 → 5.892 ms"></i><i class="quicker" title="Pair 11 · 5.691 → 4.515 ms"></i><i class="quicker" title="Pair 12 · 5.775 → 3.691 ms"></i></span><span>6 / 12</span></span></div></div>
-<div class="trial"><h4>Varint codec</h4><div><small>First run</small><span class="repetition"><b>−10.6%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 110.571 → 89.874 ms"></i><i class="quicker" title="Pair 2 · 133.973 → 95.415 ms"></i><i class="quicker" title="Pair 3 · 124.130 → 107.049 ms"></i><i class="slower" title="Pair 4 · 79.755 → 97.780 ms"></i><i class="slower" title="Pair 5 · 92.155 → 92.995 ms"></i><i class="quicker" title="Pair 6 · 120.678 → 99.743 ms"></i><i class="quicker" title="Pair 7 · 92.980 → 82.555 ms"></i><i class="quicker" title="Pair 8 · 96.814 → 94.534 ms"></i><i class="quicker" title="Pair 9 · 113.595 → 113.076 ms"></i><i class="quicker" title="Pair 10 · 112.149 → 107.084 ms"></i><i class="quicker" title="Pair 11 · 101.801 → 84.517 ms"></i><i class="slower" title="Pair 12 · 80.369 → 82.337 ms"></i></span><span>9 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>−7.7%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 164.779 → 113.739 ms"></i><i class="quicker" title="Pair 2 · 95.955 → 82.133 ms"></i><i class="quicker" title="Pair 3 · 115.856 → 93.279 ms"></i><i class="quicker" title="Pair 4 · 81.493 → 78.330 ms"></i><i class="slower" title="Pair 5 · 104.074 → 116.468 ms"></i><i class="slower" title="Pair 6 · 78.423 → 90.431 ms"></i><i class="slower" title="Pair 7 · 105.880 → 111.808 ms"></i><i class="quicker" title="Pair 8 · 155.640 → 87.116 ms"></i><i class="slower" title="Pair 9 · 82.947 → 100.595 ms"></i><i class="quicker" title="Pair 10 · 110.583 → 101.580 ms"></i><i class="slower" title="Pair 11 · 85.626 → 86.368 ms"></i><i class="slower" title="Pair 12 · 113.337 → 115.901 ms"></i></span><span>6 / 12</span></span></div></div>
-<div class="trial"><h4>N-body</h4><div><small>First run</small><span class="repetition"><b>+1.3%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 227.450 → 164.417 ms"></i><i class="quicker" title="Pair 2 · 222.928 → 184.959 ms"></i><i class="slower" title="Pair 3 · 219.612 → 261.607 ms"></i><i class="slower" title="Pair 4 · 226.124 → 260.639 ms"></i><i class="slower" title="Pair 5 · 225.481 → 310.658 ms"></i><i class="slower" title="Pair 6 · 208.243 → 231.121 ms"></i><i class="slower" title="Pair 7 · 220.933 → 226.104 ms"></i><i class="quicker" title="Pair 8 · 245.117 → 178.971 ms"></i><i class="quicker" title="Pair 9 · 270.619 → 206.167 ms"></i><i class="slower" title="Pair 10 · 225.854 → 235.669 ms"></i><i class="quicker" title="Pair 11 · 226.776 → 225.982 ms"></i><i class="slower" title="Pair 12 · 193.937 → 267.267 ms"></i></span><span>5 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>−6.9%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 237.004 → 211.177 ms"></i><i class="slower" title="Pair 2 · 218.814 → 236.515 ms"></i><i class="quicker" title="Pair 3 · 214.372 → 203.629 ms"></i><i class="quicker" title="Pair 4 · 217.950 → 182.163 ms"></i><i class="quicker" title="Pair 5 · 211.968 → 203.087 ms"></i><i class="quicker" title="Pair 6 · 217.063 → 191.295 ms"></i><i class="quicker" title="Pair 7 · 211.824 → 192.622 ms"></i><i class="quicker" title="Pair 8 · 223.998 → 182.853 ms"></i><i class="slower" title="Pair 9 · 209.215 → 212.291 ms"></i><i class="slower" title="Pair 10 · 225.105 → 240.312 ms"></i><i class="quicker" title="Pair 11 · 224.180 → 188.226 ms"></i><i class="quicker" title="Pair 12 · 221.325 → 214.907 ms"></i></span><span>9 / 12</span></span></div></div>
-<div class="trial"><h4>Mixed allocations</h4><div><small>First run</small><span class="repetition"><b>−9.4%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 77.731 → 64.918 ms"></i><i class="quicker" title="Pair 2 · 69.945 → 63.202 ms"></i><i class="slower" title="Pair 3 · 67.427 → 71.076 ms"></i><i class="slower" title="Pair 4 · 58.382 → 66.253 ms"></i><i class="quicker" title="Pair 5 · 98.563 → 55.273 ms"></i><i class="quicker" title="Pair 6 · 79.044 → 74.603 ms"></i><i class="quicker" title="Pair 7 · 78.895 → 72.058 ms"></i><i class="quicker" title="Pair 8 · 110.283 → 72.236 ms"></i><i class="slower" title="Pair 9 · 90.983 → 91.005 ms"></i><i class="quicker" title="Pair 10 · 110.379 → 75.150 ms"></i><i class="quicker" title="Pair 11 · 86.533 → 78.727 ms"></i><i class="quicker" title="Pair 12 · 66.553 → 65.372 ms"></i></span><span>9 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>−2.7%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 86.077 → 64.450 ms"></i><i class="slower" title="Pair 2 · 74.873 → 76.998 ms"></i><i class="quicker" title="Pair 3 · 99.061 → 78.685 ms"></i><i class="slower" title="Pair 4 · 67.434 → 71.659 ms"></i><i class="slower" title="Pair 5 · 72.239 → 87.328 ms"></i><i class="quicker" title="Pair 6 · 71.705 → 70.047 ms"></i><i class="slower" title="Pair 7 · 62.322 → 69.380 ms"></i><i class="quicker" title="Pair 8 · 62.638 → 62.402 ms"></i><i class="quicker" title="Pair 9 · 66.306 → 60.827 ms"></i><i class="quicker" title="Pair 10 · 71.664 → 61.710 ms"></i><i class="slower" title="Pair 11 · 55.010 → 66.221 ms"></i><i class="quicker" title="Pair 12 · 71.964 → 71.119 ms"></i></span><span>7 / 12</span></span></div></div>
-<div class="trial"><h4>20,000 arena records</h4><div><small>First run</small><span class="repetition"><b>−28.0%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 0.675 → 0.439 ms"></i><i class="slower" title="Pair 2 · 0.586 → 0.646 ms"></i><i class="quicker" title="Pair 3 · 0.618 → 0.554 ms"></i><i class="quicker" title="Pair 4 · 0.662 → 0.570 ms"></i><i class="quicker" title="Pair 5 · 2.332 → 0.420 ms"></i><i class="quicker" title="Pair 6 · 0.680 → 0.419 ms"></i><i class="slower" title="Pair 7 · 0.585 → 3.672 ms"></i><i class="quicker" title="Pair 8 · 3.424 → 0.435 ms"></i><i class="quicker" title="Pair 9 · 0.589 → 0.416 ms"></i><i class="quicker" title="Pair 10 · 0.574 → 0.412 ms"></i><i class="quicker" title="Pair 11 · 0.606 → 0.511 ms"></i><i class="quicker" title="Pair 12 · 0.579 → 0.442 ms"></i></span><span>10 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>−25.7%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 1.149 → 0.607 ms"></i><i class="quicker" title="Pair 2 · 4.720 → 1.501 ms"></i><i class="quicker" title="Pair 3 · 1.724 → 0.846 ms"></i><i class="quicker" title="Pair 4 · 0.841 → 0.455 ms"></i><i class="quicker" title="Pair 5 · 0.657 → 0.532 ms"></i><i class="quicker" title="Pair 6 · 0.685 → 0.649 ms"></i><i class="quicker" title="Pair 7 · 0.726 → 0.414 ms"></i><i class="quicker" title="Pair 8 · 0.835 → 0.492 ms"></i><i class="quicker" title="Pair 9 · 0.932 → 0.650 ms"></i><i class="slower" title="Pair 10 · 0.801 → 0.899 ms"></i><i class="quicker" title="Pair 11 · 1.214 → 0.773 ms"></i><i class="quicker" title="Pair 12 · 0.848 → 0.444 ms"></i></span><span>11 / 12</span></span></div></div>
-<div class="trial"><h4>Nested collections</h4><div><small>First run</small><span class="repetition"><b>−0.5%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 35.710 → 32.574 ms"></i><i class="quicker" title="Pair 2 · 36.650 → 35.677 ms"></i><i class="slower" title="Pair 3 · 47.145 → 58.641 ms"></i><i class="quicker" title="Pair 4 · 64.379 → 40.472 ms"></i><i class="quicker" title="Pair 5 · 37.644 → 32.801 ms"></i><i class="quicker" title="Pair 6 · 46.972 → 38.731 ms"></i><i class="quicker" title="Pair 7 · 51.026 → 49.506 ms"></i><i class="quicker" title="Pair 8 · 74.369 → 58.806 ms"></i><i class="quicker" title="Pair 9 · 81.679 → 51.306 ms"></i><i class="quicker" title="Pair 10 · 47.998 → 44.151 ms"></i><i class="slower" title="Pair 11 · 36.965 → 49.795 ms"></i><i class="slower" title="Pair 12 · 35.853 → 59.201 ms"></i></span><span>9 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>−9.8%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 82.152 → 37.025 ms"></i><i class="slower" title="Pair 2 · 29.618 → 35.702 ms"></i><i class="slower" title="Pair 3 · 28.331 → 31.894 ms"></i><i class="quicker" title="Pair 4 · 46.576 → 30.222 ms"></i><i class="quicker" title="Pair 5 · 51.311 → 50.596 ms"></i><i class="quicker" title="Pair 6 · 46.132 → 33.625 ms"></i><i class="quicker" title="Pair 7 · 57.851 → 56.044 ms"></i><i class="slower" title="Pair 8 · 36.048 → 42.226 ms"></i><i class="slower" title="Pair 9 · 38.569 → 39.805 ms"></i><i class="slower" title="Pair 10 · 36.897 → 45.472 ms"></i><i class="slower" title="Pair 11 · 44.785 → 50.379 ms"></i><i class="slower" title="Pair 12 · 52.559 → 52.761 ms"></i></span><span>5 / 12</span></span></div></div>
-<div class="trial"><h4>JSON events</h4><div><small>First run</small><span class="repetition"><b>+2.2%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 9.903 → 9.082 ms"></i><i class="quicker" title="Pair 2 · 10.208 → 8.591 ms"></i><i class="slower" title="Pair 3 · 10.103 → 10.197 ms"></i><i class="slower" title="Pair 4 · 8.483 → 10.023 ms"></i><i class="quicker" title="Pair 5 · 8.680 → 8.624 ms"></i><i class="slower" title="Pair 6 · 7.847 → 8.512 ms"></i><i class="quicker" title="Pair 7 · 8.995 → 7.911 ms"></i><i class="slower" title="Pair 8 · 12.561 → 22.367 ms"></i><i class="quicker" title="Pair 9 · 11.802 → 10.906 ms"></i><i class="slower" title="Pair 10 · 7.977 → 8.601 ms"></i><i class="slower" title="Pair 11 · 7.971 → 9.574 ms"></i><i class="slower" title="Pair 12 · 6.567 → 8.977 ms"></i></span><span>5 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>−10.2%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 10.931 → 9.053 ms"></i><i class="quicker" title="Pair 2 · 11.375 → 7.364 ms"></i><i class="slower" title="Pair 3 · 8.035 → 8.507 ms"></i><i class="quicker" title="Pair 4 · 10.116 → 9.195 ms"></i><i class="slower" title="Pair 5 · 9.823 → 9.910 ms"></i><i class="quicker" title="Pair 6 · 13.438 → 12.501 ms"></i><i class="slower" title="Pair 7 · 13.454 → 14.174 ms"></i><i class="slower" title="Pair 8 · 11.345 → 12.410 ms"></i><i class="quicker" title="Pair 9 · 12.897 → 10.806 ms"></i><i class="quicker" title="Pair 10 · 11.686 → 7.994 ms"></i><i class="quicker" title="Pair 11 · 12.292 → 11.567 ms"></i><i class="quicker" title="Pair 12 · 27.331 → 14.745 ms"></i></span><span>8 / 12</span></span></div></div>
-<div class="trial"><h4>Append text</h4><div><small>First run</small><span class="repetition"><b>−3.8%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 6.076 → 5.600 ms"></i><i class="quicker" title="Pair 2 · 8.399 → 7.281 ms"></i><i class="slower" title="Pair 3 · 5.364 → 6.381 ms"></i><i class="quicker" title="Pair 4 · 7.029 → 6.432 ms"></i><i class="slower" title="Pair 5 · 7.257 → 7.919 ms"></i><i class="quicker" title="Pair 6 · 7.473 → 7.193 ms"></i><i class="slower" title="Pair 7 · 6.845 → 9.899 ms"></i><i class="slower" title="Pair 8 · 6.720 → 8.062 ms"></i><i class="quicker" title="Pair 9 · 7.084 → 6.815 ms"></i><i class="quicker" title="Pair 10 · 7.542 → 6.512 ms"></i><i class="slower" title="Pair 11 · 6.074 → 6.764 ms"></i><i class="quicker" title="Pair 12 · 8.201 → 6.554 ms"></i></span><span>7 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>+10.5%</b><span class="stripes" aria-hidden="true"><i class="slower" title="Pair 1 · 6.685 → 7.566 ms"></i><i class="slower" title="Pair 2 · 7.073 → 7.691 ms"></i><i class="slower" title="Pair 3 · 7.302 → 11.226 ms"></i><i class="quicker" title="Pair 4 · 8.571 → 8.035 ms"></i><i class="slower" title="Pair 5 · 6.498 → 6.614 ms"></i><i class="quicker" title="Pair 6 · 8.035 → 6.589 ms"></i><i class="quicker" title="Pair 7 · 8.050 → 7.901 ms"></i><i class="slower" title="Pair 8 · 5.380 → 8.663 ms"></i><i class="slower" title="Pair 9 · 7.217 → 7.890 ms"></i><i class="quicker" title="Pair 10 · 6.887 → 6.838 ms"></i><i class="quicker" title="Pair 11 · 9.252 → 8.397 ms"></i><i class="slower" title="Pair 12 · 6.314 → 8.855 ms"></i></span><span>5 / 12</span></span></div></div>
-<div class="trial"><h4>Join strings</h4><div><small>First run</small><span class="repetition"><b>+3.7%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 43.540 → 38.896 ms"></i><i class="quicker" title="Pair 2 · 39.132 → 29.158 ms"></i><i class="slower" title="Pair 3 · 25.152 → 49.606 ms"></i><i class="slower" title="Pair 4 · 44.823 → 49.666 ms"></i><i class="quicker" title="Pair 5 · 43.099 → 35.425 ms"></i><i class="quicker" title="Pair 6 · 30.764 → 27.316 ms"></i><i class="slower" title="Pair 7 · 45.901 → 49.485 ms"></i><i class="quicker" title="Pair 8 · 72.129 → 42.147 ms"></i><i class="quicker" title="Pair 9 · 68.632 → 55.457 ms"></i><i class="slower" title="Pair 10 · 55.278 → 66.925 ms"></i><i class="slower" title="Pair 11 · 58.269 → 74.339 ms"></i><i class="slower" title="Pair 12 · 31.283 → 37.990 ms"></i></span><span>6 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>−9.5%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 41.607 → 33.693 ms"></i><i class="quicker" title="Pair 2 · 33.382 → 32.768 ms"></i><i class="quicker" title="Pair 3 · 64.766 → 26.647 ms"></i><i class="quicker" title="Pair 4 · 33.650 → 32.255 ms"></i><i class="quicker" title="Pair 5 · 35.747 → 27.689 ms"></i><i class="slower" title="Pair 6 · 21.496 → 26.671 ms"></i><i class="quicker" title="Pair 7 · 26.912 → 26.212 ms"></i><i class="quicker" title="Pair 8 · 30.568 → 28.413 ms"></i><i class="slower" title="Pair 9 · 28.152 → 36.645 ms"></i><i class="quicker" title="Pair 10 · 24.571 → 24.448 ms"></i><i class="quicker" title="Pair 11 · 39.594 → 35.696 ms"></i><i class="slower" title="Pair 12 · 38.929 → 40.291 ms"></i></span><span>9 / 12</span></span></div></div>
-<div class="trial"><h4>Split lines</h4><div><small>First run</small><span class="repetition"><b>+32.8%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 2.705 → 1.480 ms"></i><i class="slower" title="Pair 2 · 1.248 → 1.910 ms"></i><i class="quicker" title="Pair 3 · 1.558 → 1.481 ms"></i><i class="quicker" title="Pair 4 · 8.713 → 2.756 ms"></i><i class="quicker" title="Pair 5 · 1.514 → 1.508 ms"></i><i class="slower" title="Pair 6 · 1.264 → 3.462 ms"></i><i class="quicker" title="Pair 7 · 1.731 → 1.559 ms"></i><i class="slower" title="Pair 8 · 1.372 → 2.824 ms"></i><i class="slower" title="Pair 9 · 2.148 → 4.441 ms"></i><i class="slower" title="Pair 10 · 2.108 → 2.921 ms"></i><i class="slower" title="Pair 11 · 1.089 → 2.035 ms"></i><i class="slower" title="Pair 12 · 1.656 → 2.233 ms"></i></span><span>5 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>−8.5%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 1.314 → 1.068 ms"></i><i class="quicker" title="Pair 2 · 1.679 → 1.353 ms"></i><i class="slower" title="Pair 3 · 1.111 → 1.223 ms"></i><i class="quicker" title="Pair 4 · 2.177 → 0.744 ms"></i><i class="quicker" title="Pair 5 · 1.026 → 0.994 ms"></i><i class="quicker" title="Pair 6 · 3.835 → 0.967 ms"></i><i class="slower" title="Pair 7 · 0.961 → 1.273 ms"></i><i class="quicker" title="Pair 8 · 1.138 → 1.136 ms"></i><i class="quicker" title="Pair 9 · 1.810 → 0.804 ms"></i><i class="quicker" title="Pair 10 · 0.862 → 0.844 ms"></i><i class="slower" title="Pair 11 · 1.008 → 1.065 ms"></i><i class="quicker" title="Pair 12 · 1.035 → 0.893 ms"></i></span><span>9 / 12</span></span></div></div>
-<a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/runtime/pinned.json" class="label">Runtime samples ↗</a>
+<div class="trial"><h4>Bitset intersection</h4><div><small>First run</small><span class="repetition"><b>−36.0%</b><span class="stripes" aria-hidden="true"><i class="slower" title="Pair 1 · 0.066 → 0.260 ms"></i><i class="slower" title="Pair 2 · 0.167 → 0.250 ms"></i><i class="quicker" title="Pair 3 · 0.157 → 0.045 ms"></i><i class="quicker" title="Pair 4 · 0.095 → 0.066 ms"></i><i class="quicker" title="Pair 5 · 0.047 → 0.046 ms"></i><i class="quicker" title="Pair 6 · 0.177 → 0.047 ms"></i><i class="quicker" title="Pair 7 · 0.126 → 0.047 ms"></i><i class="quicker" title="Pair 8 · 0.117 → 0.069 ms"></i><i class="quicker" title="Pair 9 · 0.066 → 0.056 ms"></i><i class="quicker" title="Pair 10 · 0.060 → 0.045 ms"></i><i class="slower" title="Pair 11 · 0.054 → 0.064 ms"></i><i class="quicker" title="Pair 12 · 0.093 → 0.067 ms"></i></span><span>9 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>+0.9%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 0.066 → 0.047 ms"></i><i class="slower" title="Pair 2 · 0.048 → 0.058 ms"></i><i class="slower" title="Pair 3 · 0.074 → 0.176 ms"></i><i class="quicker" title="Pair 4 · 0.059 → 0.057 ms"></i><i class="quicker" title="Pair 5 · 0.047 → 0.045 ms"></i><i class="quicker" title="Pair 6 · 0.136 → 0.048 ms"></i><i class="slower" title="Pair 7 · 0.073 → 0.143 ms"></i><i class="slower" title="Pair 8 · 0.045 → 0.061 ms"></i><i class="slower" title="Pair 9 · 0.061 → 0.095 ms"></i><i class="slower" title="Pair 10 · 0.053 → 0.060 ms"></i><i class="slower" title="Pair 11 · 0.046 → 0.076 ms"></i><i class="quicker" title="Pair 12 · 0.073 → 0.064 ms"></i></span><span>5 / 12</span></span></div></div>
+<div class="trial"><h4>Service dispatch</h4><div><small>First run</small><span class="repetition"><b>+2.9%</b><span class="stripes" aria-hidden="true"><i class="slower" title="Pair 1 · 10.663 → 14.163 ms"></i><i class="quicker" title="Pair 2 · 13.759 → 9.637 ms"></i><i class="quicker" title="Pair 3 · 13.207 → 11.029 ms"></i><i class="quicker" title="Pair 4 · 11.076 → 10.895 ms"></i><i class="quicker" title="Pair 5 · 15.630 → 11.994 ms"></i><i class="quicker" title="Pair 6 · 11.531 → 11.339 ms"></i><i class="quicker" title="Pair 7 · 10.668 → 7.895 ms"></i><i class="slower" title="Pair 8 · 8.688 → 10.818 ms"></i><i class="slower" title="Pair 9 · 12.291 → 16.696 ms"></i><i class="slower" title="Pair 10 · 8.884 → 15.890 ms"></i><i class="quicker" title="Pair 11 · 10.562 → 9.550 ms"></i><i class="slower" title="Pair 12 · 9.490 → 14.394 ms"></i></span><span>7 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>−0.2%</b><span class="stripes" aria-hidden="true"><i class="slower" title="Pair 1 · 8.407 → 9.315 ms"></i><i class="slower" title="Pair 2 · 10.175 → 10.246 ms"></i><i class="slower" title="Pair 3 · 10.639 → 11.418 ms"></i><i class="quicker" title="Pair 4 · 10.776 → 10.696 ms"></i><i class="slower" title="Pair 5 · 10.153 → 10.685 ms"></i><i class="quicker" title="Pair 6 · 10.949 → 10.883 ms"></i><i class="quicker" title="Pair 7 · 11.099 → 10.211 ms"></i><i class="slower" title="Pair 8 · 12.795 → 29.984 ms"></i><i class="quicker" title="Pair 9 · 13.222 → 10.406 ms"></i><i class="quicker" title="Pair 10 · 14.441 → 11.970 ms"></i><i class="slower" title="Pair 11 · 9.825 → 10.696 ms"></i><i class="slower" title="Pair 12 · 10.121 → 10.676 ms"></i></span><span>5 / 12</span></span></div></div>
+<div class="trial"><h4>Filter and fold</h4><div><small>First run</small><span class="repetition"><b>−21.9%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 2.677 → 1.804 ms"></i><i class="quicker" title="Pair 2 · 3.671 → 1.715 ms"></i><i class="quicker" title="Pair 3 · 4.220 → 2.123 ms"></i><i class="quicker" title="Pair 4 · 2.115 → 1.933 ms"></i><i class="slower" title="Pair 5 · 3.484 → 6.421 ms"></i><i class="slower" title="Pair 6 · 3.874 → 4.205 ms"></i><i class="slower" title="Pair 7 · 3.243 → 4.124 ms"></i><i class="slower" title="Pair 8 · 1.623 → 1.811 ms"></i><i class="quicker" title="Pair 9 · 1.920 → 1.628 ms"></i><i class="slower" title="Pair 10 · 1.748 → 1.972 ms"></i><i class="quicker" title="Pair 11 · 1.739 → 1.664 ms"></i><i class="slower" title="Pair 12 · 1.570 → 1.726 ms"></i></span><span>6 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>−9.5%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 2.157 → 1.976 ms"></i><i class="slower" title="Pair 2 · 1.912 → 2.384 ms"></i><i class="quicker" title="Pair 3 · 2.419 → 1.714 ms"></i><i class="slower" title="Pair 4 · 2.229 → 2.998 ms"></i><i class="quicker" title="Pair 5 · 2.112 → 1.994 ms"></i><i class="quicker" title="Pair 6 · 2.396 → 1.747 ms"></i><i class="slower" title="Pair 7 · 2.059 → 2.274 ms"></i><i class="quicker" title="Pair 8 · 2.335 → 1.789 ms"></i><i class="quicker" title="Pair 9 · 2.600 → 2.166 ms"></i><i class="quicker" title="Pair 10 · 1.989 → 1.874 ms"></i><i class="slower" title="Pair 11 · 1.576 → 1.839 ms"></i><i class="quicker" title="Pair 12 · 2.919 → 2.301 ms"></i></span><span>8 / 12</span></span></div></div>
+<div class="trial"><h4>Error propagation</h4><div><small>First run</small><span class="repetition"><b>−15.0%</b><span class="stripes" aria-hidden="true"><i class="slower" title="Pair 1 · 17.059 → 17.807 ms"></i><i class="quicker" title="Pair 2 · 26.064 → 21.153 ms"></i><i class="quicker" title="Pair 3 · 28.715 → 25.901 ms"></i><i class="quicker" title="Pair 4 · 36.751 → 27.405 ms"></i><i class="quicker" title="Pair 5 · 24.277 → 19.759 ms"></i><i class="quicker" title="Pair 6 · 26.421 → 17.533 ms"></i><i class="slower" title="Pair 7 · 21.781 → 22.728 ms"></i><i class="slower" title="Pair 8 · 16.373 → 17.560 ms"></i><i class="quicker" title="Pair 9 · 21.320 → 20.547 ms"></i><i class="quicker" title="Pair 10 · 24.806 → 22.153 ms"></i><i class="slower" title="Pair 11 · 23.244 → 25.789 ms"></i><i class="quicker" title="Pair 12 · 25.561 → 15.053 ms"></i></span><span>8 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>−18.4%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 23.848 → 16.128 ms"></i><i class="quicker" title="Pair 2 · 21.896 → 15.228 ms"></i><i class="quicker" title="Pair 3 · 19.410 → 19.043 ms"></i><i class="slower" title="Pair 4 · 14.964 → 18.383 ms"></i><i class="quicker" title="Pair 5 · 14.905 → 11.972 ms"></i><i class="quicker" title="Pair 6 · 19.246 → 13.622 ms"></i><i class="quicker" title="Pair 7 · 19.458 → 15.584 ms"></i><i class="quicker" title="Pair 8 · 19.262 → 18.718 ms"></i><i class="quicker" title="Pair 9 · 24.398 → 12.348 ms"></i><i class="slower" title="Pair 10 · 18.132 → 18.804 ms"></i><i class="quicker" title="Pair 11 · 22.881 → 18.957 ms"></i><i class="quicker" title="Pair 12 · 23.070 → 15.229 ms"></i></span><span>10 / 12</span></span></div></div>
+<div class="trial"><h4>Format integers</h4><div><small>First run</small><span class="repetition"><b>+0.8%</b><span class="stripes" aria-hidden="true"><i class="slower" title="Pair 1 · 70.589 → 72.936 ms"></i><i class="slower" title="Pair 2 · 74.836 → 80.815 ms"></i><i class="quicker" title="Pair 3 · 70.545 → 66.466 ms"></i><i class="quicker" title="Pair 4 · 78.974 → 77.225 ms"></i><i class="quicker" title="Pair 5 · 83.809 → 59.973 ms"></i><i class="slower" title="Pair 6 · 69.797 → 73.776 ms"></i><i class="slower" title="Pair 7 · 82.970 → 108.782 ms"></i><i class="quicker" title="Pair 8 · 71.804 → 64.071 ms"></i><i class="slower" title="Pair 9 · 69.724 → 100.040 ms"></i><i class="quicker" title="Pair 10 · 73.556 → 68.122 ms"></i><i class="quicker" title="Pair 11 · 72.019 → 66.436 ms"></i><i class="quicker" title="Pair 12 · 90.362 → 84.365 ms"></i></span><span>7 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>−9.5%</b><span class="stripes" aria-hidden="true"><i class="slower" title="Pair 1 · 71.537 → 72.584 ms"></i><i class="quicker" title="Pair 2 · 88.761 → 69.851 ms"></i><i class="slower" title="Pair 3 · 60.092 → 62.508 ms"></i><i class="slower" title="Pair 4 · 66.924 → 69.427 ms"></i><i class="slower" title="Pair 5 · 55.273 → 60.523 ms"></i><i class="quicker" title="Pair 6 · 86.785 → 71.475 ms"></i><i class="quicker" title="Pair 7 · 106.370 → 74.787 ms"></i><i class="quicker" title="Pair 8 · 85.454 → 71.412 ms"></i><i class="quicker" title="Pair 9 · 78.067 → 70.465 ms"></i><i class="slower" title="Pair 10 · 78.726 → 81.156 ms"></i><i class="slower" title="Pair 11 · 67.811 → 75.187 ms"></i><i class="quicker" title="Pair 12 · 86.520 → 68.105 ms"></i></span><span>6 / 12</span></span></div></div>
+<div class="trial"><h4>Parse integers</h4><div><small>First run</small><span class="repetition"><b>−15.1%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 4.004 → 3.244 ms"></i><i class="quicker" title="Pair 2 · 6.350 → 6.066 ms"></i><i class="quicker" title="Pair 3 · 4.874 → 3.556 ms"></i><i class="slower" title="Pair 4 · 3.582 → 3.875 ms"></i><i class="quicker" title="Pair 5 · 7.809 → 4.082 ms"></i><i class="slower" title="Pair 6 · 3.147 → 4.376 ms"></i><i class="quicker" title="Pair 7 · 4.624 → 3.485 ms"></i><i class="quicker" title="Pair 8 · 5.489 → 3.604 ms"></i><i class="quicker" title="Pair 9 · 5.727 → 5.015 ms"></i><i class="slower" title="Pair 10 · 4.680 → 6.357 ms"></i><i class="quicker" title="Pair 11 · 3.776 → 3.744 ms"></i><i class="quicker" title="Pair 12 · 4.693 → 4.500 ms"></i></span><span>9 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>−13.0%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 3.772 → 2.918 ms"></i><i class="quicker" title="Pair 2 · 3.997 → 3.547 ms"></i><i class="slower" title="Pair 3 · 3.988 → 4.235 ms"></i><i class="quicker" title="Pair 4 · 3.940 → 3.934 ms"></i><i class="quicker" title="Pair 5 · 3.174 → 2.722 ms"></i><i class="quicker" title="Pair 6 · 6.702 → 3.353 ms"></i><i class="quicker" title="Pair 7 · 3.470 → 2.769 ms"></i><i class="slower" title="Pair 8 · 4.778 → 7.645 ms"></i><i class="slower" title="Pair 9 · 4.158 → 6.271 ms"></i><i class="slower" title="Pair 10 · 3.153 → 3.228 ms"></i><i class="quicker" title="Pair 11 · 3.441 → 2.634 ms"></i><i class="slower" title="Pair 12 · 4.232 → 4.445 ms"></i></span><span>7 / 12</span></span></div></div>
+<div class="trial"><h4>Varint codec</h4><div><small>First run</small><span class="repetition"><b>+6.7%</b><span class="stripes" aria-hidden="true"><i class="slower" title="Pair 1 · 92.570 → 117.792 ms"></i><i class="slower" title="Pair 2 · 95.611 → 111.088 ms"></i><i class="quicker" title="Pair 3 · 104.049 → 102.958 ms"></i><i class="quicker" title="Pair 4 · 88.669 → 86.603 ms"></i><i class="slower" title="Pair 5 · 85.982 → 122.123 ms"></i><i class="slower" title="Pair 6 · 86.482 → 102.869 ms"></i><i class="quicker" title="Pair 7 · 102.114 → 88.827 ms"></i><i class="quicker" title="Pair 8 · 111.960 → 101.039 ms"></i><i class="quicker" title="Pair 9 · 127.388 → 100.902 ms"></i><i class="quicker" title="Pair 10 · 99.146 → 85.305 ms"></i><i class="slower" title="Pair 11 · 95.422 → 117.302 ms"></i><i class="slower" title="Pair 12 · 94.431 → 97.187 ms"></i></span><span>6 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>−8.8%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 104.185 → 88.163 ms"></i><i class="slower" title="Pair 2 · 84.966 → 92.738 ms"></i><i class="slower" title="Pair 3 · 95.067 → 134.127 ms"></i><i class="slower" title="Pair 4 · 80.125 → 106.577 ms"></i><i class="quicker" title="Pair 5 · 100.209 → 82.429 ms"></i><i class="quicker" title="Pair 6 · 95.759 → 83.325 ms"></i><i class="slower" title="Pair 7 · 96.929 → 146.481 ms"></i><i class="quicker" title="Pair 8 · 68.451 → 65.950 ms"></i><i class="quicker" title="Pair 9 · 107.074 → 88.915 ms"></i><i class="quicker" title="Pair 10 · 104.175 → 87.979 ms"></i><i class="quicker" title="Pair 11 · 100.384 → 93.296 ms"></i><i class="quicker" title="Pair 12 · 97.228 → 76.538 ms"></i></span><span>8 / 12</span></span></div></div>
+<div class="trial"><h4>N-body</h4><div><small>First run</small><span class="repetition"><b>−12.5%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 213.020 → 204.497 ms"></i><i class="quicker" title="Pair 2 · 195.115 → 167.168 ms"></i><i class="slower" title="Pair 3 · 189.712 → 237.800 ms"></i><i class="quicker" title="Pair 4 · 221.855 → 212.186 ms"></i><i class="slower" title="Pair 5 · 197.794 → 215.019 ms"></i><i class="quicker" title="Pair 6 · 230.359 → 172.175 ms"></i><i class="quicker" title="Pair 7 · 234.845 → 194.118 ms"></i><i class="quicker" title="Pair 8 · 270.185 → 198.070 ms"></i><i class="quicker" title="Pair 9 · 261.938 → 186.439 ms"></i><i class="quicker" title="Pair 10 · 233.795 → 230.245 ms"></i><i class="quicker" title="Pair 11 · 226.568 → 162.557 ms"></i><i class="quicker" title="Pair 12 · 198.487 → 177.340 ms"></i></span><span>10 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>−14.8%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 206.992 → 177.119 ms"></i><i class="quicker" title="Pair 2 · 274.689 → 151.301 ms"></i><i class="quicker" title="Pair 3 · 209.344 → 209.112 ms"></i><i class="quicker" title="Pair 4 · 226.053 → 187.236 ms"></i><i class="quicker" title="Pair 5 · 214.992 → 195.518 ms"></i><i class="quicker" title="Pair 6 · 198.730 → 190.592 ms"></i><i class="quicker" title="Pair 7 · 220.859 → 219.892 ms"></i><i class="quicker" title="Pair 8 · 215.867 → 178.168 ms"></i><i class="quicker" title="Pair 9 · 258.114 → 190.171 ms"></i><i class="quicker" title="Pair 10 · 263.379 → 185.927 ms"></i><i class="quicker" title="Pair 11 · 291.350 → 196.706 ms"></i><i class="slower" title="Pair 12 · 227.943 → 233.623 ms"></i></span><span>11 / 12</span></span></div></div>
+<div class="trial"><h4>Mixed allocations</h4><div><small>First run</small><span class="repetition"><b>−28.9%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 87.433 → 81.354 ms"></i><i class="slower" title="Pair 2 · 69.667 → 75.854 ms"></i><i class="quicker" title="Pair 3 · 64.027 → 43.948 ms"></i><i class="quicker" title="Pair 4 · 81.315 → 51.556 ms"></i><i class="quicker" title="Pair 5 · 88.388 → 53.565 ms"></i><i class="quicker" title="Pair 6 · 106.737 → 59.258 ms"></i><i class="quicker" title="Pair 7 · 81.917 → 47.940 ms"></i><i class="quicker" title="Pair 8 · 83.450 → 57.652 ms"></i><i class="quicker" title="Pair 9 · 84.944 → 83.340 ms"></i><i class="quicker" title="Pair 10 · 95.905 → 60.504 ms"></i><i class="slower" title="Pair 11 · 50.939 → 61.633 ms"></i><i class="quicker" title="Pair 12 · 108.577 → 65.543 ms"></i></span><span>10 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>−20.6%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 75.369 → 63.881 ms"></i><i class="quicker" title="Pair 2 · 83.832 → 48.541 ms"></i><i class="quicker" title="Pair 3 · 68.417 → 60.580 ms"></i><i class="quicker" title="Pair 4 · 137.010 → 46.456 ms"></i><i class="quicker" title="Pair 5 · 83.793 → 64.071 ms"></i><i class="quicker" title="Pair 6 · 80.182 → 59.683 ms"></i><i class="slower" title="Pair 7 · 75.482 → 91.580 ms"></i><i class="quicker" title="Pair 8 · 113.952 → 75.873 ms"></i><i class="quicker" title="Pair 9 · 121.844 → 85.892 ms"></i><i class="quicker" title="Pair 10 · 78.866 → 74.851 ms"></i><i class="quicker" title="Pair 11 · 113.690 → 66.074 ms"></i><i class="quicker" title="Pair 12 · 79.605 → 77.273 ms"></i></span><span>11 / 12</span></span></div></div>
+<div class="trial"><h4>20,000 arena records</h4><div><small>First run</small><span class="repetition"><b>−9.9%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 0.511 → 0.419 ms"></i><i class="quicker" title="Pair 2 · 0.429 → 0.409 ms"></i><i class="quicker" title="Pair 3 · 0.643 → 0.453 ms"></i><i class="slower" title="Pair 4 · 0.421 → 0.427 ms"></i><i class="slower" title="Pair 5 · 0.454 → 0.473 ms"></i><i class="quicker" title="Pair 6 · 0.586 → 0.445 ms"></i><i class="quicker" title="Pair 7 · 0.481 → 0.457 ms"></i><i class="quicker" title="Pair 8 · 0.443 → 0.425 ms"></i><i class="quicker" title="Pair 9 · 0.704 → 0.536 ms"></i><i class="slower" title="Pair 10 · 0.421 → 0.442 ms"></i><i class="quicker" title="Pair 11 · 1.192 → 0.455 ms"></i><i class="quicker" title="Pair 12 · 0.589 → 0.449 ms"></i></span><span>9 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>+6.6%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 1.086 → 0.855 ms"></i><i class="slower" title="Pair 2 · 1.370 → 1.547 ms"></i><i class="quicker" title="Pair 3 · 0.815 → 0.728 ms"></i><i class="slower" title="Pair 4 · 0.866 → 0.919 ms"></i><i class="slower" title="Pair 5 · 0.797 → 1.894 ms"></i><i class="slower" title="Pair 6 · 0.451 → 1.043 ms"></i><i class="slower" title="Pair 7 · 1.079 → 1.131 ms"></i><i class="quicker" title="Pair 8 · 1.136 → 1.031 ms"></i><i class="quicker" title="Pair 9 · 1.413 → 0.548 ms"></i><i class="slower" title="Pair 10 · 0.790 → 1.022 ms"></i><i class="slower" title="Pair 11 · 1.194 → 1.391 ms"></i><i class="slower" title="Pair 12 · 0.554 → 1.113 ms"></i></span><span>4 / 12</span></span></div></div>
+<div class="trial"><h4>Nested collections</h4><div><small>First run</small><span class="repetition"><b>−2.0%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 44.411 → 40.471 ms"></i><i class="slower" title="Pair 2 · 67.399 → 75.191 ms"></i><i class="slower" title="Pair 3 · 75.781 → 84.323 ms"></i><i class="slower" title="Pair 4 · 35.908 → 82.635 ms"></i><i class="slower" title="Pair 5 · 30.601 → 39.045 ms"></i><i class="quicker" title="Pair 6 · 46.906 → 34.498 ms"></i><i class="slower" title="Pair 7 · 38.589 → 48.594 ms"></i><i class="quicker" title="Pair 8 · 50.936 → 45.040 ms"></i><i class="quicker" title="Pair 9 · 46.717 → 39.910 ms"></i><i class="quicker" title="Pair 10 · 50.167 → 44.259 ms"></i><i class="slower" title="Pair 11 · 42.666 → 44.115 ms"></i><i class="slower" title="Pair 12 · 43.682 → 47.398 ms"></i></span><span>5 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>+9.2%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 108.335 → 47.730 ms"></i><i class="slower" title="Pair 2 · 42.988 → 49.927 ms"></i><i class="quicker" title="Pair 3 · 67.455 → 64.063 ms"></i><i class="slower" title="Pair 4 · 52.375 → 55.481 ms"></i><i class="slower" title="Pair 5 · 43.469 → 54.366 ms"></i><i class="slower" title="Pair 6 · 45.335 → 47.274 ms"></i><i class="quicker" title="Pair 7 · 44.173 → 41.516 ms"></i><i class="quicker" title="Pair 8 · 40.679 → 38.494 ms"></i><i class="slower" title="Pair 9 · 33.167 → 47.027 ms"></i><i class="slower" title="Pair 10 · 38.249 → 47.120 ms"></i><i class="slower" title="Pair 11 · 32.044 → 46.956 ms"></i><i class="slower" title="Pair 12 · 39.317 → 41.050 ms"></i></span><span>4 / 12</span></span></div></div>
+<div class="trial"><h4>JSON events</h4><div><small>First run</small><span class="repetition"><b>+6.2%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 10.706 → 9.739 ms"></i><i class="slower" title="Pair 2 · 8.768 → 10.622 ms"></i><i class="slower" title="Pair 3 · 10.820 → 19.055 ms"></i><i class="slower" title="Pair 4 · 13.833 → 14.518 ms"></i><i class="quicker" title="Pair 5 · 11.033 → 9.083 ms"></i><i class="slower" title="Pair 6 · 7.893 → 9.579 ms"></i><i class="slower" title="Pair 7 · 8.683 → 8.931 ms"></i><i class="slower" title="Pair 8 · 8.787 → 9.677 ms"></i><i class="quicker" title="Pair 9 · 8.794 → 8.675 ms"></i><i class="slower" title="Pair 10 · 8.725 → 11.876 ms"></i><i class="slower" title="Pair 11 · 9.603 → 10.206 ms"></i><i class="quicker" title="Pair 12 · 12.546 → 9.791 ms"></i></span><span>4 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>−0.7%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 10.209 → 7.493 ms"></i><i class="quicker" title="Pair 2 · 8.291 → 7.797 ms"></i><i class="slower" title="Pair 3 · 7.164 → 8.216 ms"></i><i class="quicker" title="Pair 4 · 9.013 → 8.338 ms"></i><i class="slower" title="Pair 5 · 7.696 → 9.680 ms"></i><i class="quicker" title="Pair 6 · 9.583 → 8.903 ms"></i><i class="quicker" title="Pair 7 · 8.582 → 7.221 ms"></i><i class="quicker" title="Pair 8 · 8.695 → 7.699 ms"></i><i class="slower" title="Pair 9 · 7.315 → 9.434 ms"></i><i class="quicker" title="Pair 10 · 9.236 → 8.913 ms"></i><i class="slower" title="Pair 11 · 8.454 → 8.810 ms"></i><i class="slower" title="Pair 12 · 8.837 → 9.568 ms"></i></span><span>7 / 12</span></span></div></div>
+<div class="trial"><h4>Append text</h4><div><small>First run</small><span class="repetition"><b>−0.6%</b><span class="stripes" aria-hidden="true"><i class="slower" title="Pair 1 · 6.345 → 6.735 ms"></i><i class="slower" title="Pair 2 · 5.616 → 5.856 ms"></i><i class="quicker" title="Pair 3 · 6.672 → 5.591 ms"></i><i class="quicker" title="Pair 4 · 6.683 → 5.952 ms"></i><i class="quicker" title="Pair 5 · 5.646 → 5.356 ms"></i><i class="quicker" title="Pair 6 · 6.905 → 6.420 ms"></i><i class="slower" title="Pair 7 · 5.348 → 5.703 ms"></i><i class="slower" title="Pair 8 · 7.264 → 7.811 ms"></i><i class="slower" title="Pair 9 · 6.310 → 7.583 ms"></i><i class="slower" title="Pair 10 · 6.563 → 9.267 ms"></i><i class="slower" title="Pair 11 · 8.165 → 9.672 ms"></i><i class="slower" title="Pair 12 · 7.348 → 11.069 ms"></i></span><span>4 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>+1.2%</b><span class="stripes" aria-hidden="true"><i class="slower" title="Pair 1 · 6.522 → 6.577 ms"></i><i class="quicker" title="Pair 2 · 7.475 → 5.989 ms"></i><i class="slower" title="Pair 3 · 5.368 → 5.708 ms"></i><i class="slower" title="Pair 4 · 6.299 → 6.490 ms"></i><i class="slower" title="Pair 5 · 6.549 → 7.208 ms"></i><i class="slower" title="Pair 6 · 6.136 → 6.391 ms"></i><i class="slower" title="Pair 7 · 6.496 → 7.650 ms"></i><i class="slower" title="Pair 8 · 6.447 → 8.189 ms"></i><i class="slower" title="Pair 9 · 6.751 → 7.632 ms"></i><i class="quicker" title="Pair 10 · 7.019 → 6.650 ms"></i><i class="quicker" title="Pair 11 · 7.422 → 7.075 ms"></i><i class="quicker" title="Pair 12 · 7.454 → 6.510 ms"></i></span><span>4 / 12</span></span></div></div>
+<div class="trial"><h4>Join strings</h4><div><small>First run</small><span class="repetition"><b>+8.3%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 39.339 → 37.664 ms"></i><i class="slower" title="Pair 2 · 26.880 → 36.282 ms"></i><i class="slower" title="Pair 3 · 34.267 → 38.827 ms"></i><i class="quicker" title="Pair 4 · 45.033 → 44.706 ms"></i><i class="slower" title="Pair 5 · 31.494 → 36.413 ms"></i><i class="slower" title="Pair 6 · 33.638 → 37.815 ms"></i><i class="quicker" title="Pair 7 · 35.621 → 33.009 ms"></i><i class="slower" title="Pair 8 · 35.332 → 52.372 ms"></i><i class="quicker" title="Pair 9 · 34.982 → 34.908 ms"></i><i class="slower" title="Pair 10 · 27.117 → 31.434 ms"></i><i class="slower" title="Pair 11 · 35.245 → 51.828 ms"></i><i class="slower" title="Pair 12 · 28.613 → 37.356 ms"></i></span><span>4 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>−0.6%</b><span class="stripes" aria-hidden="true"><i class="quicker" title="Pair 1 · 36.281 → 31.083 ms"></i><i class="slower" title="Pair 2 · 26.128 → 31.282 ms"></i><i class="slower" title="Pair 3 · 28.631 → 30.969 ms"></i><i class="quicker" title="Pair 4 · 30.966 → 27.930 ms"></i><i class="slower" title="Pair 5 · 29.454 → 29.838 ms"></i><i class="quicker" title="Pair 6 · 30.196 → 25.893 ms"></i><i class="quicker" title="Pair 7 · 38.601 → 33.917 ms"></i><i class="quicker" title="Pair 8 · 34.240 → 27.059 ms"></i><i class="slower" title="Pair 9 · 35.023 → 41.973 ms"></i><i class="quicker" title="Pair 10 · 27.353 → 26.626 ms"></i><i class="quicker" title="Pair 11 · 40.687 → 36.501 ms"></i><i class="slower" title="Pair 12 · 24.220 → 26.239 ms"></i></span><span>7 / 12</span></span></div></div>
+<div class="trial"><h4>Split lines</h4><div><small>First run</small><span class="repetition"><b>+10.1%</b><span class="stripes" aria-hidden="true"><i class="slower" title="Pair 1 · 0.905 → 1.369 ms"></i><i class="quicker" title="Pair 2 · 1.224 → 0.964 ms"></i><i class="slower" title="Pair 3 · 1.071 → 2.451 ms"></i><i class="slower" title="Pair 4 · 1.321 → 1.368 ms"></i><i class="quicker" title="Pair 5 · 1.623 → 1.029 ms"></i><i class="quicker" title="Pair 6 · 1.471 → 1.433 ms"></i><i class="slower" title="Pair 7 · 0.848 → 1.179 ms"></i><i class="slower" title="Pair 8 · 1.088 → 3.327 ms"></i><i class="slower" title="Pair 9 · 0.794 → 1.161 ms"></i><i class="quicker" title="Pair 10 · 2.064 → 2.049 ms"></i><i class="slower" title="Pair 11 · 1.856 → 5.262 ms"></i><i class="quicker" title="Pair 12 · 2.599 → 1.577 ms"></i></span><span>5 / 12</span></span></div><div><small>One CPU</small><span class="repetition"><b>−9.4%</b><span class="stripes" aria-hidden="true"><i class="slower" title="Pair 1 · 1.003 → 1.048 ms"></i><i class="slower" title="Pair 2 · 1.346 → 1.465 ms"></i><i class="slower" title="Pair 3 · 0.742 → 1.100 ms"></i><i class="slower" title="Pair 4 · 1.302 → 1.492 ms"></i><i class="quicker" title="Pair 5 · 1.229 → 1.149 ms"></i><i class="quicker" title="Pair 6 · 1.407 → 1.129 ms"></i><i class="quicker" title="Pair 7 · 1.268 → 0.772 ms"></i><i class="quicker" title="Pair 8 · 1.149 → 0.794 ms"></i><i class="quicker" title="Pair 9 · 1.523 → 1.134 ms"></i><i class="quicker" title="Pair 10 · 2.086 → 1.495 ms"></i><i class="slower" title="Pair 11 · 1.250 → 1.708 ms"></i><i class="slower" title="Pair 12 · 1.196 → 1.391 ms"></i></span><span>6 / 12</span></span></div></div>
+<a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/pinned.json" class="label">Runtime samples ↗</a>
 </details>
-<details class="rivals faults"><summary>Compare minor page faults</summary>
-<p>A minor fault can occur when a program first touches a page of memory. These counts cover startup, input preparation and five timed passes. They do not measure bytes allocated or time spent. Each bar shows a median across 12 processes. Yellow identifies the new build. Each row has its own scale.</p>
-<div class="rival-scroll" tabindex="0" role="region" aria-label="Minor page faults per process"><table><thead><tr><th scope="col">Workload</th><th scope="colgroup" colspan="2">Usual scheduling</th><th scope="colgroup" colspan="2">One CPU</th></tr><tr><th scope="col">Faults</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Before</th><th scope="col">After</th></tr></thead><tbody>
+<details class="rivals" id="nbody"><summary>N-body on two schedules</summary>
+<p>In a <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/fold/README.md#n-body">separate comparison</a> on one CPU, Vela took 231.36 ms before the changes, 178.81 ms with counted loops and 175.56 ms with load folding. The final build beat the first in 17 of 18 rounds.</p><p>The table compares the final build with Blood and Rust. Five bodies, two million steps and ten pair interactions per step. Each worker reports its median elapsed time in milliseconds across five passes. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/fold/full.json">full run</a> rotated all six worker orders once. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/fold/repeat.json">one-CPU run</a> rotated them twice. A separate <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/README.md#n-body-state-check">state check</a> matched all 252 words before and after optimization. Yellow marks the lowest median. Each bar uses the longest time in its row as the scale.</p>
+<div class="rival-scroll" tabindex="0" role="region" aria-label="Rival timings"><table><thead><tr><th scope="col">Workload</th><th scope="col">Vela</th><th scope="col">Blood</th><th scope="col">Rust</th></tr></thead><tbody>
+<tr><th scope="row">Normal scheduling</th>
+<td><span style="--extent:100.00%">198.118</span></td>
+<td><strong style="--extent:62.82%">124.453</strong></td>
+<td><span style="--extent:89.32%">176.955</span></td>
+</tr>
+<tr><th scope="row">One CPU</th>
+<td><span style="--extent:100.00%">158.358</span></td>
+<td><strong style="--extent:67.18%">106.387</strong></td>
+<td><span style="--extent:98.07%">155.301</span></td>
+</tr>
+</tbody></table></div></details>
+<details class="rivals faults" id="process-cpu"><summary>Compare whole-process CPU time</summary>
+<p>Each value includes startup, input preparation, all five passes and shutdown. The operating system counts user and system CPU time for the whole process. Bars show the median across 12 processes. Yellow identifies the new build. Each row has its own scale.</p>
+<div class="rival-scroll" tabindex="0" role="region" aria-label="CPU ms per process"><table><thead><tr><th scope="col">Workload</th><th scope="colgroup" colspan="2">Usual scheduling</th><th scope="colgroup" colspan="2">One CPU</th></tr><tr><th scope="col">CPU ms</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Before</th><th scope="col">After</th></tr></thead><tbody>
 <tr><th scope="row">Bitset intersection</th>
-<td><span style="--extent:100.00%">2,130.0</span></td>
-<td><strong style="--extent:99.91%">2,128.0</strong></td>
-<td><span style="--extent:99.98%">2,129.5</span></td>
-<td><strong style="--extent:99.91%">2,128.0</strong></td>
+<td><span style="--extent:100.00%">306.137</span></td>
+<td><strong style="--extent:92.27%">282.481</strong></td>
+<td><span style="--extent:87.23%">267.046</span></td>
+<td><strong style="--extent:86.40%">264.509</strong></td>
 </tr>
 <tr><th scope="row">Service dispatch</th>
-<td><span style="--extent:100.00%">895.5</span></td>
-<td><strong style="--extent:99.83%">894.0</strong></td>
-<td><span style="--extent:99.94%">895.0</span></td>
-<td><strong style="--extent:99.94%">895.0</strong></td>
+<td><span style="--extent:99.02%">68.026</span></td>
+<td><strong style="--extent:100.00%">68.702</strong></td>
+<td><span style="--extent:92.08%">63.263</span></td>
+<td><strong style="--extent:94.49%">64.915</strong></td>
 </tr>
 <tr><th scope="row">Filter and fold</th>
-<td><span style="--extent:100.00%">1,875.0</span></td>
-<td><strong style="--extent:99.95%">1,874.0</strong></td>
-<td><span style="--extent:100.00%">1,875.0</span></td>
-<td><strong style="--extent:100.00%">1,875.0</strong></td>
+<td><span style="--extent:100.00%">34.410</span></td>
+<td><strong style="--extent:85.38%">29.381</strong></td>
+<td><span style="--extent:65.37%">22.494</span></td>
+<td><strong style="--extent:63.84%">21.968</strong></td>
 </tr>
 <tr><th scope="row">Error propagation</th>
-<td><span style="--extent:100.00%">895.5</span></td>
-<td><strong style="--extent:99.89%">894.5</strong></td>
-<td><span style="--extent:99.94%">895.0</span></td>
-<td><strong style="--extent:99.89%">894.5</strong></td>
+<td><span style="--extent:100.00%">136.684</span></td>
+<td><strong style="--extent:87.28%">119.298</strong></td>
+<td><span style="--extent:76.54%">104.615</span></td>
+<td><strong style="--extent:66.12%">90.374</strong></td>
 </tr>
 <tr><th scope="row">Format integers</th>
-<td><span style="--extent:100.00%">8,712.0</span></td>
-<td><strong style="--extent:99.98%">8,710.0</strong></td>
-<td><span style="--extent:100.00%">8,712.0</span></td>
-<td><strong style="--extent:99.98%">8,710.0</strong></td>
+<td><span style="--extent:97.87%">456.536</span></td>
+<td><strong style="--extent:97.66%">455.519</strong></td>
+<td><span style="--extent:100.00%">466.453</span></td>
+<td><strong style="--extent:86.06%">401.440</strong></td>
 </tr>
 <tr><th scope="row">Parse integers</th>
-<td><span style="--extent:99.98%">2,691.0</span></td>
-<td><strong style="--extent:99.87%">2,688.0</strong></td>
-<td><span style="--extent:100.00%">2,691.5</span></td>
-<td><strong style="--extent:99.89%">2,688.5</strong></td>
+<td><span style="--extent:100.00%">85.380</span></td>
+<td><strong style="--extent:94.57%">80.749</strong></td>
+<td><span style="--extent:76.47%">65.293</span></td>
+<td><strong style="--extent:67.96%">58.028</strong></td>
 </tr>
 <tr><th scope="row">Varint codec</th>
-<td><span style="--extent:100.00%">9,387.5</span></td>
-<td><strong style="--extent:99.97%">9,385.0</strong></td>
-<td><span style="--extent:100.00%">9,387.5</span></td>
-<td><strong style="--extent:99.98%">9,385.5</strong></td>
+<td><span style="--extent:99.10%">575.324</span></td>
+<td><strong style="--extent:100.00%">580.540</strong></td>
+<td><span style="--extent:94.72%">549.860</span></td>
+<td><strong style="--extent:86.27%">500.812</strong></td>
 </tr>
 <tr><th scope="row">N-body</th>
-<td><span style="--extent:100.00%">896.0</span></td>
-<td><strong style="--extent:99.78%">894.0</strong></td>
+<td><span style="--extent:100.00%">1,178.994</span></td>
+<td><strong style="--extent:86.42%">1,018.845</strong></td>
+<td><span style="--extent:97.85%">1,153.695</span></td>
+<td><strong style="--extent:80.52%">949.354</strong></td>
+</tr>
+<tr><th scope="row">Mixed allocations</th>
+<td><span style="--extent:100.00%">475.880</span></td>
+<td><strong style="--extent:68.87%">327.719</strong></td>
+<td><span style="--extent:93.16%">443.320</span></td>
+<td><strong style="--extent:77.82%">370.315</strong></td>
+</tr>
+<tr><th scope="row">20,000 arena records</th>
+<td><span style="--extent:62.40%">10.530</span></td>
+<td><strong style="--extent:64.17%">10.829</strong></td>
+<td><span style="--extent:83.61%">14.108</span></td>
+<td><strong style="--extent:100.00%">16.875</strong></td>
+</tr>
+<tr><th scope="row">Nested collections</th>
+<td><span style="--extent:93.66%">254.726</span></td>
+<td><strong style="--extent:94.04%">255.761</strong></td>
+<td><span style="--extent:81.38%">221.334</span></td>
+<td><strong style="--extent:100.00%">271.965</strong></td>
+</tr>
+<tr><th scope="row">JSON events</th>
+<td><span style="--extent:100.00%">87.473</span></td>
+<td><strong style="--extent:96.29%">84.225</strong></td>
+<td><span style="--extent:76.60%">67.004</span></td>
+<td><strong style="--extent:75.72%">66.233</strong></td>
+</tr>
+<tr><th scope="row">Append text</th>
+<td><span style="--extent:99.27%">41.235</span></td>
+<td><strong style="--extent:95.52%">39.676</strong></td>
+<td><span style="--extent:98.33%">40.844</span></td>
+<td><strong style="--extent:100.00%">41.538</strong></td>
+</tr>
+<tr><th scope="row">Join strings</th>
+<td><span style="--extent:90.48%">182.219</span></td>
+<td><strong style="--extent:100.00%">201.386</strong></td>
+<td><span style="--extent:84.96%">171.089</span></td>
+<td><strong style="--extent:78.70%">158.496</strong></td>
+</tr>
+<tr><th scope="row">Split lines</th>
+<td><span style="--extent:100.00%">82.415</span></td>
+<td><strong style="--extent:92.39%">76.140</strong></td>
+<td><span style="--extent:74.54%">61.435</span></td>
+<td><strong style="--extent:81.23%">66.945</strong></td>
+</tr>
+</tbody></table></div></details>
+<details class="rivals faults" id="page-faults"><summary>Compare minor page faults</summary>
+<p>A minor fault can occur when a program first touches a page of memory. Counts cover the entire process, including input setup and all five passes. Bars show the median across 12 processes. Yellow identifies the new build. Each row has its own scale.</p>
+<div class="rival-scroll" tabindex="0" role="region" aria-label="Faults per process"><table><thead><tr><th scope="col">Workload</th><th scope="colgroup" colspan="2">Usual scheduling</th><th scope="colgroup" colspan="2">One CPU</th></tr><tr><th scope="col">Faults</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Before</th><th scope="col">After</th></tr></thead><tbody>
+<tr><th scope="row">Bitset intersection</th>
+<td><span style="--extent:100.00%">2,129.5</span></td>
+<td><strong style="--extent:99.93%">2,128.0</strong></td>
+<td><span style="--extent:99.98%">2,129.0</span></td>
+<td><strong style="--extent:99.93%">2,128.0</strong></td>
+</tr>
+<tr><th scope="row">Service dispatch</th>
+<td><span style="--extent:99.89%">895.0</span></td>
+<td><strong style="--extent:99.89%">895.0</strong></td>
 <td><span style="--extent:100.00%">896.0</span></td>
 <td><strong style="--extent:99.89%">895.0</strong></td>
 </tr>
+<tr><th scope="row">Filter and fold</th>
+<td><span style="--extent:99.97%">1,875.5</span></td>
+<td><strong style="--extent:99.89%">1,874.0</strong></td>
+<td><span style="--extent:100.00%">1,876.0</span></td>
+<td><strong style="--extent:99.89%">1,874.0</strong></td>
+</tr>
+<tr><th scope="row">Error propagation</th>
+<td><span style="--extent:100.00%">895.0</span></td>
+<td><strong style="--extent:99.89%">894.0</strong></td>
+<td><span style="--extent:100.00%">895.0</span></td>
+<td><strong style="--extent:100.00%">895.0</strong></td>
+</tr>
+<tr><th scope="row">Format integers</th>
+<td><span style="--extent:100.00%">8,711.5</span></td>
+<td><strong style="--extent:99.98%">8,710.0</strong></td>
+<td><span style="--extent:99.99%">8,711.0</span></td>
+<td><strong style="--extent:99.99%">8,711.0</strong></td>
+</tr>
+<tr><th scope="row">Parse integers</th>
+<td><span style="--extent:100.00%">2,691.0</span></td>
+<td><strong style="--extent:99.93%">2,689.0</strong></td>
+<td><span style="--extent:99.98%">2,690.5</span></td>
+<td><strong style="--extent:99.89%">2,688.0</strong></td>
+</tr>
+<tr><th scope="row">Varint codec</th>
+<td><span style="--extent:100.00%">9,387.0</span></td>
+<td><strong style="--extent:99.98%">9,385.0</strong></td>
+<td><span style="--extent:100.00%">9,387.0</span></td>
+<td><strong style="--extent:99.98%">9,385.5</strong></td>
+</tr>
+<tr><th scope="row">N-body</th>
+<td><span style="--extent:100.00%">895.0</span></td>
+<td><strong style="--extent:100.00%">895.0</strong></td>
+<td><span style="--extent:100.00%">895.0</span></td>
+<td><strong style="--extent:99.89%">894.0</strong></td>
+</tr>
 <tr><th scope="row">Mixed allocations</th>
-<td><span style="--extent:100.00%">2,625.0</span></td>
-<td><strong style="--extent:99.92%">2,623.0</strong></td>
-<td><span style="--extent:100.00%">2,625.0</span></td>
-<td><strong style="--extent:99.92%">2,623.0</strong></td>
+<td><span style="--extent:100.00%">2,624.5</span></td>
+<td><strong style="--extent:77.04%">2,022.0</strong></td>
+<td><span style="--extent:99.98%">2,624.0</span></td>
+<td><strong style="--extent:77.06%">2,022.5</strong></td>
 </tr>
 <tr><th scope="row">20,000 arena records</th>
-<td><span style="--extent:100.00%">1,382.5</span></td>
-<td><strong style="--extent:76.60%">1,059.0</strong></td>
-<td><span style="--extent:99.96%">1,382.0</span></td>
-<td><strong style="--extent:76.60%">1,059.0</strong></td>
+<td><span style="--extent:99.95%">1,060.0</span></td>
+<td><strong style="--extent:99.86%">1,059.0</strong></td>
+<td><span style="--extent:100.00%">1,060.5</span></td>
+<td><strong style="--extent:99.86%">1,059.0</strong></td>
 </tr>
 <tr><th scope="row">Nested collections</th>
 <td><span style="--extent:100.00%">4,455.0</span></td>
-<td><strong style="--extent:99.91%">4,451.0</strong></td>
-<td><span style="--extent:100.00%">4,455.0</span></td>
 <td><strong style="--extent:99.93%">4,452.0</strong></td>
+<td><span style="--extent:100.00%">4,455.0</span></td>
+<td><strong style="--extent:99.92%">4,451.5</strong></td>
 </tr>
 <tr><th scope="row">JSON events</th>
 <td><span style="--extent:100.00%">3,932.0</span></td>
@@ -301,92 +409,92 @@
 <td><strong style="--extent:99.95%">3,930.0</strong></td>
 </tr>
 <tr><th scope="row">Append text</th>
-<td><span style="--extent:99.89%">905.0</span></td>
-<td><strong style="--extent:99.78%">904.0</strong></td>
+<td><span style="--extent:99.94%">905.5</span></td>
+<td><strong style="--extent:99.83%">904.5</strong></td>
 <td><span style="--extent:100.00%">906.0</span></td>
 <td><strong style="--extent:99.78%">904.0</strong></td>
 </tr>
 <tr><th scope="row">Join strings</th>
-<td><span style="--extent:100.00%">3,175.0</span></td>
-<td><strong style="--extent:99.91%">3,172.0</strong></td>
-<td><span style="--extent:99.97%">3,174.0</span></td>
-<td><strong style="--extent:99.91%">3,172.0</strong></td>
+<td><span style="--extent:100.00%">3,174.0</span></td>
+<td><strong style="--extent:99.94%">3,172.0</strong></td>
+<td><span style="--extent:100.00%">3,174.0</span></td>
+<td><strong style="--extent:99.94%">3,172.0</strong></td>
 </tr>
 <tr><th scope="row">Split lines</th>
-<td><span style="--extent:100.00%">3,110.0</span></td>
-<td><strong style="--extent:99.90%">3,107.0</strong></td>
-<td><span style="--extent:99.97%">3,109.0</span></td>
-<td><strong style="--extent:99.90%">3,107.0</strong></td>
+<td><span style="--extent:100.00%">3,109.0</span></td>
+<td><strong style="--extent:99.95%">3,107.5</strong></td>
+<td><span style="--extent:100.00%">3,109.0</span></td>
+<td><strong style="--extent:99.94%">3,107.0</strong></td>
 </tr>
 </tbody></table></div></details>
 <details class="rivals faults" id="packet-reuse"><summary>Explore packet buffer reuse</summary>
-<p>The packet tests compare 1d1dc25 with 3d3ed28 after the histogram fix. Both builds processed the same packets in batches of one, two or seven calls. The light mix builds strings and counts keys. The heavy mix repeats both and adds byte histograms and rolling windows. Each cell shows a median across 24 pairs after warm-up. The timer and minor fault counter cover only the packet calls. Yellow marks the newer build. Compare bars within each pair of columns.</p>
-<p>In a <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/counter/README.md#mixed-packets">separate test of 96 pairs</a> without other work, the median changed from 0.972 to 1.078 ms per call.</p>
+<p>The packet tests compare 3d3ed28 with 2459f8c. Both builds processed the same packets in batches of one, two or seven calls. The light mix builds strings and counts keys. The heavy mix repeats both and adds byte histograms and rolling windows. Each cell shows a median across 24 pairs after warm-up. The timer and minor fault counter cover only the packet calls. Yellow marks the newer build. Compare bars within each pair of columns.</p>
+<p>In a <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/README.md#packets">separate test of 96 pairs</a> without other work, the median changed from 0.959 to 0.941 ms per call.</p>
 <div class="rival-scroll" tabindex="0" role="region" aria-label="Packet batch comparison"><table><thead><tr><th scope="col">Batch</th><th scope="colgroup" colspan="2">CPU ms / call</th><th scope="colgroup" colspan="2">Faults / batch</th></tr><tr><th scope="col">Calls</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Before</th><th scope="col">After</th></tr></thead><tbody>
 <tr><th scope="row">1 · Packets only</th>
-<td><span style="--extent:100.00%">1.293</span></td><td><strong style="--extent:98.88%">1.279</strong></td>
+<td><span style="--extent:100.00%">1.179</span></td><td><strong style="--extent:89.14%">1.051</strong></td>
 <td><span style="--extent:0.00%">0.0</span></td><td><strong style="--extent:0.00%">0.0</strong></td>
 </tr>
 <tr><th scope="row">1 · Light mix</th>
-<td><span style="--extent:100.00%">1.214</span></td><td><strong style="--extent:93.03%">1.130</strong></td>
+<td><span style="--extent:92.13%">0.898</span></td><td><strong style="--extent:100.00%">0.975</strong></td>
 <td><span style="--extent:0.00%">0.0</span></td><td><strong style="--extent:0.00%">0.0</strong></td>
 </tr>
 <tr><th scope="row">1 · Heavy mix</th>
-<td><span style="--extent:100.00%">7.200</span></td><td><strong style="--extent:16.19%">1.166</strong></td>
-<td><span style="--extent:100.00%">257.0</span></td><td><strong style="--extent:0.00%">0.0</strong></td>
+<td><span style="--extent:86.06%">0.954</span></td><td><strong style="--extent:100.00%">1.108</strong></td>
+<td><span style="--extent:0.00%">0.0</span></td><td><strong style="--extent:0.00%">0.0</strong></td>
 </tr>
 <tr><th scope="row">2 · Packets only</th>
-<td><span style="--extent:100.00%">1.048</span></td><td><strong style="--extent:91.17%">0.956</strong></td>
+<td><span style="--extent:100.00%">1.024</span></td><td><strong style="--extent:80.01%">0.819</strong></td>
 <td><span style="--extent:0.00%">0.0</span></td><td><strong style="--extent:0.00%">0.0</strong></td>
 </tr>
 <tr><th scope="row">2 · Light mix</th>
-<td><span style="--extent:100.00%">1.341</span></td><td><strong style="--extent:96.31%">1.292</strong></td>
+<td><span style="--extent:100.00%">1.632</span></td><td><strong style="--extent:96.82%">1.581</strong></td>
 <td><span style="--extent:0.00%">0.0</span></td><td><strong style="--extent:0.00%">0.0</strong></td>
 </tr>
 <tr><th scope="row">2 · Heavy mix</th>
-<td><span style="--extent:100.00%">6.925</span></td><td><strong style="--extent:16.78%">1.162</strong></td>
-<td><span style="--extent:100.00%">514.0</span></td><td><strong style="--extent:0.00%">0.0</strong></td>
+<td><span style="--extent:100.00%">1.036</span></td><td><strong style="--extent:95.54%">0.990</strong></td>
+<td><span style="--extent:0.00%">0.0</span></td><td><strong style="--extent:0.00%">0.0</strong></td>
 </tr>
 <tr><th scope="row">7 · Packets only</th>
-<td><span style="--extent:95.01%">1.032</span></td><td><strong style="--extent:100.00%">1.086</strong></td>
+<td><span style="--extent:100.00%">1.017</span></td><td><strong style="--extent:85.02%">0.865</strong></td>
 <td><span style="--extent:0.00%">0.0</span></td><td><strong style="--extent:0.00%">0.0</strong></td>
 </tr>
 <tr><th scope="row">7 · Light mix</th>
-<td><span style="--extent:100.00%">1.412</span></td><td><strong style="--extent:82.54%">1.166</strong></td>
+<td><span style="--extent:100.00%">1.031</span></td><td><strong style="--extent:92.93%">0.958</strong></td>
 <td><span style="--extent:0.00%">0.0</span></td><td><strong style="--extent:0.00%">0.0</strong></td>
 </tr>
 <tr><th scope="row">7 · Heavy mix</th>
-<td><span style="--extent:100.00%">3.714</span></td><td><strong style="--extent:28.26%">1.050</strong></td>
-<td><span style="--extent:100.00%">1,799.0</span></td><td><strong style="--extent:0.00%">0.0</strong></td>
+<td><span style="--extent:100.00%">1.026</span></td><td><strong style="--extent:94.67%">0.971</strong></td>
+<td><span style="--extent:0.00%">0.0</span></td><td><strong style="--extent:0.00%">0.0</strong></td>
 </tr>
 </tbody></table></div>
-<a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/counter/interleaved.json" class="label">Packet samples ↗</a></details>
+<a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/interleaved.json" class="label">Packet samples ↗</a></details>
 <details class="rivals" id="array-reuse"><summary>Explore array reuse over 96 pairs</summary>
 <p>Each pass fills 20,000 records in one array and reads back all 80,000 words. We alternated the two Vela versions on one logical CPU. Each process reports the median elapsed time of five passes. CPU and minor fault counts include all five passes and process startup. Yellow marks the newer build. Compare bars within a row.</p>
 <div class="rival-scroll" tabindex="0" role="region" aria-label="Array reuse on one CPU"><table><thead><tr><th scope="col">Metric</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Lower after</th></tr></thead><tbody>
-<tr><th scope="row">Elapsed ms / pass</th><td><span style="--extent:100.00%">0.7205</span></td><td><strong style="--extent:81.80%">0.5894</strong></td><td>78 / 96</td></tr>
-<tr><th scope="row">CPU ms / process</th><td><span style="--extent:100.00%">10.8190</span></td><td><strong style="--extent:90.48%">9.7895</strong></td><td>64 / 96</td></tr>
-<tr><th scope="row">Faults / process</th><td><span style="--extent:100.00%">1,382.0</span></td><td><strong style="--extent:76.63%">1,059.0</strong></td><td>96 / 96</td></tr>
+<tr><th scope="row">Elapsed ms / pass</th><td><span style="--extent:99.86%">0.5897</span></td><td><strong style="--extent:100.00%">0.5905</strong></td><td>56 / 96</td></tr>
+<tr><th scope="row">CPU ms / process</th><td><span style="--extent:100.00%">9.6000</span></td><td><strong style="--extent:99.01%">9.5045</strong></td><td>48 / 96</td></tr>
+<tr><th scope="row">Faults / process</th><td><span style="--extent:100.00%">1,060.0</span></td><td><strong style="--extent:99.91%">1,059.0</strong></td><td>72 / 96</td></tr>
 </tbody></table></div>
-<a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/runtime/arena.json" class="label">Array samples ↗</a></details>
+<a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/runtime/arena.json" class="label">Array samples ↗</a></details>
 </section>
 <section class="pair-set" id="search"><h3>Search</h3>
 <p>The search algorithms are unchanged. Both builds ran in the same rotation as Rust, Blood and ripgrep.</p>
 <div class="build-row label" aria-hidden="true"><span>Workload ↗</span><span>Before</span><span>After</span><span>Time change</span><span>Quicker pairs</span></div>
-<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/search/wall.json">Source code ↗</a><span><b>Before </b>113.508 ms</span><span><b>After </b>132.407 ms</span><span class="change more"><i aria-hidden="true" style="--span:16.650%"></i><b>Time change </b>+16.6%</span><span><b>Quicker pairs </b>10 / 20</span></div>
-<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/search/wall.json">Whole folder ↗</a><span><b>Before </b>123.091 ms</span><span><b>After </b>114.879 ms</span><span class="change less"><i aria-hidden="true" style="--span:6.671%"></i><b>Time change </b>−6.7%</span><span><b>Quicker pairs </b>11 / 20</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/search/wall.json">Source code ↗</a><span><b>Before </b>137.277 ms</span><span><b>After </b>142.401 ms</span><span class="change more"><i aria-hidden="true" style="--span:3.733%"></i><b>Time change </b>+3.7%</span><span><b>Quicker pairs </b>9 / 20</span></div>
+<div class="build-row"><a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/search/wall.json">Whole folder ↗</a><span><b>Before </b>124.437 ms</span><span><b>After </b>120.884 ms</span><span class="change less"><i aria-hidden="true" style="--span:2.855%"></i><b>Time change </b>−2.9%</span><span><b>Quicker pairs </b>10 / 20</span></div>
 <details class="rivals"><summary>Compare with Blood and Rust</summary>
 <p>Median elapsed milliseconds from the three-language comparison. Yellow marks the lowest median. Each bar uses the longest time in its row as the scale.</p>
 <div class="rival-scroll" tabindex="0" role="region" aria-label="Rival timings"><table><thead><tr><th scope="col">Workload</th><th scope="col">Vela</th><th scope="col">Blood</th><th scope="col">Rust</th></tr></thead><tbody>
 <tr><th scope="row">Source code</th>
-<td><span style="--extent:67.39%">132.407</span></td>
-<td><strong style="--extent:28.55%">56.088</strong></td>
-<td><span style="--extent:100.00%">196.488</span></td>
+<td><span style="--extent:70.28%">142.401</span></td>
+<td><strong style="--extent:34.36%">69.632</strong></td>
+<td><span style="--extent:100.00%">202.631</span></td>
 </tr>
 <tr><th scope="row">Whole folder</th>
-<td><span style="--extent:100.00%">114.879</span></td>
-<td><strong style="--extent:64.81%">74.450</strong></td>
-<td><span style="--extent:73.14%">84.018</span></td>
+<td><span style="--extent:100.00%">120.884</span></td>
+<td><strong style="--extent:58.45%">70.651</strong></td>
+<td><span style="--extent:76.38%">92.332</span></td>
 </tr>
 </tbody></table></div></details>
 </section>
@@ -401,10 +509,10 @@
  <h3>02 &nbsp; Reading the bars</h3>
  <p>In the comparison charts, each row starts at zero and ends at its largest value. Times are medians, including process startup and input handling. The samples view shows the spread. Expand a comparison to see how much more (+) or less (−) time or space the Vela build used relative to each other program. Small gaps can reverse on another run. The two CLI tasks each have two specialist comparisons. We show them separately and use the same underlying samples.</p>
  <p>Expand the change in Vela’s time to compare the previous build with this one. The bars show each build’s median. In the before-and-after chart, the center line marks zero change. Yellow extends left when a task took less time. Black extends right when it took more. We alternate which version runs first for decimals, streaming JSON and the JSON filter. Those trials use separate samples from the main charts. Source and folder search include both versions in the same run. The fifteen runtime workloads alternate both versions over twelve pairs and measure the median of five passes inside each process. See <a href="../docs/measurements.html#bitset">bitset and allocation times</a> for the comparison with Rust and Blood.</p>
- <p>Open “Check the repeat” to compare the first run with a second run on one logical CPU. Each run has eight pairs per decimal input and for the JSON filter, and twelve pairs per JSON stream and runtime workload. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-lifetimes/streams/README.md#follow-up-on-the-json-streams">JSON follow-up</a> also reports CPU time.</p>
+ <p>Open “Check the repeat” to compare the first run with a second run on one logical CPU. Each run has eight pairs per decimal input and for the JSON filter, and twelve pairs per JSON stream and runtime workload. The <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-churn/streams/README.md#follow-up-on-the-json-streams">JSON follow-up</a> also reports CPU time.</p>
  <h3>03 &nbsp; What the results cover</h3>
  <p>Some programs call external libraries. Their labels identify the adapter. The size comparison counts the entire compressed module. These observations are separate from our <a href="../docs/measurements.html#linux-09">strict CPU tests</a>, which require a repeatable advantage of at least 3% against each rival.</p>
- <div class="links label"><a href="https://github.com/xcrap/vela/tree/main/bench/homepage">Run the tests ↗</a><a href="https://github.com/xcrap/vela/tree/main/bench/results/v0.9-linux-lifetimes">Raw data ↗</a></div>
+ <div class="links label"><a href="https://github.com/xcrap/vela/tree/main/bench/homepage">Run the tests ↗</a><a href="https://github.com/xcrap/vela/tree/main/bench/results/v0.9-linux-churn">Raw data ↗</a></div>
  </div>
 </section>
 </main>
