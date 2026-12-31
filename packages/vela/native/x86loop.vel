@@ -114,6 +114,14 @@ fn countPrefix(src: u8[], i: u64, mut out: u8[], at: u64) -> u64 {
 
 fn divide(w: u64) -> bool { return (w & 0xffe0fc00) == 0x9ac00800 }
 
+fn logicalRegister(w: u64) -> u64 {
+    bits = w & 0xffe0fc00
+    if bits == 0x8a000000 { return 0x21 } // AND
+    if bits == 0xaa000000 { return 0x09 } // ORR
+    if bits == 0xca000000 { return 0x31 } // EOR
+    return 0
+}
+
 // Reject SP/XZR except for the exact stack transfers in x86indexed.
 // RAX stays free for products and three-address arithmetic.
 fn operands(w: u64) -> u64 {
@@ -131,7 +139,7 @@ fn operands(w: u64) -> u64 {
         if acc != 31 { return d | n | m | (1 << acc) }
         return d | n | m
     }
-    if (w & 0xffe0fc00) == 0x8a000000 || divide(w) || select(w) || (w & 0xffe0fc00) == 0x9bc07c00 ||
+    if logicalRegister(w) != 0 || divide(w) || select(w) || (w & 0xffe0fc00) == 0x9bc07c00 ||
        (w & 0xbfe0fc00) == 0x8b000000 || (w & 0xffe0f000) == 0x8b000000 ||
        (w & 0xffe00000) == 0x8b400000 { return d | n | m }
     return x86indexed.operands(w)
@@ -181,9 +189,9 @@ fn plan(src: u8[], first: u64, last: u64, mut homes: u64[]) -> bool {
         if (mask & (1 << g)) == 0 { continue }
         host = x86.assigned(g)
         if host == 0 || host >= 16 {
-            // Checked memory loops may also borrow RDX. Neither UMULH
-            // nor UDIV may be present, and no other pass may use RDX.
-            if count == 5 || (count == 4 && (product || homes[32] == 0)) ||
+            // The fifth temporary borrows RDX. Refuse UMULH and UDIV,
+            // and keep both the period and selection passes off RDX.
+            if count == 5 || (count == 4 && product) ||
                (count == 3 && (mask & (1 << 29)) != 0) { return false }
             host = (0x251ba >> (4 * count)) & 15 // R10, R11, RCX, saved RBP, RDX
             count = count + 1
@@ -337,7 +345,8 @@ fn arithmetic(w: u64, homes: u64[], mut out: u8[], at: u64) -> u64 {
     p = copyReg(n, d, mut out, p)
     opcode = 1
     if w >> 30 == 3 { opcode = 0x29 }
-    if (w & 0xffe0fc00) == 0x8a000000 { opcode = 0x21 }
+    logical = logicalRegister(w)
+    if logical != 0 { opcode = logical }
     return x86.registers(mut out, p, opcode, m, d)
 }
 
@@ -463,7 +472,7 @@ fn emit(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64
         fault = x86.op(mut out, over+4, 0x4d8d76f0) // lea r14,[r14-16]
         p = leave(homes, true, offsets[homes[32]], mut out, fault)
         x86control.rel(mut out, over, p)
-    } else { cycle = x86period.plan(src, first, last, homes) }
+    } else if homes[31] < 5 { cycle = x86period.plan(src, first, last, homes) }
     if cycle != 0 { p = x86period.begin(cycle, mut out, p) }
     loc = array(last - first + 2)
     skip = 0

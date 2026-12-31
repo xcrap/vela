@@ -198,6 +198,36 @@ class ScalarLoops(unittest.TestCase):
             self.assertEqual(product in image, factor <= 0x7fffffff or factor == MASK)
             self.assertIn(bytes.fromhex("48 81 c3 ff ff ff 7f"), image)
 
+    def test_logical_register_loop_overlaps_and_high_bits(self):
+        for op in ("orr", "eor"):
+            for dest in (0, 1, 2):
+                left = 0xff0000030000cbad
+                right = 0x300000000000ecbd
+                state = [left, right, 7]
+                for _ in range(5):
+                    a, b = state[:2]
+                    state[dest] = (a ^ b) if op == "eor" else (a | b)
+                init = load(0, left) + load(1, right) + ["mov x2, #7"]
+                check = []
+                for reg, value in enumerate(state):
+                    check += load(4, value) + [f"cmp x{reg}, x4", "b.ne vc_trap"]
+                image = self.counted(f"{op} x{dest}, x0, x1", "\n".join(init), "\n".join(check))
+                self.assertTrue(bytes.fromhex("49 83 c2 01 4d 39 da 0f 82") in image, (op, dest))
+
+    def test_five_homes_keep_logical_operands_live(self):
+        image = self.counted("""
+    eor x11, x9, x11
+    add x10, x10, x11
+""", "mov x9, #7\nmov x10, #1\nmov x11, #3", """
+    cmp x9, #7
+    b.ne vc_trap
+    cmp x10, #19
+    b.ne vc_trap
+    cmp x11, #4
+    b.ne vc_trap
+""")
+        self.assertEqual(image.count(FIFTH), 1)
+
     def test_literal_live_or_entered_at_use(self):
         for prefix, suffix, result, literal in (("", "mov x2, x1", 59, 41),
                                                  ("b .use", "mov x1, #5", 97, 5)):
