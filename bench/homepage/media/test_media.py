@@ -84,7 +84,9 @@ class Rejections(unittest.TestCase):
             path.write_bytes(b"\r\n-0.0\r\n\n-2.7E+12\n0.1\n9007199254740993")
             p = run.run(WORK, cmd)
             self.assertEqual(run.decimal_reference(path), run.normalize("canada", "vela", p.stdout, p.stderr))
-            for invalid in (b"-", b".", b"2e+", b"1e999", b"1\xff", b"0\x00"):
+            for invalid in (b"-", b".", b"2e+", b"1e999", b"1\xff", b"0\x00",
+                            b"12.34567890123456789e", b"1.234567890123456789e-",
+                            b"1.234567890123456789e++1", b"1.234567890123456789e+1\x00"):
                 path.write_bytes(b"0.125\n" + invalid + b"\n3.14")
                 p = subprocess.run(cmd, cwd=WORK, capture_output=True, timeout=30)
                 self.assertGreater(p.returncode, 0, (invalid, p.stdout, p.stderr))
@@ -95,6 +97,15 @@ class Rejections(unittest.TestCase):
             cmd = ["bin/vfloats", str(path), "--bits"]
             values = [b".5", b"4.", b"0.0000000000000000000000000001", b"-1.2_3e+0_2",
                       b"1234567890123456789.0", b"9.9999999999999999999e-000000000010"]
+            # The point and the integral part can end on either
+            # side of the eight-byte prefix or the 19-digit limit.
+            for length in range(1, 22):
+                whole = b"8" * length
+                values.extend((whole, whole + b".", whole + b".25", whole + b".25e-8"))
+            # Exercise each suffix lane for an exponent marker and sign.
+            for digits in range(1, 9):
+                for sign in (b"", b"+", b"-"):
+                    values.append(b"1.012345678901234567891e" + sign + b"2".zfill(digits))
             for zeros in (1, 7, 18, 34, 60):
                 prefix = b"0." + b"0" * zeros
                 values.extend((prefix + b"1234567890123456789", prefix + b"1e+14",
@@ -111,7 +122,7 @@ class Rejections(unittest.TestCase):
 
             # Even digits too distant to affect rounding must be checked.
             token = b"8." + b"2" * 68 + b"e+04"
-            for at in (0, 1, 2, 19, 20, 35, 36, 51, 52, 67, 68, 69, 70, 71, 72, 73):
+            for at in (0, 1, 2, 7, 8, 19, 20, 35, 36, 51, 52, 67, 68, 69, 70, 71, 72, 73):
                 for c in (b"\0", b"\xff", b"x"):
                     path.write_bytes(b"1.0\n" + token[:at] + c + token[at+1:] + b"\n3.0")
                     p = subprocess.run(cmd, cwd=WORK, capture_output=True, timeout=30)

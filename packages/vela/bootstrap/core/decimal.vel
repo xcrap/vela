@@ -249,25 +249,27 @@ fn ratioBits(n: u64, places: u64, denominator: u64) -> u64 {
     // Compute the exact residual in units of 1/d ulps. A negative
     // shift moves to d instead. Even 2^11 * 5^19 fits in 56 bits,
     // so the high halves cancel under wrapping multiplication.
-    exponent = candidate >> 52
+    shift = 1075 - (candidate >> 52) - places
     fraction = candidate & 0xfffffffffffff
     d = denominator >> places
     top = n
-    if exponent + places <= 1075 { top = top << (1075 - exponent - places) }
-    else { d = d << (exponent + places - 1075) }
-    twice = i64((top - ((1 << 52) + fraction) * d) << 1)
-    // At powers of two the lower spacing is half the upper one.
-    // Avoid crossing the boundary or a second midpoint here.
-    if fraction > 1 {
-        // For an odd candidate, both halfway boundaries round away
-        // from it. Tighten the inclusive interval by one unit.
-        inclusive = i64(d - (candidate & 1))
-        if twice > inclusive {
-            if twice < i64(d * 3) { return candidate + 1 }
-        } else if twice < -inclusive {
-            if twice > -i64(d * 3) { return candidate - 1 }
-        } else { return candidate }
+    if shift < 64 { top = top << shift }
+    else { d = d << (0 - shift) }
+    twice = (top - ((1 << 52) | fraction) * d) << 1
+
+    // A wrapping range check excludes both second midpoints. Near
+    // a power of two the lower spacing changes, so use full division.
+    limit = d * 3
+    if fraction > 1 && twice + limit - 1 < (limit << 1) - 1 {
+        // Odd candidates lose halfway ties. Here each distance to a
+        // tie fits in a signed word. Its sign bit selects a correction.
+        inclusive = d - (candidate & 1)
+        return candidate + ((inclusive - twice) >> 63) - ((inclusive + twice) >> 63)
     }
+    return exactRatio(n, denominator)
+}
+
+fn exactRatio(n: u64, denominator: u64) -> u64 {
     a = array(5)
     b = array(5)
     a[0] = 2
@@ -483,7 +485,12 @@ fn midpoint(value: string, cut: u64, end: u64, n: u64, places: u64, lower: u64) 
 fn compareBlocks(lower: u64, fraction: u64, tail: u64[], start: u64, count: u64) -> u64 {
     remaining = fraction
     for i in start..count {
-        next = upper(remaining, 10000000000000000)
+        // floor(remaining * 10^16 / 2^64) only needs a shift by
+        // 48 after cancelling 2^16. Split at bits 24 and 48. Each
+        // 24-bit chunk times 5^16 plus its carry fits in 62 bits.
+        carry = ((remaining & 0xffffff) * 152587890625) >> 24
+        middle = ((remaining >> 24) & 0xffffff) * 152587890625 + carry
+        next = (remaining >> 48) * 152587890625 + (middle >> 24)
         block = tail[i]
         if block < next { return lower }
         if block > next { return lower + 1 }
@@ -503,7 +510,7 @@ fn dividedBlocks(n: u64, places: u64, tail: u64[], count: u64) -> u64 {
     fraction = candidate & 0xfffffffffffff
     shift = 1076 - (candidate >> 52) - places
     // Keep uniform spacing and at least one denominator bit.
-    if fraction < 2 || fraction > 0xffffffffffffd || shift == 0 || shift > 63 { return ~0 }
+    if fraction - 2 > 0xffffffffffffb || shift - 1 >= 63 { return ~0 }
 
     // The two conversions and division each introduce at most 2^-53
     // relative error. The exact quotient differs from the candidate by
@@ -520,11 +527,12 @@ fn dividedBlocks(n: u64, places: u64, tail: u64[], count: u64) -> u64 {
         lower = lower + 1
         delta = delta - unit * 2
     }
-    if delta < -unit || delta > unit { return ~0 }
-
     // The next midpoint lies gap / 2^shift decimal units above n.
     // gap is odd. The tail is below one unit, much less than one ulp.
+    // A negative gap wraps above 2*d. Either end outside the bin
+    // needs a better estimate before making a decision.
     gap = u64(unit - delta)
+    if gap > d * 2 { return ~0 }
     if gap >= (1 << shift) { return lower }
     return compareBlocks(lower, gap << (64 - shift), tail, 0, count)
 }

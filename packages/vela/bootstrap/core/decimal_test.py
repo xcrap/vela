@@ -185,6 +185,52 @@ fn main() {
 """ + calls + "}")
         self.assertEqual(got, [BAD] + [reference(f"{v}e-{p}") for v in values for p in range(20)])
 
+    def test_ratio_midpoint_neighbors(self):
+        # Exact midpoint numerators at positive decimal scales.
+        # Include both parity choices, plus adjacent integer numerators.
+        calls = ["fn main() {"]
+        want = []
+        for places in range(1, 5):
+            den = 10 ** places
+            for odd in ((1 << 53) + 1, (1 << 53) + 3, (1 << 54) - 1):
+                n = odd * (5 ** places)
+                if n + 1 > BAD:
+                    continue
+                for delta in (-1, 0, 1):
+                    calls.append(f"print(decimal.ratioBits({n + delta}, {places}, {den}))")
+                    want.append(reference(f"{n + delta}e-{places}"))
+        calls.append("}")
+        self.assertEqual(self.probe("\n".join(calls)), want)
+
+    def test_block_carries(self):
+        # Exact 16-digit blocks can propagate a carry across both
+        # 24-bit boundaries, even when the last 16 digits are zero.
+        rng = random.Random(7731)
+        items = [1, (1 << 63), BAD, *(rng.randrange(1 << 64) for _ in range(12))]
+        for shift in (24, 48):
+            items.extend((1 << shift) + delta for delta in (-1, 0, 1))
+        calls = ["fn main() {", "tail = array(4)"]
+        want = []
+        for source in items:
+            remainder = source
+            for i in range(4):
+                value, remainder = divmod(remainder * 10**16, 1 << 64)
+                calls.append(f"tail[{i}] = {value}")
+                calls.append(f"print(decimal.compareBlocks(11, {source}, tail, 0, {i+1}))")
+                want.append(11 if remainder else 12)
+                if value:
+                    calls.extend((f"tail[{i}] = {value-1}",
+                                  f"print(decimal.compareBlocks(11, {source}, tail, 0, {i+1}))",
+                                  f"tail[{i}] = {value}"))
+                    want.append(11)
+                if value < 10**16 - 1:
+                    calls.extend((f"tail[{i}] = {value+1}",
+                                  f"print(decimal.compareBlocks(11, {source}, tail, 0, {i+1}))",
+                                  f"tail[{i}] = {value}"))
+                    want.append(12)
+        calls.append("}")
+        self.assertEqual(self.probe("\n".join(calls)), want)
+
     def test_block_bits(self):
         # Terminating midpoint expansions, the two tails one decimal
         # unit away and shifts on both sides of 64. Use both tie parities.

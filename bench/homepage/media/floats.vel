@@ -16,39 +16,69 @@ fn full(data: u8[], start: u64, stop: u64) -> u64 {
 
 fn magnitude(data: u8[], start: u64, stop: u64, powers: u64[], mut tail: u64[]) -> u64 {
     if start == stop { return ~0 }
-    n = data[start] - '0'
-    if n > 9 { return full(data, start, stop) }
-    i = start + 1
-    while i < stop {
-        digit = data[i] - '0'
-        if digit > 9 { break }
-        if i - start >= 19 { return full(data, start, stop) }
-        n = n * 10 + digit
-        i = i + 1
+    n = 0
+    i = start
+    dot = false
+    // Take one checked load for a short whole part and its point.
+    // Once all eight lanes are consumed the low byte is zero, so the
+    // digit test fails. The scalar loop then resumes at the next byte.
+    if stop - start >= 8 {
+        prefix = scan.little64(data, start)
+        while true {
+            digit = (prefix & 255) - '0'
+            if digit > 9 { break }
+            n = n * 10 + digit
+            i = i + 1
+            prefix = prefix >> 8
+        }
+        dot = (prefix & 255) == '.'
     }
-    if i == stop { return floatBits(f64(n)) }
-    if data[i] != '.' { return full(data, start, stop) }
+    if !dot {
+        while i < stop {
+            ch = data[i]
+            if ch == '.' { break }
+            digit = ch - '0'
+            if digit > 9 || i - start >= 19 { return full(data, start, stop) }
+            n = n * 10 + digit
+            i = i + 1
+        }
+        if i == stop { return floatBits(f64(n)) }
+    }
+    if i == start { return full(data, start, stop) }
     fraction = i + 1
+    // Up to 19 digits and a point. Only the fraction remains to be
+    // checked. Fall back on an exponent, separator or malformed token.
+    if stop - start <= 20 {
+        part = scan.unsigned(data, fraction, stop)
+        if !part.ok { return full(data, start, stop) }
+        width = stop - fraction
+        divisor = powers[width]
+        return decimal.ratioBits(n * divisor + part.value, width, divisor)
+    }
+
     end = stop
     power = i64(0)
-    if stop - start > 20 {
-        // Only a short exponent can begin in the last word. The first
-        // non-digit sets a high bit in one of these two tests. Earlier
-        // digits cannot carry or borrow into the first non-digit.
-        word = scan.little64(data, stop - 8)
-        invalid = ((word - 0x3030303030303030) | (word + 0x4646464646464646)) & 0x8080808080808080
-        if invalid != 0 {
-            first = (invalid & (0 - invalid)) >> 7
-            end = stop - 9 + ((first * 0x0102030405060708) >> 56)
-            if end <= fraction || (data[end] | 32) != 'e' { return full(data, start, stop) }
-            at = end + 1
-            negative = at < stop && data[at] == '-'
-            if negative || (at < stop && data[at] == '+') { at = at + 1 }
-            exponent = scan.unsigned(data, at, stop)
-            if !exponent.ok { return full(data, start, stop) }
-            power = i64(exponent.value)
-            if negative { power = -power }
-        }
+    // Only a short exponent can begin in the last word. The first
+    // non-digit sets a high bit in one of these two tests. Earlier
+    // digits cannot carry or borrow into the first non-digit.
+    word = scan.little64(data, stop - 8)
+    invalid = ((word - 0x3030303030303030) | (word + 0x4646464646464646)) & 0x8080808080808080
+    if invalid != 0 {
+        first = (invalid & (0 - invalid)) >> 7
+        lane = ((first * 0x0102030405060708) >> 56) - 1
+        end = stop - 8 + lane
+        // The marker and optional sign are already in the checked
+        // word. Shifting the last lane out leaves a zero sign byte.
+        suffix = word >> (lane * 8)
+        if end <= fraction || ((suffix & 255) | 32) != 'e' { return full(data, start, stop) }
+        at = end + 1
+        sign = (suffix >> 8) & 255
+        negative = sign == '-'
+        if negative || sign == '+' { at = at + 1 }
+        exponent = scan.unsigned(data, at, stop)
+        if !exponent.ok { return full(data, start, stop) }
+        power = i64(exponent.value)
+        if negative { power = -power }
     }
 
     // One point and at most 19 digits fit an unsigned coefficient.
@@ -71,18 +101,23 @@ fn magnitude(data: u8[], start: u64, stop: u64, powers: u64[], mut tail: u64[]) 
     places = i - fraction
     denominator = powers[places]
     n = n * denominator + digits.value
-    if i == stop && power == 0 { return decimal.ratioBits(n, places, denominator) }
 
+    // Reserve room once. Only the final partial block needs
+    // decimal padding. Even a distant suffix must consist of digits.
+    if end - i > tail.len * 16 { return full(data, start, stop) }
     count = 0
-    while i < end {
-        if count == tail.len { return full(data, start, stop) }
-        limit = i + 16
-        if limit > end { limit = end }
-        block = scan.unsigned(data, i, limit)
+    while end - i >= 16 {
+        block = scan.unsigned(data, i, i + 16)
         if !block.ok { return full(data, start, stop) }
-        tail[count] = block.value * powers[16 - (limit - i)]
+        tail[count] = block.value
         count = count + 1
-        i = limit
+        i = i + 16
+    }
+    if i < end {
+        block = scan.unsigned(data, i, end)
+        if !block.ok { return full(data, start, stop) }
+        tail[count] = block.value * powers[16 - (end - i)]
+        count = count + 1
     }
     power = power - i64(places)
     result = decimal.blockBits(n, power, tail, count)
