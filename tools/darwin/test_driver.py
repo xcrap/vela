@@ -118,7 +118,8 @@ class DarwinDriver(unittest.TestCase):
         # A general native bridge and user externs must remain unavailable.
         source.write_text("import sqlite\nextern fn extra() -> u64\nfn main() {}\n")
         bundled.write_text("extern fn vx_external_extra() -> u64\nfn main() {}\n")
-        for args in ([*driver, "--native", bundled], loader, [*driver, "--sqlite", bundled]):
+        for args in ([*driver, "--native", bundled], [*driver, "--package-ui", bundled],
+                     loader, [*driver, "--sqlite", bundled]):
             proc = subprocess.run(args, cwd=ROOT, capture_output=True, timeout=30)
             self.assertNotEqual(proc.returncode, 0)
             self.assertTrue(proc.stderr)

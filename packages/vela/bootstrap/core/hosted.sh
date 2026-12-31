@@ -395,6 +395,9 @@ if [ "$cmd" = explain ] || [ "$json" = yes ] || { [ -n "$reference" ] && [ "$cmd
     exit 0
 fi
 run_tool "$stage/vela-bundle" "$mode" "$root" "$entry" >"$stage/program.vel"
+# Only bundling shares extern qualification with the Linux adapter.
+# The Darwin compiler itself never enters general --native mode.
+if [ "$foreign" = --package-ui ]; then mode=--package-ui; fi
 if [ "$mode" = --sqlite ] && [ "$target" = x86_64-linux-gnu ]; then mode=--native; fi
 if [ "$cmd" = test-source ] && [ "$target" != arm64-apple-darwin ]; then
     sh "$here/runtime.sh" >"$stage/kernel.s"
