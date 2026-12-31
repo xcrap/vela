@@ -13,6 +13,11 @@ from toolchain import EMULATE, ROOT, X86
 PROGRAM = """
 import scan
 
+fn parseNumber(data: u8[]) -> u64 {
+    answer = scan.unsigned(data, 0, data.len)
+    if !answer.ok { return ~0 }
+    return answer.value
+}
 fn bytesEqual(a: u8[], b: u8[]) -> bool { return scan.equal(a, b) }
 fn stringsEqual(a: string, b: string) -> bool { return a == b }
 fn smaller(a: string, b: string) -> bool { return a < b }
@@ -54,6 +59,7 @@ GUARD = r"""
 #include <sys/mman.h>
 #include <unistd.h>
 extern uint64_t validate(uint64_t, uint64_t, uint64_t) __asm__("vx_user.scan_utf8");
+extern uint64_t parse_number(uint8_t *) __asm__("vx_user.parseNumber");
 extern uint64_t bytes_equal(uint8_t *, uint8_t *) __asm__("vx_user.bytesEqual");
 extern uint64_t strings_equal(uint8_t *, uint8_t *) __asm__("vx_user.stringsEqual");
 extern uint64_t smaller(uint8_t *, uint8_t *) __asm__("vx_user.smaller");
@@ -83,7 +89,17 @@ int main(void) {
         uint8_t *a = start + page - n;
         memcpy(a - 8, &n, 8);
         memcpy(b - 8, &n, 8);
-        if (n) memset(a, 'A', n);
+        // The last digit borders an unreadable page for every length.
+        if (n) {
+            memset(a, '0', n);
+            a[n - 1] = '7';
+            assert(parse_number(a) == 7);
+            a[n - 1] = ':';
+            assert(parse_number(a) == UINT64_MAX);
+            memset(a, 'A', n);
+        } else {
+            assert(parse_number(a) == UINT64_MAX);
+        }
         memset(b, 'A', n+1);
         assert(bytes_equal(a, b) && bytes_equal(b, a));
         assert(strings_equal(a, b) && strings_equal(b, a));
@@ -359,7 +375,11 @@ fn main() {
     }
     print(i)
 }
-""", data, ("66 0f f3 c1 66 0f 6c c2", "66 0f f5 c1 66 0f 6b c0"), ())
+""", data, (
+            "66 0f f2 c1 66 0f 62 c2",  # 4..7 digits, shift then combine dwords
+            "66 0f f3 c1 66 0f 6c c2",  # 8..16 digits, shift then combine qwords
+            "66 0f 6b c0 66 0f f5 05",  # packssdw / pmaddwd [rip+weights]
+        ), ())
 
     def test_varint_boundaries_and_partial_writes(self):
         data = bytearray()
@@ -456,7 +476,8 @@ fn main() {
             subprocess.run([ROOT / "vela", "build", source, "--self-hosted", "-o", app],
                            cwd=ROOT, timeout=90, check=True)
             subprocess.run([sys.executable, "-B", ROOT / "tools/linux/bridge.py",
-                            app, obj, "--export", "scan_utf8:uuu", "--export", "bytesEqual:uu",
+                            app, obj, "--export", "scan_utf8:uuu", "--export", "parseNumber:u",
+                            "--export", "bytesEqual:uu",
                             "--export", "stringsEqual:uu", "--export", "smaller:uu"], check=True, timeout=30)
             subprocess.run(["cc", "-O2", obj, "-Xlinker", "-T", "-Xlinker", str(obj) + ".ld",
                             "-x", "c", "-", "-o", host], input=GUARD, text=True, timeout=30, check=True)

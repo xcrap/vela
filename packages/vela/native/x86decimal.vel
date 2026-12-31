@@ -68,56 +68,72 @@ fn prefix(mut out: u8[], at: u64, mut bail: vector, mut ends: vector) -> u64 {
     return jump
 }
 
-// Broadcast one dword into XMM1.
-fn broadcast(mut out: u8[], at: u64, value: u64) -> u64 {
-    p = x86.op(mut out, at, 0xb8)
-    p = x86.put(mut out, p, 4, value)
-    p = x86.op(mut out, p, 0x660f6ec8)       // movd xmm1,eax
-    return x86.op(mut out, p, 0x660f70c900)  // pshufd xmm1,xmm1,0
+// The SSE2 memory operands need 16-byte alignment. As in packedTable,
+// reserve all 15 possible padding bytes in both linker passes.
+fn scanTable(mut out: u8[], at: u64, refs: vector) -> u64 {
+    p = (at + 15) & ~15
+    for i in 0..5 {
+        x86control.rel(mut out, refs[i], p)
+        value = 0x30303030
+        if i == 1 { value = 0x09090909 }
+        if i == 2 { value = 0x0a010a01 }
+        if i == 3 { value = 0x00010064 }
+        if i == 4 { value = 0x00012710 }
+        for j in 0..4 { p = x86.put(mut out, p, 4, value) }
+    }
+    return at + 15 + 5*16
 }
 
-// Scan a complete unsigned prefix with baseline SSE2. For 8..15 bytes
-// load the first and last eight bytes, then shift the first lane to
-// discard the overlap and insert leading zero digits. No load crosses
-// the checked extent. For longer inputs the scalar loop resumes after
-// 16 digits, which always fit even in a signed word.
-fn unsignedPrefix(mut out: u8[], at: u64, mut bail: vector) -> u64 {
+// Scan a complete unsigned prefix with baseline SSE2. Read the first
+// and last four or eight bytes of the prefix. Shifting the first lane
+// discards the overlap and inserts zero digits. No load crosses the
+// checked extent. The scalar loop handles the tail beyond 16 digits.
+fn unsignedPrefix(mut out: u8[], at: u64, mut bail: vector, mut refs: vector) -> u64 {
     p = x86.op(mut out, at, 0x4c89da4c29d2)     // rdx = limit - start
-    short = x86.op(mut out, p, 0x4883fa080f82) // fewer than eight
-    p = broadcast(mut out, short + 4, 0x30303030)
-    full = x86.op(mut out, p, 0x4883fa1073)
-    p = x86.op(mut out, full+1, 0xf3420f7e0413)  // movq xmm0,[rbx+r10]
-    p = x86.op(mut out, p, 0xf3420f7e541bf8)     // movq xmm2,[rbx+r11-8]
-    p = x86.op(mut out, p, 0x660ff8c1660ff8d1)   // subtract ASCII zero
-    p = x86.op(mut out, p, 0xb81000000029d0)     // eax = 16 - width
-    p = x86.op(mut out, p, 0xc1e003660f6ec8)     // xmm1 = shift in bits
-    p = x86.op(mut out, p, 0x660ff3c1660f6cc2)   // psllq / punpcklqdq
-    padded = x86.op(mut out, p, 0x4d89daeb)      // r10 = limit
-    out[full] = padded - full
-    p = x86.op(mut out, padded+1, 0xf3420f6f0413) // movdqu xmm0,[rbx+r10]
-    p = x86.op(mut out, p, 0x660ff8c14983c210)    // subtract '0', r10 += 16
+    short = x86.op(mut out, p, 0x4883fa040f82) // fewer than four
+    zero = x86.op(mut out, short+4, 0x660f6f0d) // movdqa xmm1,[rip+zero]
+    push(mut refs, zero)
+    small = x86.op(mut out, zero+4, 0x4883fa0872)
+    p = x86.op(mut out, small+1, 0x498d4210)     // rax = start + 16
+    p = x86.op(mut out, p, 0x4c39d8490f47c3)    // clamp to limit
+    p = x86.op(mut out, p, 0xf3420f7e0413)      // movq xmm0,[rbx+r10]
+    p = x86.op(mut out, p, 0xf30f7e5403f8)      // movq xmm2,[rbx+rax-8]
+    p = x86.op(mut out, p, 0x660ff8c1660ff8d1)  // subtract ASCII zero
+    p = x86.op(mut out, p, 0x418d4a1029c1)      // ecx = start + 16 - rax
+    p = x86.op(mut out, p, 0xc1e103660f6ec9)    // xmm1 = shift in bits
+    p = x86.op(mut out, p, 0x660ff3c1660f6cc2)  // psllq / punpcklqdq
+    padded = x86.op(mut out, p, 0x4989c2eb)     // advance to end of prefix
+    out[small] = padded - small
+    p = x86.op(mut out, padded+1, 0x66420f6e0413) // movd xmm0,[rbx+r10]
+    p = x86.op(mut out, p, 0x66420f6e541bfc)    // movd xmm2,[rbx+r11-4]
+    p = x86.op(mut out, p, 0x660ff8c1660ff8d1)
+    p = x86.op(mut out, p, 0xb80800000029d0)    // eax = 8 - width
+    p = x86.op(mut out, p, 0xc1e003660f6ec8)
+    p = x86.op(mut out, p, 0x660ff2c1660f62c2)  // pslld / punpckldq
+    p = x86.op(mut out, p, 0x660f73f8084d89da)  // high 8 bytes / r10 = limit
     out[padded] = p - padded - 1
 
-    p = broadcast(mut out, p, 0x09090909)
-    p = x86.op(mut out, p, 0x660fdac8660f74c8)   // min(d,9) == d
-    p = x86.op(mut out, p, 0x660fd7c1)           // pmovmskb eax,xmm1
+    limit = x86.op(mut out, p, 0x660f6f0d)     // movdqa xmm1,[rip+9s]
+    push(mut refs, limit)
+    p = x86.op(mut out, limit+4, 0x660fdac8660f74c8) // min(d,9) == d
+    p = x86.op(mut out, p, 0x660fd7c1)          // pmovmskb eax,xmm1
     invalid = x86.op(mut out, p, 0x3dffff00000f85)
     push(mut bail, invalid)
 
     // Multiplication by (10 << 8) + 1 gives 10*a+b in the high byte.
     // The pair sums are <=99, so two PMADDWDs with an intervening
     // lossless signed pack give two groups of eight digits.
-    p = broadcast(mut out, invalid+4, 0x0a010a01)
-    p = x86.op(mut out, p, 0x660fd5c1)           // pmullw xmm0,xmm1
-    p = x86.op(mut out, p, 0x660f71d008)         // psrlw xmm0,8
-    p = broadcast(mut out, p, 0x00010064)
-    p = x86.op(mut out, p, 0x660ff5c1660f6bc0)   // pmaddwd / packssdw
-    p = broadcast(mut out, p, 0x00012710)
-    p = x86.op(mut out, p, 0x660ff5c1)
-    p = x86.op(mut out, p, 0x66480f7ec189c8)     // movq rcx,xmm0 / mov eax,ecx
-    p = x86.op(mut out, p, 0x48c1e920)           // shr rcx,32
-    p = x86.op(mut out, p, 0x4869c000e1f505)     // imul rax,rax,100000000
-    jump = x86.op(mut out, p, 0x4801c8eb)        // add rax,rcx
+    pairs = x86.op(mut out, invalid+4, 0x660fd505)
+    push(mut refs, pairs)
+    p = x86.op(mut out, pairs+4, 0x660f71d008) // psrlw xmm0,8
+    groups = x86.op(mut out, p, 0x660ff505)
+    push(mut refs, groups)
+    halves = x86.op(mut out, groups+4, 0x660f6bc0660ff505)
+    push(mut refs, halves)
+    p = x86.op(mut out, halves+4, 0x66480f7ec189c8) // movq rcx,xmm0 / mov eax,ecx
+    p = x86.op(mut out, p, 0x48c1e920)          // shr rcx,32
+    p = x86.op(mut out, p, 0x4869c000e1f505)    // imul rax,rax,100000000
+    jump = x86.op(mut out, p, 0x4801c8eb)       // add rax,rcx
     x86control.rel(mut out, short, jump+1)
     return jump
 }
@@ -145,9 +161,10 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     push(mut bail, pos)
     pos = pos + 4
     ends = vector()
+    refs = vector()
     group = 0
     if unsigned {
-        group = unsignedPrefix(mut out, pos, mut bail)
+        group = unsignedPrefix(mut out, pos, mut bail, mut refs)
         pos = group + 1
     } else {
         pos = x86.op(mut out, pos, 0x0fb60c33) // movzx ecx,[rbx+rsi]
@@ -196,8 +213,88 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     pos = x86.store(mut out, pos, 0, 0)
     pos = x86.store(mut out, pos, 10, 1)
     pos = x86.op(mut out, pos, 0x41ffa7f0000000) // jmp [r15+240] via x30
+    if unsigned { pos = scanTable(mut out, pos, refs) }
     for i in 0..bail.len { x86control.rel(mut out, bail[i], pos) }
     return pos
+}
+
+// Q[i] = floor(n / 10000^i). These four divisions can issue independently.
+// For d = 10000^i each multiplier m is ceil(2^(64+s)/d) and
+// m*d - 2^(64+s) < 2^s. Thus the rounding error for any u64 is
+// less than 1/d, too small to carry a quotient over the next integer.
+fn quotient(mut out: u8[], at: u64, multiplier: u64, shift: u64) -> u64 {
+    p = x86.op(mut out, at, 0x4889d849ba)     // mov rax,rbx / movabs r10,m
+    p = x86.put(mut out, p, 8, multiplier)
+    p = x86.op(mut out, p, 0x49f7e248c1ea)    // mul r10 / shr rdx,s
+    return x86.put(mut out, p, 1, shift)
+}
+
+// For 13..20 digits, write the low 16 digits in one SSE2 store. Up
+// to seven leading zeroes can land in the slot's eight-byte length
+// word, which we restore last. The exact length and NUL are known.
+fn packedNumber(mut out: u8[], at: u64) -> u64 {
+    // Keep only the low 16 bits of each quotient. Q[i] - 10000*Q[i+1]
+    // modulo 65536 is exact because each remainder is in 0..9999.
+    p = x86.op(mut out, at, 0x660f6ec3)       // movd xmm0,ebx
+    p = x86.op(mut out, p, 0x660f73f806)      // pslldq xmm0,6
+    p = quotient(mut out, p, 0x346dc5d63886594b, 11)
+    p = x86.op(mut out, p, 0x660fc4c202)      // pinsrw xmm0,edx,2
+    p = quotient(mut out, p, 0xabcc77118461cefd, 26)
+    p = x86.op(mut out, p, 0x660fc4c201)
+    p = quotient(mut out, p, 0x232f33025bd42233, 37)
+    p = x86.op(mut out, p, 0x660fc4c200)      // xmm0 = Q[3], Q[2], Q[1], n
+    p = quotient(mut out, p, 0x39a5652fb1137857, 51)
+    p = x86.op(mut out, p, 0x660f6fc8)        // movdqa xmm1,xmm0
+    p = x86.op(mut out, p, 0x660f73f902)
+    p = x86.op(mut out, p, 0x660fc4ca00)      // xmm1 = Q[4], Q[3], Q[2], Q[1]
+    p = x86.op(mut out, p, 0x660fd589d0000000) // pmullw 10000
+    p = x86.op(mut out, p, 0x660ff9c1660f6fc8) // psubw / copy
+
+    // Form eight pairs. For a four-digit group g, its high pair
+    // h = (g*5243) >> 19. Interleave h,g then subtract 0,100*h.
+    p = x86.op(mut out, p, 0x660fe489e0000000) // pmulhuw 5243
+    p = x86.op(mut out, p, 0x660f71d103)       // psrlw 3
+    p = x86.op(mut out, p, 0x660f61c8660f6fc1) // punpcklwd / copy
+    p = x86.op(mut out, p, 0x660f72f010)       // pslld 16
+    p = x86.op(mut out, p, 0x660fd581f0000000) // pmullw 100
+    p = x86.op(mut out, p, 0x660ff9c8660f6fc1) // psubw / copy
+
+    // For pair x, tens t = (x*6554) >> 16. The little-endian word
+    // t + 256*(x - 10*t) equals 256*x - 2559*t modulo 65536.
+    p = x86.op(mut out, p, 0x660fe48100010000) // pmulhuw 6554
+    p = x86.op(mut out, p, 0x660fd58110010000) // pmullw -2559
+    p = x86.op(mut out, p, 0x660f71f108)       // psllw 8
+    p = x86.op(mut out, p, 0x660ffdc1)         // paddw
+    p = x86.op(mut out, p, 0x660ffd8120010000) // paddw 0x3030
+    p = x86.op(mut out, p, 0xf30f7f47f0)       // movdqu [rdi-16],xmm0
+
+    // Q[4] is at most 1844. The two pair reads are independent of
+    // the packed suffix calculation.
+    p = x86.op(mut out, p, 0x4469da7b140000)   // imul r11d,edx,5243
+    p = x86.op(mut out, p, 0x41c1eb13)         // shr r11d,19
+    p = x86.op(mut out, p, 0x416bc36429c2)     // edx -= r11d*100
+    p = x86.op(mut out, p, 0x420fb70459)       // ax = pairs[r11]
+    p = x86.op(mut out, p, 0x668947ec)         // [rdi-20] = ax
+    p = x86.op(mut out, p, 0x0fb70451668947ee) // [rdi-18] = pairs[rdx]
+    p = x86.op(mut out, p, 0x4829f748897ef8)   // [rsi-8] = end - start
+    p = x86.op(mut out, p, 0x4889f3)           // rbx = rsi
+    return x86.op(mut out, p, 0x41ffa7f0000000)
+}
+
+// Place SSE2 memory operands on 16-byte boundaries. Keep the total
+// byte count independent of alignment for the linker's sizing pass.
+fn packedTable(mut out: u8[], at: u64) -> u64 {
+    p = at
+    for i in 0..6 {
+        value = 10000
+        if i == 1 { value = 5243 }
+        if i == 2 { value = 100 }
+        if i == 3 { value = 6554 }
+        if i == 4 { value = 65536 - 2559 }
+        if i == 5 { value = 0x3030 }
+        for j in 0..8 { p = x86.put(mut out, p, 2, value) }
+    }
+    return p
 }
 
 // RBX = magnitude, RSI = payload of a caller-owned 32-byte slot.
@@ -210,9 +307,12 @@ fn localNumber(mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0x69c0d1040000)       // imul eax,1233
     p = x86.op(mut out, p, 0xc1e80c)             // shr eax,12
     p = x86.op(mut out, p, 0x483b1cc183d8ff)     // cmp rbx,[rcx+rax*8] / sbb eax,-1
-    p = x86.op(mut out, p, 0x660f6ec0)           // movd xmm0,eax
     p = x86.op(mut out, p, 0x488d3c06c60700)     // rdi = end / trailing NUL
     p = x86.op(mut out, p, 0x4881c1a0000000)     // rcx = pairs
+    short = x86.op(mut out, p, 0x83f80d0f82)    // cmp eax,13 / jb scalar
+    p = packedNumber(mut out, short + 4)
+    x86control.rel(mut out, short, p)
+    p = x86.op(mut out, p, 0x660f6ec0)           // movd xmm0,eax
     p = x86.op(mut out, p, 0x49ba)
     // Divide by 10000 via (n >> 4) / 625. Rounding the reciprocal
     // up adds less than 2^60 / 2^72, below the 1/625 quotient step.
@@ -233,6 +333,9 @@ fn localNumber(mut out: u8[], at: u64) -> u64 {
     // the length word. Install the entire length after the last group.
     p = x86.op(mut out, p + 1, 0x660fd646f84889f3) // [rsi-8] = xmm0 / rbx = rsi
     p = x86.op(mut out, p, 0x41ffa7f0000000)     // jmp [r15+240]
+    start = p
+    p = (p + 15) & ~15
+    padding = 15 - (p - start)
     x86control.rel(mut out, table, p)
     p = x86.put(mut out, p, 8, 0)
     power = 10
@@ -243,5 +346,5 @@ fn localNumber(mut out: u8[], at: u64) -> u64 {
     for i in 0..100 {
         p = x86.put(mut out, p, 2, 0x3030 + i / 10 + ((i % 10) << 8))
     }
-    return p
+    return packedTable(mut out, p + 8) + padding
 }

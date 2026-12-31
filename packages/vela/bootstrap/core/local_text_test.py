@@ -2,6 +2,7 @@
 import unittest
 
 import optimize_test
+from toolchain import X86
 
 
 class LocalText(optimize_test.Optimizer):
@@ -54,6 +55,37 @@ fn main() {
 """)
         self.assertNotIn("bl vc_local_number\n", asm)
         self.assertEqual(output, "1\n2\n33\n")
+
+    def test_packed_decimal_suffixes(self):
+        # Exercise 0000 through 9999 in each of the four packed groups.
+        # The 13-digit boundary leaves seven leading bytes in the header.
+        _, asm, output = self.verify("""
+fn main() {
+    acc = 0
+    for i in 0..10000 {
+        suffix = i * 1000000000000 + ((i + 2) % 10000) * 100000000
+        suffix = suffix + ((i + 3) % 10000) * 10000 + ((i + 4) % 10000)
+        n = (i / 2 % 1844) * 10000000000000000 + suffix
+        s = text(n)
+        acc = acc * 257 + s.len
+        for j in 0..s.len { acc = acc * 257 + s[j] }
+    }
+    print(acc)
+}
+""")
+        self.assertIn("bl vc_local_number", asm)
+        acc = 0
+        for i in range(10000):
+            suffix = "".join(f"{(i + d) % 10000:04d}" for d in (0, 2, 3, 4))
+            digits = (str(i // 2 % 1844) + suffix).lstrip("0")
+            for value in (len(digits), *digits.encode()):
+                acc = (acc * 257 + value) % (1 << 64)
+        self.assertEqual(output, f"{acc}\n")
+        if X86:
+            code = next(self.work.glob("*/final")).read_bytes()
+            # Packed divide by 100 and unpack, then write the 16-digit suffix.
+            self.assertTrue(bytes.fromhex("66 0f 71 d1 03 66 0f 61 c8") in code)
+            self.assertTrue(bytes.fromhex("f3 0f 7f 47 f0") in code)
 
     def test_bounds(self):
         for index in ("s.len", "~0"):
