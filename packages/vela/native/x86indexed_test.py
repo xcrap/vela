@@ -108,6 +108,113 @@ def probe(length, iterations, mask, addend, subtract=True, destination=21, entry
 class IndexedLoops(unittest.TestCase):
     execute = x86comparison_test.Comparisons.execute
 
+    def descent(self, words, index, limit, value, *, shift=1, signed=True, reverse=False,
+                invert=False, length=None, entry=False, changed=False):
+        """Check both exits, the captured index and word, and every store."""
+        def key(n):
+            return n - (1 << 64) if signed and n >> 63 else n
+
+        def keep(a, b):
+            return key(a) <= key(b) if reverse else key(a) >= key(b)
+
+        if signed:
+            condition, opposite = ("le", "gt") if reverse else ("ge", "lt")
+        else:
+            condition, opposite = ("ls", "hi") if reverse else ("hs", "lo")
+        length = len(words) if length is None else length
+        data = words.copy()
+        code = ["sub sp, sp, #256", "mov x19, sp", "add x19, x19, #8"]
+        code += load(0, length) + ["stur x0, [x19, #-8]"]
+        for k, word in enumerate(data):
+            code += load(0, word) + [f"str x0, [x19, #{8*k}]"]
+        code += load(26, index) + load(20, limit) + load(23, value)
+        code += ["mov x2, #77", "mov x12, #18", "mov x21, #91", "mov x13, #92", "mov x24, #93"]
+        if entry:
+            code += ["b .inside"]
+        code += [".walk:", "mov x0, x26", "mov x1, x20", "cmp x0, x1", "cset x0, ls",
+                 "cbz x0, .end", ".inside:", "mov x0, x26", f"lsl x0, x0, #{shift}", "mov x21, x0"]
+        check = ["mov x0, x19", "ldur x2, [x0, #-8]", "cmp x1, x2", "b.hs .bad",
+                 "add x0, x0, x1, lsl #3"]
+        code += ["mov x1, x21", *check, "ldr x0, [x0]", "mov x13, x0", "mov x0, x21",
+                 "add x0, x0, #1", "mov x1, x0", *check, "ldr x0, [x0]", "mov x24, x0"]
+        for a, b in ((13, 24), (23, 13)):
+            code += [f"mov x0, x{a}", "mov x12, x0", f"mov x0, x{b}", "mov x1, x0",
+                     "mov x0, x12", "cmp x0, x1"]
+            if a == 13:
+                code += [f"b.{condition} .select", "mov x0, x24", "mov x13, x0", "mov x0, x21",
+                         "add x0, x0, #1", "mov x21, x0", ".select:"]
+        code += [f"cset x0, {opposite if invert else condition}",
+                 "cbnz x0, .copy" if invert else "cbz x0, .copy", f"b.{opposite} vc_trap",
+                 "mov x17, #2", "b .check", ".copy:", "mov x1, x26", *check, "mov x12, x0",
+                 "mov x0, x13", "mov x1, x12", "str x0, [x1]", "mov x0, x21", "mov x26, x0",
+                 "b .walk", ".end:", "b.ls vc_trap", "mov x17, #1", "b .check", ".bad:",
+                 "b.lo vc_trap", "cmp x0, x19", "b.ne vc_trap", "mov x17, #3", ".check:"]
+        if changed == "alias":
+            code[code.index("mov x0, x23")] = "mov x0, x13"
+        elif changed:
+            code.insert(code.index(".select:"), "mov x13, x13")
+        child, best, other, size = 91, 92, 93, 77
+        address = None
+        status = 1
+        while entry or index <= limit:
+            entry = False
+            child = (index << shift) & MASK
+            size = length
+            if child >= length:
+                status, operand = 3, child
+                break
+            best = data[child]
+            if child + 1 >= length:
+                status, operand = 3, child + 1
+                break
+            other = data[child+1]
+            if not keep(best, other):
+                best, child = other, child + 1
+            if keep(value, best):
+                status = 2
+                break
+            data[index] = best
+            address = index
+            index = child
+        expected = [(2, size), (13, best), (17, status), (20, limit), (21, child), (23, value),
+                    (24, other), (26, index)]
+        if status == 1:
+            expected += [(0, 0), (1, limit)]
+        elif status == 2:
+            expected += [(0, int(not invert)), (1, best), (12, value)]
+        else:
+            expected += [(1, operand)]
+        if status != 2:
+            if address is None:
+                expected += [(12, 18)]
+            else:
+                code += [f"add x4, x19, #{8*address}", "cmp x12, x4", "b.ne vc_trap"]
+        for reg, word in expected:
+            code += load(4, word) + [f"cmp x{reg}, x4", "b.ne vc_trap"]
+        for i, word in enumerate(data):
+            code += load(4, word) + [f"ldr x0, [x19, #{8*i}]", "cmp x0, x4", "b.ne vc_trap"]
+        return self.execute("\n".join(code + ["add sp, sp, #256"]))
+
+    def test_checked_descent_signed_unsigned_and_bounds(self):
+        pair = bytes.fromhex("49 8b 1c cb 49 8b 74 cb 08")
+        data = [1, 3, MASK, 9, 4, 5, 6, 8, 11, 12, 13, 14, 15, 16, 17, 18]
+        for index, limit, value, kwargs in (
+            (1, 7, 0, {}), (1, 7, 0, {"signed": False}), (1, 7, MASK, {"signed": False}),
+            (1, 7, 8, {"invert": True}), (1, 7, 10, {"reverse": True}), (1, 7, 1, {"entry": True}),
+            (2, 1, 0, {"entry": True}), (1, 3, 0, {"shift": 2}), (1, 1, 0, {"shift": 3}),
+            (2, 1, 0, {"length": 0}), (1 << 63, 1 << 63, 10, {}),
+            (1 << 62, 1 << 62, 10, {"shift": 2}), (MASK-1, MASK, 10, {}),
+            (1, 7, 0, {"length": 7}), (1, 7, 0, {"length": 2}), (1, MASK, 10, {}),
+        ):
+            with self.subTest(index=index, limit=limit, value=value, options=kwargs):
+                image = self.descent(data, index, limit, value, **kwargs)
+                self.assertIn(pair, image)
+                self.assertEqual(bytes.fromhex("43 0f 18 0c c3") in image, kwargs.get("shift", 1) == 1)
+        self.assertNotIn(pair, self.descent(data, 2, 1, 0, changed="alias"))
+        equal = [0, 0, 7, 7, 9, 8, 21, 22]
+        self.assertIn(pair, self.descent(equal, 1, 3, 0))
+        self.assertNotIn(pair, self.descent(data, 1, 7, 0, changed=True))
+
     def histogram(self, count, factor, bias, shift, amount, *, size=8, length=8, start=3,
                   entry=False, byte_mask=255, shared=False, copied=False, compare_local=False):
         seed = MASK - 17

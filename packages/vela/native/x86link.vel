@@ -940,6 +940,7 @@ fn fixedRows(src: u8[], symbols: dict, offsets: u64[], mut scans: u64[], mut scr
 }
 
 fn specialize(src: u8[], i: u64, tag: u64, offsets: u64[], symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
+    if tag >> 32 == 47 { return x86indexed.descend(src, i, offsets, mut out, at) }
     if tag >> 32 == 46 { return x86fixed.emit(src, i, i+(tag & 0xffffffff), offsets, mut out, at) }
     if tag >> 32 == 36 { return x86reuse.emit(src, i, offsets, symbols, bss, mut out, at) }
     if tag >> 32 == 38 { return x86indexed.forwardPair(src, i, offsets, mut out, at) }
@@ -1090,6 +1091,7 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
             span = span+1
             scans[i] = (kind << 32) | span
         }
+        if scans[i] == 0 && x86indexed.descent(src, i, scans) { scans[i] = 47 << 32 }
         if scans[i] == 0 && x86indexed.resultPair(src, i, scans) { scans[i] = 38 << 32 }
         if scans[i] == 0 {
             single = x86float.rowTransfer(src, i, scans)

@@ -1,4 +1,4 @@
-// Public: operands memory fold histogram resultPair forwardPair
+// Public: operands memory fold histogram resultPair forwardPair descent descend
 // The checked index sequences emitted for byte and word arrays use x0,
 // x1 and x2 (RBX, RSI and RDI). The guest stack pointer stays in R14.
 import x86
@@ -312,5 +312,143 @@ fn forwardPair(src: u8[], i: u64, offsets: u64[], mut out: u8[], at: u64) -> u64
     p = x86.op(mut out, p, 0xe9)
     p = x86control.rel(mut out, p, offsets[i+14])
     x86control.rel(mut out, ordinary, p)
+    return p
+}
+
+// Two consecutive checked loads feed a comparison. The conditional
+// update must select both the value and the corresponding index.
+fn staging(src: u8[], i: u64, a: u64, b: u64) -> bool {
+    return source(x86row.word(src, i), 0) == a && x86row.word(src, i+1) == 0xaa0003ec &&
+           source(x86row.word(src, i+2), 0) == b && x86row.word(src, i+3) == 0xaa0003e1 &&
+           x86row.word(src, i+4) == 0xaa0c03e0 && x86row.word(src, i+5) == 0xeb01001f
+}
+
+fn address(src: u8[], i: u64, base: u64) -> bool {
+    return source(x86row.word(src, i), 0) == base && x86row.word(src, i+1) == 0xf85f8002 &&
+           x86row.word(src, i+2) == 0xeb02003f && (x86row.word(src, i+3) & 0xff00001f) == 0x54000002 &&
+           x86row.word(src, i+4) == 0x8b010c00
+}
+
+// Match a checked tree walk. While index <= limit, compare two
+// adjacent words starting at index << shift, optionally stop, or
+// copy the selected word to the parent and follow its index. The
+// stop path can contain arbitrary code and remains untouched.
+fn descent(src: u8[], i: u64, scans: u64[]) -> bool {
+    if i+46 >= scans.len || x86row.word(src, i+3) != 0x9a9f87e0 ||
+       x86row.word(src, i+2) != 0xeb01001f || (x86row.word(src, i+4) & 0xff00001f) != 0xb4000000 ||
+       x86row.word(src, i+5) != x86row.word(src, i) { return false }
+    index = source(x86row.word(src, i), 0)
+    limit = source(x86row.word(src, i+1), 1)
+    child = x86row.word(src, i+7) & 31
+    base = source(x86row.word(src, i+9), 0)
+    left = x86row.word(src, i+15) & 31
+    right = x86row.word(src, i+25) & 31
+    value = source(x86row.word(src, i+38), 0)
+    fields = index | (limit << 5) | (child << 10) | (base << 15) | (left << 20) | (right << 25) | (value << 30)
+    // Exclude the operand and address temporaries, frame, link and XZR.
+    used = 0xe0001007
+    for n in 0..7 {
+        bit = 1 << ((fields >> (n*5)) & 31)
+        if (used & bit) != 0 { return false }
+        used = used | bit
+    }
+    shift = x86row.word(src, i+6)
+    // LSL X0, X0, #1, #2 or #3.
+    if shift != 0xd37ff800 && shift != 0xd37ef400 && shift != 0xd37df000 { return false }
+    if x86row.word(src, i+7) != (0xaa0003e0 | child) || source(x86row.word(src, i+8), 1) != child ||
+       !address(src, i+9, base) || x86row.word(src, i+14) != 0xf9400000 ||
+       x86row.word(src, i+15) != (0xaa0003e0 | left) || source(x86row.word(src, i+16), 0) != child ||
+       x86row.word(src, i+17) != 0x91000400 || x86row.word(src, i+18) != 0xaa0003e1 ||
+       !address(src, i+19, base) || x86row.word(src, i+24) != 0xf9400000 ||
+       x86row.word(src, i+25) != (0xaa0003e0 | right) { return false }
+    pick = x86row.word(src, i+32)
+    stop = x86row.word(src, i+44)
+    branch = x86row.word(src, i+45)
+    if !staging(src, i+26, left, right) || (pick & 0xfffffff0) != 0x540000c0 || (pick & 15) >= 14 ||
+       source(x86row.word(src, i+33), 0) != right || x86row.word(src, i+34) != (0xaa0003e0 | left) ||
+       source(x86row.word(src, i+35), 0) != child || x86row.word(src, i+36) != 0x91000400 ||
+       x86row.word(src, i+37) != (0xaa0003e0 | child) || !staging(src, i+38, value, left) ||
+       (stop & 0xffff0fff) != 0x9a9f07e0 || ((stop >> 12) & 15) >= 14 ||
+       (branch & 0xfe00001f) != 0xb4000000 { return false }
+    tail = i+45+x86control.signedBits(branch >> 5, 19)
+    if tail < i+46 || tail >= scans.len-13 { return false }
+    for j in i..i+46 { if scans[j] != 0 { return false } }
+    for j in tail..tail+13 { if scans[j] != 0 { return false } }
+    return source(x86row.word(src, tail), 1) == index && address(src, tail+1, base) &&
+           x86row.word(src, tail+6) == 0xaa0003ec && source(x86row.word(src, tail+7), 0) == left &&
+           x86row.word(src, tail+8) == 0xaa0c03e1 && x86row.word(src, tail+9) == 0xf9000020 &&
+           source(x86row.word(src, tail+10), 0) == child && x86row.word(src, tail+11) == (0xaa0003e0 | index) &&
+           x86row.word(src, tail+12) == (0x14000000 | ((i-tail-12) & 0x3ffffff))
+}
+
+fn selected(src: u8[], i: u64, mut out: u8[], at: u64) -> u64 {
+    p = x86.store(mut out, at, 1, x86row.word(src, i+7) & 31)
+    p = x86.store(mut out, p, 3, x86row.word(src, i+15) & 31)
+    return x86.store(mut out, p, 6, x86row.word(src, i+25) & 31)
+}
+
+fn descend(src: u8[], i: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
+    index = source(x86row.word(src, i), 0)
+    shift = 64-((x86row.word(src, i+6) >> 16) & 63)
+    pick = (x86row.word(src, i+32) & 15) ^ 1
+    stop = ((x86row.word(src, i+44) >> 12) & 15) ^ 1 ^ ((x86row.word(src, i+45) >> 24) & 1)
+    choose = (0xefcd6710982354 >> (4*pick)) & 15
+    exit = (0xefcd6710982354 >> (4*stop)) & 15
+
+    // A skipped walk must not touch the array. Reject any shift that
+    // could wrap, or a store that could alias the length at base-8.
+    p = x86.load(mut out, at, 0, index)
+    p = x86.load(mut out, p, 10, source(x86row.word(src, i+1), 1))
+    skip = x86.op(mut out, p, 0x4c39d00f87) // cmp rax,r10 / ja
+    p = x86.load(mut out, skip+4, 11, source(x86row.word(src, i+9), 0))
+    p = x86.op(mut out, p, 0x498b7bf84889f9) // rdi = length, rcx = length
+    // Discard the top three bits before dividing the length by the
+    // fanout. This only tightens the bound and protects scaled offsets.
+    p = x86.op(mut out, p, 0x48c1e10348c1e900 | (3+shift))
+    outside = x86.op(mut out, p, 0x4939ca0f83) // limit >= usable length >> shift
+    p = x86.load(mut out, outside+4, 2, source(x86row.word(src, i+38), 0))
+    if shift == 1 { p = x86.op(mut out, p, 0x4c89d748c1ef02) } // rdi = last safe lookahead
+    p = x86.op(mut out, p, 0x4889c1) // rcx = index
+    begin = p
+    p = x86.op(mut out, p, 0x4889c8) // rax = previous index
+    if shift == 1 { p = x86.op(mut out, p, 0x488d0c00) }
+    else { p = x86.op(mut out, p, 0x4889c148c1e100 | shift) }
+    p = x86.op(mut out, p, 0x498b1ccb) // rbx = [r11+rcx*8]
+    p = x86.op(mut out, p, 0x498b74cb08) // rsi = [r11+rcx*8+8]
+    if shift == 1 {
+        // For a binary tree, eight possible descendants at 8*index
+        // fit one aligned cache line. Only request the first word when
+        // index <= limit/4, so 8*index <= 2*limit < length. Otherwise
+        // hint the current word, which also passed the entry guard.
+        p = x86.op(mut out, p, 0x4c8d048d00000000) // r8 = 4*rcx
+        p = x86.op(mut out, p, 0x4839f84c0f47c0) // cmp rax,rdi / cmova r8,rax
+        p = x86.op(mut out, p, 0x430f180cc3) // prefetcht0 [r11+8*r8]
+    }
+    p = x86.op(mut out, p, 0x4839f3) // cmp rbx,rsi
+    p = x86.op(mut out, p, 0x7006 | ((choose ^ 1) << 8)) // skip MOV and INC
+    p = x86.op(mut out, p, 0x4889f348ffc1) // rbx = rsi, rcx++
+    p = x86.op(mut out, p, 0x4839da) // cmp rdx,rbx
+    early = x86.op(mut out, p, 0x0f80 | exit)
+    p = x86.op(mut out, early+4, 0x49891cc3) // [r11+rax*8] = rbx
+    p = x86.op(mut out, p, 0x4c39d10f86) // next index <= limit
+    p = x86control.rel(mut out, p, begin)
+    // Set X12 to the address of the last store only on the final
+    // iteration. Rejoin the original comparison to publish exact NZCV.
+    if shift == 1 { p = x86.op(mut out, p, 0x498b7bf8) }
+    p = x86.op(mut out, p, 0x4d8d04c3)
+    p = x86.store(mut out, p, 1, index)
+    p = selected(src, i, mut out, p)
+    p = x86.op(mut out, p, 0x4889cb4c89d6e9)
+    p = x86control.rel(mut out, p, offsets[i+2])
+    // No store occurred at the stopping index. The original comparison
+    // setup replaces X0, X1, X12 and NZCV before any further use.
+    x86control.rel(mut out, early, p)
+    if shift == 1 { p = x86.op(mut out, p, 0x498b7bf8) }
+    p = x86.store(mut out, p, 0, index)
+    p = selected(src, i, mut out, p)
+    p = x86.op(mut out, p, 0xe9)
+    p = x86control.rel(mut out, p, offsets[i+38])
+    x86control.rel(mut out, skip, p)
+    x86control.rel(mut out, outside, p)
     return p
 }
