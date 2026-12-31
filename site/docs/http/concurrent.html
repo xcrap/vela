@@ -688,6 +688,11 @@ streaming trailers, blocked QPACK fields and paused readers.
 Run <code>python3 packages/vela-http/tests/early_interop.py</code> for
 ticket reuse, early packet loss and handshake fallback.
 Only the tests use these dependencies.</p>
+<p>The recovery tests use two loopback addresses to check whether the client
+changes paths only when authorized. If the system cannot bind <code>127.0.0.2</code>,
+the peer starts on <code>::1</code> and advertises <code>127.0.0.1</code>.
+This requires IPv6 loopback on a host with one IPv4 loopback address.
+You can run these tests without changing network settings.</p>
 <p>Run <code>python3 packages/vela-http/tests/hostile.py</code> to try silent, slow and
 malformed clients against a running server. It needs Python with TLS 1.3 and
 <code>aioquic</code>. The <code>security_*.py</code> files beside it cover the defects found in the
