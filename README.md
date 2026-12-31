@@ -135,11 +135,11 @@ packages/vela-ui/ui web packages/vela-ui/desktop/admin.vel
 The [Web CLI](https://xcrap.github.io/vela/docs/web/#install-and-run) uses Python 3.9 or later. On Apple Silicon, install the [native adapter toolchain](docs/bootstrap.md#legacy-compiler) to try a Web project with routes, templates, SQLite and a supervised native HTTP server.
 
 ```sh
-VELA_DRIVER=legacy ./vela web new .build/notes
-VELA_DRIVER=legacy ./vela web test .build/notes
+./vela web --framework new .build/notes
+./vela web test .build/notes
 ```
 
-For the smaller notebook on either platform, use `./vela web --portable new .build/notebook`. For the concurrent notebook, use `./vela web new .build/concurrent --concurrent` and `./vela web test .build/concurrent --workers 4`. The full Web starter runs on Apple Silicon and [Linux ARM64 with GNUstep](https://github.com/xcrap/vela-web/blob/main/LINUX.md). The [server benchmark](https://github.com/xcrap/vela-web/tree/main/bench) compares one and four workers using the same HTTP transport.
+Web selects the legacy compiler for its native adapters. An explicit `VELA_DRIVER` setting takes precedence. For the smaller notebook on either platform, use `./vela web --portable new .build/notebook`. For the concurrent notebook, use `./vela web new .build/concurrent --concurrent` and `./vela web test .build/concurrent --workers 4`. The full Web starter runs on Apple Silicon and [Linux ARM64 with GNUstep](https://github.com/xcrap/vela-web/blob/main/LINUX.md). The [server benchmark](https://github.com/xcrap/vela-web/tree/main/bench) compares one and four workers using the same HTTP transport.
 
 ## Language guide
 
