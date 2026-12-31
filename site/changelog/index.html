@@ -155,6 +155,31 @@
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
         <time datetime="2026-12-31" class="mono">31 Dec 2026</time>
        </div>
+    <article id="change-cddfc5b" data-area="language">
+     <div class="sub mono"><span>Runtime</span><a class="hash" href="https://github.com/xcrap/vela/commit/cddfc5b93ce9a04da04bb831ca624c41af1c3b89">cddfc5b ↗</a></div>
+     <h4><a href="#change-cddfc5b">Read ahead during collection</a></h4>
+     <p>Each allocation header tells the collector where the next one starts. On x86-64, Vela now asks for two later cache lines in advance when both addresses are inside the arena.</p><a href="../benchmarks/#memory" class="under">Compare mixed allocation <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-60304aa" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/60304aa4ce13ea8b49e78234149c9cb104e08524">60304aa ↗</a></div>
+     <h4><a href="#change-60304aa">Sum short byte ranges in registers</a></h4>
+     <p>The x86-64 backend checks the bounds of a fixed 16–64 byte range before adding the bytes in parallel. On AVX2 machines, affine fills can write 16 bytes at a time.</p><a href="../docs/measurements.html#packets" class="under">See packet measurements <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-a57771a" data-area="language">
+     <div class="sub mono"><span>Numbers</span><a class="hash" href="https://github.com/xcrap/vela/commit/a57771ab86d33447f65ba2aa9aa504e1223827ed">a57771a ↗</a></div>
+     <h4><a href="#change-a57771a">Convert integers in groups</a></h4>
+     <p>The x86-64 formatter computes four quotients independently and writes the last 16 digits together. The unsigned reader groups digits within the supplied byte range.</p><a href="../benchmarks/#memory" class="under">Compare integer conversion <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-e652757" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/e65275779e713d78675718509f66df3b02812471">e652757 ↗</a></div>
+     <h4><a href="#change-e652757">Keep bitwise loops in registers</a></h4>
+     <p>The x86-64 backend handles OR and XOR inside register loops. It can borrow a fifth register when no other instruction or optimization needs it.</p><a href="../benchmarks/#memory" class="under">Compare loop workloads <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-7766bf9" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/7766bf9ebbd8be6f605c021bfc787bab59f83118">7766bf9 ↗</a></div>
+     <h4><a href="#change-7766bf9">Inline small arithmetic functions</a></h4>
+     <p>Vela can move a helper’s arithmetic into its caller while preserving argument order. Calls with side effects and checked division keep their original evaluation path.</p><a href="../benchmarks/#memory" class="under">Compare service dispatch <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
     <article id="change-f77b4de" data-area="language">
      <div class="sub mono"><span>Strings</span><a class="hash" href="https://github.com/xcrap/vela/commit/f77b4de54eace6578871fc3ae66c4b794c2b3d54">f77b4de ↗</a></div>
      <h4><a href="#change-f77b4de">Speed up short string copies</a></h4>

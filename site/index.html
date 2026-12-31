@@ -266,6 +266,31 @@
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
         <time datetime="2026-12-31" class="mono">31 Dec 2026</time>
        </div>
+    <article id="change-cddfc5b" data-area="language">
+     <div class="sub mono"><span>Runtime</span><a class="hash" href="https://github.com/xcrap/vela/commit/cddfc5b93ce9a04da04bb831ca624c41af1c3b89">cddfc5b ↗</a></div>
+     <h4><a href="#change-cddfc5b">Read ahead during collection</a></h4>
+     <p>Each allocation header tells the collector where the next one starts. On x86-64, Vela now asks for two later cache lines in advance when both addresses are inside the arena.</p><a href="benchmarks/#memory" class="under">Compare mixed allocation <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-60304aa" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/60304aa4ce13ea8b49e78234149c9cb104e08524">60304aa ↗</a></div>
+     <h4><a href="#change-60304aa">Sum short byte ranges in registers</a></h4>
+     <p>The x86-64 backend checks the bounds of a fixed 16–64 byte range before adding the bytes in parallel. On AVX2 machines, affine fills can write 16 bytes at a time.</p><a href="docs/measurements.html#packets" class="under">See packet measurements <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-a57771a" data-area="language">
+     <div class="sub mono"><span>Numbers</span><a class="hash" href="https://github.com/xcrap/vela/commit/a57771ab86d33447f65ba2aa9aa504e1223827ed">a57771a ↗</a></div>
+     <h4><a href="#change-a57771a">Convert integers in groups</a></h4>
+     <p>The x86-64 formatter computes four quotients independently and writes the last 16 digits together. The unsigned reader groups digits within the supplied byte range.</p><a href="benchmarks/#memory" class="under">Compare integer conversion <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-e652757" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/e65275779e713d78675718509f66df3b02812471">e652757 ↗</a></div>
+     <h4><a href="#change-e652757">Keep bitwise loops in registers</a></h4>
+     <p>The x86-64 backend handles OR and XOR inside register loops. It can borrow a fifth register when no other instruction or optimization needs it.</p><a href="benchmarks/#memory" class="under">Compare loop workloads <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-7766bf9" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/7766bf9ebbd8be6f605c021bfc787bab59f83118">7766bf9 ↗</a></div>
+     <h4><a href="#change-7766bf9">Inline small arithmetic functions</a></h4>
+     <p>Vela can move a helper’s arithmetic into its caller while preserving argument order. Calls with side effects and checked division keep their original evaluation path.</p><a href="benchmarks/#memory" class="under">Compare service dispatch <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
     <article id="change-f77b4de" data-area="language">
      <div class="sub mono"><span>Strings</span><a class="hash" href="https://github.com/xcrap/vela/commit/f77b4de54eace6578871fc3ae66c4b794c2b3d54">f77b4de ↗</a></div>
      <h4><a href="#change-f77b4de">Speed up short string copies</a></h4>
@@ -782,11 +807,11 @@
 </svg></a><a href="web/">Web</a><a href="http/">HTTP</a><a href="docs/">Docs</a><a href="https://github.com/xcrap/vela">GitHub</a><a href="#top" class="textlink">Back to top ↑</a></footer>
 <dialog id="modal" aria-labelledby="modalHeading"><div class="dialogtop"><h3 id="modalHeading"></h3><button id="close" aria-label="Close dialog">×</button></div><div id="body"></div></dialog>
 <template id="about">
- <p>One run compared the <a href="https://github.com/xcrap/vela/commit/f77b4de54eace6578871fc3ae66c4b794c2b3d54">self-hosted Vela 0.9 development compiler</a>, Blood 0.0.24 and Rust 1.101.0 on Linux x86-64 using a shared AMD EPYC 9V74. All three used optimized native builds.</p>
+ <p>One run compared the <a href="https://github.com/xcrap/vela/commit/cddfc5b93ce9a04da04bb831ca624c41af1c3b89">self-hosted Vela 0.9 development compiler</a>, Blood 0.0.24 and Rust 1.101.0 on Linux x86-64 using a shared AMD EPYC 9V74. All three used optimized native builds.</p>
  <h4>Workloads</h4><p>Each row compares elapsed medians. A lower value is a descriptive lead for that run. Timing noise can change the order. The BLAKE3 row uses a stock C provider. Vela eliminates redundant stores in vec_index_write, performing only the last 4,096 of four million writes.</p>
  <h4>Kernels and apps</h4><p>The 13 kernels use 24 rounds of thread CPU time. The six apps use 30 rounds of child CPU time, including startup. A strict win requires at least a 3% margin and a significant paired sign test. A small or uncertain difference is inconclusive. In the modules kernel, Vela proves the terms repeat every 32,768 iterations. It scales one cycle and executes the tail, avoiding most of the original work.</p>
  <h4>Reading the chart</h4><p>Each column shows the gap between Vela and the faster rival as a percentage of the slower of those two times. The scale runs from 0 to 100%. Yellow marks a lead against both rivals for the chosen run, using the suite’s own rule. The count includes only leads against both rivals.</p>
- <p>In the sample view, each dot represents one round or process median. A vertical tick marks the overall median. The download contains the medians and verdicts for the selected suite. See the <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-strings/README.md">original samples and replay instructions</a> or explore <a href="benchmarks/archive.html">earlier Apple Silicon results</a>.</p>
+ <p>In the sample view, each dot represents one round or process median. A vertical tick marks the overall median. The download contains the medians and verdicts for the selected suite. See the <a href="https://github.com/xcrap/vela/blob/main/bench/results/v0.9-linux-inline/README.md">original samples and replay instructions</a> or explore <a href="benchmarks/archive.html">earlier Apple Silicon results</a>.</p>
 </template>
 </body>
 </html>

@@ -1,0 +1,850 @@
+{
+  "builds": {
+    "before": {
+      "environment": {
+        "assembly_sha256": "10eb167d59917450fabee493fda4ceef2fc84560db08969acd937d9797823856",
+        "formatter": "std::to_chars",
+        "blake3_c": "1.8.9",
+        "blake3_provider": "1.8.9 (stock C)",
+        "zstd": "1.6.0 (zstd-sys, stock x86-64 decoder with assembly)",
+        "vela_driver": "self-hosted",
+        "vela_tools_sha256": {
+          "vela-core": "751c41209e99aa455019f593eaef2681f8fe1ad49e4d6cc2496bca83a7d39ee5",
+          "vela-core-link": "c3ab9f001f66e5c1006471a9fe6e544aa17ea5500863c05bf1caba53dd376077",
+          "vela-optimize": "0c351dcab07f1f7b0105b623a7f96d533bd0c3272ae09d65c189094266999d63",
+          "vela-bundle": "50d1943241994f891680f75963ff870f60553c5131ac25e2a09179af2e908249",
+          "vela-manifest": "12474c1df25673b5a4181543d226c1623d8b4dbd21648d2ddbf8c45094b3a269"
+        },
+        "runtime_flags": [],
+        "cc_flags": [
+          "-O3",
+          "-march=native"
+        ],
+        "cc": "cc (Debian 14.2.0-19) 14.2.0",
+        "cxx": "c++ (Debian 14.2.0-19) 14.2.0",
+        "sha256_provider": "OpenSSL 3.5.7"
+      },
+      "sha256": "1ce9e47e47c5960414c3e22e0b8fb96e43c3f1a0901ce6d2d47a2563c9df03c9"
+    },
+    "after": {
+      "environment": {
+        "assembly_sha256": "d606281b36b4c5fd93bfadf508f7be0c138312c2207e14dfde8f99affba22775",
+        "formatter": "std::to_chars",
+        "blake3_c": "1.8.9",
+        "blake3_provider": "1.8.9 (stock C)",
+        "zstd": "1.6.0 (zstd-sys, stock x86-64 decoder with assembly)",
+        "vela_driver": "self-hosted",
+        "vela_tools_sha256": {
+          "vela-core": "751c41209e99aa455019f593eaef2681f8fe1ad49e4d6cc2496bca83a7d39ee5",
+          "vela-core-link": "40896f683f0c54d0b43e3d572a479418c040de2589b16dd7639d7fbd37e15a0c",
+          "vela-optimize": "c2531fc8767cf05e8857950b0cc24481a3e6507e1d85f154de7efecea83fd17f",
+          "vela-bundle": "50d1943241994f891680f75963ff870f60553c5131ac25e2a09179af2e908249",
+          "vela-manifest": "12474c1df25673b5a4181543d226c1623d8b4dbd21648d2ddbf8c45094b3a269"
+        },
+        "runtime_flags": [],
+        "cc_flags": [
+          "-O3",
+          "-march=native"
+        ],
+        "cc": "cc (Debian 14.2.0-19) 14.2.0",
+        "cxx": "c++ (Debian 14.2.0-19) 14.2.0",
+        "sha256_provider": "OpenSSL 3.5.7"
+      },
+      "sha256": "d686fa569c273ee0641304ab1930f94bfea8d170aba064c0ea0c10f3eaabf58d"
+    }
+  },
+  "order": [
+    [
+      "before",
+      "after"
+    ],
+    [
+      "after",
+      "before"
+    ],
+    [
+      "before",
+      "after"
+    ],
+    [
+      "after",
+      "before"
+    ],
+    [
+      "before",
+      "after"
+    ],
+    [
+      "after",
+      "before"
+    ],
+    [
+      "before",
+      "after"
+    ],
+    [
+      "after",
+      "before"
+    ],
+    [
+      "before",
+      "after"
+    ],
+    [
+      "after",
+      "before"
+    ],
+    [
+      "before",
+      "after"
+    ],
+    [
+      "after",
+      "before"
+    ]
+  ],
+  "cases": {
+    "service_dispatch": {
+      "checksum": "1238993384745835304",
+      "samples": [
+        {
+          "before": 22883965,
+          "after": 10312853
+        },
+        {
+          "after": 12435276,
+          "before": 26101001
+        },
+        {
+          "before": 23642965,
+          "after": 9630530
+        },
+        {
+          "after": 9755489,
+          "before": 24525541
+        },
+        {
+          "before": 25291580,
+          "after": 16448642
+        },
+        {
+          "after": 14122235,
+          "before": 23787052
+        },
+        {
+          "before": 23022564,
+          "after": 10412915
+        },
+        {
+          "after": 9952337,
+          "before": 15657905
+        },
+        {
+          "before": 24595466,
+          "after": 9196913
+        },
+        {
+          "after": 12840790,
+          "before": 39203723
+        },
+        {
+          "before": 43820902,
+          "after": 13500008
+        },
+        {
+          "after": 12728831,
+          "before": 37055339
+        }
+      ]
+    },
+    "closure_hof_chain": {
+      "checksum": "512388086628231246",
+      "samples": [
+        {
+          "before": 6786343,
+          "after": 2204367
+        },
+        {
+          "after": 5048808,
+          "before": 5655823
+        },
+        {
+          "before": 5234344,
+          "after": 2411561
+        },
+        {
+          "after": 2985640,
+          "before": 5920233
+        },
+        {
+          "before": 6422453,
+          "after": 2895544
+        },
+        {
+          "after": 1730520,
+          "before": 4650080
+        },
+        {
+          "before": 6776018,
+          "after": 8407800
+        },
+        {
+          "after": 4592363,
+          "before": 12930937
+        },
+        {
+          "before": 9635759,
+          "after": 7297123
+        },
+        {
+          "after": 33188085,
+          "before": 4190134
+        },
+        {
+          "before": 5899202,
+          "after": 2504152
+        },
+        {
+          "after": 2861311,
+          "before": 7086158
+        }
+      ]
+    },
+    "fails_propagate": {
+      "checksum": "6118373315698586992",
+      "samples": [
+        {
+          "before": 21263712,
+          "after": 18806412
+        },
+        {
+          "after": 21174447,
+          "before": 24070402
+        },
+        {
+          "before": 19262773,
+          "after": 19721907
+        },
+        {
+          "after": 22486123,
+          "before": 24389915
+        },
+        {
+          "before": 27133959,
+          "after": 29240629
+        },
+        {
+          "after": 24424487,
+          "before": 31691890
+        },
+        {
+          "before": 32084024,
+          "after": 31468501
+        },
+        {
+          "after": 21399989,
+          "before": 24984976
+        },
+        {
+          "before": 36335610,
+          "after": 22281438
+        },
+        {
+          "after": 15314094,
+          "before": 20526045
+        },
+        {
+          "before": 29035643,
+          "after": 16067055
+        },
+        {
+          "after": 23482411,
+          "before": 23145941
+        }
+      ]
+    },
+    "u64_to_str": {
+      "checksum": "8048202122250759841",
+      "samples": [
+        {
+          "before": 99642187,
+          "after": 99039835
+        },
+        {
+          "after": 91334014,
+          "before": 95200349
+        },
+        {
+          "before": 96906696,
+          "after": 73465343
+        },
+        {
+          "after": 66840212,
+          "before": 93990276
+        },
+        {
+          "before": 96297990,
+          "after": 82556481
+        },
+        {
+          "after": 78375326,
+          "before": 94341028
+        },
+        {
+          "before": 108521951,
+          "after": 71417612
+        },
+        {
+          "after": 80541846,
+          "before": 97050048
+        },
+        {
+          "before": 108884576,
+          "after": 108053998
+        },
+        {
+          "after": 84846928,
+          "before": 126141582
+        },
+        {
+          "before": 95029030,
+          "after": 65939869
+        },
+        {
+          "after": 71828655,
+          "before": 104231791
+        }
+      ]
+    },
+    "str_to_u64": {
+      "checksum": "2382595327351457276",
+      "samples": [
+        {
+          "before": 3517626,
+          "after": 3294057
+        },
+        {
+          "after": 6595064,
+          "before": 4978547
+        },
+        {
+          "before": 3742646,
+          "after": 4411348
+        },
+        {
+          "after": 3839493,
+          "before": 5484353
+        },
+        {
+          "before": 5287816,
+          "after": 4739835
+        },
+        {
+          "after": 3671078,
+          "before": 5176828
+        },
+        {
+          "before": 4114158,
+          "after": 4188170
+        },
+        {
+          "after": 2766018,
+          "before": 6877422
+        },
+        {
+          "before": 4841741,
+          "after": 5302568
+        },
+        {
+          "after": 4982934,
+          "before": 7090950
+        },
+        {
+          "before": 10290269,
+          "after": 5282788
+        },
+        {
+          "after": 6971634,
+          "before": 7902605
+        }
+      ]
+    },
+    "wire_varint_codec": {
+      "checksum": "4667030636082247010",
+      "samples": [
+        {
+          "before": 137553118,
+          "after": 107450260
+        },
+        {
+          "after": 102888082,
+          "before": 117837480
+        },
+        {
+          "before": 91413536,
+          "after": 85629097
+        },
+        {
+          "after": 152828705,
+          "before": 86277399
+        },
+        {
+          "before": 95898821,
+          "after": 109421619
+        },
+        {
+          "after": 183624534,
+          "before": 111262215
+        },
+        {
+          "before": 98052146,
+          "after": 168082788
+        },
+        {
+          "after": 124563352,
+          "before": 109723711
+        },
+        {
+          "before": 156374483,
+          "after": 95941149
+        },
+        {
+          "after": 99164579,
+          "before": 182945681
+        },
+        {
+          "before": 144360174,
+          "after": 103864867
+        },
+        {
+          "after": 75434324,
+          "before": 87958885
+        }
+      ]
+    },
+    "alloc_churn_mixed": {
+      "checksum": "9191024116632253036",
+      "samples": [
+        {
+          "before": 185477093,
+          "after": 136234583
+        },
+        {
+          "after": 136438401,
+          "before": 194730807
+        },
+        {
+          "before": 186027497,
+          "after": 154628090
+        },
+        {
+          "after": 159530060,
+          "before": 160474711
+        },
+        {
+          "before": 171147439,
+          "after": 141411951
+        },
+        {
+          "after": 123485466,
+          "before": 131661820
+        },
+        {
+          "before": 129256286,
+          "after": 138743912
+        },
+        {
+          "after": 118399851,
+          "before": 171138104
+        },
+        {
+          "before": 188598848,
+          "after": 133437678
+        },
+        {
+          "after": 124924114,
+          "before": 158527553
+        },
+        {
+          "before": 177359218,
+          "after": 148966633
+        },
+        {
+          "after": 154208900,
+          "before": 159626807
+        }
+      ]
+    },
+    "arena_alloc_20k": {
+      "checksum": "4157623800711223101",
+      "samples": [
+        {
+          "before": 2496499,
+          "after": 2206881
+        },
+        {
+          "after": 2377660,
+          "before": 2495548
+        },
+        {
+          "before": 2371880,
+          "after": 2560206
+        },
+        {
+          "after": 2240752,
+          "before": 2213421
+        },
+        {
+          "before": 2308535,
+          "after": 2199581
+        },
+        {
+          "after": 2036678,
+          "before": 1965992
+        },
+        {
+          "before": 2450399,
+          "after": 2672816
+        },
+        {
+          "after": 1390746,
+          "before": 2081091
+        },
+        {
+          "before": 2283467,
+          "after": 3131511
+        },
+        {
+          "after": 2531543,
+          "before": 2700068
+        },
+        {
+          "before": 2445943,
+          "after": 1528464
+        },
+        {
+          "after": 1620313,
+          "before": 1537548
+        }
+      ]
+    },
+    "nested_map_vec_mut": {
+      "checksum": "11007074721065753643",
+      "samples": [
+        {
+          "before": 98648469,
+          "after": 38419560
+        },
+        {
+          "after": 43009445,
+          "before": 47698914
+        },
+        {
+          "before": 34249010,
+          "after": 59717189
+        },
+        {
+          "after": 202927307,
+          "before": 54002738
+        },
+        {
+          "before": 71867063,
+          "after": 43556492
+        },
+        {
+          "after": 71181275,
+          "before": 56757058
+        },
+        {
+          "before": 87457857,
+          "after": 61653100
+        },
+        {
+          "after": 45150055,
+          "before": 38164695
+        },
+        {
+          "before": 70231447,
+          "after": 243649221
+        },
+        {
+          "after": 125577969,
+          "before": 52468715
+        },
+        {
+          "before": 35104606,
+          "after": 39328842
+        },
+        {
+          "after": 47417909,
+          "before": 40910196
+        }
+      ]
+    },
+    "json_parse": {
+      "checksum": "6145850015119858939",
+      "samples": [
+        {
+          "before": 10728322,
+          "after": 10997309
+        },
+        {
+          "after": 11763729,
+          "before": 12258990
+        },
+        {
+          "before": 10952000,
+          "after": 10839210
+        },
+        {
+          "after": 12538222,
+          "before": 11808287
+        },
+        {
+          "before": 13436662,
+          "after": 9704282
+        },
+        {
+          "after": 11643188,
+          "before": 19544139
+        },
+        {
+          "before": 18703366,
+          "after": 12817886
+        },
+        {
+          "after": 13313316,
+          "before": 17482548
+        },
+        {
+          "before": 17278949,
+          "after": 17020347
+        },
+        {
+          "after": 15008898,
+          "before": 16880096
+        },
+        {
+          "before": 15666648,
+          "after": 17913961
+        },
+        {
+          "after": 19419971,
+          "before": 27209454
+        }
+      ]
+    },
+    "nbody": {
+      "checksum": "7590811516298630182",
+      "samples": [
+        {
+          "before": 279714077,
+          "after": 306087976
+        },
+        {
+          "after": 250527901,
+          "before": 268895267
+        },
+        {
+          "before": 269632254,
+          "after": 197453483
+        },
+        {
+          "after": 302931380,
+          "before": 227249036
+        },
+        {
+          "before": 232265826,
+          "after": 263958092
+        },
+        {
+          "after": 322816199,
+          "before": 258619794
+        },
+        {
+          "before": 244641112,
+          "after": 312395895
+        },
+        {
+          "after": 248645426,
+          "before": 248222530
+        },
+        {
+          "before": 253101111,
+          "after": 288737933
+        },
+        {
+          "after": 295791943,
+          "before": 315799113
+        },
+        {
+          "before": 334682351,
+          "after": 288571391
+        },
+        {
+          "after": 351820529,
+          "before": 231511010
+        }
+      ]
+    },
+    "str_push": {
+      "checksum": "203624",
+      "samples": [
+        {
+          "before": 7541046,
+          "after": 7046238
+        },
+        {
+          "after": 7952169,
+          "before": 7301064
+        },
+        {
+          "before": 9238567,
+          "after": 7687769
+        },
+        {
+          "after": 7617422,
+          "before": 10111258
+        },
+        {
+          "before": 12084546,
+          "after": 10987304
+        },
+        {
+          "after": 15771788,
+          "before": 22175422
+        },
+        {
+          "before": 18146032,
+          "after": 24246889
+        },
+        {
+          "after": 26127927,
+          "before": 15493106
+        },
+        {
+          "before": 12093840,
+          "after": 8403122
+        },
+        {
+          "after": 8608843,
+          "before": 15351307
+        },
+        {
+          "before": 10531034,
+          "after": 10304552
+        },
+        {
+          "after": 6962991,
+          "before": 7322275
+        }
+      ]
+    },
+    "str_join": {
+      "checksum": "1578049624353074157",
+      "samples": [
+        {
+          "before": 100182463,
+          "after": 74348695
+        },
+        {
+          "after": 43643223,
+          "before": 82439524
+        },
+        {
+          "before": 74598719,
+          "after": 30999962
+        },
+        {
+          "after": 51947916,
+          "before": 81494190
+        },
+        {
+          "before": 69173947,
+          "after": 32198699
+        },
+        {
+          "after": 33611156,
+          "before": 52001338
+        },
+        {
+          "before": 64549216,
+          "after": 29710101
+        },
+        {
+          "after": 42346581,
+          "before": 72481845
+        },
+        {
+          "before": 72404448,
+          "after": 54159296
+        },
+        {
+          "after": 50472233,
+          "before": 106307605
+        },
+        {
+          "before": 124604911,
+          "after": 49327359
+        },
+        {
+          "after": 32684223,
+          "before": 70894270
+        }
+      ]
+    },
+    "str_split_lines": {
+      "checksum": "9352197010912807835",
+      "samples": [
+        {
+          "before": 1367500,
+          "after": 939892
+        },
+        {
+          "after": 1148619,
+          "before": 1289972
+        },
+        {
+          "before": 1811563,
+          "after": 4334613
+        },
+        {
+          "after": 2493455,
+          "before": 2133129
+        },
+        {
+          "before": 2372732,
+          "after": 2040349
+        },
+        {
+          "after": 1632451,
+          "before": 1798503
+        },
+        {
+          "before": 1747385,
+          "after": 2267392
+        },
+        {
+          "after": 1627894,
+          "before": 1580703
+        },
+        {
+          "before": 3651078,
+          "after": 2736493
+        },
+        {
+          "after": 2134252,
+          "before": 2341515
+        },
+        {
+          "before": 9469076,
+          "after": 1069219
+        },
+        {
+          "after": 2109423,
+          "before": 1468133
+        }
+      ]
+    }
+  }
+}
