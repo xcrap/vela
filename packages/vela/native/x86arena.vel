@@ -139,6 +139,26 @@ fn arrayBody(src: u8[], symbols: dict, scans: u64[], entry: u64, packed: bool) -
            x86row.word(src, entry+7) == 0xd65f03c0
 }
 
+// The scan prefix already checked the address filters. Require the exact
+// chunk lookup, physical walk, mark/link writes and regional minimum as
+// well, including every edge back to the original compare.
+fn markBody(src: u8[], i: u64) -> bool {
+    return x86row.word(src, i+9) == 0xcb170043 && x86row.word(src, i+10) == 0xd347fc64 &&
+           x86row.word(src, i+11) == 0xb8647b25 && x86row.word(src, i+12) == 0x8b0502e5 &&
+           x86row.word(src, i+13) == 0xb94000a6 && x86row.word(src, i+14) == 0x927cecc7 &&
+           x86row.word(src, i+15) == 0x8b0700a8 && x86row.word(src, i+16) == 0xeb08005f &&
+           x86row.word(src, i+17) == 0x54000063 && x86row.word(src, i+18) == 0xaa0803e5 &&
+           x86row.word(src, i+19) == 0x17fffffa && x86row.word(src, i+20) == 0x3607fd86 &&
+           x86row.word(src, i+21) == 0x370ffd66 && x86row.word(src, i+22) == 0xcb050047 &&
+           x86row.word(src, i+23) == 0xf10040ff && x86row.word(src, i+24) == 0x54fffd03 &&
+           x86row.word(src, i+25) == 0x321f00c6 && x86row.word(src, i+26) == 0xb90000a6 &&
+           x86row.word(src, i+27) == 0xb90004ba && x86row.word(src, i+28) == 0xcb1700ba &&
+           x86row.word(src, i+29) == 0xd350ff48 && x86row.word(src, i+30) == 0x9100435a &&
+           x86row.word(src, i+31) == 0xb86879e7 && x86row.word(src, i+32) == 0xb4000067 &&
+           x86row.word(src, i+33) == 0xeb1a00ff && x86row.word(src, i+34) == 0x54fffbc9 &&
+           x86row.word(src, i+35) == 0xb82879fa && x86row.word(src, i+36) == 0x17ffffdc
+}
+
 // These prefixes return to the original compare, which supplies the
 // guest flags and handles empty ranges and every exceptional case.
 fn collector(src: u8[], symbols: dict, mut scans: u64[]) {
@@ -169,6 +189,7 @@ fn collector(src: u8[], symbols: dict, mut scans: u64[]) {
            x86row.word(src, i+40) == 0x54fffb03 && x86row.word(src, i+41) == 0xeb0d005f &&
            x86row.word(src, i+42) == 0x54fffac2 {
             scans[i] = (11 << 32) | 12
+            if markBody(src, i) { scans[i] = (11 << 32) | 13 }
         }
     }
     i = symbols[".Asweep_block"] / 4
@@ -181,6 +202,13 @@ fn collector(src: u8[], symbols: dict, mut scans: u64[]) {
         if (exit & 0xff00001f) == 0x54000002 &&
            4*(i+1+x86control.signedBits(exit >> 5, 19)) == symbols[".Asweep_region"] {
             scans[i] = (11 << 32) | 10
+            // With no gap, the only effects are unmarking this block,
+            // zeroing x12 and advancing x4. Never bypass .Afree.
+            if x86row.word(src, i+6) == 0xb24000e7 && x86row.word(src, i+7) == 0xf90000a7 &&
+               x86row.word(src, i+8) == 0xeb0400ac && x86row.word(src, i+9) == 0x54000060 &&
+               x86row.word(src, i+12) == 0xaa0803e4 {
+                scans[i] = (11 << 32) | 14
+            }
         }
     }
 }
@@ -324,10 +352,74 @@ fn skipWords(mut out: u8[], at: u64, ranges: bool) -> u64 {
     return p
 }
 
-// Once the collector reaches the first survivor of a region, skip runs
-// of unmarked physical blocks in registers. The ordinary loop still
-// clears every mark, coalesces gaps and handles the region boundary.
-fn skipDead(mut out: u8[], at: u64) -> u64 {
+// skipWords stops before the next possible pointer. Only consume arena
+// hits here. Mapped addresses and the end of the range still enter the
+// original scan, with its normal NZCV and descriptor lookup.
+fn markWords(mut out: u8[], at: u64) -> u64 {
+    p = skipWords(mut out, at, true)
+    done = x86.op(mut out, p, 0x4839f30f83)       // cursor >= end
+    // The offset filter can stop early for reversed bounds. Repeat
+    // both unsigned comparisons before trusting the chunk index.
+    zero = x86.op(mut out, done+4, 0x4885ff0f84)
+    low = x86.op(mut out, zero+4, 0x4839c70f82)    // candidate < arena
+    p = x86.load(mut out, low+4, 11, 24)
+    high = x86.op(mut out, p, 0x4c39df0f83)       // candidate >= end
+    p = x86.op(mut out, high+4, 0x4883c308)
+    p = x86.store(mut out, p, 2, 3)              // offset before rounding
+    p = x86.op(mut out, p, 0x48c1ea07)
+    p = x86.store(mut out, p, 2, 4)
+    p = x86.load(mut out, p, 10, 25)             // trusted chunk index
+    top = x86.op(mut out, p, 0x458b14924901c2)   // header = arena + index[chunk]
+    // Never derive a header by subtracting from a candidate. Walk
+    // forward using the physical sizes validated by .Ablock.
+    p = x86.op(mut out, top, 0x458b1a4489da)
+    p = x86.op(mut out, p, 0x83e2f0)
+    p = x86.store(mut out, p, 2, 7)              // aligned extent
+    found = x86.op(mut out, p, 0x4c01d24839d772)  // candidate < header + extent
+    p = x86.op(mut out, found+1, 0x4989d2eb)
+    p = x86.put(mut out, p, 1, top-p-1)
+    out[found] = p-found-1
+    p = x86.store(mut out, p, 10, 5)
+    p = x86.store(mut out, p, 11, 6)
+    p = x86.store(mut out, p, 2, 8)
+    free = x86.op(mut out, p, 0x41f6c30174)
+    marked = x86.op(mut out, free+1, 0x41f6c30275)
+    p = x86.op(mut out, marked+1, 0x4889fa4c29d2)
+    p = x86.store(mut out, p, 2, 7)
+    header = x86.op(mut out, p, 0x4883fa1072)     // first 16 bytes are metadata
+    p = x86.op(mut out, header+1, 0x4183cb02)
+    p = x86.store(mut out, p, 11, 6)
+    p = x86.op(mut out, p, 0x45891a)             // mark before enqueuing
+    p = x86.load(mut out, p, 11, 26)
+    p = x86.op(mut out, p, 0x45895a044929c2)     // link = previous head
+    p = x86.op(mut out, p, 0x4c89d248c1ea10)     // region of the header
+    p = x86.store(mut out, p, 2, 8)
+    p = x86.op(mut out, p, 0x4983c210)
+    p = x86.store(mut out, p, 10, 26)            // head = payload offset
+    p = x86.load(mut out, p, 11, 15)
+    p = x86.op(mut out, p, 0x4d8d1c93418b13)     // first[region]
+    p = x86.store(mut out, p, 2, 7)
+    empty = x86.op(mut out, p, 0x85d274)
+    earlier = x86.op(mut out, empty+1, 0x4c39d276)
+    out[empty] = earlier-empty
+    p = x86.op(mut out, earlier+1, 0x458913)
+    out[earlier] = p-earlier-1
+    out[header] = p-header-1
+    out[marked] = p-marked-1
+    out[free] = p-free-1
+    p = x86.op(mut out, p, 0xe9)
+    p = x86control.rel(mut out, p, at)
+    x86control.rel(mut out, done, p)
+    x86control.rel(mut out, zero, p)
+    x86control.rel(mut out, low, p)
+    x86control.rel(mut out, high, p)
+    return p
+}
+
+// Walk dead blocks and, when the live branch also matches, consecutive
+// survivors. Rejoin before a gap so the normal sweep can coalesce and
+// bin it. The original loop still handles every region boundary.
+fn sweepRuns(mut out: u8[], at: u64, live: bool) -> u64 {
     p = x86.load(mut out, at, 0, 5)                 // rax = candidate header
     empty = x86.op(mut out, p, 0x4839f873)         // cmp rax,rdi / jae
     loop = empty+1
@@ -335,6 +427,20 @@ fn skipDead(mut out: u8[], at: u64) -> u64 {
     invalid = x86.op(mut out, marked+1, 0x89ca83e2f074) // edx = extent
     p = x86.op(mut out, invalid+1, 0x4801d04839f872)
     p = x86.put(mut out, p, 1, loop-p-1)
+    invalidLive = 0
+    if live {
+        done = x86.op(mut out, p, 0xeb)
+        out[marked] = done-marked
+        p = x86.load(mut out, done+1, 2, 4)
+        marked = x86.op(mut out, p, 0x4839d075)      // header != previous end
+        invalidLive = x86.op(mut out, marked+1, 0x89ca83e2f074)
+        p = x86.op(mut out, invalidLive+1, 0x83ca01488910) // size | 1, clear mark and link
+        p = x86.op(mut out, p, 0x488d4410ff)         // end = header + size
+        p = x86.store(mut out, p, 0, 4)
+        p = x86.op(mut out, p, 0x4531c04839f872)     // x12 = 0, end < region limit
+        p = x86.put(mut out, p, 1, loop-p-1)
+        out[done] = p-done-1
+    }
     // Only the region exit exposes x6..x8. The next iteration always
     // replaces them before use when processing a marked block.
     p = x86.store(mut out, p, 1, 6)
@@ -342,6 +448,7 @@ fn skipDead(mut out: u8[], at: u64) -> u64 {
     p = x86.store(mut out, p, 0, 8)
     out[marked] = p-marked-1
     out[invalid] = p-invalid-1
+    if live { out[invalidLive] = p-invalidLive-1 }
     p = x86.store(mut out, p, 0, 5)
     out[empty] = p-empty-1
     return p
@@ -700,8 +807,9 @@ fn recycle(symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
 fn emit(symbols: dict, bss: u64, kind: u64, mut out: u8[], at: u64) -> u64 {
     if kind == 7 { return blockIndex(mut out, at) }
     if kind == 8 || kind == 12 { return skipWords(mut out, at, kind == 12) }
+    if kind == 13 { return markWords(mut out, at) }
     if kind == 9 { return insertFree(mut out, at) }
-    if kind == 10 { return skipDead(mut out, at) }
+    if kind == 10 || kind == 14 { return sweepRuns(mut out, at, kind == 14) }
     if kind == 11 { return recycle(symbols, bss, mut out, at) }
     p = at
     if kind == 0 { p = x86.op(mut out, p, 0x4881fbfc010000) } // words >= 508

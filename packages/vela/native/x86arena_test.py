@@ -16,7 +16,7 @@ FAST = bytes.fromhex("48 81 fb fc 01 00 00 0f 83")
 class SmallArrays(unittest.TestCase):
     def execute(self, body, *, marker=True, capacity=4096, status=0, changed=False,
                 pair=True, exact=True, carve=True, wrappers=True, bound=True, collector=True,
-                sweep_probe=False, split=True, mapped_bounds=True):
+                sweep_probe=False, split=True, mapped_bounds=True, mark=True, live=True):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
             kernel = folder / "kernel.s"
@@ -47,6 +47,11 @@ class SmallArrays(unittest.TestCase):
                 runtime = runtime.replace("tbz x6, #1, .Asweep_next", "tbz x6, #0, .Asweep_next")
             if not mapped_bounds:
                 runtime = runtime.replace("cmp x2, x13\n    b.hs .Ascan", "cmp x2, x13\n    b.hi .Ascan")
+            if not mark:
+                runtime = runtime.replace("str w26, [x5, #4]", "str wzr, [x5, #4]")
+            if not live:
+                runtime = runtime.replace("orr x7, x7, #1\n    str x7, [x5]",
+                                          "orr x7, x7, #2\n    str x7, [x5]")
             if sweep_probe:
                 # Exit at the region boundary to inspect the sweep loop's
                 # registers, including the last loaded size and next address.
@@ -81,9 +86,13 @@ class SmallArrays(unittest.TestCase):
             self.assertEqual(bytes.fromhex("48 8b 3b 48 0f ba f7 3f 48 89 fa 48 29 c2 48 39 ca 72") in image, arena and collector)
             self.assertEqual(bytes.fromhex("4c 39 c7 72 05 4c 39 df 72") in image,
                              arena and collector and mapped_bounds)
+            self.assertEqual(bytes.fromhex("45 89 1a 66 4d 0f 7e fb 45 89 5a 04") in image,
+                             arena and collector and mapped_bounds and mark)
             self.assertEqual(bytes.fromhex("4c 8b 1c c1 4c 89 02 4c 89 5a 08") in image,
                              arena and collector)
             self.assertEqual(bytes.fromhex("8b 08 f6 c1 02 75") in image, arena and collector)
+            self.assertEqual(bytes.fromhex("83 ca 01 48 89 10 48 8d 44 10 ff") in image,
+                             arena and collector and live)
             arrays = arena and bound
             recycle = arrays and collector and split
             self.assertEqual(bytes.fromhex("4d 0f bd db 41 83 f3 3f 44 29 d8") in image, recycle)
@@ -999,6 +1008,159 @@ class SmallArrays(unittest.TestCase):
     cmp x7, #987
     b.ne vc_trap
 """, capacity=65536)
+
+    def test_mark_chain_and_interior_addresses(self):
+        self.execute("    mov x0, #0", mark=False)
+        # Two allocations in one chunk with a free block in between.
+        # The tagged last byte must mark the real header, never the fake
+        # one in the payload. Reject free and header addresses, then mark
+        # the lower object and revisit the first object without relinking.
+        for native in (False, True):
+            with self.subTest(native=native):
+                self.execute("""
+    adrp x23, .Karena
+    add x23, x23, :lo12:.Karena
+    add x24, x23, #128
+    adrp x25, .Aindex
+    add x25, x25, :lo12:.Aindex
+    adrp x15, .Afirst
+    add x15, x15, :lo12:.Afirst
+    mov x17, #0
+    mov x26, #0
+    mov x9, #33
+    str x9, [x23]
+    str x9, [x23, #96]
+    mov x9, #32
+    str x9, [x23, #32]
+    mov x9, #65
+    str x9, [x23, #64]
+    sub sp, sp, #48
+    sub x9, x24, #1
+    orr x9, x9, #0x8000000000000000
+    add x10, x23, #49
+    stp x9, x10, [sp]
+    add x10, x23, #15
+    add x11, x23, #64
+    stp x10, x11, [sp, #16]
+    add x10, x23, #17
+    stp x10, x9, [sp, #32]
+    mov x0, sp
+    add x1, sp, #48
+    bl .Ascan
+    b.ne vc_trap
+    b.lo vc_trap
+    add sp, sp, #48
+    cmp x0, x1
+    b.ne vc_trap
+    add x2, x2, #1
+    cmp x2, x24
+    b.ne vc_trap
+    cmp x3, #127
+    b.ne vc_trap
+    cbnz x4, vc_trap
+    add x9, x23, #64
+    cmp x5, x9
+    b.ne vc_trap
+    cmp x6, #67
+    b.ne vc_trap
+    cmp x7, #64
+    b.ne vc_trap
+    cmp x8, x24
+    b.ne vc_trap
+    cmp x26, #16
+    b.ne vc_trap
+    ldr w9, [x15]
+    cmp x9, #16
+    b.ne vc_trap
+    ldr w9, [x23, #4]
+    cmp x9, #80
+    b.ne vc_trap
+    ldr x9, [x23, #32]
+    cmp x9, #32
+    b.ne vc_trap
+    ldr x9, [x23, #64]
+    cmp x9, #67
+    b.ne vc_trap
+    ldr x9, [x23, #96]
+    cmp x9, #33
+    b.ne vc_trap
+""", marker=native)
+
+    def test_reversed_mark_range(self):
+        # A custom caller can supply reversed arena bounds. The unsigned
+        # offset filter may stop here, but the original comparisons never
+        # admit an address. The plausible header must remain untouched.
+        self.execute("""
+    adrp x23, .Karena
+    add x23, x23, :lo12:.Karena
+    sub x24, x23, #16
+    adrp x25, .Aindex
+    add x25, x25, :lo12:.Aindex
+    adrp x15, .Afirst
+    add x15, x15, :lo12:.Afirst
+    mov x17, #0
+    mov x26, #0
+    mov x9, #33
+    str x9, [x23]
+    add x9, x23, #17
+    str x9, [sp, #-16]!
+    mov x0, sp
+    add x1, sp, #8
+    bl .Ascan
+    add sp, sp, #16
+    cbnz x26, vc_trap
+    ldr x9, [x23]
+    cmp x9, #33
+    b.ne vc_trap
+""")
+
+    def test_adjacent_survivors(self):
+        self.execute("    mov x0, #0", live=False)
+        # A run of marked blocks ends with one crossing the boundary.
+        # Both marking links must disappear. Leave the following mark alone.
+        for native in (False, True):
+            with self.subTest(native=native):
+                self.execute("""
+    adrp x23, .Karena
+    add x23, x23, :lo12:.Karena
+    mov x0, #51
+    mov x1, #35
+    str w0, [x23]
+    str w1, [x23, #4]
+    str w1, [x23, #48]
+    str w0, [x23, #52]
+    str x0, [x23, #80]
+    mov x12, #123
+    mov x13, #456
+    mov x4, x23
+    mov x5, x23
+    add x2, x23, #64
+    bl .probe_sweep
+    b.ls vc_trap
+    add x9, x23, #80
+    cmp x4, x9
+    b.ne vc_trap
+    cmp x5, x9
+    b.ne vc_trap
+    cmp x6, #35
+    b.ne vc_trap
+    cmp x7, #33
+    b.ne vc_trap
+    cmp x8, x9
+    b.ne vc_trap
+    cbnz x12, vc_trap
+    cmp x13, #456
+    b.ne vc_trap
+    ldr x0, [x23]
+    cmp x0, #49
+    b.ne vc_trap
+    ldr x0, [x23, #48]
+    cmp x0, #33
+    b.ne vc_trap
+    ldr x0, [x23, #80]
+    cmp x0, #51
+    b.ne vc_trap
+""", marker=native, sweep_probe=True)
 
     def test_sweep_runs(self):
         # A dead block ending at the boundary, a survivor spanning the
