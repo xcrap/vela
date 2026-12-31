@@ -2352,8 +2352,8 @@ fn typedExpr(s: string, mut p: u64[], least: u64, expected: u64) -> u64 {
     return t
 }
 
-// Socket and reactor owners have deterministic scope cleanup even when a nested
-// argument propagates an error or control leaves the innermost loop.
+// Release local owners even when a nested argument propagates an
+// error or control leaves the innermost loop.
 // The error path of ? has already discarded all temporaries and
 // partially evaluated expressions by restoring sp from x29.
 fn release(p: u64[], base: u64, unwound: bool) {
@@ -2368,6 +2368,15 @@ fn release(p: u64[], base: u64, unwound: bool) {
             if p[at + 1] == 23 { print("bl vc_reactor_drop") }
             else { print("bl vc_socket_drop") }
             print("ldp x0, x1, [sp], #16")
+        } else if p[at + 1] == 8 && p[1100 + i] == 0 && p[5] != 8 &&
+                  p[8189] != 0 && p[8177] == 0 && p[8176] != 2 {
+            // Hosted Linux only. Parameters end at p[6], moved sources
+            // have kind zero and fixed buffers carry a nonzero marker.
+            // Views are scoped loans, records and Blobs take copies.
+            // Leave all owners to GC in functions that can return bytes
+            // or programs with native adapters. Preserve x0/x1 results.
+            print("ldr x2, [x29, #" + text(p[at + 2]) + "]")
+            print("bl vc_bytes_drop")
         } else if !unwound && p[1100 + i] > 1 {
             print("add sp, sp, #" + text(p[1100 + i]))
         }

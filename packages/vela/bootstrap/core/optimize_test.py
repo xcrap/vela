@@ -794,6 +794,92 @@ fn main() {
             self.assertIn('bl user_9600_' + name, asm)
         self.assertEqual(output, '13\n39\n45\n')
 
+    def test_reuse_owned_mapping_across_calls(self):
+        # Keep 6 MiB of live words so a bounded lone-mapping probe
+        # cannot help. A second mmap would be a miss.
+        runtime = self.runtime.read_text()
+        self.runtime.write_text(runtime.replace(".Amap_open:\n", ".Amap_open:\n    cbnz x17, vc_trap\n"))
+        base, asm, output = self.verify("""
+struct Ends { first: u64, last: u64 }
+fn make(n: u64) -> u8[] {
+    a = heap(n)
+    a[0] = 23
+    return move a
+}
+fn ends(a: u8[]) -> Ends { return Ends(a[0], a[a.len - 1]) }
+fn use(n: u64) -> Ends {
+    a = make(n)
+    b = move a
+    result = ends(view(b, 0, n))
+    b[n - 1] = 97
+    b[n - 2] = 98
+    return result
+}
+fn main() {
+    keep = array(786432)
+    keep[123] = 42
+    for i in 0..3 {
+        r = use(1048578 - i)
+        print(r.first)
+        print(r.last)
+    }
+    print(keep[123])
+}
+""")
+        for code in (base, asm):
+            self.assertEqual(code.count("bl vc_bytes_drop\n"), 1)
+        self.assertEqual(output, "23\n0\n23\n0\n23\n0\n42\n")
+
+    def test_owned_mapping_cleanup_and_borrows(self):
+        _, _, output = self.verify("""
+struct Saved { body: u8[] }
+fn produce(n: u64) -> u8[] {
+    data = heap(n)
+    data[1] = 51
+    return move data
+}
+fn borrow(data: u8[]) -> u64 { return data[1] }
+fn change(mut data: u8[]) { data[2] = 72 }
+fn abort() -> Result<u64> { return failure("bad") }
+fn run(make: fn(u64) -> u8[], n: u64) -> Result<u64> {
+    data = make(n)
+    change(mut data)
+    print(borrow(data))
+    for i in 0..3 {
+        other = heap(n)
+        print(other[1])
+        other[2] = 99
+        if i == 0 { continue }
+        break
+    }
+    print(data[2])
+    return success(abort()?)
+}
+fn snapshotOf(n: u64) -> Saved {
+    data = produce(n)
+    return Saved(data)
+}
+fn main() {
+    n = 1048576
+    r = run(produce, n)
+    print(r.error)
+    saved = snapshotOf(n)
+    next = heap(n)
+    next[1] = 99
+    copy = saved.body
+    print(copy[1])
+}
+""")
+        self.assertEqual(output, "51\n0\n0\n72\nbad\n51\n")
+
+    def test_byte_cleanup_requires_hosted_linux(self):
+        source = self.work / "owner.vel"
+        source.write_text("fn main() { data = heap(1048576) }\n")
+        for mode in ([], ["--darwin", "--hosted"], ["--native"]):
+            with self.subTest(mode=mode):
+                code = self.tool(BIN / "vela-core", *mode, source)
+                self.assertNotIn(b"bl vc_bytes_drop", code)
+
     def test_preserve_traps(self):
         for expression in ("arr[i]", "10 / (3 - i)"):
             with self.subTest(expression=expression):
