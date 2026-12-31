@@ -527,6 +527,46 @@ vc_main:
     b.ne vc_trap
 """, capacity=128 << 20)
 
+    def test_growing_word_array_probe(self):
+        # A 512 KiB extent can reuse an arena up to 1/32 shorter.
+        # Try the last eligible size and one alignment step below it.
+        # A live interior pointer must prevent reuse even inside the window.
+        for extra, held in ((0, False), (16, False), (0, True)):
+            previous = (512 << 10) - (16 << 10) - extra
+            with self.subTest(extra=extra, held=held):
+                self.probe(f"""
+    mov x0, #{(previous - 32) // 8}
+    bl vc_array
+    mov x1, #79
+    str x1, [x0]
+    mov x2, #{(previous - 40) // 8}
+    add x19, x0, x2, lsl #3
+    str x1, [x19]
+    {clear(19) if held else clear()}
+    mov x0, #65532
+    bl vc_array
+    adrp x9, .Karena
+    add x9, x9, :lo12:.Karena
+    add x9, x9, #16
+    mov x2, #{previous // 8 if extra or held else 0}
+    add x9, x9, x2, lsl #3
+    cmp x0, x9
+    b.ne vc_trap
+    ldr x1, [x0]
+    cbnz x1, vc_trap
+    mov x2, #{(previous - 40) // 8}
+    ldr x1, [x0, x2, lsl #3]
+    cbnz x1, vc_trap
+    mov x2, #65531
+    ldr x1, [x0, x2, lsl #3]
+    cbnz x1, vc_trap
+    cbz x19, .done_growing
+    ldr x1, [x19]
+    cmp x1, #79
+    b.ne vc_trap
+.done_growing:
+""", capacity=128 << 20)
+
     def test_deep_rewind_after_shallow_collection(self):
         # Fill the arena, collect it, then collect a much shorter prefix.
         # The *first* collection still determines how far the dirty tail
@@ -1180,12 +1220,12 @@ vc_main:
 """)
 
     def test_mapping_probe_window(self):
-        # A repeat can afford to index an ordinary arena no larger
-        # than the matching mapping. Stop at the next aligned extent.
-        for padding, expected in ((32, 1), (16, 2)):
-            with self.subTest(padding=padding):
+        # Beyond one matching extent, use the conservative map-only
+        # scan up to four extents. Bound work even on an empty root set.
+        for scale, padding, expected in ((1, 32, 1), (1, 16, 1), (4, 32, 1), (4, 16, 2)):
+            with self.subTest(scale=scale, padding=padding):
                 self.probe(f"""
-    mov x0, #1114112
+    mov x0, #{1114112 * scale}
     sub x0, x0, #{padding}
     bl .Kwords_allocate
     mov x0, #1048576
@@ -1197,6 +1237,82 @@ vc_main:
     ldr x10, [x9, :lo12:.Amap_count]
     cmp x10, #{expected}
     b.ne vc_trap
+""", capacity=8 << 20)
+
+    def test_wide_mapping_probe_roots(self):
+        # Make the only surviving reference a tagged interior pointer
+        # at the end of the ordinary payload or in the caller's frame.
+        for owner in ("arena", "stack", "none"):
+            with self.subTest(owner=owner):
+                self.probe(f"""
+    mov x0, #2097152
+    bl .Kwords_allocate
+    mov x19, x0
+    mov x0, #1048576
+    bl vc_bytes
+    mov x3, #57
+    strb w3, [x0, #117]
+    add x2, x0, #117
+    orr x2, x2, #0x8000000000000000
+    add x4, x19, #512, lsl #12
+    stur {'x2' if owner == 'arena' else 'xzr'}, [x4, #-8]
+    stp {'x2' if owner == 'stack' else 'xzr'}, xzr, [sp, #-16]!
+    {clear(19)}
+    mov x0, #1048576
+    bl vc_bytes
+    ldrb w9, [x0, #117]
+    cbnz w9, vc_trap
+    adrp x9, .Amap_count
+    ldr x10, [x9, :lo12:.Amap_count]
+    cmp x10, #{1 if owner == 'none' else 2}
+    b.ne vc_trap
+    ldp x2, x3, [sp], #16
+    add x4, x19, #512, lsl #12
+    ldur x4, [x4, #-8]
+    orr x2, x2, x4
+    cbz x2, .done_root
+    and x2, x2, #0x7fffffffffffffff
+    ldrb w3, [x2]
+    cmp x3, #57
+    b.ne vc_trap
+.done_root:
+""", capacity=8 << 20)
+
+    def test_wide_mapping_probe_cell(self):
+        # A managed cell is the only root. A miss must clear its mark
+        # and account for both mappings before the next collection.
+        self.probe(f"""
+    mov x0, #2097152
+    bl .Kwords_allocate
+    mov x0, #1048576
+    bl vc_bytes
+    mov x2, #73
+    str x2, [x0]
+    adrp x9, .Kblobs_end
+    add x9, x9, :lo12:.Kblobs_end
+    stur x0, [x9, #-8]
+    str x9, [x9]
+    {clear()}
+    mov x0, #1048576
+    bl vc_bytes
+    adrp x9, .Kblobs_end
+    ldr x10, [x9, :lo12:.Kblobs_end]
+    ldur x11, [x10, #-8]
+    ldr x12, [x11]
+    cmp x12, #73
+    b.ne vc_trap
+    adrp x9, .Amaps
+    add x9, x9, :lo12:.Amaps
+    ldp x10, x11, [x9, #-16]
+    mov x12, #2228224
+    cmp x10, x12
+    b.ne vc_trap
+    cmp x11, x12
+    b.ne vc_trap
+    ldr x10, [x9, #8]
+    ldr x11, [x9, #24]
+    tbnz x10, #0, vc_trap
+    tbnz x11, #0, vc_trap
 """, capacity=8 << 20)
 
     def test_mapping_reuse_after_ordinary_collection(self):

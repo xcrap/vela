@@ -5,6 +5,62 @@ import optimize_test
 
 
 class BufferLoops(optimize_test.Optimizer):
+    def test_completed_row_releases_array(self):
+        # There is room for one array at a time. Even a cursor one word
+        # past the last element points into the block's aligned padding.
+        self.runtime.write_text(self.runtime.read_text().replace(".skip 234881024", ".skip 70000"))
+        _, asm, output = self.verify("""
+fn fill(n: u64) -> u64 {
+    values = array(n * 2)
+    count = 0
+    for i in 0..n {
+        at = i * 2
+        values[at] = count
+        count = count + 1
+        values[at + 1] = count
+    }
+    sum = 0
+    for x in values { sum = sum ^ x }
+    return sum
+}
+fn main() {
+    a = fill(4096)
+    b = array(8192)
+    print(a + b[1])
+}
+""")
+        self.assertIn("cbnz x3, .Lrow", asm)
+        self.assertEqual(output, "4096\n")
+
+    def test_move_after_row_break_keeps_array_live(self):
+        # A matching request triggers a collection. Only the returned
+        # owner is needed to keep the partly filled array reachable.
+        _, asm, output = self.verify("""
+fn make(n: u64) -> u64[] {
+    values = array(n * 2)
+    count = 0
+    for i in 0..n {
+        at = i * 2
+        count = count + 1
+        values[at] = count
+        if count == 5 { break }
+        values[at + 1] = count
+    }
+    return move values
+}
+fn main() {
+    a = make(32768)
+    b = array(65536)
+    b[8] = 17
+    print(a[7])
+    print(a[8])
+    print(a[9])
+    print(b[8])
+}
+""")
+        self.assertIn("b .Lend_rows", asm)
+        self.assertEqual(output, "4\n5\n0\n17\n")
+
     def test_swap_checked_row(self):
         base, _, output = self.verify("""
 fn choose(mut row: vector) -> u64 {

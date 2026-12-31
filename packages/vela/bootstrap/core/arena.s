@@ -297,16 +297,18 @@ vc_bytes:
     cmp x10, x11
     b.hi .Aholes
     // Repeated medium requests can reuse resident pages by rewinding
-    // a dead tail. Probe once when the previous arena fits one such
-    // request plus at most 64 KiB of other blocks. Bound the work even
-    // if the previous payload is live and must be traced in full.
+    // a dead tail. Probe once if the previous arena is at most 64 KiB
+    // larger, or shorter by at most 1/32 of the request (also <= 64 KiB).
+    // Allow gradual growth without probing on geometric expansions.
     cmp x20, #64, lsl #12
     b.lo .Aextend
     cmp x20, #512, lsl #12
     b.hi .Aextend
-    subs x12, x9, x20
+    sub x12, x20, x20, lsr #5
+    cmp x9, x12
     b.lo .Aextend
-    cmp x12, #16, lsl #12
+    add x12, x20, #16, lsl #12
+    cmp x9, x12
     b.ls .Acollect
 .Aextend:
     str x10, [x21]
@@ -563,8 +565,8 @@ vc_bytes:
     cbnz x0, .Amap_reuse
     // A repeated medium buffer can be much cheaper to clear than to
     // fault in again. Probe only a lone matching mapping, at most once
-    // per request. Bound the ordinary arena to the extent we can
-    // reuse, including in processes with a mix of allocation sizes.
+    // per request. Only build a full index if the ordinary arena
+    // fits in the extent we can recover.
     cbnz x28, .Amap_open
     cmp x17, #1
     b.ne .Amap_open
@@ -576,6 +578,37 @@ vc_bytes:
     ldr x11, [x21]
     cmp x11, x20
     b.ls .Acollect
+    // For a larger arena, prove the lone mapping unreachable without
+    // collecting regular blocks. Cap the scan at four times the mapping.
+    cmp x11, x20, lsl #2
+    b.hi .Amap_open
+    mov x24, x23             // empty ordinary range disables marking
+    ldr x12, [x16]
+    add x13, x12, x20
+    sub x13, x13, #16
+    b .Astack
+
+// A map-only probe starts with x28 zero. The normal root scan already
+// covers saved registers, the stack and managed cells. Scan every word
+// in the arena, including unreachable objects and holes. Even a stale
+// reference can only cause a miss. Mapped payloads never contain roots.
+.Amap_probe:
+    ldr x9, [x16, #8]
+    tbnz x9, #0, .Amap_held
+    mov x0, x23
+    ldr x1, [x21]
+    add x1, x23, x1
+    bl .Ascan
+    ldr x9, [x16, #8]
+    mov x26, x12
+    tbz x9, #0, .Amap_clear
+.Amap_held:
+    // Remove the temporary mark and reconstruct the counters clobbered
+    // by .Ascan before taking the original allocation path.
+    str x20, [x16, #8]
+    ldur x9, [x16, #-16]
+    add x9, x9, x20
+    ldur x10, [x16, #-8]
 .Amap_open:
     mov x0, #0
     mov x1, x20
@@ -693,6 +726,7 @@ vc_bytes:
     cbz x1, .Apending
     bl .Ascan
 .Apending:
+    cbz x28, .Amap_probe
     cbz x26, .Amap_sweep
     add x0, x23, x26
     ldur w26, [x0, #-12]
@@ -922,6 +956,7 @@ vc_bytes:
     str x9, [x27, #2304]
     cbnz x19, .Aholes
     cbz x26, .Amap_try
+.Amap_clear:
     // Reused extents already count towards .Amap_total. No new virtual
     // bytes were mapped since collection. Replace the logical length
     // and clear all data and padding, including the spare NUL.

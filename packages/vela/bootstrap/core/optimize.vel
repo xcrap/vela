@@ -297,6 +297,16 @@ fn expandRows(body: stringVector, first: u64, last: u64, n: u64, bytesPerRow: u6
     }
 }
 
+// A row address can still point into the allocation's padding after
+// the last step. Release these private scratch registers before a later
+// allocation scans them as roots. The original owner stays in its local.
+fn finishRows(done: string, division: bool, nested: bool, mut dst: stringVector) {
+    push(mut dst, "mov x2, #0")
+    if division { push(mut dst, "mov x4, #0") }
+    if nested { push(mut dst, "mov x13, #0") }
+    push(mut dst, "b " + done)
+}
+
 // Version a short counted loop over one fixed array. The unsigned guard
 // stop <= len / stride proves i * stride + offset < len without computing
 // an overflowing product. Keep the original loop for partial rows and
@@ -337,6 +347,7 @@ fn bufferLoop(src: stringVector, start: u64, cursor: u64, end: u64, mut dst: str
     walk = cursor == end + 1 && row >= cursor
     division = false
     usesScratch = false
+    hasBreak = false
     buffer = ~0
     bound = literalStop(src, start, end, cursor)
     inner = SuffixRows(0, 0, 0)
@@ -416,7 +427,7 @@ fn bufferLoop(src: stringVector, start: u64, cursor: u64, end: u64, mut dst: str
             continue
         }
         // No other calls, frame escapes, nested loops or users of x2.
-        // Clone only local branches. A break still targets the common exit.
+        // Clone only local branches. A break also releases the row address.
         index = slot(s)
         if inner.first != 0 && ((index <= inner.row && index+2 >= inner.row) ||
            at(s, 0, ".Lcore") || at(s, 0, "b ") || at(s, 0, "cb") ||
@@ -428,7 +439,10 @@ fn bufferLoop(src: stringVector, start: u64, cursor: u64, end: u64, mut dst: str
         } else if at(s, 0, ".Lcore") {
             s = part(s, 0, s.len - 1) + "_row:"
         } else if at(s, 0, "b .Lcore") || at(s, 0, "cbz x0, .Lcore") || at(s, 0, "cbnz x0, .Lcore") {
-            if s != "b " + done { s = s + "_row" }
+            if s == "b " + done {
+                hasBreak = true
+                s = "b .Lend_rows" + suffix
+            } else { s = s + "_row" }
         } else if s.len == 0 || s[0] == 'b' || s[0] == '.' || s == "ret" ||
                   at(s, 0, "cb") || at(s, 0, "tb") || contains(s, "x2") || contains(s, "w2") { return }
         if contains(s, "x3") || contains(s, "w3") { walk = false }
@@ -458,7 +472,7 @@ fn bufferLoop(src: stringVector, start: u64, cursor: u64, end: u64, mut dst: str
         push(mut dst, loadBuffer)
         push(mut dst, ".Lfixed" + suffix + ":")
         expandRows(body, pairStart, pairEnd, bound, stride*8, mut dst)
-        push(mut dst, "b " + done)
+        finishRows(done, division, false, mut dst)
         push(mut dst, ".Lchecked" + suffix + ":")
         return
     }
@@ -492,7 +506,8 @@ fn bufferLoop(src: stringVector, start: u64, cursor: u64, end: u64, mut dst: str
         push(mut dst, "cmp x0, x1")
         push(mut dst, "b.lo " + label)
     }
-    push(mut dst, "b " + done)
+    if hasBreak { push(mut dst, ".Lend_rows" + suffix + ":") }
+    finishRows(done, division, inner.first != 0, mut dst)
     push(mut dst, ".Lchecked" + suffix + ":")
 }
 
