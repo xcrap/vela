@@ -682,6 +682,84 @@ fn main() {
         self.assertIn("bl user_9600_guarded", asm)
         self.assertEqual(output, "11\n15\n17\n")
 
+    def test_multi_argument_leaf_forwards_locals_and_keeps_order(self):
+        before, asm, output = self.verify('''
+fn trace(x: u64) -> u64 {
+    print(x)
+    return x
+}
+fn run(h: u64, x: u64, y: u64, z: u64) -> u64 {
+    total = h
+    for i in 0..127 {
+        total = combine(total, i + (total >> 9), x, y, z)
+    }
+    return total
+}
+fn combine(a: u64, b: u64, c: u64, d: u64, e: u64) -> u64 {
+    v = (a - (b * c)) ^ d
+    return (v ^ (v >> 17)) + e
+}
+fn pair(a: u64, b: u64) -> u64 { return (a - b) * 0x9000000000000003 }
+fn main() {
+    print(7 + pair(trace(13), trace(11)))
+    print(run(~0, 7, 23, 45))
+}
+''')
+        for name in ('pair', 'combine'):
+            self.assertIn('bl user_9600_' + name, before)
+            self.assertNotIn('bl user_9600_' + name, asm)
+            self.assertIn('user_9600_' + name + ':', asm)
+        loop = asm.split('user_9600_run:', 1)[1].split('ret', 1)[0]
+        self.assertNotIn('str x0, [sp, #-16]!', loop)
+        mask = (1 << 64) - 1
+        h = mask
+        for i in range(127):
+            v = ((h - (i + (h >> 9)) * 7) ^ 23) & mask
+            h = ((v ^ (v >> 17)) + 45) & mask
+        self.assertEqual(list(map(int, output.split())), [13, 11, (7 + 2 * 0x9000000000000003) & mask, h])
+
+    def test_inline_wide_literal_and_reused_intermediates(self):
+        _, asm, output = self.verify('''
+fn scale(x: u64) -> u64 { return x * 0x9123456789abcdef + 0xff88aacc22221111 }
+fn scramble(x: u64) -> u64 {
+    v = (x ^ (x >> 7)) * 0xffffffffffffffff
+    w = (v + (v >> 31)) * 0x123456788888ffff
+    return w ^ (w >> 10)
+}
+fn main() {
+    for i in 0..200 { print(scramble(scale(i))) }
+}
+''')
+        self.assertNotIn("bl user_9600_scale", asm)
+        self.assertNotIn("bl user_9600_scramble", asm)
+        mask = (1 << 64) - 1
+        expected = []
+        for i in range(200):
+            x = (i * 0x9123456789abcdef + 0xff88aacc22221111) & mask
+            v = (-(x ^ (x >> 7))) & mask
+            w = ((v + (v >> 31)) * 0x123456788888ffff) & mask
+            expected.append(w ^ (w >> 10))
+        self.assertEqual(list(map(int, output.split())), expected)
+
+    def test_multi_argument_leaf_refusals(self):
+        _, asm, output = self.verify('''
+fn trace(x: u64) -> u64 {
+    print(x)
+    return x
+}
+fn triple(a: u64, b: u64, c: u64) -> u64 { return (a - b) * c }
+fn guarded(a: u64, b: u64) -> u64 { return (a - b) / b }
+fn reuse(a: u64, b: u64) -> u64 { return (a - b) * a }
+fn main() {
+    print(triple(7, 4, trace(13)))
+    print(reuse(9, 4))
+    print(guarded(17, 0))
+}
+''', failure=True)
+        for name in ('triple', 'guarded', 'reuse'):
+            self.assertIn('bl user_9600_' + name, asm)
+        self.assertEqual(output, '13\n39\n45\n')
+
     def test_preserve_traps(self):
         for expression in ("arr[i]", "10 / (3 - i)"):
             with self.subTest(expression=expression):

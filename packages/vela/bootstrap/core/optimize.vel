@@ -1541,17 +1541,17 @@ fn stageFloat(lines: stringVector, i: u64, end: u64, mut dst: stringVector) -> b
     return true
 }
 
-fn floatSource(s: string) -> bool {
+fn localSource(s: string) -> bool {
     return (at(s, 0, "ldr x0, ") && slot(s) < 160) || promotedSource(s, "mov x0, x") != ~0
 }
 
 // A nested expression may already use X12. Delay its outer left
 // operand until the pop if the right is pure and starts by replacing
 // X0. Only compiler locals are stable here, never a borrowed row.
-fn reloadFloat(mut dst: stringVector) -> bool {
+fn reloadLocal(mut dst: stringVector) -> bool {
     n = dst.len
-    if n < 6 || dst[n-1] != "mov x1, x0" || dst[n-2] != "fmov x0, d0" { return false }
-    i = n-2
+    if n < 6 || dst[n-1] != "mov x1, x0" { return false }
+    i = n-1
     while i > 1 && n-i <= 24 {
         i = i-1
         s = dst[i]
@@ -1559,13 +1559,20 @@ fn reloadFloat(mut dst: stringVector) -> bool {
             left = dst[i-1]
             first = i+1
             if promotedSource(dst[first], "mov x12, x") != ~0 { first = first+1 }
-            if !floatSource(left) || !floatSource(dst[first]) { return false }
+            if !localSource(left) || !localSource(dst[first]) { return false }
             for j in i+1..n { dst[j-2] = dst[j] }
             dst[n-2] = left
             pop(mut dst)
             return true
         }
-        if !floatSource(s) && promotedSource(s, "mov x12, x") == ~0 &&
+        // Pure integer instructions below write only x0 and x1. The
+        // frame slot or promoted register holding the left side cannot
+        // change. No labels, branches, other stack accesses or calls.
+        if promotedSource(s, "mov x1, x") != ~0 || at(s, 0, "lsr x0, x0, #") ||
+           at(s, 0, "lsl x0, x0, #") || at(s, 0, "asr x0, x0, #") { continue }
+        op = operation(dst, i)
+        if op <= 2 || (op >= 7 && op <= 12) { continue }
+        if !localSource(s) && promotedSource(s, "mov x12, x") == ~0 &&
            s != "mov x12, x0" && s != "mov x0, x12" && s != "mov x1, x0" &&
            s != "fmov d0, x0" && s != "fmov d1, x1" && s != "fmov x0, d0" &&
            s != "fsqrt d0, d0" && s != "fmul d0, d0, d1" &&
@@ -1662,7 +1669,7 @@ fn emit(lines: stringVector) {
             if target != saved { push(mut dst, "mov " + target + ", " + saved) }
             continue
         }
-        if s == "ldr x0, [sp], #16" && reloadFloat(mut dst) { continue }
+        if s == "ldr x0, [sp], #16" && reloadLocal(mut dst) { continue }
         push(mut dst, s)
     }
     if dst.len != 0 { print(joinText(dst, "\n")) }
@@ -1743,9 +1750,104 @@ fn leaf(src: stringVector, mut body: stringVector) -> bool {
     return body.len <= 20
 }
 
-// Keep just the first 32 lines per candidate while indexing forward
+// A unary call already has its argument in x0. For a wider call leave the
+// first on the stack and the second in x0. Match the callee's first use
+// of that pair, then substitute only reads of trailing argument slots.
+// The body cannot call out, branch, trap, or write through an alias.
+fn arithmeticLeaf(src: stringVector, mut body: stringVector) -> u64 {
+    if src.len < 12 || src[1] != "stp x29, x30, [sp, #-16]!" ||
+       src[2] != "sub sp, sp, #1280" || src[3] != "mov x29, sp" { return 0 }
+    count = 0
+    while count < 6 && src[4 + count] == "str x" + text(count) + ", [x29, #" + text(8 * count) + "]" {
+        count = count + 1
+    }
+    i = 4 + count
+    if count == 0 || i + 2 >= src.len || src[i] != "ldr x0, [x29, #0]" { return 0 }
+    depth = 1
+    if count == 1 {
+        depth = 0
+        i = i + 1
+        if src[i] == "str x0, [sp, #-16]!" && src[i + 1] == src[i - 1] {
+            push(mut body, src[i])
+            depth = 1
+            i = i + 2
+        }
+    } else if src[i + 1] == "ldr x1, [x29, #8]" {
+        push(mut body, "mov x1, x0")
+        push(mut body, "ldr x0, [sp], #16")
+        depth = 0
+        i = i + 2
+    } else if src[i + 1] == "str x0, [sp, #-16]!" && src[i + 2] == "ldr x0, [x29, #8]" {
+        i = i + 3
+    } else { return 0 }
+
+    while i < src.len && body.len < 32 {
+        s = src[i]
+        if leafReturn(src, i) {
+            if depth == 0 { return count }
+            return 0
+        }
+        local = slot(s)
+        if local >= 2 && local < count && (at(s, 0, "ldr x0,") || at(s, 0, "ldr x1,")) {
+            push(mut body, s)
+        } else if local >= count && local < 160 && at(s, 0, "str x0,") && i + 3 < src.len &&
+                  at(src[i + 1], 0, "ldr x0,") && slot(src[i + 1]) == local &&
+                  src[i + 2] == "str x0, [sp, #-16]!" && src[i + 3] == src[i + 1] {
+            // Both uses of the temporary already have its value in x0.
+            // Any other reference to the temporary rejects the entire plan.
+            push(mut body, src[i + 2])
+            depth = depth + 1
+            i = i + 3
+        } else if s == "str x0, [sp, #-16]!" {
+            push(mut body, s)
+            depth = depth + 1
+        } else if s == "ldr x0, [sp], #16" && depth != 0 {
+            push(mut body, s)
+            depth = depth - 1
+        } else if at(s, 0, "movz x1, #") || at(s, 0, "movk x1, #") || s == "mov x1, x0" {
+            push(mut body, s)
+        } else {
+            op = operation(src, i)
+            if op > 12 || (op >= 3 && op <= 6) { return 0 }
+            push(mut body, s)
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+fn inlineArithmetic(mut src: stringVector, code: stringVector, start: u64, count: u64) -> bool {
+    if src.len < 3 * count - 3 { return false }
+    cut = src.len - (3 * count - 3)
+    for k in 0..count {
+        if src[src.len - k - 1] != "ldr x" + text(k) + ", [sp], #16" { return false }
+    }
+    // Only the final arguments move into the expression, and every one
+    // must be a plain frame read. Earlier arguments may have side effects.
+    for k in 1..count {
+        pos = cut + (k - 1) * 2
+        if src[pos] != "str x0, [sp, #-16]!" { return false }
+        if k > 1 && (!at(src[pos - 1], 0, "ldr x0,") || slot(src[pos - 1]) >= 160) { return false }
+    }
+    args = stringVector()
+    for k in 2..count { push(mut args, src[cut + (k - 2) * 2 + 1]) }
+    while src.len > cut { pop(mut src) }
+    for i in start..code.len {
+        s = code[i]
+        if s == "" { break }
+        local = slot(s)
+        if local < count {
+            arg = args[local - 2]
+            s = part(s, 0, 6) + part(arg, 6, arg.len)
+        }
+        push(mut src, s)
+    }
+    return true
+}
+
+// Keep just the first 48 lines per candidate while indexing forward
 // references. The original definitions remain for indirect callers.
-fn leaves(input: string, mut index: dict, mut code: stringVector) {
+fn leaves(input: string, mut index: dict, mut arity: dict, mut code: stringVector) {
     src = stringVector()
     body = stringVector()
     for pos in 0..input.len {
@@ -1753,7 +1855,7 @@ fn leaves(input: string, mut index: dict, mut code: stringVector) {
         clear(mut src)
         clear(mut body)
         begin = pos
-        while begin < input.len && src.len < 32 {
+        while begin < input.len && src.len < 48 {
             end = begin
             while end < input.len && input[end] != 10 { end = end + 1 }
             line = part(input, begin, end)
@@ -1761,9 +1863,16 @@ fn leaves(input: string, mut index: dict, mut code: stringVector) {
             push(mut src, line)
             begin = end + 1
         }
-        if leaf(src, mut body) {
+        count = 1
+        if !leaf(src, mut body) {
+            clear(mut body)
+            count = arithmeticLeaf(src, mut body)
+        }
+        if count != 0 {
             name = src[0]
-            index["bl " + part(name, 0, name.len - 1)] = code.len + 1
+            key = "bl " + part(name, 0, name.len - 1)
+            arity[key] = count
+            index[key] = code.len + 1
             for i in 0..body.len { push(mut code, body[i]) }
             push(mut code, "")
         }
@@ -1774,7 +1883,8 @@ fn main() {
     input = readFile(arg(1))?
     index = dict()
     code = stringVector()
-    leaves(input, mut index, mut code)
+    arity = dict()
+    leaves(input, mut index, mut arity, mut code)
     budget = 0
     src = stringVector()
     begin = 0
@@ -1788,10 +1898,15 @@ fn main() {
             budget = 32
         }
         begin = end + 1
-        if budget != 0 && src.len >= 2 && at(line, 0, "bl user_") &&
-           src[src.len - 2] == "str x0, [sp, #-16]!" && src[src.len - 1] == "ldr x0, [sp], #16" {
+        if budget != 0 && src.len >= 2 && at(line, 0, "bl user_") {
             start = index[line]
-            if start != 0 {
+            count = arity[line]
+            if count > 1 && inlineArithmetic(mut src, code, start - 1, count) {
+                budget = budget - 1
+                continue
+            }
+            if count == 1 && src[src.len - 2] == "str x0, [sp, #-16]!" &&
+               src[src.len - 1] == "ldr x0, [sp], #16" {
                 pop(mut src)
                 pop(mut src)
                 for j in start - 1..code.len {
