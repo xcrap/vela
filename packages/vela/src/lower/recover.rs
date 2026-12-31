@@ -73,7 +73,7 @@ const BUILTINS: &[&str] = &[
     "vectors", "byteVectors", "swapRow", "sort", "clear", "joinText", "push", "pop", "hasKey", "keyAt",
     "valueAt", "contains", "slice", "success", "failure", "fail", "readFile", "writeFile",
     "readBlob", "writeBlob", "files", "home",
-    "arg", "freeze", "thaw", "snapshot", "view", "internKey", "copyBytes", "sqrt", "popcount", "floatBits",
+    "arg", "freeze", "thaw", "snapshot", "view", "internKey", "resetDict", "copyBytes", "sqrt", "popcount", "floatBits",
     "fromBits", "escapeHtml", "jsonQuote",
 ];
 

@@ -45,6 +45,18 @@ vx_map *vx_dict_reserved(size_t hint) {
 
 vx_map *vx_dict_new(void) { return vx_dict_reserved(0); }
 
+// A failed JSON projection keeps the selected keys. An ordinary index
+// releases its keys and can reuse the allocated slots on the next parse.
+void vx_dict_reset(vx_map *m, uint64_t projected) {
+    if (projected) {
+        for (size_t i = 0; i < m->count; ++i) m->entries[i].value = 0;
+        return;
+    }
+    for (size_t i = 0; i < m->count; ++i) vx_release(m->entries[i].key);
+    memset(m->slots, 0, m->capacity * sizeof(*m->slots));
+    m->count = 0;
+}
+
 void vx_dict_free(vx_map *m) {
     for (size_t i = 0; i < m->count; ++i) vx_release(m->entries[i].key);
     free(m->entries);

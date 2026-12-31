@@ -1,5 +1,7 @@
 # Calling native adapters
 
+For the bundled AppKit adapter on Apple Silicon, use `./vela build packages/vela-ui/desktop/admin.vel --package ui -o Admin`. This opts into a fixed set of signature-checked UI functions. The compiler links AppKit only for this package. See [Vela UI](https://xcrap.github.io/vela/docs/ui/platforms.html).
+
 Use an external declaration when Vela needs a trusted C implementation. The [decoder](../examples/native/main.vel) passes a byte buffer to a [C function](../examples/native/decode.c) that validates UTF-8 and returns an owned string.
 
 ```vela

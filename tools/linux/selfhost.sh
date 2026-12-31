@@ -176,6 +176,8 @@ case "${1-}" in
 vela 0.9.0-dev · standalone compiler
 
   vela run FILE [-- ARGS...]          Build and run a program
+  vela build FILE --package ui -o EXE  Link the AppKit package on Apple Silicon
+  vela build FILE --target wasm32-vela|x86_64-windows-gnu -o FILE  Build a resumable application
   vela build FILE [-o EXE]            Build an executable
   vela app FILE --name NAME --id IDENTIFIER -o PATH.app [--resource FILE]...  (Apple Silicon)
   vela library FILE --export NAME -o LIB.a  Export a static library and C header
@@ -238,6 +240,11 @@ HELP
         fi ;;
     build|run)
         case "${3-}" in
+            --package)
+                if [ "$system" = Darwin ] && [ "${4-}" = ui ]; then
+                    exec sh "$core_dir/hosted.sh" "$@"
+                fi
+                echo "expected --package ui on Apple Silicon" >&2; exit 1 ;;
             --sqlite) exec sh "$core_dir/hosted.sh" "$@" ;;
             --native)
                 if [ "$system:$(uname -m):${VELA_REFERENCE_ARM64:-0}" = Linux:x86_64:0 ]; then

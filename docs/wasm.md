@@ -53,3 +53,9 @@ Integers wrap at 64 bits, including signed minimum divided by −1. Shift counts
 This target omits strings, blobs, buffers, collections, checked results, callbacks, external calls and host services such as printing or files. It accepts neither `--native` nor `--sysroot`. The usual `check` command validates Vela source. Use `build` with the target and an explicit `-o` to check target support. A failed build leaves an existing destination intact.
 
 Run `python3 -B packages/vela/tests/wasm.py` to check diagnostics, output protection, module exports and execution. Install Node.js to run the engine assertions.
+
+## Interactive applications
+
+Use `packages/vela-ui/ui wasm packages/vela-ui/desktop/admin.vel -o admin-web` for a self-contained browser application. The launcher stages the shared window protocol and invokes `./vela build FILE --target wasm32-vela -o model.wasm`. The full workspace requires Rust and Zig for this backend. The checked IR supplies strings, collections, results, callbacks, checked indexing and wrapping arithmetic. Unsupported services fail at compile time.
+
+The reactor exports `resume_app` and `provide_input`. Resume returns one when a read from `@input` suspends, and zero when the app returns. Write one NUL-free UTF-8 reply into the buffer returned by `provide_input(length)` before resuming. The browser host supplies the output stream and uses Vela's length-prefixed UI frames. See [platforms and packaging](https://xcrap.github.io/vela/docs/ui/platforms.html).

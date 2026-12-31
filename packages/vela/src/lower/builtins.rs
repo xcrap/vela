@@ -14,6 +14,7 @@ pub(crate) fn signature(name: &str) -> Option<(&'static str, &'static [Ty], Ty)>
         "freeze" => ("vx_freeze", &[Bytes], Blob),
         "snapshot" => ("vx_snapshot", &[Bytes, U64, U64], Checked(Box::new(Blob))),
         "thaw" => ("vx_thaw", &[Blob], Bytes),
+        "resetDict" => ("vx_dict_reset", &[Dict, Bool], Void),
         "internKey" => ("vx_dict_intern", &[Dict, Str], U64),
         "home" => ("vx_home", &[], Str),
         "files" => ("vx_files", &[Str], Result),

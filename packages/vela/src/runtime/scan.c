@@ -4,6 +4,7 @@ uint64_t vx_scan_utf8(const uint8_t *bytes, uint64_t len, uint64_t start, uint64
     return start == stop || vx_validate_utf8(bytes + start, stop - start, 0);
 }
 
+#ifndef VX_PORTABLE
 // Count transitions from ASCII whitespace into non-whitespace. Treat the
 // beginning of the string as a separator and carry state between blocks.
 uint64_t vx_scan_words(const char *text) {
@@ -34,6 +35,8 @@ uint64_t vx_scan_words(const char *text) {
     }
     return count;
 }
+
+#endif
 
 // Native ABI for scan.Integer. No borrowed pointers escape.
 typedef struct { int64_t value; uint64_t end; } vx_integer;
@@ -91,6 +94,7 @@ vx_integer vx_scan_integer(const char *text, uint64_t start) {
     return (vx_integer){ negative ? -(int64_t)value : (int64_t)value, i };
 }
 
+#ifndef VX_PORTABLE
 #if defined(__linux__) && defined(__x86_64__)
 #include "x86_bytes.h"
 #endif
@@ -211,3 +215,5 @@ vx_unsigned vx_scan_unsigned(const uint8_t *p, size_t n, size_t start, size_t en
     }
     return (vx_unsigned){v, 1};
 }
+
+#endif // !VX_PORTABLE

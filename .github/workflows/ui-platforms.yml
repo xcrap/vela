@@ -1,0 +1,86 @@
+name: Vela UI applications
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - packages/vela-ui
+      - packages/vela/src/portable.*
+      - packages/vela/tests/ui_targets.py
+      - .github/workflows/ui-platforms.yml
+
+permissions:
+  contents: read
+
+jobs:
+  applications:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build AppKit, browser and Windows applications
+        run: |
+          git submodule update --init packages/vela-ui packages/vela-http packages/vela-sqlite
+          command -v zig || brew install zig
+          zig version
+          mkdir -p .build
+          python3 -B packages/vela/tests/ui_targets.py
+          packages/vela-ui/ui windows packages/vela-ui/desktop/admin.vel -o .build/windows
+          packages/vela-ui/ui wasm packages/vela-ui/desktop/admin.vel -o .build/browser
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-source
+          path: .build/windows
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: browser
+          path: .build/browser
+          if-no-files-found: error
+
+  windows:
+    needs: applications
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      QT_QPA_PLATFORM: windows
+      VELA_QT_GPU: Direct3D12
+      QT_D3D_PREFER_SOFTWARE_RENDERER: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: windows-source
+          path: win
+      - name: Exercise Direct3D and the native Windows model
+        run: |
+          git submodule update --init packages/vela-ui
+          python -m pip install PySide6-Essentials==6.12.1 pyinstaller
+          $env:VELA_WINDOWS_MODEL = (Resolve-Path win/model.exe).Path
+          python -B packages/vela-ui/tests/texture.py
+          if ($LASTEXITCODE) { exit 1 }
+          python -B packages/vela-ui/tests/qt_host.py
+      - name: Package and launch Vela Admin
+        run: |
+          cmd /c win\package.cmd
+          if ($LASTEXITCODE) { exit 1 }
+          $app = Start-Process win/dist/VelaApp/VelaApp.exe -PassThru
+          for ($i=0; $i -lt 90; $i++) {
+            Start-Sleep -Seconds 1
+            $app.Refresh()
+            if ($app.HasExited) { throw 'Application exited before launch' }
+            if ($app.MainWindowTitle -eq 'Vela Admin') { break }
+          }
+          if ($app.MainWindowTitle -ne 'Vela Admin') { throw $app.MainWindowTitle }
+          if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000) -or $app.ExitCode) {
+            throw 'Vela Admin failed to close'
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Vela-Admin-Windows
+          path: win/dist/VelaApp
+          if-no-files-found: error

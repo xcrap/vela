@@ -38,6 +38,25 @@ if [ "$action" = link ]; then
     "$driver" program "$dest/program.s" "$mode" >> "$work/app.s"
     # The adapter needs local arena and string helpers. Assemble it in the
     # hosted runtime's translation unit only when the program calls it.
+    if [ "${3-}" = --package-ui ]; then
+        adapter=$root/packages/vela-ui/native
+        [ -f "$adapter/Package.s" ] || die "missing Vela UI checkout, run git submodule update --init packages/vela-ui"
+        # AppKit owns the main thread. The Vela entry starts on its own
+        # stack so the collector's bounds never include native event loops.
+        sed -e 's/^\.globl _main$/.globl _VUIRuntimeMain/' -e 's/^_main:$/_VUIRuntimeMain:/' "$work/app.s" > "$work/ui.s"
+        cat "$adapter/Package.s" >> "$work/ui.s"
+        printf '.set VELA_HOSTED, 1\n' > "$work/abi.s"
+        cat "$here/abi.s" >> "$work/abi.s"
+        assemble "$work/abi.s" "$work/abi.o"
+        assemble "$work/ui.s" "$work/app.o"
+        vt=$adapter/vendor/libvterm
+        /usr/bin/clang -arch arm64 -O2 -fobjc-arc -fmodules -DVELA_PACKAGE_UI \
+            -I"$vt/include" -I"$vt/src" "$vt"/src/*.c -framework ImageIO -lz \
+            -I"$root/packages/vela/src" "$work/app.o" "$work/abi.o" "$adapter"/*.m \
+            -Wl,-stack_size,0x2000000 -framework Carbon -framework Security -framework UserNotifications \
+            -framework Metal -framework AppKit -framework QuartzCore -o "$dest/program"
+        exit 0
+    fi
     if [ "${3-}" = --sqlite ] && grep -qx 'bl vx_sql' "$dest/program.s"; then
         cat "$here/sqlite.s" >> "$work/app.s"
         set -- -lsqlite3

@@ -7,6 +7,12 @@ compiler="$packages/vela"
 source_dir="$compiler/src"
 tokens="$root/apps/vela-tokens"
 web="$packages/vela-web"
+# Only these explicitly requested cross targets need the Rust IR emitter.
+# Never retry an unsuccessful standalone build with a different compiler.
+case "${1-}:${3-}:${4-}:${VELA_DRIVER-default}" in
+    build:--target:wasm32-vela:default|build:--target:x86_64-windows-gnu:default)
+        . "$root/tools/legacy.sh" ;;
+esac
 case "$(uname -sm)" in
     "Linux "*|"Darwin arm64")
         if [ -f "$root/tools/linux/selfhost.sh" ]; then . "$root/tools/linux/selfhost.sh"; fi

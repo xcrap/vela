@@ -45,6 +45,10 @@ case "$cmd:${1-}" in
                     exit 1 ;;
             esac
         done ;;
+    build:--package|run:--package)
+        [ "$target" = arm64-apple-darwin ] && [ "${2-}" = ui ] || exit 1
+        foreign=--package-ui
+        shift 2 ;;
     build:--native|run:--native)
         [ -n "${2-}" ] || { echo "expected a trusted .link manifest" >&2; exit 1; }
         foreign=--native
@@ -54,7 +58,7 @@ case "$cmd:${1-}" in
     native-object:*) foreign=--native ;;
 esac
 case "$target:$foreign" in
-    *:|x86_64-linux-gnu:*|arm64-apple-darwin:--sqlite) ;;
+    *:|x86_64-linux-gnu:*|arm64-apple-darwin:--sqlite|arm64-apple-darwin:--package-ui) ;;
     *) echo "Standalone native links require Linux x86-64" >&2; exit 1 ;;
 esac
 if [ "$cmd:${1-}:${2-}" = build:--target:wasm32-unknown-unknown ]; then
@@ -289,6 +293,7 @@ reference_plan() {
     run_tool "$stage/vela-core" --plan "$host" "$@"
 }
 mode=${foreign:---hosted}
+if [ "$foreign" = --package-ui ]; then mode=--native; fi
 if [ "$cmd" = native-object ] && [ "$#" -gt 0 ]; then mode=--inspect; fi
 case "$cmd" in
     check|map|brief) mode=--check ;;

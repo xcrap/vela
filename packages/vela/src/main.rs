@@ -18,6 +18,7 @@ mod project;
 mod reachability;
 use reachability::Roots;
 mod wasm;
+mod portable;
 mod recover;
 mod report;
 mod hostsys;
@@ -156,6 +157,21 @@ fn driver() -> Result<u8, String> {
             return Err("--no-foreign excludes --native and --sysroot".into());
         }
     }
+    // Application targets use the checked register IR, before architecture-specific
+    // optimizations. They have a main and an explicit destination, like native builds.
+    let application = if args.first().map(String::as_str) == Some("build")
+        && args.get(2).map(String::as_str) == Some("--target")
+        && matches!(args.get(3).map(String::as_str), Some("wasm32-vela" | "x86_64-windows-gnu"))
+    {
+        if strict || args.len() != 6 || args[4] != "-o" {
+            return Err("application targets require -o FILE and exclude --native".into());
+        }
+        let name = args[3].clone();
+        args.drain(2..4);
+        Some(name)
+    } else {
+        None
+    };
     let cmd = args.first().map(String::as_str).unwrap_or("--help");
     match cmd {
         "--help" | "-h" | "help" => {
@@ -201,7 +217,7 @@ fn driver() -> Result<u8, String> {
         if freestanding_build {
             freestanding::validate(&project.funcs)?;
         }
-        let portable = standalone && !x86
+        let portable = application.is_none() && standalone && !x86
             && (linux || project.modules.iter().any(|m| m.path == "@std/http.vel"));
         lower::with_runtime(
             &project.funcs,
@@ -209,7 +225,7 @@ fn driver() -> Result<u8, String> {
             &project.names,
             needs_main,
             trusted,
-            optimize,
+            optimize && application.is_none(),
             portable,
         )
     }) {
@@ -289,6 +305,14 @@ fn driver() -> Result<u8, String> {
                 }
             }
         }
+    }
+    if let Some(name) = application {
+        reachability::retain_used(&mut funcs, Roots::Main);
+        let bytes = portable::build(&funcs, &name)?;
+        let dest = output.expect("application destination");
+        publish(&dest, &bytes, name == "x86_64-windows-gnu")?;
+        println!("Built {}", inspect::text::clean(&dest.display().to_string(), usize::MAX));
+        return Ok(0);
     }
     if target == Target::Wasm {
         let bytes = match wasm::generate(&project.funcs, funcs) {

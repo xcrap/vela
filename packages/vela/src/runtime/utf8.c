@@ -33,7 +33,7 @@ static inline const vx_utf8_tables *vx_utf8_lookup(void) {
     return &tables;
 }
 
-#if defined(__linux__) && defined(__x86_64__) && (defined(__AVX2__) || defined(VX_STANDALONE_ADAPTER))
+#if defined(VX_PORTABLE) || (defined(__linux__) && defined(__x86_64__) && (defined(__AVX2__) || defined(VX_STANDALONE_ADAPTER)))
 // Small inputs need no vector setup or copying. Restrict the first
 // continuation to exclude overlong forms, surrogates and values > U+10FFFF.
 static inline int vx_utf8_short(const uint8_t *p, size_t n, int reject_nul) {
@@ -55,7 +55,7 @@ static inline int vx_utf8_short(const uint8_t *p, size_t n, int reject_nul) {
     return 1;
 }
 
-#ifdef __AVX2__
+#if defined(__AVX2__) && !defined(VX_PORTABLE)
 #include "x86_utf8.c"
 #else
 // The standalone C bridge needs only checked text at the ABI boundary.

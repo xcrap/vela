@@ -1837,7 +1837,23 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string, position: u64) -> u
         }
         reject(p, "expected )")
     }
-    if n <= 12 {
+    // Darwin accepts eight register arguments. The compiler saves one
+    // value per 16 bytes, the Apple ABI packs extra word arguments at 8.
+    extra = 0
+    if native && p[8177] == 1 && n > 8 {
+        extra = ((n - 8 + 1) / 2) * 16
+        print("sub sp, sp, #" + text(extra))
+        for i in 0..n {
+            offset = extra + (n - 1 - i) * 16
+            if i < 8 { print("ldr x" + text(i) + ", [sp, #" + text(offset) + "]") }
+            else {
+                print("ldr x9, [sp, #" + text(offset) + "]")
+                print("str x9, [sp, #" + text((i - 8) * 8) + "]")
+            }
+        }
+        extra = extra + n * 16
+        n = 0
+    } else if n <= 12 {
         while n > 0 {
             n = n - 1
             restore(n)
@@ -1851,6 +1867,7 @@ fn call(s: string, mut p: u64[], owner: u64, callee: string, position: u64) -> u
         print("blr x16")
     } else if native {
         print("bl " + nativeLabel(p, base, callee))
+        if extra != 0 { print("add sp, sp, #" + text(extra)) }
         nativeResult(mut p, p[base + 2])
     } else if (p[base + 35] & 1) != 0 {
         // Never lower an unapproved adapter, including during inspection.
@@ -3326,8 +3343,10 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
             if p[8178] == 0 { p[8178] = base }
         }
         if native && p[8176] == 2 {
-            if n > 12 { reject(p, "native adapters accept up to 12 parameters") }
-            if emit { nativeStub(nativeLabel(p, base, key)) }
+            if p[8177] == 0 {
+                if n > 12 { reject(p, "native adapters accept up to 12 parameters") }
+                if emit { nativeStub(nativeLabel(p, base, key)) }
+            }
         }
         p[base + 35] = p[base + 35] | 1
         return
@@ -3607,7 +3626,6 @@ fn compile() {
     if onlySyntax { first = first + 1 }
     if mode == "--check" || mode == "--check-json" { p[8176] = 1 }
     if mode == "--native" {
-        if p[8177] != 0 { fail("native adapter bridge requires Linux") }
         p[8176] = 2
     }
     if mode == "--sqlite" {

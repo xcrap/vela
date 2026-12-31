@@ -71,6 +71,8 @@ def bundle(with_native=False):
     revisions = [f"{commit} vela"]
     for folder, paths in PACKAGES.items():
         pin = git(ROOT, "rev-parse", f"{commit}:{folder}").decode().strip()
+        if with_native and folder == "packages/vela-ui":
+            paths = paths + ["desktop", "native"]
         inputs.update(collect(ROOT / folder, pin, paths, folder + "/"))
         revisions.append(f"{pin} {folder}")
     if not with_native and any(Path(name).suffix in {".c", ".h", ".rs"} for name in inputs):
@@ -93,7 +95,7 @@ def write(files, output):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path, help="new .tar.gz output path")
-    parser.add_argument("--with-native", action="store_true", help="include the optional C adapter example and header")
+    parser.add_argument("--with-native", action="store_true", help="include the C adapter example, header and Apple Silicon UI adapter")
     args = parser.parse_args()
     files = bundle(args.with_native)
     with args.archive.open("xb") as stream:

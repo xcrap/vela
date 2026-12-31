@@ -33,7 +33,7 @@ impl<'a> Sigs<'a> {
             "home", "arg", "readFile", "readBlob", "writeFile", "writeBlob", "failure",
             "fail", "slice", "escapeHtml", "jsonQuote", "jsonUnquote", "jsonScan",
             "scan.words", "scan.integer", "scan.asBytes",
-            "internKey", "jsonEvents", "jsonFields", "jsonRows", "jsonNumericRows",
+            "internKey", "resetDict", "jsonEvents", "jsonFields", "jsonRows", "jsonNumericRows",
         ];
         let mut catalog = Catalog::new(records, enums, functions.len() + builtins.len());
         for name in builtins {
