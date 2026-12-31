@@ -18,9 +18,11 @@ The [comparison board](https://xcrap.github.io/vela/benchmarks/) covers [all 21 
 
 To reproduce the published charts from the raw reports, run `python3 -B tools/home_comparisons.py --check` for the seven categories and `python3 -B tools/home_benchmarks.py --check` for the three homepage suites. Omit `--check` to regenerate the files.
 
-The [latest standalone report](results/v0.9-linux-bits/README.md) covers the self-hosted compiler and all nine native suites alongside the new comparisons. Vela beat both Rust and Blood on 9 of 27 strict CPU workloads and had lower elapsed medians than both on 6 of 41 workloads. The strict gate failed.
+The [latest standalone report](results/v0.9-linux-reuse/README.md) covers the self-hosted compiler and all nine native suites alongside the new comparisons. Vela beat both Rust and Blood on 11 of 27 strict CPU workloads and had lower elapsed medians than both on 10 of 41 workloads. The strict gate failed.
 
-The [previous standalone report](results/v0.9-linux-inline/README.md) recorded 9 strict wins on 27 CPU workloads and 6 leads on 41 elapsed workloads. The [paired results](results/v0.9-linux-inline/README.md#matched-vela-builds) cover 22 workloads.
+The [previous standalone report](results/v0.9-linux-bits/README.md) recorded 9 strict wins on 27 CPU workloads and 6 leads on 41 elapsed workloads. The [paired results](results/v0.9-linux-bits/README.md#matched-vela-builds) cover 23 workloads.
+
+The [inlining report](results/v0.9-linux-inline/README.md) recorded 9 strict wins on 27 CPU workloads and 6 leads on 41 elapsed workloads. The [paired results](results/v0.9-linux-inline/README.md#matched-vela-builds) cover 22 workloads.
 
 The [string and allocation report](results/v0.9-linux-strings/README.md) recorded 11 strict wins on 27 CPU workloads and 7 leads on 41 elapsed workloads. The [paired results](results/v0.9-linux-strings/README.md#matched-vela-builds) cover 16 workloads.
 

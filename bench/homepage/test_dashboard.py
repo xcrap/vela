@@ -36,6 +36,25 @@ class Dashboard(unittest.TestCase):
             for i, lang in enumerate(("vela", "blood", "rust")):
                 self.assertAlmostEqual(row["rivals"][i], median(p["wall_ns"][lang] for p in rivals) / 1e6)
 
+    def test_fault_counts(self):
+        html = charts.fault_table()
+        self.assertEqual(html.count('<th scope="row">'), len(charts.RUNTIME))
+        for filename in ("runtime/paired.json", "runtime/pinned.json"):
+            doc = charts.read(filename)
+            counts = doc["cases"]["alloc_churn_mixed"]["minor_faults"]
+            row = html.split(">Mixed allocations</th>")[1].split("</tr>")[0]
+            for arm in ("before", "after"):
+                self.assertIn(f'>{median(pair[arm] for pair in counts):,.1f}<', row)
+            original = charts.read
+            with patch.object(charts, "read", lambda path: doc if path == filename else original(path)):
+                for value in (True, -1, 0.5):
+                    counts[0]["before"] = value
+                    with self.assertRaises(ValueError):
+                        charts.fault_table()
+                counts.pop(0)
+                with self.assertRaises(ValueError):
+                    charts.fault_table()
+
     def test_broken_pairs(self):
         for fault in ("time", "order", "compiler", "checksum", "missing"):
             with self.subTest(fault=fault):

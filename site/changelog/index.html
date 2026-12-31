@@ -155,6 +155,21 @@
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
         <time datetime="2026-12-31" class="mono">31 Dec 2026</time>
        </div>
+    <article id="change-92961a5" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/92961a5cf7fa82770bcc06679d0399e846fb580d">92961a5 ↗</a></div>
+     <h4><a href="#change-92961a5">Count bits without a temporary array</a></h4>
+     <p>Vela can combine two checked loops into one pass on x86-64. It also groups four histogram updates at a time and reuses both fields of a successful result.</p><a href="../benchmarks/#memory" class="under">Compare bitset intersection <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-4e1c3b0" data-area="language">
+     <div class="sub mono"><span>Runtime</span><a class="hash" href="https://github.com/xcrap/vela/commit/4e1c3b09aadd0b13e2c30cf9afed08478fd09d2c">4e1c3b0 ↗</a></div>
+     <h4><a href="#change-4e1c3b0">Reuse free space in the arena</a></h4>
+     <p>Small requests on x86-64 can take part of a free block without saving every collector register. The rest of the block stays available for later requests.</p><a href="../benchmarks/#memory" class="under">Compare mixed allocations <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-7cadea4" data-area="language">
+     <div class="sub mono"><span>Runtime</span><a class="hash" href="https://github.com/xcrap/vela/commit/7cadea48829d3958d1b3a29ea07e9e6e38860dfa">7cadea4 ↗</a></div>
+     <h4><a href="#change-7cadea4">Size the next allocation window</a></h4>
+     <p>The collector counts bytes that remain in use. Small working sets can reuse memory earlier, while larger ones get more room to grow.</p><a href="../benchmarks/#memory" class="under">Compare memory use <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
     <article id="change-28bc9be" data-area="language">
      <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/28bc9bed65e727b7545818859f5833a7e687269f">28bc9be ↗</a></div>
      <h4><a href="#change-28bc9be">Process several array elements per instruction</a></h4>

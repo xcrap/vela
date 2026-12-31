@@ -15,8 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from bench.homepage import paired as trials
 
-REPORTS = ROOT / "bench/results/v0.9-linux-bits"
-PRIOR = ROOT / "bench/results/v0.9-linux-inline"
+REPORTS = ROOT / "bench/results/v0.9-linux-reuse"
+PRIOR = ROOT / "bench/results/v0.9-linux-bits"
 PAIRS = "paired.json"
 SITE = ROOT / "site/benchmarks/lab.json"
 CLI = "search/wall.json"
@@ -241,6 +241,37 @@ def native_changes():
     return rows
 
 
+def fault_table():
+    trials = [read(f"runtime/{name}.json") for name in ("paired", "pinned")]
+    order = [["before", "after"], ["after", "before"]] * 6
+    require(trials[0]["builds"] == trials[1]["builds"], "fault counter builds")
+    out = ['<details class="rivals faults"><summary>Compare minor page faults</summary>',
+           '<p>A minor fault can occur when a program first touches a page of memory. '
+           'These counts cover startup, input preparation and five timed passes. They do not measure '
+           'bytes allocated or time spent. Each bar shows a median across 12 processes. '
+           'Yellow identifies the new build. Each row has its own scale.</p>',
+           '<div class="rival-scroll" tabindex="0" role="region" aria-label="Minor page faults per process">'
+           '<table><thead><tr><th scope="col">Workload</th>'
+           '<th scope="colgroup" colspan="2">Usual scheduling</th>'
+           '<th scope="colgroup" colspan="2">One CPU</th></tr>'
+           '<tr><th scope="col">Faults</th>' + '<th scope="col">Before</th><th scope="col">After</th>' * 2 +
+           '</tr></thead><tbody>']
+    for key, name in RUNTIME.items():
+        values = []
+        for run in trials:
+            counts = run["cases"][key].get("minor_faults")
+            require(isinstance(counts, list) and [list(row) for row in counts] == order, key)
+            require(all(type(n) is int and n >= 0 for row in counts for n in row.values()), key)
+            values.extend(median(row[arm] for row in counts) for arm in ("before", "after"))
+        out.append(f'<tr><th scope="row">{escape(name)}</th>')
+        for tag, value in zip(("span", "strong") * 2, values):
+            out.append(f'<td><{tag} style="--extent:{100 * value/max(1, *values):.2f}%">'
+                       f'{value:,.1f}</{tag}></td>')
+        out.append('</tr>')
+    out.append('</tbody></table></div></details>')
+    return "\n".join(out)
+
+
 def rival_table(rows):
     out = ['<details class="rivals"><summary>Compare with Blood and Rust</summary>',
            '<p>Median elapsed milliseconds from the three-language comparison. '
@@ -362,7 +393,7 @@ def build_table(groups):
          "Elapsed time per file, or per complete traversal for the three JSON streams. Includes file loading and startup."),
         ("memory", "Runtime", native_changes(),
          "Each process reports the median of five passes. The clock excludes startup and fixture setup. "
-         "Bitset intersection writes an array of matching bits, then counts them. Mixed allocation repeatedly replaces vectors. The arena workload fills and reads records in one array."),
+         "The new build counts matching bits without writing a temporary array when the input checks pass. Mixed allocation repeatedly replaces vectors. The arena workload fills and reads records in one array."),
         ("search", "Search", pairs("grep"),
          "The search algorithms are unchanged. Both builds ran in the same rotation as Rust, Blood and ripgrep."),
     ]
@@ -389,6 +420,8 @@ def build_table(groups):
         out.append(rival_table(rows))
         if key in ("parsing", "memory"):
             out.append(repeat_chart(key, base))
+        if key == "memory":
+            out.append(fault_table())
         out.append('</section>')
     return "\n".join(out)
 
