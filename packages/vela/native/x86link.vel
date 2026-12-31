@@ -965,7 +965,7 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
     scratch = heap(8192)
     offsets = array(sizes[0] / 4 + 1)
     scans = array(offsets.len)
-    x86scan.index(symbols, mut scans)
+    x86scan.index(src, symbols, mut scans)
     // Recognize entire fills before marking their individual byte calls.
     x86fill.index(src, symbols, mut scans)
     managedCalls(src, symbols, mut scans)

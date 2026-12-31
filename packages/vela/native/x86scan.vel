@@ -4,13 +4,15 @@ import x86decimal
 import x86bytes
 import x86hex
 import x86json
+import x86text
 
-fn index(symbols: dict, mut scans: u64[]) {
+fn index(src: u8[], symbols: dict, mut scans: u64[]) {
     if !hasKey(symbols, ".Lmanaged_scans") && !hasKey(symbols, ".Lmanaged_pair_scans") { return }
     x86decimal.index(symbols, mut scans)
     x86bytes.index(symbols, mut scans)
     x86hex.index(symbols, mut scans)
     x86json.index(symbols, mut scans)
+    x86text.index(src, symbols, mut scans)
     // The pair-return runtime resolves raw and tagged buffers before .Vlead.
     lead = symbols[".Vlead"]
     if hasKey(symbols, ".Lmanaged_pair_scans") && lead >= 320 &&
@@ -26,8 +28,11 @@ fn emit(kind: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
     if kind >> 32 == 2 { return x86bytes.lines(kind & 0xffffffff, offsets, mut out, at) }
     if kind >> 32 == 1 { return x86hex.emit(kind & 0xffffffff, offsets, mut out, at) }
     if kind >> 30 == 1 { return x86bytes.writeHint(kind & 0x3fffffff, offsets, mut out, at) }
-    if kind >= 256 { return x86decimal.emit(kind, mut out, at) }
     if kind >= 120 && kind <= 128 { return x86json.emit(kind, mut out, at) }
+    if kind >> 29 == 1 || (kind >= 130 && kind <= 132) {
+        return x86text.emit(kind, offsets, mut out, at)
+    }
+    if kind >= 256 { return x86decimal.emit(kind, mut out, at) }
     if kind >= 100 { return x86bytes.emit(kind, mut out, at) }
     if kind == 2 { return asciiPrefix(mut out, at) }
     return utf8(mut out, at)

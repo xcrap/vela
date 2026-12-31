@@ -15,7 +15,7 @@ fn index(symbols: dict, mut scans: u64[]) {
         if k == 1 { label = "user_9600_scan_equal" }
         if k == 2 { label = ".Ksum_words" }
         if k == 3 { label = ".Ksum_bytes" }
-        if k == 4 { label = ".Kcopy" }
+        if k == 4 { continue } // .Kcopy is validated by x86text
         if k == 5 { label = ".Khash" }
         if k == 6 { label = ".Kcompare" }
         if k == 7 { label = ".Vcompare" }
@@ -302,30 +302,45 @@ fn shortKeys(kind: u64, direct: bool, target: u64, mut out: u8[], at: u64) -> u6
     return p
 }
 
-// .Kcopy advances x0 and x1 by x2. Copy exactly the same forward words
-// as the source loop, including for overlapping ranges. Leave the final
-// partial word and the flags to the ordinary tail. The last full load
-// remains visible in x9 when there are no trailing bytes.
+// .Kcopy advances x0 and x1 by x2. The order and width of every
+// transfer matter when the ranges overlap. The original loop ends
+// with CMP of the remaining 0..7 bytes against eight, and x9 holds
+// the last load. A zero-byte copy preserves x9.
 fn forward(mut out: u8[], at: u64) -> u64 {
-    pos = x86.op(mut out, at, 0x4883ff08)     // cmp rdi,8
-    small = x86.op(mut out, pos, 0x72)         // jb tail
-    pos = x86.op(mut out, small + 1, 0x4883ff10) // cmp rdi,16
-    many = x86.op(mut out, pos, 0x73)          // jae bulk
-    pos = x86.op(mut out, many + 1, 0x488b06488903) // mov rax,[rsi]; mov [rbx],rax
-    pos = x86.op(mut out, pos, 0x4883c6084883c308)
-    pos = x86.op(mut out, pos, 0x4883ef08)     // sub rdi,8
-    done = x86.op(mut out, pos, 0xeb)
-    pos = done + 1
-    out[many] = pos - many - 1
-    pos = x86.op(mut out, pos, 0x4889f948c1e903) // mov rcx,rdi; shr rcx,3
-    pos = x86.op(mut out, pos, 0x89fa83e207)     // mov edx,edi; and edx,7
-    pos = x86.op(mut out, pos, 0x4889dff348a5)   // mov rdi,rbx; rep movsq
-    pos = x86.op(mut out, pos, 0x4889fb89d7)     // mov rbx,rdi; mov edi,edx
-    pos = x86.op(mut out, pos, 0x488b43f8)       // mov rax,[rbx-8]
-    out[done] = pos - done - 1
-    pos = x86.store(mut out, pos, 0, 9)
-    out[small] = pos - small - 1
-    return pos
+    small = x86.op(mut out, at, 0x4883ff0872) // cmp rdi,8 / jb tail
+    many = x86.op(mut out, small+1, 0x4883ff1073)
+    p = x86.op(mut out, many+1, 0x488b06488903) // one word
+    p = x86.op(mut out, p, 0x4883c6084883c308)
+    done = x86.op(mut out, p, 0x4883ef08eb)
+    out[many] = done-many
+    p = x86.op(mut out, done+1, 0x4889f948c1e903) // rcx = count / 8
+    p = x86.op(mut out, p, 0x89fa83e207)         // edx = count & 7
+    p = x86.op(mut out, p, 0x4889dff348a5)       // rdi = rbx, rep movsq
+    p = x86.op(mut out, p, 0x4889fb89d7)
+    p = x86.op(mut out, p, 0x488b43f8)           // last full word
+    out[done] = p-done-1
+    p = x86.store(mut out, p, 0, 9)
+    p = x86.op(mut out, p, 0x4883ff08)
+    out[small] = p-small-1
+    p = x86.op(mut out, p, 0xf5)                 // ARM carry is !borrow
+    p = x86.save(mut out, p)
+    empty = x86.op(mut out, p, 0x85ff74)
+    two = x86.op(mut out, empty+1, 0x40f6c70474)
+    p = x86.op(mut out, two+1, 0x8b068903)
+    p = x86.op(mut out, p, 0x4883c6044883c304)
+    out[two] = p-two-1
+    one = x86.op(mut out, p, 0x40f6c70274)
+    p = x86.op(mut out, one+1, 0x0fb706668903)
+    p = x86.op(mut out, p, 0x4883c6024883c302)
+    out[one] = p-one-1
+    finish = x86.op(mut out, p, 0x40f6c70174)
+    p = x86.op(mut out, finish+1, 0x0fb6068803)
+    p = x86.op(mut out, p, 0x48ffc648ffc3)
+    out[finish] = p-finish-1
+    p = x86.store(mut out, p, 0, 9)
+    p = x86.op(mut out, p, 0x31ff)
+    out[empty] = p-empty-1
+    return x86.op(mut out, p, 0x41ffa7f0000000)
 }
 
 // At .Kcompare the remaining length is in x9. At .Vcompare x4 is
@@ -694,25 +709,39 @@ fn lineSetup(mut out: u8[], at: u64) -> u64 {
     return x86.op(mut out, p, 0x4c8d5fe0)   // r11 = end - 32
 }
 
-// Each equal byte contributes 255. Accumulate in 64-bit lanes (the
-// input is at most 1 GiB) and divide only once, without requiring POPCNT.
+// Accumulate equality masks as byte counts. Four pairs of vectors
+// contribute at most eight to a lane, so a single horizontal sum per
+// 128 bytes suffices. Finish the last 0..3 complete pairs together.
 fn countLines(mut out: u8[], at: u64) -> u64 {
     p = lineSetup(mut out, at)
-    p = x86.op(mut out, p, 0x660fefdb)      // pxor xmm3,xmm3
-    block = x86.op(mut out, p, 0x660fefe4)  // pxor xmm4,xmm4
-    p = lineBlock(mut out, block)
-    p = x86.op(mut out, p, 0x660ff6cc)      // psadbw xmm1,xmm4
-    p = x86.op(mut out, p, 0x660ff6d4)      // psadbw xmm2,xmm4
-    p = x86.op(mut out, p, 0x660fd4ca)      // paddq xmm1,xmm2
-    p = x86.op(mut out, p, 0x660fd4d9)      // paddq xmm3,xmm1
-    p = x86.op(mut out, p, 0x4883c120)      // rcx += 32
-    p = x86.op(mut out, p, 0x4c39d976)      // cmp rcx,r11 / jbe block
-    p = x86.put(mut out, p, 1, block - p - 1)
-    p = x86.op(mut out, p, 0x0f12cb)        // movhlps xmm1,xmm3
-    p = x86.op(mut out, p, 0x660fd4d9)
-    p = x86.op(mut out, p, 0x66480f7ed8)    // movq rax,xmm3
-    p = x86.op(mut out, p, 0x31d2bbff000000)
-    p = x86.op(mut out, p, 0x48f7f34889c3)  // rbx = sum / 255
+    p = x86.op(mut out, p, 0x660fefdb660fefe4) // xmm3 = total, xmm4 = zero
+    p = x86.op(mut out, p, 0x488d5780)         // rdx = end - 128
+    short = x86.op(mut out, p, 0x4839d10f87)
+    block = short+4
+    p = x86.op(mut out, block, 0x660fefed660feff6)
+    for k in 0..4 {
+        p = x86.op(mut out, p, 0xf30f6f4900 | (k << 5))
+        p = x86.op(mut out, p, 0xf30f6f5110 | (k << 5))
+        p = x86.op(mut out, p, 0x660f74c8660f74d0) // compare both with LF
+        p = x86.op(mut out, p, 0x660ff8e9660ff8f2) // psubb accumulates hits
+    }
+    p = x86.op(mut out, p, 0x660ffcee660ff6ec) // paddb and psadbw
+    p = x86.op(mut out, p, 0x660fd4dd4883e980) // total += counts, rcx += 128
+    p = x86.op(mut out, p, 0x4839d10f86)
+    p = x86control.rel(mut out, p, block)
+    x86control.rel(mut out, short, p)
+    reduce = x86.op(mut out, p, 0x4c39d977)    // rcx > end - 32
+    pair = x86.op(mut out, reduce+1, 0x660fefed660feff6)
+    p = lineBlock(mut out, pair)
+    p = x86.op(mut out, p, 0x660ff8e9660ff8f2)
+    p = x86.op(mut out, p, 0x4883c1204c39d976)
+    p = x86.put(mut out, p, 1, pair-p-1)
+    p = x86.op(mut out, p, 0x660f6fcd660f6fd6)
+    p = x86.op(mut out, p, 0x660ff6cc660ff6d4)
+    p = x86.op(mut out, p, 0x660fd4ca660fd4d9)
+    out[reduce] = p-reduce-1
+    p = x86.op(mut out, p, 0x0f12cb660fd4d9)  // sum both halves
+    p = x86.op(mut out, p, 0x66480f7edb)      // movq rbx,xmm3
     tail = p
     last = x86.op(mut out, p, 0x4839f974)   // cmp rcx,rdi / je last
     p = x86.op(mut out, last + 1, 0x80390a7503)

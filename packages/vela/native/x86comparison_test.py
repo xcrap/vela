@@ -31,6 +31,41 @@ class Comparisons(unittest.TestCase):
             self.assertEqual(result.returncode, status, result.stderr)
             return exe.read_bytes()
 
+    def test_text_copy_layout_guards(self):
+        # Custom kernels with identical labels but changed instructions
+        # must retain their own copy, append and join implementations.
+        managed = ".Lmanaged_pair_scans:\nret"
+        copy = bytes.fromhex("0f b7 06 66 89 03")
+        push = bytes.fromhex("4c 89 13 48 8b 5b 10")
+        join = bytes.fromhex("4b 8b 14 d1 48 03 42 f8")
+        for old, new, skipped in (
+            (b".Kcopy_one:\n    tbz x2, #0", b".Kcopy_one:\n    tbz x2, #1", (copy, push, join)),
+            (b"adds x11, x9, x2", b"adds x11, x9, x3", (push,)),
+            (b".Vjoin_copy:\n    ldr x1,", b".Vjoin_copy:\n    ldr x2,", (join,)),
+        ):
+            image = self.execute(managed, replace=(old, new))
+            for pattern in skipped:
+                self.assertNotIn(pattern, image)
+
+    def test_sse_word_count_carries_separators_across_blocks(self):
+        # Every byte, not only printable ASCII. Vary all block boundaries,
+        # including a word that spans the last block and the scalar tail.
+        cases = [bytes(range(256)) + bytes(reversed(range(256)))]
+        for n in range(65):
+            cases.extend((b"a" * n, b" " * n, b"word " * (n // 5) + b"x" * (n % 5),
+                          b"x" * n + b"\t\n\v\f\r\x0e \x08" + b"y" * 17))
+        code = [".Lmanaged_pair_scans:", "stp x29, x30, [sp, #-16]!"]
+        data = []
+        for i, raw in enumerate(cases):
+            data += [f".quad {len(raw)}", f".sample{i}:",
+                     ".byte " + ", ".join(map(str, raw + b"\x00"))]
+            code += [f"adrp x0, .sample{i}", f"add x0, x0, :lo12:.sample{i}",
+                     "bl user_9600_scan_words", f"cmp x0, #{len(raw.split())}", "b.ne vc_trap"]
+        code += ["ldp x29, x30, [sp], #16", "ret", "user_9600_scan_words:", "b vc_trap",
+                 ".section .rodata", *data, ".text"]
+        self.execute("\n".join(code))
+        self.execute("b user_9600_scan_words\nuser_9600_scan_words:\nret")
+
     def test_text_validation_at_ascii_boundaries(self):
         # Include every position within two unaligned SSE blocks, valid
         # multi-byte scalars crossing their ends, and broken sequences.
@@ -857,6 +892,47 @@ class Comparisons(unittest.TestCase):
             self.assertGreater(fast.count(bytes.fromhex(opcode)), plain.count(bytes.fromhex(opcode)))
             self.execute(managed + f"    mov x0, x19\n    bl vc_pop{suffix}", status=70)
 
+    def test_text_push_and_join_lengths(self):
+        # Ascending lengths include every short tail, exact words, odd UTF-8
+        # and empty elements. Exercise an exact-capacity append and growth.
+        pieces = [b"", b" ", "á".encode(), b"ccc", b"dddd", b"abcde",
+                  b"6" * 6, b"7" * 7, b"8" * 8, b"9" * 15, b"A" * 16,
+                  b"B" * 17, b"C" * 63, b"D" * 104, b""]
+        data, code = [], ["stp x29, x30, [sp, #-16]!", "mov x0, #6", "bl vc_byte_vector",
+                          "mov x19, x0", "mov x0, #0", "bl vc_vector", "mov x20, x0"]
+
+        def literal(raw):
+            name = ".part" + str(len(data))
+            data.extend([f".quad {len(raw)}", name + ":",
+                         ".byte " + ", ".join(map(str, raw + b"\x00"))])
+            return [f"adrp x1, {name}", f"add x1, x1, :lo12:{name}"]
+
+        def join(parts, sep):
+            return [*literal(sep), "mov x0, x20", "bl vc_join_text",
+                    *literal(sep.join(parts)), "bl vc_equal", "cbz x0, vc_trap"]
+
+        code += join([], b",")
+        for i, part in enumerate(pieces):
+            ref = literal(part)
+            code += [*ref, "mov x0, x19", "bl vc_push_text", *ref,
+                     "mov x0, x20", "bl vc_push"]
+            if i < 3 or i+2 == len(pieces):
+                for separator in pieces:
+                    code += join(pieces[:i+1], separator)
+        code += ["ldr x4, [x19]", f"cmp x4, #{len(b''.join(pieces))}", "b.ne vc_trap",
+                 "ldr x2, [x19, #16]", *literal(b"".join(pieces)), "mov x3, #0", ".verify:",
+                 "ldrb w5, [x2, x3]", "ldrb w6, [x1, x3]", "cmp x5, x6", "b.ne vc_trap",
+                 "add x3, x3, #1", "cmp x3, x4", "b.lo .verify"]
+        for sep in pieces:
+            code += join(pieces, sep)
+        code += ["ldp x29, x30, [sp], #16", "ret", ".section .rodata", *data, ".text"]
+        body = "\n".join(code)
+        plain = self.execute(body)
+        fast = self.execute(".Lmanaged_pair_scans:\n" + body)
+        for signature in ("4c 89 13 48 8b 5b 10", "4b 8b 14 d1 48 03 42 f8", "66 89 13 66 89 44 0b fe"):
+            pattern = bytes.fromhex(signature)
+            self.assertGreater(fast.count(pattern), plain.count(pattern))
+
     def test_forward_words_and_partial_tails(self):
         # Source and destination are both unaligned. Check the untouched
         # boundaries, pointers, count, last load and flags after every call.
@@ -909,6 +985,7 @@ class Comparisons(unittest.TestCase):
         plain = self.execute(source)
         fast = self.execute(".Lmanaged_pair_scans:\n" + source)
         self.assertGreater(fast.count(bytes.fromhex("f3 48 a5")), plain.count(bytes.fromhex("f3 48 a5")))
+        self.assertIn(bytes.fromhex("0f b7 06 66 89 03"), fast)  # two-byte final transfer
 
     def test_overlapping_forward_copies(self):
         # .Kcopy works in forward 8/4/2/1-byte transfers. Public copyBytes

@@ -1,0 +1,235 @@
+// Public: index emit
+// Accelerate hosted string primitives with the managed pair ABI.
+import x86
+import x86control
+import x86row
+
+const words = 130
+
+// Match the exact forward copy, including all three partial transfers.
+// The copy's last load and the comparison flags are visible to callers.
+fn copyBody(src: u8[], i: u64, limit: u64) -> bool {
+    return i >= 80 && i+18 <= limit &&
+        x86row.word(src,i) == 0xf100205f && x86row.word(src,i+1) == 0x540000c3 &&
+        x86row.word(src,i+2) == 0xf8408429 && x86row.word(src,i+3) == 0xf8008409 &&
+        x86row.word(src,i+4) == 0xd1002042 && x86row.word(src,i+5) == 0xf100205f &&
+        x86row.word(src,i+6) == 0x54ffff82 && x86row.word(src,i+7) == 0x36100062 &&
+        x86row.word(src,i+8) == 0xb8404429 && x86row.word(src,i+9) == 0xb8004409 &&
+        x86row.word(src,i+10) == 0x36080062 && x86row.word(src,i+11) == 0x78402429 &&
+        x86row.word(src,i+12) == 0x78002409 && x86row.word(src,i+13) == 0x36000062 &&
+        x86row.word(src,i+14) == 0x38401429 && x86row.word(src,i+15) == 0x38001409 &&
+        x86row.word(src,i+16) == 0xd2800002 && x86row.word(src,i+17) == 0xd65f03c0
+}
+
+fn pushBody(src: u8[], i: u64, limit: u64, copy: u64, trap: u64) -> bool {
+    if i < 80 || i+12 > limit { return false }
+    carry = x86row.word(src,i+4)
+    branch = x86row.word(src,i+10)
+    return x86row.word(src,i) == 0xf85f8022 && x86row.word(src,i+1) == 0xb4000142 &&
+        x86row.word(src,i+2) == 0xa9402809 && x86row.word(src,i+3) == 0xab02012b &&
+        (carry & 0xff00001f) == 0x54000002 && 4*(i+4+x86control.signedBits(carry >> 5, 19)) == trap &&
+        x86row.word(src,i+5) == 0xeb0a017f && x86row.word(src,i+6) == 0x540000c8 &&
+        x86row.word(src,i+7) == 0xf900000b && x86row.word(src,i+8) == 0xf9400800 &&
+        x86row.word(src,i+9) == 0x8b090000 && x86row.word(src,i+11) == 0xd65f03c0 &&
+        branch >> 26 == 5 && i+10+x86control.signedBits(branch,26) == copy
+}
+
+// Match the complete pair of loops. In particular the first pass must
+// check both additions and allocate a fresh buffer of that exact size.
+fn joinBody(src: u8[], i: u64, limit: u64, copy: u64, trap: u64, alloc: u64) -> bool {
+    if i < 80 || i+23 >= limit { return false }
+    item = x86row.word(src,i+3)
+    sep = x86row.word(src,i+8)
+    reserve = x86row.word(src,i+10)
+    text = x86row.word(src,i+15)
+    between = x86row.word(src,i+21)
+    return x86row.word(src,i) == 0xf8767a6a && x86row.word(src,i+1) == 0xf85f814a &&
+        x86row.word(src,i+2) == 0xab0a0000 && (item & 0xff00001f) == 0x54000002 &&
+        4*(i+3+x86control.signedBits(item >> 5, 19)) == trap &&
+        x86row.word(src,i+4) == 0x910006d6 && x86row.word(src,i+5) == 0xeb1402df &&
+        x86row.word(src,i+6) == 0x54000080 && x86row.word(src,i+7) == 0xab090000 &&
+        (sep & 0xff00001f) == 0x54000002 && 4*(i+8+x86control.signedBits(sep >> 5, 19)) == trap &&
+        x86row.word(src,i+9) == 0x17fffff7 && reserve >> 26 == 37 &&
+        4*(i+10+x86control.signedBits(reserve,26)) == alloc &&
+        x86row.word(src,i+11) == 0xaa0003f7 && x86row.word(src,i+12) == 0xd2800016 &&
+        x86row.word(src,i+13) == 0xf8767a61 && x86row.word(src,i+14) == 0xf85f8022 &&
+        text >> 26 == 37 && i+15+x86control.signedBits(text,26) == copy &&
+        x86row.word(src,i+16) == 0x910006d6 && x86row.word(src,i+17) == 0xeb1402df &&
+        x86row.word(src,i+18) == 0x540000a0 && x86row.word(src,i+19) == 0xaa1503e1 &&
+        x86row.word(src,i+20) == 0xf85f8022 && between >> 26 == 37 &&
+        i+21+x86control.signedBits(between,26) == copy && x86row.word(src,i+22) == 0x17fffff7
+}
+
+fn index(src: u8[], symbols: dict, mut scans: u64[]) {
+    if !hasKey(symbols, ".Lmanaged_pair_scans") { return }
+    address = symbols["user_9600_scan_words"]
+    if address >= 320 && (address & 3) == 0 && address / 4 < scans.len - 1 {
+        scans[address / 4] = words
+    }
+    limit = scans.len-1
+    copy = symbols[".Kcopy"] / 4
+    if !copyBody(src, copy, limit) { return }
+    scans[copy] = 104
+    size = symbols[".Vjoin_size"] / 4
+    if joinBody(src, size, limit, copy, symbols["vc_trap"], symbols["vc_bytes"]) {
+        scans[size] = 131
+        scans[size+13] = 132
+    }
+    entry = symbols["vc_push_text"] / 4
+    if pushBody(src, entry, limit, copy, symbols["vc_trap"]) {
+        scans[entry] = (1 << 29) | copy
+    }
+}
+
+fn emit(kind: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
+    if kind == 131 { return joinSize(mut out, at) }
+    if kind == 132 { return joinCopy(mut out, at) }
+    if kind == words { return wordCount(mut out, at) }
+    return pushText(kind & 0x1fffffff, offsets, mut out, at)
+}
+
+// Nonempty appends within capacity jump straight to the bounded copy.
+// Keep the original arguments intact for growth and arithmetic overflow.
+fn pushText(copy: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
+    empty = x86.op(mut out, at, 0x488b7ef84885ff74) // rdi = byte length
+    p = x86.op(mut out, empty+1, 0x488b0b488b5308) // count, capacity
+    carry = x86.op(mut out, p, 0x4989ca4901fa72) // r10 = count + length
+    grow = x86.op(mut out, carry+1, 0x4939d277)
+    p = x86.op(mut out, grow+1, 0x4c8913488b5b10) // update count, read payload
+    p = x86.op(mut out, p, 0x4801cb)
+    p = x86.store(mut out, p, 2, 10)
+    p = x86.store(mut out, p, 10, 11)
+    p = x86.op(mut out, p, 0xe9)
+    p = x86control.rel(mut out, p, x86control.target(copy, offsets))
+    out[empty] = p-empty-1
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    out[carry] = p-carry-1
+    out[grow] = p-grow-1
+    return p
+}
+
+// Work on pairs (item, separator). The last item always runs through
+// the ordinary loop, preserving its final register and flag values.
+// R9 = item pointers, R10 = current index, R11 = last index.
+fn joinSize(mut out: u8[], at: u64) -> u64 {
+    p = x86.load(mut out, at, 10, 22)
+    p = x86.op(mut out, p, 0x4d8d5c24ff)
+    last = x86.op(mut out, p, 0x4d39da73)
+    p = x86.load(mut out, last+1, 1, 9) // separator byte length
+    loop = x86.op(mut out, p, 0x4889d8)
+    p = x86.op(mut out, loop, 0x4b8b14d1)
+    item = x86.op(mut out, p, 0x480342f872)
+    sep = x86.op(mut out, item+1, 0x4801c872)
+    p = x86.op(mut out, sep+1, 0x49ffc24d39da72)
+    p = x86.put(mut out, p, 1, loop-p-1)
+    p = x86.op(mut out, p, 0x4889c3)
+    p = x86.store(mut out, p, 10, 22)
+    // Overflow leaves both the input index and total unmodified.
+    out[item] = p-item-1
+    out[sep] = p-sep-1
+    out[last] = p-last-1
+    return p
+}
+
+// Input and freshly allocated output are disjoint. Two overlapping
+// head/tail stores cover short strings without reading outside them.
+fn piece(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x488b4ef8)  // rcx = source length
+    short = x86.op(mut out, p, 0x4883f90472)
+    medium = x86.op(mut out, short+1, 0x4883f90873)
+    p = x86.op(mut out, medium+1, 0x8b168b440efc)
+    four = x86.op(mut out, p, 0x891389440bfceb)
+    out[short] = four-short
+    tiny = x86.op(mut out, four+1, 0x4883f90272)
+    p = x86.op(mut out, tiny+1, 0x0fb716)
+    p = x86.op(mut out, p, 0x0fb7440efe)
+    p = x86.op(mut out, p, 0x6689136689440bfe)
+    two = x86.op(mut out, p, 0xeb)
+    out[tiny] = two-tiny
+    empty = x86.op(mut out, two+1, 0x85c974)
+    one = x86.op(mut out, empty+1, 0x8a068803eb)
+    out[medium] = one-medium
+    bulk = x86.op(mut out, one+1, 0x4883f91077)
+    p = x86.op(mut out, bulk+1, 0x488b16488b440ef8)
+    p = x86.op(mut out, p, 0x4889134889440bf8)
+    eight = x86.op(mut out, p, 0xeb)
+    out[bulk] = eight-bulk
+    p = x86.op(mut out, eight+1, 0x4889dff3a44889fb) // rep movsb empties rcx
+    out[one] = p-one-1
+    out[two] = p-two-1
+    out[four] = p-four-1
+    out[eight] = p-eight-1
+    out[empty] = p-empty-1
+    return x86.op(mut out, p, 0x4801cb)
+}
+
+fn joinCopy(mut out: u8[], at: u64) -> u64 {
+    p = x86.load(mut out, at, 10, 22)
+    p = x86.op(mut out, p, 0x4d8d5c24ff)
+    last = x86.op(mut out, p, 0x4d39da0f83)
+    // A nonempty last item guarantees .Kcopy sets x9 on the final pass.
+    p = x86.op(mut out, last+4, 0x4b8b04d9)
+    empty = x86.op(mut out, p, 0x488378f8000f84)
+    loop = empty+4
+    p = x86.op(mut out, loop, 0x4b8b34d1) // source = items[index]
+    p = piece(mut out, p)
+    p = x86.op(mut out, p, 0x4c89ee)     // source = separator
+    p = piece(mut out, p)
+    p = x86.op(mut out, p, 0x49ffc24d39da0f82)
+    p = x86control.rel(mut out, p, loop)
+    p = x86.store(mut out, p, 10, 22)
+    x86control.rel(mut out, last, p)
+    x86control.rel(mut out, empty, p)
+    return p
+}
+
+// Count transitions from ASCII separators (space and bytes 9..13) to
+// non-separators. The low lane in XMM3 describes the previous byte,
+// initially a separator. A transition contributes 255 to the SSE2 sum.
+fn wordCount(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x4889d9488b7bf8) // rcx = string, rdi = length
+    p = x86.op(mut out, p, 0x4801cf)          // end
+    p = x86.op(mut out, p, 0x41ba0100000031db) // previous, count
+    small = x86.op(mut out, p, 0x488379f8100f82)
+    p = x86.op(mut out, small+4, 0x4c8d5ff0) // last complete block
+    p = x86.op(mut out, p, 0xb820202020)
+    p = x86.op(mut out, p, 0x660f6ec0)
+    p = x86.op(mut out, p, 0x660f70c000) // broadcast 32
+    p = x86.op(mut out, p, 0xb809090909)
+    p = x86.op(mut out, p, 0x660f6ec8)
+    p = x86.op(mut out, p, 0x660f70c900) // broadcast 9
+    p = x86.op(mut out, p, 0xb804040404)
+    p = x86.op(mut out, p, 0x660f6ed0)
+    p = x86.op(mut out, p, 0x660f70d200) // broadcast 4
+    p = x86.op(mut out, p, 0x660f74db)
+    p = x86.op(mut out, p, 0x660f73db0f) // initial separator
+    block = x86.op(mut out, p, 0x660fefe4660fefed) // sum, zero
+    p = x86.op(mut out, block, 0xf30f6f31660f6ffe)
+    p = x86.op(mut out, p, 0x660f74f0660ff8f9) // byte == 32, byte - 9
+    p = x86.op(mut out, p, 0x660fd8fa660f74fd) // saturating subtract 4, test zero
+    p = x86.op(mut out, p, 0x660febf7660f6ffe)
+    p = x86.op(mut out, p, 0x660f73ff01) // shift separator mask one byte
+    p = x86.op(mut out, p, 0x660febfb660f6fde) // carry prior separator
+    p = x86.op(mut out, p, 0x660f73db0f) // keep final lane for next block
+    p = x86.op(mut out, p, 0x660fdff7660ff6f5) // and-not, horizontal sums
+    p = x86.op(mut out, p, 0x660fd4e64883c110)
+    p = x86.op(mut out, p, 0x4c39d976)
+    p = x86.put(mut out, p, 1, block-p-1)
+    p = x86.op(mut out, p, 0x66440fd7d3) // r10d = last byte was a separator
+    p = x86.op(mut out, p, 0x0f12c4660fd4c4)
+    p = x86.op(mut out, p, 0x66480f7ec0)
+    p = x86.op(mut out, p, 0x31d2bbff000000)
+    p = x86.op(mut out, p, 0x48f7f34889c3) // rbx = sum / 255
+    x86control.rel(mut out, small, p)
+    done = x86.op(mut out, p, 0x4839f974)
+    tail = done+1
+    p = x86.op(mut out, tail, 0x0fb6318d46f7)
+    p = x86.op(mut out, p, 0x83f8040f96c0)
+    p = x86.op(mut out, p, 0x83fe200f94c2)
+    p = x86.op(mut out, p, 0x08d075034c01d3) // if non-space, add previous
+    p = x86.op(mut out, p, 0x440fb6d048ffc1)
+    p = x86.op(mut out, p, 0x4839f975)
+    p = x86.put(mut out, p, 1, tail-p-1)
+    out[done] = p-done-1
+    return x86.op(mut out, p, 0x41ffa7f0000000)
+}
