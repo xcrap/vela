@@ -1,4 +1,4 @@
-// Public: operands memory fold
+// Public: operands memory fold histogram resultPair forwardPair
 // The checked index sequences emitted for byte and word arrays use x0,
 // x1 and x2 (RBX, RSI and RDI). The guest stack pointer stays in R14.
 import x86
@@ -168,4 +168,139 @@ fn fold(src: u8[], first: u64, start: u64, last: u64, homes: u64[], fault: u64, 
     if x86row.word(src, i+4) == 0xcb010000 { p = x86.op(mut out, p, 0x4829f3) }
     else { p = x86.op(mut out, p, 0x4801f3) }
     return ((i+5) << 32) | p
+}
+
+// The loop assigns a masked index from an affine state, then adds a
+// constant to the selected byte modulo 256. Require separate locals for
+// all six values. The multiplier lives in X12 and X0..2 are scratch.
+fn histogram(src: u8[], first: u64, last: u64, fault: u64, mut out: u8[], at: u64) -> u64 {
+    if last < first+22 || last > first+23 || x86row.word(src, first+1) != 0x9b0c7c00 { return at }
+    add = last-20
+    bias = (x86row.word(src, add) >> 10) & 4095
+    if add == first+2 {
+        if (x86row.word(src, add) & 0xffc003ff) != 0x91000000 { return at }
+    } else {
+        literal = x86row.word(src, first+2)
+        if (literal & 0xffe0001f) != 0xd2800001 || x86row.word(src, add) != 0x8b010000 { return at }
+        bias = (literal >> 5) & 65535
+    }
+    state = source(x86row.word(src, first), 0)
+    size = (x86row.word(src, add+3) >> 5) & 31
+    index = source(x86row.word(src, add+6), 1)
+    base = source(x86row.word(src, add+7), 0)
+    counter = x86row.word(src, last-3) & 31
+    limit = source(x86row.word(src, last-2), 1)
+    fields = state | (size << 5) | (index << 10) | (base << 15) | (counter << 20) | (limit << 25)
+    used = 0x80001007
+    for i in 0..6 {
+        bit = 1 << ((fields >> (5*i)) & 31)
+        if (used & bit) != 0 { return at }
+        used = used | bit
+    }
+    shift = x86row.word(src, add+2)
+    delta = x86row.word(src, add+14)
+    if x86row.word(src, add+1) != (0xaa0003e0 | state) || (shift & 0xffc0ffff) != 0xd340fc00 ||
+       x86row.word(src, add+3) != (0xd1000401 | (size << 5)) || x86row.word(src, add+4) != 0x8a010000 ||
+       x86row.word(src, add+5) != (0xaa0003e0 | index) || x86row.word(src, add+8) != 0xf85f8002 ||
+       x86row.word(src, add+9) != 0xeb02003f || !check(x86row.word(src, add+10), add+10, fault) ||
+       x86row.word(src, add+11) != 0x8b010000 || x86row.word(src, add+12) != 0xaa0003e1 ||
+       x86row.word(src, add+13) != 0x39400000 || (delta & 0xbfc003ff) != 0x91000000 ||
+       x86row.word(src, add+15) != 0x92401c00 || x86row.word(src, add+16) != 0x39000020 ||
+       x86row.word(src, last-3) != (0x91000400 | (counter << 5) | counter) ||
+       x86row.word(src, last-1) != (0xeb01001f | (counter << 5)) ||
+       (x86row.word(src, last) & 0xff00001f) != 0x54000003 { return at }
+    amount = (delta >> 10) & 255
+    if delta >> 30 == 3 { amount = 0-amount }
+
+    // Only batch complete groups before the final checked iteration.
+    // The mask need not be a power of two minus one. Its maximum must
+    // be in bounds and unable to wrap around into the length header.
+    p = x86.load(mut out, at, 1, limit)
+    p = x86.load(mut out, p, 0, counter)
+    inverted = x86.op(mut out, p, 0x4829c10f86) // rcx = limit - counter
+    p = x86.op(mut out, inverted+4, 0x48ffc94883e1fc)
+    short = x86.op(mut out, p, 0x0f84)
+    p = x86.load(mut out, short+4, 10, base)
+    p = x86.load(mut out, p, 11, size)
+    wrap = x86.op(mut out, p, 0x49ffcb0f88) // js after --r11
+    outside = x86.op(mut out, wrap+4, 0x4d3b5af80f83) // mask >= [base-8]
+    p = x86.op(mut out, outside+4, 0x4801c848c1e902) // advance counter, count groups
+    p = x86.store(mut out, p, 0, counter)
+    p = x86.load(mut out, p, 0, state)
+    p = x86.op(mut out, p, 0x554150) // save frame and multiplier
+
+    // Seed RDX, RBX and RSI with T, T^2 and T^3. RAX holds the state
+    // before each group. Square T(x)=m*x+c twice to get its stride of
+    // four, keeping all 64 bits of both coefficients in R8 and RBP.
+    prev = 0
+    for i in 0..3 {
+        lane = (0x632 >> (4*i)) & 15
+        p = x86.registers(mut out, p, 0x89, prev, lane)
+        p = x86.registers(mut out, p, 0x0faf, lane, 8)
+        p = x86row.adjust(bias, false, lane, mut out, p)
+        prev = lane
+    }
+    p = x86.op(mut out, p, 0xbd)
+    p = x86.put(mut out, p, 4, bias)
+    for i in 0..2 {
+        p = x86.op(mut out, p, 0x4889ef490fafe8) // rdi = c, c *= m
+        p = x86.op(mut out, p, 0x4801fd4d0fafc0) // c += rdi, m *= m
+    }
+    // Advance the four independent states, applying the byte updates in
+    // original order even when consecutive indices select the same byte.
+    body = p
+    for i in 0..4 {
+        lane = (0x0632 >> (4*i)) & 15
+        if lane != 0 { p = x86.registers(mut out, p, 0x89, lane, 7) }
+        p = x86.registers(mut out, p, 0x0faf, lane, 8)
+        p = x86.registers(mut out, p, 0x01, 5, lane)
+        if lane == 0 { p = x86.registers(mut out, p, 0x89, lane, 7) }
+        p = x86.op(mut out, p, 0x48c1ef00 | ((shift >> 16) & 63))
+        p = x86.op(mut out, p, 0x4c21df4180043a) // and rdi,r11 / add byte [r10+rdi],imm8
+        p = x86.put(mut out, p, 1, amount)
+    }
+    p = x86.op(mut out, p, 0x48ffc90f85)
+    p = x86control.rel(mut out, p, body)
+    p = x86.op(mut out, p, 0x41585d)
+    p = x86.store(mut out, p, 0, state)
+    x86control.rel(mut out, inverted, p)
+    x86control.rel(mut out, short, p)
+    x86control.rel(mut out, wrap, p)
+    x86control.rel(mut out, outside, p)
+    return p
+}
+
+// A two-word Result carries the fields in X0 and X1 and the error in
+// X2. The caller packs the pair into a fresh stack slot, tests the error
+// and copies the successful payload to a second slot. Neither field can
+// change between the stores and the reloads.
+fn resultPair(src: u8[], i: u64, scans: u64[]) -> bool {
+    if i+14 >= scans.len-1 || x86row.word(src, i) != 0xa9be07e0 { return false }
+    for j in i..i+14 { if scans[j] != 0 { return false } }
+    result = source(x86row.word(src, i+5), 0)
+    value = x86row.word(src, i+13) & 31
+    return result != 0 && value >= 3 && value < 31 && result != value &&
+           x86row.word(src, i+1) == 0x910003e0 && x86row.word(src, i+2) == 0xa9010be0 &&
+           x86row.word(src, i+3) == 0x910043e0 && x86row.word(src, i+4) == (0xaa0003e0 | result) &&
+           x86row.word(src, i+6) == 0xf9400400 && (x86row.word(src, i+7) & 0xff00001f) == 0xb5000000 &&
+           x86row.word(src, i+8) == x86row.word(src, i+5) && x86row.word(src, i+9) == 0xf9400000 &&
+           x86row.word(src, i+10) == 0xa9400400 && x86row.word(src, i+11) == 0xa9bf07e0 &&
+           x86row.word(src, i+12) == 0x910003e0 && x86row.word(src, i+13) == (0xaa0003e0 | value)
+}
+
+// Keep all six stores in order and preserve the original error branch,
+// saved NZCV and any entry inside the sequence. R14 holds guest SP.
+fn forwardPair(src: u8[], i: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
+    ordinary = x86.op(mut out, at, 0x4885ff0f85) // test rdi,rdi / jnz ordinary
+    p = x86.op(mut out, ordinary+4, 0x49895ee0498976e8) // payload
+    p = x86.op(mut out, p, 0x498d46e0498946f0) // pointer to payload
+    p = x86.op(mut out, p, 0x49897ef8498d46f0) // error and pointer to Result
+    p = x86.store(mut out, p, 0, x86row.word(src, i+4) & 31)
+    p = x86.op(mut out, p, 0x49895ed0498976d8) // copied payload
+    p = x86.op(mut out, p, 0x4d8d76d04c89f3) // advance SP once, copy into X0
+    p = x86.store(mut out, p, 3, x86row.word(src, i+13) & 31)
+    p = x86.op(mut out, p, 0xe9)
+    p = x86control.rel(mut out, p, offsets[i+14])
+    x86control.rel(mut out, ordinary, p)
+    return p
 }

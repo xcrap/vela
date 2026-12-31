@@ -1,0 +1,219 @@
+// Public: index emit
+// Elide a temporary word array between a full binary fill and a
+// population count. Keep the ordinary allocation and both checked
+// loops at their original entries for all misses and alternate entries.
+import x86
+import x86control
+import x86fill
+import x86row
+
+fn source(src: u8[], i: u64) -> u64 { return (x86row.word(src, i) >> 16) & 31 }
+fn fromReg(r: u64) -> u64 { return 0xaa0003e0 | (r << 16) }
+
+// Require the final scalar result followed immediately by the frame
+// restores and return. Every removed definition of a saved register
+// must die here, including the sole reference to the temporary.
+fn returns(src: u8[], i: u64, limit: u64, locals: u64) -> bool {
+    saved = 0
+    for k in i..i+6 {
+        if k+1 >= limit { return false }
+        w = x86row.word(src, k)
+        if w == 0xa8c17bfd {
+            return (locals & ~saved) == 0 && x86row.word(src, k+1) == 0xd65f03c0
+        }
+        r = w & 31
+        if r < 19 || r > 27 || w != (0xa8c103e0 | ((r+1) << 10) | r) { return false }
+        saved = saved | (3 << r)
+    }
+    return false
+}
+
+// The two loop tags already prove wordRange and wordCount, including
+// their back edges, every memory access and independent loop locals.
+// Check the intervening instructions, both zero starts, and the exact
+// zero-trip exits. No calls, stores of the pointer or early returns.
+fn matches(src: u8[], i: u64, scans: u64[]) -> bool {
+    if scans[i] != 0 || i+80 >= scans.len-1 || scans[i+12] != (34 << 32) ||
+       scans[i+57] != (35 << 32) { return false }
+    ptr = source(src, i+13)
+    n = source(src, i+4)
+    cursor = source(src, i+12)
+    stop = source(src, i+41)
+    left = source(src, i+20)
+    right = source(src, i+28)
+    written = (1 << ptr) | (1 << cursor) | (1 << stop)
+    if n < 19 || n > 28 || n == ptr || left < 19 || right < 19 ||
+       (((1 << left) | (1 << right)) & written) != 0 { return false }
+    if x86row.word(src, i+1) != (0xaa0003e0 | ptr) || x86row.word(src, i+2) != 0xd2800000 ||
+       x86row.word(src, i+3) != 0xaa0003ec || x86row.word(src, i+4) != fromReg(n) ||
+       x86row.word(src, i+5) != (0xaa0003e0 | stop) || x86row.word(src, i+6) != 0xaa0c03e0 ||
+       x86row.word(src, i+7) != (0xaa0003e0 | cursor) || x86row.word(src, i+8) != (fromReg(stop) | 1) ||
+       x86row.word(src, i+9) != fromReg(cursor) || x86row.word(src, i+10) != 0xeb01001f ||
+       x86row.word(src, i+11) != 0x54000422 { return false }
+    count = source(src, i+62)
+    index = x86row.word(src, i+74) & 31
+    limit = source(src, i+75)
+    value = x86row.word(src, i+61) & 31
+    written = written | (1 << count) | (1 << index) | (1 << limit) | (1 << value)
+    return x86row.word(src, i+44) == 0xd2800000 && x86row.word(src, i+45) == (0xaa0003e0 | count) &&
+           x86row.word(src, i+46) == 0xd2800000 && x86row.word(src, i+47) == 0xaa0003ec &&
+           x86row.word(src, i+48) == fromReg(ptr) && x86row.word(src, i+49) == 0xf85f8000 &&
+           x86row.word(src, i+50) == (0xaa0003e0 | limit) && x86row.word(src, i+51) == 0xaa0c03e0 &&
+           x86row.word(src, i+52) == (0xaa0003e0 | index) && x86row.word(src, i+53) == (fromReg(limit) | 1) &&
+           x86row.word(src, i+54) == fromReg(index) && x86row.word(src, i+55) == 0xeb01001f &&
+           x86row.word(src, i+56) == 0x540002c2 && source(src, i+58) == ptr &&
+           x86row.word(src, i+78) == fromReg(count) && returns(src, i+79, scans.len-1, written)
+}
+
+// A soft limit can request collection even when a request fits. The
+// collector only decreases .Kused, so the immutable hard capacity is a
+// sufficient bound regardless of the choice of holes or collection.
+fn capacity(src: u8[], symbols: dict, data: u64, size: u64) -> bool {
+    cap = symbols[".Kcapacity"]
+    offset = cap & 0xffffffff
+    if cap >> 32 != 1 || (offset & 7) != 0 || offset+8 > size { return false }
+    slot = (data+offset)/4
+    return x86row.word(src, slot) == symbols[".Karena_end"]-symbols[".Karena"] &&
+           x86row.word(src, slot+1) == 0
+}
+
+fn index(src: u8[], symbols: dict, data: u64, size: u64, mut scans: u64[]) {
+    arrayEntry = symbols["vc_array"] / 4
+    words = symbols[".Awords"] / 4
+    // x86arena has already checked the managed ABI, word wrapper,
+    // arena extent, soft limit and bin layout. Exclude custom helpers.
+    if arrayEntry < 80 || arrayEntry >= scans.len || scans[arrayEntry] != (11 << 32) ||
+       symbols[".Awords"] != symbols[".Kwords_allocate"]+8 || words+2 >= scans.len-1 ||
+       !capacity(src, symbols, data, size) { return }
+    branch = x86row.word(src, words+2)
+    if x86row.word(src, words) != 0xa9b007e0 || x86row.word(src, words+1) != 0xd2800001 ||
+       (branch & 0xfc000000) != 0x14000000 ||
+       4*(words+2+x86control.signedBits(branch, 26)) != symbols[".Asave"] { return }
+    for k in 0..symbols.len {
+        if !contains(keyAt(symbols, k), ".Lrepeat") { continue }
+        start = valueAt(symbols, k) / 4
+        if start < 92 || start >= scans.len || scans[start] != (34 << 32) { continue }
+        i = start-12
+        if x86fill.calls(x86row.word(src, i), i, arrayEntry) && matches(src, i, scans) {
+            scans[i] = 36 << 32
+        }
+    }
+}
+
+fn guard(mut out: u8[], at: u64, branch: u64, mut bail: vector) -> u64 {
+    p = x86.op(mut out, at, branch)
+    push(mut bail, p)
+    return p+4
+}
+
+// The requested length in RBX must equal the loop limit. Only omit
+// the allocation when the entire physical extent fits the arena's
+// remaining capacity. Never advance .Kused or write the free tail. Require each
+// input, including its length, to be in the already used arena. This
+// also excludes tagged pointers, views and aliases of stack scratch.
+fn guards(src: u8[], i: u64, symbols: dict, bss: u64, mut out: u8[], at: u64, mut bail: vector) -> u64 {
+    p = x86.op(mut out, at, 0x4881fb00020000) // n >= 512
+    p = guard(mut out, p, 0x0f82, mut bail)
+    p = x86.op(mut out, p, 0x4881fb00008000) // vc_array: n < 2^23
+    p = guard(mut out, p, 0x0f83, mut bail)
+    p = x86.load(mut out, p, 0, source(src, i+4))
+    p = x86.op(mut out, p, 0x4839d8)
+    p = guard(mut out, p, 0x0f85, mut bail)
+    p = x86.op(mut out, p, 0x8d04dd20000000) // eax = (8*n+32) & -16
+    p = x86.op(mut out, p, 0x83e0f04c8b1d)
+    p = x86control.rel(mut out, p, bss+(symbols[".Kused"] & 0xffffffff))
+    p = x86.op(mut out, p, 0x4c01d8) // add rax,r11
+    p = guard(mut out, p, 0x0f82, mut bail)
+    p = x86.op(mut out, p, 0x483d)
+    p = x86.put(mut out, p, 4, symbols[".Karena_end"]-symbols[".Karena"])
+    p = guard(mut out, p, 0x0f87, mut bail)
+    p = x86.op(mut out, p, 0x488d0d)
+    p = x86control.rel(mut out, p, bss+(symbols[".Karena"] & 0xffffffff)+16)
+    p = x86.op(mut out, p, 0x4e8d5c19f0) // r11 = arena + used
+    p = x86.op(mut out, p, 0x488d14dd00000000)
+    p = x86.op(mut out, p, 0x4929d3) // last valid base = end - 8*n
+    for k in 0..2 {
+        p = x86.load(mut out, p, 0, source(src, i+20+8*k))
+        p = x86.op(mut out, p, 0x4839c8)
+        p = guard(mut out, p, 0x0f82, mut bail)
+        p = x86.op(mut out, p, 0x4c39d8)
+        p = guard(mut out, p, 0x0f87, mut bail)
+        p = x86.op(mut out, p, 0x483b58f8) // cmp n,[base-8]
+        p = guard(mut out, p, 0x0f87, mut bail)
+    }
+    return p
+}
+
+// RSI, RDI hold the two bases. Leave at least one scalar word.
+fn wide(op: u64, mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x498d52ff4883e2f8) // (n-1) & -8
+    p = x86.op(mut out, p, 0x31c9)
+    loop = x86.op(mut out, p, 0x62f17d48efc0) // vpxord zmm0,zmm0,zmm0
+    p = x86.op(mut out, loop, 0x62f1fe486f0cce)
+    p = x86.op(mut out, p, 0x62f1f548000ccf | (op << 16))
+    p = x86.op(mut out, p, 0x62f2fd4855c9) // vpopcntq zmm1,zmm1
+    p = x86.op(mut out, p, 0x62f1fd48d4c1) // vpaddq zmm0,zmm0,zmm1
+    p = x86.op(mut out, p, 0x4883c1084839d172)
+    p = x86.put(mut out, p, 1, loop-p-1)
+    p = x86.op(mut out, p, 0x62f3fd483bc101) // fold four high lanes
+    p = x86.op(mut out, p, 0xc5fdd4c1)
+    p = x86.op(mut out, p, 0xc4e37d39c101)
+    p = x86.op(mut out, p, 0xc5f9d4c1)
+    p = x86.op(mut out, p, 0xc5f173d808)
+    p = x86.op(mut out, p, 0xc5f9d4c1)
+    return x86.op(mut out, p, 0xc4e1f97ec3c5f877) // vmovq rbx,xmm0 / vzeroupper
+}
+
+fn scalar(op: u64) -> u64 {
+    if op == 0xdb { return 0x23 } // AND
+    if op == 0xeb { return 0x0b } // OR
+    if op == 0xef { return 0x33 } // XOR
+    if op == 0xd4 { return 0x03 } // ADD
+    return 0x2b // SUB
+}
+
+fn emit(src: u8[], i: u64, offsets: u64[], symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
+    bail = vector()
+    p = guards(src, i, symbols, bss, mut out, at, mut bail)
+    p = x86.op(mut out, p, 0x4989da) // preserve n across CPUID
+    p = x86.op(mut out, p, 0xb8010000000fa2)
+    soft = x86.op(mut out, p, 0xf7c1000080000f84) // need POPCNT
+    p = x86.load(mut out, soft+4, 6, source(src, i+20))
+    p = x86.load(mut out, p, 7, source(src, i+28))
+    narrow = vector()
+    p = x86.avx2(mut out, p, mut narrow)
+    p = x86.op(mut out, p, 0xf7c300000100) // AVX512F
+    p = guard(mut out, p, 0x0f84, mut narrow)
+    p = x86.op(mut out, p, 0xf7c100400000) // AVX512VPOPCNTDQ
+    p = guard(mut out, p, 0x0f84, mut narrow)
+    p = x86.op(mut out, p, 0x4181e3e0000000)
+    p = x86.op(mut out, p, 0x4181fbe0000000) // opmask + ZMM state
+    p = guard(mut out, p, 0x0f85, mut narrow)
+    op = x86fill.wordOp(x86row.word(src, i+36))
+    p = wide(op, mut out, p)
+    p = x86.op(mut out, p, 0xeb04)
+    for j in 0..narrow.len { x86control.rel(mut out, narrow[j], p) }
+    p = x86.op(mut out, p, 0x31c931db) // index and total
+    loop = x86.op(mut out, p, 0x498d52ff) // rdx = n-1
+    p = x86.op(mut out, loop, 0x488b04ce)
+    p = x86.op(mut out, p, 0x480004cf | (scalar(op) << 16))
+    last = x86.op(mut out, p, 0x4839d174)
+    p = x86.op(mut out, last+1, 0xf3480fb8c0)
+    p = x86.op(mut out, p, 0x4801c348ffc1eb)
+    p = x86.put(mut out, p, 1, loop-p-1)
+    out[last] = p-last-1
+    // Rejoin after the final load. Reproduce the last checked length
+    // in x2 and the allocation's x9. Original code computes x12, D0,
+    // the final count and flags, then restores every other local.
+    p = x86.op(mut out, p, 0x488b7ff8)
+    p = x86.store(mut out, p, 10, 9)
+    p = x86.store(mut out, p, 10, source(src, i+75))
+    p = x86.store(mut out, p, 1, x86row.word(src, i+74) & 31)
+    p = x86.store(mut out, p, 3, source(src, i+62))
+    p = x86.op(mut out, p, 0x4889c3e9)
+    p = x86control.rel(mut out, p, offsets[i+61])
+    x86control.rel(mut out, soft, p)
+    p = x86.op(mut out, p, 0x4c89d3)
+    for j in 0..bail.len { x86control.rel(mut out, bail[j], p) }
+    return p
+}

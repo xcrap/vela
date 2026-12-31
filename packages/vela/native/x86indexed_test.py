@@ -1,4 +1,4 @@
-"""Checked word loads can share an address, including in a register loop."""
+"""Checked byte and word updates preserve bounds, register state and ordering."""
 import platform
 import unittest
 
@@ -10,6 +10,9 @@ FOLD = bytes.fromhex("4d 89 6e f0")
 # A second identical check lets the linker subtract the memory operand in place.
 REUSE = bytes.fromhex("4c 2b 2b")
 DIRECT = bytes.fromhex("49 89 d8 4c 89 0b")
+# Four ordered ADD byte ptr [r10+rdi],imm8 operations per group.
+HISTOGRAM = bytes.fromhex("4c 21 df 41 80 04 3a")
+PAIR = bytes.fromhex("48 85 ff 0f 85")
 
 
 def probe(length, iterations, mask, addend, subtract=True, destination=21, entry="", self_add=False):
@@ -104,6 +107,107 @@ def probe(length, iterations, mask, addend, subtract=True, destination=21, entry
 @unittest.skipUnless(platform.machine() == "x86_64", "requires the x86-64 linker")
 class IndexedLoops(unittest.TestCase):
     execute = x86comparison_test.Comparisons.execute
+
+    def histogram(self, count, factor, bias, shift, amount, *, size=8, length=8, start=3,
+                  entry=False, byte_mask=255, shared=False):
+        seed = MASK - 17
+        state = seed
+        data = bytearray.fromhex("ff 03 87 09 7f 35 03 01")
+        for counter in range(start, start + count):
+            state = (state * factor + bias) & MASK
+            slot = (state >> shift) & ((size - 1) & MASK)
+            if slot >= length:
+                break
+            data[slot] = (data[slot] + amount) & byte_mask
+        failed = slot >= length
+        end = start + count
+        inc = ([f"add x0, x0, #{bias}"] if bias < 4096 else
+               [*load(1, bias), "add x0, x0, x1"])
+        op = "add" if amount >= 0 else "sub"
+        code = ["sub sp, sp, #16", "add x22, sp, #8", f"mov x0, #{length}", "str x0, [sp]",
+                *load(0, 0x0103357f098703ff), "str x0, [x22]", *load(23, seed),
+                *load(12, factor), *load(20, end), *load(21, start), *load(25, size),
+                "mov x0, x23", "b .inside" if entry else "", ".Lrepeat11:", "mov x0, x23",
+                ".inside:", "mul x0, x0, x12", *inc, "mov x23, x0", f"lsr x0, x0, #{shift}",
+                f"sub x1, x{20 if shared else 25}, #1", "and x0, x0, x1", "mov x19, x0", "mov x1, x19",
+                "mov x0, x22", "ldur x2, [x0, #-8]", "cmp x1, x2", "b.hs .bad",
+                "add x0, x0, x1", "mov x1, x0", "ldrb w0, [x0]", f"{op} x0, x0, #{abs(amount)}",
+                f"and x0, x0, #{byte_mask}", "strb w0, [x1]", "add x21, x21, #1", "mov x1, x20",
+                "cmp x21, x1", "b.lo .Lrepeat11"]
+        if failed:
+            code += ["b vc_trap", ".bad:", "b.lo vc_trap", "cmp x0, x22", "b.ne vc_trap",
+                     "cmp x1, x19", "b.ne vc_trap"]
+        else:
+            code += ["b.ne vc_trap", "b.lo vc_trap", f"cmp x0, #{data[slot]}", "b.ne vc_trap",
+                     "cmp x1, x20", "b.ne vc_trap", "b .done", ".bad:", "b vc_trap", ".done:"]
+        for reg, value in ((2, length), (12, factor), (19, slot), (20, end),
+                           (21, counter if failed else end), (23, state), (25, size)):
+            code += [*load(4, value), f"cmp x{reg}, x4", "b.ne vc_trap"]
+        code += ["ldr x0, [sp, #8]", *load(4, int.from_bytes(data, "little")), "cmp x0, x4",
+                 "b.ne vc_trap", "add sp, sp, #16"]
+        return self.execute("\n".join(code))
+
+    def test_histogram_wrapping_and_ordered_collisions(self):
+        for count in (1, 4, 5, 6, 7, 8, 9, 47, 1053):
+            with self.subTest(count=count):
+                image = self.histogram(count, 0x1112334455, 14917, 15, 1)
+                self.assertEqual(image.count(HISTOGRAM), 4)
+
+    def test_histogram_guards_and_alternate_entry(self):
+        for factor, bias, shift, amount, options in [
+            (0, 0, 63, -4095, dict(size=1, length=1)),
+            (MASK, 65535, 40, -1, dict(size=6, entry=True)),
+            (MASK-3, 5, 1, 257, dict(start=MASK-69)),
+            (2, 5, 0, 71, dict(length=2)),  # write to 1, fault at 7
+            (19, 3, 17, -255, dict(length=0)),
+            (7, 147, 2, 19, dict(size=0)),
+            (1, 1, 62, 9, dict(size=8, length=4)),  # all actual slots valid
+        ]:
+            with self.subTest(factor=factor, bias=bias, **options):
+                image = self.histogram(69, factor, bias, shift, amount, **options)
+                self.assertEqual(image.count(HISTOGRAM), 4)
+        for changes in (dict(byte_mask=127), dict(shared=True)):
+            image = self.histogram(5, 173, 95, 4, 101, **changes)
+            self.assertNotIn(HISTOGRAM, image)
+
+    def test_forward_result_pair_preserves_stack_flags_and_entries(self):
+        for error in (0, 1, 1 << 42):
+            for alternate, changed in ((False, False), (True, False), (False, True)):
+                with self.subTest(error=error, alternate=alternate, changed=changed):
+                    prefix = ["mov x20, sp", "mov x0, #711", "mov x1, #921", *load(2, error),
+                              "mov x23, #331", "cmp x1, x0"]
+                    push = "stp x0, x1, [sp, #-32]!"
+                    if alternate:
+                        prefix += [push, "b .inside"]
+                    code = [*prefix, push, ".inside:", "mov x0, sp", "stp x0, x2, [sp, #16]",
+                            "add x0, sp, #16", "mov x22, x0", "mov x0, x22", "ldr x0, [x0, #8]",
+                            "cbnz x0, .failed", "mov x0, x22", "ldr x0, [x0]",
+                            "ldp x0, x1, [x0]", "stp x0, x1, [sp, #-16]!", "mov x0, sp",
+                            "mov x24, x0" if changed else "mov x23, x0"]
+                    if error:
+                        code += ["b vc_trap", ".failed:", "b.ls vc_trap", "cmp x0, x2", "b.ne vc_trap",
+                                 "cmp x23, #331", "b.ne vc_trap"]
+                    else:
+                        code += ["b.ls vc_trap", "b .ok", ".failed:", "b vc_trap", ".ok:",
+                                 "cmp x0, x24" if changed else "cmp x0, x23", "b.ne vc_trap",
+                                 "mov x5, sp", "cmp x0, x5", "b.ne vc_trap", "ldr x5, [sp]",
+                                 "cmp x5, #711", "b.ne vc_trap", "ldr x5, [sp, #8]", "cmp x5, x1",
+                                 "b.ne vc_trap", "add sp, sp, #16"]
+                    code += ["mov x5, sp", "ldr x6, [x22]", "cmp x5, x6", "b.ne vc_trap",
+                             "ldr x6, [x22, #8]", "cmp x6, x2", "b.ne vc_trap",
+                             "ldr x6, [sp]", "cmp x6, #711", "b.ne vc_trap",
+                             "ldr x6, [sp, #8]", "cmp x6, x1", "b.ne vc_trap", "cmp x1, #921",
+                             "b.ne vc_trap", "add sp, sp, #32", "mov x5, sp", "cmp x5, x20", "b.ne vc_trap"]
+                    body = "\n".join(code)
+                    self.assertIn(PAIR, self.execute(body))
+                    if not alternate and not changed:
+                        # Both changed sequences still return the same data but
+                        # need the ordinary code. A bank local is legal too.
+                        self.assertNotIn(PAIR, self.execute(body.replace(
+                            "ldp x0, x1, [x0]", "ldr x0, [x0]")))
+                        self.assertNotIn(PAIR, self.execute(body.replace(
+                            "mov x0, x22", "nop\nmov x0, x22")))
+                        self.assertIn(PAIR, self.execute(body.replace("x23", "x28")))
 
     def test_frame_transfers_with_five_temporary_registers(self):
         for slot in (0, 120, 128, 1272):

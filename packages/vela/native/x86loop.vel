@@ -582,7 +582,7 @@ fn leave(homes: u64[], flags: bool, dest: u64, mut out: u8[], at: u64) -> u64 {
 fn emit(src: u8[], first: u64, last: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
     homes = array(33)
     if !plan(src, first, last, mut homes) { return 0 }
-    p = at
+    p = x86indexed.histogram(src, first, last, homes[32], mut out, at)
     if homes[31] >= 4 { p = x86.op(mut out, p, 0x55) }
     p = x86row.exchange(homes, mut out, p, false)
     fault = 0

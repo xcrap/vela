@@ -12,10 +12,12 @@ import x86linux
 import x86scan
 import x86row
 import x86loop
+import x86indexed
 import x86fill
 import x86arena
 import x86append
 import x86drain
+import x86reuse
 
 fn instruction(src: u8[], i: u64) -> u64 {
     p = i * 4
@@ -901,6 +903,8 @@ fn stackedBinary(src: u8[], i: u64, n: u64, offsets: u64[], mut out: u8[], at: u
 }
 
 fn specialize(src: u8[], i: u64, tag: u64, offsets: u64[], symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
+    if tag >> 32 == 36 { return x86reuse.emit(src, i, offsets, symbols, bss, mut out, at) }
+    if tag >> 32 == 38 { return x86indexed.forwardPair(src, i, offsets, mut out, at) }
     if tag >> 32 == 35 { return x86loop.wordPrefix(src, i, mut out, at) }
     if tag >> 32 == 34 { return x86fill.wordPrefix(src, i, mut out, at) }
     if tag >> 32 == 33 { return x86fill.fixedSum(src, i, offsets, mut out, at) }
@@ -985,6 +989,7 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
     managedCalls(src, symbols, mut scans)
     rows(src, symbols, offsets, mut scans, mut scratch)
     x86arena.index(src, symbols, mut scans)
+    x86reuse.index(src, symbols, bases[1], sizes[1], mut scans)
     x86append.index(src, symbols, mut scans)
     x86drain.index(src, symbols, mut scans)
     x86append.pushes(src, symbols, mut scans)
@@ -1045,6 +1050,7 @@ fn native(src: u8[], symbols: dict, bases: u64[], sizes: u64[]) -> u8[] {
             span = span+1
             scans[i] = (kind << 32) | span
         }
+        if scans[i] == 0 && x86indexed.resultPair(src, i, scans) { scans[i] = 38 << 32 }
         if scans[i] == 0 {
             single = x86float.rowTransfer(src, i, scans)
             if single != 0 {

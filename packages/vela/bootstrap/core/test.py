@@ -100,7 +100,7 @@ fn main() {
         if X86:
             entry = src / "x86link.vel"
             modules.extend(src / (m + ".vel") for m in
-                           "x86 x86control x86integer x86memory x86float x86linux x86scan x86decimal x86bytes x86hex x86json x86text x86row x86choose x86period x86indexed x86loop x86fill x86arena x86append x86drain".split())
+                           "x86 x86control x86integer x86memory x86float x86linux x86scan x86decimal x86bytes x86hex x86json x86text x86row x86choose x86period x86indexed x86loop x86fill x86reuse x86arena x86append x86drain".split())
         initial_linker = self.link.read_bytes()
         for n in range(3):
             previous = compiler
