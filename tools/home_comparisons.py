@@ -15,8 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from bench.homepage import paired as trials
 
-REPORTS = ROOT / "bench/results/v0.9-linux-vectors"
-PRIOR = ROOT / "bench/results/v0.9-linux-mixed"
+REPORTS = ROOT / "bench/results/v0.9-linux-collect"
+PRIOR = ROOT / "bench/results/v0.9-linux-vectors"
 PAIRS = "paired.json"
 SITE = ROOT / "site/benchmarks/lab.json"
 CLI = "search/wall.json"

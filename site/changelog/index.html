@@ -153,8 +153,33 @@
        <div class="releaseHead">
         <h3 id="heading-v0.9.0-dev"><a href="#v0.9.0-dev">0.9.0-dev</a></h3>
         <a class="status mono" href="https://github.com/xcrap/vela/tree/main" aria-label="View development source">Main ↗</a>
-        <time datetime="2026-12-30" class="mono">30 Dec 2026</time>
+        <time datetime="2026-12-31" class="mono">31 Dec 2026</time>
        </div>
+    <article id="change-d6c3b3f" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/d6c3b3fe0a3a689adaee521d9f850b49a61262c4">d6c3b3f ↗</a></div>
+     <h4><a href="#change-d6c3b3f">Share checks across vector pushes</a></h4>
+     <p>Two word pushes to the same vector can share one capacity check on x86-64. The ordinary path still handles growth and overlapping storage. A loop that appends a sequence of products can now write eight words per branch.</p><a href="../benchmarks/#memory" class="under">Compare mixed allocation <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-8903869" data-area="language">
+     <div class="sub mono"><span>Compiler</span><a class="hash" href="https://github.com/xcrap/vela/commit/8903869a72e78bb820b6cb027f4091e42526fbc8">8903869 ↗</a></div>
+     <h4><a href="#change-8903869">Keep row calculations in registers</a></h4>
+     <p>The x86-64 compiler can move floating-point values straight between a row and a register. In a checked division, it keeps the divisor in a register and still checks for both signs of zero.</p><a href="../benchmarks/#memory" class="under">Compare N-body <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-e2da211" data-area="language">
+     <div class="sub mono"><span>Runtime</span><a class="hash" href="https://github.com/xcrap/vela/commit/e2da2115fb9bb6425ab32a506283c8bccb3a0e65">e2da211 ↗</a></div>
+     <h4><a href="#change-e2da211">Build the arena index in groups</a></h4>
+     <p>The x86-64 collector writes up to four index entries together. When it has no mapped buffers, it can rule out a word outside the arena with a single offset check.</p><a href="../benchmarks/#memory" class="under">Inspect arena allocation <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-8e11795" data-area="language">
+     <div class="sub mono"><span>Numbers</span><a class="hash" href="https://github.com/xcrap/vela/commit/8e11795f52ef5de568266afff914dd8421ea1dbf">8e11795 ↗</a></div>
+     <h4><a href="#change-8e11795">Shorten the rounding decision</a></h4>
+     <p>The decimal reader checks the distance to the nearest rounding boundary. When a long fraction falls close to a tie, it can compare 16 digits at a time with the exact remainder.</p><a href="../benchmarks/#parsing" class="under">Compare decimal readers <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
+    <article id="change-42631ed" data-area="language">
+     <div class="sub mono"><span>JSON</span><a class="hash" href="https://github.com/xcrap/vela/commit/42631ed574e9835436b8de5138e0948b4f684c10">42631ed ↗</a></div>
+     <h4><a href="#change-42631ed">Scan ordinary strings in place</a></h4>
+     <p>The streaming reader handles plain keys and string values in the same loop. It decodes escapes separately and continues hashing in byte order. The x86-64 parser groups up to four fractional digits per checked read.</p><a href="../benchmarks/#parsing" class="under">Compare JSON inputs <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </article>
     <article id="change-2e03dd4" data-area="language">
      <div class="sub mono"><span>Runtime</span><a class="hash" href="https://github.com/xcrap/vela/commit/2e03dd48ebf75a394c26dd79f82f022913011683">2e03dd4 ↗</a></div>
      <h4><a href="#change-2e03dd4">Reuse space between large requests</a></h4>
