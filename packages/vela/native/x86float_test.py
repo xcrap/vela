@@ -276,6 +276,21 @@ class FloatLoops(unittest.TestCase):
             self.assertEqual(direct in image, not observe)
             self.assertIn(bytes.fromhex("f2 0f 11 47 10"), image)
 
+    def test_row_transfers_require_a_fresh_x0(self):
+        for live, alternate in ((True, False), (False, False), (False, True)):
+            code = ["sub sp, sp, #256", "mov x2, sp"] + load(0, bits(-0.25))
+            code += ["str x0, [x2, #240]"] + load(0, bits(3.0))
+            code += ["b .copy" if alternate else "", "ldr x0, [x2, #240]", ".copy:", "mov x22, x0"]
+            code += ["mov x17, x0" if live else "", "mov x0, x22", "str x0, [x2, #224]",
+                     "mov x18, x0" if live else "", "ldr x0, [x2, #224]"]
+            value = 3.0 if alternate else -0.25
+            for reg in ([0, 17, 18, 22] if live else [0, 22]):
+                code += load(27, bits(value)) + [f"cmp x{reg}, x27", "b.ne vc_trap"]
+            image = self.execute("\n".join(code + ["add sp, sp, #256"]))
+            for op, disp in (("6e", "f0"), ("7e", "e0")):
+                direct = bytes.fromhex(f"66 4c 0f {op} 9f {disp} 00 00 00")
+                self.assertEqual(direct in image, not live)
+
     def test_promoted_and_banked_left_with_guarded_row(self):
         for lhs in (7, 20, 27):
             for jump, live in (("", False), ("b .rhs", False), ("", True)):
@@ -293,6 +308,33 @@ class FloatLoops(unittest.TestCase):
                     body += load(28, bits(value)) + [f"cmp x{reg}, x28", "b.ne vc_trap"]
                 image = self.execute("\n".join(body + ["add sp, sp, #256", "ldp x29, x30, [sp], #16"]))
                 self.assertEqual(bytes.fromhex("f2 0f 5c 87 f0 00 00 00") in image, not live)
+
+    def test_staged_row_update_keeps_order_and_live_scratch(self):
+        for live, alternate in ((True, False), (False, False), (False, True)):
+            code = ["sub sp, sp, #256", "mov x2, sp"] + load(0, bits(7.5))
+            code += ["str x0, [x2, #240]"] + load(22, bits(3.0)) + load(8, bits(0.5))
+            code += load(12, bits(9.0)) + ["b .inner" if alternate else "", "ldr x12, [x2, #240]",
+                    ".inner:", "mov x0, x22", "mov x1, x8", "fmov d0, x0", "fmov d1, x1",
+                    "fmul d0, d0, d1", "fmov x0, d0", "mov x1, x0", "mov x0, x12",
+                    "fmov d0, x0", "fmov d1, x1", "fsub d0, d0, d1", "fmov x0, d0", "str x0, [x2, #240]",
+                    "mov x18, x12" if live else "", "ldr x12, [x2, #240]", "mov x0, x22", "mov x1, x8",
+                    "fmov d0, x0", "fmov d1, x1"]
+            code += load(27, bits(7.5 if alternate else 6.0)) + ["cmp x12, x27", "b.ne vc_trap"]
+            if live:
+                code += load(27, bits(7.5)) + ["cmp x18, x27", "b.ne vc_trap"]
+            image = self.execute("\n".join(code + ["add sp, sp, #256"]))
+            self.assertEqual(bytes.fromhex("f2 0f 10 8f f0 00 00 00") in image, not live)
+
+    def test_row_destination_matches_source(self):
+        for lhs in (4, 25):
+            for value in (8.0, -0.0, math.nan):
+                code = ["sub sp, sp, #64", "mov x2, sp"] + load(lhs, bits(value))
+                code += load(0, bits(-2.0)) + ["str x0, [x2]", f"mov x0, x{lhs}", "ldr x1, [x2]",
+                        "fmov d0, x0", "fmov d1, x1", "fdiv d0, d0, d1", "fmov x0, d0",
+                        f"mov x{lhs}, x0", "mov x0, x2", "mov x1, x2", "fmov d0, x0", "fmov d1, x1"]
+                code += load(27, bits(value/-2.0)) + [f"cmp x{lhs}, x27", "b.ne vc_trap", "add sp, sp, #64"]
+                image = self.execute("\n".join(code))
+                self.assertIn(bytes.fromhex("f2 0f 5e 1f" if lhs == 4 else "f2 44 0f 5e 37"), image)
 
     def test_direct_accumulator_needs_independent_next_expression(self):
         for lhs, rhs in ((23, 24), (0, 24), (1, 24), (23, 1)):
@@ -636,6 +678,51 @@ class FloatLoops(unittest.TestCase):
             code += load(27, bits(4.0/3.0)) + ["cmp x22, x27", "b.ne vc_trap", "ldp x29, x30, [sp], #16"]
             image = self.execute("\n".join(code), status=0 if divisor else 70)
             self.assertIn(bytes.fromhex("f2 41 0f 11 87 00 01 00 00 f3 44 0f 7e d8"), image)
+
+    def test_checked_division_with_saved_row_pointer(self):
+        for chain, live, entry in ((True, False, ""), (False, False, ""), (False, True, ""),
+                                   (True, False, "b .denom"), (True, False, "b .num")):
+            for d in (0.0, -0.0, 3.0, math.inf, 5e-324):
+                code = ["stp x29, x30, [sp, #-16]!", "mov x2, #47", "mov x4, #86",
+                        "mov x8, #0", "cmp x8, #1"] + load(26, bits(5.0))
+                code += load(0, bits(d)) + load(1, bits(2.0)) + [entry]
+                if chain:
+                    code += ["fmov d0, x0", "fmov d1, x1", "fmul d0, d0, d1", "fmov x0, d0"]
+                code += [".denom:", "mov x1, x0", ".num:", "mov x0, x26", "mov x4, x2",
+                         "fmov d0, x0", "fmov d1, x1", "lsl x2, x1, #1", "bl vc_nonzero2",
+                         "fdiv d0, d0, d1", "fmov x0, d0", "mov x2, x4", "mov x6, x0",
+                         "mov x0, x26", "mov x3, x1"]
+                if live:
+                    code += ["fmov x14, d0", "fmov x15, d1"]
+                code += ["fmov d0, x0", "fmov d1, x1", "b.hs vc_trap", "cbnz x8, .second"]
+                denom = 2.0 if entry == "b .num" else d*2.0 if chain and not entry else d
+                quotient = 5.0 / denom if denom else math.inf
+                expected = [(6, bits(quotient)), (2, 47), (3, bits(denom)), (4, 47)]
+                if live:
+                    expected += [(14, bits(quotient)), (15, bits(denom))]
+                for dest, value in expected:
+                    code += load(27, value) + [f"cmp x{dest}, x27", "b.ne vc_trap"]
+                # X30 must point at the independent FDIV, skipping the check.
+                code += ["mov x8, #1", "cmp x8, #2"] + load(5, bits(10.0)) + load(7, bits(4.0))
+                code += ["fmov d0, x5", "fmov d1, x7", "ret", ".second:"]
+                code += load(27, bits(2.5)) + ["cmp x6, x27", "b.ne vc_trap", "ldp x29, x30, [sp], #16"]
+                image = self.execute("\n".join(code), status=0 if denom else 70)
+                self.assertEqual(bytes.fromhex("f2 0f 5e e8") in image, not live)
+                if chain:
+                    forwarded = bytes.fromhex("66 48 0f 7e c6 48 89 f0 48 01 c0 0f 84")
+                    self.assertIn(forwarded, image)
+
+    def test_row_divide_can_reuse_a_promoted_input_or_pointer_save(self):
+        for lhs, dst in ((4, 4), (4, 23), (25, 4), (25, 25), (25, 6)):
+            code = ["stp x29, x30, [sp, #-16]!", "mov x2, #8"] + load(lhs, bits(13.0))
+            code += load(0, bits(-2.0)) + ["mov x1, x0", f"mov x0, x{lhs}", "mov x4, x2",
+                    "fmov d0, x0", "fmov d1, x1", "lsl x2, x1, #1", "bl vc_nonzero2",
+                    "fdiv d0, d0, d1", "fmov x0, d0", "mov x2, x4", f"mov x{dst}, x0",
+                    "mov x0, x2", "fmov d0, x0", "fmov d1, x1"]
+            code += load(27, bits(-6.5)) + [f"cmp x{dst}, x27", "b.ne vc_trap", "cmp x2, #8", "b.ne vc_trap"]
+            if dst != 4:
+                code += ["cmp x4, #8", "b.ne vc_trap"]
+            self.execute("\n".join(code + ["ldp x29, x30, [sp], #16"]))
 
     def test_checked_division_guards_and_return_address(self):
         guard = bytes.fromhex("48 89 f7 48 01 ff 0f 84")  # double the bits, branch on zero

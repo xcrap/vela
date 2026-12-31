@@ -261,6 +261,71 @@ fn copyDouble(d: u64, xmm: u64, mut out: u8[], at: u64) -> u64 {
     return x86.op(mut out, p, 0x0f7ec0 | ((host & 7) << 3) | xmm)
 }
 
+// Only independent assignments to X0 can discard a preceding value.
+fn freshLeft(w: u64) -> bool {
+    return (w & 0xffc003ff) == 0xf94003a0 || (w & 0xffc003ff) == 0xf9400040 ||
+           ((w & 0xffe0ffff) == 0xaa0003e0 && w != 0xaa0003e0)
+}
+
+// LDR X0,[row] / MOV Xn,X0 or MOV X0,Xn / STR X0,[row].
+// Emit one memory operation in the local's own home. The ordinary
+// second instruction stays available for independent entries.
+fn rowTransfer(src: u8[], i: u64, scans: u64[]) -> u64 {
+    if i+3 >= scans.len || scans[i] != 0 || scans[i+1] != 0 { return 0 }
+    a = word(src, i)
+    b = word(src, i+1)
+    if (a & 0xffc003ff) == 0xf9400040 && (b & 0xffffffe0) == 0xaa0003e0 &&
+       (b & 31) >= 3 && (b & 31) <= 28 && freshLeft(word(src, i+2)) {
+        return a | (b & 31)
+    }
+    if (a & 0xffe0ffff) == 0xaa0003e0 && (b & 0xffc003ff) == 0xf9000040 &&
+       ((a >> 16) & 31) >= 3 && ((a >> 16) & 31) <= 28 && freshLeft(word(src, i+2)) {
+        return b | ((a >> 16) & 31)
+    }
+    return 0
+}
+
+// A row update can leave the pending left operand in XMM1 when
+// the right-hand expression is built solely from promoted XMM locals.
+// Require the next statement to replace all temporary registers.
+fn rowUpdate(src: u8[], i: u64, scans: u64[]) -> u64 {
+    limit = scans.len-1
+    if i+16 > limit || (word(src, i) & 0xffc003ff) != 0xf940004c { return 0 }
+    left = word(src, i+1)
+    if (left & 0xffe0ffff) != 0xaa0003e0 || x86.assigned((left >> 16) & 31) < 16 { return 0 }
+    j = i+2
+    while j+9 <= limit && j < i+32 {
+        rhs = word(src, j)
+        if rhs == 0xaa0003e1 { break }
+        if (rhs & 0xffe0ffff) != 0xaa0003e1 || x86.assigned((rhs >> 16) & 31) < 16 ||
+           group(word(src, j+1), word(src, j+2), word(src, j+3), word(src, j+4)) != 4 { return 0 }
+        j = j+5
+    }
+    if j == i+2 || j+9 > limit || word(src, j) != 0xaa0003e1 || word(src, j+1) != 0xaa0c03e0 ||
+       group(word(src, j+2), word(src, j+3), word(src, j+4), word(src, j+5)) != 4 ||
+       (word(src, j+6) & 0xffc003ff) != 0xf9000040 ||
+       (word(src, j+7) & 0xffc003ff) != 0xf940004c || !freshLeft(word(src, j+8)) ||
+       !replacesRight(src, j+7, limit) || replaced(src, j+7, limit) != 3 { return 0 }
+    for k in i..j+7 { if scans[k] != 0 { return 0 } }
+    return j+7-i
+}
+
+fn update(src: u8[], i: u64, size: u64, mut out: u8[], at: u64) -> u64 {
+    p = x86memory.operand(mut out, at, 0xf20f10, 15, ((word(src, i) >> 10) & 4095) * 8)
+    p = copyToScalar(x86.assigned((word(src, i+1) >> 16) & 31), 0, mut out, p)
+    j = i+2
+    last = i+size-7
+    while j < last {
+        rhs = x86.assigned((word(src, j) >> 16) & 31)-16
+        p = x86.op(mut out, p, 0xf2)
+        if rhs >= 8 { p = x86.op(mut out, p, 0x41) }
+        p = x86.op(mut out, p, (binaryOpcode(word(src, j+3)) << 8) | 0xc0 | (rhs & 7))
+        j = j+5
+    }
+    p = x86.op(mut out, p, 0xf20000c8 | (binaryOpcode(word(src, last+4)) << 8))
+    return x86memory.operand(mut out, p, 0xf20f11, 15, ((word(src, last+6) >> 10) & 4095) * 8)
+}
+
 // A group normally ends with FMOV X0,D0. Include one result copy if
 // the very next instruction replaces X0 without first reading it.
 fn resultCopy(w: u64) -> bool {
@@ -280,8 +345,7 @@ fn forward(src: u8[], end: u64, scans: u64[]) -> bool {
         if end+3 >= scans.len || scans[end+2] != 0 { return false }
         next = word(src, end+2)
     }
-    return (next & 0xffc003ff) == 0xf94003a0 || (next & 0xffc003ff) == 0xf9400040 ||
-           ((next & 0xffe0ffff) == 0xaa0003e0 && next != 0xaa0003e0)
+    return freshLeft(next)
 }
 
 fn result(w: u64, mut out: u8[], at: u64) -> u64 {
@@ -328,8 +392,9 @@ fn emitChain(src: u8[], start: u64, size: u64, limit: u64, mut out: u8[], at: u6
 fn copyToScalar(host: u64, xmm: u64, mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, at, 0x66)
     if host < 16 { return x86.registers(mut out, p, 0x0f6e, xmm, host) }
-    if host >= 24 { p = x86.op(mut out, p, 0x41) }
-    return x86.op(mut out, p, 0x0f28c0 | (xmm << 3) | (host & 7)) // movapd
+    rex = ((xmm & 8) >> 1) | ((host & 8) >> 3)
+    if rex != 0 { p = x86.op(mut out, p, 0x40 | rex) }
+    return x86.op(mut out, p, 0x0f28c0 | ((xmm & 7) << 3) | (host & 7)) // movapd
 }
 
 // Keep a partial result in XMM0 across an independent binary expression.
@@ -381,6 +446,13 @@ fn accumulator(src: u8[], i: u64, end: u64, stop: u64, dead: u64) -> u64 {
     return host-16
 }
 
+// Forward the rounded denominator directly into X1 and retain the same
+// bits in XMM0. The next group replaces D0, D1, X0 and X1 before use.
+// Bit 3 requests that even a final binary operation finish in XMM0.
+fn divisor(src: u8[], start: u64, size: u64, mut out: u8[], at: u64) -> u64 {
+    return emitCached(src, start, size, 0, false, 15, mut out, at)
+}
+
 // Within a checked loop, XMM15 also holds a loop-carried local. Track
 // copies through integer temporaries until the next assignment. Ordinary
 // register writes still occur, including all visible copies at loop exit.
@@ -411,6 +483,22 @@ fn emitCached(src: u8[], start: u64, size: u64, carry: u64, bounded: bool, dead:
         if (rhs & 0xffc003ff) == 0xf94003a1 || (rhs & 0xffc003ff) == 0xf9400041 {
             base = 5 // RBP for the frame, RDI for the row
             if (rhs & 0xffc003ff) == 0xf9400041 { base = 7 }
+            // A standalone operation with dead scratch slots can use
+            // the destination local directly. This also handles x = x op row[k].
+            dest = x86.assigned(last & 31)
+            if size == 7 && (dead & 7) == 7 && (last & 0xffffffe0) == 0xaa0003e0 && dest >= 16 {
+                xmm = dest-16
+                field = (xmm & 7) << 3
+                if left == 0 {
+                    load = 0xf2410f10
+                    if xmm >= 8 { load = 0xf2450f10 }
+                    p = x86memory.operand(mut out, p, load, field | 7, source*8)
+                } else if left != dest { p = copyToScalar(left, xmm, mut out, p) }
+                op = binaryOpcode(word(src, i+3))
+                if xmm >= 8 { op = op | 0x440000 }
+                p = x86.op(mut out, p, 0xf2)
+                return x86memory.operand(mut out, p, op, field | base, ((rhs >> 10) & 4095) * 8)
+            }
             if left == 0 {
                 p = x86.op(mut out, p, 0xf2410f1087) // movsd xmm0,[r15+8*source]
                 p = x86.put(mut out, p, 4, source*8)
@@ -591,7 +679,7 @@ fn emitCached(src: u8[], start: u64, size: u64, carry: u64, bounded: bool, dead:
             // in XMM0. When neither D slot escapes, do the final binary
             // operation in XMM1 and write its result directly. Preserve
             // operand order even for addition and multiplication.
-            if carry == 0 && (dead & 3) == 3 && i+4 == end &&
+            if carry == 0 && (dead & 11) == 3 && i+4 == end &&
                second == 0x9e670021 && (aliases & 3) == 2 {
                 p = copyToScalar(left, 1, mut out, p)
                 opcode = binaryOpcode(word(src, i+2))
@@ -640,6 +728,7 @@ fn emitCached(src: u8[], start: u64, size: u64, carry: u64, bounded: bool, dead:
         resident = resident & ~1
         aliases = 1
     }
+    if (dead & 8) != 0 { return copyDouble(1, 0, mut out, p) }
     if (dead & 1) == 0 { p = storeDouble(mut out, p, 0) }
     return result(last, mut out, p)
 }
