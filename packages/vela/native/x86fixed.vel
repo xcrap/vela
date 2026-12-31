@@ -311,12 +311,18 @@ fn restore(nodes: u64[], images: u64[], image: u64, mut out: u8[], at: u64) -> u
     return p
 }
 
-// A single-use scalar row word can supply the next arithmetic
-// instruction directly. Packed operands still need unaligned loads.
-fn folded(nodes: u64[], i: u64) -> bool {
+// The low lane's last use includes both halves of a paired load. Fold
+// it only if the next instruction consumes both halves in the same order.
+// Only VEX arithmetic permits an unaligned packed memory operand.
+fn folded(nodes: u64[], i: u64, vex: bool) -> bool {
     b = i-width
-    return nodes[i] >= 0x58 && nodes[i+mate] == 0 && nodes[i+right] == b &&
-           nodes[i+left] != b && nodes[b] == load && nodes[b+mate] == 0 && nodes[b+last] == i
+    if nodes[i] < 0x58 || nodes[i+high] != 0 || nodes[i+right] != b ||
+       nodes[i+left] == b || nodes[b] != load || nodes[b+last] != i || nodes[b+high] != 0 { return false }
+    other = nodes[i+mate]
+    if other == 0 { return nodes[b+mate] == 0 }
+    a = nodes[i+left]
+    return vex && nodes[b+mate] != 0 && nodes[other+right] == nodes[b+mate] &&
+           nodes[a+high] == 0 && nodes[other+left] != a
 }
 
 // Three-operand VEX.128 keeps the original lane order without copying
@@ -327,7 +333,7 @@ fn binary(nodes: u64[], i: u64, rightReg: u64, mut out: u8[], at: u64) -> u64 {
     lhs = nodes[nodes[i+left]+host]
     op = nodes[i]
     if op == checked { op = 0x5e }
-    mem = folded(nodes, i)
+    mem = folded(nodes, i, true)
     if mem { rhs = 7 }
     prefix = 3
     if nodes[i+mate] != 0 { prefix = 1 }
@@ -349,7 +355,15 @@ fn operation(nodes: u64[], i: u64, vex: bool, mut out: u8[], at: u64) -> u64 {
     dest = nodes[i+host]
     a = nodes[i+left]
     b = nodes[i+right]
-    if op == load { return memory(mut out, at, prefix, 0x10, dest, 7, nodes[i+offset]) }
+    if op == load {
+        // A shared scalar can be loaded once into both lanes. VMOVDDUP
+        // reads just eight bytes even at the last word of the row.
+        if vex && nodes[i+broadcasts] != 0 {
+            p = x86.op(mut out, at, 0xc57b | ((~dest & 8) << 4))
+            return x86memory.operand(mut out, p, 0x12, ((dest & 7) << 3) | 7, nodes[i+offset])
+        }
+        return memory(mut out, at, prefix, 0x10, dest, 7, nodes[i+offset])
+    }
     p = at
     if op == store {
         if other != 0 && nodes[other+left] == a {
@@ -360,20 +374,24 @@ fn operation(nodes: u64[], i: u64, vex: bool, mut out: u8[], at: u64) -> u64 {
     }
     rhs = nodes[b+host]
     if b != 0 && (nodes[b+high] != 0 ||
-                  (other != 0 && nodes[other+right] == b && nodes[b+broadcasts] < 2)) {
+                  (other != 0 && nodes[other+right] == b && nodes[b+broadcasts] < 2 &&
+                   !(vex && nodes[b] == load && nodes[b+broadcasts] != 0))) {
         p = broadcast(nodes, b, 0, mut out, p)
         rhs = 0
     }
     if nodes[a+high] != 0 || (other != 0 && nodes[other+left] == a) {
         p = broadcast(nodes, a, dest, mut out, p)
     } else if op == 0x51 {
+        // Merge from the source instead of depending on the old destination.
+        if vex && other == 0 { return binary(nodes, i, nodes[a+host], mut out, p) }
         return registers(mut out, p, prefix, op, dest, nodes[a+host])
+    } else if vex && (nodes[a+host] != dest || folded(nodes, i, true)) {
+        return binary(nodes, i, rhs, mut out, p)
     } else if nodes[a+host] != dest {
-        if vex { return binary(nodes, i, rhs, mut out, p) }
         p = registers(mut out, p, 0x66, 0x28, dest, nodes[a+host])
     }
     if op == 0x51 { rhs = dest }
-    if folded(nodes, i) { return memory(mut out, p, prefix, op, dest, 7, nodes[b+offset]) }
+    if folded(nodes, i, false) { return memory(mut out, p, prefix, op, dest, 7, nodes[b+offset]) }
     if op == checked { return registers(mut out, p, prefix, 0x5e, dest, rhs) }
     return registers(mut out, p, prefix, op, dest, rhs)
 }
@@ -411,10 +429,10 @@ fn body(nodes: u64[], end: u64, vex: bool, mut guards: u64[], mut out: u8[], at:
             count = count+1
             p = p+4
         }
-        if nodes[i+high] == 0 && !folded(nodes, i+width) {
+        if nodes[i+high] == 0 && !folded(nodes, i+width, vex) {
             p = operation(nodes, i, vex, mut out, p)
             // Duplicate a shared factor once if multiple vectors use it.
-            if nodes[i+broadcasts] >= 2 {
+            if nodes[i+broadcasts] >= 2 && !(vex && nodes[i] == load) {
                 p = broadcast(nodes, i, nodes[i+host], mut out, p)
             }
         }

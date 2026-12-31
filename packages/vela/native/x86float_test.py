@@ -986,7 +986,7 @@ fn main() {
         start = gate + 11
         fallback = start + int.from_bytes(image[start-4:start], "little")
         fast = image[start:fallback]
-        self.assertRegex(fast, rb"\xc5.\x5c[\xc0-\xff]")
+        self.assertRegex(fast, rb"\xc5.\x5c[\x40-\x7f]\x18")
         self.assertRegex(fast, rb"\xc5.\x5c[\x40-\x7f]\x30")
         self.assertRegex(fast, rb"\xc4..\x5e[\xc0-\xff]")
         # Mark the AVX entry with exit(42). Force each feature test to
@@ -1007,6 +1007,32 @@ fn main() {
             exe.write_bytes(image[:start] + marked + image[fallback:])
             avx2 = "avx2" in Path("/proc/cpuinfo").read_text().split()
             self.assertEqual(subprocess.run([exe], timeout=5).returncode, 42 if avx2 else 0)
+
+    def test_fixed_rows_broadcast_and_high_divisor(self):
+        nan = 0x7ff8000000000031
+        for high, root in ((bits(-0.0), bits(1.0)), (bits(0.0), bits(1.0)),
+                           (1, bits(math.inf)), (nan, nan), (bits(4.0), bits(0.5))):
+            low = bits(2.0) if root == bits(1.0) else bits(0.0)
+            code = ["stp x29, x30, [sp, #-16]!", "sub sp, sp, #32", "mov x19, sp"]
+            for i, word in enumerate((low, high, bits(1.0)), 1):
+                code += load(0, word) + [f"str x0, [x19, #{8*i}]"]
+            code += load(26, bits(1.0)) + ["mov x3, #64", "mov x2, x19", ".Lfixed83:",
+                                          "ldr x0, [x2, #24]", "mov x12, x0"]
+            for reg, off in ((7, 8), (8, 16)):
+                code += [f"ldr x0, [x2, #{off}]", "mov x1, x12", "fmov d0, x0", "fmov d1, x1",
+                         "fmul d0, d0, d1", "fmov x0, d0", f"mov x{reg}, x0"]
+            # Only the high lane supplies the checked denominator. A returning
+            # check substitutes 1 for either zero and leaves all other bits.
+            code += ["mov x1, x8", "mov x0, x26", "mov x4, x2", "fmov d0, x0", "fmov d1, x1",
+                     "lsl x2, x1, #1", "bl .check", "fdiv d0, d0, d1", "fmov x0, d0", "mov x2, x4",
+                     "fmov d0, x0", "fsqrt d0, d0", "fmov x0, d0", "mov x6, x0", "sub x3, x3, #1",
+                     "cbnz x3, .Lfixed83", "b .done", ".check:", "cbz x2, .zero", "ret",
+                     ".zero:", "fmov d1, x26", "ret", ".done:", "cbnz x3, vc_trap"]
+            for reg, expected in ((7, low), (8, high), (0, root)):
+                code += load(27, expected) + [f"cmp x{reg}, x27", "b.ne vc_trap"]
+            image = self.execute("\n".join(code + ["add sp, sp, #32", "ldp x29, x30, [sp], #16"]))
+            self.assertRegex(image, rb"\xc5[\xfb\x7b]\x12.\x18")  # VMOVDDUP
+            self.assertRegex(image, rb"\xc5.\x51[\xc0-\xff]")  # VSQRTSD
 
     def test_fixed_rows_pack_independent_values_and_preserve_checked_state(self):
         for case in ("direct", "zero", "negative", "nan", "entry", "overlap", "pressure",
