@@ -132,7 +132,8 @@ class ScalarLoops(unittest.TestCase):
                 exe.chmod(0o700)
                 subprocess.run([exe], check=True, timeout=5)
 
-    def byte_loop(self, n, needle, op, *, alias=False, start=0, first=None, mid=False, uniform=False):
+    def byte_loop(self, n, needle, op, *, alias=False, start=0, first=None, mid=False, uniform=False,
+                  mask=None, op_mask="and"):
         # Match every lane in alternating groups of sixteen, including
         # whole groups of 255 vectors before the final scalar iteration.
         raw = bytes(needle if uniform or (i // 16) % 3 != 1 else i & 255 for i in range(n + 1))
@@ -141,11 +142,15 @@ class ScalarLoops(unittest.TestCase):
         current = start if first is None else first
         while index < n:
             last = raw[current]
-            hit = (last == needle) == (op == "eq")
+            tested = last
+            if mask is not None:
+                tested = {"and": last & mask, "orr": last | mask, "eor": last ^ mask}[op_mask]
+            hit = (tested == needle) == (op == "eq")
             if not alias:
                 expected += hit
             index += 1 + int(alias and hit)
             current = index
+        bitwise = "" if mask is None else f"movz x1, #{mask}\n    {op_mask} x0, x0, x1"
         count = "x21" if alias else "x20"
         return self.execute(f"""
     adrp x19, .sample
@@ -154,6 +159,7 @@ class ScalarLoops(unittest.TestCase):
     mov x20, #13
     mov x21, #{start}
     mov x3, #91
+    mov x4, #83
     mov x0, #{start if first is None else first}
     mov x1, x0
     {"b .mid" if mid else ""}
@@ -165,6 +171,7 @@ class ScalarLoops(unittest.TestCase):
     ldrb w0, [x0]
     mov x24, x0
     mov x0, x24
+    {bitwise}
     cmp x0, #{needle}
     cinc {count}, {count}, {op}
     add x0, x21, #1
@@ -180,6 +187,8 @@ class ScalarLoops(unittest.TestCase):
     cmp x21, x23
     b.ne vc_trap
     cmp x3, #91
+    b.ne vc_trap
+    cmp x4, #83
     b.ne vc_trap
     cmp x24, #{last}
     b.ne vc_trap
@@ -207,6 +216,22 @@ class ScalarLoops(unittest.TestCase):
         for size in (4081, 4082, 8161, 8195):
             self.byte_loop(size, 255, "eq", uniform=True)
 
+    def test_masked_byte_counts(self):
+        for operator, mask, needle in (("and", 192, 128), ("and", 15, 2), ("orr", 32, 99),
+                                       ("eor", 255, 0), ("and", 0, 0)):
+            for size in (1, 16, 17, 33, 4081, 8195):
+                for op in ("eq", "ne"):
+                    with self.subTest(operator=operator, size=size, op=op, mask=mask):
+                        image = self.byte_loop(size, needle, op, mask=mask, op_mask=operator)
+                        self.assertTrue(COUNT in image)
+
+    def test_masked_byte_counter_fallbacks(self):
+        for mid in (False, True):
+            self.byte_loop(90, 128, "ne", start=4, first=19, mid=mid, mask=192)
+        self.byte_loop(8180, 128, "ne", uniform=True, mask=192)
+        self.assertFalse(COUNT in self.byte_loop(50, 128, "ne", mask=192, alias=True))
+        self.assertFalse(COUNT in self.byte_loop(55, 1, "eq", op_mask="orr", mask=256))
+
     def test_byte_counter_rejects_shared_induction(self):
         image = self.byte_loop(16, 10, "eq", alias=True)
         self.assertFalse(COUNT in image)
@@ -225,6 +250,78 @@ class ScalarLoops(unittest.TestCase):
     b.lo vc_trap
     {after}
 """)
+
+    def test_frame_store_forwarding(self):
+        image = self.counted("""
+    str x0, [x29, #8]
+    mov x0, x19
+    ldr x1, [x29, #8]
+    add x0, x0, x1
+    str x0, [x29, #0]
+    ldr x0, [x29, #0]
+    add x0, x0, #1
+""", """
+    sub sp, sp, #16
+    mov x29, sp
+    mov x19, #2
+    mov x0, #3
+""", """
+    cmp x0, #18
+    b.ne vc_trap
+    cmp x1, #15
+    b.ne vc_trap
+    ldr x0, [x29, #8]
+    cmp x0, #15
+    b.ne vc_trap
+    ldr x0, [x29, #0]
+    cmp x0, #17
+    b.ne vc_trap
+    add sp, sp, #16
+""")
+        self.assertTrue(bytes.fromhex("48 89 5d 08 48 89 de 4c 89 cb") in image)
+
+    def test_frame_forwarding_keeps_incoming_edges(self):
+        for target in ("load", "move"):
+            self.counted(f"""
+    mov x0, #41
+    b .{target}
+    str x0, [x29, #8]
+.move:
+    mov x0, x19
+.load:
+    ldr x1, [x29, #8]
+""", """
+    sub sp, sp, #16
+    mov x29, sp
+    mov x19, #5
+    mov x1, #7
+    str x1, [x29, #8]
+""", """
+    cmp x1, #7
+    b.ne vc_trap
+    add sp, sp, #16
+""")
+
+    def test_frame_forwarding_keeps_register_and_slot_distinct(self):
+        for slot, expected in ((8, 41), (0, 3)):
+            self.counted(f"""
+    str x0, [x29, #8]
+    mov x0, x1
+    ldr x1, [x29, #{slot}]
+""", """
+    sub sp, sp, #16
+    mov x29, sp
+    mov x0, #3
+    str x0, [x29, #0]
+    mov x1, #7
+    mov x0, #41
+""", f"""
+    cmp x0, #7
+    b.ne vc_trap
+    cmp x1, #{expected}
+    b.ne vc_trap
+    add sp, sp, #16
+""", count=1)
 
     def test_bounds_exit_restores_all_five_spills_flags_and_frame(self):
         image = self.execute("""
