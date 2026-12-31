@@ -16,7 +16,7 @@ FAST = bytes.fromhex("48 81 fb fc 01 00 00 0f 83")
 class SmallArrays(unittest.TestCase):
     def execute(self, body, *, marker=True, capacity=4096, status=0, changed=False,
                 pair=True, exact=True, carve=True, wrappers=True, bound=True, collector=True,
-                sweep_probe=False):
+                sweep_probe=False, split=True):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
             kernel = folder / "kernel.s"
@@ -35,6 +35,9 @@ class SmallArrays(unittest.TestCase):
                 runtime = runtime.replace("str x12, [x10, #2240]", "str x12, [x10, #2248]")
             if not carve:
                 runtime = runtime.replace("ldr x10, [x10, #2216]", "ldr x10, [x10, #2224]")
+            if not split:
+                runtime = runtime.replace(".Asplit:\n    sub x12, x11, x20\n    cmp x12, #32",
+                                          ".Asplit:\n    sub x12, x11, x20\n    cmp x12, #48")
             if not bound:
                 runtime = runtime.replace("cmp x0, #4064", "cmp x0, #4048")
             if not collector:
@@ -62,9 +65,11 @@ class SmallArrays(unittest.TestCase):
             self.assertEqual(result.returncode, status, result.stderr)
             image = exe.read_bytes()
             arena = marker and exact and carve and not changed
-            self.assertEqual(bytes.fromhex("66 0f 6e ca 66 0f 70 c9 00 f3 41 0f 7f 0b") in image,
+            self.assertEqual(bytes.fromhex("66 0f 6e ca 66 0f 70 c9 00 41 81 c2 00 06 00 00") in image,
                              arena and collector)
-            self.assertEqual(bytes.fromhex("41 89 13 49 83 c3 04 41 81 c2 80 00 00 00 41 39 fa 73") in image,
+            self.assertEqual(bytes.fromhex("f3 41 0f 7f 4b 30 49 83 c3 40 41 81 c2 00 08 00 00") in image,
+                             arena and collector)
+            self.assertEqual(bytes.fromhex("41 89 13 49 83 c3 04 41 81 c2 80 00 00 00 41 39 fa 0f 83") in image,
                              arena and collector)
             lookahead = bytes.fromhex(
                 "8d ba 00 10 00 00 39 cf 73 1c "
@@ -76,6 +81,8 @@ class SmallArrays(unittest.TestCase):
                              arena and collector)
             self.assertEqual(bytes.fromhex("8b 08 f6 c1 02 75") in image, arena and collector)
             arrays = arena and bound
+            recycle = arrays and collector and split
+            self.assertEqual(bytes.fromhex("4d 0f bd db 41 83 f3 3f 44 29 d8") in image, recycle)
             self.assertEqual(FAST in image, arrays)
             matched = arena and pair
             self.assertEqual(PAIR in image, matched)
@@ -88,7 +95,7 @@ class SmallArrays(unittest.TestCase):
             probe = bytes.fromhex("b8 40 11 00 00 29 d0 c1 e8 04 4c 8b 14 c1")
             self.assertEqual(image.count(probe), emitted)
             self.assertEqual(image.count(bytes.fromhex("4e 8d 94 19")), emitted)
-            self.assertEqual(image.count(ends), emitted)
+            self.assertEqual(image.count(ends), emitted + int(recycle))
             self.assertEqual(image.count(CONSTRUCTOR), 2 if matched and wrappers else 0)
             self.assertEqual(bytes.fromhex("31 c0 f3 48 ab 49 89 f8 48 89 d7") in image,
                              marker and not changed)
@@ -544,6 +551,180 @@ class SmallArrays(unittest.TestCase):
     cbnz x4, vc_trap
 """, capacity=65536)
 
+    def test_nearest_hole(self):
+        # A full tail and a request of extent 96. Ignore the 80-byte
+        # hole and choose the closest larger class across all five
+        # bitmap words. Compare the native path with the ordinary one.
+        self.execute("    mov x0, #0", split=False)
+        for size in (112, 128, 192, 336, 1360, 2384, 3408, 4080, 4096,
+                     4176, 4192, 8192, 8448, 16384):
+            for native in (False, True):
+                with self.subTest(size=size, native=native):
+                    self.check_nearest(size, native)
+
+    def check_nearest(self, size, native):
+        def slot(n):
+            return 276 - n // 16 if n < 4096 else 32 - n.bit_length()
+
+        used = 96 if size >= 128 else size
+        left = size - used
+        checks = ""
+        heads = {slot(80): "x24", slot(65536): "x25"}
+        if left:
+            heads[slot(left)] = "x21"
+            checks = f"""
+    add x21, x19, #{used}
+    ldp x5, x6, [x21]
+    mov x7, #{left}
+    cmp x5, x7
+    b.ne vc_trap
+    cbnz x6, vc_trap
+"""
+        if left >= 4096:
+            checks += f"""
+    ldr x5, [x27, #2208]
+    add x6, x27, #{slot(left)*8}
+    cmp x5, x6
+    b.ne vc_trap
+    ldr x5, [x27, #2216]
+    mov x6, #{1 << (left.bit_length()-1)}
+    cmp x5, x6
+    b.ne vc_trap
+"""
+        for index in sorted(set(heads) | {slot(size)}):
+            checks += f"""
+    ldr x5, [x27, #{8*index}]
+    cmp x5, {heads.get(index, 'xzr')}
+    b.ne vc_trap
+"""
+        for word in range(5):
+            checks += "    mov x5, #0\n    mov x6, #1\n"
+            for index in heads:
+                if index // 64 == word:
+                    checks += f"    orr x5, x5, x6, lsl #{index % 64}\n"
+            checks += f"""
+    ldr x6, [x27, #{2240+8*word}]
+    cmp x5, x6
+    b.ne vc_trap
+"""
+        self.execute(f"""
+    adrp x19, .Karena
+    add x19, x19, :lo12:.Karena
+    adrp x27, .Abins
+    add x27, x27, :lo12:.Abins
+    add x25, x19, #16, lsl #12
+    sub x24, x25, #80
+    mov x13, x24
+    mov x12, #80
+    bl .Afree
+    mov x13, x25
+    mov x12, #65536
+    bl .Afree
+    mov x13, x19
+    mov x12, #{size}
+    bl .Afree
+    mov x22, #131072
+    adrp x23, .Kused
+    str x22, [x23, :lo12:.Kused]
+    str x22, [x27, #2304]
+    add x4, x19, x22
+    str x4, [x27, #2312]
+    str x22, [x19, #16]
+    str x22, [x19, #{used-8}]
+    str x22, [x19, #{size}]
+    mov x2, #79
+    mov x9, #81
+    stur x22, [sp, #-256]
+    mov x0, #64
+    bl vc_bytes
+    b.hs vc_trap
+    b.pl vc_trap
+    b.eq vc_trap
+    b.vs vc_trap
+    cmp x2, #79
+    b.ne vc_trap
+    cmp x9, #81
+    b.ne vc_trap
+    ldur x5, [sp, #-256]
+    cmp x5, #{131072 if native else 64}
+    b.ne vc_trap
+    add x5, x19, #16
+    cmp x0, x5
+    b.ne vc_trap
+    ldp x5, x6, [x19]
+    cmp x5, #{used+1}
+    b.ne vc_trap
+    cmp x6, #64
+    b.ne vc_trap
+    ldr x5, [x19, #16]
+    cbnz x5, vc_trap
+    ldr x5, [x19, #{used-8}]
+    cbnz x5, vc_trap
+    ldr x5, [x19, #{size}]
+    cmp x5, x22
+    b.ne vc_trap
+    ldr x5, [x23, :lo12:.Kused]
+    cmp x5, x22
+    b.ne vc_trap
+    ldr x5, [x27, #2200]
+    cmp x5, #{96 if left >= 4096 else 0}
+    b.ne vc_trap
+{checks}
+""", capacity=131072, marker=native)
+
+    def test_split_preserves_both_chains(self):
+        # A request in bin 63 starts with a zero shift. Split the head
+        # of bin 61 and push the 32-byte remainder into occupied bin 274.
+        for name, count in (("vc_array", 422), ("vc_array32", 844)):
+            self.execute(f"""
+    adrp x19, .Karena
+    add x19, x19, :lo12:.Karena
+    adrp x27, .Abins
+    add x27, x27, :lo12:.Abins
+    add x20, x19, #3440
+    add x21, x20, #3440
+    mov x13, x21
+    mov x12, #32
+    bl .Afree
+    mov x13, x20
+    mov x12, #3440
+    bl .Afree
+    mov x13, x19
+    bl .Afree
+    mov x3, #6912
+    adrp x4, .Kused
+    str x3, [x4, :lo12:.Kused]
+    str x3, [x27, #2304]
+    add x4, x19, x3
+    str x4, [x27, #2312]
+    str x3, [x19, #3400]
+    mov x0, #{count}
+    bl {name}
+    cmp x9, #{count}
+    b.ne vc_trap
+    add x5, x19, #16
+    cmp x0, x5
+    b.ne vc_trap
+    ldr x5, [x19, #3400]
+    cbnz x5, vc_trap
+    ldr x5, [x27, #488]
+    cmp x5, x20
+    b.ne vc_trap
+    ldr x5, [x27, #2240]
+    mov x6, #1
+    lsl x6, x6, #61
+    cmp x5, x6
+    b.ne vc_trap
+    mov x0, #0
+    bl vc_bytes
+    add x5, x19, #3424
+    cmp x0, x5
+    b.ne vc_trap
+    ldr x5, [x27, #2192]
+    cmp x5, x21
+    b.ne vc_trap
+""", capacity=8192)
+
     def test_managed_sizes(self):
         for name, width in (("vc_bytes", 1), ("vc_array32", 4), ("vc_array", 8)):
             self.check_sizes(name, width)
@@ -737,11 +918,12 @@ class SmallArrays(unittest.TestCase):
     def test_chunk_index_boundaries(self):
         # The second header starts 48 bytes into the first chunk. Land
         # the end either side of the single-entry fast path and of the
-        # first and second groups of four subsequent entries.
+        # first and second groups of four or sixteen subsequent entries.
         # Check both sides of the 4096-byte prefetch guard at each header.
         for end in (112, 128, 144, 240, 256, 272, 496, 512, 528, 624, 640, 656,
                     752, 768, 784, 1008, 1024, 1040, 1056, 1072, 1088, 1152, 1168,
-                    1264, 1280, 1296, 4080, 4096, 4112, 4128, 4144, 4160):
+                    1264, 1280, 1296, 2032, 2048, 2064, 2544, 2560, 2576,
+                    4080, 4096, 4112, 4128, 4144, 4160, 4592, 4608, 4624):
             with self.subTest(end=end):
                 chunks = (end + 127) // 128
                 checks = "\n".join(

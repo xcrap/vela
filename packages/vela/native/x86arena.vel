@@ -211,31 +211,50 @@ fn blockIndex(mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0x8b3c1083e7f0)          // extent = header & -16
     small = x86.op(mut out, p, 0x83ff200f82)
     over = x86.op(mut out, small+4, 0x4801d74839cf0f87) // end > used
-    next = x86.op(mut out, over+4, 0x4139fa73)
+    next = x86.op(mut out, over+4, 0x4139fa0f83)
     // Most small objects that cross a chunk boundary cross only one.
     // Write its entry before preparing the four-entry loop.
-    p = indexWord(mut out, next+1)
-    single = x86.op(mut out, p, 0x4139fa73)           // chunk >= end
+    p = indexWord(mut out, next+4)
+    single = x86.op(mut out, p, 0x4139fa0f83)         // chunk >= end
     // Only store four entries if the fourth chunk begins strictly
     // inside this extent. The 224 MiB guard leaves room to add 384.
-    p = x86.op(mut out, single+1, 0x4181c280010000)      // fourth = chunk + 384
+    p = x86.op(mut out, single+4, 0x4181c280010000)      // fourth = chunk + 384
     scalar = x86.op(mut out, p, 0x4139fa73)
     p = x86.op(mut out, scalar+1, 0x660f6eca)          // movd xmm1,edx
-    batch = x86.op(mut out, p, 0x660f70c900)           // four copies of start
+    p = x86.op(mut out, p, 0x660f70c900)               // four copies of start
+    // For long extents, one range check covers 64 bytes of index.
+    // Advance the checked offset to the sixteenth chunk, then back
+    // to the fourth when fewer than sixteen entries remain.
+    p = x86.op(mut out, p, 0x4181c200060000)           // fourth + 12 * 128
+    shorter = x86.op(mut out, p, 0x4139fa73)
+    wide = shorter+1
+    p = x86.op(mut out, wide, 0xf3410f7f0b)
+    p = x86.op(mut out, p, 0xf3410f7f4b10)
+    p = x86.op(mut out, p, 0xf3410f7f4b20)
+    p = x86.op(mut out, p, 0xf3410f7f4b30)
+    p = x86.op(mut out, p, 0x4983c340)
+    p = x86.op(mut out, p, 0x4181c200080000)           // sixteenth += 2048
+    p = x86.op(mut out, p, 0x4139fa72)
+    p = x86.put(mut out, p, 1, wide-p-1)
+    out[shorter] = p-shorter-1
+    p = x86.op(mut out, p, 0x4181ea00060000)
+    remainder = x86.op(mut out, p, 0x4139fa73)
+    batch = remainder+1
     p = x86.op(mut out, batch, 0xf3410f7f0b)
     p = x86.op(mut out, p, 0x4983c310)
     p = x86.op(mut out, p, 0x4181c200020000)           // fourth += 512
     p = x86.op(mut out, p, 0x4139fa72)
     p = x86.put(mut out, p, 1, batch-p-1)
     out[scalar] = p-scalar-1
+    out[remainder] = p-remainder-1
     p = x86.op(mut out, p, 0x4181ea80010000)
     tail = x86.op(mut out, p, 0x4139fa73)
     chunk = tail+1
     p = indexWord(mut out, chunk)
     p = x86.op(mut out, p, 0x4139fa72)
     p = x86.put(mut out, p, 1, chunk-p-1)
-    out[next] = p-next-1
-    out[single] = p-single-1
+    x86control.rel(mut out, next, p)
+    x86control.rel(mut out, single, p)
     out[tail] = p-tail-1
     finish = x86.op(mut out, p, 0x39cf74)             // end == used
     p = x86.op(mut out, finish+1, 0x89fae9)           // start = end
@@ -315,6 +334,50 @@ fn freeBody(src: u8[], i: u64, scans: u64[]) -> bool {
            x86row.word(src, i+16) == 0xd65f03c0
 }
 
+// .Awords also receives the small byte requests that missed .Afast.
+// Check the ordinary search, removal and rebin policy before bypassing
+// the slow register save. The post-collection search enters .Aholes
+// directly and must never populate the split cache.
+fn searchBody(src: u8[], symbols: dict, scans: u64[], entry: u64) -> bool {
+    i = symbols[".Aword"] / 4
+    j = symbols[".Aremove"] / 4
+    if entry < 80 || entry+3 >= scans.len || scans[entry] != 0 ||
+       i < 80 || j != i+26 || j+31 >= scans.len ||
+       symbols[".Asplit"] != (j+13)*4 || symbols[".Aallocate"] != (j+31)*4 { return false }
+    save = x86row.word(src, entry+2)
+    free = x86row.word(src, j+17)
+    return x86row.word(src, entry) == 0xa9b007e0 && x86row.word(src, entry+1) == 0xd2800001 &&
+           (save & 0xfc000000) == 0x14000000 &&
+           4*(entry+2+x86control.signedBits(save, 26)) == symbols[".Asave"] &&
+           x86row.word(src, i) == 0xd346fd2e && x86row.word(src, i+1) == 0x8b0e0f6e &&
+           x86row.word(src, i+2) == 0xf94461cc && x86row.word(src, i+3) == 0xaa2903ed &&
+           x86row.word(src, i+4) == 0x9acd218c && x86row.word(src, i+5) == 0xb50000ec &&
+           x86row.word(src, i+6) == 0x927ae529 && x86row.word(src, i+7) == 0xf1000529 &&
+           x86row.word(src, i+8) == 0x54000203 && x86row.word(src, i+9) == 0xd10021ce &&
+           x86row.word(src, i+10) == 0xf94461cc && x86row.word(src, i+11) == 0xb4ffff6c &&
+           x86row.word(src, i+12) == 0xdac0118d && x86row.word(src, i+13) == 0xcb0d0129 &&
+           x86row.word(src, i+14) == 0x8b090f6a && x86row.word(src, i+15) == 0xf9400140 &&
+           x86row.word(src, i+16) == 0xb40000c0 && x86row.word(src, i+17) == 0xb940000b &&
+           x86row.word(src, i+18) == 0xeb14017f && x86row.word(src, i+19) == 0x540000e2 &&
+           x86row.word(src, j) == 0xf940040c && x86row.word(src, j+1) == 0xf900014c &&
+           x86row.word(src, j+2) == 0xb500016c && x86row.word(src, j+3) == 0x8b090f6d &&
+           x86row.word(src, j+4) == 0xeb0d015f && x86row.word(src, j+5) == 0x54000101 &&
+           x86row.word(src, j+6) == 0xd346fd2d && x86row.word(src, j+7) == 0x8b0d0f6d &&
+           x86row.word(src, j+8) == 0xf94461ae && x86row.word(src, j+9) == 0xd280002f &&
+           x86row.word(src, j+10) == 0x9ac921ef && x86row.word(src, j+11) == 0x8a2f01ce &&
+           x86row.word(src, j+12) == 0xf90461ae && x86row.word(src, j+13) == 0xcb14016c &&
+           x86row.word(src, j+14) == 0xf100819f && x86row.word(src, j+15) == 0x540001e3 &&
+           x86row.word(src, j+16) == 0x8b14000d && (free & 0xfc000000) == 0x94000000 &&
+           4*(j+17+x86control.signedBits(free, 26)) == symbols[".Afree"] &&
+           x86row.word(src, j+18) == 0xb50001bc && x86row.word(src, j+19) == 0xf140069f &&
+           x86row.word(src, j+20) == 0x54000162 && x86row.word(src, j+21) == 0xf140059f &&
+           x86row.word(src, j+22) == 0x54000123 && x86row.word(src, j+23) == 0xf9044f74 &&
+           x86row.word(src, j+24) == 0x8b0e0f6f && x86row.word(src, j+25) == 0xf904536f &&
+           x86row.word(src, j+26) == 0xd2b0000f && x86row.word(src, j+27) == 0x9ace25ef &&
+           x86row.word(src, j+28) == 0xf904576f && x86row.word(src, j+29) == 0x14000002 &&
+           x86row.word(src, j+30) == 0xaa0b03f4
+}
+
 // R8 = physical extent, RDX = block, RCX = bins. Keep the final guest
 // register values and NZCV, including x16/x17 on a nonempty chain.
 fn insertFree(mut out: u8[], at: u64) -> u64 {
@@ -377,7 +440,13 @@ fn index(src: u8[], symbols: dict, mut scans: u64[]) {
         if !exactBody(src, symbols, scans) || !carveBody(src, symbols, scans) { return }
         collector(src, symbols, mut scans)
         free = symbols[".Afree"] / 4
-        if freeBody(src, free, scans) { scans[free] = (11 << 32) | 9 }
+        if freeBody(src, free, scans) {
+            scans[free] = (11 << 32) | 9
+            slow = symbols[".Awords"] / 4
+            if smallRequest(src, symbols, scans, symbols[".Kwords_allocate"] / 4) &&
+               smallRequest(src, symbols, scans, symbols["vc_bytes"] / 4) &&
+               searchBody(src, symbols, scans, slow) { scans[slow] = (11 << 32) | 11 }
+        }
         entry = symbols["vc_array"] / 4
         if arrayBody(src, symbols, scans, entry, false) &&
            smallRequest(src, symbols, scans, symbols[".Kwords_allocate"] / 4) {
@@ -503,6 +572,100 @@ fn installPair(kind: u64, mut out: u8[], at: u64) -> u64 {
     return p
 }
 
+// R10 = bins, R11 = chosen block, EAX = bin, ECX = size, EDX = request.
+// Preserve the next link and clear a bit only when removing the final
+// member. A fragment smaller than a header plus one lane stays attached.
+fn splitHole(mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x498b7b0849893cc2)
+    linked = x86.op(mut out, p, 0x4885ff75)
+    p = x86.op(mut out, linked+1, 0x490fb382c0080000)
+    out[linked] = p-linked-1
+    p = x86.op(mut out, p, 0x49c78298080000)
+    p = x86.put(mut out, p, 4, 0)                   // invalidate previous cache
+    whole = x86.op(mut out, p, 0x29d183f92072)
+    p = x86.op(mut out, whole+1, 0x49890c13)       // remainder header
+    large = x86.op(mut out, p, 0x81f90010000073)
+    p = x86.op(mut out, large+1, 0xb840110000)
+    insert = x86.op(mut out, p, 0x29c8c1e804eb)    // exact bin of remainder
+    out[large] = insert-large
+    // A large remainder is now the closest fit for this request and
+    // larger small requests. Save the original request and class floor.
+    p = x86.op(mut out, insert+1, 0x0fbdc183f01f)   // clz ecx
+    p = x86.op(mut out, p, 0x49899298080000)
+    p = x86.op(mut out, p, 0x498d3cc2)
+    p = x86.op(mut out, p, 0x4989baa0080000)
+    p = x86.op(mut out, p, 0x89c1bf00000080)
+    p = x86.op(mut out, p, 0xd3ef)
+    p = x86.op(mut out, p, 0x4989baa8080000)
+    out[insert] = p-insert-1
+    p = x86.op(mut out, p, 0x498b0cc2)              // previous head
+    p = x86.op(mut out, p, 0x49894c1308)
+    p = x86.op(mut out, p, 0x498d3c1349893cc2)      // install remainder
+    nonempty = x86.op(mut out, p, 0x4885c975)
+    p = x86.op(mut out, nonempty+1, 0x490fab82c0080000)
+    ready = x86.op(mut out, p, 0xeb)
+    out[whole] = ready-whole
+    p = x86.op(mut out, ready+1, 0x01ca)
+    out[nonempty] = p-nonempty-1
+    out[ready] = p-ready-1
+    return p
+}
+
+// Find the nearest eligible hole on a small miss without spilling the
+// collector roots. Only enter after the tail limit has been established
+// and exhausted. Leave initialization, growth and GC to the runtime.
+fn recycle(symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x4881fbe00f0000)
+    large = x86.op(mut out, p, 0x0f83)
+    p = x86.op(mut out, large+4, 0x8d532083e2f0)
+    p = x86.op(mut out, p, 0x4c8d15)
+    p = x86control.rel(mut out, p, bss+(symbols[".Abins"] & 0xffffffff))
+    p = x86.op(mut out, p, 0x498b8a00090000)
+    cold = x86.op(mut out, p, 0x4885c90f84)
+    p = x86.op(mut out, cold+4, 0x488b05)
+    p = x86control.rel(mut out, p, bss+(symbols[".Kused"] & 0xffffffff))
+    empty = x86.op(mut out, p, 0x4885c00f84)
+    tail = x86.op(mut out, empty+4, 0x4801d04839c80f86)
+    p = x86.op(mut out, tail+4, 0xb840110000)
+    word = x86.op(mut out, p, 0x29d0c1e804)
+    // EAX is the highest eligible bin in this bitmap word. Shift it
+    // to bit 63 to discard bins whose blocks would be too small.
+    p = x86.op(mut out, word, 0x89c1f7d1)
+    p = x86.op(mut out, p, 0x4189c341c1eb06)
+    p = x86.op(mut out, p, 0x4f8b9cdac0080000)
+    // At bit 63 the shift is zero and preserves the previous flags.
+    found = x86.op(mut out, p, 0x49d3e34d85db75)
+    p = x86.op(mut out, found+1, 0x83e0c0ffc879)
+    p = x86.put(mut out, p, 1, word-p-1)
+    miss = x86.op(mut out, p, 0xe9)
+    out[found] = miss+4-found-1
+    p = x86.op(mut out, miss+4, 0x4d0fbddb4183f33f) // clz r11
+    p = x86.op(mut out, p, 0x4429d84d8b1cc2)
+    absent = x86.op(mut out, p, 0x4d85db0f84)
+    small = x86.op(mut out, absent+4, 0x418b0b39d10f82)
+    // Require a completely dirty extent before mutating any link.
+    p = x86.op(mut out, small+4, 0x66480f6ec7)       // save RDI (x2)
+    p = x86.op(mut out, p, 0x498d3c0b)
+    p = x86.op(mut out, p, 0x493bba08090000)
+    fresh = x86.op(mut out, p, 0x66480f7ec70f87)
+    p = splitHole(mut out, fresh+4)
+    p = x86.op(mut out, p, 0x66480f7ec7)
+    p = x86.op(mut out, p, 0x8d4201498903)
+    p = x86.op(mut out, p, 0x49895b08498d5b10)
+    p = x86.op(mut out, p, 0x83ea104c89d1)
+    p = clearPayload(mut out, p)
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    x86control.rel(mut out, large, p)
+    x86control.rel(mut out, cold, p)
+    x86control.rel(mut out, empty, p)
+    x86control.rel(mut out, tail, p)
+    x86control.rel(mut out, miss, p)
+    x86control.rel(mut out, absent, p)
+    x86control.rel(mut out, small, p)
+    x86control.rel(mut out, fresh, p)
+    return p
+}
+
 // Reserve from a cached split, exact hole or the tail in arena.s order.
 // A miss falls through to the original word array (0), pair probe (2),
 // word vector (3), byte vector (4), bytes (5) or packed array (6).
@@ -511,6 +674,7 @@ fn emit(symbols: dict, bss: u64, kind: u64, mut out: u8[], at: u64) -> u64 {
     if kind == 8 { return skipWords(mut out, at) }
     if kind == 9 { return insertFree(mut out, at) }
     if kind == 10 { return skipDead(mut out, at) }
+    if kind == 11 { return recycle(symbols, bss, mut out, at) }
     p = at
     if kind == 0 { p = x86.op(mut out, p, 0x4881fbfc010000) } // words >= 508
     else if kind == 6 { p = x86.op(mut out, p, 0x4881fbf8030000) } // lanes >= 1016
