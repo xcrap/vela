@@ -531,9 +531,10 @@ fn rangeLoop(s: string, w: stringVector, at: vector, i: u64, mut spans: vector, 
 
 fn builtin(t: string) -> bool {
     if t.len == 0 || t.len > 32 { return false }
-    list = " print heap array vector dict stringVector contains push fail arg text readFile writeFile readBlob writeBlob " +
+    list = " print heap bytes array floats u32s f32s vector dict wordMap byteVector stringVector contains " +
+        "push pop clear sort fail arg text readFile writeFile readBlob writeBlob files " +
         "success failure slice view snapshot thaw freeze move floatBits floatFromBits copyBytes stringFromBytes " +
-        "u64 i64 f64 bool hex keyAt valueAt has popcount rotateLeft rotateRight joinText now home escapeHtml "
+        "u32 f32 u64 i64 f64 sqrt fromBits bool hex keyAt valueAt has hasKey internKey popcount rotateLeft rotateRight joinText now home escapeHtml "
     return contains(list, " " + t + " ")
 }
 

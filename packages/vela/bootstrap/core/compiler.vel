@@ -1061,6 +1061,9 @@ fn builtin(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
         return 16777230
     }
     start = p[0]
+    if callee == "print" && word(s, p) == ")" {
+        rejectAt(p, start, "arity", "print takes one value")
+    }
     if p[8179] != 0 && word(s, p) == ")" && !reserved(callee) {
         rejectAt(p, position, "unknown_function", "undefined function '" + callee + "'")
     }
@@ -1156,6 +1159,9 @@ fn builtin(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
         restore(0)
         print("bl vc_slice_result")
         return 16777218
+    }
+    if callee == "print" && word(s, p) == "," {
+        rejectAt(p, p[0], "arity", "print takes one value. Join strings with +")
     }
     need(s, mut p, ")")
     if callee == "success" {
@@ -2693,7 +2699,8 @@ fn action(s: string, mut p: u64[]) {
     if ref != 0 && fieldSequence(t) && (recordType(p[ref + 1]) || resultType(p[ref + 1])) {
         fresh = true
     }
-    if t == 0 || t == 15 || callable(t) || (ownerType(t) && !fresh) { reject(p, "expected owned value") }
+    if t == 0 { rejectAt(p, right, "void_value", "this call returns no value. Use it as a statement") }
+    if t == 15 || callable(t) || (ownerType(t) && !fresh) { reject(p, "expected owned value") }
     if binding == 0 {
         binding = addLocal(mut p, start, t)
         if p[502] == ~0 {
@@ -2939,6 +2946,7 @@ fn caseValue(s: string, mut p: u64[], t: u64) -> u64 {
 // The subject stays in x0 along the path of unsuccessful comparisons.
 // Every entered arm either returns or jumps over all following arms.
 fn matchBlock(s: string, mut p: u64[]) -> bool {
+    subject = p[0]
     t = expr(s, mut p, 1)
     if !enumType(t) { reject(p, "match needs an enum") }
     need(s, mut p, "{")
@@ -2971,7 +2979,7 @@ fn matchBlock(s: string, mut p: u64[]) -> bool {
         }
         print(next + ":")
     }
-    if left != 0 { reject(p, "incomplete match") }
+    if left != 0 { rejectAt(p, subject, "missing_case", "incomplete match. Cover every enum case") }
     print(done + ":")
     return returned
 }
@@ -3017,12 +3025,12 @@ fn block(s: string, mut p: u64[]) -> bool {
         else if take(s, mut p, "for") { counted(s, mut p, start) }
         else if startsMatch(s, mut p) { returned = matchBlock(s, mut p) }
         else if take(s, mut p, "break") {
-            if p[12] == 0 { reject(p, "break outside loop") }
+            if p[12] == 0 { rejectAt(p, start, "outside_loop", "break outside loop") }
             release(p, p[8184], false)
             print("b .Lcore" + text(p[12]))
         }
         else if take(s, mut p, "continue") {
-            if p[13] == 0 { reject(p, "continue outside loop") }
+            if p[13] == 0 { rejectAt(p, start, "outside_loop", "continue outside loop") }
             release(p, p[8184], false)
             print("b .Lcore" + text(p[13]))
         }
@@ -3321,11 +3329,13 @@ fn header(s: string, mut p: u64[], base: u64, emit: bool) {
     }
     result = 0
     if take(s, mut p, "->") {
+        resultStart = p[0]
         result = kind(s, mut p)
         if native && !nativeKind(result, 1) {
             rejectAt(p, start, "extern_type", "external calls may return u64, i64, an owned string, u8[], Result, Result<u64> or nothing")
         }
-        if collection(result) || callable(result) { reject(p, "cannot return a collection") }
+        if collection(result) { rejectAt(p, resultStart, "buffer_escape", "cannot return a collection. Fill a mut parameter instead") }
+        if callable(result) { reject(p, "cannot return a callback") }
     }
     p[5] = result
     p[6] = n
