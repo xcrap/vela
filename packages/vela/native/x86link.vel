@@ -609,21 +609,32 @@ fn rowDivision(src: u8[], i: u64, scans: u64[]) -> bool {
 
 fn rowQuotient(src: u8[], start: u64, size: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
     i = start+size-11
+    dead = x86float.rowDead(src, i+11, offsets.len-1)
+    replay = x86float.replayable(src, start, i, dead)
     p = at
     if i == start { p = x86.op(mut out, p, 0x4889de) } // mov rsi,rbx
-    else { p = x86float.divisor(src, start, i-start, mut out, p) }
-    // Double the raw bits in scratch. For either zero, branch back
-    // to MOV X0,Xm so the original BL sees the full bank and saved X2.
-    p = x86.op(mut out, p, 0x4889f04801c00f84) // mov rax,rsi / add rax,rax / jz
-    p = x86control.rel(mut out, p, offsets[i+1])
+    else { p = x86float.divisor(src, start, i-start, replay, mut out, p) }
+    // Double the raw bits in scratch. For either zero the original BL
+    // must see the full bank. Replaying starts after the first MOV, so
+    // set X0 to that operand and use the ordinary interior translation.
+    if replay {
+        p = x86.load(mut out, p, 3, (instruction(src, start) >> 16) & 31)
+        p = x86.op(mut out, p, 0x66480f7ec0) // movq rax,xmm0
+        p = x86.op(mut out, p, 0x4801c00f84)
+        p = x86control.rel(mut out, p, offsets[start+1])
+    } else {
+        p = x86.op(mut out, p, 0x4889f04801c00f84) // mov rax,rsi / add rax,rax / jz
+        p = x86control.rel(mut out, p, offsets[i+1])
+    }
     lhs = x86.assigned((instruction(src, i+1) >> 16) & 31)
     dst = x86.assigned(instruction(src, i+10) & 31)-16
     if lhs != dst+16 { p = x86float.copyToScalar(lhs, dst, mut out, p) }
-    if dst != x86.assigned(4)-16 { p = x86.store(mut out, p, 7, 4) }
+    if dst != x86.assigned(4)-16 && (dead & (1 << 4)) == 0 { p = x86.store(mut out, p, 7, 4) }
     if i == start { p = x86.op(mut out, p, 0x66480f6ec6) } // movq xmm0,rsi
     p = x86.op(mut out, p, 0xf2)
     if dst >= 8 { p = x86.op(mut out, p, 0x44) }
     p = x86.op(mut out, p, 0x0f5ec0 | ((dst & 7) << 3))
+    if (dead & (1 << 30)) != 0 { return p }
     return writeLink(offsets[i+7], mut out, p)
 }
 

@@ -307,7 +307,8 @@ class FloatLoops(unittest.TestCase):
                 for reg, value in [(0, diff*diff), (24, diff), (lhs, a)] + ([(15, b), (14, b)] if live else []):
                     body += load(28, bits(value)) + [f"cmp x{reg}, x28", "b.ne vc_trap"]
                 image = self.execute("\n".join(body + ["add sp, sp, #256", "ldp x29, x30, [sp], #16"]))
-                self.assertEqual(bytes.fromhex("f2 0f 5c 87 f0 00 00 00") in image, not live)
+                # The row subtraction can finish directly in X24 (XMM13).
+                self.assertEqual(bytes.fromhex("f2 44 0f 5c af f0 00 00 00") in image, not live)
 
     def test_staged_row_update_keeps_order_and_live_scratch(self):
         for live, alternate in ((True, False), (False, False), (False, True)):
@@ -794,6 +795,69 @@ class FloatLoops(unittest.TestCase):
                 if chain:
                     forwarded = bytes.fromhex("66 48 0f 7e c6 48 89 f0 48 01 c0 0f 84")
                     self.assertIn(forwarded, image)
+
+    def test_row_quotient_with_replaced_temporaries(self):
+        # A returning zero handler must see both saved partial results,
+        # the denominator, and the saved row. Test the cold entry too.
+        for case in ("fast", "entry", "zero", "negative", "read", "store", "link", "jump", "alias", "rhs"):
+            negative = case == "negative"
+            x = -0.0 if negative else 0.0 if case == "zero" else 3.0
+            y = 0.0 if case == "zero" else 4.0
+            body = ["stp x29, x30, [sp, #-16]!", "sub sp, sp, #16", "mov x2, sp", "cmp x2, x2",
+                    "mov x12, #59", "mov x25, #47", "mov x4, #11", "mov x1, #3"]
+            body += load(7, bits(x)) + load(23, bits(y)) + load(26, bits(5.0)) + ["mov x9, #0"]
+            body += load(0, bits(2.0)) + ["b .inner" if case == "entry" else "",
+                     "mov x0, x7", ".inner:", "mov x1, x23" if negative else "mov x1, x7",
+                     "fmov d0, x0", "fmov d1, x1",
+                     "fmul d0, d0, d1", "fmov x0, d0", "mov x12, x0", "mov x0, x23",
+                     "mov x1, x23", "fmov d0, x0", "fmov d1, x1", "fmul d0, d0, d1",
+                     "fmov x0, d0", "mov x1, x0", "mov x0, x12", "fmov d0, x0", "fmov d1, x1",
+                     "fmul d0, d0, d1" if negative else "fadd d0, d0, d1",
+                     "fmov x0, d0", "mov x25, x0", "mov x0, x25",
+                     "fmov d0, x0", "fsqrt d0, d0", "fmov x0, d0", "mov x1, x0", "mov x0, x25",
+                     "fmov d0, x0", "fmov d1, x1", "fadd d0, d0, d1" if negative else "fmul d0, d0, d1",
+                     "fmov x0, d0",
+                     "mov x1, x0", "mov x0, x25" if case == "alias" else "mov x0, x26",
+                     "mov x4, x2", "fmov d0, x0", "fmov d1, x1", "lsl x2, x1, #1",
+                     "bl .check", "fdiv d0, d0, d1", "fmov x0, d0",
+                     "mov x2, x4", "mov x6, x0", "mov x0, x26"]
+            if case == "read":
+                body += ["mov x10, x12"]
+            if case == "rhs":
+                body += ["mov x10, x1"]
+            if case == "store":
+                body += ["str x25, [x2]"]
+            if case == "link":
+                body += ["mov x10, x30", "mov x11, x4"]
+            body += ["mov x1, x23", "fmov d0, x0", "fmov d1, x1",
+                     "b .skip" if case == "jump" else "", "mov x12, x0", "mov x25, x0",
+                     ".skip:", "mov x4, x2", "bl .done", "b.ne vc_trap"]
+            square = (2.0 if case == "entry" else x)*x + y*y
+            denominator = -0.0 if negative else square * math.sqrt(square)
+            expected = [(6, (square if case == "alias" else 5.0)/(denominator or 1.0))]
+            if case == "read":
+                expected += [(10, x*x)]
+            if case == "rhs":
+                expected += [(10, denominator)]
+            if case == "store":
+                body += ["ldr x10, [x2]"]
+                expected += [(10, square)]
+            if case == "jump":
+                expected += [(12, x*x), (25, square)]
+            if case == "link":
+                body += ["cmp x11, x2", "b.ne vc_trap", "cbnz x9, .returned", "mov x9, #1",
+                         "mov x30, x10", "cmp x2, x2", "ret", ".returned:"]
+                expected = [(6, 5.0/y)]
+            for dest, value in expected:
+                body += load(27, bits(value)) + [f"cmp x{dest}, x27", "b.ne vc_trap"]
+            body += ["b .exit", ".check:", "cbz x2, .zero", "ret", ".done:", "ret",
+                     ".zero:", "cmp x25, x7", "b.ne vc_trap", "cmp x12, x7", "b.ne vc_trap",
+                     "cmp x1, x7", "b.ne vc_trap", "mov x11, sp", "cmp x4, x11", "b.ne vc_trap"]
+            body += load(9, bits(1.0)) + ["fmov d1, x9", "ret", ".exit:", "add sp, sp, #16",
+                                         "ldp x29, x30, [sp], #16"]
+            image = self.execute("\n".join(body))
+            self.assertEqual(bytes.fromhex("66 48 0f 7e f3 66 48 0f 7e c0") in image,
+                             case in ("fast", "entry", "zero", "negative", "link"), case)
 
     def test_row_divide_can_reuse_a_promoted_input_or_pointer_save(self):
         for lhs, dst in ((4, 4), (4, 23), (25, 4), (25, 25), (25, 6)):
