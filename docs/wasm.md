@@ -59,3 +59,10 @@ Run `python3 -B packages/vela/tests/wasm.py` to check diagnostics, output protec
 Use `packages/vela-ui/ui wasm packages/vela-ui/desktop/admin.vel -o admin-web` for a self-contained browser application. The launcher stages the shared window protocol and invokes `./vela build FILE --target wasm32-vela -o model.wasm`. The full workspace requires Rust and Zig for this backend. The checked IR supplies strings, collections, results, callbacks, checked indexing and wrapping arithmetic. Unsupported services fail at compile time.
 
 The reactor exports `resume_app` and `provide_input`. Resume returns one when a read from `@input` suspends, and zero when the app returns. Write one NUL-free UTF-8 reply into the buffer returned by `provide_input(length)` before resuming. The browser host supplies the output stream and uses Vela's length-prefixed UI frames. See [platforms and packaging](https://xcrap.github.io/vela/docs/ui/platforms.html).
+
+When refreshing the [published Admin example](https://xcrap.github.io/vela/ui/admin/), keep the original export for debugging. Use LLVM's `llvm-objcopy` to remove debug sections and local build paths from the public copy.
+
+```sh
+cp admin-web/index.html admin-web/controls.js admin-web/model.js admin-web/view.js site/ui/admin/
+llvm-objcopy --strip-debug admin-web/model.wasm site/ui/admin/model.wasm
+```
