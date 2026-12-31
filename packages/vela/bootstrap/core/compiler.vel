@@ -637,7 +637,40 @@ fn reserveLocal(mut p: u64[], at: u64, count: u64, aligned: bool) {
     p[500] = start + count
 }
 
-fn containers(s: string, mut p: u64[], callee: string) -> u64 {
+// A vector header never escapes its local owner. Calls borrow it,
+// record fields take snapshots and swapRow exchanges the three words.
+// Only a complete constructor on a fresh binding can own a stack slot.
+// Its payload must remain managed, including after growth or a swap.
+fn localVector(s: string, mut p: u64[], position: u64, byte: bool, empty: bool) -> bool {
+    if p[8189] == 0 || p[8177] != 0 || p[504] != position || word(s, p) == "." ||
+       word(s, p) == "?" || prec(word(s, p)) != 0 { return false }
+    p[504] = ~2
+    // Keep an aligned, fully initialized header visible to collection.
+    // For zero capacity the first push allocates its ordinary minimum.
+    if empty { print("stp xzr, xzr, [sp, #-32]!") }
+    else { print("stp xzr, x0, [sp, #-32]!") }
+    print("stp xzr, xzr, [sp, #16]")
+    if !empty {
+        done = label(mut p)
+        print("cbz x0, " + done)
+        if byte { print("bl vc_bytes") }
+        else {
+            // Preserve vc_vector_capacity's diagnostic on overflow.
+            fits = label(mut p)
+            print("lsr x9, x0, #23")
+            print("cbz x9, " + fits)
+            print("b .Kallocation_error")
+            print(fits + ":")
+            print("bl vc_array")
+        }
+        print("str x0, [sp, #16]")
+        print(done + ":")
+    }
+    print("mov x0, sp")
+    return true
+}
+
+fn containers(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
     if callee == "vector" || callee == "stringVector" || callee == "byteVector" {
         reserveLocal(mut p, p[0], 24, true)
     }
@@ -687,28 +720,33 @@ fn containers(s: string, mut p: u64[], callee: string) -> u64 {
         return 17
     }
     if callee == "byteVector" {
-        if take(s, mut p, ")") { print("mov x0, #0") }
-        else {
+        empty = take(s, mut p, ")")
+        if !empty {
             capacity = expr(s, mut p, 1)
             verify(p, capacity, 1)
             need(s, mut p, ")")
         }
+        if localVector(s, mut p, position, true, empty) { return 16 }
+        if empty { print("mov x0, #0") }
         print("bl vc_byte_vector")
         return 16
     }
     if callee == "vector" || callee == "stringVector" {
         result = 11
         if callee == "stringVector" { result = 12 }
-        if take(s, mut p, ")") { print("bl vc_vector") }
-        else {
+        empty = take(s, mut p, ")")
+        if !empty {
             capacity = expr(s, mut p, 1)
             need(s, mut p, ")")
-            if capacity == result { print("bl vc_vector_clone") }
-            else {
-                verify(p, capacity, 1)
-                print("bl vc_vector_capacity")
+            if capacity == result {
+                print("bl vc_vector_clone")
+                return result
             }
+            verify(p, capacity, 1)
         }
+        if result == 11 && localVector(s, mut p, position, false, empty) { return result }
+        if empty { print("bl vc_vector") }
+        else { print("bl vc_vector_capacity") }
         return result
     }
     if callee == "push" || callee == "pop" || callee == "clear" || callee == "sort" ||
@@ -1041,7 +1079,7 @@ fn builtin(s: string, mut p: u64[], callee: string, position: u64) -> u64 {
             return 2
         }
     }
-    if collectionName(callee) { return containers(s, mut p, callee) }
+    if collectionName(callee) { return containers(s, mut p, callee, position) }
     if callee == "copyBytes" { return copyCall(s, mut p) }
     byteView = callee == "view" || (p[8189] != 0 && callee == "scan_byteView")
     if byteView || callee == "snapshot" {
@@ -2670,7 +2708,10 @@ fn action(s: string, mut p: u64[]) {
         load(p, from)
         dest = addLocal(mut p, start, p[from + 1])
         store(p, dest)
-        p[1100 + p[dest + 2] / 8] = p[1100 + p[from + 2] / 8]
+        // A move stays in this block. Leave stack cleanup at the
+        // original declaration so the slot is popped once, in order.
+        storage = p[1100 + p[from + 2] / 8]
+        if storage <= 1 { p[1100 + p[dest + 2] / 8] = storage }
         p[from + 1] = 0
         return
     }
@@ -2716,7 +2757,9 @@ fn action(s: string, mut p: u64[]) {
             }
         }
         p[502] = 0
-        if p[504] == ~1 {
+        if p[504] == ~2 {
+            p[1100 + p[binding + 2] / 8] = 32
+        } else if p[504] == ~1 {
             private = privateUses(s, mut p, key, false, false)
             materializePairResult(private)
             if private { p[1100 + p[binding + 2] / 8] = 32 }

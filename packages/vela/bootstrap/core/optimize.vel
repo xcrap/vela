@@ -1497,20 +1497,27 @@ fn byteUpdate(lines: stringVector, i: u64, mut dst: stringVector) -> u64 {
     return i + 19
 }
 
-// The first argument is already in x0. Two adjacent promoted reads
-// cannot change it, observe the stack or depend on x1 or x2. Keep
-// normal evaluation for expressions, nested calls and wider argument lists.
-fn stageThree(lines: stringVector, i: u64, mut dst: stringVector) -> bool {
-    if i+8 >= lines.len || lines[i+2] != "str x0, [sp, #-16]!" ||
-       lines[i+4] != "str x0, [sp, #-16]!" || lines[i+5] != "ldr x2, [sp], #16" ||
-       lines[i+6] != "ldr x1, [sp], #16" || lines[i+7] != "ldr x0, [sp], #16" ||
-       !at(lines[i+8], 0, "bl ") { return false }
-    second = promotedSource(lines[i+1], "mov x0, x")
-    third = promotedSource(lines[i+3], "mov x0, x")
-    if second == ~0 || third == ~0 { return false }
-    push(mut dst, "mov x1, x" + text(second))
-    push(mut dst, "mov x2, x" + text(third))
-    return true
+// The first argument is already in x0. Place subsequent promoted reads
+// directly in the argument registers, provided no read needs an earlier
+// destination. Require the complete pop sequence and a direct call.
+fn stageArguments(lines: stringVector, i: u64, mut dst: stringVector) -> u64 {
+    j = i + 1
+    count = 1
+    while count < 12 && j + 1 < lines.len && lines[j+1] == "str x0, [sp, #-16]!" {
+        reg = promotedSource(lines[j], "mov x0, x")
+        if reg == ~0 || reg < count { return 0 }
+        count = count + 1
+        j = j + 2
+    }
+    if count < 3 || j + count >= lines.len || !at(lines[j+count], 0, "bl ") { return 0 }
+    for arg in 0..count {
+        if lines[j+arg] != "ldr x" + text(count-1-arg) + ", [sp], #16" { return 0 }
+    }
+    for arg in 1..count {
+        src = lines[i+2*arg-1]
+        push(mut dst, "mov x" + text(arg) + part(src, 6, src.len))
+    }
+    return j + count
 }
 
 // Form a mask from a promoted local directly in x1. The left input
@@ -1609,9 +1616,9 @@ fn emit(lines: stringVector) {
             skip = byteUpdate(lines, i, mut dst)
             if skip != 0 { continue }
         }
-        if s == "str x0, [sp, #-16]!" && stageThree(lines, i, mut dst) {
-            skip = i + 8
-            continue
+        if s == "str x0, [sp, #-16]!" {
+            skip = stageArguments(lines, i, mut dst)
+            if skip != 0 { continue }
         }
         if s == "str x0, [sp, #-16]!" && localMask(lines, i, mut dst) {
             skip = i + 6

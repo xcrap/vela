@@ -794,6 +794,108 @@ fn main() {
             self.assertIn('bl user_9600_' + name, asm)
         self.assertEqual(output, '13\n39\n45\n')
 
+    def test_promoted_arguments_and_stack_abi(self):
+        for count in (3, 4, 6, 12, 13):
+            with self.subTest(count=count):
+                params = ", ".join(f"v{i}: u64" for i in range(count))
+                body = "\n".join(f"print(v{i})" for i in range(count))
+                args = ", ".join("abc"[i % 3] for i in range(count))
+                _, asm, output = self.verify(f"""
+fn receive({params}) {{ {body} }}
+fn run(a: u64, b: u64, c: u64) {{ receive({args}) }}
+fn main() {{ run(1, 2, 3) }}
+""")
+                run = asm.split("user_9600_run:")[1].split("bl user_9600_receive")[0]
+                self.assertEqual("str x0, [sp, #-16]!" in run, count > 12)
+                self.assertEqual(output, "".join(f"{i % 3 + 1}\n" for i in range(count)))
+
+    def test_local_vector_headers(self):
+        # Two buffers fit in 128 bytes, but two additional managed
+        # headers would need another 96. Keep both vectors live.
+        self.runtime.write_text(self.runtime.read_text().replace(".skip 234881024", ".skip 128"))
+        base, asm, output = self.verify("""
+fn fill(n: u64) {
+    nums = vector(n)
+    chars = byteVector(n)
+    for i in 0..n {
+        push(mut nums, 500 + i)
+        push(mut chars, 50 + i)
+    }
+    if nums[n - 1] == 507 && chars[n - 1] == 57 { print("ok") }
+}
+fn main() { fill(8) }
+""")
+        for code in (base, asm):
+            self.assertNotIn("bl vc_vector_capacity\n", code)
+            self.assertNotIn("bl vc_byte_vector\n", code)
+        self.assertEqual(output, "ok\n")
+
+    def test_local_vector_moves_swaps_and_early_exits(self):
+        _, _, output = self.verify("""
+struct Saved { items: vector, label: byteVector }
+fn first(row: vector) -> u64 { return row[0] }
+fn indirect(f: fn(vector) -> u64, data: vector) -> u64 { return f(data) }
+fn failStep() -> Result<u64> { return failure("stop") }
+fn work(mut rows: vectors, mut labels: byteVectors, skip: bool) -> Result<Saved> {
+    for i in 0..4 {
+        a = vector(0)
+        b = byteVector()
+        digits = text(10 + i)
+        other = vector(1)
+        push(mut other, i)
+        c = move a
+        d = move b
+        for j in 0..17 {
+            push(mut c, 100 * i + j)
+            push(mut d, 40 + i)
+            if digits.len != 2 || other[0] != i { fail("lost enclosing local") }
+        }
+        if indirect(first, c) != 100 * i { fail("lost callback loan") }
+        swapRow(mut rows[0], mut c)
+        swapRow(mut labels[0], mut d)
+        if i == 0 { continue }
+        if skip { print(failStep()?) }
+        if i == 2 { return success(Saved(c, d)) }
+    }
+    return failure("unexpected")
+}
+fn main() {
+    rows = vectors(1)
+    labels = byteVectors(1)
+    result = work(mut rows, mut labels, false)
+    saved = result.value
+    print(first(rows[0]))
+    items = saved.items
+    print(first(items))
+    copy = saved.label
+    print(copy[16])
+    bad = work(mut rows, mut labels, true)
+    print(bad.error)
+    print(first(rows[0]))
+    print(first(items))
+}
+""")
+        self.assertEqual(output, "200\n100\n41\nstop\n100\n100\n")
+
+    def test_local_vector_fallbacks(self):
+        _, asm, output = self.verify("""
+struct Saved { items: vector, label: byteVector }
+fn main() {
+    a = vector(2)
+    push(mut a, 17)
+    b = vector(a)
+    print(b[0])
+    s = Saved(vector(7), byteVector(5))
+    print(s.label.len)
+    print(s.items.len)
+    invalid = vector(8388608)
+}
+""", failure=True)
+        self.assertIn("bl vc_vector_clone", asm)
+        self.assertIn("bl vc_byte_vector", asm)
+        self.assertIn("bl vc_vector_capacity", asm)
+        self.assertEqual(output, "17\n0\n0\n")
+
     def test_reuse_owned_mapping_across_calls(self):
         # Keep 6 MiB of live words so a bounded lone-mapping probe
         # cannot help. A second mmap would be a miss.
