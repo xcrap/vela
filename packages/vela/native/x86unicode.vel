@@ -1,0 +1,81 @@
+// Public: escape
+// Decode a JSON Unicode escape directly into the running byte hash.
+// The caller owns the ordinary block loop and the single-byte escapes.
+import x86
+import x86control
+
+// RCX points to a table of nibbles. No input is committed until every
+// digit and, where needed, the complete surrogate pair have checked.
+fn unit(mut out: u8[], at: u64, start: u64, stop: u64) -> u64 {
+    p = x86.op(mut out, at, 0x4531d2) // r10d = 0
+    for i in start..start+4 {
+        p = x86.op(mut out, p, 0x0fb6443300 | i)
+        p = x86.op(mut out, p, 0x0fb604013cff0f84)
+        p = x86control.rel(mut out, p, stop)
+        p = x86.op(mut out, p, 0x41c1e2044109c2)
+    }
+    return p
+}
+
+// R10D holds one checked scalar. XOR then multiply for each byte in
+// order. R8 counts source bytes removed, even for an escaped ASCII byte.
+fn fold(mut out: u8[], at: u64, width: u64, block: u64) -> u64 {
+    p = at
+    for j in 0..width {
+        p = x86.op(mut out, p, 0x4489d0) // eax = r10d
+        if j+1 < width { p = x86.op(mut out, p, 0xc1e800 | ((width-j-1) * 6)) }
+        if j != 0 { p = x86.op(mut out, p, 0x83e03f0c80) }
+        else if width == 2 { p = x86.op(mut out, p, 0x0cc0) }
+        else if width == 3 { p = x86.op(mut out, p, 0x0ce0) }
+        else if width == 4 { p = x86.op(mut out, p, 0x0cf0) }
+        p = x86.op(mut out, p, 0x4831c7490faffb)
+    }
+    consumed = 6
+    if width == 4 { consumed = 12 }
+    p = x86.op(mut out, p, 0x49830000 | (consumed-width))
+    p = x86.op(mut out, p, 0x4883c600 | consumed)
+    p = x86.op(mut out, p, 0x488b53f8e9)
+    return x86control.rel(mut out, p, block)
+}
+
+// RBX = source, RSI = backslash, RDX = length, RDI = hash, R11 = factor.
+// As in escapedEnd, zero and unpaired surrogates stop at the backslash.
+fn escape(mut out: u8[], at: u64, stop: u64, block: u64) -> u64 {
+    p = x86.op(mut out, at, 0x488d46064839d0) // i+6 <= length
+    p = x86control.rel(mut out, x86.op(mut out, p, 0x0f87), stop)
+    table = x86.op(mut out, p, 0x488d0d)
+    p = unit(mut out, table+4, 2, stop)
+    p = x86control.rel(mut out, x86.op(mut out, p, 0x4585d20f84), stop)
+    wide = x86.op(mut out, p, 0x4181fa8000000073)
+    p = fold(mut out, wide+1, 1, block)
+    out[wide] = p-wide-1
+    three = x86.op(mut out, p, 0x4181fa0008000073)
+    p = fold(mut out, three+1, 2, block)
+    out[three] = p-three-1
+    // A unit outside D800..DFFF can be encoded directly.
+    p = x86.op(mut out, p, 0x418d820028ffff) // eax = r10d - 0xd800
+    pair = x86.op(mut out, p, 0x3d0008000072)
+    p = fold(mut out, pair+1, 3, block)
+    out[pair] = p-pair-1
+    p = x86control.rel(mut out, x86.op(mut out, p, 0x3d000400000f83), stop)
+    p = x86.op(mut out, p, 0x488d460c4839d0)
+    p = x86control.rel(mut out, x86.op(mut out, p, 0x0f87), stop)
+    p = x86.op(mut out, p, 0x66817c33065c75)
+    p = x86control.rel(mut out, x86.op(mut out, p, 0x0f85), stop)
+    p = x86.op(mut out, p, 0x418d920028ffff) // edx = high - 0xd800
+    p = unit(mut out, p, 8, stop)
+    p = x86.op(mut out, p, 0x4181ea00dc0000) // r10d -= 0xdc00
+    p = x86.op(mut out, p, 0x4181fa00040000)
+    p = x86control.rel(mut out, x86.op(mut out, p, 0x0f83), stop)
+    p = x86.op(mut out, p, 0xc1e20a4101d2)
+    p = x86.op(mut out, p, 0x4181c200000100)
+    p = fold(mut out, p, 4, block)
+    x86control.rel(mut out, table, p)
+    for i in 0..256 { out[p+i] = 255 }
+    for i in 0..10 { out[p+'0'+i] = i }
+    for i in 0..6 {
+        out[p+'A'+i] = 10+i
+        out[p+'a'+i] = 10+i
+    }
+    return p+256
+}

@@ -320,7 +320,9 @@ def vela(text, parse=False, each=False):
     if each:
         # scan.utf8 checks a borrowed view, so no pass copies the document.
         loop = "    for i in 0..u64(count.value) {\n"
-        text = patch(text, ("    doc = readFile(arg(1))?\n", "    doc = readFile(arg(1))?\n    source = scan.asBytes(doc)?\n"),
+        reader = "document" if "fn document(" in text else "readFile"
+        load = f"    doc = {reader}(arg(1))?\n"
+        text = patch(text, (load, load + "    source = scan.asBytes(doc)?\n"),
                      (loop, loop + '        if !scan.utf8(source, 0, source.len) { fail("invalid UTF-8") }\n'))
     return text
 

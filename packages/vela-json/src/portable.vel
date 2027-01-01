@@ -500,6 +500,32 @@ fn portableHashSimple(data: Blob, start: u64, seed: u64, factor: u64, mut remove
     return Scanned(h, i)
 }
 
+// Fold a decoded string body from start. As with portableHashSimple,
+// return the stopping byte without consuming it. A quote ends the string.
+// A control byte, incomplete escape or invalid surrogate stops the scan
+// before the offending byte. Only committed escapes change removed[0].
+fn portableHashText(doc: string, start: u64, seed: u64, factor: u64, mut removed: u64[]) -> Scanned {
+    i = start
+    h = seed
+    buf = bytes(4)
+    while i < doc.len {
+        c = doc[i]
+        if c < 32 || c == '"' { break }
+        if c != '\\' {
+            h = (h ^ c) * factor
+            i = i + 1
+            continue
+        }
+        end = escapedEnd(doc, i + 1)
+        if end == 0 { break }
+        n = portableScalar(mut buf, 0, portableEscapeCode(doc, i + 1))
+        for j in 0..n { h = (h ^ buf[j]) * factor }
+        removed[0] = removed[0] + end - i - n
+        i = end
+    }
+    return Scanned(h, i)
+}
+
 // Append every consecutive decimal digit, wrapping modulo 2^64. Callers
 // check leading zeroes, sign and overflow according to the surrounding
 // grammar. A coefficient with at most 19 digits always fits.
@@ -1088,6 +1114,58 @@ fn portableFlat(s: string, start: u64, seed: u64, factor: u64, mut fields: u64[]
     return Scanned(0, 0)
 }
 
+// Summarize consecutive flat objects in an array. Return the number of
+// complete rows and the position just after the last one. A separator is
+// consumed only if the next row also fits. The caller checks both nesting
+// levels, as for portableFlat, and validates the following delimiter.
+//
+// Each row must fit as triples in scratch. On success the first six words
+// hold the sums of key hashes, key lengths and number bits, then counts of
+// integers, empty arrays and empty objects. Other words are scratch, as is
+// the whole buffer on a miss.
+fn portableFlatRows(s: string, start: u64, seed: u64, factor: u64, mut scratch: u64[]) -> Scanned {
+    if scratch.len < 6 { return Scanned(0, 0) }
+    hashes = 0
+    lengths = 0
+    bits = 0
+    numbers = 0
+    arrays = 0
+    objects = 0
+    rows = 0
+    end = 0
+    i = start
+    while i < s.len && s[i] == '{' {
+        row = portableFlat(s, i, seed, factor, mut scratch)
+        if row.end == 0 { break }
+        slot = 0
+        while slot < row.value {
+            hashes = hashes + scratch[slot]
+            lengths = lengths + scratch[slot + 1]
+            value = scratch[slot + 2]
+            if value < (1 << 63) {
+                bits = bits + value
+                numbers = numbers + 1
+            } else if value == ((1 << 63) | '[') { arrays = arrays + 1 }
+            else { objects = objects + 1 }
+            slot = slot + 3
+        }
+        rows = rows + 1
+        end = row.end
+        comma = skip(s, end)
+        if comma >= s.len || s[comma] != ',' { break }
+        i = skip(s, comma + 1)
+    }
+    if rows != 0 {
+        scratch[0] = hashes
+        scratch[1] = lengths
+        scratch[2] = bits
+        scratch[3] = numbers
+        scratch[4] = arrays
+        scratch[5] = objects
+    }
+    return Scanned(rows, end)
+}
+
 // Decode for hashSpans. Its kernel may be linked without the one that serves
 // portableUnescape, so it calls the body of this function instead.
 fn hashDecode(doc: string, start: u64, end: u64, mut out: u8[], at: u64) -> u64 {
@@ -1455,6 +1533,60 @@ fn portableNumber(s: string, start: u64) -> Scanned {
     near = portableNear(s, start, end)
     if near != ~0 { return Scanned(near, end) }
     return Scanned(portableExact(s, start, end), end)
+}
+
+// A prefix of newline-delimited fixed-point JSON numbers in a byte
+// buffer. Stop before any line needing a full parser. Only commit
+// complete LF-terminated values so a caller can refill at a line break.
+fn portableFixedLines(data: u8[], start: u64, mut values: u64[]) -> Scanned {
+    used = 0
+    end = 0
+    i = start
+    while i < data.len && used < values.len {
+        sign = 0
+        if data[i] == '-' {
+            sign = 1 << 63
+            i = i + 1
+        }
+        stop = i
+        while stop < data.len && stop - i <= 20 && data[stop] != 10 { stop = stop + 1 }
+        if stop == i || stop == data.len || stop - i > 20 { break }
+        token = scan.asText(view(data, i, stop - i))
+        if !token.ok { break }
+        n = portableBinary(token.value, 0)
+        if n.end != stop - i { break }
+        values[used] = sign | n.value
+        used = used + 1
+        end = stop + 1
+        i = end
+    }
+    return Scanned(used, end)
+}
+
+// Read a prefix of a numeric array, starting on its first available
+// value. Leave the separator after the last committed value to the
+// caller, even if the buffer filled or the following token is malformed.
+// Write only complete finite values, preserving the sign of zero.
+fn portableNumbers(s: string, start: u64, mut values: u64[]) -> Scanned {
+    used = 0
+    end = 0
+    i = start
+    while i < s.len && used < values.len {
+        sign = 0
+        if s[i] == '-' {
+            sign = 1 << 63
+            i = i + 1
+        }
+        number = portableNumber(s, i)
+        if number.end == 0 || number.value >= 0x7ff0000000000000 { break }
+        values[used] = sign | number.value
+        used = used + 1
+        end = number.end
+        i = skip(s, end)
+        if i >= s.len || s[i] != ',' { break }
+        i = skip(s, i + 1)
+    }
+    return Scanned(used, end)
 }
 
 // The grammar position between two tokens. A document starts with a value.

@@ -37,7 +37,13 @@ A win follows the rule of the [strict suite](../../run.py): at least 3% lower me
 
 Use `run.py DIR --numbers` for the four generated files of doubles, exponents, scientific records and integers. Each reader makes ten passes per trial and must agree on every counter. On Linux, add `--wall FILE` for elapsed samples. The report retains each input hash and records size refusals alongside the times of the other readers.
 
-The generator shuffles the raw records of fifteen documents into one array, in a fixed order with a pinned hash. `mixed.json` holds 119 MB. Vela's `readFile` stops at 16 MiB, so Vela cannot read it and the row counts as a loss. A later `windows.vel` that reads the file in bounded windows would run on that row only, and the report and table would say that the rivals read the whole file. `mixed-16m.json` is a separate row with the longest run of the same records that Vela can load.
+The generator shuffles the raw records of fifteen documents into one array, in a fixed order with a pinned hash. The full file, `mixed.json`, holds 119 MB. The smaller `mixed-16m.json` contains a prefix of those records and has its own row. All four programs read the entire file before the first pass. For regular files larger than 16 MiB, the portable Vela driver uses `fs.open` and `fs.readAt` with a single allocation up to 1 GiB. It checks the size and converts the complete input to UTF-8 text. File access and the conversion count toward the process time.
+
+## Linux x86-64 reader
+
+The self-hosted compiler folds a string's decoded UTF-8 bytes directly into its hash, including surrogate pairs. It reads batches of numeric values, adjacent numeric arrays and simple objects. Each batch stops at the last complete item. The surrounding traversal checks separators, nesting and trailing bytes and handles other value types.
+
+The number reader uses a table of powers of ten to convert up to 19 significant digits. It checks the rounding interval and delegates uncertain values, unusual exponents and longer coefficients to the existing Vela reader. The tests compare individual binary64 patterns, including signed zero and subnormals, in addition to the 13 totals for each file.
 
 ## Controls
 

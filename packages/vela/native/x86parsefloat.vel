@@ -1,0 +1,266 @@
+// Public: index emit
+// Only the reserved standard JSON reader has these managed entry points.
+import x86
+import x86control
+import x86json
+
+const number = 157
+const numbers = 160
+
+fn mark(address: u64, kind: u64, mut scans: u64[]) {
+    if address >= 320 && (address & 3) == 0 && address / 4 < scans.len - 1 {
+        scans[address / 4] = kind
+    }
+}
+
+fn index(symbols: dict, mut scans: u64[]) {
+    if !hasKey(symbols, ".Lmanaged_pair_scans") || !hasKey(symbols, ".Vtext_error") { return }
+    mark(symbols["user_9600_json_portableNumber"], number, mut scans)
+    mark(symbols["user_9600_json_portableNumbers"], numbers, mut scans)
+}
+
+// Build the normalized lower bounds for 10^q, -342 <= q <= 308.
+// Two 60-bit halves leave room for *10 or <<4 in a word. Truncate
+// only after normalizing. Each step loses <1 low unit, less than
+// 2^-119 relative, so even after 342 steps the high 64 bits are
+// less than 1.001 units below the exact scaled power. The second
+// word stores the next 48 bits and the signed binary exponent
+// biased by 1022 (the leading significand bit supplies the other 1).
+fn powers(mut out: u8[], at: u64) -> u64 {
+    mask = (1 << 60) - 1
+    for direction in 0..2 {
+        hi = 1 << 59
+        lo = 0
+        exponent = 1022
+        stop = 309
+        if direction == 1 { stop = 343 }
+        for i in 0..stop {
+            slot = 342 + i
+            if direction == 1 { slot = 342 - i }
+            p = x86.put(mut out, at + slot * 16, 8, (hi << 4) | (lo >> 56))
+            x86.put(mut out, p, 8, ((lo << 8) & ~65535) | (exponent & 65535))
+            if direction == 0 {
+                bottom = lo * 10
+                top = hi * 10 + (bottom >> 60)
+                shift = 3 + (top >> 63)
+                hi = top >> shift
+                lo = ((top << (60 - shift)) & mask) | ((bottom & mask) >> shift)
+                exponent = exponent + shift
+            } else {
+                shift = 3
+                if hi < (5 << 57) { shift = 4 }
+                top = (hi << shift) | (lo >> (60 - shift))
+                hi = top / 10
+                lo = (((top % 10) << 60) | ((lo << shift) & mask)) / 10
+                exponent = exponent - shift
+            }
+        }
+    }
+    return at + 651 * 16
+}
+
+fn miss(mut out: u8[], at: u64, code: u64, mut misses: vector) -> u64 {
+    branch = x86.op(mut out, at, code)
+    push(mut misses, branch)
+    return branch + 4
+}
+
+fn finish(kind: u64, mut out: u8[], at: u64) -> u64 {
+    if kind == numbers { return x86.op(mut out, at, 0xc3) }
+    return x86.op(mut out, at, 0x41ffa7f0000000)
+}
+
+// RDI holds the coefficient, R8D the decimal exponent, R10 the end.
+// Preserve RBX and RSI up to the last guard for the ordinary reader.
+fn convert(kind: u64, mut out: u8[], at: u64, mut misses: vector) -> u64 {
+    scaled = x86.op(mut out, at, 0x4585c075)
+    large = x86.op(mut out, scaled + 1, 0x4885ff78)
+    p = x86.op(mut out, large + 1, 0x660fefc0)
+    p = x86.op(mut out, p, 0xf2480f2ac7)
+    p = x86.op(mut out, p, 0x66480f7ec34c89d6)
+    p = finish(kind, mut out, p)
+    out[scaled] = p - scaled - 1
+    out[large] = p - large - 1
+    zero = x86.op(mut out, p, 0x4885ff0f84)
+    p = x86.op(mut out, zero + 4, 0x418d8056010000) // index = q + 342
+    p = miss(mut out, p, 0x3d8a0200000f87, mut misses)
+    table = x86.op(mut out, p, 0x4c8d1d)
+    p = x86.op(mut out, table + 4, 0xc1e0044901c3)
+    p = x86.op(mut out, p, 0x480fbdcf)             // bsr rcx,rdi
+    p = x86.op(mut out, p, 0x450fbf43084101c8)     // exponent += bit index
+    p = x86.op(mut out, p, 0x83f13f48d3e7)         // normalize coefficient
+    p = x86.op(mut out, p, 0x4889f849f723)         // mul [r11]
+    p = x86.op(mut out, p, 0x4889d148c1e93f)
+    p = x86.op(mut out, p, 0x4101c883f101)
+    p = x86.op(mut out, p, 0x48d3e2)               // normalize high product
+    p = x86.op(mut out, p, 0x4181f8fd070000)
+    outside = x86.op(mut out, p, 0x0f87)          // subnormal or overflow
+    p = outside + 4
+    // At most 1.001 units lost in the multiplier, <1 in the product,
+    // then a possible doubling. The exact normalized result is in
+    // [high, high+5). Refine any interval including a rounding tie.
+    p = x86.op(mut out, p, 0x8d8205fcffff)       // (high - 1019) & 2047
+    p = x86.op(mut out, p, 0x25ff070000)
+    close = x86.op(mut out, p, 0x83f8050f86)
+    round = close + 4
+    p = x86.op(mut out, round, 0x48c1ea0b4883d200) // shift before rounding to keep carry
+    p = x86.op(mut out, p, 0x49c1e0344c01c2)       // carry into exponent
+    ready = x86.op(mut out, p, 0xeb)
+    x86control.rel(mut out, zero, ready + 1)
+    p = x86.op(mut out, ready + 1, 0x31d2)
+    out[ready] = p - ready - 1
+    p = x86.op(mut out, p, 0x4889d34c89d6)         // result and cursor
+    p = finish(kind, mut out, p)
+    x86control.rel(mut out, close, p)
+    p = refine(mut out, p, round, mut misses)
+    // For subnormals, right-shift by 1..53. Even after truncating,
+    // the same five-unit guard covers the accumulated error. Leave
+    // extreme exponents and close results to the ordinary reader.
+    x86control.rel(mut out, outside, p)
+    p = x86.op(mut out, p, 0x4489c1f7d9)
+    p = miss(mut out, p, 0x83f9350f87, mut misses)
+    p = x86.op(mut out, p, 0x48d3ea4531c0)
+    p = x86.op(mut out, p, 0x8d8205fcffff)
+    p = x86.op(mut out, p, 0x25ff070000)
+    p = miss(mut out, p, 0x83f8050f86, mut misses)
+    p = x86.op(mut out, p, 0xe9)
+    p = x86control.rel(mut out, p, round)
+    x86control.rel(mut out, table, p)
+    return powers(mut out, p)
+}
+
+// On the rare close result include 48 more multiplier bits. The error
+// of the full 120-bit table in units of 2^-64 of its high word is
+// <342 * 2^9, plus 2^16 from the packed exponent. The low product
+// loses <1 more unit. Doubling still leaves a bound below 2^20.
+// An exact midpoint, or a product within that distance below one,
+// still needs the ordinary reader.
+fn refine(mut out: u8[], at: u64, round: u64, mut misses: vector) -> u64 {
+    p = x86.op(mut out, at, 0x498b43086631c0)     // low factor without exponent
+    p = x86.op(mut out, p, 0x48f7e7524889f8)     // save upper half of low product
+    p = x86.op(mut out, p, 0x49f7235f4801f8)     // add into high product
+    p = x86.op(mut out, p, 0x4883d200480fa5c2)    // normalize high:low by CL
+    p = x86.op(mut out, p, 0x48d3e089d1)
+    p = x86.op(mut out, p, 0x81e1ff070000)
+    above = x86.op(mut out, p, 0x81f9ff03000075)
+    p = miss(mut out, above + 1, 0x483d0000f0ff0f83, mut misses)
+    p = x86.op(mut out, p, 0xe9)
+    p = x86control.rel(mut out, p, round)
+    out[above] = p - above - 1
+    p = x86.op(mut out, p, 0x81f9000400000f85)
+    p = x86control.rel(mut out, p, round)
+    p = miss(mut out, p, 0x4885c00f84, mut misses)
+    p = x86.op(mut out, p, 0xe9)
+    return x86control.rel(mut out, p, round)
+}
+
+// Parse a mandatory digit sequence with an optional sign. Stop extending
+// the exponent before multiplication could wrap. RDX is the byte limit.
+fn exponent(mut out: u8[], at: u64, mut misses: vector) -> u64 {
+    p = x86.op(mut out, at, 0x49ffc2)
+    p = miss(mut out, p, 0x4939d20f83, mut misses)
+    p = x86.op(mut out, p, 0x420fb60413)
+    p = x86.op(mut out, p, 0x41bb01000000)         // r11d = sign
+    p = x86.op(mut out, p, 0x8d48d5)               // '+' = 0, '-' = 2
+    plain = x86.op(mut out, p, 0xf7c1fdffffff75)
+    p = x86.op(mut out, plain + 1, 0x4129cb)
+    p = x86.op(mut out, p, 0x49ffc2)
+    p = miss(mut out, p, 0x4939d20f83, mut misses)
+    p = x86.op(mut out, p, 0x420fb60413)
+    out[plain] = p - plain - 1
+    p = miss(mut out, p, 0x83e83083f8090f87, mut misses)
+    p = x86.op(mut out, p, 0x89c1)
+    next = p
+    done = x86.op(mut out, p, 0x49ffc24939d273)
+    p = x86.op(mut out, done + 1, 0x420fb60413)
+    stop = x86.op(mut out, p, 0x83e83083f80977)
+    p = miss(mut out, stop + 1, 0x81f9e80300000f87, mut misses)
+    p = x86.op(mut out, p, 0x8d0c898d0c48eb)
+    p = x86.put(mut out, p, 1, next - p - 1)
+    out[done] = p - done - 1
+    out[stop] = p - stop - 1
+    return x86.op(mut out, p, 0x410fafcb4101c8)    // q += exp * sign
+}
+
+// When the whole part is zero, leading fractional zeroes do not
+// consume coefficient bits. A long decimal is still safe if all
+// digits before the last 19 are zero. Bound this extra scan.
+fn fractionWidth(mut out: u8[], at: u64, mut misses: vector) -> u64 {
+    narrow = x86.op(mut out, at, 0x4883f81476)
+    p = miss(mut out, narrow + 1, 0x4883f8400f87, mut misses)
+    p = miss(mut out, p, 0x803c33300f85, mut misses)
+    p = x86.op(mut out, p, 0x488d4e02498d42ed)    // [start+2, cursor-19)
+    loop = p
+    done = x86.op(mut out, p, 0x4839c173)
+    p = miss(mut out, done + 1, 0x803c0b300f85, mut misses)
+    p = x86.op(mut out, p, 0x48ffc1eb)
+    p = x86.put(mut out, p, 1, loop - p - 1)
+    out[done] = p - done - 1
+    out[narrow] = p - narrow - 1
+    return p
+}
+
+// Accumulate an unsigned JSON coefficient in one pass. Check the entire
+// width before using it, so any wrap beyond 19 digits is discarded.
+fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
+    misses = vector()
+    labels = array(3)
+    p = at
+    if kind == numbers { p = x86json.numberList(mut out, p, mut labels) }
+    else { p = miss(mut out, p, 0x4885db0f88, mut misses) }
+    p = x86.op(mut out, p, 0x488b53f8)
+    p = miss(mut out, p, 0x4839d60f83, mut misses)
+    p = x86.op(mut out, p, 0x0fb63c3383ef30)
+    p = miss(mut out, p, 0x83ff090f87, mut misses)
+    p = x86.op(mut out, p, 0x4c8d56014531c0)      // r10 = cursor, q = 0
+    // A leading zero consumes exactly one digit. The caller owns
+    // the delimiter check for an unexpected second digit.
+    leading = x86.op(mut out, p, 0x85ff0f84)
+    last = x86.op(mut out, leading + 4, 0x4939d20f83)
+    point = x86.op(mut out, last + 4, 0x42803c132e0f84)
+    p = x86json.packedWhole(mut out, point + 4)
+    marks = vector()
+    for part in 0..2 {
+        if part == 1 { p = x86json.packedFraction(mut out, p) }
+        loop = p
+        done = x86.op(mut out, p, 0x4939d273)
+        p = x86.op(mut out, done + 1, 0x420fb60413)
+        stop = x86.op(mut out, p, 0x83e83083f80977)
+        p = x86.op(mut out, stop + 1, 0x488d3cbf488d3c78)
+        p = x86.op(mut out, p, 0x49ffc2eb)
+        p = x86.put(mut out, p, 1, loop - p - 1)
+        out[done] = p - done - 1
+        out[stop] = p - stop - 1
+        if part == 0 {
+            x86control.rel(mut out, leading, p)
+            x86control.rel(mut out, last, p)
+            x86control.rel(mut out, point, p)
+            p = x86.op(mut out, p, 0x4c89d04829f0)
+            p = miss(mut out, p, 0x4883f8130f87, mut misses)
+            noDot = x86.op(mut out, p, 0x4939d20f83)
+            other = x86.op(mut out, noDot + 4, 0x42803c132e0f85)
+            p = x86.op(mut out, other + 4, 0x49ffc24d89d3)
+            push(mut marks, noDot)
+            push(mut marks, other)
+        } else {
+            p = x86.op(mut out, p, 0x4c89d04829f0)
+            p = fractionWidth(mut out, p, mut misses)
+            p = miss(mut out, p, 0x4d29d30f84, mut misses)
+            p = x86.op(mut out, p, 0x4589d8)      // q = -places
+        }
+    }
+    for mark in marks { x86control.rel(mut out, mark, p) }
+    end = x86.op(mut out, p, 0x4939d20f83)
+    p = x86.op(mut out, end + 4, 0x428a04130c20)
+    other = x86.op(mut out, p, 0x3c650f85)
+    p = exponent(mut out, other + 4, mut misses)
+    x86control.rel(mut out, end, p)
+    x86control.rel(mut out, other, p)
+    p = convert(kind, mut out, p, mut misses)
+    for branch in misses { x86control.rel(mut out, branch, p) }
+    if kind == numbers {
+        p = x86.op(mut out, p, 0x31f6c3)
+        return x86json.listFallback(mut out, p, labels)
+    }
+    return p
+}

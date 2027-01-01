@@ -153,10 +153,8 @@ WINDOWS = "windows.vel"
 
 
 def build_vela(out, program=None, name="vela-json"):
-    # Share the compiler's exact arbitrary-precision decimal fallback.
     program = program or HERE / vela_program()
     shutil.copyfile(program, out / program.name)
-    shutil.copyfile(ROOT / "packages/vela/bootstrap/core/decimal.vel", out / "decimal.vel")
     run(["./vela", "check", out / program.name, "--json"], ROOT, VELA_DRIVER="self-hosted")
     run(["./vela", "build", out / program.name, "-o", out / name], ROOT, VELA_DRIVER="self-hosted")
 

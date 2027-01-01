@@ -1,6 +1,7 @@
 // The build stages the standalone compiler's exact unsigned decimal converter.
 import decimal
 import scan
+import json
 
 // The text reader has a 16 MiB ceiling on Linux. Load both corpora as bytes.
 extern fn preferHugePages(mut data: u8[])
@@ -155,7 +156,26 @@ fn main() {
     checksum = 0
     sum = 0
     start = 0
+    values = array(256)
+    batch = true
     while start < data.len {
+        if batch {
+            rows = json.portableFixedLines(data, start, mut values)
+            if audit {
+                for i in 0..rows.value { print(values[i]) }
+            }
+            for i in 0..rows.value {
+                value = values[i]
+                checksum = checksum ^ value
+                sum = sum + value
+            }
+            if rows.value != 0 {
+                start = rows.end
+                count = count + rows.value
+                if rows.value == values.len { continue }
+                if start == data.len { break }
+            }
+        }
         end = scan.find(data, start, "\n")
         stop = end
         if stop > start && data[stop - 1] == 13 { stop = stop - 1 }
@@ -173,6 +193,9 @@ fn main() {
             checksum = checksum ^ value
             sum = sum + value
         }
+        // Retry batching after a short line. Long decimals need the
+        // full reader and often occur in consecutive runs.
+        batch = end - start <= 20
         start = end + 1
     }
     print(count)

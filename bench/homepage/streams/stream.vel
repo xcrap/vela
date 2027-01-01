@@ -1,18 +1,14 @@
 import json
 import scan
-import decimal
+import fs
 
-// Fold ordinary spans and single-byte escapes directly. Resume after
-// a Unicode escape with the hash of its decoded UTF-8 bytes.
 const prime = 1099511628211
 const offsetBasis = 14695981039346656037
 
 // Keep just one closing delimiter per open container. An empty container
 // may close immediately after its opener, but never after a comma.
-fn walk(s: string, data: Blob, mut stats: u64[]) {
+fn walk(s: string, mut stats: u64[]) {
     frames = bytes(128)
-    // Reuse a single scalar buffer for every escaped field in the document.
-    buf = bytes(4)
     removed = array(1)
     values = array(257)
     // Commit local totals once the complete document has validated.
@@ -38,30 +34,10 @@ fn walk(s: string, data: Blob, mut stats: u64[]) {
         if tag == '"' {
             start = i + 1
             removed[0] = 0
-            run = json.portableHashSimple(data, start, offsetBasis, prime, mut removed)
+            run = json.portableHashText(s, start, offsetBasis, prime, mut removed)
             h = run.value
             i = run.end
-            if i >= s.len { fail("incomplete string") }
-            while s[i] != '"' {
-                if s[i] != '\\' { fail("control byte in string") }
-                if i + 1 >= s.len { fail("incomplete string") }
-                if s[i + 1] != 'u' { fail("invalid escape") }
-                end = json.escapedEnd(s, i + 1)
-                if end == 0 { fail("invalid escape") }
-                code = json.portableEscapeCode(s, i + 1)
-                if code < 128 {
-                    h = (h ^ code) * prime
-                    removed[0] = removed[0] + (end - i - 1)
-                } else {
-                    n = json.portableScalar(mut buf, 0, code)
-                    for j in 0..n { h = (buf[j] ^ h) * prime }
-                    removed[0] = removed[0] + (end - i - n)
-                }
-                next = json.portableHashSimple(data, end, h, prime, mut removed)
-                h = next.value
-                i = next.end
-                if i >= s.len { fail("incomplete string") }
-            }
+            if i >= s.len || s[i] != '"' { fail("invalid string") }
             size = i - start - removed[0]
             i = i + 1
             if key {
@@ -82,25 +58,18 @@ fn walk(s: string, data: Blob, mut stats: u64[]) {
         } else if tag == '[' || tag == '{' {
             if depth == frames.len { fail("too deeply nested") }
             consumed = false
-            // Flat objects use the same scratch buffer. Reserve a second
-            // nesting level for an empty container in any field.
-            if tag == '{' && depth + 1 < frames.len {
-                flat = json.portableFlat(s, i, offsetBasis, prime, mut values)
+            // Consume only sibling rows inside arrays. Each flat row may
+            // contain one more level of empty arrays or objects.
+            if tag == '{' && close == ']' && depth + 1 < frames.len {
+                flat = json.portableFlatRows(s, i, offsetBasis, prime, mut values)
                 if flat.end != 0 {
-                    slot = 0
-                    while slot < flat.value {
-                        keyHash = keyHash + values[slot]
-                        keyBytes = keyBytes + values[slot + 1]
-                        bits = values[slot + 2]
-                        if bits < (1 << 63) {
-                            numbers = numbers + 1
-                            numberBits = numberBits + bits
-                        } else if bits == ((1 << 63) | '[') { arrays = arrays + 1 }
-                        else { objects = objects + 1 }
-                        keys = keys + 1
-                        slot = slot + 3
-                    }
-                    objects = objects + 1
+                    keyHash = keyHash + values[0]
+                    keyBytes = keyBytes + values[1]
+                    numberBits = numberBits + values[2]
+                    numbers = numbers + values[3]
+                    arrays = arrays + values[4]
+                    objects = objects + flat.value + values[5]
+                    keys = keys + values[3] + values[4] + values[5]
                     i = flat.end
                     consumed = true
                 }
@@ -134,26 +103,27 @@ fn walk(s: string, data: Blob, mut stats: u64[]) {
                 i = i + 1
             }
         } else if tag <= '9' {
-            // Keep the sign and start already known at dispatch. The
-            // full reader handles exponents, long numbers and bad input.
-            start = i
-            sign = 0
-            if tag == '-' {
-                start = i + 1
-                sign = 1 << 63
-            }
-            number = json.portableBinary(s, start)
-            bits = number.value
-            if number.end == 0 {
-                i = json.numberEnd(s, i)
-                if i <= start { fail("expected number") }
-                bits = decimal.bitsRange(s, start, i)
+            if close == ']' {
+                batch = json.portableNumbers(s, i, mut values)
+                if batch.end == 0 { fail("expected finite number") }
+                total = 0
+                for j in 0..batch.value { total = total + values[j] }
+                numbers = numbers + batch.value
+                numberBits = numberBits + total
+                i = batch.end
             } else {
+                sign = 0
+                if tag == '-' {
+                    sign = 1 << 63
+                    i = i + 1
+                }
+                number = json.portableNumber(s, i)
+                if number.end == 0 { fail("expected number") }
+                if number.value >= 0x7ff0000000000000 { fail("non-finite number") }
+                numbers = numbers + 1
+                numberBits = numberBits + (sign | number.value)
                 i = number.end
             }
-            if bits >= 0x7ff0000000000000 { fail("non-finite number") }
-            numbers = numbers + 1
-            numberBits = numberBits + (sign | bits)
         } else {
             i = json.portableAtom(s, i, tag)
             if i == 0 { fail("invalid literal") }
@@ -205,15 +175,30 @@ fn hexWord(n: u64) -> string {
     return result.value
 }
 
+// Load one complete regular file per process. Large inputs use the range
+// API to get past the Linux whole-file limit. Reject short or changed
+// inputs and check UTF-8 before any pass, just as readFile does.
+fn document(path: string) -> Result {
+    length = fs.size(path)?
+    if length <= 16777216 { return readFile(path) }
+    if length > 1073741824 { return failure("file too large") }
+    buf = heap(length)
+    count = fs.open(path, mut buf, fn[](file, size, mut buffer) {
+        if size != buffer.len { return failure("file size changed") }
+        return fs.readAt(file, 0, mut buffer)
+    })?
+    if count != length || fs.size(path)? != length { return failure("file size changed") }
+    return scan.asText(buf)
+}
+
 fn main() {
-    doc = readFile(arg(1))?
+    doc = document(arg(1))?
     times = arg(2)
     count = scan.integer(times, 0)
     if count.end != times.len || count.value <= 0 { fail("invalid count") }
-    data = scan.asBytes(doc)?
     stats = array(13)
     for i in 0..u64(count.value) {
-        walk(doc, data, mut stats)
+        walk(doc, mut stats)
     }
     print("iters=" + times + " objs=" + text(stats[0]) + " arrs=" + text(stats[1]) +
         " keys=" + text(stats[2]) + " strs=" + text(stats[3]) + " nums=" + text(stats[4]) +

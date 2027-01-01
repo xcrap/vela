@@ -64,6 +64,22 @@ class Checks(unittest.TestCase):
                     self.assertEqual((run.returncode, run.stdout), (0, want), (exe, document[:100], run.stderr))
 
     @unittest.skipUnless(OUT, "supply the build directory")
+    def test_large_regular_file(self):
+        # The final number begins past the Linux readFile limit. Reading
+        # only a prefix must neither pass nor miss an invalid trailing byte.
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "doc"
+            body = b'[1,' + b' ' * (16 << 20) + b'-3.5e+02]'
+            path.write_bytes(body)
+            for program in VELA:
+                self.assertEqual(subprocess.check_output([OUT / program, path, "2"]), expected(body, 2))
+            for invalid in (b'x', b'\xff'):
+                path.write_bytes(body + invalid)
+                for program in VELA:
+                    proc = subprocess.run([OUT / program, path, "1"], capture_output=True)
+                    self.assertGreater(proc.returncode, 0)
+
+    @unittest.skipUnless(OUT, "build the stream programs first")
     def test_parsers(self):
         with tempfile.TemporaryDirectory() as d:
             data = Path(d) / "fixture"

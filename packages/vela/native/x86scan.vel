@@ -10,6 +10,7 @@ import x86quote
 import x86compact
 import x86writer
 import x86validate
+import x86parsefloat
 import x86text
 
 fn index(src: u8[], symbols: dict, mut scans: u64[]) {
@@ -24,6 +25,7 @@ fn index(src: u8[], symbols: dict, mut scans: u64[]) {
     x86compact.index(symbols, mut scans)
     x86writer.index(symbols, mut scans)
     x86validate.index(symbols, mut scans)
+    x86parsefloat.index(symbols, mut scans)
     x86text.index(src, symbols, mut scans)
     // The pair-return runtime resolves raw and tagged buffers before .Vlead.
     lead = symbols[".Vlead"]
@@ -50,6 +52,8 @@ fn emit(kind: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
     if kind == 150 { return x86compact.emit(kind, mut out, at) }
     if kind >= 153 && kind <= 155 { return x86writer.emit(kind, mut out, at) }
     if kind == 156 { return x86validate.emit(mut out, at) }
+    if kind >= 157 && kind <= 160 { return x86parsefloat.emit(kind, mut out, at) }
+    if kind >= 161 && kind <= 163 { return x86json.emit(kind, mut out, at) }
     if kind >= 256 { return x86decimal.emit(kind, mut out, at) }
     if kind >= 100 { return x86bytes.emit(kind, mut out, at) }
     if kind == 2 { return asciiPrefix(mut out, at) }
