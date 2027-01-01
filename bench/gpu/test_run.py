@@ -257,7 +257,7 @@ class Tables(Workers):
         self.assertIn("- rust-1 best in matrix/fill is by", text)
         self.assertIn("- blood in matrix/fill at 32 was not run: takes an hour", text)
         self.assertIn(report.RULE, text)
-        self.assertRegex(text, r"\| matrix/fill \|\s+16 \|\s+never \|\n")
+        self.assertRegex(text, r"\| matrix/fill \|\s+never \|\s+16 \|\s+never \|\n")
 
     def test_a_rejected_size_ends_a_series_of_wins(self):
         result = self.report(*self.rows[1:], {"size": 64, "rejected": "checksums differ"})
@@ -299,6 +299,18 @@ class Tables(Workers):
         bad = self.report({"size": 16, "rejected": "crashed"})
         for parts in ([halves[0], bad], [bad, halves[0]]):
             self.assertIn("matrix/fill at 16 REJECTED: crashed", report.render(report.combine(parts)))
+
+    def test_beating_one_thread_is_not_beating_the_cpu(self):
+        rows = [{"size": size, "large": True, "omitted": {}, "checksum": 1, "complete": runs(
+            vela_gpu=[20] * 6, rust_1=[90] * 6, rust_14=[many] * 6, metal=[5] * 6)} for size, many in ((8, 10), (16, 50), (32, 60))]
+        text = report.render(self.report(*rows))
+        self.assertRegex(text, r"\| workload +\| every CPU program \| +rust-1 \| +rust-14 \| +metal \|")
+        self.assertRegex(text, r"\| matrix/fill \| +16 \| +8 \| +16 \| +never \|")
+        self.assertNotIn("one thread only", text)
+        for run_ in list(rows[1]["complete"]):
+            if run_["program"] == "rust-14":
+                rows[1]["complete"].remove(run_)
+        self.assertIn("- matrix/fill at 16: rust-1 ran on one thread only", report.render(self.report(*rows)))
 
     def test_a_busy_machine_is_reported(self):
         quiet = report.render(self.report(self.rows[0]))

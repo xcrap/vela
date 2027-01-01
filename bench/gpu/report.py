@@ -169,14 +169,22 @@ def crossover(results):
     return first
 
 
+# One thread alone would flatter the device, so the tables also say from where
+# on it beats the CPU however that is used.
+EVERY = "every CPU program"
+
+
 def first_wins(result, kind, ours):
-    """For each rival, the first size of a consistent win and if it is the last."""
+    """For each rival, the first size of a consistent win and the last size."""
     found = {}
     for row in result["rows"]:
         # A rival that was left out at a size says nothing about that size.
         got = None if "rejected" in row else verdicts(row, kind, ours)
         for name, versus in (got["versus"] if got else {}).items():
             found.setdefault(name, {})[row["size"]] = versus["verdict"]
+        cpu = [v["verdict"] for n, v in got["versus"].items() if not n.startswith("metal")] if got else []
+        if cpu:
+            found.setdefault(EVERY, {})[row["size"]] = "win" if set(cpu) == {"win"} else "no"
     for row in result["rows"]:
         if "rejected" in row:
             # A rejected size is a gap. Nothing below it may count as a win.
@@ -196,7 +204,7 @@ def crossings(report, kind, ours):
                  for name, (first, last) in found.items()}
         names |= set(cells)
         rows.append((title, cells))
-    names = sorted(names, key=order)
+    names = [EVERY] * (EVERY in names) + sorted(names - {EVERY}, key=order)
     return markdown(["workload", *names], [[t, *(c.get(n, "") for n in names)] for t, c in rows]) if rows else []
 
 
@@ -248,6 +256,12 @@ def gaps(report):
         for row in result["rows"]:
             if "rejected" in row:
                 continue
+            ran = {run["program"] for run in runs_of(row)}
+            for name in sorted(ran):
+                base, _, better = name.partition(":")
+                if base == "rust-1" and not any(re.fullmatch(r"rust-(?!1$)\d+", other.partition(":")[0]) and
+                                                other.partition(":")[2] == better for other in ran):
+                    lines.append(f"- {title} at {row['size']}: {name} ran on one thread only")
             wanted = report["large_rounds"] if row["large"] else report["rounds"]
             for kind in ("complete",) if row["large"] else ("complete", "warm"):
                 count = len({run["round"] for run in row.get(kind, [])})

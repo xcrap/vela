@@ -106,7 +106,7 @@ for step in 0..50 {
 }
 ```
 
-Reading an element, printing or creating an array between the loops brings back the wait after each of them. `vela explain` says "waits for the device once, after the last step" for a step loop that qualifies. If a check fails in any step, all steps are repeated on the CPU.
+Reading or storing a single element, printing or creating an array between the loops brings back the wait after each of them. So does a `return` out of the step loop. `vela explain` says "waits for the device once, after the last step" for a step loop that qualifies. If a check fails in any step, all steps are repeated on the CPU.
 
 ## Results stay exact
 
@@ -132,7 +132,7 @@ These variables have an effect only in programs built with the flag.
 vela-gpu: fallback kernel=vela_k0 place=premultiply reason=compiling code=0
 ```
 
-A group of steps prints one `batch` line with the number of steps and dispatches instead of a line for each loop. Both kinds of lines are printed only after the command buffer has completed. `gpu_ns` comes from the timestamps of the device. Without such a line, assume that the loop ran on the CPU. Each reason other than `fault` is printed once per loop. The summary has the full count.
+A group of steps prints one `batch` line with the number of steps and dispatches instead of a line for each loop. `steps` is the number of steps that were offered. If the step loop ends early with `break`, only `dispatches` shows how much ran. Both kinds of lines are printed only after the command buffer has completed. `gpu_ns` comes from the timestamps of the device. Without such a line, assume that the loop ran on the CPU. Each reason other than `fault` is printed once per loop. The summary has the full count.
 
 A worker process prints one fallback with `reason=fork` for each loop it meets. It prints a summary only if it fails. A program that leaves through `linuxsys.osExit` prints none.
 
@@ -165,7 +165,7 @@ python3 -B bench/gpu/run.py --json .build/gpu.json
 - **Warm** is one repetition in a process that is already running. Elapsed time and device time are listed separately.
 - **Complete** is a whole process with start, input, copies, work and output. Some workloads add large sizes that keep one CPU core busy for seconds. They are measured only this way.
 
-Where a CPU program can do the same work in a better order, that version is measured beside the plain loops and has its own column. A matrix product by rows is the main example.
+Where a CPU program can do the same work in a better order, that version is measured beside the plain loops and has its own column. A matrix product by rows is the main example. Rust always runs on all cores as well as on one thread, because a device that beats one thread can still lose to all of them.
 
 A size is rejected if any program returns a different checksum or if a device run lacks its dispatch line. For each rival the report names the smallest size from which the device version wins at every larger size, or says that there is none. The [protocol](../bench/gpu/PROTOCOL.md#measure) describes how to split the full run into short parts and how to compare two revisions of the compiler.
 
