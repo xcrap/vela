@@ -215,12 +215,14 @@ For hosted ARM64 programs, use GNU AArch64 binutils or Clang with LLVM’s `ld.l
 ./vela build examples/native/main.vel --target aarch64-linux-gnu --native examples/native/vela.link -o .build/adapter-linux
 ```
 
-An explicit `--sysroot` supplies ARM64 headers and shared libraries for SQLite and the native Web listener. Use a trusted directory populated from the target system. For example, extract the above Debian development packages plus their runtime packages into one directory, preserving symlinks. Supply the target directory itself, one level above `usr/`. Place the option after `--target` and before any [native manifest](native.md).
+An explicit `--sysroot` supplies ARM64 headers and shared libraries for SQLite and the native Web listener. Use a trusted directory populated from the target system. Supply the target directory itself, one level above `usr/`. Place the option after `--target` and before any [native manifest](native.md).
+
+For a Debian 13 Web target, extract the trusted ARM64 packages `libsqlite3-dev`, `libsqlite3-0`, `libllhttp-dev` and `libllhttp9.2` together, preserving their symbolic links. Web looks for `usr/` under `~/.local/share/vela-sysroots/aarch64-linux-gnu`. An absolute `XDG_DATA_HOME` replaces `~/.local/share`. Set `VELA_LINUX_SYSROOT` to use another directory or pass `--sysroot DIR` to override it for one command. Automatic discovery applies to `./vela web build --target aarch64-linux-gnu` and `./vela web deploy:plan`. Native Mac builds keep using the Mac SDK. For a direct compiler invocation, pass `--sysroot` explicitly.
 
 ```sh
-sdk=/path/to/arm64-sysroot
-./vela build packages/vela-web/example/main.vel --target aarch64-linux-gnu --sysroot "$sdk" -o .build/notes-linux
-./vela web build packages/vela-web/example --target aarch64-linux-gnu --sysroot "$sdk" -o .build/server-linux
+sdk="${XDG_DATA_HOME:-$HOME/.local/share}/vela-sysroots/aarch64-linux-gnu"
+VELA_DRIVER=legacy ./vela build packages/vela-web/example/main.vel --target aarch64-linux-gnu --sysroot "$sdk" -o .build/notes-linux
+./vela web build packages/vela-web/example --target aarch64-linux-gnu -o .build/server-linux
 ```
 
 The first binary runs the application's command-line handler. The second runs the persistent [loopback listener](https://github.com/xcrap/vela-web/blob/main/native/README.md). Run it on Linux as `./server-linux 0 /path/to/migrated.sqlite3`. Port zero prints a dynamically assigned port. Use the same migrations as the application and keep shared libraries installed on the Linux host. The server executable contains no database or migration runner.
