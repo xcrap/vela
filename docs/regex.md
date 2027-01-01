@@ -1,6 +1,6 @@
 # Regular expressions
 
-`import regex` searches byte buffers. The time for a search grows linearly with the input for every pattern. There is no backtracking, so a pattern such as `(a*)*b` cannot hang a program.
+`import regex` searches byte buffers. The time for a search grows linearly with the input for every pattern. There is no backtracking, so a pattern such as `(a*)*b` cannot hang a program. `matches`, `find` and the line calls read the input a fixed number of times at most. `count` and a loop over `find` start again after each match, so a pattern that reads far ahead and then settles for a short match, such as `a[^z]*z|a`, can take quadratic time over all matches.
 
 ```vela
 import regex
