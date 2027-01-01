@@ -233,37 +233,11 @@
     lsr x11, x9, #2
     ldrsh x10, [sp, x10, lsl #1]    // minus the distance
     sub x11, x15, x11               // the length, up to 16
-    // Equal bytes before both ends.
-.if \near
-    add x12, x2, x10
-    cmp x12, #16
-    csel x12, x10, xzr, hs          // compare the input with itself
-    csel x14, x15, xzr, hs
-    sub x13, x0, #16
-    csel x13, x13, x0, hs
-    ldr q4, [x13]
-    ldr q5, [x13, x12]
-.else
-    add x12, x0, x10
-    ldur q4, [x0, #-16]
-    ldur q5, [x12, #-16]
-.endif
-    cmeq v4.16b, v4.16b, v5.16b
-    shrn v4.8b, v4.8h, #4
-    fmov x12, d4
-    mvn x12, x12
-    clz x12, x12
-    lsr x12, x12, #2
-.if \near
-    cmp x12, x14
-    csel x12, x12, x14, lo
-.endif
     cmp x11, #16
     b.eq 78f
 77: add x13, x10, x11, lsl #16      // length << 16 minus the distance
     sub x14, x13, x10, lsl #1       // length << 16 plus the distance
-    add x14, x14, x12, lsl #32
-    cmp x13, #47, lsl #12           // 3 << 16 minus 4096
+    cmp x13, #40, lsl #12           // 3 << 16 minus the window
     csel x14, x14, xzr, ge
     str x14, [x4], #8
 .endm
@@ -288,13 +262,12 @@
     lsr x10, x10, #3
     add x11, x9, x10, lsl #16
     sub x12, x11, x9, lsl #1
-    cmp x11, #47, lsl #12
+    cmp x11, #40, lsl #12
     csel x12, x12, xzr, ge
     str x12, [x4], #8
 .endm
 
-// Extend a match of 16 bytes up to 258 or the end of the input at x6, and
-// trim the bytes before it so that the sum stays within 258.
+// Extend a match of 16 bytes up to 258 or the end of the input at x6.
 .macro DEXTEND
 78: sub x13, x6, x0
     mov w14, #258
@@ -316,20 +289,15 @@
 81: rbit x9, x9
     clz x9, x9
     add x11, x11, x9, lsr #2
-    b 82f
+    b 77b
 80: cmp x11, x13
-    b.hs 82f
+    b.hs 77b
     ldrb w9, [x0, x11]
     ldrb w14, [x16, x11]
     cmp w9, w14
-    b.ne 82f
+    b.ne 77b
     add x11, x11, #1
     b 80b
-82: mov w14, #258
-    sub x14, x14, x11
-    cmp x12, x14
-    csel x12, x12, x14, lo
-    b 77b
 .endm
 
 .macro DSTEPS near, stride
@@ -610,46 +578,16 @@
     sxth x8, w12
     mov w9, #16
     sub x7, x9, x14, lsr #2
-    // Compare lengths, then distances. Few candidates win.
+    // Compare lengths, then distances.
 2:  ldr x9, [x1]
     and x10, x9, #0x1ff0000
     sub x10, x10, w9, uxth
-    add x11, x8, x7, lsl #16
+    add x11, x8, x7, lsl #16        // length << 16 minus the distance
+    sub x13, x11, x8, lsl #1        // and plus the distance
     cmp x11, x10
     ccmp x7, #3, #0, gt
-    b.ls 7f
-    // Equal bytes before both ends, as in packSearch.
-.if \near
-    add x12, x2, x8
-    cmp x12, #16
-    csel x12, x8, xzr, hs
-    csetm x14, hs
-    sub x13, x0, #16
-    csel x13, x13, x0, hs
-    ldr q4, [x13]
-    ldr q5, [x13, x12]
-.else
-    add x12, x0, x8
-    ldur q4, [x0, #-16]
-    ldur q5, [x12, #-16]
-.endif
-    cmeq v4.16b, v4.16b, v5.16b
-    shrn v4.8b, v4.8h, #4
-    fmov x12, d4
-    mvn x12, x12
-    clz x12, x12
-    lsr x12, x12, #2
-.if \near
-    and x12, x12, x14
-.endif
-    mov w14, #258
-    sub x14, x14, x7
-    cmp x12, x14
-    csel x12, x12, x14, lo
-    sub x13, x11, x8, lsl #1
-    add x13, x13, x12, lsl #32
-    str x13, [x1]
-7:  add x1, x1, #8
+    csel x13, x13, x9, hi
+    str x13, [x1], #8
     add x0, x0, #1
     add v1.4h, v1.4h, v27.4h
 .if \near
@@ -1744,17 +1682,25 @@
 // x0 input of the segment, x1 literal prices, x2 position, x3 costs, x4 the
 // match after the next one, x5 length prices from minus one up with their
 // length << 16 added, x6 distance prices plus one, x7 slots of distances, x8
-// the count, x9 cost after this position, x10 to x13 start and end of the held
-// match and its cost in full and trimmed, without the price of its length,
-// x14 literals up to the next match.
+// the count, x9 cost after this position, x12 and x13 the cost after the held
+// match, in full and trimmed, without the price of its length,
+// x14 literals up to the next match, x15 the position of the input's start.
+// The held match is known by its distance in x10 and its end in x11, which is
+// an address, far beyond any position, when there is none.
 .equ CHOOSE_DISTANCES, 264 * 8      // after the length prices in the scratch area
 
 .macro DSTEP search, hold, clip
     ldrb w16, [x0, x2]
-    sub x17, x11, x2
+    sub x17, x11, x2                // length of the held match from here
+    sub x19, x2, x10                // its byte for this position
+    cmp x17, #258
+    ccmp x19, x15, #8, ls           // signed
+    csel x19, x19, x2, ge
+    ldrb w19, [x0, x19]
+    ccmp w19, w16, #0, ge
     ldr x16, [x1, x16, lsl #3]
-    cmp x2, x10
-    csel x17, x17, xzr, ge
+    csel x17, x17, xzr, eq
+    csel x11, x11, x0, eq
     add x16, x16, x9                // a literal
     add x19, x5, x17, lsl #3
     ldp x20, x19, [x19]
@@ -1788,7 +1734,7 @@
     cmp x23, x17
     ccmp x23, #3, #0, hs
     add x22, x2, x23
-    sub x28, x2, x21, lsr #32
+    and x28, x21, #0xffff
     csel x20, x27, x20, hs
     csel x12, x24, x12, hs
     csel x13, x25, x13, hs
@@ -1883,8 +1829,8 @@
     orr x13, x13, x14
     tst x13, #0xfffffe0001ffffff
     b.ne .Ndeflate_choose_leave
-    // A match has a distance up to 32768 and, with the bytes before it, a
-    // length up to 258. Its upper bits are zero.
+    // A match has a distance up to 32768, a length up to 258 and nothing
+    // above it. Its distance may still lead out of the input.
     DAREA x12, x1, PACK_FOUND
     sub x14, x4, #1
     add x13, x3, x14
@@ -1989,8 +1935,10 @@
     adrp x7, .Ndeflate_distances
     add x7, x7, :lo12:.Ndeflate_distances
     mov x9, #0
-    add x10, x8, #1
-    mov x11, #0
+    ldr x15, [sp, #16]
+    neg x15, x15
+    mov x10, #0
+    mov x11, x0
     mov x12, #0
     mov x13, #0
     mov x14, #0
