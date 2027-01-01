@@ -125,9 +125,9 @@ fn steps(words: stringVector, nodes: u64[], kinds: u64[], info: u64[], s: Scale,
 }
 
 // Whether a range pays. The bridge knows the steps of every other range in a
-// kernel whose estimate is an upper bound, and p[11] is one there.
-fn counted(words: stringVector, nodes: u64[], kinds: u64[], info: u64[], p: u64[], n: u64) -> bool {
-    return p[11] == 0 && steps(words, nodes, kinds, info, Scale(true, weights.far()), n) > unpaid()
+// kernel whose estimate is an upper bound, which is bounded.
+fn counted(words: stringVector, nodes: u64[], kinds: u64[], info: u64[], bounded: bool, n: u64) -> bool {
+    return !bounded && steps(words, nodes, kinds, info, Scale(true, weights.far()), n) > unpaid()
 }
 
 // What one turn of a loop takes, with its own test and step.

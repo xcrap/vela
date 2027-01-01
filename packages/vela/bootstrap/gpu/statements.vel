@@ -241,7 +241,7 @@ fn loop(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], 
     names = p[0]
     each = 0
     guarded = false
-    pays = kind == tree.kindWhile() || budget.counted(words, nodes, kinds, info, p, n)
+    pays = kind == tree.kindWhile() || budget.counted(words, nodes, kinds, info, p[11] == 1, n)
     early = pays && (kind == tree.kindWhile() || budget.leaves(nodes, nodes[5*budget.body(nodes, n)+3], false))
     // A loop that pays for each turn ends by itself when a loop in it has used
     // up the budget. Every other one has to look at the trap word then.
@@ -290,7 +290,7 @@ fn loop(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], 
         guarded = risky || facts.operand(words, p, nodes[5*n+2])
         spelling.add(mut out, "for (ulong i" + text(each) + " = 0")
         if pays && !early {
-            spelling.add(mut out, ", end" + text(each) + " = vela_span(0, ")
+            spelling.add(mut out, ", end" + text(each) + " = vela_span(0ul, ")
             facts.lengthOf(words, mut p, mut out, target)
             share(words, nodes, kinds, info, mut p, mut out, n)
         }

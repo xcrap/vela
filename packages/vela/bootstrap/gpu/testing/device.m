@@ -8,7 +8,11 @@
 //
 // The fault buffer normally holds a single word. Here every thread of a one
 // dimensional kernel gets its own, so that one bad element hides no other.
-// With the argument "failed", an earlier kernel of a batch has set the word.
+// With the argument "quick", a thread reports 99 instead of starting over with
+// the checked version of its kernel. With "checked", it runs only that one.
+// With "reasons", it does too and reports the whole trap word.
+// With "without" and a part of the source, that part is left out.
+// With "failed", an earlier kernel of a batch has set the fault word.
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <stdio.h>
@@ -31,7 +35,18 @@ int main(int argc, char **argv) { @autoreleasepool {
     NSString *source = [NSString stringWithUTF8String:vela_gpu_source];
     need(source.length == vela_gpu_source_size, "source size differs");
     source = [source stringByReplacingOccurrencesOfString:@"vela_report(fault, " withString:@"vela_report(fault + vela_at(at), "];
-    source = [@"#include <metal_stdlib>\nstatic uint vela_at(uint at) { return at; }\n"
+    if (argc > 1 && !strcmp(argv[1], "quick")) source = [source stringByReplacingOccurrencesOfString:@"if \\((quick_k.*)\\) return;\n"
+        withString:@"if ($1) return;\n    atomic_store_explicit(fault + vela_at(at), 99, memory_order_relaxed);\n    if (at_end) return;\n"
+        options:NSRegularExpressionSearch range:NSMakeRange(0, source.length)];
+    if (argc > 2 && !strcmp(argv[1], "without")) {
+        NSUInteger size = source.length;
+        source = [source stringByReplacingOccurrencesOfString:@(argv[2]) withString:@""];
+        need(source.length < size, "the source has no such part");
+    }
+    if (argc > 1 && !strcmp(argv[1], "reasons"))
+        source = [source stringByReplacingOccurrencesOfString:@"ctz(trap) + 1" withString:@"trap"];
+    if (argc > 1 && (!strcmp(argv[1], "checked") || !strcmp(argv[1], "reasons"))) source = [source stringByReplacingOccurrencesOfString:@"    if (quick_k" withString:@"    if (!at_end && quick_k"];
+    source = [@"#include <metal_stdlib>\nconstant bool at_end = true;\nstatic uint vela_at(uint at) { return at; }\n"
         "static uint vela_at(metal::uint2 at) { return 0 * at.x; }\n" stringByAppendingString:source];
     NSError *error = nil;
     MTLCompileOptions *options = [MTLCompileOptions new];

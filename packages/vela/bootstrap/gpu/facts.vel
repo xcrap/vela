@@ -97,6 +97,7 @@ fn sums(d: u64[], nodes: u64[], mut kinds: u64[], links: u64[], b: u64[]) {
     }
 }
 
+// Word 6 is the depth of loops in quick.vel too.
 fn hides(kinds: u64[], p: u64[], n: u64) -> bool { return p[6] != 0 && kinds[n] >> 31 & 1 == 1 }
 
 // Whether an expression reads a counting name besides one. A name inside an
@@ -211,6 +212,9 @@ fn release(mut p: u64[], count: u64) {
 fn operand(words: stringVector, p: u64[], name: u64) -> bool { return p[4096+words.len+name] != 0 }
 
 // The operand of an f32 operation must be a checked float.
+// An f32(...) call around one f64 operation that the device may do in f32.
+fn single(kinds: u64[], n: u64) -> bool { return kinds[n] >> 37 & 1 == 1 }
+
 fn claim(words: stringVector, nodes: u64[], mut p: u64[], n: u64) {
     kind = nodes[5*n] & 255
     if kind == tree.kindVar() { p[4096+words.len+nodes[5*n+2]] = 1 }
@@ -268,6 +272,10 @@ fn walk(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], info: u64
         } else if key == "sqrt" {
             claim(words, nodes, mut p, child)
             traps = true
+        } else if single(kinds, n) {
+            if nodes[5*child] & 255 == tree.kindBinary() { claim(words, nodes, mut p, spelling.origin(words, nodes, nodes[5*child+2])) }
+            claim(words, nodes, mut p, spelling.origin(words, nodes, nodes[5*child+3]))
+            traps = true
         } else if key == "u32" && !narrows(words, nodes, kinds, p, n) { traps = true }
     }
     while child != 0 {
@@ -282,7 +290,7 @@ fn walk(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], info: u64
 fn pays(words: stringVector, nodes: u64[], kinds: u64[], info: u64[], p: u64[], n: u64) -> bool {
     kind = nodes[5*n] & 255
     if kind == tree.kindWhile() { return true }
-    if (kind == tree.kindRange() || kind == tree.kindEach()) && budget.counted(words, nodes, kinds, info, p, n) { return true }
+    if (kind == tree.kindRange() || kind == tree.kindEach()) && budget.counted(words, nodes, kinds, info, p[11] == 1, n) { return true }
     if kind == tree.kindCall() && kinds[n] >> 40 != 0 && info[kinds[n] >> 40] & 16 != 0 { return true }
     if kind == tree.kindVar() || kind == tree.kindLen() || kind == tree.kindSourceName() { return false }
     if kind == tree.kindBinary() && pays(words, nodes, kinds, info, p, nodes[5*n+2]) { return true }
@@ -342,6 +350,7 @@ fn checkedForm(words: stringVector, nodes: u64[], kinds: u64[], info: u64[], p: 
     key = words[nodes[5*n+2]]
     if key == "sqrt" { return true }
     if key != "f32" { return false }
+    if single(kinds, n) { return true }
     source = spelling.origin(words, nodes, b)
     from = kinds[source] & 255
     if from == 25 { return checkedForm(words, nodes, kinds, info, p, source) }

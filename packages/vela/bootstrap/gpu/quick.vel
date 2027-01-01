@@ -1,0 +1,1256 @@
+// Write the quick version of a kernel, a function that returns true once it
+// has done the work of a thread. It returns false before its first store if
+// one of its assumptions does not hold, and the checked version starts over.
+// A kernel that this file cannot express has only the checked version.
+//
+// The quick version tests uniform conditions once, at its start: every index
+// stays inside its array and every index and size fits into 32 bits. Two words
+// collect the rest. trap is the word of the checked version and holds faults
+// that are certain, which go straight to the bridge. low says whether the
+// assumptions hold. It is the lowest rank of the f32 numbers that had to be
+// tested, see prelude.vel, and zero if an integer is not as small as assumed.
+// Both are tested before a store, and in loops that a wrong value could keep
+// running.
+//
+// Stores outside of branches and loops wait until the end, so that a thread
+// can still give up after computing the last value. A later load of the same
+// element uses the waiting value.
+//
+// A kernel is written several times. Each pass assumes the ranges that the
+// pass before it found for parameters, loop steps and changing variables, and
+// the last one confirms them all.
+//
+// q[0]   names in scope, their bindings from q[64]
+// q[1]   temporaries so far
+// q[2]   bit 0 while trap may be set and untested, bit 1 the same for low
+// q[3]   one if another pass is necessary
+// q[4]   indentation
+// q[5]   one in the kernel, zero in a function
+// q[6]   depth of loops
+// q[7]   helpers used, see prelude.vel
+// q[8]   one once an element may have been stored
+// q[9]   the words of q[2] that the text mentions, and bit 2 for the budget
+// q[10]  more than zero where a condition decides whether the text runs
+// q[11]  known orders, see ranges.vel
+// q[12]  one if there is no quick version
+// q[13]  waiting stores from q[2048], eight words each: the binding of the
+//        array, the index node, the form of the value as in ranges.vel, its
+//        place in texts, its exponents and the place of the index in texts
+// q[14]  number of this pass
+// q[15]  one if the text reports a fault
+// q[16]  number of the kernel
+// q[17]  one where a line may still go before the current statement
+// q[18]  the function being written
+// q[19]  second result of values.position
+// q[20]  one once the function being written has returned a value
+// q[21]  the words of q[2] that the innermost loop has mentioned
+// q[22]  the most iterations that the quick version allows an inner loop
+// q[23]  one once a sum needs 64 bits that fewer iterations would avoid, two
+//        if it may have them
+// q[24]  one once the next pass should start over with a larger least value
+//        for an argument
+// q[25]  one in a function whose arguments are still unknown, so that nothing
+//        found there may be kept for the next pass
+// q[26]  steps taken to find bounds, see ranges.vel
+// q[27]  one if the ranges of the kernel itself pay nothing, see budget.vel
+// q[28]  one if a thread may have to start over after doing some work
+import bounds
+import budget
+import facts
+import prelude
+import ranges
+import reduce
+import spelling
+import tree
+import typing
+import values
+
+fn write(mut out: byteVector, q: u64[], s: string) {
+    push(mut out, '\n')
+    for i in 0..q[4] { spelling.add(mut out, "    ") }
+    spelling.add(mut out, s)
+}
+
+fn lines(mut out: byteVector, q: u64[], pre: stringVector) {
+    for s in pre { write(mut out, q, s) }
+}
+
+fn temporary(mut q: u64[], prefix: string) -> string {
+    q[1] = q[1] + 1
+    return prefix + text(q[1])
+}
+
+fn typeText(t: u64, form: u64) -> string {
+    if t == 4 { return "bool" }
+    if t == 25 && form & ranges.isFloat() != 0 { return "float" }
+    if t == 24 || t == 25 || (t == 1 && form & ranges.isNarrow() != 0) { return "uint" }
+    if t == 2 && form & ranges.isNarrow() != 0 { return "int" }
+    if t == 1 { return "ulong" }
+    return "long"
+}
+
+fn narrowForm(t: u64, narrow: bool) -> u64 {
+    if narrow || t == 24 { return ranges.isNarrow() }
+    return 0
+}
+
+// Questions about the tree that hold for the whole program
+
+fn markSize(words: stringVector, nodes: u64[], links: u64[], b: u64[], mut v: u64[], n: u64) {
+    kind = nodes[5*n] & 255
+    child = nodes[5*n+3]
+    if kind == tree.kindVar() {
+        g = links[n]
+        if g == 0 || v[2*g+8] & 8 != 0 { return }
+        v[2*g+8] = v[2*g+8] | 8
+        if ranges.settled(b, g) && ranges.declaring(b, g) != 0 && b[g+3] & typing.loopVariable() == 0 { markSize(words, nodes, links, b, mut v, ranges.declaring(b, g)) }
+        return
+    }
+    if kind == tree.kindBinary() { markSize(words, nodes, links, b, mut v, nodes[5*n+2]) }
+    // The word holds no node in other kinds. In a field it is a name.
+    if kind != tree.kindBinary() && kind != tree.kindUnary() && kind != tree.kindCall() { return }
+    while child != 0 {
+        markSize(words, nodes, links, b, mut v, child)
+        child = nodes[5*child+4]
+    }
+}
+
+fn markOperand(words: stringVector, nodes: u64[], links: u64[], mut v: u64[], n: u64) -> bool {
+    kind = nodes[5*n] & 255
+    if kind == tree.kindVar() {
+        g = links[n]
+        if g == 0 || v[2*g+8] & 2 != 0 { return false }
+        v[2*g+8] = v[2*g+8] | 2
+        return true
+    }
+    if kind == tree.kindUnary() { return markOperand(words, nodes, links, mut v, nodes[5*n+3]) }
+    if kind != tree.kindCall() || links[n] != 0 { return false }
+    key = words[nodes[5*n+2]]
+    return (key == "f32" || key == "f64") && markOperand(words, nodes, links, mut v, nodes[5*n+3])
+}
+
+// The binding of each parameter, or zero if the function never uses it.
+fn parameters(d: u64[], nodes: u64[], links: u64[], b: u64[], mut fast: u64[]) {
+    f = 128
+    while f < d[0] {
+        last = d[1]
+        if d[f] < d[0] { last = d[d[f]+8] }
+        if d[f+5] == 3 {
+            for n in d[f+8]..last {
+                kind = nodes[5*n] & 255
+                if (kind != tree.kindVar() && kind != tree.kindAssign()) || links[n] == 0 || b[links[n]+2] != 0 { continue }
+                for j in 0..d[f+6] {
+                    if d[f+10+2*j] == b[links[n]] { fast[f+10+2*j] = links[n] }
+                }
+            }
+        }
+        f = d[f]
+    }
+}
+
+fn marks(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], fast: u64[]) {
+    more = true
+    while more {
+        more = false
+        for n in 1..d[1] {
+            kind = nodes[5*n] & 255
+            left = nodes[5*n+2]
+            child = nodes[5*n+3]
+            op = nodes[5*n] >> 8 & 65535
+            if kind == tree.kindBinary() && (kinds[left] & 255 == 25 || kinds[left] & 255 == 3) {
+                if markOperand(words, nodes, links, mut v, left) { more = true }
+                if markOperand(words, nodes, links, mut v, child) { more = true }
+            }
+            if kind == tree.kindBinary() && kinds[left] & 255 == 1 && (spelling.isComparison(op) || op == '/' || op == '%') {
+                markSize(words, nodes, links, b, mut v, left)
+                markSize(words, nodes, links, b, mut v, child)
+            }
+            if kind == tree.kindIndex() || kind == tree.kindSetIndex() { markSize(words, nodes, links, b, mut v, child) }
+            if kind == tree.kindRange() {
+                markSize(words, nodes, links, b, mut v, child)
+                markSize(words, nodes, links, b, mut v, nodes[5*child+4])
+            }
+            if kind != tree.kindCall() { continue }
+            f = links[n]
+            if f == 0 {
+                if words[left] == "sqrt" && markOperand(words, nodes, links, mut v, child) { more = true }
+                continue
+            }
+            if f >= d[0] || d[f+5] != 3 { continue }
+            j = 0
+            while child != 0 {
+                g = fast[f+10+2*j]
+                if g != 0 && v[2*g+8] & 2 != 0 && markOperand(words, nodes, links, mut v, child) { more = true }
+                if kinds[child] & 255 == 1 { markSize(words, nodes, links, b, mut v, child) }
+                j = j + 1
+                child = nodes[5*child+4]
+            }
+        }
+    }
+}
+
+// The binding of an argument inside a loop, zero if the loop never uses it.
+fn bindingOf(nodes: u64[], links: u64[], b: u64[], n: u64, name: u64) -> u64 {
+    kind = nodes[5*n] & 255
+    child = nodes[5*n+3]
+    named = kind == tree.kindVar() || kind == tree.kindLen() || kind == tree.kindSourceName()
+    if (named || kind == tree.kindIndex() || kind == tree.kindSetIndex()) && links[n] != 0 && b[links[n]] == name { return links[n] }
+    if named { return 0 }
+    if kind == tree.kindBinary() {
+        g = bindingOf(nodes, links, b, nodes[5*n+2], name)
+        if g != 0 { return g }
+    }
+    if kind == tree.kindNum() || kind == tree.kindFloat() || kind == tree.kindBool() { return 0 }
+    while child != 0 {
+        g = bindingOf(nodes, links, b, child, name)
+        if g != 0 { return g }
+        child = nodes[5*child+4]
+    }
+    return 0
+}
+
+// Whether a subtree holds a statement of one kind. Only the depth that a
+// continue of the planned loop belongs to counts for continue.
+fn holds(nodes: u64[], n: u64, wanted: u64) -> bool {
+    kind = nodes[5*n] & 255
+    if kind == wanted { return true }
+    inner = kind == tree.kindRange() || kind == tree.kindEach() || kind == tree.kindWhile()
+    if inner && (wanted == tree.kindContinue() || wanted == tree.kindBreak()) { return false }
+    if !inner && kind != tree.kindIf() && kind != tree.kindBlock() { return false }
+    child = nodes[5*n+3]
+    while child != 0 {
+        if holds(nodes, child, wanted) { return true }
+        child = nodes[5*child+4]
+    }
+    return false
+}
+
+// Whether a statement loads an element that a waiting store may have changed.
+fn conflicts(words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], q: u64[], n: u64) -> bool {
+    kind = nodes[5*n] & 255
+    child = nodes[5*n+3]
+    if kind == tree.kindVar() || kind == tree.kindLen() || kind == tree.kindNum() || kind == tree.kindFloat() || kind == tree.kindBool() { return false }
+    if kind == tree.kindIndex() || kind == tree.kindSourceName() {
+        for i in 0..q[13] {
+            if q[2048+8*i] != links[n] { continue }
+            if kind == tree.kindSourceName() || values.forwarded(words, nodes, kinds, links, b, q, n) == 0 { return true }
+        }
+    }
+    if kind == tree.kindSourceName() { return false }
+    if kind == tree.kindBinary() && conflicts(words, nodes, kinds, links, b, q, nodes[5*n+2]) { return true }
+    while child != 0 {
+        if conflicts(words, nodes, kinds, links, b, q, child) { return true }
+        child = nodes[5*child+4]
+    }
+    return false
+}
+
+// Give up on the thread if a word or another condition says so. After a store
+// only the whole loop can start over.
+fn test(mut q: u64[], mut out: byteVector, more: string) {
+    condition = more
+    if q[2] & 2 != 0 { condition = anyOf("low < vela_enough", condition) }
+    if q[8] == 0 && condition != "" {
+        write(mut out, q, "if (" + condition + ") return false;")
+        condition = ""
+        q[28] = 1
+    }
+    // With a wrong value no fault is certain, so this comes second.
+    if q[2] & 1 != 0 { condition = anyOf("trap != 0", condition) }
+    q[2] = 0
+    if condition == "" { return }
+    q[15] = 1
+    values.helper(mut q, prelude.report())
+    write(mut out, q, "if (" + condition + ") {")
+    if condition == "trap != 0" { write(mut out, q, "    vela_report(fault, trap);") }
+    else if q[9] & 1 != 0 { write(mut out, q, "    vela_report(fault, trap != 0 ? trap : 8u);") }
+    else { write(mut out, q, "    vela_report(fault, 8u);") }
+    write(mut out, q, "    return true;")
+    write(mut out, q, "}")
+}
+
+fn anyOf(x: string, y: string) -> string {
+    if y == "" { return x }
+    return x + " || " + y
+}
+
+fn storeText(words: stringVector, b: u64[], g: u64, place: string, item: string, form: u64) -> string {
+    code = item
+    if form & ranges.isFloat() != 0 { code = "as_type<uint>(" + item + ")" }
+    if b[g+1] & 255 == 9 { code = "uchar(" + item + ")" }
+    return values.nameOf(words, b, g) + "[" + place + "] = " + code + ";"
+}
+
+// Let the waiting stores happen.
+fn finish(words: stringVector, b: u64[], mut q: u64[], texts: stringVector, mut out: byteVector) {
+    if q[13] == 0 { return }
+    more = ""
+    for i in 0..q[13] {
+        at = 2048 + 8*i
+        item = texts[q[at+3]]
+        // Only the CPU knows the bits of this NaN.
+        if q[at+2] & ranges.isFloat() != 0 { more = anyOf(item + " != " + item, more) }
+    }
+    test(mut q, mut out, more)
+    for i in 0..q[13] {
+        at = 2048 + 8*i
+        write(mut out, q, storeText(words, b, q[at], texts[q[at+5]], texts[q[at+3]], q[at+2]))
+    }
+    q[13] = 0
+    q[8] = 1
+}
+
+// Steps of a changing variable
+
+struct Growth {
+    ok: bool
+    seen: bool
+    lo: u64
+    hi: u64
+}
+
+// The value that an assignment adds to its own variable, or zero.
+fn added(nodes: u64[], links: u64[], n: u64) -> u64 {
+    item = nodes[5*n+3]
+    op = nodes[5*item] >> 8 & 65535
+    if nodes[5*item] & 255 != tree.kindBinary() || (op != '+' && op != '-') { return 0 }
+    left = nodes[5*item+2]
+    right = nodes[5*item+3]
+    if nodes[5*left] & 255 == tree.kindVar() && links[left] == links[n] { return right }
+    if op == '+' && nodes[5*right] & 255 == tree.kindVar() && links[right] == links[n] { return left }
+    return 0
+}
+
+fn scaled(w: u64, count: u64) -> u64 { return w * count }
+
+// What one run of a block adds to a variable, if it does nothing else to it.
+fn growth(nodes: u64[], links: u64[], m: u64[], block: u64, g: u64) -> Growth {
+    all = Growth(true, false, 0, 0)
+    n = nodes[5*block+3]
+    while n != 0 {
+        kind = nodes[5*n] & 255
+        child = nodes[5*n+3]
+        step = Growth(true, false, 0, 0)
+        if kind == tree.kindAssign() && links[n] == g {
+            step = Growth(added(nodes, links, n) != 0, true, m[3*n+1], m[3*n+2])
+        } else if kind == tree.kindIf() {
+            yes = nodes[5*child+4]
+            no = nodes[5*yes+4]
+            step = growth(nodes, links, m, yes, g)
+            if no != 0 { step = together(step, growth(nodes, links, m, no, g)) }
+        } else if kind == tree.kindWhile() {
+            step = growth(nodes, links, m, nodes[5*child+4], g)
+            if step.seen { step = Growth(false, true, 0, 0) }
+        } else if kind == tree.kindRange() || kind == tree.kindEach() {
+            body = child
+            if kind == tree.kindRange() { body = nodes[5*nodes[5*child+4]+4] }
+            step = repeated(growth(nodes, links, m, body, g), m[3*n+1])
+        }
+        all = together(all, step)
+        n = nodes[5*n+4]
+    }
+    return all
+}
+
+fn together(x: Growth, y: Growth) -> Growth {
+    r = ranges.signed('+', ranges.Range(x.lo, x.hi), ranges.Range(y.lo, y.hi))
+    return Growth(x.ok && y.ok && ranges.moderate(r), x.seen || y.seen, r.lo, r.hi)
+}
+
+fn repeated(x: Growth, count: u64) -> Growth {
+    far = ranges.larger(1, ranges.distance(x.lo), ranges.distance(x.hi))
+    if far != 0 && count > (1 << 60) / far { return Growth(false, x.seen, 0, 0) }
+    return Growth(x.ok, x.seen, x.lo * count, x.hi * count)
+}
+
+// Remember the step of one assignment.
+fn record(b: u64[], mut v: u64[], mut m: u64[], mut q: u64[], n: u64, g: u64, negative: bool, r: ranges.Range) {
+    step = r
+    if q[25] == 1 { return }
+    if !ranges.moderate(r) {
+        v[2*g+8] = v[2*g+8] | 4
+        q[3] = 1
+        return
+    }
+    if negative { step = ranges.Range(0 - r.hi, 0 - r.lo) }
+    old = ranges.Range(m[3*n+1], m[3*n+2])
+    step = ranges.hull(2, step, old)
+    if step.lo == old.lo && step.hi == old.hi { return }
+    m[3*n+1] = step.lo
+    m[3*n+2] = step.hi
+    q[3] = 1
+    if q[14] > 7 { v[2*g+8] = v[2*g+8] | 4 }
+}
+
+fn widen(mut v: u64[], mut q: u64[], g: u64) {
+    if q[25] == 1 { return }
+    v[2*g+8] = v[2*g+8] | 1
+    q[3] = 1
+}
+
+// Facts that hold before every iteration of a loop.
+fn enter(nodes: u64[], links: u64[], b: u64[], mut v: u64[], m: u64[], mut q: u64[], n: u64, body: u64, counted: bool) {
+    for i in 0..q[0] {
+        g = q[64+i]
+        if ranges.settled(b, g) { continue }
+        once = growth(nodes, links, m, body, g)
+        if !once.seen { continue }
+        t = b[g+1] & 255
+        if t == 25 { v[2*g+3] = ranges.packed(ranges.steady()) }
+        if t == 24 { ranges.hold(mut v, g, ranges.whole(24)) }
+        if (t != 1 && t != 2) || v[2*g+7] != 0 { continue }
+        narrow = ranges.form(v, g) & ranges.isNarrow() != 0
+        total = repeated(once, m[3*n+1])
+        r = ranges.held(v, g)
+        if counted && total.ok && v[2*g+8] & 4 == 0 && ranges.moderate(r) {
+            // Every partial sum lies between these two.
+            found = ranges.signed('+', r, ranges.Range(ranges.smaller(2, total.lo, 0), ranges.larger(2, total.hi, 0)))
+            if t == 2 || !ranges.before(2, found.lo, 0) {
+                ranges.hold(mut v, g, found)
+                v[2*g+7] = n
+                if narrow && !ranges.fits(t, found) {
+                    far = ranges.larger(1, ranges.distance(once.lo), ranges.distance(once.hi))
+                    if q[23] == 0 && far <= 65535 { q[23] = 1 }
+                    widen(mut v, mut q, g)
+                }
+                continue
+            }
+        }
+        if narrow { ranges.hold(mut v, g, ranges.short(t)) }
+        else { ranges.hold(mut v, g, ranges.whole(t)) }
+    }
+}
+
+fn leaveLoop(mut v: u64[], q: u64[], n: u64) {
+    for i in 0..q[0] {
+        if v[2*q[64+i]+7] == n { v[2*q[64+i]+7] = 0 }
+    }
+}
+
+// The same in every thread and free of traps, so that no wrong value can keep
+// a loop running.
+fn uniform(words: stringVector, nodes: u64[], links: u64[], b: u64[], v: u64[], mut q: u64[], n: u64) -> bool {
+    if !ranges.step(mut q) { return false }
+    kind = nodes[5*n] & 255
+    left = nodes[5*n+2]
+    right = nodes[5*n+3]
+    if kind == tree.kindNum() || kind == tree.kindLen() { return true }
+    if kind == tree.kindVar() {
+        g = links[n]
+        if g == 0 || ranges.form(v, g) == 0 || !ranges.settled(b, g) { return false }
+        if ranges.form(v, g) & ranges.isUniform() != 0 { return true }
+        if ranges.declaring(b, g) == 0 { return false }
+        if b[g+3] & typing.loopVariable() == 0 { return uniform(words, nodes, links, b, v, mut q, ranges.declaring(b, g)) }
+        if nodes[5*ranges.declaring(b, g)] & 255 != tree.kindRange() { return false }
+        first = nodes[5*ranges.declaring(b, g)+3]
+        return uniform(words, nodes, links, b, v, mut q, first) && uniform(words, nodes, links, b, v, mut q, nodes[5*first+4])
+    }
+    if kind == tree.kindBinary() {
+        op = nodes[5*n] >> 8 & 65535
+        fixed = spelling.literal(words, nodes, right)
+        if (op == '/' || op == '%') && (!spelling.isNumber(nodes, fixed) || nodes[5*fixed+2] == 0) { return false }
+        return uniform(words, nodes, links, b, v, mut q, left) && uniform(words, nodes, links, b, v, mut q, right)
+    }
+    if kind != tree.kindCall() || links[n] != 0 { return false }
+    return (words[left] == "u64" || words[left] == "i64") && uniform(words, nodes, links, b, v, mut q, right)
+}
+
+// Statements
+
+fn setIndex(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], mut fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, mut out: byteVector, n: u64
+) {
+    g = links[n]
+    index = nodes[5*n+3]
+    item = nodes[5*index+4]
+    t = kinds[item] & 255
+    straight = q[6] == 0 && q[10] == 0
+    pre = stringVector()
+    earlier = q[2]
+    q[2] = 0
+    values.prepare(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, index)
+    values.prepare(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, item)
+    place = values.position(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n, g, index)
+    checked = q[19]
+    // A place that may trap has to be known before the test and the store.
+    risky = q[2] != 0
+    q[2] = q[2] | earlier
+    form = 0
+    code = ""
+    fine = ranges.tested()
+    if t == 25 && !values.isCopy(words, nodes, links, v, item) {
+        x = values.real(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, item)
+        code = x.code
+        fine = x.fine
+        form = ranges.isFloat()
+    } else if t == 25 {
+        code = values.raw(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, item)
+    } else {
+        form = narrowForm(t, values.fitsShort(words, nodes, kinds, links, b, v, m, fast, q, item))
+        code = values.integer(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, item, form != 0)
+    }
+    lines(mut out, q, pre)
+    code = values.bare(code)
+    if facts.hides(kinds, q, n) && form & ranges.isNarrow() == 0 {
+        values.helper(mut q, prelude.apart())
+        code = "vela_apart(" + code + ")"
+    }
+    if checked != 0 || risky || (straight && !ranges.stable(words, nodes, links, b, index)) {
+        name = temporary(mut q, "at")
+        size = bounds.measured(mut needs, words, b[g])
+        if checked == 2 { write(mut out, q, "const ulong " + name + " = " + place + ";") }
+        else {
+            write(mut out, q, "const uint " + name + " = " + place + ";")
+            size = "uint(" + size + ")"
+        }
+        place = name
+        if checked != 0 {
+            write(mut out, q, "if (" + name + " >= " + size + ") trap |= 1u;")
+            values.touch(mut q, 1)
+        }
+    }
+    r = ranges.range(words, nodes, kinds, links, b, v, m, fast, q, item)
+    large = b[g+1] & 255 == 9 && r.hi > 255
+    simple = nodes[5*item] & 255 == tree.kindVar() && ranges.settled(b, links[item])
+    if !simple && (straight || large || q[2] != 0 || form & ranges.isFloat() != 0) {
+        name = temporary(mut q, "value")
+        write(mut out, q, "const " + typeText(t, form) + " " + name + " = " + code + ";")
+        code = name
+    }
+    if large {
+        write(mut out, q, "if (" + code + " > 255) trap |= 4u;")
+        values.touch(mut q, 1)
+    }
+    if straight {
+        if q[13] == 250 {
+            values.refuse(mut q)
+            return
+        }
+        at = 2048 + 8*q[13]
+        q[at] = g
+        q[at+1] = index
+        q[at+2] = form
+        q[at+3] = texts.len
+        q[at+4] = ranges.packed(fine)
+        q[at+5] = texts.len + 1
+        push(mut texts, code)
+        push(mut texts, place)
+        q[13] = q[13] + 1
+        return
+    }
+    more = ""
+    if form & ranges.isFloat() != 0 { more = code + " != " + code }
+    test(mut q, mut out, more)
+    write(mut out, q, storeText(words, b, g, place, code, form))
+    q[8] = 1
+}
+
+fn assign(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], mut fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, mut out: byteVector, n: u64
+) {
+    g = links[n]
+    item = nodes[5*n+3]
+    t = b[g+1] & 255
+    fresh = ranges.form(v, g) == 0
+    settled = ranges.settled(b, g)
+    form = ranges.form(v, g)
+    pre = stringVector()
+    code = ""
+    r = ranges.whole(t)
+    fine = ranges.tested()
+    values.prepare(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, item)
+    if t == 4 {
+        code = values.condition(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, item)
+    } else if t == 25 {
+        if v[2*g+8] & 2 != 0 {
+            if fresh { form = ranges.isFloat() }
+            x = values.real(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, item)
+            goal = ranges.steady()
+            if !settled && (x.fine.least < goal.least || x.fine.grid < goal.grid) { x = values.kept(nodes, links, mut v, mut q, mut pre, item, x) }
+            code = x.code
+            fine = x.fine
+        } else {
+            code = values.raw(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, item)
+        }
+    } else {
+        other = added(nodes, links, n)
+        if fresh && settled { values.expectSmall(words, nodes, kinds, links, b, mut m, q, item) }
+        r = ranges.range(words, nodes, kinds, links, b, v, m, fast, q, item)
+        if t != 24 && v[2*g+7] != 0 && other != 0 {
+            // The loop around it has already counted every step.
+            record(b, mut v, mut m, mut q, n, g, nodes[5*item] >> 8 & 65535 == '-', ranges.range(words, nodes, kinds, links, b, v, m, fast, q, other))
+            r = ranges.held(v, g)
+        }
+        if fresh && settled {
+            if t == 1 && v[2*g+8] & 8 != 0 && q[10] == 0 && !ranges.fits(t, r) {
+                if values.settle(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, item) { r = ranges.range(words, nodes, kinds, links, b, v, m, fast, q, item) }
+            }
+            form = narrowForm(t, ranges.fits(t, r))
+        } else if fresh { form = narrowForm(t, v[2*g+8] & 1 == 0) }
+        narrow = form & ranges.isNarrow() != 0
+        if t != 24 && narrow && !ranges.fits(t, r) { widen(mut v, mut q, g) }
+        code = values.integer(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, item, narrow)
+    }
+    lines(mut out, q, pre)
+    name = values.nameOf(words, b, g)
+    if fresh {
+        before = ""
+        if settled { before = "const " }
+        write(mut out, q, before + typeText(t, form) + " " + name + " = " + values.bare(code) + ";")
+        bounds.bind(mut v, mut q, g, form, r)
+    } else {
+        if facts.hides(kinds, q, n) && form & ranges.isNarrow() == 0 {
+            values.helper(mut q, prelude.apart())
+            code = "vela_apart(" + values.bare(code) + ")"
+        }
+        write(mut out, q, name + " = " + values.bare(code) + ";")
+        ranges.hold(mut v, g, r)
+    }
+    v[2*g+3] = ranges.packed(fine)
+}
+
+// The test of a loop whose end may come from a wrong value. At this point q[2]
+// also holds what an earlier iteration may have left. A function does not know
+// whether an argument comes from a failed access. An assumption that failed in
+// its caller is no reason to take low along, because the budget ends the loop.
+fn guard(mut q: u64[], needed: bool) -> string {
+    which = q[2]
+    if q[5] == 0 { which = which | 1 }
+    if !needed || which == 0 { return "" }
+    values.touch(mut q, which)
+    if which == 1 { return "trap == 0 && " }
+    if which == 2 { return "low >= vela_enough && " }
+    return "trap == 0 && low >= vela_enough && "
+}
+
+// A turn of a loop that pays for each, and the end of one that pays at once.
+fn turn(mut q: u64[], early: bool, price: u64) -> string {
+    if !early { return "" }
+    values.helper(mut q, prelude.turn())
+    return "vela_turn(" + text(price) + ", left) && "
+}
+
+fn span(mut q: u64[], from: string, to: string, price: u64) -> string {
+    values.helper(mut q, prelude.span())
+    return "vela_span(" + from + ", " + to + ", " + text(price) + ", left)"
+}
+
+// Write the body of a loop. What a body assumes holds in every iteration, so
+// the same text can stand there several times.
+fn repeat(mut q: u64[], mut out: byteVector, body: byteVector, copies: u64, step: string, again: string) {
+    if copies == 1 {
+        spelling.append(mut out, body)
+        return
+    }
+    q[4] = q[4] + 1
+    for copy in 0..copies {
+        if copy > 0 {
+            if step != "" { write(mut out, q, step) }
+            write(mut out, q, "if (!(" + again + ")) {")
+            write(mut out, q, "    break;")
+            write(mut out, q, "}")
+        }
+        write(mut out, q, "{")
+        spelling.append(mut out, body)
+        write(mut out, q, "}")
+    }
+    q[4] = q[4] - 1
+}
+
+fn loop(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], mut fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, mut out: byteVector, n: u64
+) {
+    kind = nodes[5*n] & 255
+    first = nodes[5*n+3]
+    body = nodes[5*first+4]
+    names = q[0]
+    learned = q[11]
+    branches = q[10]
+    pre = stringVector()
+    // What one payment costs, or zero if the loop pays nothing, see budget.vel.
+    price = 0
+    early = false
+    copies = 1
+    if kind == tree.kindWhile() || budget.counted(words, nodes, kinds, info, q[27] == 1 && q[5] == 1, n) {
+        early = kind == tree.kindWhile() || budget.leaves(nodes, nodes[5*budget.body(nodes, n)+3], false)
+        if early { copies = budget.copies(words, nodes, kinds, info, n) }
+        price = budget.price(words, nodes, kinds, info, n, copies)
+        q[9] = q[9] | 4
+    }
+    inner = byteVector()
+    again = ""
+    step = ""
+    if holds(nodes, n, tree.kindSetIndex()) {
+        // This is the last chance to start over, because an earlier iteration
+        // may already have stored.
+        if q[8] == 0 { test(mut q, mut out, "") }
+        q[8] = 1
+    }
+    // A test in the body says nothing if the loop does not run at all.
+    waiting = q[2]
+    // It may also have left before it tested what it found.
+    outside = q[21]
+    q[21] = 0
+    q[2] = q[2] | m[3*n+2]
+    if kind == tree.kindRange() {
+        end = body
+        body = nodes[5*end+4]
+        values.prepare(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, first)
+        values.prepare(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, end)
+        if q[10] == 0 {
+            values.settle(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, first)
+            values.settle(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, end)
+        }
+        x = ranges.range(words, nodes, kinds, links, b, v, m, fast, q, first)
+        y = ranges.range(words, nodes, kinds, links, b, v, m, fast, q, end)
+        if y.hi > q[22] && q[5] != 0 && q[10] == 0 {
+            bound = bounds.most(words, d, nodes, kinds, links, b, mut v, m, fast, mut q, mut texts, mut needs, end, false)
+            if bound.code != "" {
+                bounds.require(mut needs, values.bare(bound.code) + " > " + text(q[22]) + "ul")
+                y = ranges.Range(ranges.smaller(1, y.lo, q[22]), q[22])
+            }
+        }
+        form = narrowForm(1, ranges.fits(1, x) && ranges.fits(1, y))
+        start = values.bare(values.integer(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, first, form != 0))
+        stop = values.bare(values.integer(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, end, form != 0))
+        lines(mut out, q, pre)
+        count = 0
+        last = 0
+        if y.hi != 0 { last = y.hi - 1 }
+        if y.hi > x.lo { count = y.hi - x.lo }
+        if count > m[3*n+1] {
+            m[3*n+1] = count
+            q[3] = 1
+        }
+        name = values.nameOf(words, b, links[n])
+        declared = typeText(1, form) + " " + name + " = " + start
+        if price != 0 && !early { stop = span(mut q, name, stop, price) }
+        if !spelling.isNumber(nodes, end) || (price != 0 && !early) {
+            limit = temporary(mut q, "end")
+            declared = declared + ", " + limit + " = " + stop
+            stop = limit
+        }
+        steady = uniform(words, nodes, links, b, v, mut q, first) && uniform(words, nodes, links, b, v, mut q, end)
+        write(mut out, q, "for (" + declared + "; " + turn(mut q, early, price) + guard(mut q, !steady) + name + " < " + stop + "; " + name + "++) {")
+        again = name + " < " + stop
+        step = name + "++;"
+        enter(nodes, links, b, mut v, m, mut q, n, body, true)
+        head = ranges.remember(v, q)
+        bounds.bind(mut v, mut q, links[n], form, ranges.Range(x.lo, ranges.larger(1, x.lo, last)))
+        inside(words, d, nodes, kinds, info, links, b, mut v, mut m, mut fast, mut q, mut texts, mut needs, mut inner, body, copies)
+        bounds.release(mut v, mut q, names)
+        ranges.restore(mut v, q, head)
+    } else if kind == tree.kindWhile() {
+        enter(nodes, links, b, mut v, m, mut q, n, body, false)
+        head = ranges.remember(v, q)
+        q[17] = 0
+        condition = values.bare(values.condition(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, first))
+        q[17] = 1
+        if values.bare("(" + condition + ")") == condition && nodes[5*first] >> 8 & 65535 == 0x7c7c { condition = "(" + condition + ")" }
+        write(mut out, q, "while (" + turn(mut q, true, price) + guard(mut q, true) + condition + ") {")
+        again = condition
+        ranges.learn(words, nodes, kinds, links, b, mut v, m, fast, mut q, first, true)
+        // The first test may already end the loop.
+        q[10] = q[10] + 1
+        inside(words, d, nodes, kinds, info, links, b, mut v, mut m, mut fast, mut q, mut texts, mut needs, mut inner, body, copies)
+        bounds.release(mut v, mut q, names)
+        ranges.restore(mut v, q, head)
+    } else {
+        g = links[body]
+        if nodes[5*n] & tree.mutMarker() != 0 { values.refuse(mut q) }
+        if m[3*n+1] != q[22] {
+            m[3*n+1] = q[22]
+            q[3] = 1
+        }
+        bounds.require(mut needs, bounds.measured(mut needs, words, b[g]) + " > " + text(q[22]) + "ul")
+        at = temporary(mut q, "i")
+        count = "uint(" + bounds.measured(mut needs, words, b[g]) + ")"
+        if price != 0 && !early {
+            stop = temporary(mut q, "end")
+            write(mut out, q, "for (uint " + at + " = 0u, " + stop + " = " + span(mut q, at, count, price) + "; " + at + " < " + stop + "; " + at + "++) {")
+        } else { write(mut out, q, "for (uint " + at + " = 0u; " + turn(mut q, early, price) + at + " < " + count + "; " + at + "++) {") }
+        again = at + " < " + count
+        step = at + "++;"
+        enter(nodes, links, b, mut v, m, mut q, n, first, true)
+        head = ranges.remember(v, q)
+        if copies > 1 { q[4] = q[4] + 1 }
+        element(words, b, mut v, mut q, mut inner, links[n], g, at)
+        if copies > 1 { q[4] = q[4] - 1 }
+        inside(words, d, nodes, kinds, info, links, b, mut v, mut m, mut fast, mut q, mut texts, mut needs, mut inner, first, copies)
+        bounds.release(mut v, mut q, names)
+        ranges.restore(mut v, q, head)
+    }
+    leaveLoop(mut v, q, n)
+    repeat(mut q, mut out, inner, copies, step, again)
+    write(mut out, q, "}")
+    if q[21] | m[3*n+2] != m[3*n+2] {
+        m[3*n+2] = m[3*n+2] | q[21]
+        q[3] = 1
+    }
+    q[2] = q[2] | q[21] | waiting
+    q[21] = q[21] | outside
+    if price != 0 {
+        write(mut out, q, "if (left == 0) trap |= 16u;")
+        values.touch(mut q, 1)
+    }
+    q[11] = learned
+    q[10] = branches
+}
+
+// The variable of a loop over an array.
+fn element(words: stringVector, b: u64[], mut v: u64[], mut q: u64[], mut out: byteVector, x: u64, g: u64, at: string) {
+    t = b[x+1] & 255
+    r = ranges.whole(t)
+    form = narrowForm(t, ranges.holdsBytes(b, g))
+    if ranges.holdsBytes(b, g) { r = ranges.Range(0, 255) }
+    code = values.nameOf(words, b, g) + "[" + at + "]"
+    if t == 25 && v[2*x+8] & 2 != 0 {
+        form = ranges.isFloat()
+        code = "vela_kept(" + code + ", low)"
+        values.helper(mut q, prelude.kept())
+        values.touch(mut q, 2)
+    }
+    q[4] = q[4] + 1
+    write(mut out, q, "const " + typeText(t, form) + " " + values.nameOf(words, b, x) + " = " + code + ";")
+    q[4] = q[4] - 1
+    bounds.bind(mut v, mut q, x, form, r)
+    v[2*x+3] = ranges.packed(ranges.tested())
+}
+
+fn inside(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], mut fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, mut out: byteVector, body: u64, copies: u64
+) {
+    margin = q[4]
+    q[6] = q[6] + 1
+    q[4] = q[4] + 1
+    if copies > 1 { q[4] = q[4] + 1 }
+    statements(words, d, nodes, kinds, info, links, b, mut v, mut m, mut fast, mut q, mut texts, mut needs, mut out, nodes[5*body+3], 0)
+    q[4] = margin
+    q[6] = q[6] - 1
+}
+
+fn block(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], mut fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, mut out: byteVector, n: u64
+) {
+    names = q[0]
+    q[4] = q[4] + 1
+    statements(words, d, nodes, kinds, info, links, b, mut v, mut m, mut fast, mut q, mut texts, mut needs, mut out, nodes[5*n+3], 0)
+    q[4] = q[4] - 1
+    bounds.release(mut v, mut q, names)
+}
+
+fn branch(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], mut fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, mut out: byteVector, n: u64
+) {
+    first = nodes[5*n+3]
+    yes = nodes[5*first+4]
+    no = nodes[5*yes+4]
+    pre = stringVector()
+    earlier = q[2]
+    q[2] = 0
+    values.prepare(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, first)
+    condition = values.bare(values.condition(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, first))
+    lines(mut out, q, pre)
+    own = q[2]
+    q[2] = own | earlier
+    if q[8] == 0 && holds(nodes, n, tree.kindSetIndex()) {
+        // Start over while that is still possible in both branches. The test
+        // has to follow whatever the condition itself may find.
+        if own != 0 {
+            name = temporary(mut q, "when")
+            write(mut out, q, "const bool " + name + " = " + condition + ";")
+            condition = name
+        }
+        test(mut q, mut out, "")
+    }
+    write(mut out, q, "if (" + condition + ") {")
+    learned = q[11]
+    before = ranges.remember(v, q)
+    pending = q[2]
+    stored = q[8]
+    q[10] = q[10] + 1
+    ranges.learn(words, nodes, kinds, links, b, mut v, m, fast, mut q, first, true)
+    block(words, d, nodes, kinds, info, links, b, mut v, mut m, mut fast, mut q, mut texts, mut needs, mut out, yes)
+    after = ranges.remember(v, q)
+    left = q[2]
+    storedLeft = q[8]
+    ranges.restore(mut v, q, before)
+    q[11] = learned
+    q[2] = pending
+    q[8] = stored
+    ranges.learn(words, nodes, kinds, links, b, mut v, m, fast, mut q, first, false)
+    if no != 0 {
+        write(mut out, q, "} else {")
+        block(words, d, nodes, kinds, info, links, b, mut v, mut m, mut fast, mut q, mut texts, mut needs, mut out, no)
+    }
+    write(mut out, q, "}")
+    q[10] = q[10] - 1
+    q[2] = q[2] | left
+    q[8] = q[8] | storedLeft
+    gone = bounds.leaves(nodes, yes)
+    if no != 0 && bounds.leaves(nodes, no) && !gone {
+        ranges.restore(mut v, q, after)
+        q[11] = learned
+    } else if !gone {
+        ranges.join(b, mut v, q, after)
+        q[11] = learned
+    }
+    // What follows may not run in every iteration.
+    if holds(nodes, n, tree.kindBreak()) || holds(nodes, n, tree.kindContinue()) { q[10] = q[10] + 1 }
+}
+
+fn giveBack(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], mut fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, mut out: byteVector, n: u64
+) {
+    f = q[18]
+    t = d[f+7]
+    pre = stringVector()
+    code = ""
+    if t == 4 {
+        code = values.condition(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n)
+    } else if t == 25 {
+        x = values.real(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n)
+        goal = ranges.steady()
+        if x.fine.least < goal.least || x.fine.grid < goal.grid { x = values.kept(nodes, links, mut v, mut q, mut pre, n, x) }
+        code = x.code
+        fast[f+4] = ranges.packed(ranges.weaker(x.fine, ranges.unpacked(fast[f+4])))
+    } else {
+        r = ranges.range(words, nodes, kinds, links, b, v, m, fast, q, n)
+        if q[25] == 1 { r = ranges.Range(0, 0) }
+        if t != 24 && fast[f] & 1 == 0 && !ranges.fits(t, r) {
+            fast[f] = fast[f] | 1
+            q[3] = 1
+        }
+        code = values.integer(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n, t == 24 || fast[f] & 1 == 0)
+        if q[20] == 1 { r = ranges.hull(t, r, ranges.Range(fast[f+2], fast[f+3])) }
+        q[20] = 1
+        fast[f+2] = r.lo
+        fast[f+3] = r.hi
+    }
+    lines(mut out, q, pre)
+    write(mut out, q, "return " + values.bare(code) + ";")
+}
+
+fn statements(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], mut fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, mut out: byteVector, start: u64, stop: u64
+) {
+    n = start
+    while n != stop && q[12] == 0 {
+        kind = nodes[5*n] & 255
+        if q[13] != 0 && q[6] == 0 && q[10] == 0 {
+            nested = kind != tree.kindAssign() && kind != tree.kindSetIndex()
+            stores = nested && (holds(nodes, n, tree.kindSetIndex()) || holds(nodes, n, tree.kindContinue()))
+            if stores || conflicts(words, nodes, kinds, links, b, q, n) { finish(words, b, mut q, texts, mut out) }
+        }
+        q[17] = 1
+        if kind == tree.kindAssign() {
+            assign(words, d, nodes, kinds, links, b, mut v, mut m, mut fast, mut q, mut texts, mut needs, mut out, n)
+        } else if kind == tree.kindSetIndex() {
+            setIndex(words, d, nodes, kinds, links, b, mut v, mut m, mut fast, mut q, mut texts, mut needs, mut out, n)
+        } else if kind == tree.kindIf() {
+            branch(words, d, nodes, kinds, info, links, b, mut v, mut m, mut fast, mut q, mut texts, mut needs, mut out, n)
+        } else if kind == tree.kindRange() || kind == tree.kindWhile() || kind == tree.kindEach() {
+            loop(words, d, nodes, kinds, info, links, b, mut v, mut m, mut fast, mut q, mut texts, mut needs, mut out, n)
+        } else if kind == tree.kindContinue() && q[6] == 0 && q[5] != 0 {
+            // The next iteration of a planned loop belongs to another thread.
+            finish(words, b, mut q, texts, mut out)
+            test(mut q, mut out, "")
+            write(mut out, q, "return true;")
+        } else if kind == tree.kindBreak() && q[6] != 0 { write(mut out, q, "break;") }
+        else if kind == tree.kindContinue() && q[6] != 0 { write(mut out, q, "continue;") }
+        else if kind == tree.kindReturn() && q[5] == 0 {
+            giveBack(words, d, nodes, kinds, links, b, mut v, mut m, mut fast, mut q, mut texts, mut needs, mut out, nodes[5*n+3])
+        } else { values.refuse(mut q) }
+        n = nodes[5*n+4]
+    }
+}
+
+// Functions and kernels
+
+fn begin(mut v: u64[], mut q: u64[], kernel: bool) {
+    bounds.release(mut v, mut q, 0)
+    q[1] = 0
+    q[2] = 0
+    q[4] = 1
+    q[5] = 0
+    if kernel { q[5] = 1 }
+    q[6] = 0
+    q[8] = 0
+    q[9] = 0
+    q[10] = 0
+    q[11] = 0
+    q[13] = 0
+    q[20] = 0
+    q[21] = 0
+    q[25] = 0
+}
+
+fn function(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], mut fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, mut out: byteVector, f: u64
+) {
+    begin(mut v, mut q, false)
+    q[18] = f
+    fast[f+4] = ranges.packed(ranges.Fine(8191, 8191))
+    for j in 0..d[f+6] {
+        g = fast[f+10+2*j]
+        t = d[f+11+2*j]
+        if g != 0 && (t == 1 || t == 2) && v[2*g+9] == 0 {
+            q[25] = 1
+            q[3] = 1
+        }
+    }
+    inputs = ""
+    for j in 0..d[f+6] {
+        g = fast[f+10+2*j]
+        t = d[f+11+2*j]
+        form = narrowForm(t, true)
+        if g != 0 {
+            r = ranges.whole(t)
+            if t == 1 || t == 2 {
+                r = ranges.Range(0, 0)
+                if v[2*g+9] == 1 { r = ranges.Range(v[2*g+10], v[2*g+11]) }
+                form = narrowForm(t, ranges.fits(t, r))
+            }
+            if t == 25 {
+                form = 0
+                if v[2*g+8] & 2 != 0 { form = ranges.isFloat() }
+            }
+            bounds.bind(mut v, mut q, g, form, r)
+            v[2*g+3] = ranges.packed(ranges.tested())
+        }
+        fast[f+11+2*j] = 0
+        if form & ranges.isNarrow() != 0 { fast[f+11+2*j] = 1 }
+        if j > 0 { inputs = inputs + ", " }
+        inputs = inputs + typeText(t, form) + " v_" + words[d[f+10+2*j]]
+    }
+    body = byteVector()
+    statements(words, d, nodes, kinds, info, links, b, mut v, mut m, mut fast, mut q, mut texts, mut needs, mut body, nodes[5*d[f+4]+3], 0)
+    if q[9] & 4 != 0 {
+        if inputs != "" { inputs = inputs + ", " }
+        inputs = inputs + "thread uint &left"
+    }
+    for w in 0..2 {
+        if q[9] >> w & 1 == 0 { continue }
+        if inputs != "" { inputs = inputs + ", " }
+        if w == 0 { inputs = inputs + "thread uint &trap" }
+        else { inputs = inputs + "thread uint &low" }
+    }
+    fast[f+5] = q[9]
+    fast[f+1] = 1
+    form = ranges.isFloat()
+    if fast[f] & 1 == 0 { form = form | ranges.isNarrow() }
+    spelling.add(mut out, "\nstatic " + typeText(d[f+7], form) + " " + values.functionText(words, d, q, f) + "(" + inputs + ")\n{")
+    spelling.append(mut out, body)
+    spelling.add(mut out, "\n}\n")
+}
+
+fn mentions(data: byteVector, name: string) -> bool {
+    if data.len < name.len { return false }
+    for i in 0..data.len - name.len {
+        if data[i] != name[0] { continue }
+        k = 1
+        while k < name.len && data[i+k] == name[k] { k = k + 1 }
+        if k < name.len { continue }
+        c = data[i+k]
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') { return true }
+    }
+    return false
+}
+
+// Bind a scalar argument. Returns the line that declares it.
+fn scalar(words: stringVector, b: u64[], mut v: u64[], mut q: u64[], mut texts: stringVector, mut needs: stringVector, g: u64, t: u64, place: string) -> string {
+    name = words[b[g]]
+    form = ranges.isUniform()
+    r = ranges.whole(t)
+    code = "const "
+    if t == 1 && v[2*g+8] & 8 != 0 {
+        wide = "wide_" + name
+        r = ranges.Range(v[2*g+10], ranges.capacity())
+        if r.lo != 0 { bounds.require(mut needs, wide + " < " + text(r.lo) + "ul") }
+        bounds.require(mut needs, wide + " > " + text(ranges.capacity()) + "ul")
+        bounds.bind(mut v, mut q, g, form | ranges.isNarrow(), r)
+        bounds.known(mut v, mut texts, g, bounds.Bound(wide, ranges.capacity()), wide)
+        return "const uint v_" + name + " = uint(" + wide + ");"
+    }
+    if t == 1 { code = code + "ulong v_" + name + " = " + place + ";" }
+    if t == 24 { code = code + "uint v_" + name + " = uint(" + place + ");" }
+    if t == 4 { code = code + "bool v_" + name + " = " + place + " != 0;" }
+    if t == 2 {
+        // Factors and offsets. Larger ones take the checked version.
+        form = form | ranges.isNarrow()
+        r = ranges.Range(0 - (1 << 20), 1 << 20)
+        bounds.require(mut needs, place + " + 1048576ul > 2097152ul")
+        code = code + "int v_" + name + " = int(" + place + ");"
+    }
+    if t == 25 && v[2*g+8] & 2 != 0 {
+        form = form | ranges.isFloat()
+        values.helper(mut q, prelude.kept())
+        values.touch(mut q, 2)
+        code = code + "float v_" + name + " = vela_kept(uint(" + place + "), low);"
+    } else if t == 25 { code = code + "uint v_" + name + " = uint(" + place + ");" }
+    bounds.bind(mut v, mut q, g, form, r)
+    v[2*g+3] = ranges.packed(ranges.tested())
+    return code
+}
+
+fn iteration(
+    words: stringVector, nodes: u64[], links: u64[], b: u64[], mut v: u64[], mut q: u64[], mut texts: stringVector, mut needs: stringVector,
+    mut out: byteVector, n: u64, index: string
+) {
+    g = links[n]
+    name = words[b[g]]
+    first = nodes[5*n+3]
+    low = "from_" + name
+    least = 0
+    if spelling.isNumber(nodes, first) {
+        least = nodes[5*first+2]
+        low = text(least) + "ul"
+    }
+    bounds.require(mut needs, "end_" + name + " > " + text(ranges.capacity()) + "ul")
+    if least > ranges.capacity() { values.refuse(mut q) }
+    bounds.bind(mut v, mut q, g, ranges.isNarrow(), ranges.Range(least, ranges.larger(1, least, ranges.capacity() - 1)))
+    bounds.known(mut v, mut texts, g, bounds.Bound("(end_" + name + " - 1ul)", ranges.capacity()), low)
+    write(mut out, q, "const uint v_" + name + " = " + index + ";")
+}
+
+fn bodyOf(nodes: u64[], n: u64) -> u64 { return nodes[5*nodes[5*nodes[5*n+3]+4]+4] }
+
+// One pass over a kernel. declared receives the lines for the top of the
+// function and body the rest.
+fn pass(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], mut fast: u64[],
+    mut q: u64[], mut needs: stringVector, mut functions: byteVector, mut body: byteVector, plans: u64[], r: u64
+) {
+    texts = stringVector()
+    outer = plans[r+2]
+    inner = plans[r+3]
+    free = plans[r+7]
+    leading = 1 + 2*plans[r+4]
+    for i in 0..d[1] + 1 { m[3*i] = 0 }
+    for j in 0..plans[r+8] {
+        function(words, d, nodes, kinds, info, links, b, mut v, mut m, mut fast, mut q, mut texts, mut needs, mut functions, plans[r+9+3*free+j])
+    }
+    begin(mut v, mut q, true)
+    for i in 0..free {
+        t = plans[r+10+3*i]
+        g = bindingOf(nodes, links, b, outer, plans[r+9+3*i])
+        if g == 0 { continue }
+        if typing.isArray(t) { bounds.bind(mut v, mut q, g, ranges.isUniform(), ranges.Range(0, 0)) }
+        else { write(mut body, q, scalar(words, b, mut v, mut q, mut texts, mut needs, g, t, "args[" + text(leading+i) + "]")) }
+    }
+    if inner == 0 {
+        iteration(words, nodes, links, b, mut v, mut q, mut texts, mut needs, mut body, outer, "uint(args[1]) + at")
+        statements(words, d, nodes, kinds, info, links, b, mut v, mut m, mut fast, mut q, mut texts, mut needs, mut body, nodes[5*bodyOf(nodes, outer)+3], 0)
+    } else {
+        iteration(words, nodes, links, b, mut v, mut q, mut texts, mut needs, mut body, outer, "uint(args[1]) + at.y")
+        statements(words, d, nodes, kinds, info, links, b, mut v, mut m, mut fast, mut q, mut texts, mut needs, mut body, nodes[5*bodyOf(nodes, outer)+3], inner)
+        iteration(words, nodes, links, b, mut v, mut q, mut texts, mut needs, mut body, inner, "uint(args[3]) + at.x")
+        statements(words, d, nodes, kinds, info, links, b, mut v, mut m, mut fast, mut q, mut texts, mut needs, mut body, nodes[5*bodyOf(nodes, inner)+3], 0)
+    }
+    finish(words, b, mut q, texts, mut body)
+    test(mut q, mut body, "")
+    write(mut body, q, "return true;")
+}
+
+// Declare a wide argument if the text uses it.
+fn declareWide(mut out: byteVector, body: byteVector, needs: byteVector, name: string, place: string) {
+    if mentions(body, name) || mentions(needs, name) { spelling.add(mut out, "\n    const ulong " + name + " = " + place + ";") }
+}
+
+// Forget what other passes found, except for the least values that the kernel
+// requires of its arguments.
+fn forget(b: u64[], mut v: u64[], mut m: u64[], mut fast: u64[], mut q: u64[], plans: u64[], r: u64, same: bool) {
+    at = typing.bindingStart()
+    while at < b[0] {
+        v[2*at+8] = v[2*at+8] & 10
+        if v[2*at+9] == 1 || !same {
+            for i in 9..12 { v[2*at+i] = 0 }
+        }
+        at = at + typing.bindingWords()
+    }
+    for i in 0..m.len { m[i] = 0 }
+    for j in 0..plans[r+8] { fast[plans[r+9+3*plans[r+7]+j]] = 0 }
+    q[3] = 1
+    q[12] = 0
+    q[14] = 0
+    q[24] = 0
+}
+
+// Add the quick version of a plan to out. Returns false if there is none.
+fn kernel(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], mut fast: u64[],
+    mut q: u64[], mut out: byteVector, plans: u64[], r: u64, inputs: string
+) -> bool {
+    if nodes[5*plans[r+2]] & 255 != tree.kindRange() { return false }
+    helpers = q[7]
+    free = plans[r+7]
+    // A reduction needs the checked version, which alone combines the threads,
+    // and so do updates of elements that threads share.
+    if plans[reduce.place(plans, r)] != 0 || plans[r+6] & 64 != 0 { return false }
+    forget(b, mut v, mut m, mut fast, mut q, plans, r, false)
+    q[16] = plans[r+1]
+    q[27] = plans[r+6] >> 4 & 1
+    q[22] = 1 << 24
+    q[23] = 0
+    while q[3] == 1 && q[12] == 0 {
+        if q[24] == 1 { forget(b, mut v, mut m, mut fast, mut q, plans, r, true) }
+        if q[23] == 1 {
+            // Nested loops over bytes may still fit. If not, sums get 64 bits.
+            forget(b, mut v, mut m, mut fast, mut q, plans, r, true)
+            q[23] = 0
+            if q[22] == 1 << 16 { q[23] = 2 }
+            if q[22] == 1 << 16 { q[22] = 1 << 24 }
+            else { q[22] = 1 << 16 }
+        }
+        q[3] = 0
+        q[7] = helpers
+        q[15] = 0
+        q[28] = 0
+        q[14] = q[14] + 1
+        q[26] = 0
+        needs = stringVector()
+        functions = byteVector()
+        body = byteVector()
+        pass(words, d, nodes, kinds, info, links, b, mut v, mut m, mut fast, mut q, mut needs, mut functions, mut body, plans, r)
+        if q[14] > 20 { q[12] = 1 }
+        if q[3] == 1 || q[12] == 1 { continue }
+        conditions = byteVector()
+        for condition in needs { spelling.add(mut conditions, "\n    if (" + condition + ") return false;") }
+        spelling.add(mut out, "\n// " + words[plans[r+5]] + ", with one test for all indices. Returns false to start over with the checks.")
+        spelling.append(mut out, functions)
+        // A thread that starts over keeps what is left of its budget.
+        rest = ""
+        if q[9] & 4 != 0 { rest = ", thread uint &left" }
+        spelling.add(mut out, "\nstatic bool quick_k" + text(plans[r+1]) + "(" + inputs + rest + ")\n{")
+        place = plans[r+2]
+        for level in 0..plans[r+4] {
+            name = words[b[links[place]]]
+            declareWide(mut out, body, conditions, "from_" + name, "args[" + text(1+2*level) + "]")
+            declareWide(mut out, body, conditions, "end_" + name, "args[" + text(2+2*level) + "]")
+            place = plans[r+3]
+        }
+        for i in 0..free {
+            name = words[plans[r+9+3*i]]
+            word = "args[" + text(1+2*plans[r+4]+i) + "]"
+            if typing.isArray(plans[r+10+3*i]) { declareWide(mut out, body, conditions, "len_" + name, word) }
+            else { declareWide(mut out, body, conditions, "wide_" + name, word) }
+        }
+        spelling.append(mut out, conditions)
+        if q[9] & 1 != 0 { spelling.add(mut out, "\n    uint trap = 0;") }
+        if q[9] & 2 != 0 { spelling.add(mut out, "\n    uint low = ~0u;") }
+        spelling.append(mut out, body)
+        spelling.add(mut out, "\n}\n")
+        return true
+    }
+    q[7] = helpers
+    return false
+}

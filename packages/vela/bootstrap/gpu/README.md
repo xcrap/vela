@@ -34,7 +34,11 @@ Only loops written in the user's own modules can run on the GPU, including local
 | `plan.vel` | The choice of loops and the plan layout shared with `shader.vel` |
 | `batch.vel` | Loops over time steps that wait for the device once |
 | `rewrite.vel` | The wrapped source and extern declarations |
-| `shader.vel` | Metal functions for a plan |
+| `shader.vel` | Metal functions and kernels for the plans |
+| `facts.vel`, `expressions.vel`, `statements.vel` | The checked version of a kernel: its state, expressions and statements |
+| `quick.vel`, `values.vel` | The quick version of a kernel: its statements, and its expressions in 32 bits |
+| `ranges.vel`, `bounds.vel` | What the quick version knows about a value, and the largest index as a Metal expression |
+| `spelling.vel` | Names, types and literals in Metal |
 | `budget.vel` | How much one thread may do inside its loops |
 | `prelude.vel` | Metal helpers for operations whose Vela meaning differs from the device's |
 | `table.vel` | The assembly tables |
@@ -52,14 +56,38 @@ GitHub's Mac has a virtual GPU without Apple7. `suite.py --trial SECONDS` tries 
 
 ## Shader calling convention
 
-- `buffer(0)` is `constant ulong *args`, one word per call argument in call order. A scalar holds its raw 64-bit Vela word. An array holds its element count. A `string` is passed like a `u8[]`, because its length stands in the word before its first byte too. No kernel stores into one.
+- `buffer(0)` is `constant ulong *args`, one word per call argument in call order. A scalar holds its raw 64-bit Vela word. An array holds its element count. The first word is the work estimate. A `string` is passed like a `u8[]`, because its length stands in the word before its first byte too. No kernel stores into one.
 - `buffer(1)` is `device atomic_uint *fault`.
 - `buffer(2 + k)` is the k-th array argument in call order.
 - With one dimension `at` is a `uint` thread position and the index is `args[1] + at`. With two, `at.y` is the offset from `args[1]` in the outer range and `at.x` the offset from `args[3]` in the inner one.
 - The bridge adds `#pragma METAL fp contract(off)` before the source. Safe math mode alone still fuses `a * b + c` and changes bits.
 - The work estimate saturates below 2^63. The bridge treats larger values as not worth a dispatch. A kernel has at most 29 arrays and 512 arguments.
-- The flag `VELA_GPU_BOUNDED` promises that no run of the loop executes more operations than its work estimate says. Moves between variables and the checks that belong to an operation, such as the bounds of an access, do not count as operations. Only the planner may set it, and only if each factor of the estimate is exact or an upper bound. An inner `while`, a range whose length the estimate does not know, such as one that ends at a loaded value, and an estimate that reached a limit all rule it out. That holds for called functions as well. The bridge starts a loop whole on its first run only with this flag and a low estimate, because a dispatch that runs for seconds holds up the screen. A kernel without the flag starts with small pieces, which costs a little time and nothing else. The flag says nothing about the time of an operation. The next two numbers do.
+- The flag `VELA_GPU_BOUNDED` promises that no run of the loop executes more operations than its work estimate says, or twice as many with the flag `VELA_GPU_TWICE`. Moves between variables and the checks that belong to an operation, such as the bounds of an access, do not count as operations. Only the planner may set it, and only if each factor of the estimate is exact or an upper bound. An inner `while`, a range whose length the estimate does not know, such as one that ends at a loaded value, and an estimate that reached a limit all rule it out. That holds for called functions as well. The bridge starts a loop whole on its first run only with this flag and a low estimate, because a dispatch that runs for seconds holds up the screen. A kernel without the flag starts with small pieces, which costs a little time and nothing else. The flag says nothing about the time of an operation. The next two numbers do.
 - `fixed_ns` and `operation_ns` say how long one iteration can take, because the device cannot interrupt it and the screen stands still meanwhile: at most `fixed_ns + work / iterations * operation_ns`. With two dimensions, an iteration is one pair of indices. The unit is a nanosecond of one thread on an M4 Pro at its full clock, with 4,096 threads at once. The bridge accounts for other clocks and devices. `cost.vel` adds the numbers up from the times in [weights.vel](weights.vel). Without an inner loop whose steps are known only at run time, `operation_ns` is 0. Without `VELA_GPU_BOUNDED` both use a guess of 16 steps for a loop of unknown length, and the bridge adds the full budget of a thread. The times never decide between CPU and device, because a division costs the CPU hardly more than an addition. Only the work does.
+
+## Two versions of a kernel
+
+Every kernel holds a checked version, which tests each access and each `f32` operation and computes in the width of the Vela types. Many kernels first call a quick version, a function `quick_k<n>` that computes in 32 bits and replaces most tests by a few at its start. It returns `true` once it has done the work of its thread. It returns `false` before its first store if one of its assumptions does not hold. Then the same thread runs the checked version from the start. So a thread that starts over leaves nothing half written, and neither the other threads nor a later kernel of a batch can tell.
+
+A kernel has no quick version if it uses `f32`, if it combines values of all threads, if its threads may change the same element or if `quick.vel` cannot express its loop. Nothing else decides the choice. In particular, no fact is assumed because a program is likely to fulfil it.
+
+| Fact | Settled by | If it does not hold |
+| --- | --- | --- |
+| Each length, range end and `u64` argument that takes part in an index, a size or a comparison is at most 2^30 | A test at the start of the thread | Checked version |
+| An index that runs in every iteration stays below the length of its array, at the largest values of all loops around it | The bound is an expression over the arguments, found at compile time by `bounds.vel`. A test at the start compares it with the length | Checked version |
+| A difference in such an index does not wrap below zero | A comparison that the program has just made, or else a test at the start | Checked version |
+| An inner loop runs at most 2^24 times, or 2^16 times if a sum over several loops needs it | A test at the start | Checked version |
+| An `i64` argument lies within 2^20 of zero | A test at the start | Checked version |
+| An `i64` from a `u64[]` that is a factor or the value of a name lies within 2^16 of zero | A test at the load, which marks the thread in `low` | Checked version. After a store no such fact is used |
+| A value declared with 32 bits fits, and no `int` operation overflows | Compile time. `ranges.vel` derives it from the facts above, the types, the conditions around a statement and the steps of counted loops | The value keeps 64 bits |
+| An index under a condition, or one that comes from an element, is inside its array | A test at the access | Fault |
+| A divisor is not zero, `u32(x)` keeps its value and a stored byte is at most 255 | Compile time, or a test at the operation | Fault |
+
+Tests at an operation only mark the thread. It reads the marks before every store and in the condition of every loop that a wrong value could keep running. A wrong value therefore never decides about a store. There are two marks. `trap` holds a fault that the checked version would find as well, so the thread reports it at once and the loop goes to the CPU. `low` says that an assumption has failed, so the thread starts over. It is read first, because a fault found with a wrong value would mean nothing.
+
+Both versions take from one budget, and a thread that starts over keeps only what is left. One that has used it up reports that and does not try again. The work estimate does not include a second start. If a thread can start over after it has begun its work, the kernel has the flag `VELA_GPU_TWICE`, and wherever the bridge limits how long a loop may hold the device, it counts twice the estimate. The tests at the start do not need the flag, as nothing is done before them.
+
+`quick_test.py` has a test for each fact that removes its code from the Metal source and fails unless the result is then wrong. It also compares random loops with the checked version and with the CPU.
 
 ## Reductions
 

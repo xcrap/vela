@@ -1,5 +1,6 @@
 // Spell names, types and literals in Metal, and answer the small questions
 // about literals that both versions of a kernel ask.
+import program
 import tree
 
 fn unsupported(why: string) { fail("vela-gpu: cannot express " + why + " in Metal") }
@@ -25,17 +26,23 @@ fn variable(words: stringVector, mut out: byteVector, name: u64) {
 
 // A module function is called module.name. Its offset keeps a.b_c and a_b.c
 // apart after the dot has gone.
-fn functionName(words: stringVector, d: u64[], mut out: byteVector, f: u64) {
-    add(mut out, "f_")
-    dotted = false
-    spelling = words[d[f+1]]
-    for c in spelling {
-        if c == '.' {
-            dotted = true
-            push(mut out, '_')
-        } else { push(mut out, c) }
+fn functionText(words: stringVector, d: u64[], f: u64) -> string {
+    full = words[d[f+1]]
+    out = ""
+    start = 0
+    for i in 0..full.len {
+        if full[i] == '.' {
+            out = out + program.part(full, start, i) + "_"
+            start = i + 1
+        }
     }
-    if dotted { add(mut out, "_" + text(f)) }
+    out = out + program.part(full, start, full.len)
+    if start != 0 { return out + "_" + text(f) }
+    return out
+}
+
+fn functionName(words: stringVector, d: u64[], mut out: byteVector, f: u64) {
+    add(mut out, "f_" + functionText(words, d, f))
 }
 
 fn metalType(t: u64, checked: bool) -> string {
@@ -97,16 +104,21 @@ fn closeIf(mut out: byteVector, tight: bool) {
     if tight { push(mut out, ')') }
 }
 
-fn hexadecimal(mut out: byteVector, n: u64) {
+fn hexText(n: u64) -> string {
     digits = "0123456789abcdef"
-    add(mut out, "0x")
-    for i in 0..8 { push(mut out, digits[(n >> (28 - 4*i)) & 15]) }
-    push(mut out, 'u')
+    out = "0x"
+    for i in 0..8 {
+        digit = (n >> (28 - 4*i)) & 15
+        out = out + program.part(digits, digit, digit + 1)
+    }
+    return out + "u"
 }
+
+fn hexadecimal(mut out: byteVector, n: u64) { add(mut out, hexText(n)) }
 
 // A float in the plainest spelling that Metal reads back exactly. Fractions
 // of 1024 have at most ten decimals.
-fn floatLiteral(mut out: byteVector, word: u64, tight: bool) {
+fn floatText(word: u64, tight: bool) -> string {
     size = word & 0x7fffffff
     power = size >> 23
     digits = (size & 0x7fffff) | 0x800000
@@ -120,26 +132,21 @@ fn floatLiteral(mut out: byteVector, word: u64, tight: bool) {
         exact = scaled << drop == digits
         if power >= 140 { scaled = digits << (power - 140) }
     }
-    if !exact {
-        add(mut out, "as_type<float>(")
-        hexadecimal(mut out, word)
-        add(mut out, ")")
-        return
-    }
-    negative = word >> 31 != 0
-    openIf(mut out, tight && negative)
-    if negative { push(mut out, '-') }
-    add(mut out, text(scaled >> 10) + ".")
+    if !exact { return "as_type<float>(" + hexText(word) + ")" }
+    out = text(scaled >> 10) + "."
     rest = scaled & 1023
-    push(mut out, '0' + (rest * 10 >> 10))
+    out = out + text(rest * 10 >> 10)
     rest = rest * 10 & 1023
     while rest != 0 {
-        push(mut out, '0' + (rest * 10 >> 10))
+        out = out + text(rest * 10 >> 10)
         rest = rest * 10 & 1023
     }
-    push(mut out, 'f')
-    closeIf(mut out, tight && negative)
+    if word >> 31 == 0 { return out + "f" }
+    if tight { return "(-" + out + "f)" }
+    return "-" + out + "f"
 }
+
+fn floatLiteral(mut out: byteVector, word: u64, tight: bool) { add(mut out, floatText(word, tight)) }
 
 fn signedLiteral(mut out: byteVector, bits: u64, tight: bool) {
     if bits >> 63 == 0 { add(mut out, text(bits) + "l") }

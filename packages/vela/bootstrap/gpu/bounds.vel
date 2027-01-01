@@ -1,0 +1,401 @@
+// Upper bounds of u64 values that are the same in every thread, written as
+// Metal expressions over the kernel's arguments.
+//
+// The quick version of a kernel compares such a bound with the length of an
+// array once, at its start, instead of testing each index. A bound holds
+// wherever the expression runs. It may be too high, or meaningless for a loop
+// without iterations. Then the checked version runs, which is slower and never
+// wrong. ranges.vel describes v, m, fast and q.
+import ranges
+import spelling
+import tree
+import typing
+
+// A bound as Metal text, empty if there is none, and a number that the bound
+// itself cannot exceed. The numbers prove that no bound overflows.
+struct Bound {
+    code: string
+    top: u64
+}
+
+fn none() -> Bound { return Bound("", 0) }
+fn number(n: u64) -> Bound { return Bound(text(n) + "ul", n) }
+
+fn digits(s: string) -> bool {
+    if s.len < 3 || s[s.len-1] != 'l' { return false }
+    for i in 0..s.len-2 {
+        if s[i] < '0' || s[i] > '9' { return false }
+    }
+    return true
+}
+
+fn lessOne(x: Bound) -> Bound {
+    if x.code == "" { return x }
+    if digits(x.code) && x.top != 0 { return number(x.top - 1) }
+    return Bound("(" + x.code + " - 1ul)", x.top)
+}
+
+// A longer condition costs more than the tests that it saves.
+fn longest() -> u64 { return 400 }
+
+fn sum(x: Bound, y: Bound) -> Bound {
+    if x.code.len + y.code.len > longest() { return none() }
+    if x.code == "" || y.code == "" || x.top > ~0 - y.top { return none() }
+    if digits(x.code) && digits(y.code) { return number(x.top + y.top) }
+    return Bound("(" + x.code + " + " + y.code + ")", x.top + y.top)
+}
+
+fn product(x: Bound, y: Bound) -> Bound {
+    if x.code.len + y.code.len > longest() { return none() }
+    if x.code == "" || y.code == "" || (y.top != 0 && x.top > ~0 / y.top) { return none() }
+    if digits(x.code) && digits(y.code) { return number(x.top * y.top) }
+    return Bound("(" + x.code + " * " + y.code + ")", x.top * y.top)
+}
+
+fn higher(x: Bound, y: Bound) -> Bound {
+    if x.code.len + y.code.len > longest() { return none() }
+    if x.code == "" || y.code == "" { return none() }
+    if x.code == y.code { return x }
+    if digits(x.code) && digits(y.code) { return number(ranges.larger(1, x.top, y.top)) }
+    if x.code == "0ul" { return y }
+    if y.code == "0ul" { return x }
+    return Bound("max(" + x.code + ", " + y.code + ")", ranges.larger(1, x.top, y.top))
+}
+
+// Ask for a condition that sends the thread to the checked version.
+fn require(mut needs: stringVector, condition: string) {
+    if !required(needs, condition) { push(mut needs, condition) }
+}
+
+fn required(needs: stringVector, condition: string) -> bool {
+    for known in needs {
+        if known == condition { return true }
+    }
+    return false
+}
+
+fn measured(mut needs: stringVector, words: stringVector, name: u64) -> string {
+    require(mut needs, "len_" + words[name] + " > " + text(ranges.capacity()) + "ul")
+    return "len_" + words[name]
+}
+
+fn bind(mut v: u64[], mut q: u64[], g: u64, form: u64, r: ranges.Range) {
+    if q[0] == 1900 {
+        q[12] = 1
+        return
+    }
+    q[64+q[0]] = g
+    q[0] = q[0] + 1
+    at = 2*g
+    v[at] = form | ranges.inScope()
+    ranges.hold(mut v, g, r)
+    for i in 3..8 { v[at+i] = 0 }
+}
+
+fn release(mut v: u64[], mut q: u64[], count: u64) {
+    while q[0] > count {
+        q[0] = q[0] - 1
+        v[2*q[64+q[0]]] = 0
+    }
+}
+
+fn known(mut v: u64[], mut texts: stringVector, g: u64, most: Bound, least: string) {
+    if most.code == "" { return }
+    push(mut texts, most.code)
+    v[2*g+4] = texts.len
+    push(mut texts, least)
+    v[2*g+5] = texts.len
+    v[2*g+6] = most.top
+}
+
+// later says that the expression ran before, so that only names which keep
+// their value tell something about it.
+fn most(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], m: u64[], fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, n: u64, later: bool
+) -> Bound {
+    t = kinds[n] & 255
+    if (t != 1 && t != 24) || !ranges.step(mut q) { return none() }
+    if later && !lasting(nodes, links, b, n) { return none() }
+    if t == 1 {
+        top = ranges.ceiling(words, nodes, kinds, links, b, q, n)
+        if top != 0 {
+            limit = most(words, d, nodes, kinds, links, b, mut v, m, fast, mut q, mut texts, mut needs, top, later)
+            if limit.code != "" { return lessOne(limit) }
+        }
+    }
+    found = direct(words, d, nodes, kinds, links, b, mut v, m, fast, mut q, mut texts, mut needs, n, later)
+    if found.code != "" { return found }
+    r = ranges.range(words, nodes, kinds, links, b, v, m, fast, q, n)
+    if r.hi < 0xffffffff { return number(r.hi) }
+    return none()
+}
+
+// No name in the expression changes.
+fn lasting(nodes: u64[], links: u64[], b: u64[], n: u64) -> bool {
+    kind = nodes[5*n] & 255
+    if kind == tree.kindNum() || kind == tree.kindLen() || kind == tree.kindFloat() || kind == tree.kindBool() { return true }
+    if kind == tree.kindVar() { return links[n] != 0 && ranges.settled(b, links[n]) }
+    if kind == tree.kindBinary() && !lasting(nodes, links, b, nodes[5*n+2]) { return false }
+    child = nodes[5*n+3]
+    while child != 0 {
+        if !lasting(nodes, links, b, child) { return false }
+        child = nodes[5*child+4]
+    }
+    return true
+}
+
+fn direct(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], m: u64[], fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, n: u64, later: bool
+) -> Bound {
+    kind = nodes[5*n] & 255
+    left = nodes[5*n+2]
+    right = nodes[5*n+3]
+    if kind == tree.kindNum() { return number(left) }
+    if kind == tree.kindLen() { return Bound(measured(mut needs, words, b[links[n]]), ranges.capacity()) }
+    if kind == tree.kindVar() {
+        g = links[n]
+        if g == 0 || ranges.form(v, g) == 0 { return none() }
+        if v[2*g+4] != 0 { return Bound(texts[v[2*g+4]-1], v[2*g+6]) }
+        if b[g+3] & typing.loopVariable() != 0 {
+            first = nodes[5*ranges.declaring(b, g)+3]
+            if nodes[5*ranges.declaring(b, g)] & 255 != tree.kindRange() { return none() }
+            return lessOne(most(words, d, nodes, kinds, links, b, mut v, m, fast, mut q, mut texts, mut needs, nodes[5*first+4], true))
+        }
+        if !ranges.settled(b, g) || ranges.declaring(b, g) == 0 { return none() }
+        return most(words, d, nodes, kinds, links, b, mut v, m, fast, mut q, mut texts, mut needs, ranges.declaring(b, g), true)
+    }
+    if kind == tree.kindCall() {
+        if links[n] != 0 { return returned(words, d, nodes, kinds, links, b, mut v, m, fast, mut q, mut texts, mut needs, n, later) }
+        key = words[left]
+        if key == "popcount" { return number(64) }
+        if key != "u64" && key != "u32" { return none() }
+        return most(words, d, nodes, kinds, links, b, mut v, m, fast, mut q, mut texts, mut needs, right, later)
+    }
+    if kind != tree.kindBinary() || kinds[n] & 255 != 1 { return none() }
+    op = (nodes[5*n] >> 8) & 65535
+    if spelling.isComparison(op) { return none() }
+    fixed = spelling.literal(words, nodes, right)
+    amount = nodes[5*fixed+2]
+    literal = spelling.isNumber(nodes, fixed)
+    x = none()
+    y = none()
+    if op != '%' { x = most(words, d, nodes, kinds, links, b, mut v, m, fast, mut q, mut texts, mut needs, left, later) }
+    if op == typing.shiftRight() && literal && x.code != "" { return Bound("(" + x.code + " >> " + text(amount & 63) + ")", x.top >> (amount & 63)) }
+    if op == typing.shiftLeft() && literal { return product(x, number(1 << (amount & 63))) }
+    if op == '/' && literal && amount != 0 && x.code != "" { return Bound("(" + x.code + " / " + text(amount) + "ul)", x.top / amount) }
+    if op == '/' {
+        // Rows of a flat image are often i / width.
+        low = least(words, nodes, kinds, links, b, v, m, fast, mut q, texts, right)
+        if x.code == "" || low == "0ul" || q[10] != 0 { return x }
+        require(mut needs, low + " < 1ul")
+        return Bound("(" + x.code + " / " + low + ")", x.top)
+    }
+    if op == '-' { return difference(words, d, nodes, kinds, links, b, mut v, m, fast, mut q, mut texts, mut needs, n, x, later) }
+    if op != '+' && op != '*' && op != '%' && op != '&' { return none() }
+    y = most(words, d, nodes, kinds, links, b, mut v, m, fast, mut q, mut texts, mut needs, right, later)
+    if op == '+' { return sum(x, y) }
+    if op == '*' { return product(x, y) }
+    // A remainder by zero traps, so the divisor is at least one.
+    if op == '%' { return lessOne(y) }
+    if y.code == "" || (x.code != "" && digits(x.code)) { return x }
+    return y
+}
+
+// left - right is at most the greatest left value minus the least right one,
+// as long as it cannot wrap below zero.
+fn difference(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], m: u64[], fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, n: u64, x: Bound, later: bool
+) -> Bound {
+    left = nodes[5*n+2]
+    right = nodes[5*n+3]
+    if x.code == "" { return x }
+    r = ranges.range(words, nodes, kinds, links, b, v, m, fast, q, left)
+    s = ranges.range(words, nodes, kinds, links, b, v, m, fast, q, right)
+    if r.lo < s.hi && !ranges.ordered(words, nodes, kinds, links, b, q, right, left) {
+        // Not in a branch, where a condition may be what prevents it.
+        if q[10] != 0 { return none() }
+        y = most(words, d, nodes, kinds, links, b, mut v, m, fast, mut q, mut texts, mut needs, right, later)
+        low = least(words, nodes, kinds, links, b, v, m, fast, mut q, texts, left)
+        if y.code == "" || low == "0ul" { return none() }
+        if digits(y.code) { raise(mut v, mut q, texts, low, y.top) }
+        require(mut needs, low + " < " + y.code)
+    }
+    low = least(words, nodes, kinds, links, b, v, m, fast, mut q, texts, right)
+    if low == "0ul" { return x }
+    return Bound("(" + x.code + " - " + low + ")", x.top)
+}
+
+// Let the next pass know that an argument is at least as large as required.
+fn raise(mut v: u64[], mut q: u64[], texts: stringVector, low: string, n: u64) {
+    for i in 0..q[0] {
+        g = q[64+i]
+        if ranges.form(v, g) & ranges.isUniform() == 0 || v[2*g+5] == 0 || v[2*g+10] >= n { continue }
+        if texts[v[2*g+5]-1] != low { continue }
+        v[2*g+10] = n
+        q[3] = 1
+        q[24] = 1
+    }
+}
+
+// A lower bound. Zero is always one.
+fn least(
+    words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], v: u64[], m: u64[], fast: u64[], mut q: u64[],
+    texts: stringVector, n: u64
+) -> string {
+    if !ranges.step(mut q) || !lasting(nodes, links, b, n) { return "0ul" }
+    kind = nodes[5*n] & 255
+    if kind == tree.kindNum() { return text(nodes[5*n+2]) + "ul" }
+    if kind == tree.kindLen() { return "len_" + words[b[links[n]]] }
+    if kind == tree.kindVar() && ranges.form(v, links[n]) != 0 {
+        g = links[n]
+        if v[2*g+5] != 0 { return texts[v[2*g+5]-1] }
+        if ranges.declaring(b, g) != 0 {
+            if b[g+3] & typing.loopVariable() == 0 { return least(words, nodes, kinds, links, b, v, m, fast, mut q, texts, ranges.declaring(b, g)) }
+            if nodes[5*ranges.declaring(b, g)] & 255 == tree.kindRange() {
+                return least(words, nodes, kinds, links, b, v, m, fast, mut q, texts, nodes[5*ranges.declaring(b, g)+3])
+            }
+        }
+    }
+    r = ranges.range(words, nodes, kinds, links, b, v, m, fast, q, n)
+    if kind == tree.kindBinary() && nodes[5*n] >> 8 & 65535 == '+' && r.hi != ~0 {
+        x = least(words, nodes, kinds, links, b, v, m, fast, mut q, texts, nodes[5*n+2])
+        y = least(words, nodes, kinds, links, b, v, m, fast, mut q, texts, nodes[5*n+3])
+        if x == "0ul" { return y }
+        if y == "0ul" || x.len + y.len > longest() { return x }
+        return "(" + x + " + " + y + ")"
+    }
+    return text(r.lo) + "ul"
+}
+
+// Follow a call with the bounds of its arguments. This reaches functions such
+// as one that clamps a coordinate. The parameters live in scope meanwhile.
+fn returned(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], m: u64[], fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, n: u64, later: bool
+) -> Bound {
+    f = links[n]
+    if d[f+7] != 1 && d[f+7] != 24 { return none() }
+    count = d[f+6]
+    found = array(4*count + 1)
+    item = nodes[5*n+3]
+    for j in 0..count {
+        t = kinds[item] & 255
+        x = none()
+        low = "0ul"
+        r = ranges.whole(t)
+        if ranges.isInteger(t) && (!later || lasting(nodes, links, b, item)) {
+            x = most(words, d, nodes, kinds, links, b, mut v, m, fast, mut q, mut texts, mut needs, item, later)
+            if t == 1 { low = least(words, nodes, kinds, links, b, v, m, fast, mut q, texts, item) }
+            r = ranges.range(words, nodes, kinds, links, b, v, m, fast, q, item)
+        }
+        push(mut texts, x.code)
+        push(mut texts, low)
+        found[4*j] = texts.len
+        found[4*j+1] = x.top
+        found[4*j+2] = r.lo
+        found[4*j+3] = r.hi
+        item = nodes[5*item+4]
+    }
+    names = q[0]
+    facts = q[11]
+    branch = q[10]
+    // The function's own text may be in the middle of being written.
+    saved = array(12*count + 1)
+    for j in 0..count {
+        g = fast[f+10+2*j]
+        if g == 0 { continue }
+        for i in 0..12 { saved[12*j+i] = v[2*g+i] }
+        bind(mut v, mut q, g, 0, ranges.Range(found[4*j+2], found[4*j+3]))
+        if texts[found[4*j]-2] != "" {
+            v[2*g+4] = found[4*j] - 1
+            v[2*g+5] = found[4*j]
+            v[2*g+6] = found[4*j+1]
+        }
+    }
+    q[10] = 0
+    result = results(words, d, nodes, kinds, links, b, mut v, m, fast, mut q, mut texts, mut needs, d[f+4])
+    release(mut v, mut q, names)
+    for j in 0..count {
+        g = fast[f+10+2*j]
+        if g == 0 { continue }
+        for i in 0..12 { v[2*g+i] = saved[12*j+i] }
+    }
+    q[11] = facts
+    q[10] = branch
+    return result
+}
+
+// The bound of every value that a block returns. The text "?" stands for a
+// block that only falls through.
+fn results(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], m: u64[], fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, block: u64
+) -> Bound {
+    all = Bound("?", 0)
+    n = nodes[5*block+3]
+    while n != 0 {
+        kind = nodes[5*n] & 255
+        child = nodes[5*n+3]
+        if kind == tree.kindReturn() {
+            return either(all, most(words, d, nodes, kinds, links, b, mut v, m, fast, mut q, mut texts, mut needs, child, false))
+        }
+        if kind == tree.kindAssign() {
+            g = links[n]
+            if !ranges.settled(b, g) { return none() }
+            bind(mut v, mut q, g, 0, ranges.range(words, nodes, kinds, links, b, v, m, fast, q, child))
+        } else if kind == tree.kindIf() {
+            yes = nodes[5*child+4]
+            no = nodes[5*yes+4]
+            names = q[0]
+            facts = q[11]
+            before = ranges.remember(v, q)
+            ranges.learn(words, nodes, kinds, links, b, mut v, m, fast, mut q, child, true)
+            x = results(words, d, nodes, kinds, links, b, mut v, m, fast, mut q, mut texts, mut needs, yes)
+            release(mut v, mut q, names)
+            ranges.restore(mut v, q, before)
+            q[11] = facts
+            if x.code == "" { return x }
+            all = either(all, x)
+            exits = leaves(nodes, yes)
+            if exits || no != 0 { ranges.learn(words, nodes, kinds, links, b, mut v, m, fast, mut q, child, false) }
+            if no != 0 {
+                y = results(words, d, nodes, kinds, links, b, mut v, m, fast, mut q, mut texts, mut needs, no)
+                release(mut v, mut q, names)
+                if y.code == "" { return y }
+                all = either(all, y)
+                if exits && leaves(nodes, no) { return all }
+                if !exits {
+                    ranges.restore(mut v, q, before)
+                    q[11] = facts
+                }
+            }
+        } else { return none() }
+        n = nodes[5*n+4]
+    }
+    return all
+}
+
+fn either(x: Bound, y: Bound) -> Bound {
+    if x.code == "?" { return y }
+    if y.code == "?" { return x }
+    return higher(x, y)
+}
+
+// A block whose end is never reached.
+fn leaves(nodes: u64[], block: u64) -> bool {
+    n = nodes[5*block+3]
+    while n != 0 {
+        kind = nodes[5*n] & 255
+        if kind == tree.kindReturn() || kind == tree.kindBreak() || kind == tree.kindContinue() { return true }
+        if kind == tree.kindIf() {
+            yes = nodes[5*nodes[5*n+3]+4]
+            no = nodes[5*yes+4]
+            if no != 0 && leaves(nodes, yes) && leaves(nodes, no) { return true }
+        }
+        n = nodes[5*n+4]
+    }
+    return false
+}

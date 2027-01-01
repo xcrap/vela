@@ -10,6 +10,7 @@ import budget
 import combine
 import facts
 import prelude
+import quick
 import scatter
 import spelling
 import statements
@@ -141,9 +142,29 @@ fn bodyOf(nodes: u64[], n: u64) -> u64 {
     return first
 }
 
+// The arguments of a kernel as a list of parameters, or as their names.
+fn arguments(words: stringVector, plans: u64[], r: u64, named: bool) -> string {
+    out = "constant ulong *args, device atomic_uint *fault"
+    if named { out = "args, fault" }
+    for i in 0..plans[r+7] {
+        t = plans[r+10+3*i]
+        if !isArray(t) { continue }
+        out = out + ", "
+        if !named && plans[r+11+3*i] & 3 == 1 { out = out + "const " }
+        if !named { out = out + "device " + spelling.elementType(t) + " *" }
+        out = out + "v_" + words[plans[r+9+3*i]]
+    }
+    if named { return out + ", at" }
+    if plans[r+4] == 2 { return out + ", uint2 at" }
+    return out + ", uint at"
+}
+
+// quickly is zero without a quick version. Otherwise bit 1 says that it may
+// report a fault, bit 2 that it takes the budget and bit 3 that a thread may
+// start over after doing some work.
 fn kernel(
     words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], links: u64[], b: u64[], info: u64[], mut plans: u64[], mut p: u64[],
-    mut out: byteVector, r: u64
+    mut out: byteVector, r: u64, quickly: u64
 ) {
     reset(words, mut p)
     p[5] = 1
@@ -215,13 +236,19 @@ fn kernel(
     }
     // Other threads may be about to use up their budget like the one that
     // reported. Without this read, each of them would take as long.
-    if p[12] != 0 || (steered && plans[r+6] & 8 != 0) {
+    if p[12] != 0 || quickly & 4 != 0 || (steered && plans[r+6] & 8 != 0) {
         facts.line(mut out, p)
         spelling.add(mut out, "if (*(const device uint *)fault != 0) return;")
     }
-    if p[12] != 0 {
+    if p[12] != 0 || quickly & 4 != 0 {
         facts.line(mut out, p)
         spelling.add(mut out, "uint left = " + text(budget.whole()) + "u;")
+    }
+    if quickly != 0 {
+        rest = ""
+        if quickly & 4 != 0 { rest = ", left" }
+        facts.line(mut out, p)
+        spelling.add(mut out, "if (quick_k" + text(plans[r+1]) + "(" + arguments(words, plans, r, true) + rest + ")) return;")
     }
     if p[9] != 0 {
         facts.line(mut out, p)
@@ -247,7 +274,8 @@ fn kernel(
     spelling.append(mut out, body)
     spelling.add(mut out, "\n}\n")
     plans[r+6] = plans[r+6] & 16
-    if p[3] != 0 { plans[r+6] = plans[r+6] | 1 }
+    if p[3] != 0 || quickly & 2 != 0 { plans[r+6] = plans[r+6] | 1 }
+    if quickly & 8 != 0 { plans[r+6] = plans[r+6] | 32 }
 }
 
 // Write one Metal source for every plan. Each helper and function appears
@@ -256,6 +284,12 @@ fn source(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], links: 
     facts.prove(words, d, nodes, mut kinds, links, b)
     info = array(d.len)
     p = array(4096 + 2*words.len)
+    v = array(2*b[0] + 2)
+    m = array(3*d[1] + 3)
+    fast = array(d.len)
+    q = array(8192)
+    quick.parameters(d, nodes, links, b, mut fast)
+    quick.marks(words, d, nodes, kinds, links, b, mut v, fast)
     body = byteVector()
     r = 8
     for i in 0..plans[0] {
@@ -269,9 +303,13 @@ fn source(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], links: 
             f = plans[r+9+3*free+j]
             if info[f] & 1 == 0 { function(words, d, nodes, mut kinds, mut info, mut p, mut body, f) }
         }
-        kernel(words, d, nodes, mut kinds, links, b, info, mut plans, mut p, mut body, r)
+        quickly = 0
+        if quick.kernel(words, d, nodes, kinds, info, links, b, mut v, mut m, mut fast, mut q, mut body, plans, r,
+            arguments(words, plans, r, false)) { quickly = 1 | q[9] & 4 | q[15] << 1 | q[28] << 3 }
+        kernel(words, d, nodes, mut kinds, links, b, info, mut plans, mut p, mut body, r, quickly)
         r = plans[r]
     }
+    p[7] = p[7] | q[7]
     spelling.add(mut out, prelude.header())
     for id in 0..prelude.count() {
         if p[7] >> id & 1 == 1 { spelling.add(mut out, prelude.code(id)) }

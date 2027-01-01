@@ -6,6 +6,7 @@ function, testing/device.m runs the kernels, and the same source compiled by
 one bad element hides no other.
 """
 import itertools
+import os
 from pathlib import Path
 import random
 import re
@@ -21,8 +22,9 @@ GPU = Path(__file__).resolve().parent
 ROOT = GPU.parents[3]
 MODULES = ["scanner", "declarations", "types", "syntax", "literals", "tree", "core/decimal",
            "gpu/program", "gpu/typing", "gpu/indices", "gpu/spelling", "gpu/budget", "gpu/facts",
-           "gpu/expressions", "gpu/statements", "gpu/reduce", "gpu/combine", "gpu/scatter", "gpu/updates", "gpu/weights", "gpu/shader", "gpu/prelude", "gpu/table", "gpu/testing/fixture"]
-BOUNDS, DIVIDE, RANGE, FLOAT = 1, 2, 3, 4
+           "gpu/expressions", "gpu/statements", "gpu/reduce", "gpu/combine", "gpu/scatter", "gpu/updates", "gpu/weights",
+           "gpu/ranges", "gpu/bounds", "gpu/values", "gpu/quick", "gpu/shader", "gpu/prelude", "gpu/table", "gpu/testing/fixture"]
+BOUNDS, DIVIDE, RANGE, FLOAT, LONG = 1, 2, 3, 4, 5
 TOP = 2**64 - 1
 CODES = {"u8[]": ("B", 1), "u32[]": ("I", 4), "f32[]": ("I", 4), "u64[]": ("Q", 8)}
 MAKERS = {"u8[]": "heap", "u32[]": "u32s", "f32[]": "f32s", "u64[]": "array"}
@@ -40,10 +42,24 @@ def pack(kind, values):
     return struct.pack(f"<{len(values)}{code}", *values)
 
 
+class Comparison(unittest.TestCase):
+    """Report the first differences of long lists instead of a complete diff."""
+    def setUp(self):
+        self.addTypeEqualityFunc(list, self.same_lists)
+
+    def same_lists(self, got, want, msg=None):
+        if got == want:
+            return
+        places = [i for i, (x, y) in enumerate(zip(got, want)) if x != y]
+        first = ", ".join(f"[{i}] {got[i]!r:.400} != {want[i]!r:.400}" for i in places[:4])
+        self.fail(f"{msg or 'lists'}: lengths {len(got)} and {len(want)}, {len(places)} differences, {first}")
+
+
 class Program:
     """One Vela source, built for the CPU and for the device."""
     fixture = None
     work = None
+    floats = False  # whether quick versions may use f32
 
     @classmethod
     def prepare(cls):
@@ -53,7 +69,12 @@ class Program:
             tool.mkdir()
             for name in MODULES:
                 shutil.copy(GPU.parent / f"{name}.vel", tool)
+            # QUICK_FLOATS=1 tests the quick versions of f32 code before they are on.
+            if os.environ.get("QUICK_FLOATS"):
+                values = tool / "values.vel"
+                values.write_text(values.read_text().replace("fn floatsReady() -> bool { return false }", "fn floatsReady() -> bool { return true }"))
             run([ROOT / "vela", "build", tool / "fixture.vel", "-o", tool / "fixture"], env=environment())
+            cls.floats = "fn floatsReady() -> bool { return true }" in (tool / "values.vel").read_text()
             cls.fixture = tool / "fixture"
 
     def __init__(self, source):
@@ -154,12 +175,22 @@ fn main() {
             raise AssertionError(f"{name} exited {done.returncode}: {done.stderr.decode()}")
         return self.outputs(name, values, answer.read_bytes()) if status == 0 else None
 
-    def on_device(self, name, values, threads, first=0, inner=(0, 0), failed=False):
+    def on_device(self, name, values, threads, first=0, inner=(0, 0), version=None):
         head = struct.pack("<5Q", self.order.index(name), first, threads, *inner)
-        data = run([self.device] + ["failed"] * failed, input=head + self.request(name, values))
+        mode = [version] if isinstance(version, str) else version or []
+        data = run([self.device, *mode], input=head + self.request(name, values))
         count = threads * (inner[1] if inner != (0, 0) else 1)
         faults = struct.unpack(f"<{count}I", data[:4*count])
         return list(faults), self.outputs(name, values, data[4*count:])
+
+    def unfinished(self, name, values, threads, first=0, inner=(0, 0)):
+        """How many threads run the checked version. With two dimensions, whether any does."""
+        if f"quick_k{self.order.index(name)}(args" not in self.metal.read_text():
+            return threads
+        head = struct.pack("<5Q", self.order.index(name), first, threads, *inner)
+        count = threads * (inner[1] if inner != (0, 0) else 1)
+        data = run([self.device, "quick"], input=head + self.request(name, values))
+        return struct.unpack(f"<{count}I", data[:4*count]).count(99)
 
 
 WORDS = sorted({0, 1, 2, 3, 5, 7, 10, 31, 32, 33, 63, 64, 65, 127, 255, 256, 1000, 2**31 - 1, 2**31, 2**32 - 1, 2**32,
@@ -193,6 +224,10 @@ def pairs(edges, make, extra=4000):
     return [a for a, _ in both], [b for _, b in both]
 
 
+def tiny(bits):
+    return 0 < bits & 0x7fffffff < 0x00800000
+
+
 def odd(bits):
     """Whether the device may not touch this f32, which is subnormal or NaN."""
     size = bits & 0x7fffffff
@@ -219,6 +254,7 @@ def scalar_source():
                          f"        hit = {test}\n        if hit {{ out[i] = u32(1) }} else {{ out[i] = u32(2) }}\n    }}\n}}")
     for name in ("add", "sub", "mul", "div"):
         lines.append(f"fn k_f32_{name}(a: f32[], b: f32[], mut out: f32[]) {{\n    for i in 0..a.len {{ out[i] = a[i] {INTEGER[name]} b[i] }}\n}}")
+        lines.append(f"fn k_f64_{name}(a: f32[], b: f32[], mut out: f32[]) {{\n    for i in 0..a.len {{ out[i] = f32(f64(a[i]) {INTEGER[name]} f64(b[i])) }}\n}}")
     for kind, array, body in (
             ("u64_not", "u64", "~a[i]"), ("u64_count", "u64", "popcount(a[i])"), ("u64_shl3", "u64", "a[i] << 67"),
             ("u64_div255", "u64", "a[i] / 255"), ("u64_rem10", "u64", "a[i] % 10"),
@@ -234,13 +270,15 @@ def scalar_source():
             ("from_u32", "u32", "f32", "f32(f64(u64(a[i])))"), ("to_u64", "f32", "u64", "u64(f64(a[i]))"),
             ("to_i64", "f32", "u64", "u64(i64(f64(a[i])))"), ("copy", "f32", "f32", "a[i]"), ("negate", "f32", "f32", "-a[i]"),
             ("bits", "f32", "u32", "f32Bits(a[i])"), ("unbits", "u32", "f32", "f32FromBits(a[i])"), ("same", "f32", "f32", "f32(a[i])"),
-            ("quiet", "f32", "f32", "f32(f64(a[i]))"), ("negate_twice", "f32", "f32", "-(-a[i])"), ("root", "f32", "f32", "sqrt(a[i])")):
+            ("quiet", "f32", "f32", "f32(f64(a[i]))"), ("negate_twice", "f32", "f32", "-(-a[i])"), ("root", "f32", "f32", "sqrt(a[i])"),
+            ("wide_root", "f32", "f32", "f32(sqrt(f64(a[i])))"), ("wide_half", "f32", "f32", "f32(0.5 * f64(-a[i]))"),
+            ("wide_bits", "f32", "u32", "f32Bits(f32(f64(a[i]) + 1.5))"), ("wide_negative", "f32", "f32", "-f32(f64(a[i]) - f64(f32(3.0)))")):
         lines.append(f"fn k_{kind}(a: {source}[], mut out: {target}[]) {{\n    for i in 0..a.len {{ out[i] = {body} }}\n}}")
     return "\n".join(lines) + "\n"
 
 
 @needs_device()
-class Scalars(unittest.TestCase):
+class Scalars(Comparison):
     @classmethod
     def setUpClass(cls):
         cls.program = Program(scalar_source())
@@ -331,32 +369,41 @@ class Scalars(unittest.TestCase):
                 self.assertEqual(got[i], want[i], f"{shown} and {got[i]:#010x} on the device")
             else:
                 self.assertEqual(faults[i], FLOAT, shown)
-                tiny = arithmetic and want[i] & 0x7fffffff <= 0x00800000
-                self.assertTrue(any(map(odd, operands)) or (arithmetic and odd(want[i])) or tiny, shown + " but faults")
+                small = arithmetic and want[i] & 0x7fffffff <= 0x00800000
+                self.assertTrue(any(map(odd, operands)) or (arithmetic and odd(want[i])) or small, shown + " but faults")
         self.assertIn(0, faults)
         return faults
 
     def test_float_arithmetic(self):
         a, b = pairs(FLOATS, real, 20000)
-        for name in ("add", "sub", "mul"):
-            with self.subTest(name):
-                self.judge("k_f32_" + name, [a, b])
         some = [(x, y) for x, y in zip(a, b) if y & 0x7fffffff]
-        self.judge("k_f32_div", [[x for x, _ in some], [y for _, y in some]])
-        self.judge("k_root", [FLOATS + [real() for _ in range(20000)]])
+        # An f64 operation that is rounded back gives the same as one in f32.
+        for kind in ("f32", "f64"):
+            for name in ("add", "sub", "mul"):
+                with self.subTest(name, kind=kind):
+                    self.judge(f"k_{kind}_{name}", [a, b])
+            with self.subTest("div", kind=kind):
+                self.judge(f"k_{kind}_div", [[x for x, _ in some], [y for _, y in some]])
+        for name in ("root", "wide_root", "wide_half", "wide_bits", "wide_negative"):
+            with self.subTest(name):
+                self.judge("k_" + name, [FLOATS + [real() for _ in range(20000)]])
 
     def test_float_division_by_either_zero(self):
-        for zero in (0, 0x80000000):
-            faults, _ = self.program.on_device("k_f32_div", [[0x3f800000, 0, 0x7f800000], [zero] * 3, [0] * 3], 3)
-            self.assertEqual(faults, [DIVIDE] * 3)
-            self.program.on_cpu("k_f32_div", [[0x3f800000], [zero], [0]], status=70)
+        for name in ("k_f32_div", "k_f64_div"):
+            for zero in (0, 0x80000000):
+                faults, _ = self.program.on_device(name, [[0x3f800000, 0, 0x7f800000], [zero] * 3, [0] * 3], 3)
+                self.assertEqual(faults, [DIVIDE] * 3)
+                self.program.on_cpu(name, [[0x3f800000], [zero], [0]], status=70)
 
     def test_float_comparisons(self):
         a, b = pairs(FLOATS, real, 8000)
         for name in COMPARE:
             with self.subTest(name):
                 faults = self.judge("k_f32_" + name, [a, b], arithmetic=False)
-                self.assertEqual([f != 0 for f in faults], [odd(x) or odd(y) for x, y in zip(a, b)])
+                # The device would flush the small ones. A NaN compares the same on both sides.
+                for f, x, y in zip(faults, a, b):
+                    if tiny(x) or tiny(y): self.assertEqual(f, FLOAT)
+                    elif not (odd(x) or odd(y)): self.assertEqual(f, 0)
 
 
 CONTROL = """
@@ -619,7 +666,7 @@ fn k_inner(a: f32[], b: u32[], mut out: f32[]) {
 
 
 @needs_device(but=("test_flags_and_source",))
-class Control(unittest.TestCase):
+class Control(Comparison):
     @classmethod
     def setUpClass(cls):
         cls.program = Program(CONTROL)
@@ -991,7 +1038,7 @@ class Limits(unittest.TestCase):
                 values = [[4, 0, 7]] + [3] * (name[0] == "c") + [[5] * 3]
                 faults, got = program.on_device(name, values, 3)
                 self.assertEqual((faults, got), ([0] * 3, program.on_cpu(name, values)))
-                faults, late = program.on_device(name, values, 3, failed=True)
+                faults, late = program.on_device(name, values, 3, version="failed")
                 self.assertEqual(faults, [77] * 3)
                 # Outside of a batch this keeps the threads behind one that
                 # used up its budget from doing the same. A kernel without a
@@ -1123,7 +1170,7 @@ fn mixf(a: f32, b: f32, first: bool) -> f32 {
 
 
 @needs_device()
-class RandomPrograms(unittest.TestCase):
+class RandomPrograms(Comparison):
     def test_random_functions(self):
         count = 40
         source = MIXERS + "\n".join(Written(seed).function(f"k_{seed}") for seed in range(count))

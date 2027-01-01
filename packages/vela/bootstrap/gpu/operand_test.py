@@ -158,9 +158,12 @@ class Operands(unittest.TestCase):
         print(f"{len(picked)} of {len(every)} statements, {trapped} trap on the CPU", flush=True)
         self.assertGreater(trapped, len(picked) * 3 // 4)
 
-    def compare(self, picked):
+    def compare(self, picked, quick=False):
         groups = groups_of(picked)
         program = Program(source_of(groups))
+        if quick:
+            text = program.metal.read_text()
+            self.assertEqual([k for k in range(len(groups)) if f"static bool quick_k{k}(" not in text], [])
         r = random.Random(8)
         arrays = [[r.choice([1, 5, TOP, r.getrandbits(64) | 1]) for _ in range(SIZE)], [r.randrange(1, 256) for _ in range(SIZE)],
                   [r.choice([1, 2**32 - 1, r.getrandbits(32) | 1]) for _ in range(SIZE)], [r.choice((0x3f800000, 0x40490fdb, 0x3f000000, 0x3e99999a)) for _ in range(SIZE)], [4, 5, 6]]

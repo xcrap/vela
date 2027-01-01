@@ -19,10 +19,16 @@ fn fromSigned() -> u64 { return 12 }
 fn toWord() -> u64 { return 13 }
 fn toSigned() -> u64 { return 14 }
 fn quiet() -> u64 { return 15 }
-fn apart() -> u64 { return 16 }
-fn turn() -> u64 { return 17 }
-fn span() -> u64 { return 18 }
-fn count() -> u64 { return 19 }
+fn enough() -> u64 { return 16 }
+fn kept() -> u64 { return 17 }
+fn quotient() -> u64 { return 18 }
+fn bits() -> u64 { return 19 }
+fn pick() -> u64 { return 20 }
+fn near() -> u64 { return 21 }
+fn apart() -> u64 { return 22 }
+fn turn() -> u64 { return 23 }
+fn span() -> u64 { return 24 }
+fn count() -> u64 { return 25 }
 
 // Metal fuses a product and a sum even in its safe mode unless contraction
 // is off. Vela rounds each operation.
@@ -36,6 +42,7 @@ fn called(id: u64) -> string {
     if id == minus() { return "vela_sub" }
     if id == times() { return "vela_mul" }
     if id == over() { return "vela_div" }
+    if id == root() { return "vela_sqrt" }
     if id == divide() { return "vela_divide" }
     return "vela_remainder"
 }
@@ -128,6 +135,31 @@ fn code(id: u64) -> string {
             "    const ulong whole = power > 150u ? digits << (power - 150u) : digits >> (150u - power);\n" +
             "    return long(negative ? 0ul - whole : whole);\n}\n"
     }
+    if id == enough() {
+        // The quick version of a kernel keeps the lowest rank of the numbers
+        // it tests. Zero has the highest rank. Products of two numbers that
+        // are at least 2^-51, and sums of such products, are never subnormal.
+        return "\nconstant uint vela_enough = 0x4bffffffu; // the rank of 2^-51\n"
+    }
+    if id == kept() {
+        return "\nstatic uint vela_rank(float x) { return (as_type<uint>(x) << 1) - 1u; }\n" +
+            "static float vela_kept(float x, thread uint &low) { low = min(low, vela_rank(x)); return x; }\n" +
+            "static float vela_kept(uint bits, thread uint &low) { return vela_kept(as_type<float>(bits), low); }\n"
+    }
+    if id == quotient() {
+        // A quotient of zero is exact only if x is zero.
+        return "\nstatic float vela_quotient(float x, float y, thread uint &trap, thread uint &low) {\n" +
+            "    if (y == 0.0f) { trap |= 2u; return 0.0f; }\n    const float r = x / y;\n" +
+            "    low = min(low, x == 0.0f ? ~0u : as_type<uint>(r) << 1);\n    return r;\n}\n"
+    }
+    if id == bits() {
+        return "\nstatic uint vela_bits(float x, thread uint &low) {\n" +
+            "    if (x != x) low = 0u;\n    return as_type<uint>(x);\n}\n"
+    }
+    if id == pick() {
+        return "\ntemplate <typename T> static T vela_load(const device T *data, uint i, uint size, thread uint &trap) {\n" +
+            "    if (i >= size) { trap |= 1u; return 0; }\n    return data[i];\n}\n"
+    }
     if id == apart() {
         // The same number. See sums in facts.vel.
         return "\nstatic ulong vela_apart(ulong x) { return as_type<ulong>(uint2(uint(x), uint(x >> 32))); }\n" +
@@ -141,10 +173,15 @@ fn code(id: u64) -> string {
     }
     if id == span() {
         // The end of a range, or zero if its steps are more than is left.
-        return "\nstatic ulong vela_span(ulong from, ulong to, uint each, thread uint &left) {\n" +
+        return "\ntemplate <typename T> static T vela_span(T from, T to, uint each, thread uint &left) {\n" +
             "    if (from >= to) return to;\n    const ulong steps = to - from;\n" +
             "    if (steps > left || ulong(uint(steps)) * each > left) { left = 0; return 0; }\n" +
             "    left -= uint(steps) * each;\n    return to;\n}\n"
+    }
+    if id == near() {
+        return "\n// Most weights and offsets in an array of 64-bit words are small signed numbers.\n" +
+            "static int vela_near(ulong n, thread uint &low) {\n" +
+            "    if (n + 65536ul > 131072ul) { low = 0u; return 0; }\n    return int(n);\n}\n"
     }
     return "\nstatic uint vela_quiet(uint bits) {\n" +
         "    return (bits & 0x7fffffffu) > 0x7f800000u ? bits | 0x00400000u : bits;\n}\n"

@@ -42,10 +42,12 @@ class Unknown(Exception):
 class Reader:
     """One function. kind is kernel, quick for the version that may start over,
     or function, whose caller sees the trap."""
-    def __init__(self, name, kind, body, harmless):
+    def __init__(self, name, kind, inputs, body, harmless):
         self.name, self.kind, self.harmless = name, kind, harmless
+        self.quick = name.startswith("q")
         self.lines = [line.strip() for line in body.splitlines()]
         self.problems, self.stores, self.exits, self.tests = {}, set(), set(), set()
+        self.doubtful = self.descendants(inputs)
         # An argument may have trapped before the function starts.
         filled = [i for i, line in enumerate(self.lines) if re.match(r"(const )?uint left\b|left\b", line)]
         if filled != [i for i in filled[:1] if kind != "function" and self.lines[i].startswith("uint ") and "{" not in "".join(self.lines[:i])]:
@@ -55,6 +57,19 @@ class Reader:
             raise Unknown(f"{name}: unbalanced text")
         if marks is not None:
             self.leave(at, marks)
+
+    def descendants(self, inputs):
+        """The names that may hold what a failed access gave, wherever they
+        are set. A function may get such a value from its caller."""
+        names = set(re.findall(r"(\w+)(?:,|$)", inputs)) if self.kind == "function" else set()
+        before = None
+        while names != before:
+            before = set(names)
+            for line in self.lines:
+                for name, value in re.findall(r"(\w+) \|?= (.*?)(?:;|, (?=\w+ = )|$)", line.removeprefix("for (")):
+                    if self.noted(value) or names & set(re.findall(r"\w+", value)):
+                        names.add(name)
+        return names
 
     def complain(self, at, what, marks):
         if marks:
@@ -192,9 +207,13 @@ class Reader:
 
     def loose(self, at, line):
         """A failed load gives zero, and a limit computed from it may be huge.
-        The quick version may leave out the guard, since its limits are small."""
-        if self.kind != "quick":
-            self.problems[at, "loops"] = f"{self.name}: loops without looking at trap: {line}"
+        The quick version leaves out the guard if nothing loaded is in it."""
+        head = TURN.sub("", line.rsplit("; ", 1)[0])
+        # A variable that starts here has nothing to do with others of its name.
+        own = set(re.findall(r"(\w+) = ", head))
+        if self.quick and not self.noted(head) and not self.doubtful & (set(re.findall(r"\w+", head)) - own):
+            return
+        self.problems[at, "loops"] = f"{self.name}: loops without looking at trap: {line}"
 
     def again(self, at, marks):
         if "stored" in marks:
@@ -218,12 +237,12 @@ def noted(text, harmless):
 def read(source):
     """A Reader for each kernel and function of a Metal source."""
     found, harmless = [], set()
-    for head, name, parameters, body in FUNCTION.findall(source):
+    for head, name, inputs, body in FUNCTION.findall(source):
         # A copy would give each call a budget of its own.
-        if re.search(r"(?<!thread )\buint (&?left|trap)\b", parameters):
-            raise Unknown(f"{name}: what a function spends or finds is lost: {parameters}")
+        if re.search(r"(?<!thread )\buint (&?left|trap)\b", inputs):
+            raise Unknown(f"{name}: what a function spends or finds is lost: {inputs}")
         kind = "kernel" if head.startswith("kernel") else "quick" if name.startswith("quick_k") else "function"
-        found.append(Reader(name, kind, body, harmless))
+        found.append(Reader(name, kind, inputs, body, harmless))
         # A function may take trap only to end its loops early. Every function
         # stands before its first use.
         if kind == "function" and not any(noted(line, harmless) for line in body.splitlines()):

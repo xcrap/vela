@@ -1,0 +1,863 @@
+// Write the expressions of the quick version of a kernel. ranges.vel describes
+// v, m and fast, quick.vel describes q and the two words that collect trouble.
+//
+// An integer has three spellings. wide() gives all 64 bits as a ulong or a
+// long. short() gives the value as a uint or an int and needs a range that
+// fits. low() gives the lower 32 bits as a uint, whatever the value is. Sums,
+// products and bit operations need only low operands for a low result, so an
+// index that is known to fit never computes its upper half.
+//
+// Every spelling is a name, a call or an expression in parentheses.
+import bounds
+import facts
+import prelude
+import program
+import ranges
+import spelling
+import tree
+import typing
+
+struct Real {
+    code: string
+    fine: ranges.Fine
+}
+
+// Text without the outer parentheses.
+fn bare(s: string) -> string {
+    if s.len < 2 || s[0] != '(' { return s }
+    depth = 0
+    for i in 0..s.len {
+        if s[i] == '(' { depth = depth + 1 }
+        if s[i] == ')' { depth = depth - 1 }
+        if depth == 0 && i + 1 < s.len { return s }
+    }
+    return program.part(s, 1, s.len - 1)
+}
+
+fn refuse(mut q: u64[]) { q[12] = 1 }
+
+// Off until every f32 operation has a row in semantics.md that says why it is
+// exact without the checks, and a test. Every f32 value passes real or raw, so
+// a kernel that uses one has only the checked version until then.
+fn floatsReady() -> bool { return false }
+
+fn helper(mut q: u64[], id: u64) { q[7] = q[7] | (1 << id) }
+
+// Mention the trap word, the low word or both.
+fn touch(mut q: u64[], which: u64) {
+    q[2] = q[2] | which
+    q[9] = q[9] | which
+    q[21] = q[21] | which
+    if which & 2 != 0 { helper(mut q, prelude.enough()) }
+}
+
+fn nameOf(words: stringVector, b: u64[], g: u64) -> string { return "v_" + words[b[g]] }
+
+fn operatorText(op: u64) -> string {
+    if op == '+' { return " + " }
+    if op == '-' { return " - " }
+    if op == '*' { return " * " }
+    if op == '/' { return " / " }
+    if op == '%' { return " % " }
+    if op == '&' { return " & " }
+    if op == '|' { return " | " }
+    if op == '^' { return " ^ " }
+    if op == '<' { return " < " }
+    if op == '>' { return " > " }
+    if op == 0x3d3c { return " <= " }
+    if op == 0x3d3e { return " >= " }
+    if op == 0x3d3d { return " == " }
+    if op == 0x3d21 { return " != " }
+    if op == 0x2626 { return " && " }
+    if op == 0x7c7c { return " || " }
+    if op == typing.shiftLeft() { return " << " }
+    if op == typing.shiftRight() { return " >> " }
+    return ""
+}
+
+fn fitsShort(
+    words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], v: u64[], m: u64[], fast: u64[], q: u64[], n: u64
+) -> bool {
+    t = kinds[n] & 255
+    return t == 24 || ranges.fits(t, ranges.range(words, nodes, kinds, links, b, v, m, fast, q, n))
+}
+
+// Settle at the start of the kernel that a u64 value fits into 32 bits. Only
+// indices and sizes qualify, because other numbers may well be larger.
+fn settle(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, n: u64
+) -> bool {
+    if fitsShort(words, nodes, kinds, links, b, v, m, fast, q, n) { return true }
+    if kinds[n] & 255 != 1 || q[5] == 0 || huge(nodes, n) { return false }
+    bound = bounds.most(words, d, nodes, kinds, links, b, mut v, m, fast, mut q, mut texts, mut needs, n, false)
+    if bound.code == "" { return false }
+    bounds.require(mut needs, bare(bound.code) + " > 0xfffffffful")
+    m[3*n] = 1
+    return true
+}
+
+// A large factor belongs to a hash or a random number, not to an index.
+fn huge(nodes: u64[], n: u64) -> bool {
+    kind = nodes[5*n] & 255
+    if kind == tree.kindNum() { return nodes[5*n+2] > 1 << 20 }
+    if kind == tree.kindVar() || kind == tree.kindLen() || kind == tree.kindIndex() || kind == tree.kindCall() { return false }
+    if kind == tree.kindBinary() && huge(nodes, nodes[5*n+2]) { return true }
+    return huge(nodes, nodes[5*n+3])
+}
+
+// Expect a signed number from a u64[] to be small, as long as the thread can
+// still give up. Only products and variables gain enough from it.
+fn expectSmall(words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut m: u64[], q: u64[], n: u64) {
+    if q[5] == 0 || q[8] != 0 || q[10] != 0 || kinds[n] & 255 != 2 || nodes[5*n] & 255 != tree.kindCall() || links[n] != 0 { return }
+    child = nodes[5*n+3]
+    if words[nodes[5*n+2]] != "i64" || nodes[5*child] & 255 != tree.kindIndex() || b[links[child]+1] & 255 != 8 { return }
+    m[3*n] = 1
+}
+
+// Settle the operands that decide whether an operation fits 32 bits.
+fn prepare(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, n: u64
+) {
+    kind = nodes[5*n] & 255
+    left = nodes[5*n+2]
+    child = nodes[5*n+3]
+    if kind == tree.kindVar() || kind == tree.kindLen() || kind == tree.kindNum() || kind == tree.kindFloat() || kind == tree.kindBool() { return }
+    if kind == tree.kindBinary() {
+        op = nodes[5*n] >> 8 & 65535
+        prepare(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, left)
+        sometimes = op == 0x2626 || op == 0x7c7c
+        if sometimes { q[10] = q[10] + 1 }
+        prepare(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, child)
+        if sometimes { q[10] = q[10] - 1 }
+        if op == '*' {
+            expectSmall(words, nodes, kinds, links, b, mut m, q, left)
+            expectSmall(words, nodes, kinds, links, b, mut m, q, child)
+        }
+        if q[10] == 0 && kinds[left] & 255 == 1 && (op == '/' || op == '%' || op == typing.shiftRight() || spelling.isComparison(op)) {
+            settle(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, left)
+            settle(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, child)
+        }
+        return
+    }
+    while child != 0 {
+        prepare(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, child)
+        if kind == tree.kindCall() && q[10] == 0 {
+            settle(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, child)
+        }
+        child = nodes[5*child+4]
+    }
+}
+
+// A store that waits for the end of the kernel, see quick.vel. Gives one more
+// than its place, or zero.
+fn forwarded(words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], q: u64[], n: u64) -> u64 {
+    i = q[13]
+    while i > 0 {
+        i = i - 1
+        at = 2048 + 8*i
+        if q[at] == links[n] && ranges.same(words, nodes, kinds, links, b, q[at+1], nodes[5*n+3]) { return i + 1 }
+    }
+    return 0
+}
+
+// Arrays. The element comes in its own type: uchar, uint or ulong.
+
+fn element(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, mut pre: stringVector, n: u64
+) -> string {
+    g = links[n]
+    index = nodes[5*n+3]
+    place = position(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n, g, index)
+    if q[19] == 0 { return nameOf(words, b, g) + "[" + place + "]" }
+    helper(mut q, prelude.load())
+    touch(mut q, 1)
+    if q[19] == 2 { return "vela_load(" + nameOf(words, b, g) + ", " + place + ", " + bounds.measured(mut needs, words, b[g]) + ", trap)" }
+    helper(mut q, prelude.pick())
+    return "vela_load(" + nameOf(words, b, g) + ", " + place + ", uint(" + bounds.measured(mut needs, words, b[g]) + "), trap)"
+}
+
+// The index of an access. q[19] becomes zero if it is inside the array, one
+// if a uint has to be tested and two if a ulong has to be.
+fn position(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, mut pre: stringVector, n: u64, g: u64, index: u64
+) -> string {
+    checked = 0
+    size = bounds.measured(mut needs, words, b[g])
+    if kinds[n] >> 32 & 1 == 0 {
+        bound = bounds.most(words, d, nodes, kinds, links, b, mut v, m, fast, mut q, mut texts, mut needs, index, false)
+        outside = bare(bound.code) + " >= " + size
+        // An access that may not run must not send a thread to the checked
+        // version, unless another access has asked for the same already.
+        if bound.code != "" && (q[10] == 0 || bounds.required(needs, outside)) { bounds.require(mut needs, outside) }
+        else if settle(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, index) { checked = 1 }
+        else { checked = 2 }
+    }
+    place = ""
+    if checked == 2 { place = bare(wide(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, index)) }
+    else { place = bare(low(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, index)) }
+    q[19] = checked
+    return place
+}
+
+// Integers
+
+fn signedText(w: u64) -> string {
+    if w >> 63 == 0 { return text(w) }
+    if 0 - w == 1 << 31 { return "int(0x80000000u)" }
+    return "(-" + text(0 - w) + ")"
+}
+
+fn longText(w: u64) -> string {
+    if w == 1 << 63 { return "long(0x8000000000000000ul)" }
+    if w >> 63 != 0 { return "(-" + text(0 - w) + "l)" }
+    return text(w) + "l"
+}
+
+fn amount(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, mut pre: stringVector, n: u64, mask: u64
+) -> string {
+    fixed = spelling.literal(words, nodes, n)
+    if spelling.isNumber(nodes, fixed) { return text(nodes[5*fixed+2] & mask) }
+    return "(" + low(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n) + " & " + text(mask) + "u)"
+}
+
+fn low(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, mut pre: stringVector, n: u64
+) -> string {
+    kind = nodes[5*n] & 255
+    t = kinds[n] & 255
+    left = nodes[5*n+2]
+    right = nodes[5*n+3]
+    op = nodes[5*n] >> 8 & 65535
+    if t == 24 { return short(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n) }
+    if kind == tree.kindNum() { return text(left & 0xffffffff) + "u" }
+    if t == 2 && fitsShort(words, nodes, kinds, links, b, v, m, fast, q, n) {
+        return "uint(" + bare(short(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n)) + ")"
+    }
+    if kind == tree.kindUnary() && (op == '-' || op == '~') {
+        x = low(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, right)
+        if op == '-' { return "(0u - " + x + ")" }
+        return "(~" + x + ")"
+    }
+    if kind == tree.kindBinary() && (op == '+' || op == '-' || op == '*' || op == '&' || op == '|' || op == '^') {
+        x = low(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, left)
+        y = low(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, right)
+        return "(" + x + operatorText(op) + y + ")"
+    }
+    if kind == tree.kindBinary() && op == typing.shiftLeft() {
+        fixed = spelling.literal(words, nodes, right)
+        if spelling.isNumber(nodes, fixed) {
+            x = low(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, left)
+            if nodes[5*fixed+2] & 63 > 31 { return shiftedOut(x) }
+            return "(" + x + " << " + text(nodes[5*fixed+2] & 63) + ")"
+        }
+    }
+    if kind == tree.kindCall() && links[n] == 0 && ranges.isInteger(kinds[right] & 255) && words[left] != "popcount" {
+        return low(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, right)
+    }
+    if fitsShort(words, nodes, kinds, links, b, v, m, fast, q, n) {
+        return short(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n)
+    }
+    return "uint(" + bare(wide(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n)) + ")"
+}
+
+// Nothing is left of x, but reading it may still trap.
+fn shiftedOut(x: string) -> string { return "(" + x + " & 0u)" }
+
+// The cast that turns a 64-bit spelling into a short one.
+fn cast(t: u64, s: string) -> string {
+    if t == 2 { return "int(" + bare(s) + ")" }
+    return "uint(" + bare(s) + ")"
+}
+
+// Whether the divisor is known to differ from zero, and from -1 where Metal
+// does not define the result.
+fn divides(
+    words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], v: u64[], m: u64[], fast: u64[], q: u64[], n: u64
+) -> bool {
+    right = nodes[5*n+3]
+    fixed = spelling.literal(words, nodes, right)
+    r = ranges.range(words, nodes, kinds, links, b, v, m, fast, q, right)
+    t = kinds[right] & 255
+    if t == 2 { return ranges.before(2, 0, r.lo) }
+    return kinds[n] >> 33 & 1 == 1 || r.lo != 0 || (spelling.isNumber(nodes, fixed) && nodes[5*fixed+2] != 0)
+}
+
+fn quotient(mut q: u64[], op: u64, x: string, y: string, direct: bool) -> string {
+    if direct { return "(" + x + operatorText(op) + y + ")" }
+    id = prelude.divide()
+    if op == '%' { id = prelude.remainder() }
+    helper(mut q, id)
+    touch(mut q, 1)
+    return prelude.called(id) + "(" + bare(x) + ", " + bare(y) + ", trap)"
+}
+
+fn short(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, mut pre: stringVector, n: u64
+) -> string {
+    kind = nodes[5*n] & 255
+    t = kinds[n] & 255
+    left = nodes[5*n+2]
+    right = nodes[5*n+3]
+    op = nodes[5*n] >> 8 & 65535
+    if kind == tree.kindNum() {
+        if t == 2 { return signedText(left) }
+        return text(left & 0xffffffff) + "u"
+    }
+    if kind == tree.kindVar() {
+        g = links[n]
+        if g == 0 || ranges.form(v, g) == 0 { refuse(mut q) }
+        if t == 24 || ranges.form(v, g) & ranges.isNarrow() != 0 { return nameOf(words, b, g) }
+        return cast(t, nameOf(words, b, g))
+    }
+    if kind == tree.kindLen() { return "uint(" + bounds.measured(mut needs, words, b[links[n]]) + ")" }
+    if kind == tree.kindIndex() {
+        waiting = forwarded(words, nodes, kinds, links, b, q, n)
+        if waiting != 0 {
+            if q[2048+8*waiting-6] & 2 != 0 || t == 24 { return texts[q[2048+8*waiting-5]] }
+            return cast(t, texts[q[2048+8*waiting-5]])
+        }
+        x = element(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n)
+        if t == 24 { return x }
+        return cast(t, x)
+    }
+    if kind == tree.kindUnary() {
+        if t != 1 && (t == 24 || fitsShort(words, nodes, kinds, links, b, v, m, fast, q, right)) && (op == '~' || t == 2) {
+            x = short(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, right)
+            if op == '-' { return "(-" + x + ")" }
+            return "(~" + x + ")"
+        }
+        if t == 2 {
+            return cast(2, wide64(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n))
+        }
+        return low(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n)
+    }
+    if kind == tree.kindCall() {
+        return shortCall(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n)
+    }
+    if kind != tree.kindBinary() {
+        refuse(mut q)
+        return "0"
+    }
+    shift = op == typing.shiftLeft() || op == typing.shiftRight()
+    small = fitsShort(words, nodes, kinds, links, b, v, m, fast, q, left) &&
+        (shift || fitsShort(words, nodes, kinds, links, b, v, m, fast, q, right))
+    if t == 24 || (small && !shift && (t == 2 || op == '/' || op == '%')) {
+        x = short(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, left)
+        if shift {
+            y = amount(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, right, 31)
+            return "(" + x + operatorText(op) + y + ")"
+        }
+        y = short(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, right)
+        if op != '/' && op != '%' { return "(" + x + operatorText(op) + y + ")" }
+        direct = divides(words, nodes, kinds, links, b, v, m, fast, q, n)
+        r = ranges.range(words, nodes, kinds, links, b, v, m, fast, q, left)
+        if direct || t != 2 || r.lo != 0 - (1 << 31) { return quotient(mut q, op, x, y, direct) }
+        // The smallest int divided by -1 is not an int.
+        return cast(2, quotient(mut q, op, "long(" + bare(x) + ")", "long(" + bare(y) + ")", false))
+    }
+    if op == typing.shiftRight() && small {
+        fixed = spelling.literal(words, nodes, right)
+        r = ranges.range(words, nodes, kinds, links, b, v, m, fast, q, right)
+        x = short(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, left)
+        if spelling.isNumber(nodes, fixed) {
+            count = nodes[5*fixed+2] & 63
+            if count > 31 && t == 1 { return shiftedOut(x) }
+            return "(" + x + " >> " + text(spelling.least(count, 31)) + ")"
+        }
+        if r.hi <= 31 {
+            y = low(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, right)
+            return "(" + x + " >> " + y + ")"
+        }
+    }
+    if op == typing.shiftRight() || op == '/' || op == '%' {
+        return cast(t, wide64(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n))
+    }
+    x = lowParts(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n)
+    if t == 2 { return "int(" + bare(x) + ")" }
+    return x
+}
+
+// The low bits of an operation from the low bits of its operands.
+fn lowParts(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, mut pre: stringVector, n: u64
+) -> string {
+    left = nodes[5*n+2]
+    right = nodes[5*n+3]
+    op = nodes[5*n] >> 8 & 65535
+    if op == typing.shiftLeft() {
+        fixed = spelling.literal(words, nodes, right)
+        if !spelling.isNumber(nodes, fixed) {
+            return "uint(" + bare(wide64(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n)) + ")"
+        }
+        x = low(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, left)
+        if nodes[5*fixed+2] & 63 > 31 { return shiftedOut(x) }
+        return "(" + x + " << " + text(nodes[5*fixed+2] & 63) + ")"
+    }
+    x = low(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, left)
+    y = low(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, right)
+    return "(" + x + operatorText(op) + y + ")"
+}
+
+fn shortCall(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, mut pre: stringVector, n: u64
+) -> string {
+    t = kinds[n] & 255
+    f = links[n]
+    child = nodes[5*n+3]
+    from = kinds[child] & 255
+    if f != 0 {
+        x = call(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n)
+        if t == 24 || fast[f] & 1 == 0 { return x }
+        return cast(t, x)
+    }
+    key = words[nodes[5*n+2]]
+    if t == 2 && nodes[5*child] & 255 == tree.kindNum() { return signedText(nodes[5*child+2]) }
+    if t == 2 && m[3*n] == 1 {
+        x = element(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, child)
+        helper(mut q, prelude.near())
+        touch(mut q, 2)
+        return "vela_near(" + x + ", low)"
+    }
+    if key == "popcount" {
+        if fitsShort(words, nodes, kinds, links, b, v, m, fast, q, child) {
+            return "popcount(" + bare(short(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, child)) + ")"
+        }
+        return "uint(popcount(" + bare(wide(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, child)) + "))"
+    }
+    if key == "f32Bits" { return raw(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, child) }
+    if !ranges.isInteger(from) {
+        return cast(t, wide64(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n))
+    }
+    if key == "u32" && !fitsShort(words, nodes, kinds, links, b, v, m, fast, q, child) {
+        helper(mut q, prelude.narrow())
+        touch(mut q, 1)
+        return "vela_narrow(" + bare(wide(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, child)) + ", trap)"
+    }
+    if from == t || (from != 2 && t != 2) {
+        return short(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, child)
+    }
+    x = low(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, child)
+    if t == 2 { return "int(" + bare(x) + ")" }
+    return x
+}
+
+fn wide(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, mut pre: stringVector, n: u64
+) -> string {
+    kind = nodes[5*n] & 255
+    t = kinds[n] & 255
+    plain = kind == tree.kindNum() || kind == tree.kindLen()
+    if t == 2 && kind == tree.kindCall() && links[n] == 0 && nodes[5*nodes[5*n+3]] & 255 == tree.kindNum() { return longText(nodes[5*nodes[5*n+3]+2]) }
+    if !plain && (t == 24 || fitsShort(words, nodes, kinds, links, b, v, m, fast, q, n)) {
+        x = bare(short(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n))
+        if t == 2 { return "long(" + x + ")" }
+        return "ulong(" + x + ")"
+    }
+    return wide64(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n)
+}
+
+fn wide64(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, mut pre: stringVector, n: u64
+) -> string {
+    kind = nodes[5*n] & 255
+    t = kinds[n] & 255
+    left = nodes[5*n+2]
+    right = nodes[5*n+3]
+    op = nodes[5*n] >> 8 & 65535
+    if kind == tree.kindNum() {
+        if t != 2 { return text(left) + "ul" }
+        return longText(left)
+    }
+    if kind == tree.kindLen() { return bounds.measured(mut needs, words, b[links[n]]) }
+    if kind == tree.kindVar() {
+        if links[n] == 0 || ranges.form(v, links[n]) == 0 { refuse(mut q) }
+        return nameOf(words, b, links[n])
+    }
+    if kind == tree.kindIndex() {
+        waiting = forwarded(words, nodes, kinds, links, b, q, n)
+        if waiting != 0 {
+            if q[2048+8*waiting-6] & 2 != 0 { return "ulong(" + texts[q[2048+8*waiting-5]] + ")" }
+            return texts[q[2048+8*waiting-5]]
+        }
+        return element(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n)
+    }
+    if kind == tree.kindCall() {
+        if links[n] != 0 { return call(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n) }
+        key = words[left]
+        source = spelling.origin(words, nodes, right)
+        if kinds[right] & 255 == 3 && kinds[source] & 255 == 25 && (key == "u64" || key == "i64") {
+            id = prelude.toWord()
+            name = "vela_ulong("
+            if key == "i64" {
+                id = prelude.toSigned()
+                name = "vela_long("
+            }
+            helper(mut q, id)
+            x = real(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, source)
+            // A NaN gives zero on both sides, whatever its bits are.
+            return name + "as_type<uint>(" + bare(x.code) + "))"
+        }
+        if !ranges.isInteger(kinds[right] & 255) {
+            refuse(mut q)
+            return "0"
+        }
+        x = wide(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, right)
+        if t == 2 { return "long(" + bare(x) + ")" }
+        return "ulong(" + bare(x) + ")"
+    }
+    if kind == tree.kindUnary() {
+        x = wide(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, right)
+        if op == '~' { return "(~" + x + ")" }
+        return "long(0ul - ulong(" + bare(x) + "))"
+    }
+    if kind != tree.kindBinary() {
+        refuse(mut q)
+        return "0"
+    }
+    x = wide(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, left)
+    if op == typing.shiftLeft() || op == typing.shiftRight() {
+        y = amount(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, right, 63)
+        if t == 2 && op == typing.shiftLeft() { return "long(ulong(" + bare(x) + ") << " + y + ")" }
+        return "(" + x + operatorText(op) + y + ")"
+    }
+    y = wide(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, right)
+    if op == '/' || op == '%' { return quotient(mut q, op, x, y, divides(words, nodes, kinds, links, b, v, m, fast, q, n)) }
+    if t == 2 && (op == '+' || op == '-' || op == '*') {
+        // Signed overflow is undefined in Metal and wraps in Vela.
+        r = ranges.range(words, nodes, kinds, links, b, v, m, fast, q, n)
+        if !ranges.moderate(r) { return "long(ulong(" + bare(x) + ")" + operatorText(op) + "ulong(" + bare(y) + "))" }
+    }
+    return "(" + x + operatorText(op) + y + ")"
+}
+
+fn integer(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, mut pre: stringVector, n: u64, narrow: bool
+) -> string {
+    if narrow { return short(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n) }
+    return wide(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n)
+}
+
+// Conditions
+
+fn condition(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, mut pre: stringVector, n: u64
+) -> string {
+    kind = nodes[5*n] & 255
+    left = nodes[5*n+2]
+    right = nodes[5*n+3]
+    op = nodes[5*n] >> 8 & 65535
+    if kind == tree.kindBool() {
+        if left == 0 { return "false" }
+        return "true"
+    }
+    if kind == tree.kindVar() {
+        if links[n] == 0 || ranges.form(v, links[n]) == 0 { refuse(mut q) }
+        return nameOf(words, b, links[n])
+    }
+    if kind == tree.kindUnary() && op == '!' {
+        return "(!" + condition(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, right) + ")"
+    }
+    if kind == tree.kindCall() && links[n] != 0 {
+        return call(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n)
+    }
+    if kind != tree.kindBinary() {
+        refuse(mut q)
+        return "false"
+    }
+    t = kinds[left] & 255
+    x = ""
+    y = ""
+    if op == 0x2626 || op == 0x7c7c {
+        // The left side decides whether the right one runs.
+        x = condition(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, left)
+        before = ranges.remember(v, q)
+        learned = q[11]
+        first = q[17]
+        ranges.learn(words, nodes, kinds, links, b, mut v, m, fast, mut q, left, op == 0x2626)
+        q[10] = q[10] + 1
+        q[17] = 0
+        y = condition(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, right)
+        q[17] = first
+        q[10] = q[10] - 1
+        q[11] = learned
+        ranges.restore(mut v, q, before)
+    } else if t == 4 {
+        x = condition(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, left)
+        y = condition(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, right)
+    } else if t == 25 {
+        // A NaN compares the same on both sides.
+        first = real(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, left)
+        second = real(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, right)
+        x = first.code
+        y = second.code
+    } else {
+        narrow = fitsShort(words, nodes, kinds, links, b, v, m, fast, q, left) && fitsShort(words, nodes, kinds, links, b, v, m, fast, q, right)
+        x = integer(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, left, narrow)
+        y = integer(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, right, narrow)
+    }
+    return "(" + x + operatorText(op) + y + ")"
+}
+
+// f32
+
+// Make a value a tested one, so that a product of two of them is exact. The
+// test of a variable stays true until the next assignment.
+fn kept(
+    nodes: u64[], links: u64[], mut v: u64[], mut q: u64[], mut pre: stringVector, n: u64, x: Real
+) -> Real {
+    helper(mut q, prelude.kept())
+    touch(mut q, 2)
+    if nodes[5*n] & 255 == tree.kindVar() && q[17] == 1 {
+        push(mut pre, "low = min(low, vela_rank(" + x.code + "));")
+        v[2*links[n]+3] = ranges.packed(ranges.tested())
+        return Real(x.code, ranges.tested())
+    }
+    return Real("vela_kept(" + bare(x.code) + ", low)", ranges.tested())
+}
+
+fn real(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, mut pre: stringVector, n: u64
+) -> Real {
+    if !floatsReady() { refuse(mut q) }
+    kind = nodes[5*n] & 255
+    t = kinds[n] & 255
+    left = nodes[5*n+2]
+    right = nodes[5*n+3]
+    op = nodes[5*n] >> 8 & 65535
+    if kind == tree.kindVar() {
+        g = links[n]
+        if g == 0 || ranges.form(v, g) == 0 { refuse(mut q) }
+        if ranges.form(v, g) & ranges.isFloat() != 0 { return Real(nameOf(words, b, g), ranges.unpacked(v[2*g+3])) }
+    }
+    if kind == tree.kindUnary() && op == '-' {
+        x = real(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, right)
+        return Real("(-" + x.code + ")", x.fine)
+    }
+    if kind == tree.kindBinary() && !spelling.isComparison(op) {
+        return arithmetic(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, op, left, right)
+    }
+    if kind == tree.kindIndex() {
+        waiting = forwarded(words, nodes, kinds, links, b, q, n)
+        if waiting != 0 && q[2048+8*waiting-6] & 4 != 0 { return Real(texts[q[2048+8*waiting-5]], ranges.unpacked(q[2048+8*waiting-4])) }
+    }
+    if kind == tree.kindCall() {
+        if links[n] != 0 {
+            x = call(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n)
+            return Real(x, ranges.unpacked(fast[links[n]+4]))
+        }
+        key = words[left]
+        if key == "sqrt" {
+            x = real(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, right)
+            return Real("precise::sqrt(" + bare(x.code) + ")", ranges.rootFine(x.fine))
+        }
+        if facts.single(kinds, n) {
+            inner = nodes[5*right+3]
+            if nodes[5*right] & 255 == tree.kindBinary() {
+                return arithmetic(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre,
+                    nodes[5*right] >> 8 & 65535, nodes[5*right+2], inner)
+            }
+            return real(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, right)
+        }
+        if key == "f32" || key == "f64" { return rounded(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, right) }
+    }
+    if t == 3 { return rounded(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n) }
+    helper(mut q, prelude.kept())
+    touch(mut q, 2)
+    x = raw(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n)
+    return Real("vela_kept(" + bare(x) + ", low)", ranges.tested())
+}
+
+// The value of f32(n). An f64 inside holds a literal, an integer or an f32
+// exactly, or is one operation on such values, which rounds the same way when
+// the device does it in f32.
+fn rounded(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, mut pre: stringVector, n: u64
+) -> Real {
+    source = spelling.origin(words, nodes, n)
+    from = kinds[source] & 255
+    if from == 25 { return real(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, source) }
+    if from == 3 {
+        w = spelling.decimalBits(nodes, source)
+        // A subnormal literal stays with the checked version.
+        if w & 0x7f800000 == 0 && w << 33 != 0 { refuse(mut q) }
+        return Real(spelling.floatText(w, true), ranges.literalFine(w))
+    }
+    whole = ranges.Fine(4096, 4096)
+    if fitsShort(words, nodes, kinds, links, b, v, m, fast, q, source) {
+        return Real("float(" + bare(short(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, source)) + ")", whole)
+    }
+    helper(mut q, prelude.fromWord())
+    if from == 2 { helper(mut q, prelude.fromSigned()) }
+    return Real("vela_float(" + bare(wide(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, source)) + ")", whole)
+}
+
+fn arithmetic(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, mut pre: stringVector, op: u64, left: u64, right: u64
+) -> Real {
+    x = real(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, left)
+    y = real(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, right)
+    goal = ranges.tested()
+    if op == '*' {
+        twice = nodes[5*left] & 255 == tree.kindVar() && nodes[5*right] & 255 == tree.kindVar() && links[left] == links[right]
+        product = ranges.timesFine(x.fine, y.fine)
+        if product.least < ranges.normal() && x.fine.least < goal.least && x.fine.least <= y.fine.least {
+            x = kept(nodes, links, mut v, mut q, mut pre, left, x)
+            if twice { y = x }
+            product = ranges.timesFine(x.fine, y.fine)
+        }
+        if product.least < ranges.normal() && y.fine.least < goal.least {
+            y = kept(nodes, links, mut v, mut q, mut pre, right, y)
+            product = ranges.timesFine(x.fine, y.fine)
+        }
+        if product.least < ranges.normal() && x.fine.least < goal.least {
+            x = kept(nodes, links, mut v, mut q, mut pre, left, x)
+            product = ranges.timesFine(x.fine, y.fine)
+        }
+        if product.least < ranges.normal() { refuse(mut q) }
+        return Real("(" + x.code + " * " + y.code + ")", product)
+    }
+    if op == '+' || op == '-' {
+        if x.fine.grid < ranges.normal() { x = kept(nodes, links, mut v, mut q, mut pre, left, x) }
+        if y.fine.grid < ranges.normal() { y = kept(nodes, links, mut v, mut q, mut pre, right, y) }
+        return Real("(" + x.code + operatorText(op) + y.code + ")", ranges.plusFine(x.fine, y.fine))
+    }
+    if op != '/' { refuse(mut q) }
+    helper(mut q, prelude.quotient())
+    touch(mut q, 3)
+    return Real("vela_quotient(" + bare(x.code) + ", " + bare(y.code) + ", trap, low)", ranges.tested())
+}
+
+// The bits of an f32, to copy or to look at. The bits of a NaN that the
+// device has computed may differ from the CPU's.
+fn raw(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, mut pre: stringVector, n: u64
+) -> string {
+    if !floatsReady() { refuse(mut q) }
+    kind = nodes[5*n] & 255
+    left = nodes[5*n+2]
+    right = nodes[5*n+3]
+    op = nodes[5*n] >> 8 & 65535
+    if kind == tree.kindVar() {
+        g = links[n]
+        if g == 0 || ranges.form(v, g) == 0 { refuse(mut q) }
+        if ranges.form(v, g) & ranges.isFloat() == 0 { return nameOf(words, b, g) }
+    }
+    if kind == tree.kindIndex() {
+        waiting = forwarded(words, nodes, kinds, links, b, q, n)
+        if waiting == 0 { return element(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n) }
+        if q[2048+8*waiting-6] & 4 == 0 { return texts[q[2048+8*waiting-5]] }
+    }
+    if kind == tree.kindCall() && links[n] == 0 && !facts.single(kinds, n) {
+        if words[left] == "f32FromBits" {
+            return short(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, right)
+        }
+        source = spelling.origin(words, nodes, right)
+        if words[left] == "f32" && kinds[source] & 255 == 3 { return spelling.hexText(spelling.decimalBits(nodes, source)) }
+        if words[left] == "f32" && kinds[source] & 255 == 25 && isCopy(words, nodes, links, v, source) {
+            helper(mut q, prelude.quiet())
+            return "vela_quiet(" + bare(raw(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, source)) + ")"
+        }
+    }
+    if kind == tree.kindUnary() && isCopy(words, nodes, links, v, right) {
+        return "(" + raw(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, right) + " ^ 0x80000000u)"
+    }
+    x = real(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n)
+    helper(mut q, prelude.bits())
+    touch(mut q, 2)
+    return "vela_bits(" + bare(x.code) + ", low)"
+}
+
+// An f32 that comes straight from an array or from a variable of raw bits.
+fn isCopy(words: stringVector, nodes: u64[], links: u64[], v: u64[], n: u64) -> bool {
+    kind = nodes[5*n] & 255
+    if kind == tree.kindVar() { return ranges.form(v, links[n]) & ranges.isFloat() == 0 }
+    if kind == tree.kindIndex() { return true }
+    if kind == tree.kindUnary() { return isCopy(words, nodes, links, v, nodes[5*n+3]) }
+    return kind == tree.kindCall() && links[n] == 0 && words[nodes[5*n+2]] == "f32FromBits"
+}
+
+// Calls of Vela functions. Ranges of the arguments flow into the parameters,
+// whose function is written again if one grows.
+
+fn call(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, mut pre: stringVector, n: u64
+) -> string {
+    f = links[n]
+    if fast[f+1] == 0 { refuse(mut q) }
+    out = functionText(words, d, q, f) + "("
+    item = nodes[5*n+3]
+    for j in 0..d[f+6] {
+        if j > 0 { out = out + ", " }
+        out = out + argument(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, item,
+            fast[f+10+2*j], fast[f+11+2*j] == 1)
+        item = nodes[5*item+4]
+    }
+    if fast[f+5] & 4 != 0 {
+        out = out + separator(out) + "left"
+        q[9] = q[9] | 4
+    }
+    if fast[f+5] & 1 != 0 { out = out + separator(out) + "trap" }
+    if fast[f+5] & 2 != 0 { out = out + separator(out) + "low" }
+    touch(mut q, fast[f+5] & 3)
+    return out + ")"
+}
+
+fn separator(before: string) -> string {
+    if before[before.len-1] == '(' { return "" }
+    return ", "
+}
+
+fn functionText(words: stringVector, d: u64[], q: u64[], f: u64) -> string {
+    return "q" + text(q[16]) + "_" + spelling.functionText(words, d, f)
+}
+
+fn argument(
+    words: stringVector, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], mut m: u64[], fast: u64[],
+    mut q: u64[], mut texts: stringVector, mut needs: stringVector, mut pre: stringVector, n: u64, g: u64, narrow: bool
+) -> string {
+    t = kinds[n] & 255
+    if t == 4 { return bare(condition(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n)) }
+    if t == 25 {
+        if g == 0 || v[2*g+8] & 2 == 0 {
+            return bare(raw(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n))
+        }
+        x = real(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n)
+        goal = ranges.tested()
+        if x.fine.least < goal.least || x.fine.grid < goal.grid { x = kept(nodes, links, mut v, mut q, mut pre, n, x) }
+        return bare(x.code)
+    }
+    if g != 0 && t != 24 && q[25] == 0 {
+        r = ranges.range(words, nodes, kinds, links, b, v, m, fast, q, n)
+        grown = r
+        if v[2*g+9] == 1 { grown = ranges.hull(t, r, ranges.Range(v[2*g+10], v[2*g+11])) }
+        if v[2*g+9] == 0 || grown.lo != v[2*g+10] || grown.hi != v[2*g+11] {
+            // Jump to the whole type instead of creeping toward it.
+            if q[14] > 5 { grown = ranges.short(t) }
+            if q[14] > 5 && !ranges.within(t, r, grown) || q[14] > 9 { grown = ranges.whole(t) }
+            v[2*g+9] = 1
+            v[2*g+10] = grown.lo
+            v[2*g+11] = grown.hi
+            q[3] = 1
+        }
+    }
+    return bare(integer(words, d, nodes, kinds, links, b, mut v, mut m, fast, mut q, mut texts, mut needs, mut pre, n, narrow))
+}

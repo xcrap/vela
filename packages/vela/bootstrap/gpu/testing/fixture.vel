@@ -47,6 +47,16 @@ fn marks(nodes: u64[], mut kinds: u64[], name: u64, n: u64) {
     }
 }
 
+// Every f32(...) around one f64 operation or root counts as one operation.
+// The tests use only operands for which that is true.
+fn single(words: stringVector, nodes: u64[], mut kinds: u64[], links: u64[], n: u64) {
+    if nodes[5*n] & 255 != tree.kindCall() || links[n] != 0 || words[nodes[5*n+2]] != "f32" { return }
+    child = nodes[5*n+3]
+    if kinds[child] & 255 != 3 { return }
+    root = nodes[5*child] & 255 == tree.kindCall() && words[nodes[5*child+2]] == "sqrt"
+    if root || nodes[5*child] & 255 == tree.kindBinary() { kinds[n] = kinds[n] | (1 << 37) }
+}
+
 fn sizeShift(t: u64) -> u64 {
     if t == 8 { return 3 }
     if t == 9 { return 0 }
@@ -78,6 +88,7 @@ fn main() {
         if d[f+5] == 3 { typing.function(mut words, mut ids, d, mut nodes, mut kinds, mut links, mut b, f) }
         f = d[f]
     }
+    for n in 1..d[1] { single(words, nodes, mut kinds, links, n) }
     plans = array(65536)
     r = 8
     f = 128
@@ -106,6 +117,8 @@ fn main() {
             plans[r+5] = d[f+1]
             // A name like k_batch_sum puts the loop into a batch.
             if name.len > 8 && program.part(name, 2, 8) == "batch_" { plans[r+6] = 8 }
+            // With one like c_known_sum the estimate is an upper bound.
+            if name.len > 8 && program.part(name, 2, 8) == "known_" { plans[r+6] = 16 }
             plans[r+7] = d[f+6]
             plans[r+8] = found.len
             at = r + 9

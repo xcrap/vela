@@ -179,6 +179,30 @@ fn binary(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[]
     spelling.closeIf(mut out, tight)
 }
 
+// f32(f64(a) + f64(b)) rounds twice on the CPU, and the result is that of one
+// f32 operation for + - * / and sqrt. The planner marks the calls where a and
+// b are f32 values or literals that an f32 holds exactly.
+fn singleOperation(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64) {
+    id = prelude.root()
+    if nodes[5*n] & 255 == tree.kindBinary() { id = floatOperation(nodes[5*n] >> 8 & 65535) }
+    facts.helper(mut p, id)
+    facts.checks(mut p)
+    spelling.add(mut out, prelude.called(id) + "(")
+    if nodes[5*n] & 255 == tree.kindBinary() {
+        operand(words, d, nodes, kinds, info, mut p, mut out, nodes[5*n+2])
+        spelling.add(mut out, ", ")
+    }
+    operand(words, d, nodes, kinds, info, mut p, mut out, nodes[5*n+3])
+    spelling.add(mut out, ", trap)")
+}
+
+fn operand(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64) {
+    source = spelling.origin(words, nodes, n)
+    if kinds[source] & 255 == 25 { checkedFloat(words, d, nodes, kinds, info, mut p, mut out, source, false) }
+    else if kinds[source] & 255 == 3 { spelling.floatLiteral(mut out, spelling.decimalBits(nodes, source), false) }
+    else { spelling.unsupported("an integer in f64 arithmetic") }
+}
+
 fn convert(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[], mut p: u64[], mut out: byteVector, n: u64, tight: bool) {
     key = words[nodes[5*n+2]]
     b = nodes[5*n+3]
@@ -186,6 +210,10 @@ fn convert(words: stringVector, d: u64[], nodes: u64[], kinds: u64[], info: u64[
     source = spelling.origin(words, nodes, b)
     from = kinds[source] & 255
     if key == "f32" {
+        if facts.single(kinds, n) {
+            singleOperation(words, d, nodes, kinds, info, mut p, mut out, b)
+            return
+        }
         if t == 25 {
             value(words, d, nodes, kinds, info, mut p, mut out, b, tight)
             return

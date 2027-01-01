@@ -1,0 +1,570 @@
+// What the quick version of a kernel knows about its values.
+//
+// The facts hold for the statement being written and under the conditions
+// that the quick version tests at its start. Otherwise it returns false and
+// the checked version runs. Nothing here counts as a proof for the planner.
+//
+// v holds twelve words for each binding of typing.vel, at v[2*g].
+//
+//   0      form: bit 0 in scope, bit 1 declared with 32 bits, bit 2 declared
+//          as a float, bit 3 the same value in all threads
+//   1, 2   least and greatest value, in the order of its type
+//   3      exponents of an f32, least | grid << 16, see Fine
+//   4, 5   one more than the place in texts of an upper and a lower bound
+//          that is the same in all threads
+//   6      a limit for the upper bound
+//   7      one while an enclosing loop counts its steps, see quick.vel
+//   8      kept between passes: bit 0 needs 64 bits, bit 1 is an operand of
+//          f32 arithmetic, bit 2 has steps that cannot be counted, bit 3
+//          takes part in an index, a range or a comparison
+//   9..11  kept between passes, for a parameter: one once it has been
+//          passed, and the least and greatest argument. For a u64 argument
+//          of the kernel, 10 is the least value that the kernel requires.
+//
+// m holds three words for each node. The first is one if the value has to
+// fit into 32 bits, which a condition at the start has settled. For an i64
+// from an array it says that the load tests for a small number. The others
+// are the smallest and largest step of an assignment like n = n + x, or the
+// largest number of iterations of a loop and the words of q[2] that the loop
+// may leave set for its next iteration.
+//
+// fast runs parallel to the declarations d. A function has one in bit 0 of
+// fast[f] if its result needs 64 bits, one in fast[f+1] once a result is
+// known, its range in the next two words, its exponents in fast[f+4], and in
+// fast[f+5] bit 2 if it takes the budget, bit 0 if the trap word and bit 1 if the low
+// word. Parameter j has its binding in fast[f+10+2*j] and one in the word
+// after it if it is declared with 32 bits.
+//
+// q is the state of the version being written, see quick.vel. Known order
+// between two values that do not change starts at q[4096], three words each:
+// one for less and zero for at most, then both nodes. q[11] counts them.
+import spelling
+import tree
+import typing
+
+struct Range {
+    lo: u64
+    hi: u64
+}
+
+// Every length, range end and u64 argument that takes part in an index is at
+// most this large. Sums of three such numbers still fit into 32 bits.
+fn capacity() -> u64 { return 1 << 30 }
+
+fn inScope() -> u64 { return 1 }
+fn isNarrow() -> u64 { return 2 }
+fn isFloat() -> u64 { return 4 }
+fn isUniform() -> u64 { return 8 }
+
+fn whole(t: u64) -> Range {
+    if t == 24 { return Range(0, 0xffffffff) }
+    if t == 2 { return Range(1 << 63, (1 << 63) - 1) }
+    return Range(0, ~0)
+}
+
+// The values of a 32-bit variable that stands for one of type t.
+fn short(t: u64) -> Range {
+    if t == 2 { return Range(0 - (1 << 31), (1 << 31) - 1) }
+    return Range(0, 0xffffffff)
+}
+
+fn before(t: u64, x: u64, y: u64) -> bool {
+    if t == 2 { return i64(x) < i64(y) }
+    return x < y
+}
+
+fn smaller(t: u64, x: u64, y: u64) -> u64 {
+    if before(t, x, y) { return x }
+    return y
+}
+
+fn larger(t: u64, x: u64, y: u64) -> u64 {
+    if before(t, x, y) { return y }
+    return x
+}
+
+fn hull(t: u64, x: Range, y: Range) -> Range {
+    return Range(smaller(t, x.lo, y.lo), larger(t, x.hi, y.hi))
+}
+
+fn within(t: u64, x: Range, y: Range) -> bool {
+    return !before(t, x.lo, y.lo) && !before(t, y.hi, x.hi)
+}
+
+fn fits(t: u64, x: Range) -> bool { return within(t, x, short(t)) }
+
+// Small enough that one sum or difference cannot overflow an i64. The range of
+// a u64 may pass the largest i64. Then its end is below its start here.
+fn moderate(x: Range) -> bool { return !before(2, x.hi, x.lo) && within(2, x, Range(0 - (1 << 61), 1 << 61)) }
+
+// The largest word with as many bits as n.
+fn filled(n: u64) -> u64 {
+    bits = n
+    for i in 0..6 { bits = bits | (bits >> (1 << i)) }
+    return bits
+}
+
+fn unsigned(op: u64, t: u64, x: Range, y: Range) -> Range {
+    all = whole(t)
+    width = 63
+    if t == 24 { width = 31 }
+    if op == '+' && x.hi <= all.hi - y.hi { return Range(x.lo + y.lo, x.hi + y.hi) }
+    if op == '-' && x.lo >= y.hi { return Range(x.lo - y.hi, x.hi - y.lo) }
+    if op == '*' && (y.hi == 0 || x.hi <= all.hi / y.hi) { return Range(x.lo * y.lo, x.hi * y.hi) }
+    if op == '/' {
+        if y.lo == 0 { return Range(0, x.hi) }
+        return Range(x.lo / y.hi, x.hi / y.lo)
+    }
+    if op == '%' {
+        if x.hi < y.lo { return x }
+        if y.hi == 0 { return Range(0, 0) }
+        return Range(0, spelling.least(x.hi, y.hi - 1))
+    }
+    if op == '&' { return Range(0, spelling.least(x.hi, y.hi)) }
+    if op == '|' || op == '^' { return Range(0, filled(x.hi | y.hi)) }
+    if op == typing.shiftRight() {
+        if y.hi > width { return Range(0, x.hi) }
+        return Range(x.lo >> y.hi, x.hi >> y.lo)
+    }
+    if op == typing.shiftLeft() && y.hi <= width && x.hi <= all.hi >> y.hi { return Range(x.lo << y.lo, x.hi << y.hi) }
+    return all
+}
+
+fn distance(n: u64) -> u64 {
+    if n >> 63 != 0 { return 0 - n }
+    return n
+}
+
+fn signed(op: u64, x: Range, y: Range) -> Range {
+    all = whole(2)
+    short32 = fits(2, x) && fits(2, y)
+    calm = moderate(x) && moderate(y)
+    far = larger(1, distance(x.lo), distance(x.hi))
+    zero = Range(0, 0)
+    if op == '+' && calm { return Range(x.lo + y.lo, x.hi + y.hi) }
+    if op == '-' && calm { return Range(x.lo - y.hi, x.hi - y.lo) }
+    if op == '*' && short32 {
+        a = x.lo * y.lo
+        b = x.lo * y.hi
+        c = x.hi * y.lo
+        e = x.hi * y.hi
+        return hull(2, hull(2, Range(a, a), Range(b, b)), hull(2, Range(c, c), Range(e, e)))
+    }
+    if op == '/' && moderate(x) {
+        // Truncation moves toward zero, so no quotient is farther from it.
+        if before(2, 0, y.lo) {
+            return Range(u64(i64(smaller(2, x.lo, 0)) / i64(y.lo)), u64(i64(larger(2, x.hi, 0)) / i64(y.lo)))
+        }
+        return Range(0 - far, far)
+    }
+    if op == '%' && calm {
+        rest = larger(1, distance(y.lo), distance(y.hi))
+        if rest != 0 { rest = rest - 1 }
+        rest = spelling.least(rest, far)
+        found = Range(0 - rest, rest)
+        if !before(2, x.lo, 0) { found = Range(0, rest) }
+        return found
+    }
+    positive = !before(2, x.lo, 0)
+    other = !before(2, y.lo, 0)
+    if op == '&' {
+        if positive && other { return Range(0, spelling.least(x.hi, y.hi)) }
+        if positive { return Range(0, x.hi) }
+        if other { return Range(0, y.hi) }
+    }
+    if (op == '|' || op == '^') && positive && other { return Range(0, filled(x.hi | y.hi)) }
+    // The upper half of both words repeats the sign.
+    if (op == '&' || op == '|' || op == '^') && short32 { return short(2) }
+    if op == typing.shiftRight() && y.hi <= 63 {
+        return hull(2, hull(2, sloped(x.lo, y.lo), sloped(x.lo, y.hi)), hull(2, sloped(x.hi, y.lo), sloped(x.hi, y.hi)))
+    }
+    if op == typing.shiftLeft() && y.lo == y.hi && y.hi < 31 && fits(2, x) { return Range(x.lo << y.lo, x.hi << y.hi) }
+    return all
+}
+
+fn sloped(x: u64, count: u64) -> Range {
+    y = u64(i64(x) >> count)
+    return Range(y, y)
+}
+
+fn form(v: u64[], g: u64) -> u64 { return v[2*g] }
+fn held(v: u64[], g: u64) -> Range { return Range(v[2*g+1], v[2*g+2]) }
+
+fn hold(mut v: u64[], g: u64, r: Range) {
+    v[2*g+1] = r.lo
+    v[2*g+2] = r.hi
+}
+
+// A name that keeps one value for as long as it is in scope.
+fn settled(b: u64[], g: u64) -> bool { return b[g+3] & typing.reassigned() == 0 }
+
+// The node of the value that declares a name, or of the loop of a loop
+// variable. Zero for a parameter and for the field of a record, whose binding
+// names the record in that word.
+fn declaring(b: u64[], g: u64) -> u64 {
+    if b[g+3] & typing.fieldBinding() != 0 { return 0 }
+    return b[g+5]
+}
+
+// The expression has the same value wherever its names are in scope.
+fn stable(words: stringVector, nodes: u64[], links: u64[], b: u64[], n: u64) -> bool {
+    kind = nodes[5*n] & 255
+    if kind == tree.kindNum() || kind == tree.kindLen() { return true }
+    if kind == tree.kindVar() { return links[n] != 0 && settled(b, links[n]) }
+    if kind == tree.kindUnary() { return stable(words, nodes, links, b, nodes[5*n+3]) }
+    if kind == tree.kindBinary() {
+        return stable(words, nodes, links, b, nodes[5*n+2]) && stable(words, nodes, links, b, nodes[5*n+3])
+    }
+    if kind == tree.kindCall() && links[n] == 0 {
+        key = words[nodes[5*n+2]]
+        return (key == "u64" || key == "i64" || key == "u32") && stable(words, nodes, links, b, nodes[5*n+3])
+    }
+    return false
+}
+
+// Two stable expressions of the same shape.
+fn same(words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], x: u64, y: u64) -> bool {
+    if x == y { return stable(words, nodes, links, b, x) }
+    if nodes[5*x] & 0xffffff != nodes[5*y] & 0xffffff || kinds[x] & 255 != kinds[y] & 255 { return false }
+    kind = nodes[5*x] & 255
+    if kind == tree.kindNum() { return nodes[5*x+2] == nodes[5*y+2] }
+    if kind == tree.kindLen() { return links[x] == links[y] }
+    if kind == tree.kindVar() { return links[x] == links[y] && links[x] != 0 && settled(b, links[x]) }
+    if kind == tree.kindUnary() { return same(words, nodes, kinds, links, b, nodes[5*x+3], nodes[5*y+3]) }
+    if kind == tree.kindBinary() {
+        return same(words, nodes, kinds, links, b, nodes[5*x+2], nodes[5*y+2]) &&
+            same(words, nodes, kinds, links, b, nodes[5*x+3], nodes[5*y+3])
+    }
+    if kind != tree.kindCall() || links[x] != 0 || links[y] != 0 || nodes[5*x+2] != nodes[5*y+2] { return false }
+    return stable(words, nodes, links, b, x) && same(words, nodes, kinds, links, b, nodes[5*x+3], nodes[5*y+3])
+}
+
+// Whether x <= y is known.
+fn ordered(words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], q: u64[], x: u64, y: u64) -> bool {
+    for i in 0..q[11] {
+        at = 4096 + 3*i
+        if same(words, nodes, kinds, links, b, q[at+1], x) && same(words, nodes, kinds, links, b, q[at+2], y) { return true }
+    }
+    return false
+}
+
+// The node that x is known to be less than, or zero.
+fn ceiling(words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], q: u64[], x: u64) -> u64 {
+    i = q[11]
+    while i > 0 {
+        i = i - 1
+        at = 4096 + 3*i
+        if q[at] == 1 && same(words, nodes, kinds, links, b, q[at+1], x) { return q[at+2] }
+    }
+    return 0
+}
+
+fn isInteger(t: u64) -> bool { return t == 1 || t == 2 || t == 24 }
+
+// Whether a name is a u8[] or a string, whose elements are bytes.
+fn holdsBytes(b: u64[], g: u64) -> bool { return b[g+1] & 255 == 9 || b[g+1] & 255 == 5 }
+
+fn range(
+    words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], v: u64[], m: u64[], fast: u64[], q: u64[], n: u64
+) -> Range {
+    t = kinds[n] & 255
+    found = plainRange(words, nodes, kinds, links, b, v, m, fast, q, n)
+    if t == 1 && nodes[5*n] & 255 == tree.kindBinary() {
+        top = ceiling(words, nodes, kinds, links, b, q, n)
+        if top != 0 {
+            limit = range(words, nodes, kinds, links, b, v, m, fast, q, top)
+            if limit.hi != 0 && limit.hi <= found.hi && limit.hi > found.lo { found = Range(found.lo, limit.hi - 1) }
+        }
+    }
+    if m[3*n] == 1 && t == 1 && found.hi > 0xffffffff { found = Range(0, 0xffffffff) }
+    if m[3*n] == 1 && t == 2 { found = Range(0 - 65536, 65536) }
+    return found
+}
+
+fn plainRange(
+    words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], v: u64[], m: u64[], fast: u64[], q: u64[], n: u64
+) -> Range {
+    kind = nodes[5*n] & 255
+    t = kinds[n] & 255
+    left = nodes[5*n+2]
+    right = nodes[5*n+3]
+    all = whole(t)
+    if kind == tree.kindNum() { return Range(left, left) }
+    if kind == tree.kindVar() {
+        g = links[n]
+        if g == 0 || form(v, g) == 0 { return all }
+        return held(v, g)
+    }
+    if kind == tree.kindLen() { return Range(0, capacity()) }
+    if kind == tree.kindIndex() {
+        if holdsBytes(b, links[n]) { return Range(0, 255) }
+        return all
+    }
+    if kind == tree.kindUnary() {
+        x = range(words, nodes, kinds, links, b, v, m, fast, q, right)
+        op = (nodes[5*n] >> 8) & 65535
+        if op == '~' { return Range(~x.hi & all.hi | ~x.hi & all.lo, ~x.lo & (all.hi | all.lo)) }
+        if op == '-' && t == 2 && moderate(x) { return Range(0 - x.hi, 0 - x.lo) }
+        return all
+    }
+    if kind == tree.kindCall() {
+        f = links[n]
+        if f != 0 {
+            if fast[f+1] == 0 { return all }
+            return Range(fast[f+2], fast[f+3])
+        }
+        key = words[left]
+        if key == "popcount" { return Range(0, 64) }
+        from = kinds[right] & 255
+        if !isInteger(from) || (key != "u64" && key != "i64" && key != "u32") { return all }
+        x = range(words, nodes, kinds, links, b, v, m, fast, q, right)
+        if key == "u32" {
+            // A larger number traps.
+            if x.lo > all.hi { return all }
+            return Range(x.lo, spelling.least(x.hi, all.hi))
+        }
+        // A word keeps its value between u64 and i64 without the top bit.
+        if (key == "u64" && from == 2 || key == "i64" && from == 1) && (x.hi >> 63 != 0 || x.lo >> 63 != 0) { return all }
+        return x
+    }
+    if kind != tree.kindBinary() { return all }
+    op = (nodes[5*n] >> 8) & 65535
+    if spelling.isComparison(op) || !isInteger(t) { return all }
+    x = range(words, nodes, kinds, links, b, v, m, fast, q, left)
+    y = range(words, nodes, kinds, links, b, v, m, fast, q, right)
+    if t == 2 { return signed(op, x, y) }
+    if op == '-' && x.lo < y.hi && ordered(words, nodes, kinds, links, b, q, right, left) {
+        return Range(0, x.hi - spelling.least(x.hi, y.lo))
+    }
+    return unsigned(op, t, x, y)
+}
+
+// Conditions
+
+// Keep what a comparison says about one variable.
+fn trim(nodes: u64[], links: u64[], mut v: u64[], t: u64, n: u64, limit: Range) {
+    if nodes[5*n] & 255 != tree.kindVar() || links[n] == 0 || form(v, links[n]) == 0 { return }
+    g = links[n]
+    // The range of a counted variable covers all steps of its loop.
+    if v[2*g+7] != 0 { return }
+    lo = larger(t, v[2*g+1], limit.lo)
+    hi = smaller(t, v[2*g+2], limit.hi)
+    // An impossible branch never runs. Leave its facts alone.
+    if before(t, hi, lo) { return }
+    hold(mut v, g, Range(lo, hi))
+}
+
+// Count a step of a search. A chain such as b = a + a, c = b + b doubles the
+// work with each name, so a kernel that needs too many steps has no quick
+// version.
+fn step(mut q: u64[]) -> bool {
+    q[26] = q[26] + 1
+    if q[26] > 20000 { q[12] = 1 }
+    return q[12] == 0
+}
+
+// Whether the search for a bound of one expression can lead to another one,
+// by its parts, by what declares its names or by what it is less than. With
+// j = i + 1 the search for j asks for i, so i < j must not send the search for
+// i back to j.
+fn reaches(
+    words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut q: u64[], from: u64, target: u64
+) -> bool {
+    if !step(mut q) || same(words, nodes, kinds, links, b, from, target) { return true }
+    for i in 0..q[11] {
+        at = 4096 + 3*i
+        if q[at] == 1 && same(words, nodes, kinds, links, b, q[at+1], from) {
+            if reaches(words, nodes, kinds, links, b, mut q, q[at+2], target) { return true }
+        }
+    }
+    kind = nodes[5*from] & 255
+    child = nodes[5*from+3]
+    if kind == tree.kindVar() {
+        g = links[from]
+        if g == 0 || declaring(b, g) == 0 { return false }
+        n = declaring(b, g)
+        if b[g+3] & typing.loopVariable() == 0 { return reaches(words, nodes, kinds, links, b, mut q, n, target) }
+        if nodes[5*n] & 255 != tree.kindRange() { return false }
+        first = nodes[5*n+3]
+        return reaches(words, nodes, kinds, links, b, mut q, first, target) ||
+            reaches(words, nodes, kinds, links, b, mut q, nodes[5*first+4], target)
+    }
+    if kind == tree.kindBinary() {
+        return reaches(words, nodes, kinds, links, b, mut q, nodes[5*from+2], target) ||
+            reaches(words, nodes, kinds, links, b, mut q, child, target)
+    }
+    if kind != tree.kindUnary() && kind != tree.kindCall() { return false }
+    while child != 0 {
+        if reaches(words, nodes, kinds, links, b, mut q, child, target) { return true }
+        child = nodes[5*child+4]
+    }
+    return false
+}
+
+fn relate(mut q: u64[], strict: bool, x: u64, y: u64) {
+    if q[11] == 1000 { return }
+    at = 4096 + 3*q[11]
+    q[at] = 0
+    if strict { q[at] = 1 }
+    q[at+1] = x
+    q[at+2] = y
+    q[11] = q[11] + 1
+}
+
+// Learn that x < y, or x <= y.
+fn below(
+    words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], m: u64[], fast: u64[], mut q: u64[],
+    strict: bool, x: u64, y: u64
+) {
+    t = kinds[x] & 255
+    all = whole(t)
+    r = range(words, nodes, kinds, links, b, v, m, fast, q, x)
+    s = range(words, nodes, kinds, links, b, v, m, fast, q, y)
+    step = 0
+    if strict { step = 1 }
+    if !strict || s.hi != all.lo { trim(nodes, links, mut v, t, x, Range(all.lo, s.hi - step)) }
+    if !strict || r.lo != all.hi { trim(nodes, links, mut v, t, y, Range(r.lo + step, all.hi)) }
+    if t != 1 || !stable(words, nodes, links, b, x) || !stable(words, nodes, links, b, y) { return }
+    if strict && reaches(words, nodes, kinds, links, b, mut q, y, x) { return }
+    relate(mut q, strict, x, y)
+}
+
+// Learn from a condition that turned out true or false.
+fn learn(
+    words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut v: u64[], m: u64[], fast: u64[], mut q: u64[],
+    n: u64, truth: bool
+) {
+    kind = nodes[5*n] & 255
+    op = (nodes[5*n] >> 8) & 65535
+    x = nodes[5*n+2]
+    y = nodes[5*n+3]
+    if kind == tree.kindUnary() && op == '!' {
+        learn(words, nodes, kinds, links, b, mut v, m, fast, mut q, y, !truth)
+        return
+    }
+    if kind != tree.kindBinary() { return }
+    if (op == 0x2626 && truth) || (op == 0x7c7c && !truth) {
+        learn(words, nodes, kinds, links, b, mut v, m, fast, mut q, x, truth)
+        learn(words, nodes, kinds, links, b, mut v, m, fast, mut q, y, truth)
+        return
+    }
+    t = kinds[x] & 255
+    if !spelling.isComparison(op) || !isInteger(t) { return }
+    if op == '<' {
+        if truth { below(words, nodes, kinds, links, b, mut v, m, fast, mut q, true, x, y) }
+        else { below(words, nodes, kinds, links, b, mut v, m, fast, mut q, false, y, x) }
+    } else if op == '>' {
+        if truth { below(words, nodes, kinds, links, b, mut v, m, fast, mut q, true, y, x) }
+        else { below(words, nodes, kinds, links, b, mut v, m, fast, mut q, false, x, y) }
+    } else if op == 0x3d3c {
+        if truth { below(words, nodes, kinds, links, b, mut v, m, fast, mut q, false, x, y) }
+        else { below(words, nodes, kinds, links, b, mut v, m, fast, mut q, true, y, x) }
+    } else if op == 0x3d3e {
+        if truth { below(words, nodes, kinds, links, b, mut v, m, fast, mut q, false, y, x) }
+        else { below(words, nodes, kinds, links, b, mut v, m, fast, mut q, true, x, y) }
+    } else if (op == 0x3d3d) == truth {
+        r = range(words, nodes, kinds, links, b, v, m, fast, q, x)
+        trim(nodes, links, mut v, t, x, range(words, nodes, kinds, links, b, v, m, fast, q, y))
+        trim(nodes, links, mut v, t, y, r)
+    } else {
+        apart(nodes, links, mut v, t, x, range(words, nodes, kinds, links, b, v, m, fast, q, y))
+        apart(nodes, links, mut v, t, y, range(words, nodes, kinds, links, b, v, m, fast, q, x))
+    }
+}
+
+// A variable that differs from the end of its range.
+fn apart(nodes: u64[], links: u64[], mut v: u64[], t: u64, n: u64, other: Range) {
+    if other.lo != other.hi || nodes[5*n] & 255 != tree.kindVar() || links[n] == 0 || form(v, links[n]) == 0 { return }
+    g = links[n]
+    if v[2*g+7] != 0 || v[2*g+1] == v[2*g+2] { return }
+    if v[2*g+1] == other.lo { v[2*g+1] = other.lo + 1 }
+    if v[2*g+2] == other.lo { v[2*g+2] = other.lo - 1 }
+}
+
+// The facts about every name in scope, to come back to or to join.
+fn remember(v: u64[], q: u64[]) -> u64[] {
+    saved = array(3*q[0] + 1)
+    for i in 0..q[0] {
+        at = 2*q[64+i]
+        for j in 0..3 { saved[3*i+j] = v[at+1+j] }
+    }
+    return move saved
+}
+
+fn restore(mut v: u64[], q: u64[], saved: u64[]) {
+    for i in 0..q[0] {
+        at = 2*q[64+i]
+        for j in 0..3 { v[at+1+j] = saved[3*i+j] }
+    }
+}
+
+fn join(b: u64[], mut v: u64[], q: u64[], saved: u64[]) {
+    for i in 0..q[0] {
+        g = q[64+i]
+        r = hull(b[g+1] & 255, held(v, g), Range(saved[3*i], saved[3*i+1]))
+        hold(mut v, g, r)
+        v[2*g+3] = packed(weaker(unpacked(v[2*g+3]), unpacked(saved[3*i+2])))
+    }
+}
+
+// Exponents
+//
+// The device flushes subnormal f32 numbers. Instead of testing each result,
+// follow two exponents through the arithmetic. A value that is not zero has
+// at least the magnitude 2^least, and every value is a multiple of 2^grid.
+// Zero, infinity and NaN are exempt. Rounding keeps both. No operand or
+// result is subnormal while least stays at -126 or above. Exponents are
+// stored with 4096 added, and an exact zero has 8191. 09 checked the rules
+// below exhaustively in small formats, see semantics.md.
+struct Fine {
+    least: u64
+    grid: u64
+}
+
+fn normal() -> u64 { return 4096 - 126 }
+
+// What the test of the low word settles: zero, or at least 2^-51.
+fn tested() -> Fine { return Fine(4096 - 51, 4096 - 74) }
+
+// What every assignment to a variable that changes keeps, so that joins and
+// loops need no search.
+fn steady() -> Fine { return Fine(normal(), normal()) }
+
+fn packed(x: Fine) -> u64 { return x.least | (x.grid << 16) }
+fn unpacked(w: u64) -> Fine { return Fine(w & 65535, w >> 16 & 65535) }
+
+fn weaker(x: Fine, y: Fine) -> Fine {
+    return Fine(spelling.least(x.least, y.least), spelling.least(x.grid, y.grid))
+}
+
+fn literalFine(word: u64) -> Fine {
+    power = word >> 23 & 255
+    if power == 0 { return Fine(8191, 8191) }
+    digits = word & 0x7fffff | 0x800000
+    grid = 4096 + power - 150
+    while digits & 1 == 0 {
+        digits = digits >> 1
+        grid = grid + 1
+    }
+    return Fine(4096 + power - 127, grid)
+}
+
+fn timesFine(x: Fine, y: Fine) -> Fine {
+    if x.least == 8191 || y.least == 8191 { return Fine(8191, 8191) }
+    low = x.least + y.least - 4096
+    grid = x.grid + y.grid - 4096
+    if grid < low - 23 { grid = low - 23 }
+    return Fine(low, grid)
+}
+
+fn plusFine(x: Fine, y: Fine) -> Fine {
+    grid = spelling.least(x.grid, y.grid)
+    return Fine(grid, grid)
+}
+
+fn rootFine(x: Fine) -> Fine {
+    if x.least == 8191 { return x }
+    // Adding 4096 first makes the division round down.
+    low = (x.least + 4096) / 2
+    return Fine(low, low - 23)
+}
