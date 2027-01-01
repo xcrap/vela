@@ -123,7 +123,7 @@ class Verdicts(Base):
         slow = row(FAST, SLOW)
         slow["holds"][0]["held_s"] = 9.5
         self.write([slow], [row(FAST, SLOW)])
-        self.assertIn("at most 9.5 s and 1 times longer than the agreed 8 s", self.gathered()[2])
+        self.assertIn("at most 9.5 s. Holds over the agreed 8 s: 1.", self.gathered()[2])
 
     def test_every_section_names_its_rivals(self):
         self.assertEqual(set(compare.RIVALS), set(compare.SECTIONS))

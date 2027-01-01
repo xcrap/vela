@@ -70,7 +70,7 @@ TOOLS = {"ripgrep", "ripgrep_1", "BSD grep", "BSD grep -F", "bsd_grep", "bsd_fin
 KINDS = {"native": "Native programs", "library": "Libraries in another language", "tool": "Whole tools"}
 # What cannot be measured on this machine, and how to tell.
 MISSING = (
-    ("GNU grep", lambda ctx: ctx.tool("ggrep"), "The rows named BSD grep are Apple's grep, which is much slower. Nothing here compares Vela with GNU grep."),
+    ("GNU grep", lambda ctx: ctx.tool("ggrep"), "The rows named BSD grep are Apple's grep. Nothing here compares Vela with GNU grep."),
     ("The Silesia corpus", lambda ctx: os.environ.get("SILESIA"), "Compression ran on this repository's own corpus. Ratios and speeds cannot be set beside published Silesia results."),
 )
 
@@ -331,15 +331,14 @@ def summary(report, wrong, missing):
     out += table(losses) if losses else ["None."]
     out += ["", "## What is missing", ""]
     out += [f"- **{name}** is not on this Mac. {effect}" for name, effect in missing]
-    out += ["- Files came from the page cache. Nothing here describes a cold disk.",
-            "- Blood's rows for regular expressions, source search and the homepage tasks run its own command-line tools, such as bgrep, which do more than the task.",
-            "- These results say nothing about Linux, where Vela runs without its ARM64 kernels for macOS.", ""]
-    out += ["## Machine and versions", "", f"- Vela {tree['vela']}, commit {tree['commit']}",
-            f"- {host['cpu']}, {host['cores']} cores of which {host['fast_cores']} are performance cores, macOS {host['macos']}, {host['power']}",
+    out += ["- Every input had been read before the clocks started, so files came from the page cache. Nothing here describes a cold disk.",
+            "- Blood's rows for regular expressions, source search and the homepage tasks run its own command-line tools, such as bgrep, and not programs written for the task.",
+            "- These results say nothing about Linux or other processors.", ""]
+    out += ["## Machine and versions", "", f"- {tree['vela']}, commit {tree['commit']}",
+            f"- {host['cpu']}, {host['cores']} cores of which {host['fast_cores']} are performance cores, macOS {host['macos']}, on {host['power'].split(chr(39))[1] if chr(39) in host['power'] else host['power']}",
             *[f"- {name}: {version}" for name, version in host["tools"].items() if version],
             f"- Load average in {len(loads):,} rounds: median {statistics.median(loads):.1f}, highest {max(loads):.1f}. The raw files have it for each round.",
-            f"- The timing lock was held {len(holds):,} times, for at most {max(holds.values()):.1f} s"
-            f"{' and ' + str(over) + ' times longer than the agreed ' + str(HOLD) + ' s' if (over := sum(h > HOLD for h in holds.values())) else ''}.",
+            f"- The timing lock was held {len(holds):,} times, for at most {max(holds.values()):.1f} s. Holds over the agreed {HOLD} s: {sum(h > HOLD for h in holds.values())}.",
             f"- {sum(bool(r['noise']) for r in report['rows'])} of {len(report['rows'])} rows were noisy: samples that spread widely, time on "
             "efficiency cores or a load above the number of cores. The mark never changes a verdict.", ""]
     for section, (title, _, _) in SECTIONS.items():
