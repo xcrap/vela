@@ -16,6 +16,8 @@ import subprocess
 import tempfile
 import unittest
 
+from metal import needs_device
+
 GPU = Path(__file__).resolve().parent
 ROOT = GPU.parents[3]
 MODULES = ["scanner", "declarations", "types", "syntax", "literals", "tree", "core/decimal",
@@ -238,6 +240,7 @@ def scalar_source():
     return "\n".join(lines) + "\n"
 
 
+@needs_device()
 class Scalars(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -616,6 +619,7 @@ fn k_inner(a: f32[], b: u32[], mut out: f32[]) {
 """
 
 
+@needs_device(but=("test_offline_compiler_accepts_the_source", "test_flags_and_source"))
 class Control(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -901,6 +905,7 @@ fn k_loads(a: u64[], mut big: u64[]) {
 """
 
 
+@needs_device()
 class Sums(unittest.TestCase):
     def test_sums_over_counters_compile_and_match(self):
         program = Program(SUMS)
@@ -986,6 +991,7 @@ fn c_fixed(a: u64[], k: u64, mut out: u64[]) {
 """
 
 
+@needs_device()
 class Limits(unittest.TestCase):
     def test_no_loop_up_to_a_stale_value(self):
         program = Program(LIMITS + re.sub(r"\b([kc])_", r"\1_batch_", LIMITS[LIMITS.index("fn k_"):]))
@@ -1124,6 +1130,7 @@ fn mixf(a: f32, b: f32, first: bool) -> f32 {
 """
 
 
+@needs_device()
 class RandomPrograms(unittest.TestCase):
     def test_random_functions(self):
         count = 40

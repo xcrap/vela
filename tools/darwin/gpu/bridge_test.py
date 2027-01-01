@@ -1,18 +1,21 @@
 """Run the Metal bridge with its own kernels and compare every result with C."""
 import os
 from pathlib import Path
-import platform
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[2] / "packages/vela/bootstrap/gpu"))
+from metal import needs_device  # noqa: E402
+
 SOURCES = ("bridge_driver.m", "bridge.m", "device.m", "trace.m", "encode.m", "stream.m", "batch.m", "memory.m", "buffers.m")
 LINE = re.compile(r"vela-gpu: (dispatch|batch|fallback|summary)((?: [a-z_]+=\S+)+)")
 
 
-@unittest.skipUnless(platform.system() == "Darwin" and platform.machine() == "arm64", "Apple Silicon")
+@needs_device(but=("test_off_never_creates_a_device", "test_small_loops_stay_on_the_cpu"))
 class Bridge(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

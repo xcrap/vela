@@ -19,6 +19,8 @@ import subprocess
 import tempfile
 import unittest
 
+from metal import needs_device
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 SOURCE = HERE / "batch_program.vel"
@@ -84,6 +86,8 @@ def clean():
     return {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
 
 
+@needs_device(but=("test_an_element_is_reason_enough_to_wait", "test_device_turned_off",
+                   "test_finished_steps_are_not_applied_twice"))
 class Batches(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -95,9 +99,6 @@ class Batches(unittest.TestCase):
                                   capture_output=True, text=True, timeout=240)
             if made.returncode:
                 raise AssertionError(made.stdout + made.stderr)
-        probe = cls.start(cls.gpu, ("inline", COPIED, 1, 0), "force")
-        if "reason=device" in probe.stderr:
-            raise unittest.SkipTest("no Metal device")
 
     @staticmethod
     def start(program, case, mode="", warm=0):

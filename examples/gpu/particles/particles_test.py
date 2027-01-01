@@ -6,11 +6,15 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
+sys.path.insert(0, str(ROOT / "packages/vela/bootstrap/gpu"))
+from metal import needs_device  # noqa: E402
+
 BENCH = ROOT / "bench/gpu/particles/vela"
 COUNTS = (0, 1, 2, 63, 64, 65)
 SAMPLES = (("drift", 20011, 6), ("bodies", 1031, 3), ("tumble", 20011, 6))
@@ -210,18 +214,26 @@ class Particles(unittest.TestCase):
                     lit = sum(data[len(header) + (y * 1920 + frame * 320 + x) * 3 + 2] > 20 for y in range(320) for x in range(320))
                     self.assertGreater(lit, count / 3, f"frame {frame}")
 
-    def test_readme_commands(self):
+    def run_readme(self, first, last):
+        """Run some of the five commands in the guide and return what each one printed."""
         commands = re.search(r"```sh\n(\./vela run .*?)```", (HERE / "README.md").read_text(), re.S)[1].splitlines()
         self.assertEqual(len(commands), 5)
-        printed = {}
-        for command in commands:
-            if "--with-gpu" in command and not (ROOT / "packages/vela/bootstrap/gpu/main.vel").exists():
-                continue
+        printed = []
+        for command in commands[first:last]:
             with self.subTest(command=command):
                 result = subprocess.run(command, shell=True, cwd=ROOT, capture_output=True, text=True, timeout=300)
                 self.assertEqual(result.returncode, 0, result.stderr[-2000:])
-                printed[command] = result.stdout
-        self.assertEqual(printed[commands[0]], printed.get(commands[1], printed[commands[0]]))
+                printed.append(result.stdout)
+        return printed
+
+    def test_readme_commands(self):
+        plain, flagged, _ = self.run_readme(0, 3)
+        self.assertEqual(plain, flagged)
+
+    @needs_device()
+    def test_readme_commands_for_the_device(self):
+        # 300 steps of 16,384 bodies would keep the CPU busy for minutes.
+        self.run_readme(3, 5)
 
     def test_wind_prevents_subnormal_values(self):
         # 20,000 steps are more than five minutes of simulated time.
@@ -251,9 +263,8 @@ class Particles(unittest.TestCase):
         for name in ("particles.vel", "scene.vel"):
             self.assertEqual((BENCH / name).read_text(), (HERE / name).read_text(), name)
 
+    @needs_device()
     def test_every_word_on_the_device(self):
-        if not (ROOT / "packages/vela/bootstrap/gpu/main.vel").exists():
-            self.skipTest("this checkout has no GPU planner yet")
         binary = self.build("dump", "--with-gpu", suffix="-gpu")
         env = {"VELA_GPU": "require", "VELA_GPU_TRACE": "1"}
         for work, count, steps in self.cases():
@@ -278,11 +289,10 @@ class Particles(unittest.TestCase):
                 self.assertEqual(len(re.findall(r"^vela-gpu: fallback .*place=particles_drift .*reason=fault code=4",
                                                 trace, re.M)), 8, trace[-1500:])
 
+    @needs_device()
     def test_step_loops_on_the_device(self):
         # main.vel reads nothing between steps, so each step loop is one batch.
         # `tumble` holds its step loop, the others call one or two functions per step.
-        if not (ROOT / "packages/vela/bootstrap/gpu/main.vel").exists():
-            self.skipTest("this checkout has no GPU planner yet")
         binary = self.build("main", "--with-gpu", suffix="-gpu")
         for work, count, place, loops in (("drift", 3001, "fall", 1), ("bodies", 257, "orbit", 2),
                                           ("tumble", 3001, "particles_tumble", 1)):

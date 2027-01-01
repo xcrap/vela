@@ -37,6 +37,9 @@ Only loops written in the user's own modules can run on the GPU, including local
 | `table.vel` | The assembly tables |
 | `semantics.md` | CPU behavior at each edge that a shader must copy or report |
 | `testing/` | A fixture planner and a device runner for the shader tests |
+| `metal.py` | Asks Metal, not the bridge, whether this Mac has a device that the tests must use |
+
+A test that needs the device uses `needs_device` from `metal.py`, so a Mac without one lists it as skipped. Where a suitable device exists, a refusal by the bridge is a failure.
 
 ## Shader calling convention
 

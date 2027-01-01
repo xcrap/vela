@@ -19,6 +19,8 @@ import subprocess
 import tempfile
 import unittest
 
+from metal import needs_device
+
 ROOT = Path(__file__).resolve().parents[4]
 RUNTIME = re.compile(r"^vela-gpu: .*\n?", re.M)
 HUGE = 2**64
@@ -1057,6 +1059,7 @@ def clean():
     return {k: v for k, v in os.environ.items() if not k.startswith("VELA_")}
 
 
+@needs_device()
 class Hard(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -1067,8 +1070,6 @@ class Hard(unittest.TestCase):
         source.write_text(text)
         cls.cpu, cls.gpu = (Path(directory.name) / name for name in ("cpu", "gpu"))
         cls.build(source, cls.cpu, cls.gpu)
-        if "reason=device" in cls.start(cls.gpu, 0, VELA_GPU="force", VELA_GPU_TRACE="1").stderr:
-            raise unittest.SkipTest("no Metal device")
 
     @staticmethod
     def build(source, cpu, gpu):

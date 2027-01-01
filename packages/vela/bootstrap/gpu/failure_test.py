@@ -14,6 +14,8 @@ import subprocess
 import tempfile
 import unittest
 
+from metal import needs_device
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 SOURCE = HERE / "failure_program.vel"
@@ -33,6 +35,7 @@ def clean():
     return {k: v for k, v in os.environ.items() if not k.startswith("VELA_GPU")}
 
 
+@needs_device(but=("test_switched_off", "test_variables_never_enable_the_gpu"))
 class Failures(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -45,9 +48,6 @@ class Failures(unittest.TestCase):
             if made.returncode:
                 raise AssertionError(made.stdout + made.stderr)
         cls.expected = {}
-        probe = cls.start(cls.gpu, "rounds", COPIED, VELA_GPU="force", VELA_GPU_TRACE="1")
-        if "reason=device" in probe.stderr:
-            raise unittest.SkipTest("no Metal device")
 
     @staticmethod
     def start(program, scenario, size, **variables):

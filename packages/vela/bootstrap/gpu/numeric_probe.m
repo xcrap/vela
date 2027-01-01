@@ -321,7 +321,7 @@ int main(int argc, char **argv) { @autoreleasepool {
     if (argc != 4) { fprintf(stderr, "usage: numeric_probe PRELUDE.metal GROUP CASES\n"); return 2; }
     const char *group = argv[2];
     uint64_t total = strtoull(argv[3], 0, 10);
-    device = MTLCreateSystemDefaultDevice();
+    device = MTLCopyAllDevices().firstObject;
     if (!device) { printf("no device\n"); return 3; }
     NSError *error = nil;
     NSMutableString *source = [NSMutableString stringWithContentsOfFile:@(argv[1]) encoding:NSUTF8StringEncoding error:&error];

@@ -26,6 +26,7 @@ import tempfile
 import unittest
 
 import fuzz_program
+from metal import mac, needs_device
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
@@ -296,33 +297,14 @@ def sweep(seeds, modes, jobs=3, reduce=True, report=say):
     return failed, total
 
 
-def missing_device():
-    """Say why there is no GPU to compare with, or return nothing.
-
-    Only a machine without a Metal device may skip these tests. A failed
-    build or a refused loop is an error of the compiler or the bridge."""
-    source = "fn f(a: u32[], mut b: u32[]) {\n    for i in 0..a.len { b[i] = a[i] + u32(1) }\n}\nfn main() {\n    a = u32s(5000)\n    b = u32s(5000)\n    f(a, mut b)\n    print(b[4999])\n}\n"
-    with tempfile.TemporaryDirectory() as directory:
-        program, _ = build(source, Path(directory) / "gpu", gpu=True)
-        environment = dict(os.environ, VELA_GPU="force", VELA_GPU_TRACE="1")
-        done = subprocess.run([program], capture_output=True, text=True, timeout=60, env=environment)
-    if "reason=device" in done.stderr:
-        return "no Metal device"
-    if "vela-gpu: dispatch" not in done.stderr:
-        raise AssertionError(f"a trivial loop was not dispatched: {done.stderr.strip()}")
-    return None
-
-
 class Differential(unittest.TestCase):
     def test_cpu_agrees_with_c(self):
         failed, total = sweep(range(1, 13), ("c",), report=lambda text: None)
         self.assertEqual(failed, [])
         self.assertGreater(total["cases"], 100)
 
+    @needs_device()
     def test_gpu_agrees_with_cpu(self):
-        reason = missing_device()
-        if reason:
-            self.skipTest(reason)
         failed, total = sweep(range(100, 124), ("gpu",), report=lambda text: None)
         self.assertEqual(failed, [])
         self.assertGreater(total["dispatches"], 50)
@@ -349,10 +331,8 @@ HOSTILE = {
 
 
 class Hostile(unittest.TestCase):
+    @needs_device()
     def test_fixed_programs(self):
-        reason = missing_device()
-        if reason:
-            self.skipTest(reason)
         source = (HERE / "hostile_program.vel").read_text()
         with tempfile.TemporaryDirectory(prefix="vela-gpu-hostile-") as directory:
             cpu, _ = build(source, Path(directory) / "cpu")
@@ -402,7 +382,7 @@ def main():
     if options.pieces:
         modes += ("pieces",)
     if "gpu" in modes:
-        reason = missing_device()
+        reason = mac().reason
         if reason:
             print(reason, file=sys.stderr)
             return 2

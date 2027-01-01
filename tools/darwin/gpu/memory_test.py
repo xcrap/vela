@@ -1,13 +1,16 @@
 """Check how Vela arrays reach Metal buffers on a real device."""
 import os
 from pathlib import Path
-import platform
 import subprocess
+import sys
 import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
+sys.path.insert(0, str(ROOT / "packages/vela/bootstrap/gpu"))
+from metal import needs_device  # noqa: E402
+
 FLAGS = ["-arch", "arm64", "-O2", "-fobjc-arc", "-Wall", "-Wextra", "-Werror",
          "-mmacosx-version-min=11.0", "-DVELA_GPU_TEST"]
 
@@ -73,11 +76,8 @@ fn main() {
 }
 """
 
-apple = unittest.skipUnless(platform.system() == "Darwin" and platform.machine() == "arm64",
-                            "needs Apple Silicon")
 
-
-@apple
+@needs_device()
 class Memory(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -107,7 +107,7 @@ for name in "steps", "rollback", "find", "proof", "vanished", "refused":
             lambda self, name=name: self.run_case(name, "memory_batch_test"))
 
 
-@apple
+@needs_device()
 class Programs(unittest.TestCase):
     """The same source with and without the device, through the real runtime."""
 

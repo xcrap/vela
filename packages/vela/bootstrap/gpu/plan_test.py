@@ -16,7 +16,7 @@ import sys
 import tempfile
 import unittest
 
-from flag_test import missing_device
+from metal import mac
 
 ROOT = Path(__file__).resolve().parents[4]
 TOOLS = ROOT / ".build/darwin-arm64"
@@ -765,9 +765,6 @@ class Skipped(Case):
                 built.append(self.work / f"steps{steps}{len(flag)}")
                 done = subprocess.run([ROOT / "vela", "build", source, *flag, "-o", built[-1]], capture_output=True, text=True, env=environment())
                 self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-            missing = missing_device(built[1])
-            if missing:
-                self.skipTest(missing)
             for name in self.CASES:
                 want = subprocess.run([built[0], name], capture_output=True, text=True, timeout=120, env=environment())
                 if name in self.LOST:
@@ -1167,8 +1164,8 @@ fn main() {
         for mode in ("off", "force"):
             done = subprocess.run([flagged], capture_output=True, text=True, env={**environment(), "VELA_GPU": mode, "VELA_GPU_TRACE": "1"})
             self.assertEqual((done.returncode, done.stdout), (0, ordinary.stdout), done.stderr)
-        if missing_device(flagged):
-            self.skipTest("compared on the CPU only, " + missing_device(flagged))
+        if mac().reason:
+            self.skipTest("compared on the CPU only, " + mac().reason)
         places = re.findall(r"dispatch kernel=\w+ place=(\w+)", done.stderr)
         self.assertEqual(places, ["main", "scale", "table", "spread", "overlap"], done.stderr)
 

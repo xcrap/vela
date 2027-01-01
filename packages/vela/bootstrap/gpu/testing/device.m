@@ -26,7 +26,7 @@ static uint64_t word(void) {
 }
 
 int main(int argc, char **argv) { @autoreleasepool {
-    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    id<MTLDevice> device = MTLCopyAllDevices().firstObject;
     need(device != nil, "no Metal device");
     NSString *source = [NSString stringWithUTF8String:vela_gpu_source];
     need(source.length == vela_gpu_source_size, "source size differs");

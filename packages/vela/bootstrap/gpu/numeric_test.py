@@ -7,12 +7,13 @@ the device. VELA_NUMERIC_CASES raises the number of cases per operation, and
 """
 import os
 from pathlib import Path
-import platform
 import re
 import struct
 import subprocess
 import tempfile
 import unittest
+
+from metal import needs_device
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
@@ -175,7 +176,7 @@ class Semantics(unittest.TestCase):
         self.assertEqual(named, [row[0] for row in VALUES + TRAPS + LOOPS])
 
 
-@unittest.skipUnless(platform.system() == "Darwin" and platform.machine() == "arm64", "Metal needs an Apple Silicon Mac")
+@needs_device()
 class Metal(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -191,8 +192,6 @@ class Metal(unittest.TestCase):
         path = self.directory / "prelude.metal"
         path.write_text(prelude or self.prelude)
         result = subprocess.run([self.probe, path, group, str(cases)], capture_output=True, text=True, timeout=900)
-        if result.returncode == 3:
-            self.skipTest("no Metal device")
         self.assertIn(result.returncode, (0, 1), result.stdout + result.stderr)
         return result
 
