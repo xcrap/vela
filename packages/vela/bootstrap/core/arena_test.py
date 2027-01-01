@@ -1219,6 +1219,55 @@ vc_main:
     cbnz x9, vc_trap
 """)
 
+    def test_exact_mapping_among_live_neighbors(self):
+        # The only reference to a live mapping is a tagged interior
+        # pointer in an array. A second mapping of the same extent is
+        # dead, with dirty bytes spanning the new logical end.
+        self.probe(f"""
+    mov x0, #1
+    bl vc_array
+    mov x19, x0
+    mov x0, #2097152
+    bl vc_bytes
+    mov x1, #93
+    strb w1, [x0, #137]
+    add x2, x0, #137
+    orr x2, x2, #0x8000000000000000
+    str x2, [x19]
+    {clear(19)}
+    mov x0, #2097152
+    add x0, x0, #8
+    bl vc_bytes
+    mov x1, #-1
+    str x1, [x0]
+    mov x2, #2097152
+    str x1, [x0, x2]
+    {clear(19)}
+    mov x0, #2097152
+    add x0, x0, #3
+    bl vc_bytes
+    ldr x1, [x0]
+    cbnz x1, vc_trap
+    mov x2, #2097152
+    ldr x1, [x0, x2]
+    cbnz x1, vc_trap
+    ldr x1, [x19]
+    and x1, x1, #0x7fffffffffffffff
+    ldrb w2, [x1]
+    cmp x2, #93
+    b.ne vc_trap
+    adrp x9, .Amaps
+    add x9, x9, :lo12:.Amaps
+    ldur x10, [x9, #-24]
+    cmp x10, #2
+    b.ne vc_trap
+    ldp x10, x11, [x9, #-16]
+    mov x12, #4325376
+    cmp x10, x12
+    b.ne vc_trap
+    cbnz x11, vc_trap
+""")
+
     def test_mapping_probe_window(self):
         # Beyond one matching extent, use the conservative map-only
         # scan up to four extents. Bound work even on an empty root set.

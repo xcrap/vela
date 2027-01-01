@@ -17,7 +17,7 @@ class SmallArrays(unittest.TestCase):
     def execute(self, body, *, marker=True, capacity=4096, status=0, changed=False,
                 pair=True, exact=True, carve=True, wrappers=True, bound=True, collector=True,
                 sweep_probe=False, split=True, mapped_bounds=True, mark=True, live=True,
-                trap=True, initializers=0):
+                trap=True, initializers=0, index_probe=False):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
             kernel = folder / "kernel.s"
@@ -57,6 +57,8 @@ class SmallArrays(unittest.TestCase):
             if not live:
                 runtime = runtime.replace("orr x7, x7, #1\n    str x7, [x5]",
                                           "orr x7, x7, #2\n    str x7, [x5]")
+            if index_probe:
+                runtime = runtime.replace(".Aroots:\n", ".Aroots:\n    ret\n")
             if sweep_probe:
                 # Exit at the region boundary to inspect the sweep loop's
                 # registers, including the last loaded size and next address.
@@ -78,14 +80,12 @@ class SmallArrays(unittest.TestCase):
             image = exe.read_bytes()
             arena = marker and exact and carve and not changed
             indexed = arena and collector and trap
-            self.assertEqual(bytes.fromhex("8d 57 7f 83 e2 80 44 29 d2 81 fa 00 02 00 00 77") in image,
+            self.assertEqual(bytes.fromhex("44 8d 41 7f 41 c1 e8 07") in image, indexed)
+            self.assertEqual(bytes.fromhex("8d 57 7f c1 ea 07 41 83 c2 08 45 39 c2 77") in image,
                              indexed)
-            self.assertEqual(bytes.fromhex("66 0f 6e ca 66 0f 70 c9 00 41 81 c2 00 06 00 00") in image,
+            self.assertEqual(bytes.fromhex("f3 43 0f 7f 4c 93 e0 f3 43 0f 7f 4c 93 f0") in image,
                              indexed)
-            self.assertEqual(bytes.fromhex("f3 41 0f 7f 4b 30 49 83 c3 40 41 81 c2 00 08 00 00") in image,
-                             indexed)
-            self.assertEqual(bytes.fromhex("41 89 13 49 83 c3 04 41 81 c2 80 00 00 00 41 39 fa 0f 83") in image,
-                             indexed)
+            self.assertEqual(bytes.fromhex("66 43 0f 7e 0c 93 41 ff c2 41 39 d2 72") in image, indexed)
             lookahead = bytes.fromhex(
                 "8d ba 00 10 00 00 39 cf 73 1c "
                 "0f 18 8c 10 00 02 00 00 0f 18 8c 10 00 04 00 00 "
@@ -122,12 +122,13 @@ class SmallArrays(unittest.TestCase):
             self.assertEqual(image.count(CONSTRUCTOR), 2 if matched and wrappers else 0)
             self.assertEqual(bytes.fromhex("31 c0 f3 48 ab 49 89 f8 48 89 d7") in image,
                              marker and not changed)
+            return image
 
     def test_local_initializers(self):
         # Dirty every payload byte. Check active values, unused capacity,
         # the spare NUL and padding, and the sentinel after the extent.
-        for mode, capacity, count in (("pair", 2, 2), ("pair", 4, 2), ("words", 1, 1),
-                                     ("words", 7, 7), ("words", 32, 32), ("words", 5, 3),
+        for mode, capacity, count in (("pair", 2, 2), ("pair", 4, 2), ("words", 5, 3),
+                                     *(("words", n, n) for n in range(1, 18)), ("words", 32, 32),
                                      ("bytes", 1, 1), ("bytes", 15, 15), ("bytes", 16, 16),
                                      ("bytes", 33, 33), ("bytes", 40, 37)):
             byte = mode == "bytes"
@@ -180,7 +181,17 @@ class SmallArrays(unittest.TestCase):
             code.extend([f"ldr x4, [x24, #{extent}]", "cmp x4, x25", "b.ne vc_trap", "add sp, sp, #48"])
             with self.subTest(mode=mode, capacity=capacity, count=count):
                 body = "\n".join(code)
-                self.execute(body, initializers=1)
+                image = self.execute(body, initializers=1)
+                guard = bytes.fromhex("4d 89 c3 83 f8 03 0f 85")
+                self.assertEqual(image.count(guard), int(mode == "words"))
+                if mode == "words" and count in (3, 8, 17):
+                    # Exercise the original paths even on AVX-512 hosts.
+                    # Force the width test to decline, never to accept.
+                    with tempfile.TemporaryDirectory() as work:
+                        exe = Path(work) / "probe"
+                        exe.write_bytes(image.replace(guard, guard[:-2] + b"\x90\xe9"))
+                        exe.chmod(0o700)
+                        subprocess.run([exe], check=True, timeout=5)
                 if capacity in (2, 7, 15):
                     self.execute(body, marker=False)
                     self.execute(body.replace("mov x0, sp", "mov x0, sp\nmov x0, x0"))
@@ -1077,11 +1088,11 @@ class SmallArrays(unittest.TestCase):
     def test_chunk_index_boundaries(self):
         # The second header starts 48 bytes into the first chunk. Land
         # the end either side of the single-entry fast path and of the
-        # first and second groups of four or sixteen subsequent entries.
+        # first and second groups of eight subsequent entries.
         # Check both sides of the 4096-byte prefetch guard at each header.
         for end in (112, 128, 144, 240, 256, 272, 496, 512, 528, 624, 640, 656,
-                    752, 768, 784, 1008, 1024, 1040, 1056, 1072, 1088, 1152, 1168,
-                    1264, 1280, 1296, 2032, 2048, 2064, 2544, 2560, 2576,
+                    752, 768, 784, 880, 896, 912, 1008, 1024, 1040, 1056, 1072, 1088, 1152, 1168,
+                    1264, 1280, 1296, 1904, 1920, 1936, 2032, 2048, 2064, 2544, 2560, 2576,
                     4080, 4096, 4112, 4128, 4144, 4160, 4592, 4608, 4624):
             with self.subTest(end=end):
                 chunks = (end + 127) // 128
@@ -1111,6 +1122,46 @@ class SmallArrays(unittest.TestCase):
     cmp x7, #987
     b.ne vc_trap
 """, capacity=65536)
+
+    def test_chunk_index_registers(self):
+        # The second block can begin after the last chunk boundary.
+        # Check both scratch registers and the last computed extent
+        # on return from the index loop, before root scanning begins.
+        for first in (32, 992, 1024, 2016, 2048):
+            used = first + 48
+            chunks = (used + 127) // 128
+            with self.subTest(first=first):
+                self.execute(f"""
+    adrp x23, .Karena
+    add x23, x23, :lo12:.Karena
+    adrp x25, .Aindex
+    add x25, x25, :lo12:.Aindex
+    mov x0, #{first | 1}
+    str x0, [x23]
+    mov x0, #49
+    str x0, [x23, #{first}]
+    mov x2, #-1
+    mov x12, #875
+    mov x4, #{used}
+    mov x5, #0
+    mov x6, #0
+    bl .Ablock
+    b.ne vc_trap
+    add x2, x2, #1
+    cbnz x2, vc_trap
+    cmp x12, #875
+    b.ne vc_trap
+    cmp x5, #{used}
+    b.ne vc_trap
+    cmp x6, #{chunks * 128}
+    b.ne vc_trap
+    cmp x9, #48
+    b.ne vc_trap
+    cmp x10, #{used}
+    b.ne vc_trap
+    cmp x11, #{chunks-1}
+    b.ne vc_trap
+""", index_probe=True)
 
     def test_dense_chunk_index(self):
         # The first four blocks share a chunk. Several later headers

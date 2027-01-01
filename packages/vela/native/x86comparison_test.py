@@ -933,6 +933,108 @@ class Comparisons(unittest.TestCase):
             pattern = bytes.fromhex(signature)
             self.assertGreater(fast.count(pattern), plain.count(pattern))
 
+    def test_repeated_literal_appends(self):
+        # The length check can invoke arbitrary code. Count each hit and
+        # compare every surviving byte across growth, clears and tails.
+        def loop(data, n, threshold, initial, *, change="", branch="b.ne", cap=9):
+            expect = bytearray(b"!" * initial)
+            hits = 0
+            for _ in range(n):
+                expect.extend(data)
+                if threshold and len(expect) == threshold:
+                    expect.clear()
+                    hits += 1
+            body = [".Lmanaged_pair_scans:", "stp x29, x30, [sp, #-16]!",
+                    f"mov x0, #{cap}", "bl vc_byte_vector", "mov x19, x0"]
+            for _ in range(initial):
+                body += ["mov x0, x19", "mov x1, #33", "bl vc_push_byte"]
+            body += [f"mov x23, #{n + 4}", "mov x20, #4", "mov x21, #0",
+                     "cmp x20, x23", "b.hs .finish", ".Lrepeat_push:",
+                     "adrp x0, .piece", "add x0, x0, :lo12:.piece",
+                     "mov x1, x0", "mov x0, x19", "bl vc_push_text"]
+            if threshold:
+                body += ["mov x0, x19", "ldr x0, [x0]", f"movz x1, #{threshold}",
+                         "cmp x0, x1", f"{branch} .step", "add x21, x21, #1",
+                         "str xzr, [x19]"]
+            body += [".step:", change, "add x0, x20, #1", "mov x20, x0",
+                     "mov x1, x23", "cmp x0, x1", "b.lo .Lrepeat_push", ".finish:",
+                     "b.ne vc_trap", "cmp x20, x23", "b.ne vc_trap",
+                     f"cmp x21, #{hits}", "b.ne vc_trap", "ldr x4, [x19]",
+                     f"cmp x4, #{len(expect)}", "b.ne vc_trap"]
+            if expect:
+                body += ["ldr x2, [x19, #16]", "adrp x1, .expect",
+                         "add x1, x1, :lo12:.expect", "mov x3, #0", ".verify:",
+                         "ldrb w5, [x2, x3]", "ldrb w6, [x1, x3]", "cmp x5, x6",
+                         "b.ne vc_trap", "add x3, x3, #1", "cmp x3, x4", "b.lo .verify"]
+            body += ["ldp x29, x30, [sp], #16", "ret", ".section .rodata",
+                     ".expect:", ".byte " + ", ".join(map(str, expect + b"!")),
+                     f".quad {len(data)}", ".piece:", ".byte " + ", ".join(map(str, data)),
+                     ".text"]
+            return "\n".join(body)
+        guard = bytes.fromhex("f3 41 0f 7f 02 f3 41 0f 7f 42")
+        for width in range(1, 17):
+            raw = bytes(range(20, 20 + width))
+            for n, threshold, initial in ((0, 0, 0), (1, 0, 1), (63, 0, 3),
+                                          (97, 12 * width, 0), (65, 16 * width, 1)):
+                image = self.execute(loop(raw, n, threshold, initial))
+                self.assertIn(guard, image, (width, n))
+        text = "àbcd€".encode()
+        # A partial final block has an unaligned start. The limit can
+        # be UINT64_MAX; no loop counter may wrap inside the batch.
+        high = loop(text, 29, 0, 3, cap=256).replace(
+            "mov x23, #33\nmov x20, #4", "mov x23, #0\nsub x23, x23, #1\nsub x20, x23, #29")
+        self.assertIn(guard, self.execute(high))
+        # Entering after ADRP must execute the original push with x0
+        # supplied by the alternate predecessor.
+        alt = loop(text, 11, 0, 0, cap=128).replace(
+            ".Lrepeat_push:", "adrp x0, .piece\nadd x0, x0, :lo12:.piece\nb .alt\n.Lrepeat_push:").replace(
+            "mov x1, x0", ".alt:\nmov x1, x0", 1)
+        self.assertIn(guard, self.execute(alt))
+        self.assertNotIn(guard, self.execute(loop(text, 21, 64, 0, change="mov x5, x0")))
+        self.assertNotIn(guard, self.execute(loop(text, 21, 64, 0, branch="b.lo")))
+        self.assertNotIn(guard, self.execute(loop(text, 0, 64, 0), replace=(
+            b"adds x11, x9, x2", b"adds x11, x9, x3")))
+
+    def test_literal_push_header_alias_and_overflow(self):
+        # A deliberately overlapping assembly header. Every scalar
+        # eight-byte store sets count back to zero. The same loop with
+        # count = UINT64_MAX must take the ordinary carry trap.
+        body = """
+.Lmanaged_pair_scans:
+    stp x29, x30, [sp, #-16]!
+    mov x0, #128
+    bl vc_bytes
+    mov x19, x0
+    mov x20, #0
+    mov x21, #12
+    mov x1, #128
+    str x1, [x19, #8]
+    str x19, [x19, #16]
+.Lrepeat_alias:
+    adrp x0, .zero
+    add x0, x0, :lo12:.zero
+    mov x1, x0
+    mov x0, x19
+    bl vc_push_text
+    add x0, x20, #1
+    mov x20, x0
+    mov x1, x21
+    cmp x0, x1
+    b.lo .Lrepeat_alias
+    ldr x0, [x19]
+    cbnz x0, vc_trap
+    ldp x29, x30, [sp], #16
+    ret
+.section .rodata
+    .quad 8
+.zero:
+    .quad 0
+.text
+"""
+        self.execute(body)
+        self.execute(body.replace(".Lrepeat_alias:",
+                                  "sub x1, x20, #1\nstr x1, [x19]\n.Lrepeat_alias:"), status=70)
+
     def test_forward_words_and_partial_tails(self):
         # Source and destination are both unaligned. Check the untouched
         # boundaries, pointers, count, last load and flags after every call.

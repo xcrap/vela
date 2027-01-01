@@ -256,10 +256,59 @@ fn main() {
                              "0\n13\n4\n")
             self.run_cmd(exe, doc, "short", status=70)
 
+    def test_event_tape(self):
+        # Compare the full destination, including unused sentinels. Failed
+        # parses must clear exactly the same prefix as the portable walk.
+        src = self.base / "probe.vel"
+        src.write_text("""
+import json
+
+fn probe(doc: string, n: u64) {
+    tape = array(n)
+    for i in 0..n { tape[i] = 1234 + i }
+    print(json.events(doc, mut tape))
+    for i in 0..n { print(tape[i]) }
+}
+
+fn main() {
+    doc = readFile(arg(1))?
+    for n in 0..19 { probe(doc, n) }
+    probe(doc, doc.len + 2)
+}
+""")
+        asm = self.run_cmd(VELA, "asm", src, "--self-hosted").stdout
+        kernel = self.base / "kernel.s"
+        kernel.write_text(self.run_cmd("sh", RUNTIME).stdout)
+        for label, listing in (("fast", asm), ("slow", asm.replace("user_9600_json_", "user_9600_slow_")),
+                               ("unmarked", asm.replace(".Lmanaged_pair_scans", ".Lother_scans"))):
+            program = self.base / "probe.s"
+            program.write_text(listing)
+            exe = self.base / label
+            self.run_cmd(LINK, program, "-o", exe, "--kernel", kernel)
+            exe.chmod(0o700)
+            marker = bytes.fromhex("41 51 41 54 49 89 e4 31 ff 45 31 c0")
+            self.assertEqual(marker in exe.read_bytes(), label == "fast", label)
+
+        path = self.base / "input.txt"
+        nested = '{"🌊":[0,1.53e-8,-10E+2,{"x":true,"x":null},[],{},false],"":"京"}'
+        docs = [nested[:n] for n in range(len(nested) + 1)]
+        docs.extend(["[" * n + "0" + "]" * n for n in (126, 127, 128, 129)])
+        docs.extend(['{"k":' * n + '[]' + '}' * n for n in (127, 128, 129)])
+        docs.extend(['"a\n"', r'{"k":"\\\u03bd"}', '{"x": [2]}', ' 1 ', '["",]', '[,1]', '[[]}',
+                     '{1:0}', '{"a"}', '{"a":}', '[{} , {}]', '[null]true', 'true false', '["\x01"]'])
+        for atom in ("0", "00", "-01", "-0", "-1.0", "0e+4", "1e", "1e-", "1x", "2.E", "0.", "-", ".1",
+                     "123456789" * 10, "null", "true", "false", "True", "truth", "fals", "nulL", "falsz"):
+            docs.extend([atom, '[{},' + atom + ',[]]'])
+        for doc in docs:
+            path.write_text(doc)
+            want = self.run_cmd(self.base / "slow", path).stdout
+            for label in ("fast", "unmarked"):
+                self.assertEqual(self.run_cmd(self.base / label, path).stdout, want, (label, doc[:40]))
+
     def test_reserved_identifiers(self):
         src = self.base / "probe.vel"
         for name in ("skip", "portableHashRun", "portableStringStop", "portableDigits", "portableFixed",
-                     "portableQuoted", "stringEnd", "numberEnd", "portableAtom", "portableRepeat"):
+                     "portableQuoted", "stringEnd", "numberEnd", "portableAtom", "portableRepeat", "portableEvents"):
             src.write_text(f"fn json_{name}() -> u64 {{ return 1 }}\nfn main() {{ print(42) }}\n")
             error = self.run_cmd(VELA, "check", src, "--self-hosted", status=1).stderr
             self.assertIn("reserved identifier", error)

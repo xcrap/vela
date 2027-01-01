@@ -586,6 +586,43 @@ fn emit(src: u8[], first: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
     return p
 }
 
+// A newly allocated, fully initialized word vector starts at zero.
+// Its first eight wrapping products are constants. AVX512F can advance
+// eight lanes at once and mask the last store, even for short vectors.
+// ZMM16..19 hold no guest registers. Keep the existing SSE2 and scalar
+// paths on machines without wide vector state.
+fn initialProducts(values: Series, mut out: u8[], at: u64) -> u64 {
+    p = x86.op(mut out, at, 0x4d89d8)                 // preserve end across scanWidth
+    p = x86.scanWidth(mut out, p)
+    p = x86.op(mut out, p, 0x4d89c3)
+    narrow = x86.op(mut out, p, 0x83f8030f85)
+    p = x86.load(mut out, narrow+4, 7, values.seed)
+    p = x86.op(mut out, p, 0x62e2fd487cc7)           // zmm16 = seed
+    table = x86.op(mut out, p, 0x62e1fe486f0d)       // zmm17 = [0, step, ..., 7*step]
+    p = x86.op(mut out, table+4, 0x48b8)
+    p = x86.put(mut out, p, 8, 8*values.step)
+    p = x86.op(mut out, p, 0x62e2fd487cd0)           // zmm18 = 8*step
+    p = x86.op(mut out, p, 0x89d1f7d983e107)         // ecx = (-count) & 7
+    p = x86.op(mut out, p, 0xb8ff000000d3e8)
+    loop = x86.op(mut out, p, 0xc5f892c8)             // k1 = 255 >> ecx
+    p = x86.op(mut out, loop, 0x62a1f540efd8)        // zmm19 = products ^ seed
+    tail = x86.op(mut out, p, 0x83ea0876)            // final 1..8 words
+    p = x86.op(mut out, tail+1, 0x62c1fe487f1a)
+    p = x86.op(mut out, p, 0x62a1f540d4ca)           // advance the products
+    p = x86.op(mut out, p, 0x4983c240eb)
+    p = x86.put(mut out, p, 1, loop-p-1)
+    out[tail] = p-tail-1
+    p = x86.op(mut out, p, 0x62c1fe497f1a)           // store only active words
+    done = x86.op(mut out, p, 0xc5f877e9)
+    p = done+4
+    x86control.rel(mut out, table, p)
+    for lane in 0..8 { p = x86.put(mut out, p, 8, lane*values.step) }
+    x86control.rel(mut out, narrow, p)
+    p = products(values, mut out, p)
+    x86control.rel(mut out, done, p)
+    return p
+}
+
 // A stack-local vector starts empty, with x0 capacity and a separately
 // allocated buffer. Require the exact managed small allocation path.
 fn vectorStart(src: u8[], i: u64, bytes: bool, symbols: dict, scans: u64[]) -> bool {
@@ -735,7 +772,7 @@ fn initialize(src: u8[], i: u64, tag: u64, offsets: u64[], symbols: dict, bss: u
         p = maskedBytes(values, mut out, p)
     } else {
         p = x86.op(mut out, p, 0x4d8d1cd2)
-        if values.seed != 0 { p = products(values, mut out, p) }
+        if values.seed != 0 { p = initialProducts(values, mut out, p) }
         else { p = indices(mut out, p) }
     }
     p = x86.store(mut out, p, 3, values.counter)

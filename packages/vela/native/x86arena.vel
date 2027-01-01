@@ -227,11 +227,6 @@ fn collector(src: u8[], symbols: dict, mut scans: u64[]) {
     }
 }
 
-fn indexWord(mut out: u8[], at: u64) -> u64 {
-    p = x86.op(mut out, at, 0x4189134983c304)         // *index++ = start
-    return x86.op(mut out, p, 0x4181c280000000)       // chunk += 128
-}
-
 // Build the 128-byte lookup table in a single pass. Validate every
 // physical extent before indexing it, using a wide sum to catch a
 // corrupt size. On failure replay the original checks from offset 0.
@@ -254,7 +249,10 @@ fn blockIndex(symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
     p = x86control.rel(mut out, p, bss+(symbols[".Aindex"] & 0xffffffff))
     table = x86.op(mut out, p, 0x4939d30f85)
     p = x86.op(mut out, table+4, 0x31d2)             // start = 0
-    top = x86.op(mut out, p, 0x66480f6ec7)            // save x2
+    p = x86.op(mut out, p, 0x66480f6ec7)             // save x2 and x12
+    p = x86.op(mut out, p, 0x66490f6ec8)
+    p = x86.op(mut out, p, 0x660f6cc1)
+    top = x86.op(mut out, p, 0x448d417f41c1e807)     // r8d = ceil(used/128)
     // Each header gives the next block's address. Request lines at
     // doubling distances to cover both small objects and longer gaps
     // between headers. The 224 MiB bound keeps start + 4096 in 32 bits.
@@ -269,86 +267,47 @@ fn blockIndex(symbols: dict, bss: u64, mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0x8b3c1083e7f0)          // extent = header & -16
     small = x86.op(mut out, p, 0x83ff200f82)
     over = x86.op(mut out, small+4, 0x4801d74839cf0f87) // end > used
-    // Process up to four entries in one store. Any words beyond the
-    // current block are provisional. Later blocks overwrite them.
-    // Keep the entire store inside the checked index, including when
-    // the final partial chunk is the last entry in its backing array.
-    p = x86.op(mut out, over+4, 0x660f6eca)             // movd xmm1,edx
-    p = x86.op(mut out, p, 0x418d9280010000)            // fourth chunk offset
-    edge = x86.op(mut out, p, 0x39ca73)
-    p = x86.op(mut out, edge+1, 0x660f70c900)
-    p = x86.op(mut out, p, 0xf3410f7f0b)                // fill four offsets
-    p = x86.op(mut out, p, 0x8d577f83e280)              // first chunk >= end
-    p = x86.op(mut out, p, 0x4429d2)
-    more = x86.op(mut out, p, 0x81fa0002000077)
-    p = x86.op(mut out, more+1, 0x4101d2c1ea05)         // committed bytes / 32
-    p = x86.op(mut out, p, 0x4901d3660f7eca)
-    group = x86.op(mut out, p, 0xe9)
-    out[more] = group+4-more-1
-    p = x86.op(mut out, group+4, 0x4983c310)
-    p = x86.op(mut out, p, 0x4181c200020000)
-    out[edge] = p-edge-1
-    p = x86.op(mut out, p, 0x660f7eca)
-    next = x86.op(mut out, p, 0x4139fa0f83)
-    // Use the exact scalar tail near the end of the index and the
-    // wider loop for any block covering more than four chunks.
-    p = indexWord(mut out, next+4)
-    single = x86.op(mut out, p, 0x4139fa0f83)         // chunk >= end
-    // Only store four entries if the fourth chunk begins strictly
-    // inside this extent. The 224 MiB guard leaves room to add 384.
-    p = x86.op(mut out, single+4, 0x4181c280010000)      // fourth = chunk + 384
-    scalar = x86.op(mut out, p, 0x4139fa73)
-    p = x86.op(mut out, scalar+1, 0x660f6eca)          // movd xmm1,edx
-    p = x86.op(mut out, p, 0x660f70c900)               // four copies of start
-    // For long extents, one range check covers 64 bytes of index.
-    // Advance the checked offset to the sixteenth chunk, then back
-    // to the fourth when fewer than sixteen entries remain.
-    p = x86.op(mut out, p, 0x4181c200060000)           // fourth + 12 * 128
-    shorter = x86.op(mut out, p, 0x4139fa73)
-    wide = shorter+1
-    p = x86.op(mut out, wide, 0xf3410f7f0b)
-    p = x86.op(mut out, p, 0xf3410f7f4b10)
-    p = x86.op(mut out, p, 0xf3410f7f4b20)
-    p = x86.op(mut out, p, 0xf3410f7f4b30)
-    p = x86.op(mut out, p, 0x4983c340)
-    p = x86.op(mut out, p, 0x4181c200080000)           // sixteenth += 2048
-    p = x86.op(mut out, p, 0x4139fa72)
-    p = x86.put(mut out, p, 1, wide-p-1)
-    out[shorter] = p-shorter-1
-    p = x86.op(mut out, p, 0x4181ea00060000)
-    remainder = x86.op(mut out, p, 0x4139fa73)
-    batch = remainder+1
-    p = x86.op(mut out, batch, 0xf3410f7f0b)
-    p = x86.op(mut out, p, 0x4983c310)
-    p = x86.op(mut out, p, 0x4181c200020000)           // fourth += 512
-    p = x86.op(mut out, p, 0x4139fa72)
-    p = x86.put(mut out, p, 1, batch-p-1)
-    out[scalar] = p-scalar-1
-    out[remainder] = p-remainder-1
-    p = x86.op(mut out, p, 0x4181ea80010000)
-    tail = x86.op(mut out, p, 0x4139fa73)
-    chunk = tail+1
-    p = indexWord(mut out, chunk)
-    p = x86.op(mut out, p, 0x4139fa72)
-    p = x86.put(mut out, p, 1, chunk-p-1)
-    x86control.rel(mut out, next, p)
-    x86control.rel(mut out, single, p)
-    x86control.rel(mut out, group, p)
-    out[tail] = p-tail-1
-    finish = x86.op(mut out, p, 0x39cf74)             // end == used
-    p = x86.op(mut out, finish+1, 0x89fae9)           // start = end
+    // R11 remains the table base. R10D is the index of the first
+    // chunk boundary at or after start. Each full group may cover
+    // future blocks, which overwrite any provisional entries. Test
+    // against the total chunk count before either store.
+    p = x86.op(mut out, over+4, 0x660f6eca)           // xmm1 = four copies of start
+    p = x86.op(mut out, p, 0x660f70c900)
+    group = x86.op(mut out, p, 0x8d577fc1ea07)       // edx = ceil(end/128)
+    p = x86.op(mut out, group, 0x4183c208)            // r10d += 8
+    edge = x86.op(mut out, p, 0x4539c277)            // past the final index entry?
+    p = x86.op(mut out, edge+1, 0xf3430f7f4c93e0)
+    p = x86.op(mut out, p, 0xf3430f7f4c93f0)
+    p = x86.op(mut out, p, 0x4139d272)               // more groups in this block
+    p = x86.put(mut out, p, 1, group-p-1)
+    next = x86.op(mut out, p, 0x4189d2)              // commit only through end
+    p = x86.op(mut out, next, 0x89fa39cf0f85)
     p = x86control.rel(mut out, p, top)
+    finish = x86.op(mut out, p, 0xeb)
+    out[edge] = finish-edge
+    // Fewer than eight entries remain in the entire table. This
+    // block can contain none of them, including in the final chunk.
+    p = x86.op(mut out, finish+1, 0x4183ea08)
+    p = x86.op(mut out, p, 0x4139d273)
+    scalar = x86.put(mut out, p, 1, next-p-1)
+    p = x86.op(mut out, scalar, 0x66430f7e0c93)
+    p = x86.op(mut out, p, 0x41ffc24139d272)
+    p = x86.put(mut out, p, 1, scalar-p-1)
+    p = x86.op(mut out, p, 0xeb)
+    p = x86.put(mut out, p, 1, next-p-1)
     out[finish] = p-finish-1
-    p = x86.op(mut out, p, 0x29d7)                    // final extent = end - start
+    p = x86.op(mut out, p, 0x660f7eca29d7)           // final extent = end - start
+    p = x86.op(mut out, p, 0x41c1e20741ffc8)         // x6 in bytes, x11 = last chunk
     p = x86.store(mut out, p, 1, 5)
     p = x86.store(mut out, p, 10, 6)
     p = x86.store(mut out, p, 7, 9)
     p = x86.store(mut out, p, 1, 10)
-    p = x86.op(mut out, p, 0x49c1ea0749ffca)
-    p = x86.store(mut out, p, 10, 11)
+    p = x86.store(mut out, p, 8, 11)
     x86control.rel(mut out, small, p)
     x86control.rel(mut out, over, p)
     p = x86.op(mut out, p, 0x66480f7ec7)
+    p = x86.op(mut out, p, 0x660f73d808)
+    p = x86.op(mut out, p, 0x66490f7ec0)
     x86control.rel(mut out, arena, p)
     x86control.rel(mut out, table, p)
     x86control.rel(mut out, partial, p)

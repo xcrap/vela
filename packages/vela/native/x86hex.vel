@@ -13,7 +13,8 @@ fn index(symbols: dict, mut scans: u64[]) {
     if !hasKey(symbols, ".Lmanaged_pair_scans") { return }
     decode = symbols["user_9600_hex_decode"]
     encode = symbols["user_9600_hex_encode"]
-    alloc = symbols["vc_bytes"]
+    alloc = symbols[".Aoverwrite_bytes_v1"]
+    if !code(alloc, scans.len) { alloc = symbols["vc_bytes"] }
     // Bit 32 identifies hex. Nonzero low bits give the word index of
     // the allocator for encode. Decode writes to its borrowed buffer.
     if code(decode, scans.len) { scans[decode / 4] = 1 << 32 }
@@ -43,7 +44,8 @@ fn checkDecode(mut out: u8[], at: u64, mut bail: vector) -> u64 {
     return p + 4
 }
 
-// vc_bytes makes a fresh, length-prefixed, NUL-terminated allocation.
+// The allocator returns fresh, length-prefixed, NUL-terminated storage.
+// The encoder must initialize every byte before any further calls.
 // Its only writer produces ASCII. No validation or defensive copy is
 // necessary. Keep the original tagged argument rooted in x1 (RSI) over
 // the call and save the native return address on the host stack.
@@ -130,7 +132,10 @@ fn emit(alloc: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
         push(mut bail, p)
         p = p + 4
     } else { p = checkDecode(mut out, p, mut bail) }
-    p = x86.avx2(mut out, p, mut bail)
+    p = x86.scanWidth(mut out, p)
+    p = x86.op(mut out, p, 0x83f8020f82) // at least AVX2
+    push(mut bail, p)
+    p = p + 4
     if encode {
         p = allocate(mut out, p, x86control.target(alloc, offsets))
     } else {
@@ -151,11 +156,13 @@ fn emit(alloc: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
     loop = x86.op(mut out, p, 0x488d51e031c0) // rdx = len - 32, rax = 0
     if encode { p = digits(mut out, loop) }
     else { p = pairs(mut out, loop) }
-    done = x86.op(mut out, p, 0x4839d00f84)
-    p = x86.op(mut out, done + 4, 0x4883c0204839d0) // i += 32
-    p = x86.op(mut out, p, 0x480f47c2e9) // cmova rax,rdx
+    // Advance independently of the bounds comparison on full blocks.
+    p = x86.op(mut out, p, 0x4883c0204839d0) // i += 32, cmp i,last
+    p = x86.op(mut out, p, 0x0f86) // i <= last
     p = x86control.rel(mut out, p, loop)
-    x86control.rel(mut out, done, p)
+    p = x86.op(mut out, p, 0x4839c87408) // i == len
+    p = x86.op(mut out, p, 0x4889d0e9) // i = last
+    p = x86control.rel(mut out, p, loop)
     if !encode {
         p = x86.op(mut out, p, 0xc4e27d17ff) // vptest errors,errors
         p = x86.op(mut out, p, 0xb8010000007404) // return true if zero

@@ -1,4 +1,4 @@
-// Public: index emit
+// Public: index emit repeats batch
 // Accelerate hosted string primitives with the managed pair ABI.
 import x86
 import x86control
@@ -86,6 +86,170 @@ fn emit(kind: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
     if kind == 132 { return joinCopy(mut out, at) }
     if kind == words { return wordCount(mut out, at) }
     return pushText(kind & 0x1fffffff, offsets, mut out, at)
+}
+
+// Counted pushes of a read-only literal. A length test may divert
+// control to any code, provided the unequal arm jumps directly to the
+// loop increment. Stop short of that test and run the last push as
+// written. No instruction in the conditional body is ever skipped.
+fn local(r: u64) -> bool { return r >= 19 && r <= 28 }
+fn source(src: u8[], i: u64) -> u64 { return (x86row.word(src,i) >> 16) & 31 }
+
+fn increment(src: u8[], i: u64) -> u64 {
+    branch = x86row.word(src,i+9)
+    if (branch & 0xff00001f) == 0x54000001 {
+        return i+9+x86control.signedBits(branch >> 5,19)
+    }
+    return i+5
+}
+
+fn literal(src: u8[], i: u64, data: u64, size: u64) -> u64 {
+    page = x86row.word(src,i)
+    low = x86row.word(src,i+1)
+    if (page & 0x9f00001f) != 0x90000000 || (low & 0xffc003ff) != 0x91000000 { return 0 }
+    delta = x86control.signedBits(((page >> 3) & 0x1ffffc) | ((page >> 29) & 3),21)
+    pos = ((4*i) & ~4095) + (delta << 12) + ((low >> 10) & 4095)
+    if pos < data+8 || pos > data+size { return 0 }
+    n = 0
+    for j in 0..8 { n = n | (src[pos-8+j] << (8*j)) }
+    if n == 0 || n > 16 || pos+n > data+size { return 0 }
+    return pos
+}
+
+fn repeated(src: u8[], i: u64, entry: u64, scans: u64[]) -> bool {
+    if i < 80 || i+10 >= scans.len-1 { return false }
+    header = source(src,i+3)
+    read = 0xaa0003e0 | (header << 16)
+    call = x86row.word(src,i+4)
+    if !local(header) || x86row.word(src,i+2) != 0xaa0003e1 || x86row.word(src,i+3) != read ||
+       call >> 26 != 37 || i+4+x86control.signedBits(call,26) != entry { return false }
+    step = increment(src,i)
+    if step != i+5 {
+        if step < i+10 || step+5 >= scans.len-1 || x86row.word(src,i+5) != read ||
+           x86row.word(src,i+6) != 0xf9400000 || (x86row.word(src,i+7) & 0xffe0001f) != 0xd2800001 ||
+           x86row.word(src,i+8) != 0xeb01001f { return false }
+        for j in i+5..i+10 { if scans[j] != 0 { return false } }
+    }
+    for j in i..i+5 { if scans[j] != 0 { return false } }
+    for j in step..step+5 { if scans[j] != 0 { return false } }
+    cursor = x86row.word(src,step+1) & 31
+    limit = source(src,step+2)
+    return local(cursor) && local(limit) && cursor != limit && cursor != header && limit != header &&
+           x86row.word(src,step) == (0x91000400 | (cursor << 5)) &&
+           x86row.word(src,step+1) == (0xaa0003e0 | cursor) &&
+           x86row.word(src,step+2) == (0xaa0003e1 | (limit << 16)) &&
+           x86row.word(src,step+3) == 0xeb01001f &&
+           x86row.word(src,step+4) == (0x54000003 | (((i-step-4) & 0x7ffff) << 5))
+}
+
+fn repeats(src: u8[], symbols: dict, data: u64, size: u64, mut scans: u64[]) {
+    entry = symbols["vc_push_text"] / 4
+    // The managed tag is installed only after validating both helper bodies.
+    if entry < 80 || entry >= scans.len-1 || scans[entry] != ((1 << 29) | (symbols[".Kcopy"]/4)) { return }
+    for k in 0..symbols.len {
+        if !contains(keyAt(symbols,k), ".Lrepeat") { continue }
+        i = valueAt(symbols,k)/4
+        if repeated(src,i,entry,scans) {
+            addr = literal(src,i,data,size)
+            if addr != 0 { scans[i] = (51 << 32) | addr }
+        }
+    }
+}
+
+// R10 advances by a whole number of literals, R11 is the exclusive
+// end of a disjoint span of at least 16 bytes. For widths that don't
+// divide 16 the stores overlap. A second pattern aligned to the end
+// covers the last partial block without writing outside the span.
+fn fill(src: u8[], pos: u64, width: u64, mut out: u8[], at: u64) -> u64 {
+    stride = (16 / width) * width
+    pattern = x86.op(mut out, at, 0xf30f6f05) // movdqu xmm0,[rip+...]
+    p = x86.op(mut out, pattern+4, 0x498d7b00 | (256-16-3*stride))
+    short = x86.op(mut out, p, 0x4939fa77) // start + 3*stride + 16 > end
+    block = short+1
+    p = x86.op(mut out, block, 0xf3410f7f02)
+    for k in 1..4 { p = x86.op(mut out, p, 0xf3410f7f4200 | (k*stride)) }
+    p = x86.op(mut out, p, 0x4983c200 | (4*stride))
+    p = x86.op(mut out, p, 0x4939fa76)
+    p = x86.put(mut out, p, 1, block-p-1)
+    out[short] = p-short-1
+    p = x86.op(mut out, p, 0x498d7bf0) // last complete store
+    tail = p
+    suffix = x86.op(mut out, tail, 0x4939fa73)
+    p = x86.op(mut out, suffix+1, 0xf3410f7f02)
+    p = x86.op(mut out, p, 0x4983c200 | stride)
+    p = x86.op(mut out, p, 0xeb)
+    p = x86.put(mut out, p, 1, tail-p-1)
+    out[suffix] = p-suffix-1
+    if stride != 16 {
+        p = x86.op(mut out, p, 0xf30f6f05)
+        p = x86.put(mut out, p, 4, 6+16) // skip store, jump and first pattern
+    }
+    end = x86.op(mut out, p, 0xf30f7f07eb) // movdqu [rdi],xmm0
+    p = end+1
+    x86control.rel(mut out, pattern, p)
+    for j in 0..16 { out[p+j] = src[pos+(j%width)] }
+    p = p+16
+    if stride != 16 {
+        bias = width - (16 % width)
+        for j in 0..16 { out[p+j] = src[pos+((j+bias)%width)] }
+        p = p+16
+    }
+    out[end] = p-end-1
+    return p
+}
+
+// The final scalar push overwrites x0..2, x9..11, x30 and NZCV.
+// Neither allocation nor collection is possible in the prefix.
+fn batch(src: u8[], i: u64, pos: u64, mut out: u8[], at: u64) -> u64 {
+    step = increment(src,i)
+    width = src[pos-8]
+    counter = x86row.word(src,step+1) & 31
+    p = x86.load(mut out, at, 6, counter)
+    p = x86.load(mut out, p, 2, source(src,step+2))
+    done = x86.op(mut out, p, 0x4829f20f86) // rdx = limit - index
+    p = x86.load(mut out, done+4, 3, source(src,i+3))
+    p = x86.op(mut out, p, 0x488b4308488b0b) // capacity, count
+    huge = x86.op(mut out, p, 0x483d000080000f83)
+    p = huge+4
+    if step != i+5 {
+        p = x86.op(mut out, p, 0xbf)
+        p = x86.put(mut out, p, 4, (x86row.word(src,i+7) >> 5) & 65535)
+        p = x86.op(mut out, p, 0x4839f8480f47c7) // min(capacity, tested length)
+    }
+    full = x86.op(mut out, p, 0x4829c80f86)
+    p = full+4
+    if (width & (width-1)) == 0 {
+        shift = 0
+        while (1 << shift) < width { shift = shift+1 }
+        p = x86.op(mut out, p, 0x48c1e800 | shift)
+    } else {
+        // The small-capacity guard bounds the dividend below 2^23.
+        p = x86.op(mut out, p, 0x4889d731d241bb)
+        p = x86.put(mut out, p, 4, width)
+        p = x86.op(mut out, p, 0x41f7f34889fa) // div r11d, restore iterations
+    }
+    p = x86.op(mut out, p, 0x4839c2480f47d0) // min(iterations, available pushes)
+    short = x86.op(mut out, p, 0x4883ea010f86) // reserve the last scalar push
+    p = x86.op(mut out, short+4, 0x4801d6486bd200 | width) // advance index, count bytes
+    tiny = x86.op(mut out, p, 0x4883fa100f82)
+    p = x86.op(mut out, tiny+4, 0x4c8b5310)
+    bad = x86.op(mut out, p, 0x4983fa400f8c)
+    p = x86.op(mut out, bad+4, 0x4d8d140a4d8d1c12) // r10 = start, r11 = end
+    p = x86.op(mut out, p, 0x488d4318)
+    clear = x86.op(mut out, p, 0x4939c273)
+    overlap = x86.op(mut out, clear+1, 0x4939db0f87) // stores must miss the header
+    out[clear] = overlap+4-clear-1
+    p = x86.store(mut out, overlap+4, 6, counter)
+    p = x86.op(mut out, p, 0x480113)
+    p = fill(src, pos, width, mut out, p)
+    x86control.rel(mut out, done, p)
+    x86control.rel(mut out, huge, p)
+    x86control.rel(mut out, full, p)
+    x86control.rel(mut out, short, p)
+    x86control.rel(mut out, tiny, p)
+    x86control.rel(mut out, bad, p)
+    x86control.rel(mut out, overlap, p)
+    return p
 }
 
 // Nonempty appends within capacity jump straight to the bounded copy.

@@ -68,6 +68,16 @@ vc_bytes:
     mov x1, #1
     b .Asave
 
+// Only internal writers that initialize every logical byte before
+// any other call may use this entry. Ordinary buffers keep vc_bytes.
+// Small requests follow the normal allocator, including zero fill.
+.Aoverwrite_bytes_v1:
+    cmp x0, #256, lsl #12
+    b.lo vc_bytes
+    stp x0, x1, [sp, #-256]!
+    mov x1, #2
+    b .Asave
+
 // Reserve a vector header and its small buffer together. x0 holds the
 // logical capacity, x9 the checked byte count. Bit 63 tags this probe
 // only until the two independent block headers have been installed.
@@ -230,7 +240,7 @@ vc_bytes:
     stp x24, x25, [sp, #192]
     stp x26, x27, [sp, #208]
     stp x28, x29, [sp, #224]
-    stp x30, xzr, [sp, #240]
+    stp x30, x1, [sp, #240]  // word, byte or complete-overwrite request
 
     adds x20, x0, #32
     b.cs vc_trap
@@ -564,14 +574,13 @@ vc_bytes:
     b.hs .Acollect
     cbnz x0, .Amap_reuse
     // A repeated medium buffer can be much cheaper to clear than to
-    // fault in again. Probe only a lone matching mapping, at most once
-    // per request. Only build a full index if the ordinary arena
-    // fits in the extent we can recover.
+    // fault in again. Probe at most once per request. For a lone
+    // medium mapping we can afford to check a larger arena.
     cbnz x28, .Amap_open
     cmp x17, #1
-    b.ne .Amap_open
+    b.ne .Amap_match
     cmp x20, #512, lsl #12
-    b.hi .Amap_open
+    b.hi .Amap_match
     ldr x11, [x16, #8]
     cmp x11, x20
     b.ne .Amap_open
@@ -587,6 +596,30 @@ vc_bytes:
     add x13, x12, x20
     sub x13, x13, #16
     b .Astack
+
+// A live input may coexist with a sequence of temporary outputs.
+// For a short table and a small regular arena, try one full collection
+// if any active extent fits exactly. The normal root scan must prove
+// it unreachable. Limit both the search and the cost of clearing.
+.Amap_match:
+    cbz x17, .Amap_open
+    cmp x17, #8
+    b.hi .Amap_open
+    cmp x20, #2048, lsl #12
+    b.hi .Amap_open
+    ldr x11, [x21]
+    cmp x11, #16, lsl #12
+    b.hi .Amap_open
+    mov x11, x16
+    add x12, x16, x17, lsl #4
+.Amap_match_next:
+    ldr x13, [x11, #8]
+    cmp x13, x20
+    b.eq .Acollect
+    add x11, x11, #16
+    cmp x11, x12
+    b.lo .Amap_match_next
+    b .Amap_open
 
 // A map-only probe starts with x28 zero. The normal root scan already
 // covers saved registers, the stack and managed cells. Scan every word
@@ -626,11 +659,9 @@ vc_bytes:
     b .Amap_install
 .Amap_reuse:
     // Only the normal sweep can remove an unreachable descriptor.
-    // Clear the entire rounded payload before reinserting it in order.
+    // Initialize the recycled payload before reinserting it in order.
     stp xzr, xzr, [x16, #-40]
-    mov x12, x0
-    sub x9, x20, #16
-    bl .Azero_bulk
+    bl .Amap_zero
     sub x0, x0, #16
     ldur x9, [x16, #-16]
     add x9, x9, x20
@@ -831,10 +862,9 @@ vc_bytes:
     b.eq .Amaps_done
     ldp x0, x1, [x9], #16
     tbnz x1, #0, .Alive_map
-    // Leave large, possibly sparse mappings on the unmap path.
-    cmp x1, #512, lsl #12
-    b.hi .Aunmap
     cbnz x19, .Amap_park
+    cmp x1, #2048, lsl #12
+    b.hi .Aunmap
     // The mark work list in x26 is now empty. Hold at most one dead
     // extent for a pending mapping of exactly the same physical size.
     cbnz x26, .Aunmap
@@ -843,6 +873,9 @@ vc_bytes:
     mov x26, x0
     b .Akeep_map
 .Amap_park:
+    // Keep the smaller limit for idle, possibly sparse mappings.
+    cmp x1, #512, lsl #12
+    b.hi .Aunmap
     // An ordinary allocation triggered collection. Retain one dead
     // extent outside the active table, even across subsequent sweeps.
     ldur x13, [x16, #-40]
@@ -959,11 +992,26 @@ vc_bytes:
 .Amap_clear:
     // Reused extents already count towards .Amap_total. No new virtual
     // bytes were mapped since collection. Replace the logical length
-    // and clear all data and padding, including the spare NUL.
+    // and initialize the recycled payload, including the spare NUL.
     mov x0, x26
     ldr x9, [sp]
     stur x9, [x0, #-8]
+    bl .Amap_zero
+    b .Arestore
+
+// The physical extent includes a 16-byte header and at least one
+// trailing byte. Always clear all padding, including the spare NUL.
+// For complete overwrites skip only full 16-byte groups in the payload.
+.Amap_zero:
     mov x12, x0
     sub x9, x20, #16
-    bl .Azero_bulk
-    b .Arestore
+    ldr x11, [sp, #248]
+    cmp x11, #2
+    b.ne .Azero_bulk
+    ldr x11, [sp]
+    and x11, x11, #-16
+    add x12, x12, x11
+    sub x9, x9, x11
+    cmp x9, #128
+    b.lo .Azero
+    b .Azero_bulk

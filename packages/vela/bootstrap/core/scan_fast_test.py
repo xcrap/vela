@@ -495,6 +495,30 @@ fn main() {
 }
 """, data, (), ())
 
+    def test_hex_mapped_results(self):
+        # Vary lengths within a single physical extent. Preserve one
+        # encoded string while the other allocations become collectible.
+        self.compare("""
+import hex
+fn main() {
+    raw = heap(1081344)
+    raw[1] = 171
+    raw[raw.len - 1] = 253
+    saved = hex.encode(view(raw, 1, raw.len - 1))
+    for i in 0..8 {
+        n = raw.len - 1 - i
+        raw[1] = 16 + i
+        raw[n] = 192 + i
+        current = hex.encode(view(raw, 1, n))
+        if current.len != 2*n || current[0] != '1' || current[1] != '0'+i ||
+           current[2*n-2] != 'c' || current[2*n-1] != '0'+i { fail("new result") }
+    }
+    if saved[0] != 'a' || saved[1] != 'b' || saved[saved.len-2] != 'f' ||
+       saved[saved.len-1] != 'd' { fail("live result") }
+    print(0)
+}
+""", b"", (), ())
+
     def test_hex(self):
         data = bytearray()
         for raw, bad in hex_cases():

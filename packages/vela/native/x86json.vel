@@ -14,9 +14,14 @@ const stringEnd = 126
 const numberEnd = 127
 const atom = 128
 const repeated = 129
+const events = 133
 
 fn index(symbols: dict, mut scans: u64[]) {
     if !hasKey(symbols, ".Lmanaged_pair_scans") || !hasKey(symbols, ".Vtext_error") { return }
+    tape = symbols["user_9600_json_portableEvents"]
+    if tape >= 320 && (tape & 3) == 0 && tape / 4 < scans.len - 1 {
+        scans[tape / 4] = events
+    }
     for kind in ordinary..repeated+1 {
         name = "portableStringStop"
         if kind == hashed { name = "portableHashRun" }
@@ -434,6 +439,7 @@ fn repeatRow(mut out: u8[], at: u64) -> u64 {
 // Preserve all arguments on fallback. Only full unaligned 16-byte loads
 // are allowed. The scalar tail also handles the last byte of a page.
 fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
+    if kind == events { return eventTape(mut out, at) }
     if kind == repeated { return repeatRow(mut out, at) }
     if kind == fixed { return magnitude(mut out, at) }
     if kind == atom || kind == numberEnd { return scalar(kind, mut out, at) }
@@ -551,5 +557,162 @@ fn emit(kind: u64, mut out: u8[], at: u64) -> u64 {
     p = x86.op(mut out, p, 0x41ffa7f0000000)
     x86control.rel(mut out, tagged, p)
     if kind != space { x86control.rel(mut out, outside, p) }
+    return p
+}
+
+// A complete compact JSON document can write directly into the caller's
+// event tape. RBX and RSI retain the input and tape for a portable retry.
+// RDI is the byte position, RDX the token start, R8 the used word count,
+// R9 the open header, R10 the depth and R11 the document length.
+// Never touch a word the ordinary traversal hasn't committed at the same
+// position. It rewrites that prefix on success and clears it on failure.
+fn eventRoom(mut out: u8[], at: u64, mut misses: vector) -> u64 {
+    p = x86.op(mut out, at, 0x498d4802483b4ef8)  // used + 2 <= tape.len
+    p = fallback(mut out, p, 0x0f87, mut misses)
+    p = fallback(mut out, p, 0x4c39df0f83, mut misses) // position < length
+    return x86.op(mut out, p, 0x4889fa) // start = position
+}
+
+// Require at least one decimal digit, stopping before the delimiter.
+fn eventDigits(mut out: u8[], at: u64, mut misses: vector) -> u64 {
+    loop = x86.op(mut out, at, 0x4889f9)
+    end = x86.op(mut out, loop, 0x4c39df73)
+    p = x86.op(mut out, end+1, 0x0fb6043b2c303c09)
+    other = x86.op(mut out, p, 0x77)
+    p = x86.op(mut out, other+1, 0x48ffc7eb)
+    p = x86.put(mut out, p, 1, loop-p-1)
+    out[end] = p-end-1
+    out[other] = p-other-1
+    return fallback(mut out, p, 0x4839cf0f84, mut misses)
+}
+
+fn eventNumber(mut out: u8[], at: u64, mut misses: vector) -> u64 {
+    positive = x86.op(mut out, at, 0x3c2d75) // optional minus
+    p = fallback(mut out, positive+1, 0x48ffc74c39df0f83, mut misses)
+    p = x86.op(mut out, p, 0x0fb6043b)
+    out[positive] = p-positive-1
+    zero = x86.op(mut out, p, 0x3c3074)
+    p = eventDigits(mut out, zero+1, mut misses)
+    fraction = x86.op(mut out, p, 0xeb03)
+    out[zero] = fraction-zero-1
+    p = x86.op(mut out, fraction, 0x48ffc7) // consume only one leading zero
+    end = x86.op(mut out, p, 0x4c39df0f83)
+    exponent = x86.op(mut out, end+4, 0x803c3b2e75)
+    p = x86.op(mut out, exponent+1, 0x48ffc7)
+    p = eventDigits(mut out, p, mut misses)
+    out[exponent] = p-exponent-1
+    last = x86.op(mut out, p, 0x4c39df73)
+    p = x86.op(mut out, last+1, 0x0fb6043b0c203c65) // e or E
+    done = x86.op(mut out, p, 0x75)
+    p = fallback(mut out, done+1, 0x48ffc74c39df0f83, mut misses)
+    p = x86.op(mut out, p, 0x0fb6043b3c2d7404)
+    p = x86.op(mut out, p, 0x3c2b750348ffc7) // skip optional sign
+    p = eventDigits(mut out, p, mut misses)
+    x86control.rel(mut out, end, p)
+    out[last] = p-last-1
+    out[done] = p-done-1
+    return x86.op(mut out, p, 0xb830000000) // tag '0'
+}
+
+fn eventWord(mut out: u8[], at: u64, word: u64, store: u64, mut misses: vector) -> u64 {
+    width = 4
+    if word == 0x736c6166 { width = 5 }
+    p = x86.op(mut out, at, 0x4883c700 | width)
+    p = fallback(mut out, p, 0x4c39df0f87, mut misses)
+    p = x86.op(mut out, p, 0x813c13)
+    p = x86.put(mut out, p, 4, word)
+    p = fallback(mut out, p, 0x0f85, mut misses)
+    if width == 5 { p = fallback(mut out, p, 0x807c1304650f85, mut misses) }
+    p = x86.op(mut out, p, 0xe9)
+    return x86control.rel(mut out, p, store)
+}
+
+fn eventTape(mut out: u8[], at: u64) -> u64 {
+    tagged = x86.op(mut out, at, 0x4889d84809f00f88)
+    p = x86.op(mut out, tagged+4, 0x4c8b5bf84c89d8)
+    large = x86.op(mut out, p, 0x48c1e8380f85) // leave 8 bits for the tag
+    p = x86.op(mut out, large+4, 0x415141544989e4) // save r9, r12 and remember rsp
+    p = x86.op(mut out, p, 0x31ff4531c0)
+    root = x86.op(mut out, p, 0x4531c94531d2eb)
+    member = root+1
+    misses = vector()
+    element = x86.op(mut out, member, 0x42803cce7b75) // only objects have keys
+    p = eventRoom(mut out, element+1, mut misses)
+    p = fallback(mut out, p, 0x803c3b220f85, mut misses)
+    key = x86.op(mut out, p, 0xb86b000000e9) // tag 'k'
+    value = key+4
+    out[root] = value-root-1
+    out[element] = value-element-1
+    p = eventRoom(mut out, value, mut misses)
+    quote = x86.op(mut out, p, 0x0fb6043b3c220f84)
+    p = x86.op(mut out, quote+4, 0x89c180c92080f97b) // '[' or '{'
+    open = x86.op(mut out, p, 0x0f84)
+    yes = x86.op(mut out, open+4, 0x3c740f84)
+    no = x86.op(mut out, yes+4, 0x3c660f84)
+    nil = x86.op(mut out, no+4, 0x3c6e0f84)
+    p = eventNumber(mut out, nil+4, mut misses)
+    size = x86.op(mut out, p, 0xeb)
+    quotedAt = size+1
+    x86control.rel(mut out, key, quotedAt)
+    x86control.rel(mut out, quote, quotedAt)
+    // Plain UTF-8 needs its byte length. Retry escapes and control bytes.
+    p = fallback(mut out, quotedAt, 0x48ffc74c39df0f83, mut misses)
+    p = x86.op(mut out, p, 0x0fb60c3b)
+    p = fallback(mut out, p, 0x80f95c0f84, mut misses)
+    p = fallback(mut out, p, 0x80f9200f82, mut misses)
+    p = x86.op(mut out, p, 0x80f92275)
+    p = x86.put(mut out, p, 1, quotedAt-p-1)
+    p = x86.op(mut out, p, 0x48ffc7)
+    p = x86.op(mut out, p, 0x482d00020000) // exclude both quotes
+    out[size] = p-size-1
+    p = x86.op(mut out, p, 0x4889f94829d1)
+    store = x86.op(mut out, p, 0x48c1e1084801c8) // add (position - start) << 8
+    p = x86.op(mut out, store, 0x4a8904c6)
+    p = x86.op(mut out, p, 0x4a8954c608)
+    done = x86.op(mut out, p, 0x4983c0023c6b75) // a key must precede ':'
+    p = fallback(mut out, done+1, 0x4c39df0f83, mut misses)
+    p = fallback(mut out, p, 0x803c3b3a0f85, mut misses)
+    p = x86.op(mut out, p, 0x48ffc7e9)
+    p = x86control.rel(mut out, p, value)
+
+    // Reserve the header in preorder. One native stack word per open
+    // container saves the previous head, with the same depth cap as Vela.
+    x86control.rel(mut out, open, p)
+    p = x86.op(mut out, p, 0x4181fa80000000)
+    p = fallback(mut out, p, 0x0f83, mut misses)
+    p = x86.op(mut out, p, 0x4a8904c6)
+    p = x86.op(mut out, p, 0x4a897cc608)
+    p = x86.op(mut out, p, 0x41514d89c1)
+    p = x86.op(mut out, p, 0x4983c00241ffc2)
+    p = fallback(mut out, p, 0x48ffc74c39df0f83, mut misses)
+    p = x86.op(mut out, p, 0x04023a043b0f85) // immediate close means empty
+    close = x86control.rel(mut out, p, member)
+    p = x86.op(mut out, close, 0x415941ffca48ffc7)
+    out[done] = p-done-1
+    finish = x86.op(mut out, p, 0x4585d274)
+    p = fallback(mut out, finish+1, 0x4c39df0f83, mut misses)
+    p = x86.op(mut out, p, 0x4a8104ce00010000) // count this completed value
+    p = x86.op(mut out, p, 0x420fb60cce80c102)
+    p = x86.op(mut out, p, 0x0fb6043b38c874)
+    p = x86.put(mut out, p, 1, close-p-1)
+    p = fallback(mut out, p, 0x3c2c0f85, mut misses)
+    p = x86.op(mut out, p, 0x48ffc7e9)
+    p = x86control.rel(mut out, p, member)
+    out[finish] = p-finish-1
+    p = fallback(mut out, p, 0x4c39df0f85, mut misses) // require exact EOF
+    p = x86.op(mut out, p, 0x4c89c348d1eb) // return used / 2
+    p = x86.op(mut out, p, 0x415c4159)
+    p = x86.op(mut out, p, 0x41ffa7f0000000)
+    x86control.rel(mut out, yes, p)
+    p = eventWord(mut out, p, 0x65757274, store, mut misses)
+    x86control.rel(mut out, nil, p)
+    p = eventWord(mut out, p, 0x6c6c756e, store, mut misses)
+    x86control.rel(mut out, no, p)
+    p = eventWord(mut out, p, 0x736c6166, store, mut misses)
+
+    for miss in misses { x86control.rel(mut out, miss, p) }
+    p = x86.op(mut out, p, 0x4c89e4415c4159)
+    x86control.rel(mut out, tagged, p)
+    x86control.rel(mut out, large, p)
     return p
 }
