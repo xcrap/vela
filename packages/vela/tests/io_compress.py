@@ -1,9 +1,10 @@
-"""Checks flate's compression with independent decoders, and against its Vela bodies."""
+"""Checks flate's compression with independent decoders, and its kernels against their Vela bodies."""
 import gzip
 import os
 from concurrent.futures import ThreadPoolExecutor
 import ctypes
 from pathlib import Path
+import platform
 import random
 import re
 import struct
@@ -15,6 +16,8 @@ import zlib
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 RUNTIME = ROOT / "packages/vela/src/runtime"
+KERNELS = ROOT / "tools/darwin/native/deflate.s"
+APPLE = platform.system() == "Darwin" and platform.machine() == "arm64"
 LIBDEFLATE = next((p for p in ("/opt/homebrew/opt/libdeflate/lib/libdeflate.dylib", "/usr/lib/x86_64-linux-gnu/libdeflate.so.0") if os.path.exists(p)), None)
 if LIBDEFLATE:
     library = ctypes.CDLL(LIBDEFLATE)
@@ -23,6 +26,7 @@ if LIBDEFLATE:
     library.libdeflate_deflate_decompress_ex.argtypes = [
         ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t,
         ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_size_t)]
+HOOKS = re.findall(r"(?m)^// hook user_9600_flate_(\w+) (\.\w+)", KERNELS.read_text())
 
 
 def run(*argv, **options):
@@ -113,6 +117,12 @@ def blocks(raw):
     return result
 
 
+def apple_syntax(path):
+    """The relocation syntax that assembly.vel rewrites when it links a kernel."""
+    text = re.sub(r"(?m)^( *adrp x\d+, [.\w]+)", r"\1@PAGE", path.read_text())
+    return re.sub(r":lo12:([.\w]+)", r"\1@PAGEOFF", text).replace(".section .rodata", ".section __TEXT,__const")
+
+
 def records(rng, size):
     """Random lines with repeated fields, numbers and the odd long run."""
     words = [bytes(rng.choices(b"abcdefghijklmnopqrstuvwxyz_/.", k=rng.randint(2, 11))) for _ in range(300)]
@@ -169,7 +179,9 @@ class Compression(unittest.TestCase):
         sums = (RUNTIME / "checksum.vel").read_text()
         body = (RUNTIME / "flate.vel").read_text()
         (cls.work / "plain.vel").write_text(body + "\n" + re.sub(r"(?m)^(// Public.*|import .*)\n", "", sums))
-        for name in ("streams", "pieces"):
+        for name in ("streams", "pieces", "hostile"):
+            if name == "hostile" and not APPLE:
+                continue
             (cls.work / f"{name}.vel").write_text(PROGRAMS[name])
             run(ROOT / "vela", "build", cls.work / f"{name}.vel", "-o", cls.work / name)
 
@@ -266,6 +278,41 @@ class Compression(unittest.TestCase):
                     self.assertEqual(len(kinds), len(order))
                     follows.update(zip(kinds, kinds[1:]))
                 self.assertEqual(follows, {(a, b) for a in range(3) for b in range(3)})
+
+    @unittest.skipUnless(APPLE, "kernels exist only on Apple Silicon")
+    def test_hostile_arguments_reach_the_bodies(self):
+        # Each case corrupts the arguments and the workspace, then runs in
+        # its own process, because a trap ends it. The kernel must give the
+        # body's result, its changes to memory and its message.
+        names = [name for name, _ in HOOKS]
+        cases = [(name, seed) for name in names for seed in range(160)]
+
+        def one(case):
+            name, seed = case
+            got = []
+            for mode in ("kernel", "body"):
+                done = subprocess.run([self.work / "hostile", mode, name, str(seed)], capture_output=True, text=True, timeout=60)
+                got.append((done.returncode, done.stdout, re.sub(r"[\w./]*(flate|plain)\.vel:\d+:\d+", "", done.stderr)))
+            self.assertIn(got[1][0], (0, 70), case)
+            self.assertEqual(got[0], got[1], case)
+            return name, got[0][0]
+        with ThreadPoolExecutor(6) as pool:
+            done = list(pool.map(one, cases))
+        for name in names:
+            self.assertIn((name, 0), done)
+            self.assertIn((name, 70), done, f"no case made {name} trap")
+
+    @unittest.skipUnless(APPLE, "kernels exist only on Apple Silicon")
+    def test_kernels_beside_unmapped_pages(self):
+        source = self.work / "kernel.s"
+        text = apple_syntax(KERNELS)
+        for name, label in HOOKS:
+            # A body that only reports that the kernel declined.
+            text += f".globl _kernel_{name}\n.p2align 2\n_kernel_{name}:\n    b {label}\n{label}_body:\n    b _handed_over\n"
+        source.write_text(text)
+        calls = "".join(f'K({name})' for name, _ in HOOKS)
+        run("/usr/bin/clang", "-O2", f"-DKERNELS={calls}", HERE / "io_compress.c", source, "-o", self.work / "kernel")
+        self.assertRegex(run(self.work / "kernel").decode(), r"^ok \d+\n$")
 
 
 PROGRAMS = {"streams": """import flate
@@ -379,6 +426,165 @@ fn main() {
 
 PROGRAMS["pieces"] = pieces()
 
+
+def hostile():
+    """One program that runs a named helper from either module on forged state."""
+    calls = {
+        "packIndex": "packIndex(data, mut work, a, b, c, d)",
+        "packSearch": "packSearch(data, mut work, a, b, c)",
+        "packGreedy": "packGreedy(data, mut work, a, b, c)",
+        "packChoose": "packChoose(data, mut work, a, b, c)",
+        "packEntropy": "packEntropy(work, a, b)",
+        "packWrite": "packWrite(data, mut out, mut work, a, b, c)",
+    }
+    body = ""
+    for name, _ in HOOKS:
+        call = calls[name]
+        body += f'    if name == "{name}" {{\n'
+        for module, test in (("flate", "kernel"), ("plain", "!kernel")):
+            line = f"{module}.{call}"
+            line = f"result = {line}" if name == "packEntropy" else line
+            body += f"        if {test} {{ {line} }}\n"
+        body += "    }\n"
+    return """import flate
+import plain
+
+fn number(value: string) -> u64 {
+    n = 0
+    for i in 0..value.len { n = n * 10 + u64(value[i]) - '0' }
+    return n
+}
+
+// One step of a 64-bit xorshift generator.
+fn draw(mut seed: u64[]) -> u64 {
+    x = seed[0]
+    x = x ^ (x << 13)
+    x = x ^ (x >> 7)
+    x = x ^ (x << 17)
+    seed[0] = x
+    return x >> 5
+}
+
+fn nasty(mut seed: u64[]) -> u64 {
+    kind = draw(mut seed) % 12
+    if kind == 0 { return 0 }
+    if kind == 1 { return ~0 }
+    if kind == 2 { return 1 << 63 }
+    if kind == 3 { return 1 << (draw(mut seed) % 64) }
+    if kind == 4 { return (1 << (draw(mut seed) % 64)) - 1 }
+    if kind == 5 { return draw(mut seed) % 40 }
+    if kind == 6 { return draw(mut seed) % 70000 }
+    if kind == 7 { return ~(draw(mut seed) % 70000) }
+    if kind == 8 { return 16384 * (draw(mut seed) % 6) }
+    if kind == 9 { return 32768 + draw(mut seed) % 20 }
+    if kind == 10 { return draw(mut seed) | (draw(mut seed) << 32) }
+    return (draw(mut seed) % 300) << 16 | (draw(mut seed) % 40000)
+}
+
+// A word of the workspace that some helper reads.
+fn area(mut seed: u64[], k: u64) -> u64 {
+    x = draw(mut seed)
+    if k == 0 { return x % 6 }
+    if k == 1 { return 12800 + x % 1000 }
+    if k == 2 { return 45600 + x % 900 }
+    if k == 3 { return 976 + x % 576 }
+    if k == 4 { return 4608 + x % 8192 }
+    if k == 5 { return 16 + x % 320 }
+    return 1536 + x % 547
+}
+
+fn main() {
+    kernel = arg(1) == "kernel"
+    name = arg(2)
+    seed = array(1)
+    seed[0] = (number(arg(3)) + 1) * 0x9e3779b97f4a7c15
+    for i in 0..9 { ignored = draw(mut seed) }
+    size = 1 + draw(mut seed) % 70000
+    if draw(mut seed) % 4 == 0 { size = draw(mut seed) % 40 }
+    buffer = heap(size)
+    span = 1 + draw(mut seed) % 200
+    for i in 0..size {
+        x = draw(mut seed)
+        buffer[i] = 97 + x % 20
+        if i >= span && x & 0x700 != 0 { buffer[i] = buffer[i - span] }
+        if x >> 20 & 1023 == 0 { span = 1 + (x >> 30) % 300 }
+    }
+    data = snapshot(buffer, 0, size)?
+    room = flate.bound(size)
+    if draw(mut seed) % 3 == 0 { room = draw(mut seed) % 400 }
+    out = heap(room)
+    words = 78688
+    if draw(mut seed) % 30 == 0 { words = draw(mut seed) % words }
+    work = array(words)
+    // Real state for one segment, with the codes and sequences of a block.
+    a = 16384 * (draw(mut seed) % (size / 16384 + 1))
+    b = size - a
+    if b > 16384 { b = 16384 }
+    c = 1 << (draw(mut seed) % 3)
+    d = 8 * (draw(mut seed) % 2)
+    if work.len == 78688 {
+        plain.packReset(mut work)
+        work[3] = a
+        level = 1
+        if c == 2 { level = 5 }
+        if c == 1 { level = 6 }
+        if a >= 16384 { plain.packParse(data, mut work, a - 16384, 16384, level) }
+        work[3] = a
+        work[4] = draw(mut seed) % 20
+        first = work[4]
+        if b != 0 { plain.packParse(data, mut work, a, b, level) }
+        if name != "packGreedy" && name != "packChoose" {
+            for i in 0..320 { work[336 + i] = work[16 + i] + draw(mut seed) % 2 }
+            plain.packLengths(mut work, 336, 286, 14, 0)
+            plain.packLengths(mut work, 336 + 288, 30, 14, 288)
+            plain.packTables(mut work)
+        }
+        last = work[4]
+        if name == "packSearch" { plain.packIndex(data, mut work, a, b, c, d) }
+        if name == "packGreedy" || name == "packChoose" {
+            work[3] = a
+            work[4] = draw(mut seed) % 20
+            if draw(mut seed) % 4 == 0 { work[4] = 32760 }
+        }
+        if name == "packSearch" || name == "packIndex" { if draw(mut seed) & 1 == 0 && b > 32 { b = b - 32 } }
+        if name == "packWrite" { b = first
+            c = last }
+        if name == "packEntropy" { a = 16
+            b = 336 }
+    }
+    // Damage: a few words where this helper reads, or an argument.
+    harm = draw(mut seed) % 8
+    if harm > 1 && work.len == 78688 {
+        for i in 0..1 + draw(mut seed) % 3 {
+            k = draw(mut seed) % 8
+            at = area(mut seed, k)
+            if draw(mut seed) & 1 == 0 { work[at] = nasty(mut seed) } else { work[at] = work[at] ^ (1 << (draw(mut seed) % 64)) }
+        }
+    }
+    if harm & 1 == 1 {
+        k = draw(mut seed) % 4
+        x = nasty(mut seed)
+        if draw(mut seed) & 1 == 0 { x = draw(mut seed) % 20 }
+        if k == 0 { a = x }
+        if k == 1 { b = x }
+        if k == 2 { c = x }
+        if k == 3 { d = x }
+    }
+    result = 0
+""" + body + """    // Everything a call may change, except output past the end it reports.
+    hash = result
+    for word in work { hash = (hash ^ word) * 0x100000001b3 + (hash >> 29) }
+    n = 0
+    if work.len != 0 { n = work[0] }
+    if n > out.len { n = out.len }
+    for i in 0..n { hash = (hash ^ u64(out[i])) * 0x100000001b3 + (hash >> 29) }
+    print(hash)
+    if work.len > 4 { print(text(work[0]) + " " + text(work[3]) + " " + text(work[4])) }
+}
+"""
+
+
+PROGRAMS["hostile"] = hostile() if APPLE else ""
 
 if __name__ == "__main__":
     unittest.main()
