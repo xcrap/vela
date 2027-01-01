@@ -124,13 +124,15 @@ These variables have an effect only in programs built with the flag.
 | --- | --- |
 | `VELA_GPU` unset | Use the device when the estimated work outweighs the cost of a dispatch. While a shader is still compiling, short loops run on the CPU. |
 | `VELA_GPU=off` | Always use the CPU. |
-| `VELA_GPU=force` | Ignore the estimate and wait for the shader. |
+| `VELA_GPU=force` | Ignore the estimate and wait for the shader. This also runs loops that can hold up the screen, see below. |
 | `VELA_GPU=require` | Like `force`, but exit with status 70 if an offered loop cannot complete on the device. |
 | `VELA_GPU_TRACE=1` | Print each dispatch and fallback to standard error, then a summary. |
 
 ```text
 vela-gpu: fallback kernel=vela_k0 place=premultiply reason=compiling code=0
 ```
+
+The device gives each iteration of a loop its own thread, and a single thread is slower than the CPU. So a loop with fewer than about 20 iterations stays on the CPU, whatever its inner loops do. The same holds for a loop in which one iteration alone would need more than a tenth of a second. Long loops are sent in pieces to keep the screen responsive, but an iteration cannot be split. The trace shows `reason=cost` with `detail=few_iterations` or `detail=long_iterations`. With `force` and `require` such a loop still runs on the device. The screen can freeze until it ends, and macOS may stop it. The estimate cannot see how long an inner `while` runs, so a loop with a very long one can do the same without these settings.
 
 A group of steps prints one `batch` line with the number of steps and dispatches instead of a line for each loop. `steps` is the number of steps that were offered. If the step loop ends early with `break`, only `dispatches` shows how much ran. Both kinds of lines are printed only after the command buffer has completed. `gpu_ns` comes from the timestamps of the device. Without such a line, assume that the loop ran on the CPU. Each reason other than `fault` is printed once per loop. The summary has the full count.
 

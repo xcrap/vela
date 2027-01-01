@@ -151,7 +151,7 @@ class Bridge(unittest.TestCase):
 
     def test_a_long_loop_runs_in_pieces(self):
         # The limit is so low that every loop with enough threads is split.
-        for case in ("spin", "lengths", "planes", "batches"):
+        for case in ("spin", "lengths", "planes", "wide", "batches"):
             with self.subTest(case=case):
                 self.run_case(case, mode="require", program="failing", VELA_GPU_PIECE_NS="1000")
                 pieces = [int(f["pieces"]) for f in self.of("dispatch") if "pieces" in f]
@@ -159,6 +159,9 @@ class Bridge(unittest.TestCase):
                     self.assertGreater(max(pieces), 4)
                     # Each loop counts once.
                     self.assertEqual(int(self.of("summary")[0]["dispatches"]), len(self.of("dispatch")))
+        # A grid with few rows is cut across its columns.
+        self.run_case("wide", mode="require", program="failing", VELA_GPU_PIECE_NS="1000")
+        self.assertTrue(all(int(f["pieces"]) > 2 for f in self.of("dispatch")), self.of("dispatch"))
         # A wrong rate shows only while the device is fast, so on some runs.
         for _ in range(3):
             self.run_case("grows", mode="require", program="failing", VELA_GPU_PIECE_NS="100")
@@ -202,6 +205,27 @@ class Bridge(unittest.TestCase):
         self.one_fallback("cost")
         self.assertEqual(self.of("summary")[0]["fallbacks"], "1000")
         self.assertEqual(self.of("summary")[0]["device"], "none")
+
+    def test_few_or_long_iterations_stay_on_the_cpu(self):
+        # With the same work, first 1, 3 and 1,000 iterations are too long by
+        # themselves, and then only 1 and 3 are too few to share it.
+        for work, taken, first in ((40_000_000_000, [32767, 32768], "long_iterations"),
+                                   (400_000_000, [1000, 32767, 32768], "few_iterations")):
+            with self.subTest(work=work):
+                self.run_case("threads", work)
+                self.assertEqual([int(f["n"]) for f in self.of("dispatch")], [1 << 20, *taken])
+                self.assertEqual([(f["reason"], f["detail"]) for f in self.of("fallback")], [("cost", first)])
+                self.assertEqual(int(self.of("summary")[0]["fallbacks"]), 5 - len(taken))
+                self.run_case("threads", work, mode="require")
+                self.assertEqual(len(self.of("dispatch")), 6)
+
+    def test_a_long_iteration_breaks_a_batch(self):
+        self.run_case("heavy", 1000)
+        # Four offers: two break and each is followed by a pause.
+        self.assertEqual([(f["reason"], f["code"], f.get("detail")) for f in self.of("fallback")],
+                         [("cost", "0", "long_iterations_in_a_batch"), ("backoff", "1", None), ("backoff", "3", None)])
+        self.assertEqual(self.of("summary")[0]["fallbacks"], "4")
+        self.assertEqual(self.of("batch"), [])
 
     def test_the_default_does_not_wait_for_a_shader(self):
         self.run_case("warming")

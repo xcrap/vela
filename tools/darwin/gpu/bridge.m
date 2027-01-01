@@ -5,9 +5,19 @@
 
 static bool dispatched; // memory.m may hold buffers from here on
 
+// One operation took the CPU between 0.1 and 3 ns in the examples.
+double vela_gpu_cpu_ns(uint64_t work) { return work / 4.0; }
+
 // Is a loop with this many scalar operations worth a dispatch of about
-// 0.3 ms? Provisional, to be tuned with measurements.
-static bool worth(uint64_t work) { return work >= 4000000 && work < UINT64_C(1) << 63; }
+// 0.3 ms? Provisional, to be tuned with measurements. Without some 20 threads
+// to share the work the CPU is faster. And an iteration that takes too long by
+// itself would hold up the screen, since a loop can be split only between them.
+static const char *not_worth(uint64_t work, MTLSize grid) {
+    if (work < 4000000 || work >> 63) return "";
+    double thread = vela_gpu_thread_ns(work, grid);
+    if (thread >= vela_gpu_cpu_ns(work)) return "few iterations";
+    return thread > vela_gpu_piece_ns ? "long iterations" : NULL;
+}
 
 // A batch waits once, about a millisecond in all, and then needs some 7
 // microseconds of device time for each short loop. In tumble, drift and bodies
@@ -18,10 +28,10 @@ static bool worth_batch(uint64_t work, uint64_t steps) {
     return work >= 8000000 + steps * 32768 && work < UINT64_C(1) << 63;
 }
 
-// How long a loop may wait for its kernel, in nanoseconds. One operation took
-// the CPU between 0.1 and 3 ns in the examples. Waiting for a fraction of the
-// expected time limits the loss when the kernel is still not ready then.
-static uint64_t patience(uint64_t work) { return work / 4; }
+// How long a loop may wait for its kernel, in nanoseconds. Waiting for a
+// fraction of the time on the CPU limits the loss when the kernel is still not
+// ready then.
+static uint64_t patience(uint64_t work) { return (uint64_t)vela_gpu_cpu_ns(work); }
 
 // A loop that faults costs a dispatch, a rollback and the CPU loop, and data
 // with subnormal numbers in it tends to stay that way. After each fault in a
@@ -84,7 +94,8 @@ static struct vela_gpu_refusal offer(uint64_t index, const uint64_t *args, MTLSi
     if (vela_gpu_mode == VELA_GPU_OFF) refusal.reason = VELA_GPU_SWITCHED_OFF;
     else if (vela_gpu_forked) refusal.reason = VELA_GPU_FORKED;
     else if (grid.width > UINT32_MAX || grid.height > UINT32_MAX) refusal.reason = VELA_GPU_EXTENT;
-    else if (!eager && !(begin ? worth_batch(args[0], grid.width) : worth(args[0]))) refusal.reason = VELA_GPU_COST;
+    else if (!eager && begin && !worth_batch(args[0], grid.width)) refusal.reason = VELA_GPU_COST;
+    else if (!eager && !begin && (refusal.detail = not_worth(args[0], grid))) refusal.reason = VELA_GPU_COST;
     else if (!eager && paused(index, &refusal.code)) refusal.reason = VELA_GPU_BACKOFF;
     if (refusal.reason) return refusal;
     @autoreleasepool {
@@ -98,7 +109,10 @@ static struct vela_gpu_refusal offer(uint64_t index, const uint64_t *args, MTLSi
 }
 
 static uint64_t answer(uint64_t index, struct vela_gpu_refusal refusal) {
-    if (!refusal.reason || refusal.reason == VELA_GPU_FAULTED) learn(index, refusal.reason);
+    // A batch that breaks over its cost has also run for nothing.
+    bool wasted = refusal.reason == VELA_GPU_FAULTED ||
+        (refusal.reason == VELA_GPU_COST && vela_gpu_kernels[index].flags & VELA_GPU_BEGIN && refusal.detail);
+    if (!refusal.reason || wasted) learn(index, wasted);
     if (!refusal.reason) return 1;
     vela_gpu_refuse(index, refusal);
     return 0;

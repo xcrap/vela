@@ -114,8 +114,9 @@ static void check(const char *what, uint64_t n, const void *got, const void *wan
     exit(1);
 }
 #define ADDRESS(p) ((uint64_t)(p))
-// Enough to wait ten seconds for a shader, even on a very busy machine.
-#define HUGE_WORK UINT64_C(40000000000)
+// Enough to wait five seconds for a shader, even on a very busy machine. More
+// would make the iterations of a loop with 1,000 of them too long.
+#define HUGE_WORK UINT64_C(20000000000)
 
 static uint32_t noise(void) {
     static uint32_t seed = 1;
@@ -317,6 +318,26 @@ int main(int argc, char **argv) {
         // The same loop and estimate, first without a promise and then with one.
         run_spin(SPIN, 200000, 100, value);
         run_spin(BOUNDED, 200000, 100, value);
+    } else if (!strcmp(what, "threads")) {
+        // The same work for the loop, shared by few or many threads.
+        run_scale(1 << 20, 0, HUGE_WORK);
+        uint64_t threads[] = { 1000, 1, 3, 32767, 32768 };
+        for (int i = 0; i < 5; i++) run_scale(threads[i], 0, value);
+    } else if (!strcmp(what, "heavy")) {
+        // Three threads do most of the work in a batch that looks worthwhile.
+        uint32_t *a = array(300, 4), *b = array(300, 4);
+        uint64_t *c = array(300, 8);
+        for (int i = 0; i < 300; i++) { a[i] = (uint32_t)i; b[i] = 7; }
+        for (int i = 0; i < 4; i++) {
+            if (!OFFER(BEGIN, HUGE_WORK, 0, 5, ADDRESS(a), ADDRESS(b), ADDRESS(c))) continue;
+            if (!OFFER(SCALE, value, 0, 300, 3, ADDRESS(a), ADDRESS(b))) return puts("refused a light loop"), 1;
+            if (OFFER(SCALE, HUGE_WORK / 5, 0, 3, 3, ADDRESS(a), ADDRESS(b))) return puts("took a heavy loop"), 1;
+            if (OFFER(END, 0, 0, 1)) return puts("completed a broken batch"), 1;
+            for (int k = 0; k < 300; k++) if (b[k] != 7) return puts("kept a result"), 1;
+        }
+        release(a, 4); release(b, 4); release(c, 8);
+    } else if (!strcmp(what, "wide")) {
+        run_plane(1, 50000, 0); run_plane(3, 30000, 5); run_plane(50, 1000, 2); run_plane(1000, 50, 1);
     } else if (!strcmp(what, "grows")) {
         // The first loops end almost at once. That must not count as no time
         // at all, or the last one would seem to need none either.
