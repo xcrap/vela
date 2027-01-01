@@ -1,0 +1,99 @@
+// Draws a test card, runs every operation in pixels.vel over it and prints a
+// checksum after each step. The sums do not depend on --with-gpu.
+//
+//   ./vela run examples/gpu/image/main.vel -- 1280 720 card.ppm
+//
+// Width and height default to 640 and 480. The file name is optional.
+import scan
+import pixels
+
+fn side(value: string, usual: u64) -> u64 {
+    if value == "" { return usual }
+    n = scan.integer(value, 0)
+    if n.end != value.len || n.value < 0 { fail("usage: main.vel [WIDTH HEIGHT [OUTPUT.ppm]]") }
+    return u64(n.value)
+}
+
+fn report(name: string, image: u32[]) {
+    print(name + " " + text(pixels.checksum(image)))
+}
+
+// Weights that sharpen an image. They add up to the divisor, 8.
+fn sharpen() -> u64[] {
+    weights = array(25)
+    for k in 0..25 { weights[k] = u64(i64(0) - 1) }
+    for j in 1..4 {
+        for i in 1..4 { weights[j * 5 + i] = 2 }
+    }
+    weights[12] = 8
+    return move weights
+}
+
+fn savePpm(path: string, image: u32[], width: u64, height: u64) -> Result {
+    header = "P6\n" + text(width) + " " + text(height) + "\n255\n"
+    data = heap(header.len + image.len * 3)
+    for i in 0..header.len { data[i] = header[i] }
+    for i in 0..image.len {
+        p = u64(image[i])
+        at = header.len + i * 3
+        data[at] = p & 255
+        data[at + 1] = (p >> 8) & 255
+        data[at + 2] = (p >> 16) & 255
+    }
+    return writeBlob(path, freeze(data))
+}
+
+fn main() {
+    width = side(arg(1), 640)
+    height = side(arg(2), 480)
+    if width > 16777215 || height > 16777215 || width * height > 16777215 {
+        fail("an image holds at most 16777215 pixels")
+    }
+    count = width * height
+
+    card = u32s(count)
+    pixels.testCard(mut card, width, height, u32(7))
+    report("card", card)
+    solid = u32s(count)
+    pixels.premultiply(card, mut solid)
+    report("premultiply", solid)
+
+    first = u32s(count)
+    second = u32s(count)
+    pixels.adjust(solid, mut first, i64(12), i64(320))
+    report("adjust", first)
+    gaussian = pixels.gaussianWeights(4)
+    pixels.blurRows(first, mut second, width, height, gaussian)
+    pixels.blurColumns(second, mut first, width, height, gaussian)
+    report("gaussian", first)
+    even = pixels.boxWeights(3)
+    pixels.blurRows(first, mut second, width, height, even)
+    pixels.blurColumns(second, mut first, width, height, even)
+    report("box", first)
+    crisp = sharpen()
+    pixels.convolve(solid, mut second, width, height, crisp, i64(8), i64(0))
+    report("sharpen", second)
+    pixels.grayscale(second, mut first)
+    report("grayscale", first)
+
+    plane = heap(count)
+    edges = heap(count)
+    pixels.lumaPlane(solid, mut plane)
+    print("luma " + text(pixels.planeChecksum(plane)))
+    pixels.sobel(plane, mut edges, width, height)
+    print("sobel " + text(pixels.planeChecksum(edges)))
+
+    span = width
+    if height > span { span = height }
+    if span == 0 { span = 1 }
+    fractal = u32s(count)
+    pixels.mandelbrot(mut fractal, width, height, f32(0.0 - 0.6), f32(0.0), f32(3.2 / f64(span)), 200)
+    report("mandelbrot", fractal)
+    pixels.over(solid, fractal, mut second)
+    report("over", second)
+
+    if arg(3) != "" {
+        savePpm(arg(3), second, width, height)?
+        print("wrote " + arg(3))
+    }
+}
