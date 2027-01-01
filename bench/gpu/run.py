@@ -195,9 +195,10 @@ def by_program(runs, value):
 
 
 def rivals(ours, names):
-    """The other programs, without comparing the two Vela modes twice."""
-    skipped = ("vela-gpu", "vela-auto") if ours in SUBJECTS else ()
-    return [name for name in names if name != ours and name not in skipped]
+    """The programs to compare with. The automatic mode is a choice between
+    the CPU and the device, so only the CPU programs are of interest there."""
+    skipped = ("vela-gpu", "vela-auto") + (("metal",) if ours == "vela-auto" else ())
+    return [name for name in names if name != ours and not name.startswith(skipped)]
 
 
 def process_time(run):
@@ -208,8 +209,15 @@ def warm_time(run):
     return statistics.median(s["wall_ns"] for s in run["samples"][1:])
 
 
-def kernel_time(run):
-    return statistics.median(s["gpu_ns"] for s in run["samples"][1:])
+def device_times(runs):
+    """Device time of the warm repetitions that ran there, and how many did."""
+    found = {}
+    for run in runs:
+        for sample in run["samples"][1:]:
+            found.setdefault(run["program"], []).append(sample["gpu_ns"])
+    return {name: {"median_ns": statistics.median(t for t in times if t),
+                   "on_device": sum(t > 0 for t in times), "repetitions": len(times)}
+            for name, times in found.items() if any(times)}
 
 
 def summarize(runs, value):
@@ -242,9 +250,7 @@ def measure(programs, workload, sizes, options, work, turn):
                                           expected, turn, rng)
                 row["complete"] = summarize(row["complete_runs"], process_time)
                 row["warm"] = summarize(row["warm_runs"], warm_time)
-                row["kernel_median_ns"] = {
-                    name: statistics.median(v) for name, v in by_program(row["warm_runs"], kernel_time).items()
-                    if any(v)}
+                row["device"] = device_times(row["warm_runs"])
         except Rejected as error:
             rejected.append({"size": size, "reason": str(error)})
             continue
@@ -281,13 +287,14 @@ def table(result, kind, ours, out):
         cells = [milliseconds(median[n]) + " " + MARKS[versus[n]["verdict"]] for n in names]
         print(f"{row['size']:>10}" + f"{milliseconds(median[ours]):>{width}}" +
               "".join(f"{c:>{width}}" for c in cells), file=out)
+    largest = rows[-1]["size"]
+    words = []
     for name in names:
-        counts = {v: sum(r[kind]["versus"][ours][name]["verdict"] == v for r in rows) for v in MARKS}
         first = result["first_win"][kind][ours][name]
-        print(f"  against {name}: {counts['win']} wins, {counts['loss']} losses, "
-              f"{counts['inconclusive']} inconclusive. " +
-              (f"Wins from size {first} on." if first is not None else "No size from which it wins consistently."),
-              file=out)
+        # One size at the end of the list is not yet a trend.
+        words.append(f"{name} " + ("never" if first is None else f"only at {first}" if first == largest
+                                   else f"from {first} on"))
+    print(f"  {ours} consistently beats: " + ", ".join(words), file=out)
 
 
 def show(domain, result, out=None):
@@ -318,7 +325,9 @@ def show(domain, result, out=None):
     print(f"{title} device time per warm repetition, ms", file=out)
     for row in result["rows"]:
         print(f"{row['size']:>10}  " + "  ".join(
-            f"{name} {milliseconds(v)}" for name, v in row["kernel_median_ns"].items()), file=out)
+            f"{name} {milliseconds(v['median_ns'])}" +
+            ("" if v["on_device"] == v["repetitions"] else f" ({v['on_device']} of {v['repetitions']} on the device)")
+            for name, v in row["device"].items()), file=out)
 
 
 def options_from(arguments):

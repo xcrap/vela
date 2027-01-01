@@ -1,24 +1,18 @@
-# Opt-in GPU acceleration
+# Running loops on Apple GPUs
 
-**Design proposal.** Vela does not currently accept `--with-gpu`. This proposal covers accelerating part of a Vela program. The compiler itself continues to run on the CPU.
+**Experimental.** `./vela build FILE --with-gpu` and `./vela run FILE --with-gpu` work on Apple Silicon. The [limits](#limits) and [open checks](#acceptance-checks) below still apply, and no performance result has been published.
 
-## What the flag would do
+`--with-gpu` offers eligible loops of a program to the GPU through Metal. There is no new syntax and no GPU library. The same source runs on the CPU without the flag and gives the same results.
 
-Only an explicit `vela build FILE --with-gpu` or `vela run FILE --with-gpu` would enable device execution. A plain build would keep today's CPU code, dependencies and installation requirements. A manifest, an import, the presence of a device or an environment variable could never opt a build in. A flag after `--` belongs to the program.
+## Only the flag enables it
 
-Start with hosted Apple Silicon executables. Reject unsupported targets and duplicate options before publishing an output. Report an unavailable device explicitly. A successful CPU run alone is insufficient evidence of GPU support.
+A plain build contains no GPU code and links no GPU framework. A manifest, an import, a device or an environment variable cannot turn the flag on. A `--with-gpu` after `--` belongs to the program. The compiler itself always runs on the CPU.
 
-## First experiment
+The flag works with `vela build` and `vela run` on Apple Silicon and needs the Xcode Command Line Tools. Running on the device needs macOS 15 or later. The flag cannot be combined with `--native`, `--package`, `--target`, `--sysroot`, `import sqlite`, `VELA_DRIVER=legacy` or `VELA_DRIVER=reference`. These combinations stop with an error before anything is built.
 
-Use Metal to transform a large array of packed unsigned 32-bit pixels. Premultiply the three color channels by alpha, writing a separate output at the same index. Keep the CPU implementation as an independent reference. This lets us verify every element exactly, including channel order and rounding. It also avoids cross-thread reductions, order-dependent floating point and calls that allocate or fail.
+## A loop that fits
 
-- Check element counts and byte lengths before dispatch. [Packed arrays](packed.md) use four bytes per element. A record field still takes an eight-byte slot. Pass separate array payloads, never reinterpret a record as a device struct.
-- Copy inputs to Metal shared buffers for the first prototype. A Vela view can start at an arbitrary element, and a borrowed pointer may live only for the call. Wait for the command to finish and copy back only after success. Discard incomplete output on error.
-- Keep a pipeline for subsequent calls on the same device. Measure the first invocation separately. Include input preparation, copies, dispatch, synchronization and output in end-to-end comparisons.
-
-## CPU reference
-
-This Vela function runs today. The input packs red into the low byte, then green, blue and alpha. Multiplication and rounding fit in 32 bits because the largest intermediate is 65,152. Keep the length check on the CPU.
+Each iteration of the loop in `premultiply` reads one pixel and writes one result at the same index. No iteration needs the result of another. Red is in the low byte, then green, blue and alpha.
 
 ```vela
 fn channel(x: u32, alpha: u32) -> u32 {
@@ -36,22 +30,128 @@ fn premultiply(pixels: u32[], mut out: u32[]) {
         out[i] = r | (g << 8) | (b << 16) | (a << 24)
     }
 }
+
+fn main() {
+    pixels = u32s(1000000)
+    for i in 0..pixels.len { pixels[i] = u32(i * 4099 & 4294967295) }
+    out = u32s(pixels.len)
+    premultiply(pixels, mut out)
+    sum = 0
+    for p in out { sum = sum * 31 + u64(p) }
+    print(sum)
+}
 ```
 
-For the first device trial, restrict selection to a pure operation with one bounded read and one independent write at index `i`. Check disjoint buffers, skip dispatch for empty inputs and guard the last workgroup against excess threads. Leave potentially trapping arithmetic, allocation, callbacks, reductions and dependent writes on the CPU. No recognition rule should rely on the function name or a benchmark input.
+Save it as `premultiply.vel`. This command runs it on the device and shows the evidence. `VELA_GPU=require` stops the program instead of falling back to the CPU.
 
-## Implementation order
+```sh
+VELA_GPU=require VELA_GPU_TRACE=1 ./vela run premultiply.vel --with-gpu
+```
 
-1. Prove a real dispatch on a development Mac using Apple Clang and a small Metal bridge. Compile shader source at runtime. Check that the ordinary toolchain still works without loading Metal.
-2. Implement option handling in [the launcher](../tools/linux/selfhost.sh) and [hosted builds](../packages/vela/bootstrap/core/hosted.sh). Preserve argument forwarding and atomic output replacement. Wire only flagged builds into the [Darwin linker](../tools/darwin/bootstrap.sh). The installed [launcher](../tools/standalone/vela) and [archive](../tools/standalone.py) must agree with the checkout.
-3. Keep CPU and GPU products separate. If compiled products are cached, include target, backend, SDK, options and adapter and shader identities. A change to a shader must invalidate a GPU product without touching CPU-only builds.
-4. Consider a Linux Vulkan adapter after validating the API on real hardware. Keep device comparisons separate from the CPU performance gate.
+The program prints the same number with and without the flag.
+
+```text
+14767922927947306
+```
+
+The trace on standard error has one line for the loop that fills `pixels`, one for `premultiply` and a summary. The times differ between runs.
+
+```text
+vela-gpu: dispatch kernel=vela_k1 place=main n=1000000 gpu_ns=43583 wall_ns=5829083 zero_copy=1 copied_bytes=0
+vela-gpu: dispatch kernel=vela_k0 place=premultiply n=1000000 gpu_ns=81750 wall_ns=2037292 zero_copy=2 copied_bytes=0
+vela-gpu: summary device=Apple_M4_Pro dispatches=2 fallbacks=0 setup_ns=150404291
+```
+
+The last loop stays on the CPU, because every step needs the sum of the step before.
+
+Larger programs are in [matrix](../examples/gpu/matrix/main.vel), [image](../examples/gpu/image/main.vel) and [particles](../examples/gpu/particles/README.md). Each one prints checksums that do not depend on the flag.
+
+## Which loops are eligible
+
+The planner looks at counted `for i in a..b` loops, alone or as two nested ones, after the ordinary check has accepted the program. It uses only the meaning of the loop, never its name, file or input.
+
+- The arrays are `u8[]`, `u32[]`, `f32[]` or `u64[]`.
+- Every iteration stores to its own elements, and no iteration reads an element that another one stores. The planner must be able to prove this from the indices.
+- An iteration may contain further loops, conditions and calls to small functions. It may not use `break` or `return` to leave the offered loop.
+- An iteration creates no array and uses no text, files, callbacks or enums. It can read a number from a record.
+- There is no `f64` arithmetic, which Apple GPUs do not have. Converting an integer with `f32(f64(i))` is allowed.
+- The loop calculates something. A loop that only moves values stays on the CPU, and so does one with a known count below 64. `for x in data` is not considered, so use an index.
+
+Staying on the CPU is never an error. If no loop fits, the build prints a warning and produces an ordinary program without Metal.
+
+## Results stay exact
+
+The CPU result is the definition. The device must produce the same bits or its result is discarded.
+
+- Integers wrap as on the CPU. Bounds, division by zero and conversions are checked on the device. When a check fails the device result is thrown away and the original loop runs on the CPU, so the program stops exactly as an ordinary build does.
+- `f32` addition, multiplication, division and `sqrt` round like the CPU. Multiplication and addition are never fused into one rounding.
+- Apple GPUs replace subnormal numbers with zero and do not keep the bits of a NaN. A loop that meets either one is repeated on the CPU. A simulation whose values fade towards zero can pay for both. The [particles guide](../examples/gpu/particles/README.md#speeds-that-fade-away) shows how to avoid that.
+
+## Controls and evidence
+
+These variables have an effect only in programs built with the flag.
+
+| Setting | Effect |
+| --- | --- |
+| `VELA_GPU` unset | Use the device when the estimated work outweighs the cost of a dispatch. While a shader is still compiling, short loops run on the CPU. |
+| `VELA_GPU=off` | Always use the CPU. |
+| `VELA_GPU=force` | Ignore the estimate and wait for the shader. |
+| `VELA_GPU=require` | Like `force`, but exit with status 70 if an offered loop cannot complete on the device. |
+| `VELA_GPU_TRACE=1` | Print each dispatch and fallback to standard error, then a summary. |
+
+```text
+vela-gpu: fallback kernel=vela_k0 place=premultiply reason=compiling code=0
+```
+
+A dispatch line is printed only after the command buffer has completed. `gpu_ns` comes from the timestamps of the device. Without such a line, assume that the loop ran on the CPU. Each reason other than `fault` is printed once per loop. The summary has the full count.
+
+Without `VELA_GPU`, a short program often ends before its shader is ready and then runs entirely on the CPU. The example above does.
+
+## What a dispatch costs
+
+These numbers come from separate Metal programs on one M4 Pro, not from Vela. They explain why small loops stay on the CPU.
+
+| Step | Time |
+| --- | --- |
+| Find the device, once per process | 30 to 60 ms |
+| Compile a small shader the first time | 45 to 65 ms |
+| Load the same shader from the macOS cache in a later process | 1 to 4 ms |
+| Submit work to a prepared shader and wait for it | about 0.3 ms |
+
+## Comparisons
+
+[bench/gpu](../bench/gpu/PROTOCOL.md) compares Vela with the flag, Vela without it, Rust on one and on all cores, Blood and hand-written Metal. It is separate from the [CPU benchmarks](../bench/README.md) and their strict gate.
+
+```sh
+python3 -B bench/gpu/test_run.py
+python3 -B bench/gpu/run.py --check
+python3 -B bench/gpu/run.py --json .build/gpu.json
+```
+
+`--check` builds everything and compares checksums without timing. The full run reports three measurements from separate processes and never combines them.
+
+- **Cold start** is a whole process, once with a shader that macOS has never compiled and once with the cached shader.
+- **Warm** is one repetition in a process that is already running. Elapsed time and device time are listed separately.
+- **Complete** is a whole process with start, input, copies, work and output.
+
+A size is rejected if any program returns a different checksum or if a device run lacks its dispatch line. For each rival the report names the smallest size from which the device version wins at every larger size, or says that there is none.
+
+## Limits
+
+- Apple Silicon and macOS only. There is no Vulkan, CUDA or Linux support.
+- No sum or other reduction over the offered loop, and no loop where one iteration depends on another. A sum inside one iteration is fine.
+- Worker processes created by `net`, `jobs` or `taskgroup` always use the CPU, because Metal does not survive a fork.
+- The CPU waits for every dispatch. Nothing runs on both at once.
+- Packed arrays hold at most 16,777,215 elements, see [32-bit numbers](packed.md).
 
 ## Acceptance checks
 
-The Linux x86-64 CPU reference matched a separate calculation that rounds each channel times alpha divided by 255 to the nearest integer. We tested all 65,536 channel and alpha pairs, then 5,081 pixels across 24 lengths using randomized packed colors and a view starting at element one. No Metal execution or GPU timings have been measured.
-
-- Compare all output words on device, including transparent and opaque pixels, nonzero view offsets, and lengths immediately below and above each workgroup boundary. Check that length errors leave the output untouched.
-- Verify that ordinary binaries never load Metal. Check duplicate flags, unsupported targets, arguments after `--` and failure to compile the shader. Preserve an existing output file after a failed build.
-- Require evidence of real device dispatch before reporting a GPU sample. Inject allocation and command failures. A retry on the CPU is safe only while inputs are intact and no partial result has escaped. Identify any fallback in the report.
-- Compare cold and warm runs with identical inputs. Generate inputs and verify full outputs outside the timed interval. Report the first size at which the full operation consistently wins, if any. Record kernel time separately from the end-to-end result.
+| Check | State |
+| --- | --- |
+| A plain build and a flagged build without an eligible loop link no GPU framework | Checked |
+| The example in this guide gives the same result on the CPU and the device | Checked by [guide_test.py](../bench/gpu/guide_test.py) |
+| Vela on the device, Vela on the CPU, Rust, Blood and hand-written Metal agree | Checked for 20 workloads with 4 to 7 sizes each, with a completed dispatch over the whole size |
+| A bounds error and a zero divisor fall back and stop like an ordinary build | Checked with one small program each |
+| Device results around workgroup sizes, with views and with overlapping arrays | Open |
+| Failed commands and lost devices leave the inputs intact | Open |
+| Cold, warm and complete measurements on an idle Mac | Open |

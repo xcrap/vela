@@ -191,6 +191,20 @@ class Verdicts(unittest.TestCase):
         self.assertIsNone(run.crossover({}))
 
 
+class Summary(unittest.TestCase):
+    def test_cpu_repetitions_do_not_lower_the_device_time(self):
+        samples = [{"gpu_ns": n} for n in (900, 0, 50, 70)]
+        self.assertEqual(run.device_times([{"program": "vela-auto", "samples": samples},
+                                           {"program": "vela", "samples": [{"gpu_ns": 0}] * 3}]),
+                         {"vela-auto": {"median_ns": 60, "on_device": 2, "repetitions": 3}})
+
+    def test_rivals(self):
+        names = ["vela-gpu", "vela-auto", "vela", "metal", "metal-batch", "rust-1"]
+        self.assertEqual(run.rivals("vela-gpu", names), ["vela", "metal", "metal-batch", "rust-1"])
+        self.assertEqual(run.rivals("vela-auto", names), ["vela", "rust-1"])
+        self.assertEqual(run.rivals("metal", names), ["vela", "metal-batch", "rust-1"])
+
+
 class Runs(Workers):
     def test_losses_and_the_first_win(self):
         programs = [self.fake("vela-gpu", "device", 800, "vela-gpu"), self.fake("vela", "cpu", 10)]
@@ -199,11 +213,12 @@ class Runs(Workers):
         self.assertEqual([r["warm"]["versus"]["vela-gpu"]["vela"]["verdict"] for r in result["rows"]],
                          ["loss", "win", "win"])
         self.assertEqual(result["first_win"]["warm"]["vela-gpu"], {"vela": 1024})
-        self.assertEqual(result["rows"][0]["kernel_median_ns"], {"vela-gpu": 40})
+        self.assertEqual(result["rows"][0]["device"],
+                         {"vela-gpu": {"median_ns": 40, "on_device": 12, "repetitions": 12}})
         out = io.StringIO()
         run.show("matrix", {**result, "workload": "fill"}, out)
         self.assertIn("matrix/fill size 4096, vela-gpu ran on the device: fill n=8 (1x)", out.getvalue())
-        self.assertIn("against vela: 2 wins, 1 losses, 0 inconclusive. Wins from size 1024 on.", out.getvalue())
+        self.assertIn("vela-gpu consistently beats: vela from 1024 on", out.getvalue())
         # Each program runs once per round, in an order that changes.
         runs = result["rows"][0]["warm_runs"]
         self.assertEqual(len(runs), 12)
@@ -259,7 +274,7 @@ class Runs(Workers):
             self.assertIn(key, report)
         # Two sizes with two measurements each, and every turn was short.
         self.assertEqual(report["lock_periods"], 4)
-        self.assertIn("No size from which it wins consistently.", out.getvalue())
+        self.assertIn("vela-gpu consistently beats: vela never", out.getvalue())
         self.assertNotIn(str(Path.home()), target.read_text())
 
 
