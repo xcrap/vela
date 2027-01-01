@@ -1,6 +1,7 @@
-//! Print or count the lines of a file that match a pattern, with the regex
-//! crate's byte API. Reads 256 KiB at a time like regex_lines.vel and asks
-//! only for the earliest proof of a match on each line.
+//! Print or count the matching lines or the matches of a pattern in a file,
+//! with the regex crate's byte API and the modes of regex_lines.vel. Reads
+//! 256 KiB at a time, which was as fast as 1 MiB or faster. Lines only ask for
+//! the earliest proof of a match.
 use regex::bytes::{Regex, RegexBuilder};
 use std::fs::File;
 use std::io::{Read, Write};
@@ -15,21 +16,25 @@ fn block(re: &Regex, data: &[u8], mut out: Option<&mut Vec<u8>>) -> usize {
         let stop = memchr::memchr(b'\n', &data[end..]).map_or(data.len(), |n| end + n);
         count += 1;
         if let Some(out) = out.as_deref_mut() {
-            out.extend_from_slice(&data[start..stop]);
-            out.push(b'\n');
-            if out.len() >= 65536 {
-                std::io::stdout().write_all(out).unwrap();
-                out.clear();
-            }
+            put(out, &data[start..stop]);
         }
         at = stop + 1;
     }
     count
 }
 
+fn put(out: &mut Vec<u8>, text: &[u8]) {
+    out.extend_from_slice(text);
+    out.push(b'\n');
+    if out.len() >= 65536 {
+        std::io::stdout().write_all(out).unwrap();
+        out.clear();
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let counting = args.get(3).is_some_and(|a| a == "count");
+    let mode = args.get(3).map_or("", |a| a.as_str());
     let re = RegexBuilder::new(&args[2]).unicode(false).multi_line(true).build().unwrap();
     let mut file = File::open(&args[1]).unwrap();
     let mut data = vec![0; 262_144];
@@ -40,10 +45,16 @@ fn main() {
         let n = file.read(&mut data[held..]).unwrap();
         let used = held + n;
         let cut = if n == 0 { used } else { memchr::memrchr(b'\n', &data[held..used]).map_or(0, |i| held + i + 1) };
-        total += block(&re, &data[..cut], if counting { None } else { Some(&mut out) });
+        let text = &data[..cut];
+        total += match mode {
+            "count" => block(&re, text, None),
+            "total" => re.find_iter(text).count(),
+            "matches" => re.find_iter(text).map(|m| put(&mut out, m.as_bytes())).count(),
+            _ => block(&re, text, Some(&mut out)),
+        };
         if n == 0 { break }
         data.copy_within(cut..used, 0);
         held = used - cut;
     }
-    if counting { println!("{total}") } else { std::io::stdout().write_all(&out).unwrap() }
+    if mode == "count" || mode == "total" { println!("{total}") } else { std::io::stdout().write_all(&out).unwrap() }
 }

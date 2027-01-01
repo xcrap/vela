@@ -1,7 +1,9 @@
-"""Print the lines of a 50 MB log that match a regular expression.
+"""Search a 50 MB log for a regular expression. Print the lines that match,
+print each match, or count the matches.
 
-Vela and Rust read 256 KiB at a time in one thread. Blood's bgrep comes from
-its own tools and uses its regex package. ripgrep and BSD grep are tools."""
+Vela reads 1 MiB at a time and Rust 256 KiB, each in one thread. Blood's bgrep
+comes from its own tools and uses its regex package. ripgrep and BSD grep are
+tools. BSD grep only prints lines here."""
 import os
 from pathlib import Path
 import re
@@ -23,6 +25,7 @@ PATTERNS = {
     "every byte": r"[a-z]+=[a-z0-9]*[a-f]{6}[a-z0-9]* [a-z]+=[a-z]*ta",
 }
 LINES = {"small": 20_000, "full": 500_000}
+ENV = {"LC_ALL": "C", "BGREP_NO_CACHE": "1", "RIPGREP_CONFIG_PATH": ""}
 RUST = HERE / "programs/regex_rust"
 
 
@@ -59,4 +62,16 @@ def cases(ctx):
             commands["ripgrep"] = [shutil.which("rg"), "-j1", "-N", "--no-unicode", pattern, log]
         commands["BSD grep"] = ["/usr/bin/grep", "-E", pattern, log]
         yield Case("regex " + name, commands, expect, bytes=len(data), native=("vela", "rust", "blood"),
-                   env={"LC_ALL": "C", "BGREP_NO_CACHE": "1", "RIPGREP_CONFIG_PATH": ""})
+                   env=ENV)
+        found = [m.group() for m in re.finditer(pattern.encode(), data, re.M)]
+        for kind, mode, flag, expect in (
+                ("matches", "matches", "-o", b"".join(m + b"\n" for m in found)),
+                ("count", "total", "--count-matches", b"%d\n" % len(found))):
+            commands = {"vela": [ctx.bin / "regex_vela", log, pattern, mode],
+                        "rust": [ctx.bin / "regex_rust", log, pattern, mode]}
+            if tools:
+                commands["blood"] = [tools / "bgrep", "-j1", flag, pattern, log]
+            if shutil.which("rg"):
+                commands["ripgrep"] = [shutil.which("rg"), "-j1", "-N", "--no-unicode", flag, pattern, log]
+            yield Case(f"regex {kind} {name}", commands, expect, bytes=len(data), native=("vela", "rust", "blood"),
+                       env=ENV)
