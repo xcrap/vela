@@ -52,7 +52,7 @@ static uint8_t *fenced(size_t size) {
     return map + PAGE + room - size;
 }
 static uint64_t nasty(void) {
-    switch (draw() % 11) {
+    switch (draw() % 12) {
     case 0: return 0;
     case 1: return ~0ull;
     case 2: return 1ull << 63;
@@ -63,6 +63,7 @@ static uint64_t nasty(void) {
     case 7: return ~(draw() % 70000);
     case 8: return 16384 * (draw() % 6);
     case 9: return draw() | draw() << 32;
+    case 10: return (draw() % 300) << 16;  // a length without a distance
     default: return (draw() % 300) << 16 | draw() % 40000 | (draw() % 20) << 32;
     }
 }
@@ -145,9 +146,9 @@ int main(void) {
         if (!strcmp(names[target], "packWrite")) { args[1] = (uint64_t)outs[r]; args[2] = (uint64_t)work; args[3] = from; args[4] = first; args[5] = work[4]; }
         // Forge words anywhere a kernel reads, its length, or an argument.
         if (draw() % 4) {
-            static const int starts[] = {0, 0, 0, 0, 12800, 45600, 976, 1536, 4608, 16}, spans[] = {6, 6, 6, 6, 400, 400, 576, 547, 8192, 320};
+            static const int starts[] = {0, 0, 0, 12800, 12800, 12800, 45600, 976, 1536, 4608, 16}, spans[] = {6, 6, 6, 40, 400, 400, 400, 576, 547, 8192, 320};
             for (int n = draw() % 4; n >= 0; n--) {
-                int k = draw() % 10;
+                int k = draw() % 11;
                 uint64_t *word = work + starts[k] + draw() % spans[k];
                 *word = draw() & 1 ? nasty() : *word ^ 1ull << draw() % 64;
             }

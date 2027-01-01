@@ -693,8 +693,8 @@
     b.hi .Ndeflate_greedy_hand
     cmp x25, #8, lsl #12
     b.hs .Ndeflate_greedy_hand
-    sub x21, x11, x22
-    cmp x20, x21
+    subs x21, x11, x22              // the match may exceed the input
+    ccmp x20, x21, #2, hs
     b.hi .Ndeflate_greedy_hand
     sub x21, x20, x6                // literals
     add x23, x24, x22, lsl #16
