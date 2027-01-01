@@ -1,5 +1,5 @@
 // Public: index emit inputRegister decodeBuffer
-// AVX2 implementations of the two hosted hex operations. Only the
+// Vector implementations of the two hosted hex operations. Only the
 // managed bundler owns the hex_ prefix. Keep the ordinary function for
 // short or overlapping ranges, size errors and unsupported CPUs.
 import x86
@@ -156,7 +156,63 @@ fn tables(mut out: u8[], at: u64, encode: bool) -> u64 {
     // Limits, followed by little-endian [16,1] pair weights.
     p = x86.put(mut out, p, 8, 0x090f0f0f0f0f0f00)
     p = x86.put(mut out, p, 8, 0x0909)
-    return x86.op(mut out, p, 0x1001)
+    p = x86.op(mut out, p, 0x1001)
+    // A set high bit marks an invalid digit. The final row selects
+    // the low byte of each word in the two packed results.
+    for k in 0..128 {
+        digit = 128
+        if k >= '0' && k <= '9' { digit = k-'0' }
+        if k >= 'A' && k <= 'F' { digit = k-'A'+10 }
+        if k >= 'a' && k <= 'f' { digit = k-'a'+10 }
+        out[p+k] = digit
+    }
+    for k in 0..64 { out[p+128+k] = 2*k }
+    return p+192
+}
+
+// VBMI maps the low seven bits of each byte through two 64-byte
+// tables. Reject bit 7 in either the original byte or the lookup result.
+// Return a branch to the common success/clear path, with ZF set on
+// success. Unsupported CPUs fall through to the AVX2 loop.
+fn widePairs(mut out: u8[], at: u64) -> u64 {
+    narrow = x86.op(mut out, at, 0x83f8030f82)
+    p = x86.op(mut out, narrow+4, 0x4881f900100000) // at least 4096 output bytes
+    short = x86.op(mut out, p, 0x0f82)
+    // scanWidth checked AVX-512F/BW and OS state. Preserve the length
+    // across CPUID.7 and require ECX bit 1 for the byte permutes.
+    p = x86.op(mut out, short+4, 0x51b80700000031c9)
+    p = x86.op(mut out, p, 0x0fa2f7c102000000)
+    absent = x86.op(mut out, p, 0x590f84)
+    p = x86.op(mut out, absent+4, 0x4983c223) // skip AVX2 tables
+    p = x86.op(mut out, p, 0x6251fe486f02) // 0..63
+    p = x86.op(mut out, p, 0x6251fe486f4a01) // 64..127
+    p = x86.op(mut out, p, 0x62527d48795aff) // pair weights at -2
+    p = x86.op(mut out, p, 0x6251fe486f6202) // even bytes
+    p = x86.op(mut out, p, 0x62f14548efff)
+    wideLoop = x86.op(mut out, p, 0x488d51c031c0)
+    p = x86.op(mut out, wideLoop, 0x62f1fe486f0446)
+    p = x86.op(mut out, p, 0x62f1fe486f644601)
+    p = x86.op(mut out, p, 0x62f17d486fc8)
+    p = x86.op(mut out, p, 0x62f17d486fec)
+    p = x86.op(mut out, p, 0x62d23d4875c1) // vpermi2b: map both halves
+    p = x86.op(mut out, p, 0x62d23d4875e1)
+    p = x86.op(mut out, p, 0x62f3754825f8fe) // errors |= input | digits
+    p = x86.op(mut out, p, 0x62f3554825fcfe)
+    p = x86.op(mut out, p, 0x62d27d4804d3) // 16*hi + lo
+    p = x86.op(mut out, p, 0x62d25d4804db)
+    p = x86.op(mut out, p, 0x62f21d487dd3) // vpermt2b: gather 64 low bytes
+    p = x86.op(mut out, p, 0x62f1fe487f1407)
+    p = x86.op(mut out, p, 0x4883c0404839d076)
+    p = x86.put(mut out, p, 1, wideLoop-p-1)
+    p = x86.op(mut out, p, 0x4839c87405) // exact end, else overlap at len-64
+    p = x86.op(mut out, p, 0x4889d0eb)
+    p = x86.put(mut out, p, 1, wideLoop-p-1)
+    p = x86.op(mut out, p, 0x62f27e4829cf) // vpmovb2m k1,zmm7
+    wide = x86.op(mut out, p, 0xc4e1f898c9e9) // kortestq k1,k1 / jmp
+    x86control.rel(mut out, narrow, wide+4)
+    x86control.rel(mut out, short, wide+4)
+    x86control.rel(mut out, absent, wide+4)
+    return wide
 }
 
 fn emit(alloc: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
@@ -186,7 +242,13 @@ fn emit(alloc: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
     }
     p = x86.sync(mut out, p, true)
     table = x86.op(mut out, p, 0x4c8d15)
-    p = x86.op(mut out, table + 4, 0xc4427d7802) // mask
+    p = table+4
+    wide = 0
+    if !encode {
+        wide = widePairs(mut out, p)
+        p = wide+4
+    }
+    p = x86.op(mut out, p, 0xc4427d7802) // mask
     p = x86.op(mut out, p, 0xc4427d5a4a01) // alphabet or bias
     if !encode {
         p = x86.op(mut out, p, 0xc4427d5a5211) // limit
@@ -207,6 +269,7 @@ fn emit(alloc: u64, offsets: u64[], mut out: u8[], at: u64) -> u64 {
     p = x86control.rel(mut out, p, loop)
     if !encode {
         p = x86.op(mut out, p, 0xc4e27d17ff) // vptest errors,errors
+        x86control.rel(mut out, wide, p)
         p = x86.op(mut out, p, 0xb8010000007404) // return true if zero
         p = x86.op(mut out, p, 0x31c0f3aa) // false, clear entire output
     }

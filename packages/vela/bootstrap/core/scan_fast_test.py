@@ -180,9 +180,17 @@ fn main() {
 def hex_cases():
     rng = random.Random(42)
     # All lengths around vector boundaries and every byte value.
-    for n in [*range(260), 4097, 65535]:
+    for n in [*range(260), 4095, 4096, 4097, 4159, 4160, 4161, 65535]:
         raw = bytes(i & 255 for i in range(n))
         yield raw, b"g" + raw.hex().encode()[1:] if n else b""
+    # Check every position of the wide pair of loads, including
+    # non-ASCII bytes that cannot be accepted by a seven-bit lookup.
+    raw = bytes(range(256)) * 16 + b"finish"
+    for pos in range(128):
+        bad = bytearray(raw.hex(), "ascii")
+        bad[128 + pos] = b"/:g@"[pos % 4]
+        yield raw, bad
+    yield raw, raw.hex().encode()[:-2] + "ó".encode()
     # Invalid digits in both nibbles, across lanes and in the last block.
     raw = bytes(rng.randrange(256) for _ in range(83))
     for pos in range(2 * len(raw)):
@@ -609,7 +617,10 @@ fn main() {
         self.compare(HEX_PROGRAM, data, (
             "c4 e3 fd 00 04 06 d8",  # vpermq encode
             "c4 c2 75 04 d3",        # vpmaddubsw decode
-        ), (("scalar", "81 e1 00 00 00 18", 4),))
+            "62 d2 3d 48 75 c1",     # vpermi2b digit lookup
+            "62 f2 1d 48 7d d3",     # vpermt2b low-byte packing
+        ), (("avx2", "f7 c1 02 00 00 00", 1),
+            ("scalar", "81 e1 00 00 00 18", 4)))
 
     def test_utf8(self):
         data = bytearray()
