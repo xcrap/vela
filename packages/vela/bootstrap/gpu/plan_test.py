@@ -196,10 +196,6 @@ for i in 0..out.len {
         # The estimate grows with the inner range.
         self.assertRegex(call, r"gpuWork\d+\(gpuTimes\d+\(out\.len, gpuPlus\d+\(\d+, gpuTimes\d+\(n, \d+\)\)\)\)")
 
-    def test_sequential_outer_loop(self):
-        plan = self.body("for step in 0..k { for i in 0..n { out[i] = out[i] * u32(3) + u32(step & 255) } }")
-        self.assertEqual([loop[1] for loop in plan.loops], ["refused", "accepted"])
-
     def test_conditional_stores_and_branches(self):
         self.accepted("""
 for i in 0..n {
@@ -501,13 +497,15 @@ class Proof(Case):
         text = plan.rewritten.decode()
         extreme = [0, 1, 2, 3, 4, 5, 6, 7, 9, 12, 2**32, 2**62, 2**63, 2**63 + 1, 2**64 - 1, 2**64 - 2, 2**64 // 3 + 1, 2**64 // 6 + 1]
         accepted = open_cases = 0
-        for function, decision, shape in plan.loops:
-            if decision != "accepted":
+        for line in plan.report:
+            function, kernel, shape = line[4], line[3], line[6]
+            # A loop over y can be a step loop around a planned loop over x.
+            if line[2] != "accepted" or "dimension" not in shape:
                 continue
             accepted += 1
             two, stores, loads, ends = cases[int(function[4:])]
             body = text[text.index(f"fn {function}("):]
-            header = body[:body.index("!vx_gpu_")]
+            header = body[:body.index(f"!vx_gpu_{kernel[6:]}(")]
             guard = header[header.rindex("if ") + 3:].rstrip().removesuffix("||") or "1 == 0"
             guard = python(re.sub(r"gpuTimes\d+", "times", guard))
             outer_only = two and shape == "one dimension"
@@ -543,6 +541,121 @@ class Proof(Case):
         # The search means nothing if the conditions never let a case through.
         self.assertGreater(accepted, 150)
         self.assertGreater(open_cases, 3000)
+
+
+class Batch(Case):
+    """Loops over time steps that wait for the device once."""
+
+    TOP = """
+fn push1(x: f32[], dt: f32, mut v: f32[]) {
+    n = x.len
+    if v.len != n { fail("lengths differ") }
+    for i in 0..n { v[i] = v[i] - x[i] * dt }
+}
+fn move1(v: f32[], dt: f32, mut x: f32[]) {
+    if x.len == 0 { return }
+    for i in 0..x.len { x[i] = x[i] + v[i] * dt }
+}
+fn both(mut x: f32[], mut v: f32[], dt: f32) {
+    half = dt * f32(0.5)
+    push1(x, half, mut v)
+    move1(v, dt, mut x)
+}
+fn speak(mut x: f32[]) {
+    for i in 0..x.len { x[i] = x[i] * f32(0.5) }
+    print("done")
+}
+fn pick(mut x: f32[]) -> u64 {
+    for i in 0..x.len { x[i] = x[i] * f32(0.5) }
+    return 1
+}
+fn again(n: u64, mut x: f32[]) {
+    for i in 0..x.len { x[i] = x[i] * f32(0.5) }
+    if n > 0 { again(n - 1, mut x) }
+}
+fn plain(mut x: f32[]) { x[0] = f32(1.0) }
+"""
+    PARAMETERS = "n: u64, steps: u64, dt: f32, wide: f64, name: string, mut x: f32[], mut v: f32[]"
+    LOOP = "for i in 0..x.len { x[i] = x[i] + v[i] * dt }"
+
+    def step(self, body, before="", head="for step in 0..steps"):
+        plan = self.body(f"{head} {{\n{body}\n}}", parameters=self.PARAMETERS, before=before, top=self.TOP)
+        decision, reason = [loop[1:] for loop in plan.loops if loop[0] == "work"][before.count("for ")]
+        return plan, decision, reason
+
+    def copies(self, plan, name):
+        text = plan.rewritten.decode()
+        return re.findall(rf"^fn ({name}\d+)(\(.*?)^}}$", text, re.M | re.S)
+
+    def test_accepted(self):
+        for body in {
+            self.LOOP: "inline",
+            "both(mut x, mut v, dt)": "through two levels of calls",
+            "push1(x, dt, mut v)\n move1(v, dt, mut x)": "two calls",
+            f"scale = f32(f64(step)) * dt\n if step == 3 {{ continue }}\n if step > n {{ break }}\n push1(x, scale, mut v)\n {self.LOOP}": "scalars",
+            f"if x.len != v.len {{\n fail(\"no\") }} else if step & 1 == 0 {{ {self.LOOP} }} else {{ both(mut x, mut v, dt) }}": "branches",
+            f"k = u32(step & 255)\n m = n / 3 + n % 7\n if m > 2 && f64(m) * wide > 1.5 {{ {self.LOOP} }}": "safe arithmetic",
+        }:
+            with self.subTest(body=body):
+                plan, decision, reason = self.step(body)
+                self.assertEqual((decision, reason), ("accepted", "waits for the device once, after the last step"), plan.loops)
+                text = plan.rewritten.decode()
+                self.assertRegex(text, r"if !vx_gpu_\d+\(gpuWork\d+\(gpuTimes\d+\(gpuSpan\d+\(0, steps\), gpuCost\d+\(.*\)\)\), 0, steps, .*\) "
+                                       r"\|\| !vx_gpu_\d+\(0, 0, gpuBatch\d+\(.*\)\) \{ for step")
+                runs, prices = self.copies(plan, "gpuBatch"), self.copies(plan, "gpuCost")
+                self.assertTrue(runs and len(runs) == len(prices))
+                for _, copy in runs + prices:
+                    # A copy must not do anything that END could not undo.
+                    self.assertNotRegex(copy, r"fail|print|\w\[(?!\])")
+                for _, copy in prices:
+                    self.assertNotIn("vx_gpu", copy)
+
+    def test_arrays_have_the_role_of_all_their_uses(self):
+        plan, _, _ = self.step("push1(x, dt, mut v)")
+        begin = re.search(r"0, steps, (.*?)\) \|\|", plan.rewritten.decode())[1]
+        self.assertEqual(sorted(begin.split(", ")), ["mut v", "x"])
+        plan, _, _ = self.step("both(mut x, mut v, dt)")
+        begin = re.search(r"0, steps, (.*?)\) \|\|", plan.rewritten.decode())[1]
+        self.assertEqual(sorted(begin.split(", ")), ["mut v", "mut x"])
+
+    def test_refused(self):
+        for reason, body, before in (
+            ("reads an element of x between its loops", f"{self.LOOP}\n if x[0] > f32(1.0) {{ break }}", ""),
+            ("reads an element of v between its loops", f"both(mut x, mut v, v[1])\n {self.LOOP}", ""),
+            ("stores an element of x between its loops", f"{self.LOOP}\n x[0] = f32(0.0)", ""),
+            ("changes time, which outlives the loop", f"{self.LOOP}\n time = time + dt", "time = dt"),
+            ("calls print", f"{self.LOOP}\n print(step)", ""),
+            ("calls fail", f'{self.LOOP}\n fail("always")', ""),
+            ("calls speak, which calls print", "speak(mut x)", ""),
+            ("calls pick between its loops", f"{self.LOOP}\n got = pick(mut x)", ""),
+            ("calls again, which calls again, which is recursive", "again(3, mut x)", ""),
+            ("calls plain, which stores an element of x", f"{self.LOOP}\n plain(mut x)", ""),
+            ("passes something other than a whole array to push1", "push1(view(x, 0, n), dt, mut v)", ""),
+            ("divides between its loops, which could trap", f"{self.LOOP}\n k = n / step", ""),
+            ("converts to u32 between its loops", f"{self.LOOP}\n k = u32(step)", ""),
+            ("creates t in every step", f"{self.LOOP}\n t = f32s(4)", ""),
+            ("returns from a step", f"{self.LOOP}\n if step > n {{ return }}", ""),
+            ("uses name, which is a string", f"{self.LOOP}\n if name == \"x\" {{ continue }}", ""),
+            ("has an inner loop that stays on the CPU", f"{self.LOOP}\n for i in 1..x.len {{ x[i] = x[i - 1] * dt }}", ""),
+            ("has an inner loop that stays on the CPU", f"{self.LOOP}\n k = step\n while k > 3 {{ k = k - 1 }}", ""),
+        ):
+            with self.subTest(reason=reason):
+                plan, decision, text = self.step(body, before)
+                self.assertEqual(decision, "refused", plan.loops)
+                self.assertIn("waits for the device in every step, because it " + reason, text)
+                self.assertNotIn("gpuBatch", plan.rewritten.decode())
+
+    def test_only_the_innermost_step_loop(self):
+        plan = self.body(f"for round in 0..n {{ for step in 0..steps {{ {self.LOOP} }} }}", parameters=self.PARAMETERS, top=self.TOP)
+        mine = [loop[1:] for loop in plan.loops if loop[0] == "work"]
+        self.assertEqual([decision for decision, _ in mine], ["refused", "accepted", "accepted"])
+
+    def test_one_copy_serves_several_loops(self):
+        plan = self.body("for step in 0..steps { both(mut x, mut v, dt) }\n for step in 1..steps { both(mut x, mut v, dt) }",
+                         parameters=self.PARAMETERS, top=self.TOP)
+        # Two step loops, and both, push1 and move1 once.
+        self.assertEqual(len(self.copies(plan, "gpuBatch")), 5)
+        self.assertEqual(plan.rewritten.decode().count("extern fn vx_gpu_"), 7 + 2)
 
 
 class Text(Case):

@@ -1,19 +1,23 @@
 // Write the program with every selected loop wrapped in a call to the
 // bridge. Nothing else changes, so all other bytes come from the source.
-// A wrapper adds text to existing lines only, and the source keeps its
-// line numbers.
+// Wrappers only add text to existing lines. Everything new of its own
+// follows at the end of the program.
 import indices
 import program
 import typing
 
-// One selected loop occupies nine words of sites: its first and last byte,
-// then the words for the work, the start and end of both ranges, the
-// conditions that keep it on the CPU, and its record in plans.
-fn siteWords() -> u64 { return 9 }
+// One kernel occupies eleven words of sites: the first and last byte of its
+// loop, then words for the work, the start and end of both ranges, and the
+// conditions that keep it on the CPU, its record in plans, and the word for
+// the condition that the range is empty. The last one is zero for a loop,
+// one for the BEGIN of a batch, which has its whole condition in place of
+// the guards, and two for an END, which has nothing else.
+fn siteWords() -> u64 { return 11 }
 
 fn typeSpelling(t: u64) -> string {
     if t == 1 { return "u64" }
     if t == 2 { return "i64" }
+    if t == 3 { return "f64" }
     if t == 4 { return "bool" }
     if t == 8 { return "u64[]" }
     if t == 9 { return "u8[]" }
@@ -23,11 +27,17 @@ fn typeSpelling(t: u64) -> string {
     return "f32[]"
 }
 
-fn condition(h: indices.Helpers, words: stringVector, plans: u64[], sites: u64[], k: u64) -> string {
+// The base two logarithm of the element size. Scalars have a role of zero.
+fn widthOf(t: u64) -> u64 {
+    if t == 8 { return 3 }
+    if t == 26 || t == 27 { return 2 }
+    return 0
+}
+
+fn call(h: indices.Helpers, words: stringVector, plans: u64[], sites: u64[], k: u64) -> string {
     at = k * siteWords()
     record = sites[at+8]
-    s = words[sites[at+7]] + "!vx_gpu_" + text(k) + "(" + h.work + "(" + words[sites[at+2]] + "), " +
-        words[sites[at+3]] + ", " + words[sites[at+4]]
+    s = "!vx_gpu_" + text(k) + "(" + h.work + "(" + words[sites[at+2]] + "), " + words[sites[at+3]] + ", " + words[sites[at+4]]
     if plans[record+4] == 2 { s = s + ", " + words[sites[at+5]] + ", " + words[sites[at+6]] }
     count = plans[record+7]
     spellings = record + 9 + 3 * count + plans[record+8]
@@ -37,6 +47,21 @@ fn condition(h: indices.Helpers, words: stringVector, plans: u64[], sites: u64[]
         s = s + words[plans[spellings+i]]
     }
     return s + ")"
+}
+
+// What stands for a kernel in a copy of a step loop, see batch.vel. An empty
+// range is skipped, because its guards could fail without need.
+fn step(h: indices.Helpers, words: stringVector, plans: u64[], sites: u64[], k: u64, total: string) -> string {
+    at = k * siteWords()
+    empty = words[sites[at+9]]
+    if total != "" {
+        added = total + " = " + h.plus + "(" + total + ", " + words[sites[at+2]] + ")"
+        if empty == "" { return added }
+        return "if !(" + empty + ") { " + added + " }"
+    }
+    failed = words[sites[at+7]] + call(h, words, plans, sites, k)
+    if empty != "" { failed = "!(" + empty + ") && (" + failed + ")" }
+    return "if " + failed + " { return 0 }"
 }
 
 fn declaration(plans: u64[], sites: u64[], k: u64) -> string {
@@ -64,22 +89,48 @@ fn helpers(h: indices.Helpers) -> string {
 }
 
 fn rewritten(
-    source: string, words: stringVector, plans: u64[], sites: u64[], h: indices.Helpers
+    source: string, words: stringVector, plans: u64[], sites: u64[], h: indices.Helpers, copies: stringVector
 ) -> string {
     if plans[0] == 0 { return source }
     pieces = stringVector()
     at = 0
-    for k in 0..plans[0] {
-        start = sites[k*siteWords()]
-        end = sites[k*siteWords()+1]
-        push(mut pieces, program.part(source, at, start))
-        push(mut pieces, "if " + condition(h, words, plans, sites, k) + " { ")
-        push(mut pieces, program.part(source, start, end))
-        push(mut pieces, " }")
-        at = end
+    last = 0
+    // A step loop surrounds others, so visit the edges of all loops in the
+    // order of the source. No two of them share a position.
+    while true {
+        next = ~0
+        found = 0
+        for k in 0..plans[0] {
+            site = k * siteWords()
+            if sites[site+10] == 2 { continue }
+            for side in 0..2 {
+                edge = sites[site+side]
+                if edge >= last && edge < next && (edge > last || last == 0) {
+                    next = edge
+                    found = 2 * k + side
+                }
+            }
+        }
+        if next == ~0 { break }
+        push(mut pieces, program.part(source, at, next))
+        at = next
+        last = next
+        site = found / 2 * siteWords()
+        if found & 1 == 1 {
+            push(mut pieces, " }")
+            continue
+        }
+        condition = words[sites[site+7]]
+        if sites[site+10] == 0 {
+            empty = words[sites[site+9]]
+            if empty != "" { condition = empty + " || " + condition }
+            condition = condition + call(h, words, plans, sites, found / 2)
+        }
+        push(mut pieces, "if " + condition + " { ")
     }
     push(mut pieces, program.part(source, at, source.len))
     push(mut pieces, "\n" + helpers(h))
+    for i in 0..copies.len { push(mut pieces, copies[i]) }
     for k in 0..plans[0] { push(mut pieces, declaration(plans, sites, k)) }
     return joinText(pieces, "")
 }

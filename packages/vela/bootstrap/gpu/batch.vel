@@ -1,0 +1,554 @@
+// Run a loop over time steps without waiting for the device after each
+// kernel. Such a loop keeps its text and gets one more condition:
+//
+//   if !BEGIN(work, a, b, arrays) || !END(0, 0, gpuBatch7(x, v, dt)) { for step in a..b { ... } }
+//
+// gpuBatch7 is a copy of the step loop that only offers loops to the device.
+// It returns 1 after the last step and 0 as soon as anything does not go as
+// planned, and END takes that as its verdict. BEGIN makes a snapshot of the
+// arrays, so after a 0 from either call the loop starts over with its
+// original text, which then reports any failure in the ordinary way.
+//
+// This is right only if the copy does nothing that the program could notice
+// before END returns. It reads no element, because the device may not have
+// stored it yet. It prints, allocates and stores nothing, changes no variable
+// that outlives the loop, and evaluates nothing that can trap, because an
+// earlier step could hold a failure that comes first. A failing check such
+// as `if a.len != n { fail(...) }` only returns 0. Functions that the steps
+// call are copied under the same rules.
+//
+// A second copy, gpuCost7, adds up the work of the first step.
+//
+// v has the offsets of d. For a function f that steps call, v[f] is 1 while
+// it is being checked, 2 if it can be copied and 3 if not. v[f+1] and v[f+2]
+// name its copies, v[f+3] is one once they are written, and v[f+10+2*j]
+// holds the access bits of parameter j. v[f+4] counts the kernels that one
+// call offers, and v[1] does so for the whole step.
+import indices
+import program
+import rewrite
+import syntax
+import tree
+import typing
+
+fn functionType() -> u64 { return 20 }
+
+fn isArray(t: u64) -> bool { return t == 8 || t == 9 || t == 26 || t == 27 }
+fn plain(t: u64) -> bool { return t == 3 || typing.scalar(t) }
+
+// The byte after the brace that closes the first one from pos on.
+fn closing(data: u8[], tokens: u64[], pos: u64, open: u64, close: u64) -> u64 {
+    n = program.tokenFrom(tokens, pos)
+    depth = 0
+    while tokens[2*n+1] != 0 {
+        at = syntax.offsetAt(tokens, n)
+        if tokens[2*n+1] == 1 && data[at] == open { depth = depth + 1 }
+        if tokens[2*n+1] == 1 && data[at] == close {
+            depth = depth - 1
+            if depth == 0 { return at + 1 }
+        }
+        n = n + 1
+    }
+    return 0
+}
+
+// An expression without an effect, a trap or an element of an array.
+fn quiet(
+    words: stringVector, nodes: u64[], kinds: u64[], links: u64[], b: u64[], c: u64[], n: u64
+) -> string {
+    at = n * 5
+    kind = indices.kindAt(nodes, n)
+    if kind == tree.kindNum() || kind == tree.kindBool() || kind == tree.kindFloat() { return "" }
+    if kind == tree.kindVar() {
+        g = links[n]
+        if g != 0 && plain(b[g+1]) { return "" }
+        return "uses " + words[nodes[at+2]] + " between its loops"
+    }
+    if kind == tree.kindLen() {
+        g = links[n]
+        if g != 0 && isArray(b[g+1]) { return "" }
+        return "uses " + words[nodes[at+2]] + " between its loops"
+    }
+    if kind == tree.kindIndex() { return "reads an element of " + words[nodes[at+2]] + " between its loops" }
+    if kind == tree.kindUnary() {
+        if indices.operatorAt(nodes, n) == '?' { return "uses a Result between its loops" }
+        return quiet(words, nodes, kinds, links, b, c, nodes[at+3])
+    }
+    if kind == tree.kindBinary() {
+        problem = quiet(words, nodes, kinds, links, b, c, nodes[at+2])
+        if problem == "" { problem = quiet(words, nodes, kinds, links, b, c, nodes[at+3]) }
+        if problem != "" { return problem }
+        op = indices.operatorAt(nodes, n)
+        if (op == '/' || op == '%') && !indices.nonzero(words, nodes, kinds, links, nodes[at+3]) {
+            return "divides between its loops, which could trap"
+        }
+        return ""
+    }
+    if kind == tree.kindCall() {
+        key = words[nodes[at+2]]
+        first = nodes[at+3]
+        if links[n] != 0 || first == 0 { return "calls " + key + " between its loops" }
+        if key == "u32" {
+            if indices.top(words, nodes, kinds, links, b, c, first, 6) > 0xffffffff {
+                return "converts to u32 between its loops, which could trap"
+            }
+        } else if key != "u64" && key != "i64" && key != "f64" && key != "f32" && key != "sqrt" && key != "popcount" &&
+            key != "f32Bits" && key != "f32FromBits" && key != "floatBits" && key != "fromBits" {
+            return "calls " + key + " between its loops"
+        }
+        return quiet(words, nodes, kinds, links, b, c, first)
+    }
+    return "evaluates something between its loops that the device cannot wait for"
+}
+
+// A block such as { fail("...") }.
+fn fails(words: stringVector, nodes: u64[], links: u64[], block: u64) -> bool {
+    at = nodes[block*5+3]
+    if indices.kindAt(nodes, block) != tree.kindBlock() || at == 0 { return false }
+    while nodes[at*5+4] != 0 { at = nodes[at*5+4] }
+    if indices.kindAt(nodes, at) != tree.kindEval() { return false }
+    call = nodes[at*5+3]
+    return indices.kindAt(nodes, call) == tree.kindCall() && links[call] == 0 && words[nodes[call*5+2]] == "fail"
+}
+
+// Record the access to an array that the copy receives, by its name. In the
+// copy of a step loop, free holds its count and then a binding and the
+// access bits of each variable from outside.
+fn uses(words: stringVector, d: u64[], b: u64[], mut v: u64[], mut free: u64[], f: u64, name: u64, role: u64) -> string {
+    if f == 0 {
+        for i in 0..free[0] {
+            if b[free[1+2*i]+4] == name {
+                free[2+2*i] = free[2+2*i] | role
+                return ""
+            }
+        }
+    } else {
+        for j in 0..d[f+6] {
+            if d[f+10+2*j] == name {
+                v[f+10+2*j] = v[f+10+2*j] | role
+                return ""
+            }
+        }
+    }
+    return "creates the array " + words[name]
+}
+
+fn block(
+    mut words: stringVector, mut ids: dict, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[],
+    kernels: u64[], plans: u64[], data: u8[], tokens: u64[], mut v: u64[], mut free: u64[], n: u64, f: u64
+) -> string {
+    at = nodes[n*5+3]
+    while at != 0 {
+        problem = statement(mut words, mut ids, d, nodes, kinds, links, b, mut c, kernels, plans, data, tokens, mut v, mut free, at, f)
+        if problem != "" { return problem }
+        at = nodes[at*5+4]
+    }
+    return ""
+}
+
+// Check one statement of the step loop, or of function f.
+fn statement(
+    mut words: stringVector, mut ids: dict, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[],
+    kernels: u64[], plans: u64[], data: u8[], tokens: u64[], mut v: u64[], mut free: u64[], n: u64, f: u64
+) -> string {
+    at = n * 5
+    kind = indices.kindAt(nodes, n)
+    first = nodes[at+3]
+    if kernels[n] != 0 {
+        r = kernels[n]
+        v[1] = v[1] + 1
+        count = plans[r+7]
+        spellings = r + 9 + 3 * count + plans[r+8]
+        if plans[spellings+count] != 0 { return "needs the result of " + words[plans[r+5]] + " in every step" }
+        for i in 0..count {
+            if !isArray(plans[r+10+3*i]) { continue }
+            problem = uses(words, d, b, mut v, mut free, f, plans[spellings+i], plans[r+11+3*i] & 3)
+            if problem != "" { return problem }
+        }
+        return ""
+    }
+    if kind == tree.kindAssign() {
+        g = links[n]
+        if g == 0 || !indices.inside(b, c, g) { return "changes " + words[nodes[at+2]] + ", which outlives the loop" }
+        if !plain(b[g+1]) { return "creates " + words[nodes[at+2]] + " in every step" }
+        return quiet(words, nodes, kinds, links, b, c, first)
+    }
+    if kind == tree.kindIf() {
+        problem = quiet(words, nodes, kinds, links, b, c, first)
+        branch = nodes[first*5+4]
+        while branch != 0 && problem == "" {
+            if !fails(words, nodes, links, branch) {
+                problem = block(mut words, mut ids, d, nodes, kinds, links, b, mut c, kernels, plans, data, tokens,
+                    mut v, mut free, branch, f)
+            }
+            branch = nodes[branch*5+4]
+        }
+        return problem
+    }
+    if kind == tree.kindBlock() {
+        return block(mut words, mut ids, d, nodes, kinds, links, b, mut c, kernels, plans, data, tokens, mut v, mut free, n, f)
+    }
+    if (kind == tree.kindContinue() || kind == tree.kindBreak()) && f == 0 { return "" }
+    if kind == tree.kindReturn() && first == 0 && f != 0 { return "" }
+    if kind == tree.kindEval() && indices.kindAt(nodes, first) == tree.kindCall() {
+        called = links[first]
+        key = words[nodes[first*5+2]]
+        if called == 0 { return "calls " + key }
+        if called >= d[0] || d[called+1] != nodes[first*5+2] || d[called+5] != 3 || d[called+7] != functionType() {
+            return "calls " + key + ", which is not a function without a result"
+        }
+        problem = function(mut words, mut ids, d, nodes, kinds, links, b, kernels, plans, data, tokens, mut v, mut free, called)
+        if problem != "" { return "calls " + key + ", which " + problem }
+        item = nodes[first*5+3]
+        for j in 0..d[called+6] {
+            if item == 0 { return "calls " + key }
+            if isArray(d[called+11+2*j] & 255) {
+                g = links[item]
+                // A view would have to be checked against its array.
+                if indices.kindAt(nodes, item) != tree.kindVar() || g == 0 || !isArray(b[g+1]) {
+                    return "passes something other than a whole array to " + key
+                }
+                problem = uses(words, d, b, mut v, mut free, f, b[g+4], v[called+10+2*j])
+                if problem != "" { return problem }
+            } else {
+                problem = quiet(words, nodes, kinds, links, b, c, item)
+                if problem != "" { return problem }
+            }
+            item = nodes[item*5+4]
+        }
+        return ""
+    }
+    if kind == tree.kindRange() || kind == tree.kindEach() || kind == tree.kindWhile() {
+        return "has an inner loop that stays on the CPU"
+    }
+    if kind == tree.kindSetIndex() { return "stores an element of " + words[nodes[at+2]] + " between its loops" }
+    if kind == tree.kindReturn() || kind == tree.kindReturnMove() { return "returns from a step" }
+    return "does something between its loops that the device cannot wait for"
+}
+
+fn function(
+    mut words: stringVector, mut ids: dict, d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[],
+    kernels: u64[], plans: u64[], data: u8[], tokens: u64[], mut v: u64[], mut free: u64[], f: u64
+) -> string {
+    if v[f] == 1 { return "is recursive" }
+    if v[f] == 2 {
+        v[1] = v[1] + v[f+4]
+        return ""
+    }
+    if d[f+6] > 32 { return "has too many parameters" }
+    for j in 0..d[f+6] {
+        t = d[f+11+2*j] & ~program.mutable()
+        if !plain(t) && !isArray(t) { return "takes " + typing.typeName(t) }
+    }
+    v[f] = 1
+    before = v[1]
+    c = array(indices.contextWords())
+    c[0] = d[f+3]
+    c[1] = closing(data, tokens, nodes[d[f+4]*5+1], '{', '}')
+    problem = block(mut words, mut ids, d, nodes, kinds, links, b, mut c, kernels, plans, data, tokens, mut v, mut free, d[f+4], f)
+    v[f] = 3
+    if problem != "" { return problem }
+    v[f] = 2
+    v[f+4] = v[1] - before
+    v[f+1] = typing.freshName(mut words, mut ids, "gpuBatch")
+    v[f+2] = typing.freshName(mut words, mut ids, "gpuCost")
+    return ""
+}
+
+// The text of a copy. edits has its number of entries, then a first byte and
+// the byte after the last for each. texts has what stands there instead.
+fn edit(mut edits: u64[], mut texts: stringVector, from: u64, to: u64, with: string) {
+    if texts.len * 2 + 2 >= edits.len { fail("vela-gpu: too many statements in one step") }
+    edits[1+2*texts.len] = from
+    edits[2+2*texts.len] = to
+    push(mut texts, with)
+}
+
+fn edited(source: string, edits: u64[], texts: stringVector, from: u64, to: u64) -> string {
+    pieces = stringVector()
+    at = from
+    for i in 0..texts.len {
+        push(mut pieces, program.part(source, at, edits[1+2*i]))
+        push(mut pieces, texts[i])
+        at = edits[2+2*i]
+    }
+    push(mut pieces, program.part(source, at, to))
+    return joinText(pieces, "")
+}
+
+// Collect the edits for a block in the order of the source. total is the
+// name of the sum in a copy that adds up the work, and empty in the other.
+fn change(
+    h: indices.Helpers, words: stringVector, d: u64[], nodes: u64[], links: u64[], kernels: u64[], plans: u64[], sites: u64[],
+    data: u8[], tokens: u64[], mut v: u64[], n: u64, total: string, mut edits: u64[], mut texts: stringVector
+) {
+    at = nodes[n*5+3]
+    while at != 0 {
+        pos = nodes[at*5+1]
+        kind = indices.kindAt(nodes, at)
+        first = nodes[at*5+3]
+        if kernels[at] != 0 {
+            k = plans[kernels[at]+1]
+            edit(mut edits, mut texts, pos, closing(data, tokens, pos, '{', '}'), rewrite.step(h, words, plans, sites, k, total))
+        } else if kind == tree.kindIf() {
+            branch = nodes[first*5+4]
+            while branch != 0 {
+                if fails(words, nodes, links, branch) {
+                    from = nodes[branch*5+1]
+                    edit(mut edits, mut texts, from, closing(data, tokens, from, '{', '}'), "{ return 0 }")
+                } else {
+                    change(h, words, d, nodes, links, kernels, plans, sites, data, tokens, mut v, branch, total,
+                        mut edits, mut texts)
+                }
+                branch = nodes[branch*5+4]
+            }
+        } else if kind == tree.kindBlock() {
+            change(h, words, d, nodes, links, kernels, plans, sites, data, tokens, mut v, at, total, mut edits, mut texts)
+        } else if kind == tree.kindReturn() {
+            value = "1"
+            if total != "" { value = total }
+            edit(mut edits, mut texts, pos, pos + 6, "return " + value)
+        } else if kind == tree.kindEval() {
+            f = links[first]
+            open = pos
+            while data[open] != '(' { open = open + 1 }
+            end = closing(data, tokens, open, '(', ')')
+            if v[f+3] == 0 { v[f+3] = 1 }
+            if total == "" {
+                edit(mut edits, mut texts, pos, open, "if " + words[v[f+1]])
+                edit(mut edits, mut texts, end, end, " == 0 { return 0 }")
+            } else {
+                edit(mut edits, mut texts, pos, open, total + " = " + h.plus + "(" + total + ", " + words[v[f+2]])
+                edit(mut edits, mut texts, end, end, ")")
+            }
+        }
+        at = nodes[at*5+4]
+    }
+}
+
+// Write the copies of every function that an accepted step loop reaches.
+fn functions(
+    h: indices.Helpers, source: string, words: stringVector, d: u64[], nodes: u64[], links: u64[], kernels: u64[],
+    plans: u64[], sites: u64[], data: u8[], tokens: u64[], mut v: u64[], total: string, mut copies: stringVector
+) {
+    more = true
+    while more {
+        more = false
+        f = 128
+        while f < d[0] {
+            if d[f+5] == 3 && v[f] == 2 && v[f+3] == 1 {
+                more = true
+                v[f+3] = 2
+                root = d[f+4]
+                body = nodes[root*5+1]
+                open = d[f+3]
+                while data[open] != '(' { open = open + 1 }
+                end = closing(data, tokens, body, '{', '}')
+                head = program.part(source, open, closing(data, tokens, open, '(', ')')) + " -> u64 "
+                edits = array(1024)
+                texts = stringVector()
+                change(h, words, d, nodes, links, kernels, plans, sites, data, tokens, mut v, root, "", mut edits, mut texts)
+                edit(mut edits, mut texts, end - 1, end, "\n    return 1\n}\n")
+                push(mut copies, "fn " + words[v[f+1]] + head + edited(source, edits, texts, body, end))
+                sums = stringVector()
+                edit(mut edits, mut sums, body, body + 1, "{\n    " + total + " = 0")
+                change(h, words, d, nodes, links, kernels, plans, sites, data, tokens, mut v, root, total, mut edits, mut sums)
+                edit(mut edits, mut sums, end - 1, end, "\n    return " + total + "\n}\n")
+                push(mut copies, "fn " + words[v[f+2]] + head + edited(source, edits, sums, body, end))
+            }
+            f = d[f]
+        }
+    }
+}
+
+// Variables from outside the loop become parameters of its copies. Return a
+// reason if one of them cannot.
+fn gather(words: stringVector, nodes: u64[], links: u64[], b: u64[], c: u64[], from: u64, to: u64, mut free: u64[]) -> string {
+    for n in from..to {
+        pos = nodes[n*5+1]
+        g = links[n]
+        kind = indices.kindAt(nodes, n)
+        if pos < c[0] || pos >= c[1] || g == 0 || kind == tree.kindCall() || kind == tree.kindRange() ||
+           kind == tree.kindEach() { continue }
+        if indices.inside(b, c, g) { continue }
+        known = false
+        for i in 0..free[0] {
+            if free[1+2*i] == g { known = true }
+        }
+        if known { continue }
+        name = words[b[g+4]]
+        for x in name {
+            if x == '.' { return "uses " + name + ". Copy it into a local before the loop" }
+        }
+        if !isArray(b[g+1]) && !plain(b[g+1]) { return "uses " + name + ", which is " + typing.typeName(b[g+1]) }
+        if free[0] >= 30 { return "uses too many variables from outside" }
+        free[1+2*free[0]] = g
+        free[2+2*free[0]] = 0
+        free[0] = free[0] + 1
+    }
+    return ""
+}
+
+fn bodyOf(nodes: u64[], loop: u64) -> u64 { return nodes[nodes[nodes[loop*5+3]*5+4]*5+4] }
+
+// Add BEGIN and END for a step loop, or say why it has to wait after every
+// kernel. An empty answer with v[1] = 0 means that it offers no kernel.
+fn attempt(
+    h: indices.Helpers, source: string, mut words: stringVector, mut ids: dict, d: u64[], nodes: u64[], kinds: u64[], links: u64[],
+    b: u64[], mut plans: u64[], mut sites: u64[], kernels: u64[], data: u8[], tokens: u64[], mut v: u64[], f: u64, loop: u64,
+    from: u64, to: u64, limit: u64, total: string, mut copies: stringVector
+) -> string {
+    c = array(indices.contextWords())
+    c[0] = nodes[loop*5+1]
+    c[1] = closing(data, tokens, c[0], '{', '}')
+    first = nodes[loop*5+3]
+    indices.question(mut c)
+    start = indices.spelled(words, nodes, kinds, links, b, mut c, first)
+    indices.question(mut c)
+    end = indices.spelled(words, nodes, kinds, links, b, mut c, nodes[first*5+4])
+    free = array(64)
+    reason = gather(words, nodes, links, b, c, from, to, mut free)
+    v[1] = 0
+    problem = block(mut words, mut ids, d, nodes, kinds, links, b, mut c, kernels, plans, data, tokens, mut v, mut free,
+        bodyOf(nodes, loop), 0)
+    if v[1] == 0 { return "" }
+    if problem == "" || reason != "" { problem = reason }
+    if problem != "" { return problem }
+    if start == "" || end == "" { return "has a bound that may trap or have an effect" }
+    if plans[0] + 2 > limit { return "comes after too many other loops" }
+
+    parameters = stringVector()
+    arguments = stringVector()
+    arrays = stringVector()
+    count = 0
+    for i in 0..free[0] {
+        g = free[1+2*i]
+        role = free[2+2*i]
+        name = words[b[g+4]]
+        mark = ""
+        if role & 2 != 0 { mark = "mut " }
+        push(mut parameters, mark + name + ": " + rewrite.typeSpelling(b[g+1]))
+        push(mut arguments, mark + name)
+        if role != 0 {
+            push(mut arrays, ", " + mark + name)
+            count = count + 1
+        }
+    }
+    head = "(" + joinText(parameters, ", ") + ") -> u64 {\n    "
+    given = "(" + joinText(arguments, ", ") + ")"
+    run = words[typing.freshName(mut words, mut ids, "gpuBatch")]
+    price = words[typing.freshName(mut words, mut ids, "gpuCost")]
+    edits = array(1024)
+    texts = stringVector()
+    change(h, words, d, nodes, links, kernels, plans, sites, data, tokens, mut v, bodyOf(nodes, loop), "", mut edits, mut texts)
+    push(mut copies, "fn " + run + head + edited(source, edits, texts, c[0], c[1]) + "\n    return 1\n}\n")
+    sums = stringVector()
+    change(h, words, d, nodes, links, kernels, plans, sites, data, tokens, mut v, bodyOf(nodes, loop), total, mut edits, mut sums)
+    edit(mut edits, mut sums, c[1] - 1, c[1], "\n    return " + total + "\n}")
+    push(mut copies, "fn " + price + head + total + " = 0\n    " + edited(source, edits, sums, c[0], c[1]) + "\n    return " + total + "\n}\n")
+
+    k = plans[0]
+    steps = h.span + "(" + start + ", " + end + ")"
+    condition = "!vx_gpu_" + text(k) + "(" + h.work + "(" + h.times + "(" + steps + ", " + price + given + ")), " + start + ", " +
+        end + joinText(arrays, "") + ") || !vx_gpu_" + text(k + 1) + "(0, 0, " + run + given + ")"
+    record(mut plans, d[f+1], 2)
+    for i in 0..free[0] {
+        if free[2+2*i] != 0 { argument(mut plans, b[free[1+2*i]+4], b[free[1+2*i]+1], free[2+2*i]) }
+    }
+    finish(mut plans, count, mut sites)
+    at = k * rewrite.siteWords()
+    sites[at] = c[0]
+    sites[at+1] = c[1]
+    sites[at+7] = program.intern(mut words, mut ids, condition)
+    sites[at+10] = 1
+    record(mut plans, d[f+1], 4)
+    finish(mut plans, 0, mut sites)
+    sites[at+rewrite.siteWords()+10] = 2
+    return ""
+}
+
+// Append a record that is not a loop, see plan.vel.
+fn record(mut plans: u64[], place: u64, flags: u64) {
+    r = plans[1]
+    plans[r+1] = plans[0]
+    plans[r+2] = 0
+    plans[r+3] = 0
+    plans[r+4] = 1
+    plans[r+5] = place
+    plans[r+6] = flags
+    plans[r+7] = 0
+    plans[r+8] = 0
+}
+
+fn argument(mut plans: u64[], name: u64, t: u64, role: u64) {
+    r = plans[1]
+    at = r + 9 + 3 * plans[r+7]
+    plans[at] = name
+    plans[at+1] = t
+    plans[at+2] = role | (rewrite.widthOf(t) << 2)
+    plans[r+7] = plans[r+7] + 1
+}
+
+fn finish(mut plans: u64[], count: u64, mut sites: u64[]) {
+    r = plans[1]
+    at = r + 9 + 3 * count
+    for i in 0..count { plans[at+i] = plans[r+9+3*i] }
+    plans[at+count] = 0
+    plans[r] = at + count + 1
+    plans[1] = plans[r]
+    sites[plans[0]*rewrite.siteWords()+8] = r
+    plans[0] = plans[0] + 1
+}
+
+// Change the line of a loop that plan.vel has already reported.
+fn report(mut lines: stringVector, pos: u64, decision: string, reason: string) {
+    key = text(pos) + " "
+    for i in 0..lines.len {
+        line = lines[i]
+        if line.len < key.len || program.part(line, 0, key.len) != key { continue }
+        from = key.len
+        for spaces in 0..2 {
+            while line[from] != ' ' { from = from + 1 }
+            from = from + 1
+        }
+        to = from
+        while line[to] != ' ' { to = to + 1 }
+        lines[i] = key + decision + " " + program.part(line, from, to) + " " + reason
+        return
+    }
+}
+
+fn visit(
+    h: indices.Helpers, source: string, mut words: stringVector, mut ids: dict, d: u64[], nodes: u64[], kinds: u64[], links: u64[],
+    b: u64[], mut plans: u64[], mut sites: u64[], kernels: u64[], data: u8[], tokens: u64[], mut v: u64[], f: u64, n: u64,
+    to: u64, limit: u64, total: string, mut lines: stringVector, mut copies: stringVector
+) {
+    at = nodes[n*5+3]
+    while at != 0 {
+        kind = indices.kindAt(nodes, at)
+        first = nodes[at*5+3]
+        inner = 0
+        if kind == tree.kindRange() && kernels[at] == 0 {
+            k = plans[0]
+            problem = attempt(h, source, mut words, mut ids, d, nodes, kinds, links, b, mut plans, mut sites, kernels, data, tokens,
+                mut v, f, at, d[f+8], to, limit, total, mut copies)
+            pos = nodes[at*5+1]
+            if plans[0] != k {
+                report(mut lines, pos, "accepted vela_k" + text(k), "waits for the device once, after the last step")
+            } else {
+                if problem != "" { report(mut lines, pos, "refused -", "waits for the device in every step, because it " + problem) }
+                inner = bodyOf(nodes, at)
+            }
+        }
+        if kind == tree.kindEach() { inner = first }
+        if kind == tree.kindIf() || kind == tree.kindWhile() { inner = nodes[first*5+4] }
+        if kind == tree.kindBlock() { inner = at }
+        while inner != 0 {
+            visit(h, source, mut words, mut ids, d, nodes, kinds, links, b, mut plans, mut sites, kernels, data, tokens, mut v, f,
+                inner, to, limit, total, mut lines, mut copies)
+            if kind != tree.kindIf() { inner = 0
+            } else { inner = nodes[inner*5+4] }
+        }
+        at = nodes[at*5+4]
+    }
+}

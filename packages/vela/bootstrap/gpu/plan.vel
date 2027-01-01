@@ -34,17 +34,21 @@
 //   r+3  the inner range, or zero with one dimension
 //   r+4  dimensions, 1 or 2
 //   r+5  name of the enclosing function
-//   r+6  flags of vela_gpu.h, written by shader.vel
+//   r+6  flags of vela_gpu.h, written by shader.vel for a loop. batch.vel
+//        sets 2 in a record that opens a batch and 4 in one that closes it.
+//        Those have no loop and no shader.
 //   r+7  A, the number of arguments after the ranges
 //   r+8  F, the number of functions called, directly or not
 //   r+9  A times a name, a type and a role byte of vela_gpu.h. Types are
 //        scalars as above, 8 u64[], 9 u8[], 26 u32[] or 27 f32[].
 //   then F offsets in d, with every function after the ones it calls
 //   then A words with the spelling of each argument in the source, which
-//        only rewrite.vel reads
+//        only rewrite.vel and batch.vel read
+//   then R, the number of reductions, zero until there are any
 //
 // With two dimensions, assignments to scalars may precede the inner range.
 // Every thread repeats them. Nothing follows the inner range.
+import batch
 import cost
 import indices
 import legal
@@ -194,8 +198,13 @@ fn attempt(
         return "has only " + steps + " iterations"
     }
     work = indices.product(h, steps, cost.spelling(h, body))
-    checks = empty(start, end)
-    if inner != 0 { checks = checks + empty(innerStart, innerEnd) }
+    nothing = empty(start, end)
+    if inner != 0 {
+        columns = empty(innerStart, innerEnd)
+        if nothing != "" && columns != "" { nothing = nothing + " || " }
+        nothing = nothing + columns
+    }
+    checks = ""
     for i in 0..guards.len { checks = checks + guards[i] + " || " }
 
     record = plans[1]
@@ -213,7 +222,7 @@ fn attempt(
         at = indices.argumentStart() + 3 * i
         plans[used] = b[c[at]]
         plans[used+1] = c[at+1]
-        plans[used+2] = c[at+2] | (widthOf(c[at+1]) << 2)
+        plans[used+2] = c[at+2] | (rewrite.widthOf(c[at+1]) << 2)
         used = used + 3
     }
     first = used
@@ -223,6 +232,8 @@ fn attempt(
         plans[used] = b[c[indices.argumentStart()+3*i]+4]
         used = used + 1
     }
+    plans[used] = 0
+    used = used + 1
     plans[record] = used
     plans[1] = used
 
@@ -236,6 +247,8 @@ fn attempt(
     sites[at+6] = program.intern(mut words, mut ids, innerEnd)
     sites[at+7] = program.intern(mut words, mut ids, checks)
     sites[at+8] = record
+    sites[at+9] = program.intern(mut words, mut ids, nothing)
+    sites[at+10] = 0
     return ""
 }
 
@@ -252,15 +265,8 @@ fn multiplied(h: indices.Helpers, x: string, y: string) -> string {
 // otherwise never run on the device, and one of them might have to trap.
 fn empty(start: string, end: string) -> string {
     if start == "0" && indices.digits(end) && end != "0" { return "" }
-    if start == "0" { return end + " == 0 || " }
-    return end + " <= " + start + " || "
-}
-
-// The base two logarithm of the element size. Scalars have a role of zero.
-fn widthOf(t: u64) -> u64 {
-    if t == 8 { return 3 }
-    if t == 26 || t == 27 { return 2 }
-    return 0
+    if start == "0" { return end + " == 0" }
+    return end + " <= " + start
 }
 
 fn lastNode(d: u64[], f: u64) -> u64 {
@@ -391,4 +397,31 @@ fn find(
         }
         f = d[f]
     }
+}
+
+// Look for loops around the chosen ones that need not wait for the device in
+// every step. The same functions qualify as in find.
+fn batches(
+    h: indices.Helpers, source: string, mut words: stringVector, mut ids: dict, d: u64[], nodes: u64[], kinds: u64[],
+    links: u64[], b: u64[], mut plans: u64[], mut sites: u64[], data: u8[], tokens: u64[], limited: bool, listed: dict,
+    mut lines: stringVector, mut copies: stringVector
+) {
+    kernels = array(nodes.len / 5)
+    r = 8
+    for k in 0..plans[0] {
+        kernels[plans[r+2]] = r
+        r = plans[r]
+    }
+    v = array(d[0])
+    total = words[typing.freshName(mut words, mut ids, "gpuTotal")]
+    f = 128
+    while f < d[0] {
+        name = words[d[f+1]]
+        if d[f+5] == 3 && !supplied(name) && (!limited || hasKey(listed, "$" + name)) {
+            batch.visit(h, source, mut words, mut ids, d, nodes, kinds, links, b, mut plans, mut sites, kernels, data, tokens,
+                mut v, f, d[f+4], lastNode(d, f), kernelLimit(), total, mut lines, mut copies)
+        }
+        f = d[f]
+    }
+    batch.functions(h, source, words, d, nodes, links, kernels, plans, sites, data, tokens, mut v, total, mut copies)
 }
