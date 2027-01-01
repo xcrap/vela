@@ -149,12 +149,10 @@ class ImageTest(unittest.TestCase):
         self.assertNotIn("Metal", libraries)
 
     def test_device(self):
-        try:
-            probe = self.build("image_probe.vel", "gpu-probe", "--with-gpu")
-        except AssertionError as error:
-            if "Unsupported Vela command or options" in str(error):
-                self.skipTest("this toolchain does not accept --with-gpu yet")
-            raise
+        # Once the planner exists, a flagged build that fails is a failure.
+        if not (ROOT / "packages/vela/bootstrap/gpu/main.vel").exists():
+            self.skipTest("the GPU planner is not in this checkout")
+        probe = self.build("image_probe.vel", "gpu-probe", "--with-gpu")
         example = self.build("main.vel", "gpu-example", "--with-gpu")
         cases = point_cases() + grid_cases()
         # The flagged program must also be right when it never uses the device.
