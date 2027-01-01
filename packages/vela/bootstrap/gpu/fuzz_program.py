@@ -71,7 +71,7 @@ class Generator:
         self.simple = self.chance(0.34)
         # Calm programs run their time steps to the end, which large loops
         # have to do before they can show anything about batches.
-        self.calm = bool(scale) and self.chance(0.6)
+        self.calm = bool(scale) and self.chance(0.75)
         if self.calm:
             self.danger = self.conflict = 0
         self.helpers = []
@@ -431,6 +431,30 @@ class Generator:
             return binary(r.choice("/%"), self.leaf(t), some)
         return ["cast", t, ["cast", "u32", binary("*", self.loops[0], var("u64", "p"))]]
 
+    def alone(self, array):
+        """One store in which a single expression may trap or become tiny."""
+        t, pick = ELEMENT[array["element"]], self.random.random()
+        if pick < 0.5:
+            return self.skipped_store(array)
+        if pick < 0.75:
+            return self.risky_index(array)
+        value = self.risky("f32" if t == "f32" else "u64")
+        if t != "f32":
+            value = ["bin", "u64", self.random.choice(("<<", ">>", ">>")), value, const("u64", self.random.choice((32, 40, 56, 60, 63)))]
+            value = value if t == "u64" else ["cast", t, value] if t == "i64" else binary("&", value, const("u64", 255))
+            value = ["cast", t, value] if t == "u32" else value
+        return [["store", array["name"], self.own(array), value]]
+
+    def ended(self, outputs, mark, i, between, body, column):
+        """Close a loop around a body that is complete."""
+        if self.grid:
+            body = [*between, ["for", column, const("u64", 0), var("u64", "v"), body]]
+        for array in outputs:
+            array["store"] = None
+        self.loops = []
+        del self.scope[mark:]
+        return [["for", i, const("u64", 0), var("u64", "h" if self.grid else "n"), body]]
+
     def skipped_store(self, array):
         """Something that may trap or become tiny, and then a store that often
         does not happen. Whoever tests only there forgets the first part."""
@@ -644,6 +668,10 @@ class Generator:
             carried = self.name("c")
             before.append(["let", carried, self.constant(t)])
             self.scope.insert(mark, (carried, t, "index"))
+        if not carried and self.chance(0.3):
+            # Nothing else may trap in this loop, or the other trap would
+            # report what this one should have.
+            return self.ended(outputs, mark, i, between, self.alone(r.choice(outputs)), fields)
         body = self.block(0, outputs)
         if carried:
             body.append(["set", carried, binary(r.choice("+*-"), var(t, carried), self.value(t, 2))])
@@ -845,7 +873,7 @@ class Generator:
         self.scope = [(name, t, "scalar") for name, t in SCALARS + FIELDS]
         body = [["let", "z64", ["cast", "u64", var("i64", "z")]]]
         for _ in range(r.choice((1, 1, 2))):
-            body += self.steps(outputs) if self.chance(0.7 if self.calm else 0.5 if self.grid else 0.25) else self.loop(outputs)
+            body += self.steps(outputs) if self.chance(0.85 if self.calm else 0.5 if self.grid else 0.25) else self.loop(outputs)
         for array in outputs:
             array["length"] = array["length"] or "n"  # no loop stored to it
         inputs = [a for a in self.arrays if not a["mutable"]]
