@@ -8,8 +8,15 @@
 // A cached wrapper costs nothing. Making one costs about 8 microseconds, and
 // copying 64 KiB there and back about 3, so short arrays are copied.
 enum { COPY_LIMIT = 64 << 10 };
-// The CPU saves this much before a second command buffer pays for itself.
+// The CPU saves up to this much itself. The device copies faster, but proving
+// its copy takes two more thread switches. On an idle Mac they cost 0.1 to
+// 0.2 ms and both ways are equal near 16 MiB. On a busy one they can take
+// milliseconds. Tests reach the same code with smaller arrays.
+#ifdef VELA_GPU_TEST
 enum { DEVICE_SNAPSHOT = 8 << 20 };
+#else
+enum { DEVICE_SNAPSHOT = 32 << 20 };
+#endif
 enum { ALIGNMENT = 16 }; // enough for every element and for a blit
 
 struct argument {
@@ -191,8 +198,8 @@ static void cpu_snapshot(void) {
 // them could leave a changed array and a snapshot of unknown quality. So the
 // kernel waits for an event, and only the CPU raises it, after Metal has
 // reported the snapshot as completed. If it failed, no kernel has touched
-// the arrays yet and the CPU still can save them. The event costs about
-// 0.1 to 0.2 ms. Waiting here before the kernel is encoded costs more.
+// the arrays yet and the CPU still can save them. Waiting right here, before
+// the kernel is encoded, takes longer.
 static bool device_snapshot(id<MTLCommandBuffer> kernel) {
     id<MTLCommandBuffer> commands = [kernel.commandQueue commandBuffer];
     id<MTLBlitCommandEncoder> encoder = [commands blitCommandEncoder];
