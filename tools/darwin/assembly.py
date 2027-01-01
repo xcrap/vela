@@ -192,24 +192,33 @@ def shared_macros(text):
 
 
 def attach(source, kernels):
-    """Branch from each served function to its kernel and append what is used."""
+    """Branch from each served function to its kernel and append what is used.
+
+    Calls of a runtime routine such as vc_contains go to its kernel instead.
+    """
     if not kernels or "\n.Lmanaged_pair_scans:\n" not in source:
         return source
     texts = [path.read_text() for path in kernels]
     shared = [text for text in texts if shared_macros(text)]
-    plans = [(text, re.findall(r"^// hook (user_9600_\w+) (\.\w+)$", text, re.M))
+    plans = [(text, re.findall(r"^// hook (user_9600_\w+|vc_\w+) (\.\w+)$", text, re.M))
              for text in texts if text not in shared]
     targets = {name: entry for _, hooks in plans for name, entry in hooks}
     found = {name for name in targets if f"\n{name}:\n" in "\n" + source}
     source = re.sub(r"^(user_\w+):\n", lambda m: m[0] + f"    b {targets[m[1]]}\n{targets[m[1]]}_vela:\n"
                     if m[1] in found else m[0], source, flags=re.M)
-    if found:
+    calls = {name for name in targets if name.startswith("vc_") and f"\nbl {name}\n" in source}
+    source = re.sub(r"^bl (vc_\w+)$", lambda m: f"bl {targets[m[1]]}" if m[1] in calls else m[0], source, flags=re.M)
+    used = found | calls
+    if used:
         source += "".join("\n".join(apple(text)) for text in shared)
     for text, hooks in plans:
-        if any(name in found for name, _ in hooks):
+        if any(name in used for name, _ in hooks):
             source += "\n".join(apple(text)) + ".text\n"
-            source += "".join(f"{entry}_body:\n    b {entry}_vela\n" for name, entry in hooks if name in found)
-            missing = "".join(f"{entry}_body:\n" for name, entry in hooks if name not in found)
+            # A kernel of a runtime routine falls back to the routine itself.
+            source += "".join(f"{entry}_body:\n    b {name if name.startswith('vc_') else entry + '_vela'}\n"
+                              for name, entry in hooks if name in found or name.startswith("vc_"))
+            missing = "".join(f"{entry}_body:\n" for name, entry in hooks
+                              if name not in found and not name.startswith("vc_"))
             if missing:
                 source += missing + "    b vc_trap\n"
     return source

@@ -203,6 +203,19 @@ class DarwinDriver(unittest.TestCase):
         listing = assembly.attach(served, [kernel])
         self.assertIn("    b .Nfind\n.Nfind_vela:\n    ret\n", listing)
         self.assertTrue(listing.endswith(".text\n.Nfind_body:\n    b .Nfind_vela\n.Nsize_body:\n    b vc_trap\n"))
+        # Redirect calls of a runtime routine, but no other line that names it.
+        kernel.write_text("// hook vc_contains .Nhas\n// hook user_9600_scan_find .Nfind\n"
+                          ".text\n.Nhas:\n    b .Nhas_body\n.Nfind:\n    b .Nfind_body\n")
+        calls = ("bl vc_contains\ncbz x0, .L1\nbl vc_contains2\nb vc_contains\n"
+                 '.ascii "bl vc_contains"\n.L1:\nbl vc_contains\n')
+        for source in (calls, calls + marker, calls + served, served, literal + marker + "bl vc_trap\n"):
+            path.write_text(source)
+            self.assertEqual(self.invoke("program", path, "vector", kernel),
+                             assembly.attach(source, [kernel]).encode())
+        linked = assembly.attach(calls + marker, [kernel])
+        self.assertTrue(linked.startswith(calls.replace("bl vc_contains\n", "bl .Nhas\n")))
+        self.assertIn(".Nhas_body:\n    b vc_contains\n", linked)
+        self.assertEqual(assembly.attach(calls, [kernel]), calls)
         path.write_text(served)
         for text in ("// no hook\n", "// hook main .Nmain\n", "// hook user_9600_scan_find Nfind\n",
                      "// hook user_9600_scan_find .Na\n// hook user_9600_scan_find .Nb\n"):
