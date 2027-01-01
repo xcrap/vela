@@ -121,8 +121,12 @@ def parse(output, reps, evidence):
     return {"samples": samples, "checksum": checksum, "trace_summary": summary}
 
 
-def launch(program, workload, size, reps, timeout=300):
-    """Run one fresh process. Its time covers start, inputs, work and output."""
+def launch(program, workload, size, reps, timeout=300, readings=None):
+    """Run one fresh process. Its time covers start, inputs, work and output.
+
+    `readings` adds the clock of the GPU to each repetition. It is read when
+    the line that ends the repetition arrives, outside the timed part.
+    """
     command = [*program.command, *program.arguments(workload, size, reps)]
     env = environment(program.env)
     start = time.monotonic_ns()
@@ -132,13 +136,18 @@ def launch(program, workload, size, reps, timeout=300):
     guard.start()
     try:
         with child.stdout:
-            output = child.stdout.read()
+            lines, marks = [], []
+            for line in child.stdout:
+                if readings and (line.startswith(b"sample ") or line == b"begin\n" and not marks):
+                    marks.append(readings.mark())
+                lines.append(line)
         _, status, usage = os.wait4(child.pid, 0)
         elapsed = time.monotonic_ns() - start
         child.returncode = os.waitstatus_to_exitcode(status)
     finally:
         guard.cancel()
-    text = output.decode("utf-8", "replace")
+    clocks = readings.between(marks) if readings else []
+    text = b"".join(lines).decode("utf-8", "replace")
     if child.returncode:
         tail = " / ".join(text.splitlines()[-3:])
         raise Rejected(f"{program.name} exited with {child.returncode}: {tail}")
@@ -146,6 +155,8 @@ def launch(program, workload, size, reps, timeout=300):
         result = parse(text, reps, program.evidence)
     except Rejected as error:
         raise Rejected(f"{program.name}: {error}") from None
+    for sample, found in zip(result["samples"], clocks):
+        sample.update(found)
     result["process_ns"] = elapsed
     result["process_cpu_ns"] = round((usage.ru_utime + usage.ru_stime) * 1e9)
     return result

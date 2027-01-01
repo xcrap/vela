@@ -111,6 +111,24 @@ The load average is recorded before every process. The tables list each size tha
 
 Every round runs each program once. Every second round reverses the order of the one before. A win or loss needs an exact sign test over the rounds with p <= 0.05 and medians that differ by at least 3%. Everything else is inconclusive.
 
+## The clock of the GPU
+
+macOS changes the clock of the GPU with its load. On an M4 Pro it runs between 338 and 1578 MHz, and a kernel that only computes took 2.22 ms at the lowest clock and 0.48 ms at the highest. What decides the clock is how long the device stays busy without a gap:
+
+- After 0.4 seconds without work it is back at the lowest state.
+- Dispatches of 2 ms stayed there even when 60 of them followed each other. Dispatches that need 20 ms at the lowest clock ran at a medium one from the second on, and one of 100 ms reached the highest before it ended.
+- The state belongs to the device. Work of any other program raises it too.
+
+A program that runs one loop after an idle time therefore usually meets the lowest clock. That is the normal case for a user and not a disturbance. Cold and complete processes are measured this way, without any warm-up. Before every device program, warm ones included, the runner leaves the GPU alone for half a second, so that the clock follows from the program's own work and not from the program before it.
+
+A short warm-up does not help, because it does not raise the clock. Equal programs do not end at the same clock either. In 24 processes of one blur program 7 reached 1578 MHz, 11 stayed near 1056 MHz and 6 below that. A faster kernel can also stay at a lower clock because it is shorter. So the runner records the clock of every repetition next to its device time, as `mhz`, with `steady` if it did not change meanwhile. It reads the clock when the line that ends a repetition arrives.
+
+- The tables print the clock beside each device time. `~` marks a time if more than a quarter of the repetitions ran at a clock over 15% from the middle one. A median across clocks is not a result, so the table of device times lists each clock on its own.
+- Warm times of two device programs, and the two sides of `compare.py`, are compared only between steady repetitions at the same clock. With fewer than six rounds that have such repetitions there is no verdict, `?`.
+- Comparisons with a CPU program use all warm repetitions, since a user meets them all.
+
+The readings come from IOReport, which needs no special rights but is not a documented interface. If it is missing, [clock.py](clock.py) looks for two separate groups of device times instead, and two programs get a verdict only if both were in the slow group equally often.
+
 ## Compare two revisions
 
 [compare.py](compare.py) shows whether a change made the generated kernels faster. It builds the same Vela worker with two revisions of the compiler, planner and bridge and alternates them. `.` is the current checkout with its local changes.
@@ -119,4 +137,4 @@ Every round runs each program once. Every second round reverses the order of the
 python3 -B bench/gpu/compare.py hub/main . matrix/product 512
 ```
 
-It prints device time and elapsed time of the warm repetitions with a verdict by the same rule. Compare a revision with itself to see the noise. Runs may overlap, because each one builds its programs into a folder of its own. The first run of a revision also builds its compiler in `.build/gpu-revisions`. These checkouts are kept and can be deleted with `git worktree remove` while no comparison runs.
+It prints how often each side ran at which GPU clock, the device time and elapsed time of both at every clock they shared, and a verdict by the same rule. It also names two groups of device times if there are any. `NO VERDICT` means that the sides hardly ever had the same clock. More `--rounds` or `--reps` help then. Compare a revision with itself to see the noise. Runs may overlap, because each one builds its programs into a folder of its own. The first run of a revision also builds its compiler in `.build/gpu-revisions`. These checkouts are kept and can be deleted with `git worktree remove` while no comparison runs.

@@ -8,6 +8,11 @@ and alternates them in one run, so that other load on the machine meets both.
 A dot is the current checkout with its local changes. Both sides compile the
 worker source of the current checkout.
 
+The clock of the GPU changes with its load by a factor of up to five, and a
+faster kernel can stay at a lower clock because it is shorter. So only
+repetitions at the same clock are compared, and too few of them give no
+verdict.
+
 Runs may overlap. Each one builds into a folder of its own and removes only
 that folder. The checkouts of old revisions are shared and stay.
 """
@@ -22,6 +27,7 @@ import sys
 import tempfile
 
 import build
+import clock
 import measure
 import report
 from protocol import Program, Rejected, environment
@@ -87,23 +93,56 @@ def compared(options, domain, name, reps, folder):
     return programs, hashes, runs, sum(turn.held)
 
 
-def warm(runs, field):
-    return report.by_program(runs, lambda run: statistics.median(s[field] for s in run["samples"][1:]))
-
-
 WORDS = {"win": "FASTER", "loss": "SLOWER", "inconclusive": "no clear change"}
 
 
+def states(name, runs):
+    """What the clock of the GPU did in the warm repetitions of one side."""
+    count, shares = len(report.clocks(runs)), ["unknown"]
+    if count:
+        steady = {mhz: len(times) for mhz, times in sorted(report.at_each_clock(runs, "gpu_ns").items())}
+        shares = [f"{mhz} MHz in {number / count:.0%}" for mhz, number in steady.items()]
+        if sum(steady.values()) < count:
+            shares.append(f"changing in {1 - sum(steady.values()) / count:.0%}")
+    text = f"  {name}: GPU clock " + ", ".join(shares)
+    found = clock.groups([s["gpu_ns"] for run in runs for s in report.on_device(run)])
+    if found:
+        fast, slow = found
+        text += (f"; two groups of device times, {len(fast)} around {report.milliseconds(statistics.median(fast))} ms "
+                 f"and {len(slow)} around {report.milliseconds(statistics.median(slow))} ms")
+    return text
+
+
+FIELDS = (("gpu_ns", "device time"), ("wall_ns", "elapsed time"))
+
+
+def at_common_clocks(old, new):
+    """The times of both sides at every clock that both had."""
+    lines = []
+    sides = {field: (report.at_each_clock(old, field), report.at_each_clock(new, field)) for field, _ in FIELDS}
+    for mhz in sorted(sides["gpu_ns"][0].keys() & sides["gpu_ns"][1].keys()):
+        times = "; ".join(f"{text} old {report.milliseconds(statistics.median(sides[field][0][mhz]))} ms, "
+                          f"new {report.milliseconds(statistics.median(sides[field][1][mhz]))} ms" for field, text in FIELDS)
+        lines.append(f"  at {mhz} MHz: {times} ({len(sides['gpu_ns'][0][mhz])} and {len(sides['gpu_ns'][1][mhz])} "
+                     f"repetitions)")
+    return lines
+
+
 def summary(title, runs, old, new):
-    lines = [f"{title}, {len(runs) // 2} rounds, load average {min(r['load'] for r in runs):.1f} to "
-             f"{max(r['load'] for r in runs):.1f}"]
-    for field, text in (("gpu_ns", "device time"), ("wall_ns", "elapsed time")):
-        times = warm(runs, field)
-        found = report.compare(times[new], times[old])
-        lines.append(f"  {text}: old {report.milliseconds(statistics.median(times[old]))} ms, "
-                     f"new {report.milliseconds(statistics.median(times[new]))} ms, "
-                     f"{1 / found['time_over_rival']:.2f} times as fast, {WORDS[found['verdict']]} "
-                     f"({found['faster']} of {len(times[new])} rounds faster)")
+    sides = report.by_program(runs, lambda run: run)
+    old, new, names = sides[old], sides[new], (old, new)
+    lines = [f"{title}, {len(new)} rounds, load average {min(r['load'] for r in runs):.1f} to "
+             f"{max(r['load'] for r in runs):.1f}", states(names[0], old), states(names[1], new)]
+    lines += at_common_clocks(old, new)
+    for field, text in FIELDS:
+        found = report.compare_devices(new, old, field)
+        if found["verdict"] == "clock":
+            reason = f"both sides had the same GPU clock in only {found['rounds']} of {len(new)} rounds" \
+                if report.clocks(new) else "the sides did not meet the two groups equally often"
+            lines.append(f"  {text}: NO VERDICT, {reason}")
+        else:
+            lines.append(f"  {text}: {1 / found['time_over_rival']:.2f} times as fast, {WORDS[found['verdict']]} "
+                         f"({found['faster']} of {found['rounds']} rounds faster)")
     return lines
 
 

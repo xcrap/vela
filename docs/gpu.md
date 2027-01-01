@@ -155,6 +155,8 @@ These numbers come from separate Metal programs on one M4 Pro, not from Vela. Th
 | Load the same shader from the macOS cache in a later process | 1 to 4 ms |
 | Submit work to a prepared shader and wait for it | about 0.3 ms |
 
+macOS also lowers the clock of an idle GPU. On this M4 Pro it runs between 338 and 1578 MHz and is back at the lowest step 0.4 seconds after the last work. The same kernel took 2.2 ms at the lowest clock and 0.48 ms at the highest. Short loops do not raise the clock, so a program that runs a loop once after an idle time usually meets the slow device.
+
 ## Comparisons
 
 [bench/gpu](../bench/gpu/PROTOCOL.md) compares Vela with the flag, Vela without it, Rust on one and on all cores, Blood and hand-written Metal. It is separate from the [CPU benchmarks](../bench/README.md) and their strict gate.
@@ -180,6 +182,7 @@ A size is rejected if any program returns a different checksum or if a device ru
 - Apple Silicon and macOS only. There is no Vulkan, CUDA or Linux support.
 - No sum or other reduction over the offered loop, and no loop where one iteration depends on another. A sum inside one iteration is fine.
 - Worker processes created by `net`, `jobs` or `taskgroup` always use the CPU, because Metal does not survive a fork. The process that created them keeps using the device.
+- A loop whose length the planner cannot bound starts in small pieces, so that it cannot block the device. On its first run on a busy Mac this cost 20 to 27% for loops of about 20 ms and 6% at 300 ms. A loop with a known bound starts whole, unless it is very long.
 - The CPU waits for the device after each loop or [group of steps](#loops-over-time-steps). Nothing runs on both at once.
 - Packed arrays hold at most 16,777,215 elements, see [32-bit numbers](packed.md).
 
