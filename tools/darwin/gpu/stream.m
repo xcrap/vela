@@ -143,6 +143,11 @@ static double harmless(void) { return PATIENCE * target_ns() / SLOWEST_RATE; }
 // The cores run dry at the end of each piece, which costs about the time of
 // half the threads that fill them. Where that would be over some 3%, because
 // few threads do much work each, pieces may be longer.
+//
+// Uneven rows cost more, since each piece waits for its longest thread. Each
+// further piece of a Mandelbrot of 512 by 512 took 4 ms longer with 40,000
+// turns and 15 ms with 190,000. Buffers without hazard tracking let pieces
+// overlap, but that saved only 15 to 35% of it.
 static void split(uint64_t index, MTLSize grid, id<MTLComputePipelineState> pipeline,
                   struct vela_gpu_call *call, double work, double rate, double fewest, bool guess) {
     bool two = vela_gpu_kernels[index].dims == 2;
