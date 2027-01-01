@@ -121,6 +121,8 @@ vela-gpu: fallback kernel=vela_k0 place=premultiply reason=compiling code=0
 
 A dispatch line is printed only after the command buffer has completed. `gpu_ns` comes from the timestamps of the device. Without such a line, assume that the loop ran on the CPU. Each reason other than `fault` is printed once per loop. The summary has the full count.
 
+A worker process prints one fallback with `reason=fork` for each loop it meets. It prints a summary only if it fails. A program that leaves through `linuxsys.osExit` prints none.
+
 Without `VELA_GPU`, a loop waits for its shader only for a fraction of the time that the CPU would need. A short program such as the example above can therefore end without using the device.
 
 ## What a dispatch costs
