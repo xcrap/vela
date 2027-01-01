@@ -316,6 +316,70 @@ class Work(Case):
         self.assertGreater(self.factor("for i in 0..n { out[i] = a[u64(b[i])] }"), 8)
 
 
+class Bounded(Case):
+    """Flag 16 promises that a loop has no more operations than its estimate."""
+
+    LIMIT = "fn limit(start: u64) -> u64 {\n x = start\n while x > 100 { x = x / 3 }\n return x\n}"
+    SHORT = "fn short(start: u64) -> u64 {\n x = start\n for k in 0..9 { x = x * 3 + k }\n return x\n}"
+    # 20,000 steps three times in a row are more than 1 << 40 operations.
+    LONG = "fn long(start: u64) -> u64 {\n x = start\n for a in 0..20000 { for b in 0..20000 { for c in 0..20000 { x = x * 3 + c } } }\n return x\n}"
+
+    def flags(self, loop, **options):
+        plan = self.body(loop, **options)
+        found = [int(flags) & 16 for flags in re.findall(r"\.quad \d+, [12], (\d+)\n", plan.assembly.decode())]
+        self.assertEqual(len(found), plan.kernels, plan.loops)
+        self.assertGreater(plan.kernels, 0, plan.loops)
+        return found
+
+    def test_known_work(self):
+        for loop in (
+            "for i in 0..n { out[i] = a[i] * u32(3) }",
+            "for y in 0..n { for x in 0..k { out[y * k + x] = a[x] * u32(y) } }",
+            "for i in 0..n { s = u32(0)\n for j in 0..k { s = s + a[j] }\n out[i] = s }",
+            "for i in 0..n { s = u32(0)\n for j in k..n { if j == 9 { break }\n s = s + a[j] }\n out[i] = s }",
+            "for i in 0..n { s = u32(0)\n for x in a { s = s * u32(3) + x }\n out[i] = s }",
+            "for i in 0..n { if a[i] > u32(9) { out[i] = a[i] * u32(3) } else { out[i] = u32(1) } }",
+            "for i in 0..n { out[i] = u32(short(i) & 255) }",
+        ):
+            with self.subTest(loop):
+                self.assertEqual(self.flags(loop, top=self.SHORT), [16])
+        # Every operation that runs once per step is in the factor.
+        plan = self.body("for i in 0..n { s = u32(0)\n for j in 0..9 { if flag { s = s + a[j] } }\n out[i] = s }",
+                         parameters="a: u32[], n: u64, flag: bool, mut out: u32[]")
+        self.assertRegex(plan.rewritten.decode(), r"gpuTimes\d+\(n, 37\)")
+        plan = self.body("for i in 0..n { s = u32(0)\n for j in 0..k * 2 + 1 { s = s + a[j] }\n out[i] = s }")
+        self.assertRegex(plan.rewritten.decode(), r"gpuPlus\d+\(3, gpuTimes\d+\(\(\(k \* 2\) \+ 1\), 3\)\)")
+
+    def test_unknown_work(self):
+        for loop in (
+            "for i in 0..n { x = a[i]\n while x > u32(9) { x = x / u32(3) }\n out[i] = x }",
+            "for i in 0..n { s = u32(0)\n for j in 0..u64(b[i]) { s = s + a[j] }\n out[i] = s }",
+            "for i in 0..n { s = u32(0)\n end = u64(b[i])\n for j in 0..end { s = s + a[j] }\n out[i] = s }",
+            "for i in 0..n { s = u32(0)\n for j in 0..i { s = s + a[j] }\n out[i] = s }",
+            "for i in 0..n { s = u32(0)\n for j in i..n { s = s + a[j] }\n out[i] = s }",
+            "for y in 0..n { for x in 0..k { s = u32(0)\n for j in 0..x { s = s + a[j] }\n out[y * k + x] = s } }",
+            "for i in 0..n { out[i] = u32(limit(i)) }",
+            "for i in 0..n { if i == 9 { out[i] = u32(limit(i)) } else { out[i] = a[i] * u32(3) } }",
+            # Known, but at its limit.
+            "for i in 0..n { out[i] = u32(long(i) & 255) }",
+            "for i in 0..n { s = u32(0)\n for p in 0..3000000 { for q in 0..3000000 { s = s + a[q & 7] } }\n out[i] = s }",
+            "for i in 0..n { s = u32(0)\n for j in 0..k { for p in 0..3000000 { for q in 0..3000000 { s = s + a[q & 7] } } }\n out[i] = s }",
+        ):
+            with self.subTest(loop):
+                self.assertEqual(self.flags(loop, top=self.LIMIT + "\n" + self.LONG), [0])
+
+    def test_shared_function(self):
+        # The cost of a function is remembered, and so is whether it is known.
+        for name, want in (("limit", 0), ("short", 16), ("outer", 0), ("long", 0)):
+            top = "\n".join((self.LIMIT, self.SHORT, self.LONG, "fn outer(x: u64) -> u64 { return limit(x) + 1 }"))
+            loop = f"for i in 0..n {{ out[i] = u32({name}(i) & 255) }}"
+            with self.subTest(name):
+                self.assertEqual(self.flags(f"{loop}\n for i in 0..n {{ out[i] = a[i] * u32(5) }}\n {loop}", top=top), [want, 16, want])
+        # A caller with unknown work does not make its other functions unknown.
+        mixed = "for i in 0..n { x = i\n while x > 9 { x = x / 3 }\n out[i] = u32(short(x) & 255) }"
+        self.assertEqual(self.flags(f"{mixed}\n for i in 0..n {{ out[i] = u32(short(i) & 255) }}", top=self.SHORT), [0, 16])
+
+
 class Refused(Case):
     def refused(self, reason, loop, **options):
         plan = self.body(loop, **options)

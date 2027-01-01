@@ -3,6 +3,12 @@
 // group waits for the longer one. Loops with an unknown end count as a small
 // fixed number of steps.
 //
+// The bridge may start a loop in one piece if the estimate says that it is
+// short. So c[48] is set when the estimate could be lower than the number of
+// operations, either because of such an end or because a known number reached
+// its limit. Moves between variables and the checks that belong to an
+// operation, such as the bounds of an access, do not count as operations.
+//
 // The unit is the time that a simple operation takes in a loop over
 // neighboring elements. There a load costs no more than an addition. An
 // access that jumps around in memory keeps the CPU from using vectors and
@@ -19,7 +25,15 @@ struct Cost {
     more: string
 }
 
-fn unknownSteps() -> u64 { return 16 }
+fn unknownSteps(mut c: u64[]) -> u64 {
+    c[48] = 1
+    return 16
+}
+
+// Anything from here on counts as unknown. Nothing near it is short. The cost
+// of a function stops here, and then so does the cost of every caller.
+fn limit() -> u64 { return 1 << 40 }
+
 // Measured on an M-series CPU with 65,536 and 1,048,576 elements, where a
 // transposed access and a table lookup cost between 4 and 10 units. There is
 // no usable measurement for larger arrays, which the caches help less, so 8
@@ -129,15 +143,20 @@ fn expression(
     return total
 }
 
-// The cost of one call, remembered with one added in the unused d[f+9].
+// The cost of one call, remembered with one added in the unused d[f+9]. The
+// highest bit there says that it is not an upper bound.
 fn function(
     words: stringVector, mut d: u64[], nodes: u64[], links: u64[], b: u64[], mut c: u64[], f: u64
 ) -> u64 {
-    if d[f+9] != 0 { return d[f+9] - 1 }
-    total = plainBlock(words, mut d, nodes, links, b, mut c, d[f+4])
-    if total > 1 << 40 { total = 1 << 40 }
-    d[f+9] = total + 1
-    return total
+    if d[f+9] == 0 {
+        before = c[48]
+        c[48] = 0
+        total = plainBlock(words, mut d, nodes, links, b, mut c, d[f+4])
+        d[f+9] = (total + 1) | (c[48] << 63)
+        c[48] = before
+    }
+    c[48] = c[48] | (d[f+9] >> 63)
+    return (d[f+9] & (~0 >> 1)) - 1
 }
 
 fn plainBlock(
@@ -150,27 +169,27 @@ fn plainBlock(
         first = nodes[at*5+3]
         if first != 0 && kind != tree.kindEach() { total = total + expression(words, mut d, nodes, links, b, mut c, first) }
         steps = 1
-        if kind == tree.kindWhile() { steps = unknownSteps() }
+        if kind == tree.kindWhile() { steps = unknownSteps(mut c) }
         branch = 0
         if kind == tree.kindIf() || kind == tree.kindWhile() { branch = nodes[first*5+4] }
         if kind == tree.kindRange() {
             end = nodes[first*5+4]
-            steps = literalSteps(nodes, first, end)
+            steps = literalSteps(nodes, mut c, first, end)
             branch = nodes[end*5+4]
         }
         while branch != 0 {
             total = total + scaled(1 + plainBlock(words, mut d, nodes, links, b, mut c, branch), steps)
             branch = nodes[branch*5+4]
         }
-        if total > 1 << 40 { total = 1 << 40 }
+        if total > limit() { total = limit() }
         at = nodes[at*5+4]
     }
     return total
 }
 
-fn literalSteps(nodes: u64[], start: u64, end: u64) -> u64 {
+fn literalSteps(nodes: u64[], mut c: u64[], start: u64, end: u64) -> u64 {
     if indices.kindAt(nodes, start) != tree.kindNum() || indices.kindAt(nodes, end) != tree.kindNum() {
-        return unknownSteps()
+        return unknownSteps(mut c)
     }
     if nodes[end*5+2] <= nodes[start*5+2] { return 0 }
     return nodes[end*5+2] - nodes[start*5+2]
@@ -206,7 +225,7 @@ fn statement(
             expression(words, mut d, nodes, links, b, mut c, nodes[first*5+4]), "")
     }
     if kind == tree.kindIf() {
-        total = Cost(expression(words, mut d, nodes, links, b, mut c, first), "")
+        total = Cost(1 + expression(words, mut d, nodes, links, b, mut c, first), "")
         branch = nodes[first*5+4]
         while branch != 0 {
             part = block(h, words, mut d, nodes, kinds, links, b, mut c, branch)
@@ -218,20 +237,30 @@ fn statement(
     if kind == tree.kindWhile() {
         step = expression(words, mut d, nodes, links, b, mut c, first)
         body = block(h, words, mut d, nodes, kinds, links, b, mut c, nodes[first*5+4])
-        return repeated(h, text(unknownSteps()), sum(h, Cost(step, ""), body))
+        return repeated(h, mut c, text(unknownSteps(mut c)), sum(h, Cost(step, ""), body))
     }
     if kind != tree.kindRange() && kind != tree.kindEach() { return Cost(0, "") }
     body = first
-    if kind == tree.kindRange() { body = nodes[nodes[first*5+4]*5+4] }
+    header = 0
+    if kind == tree.kindRange() {
+        end = nodes[first*5+4]
+        body = nodes[end*5+4]
+        // Evaluated once before the steps. A kernel gets its own ends.
+        if at != c[4] {
+            header = expression(words, mut d, nodes, links, b, mut c, first) + expression(words, mut d, nodes, links, b, mut c, end)
+        }
+    }
     outer = c[12]
     c[12] = links[at]
     inner = block(h, words, mut d, nodes, kinds, links, b, mut c, body)
     c[12] = outer
     if at == c[4] { return inner }
-    return repeated(h, steps(h, words, nodes, kinds, links, b, mut c, at), sum(h, Cost(1, ""), inner))
+    each = repeated(h, mut c, steps(h, words, nodes, kinds, links, b, mut c, at), sum(h, Cost(1, ""), inner))
+    return sum(h, Cost(header, ""), each)
 }
 
-fn repeated(h: indices.Helpers, count: string, body: Cost) -> Cost {
+fn repeated(h: indices.Helpers, mut c: u64[], count: string, body: Cost) -> Cost {
+    if body.fixed >= limit() { c[48] = 1 }
     if indices.digits(count) && body.more == "" {
         n = 0
         for x in count { n = scaled(n, 10) + x - '0' }
@@ -245,11 +274,11 @@ fn steps(
 ) -> string {
     end = indices.endOf(words, nodes, kinds, links, b, mut c, loop)
     start = indices.startOf(words, nodes, kinds, links, b, mut c, loop)
-    if start == "" || end == "" { return text(unknownSteps()) }
+    if start == "" || end == "" { return text(unknownSteps(mut c)) }
     if start == "0" { return end }
     if indices.digits(start) && indices.digits(end) {
         first = nodes[loop*5+3]
-        return text(literalSteps(nodes, indices.resolved(nodes, links, b, c, first),
+        return text(literalSteps(nodes, mut c, indices.resolved(nodes, links, b, c, first),
             indices.resolved(nodes, links, b, c, nodes[first*5+4])))
     }
     return h.span + "(" + start + ", " + end + ")"

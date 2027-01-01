@@ -40,7 +40,8 @@
 //   r+6  flags of vela_gpu.h, written by shader.vel for a loop. batch.vel
 //        sets 2 in a record that opens a batch and 4 in one that closes it.
 //        Those have no loop and no shader. Until shader.vel writes the flags
-//        of a loop, 8 says that a batch uses it.
+//        of a loop, 8 says that a batch uses it. 16 says that the estimate
+//        of the work is an upper bound, and shader.vel keeps it.
 //   r+7  A, the number of arguments after the ranges
 //   r+8  F, the number of functions called, directly or not
 //   r+9  A times a name, a type and a role byte of vela_gpu.h. Types are
@@ -227,6 +228,7 @@ fn attempt(
     plans[record+4] = c[2]
     plans[record+5] = d[f+1]
     plans[record+6] = 0
+    if c[48] == 0 && body.fixed < cost.limit() { plans[record+6] = 16 }
     plans[record+7] = c[7]
     totals = 0
     if c[14] != 0 {

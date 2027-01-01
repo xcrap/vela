@@ -212,8 +212,8 @@ fn kernel(
     }
     spelling.append(mut out, body)
     spelling.add(mut out, "\n}\n")
-    plans[r+6] = 0
-    if p[3] != 0 { plans[r+6] = 1 }
+    plans[r+6] = plans[r+6] & 16
+    if p[3] != 0 { plans[r+6] = plans[r+6] | 1 }
 }
 
 // Write one Metal source for every plan. Each helper and function appears
