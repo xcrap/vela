@@ -37,7 +37,7 @@ vc_main:
     mov x21, x0
     {call("directoryEntry", -100, "x21", "x19", want=-22)}
     {call("directoryEntry", -99, "x21", "x20", want=-22)}
-    {call("directoryOpen", -100, "x21", 2, want=-22)}
+    {call("directoryOpen", -100, "x21", 3, want=-22)}
     {call("directoryOpen", -100, "x21", 0)}
     tbnz x0, #63, vc_trap
     mov x22, x0
@@ -81,6 +81,37 @@ vc_main:
     .ascii "sym!"
 .text
 """, "dir", "dir: No such file or directory")
+
+    def test_open_walk_file(self):
+        # fs.walkFile uses mode 2 to read a file relative to an open directory.
+        folder = self.work / "files"
+        folder.mkdir()
+        (folder / "data").write_bytes(b"sample")
+        (folder / "alias").symlink_to("data")
+        self.probe(f"""
+    {call("bytes", 128)}
+    mov x19, x0
+    {call("arg", 1)}
+    mov x20, x0
+    {call("directoryOpen", -100, "x20", 0)}
+    tbnz x0, #63, vc_trap
+    mov x21, x0
+    {call("arg", 2)}
+    mov x20, x0
+    {call("directoryOpen", "x21", "x20", 2)}
+    tbnz x0, #63, vc_trap
+    mov x22, x0
+    {call("directoryStat", "x22", "x19", want=0)}
+    ldrb w9, [x19, #17]
+    and w9, w9, #240
+    cmp w9, #128
+    b.ne vc_trap
+    {call("directoryClose", "x22")}
+    {call("arg", 3)}
+    mov x20, x0
+    {call("directoryOpen", "x21", "x20", 2, want=-40)}
+    {call("directoryClose", "x21")}
+""", "files", "data", "alias")
 
     def test_socket_ranges(self):
         self.probe(f"""
