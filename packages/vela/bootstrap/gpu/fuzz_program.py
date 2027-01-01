@@ -60,6 +60,7 @@ def binary(op, a, b):
 
 class Generator:
     lengths = 0.25  # how many kernels measure a string
+    reductions = 0.3  # how many loops combine values into outer integers
     def __init__(self, seed, scale=None):
         self.random = random.Random(seed)
         self.big = scale and SCALES[scale]
@@ -83,6 +84,7 @@ class Generator:
         self.scope = []
         self.arrays = []
         self.loops = []
+        self.totals = []
         self.budget = 0
 
     def chance(self, p):
@@ -594,13 +596,16 @@ class Generator:
         else:
             t, kind = r.choice((("u64", "sum"), ("u64", "sum"), ("i64", "sum"), ("u32", "sum"), ("u32", "most"), ("u64", "most")))
             total = self.name("total")
-            start = r.choice((0, 0, 1, 7, 300, 2**31, 2**32 - 1, 2**32, 2**33 + 5, 2**63, 2**64 - 1))
+            start = r.choice((0, 0, 1, 7, 300, 2**31, 2**32 - 1, 2**32 - 300, 2**32, 2**33 + 5, 2**63, 2**64 - 1, 2**64 - 300))
             start = start & MASK[t] if t != "i64" else r.choice((0, -1, -2**63, 2**63 - 1, 5))
             before.append(["let", total, const(t, start) if self.chance(0.8) else self.scalar(t)])
             self.kept.append((total, t, kind))
         if kind == "sum":
             op = r.choice("++++--|^&")
-            value = binary(op, var(t, total), self.value(t, 2))
+            value = self.value(t, 2)
+            if t != "u32" and self.chance(0.2):
+                value = binary("|", value, const(t, 0xFFFFFF00))  # The lower half wraps at every step.
+            value = binary(op, var(t, total), value)
             if self.chance(0.25):
                 value = binary("+" if op == "-" else "-" if op == "+" else op, value, self.value(t, 1))
             update = [["set", total, value]]
@@ -608,6 +613,8 @@ class Generator:
             value = self.value(t, 2)
             if t == "u64" and self.chance(0.85):
                 value = binary("&", value, const(t, r.choice((2**32 - 1, 2**32 - 1, 255))))
+                if self.chance(0.15):
+                    value = binary("&", binary("|", value, const(t, 2**32 - 1)), const(t, 2**32 - 1))
             x = value
             update = []
             if self.chance(0.6):
@@ -623,11 +630,21 @@ class Generator:
                                     ["if", ["cmp", "bool", "==", binary("&", var(t, total), const(t, 1)), const(t, 1)], [["set", total, value]], []])))
         if self.chance(0.25):
             update = [["if", self.value("bool", 2), update, []]]
+        elif self.chance(0.1):
+            # One iteration offers a value, or none does.
+            update = [["if", ["cmp", "bool", "==", self.loops[-1], const("u64", r.choice((0, 2, 40, 2**40)))], update, []]]
         if self.chance(0.15):
             turn = self.name("j")
             update = [["for", turn, const("u64", 0), const("u64", r.randint(0, 5)), update]]
         place = r.randint(0, len(body))
         body[place:place] = update
+        if self.chance(0.2):
+            # A fault that the iteration leaves behind before its next store.
+            name = self.name("t")
+            body.insert(0, ["let", name, self.risky(r.choice(("u64", "f32")))])
+            if self.chance(0.7):
+                body.insert(r.randint(1, len(body)), ["if", ["cmp", "bool", "==", binary("%", self.loops[-1], const("u64", r.choice((1, 2, 7)))), const("u64", 0)], [["continue"]], []])
+        self.totals.append((total, t, "scalar"))
         after.append(["report", ["cast", "u64", var(t, total)] if t == "i64" else var(t, total)])
 
     def scalar(self, t):
@@ -681,7 +698,7 @@ class Generator:
             body.append(["set", carried, binary(r.choice("+*-"), var(t, carried), self.value(t, 2))])
             bits = ["bits", "u32", var(t, carried)] if t == "f32" else var(t, carried)
             after.append(["report", bits])
-        if self.chance(0.3):
+        if self.chance(self.reductions):
             if self.chance(0.4):
                 body = self.block(0, [])  # nothing but the sums
             for _ in range(r.choice((1, 1, 2, 3))):
@@ -711,6 +728,9 @@ class Generator:
             array["store"] = None
         self.loops = []
         del self.scope[mark:]
+        # A later loop may read what this one has combined.
+        self.scope += [total for total in self.totals if total not in self.scope and self.chance(0.4)]
+        self.totals = []
         return before + [outer] + after
 
     def start(self):
