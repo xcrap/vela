@@ -81,6 +81,14 @@ class Sampling(Base):
         with self.assertRaisesRegex(ValueError, "left a child"):
             self.run_one("if os.fork() == 0: time.sleep(20)")
 
+    @unittest.skipUnless(harness.DARWIN, "macOS")
+    def test_an_empty_group_is_not_a_child(self):
+        # A busy Mac answers EPERM for a group that has just become empty.
+        with unittest.mock.patch.object(harness.os, "killpg", side_effect=PermissionError):
+            self.assertEqual(self.run_one("pass")["status"], 0)
+            with self.assertRaisesRegex(ValueError, "left a child"):
+                self.run_one("if os.fork() == 0: time.sleep(1)")
+
     def test_stops_a_stuck_program_and_its_children(self):
         start = time.monotonic()
         with self.assertRaisesRegex(ValueError, "stopped after"):

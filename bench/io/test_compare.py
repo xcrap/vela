@@ -93,14 +93,14 @@ class Verdicts(Base):
     def test_a_win_needs_both_passes(self):
         self.assertEqual(self.verdicts((FAST, SLOW), (FAST, SLOW))[0], "win")
         kind, text = self.verdicts((FAST, SLOW), (SLOW, FAST))
-        self.assertEqual(kind, "unrepeated")
-        self.assertIn("| Native programs | 1 unrepeated | 1 unrepeated |", text)
-        self.assertEqual(self.verdicts((FAST, SLOW), (FAST, FAST))[0], "unrepeated")
+        self.assertEqual(kind, "undecided")
+        self.assertIn("| Native programs | 1 undecided | 1 undecided |", text)
+        self.assertEqual(self.verdicts((FAST, SLOW), (FAST, FAST))[0], "undecided")
 
     def test_losses_and_ties_are_reported(self):
         kind, text = self.verdicts((SLOW, FAST), (SLOW, FAST))
         self.assertEqual(kind, "loss")
-        losses = text.split("## Losses and unrepeated rows")[1].split("##")[0]
+        losses = text.split("## Losses and undecided rows")[1].split("##")[0]
         self.assertIn("| a | vela | rust |", losses)
         kind, text = self.verdicts((FAST, FAST), (FAST, FAST))
         self.assertEqual(kind, "tie")
@@ -115,7 +115,7 @@ class Verdicts(Base):
         split = [entry("vela", "native", "win"), entry("vela", "native", "loss"),
                  entry("vela two", "native", "loss"), entry("vela two", "native", "win")]
         self.assertEqual(compare.swept(split, ["native"]), "0 of 1")
-        mixed = [entry("vela", "native", "win"), entry("vela", "tool", "tie"), entry("vela", "native", "unrepeated", "b")]
+        mixed = [entry("vela", "native", "win"), entry("vela", "tool", "tie"), entry("vela", "native", "undecided", "b")]
         self.assertEqual(compare.swept(mixed, ["native"]), "1 of 2")
         self.assertEqual(compare.swept(mixed, compare.KINDS), "0 of 2")
 
@@ -134,6 +134,7 @@ class Verdicts(Base):
         self.assertEqual(wrong, [])
         self.assertIn("**GNU grep** is not on this Mac", text)
         self.assertIn("win (noisy)", text)
+        self.assertIn("| 90 / 1 |", text)
         self.assertNotIn("dry run", text)
         self.write([dict(row(FAST, SLOW))], [row(FAST, SLOW)], scale="small")
         self.assertIn("differs from the rest in scale", self.gathered()[1][0])
@@ -152,7 +153,7 @@ class Trust(Base):
         (self.out / "raw/pass-2/one.json").unlink()
         report, wrong, _ = self.gathered()
         self.assertEqual(wrong, ["pass 2 of one did not run"])
-        self.assertEqual(compare.comparisons(report)[0]["cpu"]["verdict"], "unrepeated")
+        self.assertEqual(compare.comparisons(report)[0]["cpu"]["verdict"], "undecided")
 
     def test_an_unfinished_section(self):
         self.assertIn("pass 2 of one has 1 of 2 cases", self.problem([row(FAST, SLOW)], [row(FAST, SLOW)], complete=False, planned=["a", "b"]))

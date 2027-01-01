@@ -248,7 +248,7 @@ def gathered(out, passes=PASSES):
     return report, wrong + verdict.replay(report)
 
 
-ORDER = ("loss", "inconclusive", "unrepeated", "tie", "win")
+ORDER = ("loss", "inconclusive", "undecided", "tie", "win")
 
 
 def comparisons(report):
@@ -261,10 +261,16 @@ def comparisons(report):
     for row in report["rows"]:
         noise.setdefault((row["area"], row["case"]), []).extend(row["noise"])
     natives = {(r["area"], r["case"]): r["native"] for r in report["rows"]}
+    loads = {}
+    for row in report["rows"]:
+        loads.setdefault((row["area"], row["case"]), []).append(statistics.median(row["loads"]))
     found = []
     for (area, case, ours, theirs), v in verdict.combined(report).items():
+        for clock in ("cpu", "wall"):  # The passes disagree, and nobody repeats them until they agree.
+            if v[clock]["verdict"] == "unrepeated":
+                v[clock] = dict(v[clock], verdict="undecided")
         found.append({"section": area, "case": case, "ours": ours, "theirs": theirs, "kind": kind(theirs, natives[area, case]),
-                      "ours_ms": medians[area, case, ours], "theirs_ms": medians[area, case, theirs], "cpu": v["cpu"], "wall": v["wall"],
+                      "ours_ms": medians[area, case, ours], "theirs_ms": medians[area, case, theirs], "cpu": v["cpu"], "wall": v["wall"], "loads": loads[area, case],
                       "noise": sorted(set(n for n in noise[area, case] if n.startswith((ours + " ", theirs + " ", "load"))))})
     return found
 
@@ -287,13 +293,13 @@ def swept(entries, kinds):
 def table(entries):
     def both(values, digits):
         return " / ".join(f"{v:.{digits}f}" for v in values)
-    lines = ["| Case | Vela | Rival | Vela CPU ms | Rival CPU ms | CPU ratio | CPU verdict | Wall ratio | Wall verdict |",
-             "| --- | --- | --- | ---: | ---: | ---: | --- | ---: | --- |"]
+    lines = ["| Case | Vela | Rival | Vela CPU ms | Rival CPU ms | CPU ratio | CPU verdict | Wall ratio | Wall verdict | Load |",
+             "| --- | --- | --- | ---: | ---: | ---: | --- | ---: | --- | ---: |"]
     for e in entries:
         digits = 1 if min(e["ours_ms"] + e["theirs_ms"]) >= 100 else 2
         lines.append(f"| {e['case']} | {e['ours']} | {e['theirs']} | {both(e['ours_ms'], digits)} | {both(e['theirs_ms'], digits)} | "
                      f"{both(e['cpu']['ratios'], 2)} | {e['cpu']['verdict']}{' (noisy)' if e['noise'] else ''} | "
-                     f"{both(e['wall']['ratios'], 2)} | {e['wall']['verdict']} |")
+                     f"{both(e['wall']['ratios'], 2)} | {e['wall']['verdict']} | {both(e['loads'], 0)} |")
     return lines
 
 
@@ -317,17 +323,17 @@ def summary(report, wrong, missing):
             f"whole tools too, it is {swept(entries, KINDS)}. The table above counts every pair of programs, and some cases have several Vela programs.", "",
             f"A win needs a median CPU time at least {100 * verdict.MARGIN:.0f}% lower and a paired sign test that holds after dividing "
             f"{report['rule']['alpha']} by {report['family']} comparisons, in both passes. A loss is the reverse. A tie is a gap below "
-            f"{100 * verdict.MARGIN:.0f}% in both. Passes that disagree make a row unrepeated, and the rest is inconclusive.", "",
+            f"{100 * verdict.MARGIN:.0f}% in both. Passes that disagree leave a row undecided, and the rest is inconclusive.", "",
             "CPU time belongs to the whole process and its children, startup included. Ratios are Vela's time over the rival's, for pass 1 "
-            "and pass 2, so lower is better. Parallel programs trade CPU time for wall time, so read both.", "",
+            "and pass 2, so lower is better. Load is the median load average of the whole Mac during each pass. Parallel programs trade CPU time for wall time, so read both.", "",
             "## By section", "", "CPU time only.", "", "| Section | Cases won against every native rival | " + " | ".join(KINDS.values()) + " |",
             "| --- | --- |" + " --- |" * len(KINDS)]
     for section, (title, _, _) in SECTIONS.items():
         cells = [tally([e for e in by_kind[k] if e["section"] == section]) for k in KINDS]
         out.append(f"| {title} | {swept([e for e in entries if e['section'] == section], ['native'])} | " + " | ".join(cells) + " |")
-    losses = [e for e in entries if e["cpu"]["verdict"] in ("loss", "unrepeated")]
+    losses = [e for e in entries if e["cpu"]["verdict"] in ("loss", "undecided")]
     losses.sort(key=lambda e: -statistics.mean(e["cpu"]["ratios"]))
-    out += ["", "## Losses and unrepeated rows", ""]
+    out += ["", "## Losses and undecided rows", ""]
     out += table(losses) if losses else ["None."]
     out += ["", "## What is missing", ""]
     out += [f"- **{name}** is not on this Mac. {effect}" for name, effect in missing]

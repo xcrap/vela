@@ -203,6 +203,20 @@ def wait_exit(pid):
             raise OSError(ctypes.get_errno(), "waitid")
 
 
+def left_behind(pid):
+    """Whether the group of a reaped program still has a process, or a zombie.
+    On macOS killpg cannot tell. It keeps answering EPERM for a while after a
+    group has become empty when the machine is busy, so ask for the members."""
+    if DARWIN:
+        found = (ctypes.c_int * 64)()
+        return libc.proc_listpids(2, pid, found, ctypes.sizeof(found)) > 0  # PROC_PGRP_ONLY
+    try:
+        os.killpg(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
 def kill_group(pid):
     try:
         os.killpg(pid, signal.SIGKILL)
@@ -244,15 +258,9 @@ def sample(argv, env, out, stdin=None, timeout=60):
     _, status, usage = os.wait4(pid, 0)
     if late.is_set():
         raise ValueError(f"{argv[0]} stopped after {timeout} s")
-    try:
-        os.killpg(pid, 0)
-    except ProcessLookupError:
-        pass
-    except PermissionError:
-        raise ValueError(f"{argv[0]} left a child behind, so its CPU time is incomplete") from None
-    else:
+    if left_behind(pid):
         kill_group(pid)
-        raise ValueError(f"{argv[0]} left a child running, so its CPU time is incomplete")
+        raise ValueError(f"{argv[0]} left a child behind, so its CPU time is incomplete")
     return {"wall_ns": wall, "cpu_ns": round((usage.ru_utime + usage.ru_stime) * 1e9),
             "max_rss": usage.ru_maxrss * (1 if DARWIN else 1024), "status": os.waitstatus_to_exitcode(status), **extra}
 
