@@ -31,7 +31,7 @@ struct vela_gpu_slot {
     NSUInteger offset;
 };
 
-// For the trace line. Snapshots count as copied bytes.
+// For the trace line. An array with a copy or a snapshot counts once.
 struct vela_gpu_use {
     uint32_t zero_copy;
     uint64_t copied_bytes;
@@ -60,7 +60,4 @@ bool vela_gpu_memory_rollback(id<MTLCommandBuffer> commands);
 
 // Forget every buffer that touches this range. Call before munmap.
 void vela_gpu_memory_unmap(uint64_t address, uint64_t size);
-
-// Release every buffer and the device. Memory may be opened again.
-void vela_gpu_memory_close(void);
 #endif
