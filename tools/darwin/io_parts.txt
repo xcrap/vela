@@ -31,3 +31,6 @@ batch.large|python3.12 -B packages/vela/tests/io_batch.py Batch.test_large_resul
 batch.crash|python3.12 -B packages/vela/tests/io_batch.py Batch.test_crashes_only_lose_their_item Batch.test_killed_workers Batch.test_parent_death Batch.test_consumer_failures_leave_no_worker
 batch.hostile|python3.12 -B packages/vela/tests/io_batch.py Batch.test_hostile_workers Batch.test_hostile_arguments Batch.test_repeated_calls_leak_nothing Batch.test_system_limits_fall_back
 constants|python3.12 -B packages/vela/bootstrap/core/constant_test.py Constants.test_limit Constants.test_checked_graph Constants.test_invalid_constants
+compress.streams|python3.12 -B packages/vela/tests/io_compress.py Compression.test_streams_decode_and_bodies_agree Compression.test_large_inputs
+compress.blocks|python3.12 -B packages/vela/tests/io_compress.py Compression.test_fixed_codes_for_every_byte Compression.test_fixed_codes_for_pairs_across_the_nine_bit_boundary Compression.test_fixed_codes_for_lengths_around_symbol_280 Compression.test_block_types_follow_each_other
+compress.kernels|python3.12 -B packages/vela/tests/io_compress.py Compression.test_hostile_arguments_reach_the_bodies Compression.test_kernels_beside_unmapped_pages
