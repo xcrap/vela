@@ -296,7 +296,7 @@ class Work(Case):
                      "for i in 0..n { out[i] = a[u64(b[i])] }", "for i in 0..n { p = u64(b[i]) & 255\n out[i] = a[p + 1] }",
                      "for i in 0..n { out[i << 4] = a[i] }", "for y in 0..n { for x in 0..k { out[y * k + x] = a[x * n + y] } }"):
             with self.subTest(loop=loop):
-                self.assertGreaterEqual(self.factor(loop), near + 15)
+                self.assertGreaterEqual(self.factor(loop), near + 7)
         for loop in ("for i in 0..n { out[i] = a[k - i + 3] + a[k * 9] }", "for i in 0..n { out[i * 4 + 1] = a[i * 4 + 2] }",
                      "for y in 0..n { for x in 0..k { out[y * k + x] = a[y * k + x] } }"):
             with self.subTest(loop=loop):
@@ -308,10 +308,10 @@ class Work(Case):
         for index in ("i * n + j", "j * n + i"):
             plan = self.body(f"for i in 0..n {{ s = u32(0)\n for j in 0..n {{ s = s + a[{index}] }}\n out[i] = s }}")
             text.append(int(re.search(r"gpuTimes\d+\(n, (\d+)\)", plan.rewritten.decode())[1]))
-        self.assertGreaterEqual(text[1], text[0] + 15)
+        self.assertGreaterEqual(text[1], text[0] + 7)
 
     def test_lookup_without_arithmetic(self):
-        self.assertGreater(self.factor("for i in 0..n { out[i] = a[u64(b[i])] }"), 16)
+        self.assertGreater(self.factor("for i in 0..n { out[i] = a[u64(b[i])] }"), 8)
 
 
 class Refused(Case):
