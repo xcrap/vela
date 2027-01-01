@@ -336,7 +336,7 @@ Lread_file:
     stp x21, x22, [sp, #16]
     stp x23, x24, [sp, #32]
     stp x25, x26, [sp, #48]
-    str x30, [sp, #64]
+    stp x30, xzr, [sp, #64]         // the collector scans this whole frame
     mov x19, x0
     mov x24, x2
     // Copy the path to the stack with a terminator and refuse a NUL.
@@ -459,7 +459,7 @@ Lread_grow:
 // Replace x21 with x23 private bytes plus a spare one. The caller has
 // filled every byte that becomes visible, so skip the initial clearing.
 Lread_storage:
-    str x30, [sp, #-16]!
+    stp x30, xzr, [sp, #-16]!
     mov x0, x23
     mov x26, #1
     cmp x0, #1, lsl #12
@@ -469,6 +469,11 @@ Lread_storage:
 1:  mov x9, #0x40000000
     cmp x0, x9
     b.hi Lread_oversize
+    // The allocator saves and scans every register. Clear what earlier calls
+    // left here, such as a cursor into the last validated text.
+    .irp r, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17
+    mov x\r, #0
+    .endr
     bl .Atry_bytes_v1
     cbz x0, Lread_memory
 2:  mov x21, x0

@@ -59,6 +59,8 @@ fn nest(folder: string, depth: u64) -> Result<u64> {
     return success(below + data.len)
 }
 
+fn ends(s: string) -> u64 { return s.len + s[0] + s[s.len - 1] }
+
 fn main() {
     mode = arg(1)
     if mode == "signals" {
@@ -88,6 +90,11 @@ fn main() {
             data = readBlob(arg(2) + "/" + text(i))?
             total = total + data.len + data[data.len - 1]
         }
+        print(total)
+    } else if mode == "texts" {
+        // No name ever holds a text.
+        total = 0
+        for i in 0..number(arg(3)) { total = total + ends(readFile(arg(2))?) }
         print(total)
     } else if mode == "many" {
         // Early results must survive the collections of later reads.
@@ -423,6 +430,16 @@ class Files(unittest.TestCase):
             self.assertEqual(self.out.read_bytes(), b"k" * size)
             self.assertEqual(Path(f"{self.out}.text").read_bytes(), b"k" * size)
 
+    def peak(self, answer, *args):
+        """Check a program's answer and return the most memory it held."""
+        out = self.work / "usage"
+        with open(out, "wb") as sink:
+            pid = os.posix_spawn(self.app, [str(a) for a in (self.app, *args)], os.environ,
+                                 file_actions=[(os.POSIX_SPAWN_DUP2, sink.fileno(), 1)])
+            _, status, usage = os.wait4(pid, 0)
+        self.assertEqual((status, out.read_bytes()), (0, b"%d\n" % answer))
+        return usage.ru_maxrss
+
     def test_large_reads_recycle_memory(self):
         folder = self.work / "folder"
         folder.mkdir()
@@ -431,15 +448,13 @@ class Files(unittest.TestCase):
             size = sizes[turn % len(sizes)]
             (folder / str(turn)).write_bytes(bytes([97 + turn % 26]) * size)
         total = sum(sizes[t % len(sizes)] + 97 + t % 26 for t in range(1, 41))
-        out = self.work / "usage"
-        with open(out, "wb") as sink:
-            pid = os.posix_spawn(self.app, [str(self.app), "each", str(folder), "40"], os.environ,
-                                 file_actions=[(os.POSIX_SPAWN_DUP2, sink.fileno(), 1)])
-            _, status, usage = os.wait4(pid, 0)
-        self.assertEqual((status, out.read_bytes()), (0, b"%d\n" % total))
         # A buffer per file would touch 720 MB before the first collection
         # at 128 MiB of new mappings.
-        self.assertLess(usage.ru_maxrss, 128 * MIB)
+        self.assertLess(self.peak(total, "each", folder, 40), 128 * MIB)
+        # Checking a text must not leave a cursor that keeps it alive.
+        words = self.work / "words"
+        words.write_bytes(b"w" * 64 * MIB)
+        self.assertLess(self.peak(6 * (64 * MIB + 2 * ord("w")), "texts", words, 6), 96 * MIB)
         # Every live buffer keeps its contents, whatever gets recycled.
         self.assertEqual(self.call("nest", folder, 24), str(sum(sizes[t % len(sizes)] for t in range(1, 25))))
         shutil.rmtree(folder)
