@@ -1,5 +1,79 @@
-// Public: size
+// Public: size open readAt
+// The size of a file and reads at any position. Whole files belong to the
+// built-in readBlob, readFile, writeBlob and writeFile.
+import linuxsys
+
+fn fileError(path: string, code: u64) -> string {
+    n = 0 - code
+    reason = "Input/output error"
+    if n == 2 || path == "" { reason = "No such file or directory" }
+    else if n == 1 || n == 13 { reason = "Permission denied" }
+    else if n == 20 { reason = "Not a directory" }
+    else if n == 22 { reason = "Not a regular file" }
+    else if n == 23 || n == 24 { reason = "Too many open files" }
+    else if n == 36 { reason = "File name too long" }
+    else if n == 40 { reason = "Too many levels of symbolic links" }
+    return path + ": " + reason
+}
+
+// Mode 5 follows links, accepts only a regular file and never waits.
+fn fileOpen(path: string) -> Result<u64> {
+    fd = linuxsys.osOpen(path, 5)
+    while fd == 0 - 4 { fd = linuxsys.osOpen(path, 5) }
+    if fd > 0x7fffffff { return failure(fileError(path, fd)) }
+    return success(fd)
+}
+
+fn fileLength(path: string, fd: u64) -> Result<u64> {
+    info = bytes(64)
+    status = linuxsys.osFileInfo(fd, mut info)
+    if status != 0 { return failure(fileError(path, status)) }
+    length = 0
+    for i in 0..8 { length = length | (info[i] << (i * 8)) }
+    return success(length)
+}
+
+// The size of a regular file in bytes, without reading it. Another program
+// can change it at any time, so let the next read say where the file ends.
 fn size(path: string) -> Result<u64> {
-    data = readBlob(path)?
-    return success(data.len)
+    fd = fileOpen(path)?
+    length = fileLength(path, fd)
+    linuxsys.osClose(fd)
+    return length
+}
+
+// Open a regular file for reads at any position, lend it to use with its
+// size and the buffer, and close it however use returns. The file number
+// means nothing after that.
+fn open(path: string, mut buffer: u8[], use: scoped fn(u64, u64, mut u8[]) -> Result<u64>) -> Result<u64> {
+    fd = fileOpen(path)?
+    length = fileLength(path, fd)
+    if !length.ok {
+        linuxsys.osClose(fd)
+        return length
+    }
+    result = use(fd, length.value, mut buffer)
+    linuxsys.osClose(fd)
+    return result
+}
+
+// Fill the buffer with the bytes that start at offset and return how many
+// there were. Only the end of the file leaves part of the buffer unchanged.
+fn readAt(file: u64, offset: u64, mut buffer: u8[]) -> Result<u64> {
+    if buffer.len == 0 { return success(0) }
+    found = linuxsys.osFileRead(file, offset, mut buffer, buffer.len)
+    while found == 0 - 4 { found = linuxsys.osFileRead(file, offset, mut buffer, buffer.len) }
+    if found > buffer.len { return failure(fileError("readAt", found)) }
+    if found == 0 || found == buffer.len { return success(found) }
+    // A short read is nearly always the end. Ask again to be sure.
+    rest = heap(buffer.len - found)
+    more = 1
+    while more != 0 && found < buffer.len {
+        more = linuxsys.osFileRead(file, offset + found, mut rest, buffer.len - found)
+        if more == 0 - 4 { continue }
+        if more > rest.len { return failure(fileError("readAt", more)) }
+        copyBytes(mut buffer, found, rest, 0, more)
+        found = found + more
+    }
+    return success(found)
 }

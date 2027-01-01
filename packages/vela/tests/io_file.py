@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import platform
 import random
+import resource
 import shutil
 import signal
 import subprocess
@@ -72,6 +73,10 @@ fn main() {
             print(read.value.len)
             if arg(3) != "" { writeFile(arg(3), read.value)? }
         }
+    } else if mode == "write" {
+        // Write the whole of one file to another path and report the result.
+        written = writeBlob(arg(3), readBlob(arg(2))?)
+        if written.ok { print("ok") } else { print("error " + written.error) }
     } else if mode == "crowded" {
         crowded(arg(2), arg(3))?
     } else if mode == "nest" {
@@ -108,6 +113,111 @@ fn main() {
 }
 """
 
+HANDLES = """import fs
+
+fn number(s: string) -> u64 {
+    n = 0
+    for c in s { n = n * 10 + c - '0' }
+    return n
+}
+
+fn show(what: string, found: Result<u64>) {
+    if found.ok { print(what + " " + text(found.value)) }
+    else { print(what + " error " + found.error) }
+}
+
+fn attempt(file: u64, offset: u64, mut buffer: u8[]) {
+    show(text(file) + " " + text(offset), fs.readAt(file, offset, mut buffer))
+}
+
+fn main() {
+    mode = arg(1)
+    path = arg(2)
+    none = bytes(0)
+    if mode == "size" {
+        show("size", fs.size(path))
+    } else if mode == "range" {
+        // Print what readAt found and keep the whole buffer, filled with 238 before.
+        offset = number(arg(3))
+        buffer = heap(number(arg(4)))
+        for i in 0..buffer.len { buffer[i] = 238 }
+        show("range", fs.open(path, mut buffer, fn[offset](file, size, mut buffer) {
+            return fs.readAt(file, offset, mut buffer)
+        }))
+        writeBlob(arg(5), freeze(buffer))?
+    } else if mode == "random" {
+        // Compare many ranges with the same bytes of the whole file.
+        whole = readFile(path)?
+        turns = number(arg(3))
+        buffer = bytes(5000)
+        bad = fs.open(path, mut buffer, fn[whole, turns](file, size, mut buffer) {
+            if size != whole.len { return failure("size") }
+            seed = 7
+            wrong = 0
+            for turn in 0..turns {
+                seed = seed * 6364136223846793005 + 1442695040888963407
+                at = (seed >> 20) % (size + 2)
+                found = fs.readAt(file, at, mut buffer)?
+                want = 0
+                if at < size { want = size - at }
+                if want > buffer.len { want = buffer.len }
+                if found != want { wrong = wrong + 1 }
+                for i in 0..found {
+                    if buffer[i] != whole[at + i] { wrong = wrong + 1 }
+                }
+            }
+            return success(wrong)
+        })?
+        print(bad)
+    } else if mode == "closed" {
+        // Every way out of use closes the file, so its number comes back.
+        seen = 0
+        for turn in 0..3000 {
+            result = fs.open(path, mut none, fn[turn](file, size, mut buffer) {
+                if turn % 3 == 0 { return failure(text(file)) }
+                if turn % 3 == 1 { fs.readAt(1 << 40, 0, mut buffer)? }
+                return success(file)
+            })
+            if turn == 2 { seen = result.value }
+            if turn % 3 == 2 && result.value != seen { fail("descriptor " + text(result.value)) }
+        }
+        print("closed")
+    } else if mode == "hostile" {
+        // None of these may reach memory outside the buffer.
+        small = bytes(8)
+        attempt(99, 0, mut small)
+        attempt(0x7fffffff, 0, mut small)
+        for bit in 31..64 { attempt(1 << bit, 0, mut small) }
+        attempt(~0, 0, mut small)
+        show("open", fs.open(path, mut small, fn[](file, size, mut small) {
+            top = 1 << 63
+            attempt(file, size, mut small)
+            attempt(file, size - 3, mut small)
+            attempt(file, size + 1, mut small)
+            for i in 0..20 { attempt(file, top - 10 + i, mut small) }
+            for i in 0..10 { attempt(file, ~0 - i, mut small) }
+            return fs.readAt(file, 0, mut small)
+        }))
+        attempt(0, ~0, mut none)
+        show("name", fs.fileOpen(""))
+        show("length", fs.fileLength("made up", ~0))
+        show("length", fs.fileLength("made up", 99))
+        for byte in small { print(byte) }
+    } else if mode == "text" {
+        // The last bytes of a file from a recycled buffer stay out of sight.
+        for turn in 0..number(arg(3)) {
+            data = readBlob(path)?
+            words = readFile(path)? + "!"
+            if words.len != data.len + 1 || words[data.len] != '!' { fail("length") }
+            for i in 0..3 {
+                if data.len > i && words[data.len - 1 - i] != data[data.len - 1 - i] { fail("contents") }
+            }
+        }
+        print("same")
+    }
+}
+"""
+
 
 def pattern(size, seed=0):
     block = random.Random(size ^ seed).randbytes(min(size, 1 << 16))
@@ -125,8 +235,11 @@ class Files(unittest.TestCase):
         cls.source = cls.work / "probe.vel"
         cls.source.write_text(PROGRAM)
         cls.app = cls.work / "probe"
-        subprocess.run([ROOT / "vela", "build", cls.source, "-o", cls.app], cwd=ROOT, check=True,
-                       capture_output=True, env=dict(os.environ, VELA_DRIVER="self-hosted"))
+        cls.handles = cls.work / "handles"
+        cls.handles.with_suffix(".vel").write_text(HANDLES)
+        for source, app in ((cls.source, cls.app), (cls.handles.with_suffix(".vel"), cls.handles)):
+            subprocess.run([ROOT / "vela", "build", source, "-o", app], cwd=ROOT, check=True,
+                           capture_output=True, env=dict(os.environ, VELA_DRIVER="self-hosted"))
 
     def setUp(self):
         self.out = self.work / (self._testMethodName + ".out")
@@ -220,6 +333,73 @@ class Files(unittest.TestCase):
             self.assertEqual(self.out.read_bytes(), data)
         self.assertEqual(self.call("blob", "/dev/null"), "0")
 
+    def test_writes_replace_contents(self):
+        path, source = self.work / "replaced", self.work / "contents"
+        old_mask = os.umask(0o022)
+        self.addCleanup(os.umask, old_mask)
+        for before in (None, 0, 1, 100, 70_000, 3 * MIB):
+            for size in (0, 1, 99, 4096, 65_537, 2 * MIB):
+                path.unlink(missing_ok=True)
+                if before is not None:
+                    path.write_bytes(b"o" * before)
+                    path.chmod(0o640)
+                source.write_bytes(pattern(size))
+                with self.subTest(before=before, size=size):
+                    inode = path.stat().st_ino if before is not None else None
+                    self.assertEqual(self.call("write", source, path), "ok")
+                    self.assertTrue(filecmp.cmp(path, source, shallow=False))
+                    found = path.stat()
+                    # New files are private. Old ones keep their mode and identity.
+                    self.assertEqual(found.st_mode & 0o777, 0o600 if before is None else 0o640)
+                    if inode is not None:
+                        self.assertEqual(found.st_ino, inode)
+
+    def test_write_errors(self):
+        source = self.work / "contents"
+        source.write_bytes(b"new")
+        target = self.work / "kept"
+        (self.work / "way").symlink_to("kept")
+        fixed = self.work / "fixed"
+        fixed.write_bytes(b"old")
+        fixed.chmod(0o400)
+        for name, error in (("way", "Too many levels of symbolic links"), (".", "Is a directory"),
+                            ("none/file", "No such file or directory"), ("", "Invalid argument"),
+                            ("contents/below", "Not a directory"), ("x" * 300, "File name too long"),
+                            ("x" * 5000, "File name too long"), ("fixed", "Permission denied"),
+                            ("/dev/null", "Invalid argument")):
+            if name == "fixed" and os.geteuid() == 0:
+                continue
+            target.write_bytes(b"old")
+            with self.subTest(name=name[:20]):
+                self.assertEqual(self.call("write", source, name), f"error {name}: {error}")
+                self.assertEqual(target.read_bytes(), b"old")
+        self.assertEqual(fixed.read_bytes(), b"old")
+        # A full disk, as far as the process can tell, after part of the data.
+        source.write_bytes(b"n" * 100_000)
+
+        def limit():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (40_000, 40_000))
+        self.assertEqual(self.call("write", source, target, preexec_fn=limit), f"error {target}: File too large")
+        self.assertEqual(target.read_bytes(), b"n" * 40_000)
+
+    def test_writes_wait_for_a_pipe(self):
+        gate, source = self.work / "sink", self.work / "contents"
+        os.mkfifo(gate)
+        for size in (0, 1, 1_000_000):
+            source.write_bytes(pattern(size))
+            for reader_first in (True, False):
+                with self.subTest(size=size, reader_first=reader_first):
+                    read = lambda: subprocess.Popen(["/bin/cat", gate], stdout=subprocess.PIPE)
+                    write = lambda: subprocess.Popen([self.app, "write", source, gate], stdout=subprocess.PIPE)
+                    first = read() if reader_first else write()
+                    time.sleep(.1)
+                    second = write() if reader_first else read()
+                    reader, writer = (first, second) if reader_first else (second, first)
+                    data, _ = reader.communicate(timeout=20)
+                    out, _ = writer.communicate(timeout=20)
+                    self.assertEqual((data, out), (source.read_bytes(), b"ok\n"))
+
     def test_standard_input_keeps_its_offset(self):
         # Opening /dev/stdin can share the descriptor's position, so fstat
         # reports more bytes than remain.
@@ -264,23 +444,107 @@ class Files(unittest.TestCase):
         self.assertEqual(self.call("nest", folder, 24), str(sum(sizes[t % len(sizes)] for t in range(1, 25))))
         shutil.rmtree(folder)
 
-    def altered(self, name, before, after):
-        """Link the probe with one change to the Darwin runtime."""
+    def altered(self, name, before, after, source=None, kernels=True):
+        """Link a program with one change to the Darwin runtime."""
         env = dict(os.environ, VELA_DRIVER="self-hosted")
         listing = self.work / "probe.s"
-        listing.write_bytes(subprocess.run([ROOT / "vela", "asm", self.source], cwd=ROOT, env=env, check=True,
+        listing.write_bytes(subprocess.run([ROOT / "vela", "asm", source or self.source], cwd=ROOT, env=env, check=True,
                                            capture_output=True).stdout)
-        kernels = sorted((ROOT / "tools/darwin/native").glob("*.s"))
+        kernels = sorted((ROOT / "tools/darwin/native").glob("*.s")) if kernels else []
         runtime = subprocess.check_output([DRIVER, "render", ROOT, "hosted", "vector"])
-        self.assertEqual(runtime.count(before), 1)
-        runtime = runtime.replace(before, after)
         program = subprocess.check_output([DRIVER, "program", listing, "vector", *kernels])
         app = self.work / name
-        (self.work / "altered.s").write_bytes(runtime + program)
+        self.assertEqual((runtime + program).count(before), 1)
+        (self.work / "altered.s").write_bytes((runtime + program).replace(before, after))
         (self.work / "abi.s").write_text(".set VELA_HOSTED, 1\n" + (ROOT / "tools/darwin/abi.s").read_text())
         subprocess.run(["/usr/bin/clang", "-arch", "arm64", "-Wl,-stack_size,0x2000000", self.work / "altered.s",
                         self.work / "abi.s", "-o", app], check=True, capture_output=True)
         return app
+
+    def both(self, *args):
+        """Run the handle probe with its kernels and with the Vela bodies alone."""
+        if not hasattr(Files, "plain"):
+            Files.plain = self.altered("plain", b"Lread_file:\n", b"Lread_file:\n",
+                                       source=self.handles.with_suffix(".vel"), kernels=False)
+            symbols = [subprocess.check_output(["/usr/bin/nm", app]).decode() for app in (self.handles, self.plain)]
+            self.assertEqual([".Nfile_read" in names for names in symbols], [True, False])
+        found = [self.call(*args, app=app) for app in (self.handles, self.plain)]
+        self.assertEqual(found[0], found[1], args)
+        return found[0]
+
+    def test_sizes_by_name(self):
+        path = self.work / "measured"
+        for size in (0, 1, 4095, 70_000, 5 * GIB):
+            with open(path, "wb") as file:
+                file.truncate(size)
+            self.assertEqual(self.both("size", path), f"size {size}")
+        (self.work / "measured-link").symlink_to("measured")
+        self.assertEqual(self.both("size", self.work / "measured-link"), f"size {5 * GIB}")
+        path.unlink()
+        gate = self.work / "measured-gate"
+        os.mkfifo(gate)
+        (self.work / "circle").symlink_to("circle")
+        for name, error in ((gate, "Not a regular file"), (self.work, "Not a regular file"),
+                            ("/dev/null", "Not a regular file"), ("circle", "Too many levels of symbolic links"),
+                            ("measured-link", "No such file or directory"), ("", "No such file or directory"),
+                            ("x" * 300, "File name too long"), ("x" * 1023, "File name too long"),
+                            ("x" * 1024, "File name too long"), ("x" * 5000, "File name too long")):
+            with self.subTest(name=str(name)[:20]):
+                self.assertEqual(self.both("size", name), f"size error {name}: {error}")
+        # A Mac needs no permission to read the contents. The Vela body does.
+        path.write_bytes(b"secret")
+        path.chmod(0)
+        self.assertEqual(self.call("size", path, app=self.handles), "size 6")
+
+    def test_ranges(self):
+        path = self.work / "ranged"
+        data = pattern(200_003)
+        path.write_bytes(data)
+        for offset in (0, 1, 4095, 131_072, 200_002, 200_003, 200_004, 1 << 40, (1 << 63) - 1):
+            for count in (0, 1, 2, 130, 4096, 70_000, 300_000):
+                with self.subTest(offset=offset, count=count):
+                    want = data[offset:offset + count]
+                    self.assertEqual(self.both("range", path, offset, count, self.out)
+                                     if offset + count < 1 << 63 else f"range {len(want)}", f"range {len(want)}")
+                    if offset + count < 1 << 63:
+                        self.assertEqual(self.out.read_bytes(), want + b"\xee" * (count - len(want)))
+        path.write_bytes(b"".join(b"%07d\n" % i for i in range(20_000)))
+        self.assertEqual(self.both("random", path, 20_000), "0")
+        # A pipe never gets as far as the handler, and nothing waits for it.
+        gate = self.work / "ranged-gate"
+        os.mkfifo(gate)
+        self.assertEqual(self.both("range", gate, 0, 8, self.out), f"range error {gate}: Not a regular file")
+
+    def test_short_reads_continue(self):
+        # Let the kernel return at most 1000 bytes at a time.
+        path = self.work / "short"
+        path.write_bytes(b"".join(b"%07d\n" % i for i in range(20_000)))
+        source = self.handles.with_suffix(".vel")
+        cap = b"    mov w9, #1000\n    cmp x2, x9\n    csel x2, x2, x9, lo\n"
+        before = b"    sub x2, x22, x23\n    add x3, x20, x23\n"
+        kernel = self.altered("short-kernel", before, before + cap, source=source)
+        before = b"    mov x1, x2\n    mov x2, x4\n"
+        body = self.altered("short-body", before, before + cap, source=source, kernels=False)
+        for app in (kernel, body):
+            self.assertEqual(self.call("random", path, 3000, app=app), "0")
+
+    def test_handles_close_and_refuse(self):
+        path = self.work / "handled"
+        path.write_bytes(b"0123456789")
+        self.assertEqual(self.both("closed", path), "closed")
+        lines = self.both("hostile", path).splitlines()
+        # Only these three calls name a readable range. All others say so.
+        good = [line for line in lines if " error " not in line and " " in line]
+        self.assertEqual([line.split()[-1] for line in good[:3]], ["0", "3", "0"])
+        self.assertTrue(all(line.split()[-1] == "0" for line in good[3:-2]), good)
+        self.assertEqual(good[-2:], ["open 8", f"0 {(1 << 64) - 1} 0"])
+        self.assertEqual(lines[-8:], [str(c) for c in b"01234567"])
+
+    def test_recycled_buffers_hide_old_bytes(self):
+        path = self.work / "recycled"
+        for size in (4063, 4064, 4095, 4096, 4097, 5000, 65_535, 65_536, MIB - 33, MIB - 1, MIB):
+            path.write_bytes(bytes(33 + i % 90 for i in range(size)))
+            self.assertEqual(self.call("text", path, 200 if size < 9000 else 30, app=self.handles), "same")
 
     def resized(self, size):
         """Make fstat report another size than the file has."""
@@ -354,6 +618,8 @@ Lread_file:
         for _ in range(4):
             process = subprocess.Popen([app, "signals", gate, self.out, small], cwd=self.work,
                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            # It ignores SIGTERM, so a failed check must not leave it behind.
+            self.addCleanup(lambda p=process: p.poll() is None and p.kill())
             self.assertEqual(process.stdout.readline(), b"ready 3\n")
             for _ in range(5):
                 time.sleep(.01)

@@ -56,7 +56,7 @@ fn decode(data: u8[], count: u64) -> Result<Packet> {
 
 ## Binary files
 
-`readBlob(path: string) -> Result<Blob>` reads through EOF into an immutable value. An empty file gives a successful result with length zero. NUL and invalid UTF-8 bytes pass through unchanged. Use `readFile` when you need validated text.
+`readBlob(path: string) -> Result<Blob>` reads through EOF into an immutable value. An empty file gives a successful result with length zero. NUL and invalid UTF-8 bytes pass through unchanged. Use `readFile` when you need validated text. Standalone programs read up to 1 GiB on a Mac and 16 MiB on Linux. See [whole files and ranges](file.md) for larger files, sizes and reads at a position.
 
 `writeBlob(path: string, body: Blob) -> Result` creates a file or truncates an existing one and writes the entire Blob. Success carries an empty string. A failed write can leave a partial file. To write a mutable buffer, use `writeBlob(path, freeze(data))?`.
 
