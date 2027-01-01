@@ -262,6 +262,12 @@ fn nextBlock(path: string, mut buffer: u8[], mut place: u64[]) -> Result<u64> {
 fn streamFillAt(path: string, at: u64, mut buffer: u8[]) -> u64 {
     fd = streamOpen(path)
     if fd > 0x7fffffff { return fd }
+    // Linux refuses a range that ends above the largest offset, which no
+    // file reaches. It is past the end, like any other.
+    if at < 1 << 63 && at + buffer.len >= 1 << 63 {
+        linuxsys.osClose(fd)
+        return 0
+    }
     used = linuxsys.osFileRead(fd, at, mut buffer, buffer.len)
     while used == 0 - 4 { used = linuxsys.osFileRead(fd, at, mut buffer, buffer.len) }
     while used < buffer.len {

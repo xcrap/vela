@@ -174,7 +174,7 @@ class Lines(Stream, unittest.TestCase):
         # A start that the program chose, and places that do not fit.
         path, top = self.file(b"one\ntwo\nthree\n"), (1 << 63) - 1
         self.assertEqual(self.run_all("pull", path, 20, 3, 4, 0, 0)[1].splitlines()[0], b"ok 10")
-        for past in (99, top):
+        for past in (99, top - 20, top - 19, top):
             self.assertEqual(self.run_all("pull", path, 20, 3, past, 0, 0)[1].splitlines()[0], b"ok 0")
         for name in (path, "/dev/stdin"):
             for place in ((0, 1, 0), (0, 0, 21), (0, top, top), (0, 21, 22)):
@@ -378,8 +378,11 @@ fn main() {
         self.assertEqual(done.stdout, b"0\n")
         if DARWIN:
             return
-        found = self.run_all("drain", 30000, 1000, make=lambda p, a: subprocess.run(
-            [p, *a], stdout=open("/dev/full", "wb"), stderr=subprocess.PIPE), status=1)
+        def full(program, args):
+            with open("/dev/full", "wb") as sink:
+                done = subprocess.run([program, *args], stdout=sink, stderr=subprocess.PIPE, timeout=60)
+            return subprocess.CompletedProcess(args, done.returncode, b"", done.stderr)
+        found = self.run_all("drain", 30000, 1000, make=full, status=1)
         self.assertEqual(found[2], b"/dev/stdout: No space left on device\n")
 
     def test_batch_error_without_other_writers(self):
