@@ -14,11 +14,11 @@
 use std::cell::UnsafeCell;
 use std::convert::TryInto;
 use std::hint::{black_box, spin_loop};
-use std::sync::atomic::{AtomicUsize, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::*};
 use std::time::Instant;
 
 const CHUNK: usize = 4096;
-const LANES: usize = 16;
+const LANES: usize = 32;
 
 fn noise(i: usize, lane: u64) -> u32 {
     let a = (i as u64 * 8 + lane + 1).wrapping_mul(0x9e3779b97f4a7c15);
@@ -146,21 +146,24 @@ impl<T> Shared<T> {
     unsafe fn all(&self) -> &[T] { unsafe { std::slice::from_raw_parts(self.0, self.1) } }
 }
 
-// A team that stays alive between steps. Waiting threads spin for a short time
-// and then give way, because this machine also runs other work.
+// A team that stays alive between steps. A step ends when its chunks are done,
+// so a helper that the system has not scheduled yet delays nobody. `open` holds
+// the number of the step in its high half and the unclaimed chunks in the low
+// half. A helper that has claimed a chunk keeps the step from ending, which
+// makes the job valid until it reports the chunk as done.
 struct Team {
     size: usize,
     job: UnsafeCell<Option<&'static (dyn Fn(usize) + Sync)>>,
-    chunks: AtomicUsize,
-    next: AtomicUsize,
-    round: AtomicUsize,
-    busy: AtomicUsize,
+    open: AtomicU64,
+    done: AtomicUsize,
+    over: AtomicBool,
 }
 unsafe impl Sync for Team {}
 
-fn wait(done: impl Fn() -> bool) {
+// Spins for a short time and then gives way, because other work runs here too.
+fn wait(ready: impl Fn() -> bool) {
     let mut spins = 0;
-    while !done() {
+    while !ready() {
         spins += 1;
         if spins < 20000 { spin_loop() } else { std::thread::yield_now() }
     }
@@ -168,45 +171,40 @@ fn wait(done: impl Fn() -> bool) {
 
 impl Team {
     fn new(size: usize) -> Self {
-        Team { size, job: UnsafeCell::new(None), chunks: AtomicUsize::new(0), next: AtomicUsize::new(0),
-               round: AtomicUsize::new(0), busy: AtomicUsize::new(0) }
+        Team { size, job: UnsafeCell::new(None), open: AtomicU64::new(0), done: AtomicUsize::new(0), over: AtomicBool::new(false) }
     }
-    fn claim(&self, job: &(dyn Fn(usize) + Sync)) {
-        let chunks = self.chunks.load(Relaxed);
-        loop {
-            let c = self.next.fetch_add(1, Relaxed);
-            if c >= chunks { return }
-            job(c)
+    // Claims and runs chunks until none is left.
+    fn help(&self) {
+        let mut seen = self.open.load(Acquire);
+        while seen as u32 != 0 {
+            match self.open.compare_exchange_weak(seen, seen - 1, AcqRel, Acquire) {
+                Ok(_) => {
+                    let job = unsafe { *self.job.get() }.unwrap();
+                    job(seen as u32 as usize - 1);
+                    self.done.fetch_add(1, Release);
+                    seen = self.open.load(Acquire);
+                }
+                Err(now) => seen = now,
+            }
         }
     }
     // Runs the job once for each chunk and returns after the last one.
     fn run(&self, chunks: usize, job: &(dyn Fn(usize) + Sync)) {
         if self.size == 1 || chunks <= 1 { return (0..chunks).for_each(job) }
-        // The workers drop the reference before `busy` reaches zero below.
         unsafe { *self.job.get() = Some(std::mem::transmute::<&(dyn Fn(usize) + Sync), &'static (dyn Fn(usize) + Sync)>(job)) }
-        self.chunks.store(chunks, Relaxed);
-        self.next.store(0, Relaxed);
-        self.busy.store(self.size - 1, Relaxed);
-        self.round.fetch_add(1, Release);
-        self.claim(job);
-        wait(|| self.busy.load(Acquire) == 0);
+        self.done.store(0, Relaxed);
+        let step = (self.open.load(Relaxed) >> 32) + 1;
+        self.open.store(step << 32 | chunks as u64, Release);
+        self.help();
+        wait(|| self.done.load(Acquire) == chunks);
     }
     fn work(&self) {
-        let mut seen = 0;
-        loop {
-            wait(|| self.round.load(Acquire) != seen);
-            seen += 1;
-            match unsafe { *self.job.get() } {
-                Some(job) => self.claim(job),
-                None => return,
-            }
-            self.busy.fetch_sub(1, Release);
+        while !self.over.load(Acquire) {
+            wait(|| self.open.load(Relaxed) as u32 != 0 || self.over.load(Relaxed));
+            self.help();
         }
     }
-    fn stop(&self) {
-        unsafe { *self.job.get() = None }
-        self.round.fetch_add(1, Release);
-    }
+    fn stop(&self) { self.over.store(true, Release) }
 }
 
 fn sum(h: u64, w: u32) -> u64 { (h ^ w as u64).wrapping_mul(1099511628211) }
