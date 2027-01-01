@@ -41,24 +41,14 @@
     ldr w15, [x17, x15, lsl #2]
 .endm
 
-// The groups of a filter that each byte of \v can belong to.
-.macro rx_look v, t, low, high
-    ushr \t\().16b, \v\().16b, #4
+// The groups of a filter that the low half of each byte can belong to.
+.macro rx_low v, low
     and \v\().16b, \v\().16b, v22.16b
     tbl \v\().16b, {\low\().16b}, \v\().16b
-    tbl \t\().16b, {\high\().16b}, \t\().16b
-    and \v\().16b, \v\().16b, \t\().16b
 .endm
-
-// The same for one byte and the tables at x12 + \at.
-.macro rx_bits byte, other, at
-    lsr \other, \byte, #4
-    and \byte, \byte, #15
-    add \byte, \byte, #\at
-    add \other, \other, #\at + 16
-    ldrb \byte, [x12, \byte, uxtw]
-    ldrb \other, [x12, \other, uxtw]
-    and \byte, \byte, \other
+.macro rx_high v, high
+    ushr \v\().16b, \v\().16b, #4
+    tbl \v\().16b, {\high\().16b}, \v\().16b
 .endm
 
 // walk(data, from, map, table, first, home, early) -> last, place
@@ -446,8 +436,12 @@
     mov x0, x2
     ret
 
-// candidate(data, from, stop, filters, slot, offsets) -> offset
-// x9 to x11 follow the three chosen bytes. x14 is the last start allowed.
+// candidate(data, from, stop, filters, slot, shape) -> offset
+//
+// Look up the low halves of the three probed bytes at many starts at once.
+// The few starts that get past all three are then checked in full.
+// x9 data, x10 x11 x13 the probes, x12 the window, x6 its size, x7 the
+// first start, x14 one past the last, x15 the next, x8 the starts to check.
 .p2align 4
 .Nregex_candidate_slow:
     b .Nregex_candidate_body
@@ -459,85 +453,201 @@
     rx_data x12, x13, x3
     cmp x4, x13
     b.hs .Nregex_candidate_slow
-    mov w8, #96
-    mul x14, x4, x8
-    add x15, x14, #96
-    cmp x15, x13
+    lsr x6, x5, #24
+    sub x8, x6, #1
+    cmp x8, #8
+    b.hs .Nregex_candidate_slow     // no size or an unusual one
+    lsl x8, x4, #8
+    add x14, x8, x6, lsl #5
+    cmp x14, x13
     b.hi .Nregex_candidate_slow
-    add x12, x12, x14
+    add x12, x12, x8
     and x10, x5, #255
     ubfx x11, x5, #8, #8
     ubfx x13, x5, #16, #8
-    cmp x10, x11
-    csel x14, x10, x11, hi
-    cmp x14, x13
-    csel x14, x14, x13, hi
-    subs x15, x2, x14               // one past the last start
-    b.ls .Nregex_candidate_none
-    cmp x1, x15
-    b.hs .Nregex_candidate_none
-    add x14, x9, x15
-    add x15, x9, x1                 // the candidate
-    ldp q16, q17, [x12]
-    ldp q18, q19, [x12, #32]
-    ldp q20, q21, [x12, #64]
+    cmp x10, x6
+    ccmp x11, x6, #2, lo
+    ccmp x13, x6, #2, lo
+    b.hs .Nregex_candidate_slow
+    subs x8, x2, x6
+    b.lo .Nregex_candidate_none
+    cmp x1, x8
+    b.hi .Nregex_candidate_none
+    add x14, x9, x8
+    add x14, x14, #1
+    add x15, x9, x1
+    mov x7, x15
+    add x8, x12, x10, lsl #5
+    ldp q16, q17, [x8]
+    add x8, x12, x11, lsl #5
+    ldp q18, q19, [x8]
+    add x8, x12, x13, lsl #5
+    ldp q20, q21, [x8]
     movi v22.16b, #15
+    mov x8, #0x0201
+    movk x8, #0x0804, lsl #16
+    movk x8, #0x2010, lsl #32
+    movk x8, #0x8040, lsl #48
+    dup v23.2d, x8
+.Nregex_candidate_next:
+    sub x8, x14, x15
+    cmp x8, #64
+    b.lo .Nregex_candidate_near
 .p2align 4
-1:  sub x8, x14, x15
-    cmp x8, #32
-    b.lo 4f
+.Nregex_candidate_loop:
+    add x8, x15, x10
     add x16, x15, x11
     add x17, x15, x13
-    add x8, x15, x10
     ldp q0, q1, [x8]
-    ldp q2, q3, [x16]
-    ldp q4, q5, [x17]
-    rx_look v0, v6, v16, v17
-    rx_look v1, v7, v16, v17
-    rx_look v2, v6, v18, v19
-    rx_look v3, v7, v18, v19
-    rx_look v4, v6, v20, v21
-    rx_look v5, v7, v20, v21
-    and v0.16b, v0.16b, v2.16b
-    and v1.16b, v1.16b, v3.16b
+    ldp q2, q3, [x8, #32]
+    ldp q4, q5, [x16]
+    ldp q6, q7, [x16, #32]
+    ldp q24, q25, [x17]
+    ldp q26, q27, [x17, #32]
+    rx_low v0, v16
+    rx_low v1, v16
+    rx_low v2, v16
+    rx_low v3, v16
+    rx_low v4, v18
+    rx_low v5, v18
+    rx_low v6, v18
+    rx_low v7, v18
+    rx_low v24, v20
+    rx_low v25, v20
+    rx_low v26, v20
+    rx_low v27, v20
     and v0.16b, v0.16b, v4.16b
     and v1.16b, v1.16b, v5.16b
-    orr v2.16b, v0.16b, v1.16b
-    umaxp v2.16b, v2.16b, v2.16b
-    fmov x8, d2
-    cbnz x8, 2f
-    add x15, x15, #32
-    b 1b
-2:  cmtst v0.16b, v0.16b, v0.16b
-    shrn v0.8b, v0.8h, #4
+    and v2.16b, v2.16b, v6.16b
+    and v3.16b, v3.16b, v7.16b
+    and v0.16b, v0.16b, v24.16b
+    and v1.16b, v1.16b, v25.16b
+    and v2.16b, v2.16b, v26.16b
+    and v3.16b, v3.16b, v27.16b
+    orr v4.16b, v0.16b, v1.16b
+    orr v5.16b, v2.16b, v3.16b
+    orr v4.16b, v4.16b, v5.16b
+    umaxp v4.16b, v4.16b, v4.16b
+    fmov x8, d4
+    cbnz x8, 1f
+    add x15, x15, #64
+    sub x8, x14, x15
+    cmp x8, #64
+    b.hs .Nregex_candidate_loop
+    b .Nregex_candidate_near
+// Now the high halves too.
+1:  mov x3, #64
+    add x8, x15, x10
+    add x16, x15, x11
+    add x17, x15, x13
+    ldp q4, q5, [x8]
+    ldp q6, q7, [x8, #32]
+    ldp q24, q25, [x16]
+    ldp q26, q27, [x16, #32]
+    ldp q28, q29, [x17]
+    ldp q30, q31, [x17, #32]
+    rx_high v4, v17
+    rx_high v5, v17
+    rx_high v6, v17
+    rx_high v7, v17
+    rx_high v24, v19
+    rx_high v25, v19
+    rx_high v26, v19
+    rx_high v27, v19
+    rx_high v28, v21
+    rx_high v29, v21
+    rx_high v30, v21
+    rx_high v31, v21
+    and v4.16b, v4.16b, v24.16b
+    and v5.16b, v5.16b, v25.16b
+    and v6.16b, v6.16b, v26.16b
+    and v7.16b, v7.16b, v27.16b
+    and v4.16b, v4.16b, v28.16b
+    and v5.16b, v5.16b, v29.16b
+    and v6.16b, v6.16b, v30.16b
+    and v7.16b, v7.16b, v31.16b
+    cmtst v0.16b, v0.16b, v4.16b
+    cmtst v1.16b, v1.16b, v5.16b
+    cmtst v2.16b, v2.16b, v6.16b
+    cmtst v3.16b, v3.16b, v7.16b
+    and v0.16b, v0.16b, v23.16b
+    and v1.16b, v1.16b, v23.16b
+    and v2.16b, v2.16b, v23.16b
+    and v3.16b, v3.16b, v23.16b
+    addp v0.16b, v0.16b, v1.16b
+    addp v2.16b, v2.16b, v3.16b
+    addp v0.16b, v0.16b, v2.16b
+    addp v0.16b, v0.16b, v0.16b
     fmov x8, d0
-    cbnz x8, 3f
-    cmtst v1.16b, v1.16b, v1.16b
-    shrn v1.8b, v1.8h, #4
-    fmov x8, d1
+    cbz x8, 3f
+// Check the lowest start left in x8. A group stays in w0 while each byte
+// so far can belong to it.
+.Nregex_candidate_check:
+    rbit x16, x8
+    clz x16, x16
+    add x16, x15, x16
+    mov w0, #255
+    mov x4, #0
+    mov x5, x12
+1:  ldrb w1, [x16, x4]
+    add x4, x4, #1
+    and w17, w1, #15
+    lsr w1, w1, #4
+    ldrb w17, [x5, x17]
+    add x1, x1, #16
+    ldrb w1, [x5, x1]
+    add x5, x5, #32
+    and w0, w0, w17
+    ands w0, w0, w1
+    b.eq 2f
+    cmp x4, x6
+    b.lo 1b
+    sub x0, x16, x9
+    ret
+2:  sub x16, x8, #1
+    ands x8, x8, x16
+    b.ne .Nregex_candidate_check
+3:  add x15, x15, x3
+    b .Nregex_candidate_next
+// x8 is the number of starts left, below 64.
+.Nregex_candidate_near:
+    cmp x8, #16
+    b.hs 4f
+    cbz x8, .Nregex_candidate_none
+    // Repeat some of the last 16 if the range has that many. They failed.
+    sub x16, x14, #16
+    cmp x16, x7
+    mov x8, #1
+    mov x3, #1
+    b.lo .Nregex_candidate_check
+    mov x15, x16
+4:  ldr q0, [x15, x10]
+    ldr q1, [x15, x11]
+    ldr q2, [x15, x13]
+    mov v3.16b, v0.16b
+    mov v4.16b, v1.16b
+    mov v5.16b, v2.16b
+    rx_low v0, v16
+    rx_low v1, v18
+    rx_low v2, v20
+    rx_high v3, v17
+    rx_high v4, v19
+    rx_high v5, v21
+    and v0.16b, v0.16b, v1.16b
+    and v3.16b, v3.16b, v4.16b
+    and v0.16b, v0.16b, v2.16b
+    and v3.16b, v3.16b, v5.16b
+    cmtst v0.16b, v0.16b, v3.16b
+    and v0.16b, v0.16b, v23.16b
+    ext v1.16b, v0.16b, v0.16b, #8
+    zip1 v0.16b, v0.16b, v1.16b
+    addv h0, v0.8h
+    fmov w8, s0
+    mov x3, #16
+    cbnz x8, .Nregex_candidate_check
     add x15, x15, #16
-3:  rbit x8, x8
-    clz x8, x8
-    add x15, x15, x8, lsr #2
-    sub x0, x15, x9
-    ret
-// Fewer than 32 starts are left. Look at one at a time.
-4:  cmp x15, x14
-    b.hs .Nregex_candidate_none
-    ldrb w8, [x15, x10]
-    rx_bits w8, w16, 0
-    mov w1, w8
-    ldrb w8, [x15, x11]
-    rx_bits w8, w16, 32
-    and w1, w1, w8
-    ldrb w8, [x15, x13]
-    rx_bits w8, w16, 64
-    tst w1, w8
-    b.ne 5f
-    add x15, x15, #1
-    b 4b
-5:  sub x0, x15, x9
-    ret
+    sub x8, x14, x15
+    b .Nregex_candidate_near
 .Nregex_candidate_none:
     mov x0, x2
     ret

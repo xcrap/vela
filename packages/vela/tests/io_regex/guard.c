@@ -26,7 +26,7 @@ u64 kernel_candidate(u64, u64, u64, u64, u64, u64);
 typedef struct { u64 count; const void *at[1]; } Slot;
 
 static uint32_t map[512], table[7 * 8];
-static unsigned char filters[96];
+static unsigned char filters[512];
 static u64 state = 88172645463325252ull;
 static u64 draw(u64 n) {
     state ^= state << 13; state ^= state >> 7; state ^= state << 17;
@@ -39,7 +39,7 @@ static void check(const char *name, u64 mine, u64 right, u64 length, u64 align) 
 }
 
 static void all(const unsigned char *d, u64 from, u64 stop, u64 length, u64 align) {
-    Slot data = {stop, {d}}, m = {512, {map}}, t = {7 * 8, {table}}, f = {96, {filters}};
+    Slot data = {stop, {d}}, m = {512, {map}}, t = {7 * 8, {table}}, f = {512, {filters}};
     static u64 room[200 * 64 + 1];
     u64 *bits = room + 1, words = (stop - from + 63) / 64, *plain = calloc(words + 1, 8), n, i;
     room[0] = words;
@@ -50,14 +50,17 @@ static void all(const unsigned char *d, u64 from, u64 stop, u64 length, u64 alig
     for (i = stop; i > from && d[i - 1] != 10; i--);
     if (from < stop) check("lineStart", kernel_start(VIEW(data), stop, from), i, length, align);
 
-    u64 a = draw(5), b = draw(5), c = draw(5), far = a > b ? a : b, right = stop;
-    if (c > far) far = c;
-    for (i = from; i + far < stop; i++) {
-        unsigned x = d[i + a], y = d[i + b], z = d[i + c];
-        if (filters[x & 15] & filters[16 + (x >> 4)] & filters[32 + (y & 15)] & filters[48 + (y >> 4)] &
-            filters[64 + (z & 15)] & filters[80 + (z >> 4)]) { right = i; break; }
+    u64 size = 1 + draw(8), slot = draw(2), right = stop;
+    for (i = from; i + size <= stop && right == stop; i++) {
+        unsigned groups = 255;
+        for (u64 p = 0; p < size; p++) {
+            const unsigned char *half = filters + slot * 256 + p * 32;
+            groups &= half[d[i + p] & 15] & half[16 + (d[i + p] >> 4)];
+        }
+        if (groups) right = i;
     }
-    check("candidate", kernel_candidate(VIEW(data), from, stop, VIEW(f), 0, a | b << 8 | c << 16), right, length, align);
+    u64 shape = size << 24 | draw(size) << 16 | draw(size) << 8 | draw(size);
+    check("candidate", kernel_candidate(VIEW(data), from, stop, VIEW(f), slot, shape), right, length, align);
 
     for (int early = 0; early < 2; early++) {
         u64 first = 7 * draw(8), home = 7 * draw(10), row = first;
@@ -132,8 +135,8 @@ int main(void) {
             u64 kind = draw(40);
             table[i] = (i % 7 == 6 ? 0 : 7 * draw(8)) | (kind < turn % 4 ? 1u << 30 : kind == 5 ? 1u << 31 : 0);
         }
-        for (int i = 0; i < 96; i++) filters[i] = draw(3) ? 0 : 1 << draw(8);
-        if (turn % 4 == 0) memset(filters, 0, 96);
+        // From nothing fits to most things do.
+        for (int i = 0; i < 512; i++) filters[i] = draw(4) < turn % 4 ? 255 : turn % 8 < 4 ? 0 : 1 << draw(8);
         // Flush with the unmapped page on either side.
         for (u64 length = 0; length <= 130; length++) {
             fill(high - length, length);

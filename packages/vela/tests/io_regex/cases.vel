@@ -44,9 +44,9 @@ fn regexAnswer(pattern: string, data: u8[], starts: u8[], room: u64) -> string {
 fn regexDamaged(seed: u64) {
     r = array(1)
     r[0] = seed * 0x9e3779b97f4a7c15 + 1
-    size = draw(mut r, 200) + draw(mut r, 2) * draw(mut r, 9000)
-    data = heap(size)
-    for i in 0..size {
+    length = draw(mut r, 200) + draw(mut r, 2) * draw(mut r, 9000)
+    data = heap(length)
+    for i in 0..length {
         data[i] = 'a' + draw(mut r, 4)
         if draw(mut r, 40) == 0 { data[i] = 10 }
     }
@@ -69,17 +69,19 @@ fn regexDamaged(seed: u64) {
     }
     spot = draw(mut r, 512)
     if seed % 14 == 1 { map[spot] = u32(draw(mut r, 1000) << 20) }
-    bits = array((size + 63) / 64 + 1)
+    bits = array((length + 63) / 64 + 1)
+    filters = heap(512 - seed % 2 * draw(mut r, 300))
+    for i in 0..filters.len { filters[i] = 255 >> (draw(mut r, 2) * 7 + draw(mut r, 2)) }
     for turn in 0..12 {
-        from = draw(mut r, size + 1)
-        stop = from + draw(mut r, size + 1 - from)
+        from = draw(mut r, length + 1)
+        stop = from + draw(mut r, length + 1 - from)
         row = draw(mut r, rows) * columns
         home = draw(mut r, rows + 2) * columns
         a = regex.walk(data, from, map, table, row, home, turn % 3 == 0)
         print(text(a.last) + " " + text(a.place))
         b = regex.walkBack(data, stop, from, map, table, row)
         print(text(b.last) + " " + text(b.place))
-        c = regex.walkLines(view(data, from, size - from), 0, stop - from, map, table, row)
+        c = regex.walkLines(view(data, from, length - from), 0, stop - from, map, table, row)
         print(text(c.last) + " " + text(c.place))
         print(regex.mark(data, from, stop, map, table, mut bits))
         sum = 0
@@ -87,6 +89,10 @@ fn regexDamaged(seed: u64) {
         print(sum)
         print(regex.nextBit(bits, from, stop))
         print(regex.lineStart(data, stop, from) + regex.newline(data, from, stop))
+        size = 1 + draw(mut r, 8)
+        shape = (size << 24) | (draw(mut r, size) << 16) | (draw(mut r, size) << 8) | draw(mut r, size)
+        if seed % 2 == 1 && draw(mut r, 9) == 0 { shape = draw(mut r, 1 << 40) >> draw(mut r, 40) }
+        print(regex.candidate(data, from, stop, filters, draw(mut r, 2), shape))
     }
 }
 // END ENGINE
