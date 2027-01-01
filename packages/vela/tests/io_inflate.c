@@ -59,7 +59,7 @@ int main(void) {
     long ran = 0, refused = 0, moved = 0;
     for (int turn = 0; turn < 60000; turn++) {
         alarm(20);
-        size_t n = next() % 4 ? next() % 600 : next() % INPUT, m = next() % 4 ? 640 + next() % 2000 : next() % OUTPUT;
+        size_t n = next() % 4 ? next() % (turn & 64 ? 40 : 600) : next() % INPUT, m = next() % 4 ? next() % (turn & 128 ? 200 : 2600) : next() % OUTPUT;
         m &= ~7ull;  // the length word before the output is aligned
         uint8_t *in = in_end - n, *out = out_end - m;
         for (size_t i = 0; i < n; i++) in[i] = next();
@@ -83,7 +83,7 @@ int main(void) {
             state[BEGIN] = state[OUT] / (1 + next() % 3);
         }
         const void *data = view(in, n);
-        int bad = turn % 16 == 7 ? 1 + next() % 9 : 0;
+        int bad = turn % 16 == 7 ? 1 + next() % (m ? 9 : 8) : 0;  // no bytes overlap nothing
         uint64_t *s = state; uint8_t *to = out;
         if (bad == 1) state[COUNT] = 57 + (next() >> next() % 64);
         if (bad == 2) state[IN] = n + 1 + (next() >> (1 + next() % 60));

@@ -10,9 +10,14 @@
 // The state words, including the tables, may hold anything, because a program
 // can write them. Every field of an entry has a fixed width, a table index has
 // 11 bits, and every copy is checked against the start of the output. The
-// margins at both ends cover the largest step. The kernel never reports an
+// margins at both ends cover the largest step, and longer copies check the
+// room themselves. The kernel never reports an
 // error. It stops before whatever it does not handle and leaves that to the
 // Vela code, which starts from the same state.
+//
+// Near the end of the input the rest of it moves to the stack, with zeros
+// behind it. A step there may use bits that do not exist. The next one
+// notices, and returns to the state before it.
 //
 // hook user_9600_flate_inflateFast .Ninflate
 .set Ninflate_s_phase, 8
@@ -41,7 +46,11 @@
 .set Ninflate_f_next, 784       // 16 positions
 .set Ninflate_f_codes, 912      // reversed codes, 288 and then 32 halfwords
 .set Ninflate_f_seen, 1552       // next input at the last check for progress
-.set Ninflate_f_size, 1568
+.set Ninflate_f_bounced, 1560    // the input now ends in the frame
+.set Ninflate_f_mark, 1568       // the state before the last careful step
+.set Ninflate_f_input, 1616      // the end of the input, then zeros
+.set Ninflate_f_size, 2256
+.set Ninflate_room, 136          // two steps of 3 literals and 64 copied bytes
 
 .section .rodata
 .p2align 4
@@ -140,6 +149,14 @@
     csel x7, x6, x5, ne
     csel x12, x20, xzr, ne
 .endm
+// Branch if the steps so far used bits from behind the input.
+.macro Ninflate_real otherwise
+    sub x16, x1, x10
+    and x19, x4, #63
+    add x19, x19, #64
+    cmp x19, x16, lsl #3
+    b.lt \otherwise
+.endm
 .macro Ninflate_refill temp
     ldr \temp, [x1]
     lsl \temp, \temp, x4
@@ -175,12 +192,6 @@
     b.hi .Ninflate_body
     cmp x7, x6
     b.hi .Ninflate_body
-    sub x15, x12, x5
-    cmp x15, #16
-    b.lo .Ninflate_body
-    sub x15, x13, x6
-    cmp x15, #640
-    b.lo .Ninflate_body
     cmp x14, #2
     b.eq 2f
     cmp x14, #5
@@ -203,11 +214,12 @@
     sub sp, sp, #Ninflate_f_size
     str x2, [sp, #Ninflate_f_args]
     str xzr, [sp, #Ninflate_f_seen]
+    str xzr, [sp, #Ninflate_f_bounced]
     mov x30, #0
     mov x17, x14
     mov x14, x11
     sub x10, x15, #8
-    sub x11, x16, #640
+    sub x11, x16, #Ninflate_room
     add x9, x2, x7
     add x2, x2, x6
     add x1, x14, x5
@@ -235,7 +247,7 @@
 .Ninflate_again:
     cmp x1, x10
     ccmp x2, x11, #2, ls
-    b.hi .Ninflate_stop
+    b.hi .Ninflate_tail
     Ninflate_refill x15
 .p2align 5
 .Ninflate_loop:
@@ -257,13 +269,115 @@
 // codes always move the input during this many turns.
 .Ninflate_pause:
     cmp x30, x8
-    b.ls .Ninflate_stop
+    b.ls .Ninflate_tail
     ldr x16, [sp, #Ninflate_f_seen]
     cmp x16, x1
     b.eq .Ninflate_stop
     str x1, [sp, #Ninflate_f_seen]
     mov x30, #0
     b .Ninflate_loop
+
+// Take one step at a time near the end of either buffer.
+.Ninflate_tail:
+    Ninflate_real .Ninflate_rewind
+    cmp x1, x10
+    b.ls 1f
+    ldr x16, [sp, #Ninflate_f_bounced]
+    cbnz x16, 1f
+    bl .Ninflate_bounce
+1:  add x16, sp, #Ninflate_f_mark
+    stp x1, x2, [x16]
+    stp x3, x4, [x16, #16]
+    stp x7, x12, [x16, #32]
+    Ninflate_refill x15
+    mov x15, x3
+    and x16, x15, x8
+    add x19, x11, #Ninflate_room - 68
+    cmp x2, x19
+    b.hi .Ninflate_close
+    Ninflate_step x15, x3, .Ninflate_rare2
+    tst w17, #63
+    b.ne .Ninflate_tail
+.Ninflate_rewind:
+    add x16, sp, #Ninflate_f_mark
+    ldp x1, x2, [x16]
+    ldp x3, x4, [x16, #16]
+    ldp x7, x12, [x16, #32]
+    b .Ninflate_stop
+
+// The same step where 64 bytes may not fit. It stores what the entry holds.
+.Ninflate_close:
+    ldr x17, [x7, x16, lsl #3]
+    sub w4, w4, w17
+    lsr x3, x15, x17
+    mov x22, #0
+    ubfx x16, x17, #16, #9
+    cmp w16, #509
+    b.hs .Ninflate_special
+    tst w17, #63
+    b.eq .Ninflate_rewind
+    neg w19, w17
+    lsl x20, x15, x19
+    lsr x20, x20, #1
+    lsr w19, w17, #8
+    lsr x20, x20, x19
+    ubfx x19, x17, #25, #15
+    add x20, x20, x19
+    add x21, x16, x12
+    ubfx x23, x17, #14, #2
+    add x19, x11, #Ninflate_room
+    sub x19, x19, x2
+    cmp x23, x19
+    b.hi .Ninflate_undo
+    lsr x24, x17, #40
+    mov x22, x23
+    cbz x23, 2f
+1:  strb w24, [x2], #1
+    lsr x24, x24, #8
+    subs x23, x23, #1
+    b.ne 1b
+2:  cbnz x21, .Ninflate_rare
+    tst w17, #64
+    csel x7, x6, x5, ne
+    csel x12, x20, xzr, ne
+    b .Ninflate_tail
+
+// Move the rest of the input, at most 327 bytes, to the frame.
+// Uses x15 to x17, x19 and v0 to v3, and restarts the count of turns.
+.Ninflate_bounce:
+    add x15, sp, #Ninflate_f_input
+    movi v0.2d, #0
+    mov x16, x15
+    mov w17, #640
+1:  stp q0, q0, [x16], #32
+    stp q0, q0, [x16], #32
+    subs w17, w17, #64
+    b.ne 1b
+    sub x14, x1, x14
+    sub x14, x15, x14               // keeps x1 - x14 as it was
+    sub x16, x10, x1
+    add x16, x16, #8
+    add x10, x15, x16
+    sub x10, x10, #8
+    mov x17, x15
+    subs x16, x16, #16
+    b.lo 3f
+2:  ldr q0, [x1], #16
+    str q0, [x17], #16
+    subs x16, x16, #16
+    b.hs 2b
+3:  adds x16, x16, #16
+    b.eq 5f
+4:  ldrb w19, [x1], #1
+    strb w19, [x17], #1
+    subs x16, x16, #1
+    b.ne 4b
+5:  mov x1, x15
+    mov x16, #1
+    str x16, [sp, #Ninflate_f_bounced]
+    mov x17, x30
+    mov x30, #0
+    br x17
 
 // Here x17 is the entry, x20 its value, x21 the bytes to copy and x22 the
 // number of literals. Keep the earlier bits in x15 and the later ones in x3.
@@ -283,8 +397,15 @@
     cbz x20, .Ninflate_undo
     cmp x21, #258
     b.hi .Ninflate_undo
+    add x16, x11, #Ninflate_room
+    sub x16, x16, x2
+    cmp x21, x16
+    b.hi .Ninflate_undo             // Vela fills what is left
     sub x19, x2, x20
     add x24, x2, x21
+    add x26, x21, #32
+    cmp x26, x16
+    b.hi .Ninflate_exact
     cmp x20, #16
     b.lo .Ninflate_repeat
     cmp x20, #32
@@ -315,6 +436,26 @@
     cmp x2, x24
     b.lo 4b
     b 3b
+
+// A copy that ends close to the end of the output.
+.Ninflate_exact:
+    cmp x20, #16
+    b.lo 2f
+    subs x21, x21, #16
+    b.lo 2f
+1:  ldr q0, [x19], #16
+    str q0, [x2], #16
+    subs x21, x21, #16
+    b.hs 1b
+2:  cmp x2, x24
+    b.eq 4f
+3:  ldrb w16, [x19], #1
+    strb w16, [x2], #1
+    cmp x2, x24
+    b.ne 3b
+4:  mov x12, #0
+    mov x7, x5
+    b .Ninflate_again
 
 // A length near the start of the output is larger than the output so far.
 .Ninflate_early:
@@ -391,11 +532,14 @@
     b.eq .Ninflate_undo
     b.hi .Ninflate_end
     add x21, x16, x12
+    tbz w17, #14, 5f
+    add x16, x11, #Ninflate_room
+    cmp x2, x16
+    b.hs .Ninflate_undo
     lsr x22, x17, #40
-    str w22, [x2]
-    ubfx x22, x17, #14, #2
-    add x2, x2, x22
-    tbnz w17, #6, .Ninflate_early
+    strb w22, [x2], #1
+    mov x22, #1
+5:  tbnz w17, #6, .Ninflate_early
     cbnz x21, .Ninflate_rare
     cbnz x12, .Ninflate_undo
     mov x7, x5
@@ -442,22 +586,23 @@
     ldp x19, x20, [sp], #96
     ret
 
-// The block ended. Start the next one here if it has Huffman codes and its
-// header is surely complete.
+// The block ended. Start the next one here if it has Huffman codes and a
+// complete header.
 .Ninflate_end:
     cbnz x12, .Ninflate_undo        // a length without a distance
+    Ninflate_real .Ninflate_undo
     ldr x16, [x0, #Ninflate_s_final]
     cbnz x16, .Ninflate_wait
 .Ninflate_block:
-    stp x1, x3, [sp, #Ninflate_f_start]
-    str x4, [sp, #Ninflate_f_start + 16]
     // The longest header has 2286 bits. Allow for the reads past its end.
-    subs x16, x10, x1
-    b.lo .Ninflate_wait
+    sub x16, x10, x1
     cmp x16, #320
-    b.lo .Ninflate_wait
-    cmp x2, x11
-    b.hi .Ninflate_wait
+    b.ge 1f
+    ldr x16, [sp, #Ninflate_f_bounced]
+    cbnz x16, 1f
+    bl .Ninflate_bounce
+1:  stp x1, x3, [sp, #Ninflate_f_start]
+    str x4, [sp, #Ninflate_f_start + 16]
     Ninflate_refill x15
     ubfx x16, x3, #1, #2
     cmp w16, #2
@@ -590,6 +735,8 @@
 4:  cmp x21, x26
     b.lo .Ninflate_lengths
 .Ninflate_read:
+    Ninflate_real .Ninflate_wait_header
+    add x19, sp, #Ninflate_f_lens
     ldrb w22, [x19, #256]
     cbz w22, .Ninflate_wait_header
     // Move the distance lengths to their own 32 bytes and clear the rest.
@@ -651,6 +798,7 @@
     b.ne .Ninflate_wait_header      // stored, or an error
     lsr x3, x3, #3
     sub w4, w4, #3
+    Ninflate_real .Ninflate_wait_header
     ldr x16, [x0, #Ninflate_s_fixed]
     cmp x16, #1
     b.ne 1f
