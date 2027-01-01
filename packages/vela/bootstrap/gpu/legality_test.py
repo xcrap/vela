@@ -657,6 +657,16 @@ for step in 0..n {
     t = u32(step << 31)
     for i in 0..out.len { out[i] = out[i] * q + t }
 }""", [Run(n=2), Run(n=5)]),
+    "trap before a division between loops": ("""
+for step in 0..n {
+    t = 100 / (3 - step)
+    for i in 0..out.len { out[i] = out[i] * q + a[i + step] + u32(t) }
+}""", [Run(n=1), Run(n=5)]),
+    "trap before a conversion between loops": ("""
+for step in 0..n {
+    t = u32(step << 31)
+    for i in 0..out.len { out[i] = out[i] / (u32(1) - u32(step)) + t }
+}""", [Run(n=1), Run(n=5)]),
     "passes a view": ("""
 c = u32s(100)
 for step in 0..n { add(view(out, step * k, 100), mut c) }
