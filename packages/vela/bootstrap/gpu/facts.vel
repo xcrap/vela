@@ -61,9 +61,9 @@ fn prove(words: stringVector, d: u64[], nodes: u64[], mut kinds: u64[], links: u
 
 // Metal's compiler replaces a sum over loop counters by its closed form. In 64
 // bits that takes a product of 65 bits, on which the compiler crashes. Bit 31
-// marks the assignments that may be part of such a sum, and the shader then
-// hides their value. Anything loaded from an array prevents the replacement by
-// itself.
+// marks the assignments and stores whose value may be part of such a sum, and
+// the shader hides it inside a loop. The sum may also live in an element that
+// stays the same during the loop, and have such elements as factors.
 fn sums(d: u64[], nodes: u64[], mut kinds: u64[], links: u64[], b: u64[]) {
     counting = array(b[0] + 1)
     // A name may follow a counter through others that are assigned later.
@@ -74,7 +74,11 @@ fn sums(d: u64[], nodes: u64[], mut kinds: u64[], links: u64[], b: u64[]) {
             if g == 0 { continue }
             if kind == tree.kindRange() { counting[g] = 1 }
             item = nodes[5*n+3]
-            if kind != tree.kindAssign() || !plain(nodes, item) { continue }
+            if kind == tree.kindSetIndex() {
+                if b[g+1] & 255 == 8 && mentions(nodes, links, counting, nodes[5*item+4], 0) { kinds[n] = kinds[n] | (1 << 31) }
+                continue
+            }
+            if kind != tree.kindAssign() { continue }
             follows = mentions(nodes, links, counting, item, g)
             // j = j + 1 makes a counter too.
             before = counting[g]
@@ -85,33 +89,22 @@ fn sums(d: u64[], nodes: u64[], mut kinds: u64[], links: u64[], b: u64[]) {
         }
     }
 }
-fn hides(kinds: u64[], n: u64) -> bool { return kinds[n] >> 31 & 1 == 1 }
 
-// Only numbers, names, operators and calls. Other kinds of nodes load
-// something or cannot occur in a kernel, and their words may not be nodes.
-fn plain(nodes: u64[], n: u64) -> bool {
-    kind = nodes[5*n] & 255
-    if kind == tree.kindNum() || kind == tree.kindVar() || kind == tree.kindLen() { return true }
-    if kind == tree.kindBinary() { return plain(nodes, nodes[5*n+2]) && plain(nodes, nodes[5*n+3]) }
-    if kind != tree.kindUnary() && kind != tree.kindCall() { return false }
-    child = nodes[5*n+3]
-    while child != 0 {
-        if !plain(nodes, child) { return false }
-        child = nodes[5*child+4]
-    }
-    return true
-}
+fn hides(kinds: u64[], p: u64[], n: u64) -> bool { return p[6] != 0 && kinds[n] >> 31 & 1 == 1 }
 
-// Whether a plain expression reads a counting name besides one.
+// Whether an expression reads a counting name besides one. A name inside an
+// index does not count, because the loaded value follows no formula. The words
+// of other kinds of nodes may not be nodes, and those do not occur in kernels.
 fn mentions(nodes: u64[], links: u64[], counting: u64[], n: u64, besides: u64) -> bool {
     kind = nodes[5*n] & 255
-    if kind == tree.kindVar() { return links[n] != besides && counting[links[n]] == 1 }
-    if kind == tree.kindNum() || kind == tree.kindLen() { return false }
-    if kind == tree.kindBinary() && mentions(nodes, links, counting, nodes[5*n+2], besides) { return true }
     child = nodes[5*n+3]
+    if kind == tree.kindVar() { return links[n] != besides && counting[links[n]] == 1 }
+    if kind == tree.kindBinary() {
+        return mentions(nodes, links, counting, nodes[5*n+2], besides) || mentions(nodes, links, counting, child, besides)
+    }
+    if kind != tree.kindUnary() && kind != tree.kindCall() { return false }
     while child != 0 {
         if mentions(nodes, links, counting, child, besides) { return true }
-        if kind == tree.kindBinary() { return false }
         child = nodes[5*child+4]
     }
     return false

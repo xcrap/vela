@@ -875,6 +875,19 @@ fn k_twoSums(mut big: u64[]) {
         big[i] = w
     }
 }
+fn k_stored(mut big: u64[]) {
+    for i in 0..big.len { for j in 0..i { big[i] = big[i] + j } }
+}
+fn k_storedSigned(mut big: u64[]) {
+    for i in 0..big.len { for j in 0..i { big[i] = u64(i64(big[i]) - i64(j)) } }
+}
+fn k_factor(a: u64[], mut big: u64[]) {
+    for i in 0..a.len {
+        t = 0
+        for j in 0..i * 100 { t = t + j * a[i] }
+        big[i] = t
+    }
+}
 fn k_loads(a: u64[], mut big: u64[]) {
     for i in 0..big.len {
         t = 0
@@ -893,9 +906,9 @@ class Sums(unittest.TestCase):
         program = Program(SUMS)
         for name in program.order:
             with self.subTest(name):
-                values = [[3 << 40, 5, TOP]] if name == "k_loads" else [7 << 33] if name == "k_scaled" else []
+                values = [[3 << 40, 5, TOP]] if name in ("k_loads", "k_factor") else [7 << 33] if name == "k_scaled" else []
                 values += [[0] * 300]
-                faults, got = program.on_device(name, values, 300)
+                faults, got = program.on_device(name, values, 3 if name == "k_factor" else 300)
                 self.assertEqual(set(faults), {0})
                 self.assertEqual(got, program.on_cpu(name, values))
 

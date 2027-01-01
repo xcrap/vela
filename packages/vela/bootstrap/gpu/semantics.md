@@ -82,3 +82,18 @@ The comparison used an Apple M4 Pro with macOS 27.2, `MTLMathModeSafe` and contr
 - The Metal compiler folds constants without flushing them. A test of `r == 0` misses that case. `fabs(r) < 0x1p-126f` catches both.
 - Without the contraction pragma, `x * y + z` becomes one fused operation even in safe mode. In three separate samples, 18% to 24% of the results then differed, and no check in the shader can see it.
 - 64-bit multiplication, division, remainder and shifts agree with ARM64 on all tested values.
+
+## Sums over loop counters in 64 bits
+
+Metal's optimizer replaces a loop that adds up its counter by the formula `n * (n - 1) / 2`. The product needs one bit more than the type, so for 64-bit values the intermediate code contains a multiplication of 65 bits. `xcrun metal -O2 -S -emit-llvm` shows it as `mul i65`. The library still compiles. Creating the pipeline then ends the compiler service with a fatal error in LLVM's code generator, macOS saves a crash report, and the kernel cannot run. For 32-bit values the product has 33 bits, which works.
+
+The same happens in these shapes, where `j` counts a loop and `k` does not change in it:
+
+- `t = t + j` and `t = t - j` for a local `u64` or `i64`, also if `t` is part of a longer sum
+- `t = t + j * k`, where `k` may be an argument or an element such as `a[i]`
+- `out[i] = out[i] + j`, because the element stays in a register during the loop
+- a name that follows the counter, as in `x = j * 2` and `t = t + x`, or a counter of its own, as in `c = c + 1` and `t = t + c`
+
+`sums` in [facts.vel](facts.vel) finds them by their form. It treats loop variables as counters, and every name whose assignment reads a counter or the name itself. Inside a loop, each assignment to a 64-bit name and each store to a `u64[]` whose value reads a counter is marked. A counter inside an index does not count, because the loaded value follows no formula. The shader wraps a marked value in `vela_apart`, which takes the number apart into two halves of 32 bits and puts it together again. The optimizer does not see through that, so the sum stays a loop. The rule marks more than necessary, for example a plain copy of a counter. It does not cover sums that Metal's compiler could build without such an assignment, and none are known.
+
+A sum cannot be in a field of a record, because the planner refuses kernels that assign one. A field can be a factor. The class `Sums` in [shader_test.py](shader_test.py) runs every shape on the device and compares it with the CPU.
