@@ -28,7 +28,8 @@ Only loops written in the user's own modules can run on the GPU, including local
 | `legal.vel` | Whether a loop body can run on the device, with the reason for a refusal |
 | `reduce.vel`, `combine.vel` | Loops that combine values into outer integers: which ones qualify, and how the threads combine them |
 | `updates.vel`, `scatter.vel` | Loops that change elements which iterations may share: the proof, and the atomic operations for it |
-| `cost.vel` | The work estimate as a Vela expression |
+| `cost.vel` | The work estimate as a Vela expression, and the longest time of one iteration |
+| `weights.vel` | The time of each kind of operation on the device |
 | `explain.vel` | The text of `vela explain --with-gpu` and of the warning when no loop is suitable |
 | `plan.vel` | The choice of loops and the plan layout shared with `shader.vel` |
 | `batch.vel` | Loops over time steps that wait for the device once |
@@ -57,7 +58,8 @@ GitHub's Mac has a virtual GPU without Apple7. `suite.py --trial SECONDS` tries 
 - With one dimension `at` is a `uint` thread position and the index is `args[1] + at`. With two, `at.y` is the offset from `args[1]` in the outer range and `at.x` the offset from `args[3]` in the inner one.
 - The bridge adds `#pragma METAL fp contract(off)` before the source. Safe math mode alone still fuses `a * b + c` and changes bits.
 - The work estimate saturates below 2^63. The bridge treats larger values as not worth a dispatch. A kernel has at most 29 arrays and 512 arguments.
-- The flag `VELA_GPU_BOUNDED` promises that no run of the loop executes more operations than its work estimate says. Moves between variables and the checks that belong to an operation, such as the bounds of an access, do not count as operations. Only the planner may set it, and only if each factor of the estimate is exact or an upper bound. An inner `while`, a range whose length the estimate does not know, such as one that ends at a loaded value, and an estimate that reached a limit all rule it out. That holds for called functions as well. The bridge starts a loop whole on its first run only with this flag and a low estimate, because a dispatch that runs for seconds holds up the screen. A kernel without the flag starts with small pieces, which costs a little time and nothing else. A 64-bit division or remainder by anything but a constant power of two rules it out too, because it is far slower than any other operation. Apart from that the flag says nothing about the time of an operation. The bridge assumes the slowest kind.
+- The flag `VELA_GPU_BOUNDED` promises that no run of the loop executes more operations than its work estimate says. Moves between variables and the checks that belong to an operation, such as the bounds of an access, do not count as operations. Only the planner may set it, and only if each factor of the estimate is exact or an upper bound. An inner `while`, a range whose length the estimate does not know, such as one that ends at a loaded value, and an estimate that reached a limit all rule it out. That holds for called functions as well. The bridge starts a loop whole on its first run only with this flag and a low estimate, because a dispatch that runs for seconds holds up the screen. A kernel without the flag starts with small pieces, which costs a little time and nothing else. The flag says nothing about the time of an operation. The next two numbers do.
+- `fixed_ns` and `operation_ns` say how long one iteration can take, because the device cannot interrupt it and the screen stands still meanwhile: at most `fixed_ns + work / iterations * operation_ns`. With two dimensions, an iteration is one pair of indices. The unit is a nanosecond of one thread on an M4 Pro at its full clock, with 4,096 threads at once. The bridge accounts for other clocks and devices. `cost.vel` adds the numbers up from the times in [weights.vel](weights.vel). Without an inner loop whose steps are known only at run time, `operation_ns` is 0. Without `VELA_GPU_BOUNDED` both use a guess of 16 steps for a loop of unknown length, and the bridge adds the full budget of a thread. The times never decide between CPU and device, because a division costs the CPU hardly more than an addition. Only the work does.
 
 ## Reductions
 
@@ -91,7 +93,7 @@ Several iterations may change the same element of an array, as in `bins[v] = bin
 - This applies only where the planner cannot prove that each iteration has its own elements. With that proof a plain store is faster.
 - The store and the element inside its value carry the operation in bits 27 to 29 of `kinds`. In the shader the element stands for the identity, so the value that is left is the one to combine.
 - The index and every trap are checked before the update. A fault in one thread can still come after the updates of others. The bridge saves every array that a kernel reads and changes, and restores it then.
-- Flag 64 in `plans` marks such a kernel for `batch.vel`, which refuses it. It never reaches the bridge, and such a kernel never has the flag `VELA_GPU_BOUNDED`, because its time depends on how many threads meet.
+- Flag 64 in `plans` marks such a kernel for `batch.vel`, which refuses it. It never reaches the bridge. The time of an update depends on how many threads meet, and `weights.vel` has the longest.
 - Atomic operations alone give the right result. To keep threads from waiting for each other, those of a SIMD group that want the same element combine their values first. That must not depend on which threads the device runs together, see `scatter.vel`.
 
 ## Rules that keep results exact

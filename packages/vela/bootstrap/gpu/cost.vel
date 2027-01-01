@@ -16,16 +16,46 @@
 // access that jumps around in memory keeps the CPU from using vectors and
 // its caches well, so it counts as many operations. c[12] holds the variable
 // of the innermost loop around an expression and decides which kind it is.
+//
+// The same walk adds up how long one iteration can take on the device, from
+// the times in weights.vel. Only the steps of some inner loops are not known
+// before the program runs, and the estimate has those already. So the time is
+//
+//   fixed time + operations in one iteration * time of one operation
+//
+// with two numbers that are fixed here. It is never too low: the time of an
+// operation is the average of the inner loop where that is highest, and all
+// operations of the iteration count with it. It is too high where something
+// slow stands between two nested loops whose steps are both known only later.
+//
+// An inner range has a known length only if its start and end are the same in
+// every iteration. So the operations of one iteration are not an average over
+// shorter and longer ones, as they would be for `for j in 0..i`. If such a
+// range ever gets an estimate of its own, it must be the longest.
 import indices
 import program
 import tree
 import typing
 import updates
+import weights
 
 // Operations known now, and an expression for the rest or an empty string.
+// The first take at most time nanoseconds, and each of the rest at most rate.
 struct Cost {
     fixed: u64
     more: string
+    time: u64
+    rate: u64
+}
+
+// c[52] collects the time of the expressions in a statement.
+fn spend(mut c: u64[], time: u64) { c[52] = weights.plus(c[52], time) }
+
+// Operations whose time was collected since the last call.
+fn collected(mut c: u64[], fixed: u64) -> Cost {
+    time = c[52]
+    c[52] = 0
+    return Cost(fixed, "", time, 0)
 }
 
 fn unknownSteps(mut c: u64[]) -> u64 {
@@ -115,7 +145,9 @@ fn updated(words: stringVector, nodes: u64[], links: u64[], b: u64[], c: u64[], 
 
 // One load or store without the cost of its index.
 fn access(words: stringVector, nodes: u64[], links: u64[], b: u64[], mut c: u64[], index: u64) -> u64 {
-    if motion(words, nodes, links, b, c, index, 8) < 2 { return 1 }
+    jumps = motion(words, nodes, links, b, c, index, 8) == 2
+    spend(mut c, weights.access(jumps))
+    if !jumps { return 1 }
     c[13] = 1
     return farAccess()
 }
@@ -129,9 +161,12 @@ fn scaled(n: u64, by: u64) -> u64 {
 fn sum(h: indices.Helpers, x: Cost, y: Cost) -> Cost {
     fixed = x.fixed + y.fixed
     if fixed > ~0 >> 1 { fixed = ~0 >> 1 }
-    if x.more == "" { return Cost(fixed, y.more) }
-    if y.more == "" { return Cost(fixed, x.more) }
-    return Cost(fixed, h.plus + "(" + x.more + ", " + y.more + ")")
+    time = weights.plus(x.time, y.time)
+    rate = x.rate
+    if y.rate > rate { rate = y.rate }
+    if x.more == "" { return Cost(fixed, y.more, time, rate) }
+    if y.more == "" { return Cost(fixed, x.more, time, rate) }
+    return Cost(fixed, h.plus + "(" + x.more + ", " + y.more + ")", time, rate)
 }
 
 fn spelling(h: indices.Helpers, x: Cost) -> string {
@@ -142,8 +177,8 @@ fn spelling(h: indices.Helpers, x: Cost) -> string {
 
 // A load, an operation and a store that other threads may wait for. On the
 // CPU, one of 48 million updates of 768 elements took 1 ns, as much as four
-// units. The time on the device depends on how many threads meet, so a loop
-// with such updates never promises an upper bound.
+// units. The time on the device depends on how many threads meet, and weights.vel
+// has the longest.
 fn updateCost() -> u64 { return 4 }
 
 fn expression(
@@ -151,7 +186,10 @@ fn expression(
 ) -> u64 {
     kind = indices.kindAt(nodes, n)
     at = n * 5
-    if kind == tree.kindUnary() { return 1 + expression(words, mut d, nodes, kinds, links, b, mut c, nodes[at+3]) }
+    if kind == tree.kindUnary() {
+        spend(mut c, weights.simple(kinds[n] & 255))
+        return 1 + expression(words, mut d, nodes, kinds, links, b, mut c, nodes[at+3])
+    }
     if kind == tree.kindIndex() {
         // The update around it counts this element.
         if updates.marked(kinds[n]) != 0 { return 0 }
@@ -160,12 +198,15 @@ fn expression(
     }
     if kind == tree.kindBinary() {
         op = indices.operatorAt(nodes, n)
-        if (op == '/' || op == '%') && (kinds[n] & 255 == 1 || kinds[n] & 255 == 2) {
-            // On an M4 Pro, a remainder by 1000003 took 0.48 ns, one by a
-            // variable 0.50 ns and other operations about 0.005 ns.
+        // A comparison has the type of its operands here, not of its result.
+        t = kinds[nodes[at+2]] & 255
+        if op == '/' || op == '%' {
             by = indices.literalOf(words, nodes, links, indices.resolved(nodes, links, b, c, nodes[at+3]))
-            if by == 0 || by & (by - 1) != 0 { c[48] = 1 }
-        }
+            if by == ~0 { by = 0 }
+            spend(mut c, weights.division(t, by))
+        } else if op == '*' { spend(mut c, weights.product(t)) }
+        else if op == typing.shiftLeft() || op == typing.shiftRight() { spend(mut c, weights.shift(t)) }
+        else { spend(mut c, weights.simple(t)) }
         return 1 + expression(words, mut d, nodes, kinds, links, b, mut c, nodes[at+2]) +
             expression(words, mut d, nodes, kinds, links, b, mut c, nodes[at+3])
     }
@@ -175,6 +216,8 @@ fn expression(
     if links[n] == 0 && (inside == tree.kindNum() || inside == tree.kindFloat()) { return 0 }
     total = 1
     if links[n] != 0 { total = function(words, mut d, nodes, kinds, links, b, mut c, links[n]) }
+    else if words[nodes[at+2]] == "sqrt" { spend(mut c, weights.root()) }
+    else { spend(mut c, weights.conversion(kinds[nodes[at+3]] & 255, kinds[n] & 255)) }
     item = nodes[at+3]
     while item != 0 {
         total = total + expression(words, mut d, nodes, kinds, links, b, mut c, item)
@@ -184,17 +227,23 @@ fn expression(
 }
 
 // The cost of one call, remembered with one added in the unused d[f+9]. The
-// highest bit there says that it is not an upper bound.
+// highest bit there says that it is not an upper bound. d[f+2] >> 2 holds the
+// time, above what legal.vel keeps there.
 fn function(
     words: stringVector, mut d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[], f: u64
 ) -> u64 {
     if d[f+9] == 0 {
         before = c[48]
+        outside = c[52]
         c[48] = 0
+        c[52] = weights.call()
         total = plainBlock(words, mut d, nodes, kinds, links, b, mut c, d[f+4])
         d[f+9] = (total + 1) | (c[48] << 63)
+        d[f+2] = d[f+2] & 3 | c[52] << 2
         c[48] = before
+        c[52] = outside
     }
+    spend(mut c, d[f+2] >> 2)
     c[48] = c[48] | (d[f+9] >> 63)
     return (d[f+9] & (~0 >> 1)) - 1
 }
@@ -214,13 +263,19 @@ fn plainBlock(
         if kind == tree.kindIf() || kind == tree.kindWhile() { branch = nodes[first*5+4] }
         if kind == tree.kindRange() {
             end = nodes[first*5+4]
+            // Only the time of the end counts. The estimate leaves it out.
+            unused = expression(words, mut d, nodes, kinds, links, b, mut c, end)
             steps = literalSteps(nodes, mut c, first, end)
             branch = nodes[end*5+4]
         }
+        outside = c[52]
+        c[52] = 0
+        if branch != 0 { spend(mut c, weights.turn()) }
         while branch != 0 {
             total = total + scaled(1 + plainBlock(words, mut d, nodes, kinds, links, b, mut c, branch), steps)
             branch = nodes[branch*5+4]
         }
+        c[52] = weights.plus(outside, weights.times(c[52], steps))
         if total > limit() { total = limit() }
         at = nodes[at*5+4]
     }
@@ -241,7 +296,7 @@ fn block(
     h: indices.Helpers, words: stringVector, mut d: u64[], nodes: u64[], kinds: u64[], links: u64[], b: u64[], mut c: u64[],
     n: u64
 ) -> Cost {
-    total = Cost(0, "")
+    total = Cost(0, "", 0, 0)
     at = nodes[n*5+3]
     while at != 0 {
         // The inner loop of a kernel with two dimensions is not repeated in
@@ -259,18 +314,23 @@ fn statement(
 ) -> Cost {
     kind = indices.kindAt(nodes, at)
     first = nodes[at*5+3]
-    if kind == tree.kindAssign() { return Cost(expression(words, mut d, nodes, kinds, links, b, mut c, first), "") }
+    if kind == tree.kindAssign() { return collected(mut c, expression(words, mut d, nodes, kinds, links, b, mut c, first)) }
     if kind == tree.kindSetIndex() && updates.marked(kinds[at]) != 0 {
         // The operation with the element is one of those in the value.
-        return Cost(updateCost() - 1 + expression(words, mut d, nodes, kinds, links, b, mut c, first) +
-            expression(words, mut d, nodes, kinds, links, b, mut c, nodes[first*5+4]), "")
+        spend(mut c, weights.update(kinds[at] & 255))
+        fixed = updateCost() - 1 + expression(words, mut d, nodes, kinds, links, b, mut c, first) +
+            expression(words, mut d, nodes, kinds, links, b, mut c, nodes[first*5+4])
+        return collected(mut c, fixed)
     }
     if kind == tree.kindSetIndex() {
-        return Cost(access(words, nodes, links, b, mut c, first) + expression(words, mut d, nodes, kinds, links, b, mut c, first) +
-            expression(words, mut d, nodes, kinds, links, b, mut c, nodes[first*5+4]), "")
+        fixed = access(words, nodes, links, b, mut c, first) + expression(words, mut d, nodes, kinds, links, b, mut c, first) +
+            expression(words, mut d, nodes, kinds, links, b, mut c, nodes[first*5+4])
+        return collected(mut c, fixed)
     }
     if kind == tree.kindIf() {
-        total = Cost(1 + expression(words, mut d, nodes, kinds, links, b, mut c, first), "")
+        spend(mut c, weights.turn())
+        fixed = 1 + expression(words, mut d, nodes, kinds, links, b, mut c, first)
+        total = collected(mut c, fixed)
         branch = nodes[first*5+4]
         while branch != 0 {
             part = block(h, words, mut d, nodes, kinds, links, b, mut c, branch)
@@ -280,19 +340,23 @@ fn statement(
         return total
     }
     if kind == tree.kindWhile() {
-        step = expression(words, mut d, nodes, kinds, links, b, mut c, first)
+        spend(mut c, weights.turn())
+        fixed = expression(words, mut d, nodes, kinds, links, b, mut c, first)
+        step = collected(mut c, fixed)
         body = block(h, words, mut d, nodes, kinds, links, b, mut c, nodes[first*5+4])
-        return repeated(h, mut c, text(unknownSteps(mut c)), sum(h, Cost(step, ""), body))
+        return repeated(h, mut c, text(unknownSteps(mut c)), sum(h, step, body))
     }
-    if kind != tree.kindRange() && kind != tree.kindEach() { return Cost(0, "") }
+    if kind != tree.kindRange() && kind != tree.kindEach() { return Cost(0, "", 0, 0) }
     body = first
-    header = 0
+    header = Cost(0, "", 0, 0)
     if kind == tree.kindRange() {
         end = nodes[first*5+4]
         body = nodes[end*5+4]
         // Evaluated once before the steps. A kernel gets its own ends.
         if at != c[4] {
-            header = expression(words, mut d, nodes, kinds, links, b, mut c, first) + expression(words, mut d, nodes, kinds, links, b, mut c, end)
+            fixed = expression(words, mut d, nodes, kinds, links, b, mut c, first) +
+                expression(words, mut d, nodes, kinds, links, b, mut c, end)
+            header = collected(mut c, fixed)
         }
     }
     outer = c[12]
@@ -300,18 +364,31 @@ fn statement(
     inner = block(h, words, mut d, nodes, kinds, links, b, mut c, body)
     c[12] = outer
     if at == c[4] { return inner }
-    each = repeated(h, mut c, steps(h, words, nodes, kinds, links, b, mut c, at), sum(h, Cost(1, ""), inner))
-    return sum(h, Cost(header, ""), each)
+    spend(mut c, weights.turn())
+    // The element of a loop over an array is a load.
+    if kind == tree.kindEach() { spend(mut c, weights.access(false)) }
+    turn = collected(mut c, 1)
+    each = repeated(h, mut c, steps(h, words, nodes, kinds, links, b, mut c, at), sum(h, turn, inner))
+    return sum(h, header, each)
 }
 
 fn repeated(h: indices.Helpers, mut c: u64[], count: string, body: Cost) -> Cost {
     if body.fixed >= limit() { c[48] = 1 }
-    if indices.digits(count) && body.more == "" {
+    more = ""
+    if body.more != "" || !indices.digits(count) { more = indices.product(h, count, spelling(h, body)) }
+    if indices.digits(count) {
         n = 0
         for x in count { n = scaled(n, 10) + x - '0' }
-        return Cost(scaled(body.fixed, n), "")
+        time = weights.times(body.time, n)
+        if more != "" { return Cost(0, more, time, body.rate) }
+        return Cost(scaled(body.fixed, n), "", time, 0)
     }
-    return Cost(0, indices.product(h, count, spelling(h, body)))
+    // Every turn has at least the operation of the loop itself.
+    rate = (body.time + body.fixed - 1) / body.fixed
+    if body.rate > rate { rate = body.rate }
+    // The operations may have grown on where the time stopped at its limit.
+    if body.time == weights.limit() { rate = body.time }
+    return Cost(0, more, 0, rate)
 }
 
 fn steps(

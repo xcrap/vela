@@ -1,0 +1,104 @@
+// The longest time of each kind of operation on the device, in nanoseconds of
+// one thread on an M4 Pro at its full clock, with 4,096 threads at once. The
+// checks that belong to an operation are part of its time. cost.vel adds them
+// up for one iteration, and the bridge decides with the result whether the
+// screen could stand still for too long. It knows the clock and the device.
+//
+// Two programs measured them in chains, where every operation waits for the one
+// before, as the difference between loops with more and with fewer of them.
+// Each is the higher of the two results, rounded up. Independent operations
+// overlap and take less, so the sum for a real loop is often far above its time.
+//
+// The numbers say nothing about the CPU, where a division costs hardly more
+// than an addition. So the choice between CPU and device does not use them.
+
+fn wide(t: u64) -> bool { return t == 1 || t == 2 }
+
+// The planner marks f32(f64(x) * f64(y)) as one f32 operation.
+fn real(t: u64) -> bool { return t == 25 || t == 3 }
+
+// Additions, comparisons and bits. An f32 result is tested for NaN and
+// subnormal numbers.
+fn simple(t: u64) -> u64 {
+    if real(t) { return 20 }
+    if wide(t) { return 8 }
+    return 5
+}
+
+fn product(t: u64) -> u64 {
+    if real(t) { return 30 }
+    if wide(t) { return 25 }
+    return 5
+}
+
+fn shift(t: u64) -> u64 {
+    if wide(t) { return 12 }
+    return 5
+}
+
+// A quotient of f32 took 71, but 150 in a body with many of them, and nobody
+// knows why. The device divides 64 bits with a long sequence of instructions,
+// also by a fixed number. The time depends on the operands. The slowest found
+// took 3,920, with a divisor of 3 or 7. A fixed divisor of 32 bits becomes a
+// product, and a power of two a shift. Zero stands for a divisor that is not
+// known.
+fn division(t: u64, by: u64) -> u64 {
+    if real(t) { return 160 }
+    if by != 0 && by & (by - 1) == 0 { return shift(t) }
+    if wide(t) { return 4000 }
+    if by != 0 { return 10 }
+    return 60
+}
+
+fn root() -> u64 { return 50 }
+
+fn conversion(from: u64, to: u64) -> u64 {
+    if real(from) != real(to) { return 60 }
+    return 8
+}
+
+// A load or store. One that jumps through a large array can miss every cache,
+// and the next one may have to wait for it. That took up to 1,550 in 64 MB.
+fn access(jumps: bool) -> u64 {
+    if jumps { return 1600 }
+    return 50
+}
+
+// One change of an element that other threads may change, see scatter.vel. It
+// took longest with few elements, up to 1,542 for 4 elements of 32 bits and
+// 3,496 for 64 bits. Of one element or of very many it took far less.
+fn update(t: u64) -> u64 {
+    if wide(t) { return 4000 }
+    return 2000
+}
+
+// What a thread adds to an outer variable at its end, see combine.vel. All
+// threads change the same element of 64 bits then, which took up to 450.
+fn combination() -> u64 { return 500 }
+
+// The test and the step of an inner loop, or the branches of an if.
+fn turn() -> u64 { return 20 }
+
+// Arguments and the way there and back.
+fn call() -> u64 { return 30 }
+
+// All inner loops of a thread whose steps nobody knows before the loop runs.
+// The bridge adds this to the time of such an iteration, and vela_gpu.h has
+// the same number.
+fn budget() -> u64 { return 160000000 }
+
+// Anything from here on, 18 minutes, is too long in any case.
+fn limit() -> u64 { return 1 << 40 }
+
+fn least(x: u64, y: u64) -> u64 {
+    if x < y { return x }
+    return y
+}
+
+// Neither a sum nor a product may wrap to a small time.
+fn plus(x: u64, y: u64) -> u64 { return least(least(x, limit()) + least(y, limit()), limit()) }
+
+fn times(x: u64, y: u64) -> u64 {
+    if y != 0 && x > limit() / y { return limit() }
+    return least(x * y, limit())
+}

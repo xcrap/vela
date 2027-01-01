@@ -272,12 +272,12 @@ fn operand(
 
 // A function can run on the device if it takes and returns scalars, touches
 // no array and only calls functions like itself. d[f+2] is one while the
-// question is open and two once the answer is yes.
+// question is open and two once the answer is yes. cost.vel uses the bits above.
 fn function(
     words: stringVector, mut d: u64[], nodes: u64[], mut kinds: u64[], links: u64[], b: u64[], f: u64
 ) -> string {
-    if d[f+2] == 1 { return "is recursive" }
-    if d[f+2] == 2 { return "" }
+    if d[f+2] & 3 == 1 { return "is recursive" }
+    if d[f+2] & 3 == 2 { return "" }
     if d[f+6] > 32 { return "has too many parameters" }
     for j in 0..d[f+6] {
         t = d[f+11+2*j]

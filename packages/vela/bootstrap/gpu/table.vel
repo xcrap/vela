@@ -77,9 +77,9 @@ fn assembly(words: stringVector, plans: u64[], source: byteVector, mut out: byte
         add(mut out, "    .quad Lvela_gpu_name" + id + ", Lvela_gpu_place" + id + ", Lvela_gpu_roles" + id + "\n")
         arguments = 1 + 2*plans[r+4] + plans[r+7]
         add(mut out, "    .quad " + text(arguments) + ", " + text(plans[r+4]) + ", " + text(plans[r+6]) + "\n")
-        // The longest time of an iteration, see vela_gpu.h. Until the planner
-        // knows better, every operation counts as a slow one.
-        add(mut out, "    .quad 0, 120\n")
-        r = plans[r]
+        // The longest time of an iteration, see vela_gpu.h.
+        next = plans[r]
+        add(mut out, "    .quad " + text(plans[next-2]) + ", " + text(plans[next-1]) + "\n")
+        r = next
     }
 }

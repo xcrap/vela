@@ -60,6 +60,9 @@
 //   then R, the number of reductions, and for each its name, its type and
 //        the operation, both described under Reductions in README.md. With
 //        any of them the last argument is the hidden array of slots.
+//   then, as the last two words before the next record, fixed_ns and
+//        operation_ns of vela_gpu.h, see cost.vel. Both are zero for a
+//        record without a loop.
 //
 // With two dimensions, assignments to scalars may precede the inner range.
 // Every thread repeats them. Nothing follows the inner range.
@@ -73,6 +76,7 @@ import rewrite
 import syntax
 import tree
 import typing
+import weights
 
 fn kernelLimit() -> u64 { return 512 }
 fn planRoom() -> u64 { return 8 + 512 * 400 }
@@ -239,7 +243,7 @@ fn attempt(
     plans[record+5] = d[f+1]
     plans[record+6] = 0
     if c[48] == 0 && body.fixed < cost.limit() { plans[record+6] = 16 }
-    if c[51] != 0 { plans[record+6] = 64 }
+    if c[51] != 0 { plans[record+6] = plans[record+6] | 64 }
     plans[record+7] = c[7]
     totals = 0
     if c[14] != 0 {
@@ -282,6 +286,9 @@ fn attempt(
         plans[used+2] = c[at+1]
         used = used + 3
     }
+    plans[used] = weights.plus(body.time, c[14] * weights.combination())
+    plans[used+1] = body.rate
+    used = used + 2
     plans[record] = used
     plans[1] = used
 
