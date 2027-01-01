@@ -36,7 +36,7 @@ import sys, pathlib
 sys.path.insert(0, sys.argv[1])
 import compare, harness
 here = pathlib.Path(sys.argv[2])
-harness.HERE, harness.LOCK, compare.ROOT, compare.GROUP = here, str(here / "lock"), here, 2
+harness.HERE, harness.LOCK, compare.ROOT = here, str(here / "lock"), here
 harness.HERE.joinpath(".build").mkdir(exist_ok=True)
 compare.OUT = here / "results"
 compare.SECTIONS = {"one": ("One", "tiny", lambda n: n < "case 4"), "two": ("Two", "tiny", lambda n: n >= "case 4")}
@@ -174,7 +174,7 @@ class Running(Base):
         self.results = self.out / ".build/out"
 
     def command(self, action, *rest):
-        return [PY, "-B", "-c", DRIVER, str(Path(compare.__file__).parent), str(self.out), action, "--out", str(self.results), *rest]
+        return [PY, "-B", "-c", DRIVER, str(Path(compare.__file__).parent), str(self.out), action, "--out", str(self.results), "--group", "2", *rest]
 
     def run_it(self, action="dry", *rest):
         done = subprocess.run(self.command(action, *rest), capture_output=True, text=True, timeout=120)

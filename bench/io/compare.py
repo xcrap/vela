@@ -13,6 +13,7 @@ verdicts. Those are always worked out from the samples, by verdict.py."""
 import argparse
 from collections import Counter
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -137,6 +138,8 @@ def header(ctx, work, scale, rounds):
     tree = harness.checkout(ROOT, ctx.env)
     ours = str(OUT.relative_to(ROOT))
     tree["modified"] = [line for line in tree["modified"] if ours not in line]
+    if tree["modified"]:  # Two edits of one file have the same name.
+        tree["diff"] = hashlib.sha256((harness.text_of("git", "-C", ROOT, "diff", "HEAD") or "").encode()).hexdigest()
     return scrub({"schema": 6, "scale": scale, "rounds": rounds, "rule": verdict.RULE, "checkout": tree, "host": harness.host(ctx)}, work)
 
 
@@ -185,7 +188,7 @@ def drop_leftovers(ctx):
         path.unlink()
 
 
-def time_all(out, work, scale, rounds, sections, passes=PASSES):
+def time_all(out, work, scale, rounds, sections, group, passes=PASSES):
     plans = plan(work, scale, sections)
     first = next(iter(plans.values()))[0]
     drop_leftovers(first)
@@ -206,8 +209,8 @@ def time_all(out, work, scale, rounds, sections, passes=PASSES):
             print(f"pass {turn} {section}: {len(todo)} of {len(cases)} cases to go, load {os.getloadavg()[0]:.0f}", flush=True)
             report.update(complete=False, failures=[])  # Failed cases run again.
             save(path, report)
-            for at in range(0, len(todo), GROUP):
-                for case, row in harness.measure(ctx, todo[at:at + GROUP], rounds):
+            for at in range(0, len(todo), group):
+                for case, row in harness.measure(ctx, todo[at:at + group], rounds):
                     if isinstance(row, Exception):
                         print("FAIL", section, row, file=sys.stderr, flush=True)
                         report["failures"].append({"case": case.name, "error": scrub(str(row)[-1500:], work)})
@@ -394,6 +397,7 @@ def main():
     parser.add_argument("sections", nargs="*", help="only these, for dry and check")
     parser.add_argument("--scale", choices=("small", "full"), help="for check")
     parser.add_argument("--rounds", type=int, default=2, help="for dry")
+    parser.add_argument("--group", type=int, default=100, help="cases timed together, for dry")
     parser.add_argument("--out", type=Path, help="folder of the raw files and the summary")
     args = parser.parse_args()
     scale = "full" if args.action == "run" else args.scale or ("small" if args.action == "dry" else "full")
@@ -425,7 +429,10 @@ def main():
             if args.action == "check":
                 return check(work, scale, sections)
             note_missing(out, work, scale)
-            time_all(out, work, scale, args.rounds if args.action == "dry" else ROUNDS, sections)
+            # A dry run takes the lock from others for nothing, so it packs a
+            # whole section into as few holds as possible.
+            dry = args.action == "dry"
+            time_all(out, work, scale, args.rounds if dry else ROUNDS, sections, args.group if dry else GROUP)
         return write_report(out, work, scale)
     except Stop as reason:
         print(f"stopped: {reason}", file=sys.stderr)
