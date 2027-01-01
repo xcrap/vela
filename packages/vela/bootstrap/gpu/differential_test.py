@@ -4,7 +4,7 @@
     python3 differential_test.py --seeds 100-400   more programs
     python3 differential_test.py --seeds 17 --show print one program
     python3 differential_test.py --default         large programs in default mode
-    python3 differential_test.py --pieces          large programs in many command buffers
+    python3 differential_test.py --pieces          longer loops in many command buffers
     python3 differential_test.py --cpu             check the CPU compiler against C
 
 Each program runs about ten cases with different sizes, scalars and contents.
@@ -107,6 +107,11 @@ def shorten(result):
     return f"status {status} {out.split()} {err.strip()!r}"
 
 
+# The generator promises valid programs, so this is its own error. It says
+# nothing about the GPU, but what the seed was meant to test went untested.
+REJECTED = "invalid program, rejected by the ordinary build"
+
+
 class Check:
     """Compare one program. The name of a mode says what runs beside the CPU."""
 
@@ -122,7 +127,8 @@ class Check:
             try:
                 executable, _ = build(source, directory / "cpu")
             except BuildError as error:
-                return str(error), None, stats
+                stats["programs rejected by the ordinary build"] += 1
+                return f"{REJECTED}: {error}", None, stats
             runs.append(run(executable, count)[0])
             stats["cases"] += count
             stats["traps"] += sum(status == 70 for _, status, _ in runs[0])
@@ -142,6 +148,7 @@ class Check:
                     names.append(f"gpu ({mode})")
                     runs.append(results)
                     trace += lines
+                stats["loops in pieces"] += sum(" pieces=" in line for line in trace)
                 ran = {line.split()[1] for line in trace}
                 stats["programs on the device"] += bool(ran & {"dispatch", "batch"})
                 stats["programs with a batch"] += "batch" in ran
@@ -165,6 +172,8 @@ def statements(body, path=()):
     for i, s in enumerate(body):
         yield path + (i,)
         for part, value in enumerate(s):
+            if s[0] == "do" and part != 5:
+                continue  # A call keeps its arguments.
             if isinstance(value, list) and value and isinstance(value[0], list):
                 yield from statements(value, path + (i, part))
 
@@ -245,7 +254,7 @@ def candidates(program, case):
 
 def kind(message):
     """Keep a reduction on the same sort of failure."""
-    return "build" if " build: " in message else "timeout" if "timeout" in message else "result"
+    return REJECTED if message.startswith(REJECTED) else "build" if " build: " in message else "timeout" if "timeout" in message else "result"
 
 
 def shrink(check, program, message, case, limit=250):
@@ -261,8 +270,7 @@ def shrink(check, program, message, case, limit=250):
                 found, where, _ = check(smaller)
             except (subprocess.SubprocessError, KeyError, IndexError):
                 continue
-            # Deleting a declaration breaks both builds. That is not the failure.
-            if found and kind(found) == kind(message) and not (kind(found) == "build" and "CPU build" in found and "CPU build" not in message):
+            if found and kind(found) == kind(message):
                 program, message, case, progress = smaller, found, where, True
                 break
     return program, message, tried
@@ -270,10 +278,10 @@ def shrink(check, program, message, case, limit=250):
 
 def examine(seed, modes, reduce=True):
     check = Check(modes)
-    program = fuzz_program.generate(seed, "default" in modes or "pieces" in modes)
+    program = fuzz_program.generate(seed, "large" if "default" in modes else "medium" if "pieces" in modes else None)
     message, case, stats = check(program)
     if message:
-        if reduce:
+        if reduce and kind(message) != REJECTED:
             program, message, _ = shrink(check, program, message, case)
         FAILURES.mkdir(parents=True, exist_ok=True)
         (FAILURES / f"{seed}.vel").write_text(f"// seed {seed}, {' '.join(message.split())}\n" + fuzz_program.vela(program))
@@ -293,7 +301,10 @@ def sweep(seeds, modes, jobs=3, reduce=True, report=say):
             if message:
                 failed.append((seed, message))
                 report(f"seed {seed}: {message}\n  {FAILURES / f'{seed}.vel'}")
-    report(f"{len(seeds)} programs, {len(failed)} failures, " + ", ".join(f"{v} {k}" for k, v in sorted(total.items())))
+    rejected = [seed for seed, message in failed if kind(message) == REJECTED]
+    report(f"{len(seeds)} programs, {len(failed) - len(rejected)} failures, " + ", ".join(f"{v} {k}" for k, v in sorted(total.items())))
+    if rejected:
+        report(f"ERROR IN THE GENERATOR: {len(rejected)} programs are not valid Vela and tested nothing, seeds {rejected}")
     return failed, total
 
 
@@ -371,7 +382,7 @@ def main():
     parser.add_argument("--cpu", action="store_true", help="compare only the CPU build with C")
     parser.add_argument("--all", action="store_true", help="compare the CPU, the GPU and C")
     parser.add_argument("--default", action="store_true", help="large programs without VELA_GPU=force")
-    parser.add_argument("--pieces", action="store_true", help="large programs, each loop cut into many pieces")
+    parser.add_argument("--pieces", action="store_true", help="longer loops, each cut into many pieces")
     parser.add_argument("--jobs", type=int, default=3)
     parser.add_argument("--no-shrink", action="store_true")
     parser.add_argument("--show", action="store_true", help="print the programs and stop")
@@ -380,7 +391,7 @@ def main():
     seeds = range(int(first), int(last or first) + 1)
     if options.show:
         for seed in seeds:
-            print(fuzz_program.vela(fuzz_program.generate(seed, options.default or options.pieces)))
+            print(fuzz_program.vela(fuzz_program.generate(seed, "large" if options.default else "medium" if options.pieces else None)))
         return 0
     modes = ("c",) if options.cpu else ("c", "gpu") if options.all else ("gpu",)
     if options.default:
@@ -393,7 +404,8 @@ def main():
             print(reason, file=sys.stderr)
             return 2
     failed, _ = sweep(seeds, modes, options.jobs, not options.no_shrink)
-    return 1 if failed else 0
+    # 1 means a difference, 3 that only the generator was wrong.
+    return 1 if any(kind(message) != REJECTED for _, message in failed) else 3 if failed else 0
 
 
 if __name__ == "__main__":

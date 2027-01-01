@@ -19,9 +19,14 @@ MASK = {"u64": 2**64 - 1, "i64": 2**64 - 1, "u32": 2**32 - 1}
 SIZES = (0, 1, 2, 3, 7, 31, 32, 33, 63, 64, 65, 127, 129, 255, 256, 257, 1000, 1023, 1024, 1025, 4095, 4096, 4097, 9001)
 LARGE = (16384, 40000, 65535, 65536, 65537)
 HUGE = (262142, 262143, 262144, 262145, 300001)
-# Loops that are worth a dispatch without VELA_GPU=force.
-BIG = (1000003, 1500000, 2097152, 2500001)
-BIG_SIDES = ((1024, 1024), (1000, 2000), (3000, 700), (100000, 13), (50, 40000), (2000, 0), (1000000, 0), (1000000, 1))
+# Loops that are worth a dispatch without VELA_GPU=force, and loops that are
+# just long enough to be cut into pieces. Sizes and sides of a grid.
+SCALES = {
+    "large": ((1000003, 1500000, 2097152, 2500001),
+              ((1024, 1024), (1000, 2000), (3000, 700), (100000, 13), (50, 40000), (2000, 0), (1000000, 0), (1000000, 1))),
+    "medium": ((32768, 32769, 40000, 65537, 100003, 262144),
+               ((200, 300), (1000, 70), (40000, 1), (3, 20000), (1, 50000), (256, 256), (40000, 2), (300, 0), (50000, 0))),
+}
 HAZARDS = (0, 1, 1, 2, 2, 3, 5, 2**32, 2**63, 2**64 - 1)
 # Zero, infinities, NaNs with payloads, subnormals and the limits of f32.
 SPECIAL = (0, 0x80000000, 0x7F800000, 0xFF800000, 0x7FC00000, 0x7FA12345, 0xFFC00001, 1, 0x807FFFFF, 0x00800000, 0x7F7FFFFF, 0x80800001)
@@ -51,9 +56,9 @@ def binary(op, a, b):
 
 
 class Generator:
-    def __init__(self, seed, big=False):
+    def __init__(self, seed, scale=None):
         self.random = random.Random(seed)
-        self.big = big
+        self.big = scale and SCALES[scale]
         self.count = 0
         # Most programs cannot trap. The rest take a risk now and then.
         self.danger = self.random.choice((0, 0, 0, 0.02, 0.1))
@@ -64,6 +69,11 @@ class Generator:
         self.elements = ("u8", "u32", "f32", "f32", "u64") if self.types is TYPES else ("f32", "f32", "f32", "f32", "u8", "u32", "u64")
         # A third of them have short bodies, where a wrong value reaches an array.
         self.simple = self.chance(0.34)
+        # Calm programs run their time steps to the end, which large loops
+        # have to do before they can show anything about batches.
+        self.calm = bool(scale) and self.chance(0.6)
+        if self.calm:
+            self.danger = self.conflict = 0
         self.helpers = []
         self.writes = []
         self.scope = []
@@ -76,6 +86,8 @@ class Generator:
 
     def name(self, prefix):
         self.count += 1
+        if self.count in (8, 32, 64):
+            self.count += 1  # i64 is a type, not a name.
         return f"{prefix}{self.count}"
 
     def program(self):
@@ -86,13 +98,13 @@ class Generator:
         nested = any(k["cost"] > 1 for k in kernels)
         sizes = r.sample(SIZES, 20) + [r.choice(LARGE)] + ([] if nested else [r.choice(HUGE)])
         if self.big:
-            sizes = [*r.sample(BIG, 3), r.choice(SIZES)]
+            sizes = [*r.sample(self.big[0], 3), r.choice(SIZES)]
         cases = []
         for n in sizes:
             sides = r.choice(((1, 1), (3, 5), (16, 16), (17, 31), (64, 65), (1, 300), (300, 1), (130, 127),
                               (0, 5), (5, 0), (17, 0), (300, 0), (0, 0)))
             if self.big:
-                sides = r.choice(BIG_SIDES)
+                sides = r.choice(self.big[1])
             cases.append([n, r.choice((0, 1, 2, 3) if self.big else (0, 1, 2, 3, 5, 8)), r.choice((0, 1, 2, 3, 4, 9)), r.choice(HAZARDS), *sides,
                           r.choice((0, 1, 7, 255, 2**31, 2**32 - 1, r.getrandbits(32))), self.float_bits(0.15), self.float_bits(0.08),
                           r.choice((0, 1, -1, 5, -7, -2**63, r.getrandbits(40) - 2**39)), r.random() < 0.5,
@@ -741,9 +753,9 @@ class Generator:
             chosen = r.sample(outputs, r.randint(1, len(outputs)))
             body += self.function(chosen) if self.chance(0.4) else self.loop(chosen)
         when = ["cmp", "bool", "==", var("u64", turn), const("u64", r.randint(0, 5))]
-        if self.chance(0.12):
+        if self.chance(0 if self.calm else 0.12):
             self.insert(body, ["if", when, [["fail", "stopped"]], []])
-        if self.chance(0.12):
+        if self.chance(0.02 if self.calm else 0.12):
             seen = r.choice(outputs)
             read = ["load", ELEMENT[seen["element"]], seen["name"], const("u64", r.randint(0, 2))]
             self.insert(body, ["report", ["bits", "u32", read] if seen["element"] == "f32" else read])
@@ -801,7 +813,7 @@ class Generator:
         self.scope = [(name, t, "scalar") for name, t in SCALARS + FIELDS]
         body = [["let", "z64", ["cast", "u64", var("i64", "z")]]]
         for _ in range(r.choice((1, 1, 2))):
-            body += self.steps(outputs) if self.chance(0.5 if self.grid else 0.25) else self.loop(outputs)
+            body += self.steps(outputs) if self.chance(0.7 if self.calm else 0.5 if self.grid else 0.25) else self.loop(outputs)
         for array in outputs:
             array["length"] = array["length"] or "n"  # no loop stored to it
         inputs = [a for a in self.arrays if not a["mutable"]]
@@ -1371,5 +1383,5 @@ def c(program):
     return "\n".join(made.out) + "\n"
 
 
-def generate(seed, big=False):
-    return Generator(seed, big).program()
+def generate(seed, scale=None):
+    return Generator(seed, scale).program()
