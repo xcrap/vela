@@ -214,6 +214,44 @@ static const char *const VALID[] = {
 };
 enum { NVALID = sizeof VALID / sizeof *VALID };
 
+// Every order of ASCII and other 64-byte blocks, so that the vector code
+// takes each route between its loops. Damage the text around every border
+// between blocks, where one loop hands over to the next. After a wide
+// start the blocks follow the first vector, and after an ASCII start they
+// follow the widest loop.
+static void switches(int pattern) {
+    enum { BLOCKS = 8 };
+    static const size_t tails[] = {0, 5, 37};
+    uint8_t *page = guarded(), whole[128 + 64 * BLOCKS + 37];
+    for (int wide = 0; wide < 2; ++wide) {
+        size_t lead = wide ? 16 : 128, tail = tails[pattern % 3], n = lead + 64 * BLOCKS + tail;
+        uint8_t *p = page + ROOM - n;
+        filler(whole, lead, wide);
+        for (size_t i = 0; i < BLOCKS; ++i) filler(whole + lead + 64 * i, 64, pattern >> i & 1);
+        filler(whole + lead + 64 * BLOCKS, tail, pattern & 1);
+        memcpy(p, whole, n);
+        for (size_t i = 0; i < BLOCKS; ++i) for (size_t back = 0; back < 6; ++back) {
+            size_t at = lead + 64 * i - 4 + back;
+            for (int k = 0; k < NEDGES * NEDGES + NVALID; ++k) {
+                uint8_t pair[2] = {EDGES[k / NEDGES % NEDGES], EDGES[k % NEDGES]};
+                const void *seq = pair;
+                size_t width = 2;
+                if (k >= NEDGES * NEDGES) {
+                    seq = VALID[k - NEDGES * NEDGES];
+                    width = strlen(seq);
+                }
+                memcpy(p + at, seq, width);
+                int strict = model(p, n, 0), plain = strict || model(p, n, 1);
+                if ((int)new_core(p, n, 1) != strict) fail("switches", p, n, strict);
+                if ((int)new_core(p, n, 0) != plain) fail("switches with NUL", p, n, plain);
+                memcpy(p + at, whole + at, width);
+            }
+        }
+        atomic_fetch_add_explicit(&checks, BLOCKS * 6 * 2 * (NEDGES * NEDGES + NVALID), memory_order_relaxed);
+    }
+    munmap(page - PAGE, ROOM + 2 * PAGE);
+}
+
 // End at an unreadable page. Cut each character after every byte. Then let
 // the missing bytes follow the range, where they must not complete it.
 static void truncated(void) {
@@ -407,7 +445,7 @@ int main(int argc, char **argv) {
     fclose(file);
     struct { const char *name; int count; void (*job)(int); void (*whole)(void); } groups[] = {
         {"exhaustive", 256, exhaustive, 0}, {"loops", 600, loops, 0}, {"truncated", 0, 0, truncated},
-        {"bounds", 0, 0, bounds}, {"nul", 0, 0, nuls}, {"fuzz", 16, fuzz, 0},
+        {"bounds", 0, 0, bounds}, {"nul", 0, 0, nuls}, {"switches", 256, switches, 0}, {"fuzz", 16, fuzz, 0},
     };
     for (size_t i = 0; i < sizeof groups / sizeof *groups; ++i) {
         checks = 0;

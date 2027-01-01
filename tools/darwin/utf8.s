@@ -53,29 +53,9 @@
     utf8_classify
 .endm
 
-// x1 = start, x2 = byte count, at least 19. That is one vector and its
-// three bytes of history. w12 = smallest accepted byte, 1 to reject NUL
-// or 0 to allow it. Return x0 = 1 for valid UTF-8 and 0 otherwise.
-// Every load stays inside the range. Change only x0, x10, x11, x13, the
-// flags, v0 to v6 and v16 to v24, so x1 and x2 still describe the range.
-.Uvalidate:
-    add x11, x1, x2
-    cmp x2, #32
-    b.hs .Uwide
-    ldr q0, [x1]
-    ldur q1, [x11, #-16]
-    mov x10, x1
-    smin v0.16b, v0.16b, v1.16b
-    b .Uascii_last
-.Uwide:
-    mov x10, x1
-// Everything before x10 is valid here and ends with a whole character. A
-// signed minimum of at least w12 means only ASCII, and no rejected NUL.
-.Uascii_next:
-    sub x13, x11, x10
-    cmp x13, #64
-    b.lo .Uascii_tail
-.Uascii:
+// Leave the signed minimum of the 64 bytes at x10 in w0. If that is at
+// least w12, they are all ASCII and hold no rejected NUL.
+.macro utf8_minimum
     ldp q0, q1, [x10]
     ldp q2, q3, [x10, #32]
     smin v0.16b, v0.16b, v1.16b
@@ -83,12 +63,54 @@
     smin v0.16b, v0.16b, v2.16b
     sminv b0, v0.16b
     smov w0, v0.b[0]
+.endm
+
+// x1 = start, x2 = byte count, at least 19. That is one vector and its
+// three bytes of history. w12 = smallest accepted byte, 1 to reject NUL
+// or 0 to allow it. Return x0 = 1 for valid UTF-8 and 0 otherwise.
+// Every load stays inside the range. Change only x0, x10, x11, x13, the
+// flags, v0 to v6 and v16 to v24, so x1 and x2 still describe the range.
+.Uvalidate:
+    add x11, x1, x2
+    mov x10, x1
+    cmp x2, #32
+    b.hs .Uwide
+    ldr q0, [x1]
+    ldur q1, [x11, #-16]
+    smin v0.16b, v0.16b, v1.16b
+    b .Uascii_last
+// Everything before x10 is ASCII. Most text is nothing else, so this loop
+// is the widest. Past the first other byte only the later loops run.
+.Uwide:
+    subs x13, x2, #128
+    b.lo .Uascii_half
+.Uascii:
+    ldp q0, q1, [x10]
+    ldp q2, q3, [x10, #32]
+    ldp q4, q5, [x10, #64]
+    ldp q16, q17, [x10, #96]
+    smin v0.16b, v0.16b, v1.16b
+    smin v2.16b, v2.16b, v3.16b
+    smin v4.16b, v4.16b, v5.16b
+    smin v16.16b, v16.16b, v17.16b
+    smin v0.16b, v0.16b, v2.16b
+    smin v4.16b, v4.16b, v16.16b
+    smin v0.16b, v0.16b, v4.16b
+    sminv b0, v0.16b
+    smov w0, v0.b[0]
+    cmp w0, w12
+    b.lt .Umixed
+    add x10, x10, #128
+    subs x13, x13, #128
+    b.hs .Uascii
+.Uascii_half:
+    // Bit 6 is the same in the number of bytes left and in x13, which is
+    // 128 less.
+    tbz x13, #6, .Uascii_tail
+    utf8_minimum
     cmp w0, w12
     b.lt .Umixed
     add x10, x10, #64
-    sub x13, x13, #64
-    cmp x13, #64
-    b.hs .Uascii
 .Uascii_tail:
     // Look again at up to 64 bytes ending at the limit, without going
     // back past the start. Any bytes before x10 are known to be ASCII.
@@ -108,6 +130,8 @@
     mov x0, #1
     ret
 
+// From here to the end v16 to v23 hold constants and v24 collects errors.
+// x13 = bytes from x10 to the limit.
 .Umixed:
     adrp x13, .Utables
     add x13, x13, :lo12:.Utables
@@ -119,8 +143,9 @@
     movi v22.16b, #112
     movi v23.16b, #127
     movi v24.16b, #0
+    sub x13, x11, x10
     cmp x10, x1
-    b.ne .Umixed_next
+    b.ne .Uagain
     // Nothing precedes the first vector. Pretend that it follows spaces
     // instead of reading outside the range.
     ldr q0, [x10], #16
@@ -129,32 +154,63 @@
     ext v2.16b, v6.16b, v0.16b, #14
     ext v3.16b, v6.16b, v0.16b, #13
     utf8_classify
-.Umixed_next:
-    sub x13, x11, x10
-    cmp x13, #256
+    sub x13, x13, #16
+// Everything before x10 is classified, and v0 holds the last 16 of those
+// bytes. They may end inside a character, but only if more of it follows.
+.Uclassified:
+    cmp x13, #64
     b.lo .Umixed_tail
-.Umixed_loop:
-    .irp at, 0, 16, 32, 48, 64, 80, 96, 112
+    uqsub v6.16b, v0.16b, v19.16b
+    utf8_minimum
+    cmp w0, w12
+    b.lt .Umixed_next
+    // Classification sees a NUL as the byte before another. The ASCII
+    // block is not classified, so look at the byte before it here.
+    ldurb w0, [x10, #-1]
+    orr v24.16b, v24.16b, v6.16b
+    cmp w0, w12
+    b.lo .Uinvalid
+.Uskip:
+    add x10, x10, #64
+    sub x13, x13, #64
+// Everything before x10 is ASCII or classified, up to a whole character.
+.Uagain:
+    cmp x13, #64
+    b.lo .Umixed_tail
+    utf8_minimum
+    cmp w0, w12
+    b.ge .Uskip
+    // A lone accent often stands between long runs of ASCII. Classify
+    // this block alone and go by the next one.
+    .irp at, 0, 16, 32, 48
     utf8_vector \at
     .endr
-    // Return to the short loop only after 128 bytes of ASCII, so that
-    // text with a few accents does not keep switching between the two.
-    ldr q6, [x10, #128]
-    .irp at, 128, 144, 160, 176, 192, 208, 224, 240
+    add x10, x10, #64
+    sub x13, x13, #64
+    b .Uclassified
+// Two blocks in a row hold other text, so stop looking for ASCII between
+// them. This loop spends every instruction on classification.
+.Umixed_next:
+    subs x13, x13, #128
+    b.lo .Umixed_short
+.Umixed_loop:
+    .irp at, 0, 16, 32, 48
+    utf8_vector \at
+    .endr
+    ldr q6, [x10, #64]
+    .irp at, 64, 80, 96, 112
     utf8_vector \at
     smin v6.16b, v6.16b, v0.16b
     .endr
-    umaxv b0, v24.16b
     sminv b6, v6.16b
-    umov w0, v0.b[0]
-    smov w13, v6.b[0]
-    cbnz w0, .Uinvalid
-    add x10, x10, #256
-    cmp w13, w12
-    b.ge .Uascii_next
-    sub x13, x11, x10
-    cmp x13, #256
+    smov w0, v6.b[0]
+    add x10, x10, #128
+    cmp w0, w12
+    b.ge .Uagain
+    subs x13, x13, #128
     b.hs .Umixed_loop
+.Umixed_short:
+    add x13, x13, #128
 .Umixed_tail:
     subs x13, x13, #16
     b.lo .Umixed_last
